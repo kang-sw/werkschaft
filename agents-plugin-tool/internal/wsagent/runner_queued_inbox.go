@@ -10,11 +10,13 @@ import (
 
 // QueuedInput is one drained dashboard input waiting for its turn.
 type QueuedInput struct {
-	// inboxIDs is process-local delivery identity; recovery uses the existing text.
-	inboxIDs []string
-	Operator bool             `json:"operator,omitempty"`
-	Text     string           `json:"text,omitempty"`
-	Command  *wsinbox.Command `json:"command,omitempty"`
+	// Dashboard delivery evidence stays process-local. Only board attribution
+	// can use the IDs recovered from the top-level queue stamp.
+	inboxIDs      []string
+	boardInboxIDs []string
+	Operator      bool             `json:"operator,omitempty"`
+	Text          string           `json:"text,omitempty"`
+	Command       *wsinbox.Command `json:"command,omitempty"`
 	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
 	// its <ws:exec> envelope, which the live ring shows as a background_exit
 	// wake, not as the user's text. An older binary ignores the field and
@@ -135,6 +137,16 @@ func (c *conv) endInboxDrain() {
 	}
 }
 
+// queuedInputTexts preserves the canonical dashboard envelopes without
+// replaying delivery receipts, board actions or live events.
+func queuedInputTexts(inputs []QueuedInput) []string {
+	parts := make([]string, len(inputs))
+	for i, input := range inputs {
+		parts[i] = input.Text
+	}
+	return parts
+}
+
 func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool) []QueuedInput {
 	var queue []QueuedInput
 	var extraClaims []string
@@ -148,6 +160,7 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 			}
 			queue = append(queue, QueuedInput{
 				Text:            text,
+				Operator:        lead && rec.Entry.Operator,
 				inboxIDs:        []string{rec.ID()},
 				After:           from,
 				Exec:            exec,
@@ -182,6 +195,16 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 				c.holdPendingProcessStart(err)
 				return false
 			}
+			if c.r.stopping.Load() {
+				// The daemon is shutting down: the drained input is no longer in
+				// the inbox, so only the record carries it to the next daemon,
+				// whose start submits it. The turn never began; nothing settles.
+				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+				if len(orphanClaims) > 0 {
+					c.checkedOrphanClaims = true
+				}
+				return false
+			}
 			if errors.Is(err, errExecNotBound) {
 				// BindExecJobs signals the inbox and the kick retries. Retain
 				// the queue in memory without adding a recovery write here.
@@ -203,7 +226,7 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			return false
 		}
 		c.setStatus(func() { c.wakeRefused = false })

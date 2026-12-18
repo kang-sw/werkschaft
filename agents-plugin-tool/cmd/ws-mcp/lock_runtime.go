@@ -20,6 +20,8 @@ import (
 // lockRuntime is one invocation's complete process context. Env is a complete
 // block: even an empty block must never inherit the hosting daemon's environment.
 type lockRuntime struct {
+	// OnPayloadPID reports successful local admission for a lock or remote hold.
+	OnPayloadPID    func(int)
 	Env             []string
 	Dir, Executable string
 	// HostedInHolder means this lock runs in a holder: no ws-mcp child

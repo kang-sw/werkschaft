@@ -360,6 +360,124 @@ class SkillDispatchContractsTest(unittest.TestCase):
         plan = " ".join(implementer.split("## Plan\n", 1)[1].split("## Verify", 1)[0].split())
         self.assertIn("Applies only when this prompt ends with a `plan-path:` line.", plan)
 
+    def test_range_routing_table_reviewer_sets(self):
+        # Read the shipped table, rather than duplicating the classifier in Python.
+        handler = playbook_source("review-handler")
+        rows = [[cell.strip() for cell in line.strip().split("|")[1:-1]]
+                for line in handler.splitlines() if line.startswith("| ")]
+        self.assertEqual(rows[0], ["Condition", "Code lenses", "Integration", "Routed"])
+        branch = next(line for line in handler.splitlines()
+                      if line.startswith("- Single-branch full"))
+        lenses = set(re.findall(r"`(code-review-[a-z]+:large)`", branch))
+        self.assertEqual(lenses, {f"code-review-{name}:large"
+                                 for name in ("correctness", "fit", "test", "performance")})
+        integration = {"code-review-integration:large"}
+        cases = [
+            ("Mandatory full, no concurrent", lenses),
+            ("Mandatory full, with concurrent", lenses | integration),
+            ("Normal: 0 remaining code-bearing", set()),
+            ("Normal: all remaining code units receipted clean-forward", set()),
+            ("Normal: all remaining code units receipted 2-parent", integration),
+            ("Normal: >=1 fallback unit", lenses),
+            ("Normal: >=1 fallback unit", lenses | integration),
+        ]
+        self.assertEqual(len(rows[1:]), len(cases))
+        for row, (condition, expected) in zip(rows[1:], cases):
+            with self.subTest(condition=row[0]):
+                self.assertTrue(row[0].startswith(condition))
+                code = set() if row[1].startswith("none") else lenses
+                if code:
+                    self.assertIn('4 `:large`', row[1])
+                actual = code | set(re.findall(r"`(code-review-[a-z]+:large)`", row[2]))
+                self.assertEqual(actual, expected)
+                self.assertEqual(int(row[3]), len(expected))
+
+    def test_range_classification_matrix_guards(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        mandatory = handler.split("**Explicit mandatory full", 1)[1].split(
+            "**Normal range classification", 1)[0]
+        for token in ("Mandatory full: yes", "Authority:", "Pre-Review:",
+                      "internal-document exclusions", "<base>..<head>",
+                      "<U>^1..<U>", "--root", "net diff is empty",
+                      "code-review-integration:large", "even without concurrent merges"):
+            self.assertIn(token, mandatory)
+        classification = handler.split("**Normal range classification", 1)[1].split(
+            "| Condition", 1)[0]
+        positions = [classification.index(label) for label in
+                     ("1. **Internal-document", "2. **Receipt", "3. **Ancestry")]
+        self.assertEqual(positions, sorted(positions))
+        # Pin input/safety tokens independently of the routing table outputs.
+        for case, tokens in {
+            "receipt-free documents": ("no receipt required", "linear_docs",
+                "ticket housekeeping", "ledger commits", "ai-docs/", "exclude:"),
+            "shipped surfaces despite excludes": ("never shipped skills",
+                "playbooks", "templates", "tooling", "runtime code", "generated assets"),
+            "mixed units and renames": ("git rev-list --first-parent <base>..<head>",
+                "each unit", "both old and new rename paths",
+                "git diff --name-status -M <U>^1 <U>"),
+            "receipt validation": ('%(trailers:key=Pre-Review,valueonly=true)',
+                "ignoring body text", "exactly one", "full", "lite", "skip",
+                "missing, invalid, or multiple", "unreceipted"),
+            "supported clean-forward and concurrent": ("git merge-base --all M^1 M^2",
+                "B == M^1", "B != M^1", "clean-forward", "concurrent",
+                "merge-only edits outside the receipt", "fallback"),
+            "one-parent with or without receipt": ("1-parent code commits",
+                "always **fallback** even if receipted"),
+            "unsupported ancestry": ("0-parent root commits", ">2", "octopus",
+                "missing/ambiguous", "concurrent"),
+        }.items():
+            with self.subTest(case=case):
+                for token in tokens:
+                    self.assertIn(token, classification)
+
+    def test_range_barrier_and_pinned_sha_gates(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        suite = handler.split("## Range suite", 2)[-1].split("## Grading", 1)[0]
+        for token in ("full-suite:", "git show <pinned head>:AGENTS.md",
+                      "Absent/`none`", "no runner", "suite: none",
+                      "concurrently with every routed read-only reviewer",
+                      "alone when 0 code reviewers", "terminal results",
+                      "every actually dispatched reviewer (0, 1, 4, or 5)",
+                      "plus the declared `ops-runner`", "before grading or stamping",
+                      "git rev-parse HEAD", "no tracked modifications",
+                      "re-check both after", "not-run"):
+            self.assertIn(token, suite)
+        for token in ("for every routed reviewer count including 0",
+                      "complete mandatory reviewer coverage AND a passing suite",
+                      "at that stamp's end SHA", "status: blocked",
+                      "no clearing stamp", "missing parent/base diffs"):
+            self.assertIn(token, handler)
+        self.assertNotIn("all five terminal results", handler)
+
+    def test_integration_inputs_cover_both_parent_sides_before_base(self):
+        integration = " ".join(playbook_source("code-review-integration").split())
+        for token in ("merge result vs every parent", "M^k..M",
+                      ">2", "B..M^1", "B..M^2",
+                      "git merge-base --all M^1 M^2", "each parent pair",
+                      "both rename paths", "target-side changes before `<base>`",
+                      "parent-side histories", "## AI Context", "## Ticket Updates",
+                      "--stat", "collision context only", "blocked",
+                      "incomplete coverage", "callers/callees", "schemas"):
+            self.assertIn(token, integration)
+
+    def test_merge_callers_only_receipt_completed_coverage(self):
+        for name in ("lead-run", "lead-delegate", "lead-review"):
+            body = " ".join(playbook_source(name).split())
+            receipt = next(line for line in playbook_source(name).splitlines()
+                           if "pre_review:" in line)
+            with self.subTest(caller=name):
+                for token in ("git.merge", "pre_review:", "full | lite",
+                              "exposes", "all merged", "omit", "unexposed",
+                              "partial", "superseded", "unknown"):
+                    self.assertIn(token, receipt)
+                if name == "lead-review":
+                    for token in ("clear", "complete mandatory coverage",
+                                  "<repair-base>..<fix-head>", "exact stamp end SHA"):
+                        self.assertIn(token, body)
+                else:
+                    for token in ("skip", "review-scope", "multi-stage"):
+                        self.assertIn(token, receipt)
+
     def test_range_suite_reads_head_policy_and_dispatches_parallel_runner(self):
         handler = " ".join(playbook_source("review-handler").split())
         for phrase in (
@@ -370,11 +488,11 @@ class SkillDispatchContractsTest(unittest.TestCase):
             "That head declaration governs every SHA tested",
             "no task-block field or caller override",
             'playbook: "ops-runner", session_key: <your key>, authority: "workdir-write"',
-            "Launch `ops-runner` concurrently with the four read-only reviewers",
+            "Launch `ops-runner` concurrently with every routed read-only reviewer",
             'authority: "read-only" for reviewers, "workdir-write" for `ops-runner` on hosted fallback',
             "render `ops-runner` for native/fallback launches",
             "Absent/`none` → no runner, `suite: none`",
-            "When a suite is declared, wait for all five terminal results before grading or stamping",
+            "Wait for terminal results from every actually dispatched reviewer (0, 1, 4, or 5) plus the declared `ops-runner`",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, handler)

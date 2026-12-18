@@ -266,6 +266,7 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .wb-hold-toggle:hover { opacity: 1; }
 .wb-hold-toggle:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .arow > .wb-hold-toggle, .ckrow > .wb-hold-toggle { margin-top: 6px; margin-right: 2px; flex: none; background: transparent; color: var(--wb-muted-fg); }
+.item-actions > .wb-hold-toggle { background: transparent; color: var(--wb-muted-fg); }
 .wb-hold-toggle[aria-pressed="true"] { opacity: 1; background: color-mix(in srgb, var(--wb-policy) 20%, var(--wb-muted)); color: var(--wb-accent-policy); }
 .card.policy.wb-held .cbar { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .card.policy.wb-held .cbar .wb-hold-toggle { background: color-mix(in srgb, var(--wb-policy) 20%, var(--wb-card)); color: var(--wb-accent-policy); }
@@ -274,6 +275,9 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .arow.wb-held, .ckrow.wb-held { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-policy) 48%, var(--wb-muted-fg)); }
 .arow.wb-held .atext, .ckrow.wb-held .atext { opacity: .62; transition: opacity .15s; }
 .arow.wb-held:is(:hover, :focus-within) .atext, .ckrow.wb-held:is(:hover, :focus-within) .atext { opacity: 1; }
+/* an open row's .atext has no box, so its bands carry the held dim */
+:is(.arow, .ckrow).wb-held .atext > * { opacity: .62; transition: opacity .15s; }
+:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > * { opacity: 1; }
 
 /* acknowledgement rows: a filled class tag leads each row */
 .acks { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
@@ -334,6 +338,21 @@ label.ck { cursor: pointer; }
 .ckrow[data-no] .ck input { accent-color: var(--wb-muted-fg); opacity: .45; }
 /* a row holding a staged answer or note */
 .ckrow.staged { box-shadow: inset 3px 0 0 var(--wb-primary); }
+
+/* Open ack and check rows (the item-N anchor) are two tiers, like the policy
+   card: box, title and controls, then the rationale and links across the text
+   and control columns. The label and .atext are display: contents, so the
+   bands carry the padding that keeps the whole row a click target. */
+:is(.arow, .ckrow)[id^="item-"] { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(50%); align-items: start; }
+:is(.arow, .ckrow)[id^="item-"] > label,
+:is(.arow, .ckrow)[id^="item-"] .atext { display: contents; }
+:is(.arow, .ckrow)[id^="item-"] > label::before { content: ""; grid-area: 1 / 1 / 3 / 2; align-self: stretch; }
+:is(.arow, .ckrow)[id^="item-"] > label > input { grid-area: 1 / 1; margin: 11px 0 0 10px; }
+:is(.arow, .ckrow)[id^="item-"] .atext > .head { grid-area: 1 / 2; min-width: 0; padding: 8px 10px 0 8px; }
+:is(.arow, .ckrow)[id^="item-"] .item-body { grid-area: 2 / 2 / 3 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 0 0 7px 8px; }
+:is(.arow, .ckrow)[id^="item-"] > .item-actions { grid-area: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
+.item-actions > .btn.mini { flex: none; }
+:is(.arow, .ckrow)[id^="item-"] > .bpc-pill-slot { grid-area: 3 / 1 / 4 / -1; }
 /* settled: collapsed tonal chip */
 details.settled { font-size: 13px; }
 details.settled > summary, details.more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); }

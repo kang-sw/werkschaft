@@ -67,7 +67,7 @@ type planUsageSlotPreview struct {
 }
 type planUsageStore struct {
 	mu           sync.Mutex
-	queryMu      sync.Mutex
+	queryMu      sync.Mutex // Serializes Codex queries and reset reprobes. Take before mu.
 	dir, home    string
 	explicitHome string
 	accountSlots *wscred.AccountSlotRegistry
@@ -76,7 +76,7 @@ type planUsageStore struct {
 	pricingDone  chan struct{} // daily catalog service, separate from transient probes
 	getenv       func(string) string
 	claude, gpt  planUsageEntry
-	lastQuery    time.Time
+	lastQuery    time.Time // Completion time, guarded by mu alongside the cached entry.
 	// lastSaved holds the last successfully written cache bytes (legacy JSON),
 	// and lastClaudeJSON/lastGPTJSON track per-key SQLite writes so only the
 	// changed entry is updated. Guarded by mu.
@@ -87,6 +87,7 @@ type planUsageStore struct {
 	// daemon shutdown wait for it. closed and lifetimeCtx/lifetimeCancel tie
 	// background probes to the owning daemon's lifetime. Guarded by mu.
 	probing                 bool
+	probeForced             bool // The active worker may use the shorter Codex cadence.
 	detectionRefreshPending bool
 	detectGeneration        uint64
 	probes                  sync.WaitGroup
@@ -195,24 +196,6 @@ type planUsageStore struct {
 	werkOpenAILastProbe time.Time
 	werkOpenAIProbing   bool
 	werkOpenAIDebounce  time.Duration
-}
-
-func clonePlanUsageEntry(e planUsageEntry) planUsageEntry {
-	if len(e.Windows) > 0 {
-		e.Windows = append([]planUsageWindow(nil), e.Windows...)
-	}
-	return e
-}
-
-func clonePlanUsageEntries(src []planUsageEntry) []planUsageEntry {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]planUsageEntry, len(src))
-	for i, e := range src {
-		out[i] = clonePlanUsageEntry(e)
-	}
-	return out
 }
 
 func slotStorageKey(k slotKey) string {
@@ -792,39 +775,22 @@ func (s *planUsageStore) detect() (claudePlan string, codexLogin bool) {
 	return claudePlan, codexLogin
 }
 
-// Retained name check: CODEX_HOME and .codex are the provider credential location
-// used while a forced detection refresh is pending.
-func (s *planUsageStore) detectCodexLoginFromFile() bool {
-	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
-	read := s.readFile
-	if read == nil {
-		read = os.ReadFile
-	}
-	raw, err := read(path)
-	if err != nil {
-		return false
-	}
-	var codex struct {
-		Mode   string `json:"auth_mode"`
-		Tokens *struct {
-			Account string `json:"account_id"`
-		} `json:"tokens"`
-	}
-	if json.Unmarshal(raw, &codex) != nil {
-		return false
-	}
-	return codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
+type codexLoginInfo struct {
+	Mode   string `json:"auth_mode"`
+	Tokens *struct {
+		Account string `json:"account_id"`
+	} `json:"tokens"`
 }
 
-func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin bool, codexMatchToken string) {
-	return s.detectWithCodexMatchMode(false, 0)
+func (info codexLoginInfo) identity() (bool, string) {
+	login := info.Mode == "chatgpt" || (info.Mode == "" && info.Tokens != nil)
+	if login && info.Tokens != nil {
+		return true, wscred.AccountMatchToken(info.Tokens.Account)
+	}
+	return login, ""
 }
 
-func (s *planUsageStore) detectWithCodexMatchFresh(generation uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
-	return s.detectWithCodexMatchMode(true, generation)
-}
-
-func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
+func (s *planUsageStore) credentialStats() ([2]usageCredStat, bool) {
 	paths := [2]string{
 		// Retained name check: each provider's own credential location, read to learn
 		// whether the provider is signed in (TestPlanUsageCodexHomeSelection).
@@ -834,40 +800,80 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 	var stats [2]usageCredStat
 	cacheable := true
 	for i, path := range paths {
-		stats[i].path = path
-		info, err := os.Stat(path)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			stats[i].missing = true
-		case err != nil:
+		var err error
+		stats[i], err = usageCredentialStat(path)
+		if err != nil {
 			cacheable = false
-		default:
-			stats[i].size, stats[i].modTime = info.Size(), info.ModTime().UnixNano()
 		}
 	}
+	return stats, cacheable
+}
+
+func usageCredentialStat(path string) (usageCredStat, error) {
+	stat := usageCredStat{path: path}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		stat.missing = true
+		return stat, nil
+	}
+	if err == nil {
+		stat.size, stat.modTime = info.Size(), info.ModTime().UnixNano()
+	}
+	return stat, err
+}
+
+func (m usageDetectMemo) matches(stats [2]usageCredStat, generation uint64) bool {
+	return m.present && m.ok && m.generation == generation && m.stats == stats
+}
+
+// A projection may read login files, even on a cold history request without
+// refresh. Only the probe (or an explicit synchronous detect) may use Keychain.
+func (s *planUsageStore) projectedDetection() usageDetectMemo {
+	return s.usageDetection(false, false, 0)
+}
+
+func (s *planUsageStore) detectWithCodexMatch() (string, bool, string) {
+	m := s.usageDetection(true, false, 0)
+	return m.plan, m.codex, m.codexMatchToken
+}
+
+func (s *planUsageStore) detectWithCodexMatchFresh(generation uint64) (string, bool, string) {
+	m := s.usageDetection(true, true, generation)
+	return m.plan, m.codex, m.codexMatchToken
+}
+
+func (s *planUsageStore) usageDetection(keychain, fresh bool, generation uint64) usageDetectMemo {
+	s.mu.Lock()
+	if !fresh {
+		generation = s.detectGeneration
+		keychain = keychain && !s.probing
+	}
+	s.mu.Unlock()
+	stats, cacheable := s.credentialStats()
 	s.mu.Lock()
 	m := s.detected
-	startGeneration := s.detectGeneration
-	pending := s.detectionRefreshPending
+	probing := s.probing
+	forcedPending := s.detectionRefreshPending
 	s.mu.Unlock()
-	if !fresh && pending {
-		if m.present {
-			return m.plan, m.codex, m.codexMatchToken
-		}
-		return "", s.detectCodexLoginFromFile(), ""
+	// Pending projections may reuse unchanged warm bodies, but retain the old
+	// generation so this memo cannot authorize worker decisions or publication.
+	if !keychain && !fresh && forcedPending && cacheable && m.present && m.ok && m.stats == stats {
+		return m
 	}
-	if !fresh && cacheable && m.present && m.ok && m.generation == startGeneration && m.stats == stats {
-		return m.plan, m.codex, m.codexMatchToken
+	if !fresh && cacheable && m.matches(stats, generation) {
+		return m
 	}
+
+	result := usageDetectMemo{present: true, generation: generation, stats: stats}
 	readJSON := func(index int, out any) bool {
-		if stats[index].missing {
+		if result.stats[index].missing {
 			return false
 		}
 		read := s.readFile
 		if read == nil {
 			read = os.ReadFile
 		}
-		raw, err := read(paths[index])
+		raw, err := read(result.stats[index].path)
 		if err != nil {
 			cacheable = false
 			return false
@@ -881,158 +887,76 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 		} `json:"claudeAiOauth"`
 	}
 	if readJSON(0, &claude) {
-		claudePlan = claude.OAuth.Plan
+		result.plan = claude.OAuth.Plan
 	} else if stats[0].missing {
-		if plan, err := wscred.ClaudeSlotPlan(filepath.Dir(paths[0])); err != nil {
-			cacheable = false
+		if !keychain {
+			// Never publish a file-only miss as a negative Keychain lookup.
+			if m.stats[0] == stats[0] {
+				result.plan = m.plan
+			}
+			if m.present && m.ok && m.stats[1] == stats[1] {
+				result.codex, result.codexMatchToken = m.codex, m.codexMatchToken
+				return result
+			}
 		} else {
-			claudePlan = plan
+			plan, err := wscred.ClaudeSlotPlan(filepath.Dir(stats[0].path))
+			if err != nil {
+				cacheable = false
+			}
+			result.plan = plan
+			// A login can appear while the Keychain command is blocked.
+			result.stats[1], err = usageCredentialStat(stats[1].path)
+			if err != nil {
+				cacheable = false
+			}
 		}
 	}
-	var codex struct {
-		Mode   string `json:"auth_mode"`
-		Tokens *struct {
-			Account string `json:"account_id"`
-		} `json:"tokens"`
-	}
+	var codex codexLoginInfo
 	if readJSON(1, &codex) {
-		codexLogin = codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
-		if codexLogin && codex.Tokens != nil {
-			codexMatchToken = wscred.AccountMatchToken(codex.Tokens.Account)
-		}
+		result.codex, result.codexMatchToken = codex.identity()
 	}
-	// Stat precedes read, so a replace in between memoizes newer content under
-	// an older stat and costs only one extra read next time.
+	result.ok = cacheable && (keychain || !stats[0].missing)
+	// Projections can warm file-backed credentials outside a probe. Never
+	// replace an owner's memo with a partial result, even after it finishes.
 	s.mu.Lock()
-	if (!fresh && startGeneration == s.detectGeneration) || (fresh && expectedGeneration == s.detectGeneration) {
-		s.detected = usageDetectMemo{
-			present:         true,
-			ok:              cacheable,
-			generation:      s.detectGeneration,
-			stats:           stats,
-			plan:            claudePlan,
-			codex:           codexLogin,
-			codexMatchToken: codexMatchToken,
-		}
+	if !s.closed && generation == s.detectGeneration && (fresh || (!probing && !s.probing && result.ok && s.detected == m)) {
+		s.detected = result
 	}
 	s.mu.Unlock()
-	return
-}
-func currentUsage(e planUsageEntry, now int64) planUsageEntry {
-	e.Windows = append([]planUsageWindow{}, e.Windows...)
-	live := e.Windows[:0]
-	for _, w := range e.Windows {
-		if validUsage(w.Percent) && (w.ResetsAt == 0 || w.ResetsAt > now) {
-			live = append(live, w)
-		}
-	}
-	e.Windows = live
-	if len(live) == 0 && e.Status == "" {
-		e.Status = "usage unavailable"
-	}
-	return e
+	return result
 }
 
-// entries lists the usage providers' current entries. Each provider labels its
+// entriesLocked lists the usage providers' current entries. Each provider labels its
 // entry with the persisted "harness" value its cache and history files and the
 // /usage answer have always carried: the Claude push provider "claude" and the
 // ChatGPT-account reader "codex" (agy labels its own in plan_usage_agy.go).
 // These are persisted names, not behavior branches (1881 survivor).
-func (s *planUsageStore) entries() []planUsageEntry {
-	plan, codex, codexMatch := s.detectWithCodexMatch()
-	werkID, hasOpenAI := s.openAIUsageIdentity()
-	var orConfigured, orRejected bool
-	var orMasked string
-	var orGen uint64
-	if orStore := s.openRouterStore(); orStore != nil {
-		orConfigured, orMasked, orRejected, orGen = orStore.OpenRouterUsageMeta()
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.nowTime().UnixMilli()
+func (s *planUsageStore) entriesLocked(creds planUsageCredentials, now int64) []planUsageEntry {
 	out := []planUsageEntry{}
-	if plan != "" || len(s.claude.Windows) > 0 {
+	if creds.plan != "" || len(s.claude.Windows) > 0 {
 		c := s.claude
 		c.Harness = "claude"
-		c.Plan = plan
+		c.Plan = creds.plan
 		out = append(out, currentUsage(c, now))
 	}
-	if matchesCodexAndWerkOpenAI(codex, codexMatch, werkID) {
+	werkID := creds.werkID
+	if matchesCodexAndWerkOpenAI(creds.codex, creds.codexMatch, werkID) {
 		out = append(out, s.unifiedCodexOpenAIEntryLocked(now, werkID))
 	} else {
-		if codex {
-			x := s.gpt
+		if creds.codex {
+			x := s.currentCodexUsageLocked(now)
 			x.Harness = "codex"
-			out = append(out, currentUsage(x, now))
+			out = append(out, x)
 		}
-		if hasOpenAI && werkID.Configured {
+		if werkID.Configured {
 			out = append(out, s.werkOpenAIEntryLocked(now, werkID))
 		}
 	}
 	out = append(out, s.agyEntriesLocked(now)...)
-	if orEntry, ok := s.openRouterEntryWithMetaLocked(orConfigured, orMasked, orRejected, orGen); ok {
+	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen); ok {
 		out = append(out, orEntry)
 	}
 	return out
-}
-
-func maxPlanReset(windows []planUsageWindow, now int64, minPercent float64) int64 {
-	var best int64
-	for _, w := range windows {
-		if w.ResetsAt <= now {
-			continue
-		}
-		if w.Disabled || w.Percent >= minPercent {
-			if w.ResetsAt > best {
-				best = w.ResetsAt
-			}
-		}
-	}
-	return best
-}
-
-// quotaResetAt returns a cached future quota reset timestamp (epoch ms) from
-// daemon memory for (backend, model), or 0 when unavailable. Zero disk/network I/O.
-func (s *planUsageStore) quotaResetAt(backend, model string) int64 {
-	return s.quotaResetAtForSlot(backend, "", model)
-}
-
-// quotaResetAtForSlot returns a cached future quota reset timestamp (epoch ms)
-// from daemon memory scoped to (backend, slotID, model), or 0 when unavailable
-// or healthy. An empty slotID queries the active slot. Zero disk/network I/O.
-func (s *planUsageStore) quotaResetAtForSlot(backend, slotID, model string) int64 {
-	if s == nil || backend == "" {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.nowTime().UnixMilli()
-	slot := strings.TrimSpace(slotID)
-	if slot != "" {
-		slot = wscred.NormalizeAccountSlotID(slot)
-	}
-	if at, ok := s.agyQuotaResetAtForSlotLocked(backend, slot, model, now); ok {
-		return at
-	}
-	if slot != "" {
-		active := s.activeSlotForHarnessLocked(backend)
-		if active == "" {
-			active = wscred.DefaultAccountSlotID
-		}
-		if slot != active {
-			if snap, ok := s.slotSnapshots[slotKey{harness: backend, slotID: slot}]; ok {
-				return maxPlanReset(snap.Windows, now, 100)
-			}
-			return 0
-		}
-	}
-	for _, entry := range []planUsageEntry{s.claude, s.gpt} {
-		if entry.Harness == backend {
-			return maxPlanReset(entry.Windows, now, 100)
-		}
-	}
-	return 0
 }
 
 // slotPreviews builds the in-memory ?history=1 slotPreviews map for every
@@ -1233,13 +1157,19 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		}
 		d.pruneClaudeUsagePushed(seen)
 	}
-	entries := d.planUsage.entries()
+	var snapshot telemetrySnapshot
+	if includeHistory {
+		snapshot = d.planUsage.telemetrySnapshot(0)
+	} else {
+		snapshot.entries = d.planUsage.entries()
+	}
+	entries := snapshot.entries
 	body := map[string]any{"entries": entries, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
 	if summaries := d.planUsage.codexResetSummaries(); len(summaries) > 0 {
 		body["codex_reset_credits"] = summaries
 	}
 	if includeHistory {
-		now := d.planUsage.nowTime().UnixMilli()
+		now := snapshot.now
 		body["history"] = d.planUsage.historyView(entries, now)
 		if codexHist, ok := d.planUsage.codexFiveHourHistoryView(entries, now); ok {
 			// Retained name check: the response member the dashboard page reads.
@@ -1252,7 +1182,7 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		if wh := d.planUsage.werkHistoryView(now); wh != nil {
 			body["werkHistory"] = wh
 		}
-		if tm := d.planUsage.tokenMatrixView(entries, now); tm != nil {
+		if tm := d.planUsage.tokenMatrixView(&snapshot, now); tm != nil {
 			body["tokenMatrix"] = tm
 		}
 	}

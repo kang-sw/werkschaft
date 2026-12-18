@@ -135,11 +135,31 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 		var commit ChildGCCommit
 		var finish func()
 		var dest string
-		if runtime[id].Known {
-			if planner == nil {
+		// A child in a closed lead group follows the archive's atomic group
+		// expiry path; cache GC must not detach one member independently.
+		parentID := runtime[id].Parent
+		if parentID == "" {
+			if rec, _, ok := parseRawRecordClock(records[id]); ok && rec.Parent != nil {
+				parentID = rec.Parent.ReplyID
+			}
+		}
+		if parentID != "" {
+			if lead, closed := a.closedLeadStatus(ctx, parentID); lead && closed {
 				continue
 			}
-			commit = planner.PrepareChildGC(ctx, id)
+		}
+		group, groupLead, groupIsChild, groupKnown := a.childMarkGroup(ctx, id, rows[id])
+		if !groupKnown || (groupIsChild && groupLead != "") || len(group) != 1 {
+			// Closed lead groups (including nested descendant seeds) and
+			// ambiguous group discovery expire only through the archive path.
+			continue
+		}
+		if runtime[id].Known {
+			if groupPlanner, ok := d.agents.(ChildGCGroupPlanner); ok {
+				commit = groupPlanner.PrepareChildGCGroup(ctx, []string{id})
+			} else if planner != nil {
+				commit = planner.PrepareChildGC(ctx, id)
+			}
 			if commit == nil {
 				continue
 			}
@@ -168,7 +188,22 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 			}
 			rec, agent := d.agentRecord(id)
 			row := rows[id]
-			if !r.Known && !indexed && !agent && len(records[id]) == 0 && absent[id] {
+			freshRows, rowErr := d.meta.CatalogGet(ctx, []string{id})
+			if rowErr != nil || len(freshRows) != 1 {
+				return false, false, rowErr
+			}
+			row = freshRows[id]
+			if group, groupLead, groupIsChild, groupKnown := a.childMarkGroup(ctx, id, row); !groupKnown || (groupIsChild && groupLead != "") || len(group) != 1 {
+				return false, false, nil
+			}
+			marked, markErr := d.meta.ExpiryMarked(ctx, []string{id})
+			if markErr != nil {
+				return false, false, markErr
+			}
+			if len(marked) > 0 {
+				return false, false, nil
+			}
+			if !r.Known && !indexed && !agent && len(records[id]) == 0 && !durable[id] && !sup[id] && absent[id] {
 				if _, e := os.Lstat(SessionDir(d.dir, id)); !os.IsNotExist(e) {
 					return false, false, nil
 				}
@@ -264,7 +299,7 @@ func (d *Daemon) childGCSession(id string) (s Session, found, certain bool) {
 }
 
 func childGCRuntimeProtected(r ArchiveRuntimeFacts) bool {
-	return r.Lead || r.Known && !r.Closed && !r.Retired || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.UnreadMail > 0 || r.PendingReports > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != ""
+	return r.Lead || r.Known && !r.Closed && !r.Retired || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.UnreadMail > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != ""
 }
 
 func childGCExpired(row wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {

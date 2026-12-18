@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
@@ -261,10 +263,11 @@ func TestWerkRigStudioLaunchSkillsWebSearchAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.send(st.ID, "create a clip")
-	eventually(t, "werk studio turn settled", func() bool {
-		rec := werkRecord(t, h, st.ID)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Message == "studio edit complete"
-	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, st.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "studio edit complete" {
+		t.Fatalf("werk studio turn wait = %+v, err=%v", res, err)
+	}
 	if escapeErr.Load() != nil || approvedCalls.Load() != 1 {
 		t.Fatalf("fs.write approval failed: calls=%d err=%v", approvedCalls.Load(), escapeErr.Load())
 	}

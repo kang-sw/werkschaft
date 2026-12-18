@@ -155,6 +155,12 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 	if problem := ticketFrontmatterFenceProblem(text); problem != "" {
 		addFinding("frontmatter-fence", problem)
 	}
+	fm := frontmatterFromText(text)
+	for _, spec := range blockedByEntries(fm["blocked-by"]) {
+		if _, ok := parseBlockedByEdge(spec); !ok {
+			addFinding("blocked-by", fmt.Sprintf("malformed blocked-by entry %q; expected <stem> or <stem>#<phaseN>", spec))
+		}
+	}
 
 	if status == "ready" {
 		// Soft: tickets.move and sage_gate cover the normal promotion, but a
@@ -167,7 +173,7 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 			addFinding("route-facts", err.Error())
 		}
 		designRequired, completenessRequired := sageReviewStageRequirement(stem)
-		design, completeness := effectiveSageReviewPostures(frontmatter(absPath))
+		design, completeness := effectiveSageReviewPostures(fm)
 		for _, problem := range readyPostureProblems(designRequired, design, completenessRequired, completeness) {
 			var err error
 			if problem.Blocked {
@@ -196,7 +202,6 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 	}
 
 	if status == ".done" || status == ".dropped" {
-		fm := frontmatter(absPath)
 		if problem := ticketCloseDateFieldProblem(fm, status); problem != "" {
 			addFinding("close-date-field", problem)
 		}

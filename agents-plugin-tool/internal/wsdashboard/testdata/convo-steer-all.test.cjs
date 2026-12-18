@@ -68,6 +68,7 @@ function createHarness(opts) {
     liveMode: options.liveMode !== false,
     $: (id) => (id === "convo-steer-all-btn" ? steerAllBtn : id === "r-convlive" ? convlive : null),
     doc: {
+      querySelector: () => ({ getAttribute: () => options.canSteer }),
       querySelectorAll(sel) {
         if (sel === "#r-convlive [data-steer]") return heldNodes.slice();
         return [];
@@ -188,8 +189,8 @@ function flushHarness() {
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
-    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
-    held: 0, heldButton: {}, doc: { querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
+    textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
+    held: 0, heldButton: {}, doc: { querySelector: () => null, querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset(fn) { resets.push(fn); },
     outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
@@ -219,6 +220,7 @@ function flushHarness() {
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   const messageCount = () => calls.filter(c => c.kind === "message").length;
   return { ctx, calls, messageCount, warnings, reset() { resets.forEach(fn => fn()); } };
@@ -272,8 +274,8 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
-    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
-    imgSeq: 0, txtSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
+    textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
+    imgSeq: 0, txtSeq: 0, binSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
     doc: { querySelector: () => null, querySelectorAll: () => [] },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset() {}, outboxUnrow() {}, outboxSync() {}, followConvo() {},
@@ -293,6 +295,7 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  function outboxAcked("), deliverySrc.indexOf("  function outboxFail(")), ctx);
 
@@ -442,6 +445,33 @@ test("empty flush is silent, steers held directly, and waits for client outbox",
   assert.deepEqual(calls, ["steer-all", "steer-all"]);
   assert.deepEqual(warnings, []);
 });
+test("routed flush skips steer-all without held, promotes un-pre-steered held once, and never double-promotes", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  ctx.composerFlush.routed = true;
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, []);
+
+  ctx.held = 1;
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.composerFlush.routed = true;
+  ctx.outbox[1].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all"]);
+
+  ctx.ctext.value = "draft";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["steer-all", "steer-all", { kind: "message", steer: true }]);
+  ctx.composerFlush.routed = true;
+  ctx.completeSend();
+  ctx.outbox[2].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all", "steer-all", { kind: "message", steer: true }]);
+});
 for (const cancel of ["reset", "rid", "failure", "paused"]) {
   test("flush cancels on " + cancel, () => {
     const { ctx, calls, reset } = flushHarness();
@@ -493,6 +523,7 @@ for (const outcome of ["saved", "abort", "switch", "exec"]) {
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
     const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow("))
       .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
     vm.runInContext(wrapper, ctx);
@@ -525,4 +556,18 @@ for (const locale of ["en", "ko"]) {
       assert.match(convoCss, /d-convo-steer-all-kbd[^}]*--wb-muted-fg/);
     });
   }
+}
+
+for (const canSteer of ["0", "1", undefined]) {
+  test("bulk visibility and admission honour capability=" + canSteer, () => {
+    const h = createHarness({canSteer});
+    h.setHeldButtons([{disabled: false}]);
+    h.api.syncSteerAll();
+    assert.equal(h.btn.hidden, canSteer === "0");
+    let accepted;
+    h.api.steerAllHeld(h.btn, ok => { accepted = ok; });
+    assert.equal(h.posts.length, canSteer === "0" ? 0 : 1);
+    if (canSteer === "0") assert.equal(accepted, false);
+    else { h.posts[0].done(true, {count: 0}); assert.equal(accepted, true); }
+  });
 }

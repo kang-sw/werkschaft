@@ -56,6 +56,102 @@ test('reads run before writes, in one frame', () => {
   assert.equal(tick(), 0, 'no frame left over');
 });
 
+test('scrollOnly runs after all reads and before ordinary writes only in the primary batch', () => {
+  const { api, window, tick, thrown } = load(), log = [];
+  const correction = key => ({ owner: 'board', key, gen: 1, scrollOnly: true });
+  api.wsWritePhase(() => log.push('rail'));
+  api.wsReadPhase(() => {
+    log.push('read');
+    api.wsWritePhase(() => log.push('second'), correction('second'));
+    api.wsWritePhase(() => log.push('board'));
+  });
+  api.wsReadPhase(() => log.push('last read'), correction('read'));
+  api.wsWritePhase(() => {
+    log.push(window.wsLayoutScheduler.phase());
+    api.wsWritePhase(() => log.push('next ordinary'));
+    api.wsWritePhase(() => log.push('next correction'), correction('next'));
+    api.wsLayoutFlush();
+  }, correction('first'));
+  api.wsPostWriteRead(() => {
+    log.push('post');
+    api.wsWritePhase(() => log.push('trailing ordinary'));
+    api.wsWritePhase(() => {
+      log.push('trailing correction');
+      api.wsWritePhase(() => log.push('from trailing'), correction('late'));
+    }, correction('trailing'));
+  });
+  tick();
+  assert.deepEqual(log, ['read', 'last read', 'write', 'second', 'rail', 'board',
+    'post', 'trailing ordinary', 'trailing correction']);
+  log.length = 0;
+  tick();
+  assert.deepEqual(log, ['next correction', 'from trailing', 'next ordinary']);
+  assert.equal(tick(), 0);
+  assert.deepEqual(thrown, []);
+});
+
+test('scrollOnly replacements join the new FIFO tail and keep position within the same group', () => {
+  const { api, tick } = load(), log = [];
+  const queue = (key, value, scrollOnly) =>
+    api.wsWritePhase(() => log.push(value), { owner: 'board', key, gen: 2, scrollOnly });
+  const ordinary = queue('a', 'old a', false);
+  const demoted = queue('b', 'old b', true);
+  const promoted = queue('c', 'old c', false);
+  const correction = queue('d', 'old d', true);
+  queue('e', 'ordinary peer', false);
+  queue('f', 'correction peer', true);
+  queue('b', 'now ordinary', false);
+  queue('c', 'now correction', true);
+  queue('a', 'ordinary', false);
+  queue('d', 'correction', true);
+  for (const old of [ordinary, demoted, promoted, correction]) old.cancel();
+  tick();
+  assert.deepEqual(log, ['correction', 'correction peer', 'now correction',
+    'ordinary', 'ordinary peer', 'now ordinary']);
+  assert.equal(tick(), 0);
+});
+
+test('scrollOnly changes to a draining batch defer both replacement directions', () => {
+  const { api, tick, thrown } = load(), log = [];
+  const job = (key, scrollOnly) => ({ owner: 'board', key, scrollOnly });
+  api.wsWritePhase(() => {
+    log.push('first');
+    api.wsWritePhase(() => log.push('ordinary'), job('a', false));
+    api.wsWritePhase(() => log.push('correction'), job('b', true));
+  }, job('first', true));
+  api.wsWritePhase(() => log.push('old correction'), job('a', true));
+  api.wsWritePhase(() => log.push('old ordinary'), job('b', false));
+  api.wsWritePhase(() => log.push('peer'));
+  tick();
+  assert.deepEqual(log, ['first', 'peer']);
+  tick();
+  assert.deepEqual(log, ['first', 'peer', 'correction', 'ordinary']);
+  assert.equal(tick(), 0);
+  assert.deepEqual(thrown, []);
+});
+
+test('scrollOnly honors ticket cancellation, owner teardown and generation fences', () => {
+  const { api, window, tick, thrown } = load(), log = [];
+  const job = { owner: 'board', key: 'hold', gen: 3, scrollOnly: true };
+  const queue = (name, overrides) => api.wsWritePhase(() => log.push(name), { ...job, ...overrides });
+  queue('cancelled ticket', { key: 'ticket' }).cancel();
+  queue('superseded', { owner: 'other' });
+  api.wsReadPhase(() => log.push('new read'), { ...job, owner: 'other', gen: 4 });
+  api.wsWritePhase(() => {
+    log.push('teardown');
+    window.wsLayoutScheduler.cancelOwner('board');
+  }, { ...job, owner: 'sibling' });
+  queue('cancelled owner');
+  assert.equal(queue('stale', { gen: 2 }).queued, false);
+  tick();
+  assert.deepEqual(log, ['new read', 'teardown']);
+  assert.equal(queue('revived').queued, false);
+  assert.equal(queue('fresh', { gen: 4 }).queued, true);
+  tick();
+  assert.deepEqual(log, ['new read', 'teardown', 'fresh']);
+  assert.deepEqual(thrown, []);
+});
+
 test('overlapping frame holds release independently and only once', () => {
   const {api,window,tick}=load(),log=[];
   api.wsReadPhase(()=>log.push('read'));
@@ -388,4 +484,24 @@ test('a newer accepted generation retires older work queued in every phase slot'
   tick();tick();
   assert.deepEqual(log.slice(4),['r4'],'a generation accepted mid-flush supersedes queued older writes');
   assert.equal(tick(),0);
+});
+
+test('pending() reports live queued work, the frame, holds and flushing without changing them', () => {
+  const { api, window, tick } = load(), s = window.wsLayoutScheduler;
+  const pending = () => JSON.parse(JSON.stringify(s.pending())); // VM-realm object
+  const idle = { reads: 0, writes: 0, postReads: 0, trailingWrites: 0, frame: false, holds: 0, flushing: false };
+  assert.deepEqual(pending(), idle);
+  const release = s.holdFrames();
+  const r = api.wsReadPhase(() => {});
+  api.wsWritePhase(() => {});
+  assert.deepEqual(pending(), { ...idle, reads: 1, writes: 1, holds: 1 }, 'a held queue schedules no frame');
+  r.cancel();
+  assert.equal(pending().reads, 0, 'a cancelled step is not pending work');
+  release();
+  assert.deepEqual(pending(), { ...idle, writes: 1, frame: true });
+  let inside;
+  api.wsReadPhase(() => { inside = s.pending(); });
+  tick();
+  assert.equal(inside.flushing, true, 'a reader sees the flush in progress');
+  assert.deepEqual(pending(), idle, 'one frame drains the queues');
 });

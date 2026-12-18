@@ -8,7 +8,8 @@ import (
 )
 
 func TestWhiteboardLogEmojiScopesAndRendering(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	tune := func(key, value, scope string) {
 		t.Helper()
 		args := map[string]any{"key": key, "value": value}

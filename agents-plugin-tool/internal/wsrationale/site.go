@@ -2,6 +2,7 @@ package wsrationale
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 )
 
 // siteChainCap bounds the `git log -L` chain length.
-const siteChainCap = 500
+var siteChainCap = 500
 
 // parsedSite is a resolved site address: a file path and a 1-based inclusive
 // line range.
@@ -89,6 +90,9 @@ func parseSiteRegex(ctx context.Context, runner wsgit.Runner, root, site string,
 
 	content, err := runner.RunGit(ctx, root, "show", "HEAD:"+path)
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return parsedSite{}, err
+		}
 		return parsedSite{}, fmt.Errorf("site path %q not found at HEAD", path)
 	}
 	lines := strings.Split(string(content), "\n")
@@ -129,17 +133,12 @@ func scanSiteChain(ctx context.Context, runner wsgit.Runner, root string, site p
 		"-n", strconv.Itoa(siteChainCap + 1),
 		lval,
 	}
-	out, err := runner.RunGit(ctx, root, args...)
+	commits, truncated, err = runCommitStream(ctx, runner, root, siteChainCap, args...)
 	if err != nil {
 		return nil, false, err
 	}
-	commits = parseCommitStream(out)
-	if len(commits) > siteChainCap {
-		commits = commits[:siteChainCap]
-		truncated = true
-	}
-	// -L does not carry --name-only; the tracked file is the one touched path
-	// every chain commit shares.
+	// -L has no --name-only output. Keep the tracked path for display and
+	// filtering. assembleProjected resolves ticket ownership independently.
 	for i := range commits {
 		commits[i].paths = []string{site.path}
 	}

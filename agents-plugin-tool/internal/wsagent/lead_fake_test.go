@@ -76,7 +76,7 @@ func (s *fakeStream) push(fn func()) {
 func (s *fakeStream) drain() {
 	sent := make(chan struct{})
 	s.push(func() { close(sent) })
-	wstestutil.WaitFor(s.t, 0, "fake holder stream to drain", func() (bool, string) {
+	wstestutil.Wait(s.t, "fake holder stream to drain", func() (bool, string) {
 		select {
 		case <-sent:
 			return true, "records delivered"
@@ -861,9 +861,16 @@ func (k *fakeLeadKeys) EnsureLead(_, key string) error {
 // fakeMail is a LeadMail a test delivers into. A drained message whose
 // sender relates to the session (Drain's relation) reads "(<relation>) "
 // before its text.
+type fakeParkedWatch struct {
+	changed func()
+	stopped bool
+	fired   bool
+}
+
 type fakeMail struct {
 	mu      sync.Mutex
 	watches map[string]func()
+	parked  map[string][]*fakeParkedWatch
 	queued  map[string][]ClaimedMail
 	stops   int
 	// drains counts Drain calls.
@@ -871,7 +878,11 @@ type fakeMail struct {
 }
 
 func newFakeMail() *fakeMail {
-	return &fakeMail{watches: map[string]func(){}, queued: map[string][]ClaimedMail{}}
+	return &fakeMail{
+		watches: map[string]func(){},
+		parked:  map[string][]*fakeParkedWatch{},
+		queued:  map[string][]ClaimedMail{},
+	}
 }
 
 func (m *fakeMail) Watch(_, key string, changed func()) func() {
@@ -883,6 +894,75 @@ func (m *fakeMail) Watch(_, key string, changed func()) func() {
 		defer m.mu.Unlock()
 		m.stops++
 		delete(m.watches, key)
+	}
+}
+
+func (m *fakeMail) registerParked(key string, changed func(), extraPending bool) (*fakeParkedWatch, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if extraPending || len(m.queued[key]) > 0 {
+		return nil, true
+	}
+	if m.parked == nil {
+		m.parked = map[string][]*fakeParkedWatch{}
+	}
+	w := &fakeParkedWatch{changed: changed}
+	m.parked[key] = append(m.parked[key], w)
+	return w, false
+}
+
+func (m *fakeMail) stopParked(key string, w *fakeParkedWatch) {
+	if w == nil {
+		return
+	}
+	m.mu.Lock()
+	w.stopped = true
+	list := m.parked[key]
+	for i, item := range list {
+		if item == w {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(m.parked, key)
+	} else {
+		m.parked[key] = list
+	}
+	m.mu.Unlock()
+}
+
+func (m *fakeMail) takeParkedLocked(key string) []func() {
+	list := m.parked[key]
+	if len(list) == 0 {
+		return nil
+	}
+	delete(m.parked, key)
+	var out []func()
+	for _, w := range list {
+		if w.stopped || w.fired || w.changed == nil {
+			continue
+		}
+		w.fired = true
+		out = append(out, w.changed)
+	}
+	return out
+}
+
+// WatchParked implements ParkedMailWatcher per runner_park.go: it tracks parked
+// watches separately from resident Watch, fires once immediately outside locks
+// if key already holds mail, fires once outside locks on delivery, and honors
+// stop without affecting resident watch or stop counts.
+func (m *fakeMail) WatchParked(_, key string, changed func()) func() {
+	w, fireNow := m.registerParked(key, changed, false)
+	if fireNow {
+		if changed != nil {
+			changed()
+		}
+		return func() {}
+	}
+	return func() {
+		m.stopParked(key, w)
 	}
 }
 
@@ -906,12 +986,19 @@ func (m *fakeMail) Drain(_, key string, relation func(string) string) ([]Claimed
 // Return puts claimed mail back at the head of key's mailbox.
 func (m *fakeMail) Return(_, key string, texts []string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	back := make([]ClaimedMail, 0, len(texts))
 	for _, text := range texts {
 		back = append(back, ClaimedMail{Text: text})
 	}
 	m.queued[key] = append(back, m.queued[key]...)
+	var parked []func()
+	if len(m.queued[key]) > 0 {
+		parked = m.takeParkedLocked(key)
+	}
+	m.mu.Unlock()
+	for _, fn := range parked {
+		fn()
+	}
 	return nil
 }
 
@@ -953,9 +1040,13 @@ func (m *fakeMail) deliverFrom(key, sender, text string) {
 	m.mu.Lock()
 	m.queued[key] = append(m.queued[key], ClaimedMail{Text: text, Sender: sender})
 	changed := m.watches[key]
+	parked := m.takeParkedLocked(key)
 	m.mu.Unlock()
 	if changed != nil {
 		changed()
+	}
+	for _, fn := range parked {
+		fn()
 	}
 }
 
@@ -965,9 +1056,16 @@ func (m *fakeMail) deliverBatch(key string, mail ...ClaimedMail) {
 	m.mu.Lock()
 	m.queued[key] = append(m.queued[key], mail...)
 	changed := m.watches[key]
+	var parked []func()
+	if len(m.queued[key]) > 0 {
+		parked = m.takeParkedLocked(key)
+	}
 	m.mu.Unlock()
 	if changed != nil {
 		changed()
+	}
+	for _, fn := range parked {
+		fn()
 	}
 }
 
@@ -1011,6 +1109,86 @@ func (m *peekingMail) peekCount(key string) int {
 	m.peekMu.Lock()
 	defer m.peekMu.Unlock()
 	return m.peeks[key]
+}
+
+func TestFakeMailWatchParked(t *testing.T) {
+	t.Parallel()
+	var _ ParkedMailWatcher = newFakeMail()
+	var _ ParkedMailWatcher = newPeekingMail()
+
+	t.Run("queued_on_registration_fires_once_outside_lock", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMail()
+		m.deliver("k1", "already queued")
+		var calls int
+		var drained []ClaimedMail
+		stop := m.WatchParked("", "k1", func() {
+			calls++
+			var err error
+			drained, err = m.Drain("", "k1", nil)
+			if err != nil {
+				t.Fatalf("Drain inside WatchParked: %v", err)
+			}
+		})
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1", calls)
+		}
+		if len(drained) != 1 || drained[0].Text != "already queued" {
+			t.Fatalf("drained = %+v, want already queued", drained)
+		}
+		if m.watched("k1") {
+			t.Fatal("WatchParked marked resident watched true")
+		}
+		stop()
+		if m.stopped() != 0 {
+			t.Fatalf("stopped = %d, want 0", m.stopped())
+		}
+		m.deliver("k1", "later")
+		if calls != 1 {
+			t.Fatalf("calls after later delivery = %d, want 1", calls)
+		}
+	})
+
+	t.Run("separate_from_resident_watch_and_honors_once_and_stop", func(t *testing.T) {
+		t.Parallel()
+		pm := newPeekingMail()
+		var residentCalls, parkedCalls int
+		stopResident := pm.Watch("", "k1", func() { residentCalls++ })
+		if !pm.watched("k1") {
+			t.Fatal("resident Watch not recorded")
+		}
+		stopParked := pm.WatchParked("", "k1", func() {
+			parkedCalls++
+			// Lock must be released before parked callback runs.
+			_ = pm.waiting("k1")
+		})
+		if parkedCalls != 0 {
+			t.Fatalf("parkedCalls before delivery = %d, want 0", parkedCalls)
+		}
+		stopResident()
+		if pm.watched("k1") || pm.stopped() != 1 {
+			t.Fatalf("resident watch state after stop: watched=%v stops=%d", pm.watched("k1"), pm.stopped())
+		}
+		pm.deliverFrom("k1", "child", "one")
+		pm.deliverBatch("k1", ClaimedMail{Text: "two"})
+		if parkedCalls != 1 || residentCalls != 0 {
+			t.Fatalf("parkedCalls=%d residentCalls=%d, want 1 and 0", parkedCalls, residentCalls)
+		}
+		stopParked()
+		stopParked()
+		if pm.stopped() != 1 {
+			t.Fatalf("parked stop incremented resident stops: %d", pm.stopped())
+		}
+
+		// Stopped before delivery never fires.
+		var stoppedCalls int
+		stopBefore := pm.WatchParked("", "k2", func() { stoppedCalls++ })
+		stopBefore()
+		pm.deliver("k2", "after stop")
+		if stoppedCalls != 0 {
+			t.Fatalf("stoppedCalls = %d, want 0", stoppedCalls)
+		}
+	})
 }
 
 // logBuffer is a daemon log several goroutines write.
@@ -1288,7 +1466,7 @@ func (h *leadHarness) quiesce(id string) {
 func (h *leadHarness) holder(id string) string {
 	h.t.Helper()
 	var holder string
-	wstestutil.WaitFor(h.t, 15*time.Second, "a process under a holder", func() (bool, string) {
+	wstestutil.Wait(h.t, "a process under a holder", func() (bool, string) {
 		rec, err := h.readRecord(id)
 		holder = rec.HolderID
 		lastError := ""

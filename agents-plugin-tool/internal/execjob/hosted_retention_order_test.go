@@ -57,19 +57,19 @@ func TestHostedRetentionAccountsEveryRowField(t *testing.T) {
 	}
 }
 
-// A deliberately simple quadratic reference checks that owner selection keeps
-// the established share/age ordering, including its switch to the hard budget.
+// A quadratic reference ranks owners above the eligible floor by total
+// share, then falls back to the globally oldest eligible job.
 func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 	for _, mode := range []string{"ordinary", "bytes", "count"} {
 		t.Run(mode, func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
 			fx.h.opts.MinOwnerRetained = 2
-			fx.h.opts.HistoryTTL = 100 * 365 * 24 * time.Hour
+			fx.h.opts.Now = func() time.Time { return time.Unix(100, 0) }
 			fx.h.opts.MaxHistoryJobs = 21
 			for owner, count := range []int{3, 9, 17, 25, 40} {
 				for i := 0; i < count; i++ {
 					id := fmt.Sprintf("%d-%02d", owner, i)
-					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob("")}
+					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob(id)}
 					if i == 0 {
 						j.row.Notice = NoticePending
 					}
@@ -106,6 +106,9 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 				if a.row.EndedAt != b.row.EndedAt {
 					return a.row.EndedAt < b.row.EndedAt
 				}
+				if a.endSeq != b.endSeq {
+					return a.endSeq < b.endSeq
+				}
 				if a.row.StartedAt != b.row.StartedAt {
 					return a.row.StartedAt < b.row.StartedAt
 				}
@@ -113,22 +116,21 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 			}
 			var want []string
 			for len(candidates) > 0 && (used > fx.h.opts.MaxResidentBytes || finished > fx.h.opts.MaxHistoryJobs) {
-				choose := func(protect bool) int {
-					victim := -1
-					for i, j := range candidates {
-						if protect && eligible[j.row.Owner] <= fx.h.opts.MinOwnerRetained {
-							continue
-						}
-						if victim < 0 || shares[j.row.Owner] > shares[candidates[victim].row.Owner] ||
-							(shares[j.row.Owner] == shares[candidates[victim].row.Owner] && older(j, candidates[victim])) {
-							victim = i
-						}
+				victim, oldest := -1, 0
+				for i, j := range candidates {
+					if older(j, candidates[oldest]) {
+						oldest = i
 					}
-					return victim
+					if eligible[j.row.Owner] <= fx.h.opts.MinOwnerRetained {
+						continue
+					}
+					if victim < 0 || shares[j.row.Owner] > shares[candidates[victim].row.Owner] ||
+						(shares[j.row.Owner] == shares[candidates[victim].row.Owner] && older(j, candidates[victim])) {
+						victim = i
+					}
 				}
-				victim := choose(true)
 				if victim < 0 {
-					victim = choose(false)
+					victim = oldest
 				}
 				old := candidates[victim]
 				want = append(want, old.row.ID)
@@ -139,9 +141,14 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 				candidates = append(candidates[:victim], candidates[victim+1:]...)
 			}
 			fx.h.pruneBeforeAdmit()
-			if !slices.Equal(fx.store.deleted, want) {
-				t.Fatalf("eviction order\ngot: %v\nwant: %v", fx.store.deleted, want)
+			got := fx.store.deleted
+			for len(got) > 0 && len(want) > 0 && got[0] == want[0] {
+				got, want = got[1:], want[1:]
 			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("evictions after %d matches: got %v, want %v", len(fx.store.deleted)-len(got), got, want)
+			}
+			assertRetentionIndex(t, fx.h)
 		})
 	}
 }

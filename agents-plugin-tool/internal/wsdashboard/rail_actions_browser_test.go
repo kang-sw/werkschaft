@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestRailActionsBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE")
-	}
+	wstestutil.RequirePlaywright(t)
 	var css string
 	for _, name := range []string{"dashboard.css", "dashboard-rail.css", "dashboard-rail-overlays.css", "dashboard-rail-popovers.css", "dashboard-rail-leads.css"} {
 		b, err := os.ReadFile("assets/" + name)

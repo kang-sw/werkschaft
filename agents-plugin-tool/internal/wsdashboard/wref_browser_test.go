@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -25,9 +26,7 @@ func TestWrefProductionBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("isolated browser fixture")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to cached Playwright")
-	}
+	wstestutil.RequirePlaywright(t)
 	artifacts := os.Getenv("WS_WREF_ARTIFACTS")
 	if artifacts == "" {
 		artifacts = t.TempDir()

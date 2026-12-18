@@ -232,7 +232,7 @@ func TestWorkspaceAdmissionSweepAndZeroIOReads(t *testing.T) {
 	if len(view.Workspaces) != 0 || len(view.RejectedWorkspaces) != 3 || view.RejectedWorkspaces[0].Path == "" {
 		t.Fatalf("railView after file delete = %+v", view)
 	}
-	if stamp, _ := d.railSource(pages, "en", "").stamp(refreshInputs{}); !strings.HasSuffix(stamp, "/"+strconvUint(s.generation())) {
+	if stamp, _ := d.railSource(pages, "en", "").stamp(refreshInputs{}); !strings.Contains(stamp+"/", "/"+strconvUint(s.generation())+"/") {
 		t.Fatalf("stamp %q does not include admission gen %d", stamp, s.generation())
 	}
 

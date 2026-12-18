@@ -333,6 +333,7 @@ var wsSettingsChoiceLabels = {
     if (!message) return;
     switch (message.wsShell) {
       case "sync": syncShell(); break;
+      case "badge-style": document.documentElement.dataset.hbStyle = message.badgeStyle; break;
       case "companion-gate": if (message.active) publishCompanionContext(); break;
       case "theme":
         document.documentElement.dataset.theme = message.theme === "light" ? "light" : "dark";
@@ -598,6 +599,10 @@ var wsSettingsChoiceLabels = {
   appearancePanel = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.create === "function"
     ? window.WsSettingsAppearance.create({
       el, button, append, tr, view,
+      setBadgeStyle: function (value) {
+        window.WsBadgeStyle.save(value);
+        send("badge-style", {badgeStyle: value});
+      },
       getSnapshot: function () { return snapshot; },
       getScope: function () { return scope; },
       getSelection: function () { return selection; },

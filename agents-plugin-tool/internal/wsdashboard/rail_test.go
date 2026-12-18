@@ -432,6 +432,23 @@ func TestRailRowApproval(t *testing.T) {
 	}
 }
 
+func TestRailRowApprovalKeepsRawAliasedNameInTitle(t *testing.T) {
+	const name = "mcp_ws_e9b3c778_do"
+	now := testNow
+	hosted := liveSession("h", "/p", now)
+	hosted.Hosted = true
+	snap := liveSnap(now, wslive.Lead{Activity: wslive.Activity{
+		Phase: wslive.PhasePermission, Permission: &wslive.Permission{ToolName: name},
+	}})
+	row := railRow(railInput{Session: hosted, Snapshot: snap}, true, now)
+	html := renderNamed(t, "rrow", row)
+	_, rest, found := strings.Cut(html, `<span class="chip perm" title="awaiting approval: `+name+`">`)
+	chip, _, closed := strings.Cut(rest, "</span>")
+	if !found || !closed || !strings.HasSuffix(chip, ">approve") {
+		t.Fatalf("expected approval chip with raw tool title and approve label in %s", html)
+	}
+}
+
 // TestRailRowMailboxRef pins a rail row's copy tag: the head's builder fed
 // from the rail view, never a per-row git read. A session in a listed
 // worktree copies the very tag its head's name copies (root only when it is

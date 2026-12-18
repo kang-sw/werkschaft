@@ -12,6 +12,22 @@ import (
 
 const whiteboardExploreAsyncNote = "The report arrives as a message. Do not call sleep or poll; end your turn immediately so the daemon puts this session to sleep and wakes it when the report arrives."
 
+// Hosted workers receive the shared runner as a record reader. Use this
+// narrow extension only for a verified executor, never for agent.* calls.
+type boardExplorerSpawner interface {
+	AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error)
+}
+
+type boardSidecarExplorerRunner interface {
+	boardExplorerSpawner
+	BoardSidecarExplorerCaller(boardKey, childKey string) (wsagent.AgentCaller, error)
+}
+
+func (s *Server) sidecarExplorerRunner() boardSidecarExplorerRunner {
+	runner, _ := s.agentRecordReader().(boardSidecarExplorerRunner)
+	return runner
+}
+
 type whiteboardExploreResult struct {
 	Status  string `json:"status"`
 	AgentID string `json:"agent_id"`
@@ -29,11 +45,30 @@ func (s *Server) handleWhiteboardExplore(ctx context.Context, id json.RawMessage
 		return fail(err)
 	}
 	entry, found := s.lookupSession(key)
-	if !found || !entry.isTopLevelLead() {
-		return fail(fmt.Errorf("requires a top-level lead session key"))
-	}
-	if s.agents == nil || s.workerForwards() {
-		return fail(fmt.Errorf("requires the daemon's in-process agent runner"))
+	var runner boardExplorerSpawner
+	var caller wsagent.AgentCaller
+	boardKey := key
+	switch {
+	case found && entry.isTopLevelLead():
+		if s.agents == nil || s.workerForwards() {
+			return fail(fmt.Errorf("requires the daemon's in-process agent runner"))
+		}
+		runner = s.agents
+		caller = wsagent.LeadCaller(s.mailboxReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
+		caller.VerifiedBackend = s.agentAdmissionBackend()
+		caller.PolicyKey = key
+	default:
+		sidecar, ok := s.boardSidecarFor(key, entry)
+		host := s.sidecarExplorerRunner()
+		if !ok || !s.boardSidecarCaller(key) || host == nil {
+			return fail(fmt.Errorf("requires a top-level lead or its whiteboard executor"))
+		}
+		boardKey = sidecar.boardKey
+		runner = host
+		caller, err = host.BoardSidecarExplorerCaller(boardKey, key)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	prompt, err := stringArg(whiteboardExploreTool, "prompt", args)
 	if err != nil {
@@ -80,21 +115,18 @@ func (s *Server) handleWhiteboardExplore(ctx context.Context, id json.RawMessage
 		return fail(err)
 	}
 	owned := wsagent.NewOwnedTurn(async)
-	caller := wsagent.LeadCaller(s.mailboxReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
-	caller.VerifiedBackend = s.agentAdmissionBackend()
-	caller.PolicyKey = key
 	// Bind is synchronous with admission, before the child key is handed out.
 	// Latch cancellation there on a marker failure, including before the runner
 	// binds its close hook, so even an immediate settle cannot send a report.
 	var bindErr error
 	render := func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
-		inner, err := s.renderAgentPlaybookForExplorer(caller, ref, resolve, true)
+		inner, err := s.renderInlinePlaybook(caller, ref, resolve, whiteboardExplorePlaybook)
 		if err != nil {
 			return wsagent.AgentPlaybook{}, err
 		}
 		bind := inner.Bind
 		inner.Bind = func(childKey string) string {
-			if err := s.sessions.writeBoardExplorerMarker(childKey, key); err != nil {
+			if err := s.sessions.writeBoardExplorerMarker(childKey, boardKey); err != nil {
 				bindErr = err
 				owned.Cancel()
 				return ""
@@ -103,7 +135,7 @@ func (s *Server) handleWhiteboardExplore(ctx context.Context, id json.RawMessage
 		}
 		return inner, nil
 	}
-	spawn, err := s.agents.AgentSpawnPlaybook(caller, wsagent.AgentPlaybookSpawnRequest{
+	spawn, err := runner.AgentSpawnPlaybook(caller, wsagent.AgentPlaybookSpawnRequest{
 		Playbook: whiteboardExplorePlaybook, Prompt: prompt, Authority: "read-only",
 		Label: whiteboardExplorePlaybook, Owned: owned,
 	}, render)

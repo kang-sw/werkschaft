@@ -3,9 +3,10 @@
 package wsdashboard
 
 import (
-	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestTrackerProjectionFrontend(t *testing.T) {
@@ -29,9 +30,7 @@ func TestTrackerProjectionBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("WS_PLAYWRIGHT_MODULE not set")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

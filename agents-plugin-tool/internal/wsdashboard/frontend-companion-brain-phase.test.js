@@ -353,6 +353,7 @@ function loadMessengerBridge({ fetchImpl } = {}) {
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readAsset("dashboard-companion-messenger-md.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-resize.js"), ctx);
+  require("./testdata/appearance-bootstrap.cjs")(win);
   vm.runInContext(readAsset("dashboard-companion-messenger-control.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger.js"), ctx);
 
@@ -895,6 +896,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
     shCompanionHostStop() {},
     persistForWindowClose: () => true,
     frontendDumpMenuMount() {},
+    traceMenuMount() {},
     syncSpinnerPhases() {},
     compact: false,
     shHidden: false,
@@ -933,7 +935,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   // dashboard-stream.js + dashboard-lifecycle.js live inside one IIFE in dashboard.js.
-  vm.runInContext("(function () {\n" + readAsset("dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);
+  vm.runInContext("(function () {\n" + readAsset("dashboard-stream-input.js") + "\n" + readAsset("dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);
 
   assert.ok(wsInstance && typeof wsInstance.onmessage === "function", "shell WebSocket must attach onmessage");
   assert.deepEqual(installOrder, ["listener", "websocket"], "lifecycle must register ws-companion-brain-state listener before stream connects");

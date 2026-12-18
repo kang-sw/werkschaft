@@ -118,9 +118,9 @@
       if (banner) {
         note.textContent = t(busy ? "js.shader_pack.overlay.reloading"
           : banner === "slow-frames" ? "js.shader_pack.overlay.quarantine_slow" : "js.shader_pack.overlay.quarantine_context");
-        button.disabled = busy;
-        button.setAttribute("aria-busy", busy ? "true" : "false");
       }
+      button.disabled = busy;
+      button.setAttribute("aria-busy", busy ? "true" : "false");
       root.hidden = !showErrors && !banner;
     }
 
@@ -171,7 +171,9 @@
           return;
         }
         if (!matches(event.id)) return;
-        if (event.type === "committed") {
+        if (event.type === "reload-no-source") {
+          busy = false; banner = null;
+        } else if (event.type === "committed") {
           issues = []; issueRev = null; hidden = false; busy = false;
           if (banner && !stillQuarantined()) banner = null;
         } else if (event.type === "error") {

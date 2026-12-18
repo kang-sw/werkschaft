@@ -32,7 +32,7 @@ type offActorAuditWindow struct {
 func (w *offActorAuditWindow) CurrentWindow(ctx context.Context, _ string, lim wsauditstore.WindowReadLimits) (wsauditstore.CompactionWindow, error) {
 	prior := w.prior
 	switch {
-	case lim.Kinds != nil:
+	case lim.MaxRecords == compactionToolEvidenceLimits().MaxRecords:
 		return wsauditstore.CompactionWindow{Available: true, Compaction: &prior}, nil
 	case lim.MaxRecords == 1:
 		newest := w.captured[len(w.captured)-1]
@@ -73,9 +73,10 @@ func TestRotationEvidenceFullWindowReadRunsOffActor(t *testing.T) {
 		prior: wsaudit.Envelope{ID: "cut-prev", Seq: 10, Kind: wsaudit.KindCompaction, At: at, Out: "prior cut output"},
 		captured: []wsaudit.Envelope{
 			{ID: "e11", Seq: 11, Kind: wsaudit.KindAssistantText, At: at.Add(time.Second), Out: "captured assistant body"},
-			{ID: "e12", Seq: 12, Kind: wsaudit.KindHook, At: at.Add(2 * time.Second), Out: big},
+			{ID: "e12", Seq: 12, Kind: wsaudit.KindToolResult, At: at.Add(2 * time.Second), Out: big},
+			{ID: "e13", Seq: 13, Kind: wsaudit.KindHook, At: at.Add(3 * time.Second), Out: "hidden hook"},
 		},
-		late:     wsaudit.Envelope{ID: "e13", Seq: 13, Kind: wsaudit.KindAssistantText, At: at.Add(3 * time.Second), Out: "LATE-AFTER-CAPTURE"},
+		late:     wsaudit.Envelope{ID: "e14", Seq: 14, Kind: wsaudit.KindAssistantText, At: at.Add(4 * time.Second), Out: "LATE-AFTER-CAPTURE"},
 		slowRead: 3 * compactionCaptureDrainBudget,
 		fullRead: make(chan struct{}),
 		release:  make(chan struct{}),
@@ -118,6 +119,9 @@ func TestRotationEvidenceFullWindowReadRunsOffActor(t *testing.T) {
 			t.Fatalf("summarizer span missing %.40q", want)
 		}
 	}
+	if strings.Contains(stream, "hidden hook") {
+		t.Fatal("hook reached the summarizer")
+	}
 	if strings.Contains(stream, "LATE-AFTER-CAPTURE") {
 		t.Fatal("event past the capture boundary reached the summarizer")
 	}
@@ -127,9 +131,10 @@ func TestRotationEvidenceFullWindowReadRunsOffActor(t *testing.T) {
 	window.mu.Lock()
 	limits := append([]wsauditstore.WindowReadLimits(nil), window.fullLimits...)
 	window.mu.Unlock()
-	if len(limits) != 1 || limits[0].MaxBytes != compactionAuditReadBudget || limits[0].MaxRecords != 0 || limits[0].Kinds != nil {
+	if len(limits) != 1 {
 		t.Fatalf("full-window reads: %+v", limits)
 	}
+	assertRotationAuditLimits(t, limits[0])
 }
 
 // A non-interrupt stopProcess during a retired summary (a cleanup path that

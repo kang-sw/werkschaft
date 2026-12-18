@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -23,7 +22,7 @@ import (
 // are drained, and before TempDir removes their descriptors and sockets.
 func cleanupMetaHolders(t *testing.T, dir string) {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir})
 	if err != nil {
@@ -84,7 +83,7 @@ func TestMetaCutoverFakeClaudeGateStopsOnEOF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 5*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claude)
 	cmd.Env = env

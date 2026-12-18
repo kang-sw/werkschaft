@@ -363,6 +363,35 @@ func TestTranscriptSearchLimitClamp(t *testing.T) {
 	}
 }
 
+// Transcript reads retain the original scrubbed JSON even for records
+// excluded from compaction. Byte offsets in continuation cursors depend on it.
+func TestTranscriptReadPreservesHiddenAuditRecords(t *testing.T) {
+	const self = "selflead03"
+	const secret = "private-session-key"
+	d, fa := newTranscriptDaemon(t, map[string]AgentRecordSnapshot{self: {ReplyID: self, Lead: true}})
+	fa.set(self, wsauditstore.View{InventoryRevision: 1, Events: []wsaudit.Envelope{
+		{ID: "h", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindHook, Subkind: "started", Raw: "hook", Meta: map[string]any{"detail": secret}},
+		{ID: "s", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindSystem, Subkind: "status", Raw: "wire"},
+		{ID: "do/c", Seq: 3, At: time.Unix(3, 0), Kind: wsaudit.KindToolCall, Subkind: "read", In: "args", Meta: map[string]any{"parent_tool": "do"}},
+		{ID: "do/r", Seq: 4, At: time.Unix(4, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: "preview", Meta: map[string]any{"parent_tool": "do"}},
+	}})
+	want := []string{
+		`{"type":"hook","id":"h","seq":1,"at":"1970-01-01T00:00:01Z","subkind":"started","raw":"hook","redacted":true,"meta":{"detail":"***"}}`,
+		`{"type":"system","id":"s","seq":2,"at":"1970-01-01T00:00:02Z","subkind":"status","raw":"wire"}`,
+		`{"type":"tool_call","id":"do/c","seq":3,"at":"1970-01-01T00:00:03Z","parent_tool":"do","tool":"read","args":"args"}`,
+		`{"type":"tool_result","id":"do/r","seq":4,"at":"1970-01-01T00:00:04Z","parent_tool":"do","tool":"read","status":"ok","body":"preview","body_bytes":7}`,
+	}
+	resp, err := d.TranscriptRead(context.Background(), TranscriptReadRequest{CallerReplyID: self, CallerWSKey: secret, Source: TranscriptSourceAudit})
+	if err != nil || len(resp.Records) != len(want) {
+		t.Fatalf("audit records = %+v, error = %v", resp, err)
+	}
+	for i, rec := range resp.Records {
+		if rec.Text != want[i] || rec.Bytes != len(want[i]) {
+			t.Errorf("record %d = %q (%d bytes), want %q", i, rec.Text, rec.Bytes, want[i])
+		}
+	}
+}
+
 // (c) max_bytes budget with in-record continuation through next_cursor.
 func TestTranscriptReadByteBudgetContinuation(t *testing.T) {
 	ctx := context.Background()

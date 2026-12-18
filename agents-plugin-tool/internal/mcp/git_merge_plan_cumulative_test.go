@@ -11,6 +11,8 @@ import (
 )
 
 func TestGitMergePlanCumulativeConflictAndReadmission(t *testing.T) {
+	t.Parallel()
+
 	// The first branch introduces binary merging. The next two edit
 	// different lines, so their pair preview against the original target
 	// is clean, yet the third branch conflicts against the accumulated tree.
@@ -59,6 +61,8 @@ func TestGitMergePlanCumulativeConflictAndReadmission(t *testing.T) {
 }
 
 func TestGitMergePlanPairwiseExclusionThatMergesAfterWave(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{".gitattributes": "", "file": "base\n"})
 	f.branch("a", map[string]string{".gitattributes": "file merge=union\n", "file": "from a\n"})
 	f.branch("b", map[string]string{"file": "from b\n", "extra1": "one", "extra2": "two"})
@@ -81,6 +85,8 @@ func TestGitMergePlanPairwiseExclusionThatMergesAfterWave(t *testing.T) {
 }
 
 func TestGitMergePlanIgnoresStatusDirectoryRenames(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{"ready/one": "old\n", "ready/two": "old\n"})
 	f.git("switch", "-qc", "close", f.base)
 	f.git("mv", "ready", "done")

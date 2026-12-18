@@ -7,12 +7,31 @@ import "strings"
 // inert when storing Markdown. It reuses the original tokenizer and strips
 // exactly the same boundary newlines. Only ordered leaf commands have Source.
 func LiteralBodyOpenings(c Command) ([]int, bool) {
+	return bodyOpenings(c, false)
+}
+
+// EntityBodyOpenings returns decoded-body byte offsets of '<' characters
+// originating in XML entities only, excluding raw segments and CDATA.
+// It uses the same replay as LiteralBodyOpenings and works with leaf commands
+// or synthetic commands built from container fields (e.g. wb:new).
+func EntityBodyOpenings(c Command) ([]int, bool) {
+	return bodyOpenings(c, true)
+}
+
+func bodyOpenings(c Command, entityOnly bool) ([]int, bool) {
 	if !strings.HasPrefix(c.Source, "<") {
 		return nil, false
 	}
 	var openings []int
 	prefix, _, _ := strings.Cut(c.Tag, ":")
-	t := tokenizer{s: c.Source, p: &Problems{}, raw: newRawTags(prefix + ":"), literalCode: true, literalOpenings: &openings}
+	t := tokenizer{
+		s:                  c.Source,
+		p:                  &Problems{},
+		raw:                newRawTags(prefix + ":"),
+		literalCode:        true,
+		literalOpenings:    &openings,
+		entityOpeningsOnly: entityOnly,
+	}
 	tag, ok := t.readOpen()
 	if !ok || tag.name != c.Tag {
 		return nil, false
@@ -56,7 +75,7 @@ func collectEntityOpenings(s string, offset int, out *[]int) {
 // raw segment at either edge keeps its own newlines. It returns the decoded
 // body and the same body with no entity decoded; the two are one string
 // when decoding changed nothing.
-func joinBodyWithOpenings(segs []bodySegment, openings *[]int) (string, string) {
+func joinBodyWithOpenings(segs []bodySegment, openings *[]int, entityOnly bool) (string, string) {
 	for i := range segs {
 		if segs[i].text != "" || segs[i].raw {
 			if !segs[i].raw {
@@ -91,7 +110,7 @@ func joinBodyWithOpenings(segs []bodySegment, openings *[]int) (string, string) 
 			changed = changed || decoded != seg.text
 			b.WriteString(decoded)
 		} else {
-			if openings != nil {
+			if openings != nil && !entityOnly {
 				for i := range seg.text {
 					if seg.text[i] == '<' {
 						*openings = append(*openings, b.Len()+i)

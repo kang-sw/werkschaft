@@ -13,6 +13,13 @@ func (r *Runner) PrepareChildGC(ctx context.Context, id string) wsdashboard.Chil
 	return r.prepareChildGC(ctx, id, nil)
 }
 
+// PrepareChildGCGroup binds all child renames to one runner generation check.
+func (r *Runner) PrepareChildGCGroup(ctx context.Context, ids []string) wsdashboard.ChildGCCommit {
+	return r.prepareChildGCGroup(ctx, ids, nil)
+}
+
+var _ wsdashboard.ChildGCGroupPlanner = (*Runner)(nil)
+
 // childGCRecordLocked reads only routing and end-state fields for the walk.
 func (r *Runner) childGCRecordLocked(id string) (Record, bool) {
 	if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.expiring[id] != nil {
@@ -29,6 +36,22 @@ func (r *Runner) childGCRecordLocked(id string) (Record, bool) {
 
 // step runs outside mu at chunk boundaries; tests use it as a causal barrier.
 func (r *Runner) prepareChildGC(ctx context.Context, id string, step func()) wsdashboard.ChildGCCommit {
+	return r.prepareChildGCGroup(ctx, []string{id}, step)
+}
+
+func (r *Runner) prepareChildGCGroup(ctx context.Context, ids []string, step func()) wsdashboard.ChildGCCommit {
+	seen := make(map[string]bool, len(ids))
+	group := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		group = append(group, id)
+	}
+	if len(group) == 0 {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	edges, transitions := r.descendantRev.Load(), r.childGCRev
@@ -38,8 +61,10 @@ func (r *Runner) prepareChildGC(ctx context.Context, id string, step func()) wsd
 	if !valid() {
 		return nil
 	}
-	if _, ok := r.childGCRecordLocked(id); !ok {
-		return nil
+	for _, id := range group {
+		if _, ok := r.childGCRecordLocked(id); !ok {
+			return nil
+		}
 	}
 	budget := 64
 	var walk func(string, int) bool
@@ -71,8 +96,10 @@ func (r *Runner) prepareChildGC(ctx context.Context, id string, step func()) wsd
 		}
 		return true
 	}
-	if !walk(id, 0) || !valid() {
-		return nil
+	for _, id := range group {
+		if !walk(id, 0) || !valid() {
+			return nil
+		}
 	}
 	used := false // protected by r.mu, including failed detach attempts
 	return func(detach func() bool) func() {
@@ -85,23 +112,35 @@ func (r *Runner) prepareChildGC(ctx context.Context, id string, step func()) wsd
 		if !valid() {
 			return nil
 		}
-		if _, ok := r.childGCRecordLocked(id); !ok || detach == nil {
+		if detach == nil {
 			return nil
 		}
-		rec, _ := r.closedRecordLocked(id)
+		for _, id := range group {
+			if _, ok := r.childGCRecordLocked(id); !ok {
+				return nil
+			}
+		}
+		recs := make([]Record, len(group))
+		for i, id := range group {
+			recs[i], _ = r.closedRecordLocked(id)
+		}
 		if !detach() {
 			return nil
 		}
-		r.removeClosedLocked(id)
-		delete(r.deadRefusals, id)
-		r.dropParkedLocked(id)
+		for _, id := range group {
+			r.removeClosedLocked(id)
+			delete(r.deadRefusals, id)
+			r.dropParkedLocked(id)
+		}
 		return func() {
 			r.pruneClosedBase()
-			if !r.CronKnown(id) {
-				r.cronGone(id)
-				r.removeWebResearchScratchOnPurge(rec)
-				r.deleteDurableRecord(rec)
-				r.deleteMetaSession(id)
+			for i, id := range group {
+				if !r.CronKnown(id) {
+					r.cronGone(id)
+					r.removeWebResearchScratchOnPurge(recs[i])
+					r.deleteDurableRecord(recs[i])
+					r.deleteMetaSession(id)
+				}
 			}
 		}
 	}

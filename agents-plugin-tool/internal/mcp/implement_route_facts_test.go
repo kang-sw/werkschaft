@@ -12,12 +12,13 @@ import (
 // caller supplies the target and the runtime policy only, and every fact the
 // verdict is derived from comes off the ticket's ## Route Facts section.
 func TestEnterImplementTicketTargetRoutesFromTicketFacts(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "switch", "-c", "feature/base")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	enableReviewPhase(t, server, key)
 	writeImplementReadyTicket(t, root, implementReadyFacts())
@@ -60,11 +61,12 @@ func TestEnterImplementTicketTargetRoutesFromTicketFacts(t *testing.T) {
 // leave the same judgment in two places, which is the cost the relocation
 // removes.
 func TestEnterImplementRejectsCallerSuppliedFacts(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	writeImplementReadyTicket(t, root, implementReadyFacts())
 
@@ -81,6 +83,7 @@ func TestEnterImplementRejectsCallerSuppliedFacts(t *testing.T) {
 // obeys without noticing the facts behind it do not exist, so the absence is
 // stated in the verdict text, the conditions, and the warnings.
 func TestEnterImplementMissingRouteFactsIsNamedNotDefaulted(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		body       string
@@ -131,8 +134,8 @@ func TestEnterImplementMissingRouteFactsIsNamedNotDefaulted(t *testing.T) {
 			useLeadProfile(t)
 			root := t.TempDir()
 			initGit(t, root)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			if tc.body != "" {
 				mustWrite(t, root, "ai-docs/tickets/ready/260627-feat-enter-implement-deterministic-verdict-engine.md", tc.body)
@@ -183,13 +186,14 @@ func TestEnterImplementMissingRouteFactsIsNamedNotDefaulted(t *testing.T) {
 // or unknown target has no ticket, its description is the contract, and the
 // absence of facts is stated as such rather than as a missing-facts stop.
 func TestEnterImplementAdHocTargetReadsNoTicket(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"inline", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			useLeadProfile(t)
 			root := t.TempDir()
 			initGit(t, root)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			enableReviewPhase(t, server, key)
 
@@ -232,11 +236,12 @@ func TestEnterImplementAdHocTargetReadsNoTicket(t *testing.T) {
 // a row that is present but empty is the same gap as a row that is absent, and
 // both would otherwise route as a deliberate `unknown`.
 func TestEnterImplementRefusesABlankFactCell(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	facts := implementReadyFacts()
 	facts["risk.correctness"] = ""
@@ -255,6 +260,7 @@ func TestEnterImplementRefusesABlankFactCell(t *testing.T) {
 // what it is, not by how the caller spelled it: a worker relays whatever path
 // its task block carries, and a target may name only a stem.
 func TestEnterImplementResolvesTargetPathForms(t *testing.T) {
+	t.Parallel()
 	const rel = "ai-docs/tickets/ready/260627-feat-enter-implement-deterministic-verdict-engine.md"
 	for _, tc := range []struct {
 		name   string
@@ -277,8 +283,8 @@ func TestEnterImplementResolvesTargetPathForms(t *testing.T) {
 			useLeadProfile(t)
 			root := t.TempDir()
 			initGit(t, root)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			server := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			writeImplementReadyTicket(t, root, implementReadyFacts())
 
@@ -302,11 +308,12 @@ func TestEnterImplementResolvesTargetPathForms(t *testing.T) {
 // route must still find the ticket and read its facts rather than reporting it
 // unreadable.
 func TestEnterImplementResolvesSymlinkAliasedTicketPath(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	realRoot := t.TempDir()
 	initGit(t, realRoot)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(realRoot, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: realRoot, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, realRoot, nil))
 	writeImplementReadyTicket(t, realRoot, implementReadyFacts())
 
@@ -334,12 +341,12 @@ func TestEnterImplementResolvesSymlinkAliasedTicketPath(t *testing.T) {
 // under it, while an unrelated key stays at the builtin lite. The retired "on"
 // value is rejected at write time, so it can never be stored through the tool.
 func TestEnterImplementReviewPhaseResolvesThroughParentSession(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	leadKey, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	otherKey, _ := parseLoginResponse(t, callLogin(t, server, 2, root, nil))
 	if rejected := callToolWithKey(t, server, 3, leadKey, "config.tune", map[string]any{"key": "review_phase", "value": "on", "scope": "session"}); !strings.Contains(rejected, `value must be one of off, lite, full; got "on"`) {
@@ -507,6 +514,7 @@ func TestPolicyParentSurvivesAnOlderWritersKeyRewrite(t *testing.T) {
 // `route_facts: missing`, while one with the section, a non-ready ticket and a
 // board-artifact category carry none.
 func TestTicketsQueryTextFlagsReadyTicketWithoutRouteFacts(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -550,11 +558,12 @@ func TestTicketsQueryTextFlagsReadyTicketWithoutRouteFacts(t *testing.T) {
 }
 
 func TestEnterImplementSurfacesInstalledTodosAndBindingAnchor(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	writeImplementReadyTicket(t, root, implementReadyFacts())

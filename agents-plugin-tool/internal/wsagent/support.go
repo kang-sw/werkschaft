@@ -73,6 +73,12 @@ type ChoiceLister interface {
 	Choices(ctx context.Context) ([]ModelChoice, []string, error)
 }
 
+// bundledRuntimeLister reports readiness for backends that require both
+// a host and an entry script. A direct command override has no entry script.
+type bundledRuntimeLister interface {
+	bundledRuntime() (host, entry, reason string)
+}
+
 // observedChoiceLister preserves the original age of a persistent success.
 // Failure ages still begin when the listing ends, as for any ChoiceLister.
 type observedChoiceLister interface {
@@ -485,6 +491,11 @@ func choiceExecutableError(lister ChoiceLister) string {
 }
 
 func choiceExecutableErrorFor(lister ChoiceLister, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	if bundled, ok := lister.(bundledRuntimeLister); ok {
+		if _, entry, why := bundled.bundledRuntime(); why != "" || entry != "" {
+			return why
+		}
+	}
 	if lookup == nil {
 		lookup = lookPath
 	}
@@ -683,14 +694,15 @@ type ChoicesAnswer struct {
 // SupportTier is one named bundle: its trace and the binding it resolves
 // to, or why it does not resolve. Availability is the harness's own.
 type SupportTier struct {
-	Bundle   string `json:"bundle,omitempty"`
-	Name     string `json:"name"`
-	Trace    string `json:"trace,omitempty"`
-	Harness  string `json:"harness,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Bundle         string `json:"bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
+	Name           string `json:"name"`
+	Trace          string `json:"trace,omitempty"`
+	Harness        string `json:"harness,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // namedTiers resolves every named bundle of the effective routing graph (the
@@ -715,6 +727,9 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 			continue
 		}
 		tier.Trace, tier.Harness, tier.Bundle = res.Trace(), TierRuntimeHarness(res.Harness), res.Bundle
+		if res.Bundle != "" && graph.Routing().Bundles[res.Bundle].Slots != nil {
+			tier.TierBundleTier = res.Size
+		}
 		if binding, err := resolver.Routed(res); err != nil {
 			tier.Error = err.Error()
 		} else if why := resolver.ProviderGap(tier.Harness, binding.Provider); why != "" {

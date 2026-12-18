@@ -3,7 +3,7 @@
   // Blobs and delivery records live separately in browser-owned IndexedDB.
   var draftStore = WsRail && rid && !shell && mode !== "history" ? WsRail.drafts(railStore) : null;
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
-  var draftDB = null, draftReady = null, draftLoaded = false;
+  var draftDB = null, draftReady = null, draftLoaded = false, draftCancelRetry = false;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
   var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [], draftRetainedTextFiles = [];
   // Image IDs this renderer has loaded or written, each with its content
@@ -29,7 +29,7 @@
   function draftContentKey(p) {
     if (!p || !p.blob) return Promise.resolve("");
     return draftDigest(p.blob).then(function (digest) {
-      return digest ? "c:" + [p.n, p.name, p.blob.type, p.blob.size, digest].join("\u0000") : "";
+      return digest ? (p.binary ? "bin:" : "c:") + [p.n, p.name, p.blob.type, p.blob.size, digest].join("\u0000") : "";
     });
   }
   function draftKnow(id, key) {
@@ -236,29 +236,17 @@
     if (!d) return d;
     var renum = {}, owned = (images || []).concat(d.refs || []);
     owned.forEach(function (p) { if (numbers.has(p.id || "ref:" + p.ref)) renum[p.n] = numbers.get(p.id || "ref:" + p.ref); });
-    var rn = function (text) { return (text || "").replace(/\[Image #([1-9][0-9]{0,5})\]/g, function (mark, n) {
-      return renum[+n] ? marker(renum[+n]) : mark;
-    }); };
-    // Rebuild gaps and ranges together, rather than adjusting offsets with a
-    // global regexp (which would also rewrite note/context metadata).
-    var text = "", cursor = 0, ranges = [];
-    (d.capsules || []).forEach(function (r) {
-      text += rn((d.text || "").slice(cursor, r.start));
+    function rename(mark, n) { return renum[+n] ? marker(renum[+n]) : mark; }
+    function rn(text) { return window.WsCapsules.replaceAttachmentMarkers(text || "", new RegExp(MARKER, "g"), rename); }
+    var moved = renumberDraftMarkers(d, MARKER, rename);
+    var ranges = (moved.capsules || []).map(function (r) {
       var c = r.kind === "capture" && r.payload && r.payload.capture;
-      var anchor = (d.text || "").slice(r.start, r.end), payload = r.payload;
-      if (c) {
-        var n = numbers.get(payload.captureImageId);
-        payload = Object.assign({}, payload, { capture: Object.assign({}, c,
-          { image: c.image == null || !n ? null : n, raster: c.image == null || !n ? "image-removed" : c.raster }) });
-      } else {
-        anchor = rn(anchor);
-        if (payload) payload = Object.assign({}, payload, { anchor: anchor });
-      }
-      ranges.push(Object.assign({}, r, { start: text.length, end: text.length + anchor.length, payload: payload }));
-      text += anchor; cursor = r.end;
+      if (!c) return r;
+      var n = numbers.get(r.payload.captureImageId);
+      return Object.assign({}, r, { payload: Object.assign({}, r.payload, { capture: Object.assign({}, c,
+        { image: c.image == null || !n ? null : n, raster: c.image == null || !n ? "image-removed" : c.raster }) }) });
     });
-    text += rn((d.text || "").slice(cursor));
-    var next = Object.assign({}, d, { text: text, capsules: ranges,
+    var next = Object.assign({}, moved, { capsules: ranges,
       refs: (d.refs || []).map(function (p) { return Object.assign({}, p, { id: p.id || "ref:" + p.ref, n: renum[p.n] || p.n }); }),
       lost: (d.lost || []).map(function (n) { return renum[n] || n; }),
       selections: (d.selections || []).map(function (v) { return Object.assign({}, v, { images: (v.images || []).map(function (n) { return renum[n] || n; }) }); })
@@ -268,46 +256,6 @@
       Object.keys(d.answers).forEach(function (key) { next.answers[key] = Object.assign({}, d.answers[key], { note: rn(d.answers[key].note) }); });
     }
     if (d.chips) next.chips = d.chips.map(function (v) { return Object.assign({}, v, { note: rn(v.note) }); });
-    // A merge moves the caret only on reopen. Do not retain stale mention
-    // offsets after a marker's digit width changed.
-    if (text !== d.text && window.WsCapsules) {
-      function offset(at) { return rn((d.text || "").slice(0, at)).length; }
-      next.mentions = (d.mentions || []).map(function (r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end), text: rn(r.text) }); });
-      next.sel = Array.isArray(d.sel) ? [offset(d.sel[0]), offset(d.sel[1])] : [text.length, text.length];
-    }
-    return next;
-  }
-  function captureNumberTextDraft(d, files, numbers) {
-    if (!d) return d;
-    var renum = {};
-    (files || []).concat((d.textFiles || []).filter(function (f) { return f.ref; })).forEach(function (p) {
-      var id = p.id || "ref:" + p.ref;
-      if (numbers.has(id)) renum[p.n] = numbers.get(id);
-    });
-    var rn = function (text) { return (text || "").replace(/\[Text #([1-9][0-9]{0,5})\]/g, function (mark, n) {
-      return renum[+n] ? "[Text #" + renum[+n] + "]" : mark;
-    }); };
-    var text = "", cursor = 0, ranges = [];
-    (d.capsules || []).forEach(function (r) {
-      text += rn((d.text || "").slice(cursor, r.start));
-      var anchor = (d.text || "").slice(r.start, r.end), payload = r.payload;
-      if (r.kind !== "capture") {
-        anchor = rn(anchor);
-        if (payload) payload = Object.assign({}, payload, { anchor: anchor });
-      }
-      ranges.push(Object.assign({}, r, { start: text.length, end: text.length + anchor.length, payload: payload }));
-      text += anchor; cursor = r.end;
-    });
-    text += rn((d.text || "").slice(cursor));
-    var next = Object.assign({}, d, { text: text, capsules: ranges,
-      textFiles: (d.textFiles || []).map(function (p) { return Object.assign({}, p, { n: renum[p.n] || p.n }); }),
-      lostTextFiles: (d.lostTextFiles || []).map(function (n) { return renum[n] || n; })
-    });
-    if (text !== d.text) {
-      function offset(at) { return rn((d.text || "").slice(0, at)).length; }
-      next.mentions = (d.mentions || []).map(function (r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end), text: rn(r.text) }); });
-      next.sel = Array.isArray(d.sel) ? [offset(d.sel[0]), offset(d.sel[1])] : [text.length, text.length];
-    }
     return next;
   }
   function captureDraftIdentity(draft) {
@@ -320,7 +268,9 @@
     return Promise.all((active.images || []).concat(active.textFiles || []).map(function (p) {
       return captureImageDigest(p).then(function (digest) {
         if (p.blob && !digest) throw new Error("Capture image identity unavailable");
-        return [p.id, p.n, p.name, p.ref, p.blob && p.blob.type, p.blob && p.blob.size, digest];
+        var key = [p.id, p.n, p.name, p.ref, p.blob && p.blob.type, p.blob && p.blob.size, digest];
+        if (p.binary) key.push("binary");
+        return key;
       });
     })).then(function (keys) {
       return captureHash(JSON.stringify([captureDraftIdentity(active.draft), keys, active.mine || [], active.textMine || []]));
@@ -473,7 +423,7 @@
       }
       var own = base && { draft: base,
         images: (images || []).filter(function (p) { return (base.lost || []).indexOf(p.n) >= 0; }),
-        textFiles: (textFiles || []).filter(function (p) { return (base.lostTextFiles || []).indexOf(p.n) >= 0; }) };
+        textFiles: (textFiles || []).filter(function (p) { return ((p.binary ? base.lostBinFiles : base.lostTextFiles) || []).indexOf(p.n) >= 0; }) };
       if (own) {
         own.mine = own.images.map(function (p) { return p.id; });
         own.textMine = own.textFiles.map(function (p) { return p.id; });
@@ -677,7 +627,7 @@
   }
   function captureEditorVersion() {
     var images = imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage);
-    var files = typeof textFiles === "undefined" ? [] : textFiles.filter(function (p) { return !p.ref && p.blob; }).map(savedTextFile);
+    var files = savedDraftFiles();
     var d = captureBindDraft(structuredClone(readDraft()), images);
     return { draft: d, images: images, textFiles: files, mine: images.map(function (p) { return p.id; }),
       textMine: files.map(function (p) { return p.id; }), ambiguity: draftActiveAmbiguity };
@@ -687,7 +637,7 @@
     var d = Object.assign({}, active.draft);
     delete d.sel;
     return JSON.stringify([d, active.images.map(function (p) { return [p.id, p.n, p.blob && p.blob.size]; }),
-      active.textFiles.map(function (p) { return [p.id, p.n, p.blob && p.blob.size]; })]);
+      active.textFiles.map(function (p) { return [p.id, p.n, p.binary, p.blob && p.blob.size]; })]);
   }
   function captureInstallVersion(active) {
     var d = structuredClone(active.draft), wasSync = syncingInline, wasHold = holdSync, wasRestore = restoring;
@@ -700,6 +650,7 @@
       if (typeof textRefs !== "undefined") textRefs = [];
       if (typeof textFiles !== "undefined") textFiles = [];
       if (typeof txtSeq !== "undefined") txtSeq = 0;
+      binFiles = []; binSeq = 0; clearBinFileTrash();
       chips = {}; chipOrder = []; bselections = []; bmentions = []; closeRequests = []; wpicks = []; wconsoles = [];
       cmdSel = null; mentions = [];
       restoreDraft(d, active.images || [], new Set(active.mine || []), active.textFiles || [], new Set(active.textMine || []));
@@ -772,8 +723,8 @@
                     Object.keys(own.draft.answers || {}).length)
                   throw new Error("Keep both versions held until the current board edits are resolved");
                 var missing = (next.active.draft.lost || []).some(function (n) { return !(next.active.images || []).some(function (p) { return p.n === n && p.blob; }); });
-                var missingText = (next.active.draft.lostTextFiles || []).some(function (n) { return !(next.active.textFiles || []).some(function (p) { return p.n === n && p.blob; }); });
-                if (missing || missingText) throw new Error("Recovery attachment bytes unavailable");
+                var missingFiles = draftFilesIncomplete(next.active.draft, next.active.textFiles, next.active.textMine && new Set(next.active.textMine));
+                if (missing || missingFiles) throw new Error("Recovery attachment bytes unavailable");
                 // Stage synchronously in memory. A failed durable commit rolls
                 // this back before restoring controls, with no async IPC gap.
                 captureInstallVersion(next.active); installed = true;
@@ -812,7 +763,7 @@
                   draftKnownImages = new Map();
                   // Blob ownership matches ordinary recovery; references have
                   // their own removal tracking through draftCaptureRefs.
-                  imgs.concat(textFiles).filter(function (p) { return !p.ref && p.blob; }).forEach(function (p) { draftKnow(p.id); });
+                  imgs.concat(textFiles, binFiles).filter(function (p) { return !p.ref && p.blob; }).forEach(function (p) { draftKnow(p.id); });
                   if (action === "edit") ctext.focus();
                 }
                 captureBroadcast(row);
@@ -916,53 +867,25 @@
       { id: id, n: p.n, name: p.name, ref: "", blob: p.blob, url: URL.createObjectURL(p.blob), data: null };
   }
   function savedTextFile(f) {
-    if (!f.id) f.id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-    return { id: f.id, n: f.n, name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.ref || "", blob: f.ref ? null : (f.blob || null) };
+    if (!f.id) f.id = (f.binary ? "bin:" : "") + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    return loadDraftTextFile(f);
   }
   function loadDraftTextFile(f) {
-    return {
-      id: f.id || "", n: f.n, name: f.name || "",
+    var file = { id: f.id || "", n: f.n, name: f.name || "",
       bytes: f.bytes || (f.blob ? f.blob.size : 0),
-      lines: f.lines || 0, ref: f.ref || "",
-      blob: f.ref ? null : (f.blob || null)
-    };
+      ref: f.ref || "", blob: f.ref ? null : (f.blob || null) };
+    if (f.binary) file.binary = true;
+    else file.lines = f.lines || 0;
+    return file;
   }
-  function stripLostTextMarkers(text, mentionList, lostNums) {
-    if (!lostNums || !lostNums.length) return { text: text, mentions: (mentionList || []).slice() };
-    var want = {};
-    lostNums.forEach(function (n) { want[n] = true; });
-    var re = /\[Text #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
-    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
-    if (!cuts.length) return { text: text, mentions: (mentionList || []).slice() };
-    var out = "", at = 0;
-    cuts.forEach(function (c) { out += text.slice(at, c[0]); at = c[1]; });
-    out += text.slice(at);
-    var kept = [];
-    (mentionList || []).forEach(function (mn) {
-      var shift = 0, cut = false;
-      cuts.forEach(function (c) {
-        if (c[1] <= mn.start) shift += c[1] - c[0];
-        else if (c[0] < mn.end) cut = true;
-      });
-      if (!cut) kept.push({ start: mn.start - shift, end: mn.end - shift, text: mn.text });
+  function draftHasFile(parts, mine, binary, n) {
+    return (parts || []).some(function (p) {
+      return p && !!p.binary === binary && p.n === n && p.blob && (!mine || mine.has(p.id));
     });
-    return { text: out, mentions: kept };
   }
-  function stripLostTextCapsules(text, ranges, lostNums) {
-    if (!lostNums || !lostNums.length || !window.WsCapsules) return ranges || [];
-    var out = window.WsCapsules.valid(text, ranges);
-    var want = {};
-    lostNums.forEach(function (n) { want[n] = true; });
-    var re = /\[Text #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
-    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
-    cuts.reverse().forEach(function (cut) {
-      out = out.filter(function (r) { return r.end <= cut[0] || r.start >= cut[1]; }).map(function (r) {
-        r = Object.assign({}, r);
-        if (r.start >= cut[1]) { r.start -= cut[1] - cut[0]; r.end -= cut[1] - cut[0]; }
-        return r;
-      });
-    });
-    return out;
+  function draftFilesIncomplete(d, parts, mine) {
+    return (d.lostTextFiles || []).some(function (n) { return !draftHasFile(parts, mine, false, n); }) ||
+      (d.lostBinFiles || []).some(function (n) { return !draftHasFile(parts, mine, true, n); });
   }
   function imageData(blob) {
     return new Promise(function (resolve, reject) {
@@ -1009,17 +932,15 @@
       voiceInputDismissed: !!voiceInputDismissed,
       refs: imgs.filter(function (p) { return !!p.ref; }).map(function (p) { return { id: p.id || (p.id = "ref:" + p.ref), ref: p.ref, name: p.name, n: p.n }; }),
       textRefs: typeof textRefs !== "undefined" ? textRefs.map(function (r) { return { n: r.n, body: r.body }; }) : [],
-      textFiles: typeof textFiles !== "undefined" ? textFiles.map(function (f) {
-        var o = { n: f.n, name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0 };
-        if (f.ref) o.ref = f.ref;
-        return o;
-      }) : [],
       txtSeq: typeof txtSeq === "number" ? txtSeq : 0,
       lost: imgs.filter(function (p) { return !p.ref; }).map(function (p) { return p.n; }),
-      lostTextFiles: typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref; }).map(function (f) { return f.n; }) : [],
       open: open,
       tab: live ? grid.getAttribute("data-tab") || "" : ""
     };
+    if (typeof textFiles !== "undefined") {
+      projectDraftFiles(d, textFiles.concat(binFiles));
+      d.binSeq = binSeq;
+    }
     if (ctext && d.text) d.sel = [ctext.selectionStart + prefix.length, ctext.selectionEnd + prefix.length];
     // A board-only view still edits answers and open details. Its DOM
     // cannot represent composer fields from this session's live draft.
@@ -1032,31 +953,43 @@
   function draftRecoveryKey(record, states) {
     var images = record ? record.images : [];
     var tfiles = record && Array.isArray(record.textFiles) ? record.textFiles : [];
-    return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.n, f.name, f.bytes]; }), [...states]]);
+    return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.id, f.binary, f.n, f.name, f.bytes]; }), [...states]]);
+  }
+  function emptyCancelDraft(d) {
+    return WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "", cancelReceipts: [], captureTransfer: null }));
   }
   function saveDraft() {
     if (draftExitHeld) return Promise.resolve(false);
     if (!draftStore || !draftLoaded || restoring || draftDetached || draftRecoveryAction) return Promise.resolve(!draftUnsaved);
-    var saved = commitDraft();
+    var d = readDraft(), saved = commitDraft(d);
     retireSavedCancels(saved);
+    // Releasing one slot is still an edit to the preceding batch.
+    if (draftCancelRetry && emptyCancelDraft(d)) {
+      draftCancelRetry = false;
+      flushCancelRestores();
+    }
     return saved;
   }
-  function commitDraft() {
+  function commitDraft(d) {
     clearTimeout(draftTimer);
     draftTimer = null;
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
-    var d = readDraft(), previous = draftLegacy;
+    var previous = draftLegacy;
     delete d.stamp;
     delete d.cancelReceipts;
     if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
+    // Receipts retire after the prefix is durable. Keep the next ID with
+    // that draft so a cold boot can distinguish a suffix from a new return.
+    if (pendingCancelRestores.has(row) && draftCancelDeferred) d.cancelDeferred = draftCancelDeferred;
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
-    var savedTFiles = ctext && typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref && f.blob; }).map(savedTextFile) : draftRetainedTextFiles;
+    var savedTFiles = ctext && typeof textFiles !== "undefined" ? savedDraftFiles() : draftRetainedTextFiles;
     var deliveries = outbox.filter(function (m) { return !m.acked && !m.recoveryConflict; }).map(function (m) {
       var body = Object.assign({}, m.body);
       delete body.images;
       delete body.textFiles;
+      delete body.files;
       return { entryID: m.id, id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
         claim: m.recoveryClaim || null, body: body, back: m.back, pics: m.pics.map(savedImage), tfiles: (m.tfiles || []).map(savedTextFile) };
     });
@@ -1066,7 +999,7 @@
     // keep persisting selection so their historical caret restore is intact.
     if (desktop || draftCaptureProtected) delete inputDraft.sel;
     var inputKey = JSON.stringify([row, inputDraft, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
-      savedTFiles.map(function (p) { return [p.id, p.n, p.bytes]; }), deliveries]);
+      savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries]);
     if (inputKey === draftInputKey && !draftWrite) return Promise.resolve(!draftUnsaved);
     if (draftWrite) {
       if (inputKey === draftWriteKey) return draftWrite;
@@ -1087,9 +1020,7 @@
     var mirror = Object.assign({}, d, { stamp: stamp }), written = mirrorNow ? projection : draftProjection(mirror);
     var missingBlob = (d.lost || []).some(function (number) {
       return !images.some(function (image) { return image.n === number; });
-    }) || (d.lostTextFiles || []).some(function (number) {
-      return !savedTFiles.some(function (tf) { return tf.n === number; });
-    });
+    }) || draftFilesIncomplete(d, savedTFiles);
     var hasDraft = !WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "" }));
     var rich = false, record = null, key = null, regularUnchanged = false;
     var states = new Map(deliveries.map(function (m) { return [m.id, m.state]; }));
@@ -1164,7 +1095,7 @@
     var ownBase = draftCaptureBase, ownCaptures = new Set(draftCaptureKnown), ownRefs = new Set(draftCaptureRefs);
     var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
     var removedForWrite = new Set(), removedImagesForWrite = new Set();
-    var retiring = null, acknowledge = false, protectedTextFiles = null, textNumbers = null;
+    var retiring = null, acknowledge = false;
     var heldWrite = null, writtenProtected = null, protectedBefore = null, firstEntry = false, uncertainExit = false;
     var consumedClaims = new Map(), regularDeliveryMoves = new Map();
     function mirrorRegular(value, textKey) {
@@ -1264,12 +1195,6 @@
               }
               removedForWrite = removedCapsules;
               var removedRefs = new Set(protectedMeta.removedRefs || []);
-              // Returned text refs have no Blob ID. Track their ownership
-              // separately so marker removal cannot leave hidden occupied slots.
-              var removedTextRefs = new Set(protectedMeta.removedTextRefs || []);
-              var textRefsNow = new Set((d.textFiles || []).filter(function (p) { return p.ref; }).map(function (p) { return p.ref; }));
-              (ownBase && ownBase.textFiles || []).forEach(function (p) { if (p.ref && !textRefsNow.has(p.ref)) removedTextRefs.add(p.ref); });
-              protectedMeta.removedTextRefs = Array.from(removedTextRefs).slice(-DRAFT_TOMBSTONES);
               var refs = new Set((d.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
               ownRefs.forEach(function (id) { if (!refs.has(id)) removedRefs.add(id); });
               protectedMeta.removedCapsules = Array.from(removedCapsules).slice(-DRAFT_TOMBSTONES);
@@ -1279,8 +1204,8 @@
                 var r = (d.capsules || []).find(function (r) { return r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.image === n; });
                 return !(r && (removedCapsules.has(r.key || r.id) || r.payload.captureImageId && (existing && existing.removed || []).indexOf(r.payload.captureImageId) >= 0));
               });
-              var missingText = (d.lostTextFiles || []).some(function (n) { return !savedTFiles.some(function (p) { return p.n === n; }); });
-              if (missingImage || missingText) throw new Error("Capture draft attachment bytes unavailable");
+              var missingFiles = draftFilesIncomplete(d, savedTFiles);
+              if (missingImage || missingFiles) throw new Error("Capture draft attachment bytes unavailable");
               ownSnapshot = captureBindDraft(ownSnapshot, images);
               d = captureBindDraft(d, images);
               var currentDraft = current && captureBindDraft(current.draft, current.images);
@@ -1294,6 +1219,8 @@
                 if (missingCurrent) throw new Error("Stored capture attachment bytes unavailable");
               }
               var deadImages = new Set(existing && existing.removed || []);
+              // Match the regular transaction's lift before assigning slots.
+              savedTFiles.forEach(function (p) { if (tombstoned.has(p.id)) deadImages.delete(p.id); });
               knownImages.forEach(function (_key, id) {
                 if (!deliveryImages.has(id) && !images.concat(savedTFiles).some(function (p) { return p.id === id; })) deadImages.add(id);
               });
@@ -1331,24 +1258,13 @@
               d = captureNumberDraft(d, captureNumbers, images);
               var base = ownBase && captureNumberDraft(ownBase, captureNumbers, []);
               currentDraft = currentDraft && captureNumberDraft(currentDraft, captureNumbers, current.images);
-              textNumbers = new Map();
-              var textPool = new Map(), textUsed = new Set(), textTop = 0;
-              [d, currentDraft].forEach(function (v) {
-                (v && v.textRefs || []).forEach(function (p) { textUsed.add(p.n); textTop = Math.max(textTop, p.n); });
+              var filePools = [false, true].map(function (binary) {
+                var files = captureFilePool(protectedMeta, current, d, base, savedTFiles, deadImages, binary);
+                d = files.number(d, savedTFiles);
+                base = files.number(base, savedTFiles);
+                currentDraft = files.number(currentDraft, current && current.textFiles);
+                return files;
               });
-              function includeText(p) {
-                var id = p && (p.id || (p.ref ? "ref:" + p.ref : ""));
-                if (!id || deadImages.has(id) || p.ref && removedTextRefs.has(p.ref) || textPool.has(id)) return;
-                var n = p.n;
-                if (!(n >= 1) || textUsed.has(n)) { do { n = ++textTop; } while (textUsed.has(n)); }
-                textTop = Math.max(textTop, n); textUsed.add(n); textNumbers.set(id, n);
-                textPool.set(id, Object.assign({}, p, { id: id, n: n }));
-              }
-              if (current) (current.textFiles || []).concat((current.draft.textFiles || []).filter(function (p) { return p.ref; })).forEach(includeText);
-              savedTFiles.concat((d.textFiles || []).filter(function (p) { return p.ref; })).forEach(includeText);
-              d = captureNumberTextDraft(d, savedTFiles, textNumbers);
-              base = base && captureNumberTextDraft(base, savedTFiles, textNumbers);
-              currentDraft = currentDraft && captureNumberTextDraft(currentDraft, current.textFiles, textNumbers);
               // All three versions must inhabit the same coordinate system.
               d = mod.removeCaptureVersions(d, Array.from(removedCapsules));
               base = base && mod.removeCaptureVersions(base, Array.from(removedCapsules));
@@ -1361,7 +1277,7 @@
                 // equal-number image. Its ranges use the same normalized slots.
                 var heldImages = (current.images || []).filter(function (p) { return pool.has(p.id); }).map(function (p) { return pool.get(p.id); });
                 var heldActive = Object.assign({}, current, { draft: combined.conflict, images: heldImages,
-                  textFiles: (current.textFiles || []).filter(function (p) { return textPool.has(p.id); }).map(function (p) { return textPool.get(p.id); }) });
+                  textFiles: filePools.flatMap(function (pool) { return pool.remote; }).filter(function (p) { return !p.ref; }) });
                 return captureVersionKey(heldActive).then(function () {
                   captureKeepVersion(protectedMeta, heldActive);
                   finishCaptureMerge(true);
@@ -1378,15 +1294,9 @@
                 // neither a dangling number nor its stale PNG can reach send.
                 d = captureBindDraft(d, protectedImages);
                 d.lost = protectedImages.map(function (p) { return p.n; });
-                var textPermitted = conflict ? new Set(savedTFiles.map(function (p) { return p.id; })) : null;
-                protectedTextFiles = Array.from(textPool.values()).filter(function (p) { return !p.ref && (!textPermitted || textPermitted.has(p.id)); });
-                var textRefs = Array.from(textPool.values()).filter(function (p) { return p.ref; });
-                d.textFiles = protectedTextFiles.concat(textRefs).map(function (p) {
-                  var meta = { n: p.n, name: p.name || "", bytes: p.bytes || 0, lines: p.lines || 0 };
-                  if (p.ref) meta.ref = p.ref;
-                  return meta;
-                });
-                d.lostTextFiles = protectedTextFiles.map(function (p) { return p.n; });
+                var selected = filePools.flatMap(function (pool) { return conflict ? pool.local : pool.all; });
+                projectDraftFiles(d, selected);
+                var protectedTextFiles = selected.filter(function (p) { return !p.ref; });
                 record = { base: previous, projection: draftProjection(d), draft: d, images: protectedImages, textFiles: protectedTextFiles,
                   ambiguity: draftActiveAmbiguity,
                   mine: protectedImages.map(function (p) { return p.id; }), textMine: protectedTextFiles.map(function (p) { return p.id; }) };
@@ -1589,10 +1499,10 @@
         record.mine = record.images.map(function (p) { return p.id; });
         record.textFiles = record.textFiles.filter(function (p) { return !removedImages.has(p.id); });
         record.textMine = record.textFiles.map(function (p) { return p.id; });
-        record.draft.lostTextFiles = record.textFiles.map(function (p) { return p.n; });
+        var fileRefs = draftFileRefs(record.draft);
+        projectDraftFiles(record.draft, record.textFiles.concat(fileRefs));
         record.projection = draftProjection(record.draft);
-        var refCount = (record.draft.refs || []).length +
-          (record.draft.textFiles || []).filter(function (p) { return p.ref; }).length;
+        var refCount = (record.draft.refs || []).length + fileRefs.length;
         if (record.images.length + record.textFiles.length + refCount > IMG_MAX) throw new Error("Merged capture attachments exceed limit");
         pass.active = WsRail.emptyDraft(Object.assign({}, record.draft, { open: {}, tab: "" })) &&
           !record.images.length && !record.textFiles.length ? null : record;
@@ -1782,6 +1692,8 @@
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var legacy = null, store = draftStore, regularDB = null;
     draftCancelReceipts = [];
+    draftCancelDeferred = "";
+    draftCancelRetry = false;
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
       if (!live()) return null;
@@ -1930,6 +1842,7 @@
         !(active && active.draft.captureTransfer && draftLegacy !== active.projection);
       var useActive = active && (stampedLegacy || draftLegacy === active.base || draftLegacy === active.projection);
       var prepared = useActive ? active.draft : legacy;
+      draftCancelDeferred = prepared && prepared.cancelDeferred || "";
       if (!ctext) {
         draftRetained = prepared && boardDraft(JSON.parse(JSON.stringify(prepared)));
         draftRetainedImages = active ? active.images : [];
@@ -1948,35 +1861,32 @@
           return image.n;
         });
         restoreDraftMarkers(nums);
-        if (typeof textFiles !== "undefined" && activeTextFiles.length && typeof insertTextMarker === "function") {
-          activeTextFiles.forEach(function (f) {
-            if (!f || !f.blob) return;
-            var tf = loadDraftTextFile(f);
-            tf.n = nextTextNum();
-            textFiles.push(tf);
-            var start = ctext.selectionStart, end = ctext.selectionEnd, len = ctext.value.length;
-            ctext.setSelectionRange(len, len);
-            insertTextMarker(tf.n);
-            ctext.setSelectionRange(start, end);
-          });
-        }
+        if (activeTextFiles.length) restoreDraftFiles({}, activeTextFiles, new Set(), attachmentMarkerNums(ctext.value, TEXT_MARKER));
         renderImgs();
       }
       var deliveries = ctext ? Object.values(record && record.deliveries || {}) : [];
-      deliveries.forEach(function (m) { draftDeliveryState.set(m.id, m.state); });
+      deliveries.forEach(function (m) {
+        draftDeliveryState.set(m.id, m.state);
+        // Moving a file into the outbox tombstones its active ID. Carry the
+        // right to undo that removal across reload until an explicit return.
+        (m.tfiles || []).forEach(function (p) {
+          if (p.blob && removed.has(p.id)) draftTombstoned.add(p.id);
+        });
+      });
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
       draftCancelReceipts = Array.from(new Set(cancelReceipts(legacy).concat(cancelReceipts(active && active.draft))));
       if (ctext && !draftCaptureBase) draftCaptureBase = structuredClone(readDraft());
       if (ctext) {
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
-        if (Array.from(cancels.values()).some(protectedCancelPayload)) {
+        // Keep even ordinary cold-start entries available for a later
+        // clear or send. Flush once the session's draft is fully loaded.
+        if (cancels.size) {
           var pending = pendingCancelRestores.get(row);
           if (!pending) pendingCancelRestores.set(row, pending = new Map());
           cancels.forEach(function (payload, id) { if (!pending.has(id)) pending.set(id, { payload: payload, saved: true }); });
-          return captureModule();
+          if (Array.from(cancels.values()).some(protectedCancelPayload)) return captureModule();
         }
-        applyCancelRestores(row, cancels);
       }
     }).finally(function () {
       if (!live()) return;
@@ -2004,7 +1914,7 @@
   // Foreign attachments restore under fresh marker numbers.
   function restoreDraft(saved, recoveredImages, mine) {
     var textMine = arguments[4];
-    var d = boardDraft(saved);
+    var d = saved && Object.assign({}, boardDraft(saved));
     recoveredImages = recoveredImages || [];
     var recoveredTextFiles = Array.isArray(arguments[3]) ? arguments[3] : [];
     var stripLostTxt = typeof stripLostTextMarkers === "function" ? stripLostTextMarkers : function (t, m) { return { text: t, mentions: (m || []).slice() }; };
@@ -2016,8 +1926,10 @@
     try {
       var available = new Set(recoveredImages.filter(bound).map(function (p) { return p.n; }));
       var lost = (Array.isArray(d.lost) ? d.lost : []).filter(function (n) { return !available.has(n); });
-      var availableTF = new Set(recoveredTextFiles.filter(function (f) { return f && f.blob && (!textMine || textMine.has(f.id)); }).map(function (f) { return f.n; }));
-      var lostTF = (Array.isArray(d.lostTextFiles) ? d.lostTextFiles : []).filter(function (n) { return !availableTF.has(n); });
+      var lostTF = {
+        text: (Array.isArray(d.lostTextFiles) ? d.lostTextFiles : []).filter(function (n) { return !draftHasFile(recoveredTextFiles, textMine, false, n); }),
+        binary: (Array.isArray(d.lostBinFiles) ? d.lostBinFiles : []).filter(function (n) { return !draftHasFile(recoveredTextFiles, textMine, true, n); })
+      };
       var named = "";
       var split = splitSelectionText(typeof d.text === "string" ? d.text : "");
       d.text = split.text;
@@ -2086,8 +1998,8 @@
       }
       if (ccmd && !cmdSel && d.cmd && typeof d.cmd.name === "string" && d.cmd.name) setCommand(d.cmd.name, d.cmd.args);
       if (ctext && typeof d.text === "string" && d.text && (!ctext.value || inlineEditor())) {
-        var s = WsRail.stripMarkers(d.text, Array.isArray(d.mentions) ? d.mentions : [], lost);
-        var s2 = stripLostTxt(s.text, s.mentions, lostTF);
+        var s = WsRail.stripMarkers(d.text, Array.isArray(d.mentions) ? d.mentions : [], lost, d.sel);
+        var s2 = stripLostTxt(s.text, s.mentions, lostTF, s.sel);
         ctext.value = s2.text;
         if (ctext.wsc) {
           var cap1 = window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges;
@@ -2099,7 +2011,8 @@
         grow();
         paintMentions();
         if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue();
-        if (Array.isArray(d.sel)) { try { ctext.setSelectionRange(d.sel[0], d.sel[1]); } catch (e) { /* out of range */ } }
+        var selection = s2.sel || s.sel || d.sel;
+        if (Array.isArray(selection)) { try { ctext.setSelectionRange(selection[0], selection[1]); } catch (e) { /* out of range */ } }
       }
       if (ctext) {
         var captureNums = {};
@@ -2130,44 +2043,21 @@
         imgs.sort(function (a, b) { return a.n - b.n; });
         if (typeof textRefs !== "undefined" && typeof textMarkerNums === "function") {
           if (typeof d.txtSeq === "number" && d.txtSeq > txtSeq) txtSeq = d.txtSeq;
-          var haveTxt = textMarkerNums(ctext.value);
+          var haveTxt = attachmentMarkerNums(ctext.value, TEXT_MARKER);
           (Array.isArray(d.textRefs) ? d.textRefs : []).forEach(function (r) {
             if (!r || !(r.n >= 1) || typeof r.body !== "string" || !haveTxt[r.n] || textRefs.some(function (x) { return x.n === r.n; })) return;
             textRefs.push({ n: r.n, body: r.body, bytes: utf8ByteLen(r.body), lines: countTextRefLines(r.body) });
             txtSeq = Math.max(txtSeq, r.n);
           });
           textRefs.sort(function (a, b) { return a.n - b.n; });
-          if (typeof textFiles !== "undefined") {
-            (Array.isArray(d.textFiles) ? d.textFiles : []).forEach(function (f) {
-              if (!f || !f.ref || !(f.n >= 1) || !haveTxt[f.n] || textFiles.some(function (x) { return x.n === f.n; }) || textRefs.some(function (x) { return x.n === f.n; })) return;
-              textFiles.push({ id: "", n: f.n, name: f.name || "", bytes: +f.bytes || 0, lines: +f.lines || 0, ref: f.ref, blob: null });
-              txtSeq = Math.max(txtSeq, f.n);
-            });
-            var looseTF = [];
-            Object.keys(haveTxt).forEach(function (n) { txtSeq = Math.max(txtSeq, +n || 0); });
-            recoveredTextFiles.slice().sort(function (a, b) { return Number(!textMine || textMine.has(b.id)) - Number(!textMine || textMine.has(a.id)); }).forEach(function (f) {
-              if (!f || !f.blob) return;
-              var tf = loadDraftTextFile(f);
-              var occupied = textMine && !textMine.has(f.id) || !(tf.n >= 1) || textFiles.some(function (x) { return x.n === tf.n; }) || textRefs.some(function (x) { return x.n === tf.n; });
-              if (occupied) tf.n = nextTextNum();
-              if (occupied || !haveTxt[tf.n]) looseTF.push(tf.n);
-              textFiles.push(tf);
-              txtSeq = Math.max(txtSeq, tf.n);
-            });
-            if (looseTF.length && typeof insertTextMarker === "function") {
-              var st0 = ctext.selectionStart, en0 = ctext.selectionEnd, ln0 = ctext.value.length;
-              ctext.setSelectionRange(ln0, ln0);
-              looseTF.forEach(function (n) { insertTextMarker(n); });
-              ctext.setSelectionRange(st0, en0);
-            }
-            textFiles.sort(function (a, b) { return a.n - b.n; });
-          }
+          if (typeof textFiles !== "undefined") restoreDraftFiles(d, recoveredTextFiles, textMine, haveTxt);
         }
         renderImgs();
       }
       if (live && d.tab === "board") setTab("board");
       if (lost.length) noteWarn(wsT("js.draft.imgslost", lost.length));
-      if (lostTF.length) noteWarn(wsT("js.draft.textfileslost", lostTF.length));
+      if (lostTF.text.length) noteWarn(wsT("js.draft.textfileslost", lostTF.text.length));
+      if (lostTF.binary.length) noteWarn(wsT("js.draft.binfileslost", lostTF.binary.length));
     } finally {
       restoring = false;
     }

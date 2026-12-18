@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type werkLeadCredential struct {
@@ -54,22 +55,20 @@ func (s werkLeadCredential) OpenAIModels(_ context.Context, req wscred.Request) 
 	return []wscred.OpenAIModel{{Slug: "vendor/fixture", DisplayName: "Account fixture", ContextWindow: 64000}}, nil
 }
 
-func waitWerkLead(t *testing.T, r *wsagent.Runner, id string, timeout time.Duration, ready func(wsagent.State) bool) wsagent.State {
+// waitWerkLead waits under the global wait budget; a live provider run that
+// needs longer raises it with WS_TEST_WAIT_TIMEOUT.
+func waitWerkLead(t *testing.T, r *wsagent.Runner, id string, ready func(wsagent.State) bool) wsagent.State {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
+	var got wsagent.State
+	wstestutil.Wait(t, "lead "+id+" settles as expected", func() (bool, string) {
 		st, err := r.Get(id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ready(st) {
-			return st
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("lead did not settle as expected (status %s, failure %v)", st.Status, st.Failure != nil)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		got = st
+		return ready(st), fmt.Sprintf("status %s, failure %v", st.Status, st.Failure != nil)
+	})
+	return got
 }
 
 // Approval fixtures select workspace-write explicitly: 8881ce4cd changed new
@@ -207,7 +206,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 			if _, err = open.runner.Send(st.ID, "Run the fixture"); err != nil {
 				t.Fatal(err)
 			}
-			waiting := waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool { return len(st.Approvals) == 1 })
+			waiting := waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool { return len(st.Approvals) == 1 })
 			prompt := waiting.Approvals[0]
 			if prompt.Tool != "exec.shell" || !bytes.Contains(prompt.Input, []byte(`"program"`)) ||
 				bytes.Contains(prompt.Input, []byte(`"session_key"`)) {
@@ -223,7 +222,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 			if _, err = open.runner.AnswerApproval(st.ID, prompt.ID, allow, message); err != nil {
 				t.Fatal(err)
 			}
-			done := waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool {
+			done := waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 				return st.Compactions == 1 && st.Status == wsagent.StatusIdle
 			})
 			if done.ContextWindow != tc.window || done.Error != "" || len(done.Approvals) != 0 {
@@ -268,7 +267,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 					t.Fatalf("queue scheduled prompt: %v", err)
 				}
 				wantError := (&wscred.ProviderError{Provider: tc.id, Err: wscred.ErrConsentRequired}).Error()
-				waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool {
+				waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 					return st.Status == wsagent.StatusIdle && st.Error == wantError
 				})
 				select {
@@ -323,7 +322,7 @@ func TestWerkOperatorProvenanceAtCredentialBoundary(t *testing.T) {
 	if req := awaitWerkFixture(t, source.requests, "nudge credential request"); !req.Background {
 		t.Fatal("an automatic nudge acquired an interactive credential")
 	}
-	waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool {
+	waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 		return st.Status == wsagent.StatusIdle && st.Error != ""
 	})
 	if requests.Load() != 0 {
@@ -336,7 +335,7 @@ func TestWerkOperatorProvenanceAtCredentialBoundary(t *testing.T) {
 	if req := awaitWerkFixture(t, source.requests, "operator credential request"); req.Background {
 		t.Fatal("operator input lost credential admission")
 	}
-	waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool { return requests.Load() == 1 })
+	waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool { return requests.Load() == 1 })
 	if _, err := open.runner.Send(st.ID, "Queued operator prompt"); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +347,7 @@ func TestWerkOperatorProvenanceAtCredentialBoundary(t *testing.T) {
 	if req := awaitWerkFixture(t, source.requests, "queued operator credential request"); req.Background {
 		t.Fatal("queued operator input lost credential admission")
 	}
-	waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool {
+	waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 		return st.Status == wsagent.StatusIdle && requests.Load() == 3
 	})
 }
@@ -472,7 +471,7 @@ func TestWerkLeadApprovalHonorsLivePermissionAndCommitsOnce(t *testing.T) {
 	if _, err := open.runner.Send(st.ID, "Try both fixture writes."); err != nil {
 		t.Fatal(err)
 	}
-	first := waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool { return len(st.Approvals) == 1 })
+	first := waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool { return len(st.Approvals) == 1 })
 	if first.ActiveMode != "workspace-write" || first.Approvals[0].Tool != "fs.write" {
 		t.Fatal("the workspace-write lead did not ask before the file mutation")
 	}
@@ -482,7 +481,7 @@ func TestWerkLeadApprovalHonorsLivePermissionAndCommitsOnce(t *testing.T) {
 	if _, err := open.runner.AnswerApproval(st.ID, first.Approvals[0].ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	second := waitWerkLead(t, open.runner, st.ID, 10*time.Second, func(st wsagent.State) bool {
+	second := waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 		return len(st.Approvals) == 1 && st.Approvals[0].ID != first.Approvals[0].ID
 	})
 	if got, err := os.ReadFile(filepath.Join(f.root, "allowed.txt")); err != nil || string(got) != "approved" {
@@ -542,8 +541,17 @@ func TestWerkTierUsesSIWCOnlyWithBackgroundConsent(t *testing.T) {
 	if req.Provider != wscred.ProviderOpenAI || !req.Background || !req.AgentSession {
 		t.Fatalf("wrong worker credential scope: %+v", req)
 	}
-	report := awaitWerkFixture(t, f.reports, "worker report")
-	if "id:"+report.Result.ID != spawned.Address || report.Result.Status != wsagent.TurnDone || report.Child.Provider != "openai" {
+	mail := awaitWerkFixture(t, f.mails, "worker mail")
+	id := strings.TrimPrefix(spawned.Address, "id:")
+	if mail.recipient != "boundworkertestparent" || mail.hold != nil || mail.env.From != "" || mail.env.ReplyTo != spawned.Address || mail.env.Content != "Worker ran with consent." {
+		t.Fatal("unexpected worker mail")
+	}
+	rec, err := f.readRecord(&open, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := readWerkLastTurn(t, rec)
+	if last == nil || last.Result.Status != wsagent.TurnDone || rec.Provider != "openai" {
 		t.Fatal("worker did not complete on the selected provider")
 	}
 }
@@ -585,7 +593,7 @@ func TestWerkLiveHostedLead(t *testing.T) {
 	if _, err := open.runner.Send(st.ID, "Reply briefly with the word READY."); err != nil {
 		t.Fatal("could not send the live fixture prompt")
 	}
-	got := waitWerkLead(t, open.runner, st.ID, 2*time.Minute, func(st wsagent.State) bool {
+	got := waitWerkLead(t, open.runner, st.ID, func(st wsagent.State) bool {
 		return st.Status == wsagent.StatusIdle && (st.Observed != nil || st.Error != "")
 	})
 	if got.Observed == nil || got.Error != "" {

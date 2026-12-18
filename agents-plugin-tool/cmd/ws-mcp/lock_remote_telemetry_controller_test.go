@@ -33,7 +33,7 @@ func remoteTelemetryProtocolFixture(c *wslockremote.Conn, start wslockremote.Con
 	sample := func() {
 		n++
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &wslockremote.TelemetryFrame{
-			SampledAt: n, OS: "linux", Host: wslockremote.TelemetryHost{Status: "ok", CPUPct: 37, MemTotalBytes: 400},
+			ProfileFingerprint: "worker-spoof", SampledAt: n, OS: "linux", Host: wslockremote.TelemetryHost{Status: "ok", CPUPct: 37, MemTotalBytes: 400},
 			Slots: []wslockremote.TelemetrySlot{{Lane: start.Lane, Attempt: start.Domain, Procs: 2}}}})
 	}
 	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry}) // nil frames are harmless
@@ -61,6 +61,7 @@ func remoteTelemetryProtocolFixture(c *wslockremote.Conn, start wslockremote.Con
 
 func telemetryDaemonEndpoint(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
+	setLockTestHomes(t)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	u, err := url.Parse(server.URL)
@@ -89,6 +90,9 @@ func TestLockRemoteControllerTelemetryForward(t *testing.T) {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			f := newControllerFixture(t)
 			received := make(chan wsdashboard.LockTelemetryBody, 16)
+			wakes := make(chan wsdashboard.LockWakeBody, 16)
+			profile := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverTar}
+			fingerprint := profile.IdentityFingerprint()
 			var requests atomic.Int32
 			telemetryDaemonEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/locks/telemetry" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer telemetry-test-bearer" {
@@ -110,7 +114,9 @@ func TestLockRemoteControllerTelemetryForward(t *testing.T) {
 			forwarders := make(chan *lockRemoteTelemetryForwarder, 1)
 			a := f.start(t, opts, lockRemoteControllerDeps{
 				Wakes: func(opts lockControllerOptions) *lockWakes {
-					return newLockWakesSender(opts, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) { return nil })
+					return newLockWakesSender(opts, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+						return func(_ context.Context, b wsdashboard.LockWakeBody) { wakes <- b }
+					})
 				},
 				Telemetry: func(profile string) *lockRemoteTelemetryForwarder {
 					forwarder := newLockRemoteTelemetryForwarder(profile)
@@ -131,15 +137,32 @@ func TestLockRemoteControllerTelemetryForward(t *testing.T) {
 			t.Cleanup(release)
 			forwarder := spikeResult(t, "controller telemetry forwarder", forwarders)
 			body := spikeResult(t, "daemon telemetry received", received)
-			if body.Profile != "build" || body.Frame.Host.CPUPct != 37 || body.Frame.OS != "linux" || len(body.Frame.Slots) != 1 || body.Frame.Slots[0].Attempt != opts.Domain {
+			if body.Frame.ProfileFingerprint != fingerprint || body.Profile != "build" || body.Frame.Host.CPUPct != 37 || body.Frame.OS != "linux" || len(body.Frame.Slots) != 1 || body.Frame.Slots[0].Attempt != opts.Domain {
 				t.Fatal(body)
 			}
+			wake := spikeResult(t, "controller fingerprint wake", wakes)
+			if wake.ProfileFingerprint != fingerprint {
+				t.Fatalf("wake=%+v", wake)
+			}
+			// Retarget configuration after capture: this attempt must retain its dial generation.
+			profile.Host = "replacement-host"
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": profile})
 			if status == http.StatusNotFound {
 				wstestutil.WaitSignal(t, "404 disables telemetry forwarding", forwarder.done)
 			}
 			release()
 			a.wait(t, 23)
 			wstestutil.WaitSignal(t, "forwarder joined with controller", forwarder.done)
+			for len(received) > 0 {
+				if next := <-received; next.Frame.ProfileFingerprint != fingerprint {
+					t.Fatal(next)
+				}
+			}
+			for len(wakes) > 0 {
+				if next := <-wakes; next.ProfileFingerprint != fingerprint {
+					t.Fatal(next)
+				}
+			}
 			if status == http.StatusNotFound && requests.Load() != 1 {
 				t.Fatalf("404 requests=%d", requests.Load())
 			}

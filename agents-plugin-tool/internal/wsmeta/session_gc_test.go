@@ -187,7 +187,7 @@ func TestSessionGCChildPages(t *testing.T) {
 
 func TestSessionGCChildExpiry(t *testing.T) {
 	for _, release := range []bool{false, true} {
-		for _, veto := range []string{"none", "equal", "location", "class", "zero", "basis", "promotion", "unread", "asks", "acks", "durable", "intent", "common", "missing", "rollback"} {
+		for _, veto := range []string{"none", "equal", "archive", "location-conflict", "location-missing", "class", "zero", "basis", "promotion", "unread", "asks", "acks", "durable", "intent", "common", "missing", "rollback"} {
 			t.Run(fmt.Sprintf("%t/%s", release, veto), func(t *testing.T) {
 				s, _ := importedStore(t)
 				ctx := context.Background()
@@ -212,8 +212,14 @@ func TestSessionGCChildExpiry(t *testing.T) {
 				switch veto {
 				case "equal":
 					exec("UPDATE session_archive_catalog SET expiry_basis_at=20,promoted_at=20")
+				case "archive":
+					exec("UPDATE session_archive_catalog SET location='archive'") // archived children retain shared proof
+				case "location-conflict":
+					exec("UPDATE session_archive_catalog SET location='conflict'")
+				case "location-missing":
+					exec("UPDATE session_archive_catalog SET location='missing'")
 				case "location":
-					exec("UPDATE session_archive_catalog SET location='archive'")
+					t.Fatal("obsolete location veto case")
 				case "class":
 					exec("UPDATE session_archive_catalog SET expiry_class=''")
 				case "zero":
@@ -264,11 +270,12 @@ func TestSessionGCChildExpiry(t *testing.T) {
 				} else {
 					ok, err = s.ConfirmChildExpiry(ctx, "child", 20)
 				}
+				allowed := veto == "none" || veto == "equal" || veto == "archive"
 				if veto == "rollback" {
 					if err == nil || ok {
 						t.Fatalf("%v %v", ok, err)
 					}
-				} else if err != nil || ok != (veto == "none" || veto == "equal") {
+				} else if err != nil || ok != allowed {
 					t.Fatalf("%v %v", ok, err)
 				}
 				var count int
@@ -276,14 +283,14 @@ func TestSessionGCChildExpiry(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := 1
-				if veto == "missing" || release && (veto == "none" || veto == "equal") {
+				if veto == "missing" || release && allowed {
 					want = 0
 				}
 				if count != want {
 					t.Fatalf("catalog count=%d want %d", count, want)
 				}
 				wantChild := 1
-				if release && (veto == "none" || veto == "equal") {
+				if release && allowed {
 					wantChild = 0
 				}
 				for _, table := range []string{"session_layout_shadow", "session_index_acks", "session_index", "session_archive_hot_due"} {
@@ -306,7 +313,7 @@ func TestSessionGCChildExpiry(t *testing.T) {
 				if !release && veto != "missing" {
 					var basis int64
 					wantBasis := priorBasis
-					if veto == "none" || veto == "equal" {
+					if allowed {
 						wantBasis = 20
 					}
 					if err := s.db.QueryRowContext(ctx, "SELECT expiry_basis_at FROM session_archive_catalog WHERE reply_id='child'").Scan(&basis); err != nil || basis != wantBasis {

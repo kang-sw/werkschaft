@@ -42,6 +42,7 @@ func (x *Index) unlistenRegistrations() {
 }
 
 func notifyRegistration(dir, id string, reg *Registration) {
+	registrationFallbacks.invalidate(dir, id)
 	registrationListeners.Lock()
 	defer registrationListeners.Unlock()
 	for x := range registrationListeners.byDir[filepath.Clean(dir)] {
@@ -189,5 +190,14 @@ func (d *Daemon) readIndexedRegistration(replyID string) (Registration, error) {
 	if reg, ok := d.Registration(d.dir, replyID); ok {
 		return reg, nil
 	}
-	return ReadRegistration(d.dir, replyID)
+	return d.registrationFallback(replyID, false)
+}
+
+// ReadIndexedRegistration uses this daemon's index and archive only for
+// its own directory. Final delivery checks must use ReadRegistrationFresh.
+func (d *Daemon) ReadIndexedRegistration(dir, replyID string) (Registration, error) {
+	if d == nil || filepath.Clean(dir) != filepath.Clean(d.dir) {
+		return ReadRegistration(dir, replyID)
+	}
+	return d.readIndexedRegistration(replyID)
 }

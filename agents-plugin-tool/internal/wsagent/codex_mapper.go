@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/codexshard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -102,13 +103,11 @@ type codexItem struct {
 	Prompt           *string         `json:"prompt"`
 	// Kind, AgentThreadID, and AgentPath are a subAgentActivity item's: the
 	// transition (started or completed), the child's thread, and its path.
-	Kind          string `json:"kind"`
-	AgentThreadID string `json:"agentThreadId"`
-	AgentPath     string `json:"agentPath"`
-	Content       []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
+	Kind          string                       `json:"kind"`
+	AgentThreadID string                       `json:"agentThreadId"`
+	AgentPath     string                       `json:"agentPath"`
+	Content       []codexshard.UserMessagePart `json:"content"`
+	preMaskID     string
 }
 
 func (item codexItem) auditItem() codexAuditItem {
@@ -289,6 +288,7 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		TurnID         string          `json:"turnId"`
 		Turn           codexTurn       `json:"turn"`
 		Item           codexItem       `json:"item"`
+		WSPreMaskID    string          `json:"wsPreMaskID"`
 		ItemID         string          `json:"itemId"`
 		Delta          string          `json:"delta"`
 		Status         codexStatus     `json:"status"`
@@ -387,6 +387,7 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 			},
 		}
 	case "item/started":
+		p.Item.preMaskID = p.WSPreMaskID
 		return m.item(p.TurnID, p.Item, false, now)
 	case "item/completed":
 		return m.item(p.TurnID, p.Item, true, now)
@@ -501,6 +502,14 @@ func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []
 	return out
 }
 
+// codexSteerID correlates an accepted userMessage echo with the journaled
+// steer text through the pre-mask digest carried by an opt-in shard holder.
+type codexSteerID string
+
+func (id codexSteerID) matches(text string) bool {
+	return id != "" && codexshard.PreMaskID(text) == string(id)
+}
+
 func codexPresent(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"
 }
@@ -554,16 +563,15 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 		if done || !m.worker {
 			return nil
 		}
-		var parts []string
-		for _, content := range item.Content {
-			if content.Type == "text" && content.Text != "" {
-				parts = append(parts, content.Text)
-			}
+		text := codexshard.UserMessageText(item.Content)
+		if text == "" {
+			return nil
 		}
-		if text := strings.Join(parts, "\n"); text != "" {
-			return []Event{{UserTaken: text}}
+		ev := Event{UserTaken: text}
+		if item.preMaskID != "" {
+			ev.userTakenID = codexSteerID(item.preMaskID)
 		}
-		return nil
+		return []Event{ev}
 	case "agentMessage":
 		if !done {
 			return nil

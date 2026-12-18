@@ -4,13 +4,13 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestSettingsSideChatNode(t *testing.T) {
@@ -24,9 +24,7 @@ func TestSettingsSideChatBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: daemon and Chromium subprocess")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Settings side chat Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	for _, level := range []string{"messenger", "avatar", "off"} {
 		t.Run(level, func(t *testing.T) {

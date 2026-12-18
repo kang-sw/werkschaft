@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,6 +14,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAgyActivityCallbackOnSettledHostedChildTurn(t *testing.T) {
@@ -150,12 +153,36 @@ func agyWatchdogHarnessWithSilence(t *testing.T, timeoutSeconds, retries string,
 		t.Fatal(err)
 	}
 	timers := &leverTimers{}
-	got := &reports{}
+	got := &reports{h: h}
 	h.config.Timer = timers.start
 	h.config.AgyModelWaitBackoff = func(int) time.Duration { return 0 }
-	h.config.Report = got.add
+	h.config.ChildMail = got.add
 	h.start()
 	return h, timers, got
+}
+
+func waitAgyWatchdogChildMail(t *testing.T, h *harness, got *reports, id string) (capturedChildMail, TurnResult) {
+	t.Helper()
+	wstestutil.Wait(t, "agy child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	m := got.lead()[0]
+	if m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id {
+		t.Fatalf("agy child mail envelope = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
+	if err != nil {
+		t.Fatalf("Wait(%s): %v", id, err)
+	}
+	rec := h.record(id)
+	st := h.state(id)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != res.Status || st.Holding {
+		t.Fatalf("settled watchdog state mismatch: rec=%+v st=%+v res=%+v", rec, st, res)
+	}
+	return m, res
 }
 
 func startAgyWatchdogTurn(t *testing.T, h *harness, withParent bool) (string, *fakeProc) {
@@ -234,19 +261,16 @@ func TestAgyTerminalFailureSettlesWithoutContinue(t *testing.T) {
 				m.promptSent("ws-p-watchdog-1")
 				feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk, response)
 			}
-			eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
-			report := got.lead()[0]
+			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
 			wantError := "[stream idle timeout] " + tc.wantError
-			if report.Result.Status != TurnFailed || report.Result.Error != wantError || !strings.Contains(ReportText(report), "turn failed: "+wantError) {
-				t.Fatalf("terminal failure report = %+v (%q)", report.Result, ReportText(report))
+			wantMessage := "\n⚠ API error (attempt 1): stream idle timeout\n"
+			wantMail := "turn " + TurnFailed + ": " + wantError + "\n\n" + wantMessage
+			if mail.env.Content != wantMail || res.Status != TurnFailed || res.Error != wantError || res.Message != wantMessage {
+				t.Fatalf("terminal failure mail=%+v wait=%+v", mail, res)
 			}
 			dir := wsdashboard.SessionDir(h.dir, id)
-			// The report callback runs between two record writes (the
-			// settled turn, then LastReportedTurn), so this read can meet
-			// the second replace in flight; on Windows a reader of a file
-			// being replaced fails transiently. h.record retries that.
 			rec := h.record(id)
-			if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.LastTurn.Result.Error != wantError {
+			if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 				t.Fatalf("failed turn was not stored: %+v", rec)
 			}
 			if len(p.sent) != 0 || procInterrupts(p) != 0 {
@@ -274,9 +298,9 @@ func TestAgyTerminalFailureSurvivesCancelledRetryBackoff(t *testing.T) {
 	m := newAgyMapper("s")
 	m.promptSent("ws-p-watchdog-1")
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"ws-p-watchdog-1"}`)
-	eventually(t, "retry backoff timer", func() bool {
+	wstestutil.Wait(t, "retry backoff timer", func() (bool, string) {
 		started, _ := timers.counts()
-		return started == 4
+		return started == 4, fmt.Sprintf("started=%d", started)
 	})
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -284,9 +308,9 @@ func TestAgyTerminalFailureSurvivesCancelledRetryBackoff(t *testing.T) {
 		c.cancelModelWaitBackoffForInput()
 		c.modelWaitBackoffTimedOut()
 	})
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnFailed || !strings.HasPrefix(result.Error, "[stream idle timeout] ") || len(p.sent) != 0 {
-		t.Fatalf("failure with cancelled backoff = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": [stream idle timeout] ") || res.Status != TurnFailed || !strings.HasPrefix(res.Error, "[stream idle timeout] ") || len(p.sent) != 0 {
+		t.Fatalf("failure with cancelled backoff mail=%+v wait=%+v", mail, res)
 	}
 }
 
@@ -331,15 +355,15 @@ func TestAgyContinueCrossingAReleaseIsNoAttempt(t *testing.T) {
 
 func TestAgyTerminalFailureSurvivesInterruptTimeout(t *testing.T) {
 	h, timers, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	m := newAgyMapper("s")
 	m.promptSent("ws-p-watchdog-1")
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
 	fireWatchdog(t, timers, 2)
 	fireWatchdog(t, timers, 3)
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnFailed || !strings.HasPrefix(result.Error, "[stream idle timeout] ") || !p.isClosed() {
-		t.Fatalf("failure after interrupt timeout = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": [stream idle timeout] ") || res.Status != TurnFailed || !strings.HasPrefix(res.Error, "[stream idle timeout] ") || !p.isClosed() {
+		t.Fatalf("failure after interrupt timeout mail=%+v wait=%+v", mail, res)
 	}
 }
 
@@ -380,7 +404,10 @@ func TestAgyModelWaitWatchdogRetriesConfiguredBudgetAndReportsExhaustion(t *test
 
 	for attempt := 1; attempt <= DefaultAgyModelWaitRetries; attempt++ {
 		fireWatchdog(t, timers, (attempt-1)*2)
-		eventually(t, "retry interrupt", func() bool { return procInterrupts(p) == attempt })
+		wstestutil.Wait(t, "retry interrupt", func() (bool, string) {
+			n := procInterrupts(p)
+			return n == attempt, fmt.Sprintf("interrupts=%d", n)
+		})
 		if st := h.state(id); st.Status != StatusRunning {
 			t.Fatalf("attempt %d closed the logical turn while cancellation landed: %+v", attempt, st)
 		}
@@ -389,40 +416,45 @@ func TestAgyModelWaitWatchdogRetriesConfiguredBudgetAndReportsExhaustion(t *test
 			t.Fatalf("attempt %d prompt = %q, want continue", attempt, sent)
 		}
 		if st := h.state(id); st.Status != StatusRunning || len(got.lead()) != 0 {
-			t.Fatalf("attempt %d left the logical turn: state=%+v reports=%+v", attempt, st, got.lead())
+			t.Fatalf("attempt %d left the logical turn: state=%+v mails=%+v", attempt, st, got.lead())
 		}
 	}
 
 	fireWatchdog(t, timers, DefaultAgyModelWaitRetries*2)
-	eventually(t, "exhaustion interrupt", func() bool { return procInterrupts(p) == DefaultAgyModelWaitRetries+1 })
+	wstestutil.Wait(t, "exhaustion interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == DefaultAgyModelWaitRetries+1, fmt.Sprintf("interrupts=%d", n)
+	})
 	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
-	report := got.lead()[0]
-	if report.Result.Status != TurnFailed || report.Result.Error != "agy model stream stalled for 45s after 3 automatic continue attempts" {
-		t.Fatalf("exhausted report = %+v", report.Result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	wantErr := "agy model stream stalled for 45s after 3 automatic continue attempts"
+	wantDiag := "ws: agy stalled; sent 3 automatic continue attempts, all failed. Failure classes: no-event silence."
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": "+wantErr) || !strings.Contains(mail.env.Content, wantDiag) {
+		t.Fatalf("exhausted child mail = %+v", mail)
 	}
-	if want := "ws: agy stalled; sent 3 automatic continue attempts, all failed. Failure classes: no-event silence."; !strings.Contains(report.Result.Message, want) {
-		t.Fatalf("exhausted report message = %q, want %q", report.Result.Message, want)
-	}
-	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
-		t.Fatalf("the failed logical turn must be settled in the record: %+v", rec)
+	if res.Status != TurnFailed || res.Error != wantErr || !strings.Contains(res.Message, wantDiag) {
+		t.Fatalf("exhausted Wait = %+v", res)
 	}
 }
 
 func TestAgyModelWaitWatchdogZeroRetriesDisablesAutomaticContinue(t *testing.T) {
 	h, timers, got := agyWatchdogHarnessWithRetries(t, "45", "0")
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 
 	fireWatchdog(t, timers, 0)
-	eventually(t, "zero-budget interrupt", func() bool { return procInterrupts(p) == 1 })
+	wstestutil.Wait(t, "zero-budget interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
+	})
 	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-	eventually(t, "zero-budget parent report", func() bool { return len(got.lead()) == 1 })
-	result := got.lead()[0].Result
-	if result.Status != TurnFailed || result.Error != "agy model stream stalled for 45s after 0 automatic continue attempts" {
-		t.Fatalf("zero-budget result = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	wantErr := "agy model stream stalled for 45s after 0 automatic continue attempts"
+	wantMsg := "automatic continue retries are disabled (0 attempts configured)"
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": "+wantErr) || !strings.Contains(mail.env.Content, wantMsg) {
+		t.Fatalf("zero-budget child mail = %+v", mail)
 	}
-	if want := "automatic continue retries are disabled (0 attempts configured)"; !strings.Contains(result.Message, want) {
-		t.Fatalf("zero-budget message = %q, want %q", result.Message, want)
+	if res.Status != TurnFailed || res.Error != wantErr || !strings.Contains(res.Message, wantMsg) {
+		t.Fatalf("zero-budget Wait = %+v", res)
 	}
 	if queued := len(p.sent); queued != 0 {
 		t.Fatalf("zero retry budget sent %d continue prompts", queued)
@@ -557,10 +589,13 @@ func TestAgyModelWaitWatchdogForceStopsWhenInterruptIsIgnored(t *testing.T) {
 	id, p := startAgyWatchdogTurn(t, h, true)
 
 	fireWatchdog(t, timers, 0)
-	eventually(t, "first interrupt", func() bool { return procInterrupts(p) == 1 })
-	eventually(t, "cancel grace timer", func() bool {
+	wstestutil.Wait(t, "first interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
+	})
+	wstestutil.Wait(t, "cancel grace timer", func() (bool, string) {
 		started, _ := timers.counts()
-		return started == 2
+		return started == 2, fmt.Sprintf("started=%d", started)
 	})
 	timers.mu.Lock()
 	grace := timers.durs[1]
@@ -571,25 +606,30 @@ func TestAgyModelWaitWatchdogForceStopsWhenInterruptIsIgnored(t *testing.T) {
 
 	// The fake deliberately ignores Interrupt and never emits TurnEnd.
 	timers.fire(t, 1)
-	eventually(t, "force-stopped process", p.isClosed)
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnFailed || result.Error != "agy model stream did not stop within 5s after interrupt" {
-		t.Fatalf("cancel-grace result = %+v", result)
+	wstestutil.Wait(t, "force-stopped process", func() (bool, string) {
+		closed := p.isClosed()
+		return closed, fmt.Sprintf("closed=%v", closed)
+	})
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	const wantErr = "agy model stream did not stop within 5s after interrupt"
+	if mail.env.Content != "turn "+TurnFailed+": "+wantErr || res.Status != TurnFailed || res.Error != wantErr {
+		t.Fatalf("cancel-grace mail=%+v wait=%+v", mail, res)
 	}
+	mark := h.record(id).LastTurn.Mark
 
 	// A holder may still deliver its EOF and an already-buffered cancelled
 	// TurnEnd after stopProcess settled the child. Run those exact handlers in
-	// order and prove the report fence makes both stale events idempotent.
+	// order and prove the turn fence makes both stale events idempotent.
 	c := h.runner.conv(id)
 	c.do(func() {
 		c.processExited()
 		c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
 	})
-	if reports := got.lead(); len(reports) != 1 {
-		t.Fatalf("late EOF/TurnEnd produced %d parent reports: %+v", len(reports), reports)
+	if mails := got.lead(); len(mails) != 1 {
+		t.Fatalf("late EOF/TurnEnd produced %d parent mails: %+v", len(mails), mails)
 	}
-	if rec := h.record(id); rec.TurnOpen || rec.ReportID == "" || rec.ReportID != rec.LastReportedTurn {
-		t.Fatalf("late EOF/TurnEnd unsettled or duplicated the child report: %+v", rec)
+	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.LastTurn.Mark != mark {
+		t.Fatalf("late EOF/TurnEnd unsettled or duplicated the child settlement: %+v", rec)
 	}
 }
 
@@ -600,22 +640,22 @@ func TestAgyModelWaitWatchdogExhaustionPublishesDiagnosticOnEOF(t *testing.T) {
 
 	// The exhausted prompt exits without TurnEnd after accepting the interrupt.
 	p.exit()
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
 
 	const diagnostic = "ws: agy stalled; sent 1 automatic continue attempts, all failed. Failure classes: no-event silence."
-	report := got.lead()[0]
-	if report.Result.Status != TurnFailed || report.Result.Error != "agy model stream stalled for 45s after 1 automatic continue attempts" {
-		t.Fatalf("EOF exhaustion result = %+v", report.Result)
+	const wantErr = "agy model stream stalled for 45s after 1 automatic continue attempts"
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": "+wantErr) || strings.Count(mail.env.Content, diagnostic) != 1 {
+		t.Fatalf("EOF exhaustion mail = %+v", mail)
 	}
-	if count := strings.Count(report.Result.Message, diagnostic); count != 1 {
-		t.Fatalf("EOF exhaustion message contains diagnostic %d times: %q", count, report.Result.Message)
+	if res.Status != TurnFailed || res.Error != wantErr || strings.Count(res.Message, diagnostic) != 1 {
+		t.Fatalf("EOF exhaustion Wait = %+v", res)
 	}
 
-	// A buffered TurnEnd after EOF must not publish or report the turn again.
+	// A buffered TurnEnd after EOF must not publish or mail the turn again.
 	c := h.runner.conv(id)
 	c.do(func() { c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted}) })
-	if reports := got.lead(); len(reports) != 1 {
-		t.Fatalf("EOF plus late TurnEnd produced %d parent reports: %+v", len(reports), reports)
+	if mails := got.lead(); len(mails) != 1 {
+		t.Fatalf("EOF plus late TurnEnd produced %d parent mails: %+v", len(mails), mails)
 	}
 	if count := agyWatchdogDiagnosticCount(t, h, id, diagnostic); count != 1 {
 		t.Fatalf("EOF plus late TurnEnd published %d exhaustion diagnostics", count)
@@ -630,27 +670,30 @@ func TestAgyModelWaitWatchdogExhaustionPublishesDiagnosticOnGraceForceStop(t *te
 	// The exhausted prompt ignores the interrupt, so the bounded grace force-
 	// stops it without a TurnEnd from the backend.
 	fireWatchdog(t, timers, 3)
-	eventually(t, "force-stopped exhausted process", p.isClosed)
-	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
+	wstestutil.Wait(t, "force-stopped exhausted process", func() (bool, string) {
+		closed := p.isClosed()
+		return closed, fmt.Sprintf("closed=%v", closed)
+	})
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
 
 	const diagnostic = "ws: agy stalled; sent 1 automatic continue attempts, all failed. Failure classes: no-event silence."
-	report := got.lead()[0]
-	if report.Result.Status != TurnFailed || report.Result.Error != "agy model stream stalled for 45s after 1 automatic continue attempts and did not stop within 5s after interrupt" {
-		t.Fatalf("grace exhaustion result = %+v", report.Result)
+	const wantErr = "agy model stream stalled for 45s after 1 automatic continue attempts and did not stop within 5s after interrupt"
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": "+wantErr) || strings.Count(mail.env.Content, diagnostic) != 1 {
+		t.Fatalf("grace exhaustion mail = %+v", mail)
 	}
-	if count := strings.Count(report.Result.Message, diagnostic); count != 1 {
-		t.Fatalf("grace exhaustion message contains diagnostic %d times: %q", count, report.Result.Message)
+	if res.Status != TurnFailed || res.Error != wantErr || strings.Count(res.Message, diagnostic) != 1 {
+		t.Fatalf("grace exhaustion Wait = %+v", res)
 	}
 
 	// EOF and a buffered TurnEnd may still arrive after stopProcess settled the
-	// report; both must remain idempotent.
+	// turn; both must remain idempotent.
 	c := h.runner.conv(id)
 	c.do(func() {
 		c.processExited()
 		c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
 	})
-	if reports := got.lead(); len(reports) != 1 {
-		t.Fatalf("grace force-stop plus late events produced %d parent reports: %+v", len(reports), reports)
+	if mails := got.lead(); len(mails) != 1 {
+		t.Fatalf("grace force-stop plus late events produced %d parent mails: %+v", len(mails), mails)
 	}
 	if count := agyWatchdogDiagnosticCount(t, h, id, diagnostic); count != 1 {
 		t.Fatalf("grace force-stop plus late events published %d exhaustion diagnostics", count)
@@ -695,7 +738,7 @@ func TestAgyModelWaitWatchdogFailureDoesNotRetryPendingToolOrApproval(t *testing
 	for _, wait := range []string{"tool", "approval"} {
 		t.Run(wait, func(t *testing.T) {
 			h, timers, got := agyWatchdogHarness(t, "45")
-			_, p := startAgyWatchdogTurn(t, h, true)
+			id, p := startAgyWatchdogTurn(t, h, true)
 			if wait == "tool" {
 				one := 1
 				p.events <- Event{ModelActivity: &one}
@@ -704,7 +747,12 @@ func TestAgyModelWaitWatchdogFailureDoesNotRetryPendingToolOrApproval(t *testing
 			}
 			failure := "⚠ API error (attempt 1): while waiting"
 			p.events <- Event{ModelFailureUpdate: &failure}
-			time.Sleep(60 * time.Millisecond)
+			c := h.runner.conv(id)
+			wstestutil.Wait(t, "model failure excluded while pending", func() (bool, string) {
+				var excluded bool
+				c.do(func() { excluded = c.modelWaitFailureExcluded })
+				return excluded, fmt.Sprintf("excluded=%v", excluded)
+			})
 			if started, _ := timers.counts(); started != 1 {
 				t.Fatalf("failure while %s waiting started %d timers", wait, started)
 			}
@@ -713,12 +761,12 @@ func TestAgyModelWaitWatchdogFailureDoesNotRetryPendingToolOrApproval(t *testing
 				p.events <- Event{ApprovalDone: "approval-1"}
 			}
 			p.events <- Event{TurnEnd: true, ModelFailure: failure}
-			eventually(t, "excluded failure report", func() bool { return len(got.lead()) == 1 })
+			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
 			if queued := len(p.sent); queued != 0 {
 				t.Fatalf("failure while %s waiting sent continue", wait)
 			}
-			if result := got.lead()[0].Result; result.Status != TurnFailed || result.Error != "[API error] "+failure || result.Message != failure {
-				t.Fatalf("excluded %s failure result = %+v", wait, result)
+			if mail.env.Content != "turn "+TurnFailed+": [API error] "+failure+"\n\n"+failure || res.Status != TurnFailed || res.Error != "[API error] "+failure || res.Message != failure {
+				t.Fatalf("excluded %s failure mail=%+v wait=%+v", wait, mail, res)
 			}
 		})
 	}
@@ -777,45 +825,70 @@ func TestAgyModelWaitWatchdogDelaysAutomaticContinue(t *testing.T) {
 }
 
 func TestAgyModelWaitWatchdogUserActionCancelsBackoff(t *testing.T) {
-	for _, action := range []string{"send", "interrupt", "stop", "process exit"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct {
+		action     string
+		wantStatus string
+		wantBody   string
+	}{
+		{"send", TurnInterrupted, "turn interrupted: turn aborted"},
+		{"interrupt", TurnInterrupted, "turn interrupted: turn aborted"},
+		{"stop", TurnFailed, "turn " + TurnFailed},
+		{"process exit", TurnFailed, "turn " + TurnFailed + ": the backend process exited"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
 			h, timers, got := agyWatchdogHarness(t, "45")
 			h.runner.opts.AgyModelWaitBackoff = func(int) time.Duration { return 7 * time.Second }
 			id, p := startAgyWatchdogTurn(t, h, true)
 			fireWatchdog(t, timers, 0)
-			eventually(t, "retry interrupt", func() bool { return procInterrupts(p) == 1 })
+			wstestutil.Wait(t, "retry interrupt", func() (bool, string) {
+				n := procInterrupts(p)
+				return n == 1, fmt.Sprintf("interrupts=%d", n)
+			})
 			p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-			eventually(t, "backoff timer", func() bool {
+			wstestutil.Wait(t, "backoff timer", func() (bool, string) {
 				started, _ := timers.counts()
-				return started == 3
+				return started == 3, fmt.Sprintf("started=%d", started)
 			})
 
-			if action == "send" {
+			if tc.action == "send" {
 				if _, err := h.runner.Send(id, "new direction"); err != nil {
 					t.Fatal(err)
 				}
 				if sent := p.nextSent(t); !strings.Contains(sent, "new direction") || strings.Contains(sent, "continue") {
 					t.Fatalf("replacement prompt = %q", sent)
 				}
-			} else if action == "interrupt" {
+			} else if tc.action == "interrupt" {
 				if _, _, err := h.runner.Interrupt(id); err != nil {
 					t.Fatal(err)
 				}
-			} else if action == "stop" {
+			} else if tc.action == "stop" {
 				if _, err := h.runner.Stop(id); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				p.exit()
 			}
-			eventually(t, "single settlement", func() bool { return len(got.lead()) == 1 })
+			wstestutil.Wait(t, "single settlement child mail", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+			})
 			timers.fire(t, 2) // a stopped fake timer may still deliver
-			time.Sleep(40 * time.Millisecond)
-			if queued := len(p.sent); queued != 0 {
-				t.Fatalf("%s allowed a delayed continue: %d queued", action, queued)
+			if c := h.runner.conv(id); c != nil {
+				var backoffActive bool
+				c.do(func() { backoffActive = c.modelWaitBackoffC != nil })
+				if backoffActive {
+					t.Fatalf("%s left backoff timer active", tc.action)
+				}
 			}
-			if reports := got.lead(); len(reports) != 1 {
-				t.Fatalf("%s produced %d settlements: %+v", action, len(reports), reports)
+			if queued := len(p.sent); queued != 0 {
+				t.Fatalf("%s allowed a delayed continue: %d queued", tc.action, queued)
+			}
+			mails := got.lead()
+			if len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[0].env.Content != tc.wantBody || mails[0].hold != nil {
+				t.Fatalf("%s produced unexpected settlement mail: %+v", tc.action, mails)
+			}
+			if rec := h.record(id); rec.LastTurn == nil || rec.LastTurn.Result.Status != tc.wantStatus {
+				t.Fatalf("%s left unexpected LastTurn: %+v", tc.action, rec.LastTurn)
 			}
 		})
 	}
@@ -935,12 +1008,12 @@ func TestAgyModelWaitWatchdogMatchesAnchoredReplyTailAcrossChunks(t *testing.T) 
 // replaces (rather than concatenates) the failed attempt's visible diagnostic.
 func TestAgyModelWaitWatchdogDrainsAndStripsSuccessfulAPIErrorRetry(t *testing.T) {
 	h, timers, got := agyWatchdogHarness(t, "45")
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	failure := "⚠ API error (attempt 1): No capacity"
 	p.events <- Event{ModelFailureUpdate: &failure}
-	eventually(t, "API failure drain timer", func() bool {
+	wstestutil.Wait(t, "API failure drain timer", func() (bool, string) {
 		started, _ := timers.counts()
-		return started == 2
+		return started == 2, fmt.Sprintf("started=%d", started)
 	})
 	timers.mu.Lock()
 	drainDuration := timers.durs[1]
@@ -960,21 +1033,21 @@ func TestAgyModelWaitWatchdogDrainsAndStripsSuccessfulAPIErrorRetry(t *testing.T
 		t.Fatalf("naturally ended failure was interrupted %d times", interrupts)
 	}
 	p.reply("retry complete")
-	eventually(t, "successful retry report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "retry complete" || strings.Contains(result.Message, failure) {
-		t.Fatalf("successful retry leaked failed-attempt text: %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if mail.env.Content != "retry complete" || res.Status != TurnDone || res.Message != "retry complete" || strings.Contains(res.Message, failure) {
+		t.Fatalf("successful retry leaked failed-attempt text: mail=%+v wait=%+v", mail, res)
 	}
 }
 
 func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 	h, timers, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	m := newAgyMapper("s")
 	m.promptSent("ws-p-watchdog-1")
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
-	eventually(t, "failure drain timer", func() bool {
+	wstestutil.Wait(t, "failure drain timer", func() (bool, string) {
 		started, _ := timers.counts()
-		return started == 3
+		return started == 3, fmt.Sprintf("started=%d", started)
 	})
 	timers.mu.Lock()
 	drainDuration := timers.durs[2]
@@ -986,7 +1059,10 @@ func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 		t.Fatalf("failure was interrupted before its drain: %d", interrupts)
 	}
 	timers.fire(t, 2)
-	eventually(t, "failure drain interrupt", func() bool { return procInterrupts(p) == 1 })
+	wstestutil.Wait(t, "failure drain interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
+	})
 	if queued := len(p.sent); queued != 0 {
 		t.Fatalf("continue steered the still-running failed prompt: %d queued sends", queued)
 	}
@@ -996,9 +1072,9 @@ func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 	}
 	timers.fire(t, 2) // a late delivery from the expired timer
 	p.reply("retry complete")
-	eventually(t, "retried turn settled", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "retry complete" {
-		t.Fatalf("retried turn result = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if mail.env.Content != "retry complete" || res.Status != TurnDone || res.Message != "retry complete" {
+		t.Fatalf("retried turn mail=%+v wait=%+v", mail, res)
 	}
 	if interrupts := procInterrupts(p); interrupts != 1 || len(p.sent) != 0 {
 		t.Fatalf("native retry fallback caused %d interrupts and %d extra prompts", interrupts, len(p.sent))
@@ -1019,13 +1095,13 @@ func TestAgyModelWaitWatchdogGivesNativeRetryClassesLongDrain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, timers, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
-			_, p := startAgyWatchdogTurn(t, h, true)
+			id, p := startAgyWatchdogTurn(t, h, true)
 			m := newAgyMapper("s")
 			m.promptSent("ws-p-watchdog-1")
 			feedAgyWatchdogLines(m, p, agyFailureChunk(tc.text))
-			eventually(t, "failure drain timer", func() bool {
+			wstestutil.Wait(t, "failure drain timer", func() (bool, string) {
 				started, _ := timers.counts()
-				return started == 3
+				return started == 3, fmt.Sprintf("started=%d", started)
 			})
 			timers.mu.Lock()
 			drainDuration := timers.durs[2]
@@ -1037,15 +1113,18 @@ func TestAgyModelWaitWatchdogGivesNativeRetryClassesLongDrain(t *testing.T) {
 				t.Fatalf("native retry interrupted before the long drain: %d", interrupts)
 			}
 			timers.fire(t, 2)
-			eventually(t, "long drain interrupt", func() bool { return procInterrupts(p) == 1 })
+			wstestutil.Wait(t, "long drain interrupt", func() (bool, string) {
+				n := procInterrupts(p)
+				return n == 1, fmt.Sprintf("interrupts=%d", n)
+			})
 			feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"ws-p-watchdog-1"}`)
 			if sent := p.nextSent(t); sent != "continue" {
 				t.Fatalf("post-drain retry prompt = %q", sent)
 			}
 			p.reply("retry complete")
-			eventually(t, "retried turn settled", func() bool { return len(got.lead()) == 1 })
-			if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "retry complete" {
-				t.Fatalf("retried turn result = %+v", result)
+			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+			if mail.env.Content != "retry complete" || res.Status != TurnDone || res.Message != "retry complete" {
+				t.Fatalf("retried turn mail=%+v wait=%+v", mail, res)
 			}
 		})
 	}
@@ -1075,18 +1154,18 @@ func TestAgyModelWaitWatchdogTerminalClassKeepsShortDrain(t *testing.T) {
 
 func TestAgyModelWaitWatchdogLetsNativeRetryRecoverWithACPOutput(t *testing.T) {
 	h, timers, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	m := newAgyMapper("s")
 	m.promptSent("ws-p-watchdog-1")
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
-	eventually(t, "failure drain timer", func() bool {
+	wstestutil.Wait(t, "failure drain timer", func() (bool, string) {
 		started, _ := timers.counts()
-		return started == 3
+		return started == 3, fmt.Sprintf("started=%d", started)
 	})
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":100,"size":1000}}}`)
-	eventually(t, "raw ACP activity renewed the fallback", func() bool {
+	wstestutil.Wait(t, "raw ACP activity renewed the fallback", func() (bool, string) {
 		started, stopped := timers.counts()
-		return started == 4 && stopped == 3
+		return started == 4 && stopped == 3, fmt.Sprintf("started=%d stopped=%d", started, stopped)
 	})
 	timers.mu.Lock()
 	duration := timers.durs[3]
@@ -1096,15 +1175,15 @@ func TestAgyModelWaitWatchdogLetsNativeRetryRecoverWithACPOutput(t *testing.T) {
 	}
 	timers.fire(t, 2)
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK."}}}}`)
-	eventually(t, "recovery stopped the failure drain", func() bool {
+	wstestutil.Wait(t, "recovery stopped the failure drain", func() (bool, string) {
 		started, stopped := timers.counts()
-		return started == 6 && stopped == 5
+		return started == 6 && stopped == 5, fmt.Sprintf("started=%d stopped=%d", started, stopped)
 	})
 	timers.fire(t, 3) // a stopped drain may still deliver; it is no longer selected
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"ws-p-watchdog-1"}`)
-	eventually(t, "recovered turn report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "OK." {
-		t.Fatalf("recovered turn result = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if mail.env.Content != "OK." || res.Status != TurnDone || res.Message != "OK." {
+		t.Fatalf("recovered turn mail=%+v wait=%+v", mail, res)
 	}
 	if interrupts := procInterrupts(p); interrupts != 0 || len(p.sent) != 0 {
 		t.Fatalf("recovered native retry caused %d interrupts and %d extra prompts", interrupts, len(p.sent))
@@ -1116,7 +1195,7 @@ func TestAgyModelWaitWatchdogLetsNativeRetryRecoverWithACPOutput(t *testing.T) {
 func TestAgyModelWaitWatchdogAPIErrorUsesSharedRetry(t *testing.T) {
 
 	h, timers, got := agyWatchdogHarness(t, "45")
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	failure := "⚠ API error (attempt 1): No capacity"
 	p.events <- Event{ModelFailureUpdate: &failure}
 	p.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: failure, Final: true}}
@@ -1125,11 +1204,18 @@ func TestAgyModelWaitWatchdogAPIErrorUsesSharedRetry(t *testing.T) {
 		t.Fatalf("API-error retry prompt = %q", sent)
 	}
 	fireWatchdog(t, timers, 2)
-	eventually(t, "post-API-error interrupt", func() bool { return procInterrupts(p) == 1 })
+	wstestutil.Wait(t, "post-API-error interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
+	})
 	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-	eventually(t, "post-API-error failure report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnFailed || result.Error != "agy model stream stalled for 45s after 1 automatic continue attempts" || !strings.Contains(result.Message, failure) || !strings.Contains(result.Message, "Failure classes: no capacity, no-event silence") {
-		t.Fatalf("shared retry result = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	const wantErr = "agy model stream stalled for 45s after 1 automatic continue attempts"
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": "+wantErr) || !strings.Contains(mail.env.Content, failure) || !strings.Contains(mail.env.Content, "Failure classes: no capacity, no-event silence") {
+		t.Fatalf("shared retry child mail = %+v", mail)
+	}
+	if res.Status != TurnFailed || res.Error != wantErr || !strings.Contains(res.Message, failure) || !strings.Contains(res.Message, "Failure classes: no capacity, no-event silence") {
+		t.Fatalf("shared retry Wait = %+v", res)
 	}
 }
 
@@ -1152,9 +1238,12 @@ func TestAgyModelFailureClassifiesKnownInBandErrors(t *testing.T) {
 // terminal API failure is drained and failed, never retried a second time.
 func TestAgyModelWaitWatchdogSilenceThenAPIErrorDoesNotRetryAgain(t *testing.T) {
 	h, timers, got := agyWatchdogHarness(t, "45")
-	_, p := startAgyWatchdogTurn(t, h, true)
+	id, p := startAgyWatchdogTurn(t, h, true)
 	fireWatchdog(t, timers, 0)
-	eventually(t, "silence interrupt", func() bool { return procInterrupts(p) == 1 })
+	wstestutil.Wait(t, "silence interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
+	})
 	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
 	if sent := p.nextSent(t); sent != "continue" {
 		t.Fatalf("silence retry prompt = %q", sent)
@@ -1162,12 +1251,18 @@ func TestAgyModelWaitWatchdogSilenceThenAPIErrorDoesNotRetryAgain(t *testing.T) 
 	failure := "⚠ API error (attempt 2): TLS timeout"
 	p.events <- Event{ModelFailureUpdate: &failure}
 	fireWatchdog(t, timers, 3)
-	eventually(t, "second-trigger interrupt", func() bool { return procInterrupts(p) == 2 })
+	wstestutil.Wait(t, "second-trigger interrupt", func() (bool, string) {
+		n := procInterrupts(p)
+		return n == 2, fmt.Sprintf("interrupts=%d", n)
+	})
 	p.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: failure, Final: true}}
 	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted, ModelFailure: failure}
-	eventually(t, "shared-budget failure report", func() bool { return len(got.lead()) == 1 })
-	if result := got.lead()[0].Result; result.Status != TurnFailed || !strings.Contains(result.Error, "after 1 automatic continue attempts") || !strings.Contains(result.Message, failure) || !strings.Contains(result.Message, "sent 1 automatic continue attempts") {
-		t.Fatalf("second-trigger result = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+	if !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(mail.env.Content, "after 1 automatic continue attempts") || !strings.Contains(mail.env.Content, failure) || !strings.Contains(mail.env.Content, "sent 1 automatic continue attempts") {
+		t.Fatalf("second-trigger child mail = %+v", mail)
+	}
+	if res.Status != TurnFailed || !strings.Contains(res.Error, "after 1 automatic continue attempts") || !strings.Contains(res.Message, failure) || !strings.Contains(res.Message, "sent 1 automatic continue attempts") {
+		t.Fatalf("second-trigger Wait = %+v", res)
 	}
 	if queued := len(p.sent); queued != 0 {
 		t.Fatalf("second trigger sent another retry: %d queued sends", queued)

@@ -292,14 +292,23 @@ function supClose(c) { closed.push(c.id); }
 function supPop() {}
 function tlRetitle() {}
 function tlNotice() {}
-function chat(id) { var root = { parentNode: { removeChild: function () { removed.push(id); root.parentNode = null; } } }; return { id: id, root: root, pop: false }; }
-var supChats = { A: chat('A'), B: chat('B') };
+var destroyed = [];
+function chat(id) {
+  var root = {
+    parentNode: { removeChild: function () { removed.push(id); root.parentNode = null; } },
+    remove: function () { if (this.parentNode) this.parentNode.removeChild(this); }
+  };
+  return { id: id, root: root, pop: false, cc: { destroy: function () { destroyed.push(id); } } };
+}
+var listed = chat('B'), supChats = { A: chat('A'), B: listed };
 `+sup+tl+`
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 supRendered(null, null, {});
 check("chats kept", Object.keys(supChats), ["B"]);
 check("streams closed", closed, ["A", "B"]);
-check("root detached", removed, ["A"]);
+check("roots detached without a visible slot", removed, ["A", "B"]);
+check("only gone chat disposed", destroyed, ["A"]);
+check("listed chat retained", supChats.B === listed, true);
 tlBaseKeys = { A: { k: 1 }, B: { j: 1 } }; tlHidden = [{ store: 'A', key: 'k' }, { store: 'B', key: 'j' }];
 tlTracker({ store: 'B', ready: true, entries: [{ key: 'j' }] });
 check("baselines kept", Object.keys(tlBaseKeys), ["B"]);

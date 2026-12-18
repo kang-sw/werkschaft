@@ -44,8 +44,9 @@ import (
 // Such a stream likewise sends "event: cron" with data {"rev": "<opaque>"}
 // when the lead's scheduled prompts' revision (cronRev) differs from what it
 // last sent, and once on connect; the schedules themselves are read from the
-// localhost-only cron route, never carried on a stream. Every stream first
-// sends "event: assets" with data {"id"}: the identity of the page assets
+// localhost-only cron route, never carried on a stream. The local "router"
+// event follows the same pattern, including a change of open generation.
+// Every stream first sends "event: assets" with data {"id"}: the page assets
 // the daemon serves now (assetID), which a page compares with the one it was
 // rendered with, so a tab opened before a daemon replacement learns on
 // reconnect that it runs other assets than the daemon serves.
@@ -100,6 +101,8 @@ type broker struct {
 // subscription is one stream's wake channel and the tokens it hears.
 type subscription struct {
 	ch chan struct{}
+	// router is the local session stream's private history subscription.
+	router string
 	// notified is the sequence of its last notification (including one
 	// already pending). A subscriber joining an open wake window must hear
 	// its first subsequent change immediately, not wait for its trailing edge.
@@ -321,13 +324,16 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 	}
 	lang, _ := requestLang(r)
 	only := parseRegionFilter(r.URL.Query().Get("regions"))
+	if only != nil && only[regionRail] {
+		only[railHistorySeqRegion] = true
+	}
 	gitWatch := d.git != nil && s.Project != "" && only.has(regionGit)
 	// The session rail is a render of its own, shared by every session
 	// page, sent over the same stream; its worktree lists are read while
 	// some stream shows it. A page the shell frames (?frame=1) shows no
 	// rail: the shell's own stream carries it (handleRailEvents).
 	var side *pageSource
-	railWatch := only.has(regionRail) && !framedRequest(r)
+	railWatch := (only.has(regionRail) || only.has(railHistorySeqRegion)) && !framedRequest(r)
 	if railWatch {
 		rail := d.railPageSource(lang, requestTheme(r))
 		side = &rail
@@ -410,9 +416,14 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 		timing = timings[0]
 	}
 	pages.timing = timing
+	return d.sessionPageSourceForReader(captured, assets, replyID, theme, pages)
+}
+
+func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, pages pageReader) pageSource {
+	lang, timing := pages.lang, pages.timing
 	return pageSource{
 		timing: timing,
-		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: boardJSON},
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: pages.boardJSON},
 		render: func(live *liveRender) pageRender {
 			snap := captured
 			if snap == nil {
@@ -425,6 +436,13 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 				ringChanged = live.changed(ringDep(replyID))
 				inboxChanged = live.changed(inboxDep(replyID))
 			}
+			var row fragmentRow
+			if prev != nil {
+				row = live.prev.row
+			} else if pages.index != nil && pages.coldID == "" {
+				row = pages.index.fragmentRow(replyID)
+			}
+			pages := pages.forFragmentRead(replyID)
 			view, inputs, reads, ok, err := pages.readSessionWith(replyID, prev, ringChanged, inboxChanged)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}
@@ -447,7 +465,7 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 			if d.git != nil && view.Project != "" {
 				deps = append(deps, gitDep(view.Project))
 			}
-			pr := pageRender{ok: true, deps: deps, inputs: inputs, reads: reads}
+			pr := pageRender{row: row, ok: true, deps: deps, inputs: inputs, reads: reads}
 			view.Lang, view.Theme = lang, theme
 			view.Git = d.git.badge(view.Project)
 			pr.view = &view
@@ -680,11 +698,18 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		sentUserRev := ""
 		// sentCronRev is the same for the lead's scheduled prompts (cronRev).
 		sentCronRev := ""
+		var sentRouterGen string
+		var sentRouterRev uint64
 		sentAlarmRev := int64(0)
 		// sentAccountRev tracks account/slot mutations; initialized to the
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
 		localStream := localViewer(r)
+		if localStream && src.key.replyID != "" {
+			d.broker.mu.Lock()
+			sub.router = src.key.replyID
+			d.broker.mu.Unlock()
+		}
 		// Capture the current memos hub wake before writing initial events so a
 		// concurrent mutation published right after connect headers flush is not missed.
 		var memoWake <-chan struct{}
@@ -996,6 +1021,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			if localStream && src.key.replyID != "" {
+				if gen, rev := d.routerRevision(src.key.replyID, pr.view); gen != sentRouterGen || rev != sentRouterRev {
+					payload, _ := json.Marshal(map[string]string{"rev": fmt.Sprintf("%s-%d", gen, rev)})
+					if sink.event("router", payload) != nil {
+						return false
+					}
+					sentRouterGen, sentRouterRev = gen, rev
+					sent = true
+				}
 				if rev := d.userAlarmRev(src.key.replyID); rev != sentAlarmRev {
 					if sink.event("user-alarms", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {
 						return false
@@ -1382,7 +1415,7 @@ func sortedRegionNames(regions regionSet) []string {
 	if _, ok := regions[regionMode]; ok {
 		names = append(names, regionMode)
 	}
-	for _, name := range append(sessionRegions(modeLive), regionSessions, regionRail) {
+	for _, name := range append(sessionRegions(modeLive), regionSessions, regionRail, railHistorySeqRegion) {
 		if _, ok := regions[name]; ok {
 			names = append(names, name)
 		}

@@ -183,7 +183,7 @@ func prepareDirectRsync(ctx context.Context, p SyncPlan, dir, policy string, inf
 	if err != nil {
 		return nil, err
 	}
-	defer abortOnCancel(ctx, ch)()
+	defer ch.abortSync(ctx)()
 	defer func() {
 		if err != nil {
 			ch.Reset(err.Error())

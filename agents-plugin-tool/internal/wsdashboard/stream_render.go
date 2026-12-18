@@ -1,6 +1,9 @@
 package wsdashboard
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // publishedPage copies the publication metadata while holding sharedPage.mu.
 // Its render and every object reachable from it remain immutable.
@@ -24,13 +27,18 @@ func (c *pageCache) lockPage(p *sharedPage, timing *ServerTiming) {
 	timing.End("lock", started, "")
 }
 
-func (c *pageCache) waitRenderFlight(done <-chan struct{}, timing *ServerTiming) {
+func (c *pageCache) waitRenderFlight(ctx context.Context, done <-chan struct{}, timing *ServerTiming) error {
 	started := timing.Start()
 	if c.onFlightWait != nil {
 		c.onFlightWait()
 	}
-	<-done
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
 	timing.End("flight", started, "")
+	// If both became ready, cancellation wins before another read.
+	return ctx.Err()
 }
 
 // getSince joins the completed generation requested by a queued cohort. Wakes
@@ -38,9 +46,23 @@ func (c *pageCache) waitRenderFlight(done <-chan struct{}, timing *ServerTiming)
 // broker.follow re-arms subscribers for the next trailing pass.
 func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, generation uint64) (pageRender, uint64) {
 	src.timing.Add("render", 0, "hit")
+	ctx := src.requestContext()
+	var admissionErr error
 	for {
 		c.lockPage(p, src.timing)
+		valid := src.fragmentCurrent()
+		if err := ctx.Err(); err != nil {
+			p.mu.Unlock()
+			return pageRender{err: err}, 0
+		}
 		prev := p.published()
+		// A tree hit compares with the current RAM registration without
+		// awaiting demand; a pending row keeps its registration. After
+		// admission, a racing publication must belong to the registration
+		// we just checked.
+		if !valid || (prev.rendered && !src.sameRegistration(prev.r.row)) {
+			prev = publishedPage{}
+		}
 		if prev.rendered && p.generation.Load() != generation && (!refresh || p.fullGeneration > generation) {
 			p.mu.Unlock()
 			c.stats.Shared.Add(1)
@@ -54,20 +76,56 @@ func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, genera
 		}
 		if done := p.flight; done != nil {
 			p.mu.Unlock()
-			c.waitRenderFlight(done, src.timing)
+			if err := c.waitRenderFlight(ctx, done, src.timing); err != nil {
+				return pageRender{err: err}, 0
+			}
 			continue
+		}
+		if src.fragment != nil {
+			if src.admitted == nil || !valid {
+				p.mu.Unlock()
+				admissionErr = src.admitFragment()
+				continue // even a failed wait may have acquired a usable publication
+			}
+			if admissionErr != nil {
+				p.mu.Unlock()
+				return lastGood(prev, pageRender{err: admissionErr}), prev.at
+			}
+			if src.admitted.entry == nil {
+				p.mu.Unlock()
+				r := src.renderUncached()
+				if !src.fragmentCurrent() {
+					continue
+				}
+				return r, 0
+			}
 		}
 		p.flight = make(chan struct{})
 		p.mu.Unlock()
-		return c.refreshPage(p, src, refresh, prev, current)
+		// A tree fragment can stop waiting, but once elected this is the
+		// shared stream refresh. Complete it synchronously for all viewers.
+		elected := src
+		elected.requestCtx = nil
+		r, at := c.refreshPage(p, elected, refresh, prev, current)
+		if r.err == errFragmentChanged {
+			continue
+		}
+		return r, at
 	}
 }
 
 // finishFlight publishes metadata and wakes waiters in one critical section.
 // No timing collector is retained in the published state or flight.
-func (c *pageCache) finishFlight(p *sharedPage, src pageSource, next publishedPage, publish, advance bool) {
+func (c *pageCache) finishFlight(p *sharedPage, src pageSource, next publishedPage, publish, advance bool) error {
 	c.lockPage(p, src.timing)
-	if publish {
+	// Cancellation while acquiring the publication lock must leave even
+	// the last checked time of a reused render unchanged.
+	valid := !publish || src.fragmentCurrent()
+	err := src.requestContext().Err()
+	if !valid && err == nil {
+		err = errFragmentChanged
+	}
+	if publish && err == nil {
 		p.r, p.at, p.rendered = next.r, next.at, next.rendered
 		p.completed, p.checked = next.completed, next.checked
 		p.stamp, p.stampOK = next.stamp, next.stampOK
@@ -82,6 +140,7 @@ func (c *pageCache) finishFlight(p *sharedPage, src pageSource, next publishedPa
 	p.flight = nil
 	close(done)
 	p.mu.Unlock()
+	return err
 }
 
 func (c *pageCache) stampPage(src pageSource, prev publishedPage) (string, bool) {
@@ -129,8 +188,11 @@ func (c *pageCache) refreshPage(p *sharedPage, src pageSource, refresh bool, pre
 		unchanged := stampOK && prev.stampOK && stamp == prev.stamp
 		if current && unchanged {
 			prev.checked = c.now()
-			c.finishFlight(p, src, prev, true, false)
+			err := c.finishFlight(p, src, prev, true, false)
 			finished = true
+			if err != nil {
+				return pageRender{err: err}, 0
+			}
 			c.stats.RefreshSkips.Add(1)
 			return prev.r, prev.at
 		}
@@ -142,17 +204,14 @@ func (c *pageCache) refreshPage(p *sharedPage, src pageSource, refresh bool, pre
 	} else if src.compareReads && prev.rendered && prev.r.err == nil {
 		previous = &liveRender{prev: prev.r}
 	}
+	if !src.fragmentCurrent() {
+		return pageRender{err: errFragmentChanged}, 0
+	}
 	started := src.timing.Start()
 	r := src.render(previous)
 	src.timing.End("render", started, "refresh")
 	completed := c.now()
-	if r.err != nil && prev.rendered && prev.r.ok {
-		// The error is a new value; the last-good maps, view and reads stay
-		// immutable and available while a later refresh retries.
-		err := r.err
-		r = prev.r
-		r.err = err
-	}
+	r = lastGood(prev, r)
 	next := publishedPage{rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: !live || refresh}
 	if live {
 		next.stamp, next.stampOK = prev.stamp, prev.stampOK && r.err == nil && r.inputs.equal(prev.r.inputs) && (r.regions != nil || !r.ok)
@@ -165,9 +224,22 @@ func (c *pageCache) refreshPage(p *sharedPage, src pageSource, refresh bool, pre
 			next.checked = completed
 		}
 	}
-	c.finishFlight(p, src, next, true, true)
+	err := c.finishFlight(p, src, next, true, true)
 	finished = true
+	if err != nil {
+		return pageRender{err: err}, 0
+	}
 	return r, at
+}
+
+// The error is a new value. The last-good maps, view and reads stay
+// immutable and available while a later refresh retries.
+func lastGood(prev publishedPage, r pageRender) pageRender {
+	if r.err != nil && prev.rendered && prev.r.ok {
+		prev.r.err = r.err
+		return prev.r
+	}
+	return r
 }
 
 // renderLive supplies reusable reads for the flight reserved by getSince.
@@ -181,67 +253,61 @@ func (c *pageCache) renderLive(prev publishedPage) *liveRender {
 // live-only flight cannot satisfy fresh=true snapshot invalidation semantics.
 // Failure or confirmed absence leaves the previous publication untouched.
 func (c *pageCache) renderFresh(p *sharedPage, src pageSource) pageRender {
-	var prev publishedPage
-	for {
-		c.lockPage(p, src.timing)
-		if done := p.flight; done != nil {
-			p.mu.Unlock()
-			c.waitRenderFlight(done, src.timing)
-			continue
-		}
-		prev = p.published()
-		p.flight = make(chan struct{})
-		p.mu.Unlock()
-		break
-	}
-	finished := false
-	defer func() {
-		// HTTP recovers source panics; release the flight on every abnormal
-		// exit so a failed request cannot strand the page.
-		if !finished {
-			c.finishFlight(p, src, publishedPage{}, false, false)
-		}
-	}()
-	at := c.broker.current()
-	stamp, stampOK := c.stampPage(src, prev)
-	started := src.timing.Start()
-	r := src.render(nil)
-	src.timing.End("render", started, "fresh")
-	if r.err != nil || !r.ok {
-		c.finishFlight(p, src, publishedPage{}, false, false)
-		finished = true
-		return r
-	}
-	completed := c.now()
-	next := publishedPage{
-		rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: true,
-		stampOK: stampOK && r.inputs.equal(prev.r.inputs) && r.regions != nil,
-	}
-	if next.stampOK {
-		next.checked = completed
-	}
-	c.finishFlight(p, src, next, true, true)
-	finished = true
-	return r
+	return c.renderSwitch(p, src, false)
 }
 
-// renderSwitch validates a fresh read before reusing a full publication.
-// Preserve the old watermark on reuse so concurrent wakes remain pending.
-func (c *pageCache) renderSwitch(p *sharedPage, src pageSource, assetsStable bool) pageRender {
-	var prev publishedPage
+// renderSwitch always reads afresh. Only switches with stable assets may
+// reuse a full publication after validation. Preserve the old watermark on
+// reuse so concurrent wakes remain pending.
+func (c *pageCache) renderSwitch(p *sharedPage, src pageSource, allowReuse bool) pageRender {
+	ctx := src.requestContext()
 	for {
+		admissionErr := src.admitFragment()
 		c.lockPage(p, src.timing)
-		if done := p.flight; done != nil {
+		valid := src.fragmentCurrent()
+		if err := ctx.Err(); err != nil {
 			p.mu.Unlock()
-			c.waitRenderFlight(done, src.timing)
+			return pageRender{err: err}
+		}
+		if !valid {
+			p.mu.Unlock()
 			continue
 		}
-		prev = p.published()
+		if admissionErr != nil {
+			p.mu.Unlock()
+			return pageRender{err: admissionErr}
+		}
+		if done := p.flight; done != nil {
+			p.mu.Unlock()
+			if err := c.waitRenderFlight(ctx, done, src.timing); err != nil {
+				return pageRender{err: err}
+			}
+			continue
+		}
+		if src.admitted != nil && src.admitted.entry == nil {
+			p.mu.Unlock()
+			r := src.renderUncached()
+			if !src.fragmentCurrent() {
+				continue
+			}
+			return r
+		}
+		prev := p.published()
 		prev.full = p.fullGeneration == p.generation.Load()
+		if !src.sameRegistration(prev.r.row) {
+			prev = publishedPage{}
+		}
 		p.flight = make(chan struct{})
 		p.mu.Unlock()
-		break
+		r := c.switchFlight(p, src, allowReuse, prev)
+		if r.err != errFragmentChanged && src.fragmentCurrent() {
+			return r
+		}
 	}
+}
+
+func (c *pageCache) switchFlight(p *sharedPage, src pageSource, allowReuse bool, prev publishedPage) pageRender {
+	ctx := src.requestContext()
 	finished := false
 	defer func() {
 		// HTTP recovers source panics; release the flight on every abnormal
@@ -252,38 +318,48 @@ func (c *pageCache) renderSwitch(p *sharedPage, src pageSource, assetsStable boo
 	}()
 	at := c.broker.current()
 	stamp, stampOK := c.stampPage(src, prev)
+	if err := ctx.Err(); err != nil {
+		return pageRender{err: err}
+	}
 	var previous *liveRender
-	if assetsStable && prev.rendered && prev.r.err == nil && prev.r.ok && prev.r.regions != nil && prev.r.view != nil && prev.r.reads != nil && prev.full && c.broker.unchangedSince(prev.r.deps, prev.at) && stampOK && prev.stampOK && stamp == prev.stamp {
+	if allowReuse && prev.rendered && prev.r.err == nil && prev.r.ok && prev.r.regions != nil && prev.r.view != nil && prev.r.reads != nil && prev.full && c.broker.unchangedSince(prev.r.deps, prev.at) && stampOK && prev.stampOK && stamp == prev.stamp {
 		previous = &liveRender{prev: prev.r}
+	}
+	if !src.fragmentCurrent() {
+		return pageRender{err: errFragmentChanged}
 	}
 	started := src.timing.Start()
 	r := src.render(previous)
+	if src.admitted != nil {
+		r.row = *src.admitted
+	}
 	reused := previous != nil && r.view == prev.r.view
 	desc := "fresh"
 	if reused {
 		desc = "reuse"
 	}
 	src.timing.End("render", started, desc)
-	if r.err != nil || !r.ok {
-		c.finishFlight(p, src, publishedPage{}, false, false)
-		finished = true
+	if err := ctx.Err(); err != nil {
+		return pageRender{err: err}
+	}
+	if r.err != nil || !r.ok || (src.requestCtx != nil && r.regions == nil) {
 		return r
 	}
 	completed := c.now()
-	if reused {
-		prev.checked = completed
-		c.finishFlight(p, src, prev, true, false)
-		finished = true
-		return prev.r
-	}
-	next := publishedPage{
-		rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: true,
-		stampOK: stampOK && r.inputs.equal(prev.r.inputs) && r.regions != nil,
+	next := prev
+	if !reused {
+		next = publishedPage{
+			rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: true,
+			stampOK: stampOK && r.inputs.equal(prev.r.inputs) && r.regions != nil,
+		}
 	}
 	if next.stampOK {
 		next.checked = completed
 	}
-	c.finishFlight(p, src, next, true, true)
+	err := c.finishFlight(p, src, next, true, !reused)
 	finished = true
-	return r
+	if err != nil {
+		return pageRender{err: err}
+	}
+	return next.r
 }

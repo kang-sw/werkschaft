@@ -114,6 +114,31 @@
     // Isolated legacy fixtures may omit the helpers; keep previews opaque.
     return s.slice(start, start + 10) === "<textfile " ? s.length : -1;
   }
+  function skipBinFile(s, start) {
+    var files = window.WsTextFile;
+    return files && files.skipBinFile ? files.skipBinFile(s, start) : -1;
+  }
+  function skipAttachment(s, start) {
+    if (s.startsWith("<file ", start)) return skipBinFile(s, start);
+    if (s.startsWith("<textfile ", start)) return skipTextfile(s, start);
+    if (s.startsWith("<textref ", start)) return skipTextref(s, start);
+    return -1;
+  }
+  // Rejected attachment tags remain literal prose. Never renumber markers in
+  // their metadata or previews. Preserve native replace offsets for ranges.
+  function replaceAttachmentMarkers(text, re, replace) {
+    var open = text.indexOf("<"), end = -1;
+    if (open < 0) return text.replace(re, replace);
+    return text.replace(re, function (mark) {
+      var offset = arguments[arguments.length - 2];
+      if (typeof offset !== "number") offset = arguments[arguments.length - 3]; // Named groups.
+      while (open >= 0 && open < offset) {
+        end = skipAttachment(text, open);
+        open = text.indexOf("<", end > open ? end : open + 1);
+      }
+      return offset < end ? mark : replace.apply(null, arguments);
+    });
+  }
   function parseMailboxTag(s, start) {
     start = start || 0;
     if (!s || s.slice(start, start + 9) !== "<mailbox ") return null;
@@ -161,14 +186,8 @@
     if (!s || s.indexOf("<mailbox ") < 0) return out;
     for (var i = 0; i < s.length;) {
       if (s.charAt(i) === "<") {
-        if (s.slice(i, i + 9) === "<textref ") {
-          var tend = skipTextref(s, i);
-          if (tend > i) { i = tend; continue; }
-        }
-        if (s.slice(i, i + 10) === "<textfile ") {
-          var tfend = skipTextfile(s, i);
-          if (tfend > i) { i = tfend; continue; }
-        }
+        var end = skipAttachment(s, i);
+        if (end > i) { i = end; continue; }
         if (s.slice(i, i + 9) === "<mailbox ") {
           var m = parseMailboxTag(s, i);
           if (m) { out.push(m); i = m.end; continue; }
@@ -294,8 +313,11 @@
   }
   function stripMarkers(text, ranges, lost) {
     ranges = valid(text, ranges);
-    var cuts = [], re = /\[Image #([1-9][0-9]{0,5})\] ?/g, m;
-    while ((m = re.exec(text))) if (lost.indexOf(Number(m[1])) >= 0) cuts.push([m.index, m.index + m[0].length]);
+    var cuts = [];
+    replaceAttachmentMarkers(text, /\[Image #([1-9][0-9]{0,5})\] ?/g, function (mark, n, offset) {
+      if (lost.indexOf(+n) >= 0) cuts.push([offset, offset + mark.length]);
+      return mark;
+    });
     cuts.reverse().forEach(function (cut) {
       ranges = ranges.filter(function (r) { return r.end <= cut[0] || r.start >= cut[1]; }).map(function (r) {
         r = Object.assign({}, r);
@@ -1057,6 +1079,7 @@
     attach: attach, topicPicker: topicPicker, sweep: sweep, token: token, rank: rank,
     valid: valid, shifted: shifted, stripMarkers: stripMarkers, command: command,
     focused: focused, fieldFor: fieldFor, rawPasteBypass: rawPasteBypass, rawPaste: rawPaste,
+    skipBinFile: skipBinFile, skipAttachment: skipAttachment, replaceAttachmentMarkers: replaceAttachmentMarkers,
     parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref, skipTextfile: skipTextfile,
     formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext,
     topicTarget: wbTopicTarget, navTarget: capsuleNavTarget, applyNav: syncNavAttrs

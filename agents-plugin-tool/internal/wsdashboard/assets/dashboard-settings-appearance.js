@@ -245,6 +245,17 @@
     try { return window.localStorage.getItem(SOUND_PREF_KEY) !== "0"; } catch (_) { return true; }
   }
 
+  var BADGE_STYLES = [
+    { id: "s0", labelKey: "js.settings.appearance.badge.s0.label", descKey: "js.settings.appearance.badge.s0.description" },
+    { id: "s1", labelKey: "js.settings.appearance.badge.s1.label", descKey: "js.settings.appearance.badge.s1.description" },
+    { id: "s2", labelKey: "js.settings.appearance.badge.s2.label", descKey: "js.settings.appearance.badge.s2.description" },
+    { id: "s3", labelKey: "js.settings.appearance.badge.s3.label", descKey: "js.settings.appearance.badge.s3.description" },
+    { id: "s4", labelKey: "js.settings.appearance.badge.s4.label", descKey: "js.settings.appearance.badge.s4.description" },
+    { id: "s5", labelKey: "js.settings.appearance.badge.s5.label", descKey: "js.settings.appearance.badge.s5.description" },
+    { id: "s6", labelKey: "js.settings.appearance.badge.s6.label", descKey: "js.settings.appearance.badge.s6.description" },
+    { id: "s7", labelKey: "js.settings.appearance.badge.s7.label", descKey: "js.settings.appearance.badge.s7.description" }
+  ];
+
   function searchEntries(tr) {
     var entries = [{
       kind: "static",
@@ -254,6 +265,16 @@
       label: tr("js.settings.appearance.theme.label"),
       description: tr("js.settings.appearance.theme.description"),
       keywords: tr("js.settings.appearance.search.theme")
+    }, {
+      kind: "static",
+      key: "ws_dashboard_hb_style",
+      target: "appearance-badge-style",
+      section: "appearance",
+      label: tr("js.settings.appearance.badge.label"),
+      description: tr("js.settings.appearance.badge.description"),
+      keywords: BADGE_STYLES.map(function (preset) {
+        return preset.id + " " + tr(preset.labelKey);
+      }).join(" ")
     }, {
       kind: "static",
       key: SOUND_PREF_KEY,
@@ -928,6 +949,41 @@
     themeRow.append(themeMeta, themeRail);
     themeGroup.append(themeRow);
 
+    var badgeGroup = el("div", "sgroup ap-badge-group");
+    badgeGroup.dataset.settingsSearchTarget = "appearance-badge-style";
+    badgeGroup.tabIndex = -1;
+    var badgeLabel = tr("js.settings.appearance.badge.label");
+    var badgeGrid = el("div", "ap-badge-grid");
+    badgeGrid.setAttribute("role", "group");
+    badgeGrid.setAttribute("aria-label", badgeLabel);
+    var badgeButtons = BADGE_STYLES.map(function (preset) {
+      var id = preset.id;
+      var option = button("ap-badge-option", "", function () {
+        ctx.setBadgeStyle(id);
+      });
+      option.dataset.appearanceBadgeStyle = id;
+      var samples = el("span", "ap-badge-samples");
+      samples.setAttribute("aria-hidden", "true");
+      ["agy", "codex", "werk"].forEach(function (harness) {
+        var sample = el("span", "hb");
+        sample.dataset.h = harness;
+        sample.dataset.hbStyle = id;
+        samples.append(sample);
+      });
+      option.append(samples, el("span", "ap-badge-name", id.toUpperCase() + " · " + tr(preset.labelKey)),
+        el("span", "ap-badge-desc", tr(preset.descKey)));
+      badgeGrid.append(option);
+      return option;
+    });
+    badgeGroup.append(el("span", "klabel", badgeLabel),
+      el("p", "kdesc", tr("js.settings.appearance.badge.description")), badgeGrid);
+    function syncBadgeStyle() {
+      var active = document.documentElement.dataset.hbStyle || "s7";
+      badgeButtons.forEach(function (option) {
+        option.setAttribute("aria-pressed", String(option.dataset.appearanceBadgeStyle === active));
+      });
+    }
+
     // Five font-area cards in canonical order
     var fontCards = el("div", "font-cards");
     AREA_ORDER.forEach(function (area) {
@@ -963,7 +1019,7 @@
     function syncSound() { soundCheck.checked = readSoundEnabled(); }
     syncSound();
 
-    localSection.append(secHead, themeGroup, soundGroup, fontCards);
+    localSection.append(secHead, themeGroup, soundGroup, badgeGroup, fontCards);
 
     // Companion messenger theme preset gallery below font cards.
     var messengerSlot = el("div", "ap-messenger-slot");
@@ -1001,7 +1057,9 @@
 
     var themeObserver = null;
     if (typeof MutationObserver === "function" && document.documentElement) {
-      themeObserver = new MutationObserver(function () {
+      themeObserver = new MutationObserver(function (changes) {
+        if (changes.some(function (c) { return c.attributeName === "data-hb-style"; })) syncBadgeStyle();
+        if (!changes.some(function (c) { return c.attributeName === "data-theme"; })) return;
         syncTheme();
         if (messengerGallery && typeof messengerGallery.syncTheme === "function") {
           messengerGallery.syncTheme();
@@ -1009,12 +1067,13 @@
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["data-theme"]
+        attributeFilter: ["data-theme", "data-hb-style"]
       });
     }
 
     function sync() {
       syncTheme();
+      syncBadgeStyle();
       syncSound();
       syncFonts();
       syncLocalAvailability();

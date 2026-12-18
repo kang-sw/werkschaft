@@ -184,6 +184,12 @@ func startPageFixture(t *testing.T, options ...func(*DaemonOptions)) *pageFixtur
 	// The git badge is off unless a test turns it on: its first read would
 	// swap a region the tests that pin a stream's regions do not expect.
 	options = append([]func(*DaemonOptions){func(o *DaemonOptions) { o.noGitBadge = true }}, options...)
+	options = append(options, func(o *DaemonOptions) {
+		// Keep LAN test listeners on loopback so macOS tcp :0 [::]:P never collides with 127.0.0.1:P holders.
+		if o.LAN && o.bindHost == "" {
+			o.bindHost = "127.0.0.1"
+		}
+	})
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, options...)
 	f.base = endpointURL(f.d.Endpoint(), "")
 	// Session insertion precedes its OnChange hook. Wait for the completed

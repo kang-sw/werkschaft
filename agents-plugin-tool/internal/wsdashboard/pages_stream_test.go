@@ -331,9 +331,17 @@ func TestRenderedCompaction(t *testing.T) {
 func TestToolNameAndShortID(t *testing.T) {
 	for in, want := range map[string]string{
 		"mcp__plugin_ws_ws__tickets_create_empty": "tickets_create_empty",
-		"mcp__srv__do": "do",
-		"mcp__broken":  "mcp__broken",
-		"Bash":         "Bash",
+		"mcp__srv__do":                          "do",
+		"mcp__broken":                           "mcp__broken",
+		"mcp_ws_do":                             "do",
+		"mcp_ws_e9b3c778_do":                    "do",
+		"mcp_wsflow_e9b3c778_whiteboard_update": "whiteboard_update",
+		"mcp_ws_nothex99_do":                    "nothex99_do",
+		"mcp_ws_e9b3c77_do":                     "e9b3c77_do",
+		"mcp_ws_e9b3c7780_do":                   "e9b3c7780_do",
+		"mcp_ws_E9B3C778_do":                    "E9B3C778_do",
+		"mcp_other_e9b3c778_do":                 "mcp_other_e9b3c778_do",
+		"Bash":                                  "Bash",
 	} {
 		if got := toolName(in); got != want {
 			t.Errorf("toolName(%q) = %q, want %q", in, got, want)

@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_REAL_MODULE || process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.MOTION_BASE;
@@ -123,7 +124,7 @@ async function masked(page, selector, name = 'ws-step-rot', pseudo) {
 const ringActive = '.ws-ring-head, .ws-ring-tail';
 const freezeProbes = [
   ['#motion-panel .ws-ring-head'], ['#motion-panel .ws-ring-tail'],
-  ['#motion-panel .pulse'], ['#motion-panel .dskel i'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
+  ['#motion-panel .pulse'], ['#motion-panel .dskel i', '::after'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
   ['#motion-panel .spin'], ['#motion-panel .tk-job-spin'], ['#motion-panel .xspinr'],
   ['#motion-panel .wb-history-spin'], ['#motion-panel .d-ov-status-dot', '::after'],
   ['#motion-panel .ws-spin-blocks > i:nth-child(1)'],
@@ -131,7 +132,76 @@ const freezeProbes = [
   ['#motion-panel .ws-spin-blocks > i:nth-child(3)'],
 ];
 
+// Probe the actual layer in each layout, including pseudo-elements.
+async function verifyApprovals(page, state) {
+  const probes = await page.locator('#motion-panel').evaluate(panel =>
+    [...panel.querySelectorAll('.hb.perm, .hud-node[data-state="permission"] .hud-ring, .gal-dot.wait')].map(el => {
+      const style = getComputedStyle(el, el.matches('.hud-ring') ? null : '::after');
+      return {
+        name: style.animationName, play: style.animationPlayState, timing: style.animationTimingFunction,
+        duration: style.animationDuration, iterations: style.animationIterationCount,
+        transform: style.transform, opacity: style.opacity, width: el.offsetWidth, height: el.offsetHeight,
+        radius: style.borderRadius, dot: el.matches('.gal-dot') && [style.width, style.height, style.boxShadow],
+      };
+    }));
+  assert.deepEqual(probes.map(p => [p.width, p.height]), [
+    [24, 24], [24, 15], [19, 12], [24, 15], [22, 22], [32, 32], [24, 24], [24, 24],
+  ]);
+  assert.deepEqual(probes.slice(1, 5).map(p => p.radius), ['7px', '6px', '9.5px', '8.5px']);
+  for (const p of probes) {
+    assert.equal(p.transform, 'none');
+    if (p.dot) {
+      assert.equal(p.radius, '50%');
+      assert.deepEqual(p.dot.slice(0, 2), ['7px', '7px']);
+      assert.match(p.dot[2], /0px 0px 0px 1\.5px/);
+    }
+    if (state === 'reduced motion') {
+      assert.equal(p.name, 'none');
+      assert.equal(p.opacity, '1');
+    } else {
+      assert.equal(p.name, 'ws-perm-blink');
+      assert.equal(p.play, state);
+      assert.equal(p.duration, '1s');
+      assert.equal(p.iterations, 'infinite');
+      assert.match(p.timing, /^(step-end|steps\(1(, end)?\))$/);
+    }
+  }
+}
+
+// Seek paused CSS animations so the two plateaus and their boundary are deterministic.
+async function verifyApprovalCycle(page, theme) {
+  for (const ms of [0, 499, 500, 999, 1000]) {
+    const sample = await page.locator('#motion-panel').evaluate((panel, ms) => {
+      const blinks = panel.getAnimations({ subtree: true }).filter(a => a.animationName === 'ws-perm-blink');
+      for (const a of blinks) a.currentTime = ms;
+      const row = panel.querySelector('#motion-unread');
+      const wash = getComputedStyle(row, '::before'), badge = getComputedStyle(row.querySelector('.hb'));
+      return {
+        opacity: blinks.map(a => getComputedStyle(a.effect.target, a.effect.pseudoElement).opacity),
+        wash: [wash.animationName, wash.opacity, wash.backgroundColor],
+        outline: [badge.animationName, badge.outlineWidth, badge.outlineStyle, badge.outlineColor],
+      };
+    }, ms);
+    assert.deepEqual(sample.opacity, Array(8).fill(ms >= 500 && ms < 1000 ? '0.18' : '1'));
+    const amber = theme === 'dark' ? 'rgb(245, 158, 11)' : 'rgb(217, 119, 6)';
+    assert.deepEqual(sample.wash, ['none', '0.16', amber]);
+    assert.deepEqual(sample.outline, ['none', '2px', 'solid', amber]);
+    if (ms === 0 || ms === 500) await shot(page, 'approval-' + theme + '-' + ms + '.png', '#motion-panel');
+  }
+  const cleared = await page.locator('#motion-unread').evaluate(row => {
+    const badge = row.querySelector('.hb');
+    row.classList.remove('attn');
+    const ring = getComputedStyle(badge, '::after');
+    const result = [getComputedStyle(row, '::before').content, getComputedStyle(badge).outlineStyle,
+      ring.animationName, ring.top, ring.opacity];
+    row.classList.add('attn');
+    return result;
+  });
+  assert.deepEqual(cleared, ['none', 'none', 'ws-perm-blink', '-2.5px', '1']);
+}
+
 async function verifyFreeze(page, mode) {
+  await verifyApprovals(page, mode === 'reduced motion' ? mode : 'paused');
   for (const [selector, pseudo] of freezeProbes) {
     const s = await styles(page, selector, pseudo);
     assert.equal(s.animationPlayState, 'paused', mode + ' ' + selector);
@@ -199,8 +269,17 @@ async function buildPanel(page, railHTML) {
     stopping.dataset.st = 'stopping';
     stopping.querySelectorAll('.ws-ring-head,.ws-ring-tail').forEach(e => e.remove());
     exec.append(stopping);
+    // Successful jobs leave the live strip immediately. Use the same terminal
+    // node geometry for the static success specimen.
+    const ok = exec.querySelector('.xnode[data-st="failed"]').cloneNode(true);
+    ok.dataset.st = 'ok';
+    ok.dataset.xid = 'motion-ok';
+    const check = ok.querySelector('.xbadge');
+    check.className = 'xbadge ok'; check.textContent = '✓';
+    exec.append(ok);
     const rail = row('1A / 2C · Session rail');
     rail.className = 'rail';
+    rail.style.cssText += ';flex-direction:row;width:auto;max-width:none;inset:auto';
     const source = document.createElement('div'); source.innerHTML = railHTML;
     const lead = source.querySelector('.hb:has(.hbr)');
     if (!lead) throw new Error('production rail did not render a working hbr');
@@ -211,6 +290,30 @@ async function buildPanel(page, railHTML) {
     rail.append(small);
     const perm = lead.cloneNode(true); perm.classList.add('perm');
     perm.querySelector('.hbr').remove(); rail.append(perm);
+    const mini = perm.cloneNode(true); mini.classList.add('sm'); rail.append(mini);
+    const unread = document.createElement('span');
+    unread.className = 'rs attn'; unread.id = 'motion-unread';
+    unread.style.padding = '10px'; unread.append(perm.cloneNode(true)); rail.append(unread);
+    const crowned = document.createElement('span');
+    crowned.className = 'hiw';
+    const square = perm.cloneNode(true);
+    square.style.cssText = 'width:22px;height:22px;--hb-r:6px;border-radius:var(--hb-r)';
+    const crown = 'M1.6 9.1 1.1 3.3 4.3 5.9 7 1.7 9.7 5.9 12.9 3.3 12.4 9.1Z';
+    crowned.innerHTML = '<span class="sq-ov"><svg viewBox="0 0 14 12"><path class="halo" d="' + crown + ' M2.1 10.6h9.8"/><path class="glyph" d="' + crown + '"/><rect class="glyph" x="2" y="9.9" width="10" height="1.3" rx=".65"/></svg></span>';
+    crowned.prepend(square); rail.append(crowned);
+    const approval = row('B1 · Permission');
+    const large = stateStrip.querySelector('.hud-node[data-state="permission"]').cloneNode(true);
+    large.style.cssText = 'width:32px;height:32px;border-radius:9px';
+    large.querySelector('.hud-emblem').style.cssText = 'width:24px;height:24px;border-radius:6px';
+    approval.append(large);
+    const slot = document.querySelector('#bgal .gal-dot.sys[data-sys="workpanel"]');
+    for (const id of ['bgal', 'conv-right-group']) {
+      const host = document.createElement('div');
+      host.id = id;
+      if (id === 'conv-right-group') host.className = 'conv-strip';
+      const dot = slot.cloneNode(true);
+      dot.classList.add('wait'); host.append(dot); approval.append(host);
+    }
     rail.insertAdjacentHTML('beforeend', '<span class="sbn"><i class="i">♟</i><sub class="d-sbn-sub">×4</sub></span><span class="ebn"><i class="i">&gt;_</i><sub class="d-ebn-sub">×1</sub></span><span class="rs attn"><span class="qbn"></span>needs attention</span>');
     row('3D · Digital rings').innerHTML += '<span class="spin"></span><span class="sess"><span class="spin"></span></span><span class="agp-act"><span class="spin"></span></span><span class="tk"><i class="tk-job-spin"></i></span><span class="xbtn"><i class="xspinr"></i></span><span class="wb-history-placeholder"><i class="wb-history-spin"></i></span><span class="d-ov-status-dot" data-spinning="true"></span><span class="ws-spin-blocks"><i></i><i></i><i></i></span>';
     row('4 · Active states').innerHTML += '<i class="pulse"></i><i class="caret"></i><span class="xout live">stream</span><button class="cvox" data-state="recording">●</button><button class="cvox" data-state="transcribing">T</button><span data-voice-span="listening" data-label="listening">voice</span><button class="cvox" data-state="idle">idle</button><button class="cvox" data-state="saturated">full</button><span data-voice-span="idle">idle</span>';
@@ -228,7 +331,7 @@ async function verifyActive(page, theme) {
     assert.equal(await page.locator(sel).count(), 1, 'real HUD ' + state);
     assert.equal(await page.locator(sel + ' .ws-ring-svg .ws-ring-trk').count(), 1);
     const track = await styles(page, sel + ' .ws-ring-trk');
-    if (state !== 'permission') visible(track, state);
+    visible(track, state);
     if (['thinking', 'tool'].includes(state)) {
       assert.equal(await page.locator(sel + ' .ws-ring-svg rect').count(), 1);
       const head = await animation(page, sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
@@ -240,8 +343,12 @@ async function verifyActive(page, theme) {
         probe.style.stroke = 'var(--ring-' + (state === 'thinking' ? 'think' : 'tool') + ')';
         e.append(probe); const color = getComputedStyle(probe).stroke; probe.remove(); return color;
       }, state));
-    } else if (state === 'permission') await animation(page, sel + ' .ws-ring-permission', 'ws-ring-chase', '1s');
-    else {
+    } else if (state === 'permission') {
+      assert.equal(track.strokeDasharray, 'none');
+      assert.equal(track.opacity, '1');
+      assert.equal((await styles(page, sel + ' .ws-ring-permission-mask')).display, 'none');
+      await staticIndicator(page, sel + ' .ws-ring-permission');
+    } else {
       assert.equal(track.animationName, 'none', state);
       assert.equal(await page.locator(sel + ' .ws-ring-head,' + sel + ' .ws-ring-tail').count(), 0);
       if (state === 'idle') assert.equal(track.strokeDasharray, '2.5px, 2.5px');
@@ -259,7 +366,7 @@ async function verifyActive(page, theme) {
   }
   for (const state of ['running', 'stopping', 'ok', 'failed']) {
     const sel = '#motion-panel .xnode[data-st="' + state + '"]';
-    assert.equal(await page.locator(sel).count(), 1);
+    assert.equal(await page.locator(sel).count(), 1, sel);
     if (state === 'running') await animation(page, sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
     else if (state === 'stopping') await animation(page, sel + ' .xring .ws-ring-permission', 'ws-ring-chase', '1s');
     else await staticIndicator(page, sel + ' .ws-ring-trk');
@@ -268,7 +375,7 @@ async function verifyActive(page, theme) {
     await animation(page, '#motion-panel ' + sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
     await animation(page, '#motion-panel ' + sel + ' .ws-ring-tail', 'ws-ring-chase', '1s');
   }
-  await animation(page, '#motion-panel .hb.perm', 'ws-ring-chase', '1s', '::after');
+  await verifyApprovals(page, 'running');
   for (const sel of ['.sbn', '.ebn', '.rs.attn', '.qbn', '.oq-pill.board-updated']) {
     await staticIndicator(page, '#motion-panel ' + sel);
     for (const p of ['::before', '::after']) await staticIndicator(page, '#motion-panel ' + sel, p);
@@ -294,8 +401,8 @@ async function verifyActive(page, theme) {
     ['.cvox[data-state="recording"]', '::after', 'ws-eq8', '1s'],
     ['.cvox[data-state="transcribing"]', '::after', 'ws-step-rot', '1s'],
     ['[data-voice-span="listening"]', '::after', 'ws-eq8', '1s'],
-    ['.gp-scan-prog', null, 'ws-scan-sweep', '0.75s'],
-    ['.dskel i', null, 'ws-shimmer8', '1s'],
+    ['.gp-scan-prog', '::after', 'ws-scan-sweep', '0.75s'],
+    ['.dskel i', '::after', 'ws-shimmer8-slide', '1s'],
     ['.entry-body[data-lazy]', '::before', 'ws-shimmer8', '1s'],
   ]) await animation(page, '#motion-panel ' + sel, name, duration, pseudo);
   for (const [sel, pseudo] of [
@@ -330,19 +437,19 @@ async function verifyActive(page, theme) {
   console.log('MOTION_CONTRAST ' + theme + ' ' + JSON.stringify(contrast));
   // External sampling observes the eight authored frames, including background
   // equalizer levels and shimmer positions, without renderer animation timers.
-  const probes = [['.pulse'], ['.dskel i'], ['.cvox[data-state="recording"]', '::after'], ['[data-voice-span="listening"]', '::after']];
+  const probes = [['.pulse'], ['.dskel i', '::after'], ['.cvox[data-state="recording"]', '::after'], ['[data-voice-span="listening"]', '::after']];
   const counts = probes.map(() => 0);
   let previous;
   const started = performance.now();
-  while (performance.now() - started < 2100) {
+  await waitUntil('sample two full indicator cycles', async () => {
     const values = await Promise.all(probes.map(async ([sel, pseudo]) => {
       const v = await styles(page, '#motion-panel ' + sel, pseudo);
       return [v.transform, v.backgroundSize, v.backgroundPosition].join('|');
     }));
     if (previous) values.forEach((v, i) => { if (v !== previous[i]) counts[i]++; });
     previous = values;
-    await delay(15);
-  }
+    return performance.now() - started >= 2100;
+  }, { intervalMs: 15 });
   const seconds = (performance.now() - started) / 1000;
   counts.forEach((n, i) => assert.ok(n / seconds >= 6 && n / seconds <= 9, theme + ' 8fps ' + probes[i] + ': ' + n / seconds));
   console.log('NEW_MOTION_CADENCE ' + theme + ' ' + JSON.stringify(counts.map(n => n / seconds)));
@@ -360,6 +467,7 @@ async function verifyActive(page, theme) {
 async function pauseCoverage(page, theme) {
   await page.evaluate(() => document.documentElement.setAttribute('data-animation-paused', ''));
   await verifyFreeze(page, 'root paused');
+  await verifyApprovalCycle(page, theme);
   await shot(page, 'live-' + theme + '-paused.png', '#motion-panel');
   await page.evaluate(() => {
     document.documentElement.removeAttribute('data-animation-paused');
@@ -368,12 +476,13 @@ async function pauseCoverage(page, theme) {
   await verifyFreeze(page, 'popover open');
   await page.evaluate(() => {
     document.documentElement.classList.remove('rpop-open');
-    document.querySelectorAll('#motion-panel .pulse,#motion-panel .dskel i,#motion-panel .cvox,#motion-panel [data-voice-span],#motion-panel .hud-ring,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-job-spin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
+    document.querySelectorAll('#motion-panel .pulse,#motion-panel .dskel i,#motion-panel .cvox,#motion-panel [data-voice-span],#motion-panel .hud-ring,#motion-panel .hb.perm,#motion-panel .gal-dot.wait,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-job-spin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
   });
   await verifyFreeze(page, 'popover host descendants');
   await page.evaluate(() => document.querySelectorAll('.rpop-motion-paused').forEach(e => e.classList.remove('rpop-motion-paused')));
   await (page.emulateMedia ? page : page.page()).emulateMedia({ reducedMotion: 'reduce' });
   await verifyFreeze(page, 'reduced motion');
+  await shot(page, 'approval-' + theme + '-reduced.png', '#motion-panel');
   for (const [sel, pseudo] of [['.pulse'], ['.caret'], ['.cvox[data-state="recording"]', '::after']]) {
     const s = await styles(page, '#motion-panel ' + sel, pseudo);
     assert.ok(s.animationName === 'none' || s.animationPlayState === 'paused', 'reduced ' + sel);
@@ -423,6 +532,7 @@ async function pauseCoverage(page, theme) {
   await page.evaluate(() => { document.getElementById('motion-panel').hidden = true; });
   for (const [sel, pseudo] of freezeProbes) await staticIndicator(page, sel, pseudo);
   await page.evaluate(() => { document.getElementById('motion-panel').hidden = false; });
+  await verifyApprovals(page, 'running');
 }
 
 async function narrowRail(page) {
@@ -451,6 +561,17 @@ async function narrowRail(page) {
 }
 
 async function traceWindow(page, cdp, label) {
+  // A screenshot commits paint but a resize or hide can queue another layout
+  // frame. Drain both documents before measuring unperturbed idle callbacks.
+  const docs = page.page ? [page.page(), page] : [page];
+  await waitUntil(label + ' layout queues drained', async () => {
+    const idle = await Promise.all(docs.map(doc => doc.evaluate(() => {
+      const scheduler = window.wsLayoutScheduler;
+      scheduler.flush();
+      return !Object.values(scheduler.pending()).some(Boolean);
+    })));
+    return idle.every(Boolean);
+  });
   const chunks = [];
   const listener = e => chunks.push(...e.value);
   cdp.on('Tracing.dataCollected', listener);
@@ -459,7 +580,9 @@ async function traceWindow(page, cdp, label) {
   const traceStart = performance.now();
   // Measure main-thread Paint over an unperturbed 10s window (zero getComputedStyle
   // polling during Tracing so observer IPC/style-recalcs cannot skew Paint time).
-  await delay(10000);
+  const traceWindowMs = 10000;
+  // testwait:allow-negative observe the entire paint budget without polling or triggering renderer work
+  await delay(traceWindowMs);
   const traceSeconds = (performance.now() - traceStart) / 1000;
   const callbacks = await page.evaluate(() => { window.__motionAudit.active = false; return Object.values(window.__motionAudit.calls); });
   const completed = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
@@ -469,7 +592,7 @@ async function traceWindow(page, cdp, label) {
   // cadence (<=10 updates/s active, 0 paused/hidden) with zero renderer timers.
   const sampleStart = performance.now();
   let previous, changes, samples = 0;
-  while (performance.now() - sampleStart < 3000) {
+  await waitUntil(label + ' stepped cadence sample', async () => {
     const values = await page.evaluate(() => [...document.querySelectorAll('#agisland .ws-ring-head,#agisland .ws-ring-tail,#motion-inline-3d .xnode[data-st="running"] .ws-ring-head,.xgroup .xslot:not([hidden]) .xnode[data-st="running"] .ws-ring-head,#motion-inline-3d .spin,#motion-inline-3d .ws-spin-blocks > i')].map(e => {
       const s = getComputedStyle(e);
       return [s.strokeDashoffset, s.transform, s.opacity].join('|');
@@ -479,8 +602,8 @@ async function traceWindow(page, cdp, label) {
       changes = values.map(() => 0);
     } else values.forEach((v, i) => { if (v !== previous[i]) changes[i]++; });
     previous = values; samples++;
-    await delay(12); // External observer only; no renderer animation timer.
-  }
+    return performance.now() - sampleStart >= 3000;
+  }, { intervalMs: 12 });
   const sampleSeconds = (performance.now() - sampleStart) / 1000;
   // DevTools X spans may contain nested Paint spans. Subtract the union of
   // nested same-thread spans so this is self-time rather than inclusive time.
@@ -540,7 +663,6 @@ async function traceMotion(page) {
   });
   // Force pending hide/style/paint work to complete before the quiescent trace.
   await (page.screenshot ? page : page.page()).screenshot();
-  await delay(250);
   const paused = await traceWindow(page, cdp, 'paused-hidden');
   console.log('MOTION_METRICS ' + JSON.stringify({ activePaintMS: active.paintMS, pausedPaintMS: paused.paintMS,
     steppedUpdatesPerSecond: active.updatesPerSecond, pausedUpdates: paused.updates,
@@ -595,10 +717,10 @@ async function standalone(context, theme) {
   // from this standalone page. Observe actual computed rotations over a cycle.
   const rotations = new Set();
   const rotationStart = performance.now();
-  while (performance.now() - rotationStart < 1100) {
+  await waitUntil('sample one full saving rotation', async () => {
     rotations.add((await styles(rig, '.rs-save-pulse')).transform);
-    await delay(20);
-  }
+    return performance.now() - rotationStart >= 1100;
+  }, { intervalMs: 20 });
   assert.ok(rotations.size >= 7 && rotations.size <= 8, theme + ' standalone saving has eight rendered rotation frames: ' + [...rotations]);
   assert.ok(!rotations.has('none'), 'standalone saving keyframes produce a transform');
   console.log('STUDIO_SAVE_FRAMES ' + theme + ' ' + rotations.size);
@@ -681,7 +803,7 @@ async function references(context, theme) {
     for (const theme of ['dark', 'light']) {
       console.log('MOTION_STAGE ' + theme + ' production pages');
       const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: theme });
-      context.setDefaultTimeout(20000);
+      applyDefaultTimeouts(context);
       await context.addInitScript(installTimerAudit);
       // Optional canvas conversation effects are outside the CSS indicator
       // budget. Use the product's stored setting rather than stubbing timers.
@@ -701,6 +823,7 @@ async function references(context, theme) {
       console.log('HUD states ' + JSON.stringify(await page.locator('#agisland .hud-node').evaluateAll(es => es.map(e => e.dataset.state))));
       await tab.locator('.rail .hb .hbr').first().waitFor({ state: 'attached' });
       const railHTML = await tab.locator('.rail').first().innerHTML();
+      await page.locator('#bgal .gal-dot.sys[data-sys="workpanel"]').first().waitFor({ state: 'attached' });
       await buildPanel(page, railHTML);
       await verifyActive(page, theme);
       await verifyWhiteboard(page, theme);
@@ -740,7 +863,8 @@ async function references(context, theme) {
         assert.ok(await page.locator('#agisland .hud-node[data-state="thinking"] .ws-ring-head').isVisible(), 'real #agisland thinking ring visible');
         assert.ok(await page.locator('#motion-inline-3d .xnode[data-st="running"] .ws-ring-head, .xgroup .xslot:not([hidden]) .xnode[data-st="running"] .ws-ring-head').first().isVisible(), 'running Exec HUD ring visible');
         assert.ok(await tab.locator('.rail .hb .hbr .ws-ring-head').first().isVisible(), 'real shell rail working ring visible');
-        await delay(500);
+        await tab.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition && a.playState === 'running'));
+        await tab.screenshot();
         await traceMotion(page);
         await tab.setViewportSize({ width: 1440, height: 1000 });
       }

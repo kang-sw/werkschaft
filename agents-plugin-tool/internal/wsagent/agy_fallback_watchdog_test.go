@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAgyFallbackCoversGapsInShortCutoff(t *testing.T) {
@@ -107,28 +109,34 @@ func TestAgyWorkerFallbackUsesBackoffAndReportsExhaustion(t *testing.T) {
 	h.runner.Close()
 	h.config.AgyModelWaitBackoff = func(int) time.Duration { return time.Second }
 	h.start()
-	_, proc := startAgyWatchdogTurn(t, h, true)
+	id, proc := startAgyWatchdogTurn(t, h, true)
 	fireWatchdog(t, timers, 0)
-	eventually(t, "worker fallback interrupt", func() bool { return procInterrupts(proc) == 1 })
-	proc.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-	eventually(t, "worker retry backoff", func() bool {
-		started, _ := timers.counts()
-		return started == 3
+	wstestutil.Wait(t, "worker fallback interrupt", func() (bool, string) {
+		n := procInterrupts(proc)
+		return n == 1, fmt.Sprintf("interrupts=%d", n)
 	})
-	if len(proc.sent) != 0 {
-		t.Fatal("continue was sent before backoff expired")
-	}
+	proc.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
+	wstestutil.Wait(t, "worker retry backoff", func() (bool, string) {
+		started, _ := timers.counts()
+		return started == 3, fmt.Sprintf("started=%d", started)
+	})
+	requireNoProcSend(t, h, id, proc, "continue was sent before backoff expired")
 	fireWatchdog(t, timers, 2)
 	if sent := proc.nextSent(t); sent != "continue" {
 		t.Fatalf("worker retry sent %q, want continue", sent)
 	}
 	fireWatchdog(t, timers, 3)
-	eventually(t, "worker exhaustion interrupt", func() bool { return procInterrupts(proc) == 2 })
+	wstestutil.Wait(t, "worker exhaustion interrupt", func() (bool, string) {
+		n := procInterrupts(proc)
+		return n == 2, fmt.Sprintf("interrupts=%d", n)
+	})
 	proc.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
-	eventually(t, "parent received terminal worker report", func() bool { return len(reports.lead()) == 1 })
-	result := reports.lead()[0].Result
-	if result.Status != TurnFailed || !strings.Contains(result.Error, "660s after 1 automatic continue attempts") {
-		t.Fatalf("worker exhaustion report = %+v", result)
+	mail, res := waitAgyWatchdogChildMail(t, h, reports, id)
+	if mail.hold != nil || !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(mail.env.Content, "660s after 1 automatic continue attempts") {
+		t.Fatalf("worker exhaustion child mail = %+v", mail)
+	}
+	if res.Status != TurnFailed || !strings.Contains(res.Error, "660s after 1 automatic continue attempts") {
+		t.Fatalf("worker exhaustion Wait = %+v", res)
 	}
 }
 

@@ -2,10 +2,11 @@
 declare namespace ws {
   namespace git {
     /**
-     * Return read-only Git branch and worktree status. Defaults to compact text; use format=json for structured output.
+     * Read-only Git branch and worktree status with cached ticket ownership and caller leases when available.
      * @returnsGo mcp.gitStatusResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Inspect Git branch standing, staged and unstaged changes, and untracked files; read-only.
+     * @brief Read branch status, staged, unstaged and untracked changes.
      */
     function status(args: {
       /**
@@ -23,10 +24,11 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Return read-only Git diff output. Defaults to stat text; use mode=full for patch content or format=json for structured output.
+     * Inspect a read-only Git diff with mode=full for patch content. Without a range, shows unstaged changes and lists untracked paths. Large direct replies may truncate. In ws/do, narrow paths or range if over budget.
      * @returnsGo wsgit.DiffResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Inspect Git changes for a range or paths, staged or unstaged; read-only.
+     * @brief Inspect changes by range or path. Use HEAD to include staged changes.
      */
     function diff(args: {
       /**
@@ -38,15 +40,15 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Diff mode. Defaults to stat.
+       * Defaults to stat.
        */
       mode?: "full" | "stat" | "name_only";
       /**
-       * Optional path filters appended after --.
+       * Path filters after --.
        */
       paths?: Array<string>;
       /**
-       * Optional revision range.
+       * Revision or range. HEAD compares the working tree with the last commit.
        */
       range?: string;
     }): Record<string, unknown>;
@@ -56,10 +58,11 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Return a bounded read-only Git commit log. Defaults to text blocks; use format=json for structured output.
+     * Read-only commit history from HEAD by default. Includes local provenance when available.
      * @returnsGo wsgit.LogResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Read recent Git commits with optional range and count filters; does not change the checkout.
+     * @brief Read recent commits by range or path.
      */
     function log(args: {
       /**
@@ -71,11 +74,11 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Include commit body text.
+       * Include commit bodies (default false).
        */
       include_body?: boolean;
       /**
-       * Maximum commits to return. Defaults to 20 and is capped at 100.
+       * Defaults to 20 for missing or nonpositive values. Maximum 100.
        */
       limit?: int;
       /**
@@ -83,7 +86,7 @@ declare namespace ws {
        */
       range?: string;
       /**
-       * Optional path filters appended after --.
+       * Path filters after --.
        */
       paths?: Array<string>;
     }): Record<string, unknown>;
@@ -93,10 +96,11 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only. List open (unresolved) commit-anchored follow-ups: ## Follow-ups entries no commit in the same walk resolves under ## Resolves. Walks commit bodies over range, or the full history from HEAD when range is omitted; openness is evaluated as of the range's end. Each row carries id, level, category, content, and the carrying commit's SHA and date. Defaults to compact text; use format=json for structured output.
+     * List unresolved commit follow-ups as of the range end (read-only). Includes ## Follow-ups without matching ## Resolves in the same walk.
      * @returnsGo wsrationale.FollowupResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Read unresolved review followups, optionally filtered by category and minimum severity.
+     * @brief List unresolved review follow-ups by category and minimum severity.
      */
     function followups(args: {
       /**
@@ -104,7 +108,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional category filter. Omitted: every category.
+       * Defaults to all categories.
        * @enumRef wsgit.FollowupCategories
        */
       category?: "review";
@@ -113,12 +117,12 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Optional lowest level to include (minor < important < critical). Omitted: every level.
+       * Inclusive minimum in ascending severity order. Defaults to all levels.
        * @enumRef wsgit.FollowupLevels
        */
       min_level?: "minor" | "important" | "critical";
       /**
-       * Optional revision range (e.g. <start>..HEAD). Omitted: full history from HEAD.
+       * Revision range (e.g. <start>..HEAD). Defaults to all history from HEAD.
        */
       range?: string;
     }): Record<string, unknown>;
@@ -128,38 +132,50 @@ declare namespace ws {
 declare namespace ws {
   namespace rationale {
     /**
-     * Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.
+     * Results group quotes by ticket thread. limit caps distinct threads per page (default 12, max 100). The page stops before the first extra thread, and threads can recur on later pages. Only fully absent threads count as omitted threads. A thread that still renders after a byte trim is reported separately as partially trimmed, and byte trims also set truncated and continuation metadata. Time order sorts author date desc, then committer Unix seconds desc, then pointer asc. Undated and ticket records use ts=0 and sort after timestamped commits on the same date. order defaults to relevance with query, otherwise time. Combine query with at most one of paths, site or pickaxe. Narrow paths first to avoid broad scans. Only time order emits next_before for older results, and before works in both orders. The current cursor is <date>|<ts>|<pointer>, and legacy date-only and <date>|<pointer> cursors keep their old boundary. Older readers parse the timestamped cursor as a pointer, so same-day continuation across reader versions is not lossless.
+     * @wireDesc Search rationale and decisions. Narrow paths. Use at most one of paths/site/pickaxe. See ws/doc.
      * @returnsGo wsrationale.jsonResult
      * @tier 2
-     * @brief Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.
+     * @brief Search commit rationale and ticket decisions by text, paths, site or pickaxe.
      */
     function query(args: {
       /**
-       * Your ws session key.
+       * Session key.
        */
       session_key: string;
       /**
-       * Exclude this stem's records and commits naming only it.
+       * Exclude this ticket stem.
+       * @wireOmit
        */
       exclude_stem?: string;
+      /**
+       * Older than YYYY-MM-DD or next_before cursor.
+       */
+      before?: string;
+      /**
+       * Default compact. Full includes all page records, paths and provenance.
+       * @wireOmit
+       */
+      detail?: "compact" | "full";
       /**
        * "json" for structured output.
        */
       format?: string;
       /**
-       * commit, ticket. Default both.
+       * commit, ticket (both by default).
        */
       kinds?: Array<string>;
       /**
-       * Default 30, max 100.
+       * Distinct threads per page (default 12, max 100). Threads can recur.
        */
       limit?: int;
       /**
-       * Regex match; default 1.
+       * Regex match number (default 1).
+       * @wireOmit
        */
       occurrence?: int;
       /**
-       * Default: relevance with query, else time.
+       * Defaults to relevance with query, else time. Time is author date desc, committer sec desc, pointer asc.
        */
       order?: "relevance" | "time";
       /**
@@ -167,11 +183,11 @@ declare namespace ws {
        */
       paths?: Array<string>;
       /**
-       * git log -S string; excludes paths and site.
+       * git log -S string.
        */
       pickaxe?: string;
       /**
-       * BM25 query; combines with addressing.
+       * BM25 query.
        */
       query?: string;
       /**
@@ -179,11 +195,12 @@ declare namespace ws {
        */
       since?: string;
       /**
-       * git log -L: path:/regex/,+N (default +10) or path#Lstart-Lend; excludes paths and pickaxe.
+       * path:/regex/,+N (default +10) or path#Lstart-Lend.
        */
       site?: string;
       /**
-       * These ticket threads only.
+       * Only these ticket threads.
+       * @wireOmit
        */
       stems?: Array<string>;
       /**
@@ -197,10 +214,11 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Return the read-only Git merge-base hash for two revisions. Defaults to text; use format=json for structured output.
+     * Read the Git merge-base hash for two revisions (read-only).
      * @returnsGo wsgit.MergeBaseResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Find the common ancestor of two Git revisions; read-only.
+     * @brief Find the common ancestor of two revisions.
      */
     function merge_base(args: {
       /**
@@ -226,10 +244,11 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Plan serial Git integration and independent conflict repairs from local branch snapshots. Read-only. Defaults to text; use format=json for full paths and snapshot OIDs.
+     * Preview serial merges and independent conflict repairs from local branch snapshots (read-only). Use json for full paths and snapshot OIDs.
      * @returnsGo mcp.mergePlanResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Plan branch integration and inspect conflicts before merging; does not change branches.
+     * @brief Preview branch integration and conflicts without changing branches.
      */
     function merge_plan(args: {
       /**
@@ -249,11 +268,12 @@ declare namespace ws {
        */
       check_overlaps?: boolean;
       /**
+       * Code Mode fills blank or omitted format with json.
        * @default "text"
        */
       format?: "text" | "json";
       /**
-       * Local target branch. Defaults to the current branch.
+       * Local target branch. Defaults to the current branch. Required on detached HEAD.
        */
       target?: string;
     }): Record<string, unknown>;
@@ -263,40 +283,55 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Clean index. Conflicts retain target; deletes impl/*, goal/* sources. Review debt: stamp or watermark_override.
+     * Merge as lead only with a clean index. Check for policy_blocked or conflict even without a tool error. Unstaged and untracked changes can follow you to the target. A conflict leaves the merge in progress on target and retains the source. Landing stays on target and attempts to delete impl/* or goal/* sources. Clear review debt with a stamp or an approved watermark_override.
+     * @wireDesc Merge as lead with a clean index, leaving conflicts on target. Check outcome. Tries to delete merged impl/* and goal/* sources. Stamp review debt or use watermark_override. Default --no-ff. Check linear_docs support for non-release docs.
      * @returnsGo mcp.implMergeResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Land reviewed branches (lead).
+     * @brief Lead only. Land reviewed branches.
      */
     function merge(args: {
-      /** --no-ff (default) or non-release linear docs. Discover support. */
+      /**
+       * Defaults to merge (--no-ff). Check support before using linear_docs for non-release docs only.
+       * @wireOmit
+       */
       strategy?: "merge" | "linear_docs";
       /**
-       * Title.
+       * Pre-Review trailer.
+       * @wireOmit
+       */
+      pre_review?: "full" | "lite" | "skip";
+      /**
+       * Single line.
+       * @wireOmit
        */
       title: string;
       /**
-       * Rationale.
+       * At least one nonblank rationale.
+       * @wireOmit
        */
       ai_context: Array<string>;
       /**
-       * Your ws session key.
+       * Session key.
        */
       session_key: string;
       /**
-       * Source (default HEAD).
+       * Source defaults to current branch.
        */
       branch?: string;
       /**
-       * Body.
+       * Commit body.
+       * @wireOmit
        */
       description?: string;
       /**
-       * Refusal source_oid.
+       * Full source_oid from refusal.
+       * @wireOmit
        */
       expected_source_oid?: string;
       /**
-       * Refusal target_oid.
+       * Full target_oid from refusal.
+       * @wireOmit
        */
       expected_target_oid?: string;
       /**
@@ -304,24 +339,26 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Nonempty user-approved reason.
+       * Nonblank user-approved reason for watermark_override.
+       * @wireOmit
        */
       reason?: string;
       /**
-       * main/master approval + both OIDs; separate watermark gate.
+       * main/master only. User approval and both refusal OIDs. Separate debt gate.
        * @default false
        */
       release_target_override?: boolean;
       /**
-       * Target; default impl root.
+       * Must match impl root. Required otherwise.
        */
       target?: string;
       /**
-       * Tickets.
+       * Ticket updates.
+       * @wireOmit
        */
       updated_tickets?: Array<string>;
       /**
-       * User approval for one merge; reason + both OIDs.
+       * One merge. User approval, nonblank reason and both refusal OIDs.
        * @default false
        */
       watermark_override?: boolean;
@@ -332,26 +369,29 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Commit explicit paths.
+     * Commit explicit paths. Leaf and read-only callers cannot commit. Ticket moves can include both paths. Verified incoming merge changes may join the commit. Unrelated staging blocks it.
+     * @wireDesc Commit listed paths. No leaf or read-only callers.
      * @returnsGo wsgit.CommitResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Commit explicit paths on the expected branch with AI Context. Keeps unrelated changes unstaged.
+     * @brief Commit explicit paths with AI Context on the expected branch.
      */
     function commit(args: {
       /**
-       * Stage only these paths.
+       * At least one path.
        */
       paths: Array<string>;
       /**
-       * Title.
+       * Single line.
+       * @wireOmit
        */
       title: string;
       /**
-       * AI Context list.
+       * One or more nonblank lines.
        */
       ai_context: Array<string>;
       /**
-       * Expected branch from memory, not HEAD; refuses mismatch or detached HEAD.
+       * From memory, never copy HEAD. Rejects mismatch or detached HEAD.
        */
       expected_branch: string;
       /**
@@ -360,19 +400,18 @@ declare namespace ws {
       session_key: string;
       /**
        * Body before AI Context.
+       * @wireOmit
        */
       description?: string;
       /**
-       * Root lead only; workers omit/report to lead; ownerless work; IDs in order.
+       * Root lead only for ownerless work. Workers omit and report to lead. IDs follow input order.
        */
       followups?: Array<{
         /**
-         * Ascending severity.
          * @enumRef wsgit.FollowupLevels
          */
         level: "minor" | "important" | "critical";
         /**
-         * Category.
          * @enumRef wsgit.FollowupCategories
          */
         category: "review";
@@ -386,11 +425,11 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * IDs to resolve; unknown IDs warn.
+       * IDs to resolve. Unknown IDs warn.
        */
       resolves?: Array<string>;
       /**
-       * Omit to detect staged moves and Result/Edition headings.
+       * Omit to infer staged moves and Result/Edition headings. [] disables inference.
        */
       updated_tickets?: Array<string>;
     }): Record<string, unknown>;
@@ -400,18 +439,19 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent (not leaf/read-only). Lease pooled profile checkout: reuse idle or create, check out target_branch (created on base if absent), reset, run hooks, mint caller-scoped bound key; agent.spawn mints child key. Use instead of raw git worktree add; release afterward. Refuses hiding tracked ticket board. Hook failure quarantines and fails. Stale nudges need user judgment (worktree.remove). Bounded skipped_candidates give path, reason, detail, occupants, active_jobs; locked preserves user Git locks. Profiles: full, housekeeping (ai-docs only), worktree.profile.NAME (config.list). Text default.
+     * Lease a pooled checkout instead of raw git worktree add, then release it. Requires a lead or agent with write access, never a leaf. Profiles include full and housekeeping (ai-docs only). Reuses an idle match or creates a checkout, resets it and runs hooks. Hook failure quarantines it. Refuses profiles that hide the tracked ticket board. The bound key is for the caller. agent.spawn mints its own child key. Check up to 32 skipped_candidates for occupants or active_jobs. User Git locks are preserved. Ask the user before acting on stale nudges with worktree.remove.
      * @returnsGo mcp.worktreeAcquireResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Lease a pooled checkout using a project profile; returns its path and bound session key.
+     * @brief Lease a pool checkout by profile. Returns its path and bound key.
      */
     function acquire(args: {
       /**
-       * Commit-ish the branch is created on.
+       * Commit-ish for a new target branch.
        */
       base: string;
       /**
-       * Profile from config.list (e.g. full, housekeeping); reuse requires a match.
+       * Pass the profile name, e.g. build for worktree.profile.build in config.list.
        */
       profile: string;
       /**
@@ -423,7 +463,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Create if absent and check out. If omitted, base must be a local branch unused by other worktrees.
+       * Check out this branch, creating it on base if absent. Omit only if base is an unused local branch.
        */
       target_branch?: string;
     }): Record<string, unknown>;
@@ -433,10 +473,11 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent (not leaf/read-only). Return by path or worker key: pre_release hooks, reset --hard, clean -ffdx (discard uncommitted and unpreserved ignored files), detach HEAD, record preserved size, remove lease. Hook failure keeps lease. Keeps tree and key. Caller must be lease worker, acquirer or acquirer ancestor; path suffices. Refuses foreign leases, dirty unleased trees or children bound since last release unless forced. Pre-release agents cannot launch, wake or resume there. Text default.
+     * Return a checkout by path or key, discarding unpreserved changes. Requires a lead or agent with write access, never a leaf. For a lease, use the worker, acquirer or an ancestor of the acquirer. A root lead may also name the lease key. Owned idle children may close automatically. Running exec jobs block even forced release. Failed pre_release hooks keep the lease. Runs reset --hard and clean -ffdx, discarding uncommitted and unpreserved ignored files. A missing profile preserves nothing. Detaches HEAD, records preserved size and ends the lease. Checkout and key remain. Prior agents cannot launch, wake or resume there.
      * @returnsGo mcp.worktreeReleaseResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Return a leased checkout to the pool; active occupants require explicit forced closure.
+     * @brief Return a checkout to the pool. Active children require force.
      */
     function release(args: {
       /**
@@ -444,7 +485,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Root lead only. Release another holder's lease, a dirty unleased worktree, or one with bound child agents (their turns are interrupted). Confirm the owner and children are gone or agreed first; uncommitted work is discarded.
+       * Root lead only. Override a foreign lease, dirty unleased tree or children bound since last release. Interrupts their turns. Confirm owner and children are gone or agree first.
        */
       force?: boolean;
       /**
@@ -452,11 +493,11 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * A worker session key bound to the worktree to release. Provide path or key. Names the worktree; authority only for a root lead.
+       * Bound worker key. Only a root lead may use it as authority.
        */
       key?: string;
       /**
-       * Absolute worktree path to release. Provide path or key.
+       * Absolute checkout path. Takes precedence over key.
        */
       path?: string;
     }): Record<string, unknown>;
@@ -466,10 +507,11 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead-only. Delete pooled checkout; keep branch. Refuses dirty trees, branch commits unreachable from other branches, detached commits unreachable from refs, primary/foreign trees, recent leases (worktree.nudge_stale_days), bound agents, busy reservations and user Git locks. Runs pre_remove hooks outside repo locks; failure keeps tree, missing profile skips with note. Rechecks occupancy, status, commits, lease and native lock under transaction/reservation; moves to .trash, unregisters lease/profile, clears quarantine, deletes files asynchronously. Failed move changes nothing. Recovers stale ws-provisioning locks only under exclusive reservation. Post-hook abort reports hooks ran but removal failed. Also cleans unregistered pool dirs containing only empty dirs. Returns path, profile, kept branch and hook argv/scope/exit codes. Text default; format=json for structure.
+     * Only leads can delete a pooled checkout by path or key, keeping the branch. Refuses dirty, primary, foreign, busy or user-locked trees, bound agents, recent leases (worktree.nudge_stale_days), branch commits unreachable from other branches or detached commits unreachable from refs. A missing profile skips pre_remove hooks with a notice. Hook failure keeps the tree. Checks can still abort removal after hooks run. Also cleans unregistered pool directories containing only empty directories.
      * @returnsGo mcp.worktreeRemoveResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Remove an unoccupied pooled checkout after lease checks; lead-only.
+     * @brief Lead only. Remove an unoccupied pool checkout and keep its branch.
      */
     function remove(args: {
       /**
@@ -481,11 +523,11 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * A worker session key bound to the worktree to remove. Provide path or key.
+       * Bound worker session key.
        */
       key?: string;
       /**
-       * Absolute worktree path to remove. Provide path or key.
+       * Absolute checkout path. Takes precedence over key.
        */
       path?: string;
     }): Record<string, unknown>;
@@ -495,10 +537,11 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead-only, read-only. List pooled checkouts accepted by worktree.release; exclude primary/foreign/missing dirs. Reports path, branch (null if detached), dirt including untracked files, HEAD time, newest dirty-path mtime and acquire lease (worker_key, parent_key, acquired_at, key mtimes; missing key null; absent lease null). Reads keys without refreshing mtimes. runtime_snapshot adds observed_at, occupants/active_jobs (null if unknown), provisioning_reserved, optional provisioning metadata and warnings; no extra reads for ordinary entries. Snapshot is diagnostic, never release/removal authority. Reader judges liveness/staleness. Clean entries get release nudge; dirty entries do not. Text default; format=json for structure.
+     * List pooled checkouts for worktree.release (lead only, read-only). Excludes primary, foreign and missing directories. Untracked files count as changes. Detached branches, absent leases and missing key times appear as null. Reading leaves key times unchanged. Judge staleness yourself. In runtime_snapshot, null occupants or active_jobs mean unknown. This diagnostic never authorizes release or removal. Only clean entries get release nudges.
      * @returnsGo mcp.worktreeListResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief List pooled checkouts, branches, and lease holders; lead-only and read-only.
+     * @brief Lead only. Read pool checkout, branch and lease status.
      */
     function list(args: {
       /**

@@ -4,8 +4,13 @@ import {
   normalizeAgentStatus, formatElapsed, computeAgentElapsedMs, formatBytes, contextRingMetrics,
   shortRoleLabel, fitEndedRow, parseOverviewAgentsPayload, createController,
 } from "./overview-agents.ts";
-import type { OverviewAgentItem } from "./overview-agents.ts";
+import type { holdConfirm } from "./lib/hold-confirm.ts";
+import type { ControllerOptions, OverviewAgentItem } from "./overview-agents.ts";
 import { TestDocument, TestElement } from "./ws-view/test-dom.ts";
+import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
+
+const FOLLOWUP_QUIESCENCE_MS = 250;
+const CANCELLED_RETRY_QUIESCENCE_MS = 100;
 
 const item = (extra: Partial<OverviewAgentItem> = {}): OverviewAgentItem =>
   ({ replyId: "worker", label: "Worker", status: "running", href: "/s/worker", ...extra });
@@ -200,7 +205,7 @@ class OverviewElement extends TestElement {
   }
 }
 
-function createOverviewControllerEnv(t: test.TestContext) {
+function createOverviewControllerEnv(t: test.TestContext, actions: Partial<ControllerOptions> = {}) {
   const doc = new TestDocument();
   doc.createElement = (tag: string) => new OverviewElement(tag, doc);
   const fullDoc = Object.assign(doc, {
@@ -263,6 +268,7 @@ function createOverviewControllerEnv(t: test.TestContext) {
     openSession: () => {},
     jumpToTopic: () => {},
     canControl: () => false,
+    ...actions,
   });
   t.after(() => {
     try { ctrl.exit(); } finally { Object.assign(globalThis, prev); }
@@ -271,15 +277,77 @@ function createOverviewControllerEnv(t: test.TestContext) {
     doc: fullDoc, list, requests, ctrl,
     setFetch(fn: typeof handler) { handler = fn; },
     async waitFor<T>(fn: () => T | null | undefined, label: string): Promise<T> {
-      for (let i = 0; i < 100; i++) {
+      let matched: T | undefined;
+      await waitUntil(label, () => {
         const value = fn();
-        if (value) return value;
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      throw new Error("timed out waiting for " + label);
+        if (value) {
+          matched = value;
+          return true;
+        }
+        return false;
+      });
+      return matched!;
     },
   };
 }
+
+test("Overview guards only Interrupt and preserves busy state across popover replacement", async t => {
+  const calls: string[] = [], closed: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const env = createOverviewControllerEnv(t, {
+    canControl: () => true,
+    interruptAgent(id) { calls.push(id); return pending; },
+    closeAgent(id) { closed.push(id); },
+  });
+  const bindings: HTMLElement[] = [];
+  let confirm!: (held: boolean) => void, eligible!: () => boolean, destroyed = 0;
+  const helper: ReturnType<typeof holdConfirm> = {
+    attach(el, opts) {
+      bindings.push(el);
+      assert.equal(opts.duration, 500);
+      assert.equal(opts.rejectText, "Localized interrupt warning");
+      confirm = held => opts.onConfirm(el, held);
+      eligible = () => !!opts.canStart?.(el);
+      return { sync() {}, cancel() {}, destroy() { destroyed++; } };
+    },
+  };
+  Object.assign(window, {
+    WsHoldConfirm: helper,
+    wsT: (key: string) => key === "js.interrupt.hold.reject" ? "Localized interrupt warning" : key,
+  });
+  env.setFetch(() => Response.json({ owner: "owner", canControl: true, topics: { t1: { active: [item()], ended: [] } } }));
+  env.ctrl.onLayoutMode("side", 400);
+  env.ctrl.enter();
+  const chip = await env.waitFor(() => env.list.querySelector('[data-ov-agent-id="worker"]') as OverviewElement | null, "worker chip");
+  const action = (name: string) => env.doc.body.querySelector('[data-ov-action="' + name + '"]') as OverviewElement;
+  chip.click();
+  const interrupt = action("interrupt");
+  assert.deepEqual(bindings, [interrupt]);
+  interrupt.click();
+  confirm(false);
+  assert.deepEqual(calls, []);
+  action("delete").click();
+  assert.deepEqual(closed, ["worker"]);
+  assert.equal(eligible(), true);
+  confirm(true);
+  assert.equal(interrupt.disabled, true);
+  assert.equal(eligible(), false);
+  env.ctrl.closePopover();
+  assert.equal(destroyed, 1);
+  chip.click();
+  const replacement = action("interrupt");
+  assert.notEqual(replacement, interrupt);
+  assert.equal(replacement.disabled, true);
+  assert.equal(eligible(), false);
+  confirm(true);
+  assert.deepEqual(calls, ["worker"]);
+  finish();
+  await pending;
+  assert.equal(replacement.disabled, false);
+  env.ctrl.exit();
+  assert.equal(destroyed, 2);
+});
 
 test("inspector selection requests single cold agent warm and updates to eventual totals", async t => {
   const env = createOverviewControllerEnv(t);
@@ -333,7 +401,7 @@ test("inspector selection requests single cold agent warm and updates to eventua
 
   // Opening an already-warm agent sends no extra selected warm request.
   warmChip.click();
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(env.requests.length, 1);
   env.ctrl.closePopover();
 
@@ -351,7 +419,8 @@ test("inspector selection requests single cold agent warm and updates to eventua
   ]);
 
   // No further follow-up requests run after totals arrive.
-  await new Promise(resolve => setTimeout(resolve, 250));
+  // testwait:allow-negative verify no retry timer fires after usage totals arrive (WARM_FAST_DELAYS_MS starts at 60ms/150ms)
+  await new Promise(resolve => setTimeout(resolve, FOLLOWUP_QUIESCENCE_MS));
   assert.equal(env.requests.length, 4);
 
   // Ended-list drilldown also requests ?selected= for a cold item, and closing cancels retries.
@@ -364,7 +433,8 @@ test("inspector selection requests single cold agent warm and updates to eventua
   await env.waitFor(() => (env.requests.at(-1) === "/s/owner/board/overview-agents?selected=cold-2" ? true : null), "ended-list selected warm");
   env.ctrl.closePopover();
   const afterClose = env.requests.length;
-  await new Promise(resolve => setTimeout(resolve, 100));
+  // testwait:allow-negative verify closePopover cancels pending WARM_FAST_DELAYS_MS retry timer (60ms)
+  await new Promise(resolve => setTimeout(resolve, CANCELLED_RETRY_QUIESCENCE_MS));
   assert.equal(env.requests.length, afterClose);
 });
 

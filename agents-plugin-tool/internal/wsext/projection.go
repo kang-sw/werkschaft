@@ -43,7 +43,7 @@ func (s *CacheStore) RegisterProjector(ctx context.Context, projector RecordProj
 	if s.closed {
 		return ErrCacheClosed
 	}
-	if err := s.withTxLocked(ctx, false, func(tx *sql.Tx) error { return projector.Migrate(ctx, tx) }); err != nil {
+	if err := s.withTxLocked(ctx, false, projector.Migrate); err != nil {
 		return err
 	}
 	s.projectors = append(s.projectors, projector)
@@ -52,7 +52,8 @@ func (s *CacheStore) RegisterProjector(ctx context.Context, projector RecordProj
 }
 
 // WithTx runs a replayable write callback on the shared EXCLUSIVE connection.
-func (s *CacheStore) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
+// Use the callback context for SQL so cancellation cannot interrupt a transaction.
+func (s *CacheStore) WithTx(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -66,7 +67,8 @@ func (s *CacheStore) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 // WithReadTx runs a replayable read callback on the same held connection.
-func (s *CacheStore) WithReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
+// As with WithTx, use the callback context for SQL.
+func (s *CacheStore) WithReadTx(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -75,14 +77,14 @@ func (s *CacheStore) WithReadTx(ctx context.Context, fn func(*sql.Tx) error) err
 	return s.withTxLocked(ctx, true, fn)
 }
 
-func (s *CacheStore) withTxLocked(ctx context.Context, readOnly bool, fn func(*sql.Tx) error) error {
-	return cacheRetry(ctx, func() error {
+func (s *CacheStore) withTxLocked(ctx context.Context, readOnly bool, fn func(context.Context, *sql.Tx) error) error {
+	return cacheRetry(ctx, func(ctx context.Context) error {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if err := fn(tx); err != nil {
+		if err := fn(ctx, tx); err != nil {
 			return err
 		}
 		return tx.Commit()

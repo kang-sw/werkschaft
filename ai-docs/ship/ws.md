@@ -56,8 +56,10 @@ the main checkout. The sublead acquires, owns and releases its worktree with
 - Frozen scope: the reviewed cut, prescribed main integration, version edits,
   and multilingual release notes. Once frozen, never re-cut or merge new
   features onto `release/<version>`. Use Fix handoff for release-blocking
-  failures; cherry-pick only independently reviewed minimal fixes after they
-  land on `develop`. Never merge moving `develop` to repair a gate failure.
+  failures; for CI failures, first apply the mandatory two-branch gate below.
+  Cherry-pick only independently reviewed minimal production fixes after they
+  land on `develop`; test/fixture/CI-harness hygiene stays on `develop`. Never
+  merge moving `develop` to repair a gate failure.
 - After a surgical fix, rerun affected Pre-flight checks, record a new
   `<release-head>`, re-verify CI, and obtain Final Gate approval for that SHA.
 - Resolve integration conflicts in the release worktree: take the higher
@@ -149,7 +151,8 @@ the main checkout. The sublead acquires, owns and releases its worktree with
 
 ## Fix handoff
 
-For a pre-flight or post-cut CI failure needing a code/test fix:
+For a pre-flight failure needing a fix, or a post-cut CI failure admitted by
+Branch B below (confirmed production defect only):
 
 1. Acquire a separate pooled fix worktree on `impl/develop/<fix>` based on
    freshly fetched `origin/develop`. Delegate implementation to
@@ -178,12 +181,18 @@ non-target branch destinations are authorized for pushing: the
 `impl/develop/<fix>` push in Fix handoff step 1. `main` and every tag push wait
 for Final Gate approval.
 
-**Autonomous Fix-and-Verify CI Loop:** Never launch an unmodified or
-speculative CI rerun blindly as a debugging loop. Every rerun after a failure
-must carry a targeted Fix-handoff commit (or an Owner-approved Run 2+ disproof
-exception). There is no arbitrary Run 3 hard stop: continue the autonomous
-fix-and-verify loop until exact-SHA CI is GREEN (the Owner monitors and stops
-manually when appropriate).
+**Test/Fixture Isolation First — Shipping Strictly Prioritized Over CI Reruns:**
+Never treat a CI failure as a default trigger for another full CI rerun. On
+**EVERY CI failure, starting from Run 1**, the **mandatory first gate** is an
+`explore:xlarge` investigation of whether all failures are isolated to test
+code (`*_test.*`, fixtures/helpers/clocks/timeouts), CI shard/watchdog budgets,
+or CI scripts/workflows excluded from shipped production binaries.
+`ship-handler` is **strictly forbidden** from bypassing this gate with phrases
+like 'no disproof exception claimed' or proposing test-fix reruns on
+`release/<version>`. Below `xlarge` tier, it MUST immediately stop with
+`blocked(needs_xlarge_disproof)`, listing every failing job, test name,
+source/log path and shard artifact path, so the Lead runs `explore:xlarge`
+FIRST and resumes the same handler with the report.
 
 **Per-CI-Run Wall-Clock Budget (30 minutes):** Keep each CI run cycle within
 **30 minutes** wall-clock, **excluding code editing and independent review
@@ -195,6 +204,25 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
 - Flagging and investigating immediately if a CI run or preflight verification
   approaches or exceeds the 30-minute per-run budget (e.g., hung shard, bloated
   preflight, or excessive test duration).
+- Carrying the cycle's absolute deadline into CI. CI retries failed tests
+  automatically ([CI automatic test retries](../manuals/testing.md#ci-automatic-test-retries)),
+  and those retries share the remaining cycle budget, so preflight and push
+  time must count.
+  When targeted preflight verification starts, compute the epoch-seconds cutoff
+  once and record it with `<release-head>`; shell state does not survive
+  between commands, so a plain variable is lost:
+
+  ```bash
+  # Run once when targeted preflight starts; record the printed value.
+  retry_deadline=$(( $(date +%s) + 1800 ))
+  echo "retry_deadline=$retry_deadline"
+  ```
+
+  Each CI run cycle records its own value; never reuse one from an earlier
+  cycle. The workflow takes the earliest of this input, the originating run
+  start plus 30 minutes, and each job's own limit, so a supplied value can only
+  shorten the retry window and never extends it. Editing and independent review
+  stay outside the cycle, as above.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
@@ -203,10 +231,29 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
 2. **CI Gate:** use [ws-mcp CI](../../.github/workflows/ws-mcp-ci.yml).
    Reuse only a successful run for exact `<release-head>` whose jobs meet the
    recorded long-test choice. Otherwise dispatch
-   `gh workflow run ws-mcp-ci.yml --ref release/<version>`
+   `gh workflow run ws-mcp-ci.yml --ref release/<version> -f retry_deadline=<recorded-epoch>`
    (add `-f long_tests=true` for **yes**, and optionally
    `-f run_desktop_tests=true` to force desktop legs manually when there is no
-   desktop or CI workflow diff against `origin/main`).
+   desktop or CI workflow diff against `origin/main`). Before running the
+   example, substitute the recorded epoch and the release branch for the two
+   placeholders; it checks the epoch in a fresh shell:
+
+   ```bash
+   release_branch="release/<version>"   # replace with the real release branch
+   retry_deadline="<recorded-epoch>"   # replace with the recorded digits
+   case "$retry_deadline" in ''|*[!0-9]*) echo "retry_deadline must be epoch seconds" >&2; exit 2;; esac
+   [ "$(date +%s)" -lt "$retry_deadline" ] ||
+     echo "warning: the 30-minute cycle is already spent; investigate before dispatching" >&2
+   gh workflow run ws-mcp-ci.yml --ref "$release_branch" -f retry_deadline="$retry_deadline"
+   ```
+
+   Without a deadline, retries would restart from the dispatched run's own
+   start and ignore the time preflight and push already used. A passed deadline
+   disables further retries but not first attempts, so flag it as a budget
+   overrun rather than waiting for a red run. Reuse of a successful exact-SHA
+   run, the exact-SHA check, and full-run reruns are unchanged: the automatic
+   retries stay inside one run, and a red verdict still takes the mandatory
+   two-branch gate below.
    Find the dispatched run and confirm `headSha == <release-head>`; stop on
    mismatch. Watch with `gh run watch <run-id> --exit-status` and inspect jobs.
    The `ws-mcp CI verdict` job must be `success`; it already enforces the full
@@ -215,35 +262,36 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
    succeeded: the verdict requires them only when `long_tests=true` was
    dispatched, so a reused run must have been dispatched with long tests.
    A failed, cancelled, timed-out, or missing verdict stops publication:
-   - **Run 1 failure:** resolve via Fix handoff, update `<release-head>`,
-     re-push `release/<version>`, and run the next production CI.
-   - **Run 2+ failure (strict two-branch decision tree):** first investigate
-     rigorously. To claim the pure test-only or CI-harness-only disproof
-     exception, dispatch an `xlarge` read-only `explore` investigation. If
-     `ship-handler` itself is running below `xlarge` tier (cannot spawn
-     `xlarge` children), it MUST return `blocked(needs_xlarge_disproof)` to the
-     launching Lead so the Lead spawns `explore:xlarge` directly and resumes
-     `ship-handler` with the report.
-     - **Eligible exception scope:** only pure test-code defects (`*_test.*`)
-       and CI harness/script defects excluded from shipped production binaries
-       (e.g., `agents-plugin-tool/scripts/ci-test-shard.sh`,
-       `.github/workflows/`) qualify, under a strict disproof bar
-       (source-backed evidence proving shipped binaries and runtime are
-       completely unaffected).
-     - **Branch A — 100% PROVEN (test-only / CI-harness-only):** ONLY when
-       `xlarge explore` proves complete isolation with source-backed evidence
-       that shipped production binaries and runtime are completely unaffected,
-       pause without fixing and escalate to Final Gate with the full disproof
-       report attached for explicit Owner approval (NEVER auto-bypass; see
-       Publish's Run 2+ disproof exception).
-     - **Branch B — NOT PROVEN, ambiguous, dropped/missing assertion logs, or
-       genuine production defect:** do NOT pause to ask the Owner for exception
-       or rerun choices. Continue the Fix handoff loop autonomously (fix ->
-       independent `code-review-lite` -> `develop` merge -> cherry-pick minimal
-       commits onto `release/<version>` -> targeted preflight -> push -> next
-       production CI run) until CI GREEN. Pause and escalate to the Owner ONLY
-       if a fix itself requires an Approval Protocol policy/architecture
-       change, or an unresolvable blocker occurs.
+   - **Every CI Failure (Mandatory Two-Branch Gate — Test-Only Shipping First):**
+     Run `explore:xlarge` FIRST, using the escalation rule above.
+     - **Eligible shipping-exception scope:** test-only defects (`*_test.*`,
+       fixtures, helpers, fake clocks, undersized test HTTP/process timeouts,
+       harness cleanup), CI shard/watchdog time-budget exhaustion, and CI
+       harness/workflow scripts excluded from shipped production binaries.
+     - **Practical engineering disproof bar (NOT unattainable philosophical
+       proof):** require source-backed evidence that the failure arises in
+       test/fixture/CI-harness code, with **no affirmative evidence of a shipped
+       production binary, runtime, or behavioral defect**. Never reject Branch A
+       solely because a test-only client timeout aborted before an unlogged
+       (`io.Discard`) test server recorded completion, or because a subsequent
+       run cannot retroactively observe an earlier aborted request.
+     - **Branch A — Test-only / Fixture-only / CI-harness-only (DEFAULT PRIORITY
+       PATH): STOP IMMEDIATELY. Do NOT cherry-pick test fixes onto
+       `release/<version>` and do NOT launch another CI rerun.** Escalate
+       straight to Final Gate with the `explore:xlarge` report attached for
+       explicit Owner approval to ship via `force_skip_ci_gate=true`
+       (NEVER auto-bypass Final Gate). Route worthwhile test/fixture/budget
+       hygiene fixes strictly to `develop` separately; they never hold the
+       release hostage.
+     - **Branch B — Confirmed Production Defect ONLY:** only when
+       `explore:xlarge` identifies a genuine shipped production binary/runtime
+       defect (or an unexplained crash/panic/assertion failure in non-test
+       production code) may the release enter Fix handoff -> minimal production
+       fix on `develop` -> independent review -> cherry-pick onto
+       `release/<version>` -> targeted preflight -> push -> CI rerun. Never
+       chain reruns for test/fixture/budget failures. If neither branch can be
+       established, return `blocked` with the unresolved evidence; uncertainty
+       alone never authorizes a fix-and-rerun loop.
 
 ## Build
 
@@ -260,29 +308,31 @@ installer compatibility and native acceptance.
 ## Tag
 
 Format: runtime.json's `v<version>` on `<release-head>`. Push: yes, in Publish
-only after CI Gate clearance (exact-SHA CI GREEN, or Owner-approved Run 2+
-disproof exception), Final Gate approval and main promotion.
+only after CI Gate clearance (exact-SHA CI GREEN, or Owner-approved
+test-only/CI-harness disproof exception), Final Gate approval and main promotion.
 
 ## Publish
 
 **Final Gate:** strictly after GHA CI GREEN on exact `<release-head>`—or under
-the Run 2+ disproof exception with the full `xlarge explore` disproof report
-attached alongside the failed CI run link—return `ask-user` to the launching Lead
+the test-only/CI-harness disproof exception with the full `explore:xlarge`
+disproof report attached alongside the failed CI run link—return `ask-user`
+to the launching Lead
 showing version, tag, cut, branch, exact `<release-head>`, CI run (plus any
-Run 2+ disproof report), and remaining sequence: main ff-only promotion,
+test-only/CI-harness disproof report), and remaining sequence: main ff-only
+promotion,
 `git tag v<version> <release-head>`, `git push origin main`,
 `git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
-Under the Run 2+ disproof exception, the remaining sequence (and Owner's
-approval scope) also lists the force-publish dispatch and, for a stable tag,
+Under the test-only/CI-harness disproof exception, the remaining sequence
+(and Owner's approval scope) also lists the force-publish dispatch and, for a stable tag,
 the `pages.yml` refresh below.
 The launching Lead reviews the post-cut delta and relays Owner's explicit
 approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
 that sequence. Main Lead relays it when it launched the sublead; otherwise
 the launching peer Lead forwards it, matching the packet route.
-Even when `xlarge explore` proves a Run 2+ failure is 100% test-only or
-CI-harness-only, NEVER auto-bypass Final Gate: explicit Owner approval is
-required to proceed with publishing (otherwise halt the release and fix
-properly).
+Even when `explore:xlarge` establishes the test-only/CI-harness disproof
+exception (from Run 1 onward), NEVER auto-bypass Final Gate: explicit Owner
+approval is required to publish; otherwise halt the release. Test hygiene
+remains separate on `develop`.
 Any change to `<release-head>` before the last publish push voids approval;
 rerun affected checks and CI, and return for fresh approval of the new head.
 
@@ -300,8 +350,8 @@ rerun affected checks and CI, and return for fresh approval of the new head.
    Build jobs/publishers. Report a failure with its job/step and pushes already
    made; follow Release Branch recovery. Monitoring needs no further approval.
 
-**Run 2+ disproof exception:** never commit temporary workflow edits or reverts
-on `main` (e.g., tag exemptions in `ws-mcp-release.yml`) for this exception;
+**test-only/CI-harness disproof exception:** never commit temporary workflow
+edits or reverts on `main` (e.g., tag exemptions in `ws-mcp-release.yml`) for this exception;
 this dispatch is the only override path.
 
 1. After Promote pushes the tag, the tag-push `ws-mcp release` run is expected

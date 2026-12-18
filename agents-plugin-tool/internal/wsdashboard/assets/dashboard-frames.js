@@ -48,11 +48,14 @@
   }
   doc.addEventListener("visibilitychange", syncMockupFrames);
   doc.addEventListener("toggle", syncMockupFrames, true);
-  var mockupSyncPending = false;
+  var mockupSyncPending = false, mockupSyncFrame = 0;
   function scheduleMockupSync() {
     if (mockupSyncPending) return;
     mockupSyncPending = true;
-    requestAnimationFrame(function () { mockupSyncPending = false; syncMockupFrames(); });
+    mockupSyncFrame = requestAnimationFrame(function () {
+      mockupSyncFrame = 0; mockupSyncPending = false;
+      syncMockupFrames();
+    });
   }
   function mockupMutations(records) {
     var changed = false;
@@ -76,7 +79,10 @@
     if (changed) scheduleMockupSync();
   }
   var mockupChanges = window.MutationObserver && new window.MutationObserver(mockupMutations);
-  if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
+  function watchMockupFrames() {
+    if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
+  }
+  watchMockupFrames();
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
   // sandbox set later applies only to the next navigation, and an iframe
@@ -251,7 +257,7 @@
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
-      if (!e.contentRect.height) return;
+      if (!e.contentRect.height || cvHeld(e.target)) return;
       cvRO.unobserve(e.target);
       if (e.target.classList.contains("wb-asks")) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
@@ -268,16 +274,38 @@
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
   }
+  // cvHeld ignores a size a part of a frozen docked panel reports
+  // (dashboard-panel-freeze.js; a skipped body reports a placeholder size,
+  // not its own): the part stays watched, and the panel's thaw watches its
+  // topic's parts afresh once (cvRewatch), so each reports its size again.
+  function cvHeld(c) {
+    var t = c.parentNode;
+    return typeof WsPanelFreeze !== "undefined" && !!t && t.nodeType === 1 && WsPanelFreeze.defer(c, "cvRO:" + (t.getAttribute("data-topic") || ""), function () { cvRewatch(t); });
+  }
+  function cvRewatch(t) {
+    if (!cvRO || !t.isConnected) return;
+    Array.prototype.forEach.call(t.children, function (c) { if (!c.hasAttribute("data-wbcv")) cvRO.unobserve(c); });
+    cvWatch(t);
+  }
   // A skipped part whose content changed meanwhile (a frame's height landing
   // in it) takes its new size only as it renders again, near the view: that
   // size change counts as the bands' own (topicSettling) for two frames, so
   // topicResized keeps the view when the topic stands above it. The event
   // does not bubble.
+  var cvUnskip = new Set();
+  function cvUnskipTopic(t, queue) {
+    t.wbUnskip = true;
+    queue(function () { queue(function () { t.wbUnskip = false; }); });
+  }
   doc.addEventListener("contentvisibilityautostatechange", function (e) {
     var t = e.skipped ? null : e.target.parentNode;
     if (!t || t.nodeType !== 1 || !t.matches("section.topic[data-topic]")) return;
-    t.wbUnskip = true;
-    requestAnimationFrame(function () { requestAnimationFrame(function () { t.wbUnskip = false; }); });
+    cvUnskipTopic(t, function (paint) {
+      var id = requestAnimationFrame(function () {
+        if (cvUnskip.delete(id)) paint();
+      });
+      cvUnskip.add(id);
+    });
   }, true);
   function bandTopic(t) {
     if (t.wbBand) return;
@@ -305,8 +333,17 @@
     frameCapBand(t, r.visible, t.wbNear);
     t.wbNear = r.visible;
     topicNear[t.getAttribute("data-topic")] = r.visible;
-    if (r.visible) wakeFrames(t);
-    if (r.visible && !t.hasAttribute("data-wb-virtual")) mountFramesPaced(t);
+    topicProject(t);
+  }
+  // topicProject wakes and mounts the frames of topic t while it is near.
+  // The band state above always follows the reports; only this projection
+  // waits while t's docked panel is frozen (dashboard-panel-freeze.js), and
+  // the panel's thaw runs it once for the band state current then.
+  function topicProject(t) {
+    if (!t.wbNear || !t.isConnected) return;
+    if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(t, "topicBand:" + (t.getAttribute("data-topic") || ""), function () { topicProject(t); })) return;
+    wakeFrames(t);
+    if (!t.hasAttribute("data-wb-virtual")) mountFramesPaced(t);
   }
   // unmountFrames turns topic t's frames back into placeholders, except a
   // frame the page still holds: a graft's pair (wbNext, wbOut), the focused
@@ -317,6 +354,43 @@
       if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
     });
+  }
+  // Cards may have detached their bodies while taking the outgoing snapshot.
+  // Include those frames and any superseded graft still awaiting promotion.
+  function disposeDocFrames(outgoingFrames) {
+    clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
+    if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
+    frameSizeFrame = 0;
+    if (mockupSyncFrame) cancelAnimationFrame(mockupSyncFrame);
+    mockupSyncFrame = 0; mockupSyncPending = false;
+    if (mockupChanges) mockupChanges.disconnect();
+    if (mockupObserver) { mockupObserver.disconnect(); mockupObserver.takeRecords(); }
+    if (topicRO) topicRO.disconnect();
+    if (cvRO) cvRO.disconnect();
+    if (cvFrame) cancelAnimationFrame(cvFrame);
+    cvFrame = 0; cvPending = [];
+    cvUnskip.forEach(function (id) { cancelAnimationFrame(id); });
+    cvUnskip.clear();
+    topicNear = {};
+    q("section.topic[data-topic]").forEach(function (t) {
+      if (!t.wbBand) return;
+      t.wbBand.forEach(function (handle) { handle.unwatch(); });
+      t.wbBand = null;
+    });
+
+    // Clear the cap as a unit before retiring landing candidates. Releasing
+    // the last landing lease must not schedule another eviction pass.
+    frameCapReset();
+    var frames = new Set(outgoingFrames || []);
+    q("iframe.doc-frame").forEach(function (f) { frames.add(f); });
+    frameSizes.forEach(function (_, f) { frames.add(f); });
+    if (frameNext.pending) frameNext.pending.forEach(function (f) { frames.add(f); });
+    frames.forEach(function (f) {
+      if (f.wbOld) frames.add(f.wbOld);
+      unmountFrame(f, true);
+    });
+    frameSizes.clear();
+    frameWins = new WeakMap();
   }
   // pauseDocFrames(true) runs as the session page hides (wsHideFrame) while
   // the shell hands off to the next session (CACHE_LIMIT is 1, so the hidden
@@ -373,8 +447,21 @@
   // the one it reported last when that has not landed yet, and the marks
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
-  function unmountFrame(f) {
+  function unmountFrame(f, dispose) {
     boardLandingRetire(f);
+    if (dispose) {
+      // Neither a graft reveal nor an eviction placeholder belongs to the
+      // incoming session. Unbind directly without saving or restoring a view.
+      if (f.wbCancelReveal) f.wbCancelReveal();
+      if (f.wbSheetWatch) { f.wbSheetWatch(); f.wbSheetWatch = null; }
+      f.wbNext = f.wbOut = f.wbHoldSelection = false;
+      f.wbOld = null;
+      if (f.wbScrollCard && window.WsCards) window.WsCards.frameUnbind(f.wbScrollCard, f);
+      f.wbScrollCard = null;
+      if (f.contentWindow) frameWins.delete(f.contentWindow);
+      f.remove();
+      return;
+    }
     if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, true);
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
@@ -415,6 +502,9 @@
     list.forEach(function (e) {
       var t = e.target, was = t.wbSize, box = e.borderBoxSize && e.borderBoxSize[0], h = box ? box.blockSize : e.contentRect.height;
       if (!t.isConnected) { topicRO.unobserve(t); return; }
+      // A frozen docked panel's sizes are a skipped body's: its last real
+      // size stays the one a change after the thaw is measured against.
+      if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.frozen(t)) return;
       t.wbSize = h;
       // A board card resizes in place: the current card's anchoring and key own placement.
       if (inBoard(t) && region("board") && region("board").contains(t)) return;
@@ -478,6 +568,7 @@
   function boardJump(id, opts, attempt) {
     if (!attempt) {
       cancelBoardJump();
+      if (typeof paletteCancel === "function") paletteCancel();
       attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
       boardJump.attempt = attempt;
     }
@@ -604,6 +695,7 @@
   doc.addEventListener("click", boardLinkClick);
   window.wbBoardJump = boardJump;
   onSessionReset(cancelBoardJump);
+  onSessionBoot(watchMockupFrames);
   window.addEventListener("pagehide", cancelBoardJump);
   window.addEventListener("popstate", cancelBoardJump);
   doc.addEventListener("close", cancelBoardJump, true);
@@ -782,6 +874,20 @@
       fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ panel: panel.id, entry: entry, error: m.error.split("\n")[0].slice(0, 240) })
+      }).catch(function () {});
+    } else if (m.wbDoc === "render-error") {
+      var renderPanel = f.closest(".entry-panel"), renderEntry = f.getAttribute("data-entry");
+      if (!rid || !renderPanel || !/^p[1-9][0-9]{0,15}$/.test(renderPanel.id) || !/^e[1-9][0-9]{0,15}$/.test(renderEntry || "")) return;
+      if (typeof m.error !== "string" || !Number.isInteger(m.view) || m.view < 1 || m.view > 1000000) return;
+      var reason = m.error.slice(0, 240).split(/[\r\n\u0085\u2028\u2029]/, 1)[0].trim();
+      if (!reason) return;
+      var report = { panel: renderPanel.id, entry: renderEntry, kind: m.kind, view: m.view, error: reason };
+      if (m.kind === "chart") {
+        if (!Number.isInteger(m.chart) || m.chart < 1 || m.chart > 1000000) return;
+        report.chart = m.chart;
+      } else if (m.kind !== "view" || "chart" in m) return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/render-error", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report)
       }).catch(function () {});
     } else if (m.wbDoc === "jump") {
       if (typeof m.topic === "string") effectJump(m.topic, str(m.id));

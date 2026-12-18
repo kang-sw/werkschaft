@@ -168,6 +168,12 @@ func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionR
 	}
 	cssBytes = append(append(cssBytes, '\n'), titlebarCSS...)
 
+	holdCSS, err := readCompanionRigStudioAssetFor(snap, "dashboard-hold-confirm.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio hold css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), holdCSS...)
+
 	viewerAssets, err := wswhiteboard.ImageViewerAssets()
 	if err != nil {
 		return "", "", err
@@ -234,7 +240,7 @@ func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionR
 		Title:                  wsi18n.T(lang, "js.companion.rig_studio.page_title"),
 		CSS:                    template.CSS(cssBytes),
 		BootJSON:               template.JS(bootBytes),
-		I18nJS:                 wsi18n.SubsetScriptKeys(lang, "js.companion.rig_studio.", "js.toast.copied"),
+		I18nJS:                 wsi18n.SubsetScriptKeys(lang, "js.companion.rig_studio.", "js.toast.copied", "js.interrupt.hold.reject"),
 		StudioJS:               template.JS(jsBuf.String()),
 	}
 	var buf bytes.Buffer

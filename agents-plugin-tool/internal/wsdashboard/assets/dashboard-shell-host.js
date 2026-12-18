@@ -4,6 +4,13 @@
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
   var shCaptionInset = 0, shTitlebarMaximized = null;
   if (shell) {
+    if (window.WsFrontendLog) {
+      window.WsFrontendLog.sessionFor = function (win) {
+        var ent = shEnt(win);
+        if (!ent || !ent.el.isConnected || ent.el.ownerDocument !== doc || ent.el.parentNode !== $("frames")) return "";
+        return ent.f.rid && ent.f.path === "/s/" + ent.f.rid ? ent.f.rid : "";
+      };
+    }
     var desktopHome = $("desktop-home"), desktopMenu = $("desktop-menu"), desktopCaps = $("desktop-caps");
     var desktopMaxBtn = desktopCaps && desktopCaps.querySelector ? desktopCaps.querySelector(".desktop-cap.max") : null;
     var desktopCapsLayer = window.WsDesktopTitlebarInset.bindModalCaps(root, window.document || null, desktopCaps);
@@ -131,13 +138,6 @@
     m.wsShell = kind;
     try { ent.el.contentWindow.postMessage(m, location.origin); } catch (x) { /* unloading */ }
   }
-  function shBroadcastTheme(theme, except) {
-    shFrames.forEach(function (ent) { if (ent !== except) shSend(ent, "theme", { theme: theme }); });
-    if (shSettingsEntry) shSend(shSettingsEntry, "theme", { theme: theme });
-    if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.syncTheme === "function") {
-      window.WsCompanionMessenger.syncTheme(theme);
-    }
-  }
   function shSettingsView() {
     var r = region("rail");
     var model = r ? q(".rws", r).map(function (ws) {
@@ -169,6 +169,7 @@
     if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
+    if (window.wsCameraKey) return true;
     var same = shSettingsEntry && window.WsShell.settingsSame(shSettingsEntry.href, dest.href);
     if (location.pathname === "/settings" && !window.WsShell.settingsSame(location.pathname + location.search + location.hash, dest.href)) {
       history.replaceState(history.state, "", dest.href);
@@ -180,7 +181,9 @@
       railPopClose(false);
       var entry = { el: frame, href: dest.href, focus: focus };
       frame.addEventListener("load", function () {
-        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+        if (shSettingsEntry !== entry) return;
+        shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+        shSend(entry, "badge-style", { badgeStyle: root.getAttribute("data-hb-style") });
       });
       shSettingsEntry = entry;
       frame.src = dest.src;
@@ -237,13 +240,9 @@
     if (!window.WsShell.cacheLimit || !ent || !ent.loaded || !ent.f.rid) return false;
     try { return !!(ent.el.contentWindow.wsCanCacheSession && ent.el.contentWindow.wsCanCacheSession()); } catch (e) { return false; }
   }
-  // session in place (swap, dashboard-session-swap.js) and answers swapped.
-  // No second frame loads, so nothing is handed off (SH_HIDE_ACK_MS),
-  // pruned or dropped; the entry takes the next page's address at once. A
-  // frame that cannot swap loads the page itself in the same frame; one that
-  // never answers, or a safe page that cannot swap at all (an older page,
-  // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
-  // first). A diagnostic cache limit above 1 keeps whole frames instead.
+  // A warm swap reuses one frame. The frame handles failures itself and
+  // the shell takes over a silent swap after SH_SWAP_MS. A diagnostic
+  // cache limit above 1 keeps whole frames instead.
   var SH_SWAP_MS = 4000;
   var shRailPending = null, shRailTimer = null;
   function shRailFlush() {
@@ -280,9 +279,14 @@
     ent.swapping = f.rid;
     shCamBump(ent);
     delete ent.lateHash;
+    var sourceDoc = ent.el.contentDocument;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
-      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) { shSwapFallback("SH_SWAP_MS timeout"); shLoadIn(ent, f, false, anchor); }
+      if (ent.swapToken !== token || ent.swapping !== f.rid || shFrames.indexOf(ent) < 0) return;
+      // The frame may already have replaced its document before its reply.
+      if (ent.el.contentDocument !== sourceDoc) { ent.swapTimer = ent.swapping = null; return; }
+      shSwapFallback("SH_SWAP_MS timeout");
+      shLoadIn(ent, f, false, anchor);
     }, SH_SWAP_MS);
     shRid(f.rid);
   }
@@ -307,7 +311,9 @@
     }
     try {
       var source = ent.el.contentWindow;
-      if (source.wsPrepareCancelLeave) return Promise.resolve(source.wsPrepareCancelLeave()).then(navigate, navigate);
+      if (source.wsPrepareCancelLeave) return Promise.resolve(source.wsPrepareCancelLeave(f.rid)).then(function (ok) {
+        if (ok !== false) navigate();
+      }, navigate);
       if (source.wsSaveSessionDraft) source.wsSaveSessionDraft();
     } catch (e) { /* unloading */ }
     navigate();
@@ -434,6 +440,8 @@
       }
     });
     shFrames.push(ent);
+    // The initial document can finish its head before the shell registers it.
+    try { el.contentWindow?.WsFrontendLog?.resumeRelay?.(); } catch (x) { /* navigating */ }
     return ent;
   }
   // shOpen shows the page href names (a page the shell frames; any other
@@ -547,6 +555,9 @@
     shStart(f, push);
   }
   function shStart(f, push, from) {
+    // The selection moves now; ws-shell-route follows once the target shows.
+    // Work bound to the session being left ends here, not at that swap.
+    if (f.rid !== rid) doc.dispatchEvent(new CustomEvent("ws-shell-select", { detail: { rid: f.rid } }));
     window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
@@ -690,6 +701,7 @@
   // Private UI state only: no daemon protocol or persistence contract changes.
   function shSettings(ent) {
     var settings = { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion };
+    if (root.hasAttribute("data-hb-style")) settings.badgeStyle = root.getAttribute("data-hb-style");
     if (root.hasAttribute("data-desktop-titlebar")) settings.titlebarInset = shCaptionInset;
     shSend(ent, "settings", settings);
   }
@@ -791,8 +803,8 @@
         }
         if (!fRid) fRid = root.getAttribute("data-rid") || "";
         if (!fLabel && fRid) {
-          var row = doc.querySelector('.rs[data-rid="' + fRid + '"] .rid');
-          fLabel = (row && row.textContent.trim()) || fRid;
+          var row = doc.querySelector('.rs[data-rid="' + fRid + '"]');
+          fLabel = (typeof railName === "function" ? railName(row) : row?.querySelector(".rid")?.textContent.trim()) || fRid;
         }
         return { rid: fRid, label: fLabel, win: fWin };
       },

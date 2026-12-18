@@ -6,13 +6,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -90,9 +90,10 @@ func (s *sseBadgeBrowserSource) ReadPage(reg Registration) (PageContent, bool, e
 }
 
 func TestTopicAgentBadgeSSEBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	var source *sseBadgeBrowserSource
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		source = newSSEBadgeBrowserSource(&relationPageFake{pageFake: o.Sessions.(*pageFake), status: "running"})

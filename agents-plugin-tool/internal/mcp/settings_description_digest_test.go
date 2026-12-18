@@ -56,6 +56,8 @@ func settingsDescriptionDigests(t *testing.T) map[string]string {
 // after agy.stall_log_check). This fixture makes the change visible: it fails
 // until the locale text is reviewed and the fixture regenerated.
 func TestSettingsDescriptionsMatchTheLocaleReviewFixture(t *testing.T) {
+	t.Parallel()
+
 	got := settingsDescriptionDigests(t)
 	if os.Getenv(envRegenSettingsDescriptionDigests) == "1" {
 		raw, err := json.MarshalIndent(got, "", "  ")
@@ -101,6 +103,8 @@ func TestSettingsDescriptionsMatchTheLocaleReviewFixture(t *testing.T) {
 // manifest description gained, so a translation cannot silently fall back to
 // "time to wait before a retry".
 func TestAgyModelWaitTimeoutLocaleTextNamesTheLogCheck(t *testing.T) {
+	t.Parallel()
+
 	tables, err := filepath.Glob("../wsi18n/tables/*.json")
 	if err != nil || len(tables) != 11 {
 		t.Fatalf("locale tables = %v, %v, want 11", tables, err)

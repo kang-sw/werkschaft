@@ -63,6 +63,8 @@ func newUserCommandFixture(t *testing.T) *userCommandFixture {
 	t.Cleanup(func() { _ = reg.Close() })
 	host := &userCommandTestHost{reg: reg, root: "/worktree", leads: map[string]bool{"lead": true}}
 	s := NewServer(root, "test")
+	// Register after reg.Close so LIFO closes the server before its command registry.
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, root, nil))
 	s.conversation = "lead"
 	s.userCommands = func() UserCommandHost { return host }
@@ -246,6 +248,8 @@ func TestUserCommandToolsAreLeadOnlyForKeys(t *testing.T) {
 }
 
 func TestUserCommandToolDescriptionsAreShippedText(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range userCommandTools() {
 		description, _ := tool["description"].(string)
 		for _, leak := range []string{"ws/", "wsflow", "ws:", "agents-plugin", "ai-docs", "ticket", "devenv", "scripts/install-claude-plugin.sh"} {
@@ -353,6 +357,8 @@ return {array: Array.isArray(r), count: r.length, last: r[r.length - 1].id, line
 }
 
 func TestUserCommandListEscapedFirstPreview(t *testing.T) {
+	t.Parallel()
+
 	commands := []wsusercmd.Command{{ID: "dense", Line: strings.Repeat("\x01\u754c", 10000)}}
 	result, ok := boundedUserCommands(commands).(truncatedUserCommands)
 	if !ok || !result.Truncated || result.ReturnedCount != 1 {

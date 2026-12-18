@@ -145,6 +145,9 @@ func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
 				return nil, err
 			}
 		}
+		if err := upgradeSessionSidecarColumn(ctx, conn); err != nil {
+			return nil, err
+		}
 		complete, err = readSessionImportComplete(ctx, conn)
 		if err != nil {
 			return nil, err
@@ -152,8 +155,9 @@ func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
 	}
 
 	sdb := &sessionDB{
-		db:   sqlDB,
-		dirs: d,
+		db:          sqlDB,
+		dirs:        d,
+		sidecarRoot: d.cacheRoot(),
 	}
 	sdb.complete.Store(complete)
 	if exclusive {
@@ -168,7 +172,81 @@ func (db *sessionDB) close() error {
 	}
 	db.gcProjects.reset()
 	db.gcHistory.reset()
+	if db.clearSidecarOnClose && db.sidecarCache != nil {
+		db.sidecarCache.clear()
+	}
 	return db.db.Close()
+}
+
+// invalidateSidecar fences warm sidecar classifications for key. It may be
+// called while db.mu is held; cache operations release their own lock before
+// any SQL or filesystem work.
+func (db *sessionDB) invalidateSidecar(key string) {
+	sidecarGeneration(key).Add(1)
+	if db != nil && db.sidecarCache != nil {
+		db.sidecarCache.delete(sidecarCacheKey(db.sidecarRoot, key))
+	}
+}
+
+// upgradeSessionSidecarColumn adds the nullable board_sidecar column to an
+// existing version-1 database. The read-only fast path avoids taking a write
+// transaction (BEGIN IMMEDIATE via _txlock=immediate) on every open once the
+// column already exists; a missing column is rechecked inside one idempotent
+// transaction before ALTER to cover a concurrent v1 upgrade race. The schema
+// version, import cursor and completion marker are left untouched.
+func upgradeSessionSidecarColumn(ctx context.Context, conn *sql.Conn) error {
+	found, err := hasSessionSidecarColumn(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := ensureSessionSidecarColumn(ctx, tx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func hasSessionSidecarColumn(ctx context.Context, q sessionDBQuerier) (bool, error) {
+	rows, err := q.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		if name == "board_sidecar" {
+			found = true
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
+func ensureSessionSidecarColumn(ctx context.Context, q sessionDBQuerier, exec sessionDBExecer) error {
+	found, err := hasSessionSidecarColumn(ctx, q)
+	if err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = exec.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN board_sidecar BLOB`)
+	return err
 }
 
 type sessionDBQuerier interface {
@@ -332,6 +410,9 @@ func initSessionSchema(ctx context.Context, conn *sql.Conn, legacyExists bool) (
 	}
 	var complete bool
 	if kind == sessionSchemaCurrent {
+		if err := ensureSessionSidecarColumn(ctx, tx, tx); err != nil {
+			return false, err
+		}
 		complete, err = readSessionImportComplete(ctx, tx)
 		if err != nil {
 			return false, err

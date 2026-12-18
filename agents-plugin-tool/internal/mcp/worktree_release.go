@@ -704,12 +704,12 @@ func (s *Server) inspectWorktreeAcquireOccupancy(ctx context.Context, target str
 
 // worktreeIdleCloser is an optional daemon capability, separate from occupancy.
 type worktreeIdleCloser interface {
-	CloseIdleWorktreeChildren(worktree, callerKey string) error
+	CloseIdleWorktreeChildren(ctx context.Context, worktree, callerKey string) error
 }
 
 func (s *Server) closeOwnedIdleWorktreeChildren(ctx context.Context, target, key string) error {
 	if closer, ok := s.worktreeChildren.(worktreeIdleCloser); ok {
-		return closer.CloseIdleWorktreeChildren(target, key)
+		return closer.CloseIdleWorktreeChildren(ctx, target, key)
 	}
 	if s.workerForwards() {
 		occ, err := s.worktreeOccupancy(ctx, target)

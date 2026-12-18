@@ -69,7 +69,7 @@ func TestLiveForeignOwnerStaysFencedAcrossOperations(t *testing.T) {
 	if err := h.Replay(id); err == nil {
 		t.Fatal("Replay reattached a child a live foreign connection owns")
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	if err := h.ReplayRestored(ctx, id); err == nil {
 		t.Fatal("ReplayRestored reattached a child a live foreign connection owns")
@@ -125,7 +125,7 @@ func TestOrphanReclaimRacesReplacementAttachWithoutSplitBrain(t *testing.T) {
 	spawn(t, h, id)
 	p := <-processes
 	e := entryOf(h, id)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	// orphan leaves the child displaced in the hub and unattached in Core.
 	orphan := func() {
@@ -265,7 +265,7 @@ func TestDetachedFrameHonoredAfterForeignEpochStatus(t *testing.T) {
 	}
 	wstestutil.WaitSignal(t, "delivery worker held in the sink", s.blocked)
 	foreign, _ := dialCore(t, svc)
-	ctx, cancel := callContext()
+	ctx, cancel := callContext(t)
 	defer cancel()
 	fence, err := foreign.Attach(ctx, e.raw, 0)
 	if err != nil {
@@ -476,7 +476,7 @@ func TestFullStopReclaimsOnOwnDetachedRefusal(t *testing.T) {
 				h.dispatchEvent(g, client, ev)
 			})
 			foreign, local := dialCore(t, svc)
-			ctx, cancel := callContext()
+			ctx, cancel := callContext(t)
 			defer cancel()
 			if _, err := foreign.Attach(ctx, e.raw, 0); err != nil {
 				t.Fatal(err)

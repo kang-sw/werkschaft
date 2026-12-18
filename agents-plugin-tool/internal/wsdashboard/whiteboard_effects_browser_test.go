@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -73,7 +74,7 @@ func (a *effectsBrowserAgents) Handler() http.Handler {
 	})
 }
 
-// Opt in with already-installed Playwright/Chromium and a durable artifact
+// Uses installed Playwright/Chromium and a durable artifact
 // directory. Merely compiling/default package tests never launch this fixture.
 // All page/stream/history handlers and rendering are production code. Only
 // synthetic store writes and canned agent-host choices/completion are fixtures.
@@ -82,9 +83,7 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	// Unset keeps the run disposable; set, it must name an absolute retained directory.
 	artifacts := os.Getenv("WS_WHITEBOARD_EFFECTS_ARTIFACTS")
 	if artifacts == "" {
@@ -292,9 +291,10 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 // Uses the production saved-chat page and receipt builder, isolated from the
 // broader effects navigation/modal acceptance fixture above.
 func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
@@ -365,9 +365,10 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 // saved-chat page, in Dark and Light: bar, band and preview geometry, the
 // aria-expanded fold, resolved/pending chips, quiet chip navigation.
 func TestWhiteboardReplyPairBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
@@ -494,9 +495,10 @@ func TestWhiteboardReplyPairBrowser(t *testing.T) {
 // saved-chat page: rails, placement, clamp/expander, cut marker, jump and the
 // clamp module's DOM/layout budget, in Dark and Light.
 func TestWhiteboardReplyBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")

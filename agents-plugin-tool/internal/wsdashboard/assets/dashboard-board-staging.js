@@ -198,22 +198,39 @@
     nf.wbNext = true;
     nf.wbOld = of;
     of.wbOut = true;
-    nf.addEventListener("load", function () { frameShow(nf); });
-    setTimeout(function () { frameReveal(nf); }, frameRevealMs);
+    // A later morph can detach the pair before the session ends. Keep
+    // cancellation reachable until either the paint or the fallback wins.
+    var pending = frameNext.pending || (frameNext.pending = new Set());
+    pending.add(nf);
+    nf.addEventListener("load", function () { if (nf.wbNext) frameShow(nf); }, { once: true });
+    var timer = setTimeout(function () { timer = 0; frameReveal(nf); }, frameRevealMs);
+    nf.wbCancelReveal = function () {
+      if (timer) clearTimeout(timer);
+      if (nf.wbRevealFrame) cancelAnimationFrame(nf.wbRevealFrame);
+      nf.wbRevealFrame = 0;
+      nf.wbCancelReveal = null;
+      pending.delete(nf);
+    };
   }
   // frameShow reveals pending frame f once it has loaded and drawn: a
   // frame revealed in the frame it loads in can still show blank for a
   // frame, so the reveal waits two frames more.
-  function frameShow(f) {
-    if (f.wbShowing) return;
+  function frameShow(f, secondPaint) {
+    if (f.wbShowing && !secondPaint) return;
     f.wbShowing = true;
-    requestAnimationFrame(function () { requestAnimationFrame(function () { frameReveal(f); }); });
+    f.wbRevealFrame = requestAnimationFrame(function () {
+      if (!f.wbCancelReveal) return;
+      f.wbRevealFrame = 0;
+      if (secondPaint) frameReveal(f);
+      else frameShow(f, true);
+    });
   }
   // frameReveal shows pending frame f in its old frame's place, at the old
   // frame's height, and asks it for its height, which the frame message
   // handler sets (easing to it in a moving swap, wbGrow). A frame no longer
   // on the page (a later swap replaced it) is left alone.
   function frameReveal(f) {
+    if (f.wbCancelReveal) f.wbCancelReveal();
     if (!f.wbNext || !f.isConnected) return;
     var scrollOwner = window.WsBoardScroll, update = scrollOwner && scrollOwner.beginUpdate("frame-reveal");
     try {
@@ -464,8 +481,11 @@
     var pending = Object.create(null);
     if (boardRelease) return pending;
     return boardWithSnap(function () {
+      var shown = boardRendered && Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null;
       function check(k, live) {
         if (boardImmediate[k] || !live || live.hasAttribute("data-wb-virtual")) return;
+        // Equal hashes settle it without parsing either lazy topic.
+        if (shown && shown[k] && input.hashes && shown[k] === input.hashes[k]) return;
         var old = boardRendered && boardRendered.topics[k], next = input.topics[k];
         if (!old || !next || topicSeen(old) === topicSeen(next)) return;
         var blockers = boardRenderBlockers(live, old, next);
@@ -481,19 +501,32 @@
     boardPending = Object.create(null);
     boardImmediate = Object.create(null);
     if (!input || typeof input === "string") return input;
-    var topics = Object.assign(Object.create(null), input.topics), order = input.order.slice();
+    // Copy descriptors, not values: an untouched topic stays an unparsed lazy
+    // getter. Overrides are own data properties, since the copied setter would
+    // write through to the canonical input, and carry the shown node's hash.
+    var topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(input.topics)), order = input.order.slice();
+    var hashes = Object.assign(Object.create(null), input.hashes);
+    // Inherited hashes describe an incoming input, not what the board shows.
+    var shown = boardRendered && Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null;
+    function unchanged(k) { return !!(shown && shown[k] && shown[k] === hashes[k]); }
+    function override(k, n) {
+      Object.defineProperty(topics, k, { value: n, writable: true, enumerable: true, configurable: true });
+      hashes[k] = topicSeen(n);
+    }
     boardAdmitUserCloses(topics);
     Object.keys(boardOwn).forEach(function (k) {
       if (boardImmediate[k]) { delete boardOwn[k]; return; }
+      if (unchanged(k)) return;
       var old = boardRendered && boardRendered.topics[k] || boardPaged[k];
       var own = boardOwnerSnapshot(old, topics[k]);
       if (!own) return;
-      topics[k] = own.source; boardImmediate[k] = true; delete boardOwn[k];
+      override(k, own.source); boardImmediate[k] = true; delete boardOwn[k];
       if (own.external) boardPending[k] = true;
     });
     if (!boardRelease) boardGuards().forEach(function (k) {
+      if (boardImmediate[k] || unchanged(k)) return;
       var old = boardRendered && boardRendered.topics[k], next = topics[k], live = anchorNode("t:" + k);
-      if (boardImmediate[k] || !old || !next || !live || topicSeen(old) === topicSeen(next)) return;
+      if (!old || !next || !live || topicSeen(old) === topicSeen(next)) return;
       var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
       var maxPanel = live.querySelector && live.querySelector(".entry-panel[data-max]");
       var selection = window.WsBoardSelection && window.WsBoardSelection.activeIn
@@ -509,7 +542,7 @@
       });
       var blockers = held ? [live] : boardRenderBlockers(live, old, next);
       if (!blockers.length) return;
-      topics[k] = old;
+      override(k, old);
       if (order.indexOf(k) < 0) order.push(k);
       boardPending[k] = blockers;
     });
@@ -518,14 +551,16 @@
     var docked = window.WsCards && window.WsCards.docked ? window.WsCards.docked() : [];
     if (!boardRelease) {
       docked.filter(function (n) { return !boardImmediate[topicKey(n)] && boardExposed(n); }).forEach(function (n) {
-        var k = topicKey(n), old = boardRendered && boardRendered.topics[k];
+        var k = topicKey(n);
+        if (unchanged(k)) return;
+        var old = boardRendered && boardRendered.topics[k];
         if (k === null || !old || !topics[k] || topicSeen(old) === topicSeen(topics[k])) return;
         var blockers = boardRenderBlockers(n, old, topics[k]);
-        if (blockers.length) { topics[k] = old; boardPending[k] = blockers; }
+        if (blockers.length) { override(k, old); boardPending[k] = blockers; }
       });
     }
     // A partial input records only bytes actually admitted, never held hashes.
-    boardRendered = { topics: topics, order: order, before: input.before, after: input.after };
+    boardRendered = { staged: true, topics: topics, hashes: hashes, order: order, before: input.before, after: input.after };
     return boardRendered;
   }
   function boardPendingNames() {

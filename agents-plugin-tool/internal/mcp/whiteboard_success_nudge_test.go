@@ -6,7 +6,8 @@ import (
 )
 
 func TestWhiteboardSuccessNudge(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	count := func(s string) int { return strings.Count(s, whiteboardAppliedInfo) }
 	lastLine := func(s string) string {
 		lines := strings.Split(strings.TrimRight(s, "\n"), "\n")

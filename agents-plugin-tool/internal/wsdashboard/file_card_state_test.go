@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestFileCardThreeState(t *testing.T) {
@@ -32,9 +34,7 @@ func TestFileCardThreeStateBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	f, root, _ := worktreePageFixture(t)
 	files := map[string]string{
 		"worktree_page.go":      "package wsdashboard\n\n// worktreePage renders the page\nfunc worktreePage() {\n\t// A disposable visual acceptance fixture.\n}\n",

@@ -137,11 +137,12 @@ func TestSessionStoreChildrenMarksDeadRoots(t *testing.T) {
 }
 
 func TestSessionChildrenFiltersDeadByDefaultAndIncludesWhenRequested(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	deadRoot := filepath.Join(t.TempDir(), "missing")
 
 	writeSessionRecordForTest(t, server.sessions, "lead-root-00", root, roleLead, "")
@@ -171,11 +172,12 @@ func TestSessionChildrenFiltersDeadByDefaultAndIncludesWhenRequested(t *testing.
 }
 
 func TestSessionChildrenJSONOutputStableFields(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	writeSessionRecordForTest(t, server.sessions, "lead-root-00", root, roleLead, "")
 	writeSessionRecordForTest(t, server.sessions, "delegate-one-00", root, roleDelegate, "lead-root-00")
@@ -212,11 +214,12 @@ func TestSessionChildrenJSONOutputStableFields(t *testing.T) {
 }
 
 func TestSessionChildrenScopeAndUnnotedFilters(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	writeSessionRecordForTest(t, server.sessions, "lead-root-00", root, roleLead, "")
 	for _, child := range []struct {
 		key, parent, note string
@@ -303,11 +306,12 @@ func TestSessionChildrenScopeAndUnnotedFilters(t *testing.T) {
 }
 
 func TestSessionChildrenRejectsInvalidFilters(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	writeSessionRecordForTest(t, server.sessions, "lead-root-00", root, roleLead, "")
 	for _, args := range []map[string]any{
 		{"scope": "leaf"}, {"scope": ""}, {"scope": true}, {"unnoted_only": "true"},
@@ -321,11 +325,12 @@ func TestSessionChildrenRejectsInvalidFilters(t *testing.T) {
 }
 
 func TestSessionChildrenMissingSessionKeyErrors(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	resp := callToolOnce(t, server, 1, "session.children", map[string]any{})
 	if !toolIsError(t, resp) {
@@ -483,12 +488,13 @@ func TestResolverSessionScopeInheritsParentOverride(t *testing.T) {
 // root, mints nothing, and renders both the text and JSON shapes a fresh
 // mint renders.
 func TestFerruleReloginReturnsSameKeyWithoutMint(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
 	canonical := canonicalRootForTest(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	before := sessionKeyFileCount(t, server)
@@ -532,13 +538,14 @@ func TestFerruleReloginReturnsSameKeyWithoutMint(t *testing.T) {
 // key bound to another root, and a re-login combined with a parent or a
 // non-lead capability. Each is a tool error and mints nothing.
 func TestFerruleReloginRefusesForeignKeys(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	otherRoot := t.TempDir()
 	initGit(t, root)
 	initGit(t, otherRoot)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	leadKey, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	childKey, _ := parseLoginResponse(t, callLogin(t, server, 2, root, map[string]any{"parent_session_key": leadKey}))
@@ -578,10 +585,11 @@ func TestFerruleReloginRefusesForeignKeys(t *testing.T) {
 // absent from the advertised ferrule schema: the agent-visible surface is
 // unchanged, and only an adapter that knows the argument can re-log in.
 func TestFerruleSchemaOmitsReloginArgument(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	ordinaryToolInventory(t, server)
 
 	listResp := callToolsList(t, server)

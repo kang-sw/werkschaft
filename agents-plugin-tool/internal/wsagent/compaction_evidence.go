@@ -29,7 +29,7 @@ const compactionAuditReadBudget = 64 << 20
 const compactionAuditReadTimeout = 2 * time.Minute
 
 // compactionAuditCapture is one current-window audit read: the leading prior
-// cut and post-cut events of every kind, plus the derived tool evidence used
+// cut and selected post-cut events, plus the derived tool evidence used
 // by the deterministic fallback and failed-tool checkpoint section.
 type compactionAuditCapture struct {
 	tools  wscompact.ToolEvidenceSet
@@ -50,10 +50,17 @@ func compactionToolEvidenceLimits() wsauditstore.WindowReadLimits {
 	}
 }
 
-// compactionRotationAudit reads every post-cut kind for the unified flattener,
-// bounded only by compactionAuditReadBudget.
+// compactionRotationAudit reads only kinds that can contribute to a fold.
+// FlattenSpan filters system subkinds and inner ws/do records after the
+// store applies the byte budget. The prior cut is selected independently.
 func (r *Runner) compactionRotationAudit(ctx context.Context, session string) compactionAuditCapture {
-	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{MaxBytes: compactionAuditReadBudget})
+	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{
+		Kinds: []wsaudit.Kind{
+			wsaudit.KindUser, wsaudit.KindAssistantText, wsaudit.KindSystemReminder,
+			wsaudit.KindToolCall, wsaudit.KindToolResult, wsaudit.KindCompaction, wsaudit.KindSystem,
+		},
+		MaxBytes: compactionAuditReadBudget,
+	})
 }
 
 func (r *Runner) readCompactionAudit(ctx context.Context, session string, lim wsauditstore.WindowReadLimits) compactionAuditCapture {
@@ -232,7 +239,7 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 }
 
 // flattenRotationAudit is the unclipped view every pooled summary pass reads:
-// the prior cut, every post-cut audit kind and the ring-only kinds.
+// the prior cut, model-visible post-cut audit events and ring-only kinds.
 func flattenRotationAudit(audit compactionAuditCapture, ring []wslive.RingRecord, secret string) *wscompact.FlatSpan {
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
 		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
@@ -252,46 +259,44 @@ func rotationFallbackTranscript(in externalRotationInput, tools wscompact.ToolEv
 	return wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: dialog, Tools: tools, Secrets: []string{in.rec.WSKey}})
 }
 
-// captureSummaryState runs on the actor, once. Re-rendering a shed prompt must
+// captureSummaryState runs on the actor, once. Rendering fold windows must
 // never reread state or any other mutable actor-owned input.
 func (c *conv) captureSummaryState(in *externalRotationInput) {
 	if state := c.r.compactionSummaryWiring().State; state != nil {
 		// Agenda/todo JSON is authored state: never byte-slice it into invalid JSON.
-		in.summaryState = wscompact.Scrub(state(in.rec.WSKey), in.rec.WSKey)
+		in.summaryState = state(in.rec.WSKey)
 	}
-	// Held mail is restored state (D2): carried whole across every ladder pass.
+	// Held mail is restored state (D2): carried whole across every window.
 	in.heldMail = formatHeldMailRestore(in.rec.Mail)
 	in.rec.Mail = append([]string(nil), in.rec.Mail...)
 }
 
-// summaryPromptFields preserves the old task -> state -> held-mail projection
-// order before encoding the separately typed fields. The transcript block is
-// the prior cut's whole output followed by the pass's flattened delta share.
-func summaryPromptFields(in externalRotationInput, share int) (task, state, transcript, held string, omitted *wscompact.OmittedRange) {
-	task = "<worker-task>\n" + wscompact.EscapeFramingCloseTags(wscompact.Scrub(in.initialPrompt+"\n"+in.latestInstruction, in.rec.WSKey)) + "\n</worker-task>"
-	state = "<session-state>\n" + wscompact.EscapeFramingCloseTags(in.summaryState) + "\n</session-state>"
+func summaryWorkerTask(initial, latest, secret string) string {
+	return "<worker-task>\n" + summaryField(initial+"\n"+latest, secret) + "\n</worker-task>"
+}
+
+// summaryPromptFields projects task, state and held mail together once so
+// mail references keep the same survivor across all windows and retries.
+func summaryPromptFields(in externalRotationInput) (task, state, held string) {
+	task = summaryWorkerTask(in.initialPrompt, in.latestInstruction, in.rec.WSKey)
+	state = "<session-state>\n" + summaryField(in.summaryState, in.rec.WSKey) + "\n</session-state>"
 	sep := "\n\x00summary-field\x00\n"
 	for strings.Contains(task+state, sep) {
 		sep += "\x00"
 	}
-	_, before, held := (*wscompact.Transcript)(nil).StreamWithMail(0, task+sep+state, in.heldMail)
+	_, before, held := (*wscompact.Transcript)(nil).StreamWithMail(0, task+sep+state, wscompact.Scrub(in.heldMail, in.rec.WSKey))
 	fields := strings.Split(before, sep)
-	transcript, omitted = rotationSummaryStream(in.span, share)
-	return fields[0], fields[1], transcript, held, omitted
+	return fields[0], fields[1], held
 }
 
-// rotationSummaryStream renders one ladder pass's transcript block: the prior
-// compaction output is never trimmed; the delta keeps its newest 1/share and
-// announces the trimmed endpoints with the neutral omitted-range notice.
-func rotationSummaryStream(span *wscompact.FlatSpan, share int) (string, *wscompact.OmittedRange) {
-	stream, omitted := span.Render(share)
-	var out strings.Builder
-	out.WriteString(priorCompactionOutputBlock(span))
-	if notice := wscompact.OmittedNotice(omitted); notice != "" {
-		fmt.Fprintf(&out, "<omitted-range>\n%s\n</omitted-range>\n", notice)
+func externalFoldInput(in externalRotationInput) summaryFoldInput {
+	task, state, held := summaryPromptFields(in)
+	input := newSummaryFoldInput(in.span, in.span.FoldInput(), in.priorSummary, in.hint, in.rec.WSKey,
+		summarySnapshotFields{Task: task, State: state, HeldMail: &held})
+	if in.latestInstruction != "" {
+		input.InitialTask = summaryWorkerTask(in.initialPrompt, "", in.rec.WSKey)
 	}
-	out.WriteString(stream)
-	return out.String(), omitted
+	return input
 }
 
 // priorCompactionOutputBlock frames the prior cut's whole output, or "".
@@ -301,12 +306,12 @@ func priorCompactionOutputBlock(span *wscompact.FlatSpan) string {
 		return ""
 	}
 	return fmt.Sprintf("<prior-compaction-output id=\"%s\">\n%s\n</prior-compaction-output>\n",
-		wscompact.EscapeFramingCloseTags(strings.ReplaceAll(span.PriorCutID(), `"`, "")), wscompact.EscapeFramingCloseTags(prior))
+		wscompact.EscapeXMLAttr(span.PriorCutID()), wscompact.EscapeFramingCloseTags(prior))
 }
 
 // addCutLinkMeta records additive (T0) cut linkage: prev_cut_id names the
-// preceding cut, summary_pass the accepted ladder pass, and omitted_* the
-// endpoint range a trimmed pass (2, 3 or 5) left out of the summarizer input.
+// preceding cut, summary_pass the completed window count. Preserve omitted_*
+// for discarded folds and legacy cuts that recorded a trimmed range.
 func addCutLinkMeta(meta map[string]any, prevCutID string, pass int, omitted *wscompact.OmittedRange) {
 	if prevCutID != "" {
 		meta["prev_cut_id"] = prevCutID
@@ -342,4 +347,41 @@ func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Tra
 		fb.Paths = nil
 	}
 	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), len(fb.Paths) > 0
+}
+
+// buildRotationCheckpoint constructs the compaction checkpoint text together
+// with the scrubbed prose and effective reread paths recorded on the cut.
+func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, workerRotation int, omitLeadChildren bool) (checkpoint string, prose, effectivePaths []string) {
+	prose = wscompact.WithCarryoverUnavailableNote(scrubRotationProse(in.summary), in.carryoverUnavailable)
+	// <dialog> is only a safety net for the mechanical fallback (pool disabled
+	// or incomplete fold). A complete fold sets summaryPass >= 1, and
+	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
+	dialog := ""
+	if in.hasDelta && noExplicitLead && in.summaryPass == 0 {
+		dialog = in.dialog.Dialog
+	}
+	notice := wscompact.OmittedNotice
+	if in.summaryPass == 0 {
+		notice = wscompact.FailedFoldNotice
+	}
+	rereads, effectivePaths := formatRotationRereads(in.rec.Root, in.rec.WSKey, in.summary.Paths, in.autoFallback)
+	checkpoint = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
+		Lead:                in.rec.Lead,
+		WorkerRotation:      workerRotation,
+		WorkerRotationLimit: compactTurnRotationCap,
+		Ticket:              in.ticket,
+		Playbook:            in.dialog.Playbook,
+		InitialPrompt:       in.initialPrompt,
+		LatestInstruction:   in.latestInstruction,
+		State:               in.state,
+		OmitChildren:        in.rec.Lead && omitLeadChildren,
+		LiveStateOnly:       true,
+		Prose:               prose,
+		Rereads:             rereads,
+		Dialog:              dialog,
+		OmittedNotice:       notice(in.omitted),
+		Hint:                in.hint,
+		Secrets:             []string{in.rec.WSKey},
+	})
+	return checkpoint, prose, effectivePaths
 }

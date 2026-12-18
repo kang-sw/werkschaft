@@ -32,9 +32,9 @@ func (c *leadGateCounter) CompactionCount(key string) (int, bool) {
 
 func newLeadGateFixture(t *testing.T) (*fsFixture, *leadGateCounter) {
 	t.Helper()
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	f := newFSFixture(t, "codex")
-	t.Cleanup(f.s.Close)
+	// Per-test WS_CONFIG_HOME/WS_CACHE_HOME reach only the server, so the
+	// preference write and every gate read stay inside this test.
+	f := newParallelFSFixture(t, "codex")
 	entry, ok := f.s.lookupSession(f.key)
 	if !ok {
 		t.Fatal("fixture key missing")
@@ -77,6 +77,7 @@ func assertLeadNudge(t *testing.T, f *fsFixture) {
 }
 
 func TestLeadDelegationToolsOncePerWindow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args map[string]any
@@ -116,6 +117,7 @@ func TestLeadDelegationToolsOncePerWindow(t *testing.T) {
 }
 
 func TestLeadDelegationConcurrentDispatch(t *testing.T) {
+	t.Parallel()
 	f, _ := newLeadGateFixture(t)
 	// Settle connection and descriptor discovery before concurrent dispatch.
 	if got := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "ai-docs/tickets/x.md"), nil); got != "" {
@@ -153,6 +155,7 @@ func TestLeadDelegationConcurrentDispatch(t *testing.T) {
 }
 
 func TestLeadDelegationTraversalAndSymlinks(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"ai-docs/../src/foo.go", "ai-docs/link", "ai-docs/escape/foo.go"} {
 		t.Run(path, func(t *testing.T) {
 			f, _ := newLeadGateFixture(t)
@@ -177,6 +180,7 @@ func TestLeadDelegationTraversalAndSymlinks(t *testing.T) {
 }
 
 func TestLeadDelegationAllowlist(t *testing.T) {
+	t.Parallel()
 	f, _ := newLeadGateFixture(t)
 	mustWrite(t, f.root, "ai-docs/.plans/p.md", "plan")
 	mustWrite(t, f.root, "CLAUDE.md", "instructions")
@@ -219,6 +223,7 @@ func TestLeadDelegationAllowlist(t *testing.T) {
 }
 
 func TestLeadDelegationScratchAllowlist(t *testing.T) {
+	t.Parallel()
 	t.Run("do-out and note allowed", func(t *testing.T) {
 		f, _ := newLeadGateFixture(t)
 		roots := f.s.leadGateRoots(f.root)
@@ -291,6 +296,7 @@ func TestLeadDelegationScratchAllowlist(t *testing.T) {
 }
 
 func TestLeadDelegationDescendantRoot(t *testing.T) {
+	t.Parallel()
 	f, _ := newLeadGateFixture(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/tickets/child.md", "child")
@@ -311,6 +317,7 @@ func TestLeadDelegationDescendantRoot(t *testing.T) {
 }
 
 func TestLeadDelegationDoesNotConsumeBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"preflight", "do preflight", "schema", "read empty", "grep empty", "list empty", "edit empty", "write empty", "write authority", "invalid args", "unknown root"} {
 		t.Run(test, func(t *testing.T) {
 			f, _ := newLeadGateFixture(t)
@@ -379,6 +386,7 @@ func TestLeadDelegationDoesNotConsumeBeforeDispatch(t *testing.T) {
 }
 
 func TestLeadDelegationIneligibleConnections(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"worker", "child lead", "rig studio", "companion", "mini assistant", "nonresident", "no conversation", "standalone", "nil gate", "off"} {
 		t.Run(kind, func(t *testing.T) {
 			f, counter := newLeadGateFixture(t)
@@ -437,6 +445,7 @@ func TestLeadDelegationIneligibleConnections(t *testing.T) {
 }
 
 func TestLeadDelegationIdentitySnapshotAndTransientMiss(t *testing.T) {
+	// FileIOCounters are process-wide; serialize legacy-site and total assertions.
 	f, _ := newLeadGateFixture(t)
 	caches := bindLeadGateSessions(t, f.s)
 	if err := caches.Close(); err != nil {
@@ -506,6 +515,7 @@ func bindLeadGateSessions(t *testing.T, s *Server) *SessionRecordCaches {
 }
 
 func TestLeadDelegationDoInnerCalls(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"fs_read", "fs_grep"} {
 		t.Run(method, func(t *testing.T) {
 			f, _ := newLeadGateFixture(t)
@@ -649,6 +659,8 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 }
 
 func TestLeadDelegationLexicalAndCanonicalClassification(t *testing.T) {
+	t.Parallel()
+
 	base := t.TempDir()
 	roots := leadGateRoots{repo: filepath.Join(base, "repo"), attachments: filepath.Join(base, "attachments"), cache: filepath.Join(base, "cache")}
 	for _, path := range []string{
@@ -677,6 +689,7 @@ func TestLeadDelegationLexicalAndCanonicalClassification(t *testing.T) {
 }
 
 func TestLeadDelegationCallInnerCalls(t *testing.T) {
+	t.Parallel()
 	f, _ := newLeadGateFixture(t)
 	f.s.descriptor = f.s.connectionDescriptor()
 	f.s.descriptor.callFallback = true
@@ -696,6 +709,7 @@ func TestLeadDelegationCallInnerCalls(t *testing.T) {
 }
 
 func TestLeadDelegationConfigErrorDefaultsOn(t *testing.T) {
+	t.Parallel()
 	f, _ := newLeadGateFixture(t)
 	path, err := wsconfig.GlobalPath(f.s.configOptions())
 	if err != nil {
@@ -710,6 +724,8 @@ func TestLeadDelegationConfigErrorDefaultsOn(t *testing.T) {
 }
 
 func TestLeadDelegationAnchorResolutionLeavesEpochLockFree(t *testing.T) {
+	t.Parallel()
+
 	gate := NewLeadDelegationGate(&whiteboardCompactionCounter{})
 	entered, release := make(chan struct{}), make(chan struct{})
 	resolved, advanced := make(chan struct{}), make(chan struct{})
@@ -762,6 +778,8 @@ func TestLeadDelegationAnchorResolutionLeavesEpochLockFree(t *testing.T) {
 }
 
 func TestLeadDelegationAnchorConcurrentMissesPublishOnce(t *testing.T) {
+	t.Parallel()
+
 	gate := NewLeadDelegationGate(nil)
 	entered := make(chan struct{}, 2)
 	release, done := make(chan struct{}), make(chan struct{})

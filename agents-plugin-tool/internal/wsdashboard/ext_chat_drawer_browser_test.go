@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // This fixture uses the real daemon, projection, HTTP, SSE and blob stores. Only
@@ -197,9 +198,7 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("live daemon and Chromium")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

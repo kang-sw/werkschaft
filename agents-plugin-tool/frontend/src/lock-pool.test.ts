@@ -18,6 +18,28 @@ test('only matching nonempty opaque queue IDs merge; endpoint and name never pro
   assert.equal(grouped.hosts[0]!.shared, true);
   assert.equal(grouped.hosts[0]!.slots!.length, 3);
 });
+test('pool verification requires every alias in either order, independent of connection and metrics', () => {
+  const legacy = host('a', 'q');
+  const live = { ...host('b', 'q'), queue_verified_live: true, status: 'disconnected' };
+  const local = { ...host('local', 'q'), domain: 'local' };
+  const sample = { status: 'ok', cpu_pct: 43 };
+  for (const peer of [live, local]) {
+    for (const alias of [legacy, { ...legacy, queue_verified_live: false }, { ...legacy, queue_verified_live: true }]) {
+      for (const hosts of [[alias, peer], [peer, alias]]) {
+        const grouped = groupLockView(view(hosts));
+        assert.equal(grouped.hosts.length, 1);
+        const pool = grouped.hosts[0]!;
+        assert.equal(pool.queue_verified_live, alias.queue_verified_live === true);
+        assert.equal(poolMetric(pool, { a: sample, [peer.id]: { status: 'connecting', cpu_pct: 43 } }), sample);
+      }
+    }
+  }
+  assert.equal(groupLockView(view([legacy])).hosts[0]!.queue_verified_live, false);
+  assert.equal(groupLockView(view([local])).hosts[0]!.queue_verified_live, true);
+  const firstBoot = groupLockView(view([host('a'), host('b')]));
+  assert.equal(firstBoot.hosts.length, 2);
+  assert.ok(firstBoot.hosts.every(h => !h.queue_verified_live));
+});
 test('dedup chooses original attributed item without mutating routing or source', () => {
   const original = item('b', 'run', { profile: 'b', owner: 'owner', call_reason: 'test', lane: 'parallel', domain: 'domain', external: false });
   const source = view([host('a', 'q'), host('b', 'q')], [item('a', 'run', { external: true }), original], [item('a', 'wait'), item('b', 'wait'), item('a', 'run')], [item('a', 'old'), item('b', 'old'), item('a', 'run')]);
@@ -111,7 +133,7 @@ test('every locale has translated shared queue, capacity, profile and reason lab
   const dir = new URL('../../internal/wsi18n/tables/', import.meta.url);
   for (const locale of readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const table = JSON.parse(readFileSync(new URL(locale, dir), 'utf8')) as Record<string, string>;
-    for (const key of ['pool.shared', 'pool.verified.shared', 'pool.verified', 'pool.unverified', 'slot.unverified', 'slot.state.unverified', 'profile.requested', 'reason.execution', 'reason.context']) assert.ok(table['js.lk.' + key], `${locale}: ${key}`);
+    for (const key of ['pool.shared', 'pool.verified.shared', 'pool.verified', 'pool.cached', 'pool.unverified', 'slot.unverified', 'slot.state.unverified', 'profile.requested', 'reason.execution', 'reason.context']) assert.ok(table['js.lk.' + key], `${locale}: ${key}`);
   }
 });
 
@@ -123,5 +145,101 @@ test('prototype-named aliases select only owned telemetry observations', () => {
     assert.equal(poolMetric(h, inherited), null);
     const owned = { status: 'ok', cpu_pct: 42 };
     assert.equal(poolMetric(h, { [id]: owned }), owned);
+  }
+});
+test('unassigned cancelled history stays in history without synthesizing a bare-lane slot', () => {
+  const singleHost: LockHost = {
+    id: 'single', name: 'single', domain: 'local', capacity_known: true,
+    slots: [{ key: 'default', lane: 'default', capacity: 1, capacity_known: true }],
+  };
+  const emptySingleHost: LockHost = { id: 'empty', name: 'empty', domain: 'local', capacity_known: false, slots: [] };
+  const cancelled = (host_id: string, attempt_id: string, extra: Record<string, unknown> = {}): LockItem => ({
+    host_id, attempt_id, lane: 'default', slot: 'default', outcome: 'cancelled', state: 'cancelled',
+    started_at: 0, enqueued_at: 100, finished_at: 200, ...extra,
+  });
+  for (const extra of [{}, { slots: [], slot_index: null }]) {
+    // Single-slot (existing slot row kept intact; missing slot row not synthesized).
+    const singleOut = groupLockView(view([singleHost, emptySingleHost], [], [], [
+      cancelled('single', 's1', extra),
+      cancelled('empty', 's2', extra),
+    ]));
+    assert.deepEqual(singleOut.history.map(it => it.attempt_id), ['s1', 's2']);
+    assert.deepEqual(singleOut.hosts[0]!.slots!.map(s => [s.key, s.capacity_known]), [['default', true]]);
+    assert.deepEqual(singleOut.hosts[1]!.slots, []);
+
+    // Multi-slot and exclusive normalized cancellations never synthesize a bare-lane row.
+    const multiInput = view([host('a', 'q', 3), host('b', 'q', 3)], [], [], [
+      cancelled('a', 'm1', extra),
+      cancelled('b', 'e1', { exclusive: true, ...extra }),
+    ]);
+    const before = JSON.stringify(multiInput);
+    const multiOut = groupLockView(multiInput);
+    assert.deepEqual(multiOut.history.map(it => it.attempt_id), ['m1', 'e1']);
+    assert.deepEqual(multiOut.hosts[0]!.slots!.map(s => s.key), ['default#0', 'default#1', 'default#2']);
+    assert.equal(JSON.stringify(multiInput), before);
+  }
+});
+test('failed queued disconnect history is grouped without synthesizing slots, including exclusive attempts', () => {
+  for (const extra of [{}, { slots: [], slot_index: null }]) {
+    const history = [false, true].map((exclusive, i) => item(i ? 'b' : 'a', `disconnect-${i}`, {
+      lane: 'default', slot: 'default', outcome: 'fail', enqueued_at: 100,
+      started_at: 0, finished_at: 200, exclusive, ...extra,
+    }));
+    for (const capacity of [0, 1, 3]) {
+      const input = view([host('a', 'q', capacity), host('b', 'q', capacity)], [], [], history);
+      const before = JSON.stringify(input);
+      const out = groupLockView(input);
+      assert.equal(out.hosts.length, 1);
+      assert.deepEqual(out.history, history);
+      assert.deepEqual(out.hosts[0]!.slots, slots(capacity));
+      assert.equal(JSON.stringify(input), before);
+    }
+  }
+});
+test('failed enqueue history preserves synthesis when acquisition or queue identity conditions differ', () => {
+  const base = item('h', 'disconnect', {
+    lane: 'default', slot: 'default', outcome: 'fail', enqueued_at: 100, started_at: 0,
+  });
+  const controls = [
+    { started_at: 150 }, { slot_index: 0 }, { slots: [0, 1], exclusive: true },
+    { slot: 'default#5' }, { lane: 'build' }, { lane: '' }, { lane: undefined },
+    ...[undefined, 0, -1, '100', NaN].map(enqueued_at => ({ enqueued_at })),
+  ];
+  for (const extra of controls) {
+    const record = { ...base, ...extra };
+    const out = groupLockView(view([host('h', undefined, 2)], [], [], [record]));
+    assert.equal(out.history[0], record);
+    assert.equal(out.hosts[0]!.slots!.find(s => s.key === record.slot)?.capacity_known, false);
+  }
+  const out = groupLockView(view([host('h', undefined, 2)], [base]));
+  assert.equal(out.active[0], base);
+  assert.equal(out.hosts[0]!.slots!.find(s => s.key === base.slot)?.capacity_known, false);
+});
+test('missing slot synthesis still runs for active items, acquired or out-of-range history, and controls', () => {
+  const baseHost = (id: string) => host(id, undefined, 2);
+  // Active item with bare lane and zero start still synthesizes missing slot.
+  const activeOut = groupLockView(view([baseHost('act')], [{
+    host_id: 'act', attempt_id: 'a1', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 0,
+  }]));
+  assert.deepEqual(activeOut.hosts[0]!.slots!.map(s => [s.key, s.capacity_known]), [
+    ['default#0', true], ['default#1', true], ['default', false],
+  ]);
+
+  // Controls: any missing condition preserves missing-slot synthesis for history.
+  const controls: Array<[string, LockItem]> = [
+    ['acquired positive start', { host_id: 'h', attempt_id: 'c1', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 150 }],
+    ['explicit slot_index zero', { host_id: 'h', attempt_id: 'c2', lane: 'default', slot: 'default', outcome: 'cancelled', started_at: 0, slot_index: 0 }],
+    ['explicit slots array', { host_id: 'h', attempt_id: 'c3', lane: 'default', slot: 'default', exclusive: true, outcome: 'cancelled', started_at: 0, slots: [0, 1] }],
+    ['non-cancelled outcome', { host_id: 'h', attempt_id: 'c4', lane: 'default', slot: 'default', outcome: 'pass', started_at: 0 }],
+    ['out-of-range cancelled history', { host_id: 'h', attempt_id: 'c5', lane: 'default', slot: 'default#5', outcome: 'cancelled', started_at: 100, slot_index: 5 }],
+    ['non-matching lane', { host_id: 'h', attempt_id: 'c6', lane: 'build', slot: 'default', outcome: 'cancelled', started_at: 0 }],
+    ['missing lane', { host_id: 'h', attempt_id: 'c7', slot: 'default', outcome: 'cancelled', started_at: 0 }],
+  ];
+  for (const [label, histItem] of controls) {
+    const out = groupLockView(view([baseHost('h')], [], [], [histItem]));
+    const keys = out.hosts[0]!.slots!.map(s => s.key);
+    assert.ok(keys.includes(histItem.slot!), `${label}: expected ${histItem.slot} in ${JSON.stringify(keys)}`);
+    const added = out.hosts[0]!.slots!.find(s => s.key === histItem.slot);
+    assert.equal(added?.capacity_known, false, `${label}: capacity_known should be false`);
   }
 });

@@ -17,8 +17,13 @@ func (r pageReader) coldReader(id string) pageReader {
 	if r.coldID == id || r.archive == nil {
 		return r
 	}
+	r.archive.coldReaderCalls.Add(1)
 	if !r.archiveCopy && r.index != nil {
-		if _, ok := r.index.Session(id); ok {
+		lookup := r.index.Session
+		if r.fragment {
+			lookup = r.index.PeekSession
+		}
+		if _, ok := lookup(id); ok {
 			return r
 		}
 	}

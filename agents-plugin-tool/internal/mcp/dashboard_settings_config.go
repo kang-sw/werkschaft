@@ -139,9 +139,21 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				}
 				return json.Marshal(routing)
 			}
-		} else if entry.Key == wsconfig.ItemAgentTierRoutingBadges {
+		} else if entry.Key == wsconfig.ItemAgentTierRoutingBadges || entry.Key == wsconfig.ItemAgentTierRoutingTierBadges {
 			rule.Type, rule.Editable = "object", true
-			rule.NormalizeObject = func(value any, _ wsconfig.Scope) (json.RawMessage, error) {
+			family := tierRoutingBadgesFamily()
+			validate := func(raw, routingRaw json.RawMessage) error {
+				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, routingRaw)
+				return err
+			}
+			if entry.Key == wsconfig.ItemAgentTierRoutingTierBadges {
+				family = tierRoutingTierBadgesFamily()
+				validate = func(raw, routingRaw json.RawMessage) error {
+					_, err := wsconfig.ValidateTierRoutingTierBadgesForRouting(raw, routingRaw)
+					return err
+				}
+			}
+			rule.NormalizeObject = func(value any, scope wsconfig.Scope) (json.RawMessage, error) {
 				if _, ok := value.(map[string]any); !ok {
 					return nil, wsconfigservice.ErrInvalid
 				}
@@ -149,15 +161,14 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				if err != nil {
 					return nil, err
 				}
-				parsed, err := wsconfig.ParseTierRoutingBadges(raw)
+				parsed, err := family.parse(raw, scope)
 				if err != nil {
 					return nil, err
 				}
 				return json.Marshal(parsed)
 			}
 			rule.CheckObject = func(_ wsconfig.Options, _ wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
-				_, err := wsconfig.ValidateTierRoutingBadgesForRouting(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-				return err
+				return validate(raw, current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
 			}
 		} else if entry.Structured {
 			rule.Type = "object"
@@ -395,7 +406,9 @@ func dashboardAdapterReadLimits(key string) (noRepo, noSession bool) {
 	case "claude.status_band_enabled":
 		return false, false
 	case "agy.model_wait_timeout_seconds", "agy.model_wait_retries", "agy.stall_log_check", "agy.http2_frame_trace",
-		"agy.prefer_native_subagent", "agy.avoid_agy_subagent":
+		"agy.prefer_native_subagent", "agy.avoid_agy_subagent", "agy.acp_multiplexer":
+		return false, true
+	case wsconfig.ItemCodexAppServerMultiplexer:
 		return false, true
 	case DashboardPortKey:
 		return true, true

@@ -22,6 +22,7 @@ func (h *attachmentMailboxHooks) SendReplyAttachments(req wsremote.AttachSendReq
 	return wsremote.AttachSendResult{TransferID: "transfer-test", TransferStatus: "pending_approval"}, nil
 }
 func TestMailboxAttachmentHookRootsAndReceipt(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json", "fanout-json", "fanout-text"} {
 		t.Run(format, func(t *testing.T) {
 			f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
@@ -89,6 +90,7 @@ func (h *legacyAttachmentHooks) SendReply(session, handle, content string) error
 	return h.PeerHooks.SendReply(session, handle, content)
 }
 func TestMailboxAttachmentWithoutOptionalHook(t *testing.T) {
+	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
 	_, admit := f.inbound(t, f.key, "dm", "legacy", wsremote.DirectMessage)
 	hooks := &legacyAttachmentHooks{PeerHooks: f.remote}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Admission failures must still block new launches, but cannot orphan a lead
@@ -131,7 +132,7 @@ func (k *advisoryLeadKeys) fail(err error) {
 	k.mu.Unlock()
 }
 
-func rejoinWithKeyAdvisory(t *testing.T, existing string) (*leadHarness, *advisoryLeadKeys, string, string) {
+func rejoinWithKeyAdvisory(t *testing.T) (*leadHarness, *advisoryLeadKeys, string, string) {
 	t.Helper()
 	h := permissionHarness(t)
 	keys := &advisoryLeadKeys{fakeLeadKeys: h.keys}
@@ -144,13 +145,6 @@ func rejoinWithKeyAdvisory(t *testing.T, existing string) (*leadHarness, *adviso
 	h.sync(st.ID, holder)
 	h.runner.Close()
 	h.holders.restart()
-	if existing != "" {
-		rec := h.record(st.ID)
-		rec.LastTurn = &PendingReport{Result: TurnResult{Status: TurnFailed, Error: existing}}
-		if err := writeRecord(wsdashboard.SessionDir(h.dir, st.ID), rec); err != nil {
-			t.Fatal(err)
-		}
-	}
 	keys.fail(errors.New("root identity unavailable"))
 	h.start()
 	h.sync(st.ID, holder)
@@ -165,7 +159,7 @@ func TestPermissionRejoinAdvisorySurvivesTurnStartsAndClears(t *testing.T) {
 	t.Parallel()
 	for _, start := range []string{"send", "unsolicited"} {
 		t.Run(start, func(t *testing.T) {
-			h, keys, id, holder := rejoinWithKeyAdvisory(t, "")
+			h, keys, id, holder := rejoinWithKeyAdvisory(t)
 			want := h.state(id).Error
 			h.holders.out(holder, resultLine(), stateLine(HarnessIdle))
 			h.idle(id)
@@ -196,10 +190,13 @@ func TestPermissionRejoinAdvisorySurvivesTurnStartsAndClears(t *testing.T) {
 
 func TestPermissionRejoinAdvisoryDoesNotMaskProcessExit(t *testing.T) {
 	t.Parallel()
-	h, _, id, holder := rejoinWithKeyAdvisory(t, "")
+	h, _, id, holder := rejoinWithKeyAdvisory(t)
 	// A clean output close has no backend Fatal event of its own.
 	h.holders.exit(holder, 0)
-	eventually(t, "the process exit", func() bool { return !h.state(id).Process })
+	wstestutil.Wait(t, "the process exit", func() (bool, string) {
+		st := h.state(id)
+		return !st.Process, fmt.Sprintf("process=%v status=%s error=%q", st.Process, st.Status, st.Error)
+	})
 	h.quiesce(id)
 	c := h.runner.conv(id)
 	c.mu.Lock()
@@ -217,7 +214,7 @@ func TestPermissionRejoinCurrentDiagnosticsStayBounded(t *testing.T) {
 	t.Parallel()
 	for _, cause := range []string{"key", "permission"} {
 		t.Run(cause, func(t *testing.T) {
-			h, keys, id, _ := rejoinWithKeyAdvisory(t, "")
+			h, keys, id, _ := rejoinWithKeyAdvisory(t)
 			c := h.runner.conv(id)
 			path := filepath.Join(c.dir, "permission.json")
 			for i := range 20 {
@@ -257,7 +254,7 @@ func TestPermissionRejoinCurrentDiagnosticsStayBounded(t *testing.T) {
 
 func TestPermissionRejoinConcurrentStateRefresh(t *testing.T) {
 	t.Parallel()
-	h, keys, id, _ := rejoinWithKeyAdvisory(t, "")
+	h, keys, id, _ := rejoinWithKeyAdvisory(t)
 	var readers sync.WaitGroup
 	for range 3 {
 		readers.Add(1)
@@ -291,7 +288,9 @@ func TestPermissionDiagnosticsDoNotDropDistinctSubstrings(t *testing.T) {
 func TestPermissionAttachPreservesTerminalError(t *testing.T) {
 	t.Parallel()
 	const terminal = "earlier backend diagnostic"
-	h, keys, id, _ := rejoinWithKeyAdvisory(t, terminal)
+	h, keys, id, holder := rejoinWithKeyAdvisory(t)
+	h.holders.out(holder, `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"`+terminal+`"}`, stateLine(HarnessIdle))
+	h.idle(id)
 	c := h.runner.conv(id)
 	if got := c.lastError(); got != terminal {
 		t.Fatalf("attach changed existing terminal error: %q; want %q", got, terminal)

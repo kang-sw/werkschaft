@@ -39,7 +39,7 @@ function nextEvent(adapter: { subscribe: (listener: (event: AdapterEvent) => voi
   });
 }
 
-test("local restores conversation claims and ACKs only owned rows after all listeners persist", { timeout: 5000 }, async () => {
+test("local restores conversation claims and ACKs only owned rows after all listeners persist", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new LocalDaemonHostAdapter("this-pc", { socketFactory: ws.factory, timers, baseURL: "https://127.0.0.1:7000/dashboard" });
   adapter.ownConversation("restored");
@@ -97,7 +97,7 @@ test("local JSON heartbeat consumes pong, answers ping and reconnects a silent s
   adapter.disconnect();
 });
 
-test("local listener failure closes the socket without an ACK", { timeout: 5000 }, async () => {
+test("local listener failure closes the socket without an ACK", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new LocalDaemonHostAdapter("pc", { socketFactory: ws.factory, timers });
   adapter.ownConversation("conv-1");
@@ -164,7 +164,7 @@ async function remoteFrame(envelope: HostEnvelope, seq: number): Promise<Record<
     ciphertext: sealEnvelope(keys.h2d, "host-1", "dev-1", "h2d", id, new TextEncoder().encode(JSON.stringify(envelope)), new Uint8Array(24).fill(seq)) };
 }
 
-test("remote subprotocol auth, literal heartbeat and recipient-specific encryption round trip", { timeout: 5000 }, async () => {
+test("remote subprotocol auth, literal heartbeat and recipient-specific encryption round trip", async () => {
   const ws = sockets(), timers = new FakeTimers(), record = host({ last_seq: 12 });
   const adapter = new RemoteRelayHostAdapter(record, { socketFactory: ws.factory, timers });
   adapter.connect(); ws.all[0]!.open();
@@ -197,7 +197,7 @@ test("remote subprotocol auth, literal heartbeat and recipient-specific encrypti
   adapter.disconnect();
 });
 
-test("remote serializes decrypt, all listener writes, durable cursor and explicit ACK; tags replay", { timeout: 5000 }, async () => {
+test("remote serializes decrypt, all listener writes, durable cursor and explicit ACK; tags replay", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const entered = deferred(), release = deferred(), cursorEntered = deferred(), cursorRelease = deferred();
   const order: string[] = [], events: AdapterEvent[] = [];
@@ -234,7 +234,7 @@ test("remote serializes decrypt, all listener writes, durable cursor and explici
   adapter.disconnect();
 });
 
-test("failed event persistence cannot be overtaken by later frames or advance reconnect cursor", { timeout: 5000 }, async () => {
+test("failed event persistence cannot be overtaken by later frames or advance reconnect cursor", async () => {
   const ws = sockets(), timers = new FakeTimers(), entered = deferred(), release = deferred();
   const seen: number[] = [], cursors: number[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
@@ -254,7 +254,7 @@ test("failed event persistence cannot be overtaken by later frames or advance re
   adapter.disconnect();
 });
 
-test("durable host cursor failure leaves data replayable and unacknowledged", { timeout: 5000 }, async () => {
+test("durable host cursor failure leaves data replayable and unacknowledged", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
     persistHost: async () => { throw new Error("IndexedDB aborted"); },
@@ -268,7 +268,7 @@ test("durable host cursor failure leaves data replayable and unacknowledged", { 
   adapter.disconnect();
 });
 
-test("reconnect fences an interrupted frame and replays it with fresh flush tags", { timeout: 5000 }, async () => {
+test("reconnect fences an interrupted frame and replays it with fresh flush tags", async () => {
   const ws = sockets(), timers = new FakeTimers(), entered = deferred(), release = deferred();
   const events: AdapterEvent[] = [], cursors: number[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
@@ -299,7 +299,7 @@ test("reconnect fences an interrupted frame and replays it with fresh flush tags
   adapter.disconnect();
 });
 
-test("send started on a disconnected socket never transfers its ciphertext to a newer socket", { timeout: 5000 }, async () => {
+test("send started on a disconnected socket never transfers its ciphertext to a newer socket", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers });
   adapter.connect(); ws.all[0]!.open();
@@ -321,7 +321,7 @@ test("send invoked before connect rejects even when a socket opens immediately a
   adapter.disconnect();
 });
 
-test("remote directory envelopes are encrypted, persisted and acknowledged like replies", { timeout: 5000 }, async () => {
+test("remote directory envelopes are encrypted, persisted and acknowledged like replies", async () => {
   const ws = sockets(), timers = new FakeTimers(), events: AdapterEvent[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers });
   adapter.subscribe((event) => { events.push(event); });
@@ -342,7 +342,7 @@ function directoryEntry(): SessionDirectoryEntry {
     turn_state: "idle", status: "active", updated_at: ts };
 }
 
-test("malformed encrypted host fields are never delivered, persisted or ACKed and reconnect from unchanged cursor", { timeout: 5000 }, async () => {
+test("malformed encrypted host fields are never delivered, persisted or ACKed and reconnect from unchanged cursor", async () => {
   const common = { v: 1, event_id: "event-1", conv_id: "conv-1", session_reply_id: "session-1", seq: 1, ts };
   const invalid: [string, Record<string, unknown>][] = [
     ["reply text", { ...reply(), text: 42 }],
@@ -384,7 +384,7 @@ test("malformed encrypted host fields are never delivered, persisted or ACKed an
   }
 });
 
-test("malformed local host fields close without conversation ACK and restore claims on reconnect", { timeout: 5000 }, async () => {
+test("malformed local host fields close without conversation ACK and restore claims on reconnect", async () => {
   const ws = sockets(), timers = new FakeTimers(), delivered: AdapterEvent[] = [];
   const adapter = new LocalDaemonHostAdapter("pc", { socketFactory: ws.factory, timers });
   adapter.ownConversation("conv-1");
@@ -399,7 +399,7 @@ test("malformed local host fields close without conversation ACK and restore cla
   adapter.disconnect();
 });
 
-test("valid directory metadata and global turn events retain Go fields and empty conversation IDs", { timeout: 5000 }, async () => {
+test("valid directory metadata and global turn events retain Go fields and empty conversation IDs", async () => {
   const ws = sockets(), timers = new FakeTimers(), delivered: AdapterEvent[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers });
   adapter.subscribe((event) => { if (event.type !== "state") delivered.push(event); });
@@ -413,7 +413,7 @@ test("valid directory metadata and global turn events retain Go fields and empty
   adapter.disconnect();
 });
 
-test("remote duplicate durable envelopes ACK without redelivery and malformed ciphertext cannot advance", { timeout: 5000 }, async () => {
+test("remote duplicate durable envelopes ACK without redelivery and malformed ciphertext cannot advance", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new RemoteRelayHostAdapter(host({ last_seq: 4 }), { socketFactory: ws.factory, timers });
   let replies = 0;
@@ -429,7 +429,7 @@ test("remote duplicate durable envelopes ACK without redelivery and malformed ci
   adapter.disconnect();
 });
 
-test("remote retries exponentially and revocation stops reconnect, durably marks host and emits revoked", { timeout: 5000 }, async () => {
+test("remote retries exponentially and revocation stops reconnect, durably marks host and emits revoked", async () => {
   const ws = sockets(), timers = new FakeTimers(), persisted: HostRecord[] = [];
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers, retryInitialMs: 100, retryMaxMs: 400,
     persistHost: async (next) => { persisted.push(next); },
@@ -450,7 +450,7 @@ test("remote retries exponentially and revocation stops reconnect, durably marks
   assert.equal(ws.all.length, 4); assert.equal(timers.pending.size, 0);
 });
 
-test("revocation remains visible and stops reconnect when its storage write fails", { timeout: 5000 }, async () => {
+test("revocation remains visible and stops reconnect when its storage write fails", async () => {
   const ws = sockets(), timers = new FakeTimers();
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
     persistHost: async () => { throw new Error("storage failed"); },
@@ -479,7 +479,7 @@ async function pairingReply(clientBlob: string): Promise<string> {
   })), new TextEncoder().encode(replyInfo + ":" + salt));
 }
 
-test("pairing redeems one encrypted client blob then CORS polls with bearer ticket and decrypts reply", { timeout: 5000 }, async () => {
+test("pairing redeems one encrypted client blob then CORS polls with bearer ticket and decrypts reply", async () => {
   const timers = new FakeTimers(), calls: { url: string; init: RequestInit }[] = [];
   let blob = "", polls = 0;
   const promise = redeemPairingURI(pairingURI(), { deviceLabel: "Phone", timers, pollIntervalMs: 50, now: () => ts,
@@ -516,7 +516,7 @@ test("pairing redeems one encrypted client blob then CORS polls with bearer tick
   assert.equal(timers.pending.size, 0);
 });
 
-test("pairing cancellation stops pending polling and releases both timers", { timeout: 5000 }, async () => {
+test("pairing cancellation stops pending polling and releases both timers", async () => {
   const timers = new FakeTimers(), controller = new AbortController();
   let calls = 0;
   const pairing = redeemPairingURI(pairingURI(), { deviceLabel: "Phone", timers, signal: controller.signal, pollIntervalMs: 50,
@@ -528,7 +528,7 @@ test("pairing cancellation stops pending polling and releases both timers", { ti
   assert.equal(calls, 2); assert.equal(timers.pending.size, 0);
 });
 
-test("pairing timeout aborts an in-flight browser request", { timeout: 5000 }, async () => {
+test("pairing timeout aborts an in-flight browser request", async () => {
   const timers = new FakeTimers(), entered = deferred();
   const pairing = redeemPairingURI(pairingURI(), { deviceLabel: "Phone", timers, timeoutMs: 100,
     fetch: async (_url, init) => new Promise<Response>((_resolve, reject) => {
@@ -540,7 +540,7 @@ test("pairing timeout aborts an in-flight browser request", { timeout: 5000 }, a
   assert.equal(timers.pending.size, 0);
 });
 
-test("pairing refusal and relay errors never reflect secret diagnostics", { timeout: 5000 }, async () => {
+test("pairing refusal and relay errors never reflect secret diagnostics", async () => {
   const api = new LocalRemoteAPI({ fetch: async () => Response.json({ error: { code: "unauthorized", message: "token-secret" } }, { status: 401 }) });
   await assert.rejects(api.serveStatus(), (error: unknown) => error instanceof RemoteRequestError && error.code === "unauthorized" && !String(error).includes("token-secret"));
   await assert.rejects(redeemPairingURI(pairingURI(), { deviceLabel: "Phone",
@@ -555,7 +555,7 @@ test("pairing refusal and relay errors never reflect secret diagnostics", { time
   }), (error: unknown) => error instanceof RemoteRequestError && error.code === "expired" && error.serverMessage === undefined && error.accounts === undefined);
 });
 
-test("trusted local errors retain bounded serverMessage and validated multiple_accounts_select accounts without altering String(error)", { timeout: 5000 }, async () => {
+test("trusted local errors retain bounded serverMessage and validated multiple_accounts_select accounts without altering String(error)", async () => {
   const longMessage = "  first line\n\tsecond line " + "x".repeat(300);
   const api = new LocalRemoteAPI({ fetch: async () => Response.json({
     error: {

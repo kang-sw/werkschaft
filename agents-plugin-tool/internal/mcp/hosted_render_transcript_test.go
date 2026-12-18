@@ -24,7 +24,6 @@ func catalogListsTranscript(text string) bool {
 // installed catalog hash matches the live connection's.
 func TestHostedRenderTranscriptCatalogParity(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	ordinaryToolInventory(t, s)
 	// The daemon render lists hosted-lead command cards; bind them so the
 	// live connection's surface differs only by what this test varies.
@@ -152,7 +151,6 @@ func TestHostedRenderWorkerTranscriptCatalog(t *testing.T) {
 // fresh catalog instead of reusing one rendered without it.
 func TestCodeCatalogKeySeparatesTranscriptListing(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	ordinaryToolInventory(t, s)
 	enableCatalogMode(t, s, f.hosted)
 	entry, found := s.lookupSession(f.hosted)

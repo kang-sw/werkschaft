@@ -52,7 +52,15 @@ func TestReadProvenanceTools(t *testing.T) {
 					}
 					return original(ctx, r, dir, shas)
 				}
-				text := toolText(t, callToolOnce(t, f.s, 2, tool, map[string]any{"session_key": f.key, "format": format}))
+				args := map[string]any{"session_key": f.key, "format": format}
+				if tool == "rationale.query" {
+					compact := toolText(t, callToolOnce(t, f.s, 2, tool, args))
+					if calls != 0 || strings.Contains(compact, "provenance") {
+						t.Fatalf("compact queried provenance: calls=%d output=%s", calls, compact)
+					}
+					args["detail"] = "full"
+				}
+				text := toolText(t, callToolOnce(t, f.s, 2, tool, args))
 				if calls != 1 {
 					t.Fatalf("%s calls=%d", tool, calls)
 				}
@@ -76,6 +84,8 @@ func TestReadProvenanceTools(t *testing.T) {
 }
 
 func TestReadProvenanceMissingAndLegacy(t *testing.T) {
+	t.Parallel()
+
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "legacy"}[legacy], func(t *testing.T) {
 			root := t.TempDir()

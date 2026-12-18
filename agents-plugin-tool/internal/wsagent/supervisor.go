@@ -304,7 +304,7 @@ func (c *conv) superviseCandidate(now time.Time) (Record, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	turn := c.rec.TurnStartedAt
-	if c.closed || !c.turn || c.rec.Parent == nil || c.rec.Lead || turn == 0 || c.sup.inFlight {
+	if c.silent != nil || c.closed || !c.turn || c.rec.Parent == nil || c.rec.Lead || turn == 0 || c.sup.inFlight {
 		return Record{}, false
 	}
 	if now.Sub(time.UnixMilli(turn)) <= supervisorTurnThreshold {
@@ -761,10 +761,17 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 // through Options.SupervisorAlert. It is never a child report.
 func (r *Runner) deliverSupervisorAlert(parent ParentRef, text string) {
 	if parent.Kind == ParentConversation {
-		if t := r.convKnown(parent.ReplyID); t != nil {
+		t := r.convKnown(parent.ReplyID)
+		for retries := 0; t != nil; retries++ {
+			select {
+			case <-r.quit:
+				return
+			default:
+			}
+			r.atParkBoundary("supervisor", t)
 			delivered := false
-			t.do(func() {
-				if !t.closed {
+			ran := t.do(func() {
+				if !t.closed && !t.quitting {
 					t.takeSteer(text, 0)
 					delivered = true
 				}
@@ -772,6 +779,11 @@ func (r *Runner) deliverSupervisorAlert(parent ParentRef, text string) {
 			if delivered {
 				return
 			}
+			if !ran && t.isParkedOut() {
+				t = r.retryUnpark(parent.ReplyID, retries)
+				continue
+			}
+			break
 		}
 		fmt.Fprintf(r.opts.Log, "supervisor: parent %s is gone; dropped an alert\n", parent.ReplyID)
 		return

@@ -22,9 +22,7 @@ func TestSettingsInteractionBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
 	backend, err := mcp.DashboardConfigBackend("ws", wsconfig.Options{}, mcp.NewDashboardSessionSource(), nil, nil)
 	if err != nil {
@@ -38,9 +36,7 @@ func TestSettingsProductionBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium against the production settings backend")
-	}
+	wstestutil.RequirePlaywright(t)
 	cache, home := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", home)

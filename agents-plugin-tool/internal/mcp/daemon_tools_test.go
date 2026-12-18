@@ -159,7 +159,6 @@ func TestDaemonControlOptInGatingPersistedAndEffective(t *testing.T) {
 			// 1. Default OFF: omitted from tools/list (and agy DirectTools), refused on call.
 			sOff, fOff := hostedBackendConnection(t, tc.backend, regs)
 			ordinaryToolInventory(t, sOff)
-			defer sOff.Close()
 			hostOff := &fakeDaemonControlHost{resp: wsdashboard.DaemonCurlResponse{Status: 200, Body: "ok"}}
 			sOff.daemonControl = hostOff
 
@@ -192,7 +191,6 @@ func TestDaemonControlOptInGatingPersistedAndEffective(t *testing.T) {
 			// 3. Opted in at attach (persisted=true && effective=true): listed & callable.
 			sOn, fOn := hostedBackendConnection(t, tc.backend, regs)
 			ordinaryToolInventory(t, sOn)
-			defer sOn.Close()
 			recOn, _ := fOn.records.RecordByReplyID(sOn.conversation)
 			recOn.DashboardControlAccess = true
 			fOn.records.Set(recOn)
@@ -251,7 +249,6 @@ func TestDaemonControlOptInGatingPersistedAndEffective(t *testing.T) {
 func TestDaemonControlBlocksWorkersCompanionBodyAndNonHosted(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)
@@ -325,7 +322,6 @@ func TestDaemonControlBlocksWorkersCompanionBodyAndNonHosted(t *testing.T) {
 func TestDaemonControlCompanionPostureHandsBusyLock(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)
@@ -419,7 +415,6 @@ func TestDaemonControlTabsDOMAndUIDispatchAndErrors(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
 	ordinaryToolInventory(t, s)
-	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)
@@ -507,7 +502,6 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 		t.Run(tc.backend, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, tc.backend, regs)
 			ordinaryToolInventory(t, s)
-			defer s.Close()
 			// Companion-work record with DashboardControlAccess=false and
 			// dashboardControlEffective=false must STILL be auto-granted ws/daemon.*.
 			workKey, err := s.sessions.mintWithCompanionRole(f.root, roleLead, "", "", CompanionRoleWork)
@@ -725,7 +719,6 @@ func TestDaemonRequestPermissionExposureAndRefusal(t *testing.T) {
 			// 1. Default OFF: omitted from tools/list and refused.
 			sOff, fOff := hostedBackendConnection(t, tc.backend, regs)
 			ordinaryToolInventory(t, sOff)
-			defer sOff.Close()
 			hostOff := &fakeDaemonControlHost{
 				permResp: wsdashboard.DaemonPermissionResult{Approved: true, GrantedTTLSec: 300, Scopes: []string{"daemon.ui:click_ref"}, ExpiresAt: 1733100300000},
 			}
@@ -757,7 +750,6 @@ func TestDaemonRequestPermissionExposureAndRefusal(t *testing.T) {
 			// 3. Opted-in top-level lead: listed and callable.
 			sOn, fOn := hostedBackendConnection(t, tc.backend, regs)
 			ordinaryToolInventory(t, sOn)
-			defer sOn.Close()
 			recOn, _ := fOn.records.RecordByReplyID(sOn.conversation)
 			recOn.DashboardControlAccess = true
 			fOn.records.Set(recOn)
@@ -825,7 +817,6 @@ func TestDaemonRequestPermissionExposureAndRefusal(t *testing.T) {
 func TestDaemonRequestPermissionValidationAndResults(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)
@@ -922,7 +913,6 @@ func TestDaemonRequestPermissionValidationAndResults(t *testing.T) {
 
 	// 5. companion-work sets AllowMCP=true and CompanionPause=true.
 	workS, workF := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer workS.Close()
 	workKey, err := workS.sessions.mintWithCompanionRole(workF.root, roleLead, "", "", CompanionRoleWork)
 	if err != nil {
 		t.Fatal(err)
@@ -954,7 +944,6 @@ func TestDaemonRequestPermissionValidationAndResults(t *testing.T) {
 func TestDaemonControlCallerSessionIDWiring(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)
@@ -981,7 +970,6 @@ func TestDaemonControlCallerSessionIDWiring(t *testing.T) {
 
 	// companionWorkApprovalGate sets CallerSessionID, Kind, Scope, ScopeLabel.
 	workS, workF := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer workS.Close()
 	workKey, err := workS.sessions.mintWithCompanionRole(workF.root, roleLead, "", "", CompanionRoleWork)
 	if err != nil {
 		t.Fatal(err)
@@ -1030,7 +1018,6 @@ func TestDaemonRequestPermissionIntegrationWithRealDaemon(t *testing.T) {
 
 	// 1. Opted-in lead requesting an mcp: scope fails with invalid_request (Decision 164).
 	sLead, fLead := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer sLead.Close()
 	rec, _ := fLead.records.RecordByReplyID(sLead.conversation)
 	rec.DashboardControlAccess = true
 	fLead.records.Set(rec)
@@ -1058,7 +1045,6 @@ func TestDaemonRequestPermissionIntegrationWithRealDaemon(t *testing.T) {
 
 	// 2. companion-work requesting an mcp: scope passes scope validation and reaches tab check (no_active_tab).
 	sWork, fWork := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-	defer sWork.Close()
 	workKey, err := sWork.sessions.mintWithCompanionRole(fWork.root, roleLead, "", "", CompanionRoleWork)
 	if err != nil {
 		t.Fatal(err)

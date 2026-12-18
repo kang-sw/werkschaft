@@ -256,20 +256,86 @@ func TestConversationBoardNudgeBatchSurvivesASenderLegend(t *testing.T) {
 	}
 }
 
-func TestConversationBoardNudgeBatchPeerFirstKeepsStoredMail(t *testing.T) {
-	const peer = "id:peer"
-	const body = "Retained peer mail"
-	ring := boardNudgeBatchRing("mail from "+peer+":\n"+body, unblockedNudgeMail("One"), unblockedNudgeMail("Two"))
-	ring = append([]wslive.RingRecord{ringRecord(0, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h", Title: body})}, ring...)
-	page := PageContent{MailBodies: map[string]string{"h": body}}
-	v := historyView(ring, "", page, sessionLookup{})
-	entries := v.Conversation.Entries
-	if entries[0].MailWakeSuppressed || entries[1].MatchedMailWake() || entries[1].MailWakeSuppressed || entries[1].BoardNudgeSummary() != "" || len(entries[2].BoardNudgeMails) != 2 || !entries[3].MailWakeSuppressed {
-		t.Fatalf("multi-message peer pairing changed or headless nudge run missing: %+v", entries)
+func assertBoardNudgePair(t *testing.T, html string, e ConvEntry, first, second wslive.RingRecord, topics string) {
+	t.Helper()
+	raw := first.Text + "\n\n" + second.Text
+	wantBytes := max(first.BodyBytes, len(first.Text)) + max(second.BodyBytes, len(second.Text))
+	if !slices.Equal(e.BoardNudgeMails, []string{first.Text, second.Text}) || e.MailBytes() != wantBytes ||
+		strings.Count(html, "Board nudge · Unblocked · 2 messages: "+topics) != 1 || strings.Count(stdhtml.UnescapeString(html), raw) != 1 {
+		t.Fatalf("want one summary for %s (%d bytes) with both raw wakes: %+v\n%s", topics, wantBytes, e, html)
 	}
-	html := presentationHTML(t, ring, page, nil)
-	if strings.Count(html, `class="mailline turn-trigger recv"`) != 1 || strings.Count(html, `class="mail-notification turn-trigger"`) != 2 || strings.Contains(html, `data-mail-wake="matched"`) || !strings.Contains(html, "Board nudge · Unblocked · 2 messages: One, Two") {
-		t.Fatalf("stored peer mail or batch-head peer wake changed: %s", html)
+}
+
+func TestConversationBoardNudgeBatchPeerFirstKeepsStoredMail(t *testing.T) {
+	const body = "Retained peer mail"
+	batch := boardNudgeBatchRing("mail from id:peer:\n"+body, unblockedNudgeMail("One"), unblockedNudgeMail("Two"))
+	ring := append([]wslive.RingRecord{ringRecord(0, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "id:peer", HistoryKey: "h", Title: body})}, batch...)
+	page := PageContent{MailBodies: map[string]string{"h": body}}
+	es, html := renderMailWakePage(t, ring, page, nil, 0, 3)
+	assertMailWakeCard(t, html, es[1], ring[0], ring[1], body)
+	assertBoardNudgePair(t, html, es[2], ring[2], ring[3], "One, Two")
+	if strings.Count(html, `class="mailline turn-trigger recv"`) != 1 || strings.Count(html, `class="mail-notification turn-trigger"`) != 1 || strings.Contains(html, "[ws mailbox]") {
+		t.Fatalf("peer head did not render as a single card before the nudge pair: %s", html)
+	}
+}
+
+func TestConversationBoardNudgeBatchMatchedMiddle(t *testing.T) {
+	const peer = "[senders: id:peer = Peer]\n\nmail from id:peer:\n[relation: remote]\nreport"
+	batch := boardNudgeBatchRing(unblockedNudgeMail("One"), unblockedNudgeMail("Two"), peer, unblockedNudgeMail("Three"), unblockedNudgeMail("Four"))
+	ring := append([]wslive.RingRecord{ringRecord(0, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "id:peer", HistoryKey: "h"})}, batch...)
+	// This adjacent wake is beyond the count only if the peer consumed a slot.
+	ring = append(ring, ringRecord(6, wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Source: "mailbox", Text: unblockedNudgeMail("Outside")}))
+	page := PageContent{MailBodies: map[string]string{"h": "report"}}
+	es, html := renderMailWakePage(t, ring, page, nil, 0, 2, 5)
+	assertMailWakeCard(t, html, es[3], ring[0], ring[3], "report")
+	assertBoardNudgePair(t, html, es[1], ring[1], ring[2], "One, Two")
+	assertBoardNudgePair(t, html, es[4], ring[4], ring[5], "Three, Four")
+	if strings.Count(html, `class="mail-block"`) != 1 || strings.Count(html, `data-board-nudge="1"`) != 3 || !strings.Contains(html, "Board nudge · Unblocked: Outside") || strings.Contains(html, "Unmatched") {
+		t.Fatalf("wrong middle peer or count boundary: %s", html)
+	}
+	ring[3].Source = "other"
+	es, html = renderMailWakePage(t, ring, page, nil, 0, 2)
+	assertMailWakeCard(t, html, es[3], ring[0], ring[3], "report")
+	if strings.Count(html, `data-board-nudge="1"`) != 4 {
+		t.Fatalf("batch crossed a change of source at the peer: %s", html)
+	}
+}
+
+func TestConversationBoardNudgeHydratedSystemHistory(t *testing.T) {
+	_, one, _ := strings.Cut(unblockedNudgeMail("One"), "\n")
+	_, two, _ := strings.Cut(unblockedNudgeMail("Two"), "\n")
+	batch := boardNudgeBatchRing("mail from system:\n"+one, "mail from system:\n"+two, "mail from id:peer:\nreport")
+	history := func(i int, peer, key string) wslive.RingRecord {
+		return ringRecord(i, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: key})
+	}
+	ring := []wslive.RingRecord{
+		history(1, "system", "one"), history(2, "system", "two"), history(3, "id:peer", "peer"),
+		ringRecord(4, batch[0].RingEntry), ringRecord(5, batch[1].RingEntry), ringRecord(6, batch[2].RingEntry),
+	}
+	ring[4].BodyBytes = 512
+	hydrated := PageContent{MailBodies: map[string]string{"one": one, "two": two, "peer": "report", "again": one}}
+	expired := PageContent{MailBodies: map[string]string{"peer": "report"}}
+	cache := newEntryCache()
+	check := func(records []wslive.RingRecord, page PageContent, hidden ...int) string {
+		t.Helper()
+		es, html := renderMailWakePage(t, records, page, cache, hidden...)
+		assertBoardNudgePair(t, html, es[3], ring[3], ring[4], "One, Two")
+		assertMailWakeCard(t, html, es[5], ring[2], ring[5], "report")
+		if strings.Count(html, `class="mail-block"`) != 1 || strings.Count(html, `class="mail-notification turn-trigger"`) != 1 || strings.Count(html, `data-board-nudge="1"`) != 1 {
+			t.Fatalf("expected one summary and one peer card: %s", html)
+		}
+		return html
+	}
+	unique := check(ring, hydrated, 0, 1, 2, 4)
+	duplicate := append(slices.Clone(ring), history(7, "system", "again"))
+	if html := check(duplicate, hydrated, 1, 2, 4); strings.Count(html, `data-mail-system="1"`) != 2 || strings.Count(html, `<div class="mbody">`+one+`</div>`) != 2 {
+		t.Fatalf("ambiguous system receipts must both stay visible: %s", html)
+	}
+	if html := check(ring, expired, 2, 4); strings.Count(html, `class="mailline turn-trigger recv nobody"`) != 2 {
+		t.Fatalf("cached suppression survived loss of hydration: %s", html)
+	}
+	if check(ring, hydrated, 0, 1, 2, 4) != unique {
+		t.Fatal("restoring hydration did not restore the original summary and markers")
 	}
 }
 

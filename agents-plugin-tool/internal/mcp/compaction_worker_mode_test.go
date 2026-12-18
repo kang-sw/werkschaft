@@ -11,7 +11,8 @@ import (
 )
 
 func TestCompactionWorkerModeConfigResolutionAndWerkFixedWS(t *testing.T) {
-	s, _, key := manifestServer(t)
+	t.Parallel()
+	s, _, key := newParallelManifestServer(t)
 	s.observeHarness("test", wsagent.BackendClaude)
 
 	rv, err := s.resolveConfigGet(key, wsconfig.ItemCompactionWorkerMode)
@@ -64,6 +65,8 @@ func TestCompactionWorkerModeConfigResolutionAndWerkFixedWS(t *testing.T) {
 }
 
 func TestDashboardCompactionWorkerModeProjectsHarnessPolicy(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +94,8 @@ func TestDashboardCompactionWorkerModeProjectsHarnessPolicy(t *testing.T) {
 // 1,500 B including its 39 B description prefix, so the widest variant must
 // stay under the cap. Worker mode adds no schema.
 func TestCompactToolSchemaStaysUnderAgyLimit(t *testing.T) {
+	t.Parallel()
+
 	raw, err := json.Marshal(compactTool())
 	if err != nil {
 		t.Fatal(err)

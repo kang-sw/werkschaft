@@ -176,9 +176,12 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.ok(loadClosedMatch, 'loadClosed exists in closed-topic module');
   const loadClosedSrc = loadClosedMatch[0];
   const applyAt = loadClosedSrc.indexOf('kept.h.apply();');
-  const settleAt = loadClosedSrc.indexOf('WsBoardAnchor.settle()', applyAt);
-  const dialAt = loadClosedSrc.indexOf('boardDialSync()', settleAt);
-  assert.ok(applyAt >= 0 && settleAt > applyAt && dialAt > settleAt,
+  const settledAt = loadClosedSrc.indexOf('closedSettled()', applyAt);
+  const settledMatch = readAssetSource('wsdashboard', 'dashboard-conv-closed.js').match(/\n  function closedSettled\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(settledMatch, 'closedSettled exists in closed-topic module');
+  const settleAt = settledMatch[0].indexOf('WsBoardAnchor.settle()');
+  const dialAt = settledMatch[0].indexOf('boardDialSync()', settleAt);
+  assert.ok(applyAt >= 0 && settledAt > applyAt && settleAt >= 0 && dialAt > settleAt,
     'loadClosed applies kept captures before WsBoardAnchor.settle() and boardDialSync()');
 });
 

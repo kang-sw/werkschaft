@@ -3,11 +3,13 @@ package wsagent
 import (
 	"context"
 	"errors"
-	"github.com/kang-sw/devenv/internal/wstestutil"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestSessionExecution(t *testing.T) {
@@ -239,6 +241,204 @@ func TestDeleteIdleWorktreeWedgedLoop(t *testing.T) {
 	case <-done:
 	case <-timer.C:
 		t.Fatal("delete did not time out")
+	}
+}
+
+func TestDeleteIdleWorktreeCloseRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		blockAt  string
+		failures int // -1 fails every prepared closure write
+	}{
+		{"blocked admission", "admission", 0},
+		{"blocked admission with persistent failure", "admission", -1},
+		{"accepted with transient failures", "write", 2},
+		{"accepted with persistent failure", "write", -1},
+		{"synchronous persistent failure", "", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			block := sync.OnceFunc(func() { close(entered); <-release })
+			cause := errors.New("injected holderless closure write failure")
+			var writes atomic.Int32
+			persist := func(rec Record) error {
+				if rec.ClosedAt == "" || rec.HolderID != "" || rec.DeadBindingClosure == nil {
+					return nil
+				}
+				n := writes.Add(1)
+				if tc.blockAt == "write" {
+					block()
+				}
+				if tc.failures < 0 || int(n) <= tc.failures {
+					return cause
+				}
+				return nil
+			}
+
+			var first *conv
+			// boundConvs iterates a map. Stall whichever child deletion visits first.
+			var once sync.Once
+			onBoundary := func(point string, c *conv) {
+				if point != "deleteClose" {
+					return
+				}
+				once.Do(func() {
+					first = c
+					c.do(func() { c.onPersistRecord = persist })
+					if tc.blockAt == "admission" {
+						// Occupy the unbuffered request receiver before the close can enter.
+						select {
+						case c.reqs <- block:
+						case <-c.done:
+						}
+					}
+				})
+			}
+
+			mail := &fakeParkedMailWatcher{}
+			log := &logBuffer{}
+			timer := make(chan time.Time)
+			expire := sync.OnceFunc(func() { close(timer) })
+			h, wt, children := worktreeParkFixture(t, 2, func(o *Options) {
+				o.Mail, o.Log, o.parkRace = mail, log, onBoundary
+				if tc.blockAt != "" {
+					o.Timer = func(time.Duration) (<-chan time.Time, func()) {
+						return timer, func() {}
+					}
+				}
+			})
+			jobs := newFakeExecJobs()
+			h.runner.BindExecJobs(jobs)
+			for _, c := range children {
+				waitParkEligible(t, c)
+			}
+
+			done := make(chan struct{})
+			var busy bool
+			var err error
+			go func() {
+				defer close(done)
+				busy, err = h.runner.DeleteIdleWorktree(wt, func() error { return nil })
+			}()
+			defer func() {
+				expire()
+				resume()
+				wstestutil.WaitSignal(t, "delete caller joined", done)
+			}()
+			var wantErr error
+			if tc.blockAt != "" {
+				wantErr = context.DeadlineExceeded
+				wstestutil.WaitSignal(t, "first close blocked at "+tc.blockAt, entered)
+				expire()
+			}
+			wstestutil.WaitSignal(t, "worktree delete returned", done)
+			if busy || first == nil || !errors.Is(err, wantErr) {
+				t.Fatalf("delete: busy=%v first=%p err=%v", busy, first, err)
+			}
+			if tc.blockAt == "write" && len(first.worktreeCloseC) != 0 {
+				t.Fatal("timeout queued a duplicate of an accepted close")
+			}
+			target := canonicalWorktreePath(wt)
+			for _, c := range children {
+				if c != first {
+					waitDeletedChildClosed(t, h, c)
+				}
+				c.mu.Lock()
+				fence := c.releasedCheckout
+				c.mu.Unlock()
+				if !sameWorktreePath(fence, target) || tryDeleteTestLaunch(jobs, c.id) {
+					t.Fatalf("%s lost a deletion fence", c.id)
+				}
+			}
+			if first.closedMirror.Load() || h.record(first.id).ClosedAt != "" {
+				t.Fatal("first child closed before its write succeeded")
+			}
+			if active, stopped := mail.residentCounts(); active != 1 || stopped != 1 {
+				t.Fatalf("before resume: active watches=%d stopped=%d", active, stopped)
+			}
+			resume()
+			if tc.failures < 0 {
+				verifyDeleteWriteExhaustion(t, h, first, jobs, log, cause, &writes)
+			}
+			waitDeletedChildClosed(t, h, first)
+			if tc.failures >= 0 && int(writes.Load()) != tc.failures+1 {
+				t.Fatalf("closure writes=%d, want %d", writes.Load(), tc.failures+1)
+			}
+			if active, stopped := mail.residentCounts(); active != 0 || stopped != 2 {
+				t.Fatalf("after closure: active watches=%d stopped=%d", active, stopped)
+			}
+		})
+	}
+}
+
+func verifyDeleteWriteExhaustion(t *testing.T, h *harness, first *conv, jobs *fakeExecJobs, log *logBuffer, cause error, writes *atomic.Int32) {
+	t.Helper()
+	// A queued close can race a loop request. Wait for its own failure report first.
+	wstestutil.Wait(t, "closure failure for "+first.id, func() (bool, string) {
+		got := log.String()
+		for _, line := range strings.Split(got, "\n") {
+			if strings.Contains(line, first.id) && strings.Contains(line, cause.Error()) {
+				return true, ""
+			}
+		}
+		return false, got
+	})
+	if n := writes.Load(); n != worktreeClosePersistAttempts {
+		t.Fatalf("closure writes at exhaustion=%d, want %d", n, worktreeClosePersistAttempts)
+	}
+	// Let the loop settle, run its heartbeat, then admit a second request.
+	if !first.do(first.heartbeat) || tryParkOnLoop(t, first) {
+		t.Fatal("failed closure exited or parked the released child")
+	}
+	if n := writes.Load(); n != worktreeClosePersistAttempts || len(first.worktreeCloseC) != 0 {
+		t.Fatalf("closure writes=%d pending=%d", n, len(first.worktreeCloseC))
+	}
+	if first.closedMirror.Load() || first.record().ClosedAt != "" || h.record(first.id).ClosedAt != "" || h.runner.resident(first.id) != first {
+		t.Fatal("failed closure did not leave an open resident child")
+	}
+	first.mu.Lock()
+	fenced := first.releasedCheckout != "" && first.noPark == 0
+	first.mu.Unlock()
+	if !fenced || tryDeleteTestLaunch(jobs, first.id) {
+		t.Fatal("failed closure lost a deletion fence or retained a temporary pin")
+	}
+	stopErr := errors.New("explicit close stop failed")
+	jobs.mu.Lock()
+	if jobs.stopErr == nil {
+		jobs.stopErr = make(map[string]error)
+	}
+	jobs.stopErr[first.id] = stopErr
+	jobs.mu.Unlock()
+	if _, err := h.runner.CloseConversation(first.id); !errors.Is(err, stopErr) {
+		t.Fatalf("explicit close error=%v, want %v", err, stopErr)
+	}
+	if first.closedMirror.Load() || first.record().ClosedAt != "" || h.record(first.id).ClosedAt != "" || h.runner.resident(first.id) != first {
+		t.Fatal("failed explicit close did not retain the open resident")
+	}
+	first.mu.Lock()
+	fenced = first.releasedCheckout != "" && first.noPark == 0
+	first.mu.Unlock()
+	if !fenced || tryDeleteTestLaunch(jobs, first.id) || tryParkOnLoop(t, first) {
+		t.Fatal("failed explicit close lost a deletion fence")
+	}
+	jobs.mu.Lock()
+	delete(jobs.stopErr, first.id)
+	jobs.mu.Unlock()
+	if !first.do(func() { first.onPersistRecord = nil }) {
+		t.Fatal("could not restore closure writes")
+	}
+	if _, err := h.runner.CloseConversation(first.id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitDeletedChildClosed(t *testing.T, h *harness, c *conv) {
+	t.Helper()
+	// The loop closes done after stopping its heartbeat ticker and mail watch.
+	wstestutil.WaitSignal(t, "deleted worktree child exited "+c.id, c.done)
+	if !c.closedMirror.Load() || h.runner.OwnsLive(c.id) || h.record(c.id).ClosedAt == "" {
+		t.Fatalf("%s exited without durable closure", c.id)
 	}
 }
 

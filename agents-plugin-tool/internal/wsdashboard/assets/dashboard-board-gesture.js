@@ -20,7 +20,7 @@ var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -
 var selected = null, reading = null, held = null, jump = null, dest = null, landedKey = null, glideTail = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
-var frameId = 0, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
+var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
 const isNum = v => typeof v === "number" && isFinite(v);
@@ -34,7 +34,7 @@ const clearInput = () => { keysDown.clear(); pointersIn.clear(); pointersAll.cle
 const pointerId = e => e?.pointerId ?? "_";
 const keyOf = n => keyByNode.get(n) || anchorId(n);
 // A stub or a collapsed card shows a placeholder, never its height: the model keeps its last real one.
-const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-wb-virtual") || vpHas(n, "data-wb-stub") || (vpHas(n, "data-wb-pending-frame") && !(vpElH(n) > (parseFloat(n.style.minHeight) || 0) + 2)) || vpHas(n, "data-overview-live") || vpHas(n, "data-overview-placeholder");
+const skipsMeasure = (n, height) => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-wb-virtual") || vpHas(n, "data-wb-stub") || (vpHas(n, "data-wb-pending-frame") && !((height ?? vpElH(n)) > (parseFloat(n.style.minHeight) || 0) + 2)) || vpHas(n, "data-overview-live") || vpHas(n, "data-overview-placeholder");
 const originOf = () => BoardViewportDOM.origin(col);
 const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
 const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
@@ -50,10 +50,9 @@ const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; retur
 var bootFrameGen = 0, resetCol = null;
 const flushNow = () => {
   if (depth || inFlush) return;
-  if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot && typeof wsReadPhase === "function") {
-    if (bootFrameGen === gen) return;
-    var g = bootFrameGen = gen;
-    wsReadPhase(() => { if (bootFrameGen === g) bootFrameGen = 0; if (g === gen) runFrame(); });
+  if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot) {
+    bootFrameGen = gen;
+    queueFrame();
   } else runFrame();
 };
 // A batch is synchronous: one still open at a navigation, user input or the
@@ -94,9 +93,13 @@ function resolveTarget(d, card) {
   return n;
 }
 
+const frameOwner = "board-viewport";
+function frameJob() { return { owner: frameOwner, key: "frame", gen: epoch }; }
 function cancelFrame() {
-  if (frameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
-  frameId = 0;
+  window.wsLayoutScheduler.cancelOwner(frameOwner);
+  epoch++;
+  frameQueued = inFlush = settling = false;
+  batchTask = settleQueued = null; bootFrameGen = depth = 0;
 }
 function clearTimers() { cancelFrame(); idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); }
 function listen(target, types, fn) {
@@ -114,8 +117,10 @@ function maxScroll(override) {
   return isFinite(max) ? Math.max(0, max) : Infinity;
 }
 function writeTop(top, behavior, force, why, raw) {
+  var request = intent, batch = epoch;
   lastWhy = why || lastWhy;
   BoardViewportDOM.scroll(col, top, behavior, force);
+  if (request !== intent || batch !== epoch) return; // input or teardown inside the setter
   if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
 }
 function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
@@ -199,19 +204,22 @@ function onRelease(e) {
   if (!inputHeld() && mode === GESTURING) { deadman = stopTimer(deadman); armIdle(); }
 }
 function onScroll() {
-  if (!col || isDead(true)) return;
-  dirty |= SCROLLED; schedule();
-  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); return; }
-  if (jump?.smooth || inGlideTail() || (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS)) return;
-  dropDest(); mode = GESTURING; idleUnlessHeld();
+  if (applying || !col || isDead(true)) return;
+  dirty |= SCROLLED;
+  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); }
+  else if (!jump?.smooth && !inGlideTail() && (isNaN(echo.top) || Date.now() - echo.at > ECHO_MS)) {
+    dropDest(); mode = GESTURING; idleUnlessHeld();
+  }
+  schedule(); // With no rAF this can consume the echo synchronously.
 }
 function onScrollEnd(e) {
-  if (!col || isDead(true) || e.target !== col) return;
+  if (applying || !col || isDead(true) || e.target !== col) return;
   scrollEnded = true; dirty |= SCROLLED; schedule();
 }
 function bind(el) {
   var same = el === col && !isDead(false);
   if (!same) {
+    if (col) cancelFrame();
     unlisten(); col = el || null;
     if (!col) { phase = DETACHED; return null; }
     if (col.wbViewOwner?.off) { col.wbViewOwner.off(); delete col.wbViewOwner; }
@@ -239,16 +247,29 @@ function bind(el) {
 
 // --- frame ------------------------------------------------------------------
 // Every frame runs through the public flush entry, so a wrapper sees each one.
-function runFrame() { viewport.flush(); }
-function schedule() {
-  if (frameId || isDead(true)) return;
+function queueFrame() {
+  if (frameQueued || inFlush || isDead(true)) return;
+  frameQueued = true;
   var g = gen;
-  if (typeof requestAnimationFrame !== "function") { dragPending = false; runFrame(); return; }
-  frameId = requestAnimationFrame(() => {
-    frameId = 0; dragPending = false;
-    if (g !== gen) return;
-    closeLeaked(); runFrame();
-  });
+  wsReadPhase(() => {
+    frameQueued = false;
+    if (g !== gen || (depth && batchTask)) return;
+    closeLeaked();
+    viewport.flush();
+  }, frameJob());
+}
+function runFrame() {
+  if (depth || inFlush || isDead(true)) return;
+  var shared = window.wsLayoutScheduler;
+  if (shared.phase() === "read") { viewport.flush(); return; }
+  if (shared.phase()) { queueFrame(); return; }
+  // A synchronous commit needs no timer, even on hosts without rAF.
+  var release = shared.holdFrames();
+  try { queueFrame(); shared.flush(); } finally { release(); }
+}
+function schedule() {
+  if (typeof requestAnimationFrame !== "function") runFrame();
+  else queueFrame();
 }
 function invalidate(flags, sync) {
   if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden()) remount();
@@ -264,7 +285,8 @@ function settle() {
   var g = gen;
   settleQueued = g;
   queueMicrotask(() => {
-    if (settleQueued === g) settleQueued = null;
+    if (settleQueued !== g) return;
+    settleQueued = null;
     if (g !== gen || isDead(true)) return;
     if (depth || inFlush) { schedule(); return; }
     settling = true; runFrame();
@@ -273,8 +295,8 @@ function settle() {
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;
   for (var e of entries) {
-    var key = !skipsMeasure(e.target) && keyOf(e.target), h = key && (e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height);
-    if (h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
+    var h = vpBox(e), key = !skipsMeasure(e.target, h) && keyOf(e.target);
+    if (key && h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
   }
   if (dirty & SIZES) settle();
 }
@@ -306,14 +328,60 @@ function measureHeld() {
   }) : null;
   return { index, found, shift, parents };
 }
-function flush() {
-  cancelFrame(); dragPending = false;
-  if (!col || isDead(true) || depth > 0 || inFlush) return;
-  inFlush = true;
-  try { frame(); } finally { inFlush = settling = false; }
+function finishFrame() {
+  inFlush = settling = false;
   if (dirty) schedule();
 }
-function frame() {
+function flush() {
+  if (!col || isDead(true) || depth || inFlush) return;
+  var scheduler = window.wsLayoutScheduler;
+  if (scheduler.phase() !== "read") { runFrame(); return; }
+  var boot = bootFrameGen === gen, job = frameJob(), g = gen, request = intent;
+  bootFrameGen = 0; dragPending = false;
+  inFlush = true;
+  try {
+    var plan = measureFrame(), corrected = !plan.correct;
+    if (plan.correct) {
+      const correct = () => {
+        if (g !== gen || job.gen !== epoch || request !== intent) return;
+        var previous = applying;
+        applying = true;
+        try { plan.correct(); corrected = true; }
+        finally { applying = previous; }
+      };
+      if (boot) correct();
+      else wsWritePhase(correct, { ...job, key: "correction", scrollOnly: true });
+    }
+    // A mounting selection joins the existing swap-boot pass synchronously.
+    // The next round of pill reads depends on the column already being placed.
+    if (boot) {
+      if (g !== gen || !inFlush) return;
+      if (intent !== request) dirty |= ORDER | GEOMETRY;
+      else { plan.apply(); plan.capture?.(); plan.publish(); }
+      finishFrame();
+      return;
+    }
+    wsWritePhase(() => {
+      if (g !== gen) return;
+      var waiting = false;
+      try {
+        if (intent !== request) { dirty |= ORDER | GEOMETRY; return; }
+        if (!corrected) return; // the scheduler continues after a setter throws
+        plan.apply();
+        if (!plan.capture) { plan.publish(); return; }
+        scheduler.postWriteRead(() => {
+          try { plan.capture(); }
+          finally { wsWritePhase(() => {
+            try { if (g === gen && intent === request) plan.publish(); }
+            finally { finishFrame(); }
+          }, job); }
+        }, job);
+        waiting = true;
+      } finally { if (!waiting) finishFrame(); }
+    }, job);
+  } catch (error) { finishFrame(); throw error; }
+}
+function measureFrame() {
   if (anchorTakeOrderChange()) dirty |= ORDER | GEOMETRY;
   var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth, wasJump = jump, fromRO = settling;
   dirty = 0; cancelSmooth = false;
@@ -351,8 +419,7 @@ function frame() {
     if (!inputHeld()) { idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); mode = READING; }
   }
   if (!board) {
-    if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-    return;
+    return { apply() { if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel"); }, publish() {} };
   }
   var freeLayout = bounded || isFree, origin = freeLayout ? originOf() : 0;
   if (!sized.bar && freeLayout) sized.bar = vpElH(anchorToolbarFace());
@@ -409,52 +476,69 @@ function frame() {
   if (dest) landedKey = dest.key;
   if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
 
-  // 3. APPLY
-  var wasFree = isFree;
-  applying = true;
-  try {
-    anchorApplySizes(col);
-    if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
-    else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
-    if (frame.write && (frame.force || frame.behavior === "smooth" || Math.abs(frame.top - sampledTop) >= EPS)) writeTop(frame.top, frame.behavior, frame.force, frame.why);
-    else if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-    isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
-    visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
-    if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
-  } finally {
-    anchorDiscardMutations(); // our own writes are not board mutations
-    applying = false;
-  }
-
-  // 4. PUBLISH
   top = frame.top;
-  if (dest && !dest.guarded && wasJump?.dest === dest && frame.write) {
-    var landingKeys = new Set([dest.key]);
-    for (var li = frame.visible.start; li <= frame.visible.end; li++) landingKeys.add(keys[li]);
-    if (typeof boardLandingBegin === "function") boardLandingBegin(landingKeys, k => nodeByKey.get(k));
-    dest.guarded = true;
-  }
-  if (dest && typeof boardLandingSync === "function") boardLandingSync(k => nodeByKey.get(k));
-  // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
-  if (jump || dest || !(nextFree && isFree) || hidden || !(top > EPS)) held = null;
-  else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld(top);
-  else {
+  var write = frame.write && (frame.force || frame.behavior === "smooth" || Math.abs(top - sampledTop) >= EPS);
+  // A scroll setter can force layout too. Correct against the clean old
+  // extent first unless the new space has to exist for the target to fit.
+  var early = write && live && !wasJump && top <= col.scrollHeight - col.clientHeight;
+  var capture = null;
+  if (jump || dest || !nextFree || hidden || !(top > EPS)) held = null;
+  else if (!held || !hold?.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) {
+    // Native motion can change the overscan band without disturbing the
+    // visible cards. Pick on that clean layout, using the new visible range.
+    if (live && !write && !reindex && frame.visible.start >= mountStart && frame.visible.end <= mountEnd) {
+      visStart = frame.visible.start; visEnd = frame.visible.end;
+      held = pickHeld(top);
+    } else capture = () => { held = pickHeld(top); };
+  } else {
     var lineShift = (top - held.scrollTop) - (m.cardY(hold.index) - held.cardY);
     held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift;
     if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
   }
-  if (list[frame.topVisible]) {
-    var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
-    reading = { key: keys[at], cardOffset: m.cardY(at) - top };
-    if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
-    anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
-  } else reading = null;
-  if (!nextFree) return;
-  // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
-  if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
-  // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
-  if (settled) { dirty |= GEOMETRY; schedule(); return; }
-  virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
+  var correct = early ? () => writeTop(frame.top, frame.behavior, frame.force, frame.why) : null;
+  return { correct, apply, capture, publish };
+
+  function apply() {
+    // 3. APPLY
+    var wasFree = isFree;
+    applying = true;
+    try {
+      anchorApplySizes(col);
+      if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
+      else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
+      if (write && !early) writeTop(frame.top, frame.behavior, frame.force, frame.why);
+      else if (!write && cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
+      isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
+      visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
+      if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
+    } finally {
+      anchorDiscardMutations(); // our own writes are not board mutations
+      applying = false;
+    }
+  }
+
+  function publish() {
+    // 4. PUBLISH
+    if (dest && !dest.guarded && wasJump?.dest === dest && frame.write) {
+      var landingKeys = new Set([dest.key]);
+      for (var li = frame.visible.start; li <= frame.visible.end; li++) landingKeys.add(keys[li]);
+      if (typeof boardLandingBegin === "function") boardLandingBegin(landingKeys, k => nodeByKey.get(k));
+      dest.guarded = true;
+    }
+    if (dest && typeof boardLandingSync === "function") boardLandingSync(k => nodeByKey.get(k));
+    if (list[frame.topVisible]) {
+      var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
+      reading = { key: keys[at], cardOffset: m.cardY(at) - top };
+      if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
+      anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
+    } else reading = null;
+    if (!nextFree) return;
+    // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
+    if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
+    // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
+    if (settled) { dirty |= GEOMETRY; return; }
+    virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
+  }
 }
 
 // --- navigation & transactions ------------------------------------------------
@@ -592,12 +676,22 @@ function restoreNode(el, offset) {
 
 var viewport = {
   bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
-  dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
+  dispose() { gen++; vpDisconnectObservers(); unlisten(); col = null; phase = DETACHED; clearRuntime(); },
   // The outer batch captures the current reading line before DOM mutation
   // and closes with one frame, before paint: every mutation inside it is
   // measured against that one anchor. A batch inside a frame is the frame's.
   beginUpdate(reason) {
-    if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard()) {
+    // A shared explicit flush can run in the very task that opened this
+    // batch. Only a later frame can treat an uncommitted token as leaked.
+    if (!depth) {
+      var task = batchTask = {};
+      Promise.resolve().then(() => {
+        if (batchTask !== task) return;
+        batchTask = null;
+        if (depth && dirty) schedule();
+      });
+    }
+    if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard() && window.wsLayoutScheduler.phase() !== "write") {
       var top = col.scrollTop;
       // Unchanged scroll may already have unmeasured image/frame growth.
       // Keep that pre-layout hold; user motion needs a new pre-morph capture.
@@ -629,7 +723,7 @@ var viewport = {
   storeKey,
   destination: () => dest ? { key: dest.key, targetId: dest.targetId, selector: dest.selector, offset: dest.offset } : null,
   model: getModel, generation: () => gen, free: () => isFree, ready: () => phase === READY,
-  bounded: () => !!anchorSized.bounded, scrolling: () => !!(frameId || idleTimer), selectedKey: () => selected, reading: () => reading, mountedSet: () => mounted,
+  bounded: () => !!anchorSized.bounded, scrolling: () => !!(frameQueued || idleTimer), selectedKey: () => selected, reading: () => reading, mountedSet: () => mounted,
   visibleNodes() {
     if (pageHidden()) return [];
     if (isFree) return nodes.slice(visStart, visEnd + 1);

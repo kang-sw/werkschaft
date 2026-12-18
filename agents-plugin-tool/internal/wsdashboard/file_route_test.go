@@ -14,18 +14,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // fileView fetches the file view of path in the fixture's live session.
 func fileView(t *testing.T, f *pageFixture, path string) (int, http.Header, string) {
 	t.Helper()
-	resp, err := testClient().Get(f.base + "/s/livesession/file?path=" + url.QueryEscape(path))
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	client := &http.Client{Transport: localhostTestHTTPTransport()}
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.base+"/s/livesession/file?path="+url.QueryEscape(path), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return resp.StatusCode, resp.Header, string(raw)
 }
 

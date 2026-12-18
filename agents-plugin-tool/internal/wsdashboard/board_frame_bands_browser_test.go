@@ -27,7 +27,7 @@ func TestBoardFrameBands(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "boardBands", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame",
+	src := dashboardFuncs(t, "boardBands", "topicProject", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame",
 		"frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice", "frameToggle", "cvWatch", "wakeFrames")
 	runNode(t, "viewport bands", frameDOM+src+`
 SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame"] = function (n) { return n.tagName === "IFRAME" && n.classList.contains("doc-frame") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src") || n.classList.contains("mockup-frame")); };

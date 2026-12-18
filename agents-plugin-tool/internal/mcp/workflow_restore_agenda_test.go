@@ -18,6 +18,8 @@ func oversizedRestoreAgenda() map[string]json.RawMessage {
 }
 
 func TestHostedRestoreBundleRendersOversizedAgendaInFull(t *testing.T) {
+	t.Parallel()
+
 	agenda := oversizedRestoreAgenda()
 	if agendaTotalBytes(agenda) <= agendaSizeNudgeThreshold {
 		t.Fatalf("fixture agenda totals %d bytes, want > %d", agendaTotalBytes(agenda), agendaSizeNudgeThreshold)
@@ -49,6 +51,8 @@ func TestHostedRestoreBundleRendersOversizedAgendaInFull(t *testing.T) {
 }
 
 func TestWorkflowStateAgendaRenderStaysUncapped(t *testing.T) {
+	t.Parallel()
+
 	agenda := oversizedRestoreAgenda()
 	got := renderSessionState(sessionRecord{Agenda: agenda})
 	for key, blob := range agenda {
@@ -70,6 +74,8 @@ func TestWorkflowStateAgendaRenderStaysUncapped(t *testing.T) {
 }
 
 func TestHostedRestoreBundleSmallAgendaHasNoMarker(t *testing.T) {
+	t.Parallel()
+
 	got := renderHostedRestoreBundle("small-key", "compaction", sessionRecord{Agenda: map[string]json.RawMessage{"scratch": json.RawMessage("{\n \"ok\": true\n}")}}, nil, false)
 	if !strings.Contains(got, "```json\n{\"ok\":true}\n```") || strings.Contains(got, "note: agenda") {
 		t.Fatalf("unexpected small agenda: %s", got)
@@ -82,6 +88,8 @@ const (
 )
 
 func TestHostedRestoreBundleTodosShowFullInstructions(t *testing.T) {
+	t.Parallel()
+
 	instruction := restoreTodoInstruction
 	rec := sessionRecord{Todos: []todoItem{{Key: "restore", Title: "Restore instruction", Status: todoPending, Instruction: &instruction}}}
 	got := renderHostedRestoreBundle("todo-key", "compaction", rec, nil, false)

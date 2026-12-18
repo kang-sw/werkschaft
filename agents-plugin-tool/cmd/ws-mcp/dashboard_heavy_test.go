@@ -96,11 +96,9 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
-	for end := wstestutil.Deadline(t, 10*time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the daemon never took the tracker poll lock")
-		}
-	}
+	wstestutil.Wait(t, "daemon takes tracker poll lock", func() (bool, string) {
+		return host.PollerRunning(), "tracker poll lock not yet held"
+	})
 	// Browser-only routes use the real credential from the native bearer exchange.
 	cookieReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/auth/cookie", ep.Port), nil)
 	if err != nil {

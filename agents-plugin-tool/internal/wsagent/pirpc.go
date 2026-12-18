@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -23,12 +24,12 @@ import (
 )
 
 const (
-	// BackendPiRPC is the managed Pi standalone RPC backend.
+	// BackendPiRPC is the bundled Pi SDK backend.
 	BackendPiRPC = "pi-rpc"
 	// LeadProfilePiRPC names the builtin hosted Pi RPC lead profile.
 	LeadProfilePiRPC = "lead-pi-rpc"
 	// pirpcBridgeClientName is the exact MCP clientInfo.name advertised by the
-	// embedded pirpc_bridge.mjs extension.
+	// bundled SDK bridge.
 	pirpcBridgeClientName = "ws-pi-rpc-bridge"
 )
 
@@ -40,25 +41,37 @@ func init() {
 }
 
 var (
-	_ registrationBackend = PiRPCBackend{}
-	_ ChoiceLister        = PiRPCBackend{}
-	_ slotHomeBinder      = PiRPCBackend{}
-	_ workerSetup         = PiRPCBackend{}
-	_ piRuntimeBinder     = PiRPCBackend{}
+	_ registrationBackend  = PiRPCBackend{}
+	_ compactCutAttributor = PiRPCBackend{}
+	_ ChoiceLister         = PiRPCBackend{}
+	_ slotHomeBinder       = PiRPCBackend{}
+	_ workerSetup          = PiRPCBackend{}
+	_ piRuntimeBinder      = PiRPCBackend{}
 )
 
-// PiRPCBackend drives one sustained managed Pi `--mode rpc` process over stdio.
+// PiRPCBackend drives one Pi SDK session over a virtual or dedicated pipe.
 // Hosted leads and workers run under a holder, matching Claude, Codex, and Agy.
 type PiRPCBackend struct {
-	// Runtime is the shared managed Pi runtime manager. When nil, a fresh
-	// manager is constructed on demand without caching it in
-	// builtinRegistrations's sync.OnceValue.
+	// Runtime is bound by the daemon. An unbound registration performs no
+	// system discovery until an explicit standalone request.
 	Runtime *wspiruntime.Manager
 	// Command overrides the executable path in tests.
 	Command string
 	// ResolveHome returns the active slot's resolved PI_CODING_AGENT_DIR for
 	// model/thinking-level cache lookups. Nil falls back to the D10 resolver.
 	ResolveHome func() string
+	// Tests can inject an isolated catalog. Command stand-ins stay offline by default.
+	catalog *openRouterCatalog
+}
+
+func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
+	return piAbortAttribution(diagnostic, observed, replay) != ""
+}
+
+func (p *pirpcProcess) matchesCompactCut(req *compactRequest, afterSeq uint64) bool {
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	return p.m.reattachedCut == (piReattachedCut{request: req, afterSeq: afterSeq})
 }
 
 // WithPiRuntime binds a shared managed Pi runtime manager to registered
@@ -92,11 +105,31 @@ func (b PiRPCBackend) withSlotHomeResolver(resolve func() string) Backend {
 	return b
 }
 
-func (b PiRPCBackend) runtimeManager() *wspiruntime.Manager {
-	if b.Runtime != nil {
-		return b.Runtime
+// bundledRuntime is the same cached readiness used by account status.
+// Unbound registration scans must neither probe a host nor extract the SDK.
+func (b PiRPCBackend) bundledRuntime() (host, entry, reason string) {
+	if b.Command != "" {
+		return b.Command, "", ""
 	}
-	return wspiruntime.NewManager(wspiruntime.Options{})
+	mgr := b.Runtime
+	if mgr == nil {
+		mgr = wspiruntime.NewManager(wspiruntime.Options{})
+	}
+	st := mgr.Status()
+	return st.BinaryPath, st.EntryPath, st.Error
+}
+
+// resolveRuntime revalidates both components before launching. A standalone
+// caller (including the package-level RunOneShot) has no daemon manager.
+func (b PiRPCBackend) resolveRuntime() (wspiruntime.RuntimeStatus, error) {
+	if b.Command != "" {
+		return wspiruntime.RuntimeStatus{BinaryPath: b.Command}, nil
+	}
+	mgr := b.Runtime
+	if mgr == nil {
+		mgr = wspiruntime.NewManager(wspiruntime.SystemOptions())
+	}
+	return mgr.Resolve()
 }
 
 func (b PiRPCBackend) registration() (string, BackendRegistration) {
@@ -115,6 +148,10 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		ManualHarness:     BackendPiRPC,
 		PlaybookCommands:  true,
 		ToolNameScheme:    ToolNameSchemeSanitize,
+		// Pi negotiates ws/native compaction ownership at open and shares
+		// the public OpenRouter catalogue for summary windows.
+		LaunchCompactionPolicy: true,
+		SharedSummaryCatalog:   true,
 		Lifecycle: LifecyclePolicy{
 			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
@@ -202,13 +239,10 @@ func PiRPCCatalog() *HarnessProfile {
 	return p
 }
 
-// Executable returns the test command override when set, otherwise the managed
-// Pi binary path.
+// Executable returns the host path only when the bundled SDK is ready.
 func (b PiRPCBackend) Executable() string {
-	if b.Command != "" {
-		return b.Command
-	}
-	return b.runtimeManager().BinaryPath()
+	host, _, _ := b.bundledRuntime()
+	return host
 }
 
 func (b PiRPCBackend) workerCredentialGap() string { return "" }
@@ -290,6 +324,23 @@ func cachedPiRPCChoices(home string) ([]ModelChoice, []string, bool) {
 	return slices.Clone(entry.models), slices.Clone(entry.efforts), true
 }
 
+// Only get_available_models populates this inventory. Injected entries live
+// in the session and never acquire bundled trust through a catalog lookup.
+func bundledPiRPCModel(home, id string) (ModelChoice, bool) {
+	key := normalizePiRPCHomeKey(home)
+	pirpcChoices.Lock()
+	defer pirpcChoices.Unlock()
+	entry, ok := pirpcChoices.byHome[key]
+	if ok && time.Since(entry.at) < choicesTTL {
+		for _, model := range entry.models {
+			if model.ID == id {
+				return model, true
+			}
+		}
+	}
+	return ModelChoice{}, false
+}
+
 // ClearPiRPCChoices clears cached Pi RPC model and thinking-level choices.
 // An empty home clears every cached home; a non-empty home clears only that
 // normalized PI_CODING_AGENT_DIR entry.
@@ -313,29 +364,23 @@ func InvalidatePiRPCEphemeral(pool *EphemeralPool) int {
 
 var pirpcProbeTimeout = 10 * time.Second
 
-// Choices returns cached model and thinking-level choices for the active
-// PI_CODING_AGENT_DIR, falling back to a short bounded on-demand RPC probe
-// when the binary is installed and the cache is cold.
+// Choices checks runtime readiness even for a warm per-account listing.
 func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
-	home := b.resolvedPiHome()
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	st, err := b.resolveRuntime()
+	if err != nil {
+		return nil, nil, err
+	}
+	home, err := pirpcAbsoluteHome(b.resolvedPiHome())
+	if err != nil {
+		return nil, nil, err
+	}
 	if models, efforts, ok := cachedPiRPCChoices(home); ok {
 		return models, efforts, nil
 	}
-	var binPath string
-	if b.Command != "" {
-		cmdPath, _, err := harnessCommand(b.Command, "pi")
-		if err != nil {
-			return nil, nil, err
-		}
-		binPath = cmdPath
-	} else {
-		st := b.runtimeManager().Status()
-		if !st.Installed || st.BinaryPath == "" {
-			return nil, nil, errors.New("managed Pi runtime is not installed")
-		}
-		binPath = st.BinaryPath
-	}
-	models, efforts, err := probePiRPCChoices(ctx, binPath, home)
+	models, efforts, err := probePiRPCChoices(ctx, st, home)
 	if err != nil {
 		return nil, efforts, err
 	}
@@ -343,16 +388,25 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	return models, efforts, nil
 }
 
-func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice, []string, error) {
+func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string) ([]ModelChoice, []string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, pirpcProbeTimeout)
 	defer cancel()
 
-	args := []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc", "-nbt"}
-	cmd := wsexec.HideWindow(exec.CommandContext(probeCtx, binPath, args...))
-	cmd.Env = pirpcEnv(StartSpec{Env: environ(), AccountConfigDir: home})
+	cwd, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return nil, nil, err
+	}
+	spec := StartSpec{Ephemeral: true, Env: environ(), AccountConfigDir: home}
+	open, err := pirpcOpenLine(spec, cwd)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := wsexec.HideWindow(exec.CommandContext(probeCtx, st.BinaryPath, pirpcHostArgs(st, "--stdio")...))
+	cmd.Dir = cwd
+	cmd.Env = st.Env(pirpcEnv(spec))
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -381,6 +435,9 @@ func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice
 		_ = cmd.Wait()
 	}()
 
+	if _, err := stdin.Write(open); err != nil {
+		return nil, nil, errPiRPCOpenWrite
+	}
 	reqs := []string{
 		`{"id":"probe-models","type":"get_available_models"}` + "\n",
 		`{"id":"probe-thinking","type":"get_available_thinking_levels"}` + "\n",
@@ -397,7 +454,7 @@ func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice
 	var modelsErr string
 	gotModels, gotEfforts := false, false
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	sc.Buffer(make([]byte, 64<<10), pirpcMaxLine+1)
 	for sc.Scan() {
 		var resp pirpcResponseEnvelope
 		if json.Unmarshal(sc.Bytes(), &resp) != nil || resp.Type != "response" {

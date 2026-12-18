@@ -237,29 +237,46 @@
   // the last answer; timer, the pending debounced request; now, the next changed query was set
   // whole (a support chat's search command), not typed, so it skips the debounce
   function searchState(n) { return (ui.psr[n] = ui.psr[n] || { seq: 0, want: null, wantView: null, q: null, ids: null, err: '', timer: null, now: false }); }
+  function pauseSearch(n) {
+    var st = ui.psr[n];
+    if (!st) return;
+    ++st.seq;
+    clearTimeout(st.timer);
+    if (st.request) st.request.abort();
+    st.timer = st.request = st.wantView = null;
+  }
   // Called by each render of the panel with the trimmed query: (re)sends the request when the
   // query or view generation changed since the last one, debounced when the query was typed.
   function searchFor(n, q) {
     var st = searchState(n), now = st.now;
     st.now = false;
-    if (!q) { clearTimeout(st.timer); ui.psr[n] = null; return; }
+    if (!q) { pauseSearch(n); ui.psr[n] = null; return; }
     var version = VS.projectionCursor || null;
     if (st.want === q && st.wantView === VS && st.wantVersion === version) return;
     var typed = st.want !== q && !now;
+    // Invalidate old answers before the new debounce starts.
+    pauseSearch(n);
     st.want = q; st.wantView = VS; st.wantVersion = version;
-    clearTimeout(st.timer);
-    // Invalidate an old answer as soon as another query/generation is
-    // scheduled, not only when its debounce timer starts the next request.
-    var seq = ++st.seq;
+    var seq = st.seq;
+    function current() {
+      return ui.psr[n] === st && seq === st.seq && (!ui.docking || (ui.store === n && viewingTabs()));
+    }
     st.timer = setTimeout(function () {
+      if (!current()) return;
       st.timer = null;
+      var request = st.request = ui.docking ? new AbortController() : null;
       AD.search(n, q, function (res) {
-        if (ui.psr[n] !== st || seq !== st.seq || (version && AD.view && (AD.view(n) || {}).projectionCursor !== version)) return;
+        if (!current()) return;
+        st.request = null;
+        if (version && AD.view && (AD.view(n) || {}).projectionCursor !== version) return;
         st.q = q;
         if (res && res.ok) { st.err = ''; st.ids = {}; (res.ids || []).forEach(function (id) { st.ids[id] = true; }); }
         else { st.err = String((res && res.error) || ''); st.ids = null; }
-        if (ui.store === n) render();
-      });
+        if (ui.store === n) {
+          if (ui.docking) queueTrackerRender();
+          else render();
+        }
+      }, request ? { signal: request.signal } : undefined);
     }, typed ? SEARCH_DEBOUNCE : 0);
   }
   // a row with an assignment record passes on the record; an item row passes on the item

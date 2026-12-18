@@ -231,17 +231,9 @@ func (r *Runner) quotaResetAt(backend, slotID, model string) int64 {
 	return 0
 }
 
-// handleUsageLimitAlert first checks for a healthy authenticated alternate
-// account slot on the same harness to fail over automatically (429 failover).
-// When none is available, it falls back to updating hosted-lead
-// QuotaContinuation state. Runs in the loop before syncHost.
+// handleUsageLimitAlert updates hosted-lead quota continuation state.
+// Runs in the loop before syncHost.
 func (c *conv) handleUsageLimitAlert(n wslive.Notice, manualOnly bool) {
-	if c.closed || c.hidden || c.isForeign() {
-		return
-	}
-	if c.tryStageQuotaSlotFailover(n, manualOnly) {
-		return
-	}
 	c.scheduleQuotaContinuationAfterAlert(n, manualOnly)
 }
 

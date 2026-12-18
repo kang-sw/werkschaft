@@ -1,7 +1,11 @@
 package wsrationale
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -9,10 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
-// scanCap bounds a full-history or pickaxe scan. A repository longer than this
-// reports truncation rather than paying an unbounded scan cost. v1 has no
-// cache; a downstream repository that measures above 2s is the follow-up
-// trigger.
+// scanTimeout bounds an individual rationale scan when the caller does not
+// already enforce a tighter deadline.
+var scanTimeout = 20 * time.Second
+
+// scanCap bounds Git scans, including OID selection for cached pathspecs.
+// Pathless cache hits use the source's own history window.
 var scanCap = 20000
 
 // commitSections are the two commit-body blocks whose bullets and paragraphs
@@ -35,29 +41,32 @@ const (
 )
 
 func logFormat() string {
-	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
 }
 
 type rawCommit struct {
-	hash    string
-	date    string
-	subject string
-	body    string
-	paths   []string
+	hash          string
+	date          string
+	committerUnix int64
+	subject       string
+	body          string
+	paths         []string
 }
 
 // scanCommits runs a bounded `git log` (optionally a pickaxe `-S` scan) and
 // parses the sentinel stream into raw commits, newest first. truncated is true
 // when history exceeds the scan cap.
 func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since string, pathspecs []string) (commits []rawCommit, truncated bool, err error) {
-	args := []string{
-		"log",
-		"--date=short",
-		"--diff-merges=first-parent",
-		"--name-only",
-		logFormat(),
-		"-n", strconv.Itoa(scanCap + 1),
+	args, err := scanLogArgs([]string{"log", "--date=short", "--diff-merges=first-parent", "--name-only", logFormat()}, pickaxe, since, pathspecs)
+	if err != nil {
+		return nil, false, err
 	}
+	return runCommitStream(ctx, runner, root, scanCap, args...)
+}
+
+// scanLogArgs keeps selection identical for full payloads and OIDs alone.
+func scanLogArgs(args []string, pickaxe, since string, pathspecs []string) ([]string, error) {
+	args = append(args, "-n", strconv.Itoa(scanCap+1))
 	// Both normal and pickaxe scans use the same seven-day cushion: git filters
 	// committer timestamps, while records expose author-local dates. This covers
 	// timezone offsets and minor date skew, not arbitrarily backdated commits.
@@ -67,7 +76,7 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 	if since != "" {
 		date, parseErr := time.Parse("2006-01-02", since)
 		if parseErr != nil {
-			return nil, false, parseErr
+			return nil, parseErr
 		}
 		args = append(args, "--since-as-filter="+date.AddDate(0, 0, -7).Format("2006-01-02"))
 	}
@@ -79,16 +88,65 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 		args = append(args, "--full-history", "--full-diff", "--")
 		args = append(args, pathspecs...)
 	}
+	return args, nil
+}
+
+// runCommitStream executes a sentinel-formatted git log command, streaming
+// records incrementally when runner implements wsgit.StreamRunner and falling
+// back to RunGit otherwise.
+func runCommitStream(ctx context.Context, runner wsgit.Runner, root string, cap int, args ...string) ([]rawCommit, bool, error) {
+	if sr, ok := runner.(wsgit.StreamRunner); ok {
+		var commits []rawCommit
+		var truncated bool
+		err := sr.StreamGit(ctx, root, func(rd io.Reader) error {
+			var parseErr error
+			commits, truncated, parseErr = parseCommitStreamReader(rd, cap)
+			return parseErr
+		}, args...)
+		if err != nil {
+			return nil, false, err
+		}
+		return commits, truncated, nil
+	}
 	out, err := runner.RunGit(ctx, root, args...)
 	if err != nil {
 		return nil, false, err
 	}
-	commits = parseCommitStream(out)
-	if len(commits) > scanCap {
-		commits = commits[:scanCap]
+	commits := parseCommitStream(out)
+	var truncated bool
+	if cap > 0 && len(commits) > cap {
+		commits = commits[:cap]
 		truncated = true
 	}
 	return commits, truncated, nil
+}
+
+// parseCommitStreamReader parses a sentinel-delimited `git log --name-only`
+// stream incrementally, stopping early with wsgit.ErrStopStream once more than
+// cap valid commits are seen.
+func parseCommitStreamReader(rd io.Reader, cap int) (commits []rawCommit, truncated bool, err error) {
+	br := bufio.NewReaderSize(rd, 64<<10)
+	for {
+		raw, readErr := br.ReadBytes('\x1e')
+		if readErr != nil && readErr != io.EOF {
+			return nil, false, readErr
+		}
+		if len(raw) > 0 {
+			if raw[len(raw)-1] == '\x1e' {
+				raw = raw[:len(raw)-1]
+			}
+			if c, ok := parseCommitChunk(string(raw)); ok {
+				if cap > 0 && len(commits) >= cap {
+					return commits, true, wsgit.ErrStopStream
+				}
+				commits = append(commits, c)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+	}
+	return commits, false, nil
 }
 
 // parseCommitStream parses a sentinel-delimited `git log --name-only` stream.
@@ -97,56 +155,124 @@ func parseCommitStream(out []byte) []rawCommit {
 	chunks := strings.Split(text, recSep)
 	commits := make([]rawCommit, 0, len(chunks))
 	for _, chunk := range chunks {
-		if strings.TrimSpace(chunk) == "" {
-			continue
+		if c, ok := parseCommitChunk(chunk); ok {
+			commits = append(commits, c)
 		}
-		header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
-		fields := strings.SplitN(header, fieldSep, 4)
-		if len(fields) < 4 {
-			continue
-		}
-		c := rawCommit{
-			hash:    strings.TrimSpace(fields[0]),
-			date:    strings.TrimSpace(fields[1]),
-			subject: strings.TrimSpace(fields[2]),
-			body:    fields[3],
-		}
-		if hasBodyEnd {
-			for _, line := range strings.Split(rest, "\n") {
-				line = strings.TrimSpace(line)
-				if line != "" {
-					c.paths = append(c.paths, line)
-				}
-			}
-		}
-		if c.hash == "" {
-			continue
-		}
-		commits = append(commits, c)
 	}
 	return commits
 }
 
+// parseCommitChunk parses one sentinel-delimited commit record chunk.
+func parseCommitChunk(chunk string) (rawCommit, bool) {
+	if strings.TrimSpace(chunk) == "" {
+		return rawCommit{}, false
+	}
+	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
+	fields := strings.SplitN(header, fieldSep, 5)
+	if len(fields) < 5 {
+		return rawCommit{}, false
+	}
+	c := rawCommit{
+		hash:    strings.TrimSpace(fields[0]),
+		date:    strings.TrimSpace(fields[1]),
+		subject: strings.TrimSpace(fields[3]),
+		body:    fields[4],
+	}
+	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
+	if c.hash == "" {
+		return rawCommit{}, false
+	}
+	if hasBodyEnd {
+		for _, line := range strings.Split(rest, "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" {
+				c.paths = append(c.paths, line)
+			}
+		}
+	}
+	return c, true
+}
+
 // commitRecords turns one raw commit into its rationale records. The commit's
-// stems (every ticket stem its whole body mentions) attach to each record.
+// stems (every ticket stem its whole body mentions) attach to each record in
+// canonical priority order (see prioritizeStems).
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
+	date := sourceDate(c.date)
+	if date == "" {
+		c.committerUnix = 0
+	}
 	stems := extractStems(c.body)
+	if len(stems) > 1 {
+		touched := map[string]bool{}
+		for _, p := range c.paths {
+			if stem := ticketDocStem(p); stem != "" {
+				touched[stem] = true
+			}
+		}
+		stems = prioritizeStems(stems, c.body, touched)
+	}
 	var records []Record
 	for _, sec := range commitSections {
 		for _, block := range collectSections(c.body, exactOrPrefixHeading(sec.heading), sec.prefix) {
 			for _, text := range splitRecords(block.lines) {
 				records = append(records, Record{
-					Kind:    "commit",
-					Hash:    c.hash,
-					Date:    c.date,
-					Subject: c.subject,
-					Text:    text,
-					Paths:   c.paths,
-					Stems:   stems,
+					Kind:          "commit",
+					Hash:          c.hash,
+					Date:          date,
+					committerUnix: c.committerUnix,
+					Subject:       c.subject,
+					Text:          text,
+					Paths:         c.paths,
+					Stems:         stems,
 				})
 			}
 		}
 	}
 	return records
+}
+
+func ticketDocStem(p string) string {
+	p = filepath.ToSlash(p)
+	if strings.HasPrefix(p, "ai-docs/tickets/") && strings.HasSuffix(p, ".md") {
+		return strings.TrimSuffix(path.Base(p), ".md")
+	}
+	return ""
+}
+
+// prioritizeStems orders a commit's stems for canonical primary-thread choice:
+// stems whose ticket document the commit touches (a path under
+// ai-docs/tickets/ named <stem>.md, the allPathsOwnTicketDoc test), then stems
+// in first-mention order inside `## Ticket Updates`, then the remaining
+// first-mention order. Touched-ticket-first keeps a related stem cited early
+// in `## AI Context` from capturing the record.
+func prioritizeStems(stems []string, body string, touched map[string]bool) []string {
+	mentioned := make(map[string]bool, len(stems))
+	for _, stem := range stems {
+		mentioned[stem] = true
+	}
+	placed := make(map[string]bool, len(stems))
+	out := make([]string, 0, len(stems))
+	place := func(stem string) {
+		if mentioned[stem] && !placed[stem] {
+			placed[stem] = true
+			out = append(out, stem)
+		}
+	}
+	for _, stem := range stems {
+		if touched[stem] {
+			place(stem)
+		}
+	}
+	if len(out) < len(stems) {
+		for _, sec := range collectSections(body, exactOrPrefixHeading("## Ticket Updates"), "## ") {
+			for _, stem := range extractStems(strings.Join(sec.lines, "\n")) {
+				place(stem)
+			}
+		}
+	}
+	for _, stem := range stems {
+		place(stem)
+	}
+	return out
 }

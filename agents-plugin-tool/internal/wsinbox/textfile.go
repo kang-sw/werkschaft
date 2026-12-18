@@ -65,13 +65,17 @@ type TextFilePart struct {
 	TextFile *TextFile
 }
 
-// TextBlockPart is a lossless segment produced by scanning <textref> and
-// <textfile> envelopes together in a single left-to-right pass so that neither
-// envelope's opaque body can ever be parsed as the other.
+// TextBlockPart holds the original bytes of one segment. Exactly one
+// pointer is set for an attachment, and all are nil for plain text.
 type TextBlockPart struct {
 	Text     string
 	TextRef  *TextRef
 	TextFile *TextFile
+	BinFile  *BinFile
+}
+
+func (p TextBlockPart) isAttachment() bool {
+	return p.TextRef != nil || p.TextFile != nil || p.BinFile != nil
 }
 
 // ValidTextAttachmentName reports whether name is a text attachment file name
@@ -444,32 +448,10 @@ func parseNonNegDigits(s string, pos int) (val, nextPos int, ok bool) {
 //
 //	<textfile id="#n" bytes="B" lines="L" preview="P"[ name="…"] path="…">…</textfile>
 func parseTextFileAt(text string) (TextFile, int, bool) {
-	if !strings.HasPrefix(text, textFileOpenPrefix) {
-		return TextFile{}, 0, false
-	}
-	pos := len(textFileOpenPrefix)
-	numStart := pos
-	for pos < len(text) && pos-numStart < 6 && text[pos] >= '0' && text[pos] <= '9' {
-		pos++
-	}
-	if pos == numStart || text[numStart] == '0' {
-		return TextFile{}, 0, false
-	}
-	num, err := strconv.Atoi(text[numStart:pos])
-	if err != nil || num < 1 || num > maxImageNum {
-		return TextFile{}, 0, false
-	}
-
-	const bytesAttr = `" bytes="`
-	if !strings.HasPrefix(text[pos:], bytesAttr) {
-		return TextFile{}, 0, false
-	}
-	pos += len(bytesAttr)
-	nBytes, next, ok := parseNonNegDigits(text, pos)
+	num, nBytes, pos, ok := parseAttachmentHeader(text, textFileOpenPrefix)
 	if !ok {
 		return TextFile{}, 0, false
 	}
-	pos = next
 
 	const linesAttr = `" lines="`
 	if !strings.HasPrefix(text[pos:], linesAttr) {
@@ -493,48 +475,8 @@ func parseTextFileAt(text string) (TextFile, int, bool) {
 	}
 	pos = next
 
-	var name string
-	const nameAttr = `" name="`
-	if strings.HasPrefix(text[pos:], nameAttr) {
-		pos += len(nameAttr)
-		nameStart := pos
-		for pos < len(text) && text[pos] != '"' {
-			c := text[pos]
-			if c < 0x20 || c == 0x7f || c == '<' || c == '>' || c == '&' || c == '/' || c == '\\' {
-				return TextFile{}, 0, false
-			}
-			pos++
-			if pos-nameStart > textFileMaxNameBytes {
-				return TextFile{}, 0, false
-			}
-		}
-		if pos >= len(text) || text[pos] != '"' || pos == nameStart {
-			return TextFile{}, 0, false
-		}
-		name = text[nameStart:pos]
-		if !utf8.ValidString(name) {
-			return TextFile{}, 0, false
-		}
-	}
-
-	const pathAttr = `" path="`
-	if !strings.HasPrefix(text[pos:], pathAttr) {
-		return TextFile{}, 0, false
-	}
-	pos += len(pathAttr)
-	pathStart := pos
-	for pos < len(text) && text[pos] != '"' {
-		c := text[pos]
-		if c == '<' || c == '>' || c == 0 || c == '\r' || c == '\n' {
-			return TextFile{}, 0, false
-		}
-		pos++
-	}
-	if pos >= len(text) || text[pos] != '"' || pos == pathStart {
-		return TextFile{}, 0, false
-	}
-	path := text[pathStart:pos]
-	if !strings.HasPrefix(text[pos:], `">`) {
+	name, path, pos, ok := parseFileAttrs(text, pos)
+	if !ok || !strings.HasPrefix(text[pos:], `">`) {
 		return TextFile{}, 0, false
 	}
 	bodyStart := pos + 2
@@ -555,76 +497,96 @@ func parseTextFileAt(text string) (TextFile, int, bool) {
 	}, bodyEnd + len(textFileClose), true
 }
 
-// ParseTextBlocks splits text losslessly in a single left-to-right pass into
-// plain segments, valid <textref> blocks, and valid <textfile> blocks. Because
-// both envelopes are scanned together, neither can ever be parsed from inside
-// the other's opaque body or preview.
+// parseFileAttrs reads the optional display name and required path shared
+// by <textfile> and <file>, leaving the closing quote for the caller.
+func parseFileAttrs(text string, pos int) (string, string, int, bool) {
+	var name string
+	const nameAttr = `" name="`
+	if strings.HasPrefix(text[pos:], nameAttr) {
+		pos += len(nameAttr)
+		nameStart := pos
+		for pos < len(text) && text[pos] != '"' {
+			c := text[pos]
+			if c < 0x20 || c == 0x7f || c == '<' || c == '>' || c == '&' || c == '/' || c == '\\' {
+				return "", "", 0, false
+			}
+			pos++
+			if pos-nameStart > textFileMaxNameBytes {
+				return "", "", 0, false
+			}
+		}
+		if pos >= len(text) || text[pos] != '"' || pos == nameStart {
+			return "", "", 0, false
+		}
+		name = text[nameStart:pos]
+		if !utf8.ValidString(name) {
+			return "", "", 0, false
+		}
+	}
+
+	const pathAttr = `" path="`
+	if !strings.HasPrefix(text[pos:], pathAttr) {
+		return "", "", 0, false
+	}
+	pos += len(pathAttr)
+	pathStart := pos
+	for pos < len(text) && text[pos] != '"' {
+		c := text[pos]
+		if c == '<' || c == '>' || c == 0 || c == '\r' || c == '\n' {
+			return "", "", 0, false
+		}
+		pos++
+	}
+	if pos >= len(text) || text[pos] != '"' || pos == pathStart {
+		return "", "", 0, false
+	}
+	return name, text[pathStart:pos], pos, true
+}
+
+func hasAttachmentPrefix(text string) bool {
+	return strings.Contains(text, textRefOpenPrefix) ||
+		strings.Contains(text, textFileOpenPrefix) ||
+		strings.Contains(text, binFileOpenPrefix)
+}
+
+// ParseTextBlocks scans all three attachment types together. Advance to the
+// next '<' once per candidate, skipping whole bodies and previews on success.
+// A failed candidate stays in the plain span until the next valid block.
 func ParseTextBlocks(text string) []TextBlockPart {
-	if text == "" {
-		return nil
-	}
-	hasRef := strings.Contains(text, textRefOpenPrefix)
-	hasFile := strings.Contains(text, textFileOpenPrefix)
-	if !hasRef && !hasFile {
-		return []TextBlockPart{{Text: text}}
-	}
 	var parts []TextBlockPart
-	appendPlain := func(s string) {
-		if s == "" {
-			return
-		}
-		if len(parts) > 0 && parts[len(parts)-1].TextRef == nil && parts[len(parts)-1].TextFile == nil {
-			parts[len(parts)-1].Text += s
-			return
-		}
-		parts = append(parts, TextBlockPart{Text: s})
-	}
-	pos := 0
 	plainStart := 0
-	for pos < len(text) {
-		refIdx := -1
-		if hasRef {
-			refIdx = strings.Index(text[pos:], textRefOpenPrefix)
-		}
-		fileIdx := -1
-		if hasFile {
-			fileIdx = strings.Index(text[pos:], textFileOpenPrefix)
-		}
-		if refIdx < 0 && fileIdx < 0 {
+	for pos := 0; pos < len(text); {
+		i := strings.IndexByte(text[pos:], '<')
+		if i < 0 {
 			break
 		}
-		tryFile := false
-		rel := refIdx
-		if fileIdx >= 0 && (refIdx < 0 || fileIdx < refIdx) {
-			rel = fileIdx
-			tryFile = true
-		}
-		tagStart := pos + rel
-		if tryFile {
-			tf, consumed, ok := parseTextFileAt(text[tagStart:])
-			if !ok {
-				pos = tagStart + 1
-				continue
-			}
-			appendPlain(text[plainStart:tagStart])
-			f := tf
-			parts = append(parts, TextBlockPart{Text: text[tagStart : tagStart+consumed], TextFile: &f})
-			pos = tagStart + consumed
-			plainStart = pos
+		start := pos + i
+		tail := text[start:]
+		var part TextBlockPart
+		// Allocate metadata only after a successful parse.
+		if r, n, ok := parseTextRefAt(tail); ok {
+			ref := r
+			part = TextBlockPart{Text: tail[:n], TextRef: &ref}
+		} else if f, n, ok := parseTextFileAt(tail); ok {
+			file := f
+			part = TextBlockPart{Text: tail[:n], TextFile: &file}
+		} else if f, n, ok := ParseBinFileAt(tail); ok {
+			bin := f
+			part = TextBlockPart{Text: tail[:n], BinFile: &bin}
 		} else {
-			ref, consumed, ok := parseTextRefAt(text[tagStart:])
-			if !ok {
-				pos = tagStart + 1
-				continue
-			}
-			appendPlain(text[plainStart:tagStart])
-			r := ref
-			parts = append(parts, TextBlockPart{Text: text[tagStart : tagStart+consumed], TextRef: &r})
-			pos = tagStart + consumed
-			plainStart = pos
+			pos = start + 1
+			continue
 		}
+		if start > plainStart {
+			parts = append(parts, TextBlockPart{Text: text[plainStart:start]})
+		}
+		parts = append(parts, part)
+		pos = start + len(part.Text)
+		plainStart = pos
 	}
-	appendPlain(text[plainStart:])
+	if plainStart < len(text) {
+		parts = append(parts, TextBlockPart{Text: text[plainStart:]})
+	}
 	return parts
 }
 
@@ -638,57 +600,64 @@ func ParseTextFiles(text string) []TextFilePart {
 	if !strings.Contains(text, textFileOpenPrefix) {
 		return []TextFilePart{{Text: text}}
 	}
-	blocks := ParseTextBlocks(text)
 	var parts []TextFilePart
-	appendPlain := func(s string) {
-		if s == "" {
-			return
-		}
-		if len(parts) > 0 && parts[len(parts)-1].TextFile == nil {
-			parts[len(parts)-1].Text += s
-			return
-		}
-		parts = append(parts, TextFilePart{Text: s})
-	}
-	for _, b := range blocks {
+	plainStart, pos := 0, 0
+	for _, b := range ParseTextBlocks(text) {
 		if b.TextFile != nil {
+			if pos > plainStart {
+				parts = append(parts, TextFilePart{Text: text[plainStart:pos]})
+			}
 			parts = append(parts, TextFilePart{Text: b.Text, TextFile: b.TextFile})
-		} else {
-			appendPlain(b.Text)
+			plainStart = pos + len(b.Text)
 		}
+		pos += len(b.Text)
+	}
+	if plainStart < len(text) {
+		parts = append(parts, TextFilePart{Text: text[plainStart:]})
 	}
 	return parts
 }
 
-// StripTextBlocks extracts all valid length-framed <textref> and <textfile>
-// blocks from text in one pass, returning the remaining prose with separator
-// blank lines around removed blocks tidied.
+// StripTextBlocks removes all attachment blocks for prose-only consumers
+// such as marker validation and excerpts. It returns only text metadata.
 func StripTextBlocks(text string) (string, []TextRef, []TextFile) {
-	return StripTextBlocksWhere(text, nil)
+	prose, refs, files, _ := StripAttachmentBlocksWhere(text, nil, nil)
+	return prose, refs, files
 }
 
-// StripTextBlocksWhere extracts all valid length-framed <textref> blocks and
-// every <textfile> block accepted by acceptFile (all when nil); rejected
-// <textfile> blocks remain verbatim in the returned prose.
+// StripTextBlocksWhere extracts inline refs and accepted text files, leaving
+// binary tags and rejected text files verbatim in the prose.
 func StripTextBlocksWhere(text string, acceptFile func(TextFile) bool) (string, []TextRef, []TextFile) {
-	if !strings.Contains(text, textRefOpenPrefix) && !strings.Contains(text, textFileOpenPrefix) {
-		return text, nil, nil
+	prose, refs, files, _ := StripAttachmentBlocksWhere(text, acceptFile, func(BinFile) bool { return false })
+	return prose, refs, files
+}
+
+// StripAttachmentBlocksWhere extracts inline refs and accepted files in
+// document order. A nil predicate accepts every file of that type. Rejected
+// tags remain literal, and only separators around removed blocks are tidied.
+func StripAttachmentBlocksWhere(text string, acceptText func(TextFile) bool, acceptBin func(BinFile) bool) (string, []TextRef, []TextFile, []BinFile) {
+	if !hasAttachmentPrefix(text) {
+		return text, nil, nil, nil
 	}
 	parts := ParseTextBlocks(text)
 	var refs []TextRef
 	var files []TextFile
+	var bins []BinFile
 	stripped := make([]bool, len(parts))
 	for i, p := range parts {
 		if p.TextRef != nil {
 			refs = append(refs, *p.TextRef)
 			stripped[i] = true
-		} else if p.TextFile != nil && (acceptFile == nil || acceptFile(*p.TextFile)) {
+		} else if p.TextFile != nil && (acceptText == nil || acceptText(*p.TextFile)) {
 			files = append(files, *p.TextFile)
+			stripped[i] = true
+		} else if p.BinFile != nil && (acceptBin == nil || acceptBin(*p.BinFile)) {
+			bins = append(bins, *p.BinFile)
 			stripped[i] = true
 		}
 	}
-	if len(refs) == 0 && len(files) == 0 {
-		return text, nil, nil
+	if len(refs) == 0 && len(files) == 0 && len(bins) == 0 {
+		return text, nil, nil, nil
 	}
 	var prose strings.Builder
 	hadStripped := false
@@ -718,7 +687,7 @@ func StripTextBlocksWhere(text string, acceptFile func(TextFile) bool) (string, 
 		prose.WriteString(seg)
 		hadStripped = false
 	}
-	return prose.String(), refs, files
+	return prose.String(), refs, files, bins
 }
 
 // StripTextFiles extracts all valid length-framed <textfile> blocks from text

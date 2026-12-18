@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestTopicHeaderHoverBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE")
-	}
+	wstestutil.RequirePlaywright(t)
 	st := &State{}
 	mustApply(t, st, topicXML("hover", "body"))
 	assets, err := PageAssets()
@@ -47,9 +46,7 @@ func TestTopicHeaderHoverBrowser(t *testing.T) {
 }
 
 func TestStandaloneTopicFoldBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE")
-	}
+	wstestutil.RequirePlaywright(t)
 	st := &State{}
 	mustApply(t, st, `<wb:topic name="plain"><wb:log>Plain body</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="badge"><wb:log>Badge body</wb:log><wb:state value="waiting"/></wb:topic>`)

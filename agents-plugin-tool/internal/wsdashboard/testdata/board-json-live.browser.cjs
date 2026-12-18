@@ -61,11 +61,138 @@ function transportProbe(kind) {
   window.WebSocket = Probe;
 }
 
+// Injected as source at the listener marker, so every name below resolves in the
+// dashboard bundle's own closure. Each wrapper observes one shipped function and
+// always delegates to it.
+function focusedHooks() {
+  const probe = window.__jsonTest;
+  const CARD_INDEX = '.card.policy[data-id], .arow[data-id], .ckrow[data-id]:not([data-assumed]), .ckrow[data-item]';
+
+  // Which events reach the retry listener, and which of them queue a retry.
+  probe.retryEvents = {};
+  const retry = boardJsonRetry;
+  boardJsonRetry = function (event) {
+    const key = event ? event.type : 'direct', before = boardJsonRetryPending;
+    const row = probe.retryEvents[key] || (probe.retryEvents[key] = {seen: 0, composed: [], owned: 0, queued: 0});
+    row.seen++;
+    // Only the browser's own composition events carry text; the shipped editor
+    // re-dispatches plain ones. Chromium marks its compositionend untrusted.
+    if (event instanceof CompositionEvent) row.composed.push(event.data);
+    if (event && boardJsonEditorTarget(event.target)) row.owned++;
+    const result = retry.apply(this, arguments);
+    if (!before && boardJsonRetryPending) row.queued++;
+    return result;
+  };
+  probe.boardQueued = 0;
+  const queue = queueRegionApply;
+  queueRegionApply = function (ev) {
+    if (ev && ev.name === 'board') probe.boardQueued++;
+    return queue.apply(this, arguments);
+  };
+
+  // One sweep is one resumed wbUpdateSyncSteps cursor; one slice is one resume.
+  let slice = null;
+  probe.resetSweeps = () => {
+    probe.sweeps = {started: 0, completed: 0, slices: 0, lookupSlices: 0, chips: 0, boardIndexes: 0, leakedPasses: 0};
+  };
+  probe.resetSweeps();
+  const hydrate = hydrateWbUpdateChip;
+  hydrateWbUpdateChip = function () {
+    if (slice) slice.chips++;
+    return hydrate.apply(this, arguments);
+  };
+  const syncSteps = wbUpdateSyncSteps;
+  wbUpdateSyncSteps = function (scope, hasTime) {
+    const steps = syncSteps(scope, hasTime), board = region('board');
+    let started = false;
+    return {
+      next() {
+        const stats = probe.sweeps, native = board.querySelectorAll;
+        if (!started) { started = true; stats.started++; }
+        slice = {chips: 0};
+        stats.slices++;
+        board.querySelectorAll = function (sel) {
+          if (sel.startsWith(CARD_INDEX)) stats.boardIndexes++;
+          return native.call(this, sel);
+        };
+        try {
+          const next = steps.next();
+          if (next.done) stats.completed++;
+          return next;
+        } finally {
+          delete board.querySelectorAll;
+          stats.chips += slice.chips;
+          if (slice.chips) stats.lookupSlices++;
+          if (wbUpdateQueryBoard().getPass()) stats.leakedPasses++;
+          slice = null;
+        }
+      },
+      return(value) { return steps.return(value); },
+      [Symbol.iterator]() { return this; },
+    };
+  };
+  probe.sweep = (scope, everyNth) => {
+    let checks = 0;
+    const steps = everyNth ? wbUpdateSyncSteps(scope, () => ++checks % everyNth !== 0) : wbUpdateSyncSteps(scope);
+    while (!steps.next().done);
+  };
+  probe.entriesRoot = () => entriesBox() || doc.body;
+  probe.search = () => boardStubSearch();
+  probe.stubs = () => {
+    const st = stubSt();
+    return {searches: st.searches, owed: st.chips,
+      idle: !st.settle && !st.drain && !st.tail && !st.reconcile && !st.load && !st.queue.length && !st.mount.length};
+  };
+
+  // Extra canonical topics ride on each real board input with fresh lazy
+  // accessors, so any read of an untouched topic is counted by name.
+  probe.extra = null;
+  probe.extraReads = [];
+  const receive = boardJsonReceive;
+  boardJsonReceive = function () {
+    const input = receive.apply(this, arguments);
+    if (!input || !probe.extra) return input;
+    for (const [name, topic] of Object.entries(probe.extra)) {
+      Object.defineProperty(input.topics, name, boardJsonLazyTopic(() => { probe.extraReads.push(name); return topic.html; }));
+      input.order.push(name);
+      input.hashes[name] = topic.hash;
+    }
+    boardJsonSlow = true; // the module does not know these topics: take the staged swap
+    return input;
+  };
+  probe.staging = () => {
+    const own = (topics, name) => Object.getOwnPropertyDescriptor(topics, name);
+    const canonical = boardLatest.html;
+    return {
+      shownHash: boardRendered.hashes.alpha, shownNode: topicSeen(boardRendered.topics.alpha),
+      shownIsValue: 'value' in own(boardRendered.topics, 'alpha'),
+      canonicalHash: canonical.hashes.alpha, canonicalNode: topicSeen(canonical.topics.alpha),
+      canonicalIsLazy: !!own(canonical.topics, 'alpha').get,
+      lazyExtras: Object.keys(probe.extra).filter(name => own(boardRendered.topics, name).get).length,
+    };
+  };
+
+  // Forced whole-board sent passes only; hydration's scoped calls are separate.
+  probe.sentRuns = [];
+  let run = null;
+  const sent = applySent, query = boardQ, item = boardItem;
+  applySent = function (force, scope) {
+    if (!force || scope) return sent.apply(this, arguments);
+    run = {selectors: [], itemLookups: 0};
+    probe.sentRuns.push(run);
+    try { return sent.apply(this, arguments); } finally { run = null; }
+  };
+  boardQ = function (sel) { if (run) run.selectors.push(sel); return query.apply(this, arguments); };
+  boardItem = function () { if (run) run.itemLookups++; return item.apply(this, arguments); };
+  probe.focused = true;
+}
+
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
     const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
     await context.addInitScript(transportProbe, transport);
+    const injections = [];
     // Expose closure state only in this fixture. Scheduling, patching and legacy
     // fallback remain the shipped implementations; wrappers only count calls.
     await context.route('**/s/**', async route => {
@@ -73,7 +200,9 @@ function transportProbe(kind) {
       const response = await route.fetch();
       let body = await response.text();
       const marker = '  doc.addEventListener("focusout", boardJsonRetry);';
-      if (body.includes(marker)) body = body.replace(marker, `
+      const found = body.split(marker).length - 1;
+      if (found) injections.push(found);
+      if (found) body = body.replace(marker, () => `
         window.__jsonTest = {
           state: () => ({pending:Object.keys(boardPending), retry:boardJsonRetryPending,
             queued:pendingRegions.has("board"), dirty:boardJsonReconcileDirty,
@@ -92,6 +221,7 @@ function transportProbe(kind) {
         syncWbUpdateItems = track("syncWbUpdateItems", syncWbUpdateItems);
         boardJsonApplied = track("boardJsonApplied", boardJsonApplied);
         queueRegionApply = track("queueRegionApply", queueRegionApply);
+        (${focusedHooks})();
       ` + marker);
       await route.fulfill({response, body});
     });
@@ -101,6 +231,10 @@ function transportProbe(kind) {
       await tab.goto(origin+'/s/boardsession');
       const host=tab.locator('iframe.sframe.on'); await host.waitFor({state:'visible'});
       return (await host.elementHandle()).contentFrame();
+    }
+    const update=async op=>{ const res=await fetch(controls+'?op='+op); assert.equal(res.status,204); };
+    async function drained(frame) {
+      await frame.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     }
     async function draft(page) {
       await page.locator('section.topic[data-topic="alpha"] iframe.doc-frame').first().waitFor({state:'attached'});
@@ -130,7 +264,263 @@ function transportProbe(kind) {
         window.__identity={section,card,input,option,frame:section.querySelector('iframe.doc-frame')};
       });
     }
+    // A renamed or duplicated listener line must fail here, not as a later
+    // timeout or as counters that silently never move.
+    async function assertInjected(frame) {
+      await frame.waitForFunction(()=>document.readyState==='complete');
+      assert(injections.length>0,'the retry listener marker is present in a served script');
+      assert(injections.every(n=>n===1),'each dashboard bundle carries the marker exactly once: '+injections);
+      assert.equal(await frame.evaluate(()=>window.__jsonTest?.focused),true,'instrumentation ran to completion');
+    }
+    // Opt-in visual evidence: BOARD_JSON_CAPTURE=1 with `go test -v` prints cropped
+    // JPEGs from the ws subtest as "WS_CAPTURE <name> data:image/jpeg;base64,...",
+    // one per line. No WS_ prefix: the package's TestMain unsets those.
+    const captures = process.env.BOARD_JSON_CAPTURE==='1' && transport==='ws';
+    let captured = 0;
+    // Protocol-driven composition paints a yellow span behind the light text.
+    const READABLE='.wsc-editor{color:#111!important}';
+    async function capture(tab, frame, name, selectors, {width=520, height=340, style}={}) {
+      if (!captures) return;
+      const host = await tab.locator('iframe.sframe.on').boundingBox();
+      const box = await frame.evaluate(list=>{
+        const rects=list.map(sel=>document.querySelector(sel)).filter(Boolean).map(el=>el.getBoundingClientRect()).filter(r=>r.width&&r.height);
+        if (!rects.length) return null;
+        const x=Math.max(0,Math.min(...rects.map(r=>r.left))-8), y=Math.max(0,Math.min(...rects.map(r=>r.top))-8);
+        return {x,y,width:Math.min(innerWidth,Math.max(...rects.map(r=>r.right))+8)-x,height:Math.min(innerHeight,Math.max(...rects.map(r=>r.bottom))+8)-y};
+      },selectors);
+      assert(box,'capture '+name+' has a visible region');
+      const image = await tab.screenshot({type:'jpeg',quality:40,scale:'css',style,
+        clip:{x:host.x+box.x,y:host.y+box.y,width:Math.min(box.width,width),height:Math.min(box.height,height)}});
+      const text = image.toString('base64');
+      captured += text.length;
+      console.log('WS_CAPTURE '+name+' data:image/jpeg;base64,'+text);
+      assert(captured<40*1024,'captures stay under 40 KiB encoded: '+captured);
+    }
+    const summary = {};
+    async function focusedBoardChecks() {
+      await update('reset');
+      const focusTab=await context.newPage();
+      focusTab.on('pageerror', e=>errors.push(e.message));
+      const batches=[];
+      await focusTab.route(/\/board\/topics\?/, async route=>{
+        const names=new URL(route.request().url()).searchParams.getAll('name');
+        batches.push(names);
+        await route.fulfill({json:{topics:names.map(name=>({name,hash:'h-'+name,
+          html:'<section class="topic" data-topic="'+name+'" data-th="h-'+name+'"><header class="tophead"><span class="tname">'+name+'</span></header><p>filled</p></section>'}))}});
+      });
+      const focus=await open(focusTab);
+      await assertInjected(focus);
+      await focus.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+      await drained(focus);
+      const cdp=await context.newCDPSession(focusTab);
+      // Native composition: Chromium itself raises the events.
+      async function compose(text, steps, during) {
+        for (const step of steps) await cdp.send('Input.imeSetComposition',{text:step,selectionStart:step.length,selectionEnd:step.length});
+        if (during) await during();
+        await cdp.send('Input.insertText',{text});
+      }
+      const retryState=()=>focus.evaluate(()=>({
+        events:structuredClone(window.__jsonTest.retryEvents), queued:window.__jsonTest.boardQueued,
+        retries:window.__wsBoardJsonStats.retries, pill:window.wbPill?.pending||0, pending:window.__jsonTest.state().pending,
+        shown:document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')}));
+      const row=(state,type)=>state.events[type]||{seen:0,composed:[],owned:0,queued:0};
+
+      // Item 5: an exposed append waits behind the pill, so the board has
+      // pending work for the whole of both compositions.
+      await update('append');
+      await focus.waitForFunction(()=>window.wbPill?.pending>0 && window.__jsonTest.state().pending.includes('alpha'));
+      await drained(focus);
+      // This session has no adapter, so its page renders no chat composer. Mount
+      // the template's composer markup outside the board with the shipped input.
+      const COMPOSER='#ctext + .wsc-editor';
+      await focus.evaluate(()=>{
+        if (document.getElementById('ctext')) throw new Error('the page now has its own composer: use it');
+        const box=document.createElement('div');
+        box.id='composer'; box.className='composer';
+        box.innerHTML='<div class="crow"><div class="cfield"><textarea id="ctext" rows="1"></textarea></div></div>';
+        document.getElementById('grid').append(box);
+        window.WsInput.attach(document.getElementById('ctext'),{managedKeydown:true,features:{markdown:true,capsules:true,autoGrow:true}});
+      });
+      await focus.locator(COMPOSER).focus();
+      const idleBoard=await retryState();
+      await compose('한글 입력',['ㅎ','하','한','한ㄱ','한그','한글','한글 이','한글 입','한글 입려','한글 입력'],
+        ()=>capture(focusTab,focus,'composer-composing',['#composer'],{style:READABLE}));
+      await focus.evaluate(()=>document.activeElement.blur());
+      await drained(focus);
+      const typed=await retryState();
+      assert(await focus.evaluate(sel=>{const el=document.querySelector(sel);return (el.value??el.textContent).includes('한글 입력');},COMPOSER),'the chat composer holds the composed text');
+      assert.deepEqual(row(typed,'compositionend').composed.slice(row(idleBoard,'compositionend').composed.length),['한글 입력'],'one native compositionend reached the listener');
+      assert(row(typed,'focusout').seen>row(idleBoard,'focusout').seen,'the composer blur reached the listener');
+      for (const type of ['compositionend','focusout']) assert.deepEqual([row(typed,type).owned,row(typed,type).queued],[row(idleBoard,type).owned,row(idleBoard,type).queued],'chat composer '+type+' is not board-owned and queues no retry');
+      assert.equal(typed.queued,idleBoard.queued,'chat composition queues no board apply');
+      assert.equal(typed.retries,idleBoard.retries,'chat composition runs no board retry');
+      assert.deepEqual([typed.shown,typed.pill,typed.pending],[idleBoard.shown,idleBoard.pill,idleBoard.pending],'pending edit is untouched');
+
+      // The same composition in the board's own popup editor retries once and
+      // still leaves the read-staged revision to the pill.
+      await focus.evaluate(()=>{
+        const card=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
+        card.querySelector('.note-toggle').click();
+        const input=window.BoardPopupComposer.shared().getEditorElement();
+        input.focus(); window.__boardEditor=input;
+      });
+      const beforeBoard=await retryState();
+      let uncommitted=null;
+      await compose('보드 메모',['ㅂ','보','보드','보드 메','보드 메모'],async()=>{
+        await drained(focus);
+        uncommitted=await retryState();
+        assert.equal(row(uncommitted,'compositionend').seen,row(beforeBoard,'compositionend').seen,'composition is still open');
+        await focus.evaluate(()=>window.BoardPopupComposer.shared().getElement().setAttribute('data-capture','popup'));
+        await capture(focusTab,focus,'composing-with-pending',['[data-capture="popup"]','.wb-oq-top .oq-updates'],{style:READABLE});
+      });
+      await focus.waitForFunction(n=>window.__wsBoardJsonStats.retries>n && !window.__jsonTest.state().retry,uncommitted.retries);
+      const noted=await retryState();
+      assert.deepEqual(row(noted,'compositionend').composed.slice(row(beforeBoard,'compositionend').composed.length),['보드 메모'],'one native board compositionend reached the listener');
+      // The commit's input event raises wb:note-change first, so compositionend
+      // joins the retry already pending. Ownership shows the target was accepted.
+      assert(row(noted,'compositionend').owned>row(uncommitted,'compositionend').owned,'the board editor owns its compositionend');
+      assert.equal(noted.retries-uncommitted.retries,1,'the commit runs one board retry');
+      assert.equal(await focus.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'보드 메모');
+      assert.deepEqual([noted.shown,noted.pending],[beforeBoard.shown,['alpha']],'a retry does not release read staging');
+      await focus.evaluate(()=>window.wbPill.apply());
+      await focus.waitForFunction(()=>{
+        const s=window.__jsonTest.state();
+        return !s.pending.length && !s.queued && !window.wbPill.pending &&
+          document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===s.th;
+      });
+      assert.deepEqual(await focus.evaluate(()=>[window.BoardPopupComposer.shared().getValue(),
+        window.BoardPopupComposer.shared().getEditorElement()===window.__boardEditor]),['보드 메모',true],'release keeps the board draft');
+      assert.notEqual(await focus.evaluate(()=>window.__jsonTest.state().th),noted.shown,'release shows the new revision');
+      await capture(focusTab,focus,'released-topic',['section.topic[data-topic="alpha"]'],{width:420,height:280});
+      await capture(focusTab,focus,'released-draft',['[data-capture="popup"]']);
+      await focus.evaluate(()=>{ window.BoardPopupComposer.shared().discard(); document.activeElement?.blur(); });
+      summary.ime={composer:{compositionend:row(typed,'compositionend').seen-row(idleBoard,'compositionend').seen,boardQueued:typed.queued-idleBoard.queued},
+        board:{compositionend:row(noted,'compositionend').seen-row(beforeBoard,'compositionend').seen,commitRetries:noted.retries-uncommitted.retries}};
+
+      // Item 5, staging: untouched topics stay unparsed through a held swap and
+      // the pill's forced swap, and the held override never reaches the canonical input.
+      const rows=[['card','9001'],['arow','9002'],['ckrow','9003'],['srow','9004'],['card','9001']];
+      // The row tag alternates by revision so a morph cannot reuse the old rows.
+      const extra=(rev,tag='div')=>Object.fromEntries(['untouched-1','untouched-2','untouched-3'].map((name,i)=>[name,{hash:rev+'-'+name,
+        html:'<section class="topic" data-topic="'+name+'" data-th="'+rev+'-'+name+'"><header class="tophead"><span class="tname">'+name+'</span></header>'+
+          (i?'':rows.map(([cls,id])=>'<'+tag+' class="'+cls+'" data-id="'+id+'"><div class="head"><span class="id">('+id+')</span><span class="title">'+cls+'</span></div></'+tag+'>').join(''))+'</section>'}]));
+      const shows=(rev)=>focus.waitForFunction(rev=>document.querySelector('section.topic[data-topic="untouched-3"]')?.getAttribute('data-th')===rev+'-untouched-3' && !window.__jsonTest.state().queued,rev);
+      const release=()=>focus.evaluate(()=>{ window.__jsonTest.slow(); window.wbPill.apply(); });
+      await focus.evaluate(topics=>{ window.__jsonTest.extra=topics; },extra('v1'));
+      await update('append');
+      await shows('v1');
+      await release();
+      await focus.waitForFunction(()=>!window.__jsonTest.state().pending.length);
+      const stagedFrom=await focus.evaluate(()=>{
+        window.__untouched=[...document.querySelectorAll('section.topic[data-topic^="untouched-"]')];
+        window.__jsonTest.extraReads.length=0;
+        return {deltas:window.__wsBoardJsonStats.deltas,th:window.__jsonTest.state().th};
+      });
+      await update('append');
+      await focus.waitForFunction(n=>window.__wsBoardJsonStats.deltas>n && window.wbPill.pending>0 && !window.__jsonTest.state().queued,stagedFrom.deltas);
+      const held=await focus.evaluate(()=>({reads:window.__jsonTest.extraReads.slice(),...window.__jsonTest.staging()}));
+      assert.deepEqual(held.reads,[],'staging and its full morph parse no untouched topic');
+      assert.equal(held.lazyExtras,3,'staged untouched topics keep their accessors');
+      assert.deepEqual([held.shownHash,held.shownNode,held.shownIsValue],[stagedFrom.th,stagedFrom.th,true],'the held override carries the displayed hash');
+      assert.equal(held.canonicalNode,held.canonicalHash,'the canonical input keeps the incoming revision');
+      assert.equal(held.canonicalIsLazy,true);
+      assert.notEqual(held.canonicalHash,held.shownHash);
+      await release();
+      await focus.waitForFunction(th=>!window.__jsonTest.state().pending.length && document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===th,held.canonicalHash);
+      const released=await focus.evaluate(()=>({reads:window.__jsonTest.extraReads.slice(),
+        same:window.__untouched.every((el,i)=>el===document.querySelectorAll('section.topic[data-topic^="untouched-"]')[i])}));
+      assert.deepEqual(released,{reads:[],same:true},'pill release parses no untouched topic and keeps its nodes');
+      summary.staging={untouchedTopics:3,heldReads:held.reads.length,releaseReads:released.reads.length};
+
+      // Item 6: replace every marked row, then count the forced pass that marks it again.
+      const ITEMS='.card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]';
+      const policy=await focus.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"] .card.policy').getAttribute('data-id'));
+      const forced=async(rev,tag,records)=>{
+        await focus.evaluate(({topics,records})=>{
+          let box=document.getElementById('fixture-sent');
+          if (!box) { box=document.createElement('div'); box.id='fixture-sent'; box.className='sentdata'; box.hidden=true; document.body.append(box); }
+          box.replaceChildren(...records.map(([id,state])=>{ const n=document.createElement('i'); n.dataset.id=id; n.dataset.state=state; n.dataset.answer='a'; return n; }));
+          window.__oldRows=[...document.querySelectorAll('section.topic[data-topic="untouched-1"] [data-id]')];
+          window.__jsonTest.extra=topics; window.__jsonTest.sentRuns.length=0;
+        },{topics:extra(rev,tag),records});
+        await update('append');
+        await shows(rev);
+        await release();
+        await focus.waitForFunction(()=>!window.__jsonTest.state().pending.length);
+        return focus.evaluate(()=>({runs:window.__jsonTest.sentRuns,
+          replaced:window.__oldRows.every(el=>!el.isConnected),
+          rows:[...document.querySelectorAll('section.topic[data-topic="untouched-1"] [data-id]')].map(el=>[el.classList[0],el.dataset.id,
+            el.classList.contains('sent-sent')?'sent':el.classList.contains('sent-held')?'held':'',el.querySelectorAll('.sentmark').length]),
+          policy:document.querySelectorAll('section.topic[data-topic="alpha"] .card.policy .sentmark').length}));
+      };
+      const singlePass=(result,label)=>{
+        assert(result.runs.length>0,label+' ran a forced sent pass');
+        for (const run of result.runs) {
+          assert.equal(run.selectors.filter(sel=>sel===ITEMS).length,1,label+' indexes the items once');
+          assert(!run.selectors.some(sel=>/data-id="/.test(sel)),label+' makes no per-ID board query');
+          assert.equal(run.itemLookups,0,label+' makes no per-ID item lookup');
+        }
+      };
+      const marked=await forced('v2','article',[[policy,'sent'],['9001','sent'],['9002','held'],['9003','sent'],['9004','sent']]);
+      singlePass(marked,'marking swap');
+      assert.equal(marked.replaced,true,'the swap replaced the marked rows');
+      assert.deepEqual(marked.rows,[['card','9001','sent',1],['arow','9002','held',1],['ckrow','9003','sent',1],['srow','9004','sent',1],['card','9001','',0]],'all four classes are marked, first match only');
+      assert.equal(marked.policy,1,'the real card is marked');
+      await focus.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"] .card.policy').scrollIntoView({block:'center'}));
+      await drained(focus);
+      await capture(focusTab,focus,'sent-marks-after-forced-swap',['section.topic[data-topic="alpha"] .card.policy']);
+      const again=await forced('v3','div',[[policy,'sent'],['9001','sent'],['9003','held']]);
+      singlePass(again,'repeated swap');
+      assert.equal(again.replaced,true);
+      assert.deepEqual(again.rows,[['card','9001','sent',1],['arow','9002','',0],['ckrow','9003','held',1],['srow','9004','',0],['card','9001','',0]],'replacement reapplies current marks and clears removed ones');
+      const sentRuns=[...marked.runs,...again.runs];
+      summary.sent={ids:5,forcedRuns:sentRuns.length,itemIndexes:sentRuns.reduce((n,run)=>n+run.selectors.filter(sel=>sel===ITEMS).length,0),
+        perIdLookups:sentRuns.reduce((n,run)=>n+run.itemLookups,0)};
+
+      // Item 4: 24 chips in three groups, first as one unbounded slice, then cut
+      // after every eighth budget check.
+      const sweeps=await focus.evaluate(()=>{
+        const probe=window.__jsonTest, host=document.createElement('div');
+        host.id='fixture-chips';
+        host.innerHTML=[0,1,2].map(g=>'<div class="wbupdate-items">'+Array.from({length:8},(_,i)=>'<span class="wbupdate-item-id">('+(g*8+i+1)+')</span>').join('')+'</div>').join('');
+        probe.entriesRoot().append(host);
+        const out={};
+        for (const [name,every] of [['unbounded',0],['sliced',8]]) { probe.resetSweeps(); probe.sweep(host,every); out[name]={...probe.sweeps}; }
+        return out;
+      });
+      assert.deepEqual(sweeps.unbounded,{started:1,completed:1,slices:1,lookupSlices:1,chips:24,boardIndexes:1,leakedPasses:0},'an unbounded sweep indexes the board once for 24 chips');
+      assert.deepEqual(sweeps.sliced,{started:1,completed:1,slices:4,lookupSlices:4,chips:24,boardIndexes:4,leakedPasses:0},'a sliced sweep indexes once per slice and releases before each yield');
+
+      // Three or more stub batches under one search owe a single final sweep,
+      // which ordinary settlement runs only after the search has resolved.
+      const names=Array.from({length:36},(_,i)=>'bulk-'+i);
+      batches.length=0;
+      const searched=await focus.evaluate(async names=>{
+        const probe=window.__jsonTest, board=document.getElementById('r-board');
+        const anchor=board.querySelector('section.topic[data-topic="untouched-3"]');
+        anchor.insertAdjacentHTML('afterend',names.map(name=>'<section class="topic" data-topic="'+name+'" data-th="h-'+name+'" data-wb-virtual data-wb-stub><header class="tophead"><span class="tname">'+name+'</span></header></section>').join(''));
+        probe.resetSweeps();
+        const filled=await probe.search();
+        return {filled,left:board.querySelectorAll('[data-wb-stub]').length,atResolve:{...probe.sweeps},stubs:probe.stubs()};
+      },names);
+      assert(batches.length>=3,'the search needed several batches: '+batches.length);
+      assert.deepEqual([...new Set(batches.flat())].sort(),names.slice().sort());
+      assert.equal(searched.left,0,'the search filled every stub');
+      assert.deepEqual([searched.atResolve.started,searched.stubs.searches,searched.stubs.owed],[0,0,true],'batches leave one sweep owed at resolution');
+      await focus.waitForFunction(()=>window.__jsonTest.sweeps.completed>0 && window.__jsonTest.stubs().idle);
+      await drained(focus);
+      const settled=await focus.evaluate(()=>({sweeps:{...window.__jsonTest.sweeps},stubs:window.__jsonTest.stubs()}));
+      assert.deepEqual([settled.sweeps.started,settled.sweeps.completed,settled.stubs.owed],[1,1,false],'one final sweep follows the search');
+      assert(settled.sweeps.chips>=24,'the final sweep reaches every fixture chip');
+      assert.equal(settled.sweeps.boardIndexes,settled.sweeps.lookupSlices,'the final sweep indexes once per lookup slice');
+      assert.equal(settled.sweeps.leakedPasses,0);
+      summary.chips={unbounded:sweeps.unbounded,sliced:sweeps.sliced,search:{batches:batches.length,sweepsAtResolve:searched.atResolve.started,final:settled.sweeps}};
+      await focusTab.close();
+      if (captures) summary.captureBytes=captured;
+      console.log('focused '+JSON.stringify(summary));
+    }
     const page=await open(tab);
+    await assertInjected(page);
     await page.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
     // Establish the initial adopted apply, then deliver idle edit events in one
     // task. Two frame boundaries drain the region scheduler deterministically.
@@ -143,10 +533,6 @@ function transportProbe(kind) {
       return [before,[stats.retries,stats.patched,stats.mutations]];
     });
     assert.deepEqual(idle[0],idle[1],'idle IME/blur/note events perform no board pass');
-    const update=async op=>{ const res=await fetch(controls+'?op='+op); assert.equal(res.status,204); };
-    async function drained(frame) {
-      await frame.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    }
     // Two independent deferrals, then a slow/legacy retry, with no new server
     // message after protection ends. Each cycle must return to a truly idle queue.
     for (const protection of ['ime', 'field', 'fallback']) {
@@ -338,6 +724,8 @@ function transportProbe(kind) {
     await deletion.locator('.wb-csr-conflict-dismiss').click();
     await deletion.waitForFunction(()=>!document.getElementById(window.__identity.card.id));
     await deletionTab.close();
+
+    await focusedBoardChecks();
 
     await update('reset');
     const old=await context.newPage(); await old.addInitScript(()=>localStorage.setItem('ws.boardJson','0'));

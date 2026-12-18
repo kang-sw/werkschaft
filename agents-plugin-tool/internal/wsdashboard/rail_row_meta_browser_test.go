@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestRailRowMetaBrowser drives a rail row's badges and meta line in
@@ -42,9 +43,7 @@ func testRailRowMetaBrowser(t *testing.T, focusOnly bool) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_RAIL_ROW_META_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_RAIL_ROW_META_SHOTS must be absolute")

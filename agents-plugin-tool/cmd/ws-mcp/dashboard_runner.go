@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -102,7 +103,12 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		mail.WithRemote(companion.remote, companion.remote)
 		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
 	}
+	var boardRouter wsagent.BoardRouter
+	if boards != nil {
+		boardRouter = boards
+	}
 	runner = wsagent.NewRunner(wsagent.Options{
+		BoardRouter: boardRouter,
 		HarnessInstructions: func(backend, model string) (wsagent.HarnessInstructionParts, error) {
 			value, err := wsconfig.GlobalHarnessInstructions(wsconfig.Options{}, backend)
 			harness, exactModel := value.Effective(model)
@@ -225,13 +231,25 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
 		OnLeadIdle:              composeMeetingIdle(alarms.onLeadIdle, meetings.onLeadIdle),
 		OnLeadClosed:            composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed),
-		Report:                  mcp.AgentTurnReporter(logw),
+		ChildMail:               mcp.PostChildMail,
+		ChildMailStore:          (wsmailbox.Paths{}).Store,
+		// Share admission with all of the daemon's hosted MCP connections.
+		ReserveWhiteboardSidecarChange: boards.ReserveWhiteboardSidecarChange,
 		// A worker supervisor alert for an external lead is mail of its own,
 		// never a turn report.
 		SupervisorAlert: mcp.SupervisorAlertPoster(logw),
 		// A spawned child's turn report names the pooled worktrees it
 		// acquired and still holds, from memory when it holds none.
 		WorktreeNudge: mcp.ChildWorktreeNudge,
+		// Cross-workspace Clone/Move inspects and copies external session
+		// stores (boards, attachments, agenda, mailbox queue, worktree leases).
+		SessionMigration: mcp.NewSessionMigrationStores(mcp.SessionMigrationStoresOptions{
+			DashboardDir:   dir,
+			Boards:         boards,
+			Mailbox:        mail,
+			SessionRecords: companion.sessionRecords,
+			Log:            logw,
+		}),
 		// agent.spawn routes role tiers through the packaged playbook
 		// roles' agent.tier_routing graph.
 		TierRoles: mcp.PackagedTierRoles,

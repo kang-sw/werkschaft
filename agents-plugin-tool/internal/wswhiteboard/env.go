@@ -13,6 +13,10 @@ type Env struct {
 	// ResolvePanelSource authorizes a source and reserves it until release.
 	// Nil keeps SourceRoot containment. Release must be non-nil on success.
 	ResolvePanelSource func(string) (root, path string, release func(), err error)
+	// ResolveChartSource reserves a local JSON source for one chart read.
+	// Only charts may use the caller's scratchpad. Nil confines reads to
+	// SourceRoot. A successful reservation always returns a release function.
+	ResolveChartSource func(string) (root, path string, release func(), err error)
 	// StatusAuthor, when non-empty, makes the call a sub-lead's status-only
 	// write (status.go): only wb:log and new wb:panel commands inside an
 	// existing open topic are accepted, and each log line and panel recap

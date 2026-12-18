@@ -16,13 +16,15 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Agent writes use a subprocess pipe, never an endpoint shipped by the daemon.
 func TestCompanionRigStudioCoauthorBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for real browser acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

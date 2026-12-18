@@ -15,11 +15,13 @@ import (
 )
 
 func TestServeStdioConfigShow(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	show := func(id int, args map[string]any) string {
 		t.Helper()
@@ -61,13 +63,16 @@ func TestServeStdioConfigShow(t *testing.T) {
 }
 
 func TestServeStdioConfigAgentsTier(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	var out bytes.Buffer
-	if err := serveStdioWithSession(t, NewServer(root, "test"), root,
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
+	if err := serveStdioWithSession(t, s, root,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"small","model":"claude-sonnet-4"}}}}`+"\n",
 		&out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
@@ -81,11 +86,13 @@ func TestServeStdioConfigAgentsTier(t *testing.T) {
 }
 
 func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260513-feat-harness-local-agent-tier-config")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude Code","version":"test"}}}`
 	if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
@@ -121,11 +128,13 @@ func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
 }
 
 func TestServeStdioConfigAgentsTierRefusesWritesToDetectedPi(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260513-feat-harness-local-agent-tier-config")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"ws-pi-bridge","version":"test"}}}`
 	if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
@@ -154,13 +163,15 @@ type resolveAgentTierResponse struct {
 }
 
 func TestServeStdioConfigResolveAgentRedirectsDetectedPiToWerk(t *testing.T) {
+	t.Parallel()
 	for _, tier := range []string{"small", "medium", "large", "xlarge"} {
 		t.Run(tier, func(t *testing.T) {
 			useLeadProfile(t)
 			root := initTicketRepo(t, "260905-feat-ws-pi-harness-config-layer")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+			t.Cleanup(server.Close)
 			var out bytes.Buffer
 			initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"ws-pi-bridge","version":"test"}}}`
 			if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
@@ -198,11 +209,13 @@ func TestServeStdioConfigResolveAgentRedirectsDetectedPiToWerk(t *testing.T) {
 }
 
 func TestServeStdioConfigResolveAgentRefusesAnUnsetRetiredPiTier(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260905-feat-ws-pi-harness-config-layer")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"ws-pi-bridge","version":"test"}}}`
 	if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
@@ -227,11 +240,13 @@ func TestServeStdioConfigResolveAgentRefusesAnUnsetRetiredPiTier(t *testing.T) {
 // s.currentHarness() (empty), which resolveAliasMapping/aliasResolutionKeys
 // degrade to the same "default" bucket.
 func TestServeStdioConfigResolveAgentNoDetectedHarnessFallsBackToDefault(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260905-feat-ws-pi-harness-config-layer")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	resolveInput := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"medium","format":"json"}}}`
 	if err := server.ServeStdio(context.Background(), strings.NewReader(resolveInput), &out); err != nil {
@@ -254,12 +269,13 @@ func TestServeStdioConfigResolveAgentNoDetectedHarnessFallsBackToDefault(t *test
 // Codex model/effort pair through config.resolve_agent when no harness is
 // detected, including the answering default bucket.
 func TestServeStdioConfigResolveAgentUsesDefaultCodexTierTable(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260923-feat-agent-tier-arbitrary-effort-and-codex-defaults")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	for i, tc := range []struct {
 		tier, model, effort string
 	}{
@@ -290,11 +306,13 @@ func TestServeStdioConfigResolveAgentUsesDefaultCodexTierTable(t *testing.T) {
 // and the caller passes harness:"claude" explicitly, so the answer must come
 // from the Claude bucket, not the detected codex one.
 func TestServeStdioConfigResolveAgentExplicitHarnessOverridesDetected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260905-feat-ws-pi-harness-config-layer")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-cli","version":"test"}}}`
 	if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
@@ -334,11 +352,13 @@ func TestServeStdioConfigResolveAgentExplicitHarnessOverridesDetected(t *testing
 // TestServeStdioConfigResolveAgentRejectsUnknownTier covers the ticket's
 // "unknown tier rejected" case at the MCP dispatch layer.
 func TestServeStdioConfigResolveAgentRejectsUnknownTier(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260905-feat-ws-pi-harness-config-layer")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	var out bytes.Buffer
 	resolveInput := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"bogus"}}}`
 	if err := server.ServeStdio(context.Background(), strings.NewReader(resolveInput), &out); err != nil {
@@ -364,6 +384,7 @@ func TestServeStdioConfigResolveAgentRejectsUnknownTier(t *testing.T) {
 // keeps working, matching wsconfig's and the CLI's case-insensitive
 // behavior.
 func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		harness   string
@@ -379,9 +400,10 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			useLeadProfile(t)
 			root := initTicketRepo(t, "260513-feat-harness-local-agent-tier-config")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+			t.Cleanup(server.Close)
 			var out bytes.Buffer
 			uniqueModel := "case-test-model-" + tc.bucketKey
 			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":%q,"value":{"tier":"medium","backend":%q,"model":%q}}}}`, tc.harness, tc.backend, uniqueModel)
@@ -403,12 +425,13 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 }
 
 func TestServeStdioConfigAgentsTierScopesWriteAndResolve(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260921-feat-config-tune-agents-tier-global-scope")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	inputs := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","scope":"global","harness":"claude","value":{"tier":"medium","backend":"claude","model":"global-claude","effort":"low"}}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","scope":"project","harness":"agy","value":{"tier":"medium","backend":"agy","model":"project-agy","effort":"high"}}}}`,
@@ -457,6 +480,7 @@ func TestServeStdioConfigAgentsTierScopesWriteAndResolve(t *testing.T) {
 // (see wsconfig TestResolveAgentLegacyTierSynonyms). The surviving CLI path
 // still does. So config.tune must too.
 func TestServeStdioConfigAgentsTierAcceptsTierSynonyms(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		tier         string
@@ -472,9 +496,10 @@ func TestServeStdioConfigAgentsTierAcceptsTierSynonyms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			useLeadProfile(t)
 			root := initTicketRepo(t, "260513-feat-harness-local-agent-tier-config")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+			t.Cleanup(server.Close)
 			var out bytes.Buffer
 			model := "model-" + tc.canonicalKey
 			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":"claude","value":{"tier":%q,"model":%q}}}}`, tc.tier, model)
@@ -497,6 +522,8 @@ func TestServeStdioConfigAgentsTierAcceptsTierSynonyms(t *testing.T) {
 }
 
 func TestFormatConfigViewQuotesControlCharactersInEffort(t *testing.T) {
+	t.Parallel()
+
 	view := wsconfig.View{Config: wsconfig.Config{Agents: wsconfig.AgentsConfig{
 		ModelAliases: map[string]map[string]wsconfig.AgentTier{
 			"medium": {"codex": {Backend: "codex", Model: "model", Effort: "max\n  forged: value"}},
@@ -522,6 +549,7 @@ func TestServeStdioConfigAgentsTierRoundTripsArbitraryEffortLabels(t *testing.T)
 	useResourceFixture(t, rsrcRoot)
 
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	server.observeHarness("test", "codex")
 	leadKey, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	const model = "mcp-arbitrary-effort-model"
@@ -659,12 +687,14 @@ func TestServeStdioConfigAgentsTierRoundTripsArbitraryEffortLabels(t *testing.T)
 }
 
 func TestServeStdioConfigAgentsTierOmittedEffortClearsExistingEffort(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260513-feat-agent-tier-effort-config")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	var out bytes.Buffer
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	inputs := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":"codex","value":{"tier":"medium","model":"gpt-5.5","effort":"medium"}}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":"codex","value":{"tier":"medium","model":"gpt-5.4"}}}}`,
@@ -687,16 +717,17 @@ func TestServeStdioConfigAgentsTierOmittedEffortClearsExistingEffort(t *testing.
 }
 
 func TestServeStdioInitializeDetectsClaudeHarnessForAgentAlias(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260508-feat-claude-harness")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude Code","version":"test"}}}`
 	resolveInput := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"medium","format":"json"}}}`
 
 	var out bytes.Buffer
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
 		t.Fatalf("ServeStdio initialize returned error: %v", err)
 	}
@@ -715,15 +746,16 @@ func TestServeStdioInitializeDetectsClaudeHarnessForAgentAlias(t *testing.T) {
 }
 
 func TestServeStdioCodexMetadataDetectsHarnessForAgentAlias(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260508-feat-codex-harness")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 
 	setupInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_tree","arguments":{"root":%q},"_meta":{"x-codex-turn-metadata":{"workspaces":{%q:{}}}}}}`, root, root)
 	resolveInput := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"medium","format":"json"}}}`
 	var out bytes.Buffer
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	if err := serveStdioWithSession(t, server, root, setupInput, &out); err != nil {
 		t.Fatalf("ServeStdio setup returned error: %v", err)
 	}
@@ -753,6 +785,8 @@ func TestServeStdioCodexMetadataDetectsHarnessForAgentAlias(t *testing.T) {
 // test in this suite stays green, since none of them plant a decoy
 // substring alongside the Pi clientInfo name.
 func TestDetectHarnessFromInitializeParamsPrecedence(t *testing.T) {
+	t.Parallel()
+
 	raw := json.RawMessage(`{
 		"clientInfo": {"name": "ws-pi-bridge", "version": "codex-compat-1.0-claude-shim"},
 		"capabilities": {"note": "this client emulates codex and claude tooling"}
@@ -775,6 +809,7 @@ func TestDetectHarnessFromInitializeParamsPrecedence(t *testing.T) {
 	registrations := descriptorRegistrations()
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Harness: wsagent.BackendAgy,
 		AgentBackends: wsagent.NewRunner(wsagent.Options{Backends: registrations})})
+	t.Cleanup(s.Close)
 	if got := s.currentHarness(); got != wsagent.BackendAgy {
 		t.Fatalf("registered hello harness = %q, want agy", got)
 	}

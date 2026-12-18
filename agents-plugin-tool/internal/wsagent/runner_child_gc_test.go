@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 func sessionGCFixture(t *testing.T, width int) *Runner {
@@ -168,6 +170,150 @@ func TestSessionGCInvalidation(t *testing.T) {
 				}
 			} else if proof != nil {
 				t.Fatal("expected preparation veto")
+			}
+		})
+	}
+}
+
+func sessionGCGroupFixture(t *testing.T) (*Runner, string, string) {
+	t.Helper()
+	r := NewRunner(Options{Dir: t.TempDir()})
+	parent := safeStopParent("grppar0001", false)
+	r.loadClosed(Record{ReplyID: "grppar0001", ClosedAt: "2026-01-01T00:00:00Z"})
+	r.loadClosed(Record{ReplyID: "grpchld001", Parent: &parent, ClosedAt: "2026-01-01T00:00:00Z"})
+	r.loadClosed(Record{ReplyID: "grpchld002", Parent: &parent, HandedOffAt: "2026-01-01T00:00:00Z"})
+	return r, "grpchld001", "grpchld002"
+}
+
+func TestSessionGCGroupPlanner(t *testing.T) {
+	ctx := context.Background()
+	t.Run("nil-and-empty", func(t *testing.T) {
+		r, _, _ := sessionGCGroupFixture(t)
+		if r.PrepareChildGCGroup(ctx, nil) != nil || r.PrepareChildGCGroup(ctx, []string{}) != nil || r.PrepareChildGCGroup(ctx, []string{""}) != nil {
+			t.Fatal("empty group produced proof")
+		}
+	})
+	t.Run("rejects-lead", func(t *testing.T) {
+		r, child, _ := sessionGCGroupFixture(t)
+		r.loadClosed(Record{ReplyID: "grplead001", Lead: true, ClosedAt: "2026-01-01T00:00:00Z"})
+		if r.PrepareChildGCGroup(ctx, []string{"grplead001"}) != nil {
+			t.Fatal("lead accepted")
+		}
+		if r.PrepareChildGCGroup(ctx, []string{child, "grplead001"}) != nil {
+			t.Fatal("mixed lead group accepted")
+		}
+	})
+	t.Run("accepts-dedup-and-cleans-once", func(t *testing.T) {
+		r, first, second := sessionGCGroupFixture(t)
+		store, snap := openCutoverTestMeta(t, r.opts.Dir)
+		r.SetMeta(store, snap)
+		t.Cleanup(r.Close)
+		r.mu.Lock()
+		rec, _ := r.closedRecordLocked(first)
+		rec.Backend, rec.WebResearchOnly = "werk", true
+		r.closed[first] = rec
+		r.mu.Unlock()
+		scratch, err := PrepareWebResearchScratchDir(r.opts.Dir, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.mu.Lock()
+		rec, _ = r.closedRecordLocked(first)
+		rec.Cwd = scratch
+		r.closed[first] = rec
+		r.mu.Unlock()
+		for _, id := range []string{first, second} {
+			if err := store.PutRecord(ctx, id, "", []byte(`{"reply_id":"`+id+`"}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: first, Backend: "werk", JSON: []byte(`{"reply_id":"grpchld001"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		proof := r.PrepareChildGCGroup(ctx, []string{first, "", first, second})
+		if proof == nil {
+			t.Fatal("valid child group rejected")
+		}
+		detaches := 0
+		finish := proof(func() bool {
+			detaches++
+			return true
+		})
+		if finish == nil || detaches != 1 {
+			t.Fatalf("commit finish=%v detaches=%d", finish != nil, detaches)
+		}
+		r.mu.Lock()
+		for _, id := range []string{first, second} {
+			if _, ok := r.closedRecordLocked(id); ok {
+				t.Fatalf("%s retained in runner", id)
+			}
+		}
+		r.mu.Unlock()
+		if proof(func() bool { t.Fatal("reused proof"); return true }) != nil {
+			t.Fatal("reused group proof")
+		}
+		finish()
+		if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+			t.Fatalf("scratch survived finish: %v", err)
+		}
+		for _, id := range []string{first, second} {
+			if _, found, err := store.Record(ctx, id); err != nil || found {
+				t.Fatalf("meta record %s survived finish: found=%v err=%v", id, found, err)
+			}
+		}
+		if _, found, err := store.DurableAgentRecord(ctx, first); err != nil || found {
+			t.Fatalf("durable record survived finish: found=%v err=%v", found, err)
+		}
+	})
+	t.Run("detach-false-retains-and-consumes", func(t *testing.T) {
+		r, child, _ := sessionGCGroupFixture(t)
+		proof := r.PrepareChildGCGroup(ctx, []string{child})
+		if proof == nil {
+			t.Fatal("no proof")
+		}
+		if proof(func() bool { return false }) != nil {
+			t.Fatal("failed detach committed")
+		}
+		r.mu.Lock()
+		_, retained := r.closedRecordLocked(child)
+		r.mu.Unlock()
+		if !retained {
+			t.Fatal("failed detach removed child")
+		}
+		if proof(func() bool { t.Fatal("consumed proof retried detach"); return true }) != nil {
+			t.Fatal("failed proof was reusable")
+		}
+	})
+	for _, mode := range []string{"descendant-edge", "childGCRev", "cancel"} {
+		t.Run("invalidates/"+mode, func(t *testing.T) {
+			r, child, _ := sessionGCGroupFixture(t)
+			groupCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			proof := r.PrepareChildGCGroup(groupCtx, []string{child})
+			if proof == nil {
+				t.Fatal("no proof")
+			}
+			switch mode {
+			case "descendant-edge":
+				r.mu.Lock()
+				p := safeStopParent(child, false)
+				r.indexChildEdgeLocked(&p, "grpchld999")
+				r.mu.Unlock()
+			case "childGCRev":
+				r.mu.Lock()
+				r.childGCRev++
+				r.mu.Unlock()
+			case "cancel":
+				cancel()
+			}
+			if proof(func() bool { t.Fatal("stale proof detached"); return true }) != nil {
+				t.Fatal("stale proof committed")
+			}
+			r.mu.Lock()
+			_, retained := r.closedRecordLocked(child)
+			r.mu.Unlock()
+			if !retained {
+				t.Fatal("stale proof removed child")
 			}
 		})
 	}

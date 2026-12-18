@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -61,16 +62,12 @@ type pirpcResponseEnvelope struct {
 }
 
 type pirpcStateData struct {
-	SessionID    string `json:"sessionId"`
-	SessionFile  string `json:"sessionFile"`
-	IsStreaming  bool   `json:"isStreaming"`
-	IsCompacting bool   `json:"isCompacting"`
-	Model        *struct {
-		Provider      string `json:"provider"`
-		ID            string `json:"id"`
-		ContextWindow int64  `json:"contextWindow"`
-	} `json:"model"`
-	ThinkingLevel string `json:"thinkingLevel"`
+	SessionID     string           `json:"sessionId"`
+	SessionFile   string           `json:"sessionFile"`
+	IsStreaming   bool             `json:"isStreaming"`
+	IsCompacting  bool             `json:"isCompacting"`
+	Model         *piSelectedModel `json:"model"`
+	ThinkingLevel string           `json:"thinkingLevel"`
 }
 
 type pirpcSessionStatsData struct {
@@ -106,9 +103,16 @@ type pirpcMessage struct {
 		CacheWrite  int64 `json:"cacheWrite"`
 		TotalTokens int64 `json:"totalTokens"`
 		Cost        *struct {
-			Total float64 `json:"total"`
+			Total             float64 `json:"total"`
+			TotalFromProvider bool    `json:"totalFromProvider"`
 		} `json:"cost"`
 	} `json:"usage"`
+}
+
+// A completed retry supersedes the failed attempt even when a later
+// model step in the same agent turn is interrupted.
+func (msg *pirpcMessage) successfulStep() bool {
+	return msg.ErrorMessage == "" && (msg.StopReason == "stop" || msg.StopReason == "toolUse")
 }
 
 type pirpcProviderResponseEvent struct {
@@ -137,6 +141,13 @@ type pirpcMapper struct {
 	model         string
 	replyBuf      strings.Builder
 	turnErr       string
+	turnErrAt     int64
+	turnErrInCut  bool
+	turnAbort     string
+	deltaReason   string
+	abortIDs      map[string]struct{}
+	reattachedCut piReattachedCut
+	cutSettled    bool
 	batches       batchTracker
 	pendingTools  map[string]string
 	finalStatsIDs map[string]struct{}
@@ -146,6 +157,15 @@ type pirpcMapper struct {
 	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
 	// an error body echoes it. Set once before the first line is mapped.
 	sessionToken string
+
+	provider         string
+	metadata         *piModelMetadata
+	selection        atomic.Pointer[piModelSnapshot]
+	managedSelection bool
+	launchModel      string
+	pendingModel     *piModelRequest
+	legacySelection  bool
+	mixedStats       bool
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)
@@ -271,6 +291,23 @@ func (m *pirpcMapper) clock() int64 {
 }
 
 func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
+	return m.mapLineSeq(line, replies, 0)
+}
+
+func (m *pirpcMapper) abortEvidence(seq uint64) piAbortEvidence {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return piAbortEvidence{
+		observed: len(m.abortIDs) != 0,
+		replay:   m.reattachedCut.request != nil && !m.cutSettled && seq > m.reattachedCut.afterSeq,
+	}
+}
+
+func (m *pirpcMapper) mapLineSeq(line []byte, replies lineReplies, seq uint64) []Event {
+	return m.mapPiLine(line, replies, seq, m.abortEvidence(seq))
+}
+
+func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, evidence piAbortEvidence) []Event {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil
@@ -292,7 +329,13 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 		m.inTurn = true
 		m.turnSeq++
 		m.replyBuf.Reset()
-		m.turnErr = ""
+		m.clearDiagnostics()
+		clear(m.abortIDs)
+		// A queued tool call belongs to an agent that already started.
+		// Pi turn_start alone just starts its next model step.
+		if seq == 0 || seq > m.reattachedCut.afterSeq {
+			m.reattachedCut = piReattachedCut{}
+		}
 		clear(m.pendingTools)
 		return []Event{{TurnStart: true, HarnessState: HarnessRunning}}
 	case "turn_start":
@@ -301,9 +344,9 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 	case "message_start":
 		return m.handleMessageStart(ev.Message)
 	case "message_update":
-		return m.handleMessageUpdate(ev.AssistantMessageEvent)
+		return m.handleMessageUpdate(ev.AssistantMessageEvent, evidence)
 	case "message_end":
-		return m.handleMessageEnd(ev.Message, replaying)
+		return m.handleMessageEnd(ev.Message, replaying, evidence)
 	case "tool_execution_start":
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
@@ -314,9 +357,9 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 		}
 		return nil
 	case "agent_end":
-		return m.handleAgentEnd(ev)
+		return m.handleAgentEnd(ev, evidence)
 	case "agent_settled":
-		return m.handleAgentSettled(ev, replies, now)
+		return m.handleAgentSettled(ev, replies, now, evidence)
 	case "compaction_start":
 		trigger := pirpcCompactionTrigger(ev.Reason)
 		return []Event{{Live: &wslive.Event{
@@ -333,6 +376,9 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 			Error:      ev.ErrorMessage,
 		}}}
 	case "auto_retry_end":
+		if ev.Success {
+			m.clearDiagnostics()
+		}
 		return []Event{{RetryEnd: true}}
 	case "extension_ui_request":
 		return m.handleExtensionUIRequest(ev, replies)
@@ -343,6 +389,33 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Event {
 	var out []Event
 	kind := pirpcIDKind(ev.ID)
+	// Deliver policy answers in stream order, after any native compact_end.
+	// A synchronous control waiter could overtake those queued events.
+	switch kind {
+	case "getState":
+		if ev.Command != "get_state" {
+			replies.answer(ev.ID, controlAnswer{err: "unexpected Pi state response"})
+			return nil
+		}
+	case "compactionPolicy", "policyState":
+		return []Event{{piPolicyReply: &ev}}
+	case "reattachState":
+		out = append(out, Event{piPolicyReply: &ev})
+	}
+	var selectionErr error
+	request := m.pendingModel
+	if request != nil && ev.ID == request.requestID {
+		if ev.Command != "set_model" || !ev.Success {
+			selectionErr = errPiModelRejected
+			ev.Success = false
+		}
+	} else {
+		request = nil
+	}
+	if !ev.Success && kind == "abort" {
+		// The next line can arrive before Interrupt wakes up.
+		delete(m.abortIDs, ev.ID)
+	}
 
 	_, isFinalStats := m.finalStatsIDs[ev.ID]
 	if isFinalStats {
@@ -352,50 +425,89 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		switch ev.Command {
 		case "get_state":
 			var st pirpcStateData
-			if json.Unmarshal(ev.Data, &st) == nil {
-				m.inTurn = st.IsStreaming
-				if st.Model != nil {
-					if st.Model.ContextWindow > 0 {
-						m.contextWindow = st.Model.ContextWindow
-					}
-					if id := strings.TrimSpace(st.Model.ID); id != "" {
-						m.model = id
-					}
+			if json.Unmarshal(ev.Data, &st) != nil {
+				if m.launchModel != "" {
+					selectionErr = errPiModelRejected
 				}
-				sid := strings.TrimSpace(st.SessionID)
-				if sid == "" {
-					sid = strings.TrimSpace(st.SessionFile)
-				}
-				if sid != "" && sid != m.sessionID {
-					m.sessionID = sid
-					out = append(out, Event{SessionID: sid})
-				}
-				out = append(out, m.initEvents()...)
+				break
 			}
+			if st.Model != nil {
+				changed, err := m.selectModel(*st.Model, nil)
+				if err != nil {
+					selectionErr = err
+					break
+				}
+				if changed || m.launchModel != "" {
+					out = append(out, Event{piSelectionChanged: true})
+				}
+			}
+			m.launchModel = ""
+			if kind == "reattachState" && m.legacySelection {
+				replies.send(map[string]any{"type": "get_available_models", "id": "wspi/models/reattach"})
+			}
+			m.inTurn = st.IsStreaming
+			sid := strings.TrimSpace(st.SessionID)
+			if sid == "" {
+				sid = strings.TrimSpace(st.SessionFile)
+			}
+			if sid != "" && sid != m.sessionID {
+				m.sessionID = sid
+				out = append(out, Event{SessionID: sid})
+			}
+			out = append(out, m.initEvents()...)
 		case "get_session_stats":
-			if statusEv := m.parseSessionStats(ev.Data, isFinalStats); statusEv != nil {
+			statusEv := m.parseSessionStats(ev.Data, isFinalStats)
+			if statusEv != nil {
 				out = append(out, *statusEv)
+			}
+			if m.provider == "openrouter" && !strings.HasPrefix(ev.ID, "wspi/stats/auto-") {
+				ev.Data = projectPiStats(ev.Data, statusEv)
+			}
+		case "new_session":
+			var reset struct {
+				Cancelled bool `json:"cancelled"`
+			}
+			if json.Unmarshal(ev.Data, &reset) == nil && !reset.Cancelled {
+				m.mixedStats = false
 			}
 		case "get_available_models":
 			if models := parsePiRPCModels(ev.Data); len(models) > 0 {
 				recordPiRPCChoices(m.piHome, models, nil)
+				if m.legacySelection {
+					for _, choice := range models {
+						if choice.ID == "openrouter/"+m.model && choice.contextWindow > 0 && choice.contextWindow <= piMaxTokens {
+							m.legacySelection = false
+							if m.commitModel(m.provider, m.model, nil, choice.contextWindow) {
+								out = append(out, Event{piSelectionChanged: true})
+							}
+							break
+						}
+					}
+				}
 			}
 		case "get_available_thinking_levels":
 			if levels := parsePiRPCThinkingLevels(ev.Data); len(levels) > 0 {
 				recordPiRPCChoices(m.piHome, nil, levels)
 			}
 		case "set_model":
-			var selected struct {
-				ID            string `json:"id"`
-				ContextWindow int64  `json:"contextWindow"`
+			// A timed-out or superseded request must not overwrite a newer
+			// selection. Replayed successful responses rebuild the old session.
+			_, replay := replies.(silentReplies)
+			if m.managedSelection && request == nil && !replay {
+				break
 			}
-			if json.Unmarshal(ev.Data, &selected) == nil {
-				if id := strings.TrimSpace(selected.ID); id != "" {
-					m.model = id
-				}
-				if selected.ContextWindow > 0 {
-					m.contextWindow = selected.ContextWindow
-				}
+			var selected piSelectedModel
+			if json.Unmarshal(ev.Data, &selected) != nil {
+				selectionErr = errPiModelRejected
+				break
+			}
+			changed, err := m.selectModel(selected, request)
+			selectionErr = err
+			if err == nil {
+				m.mixedStats = true
+			}
+			if changed {
+				out = append(out, Event{piSelectionChanged: true})
 			}
 		case "compact":
 			out = append(out, Event{compactCommandDone: true})
@@ -410,10 +522,14 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		}
 	}
 
+	if selectionErr != nil && ev.Error != "" {
+		selectionErr = fmt.Errorf("%w: %s", selectionErr, ev.Error)
+	}
 	replies.answer(ev.ID, controlAnswer{
-		ok:   ev.Success,
-		err:  ev.Error,
-		body: ev.Data,
+		ok:     ev.Success && selectionErr == nil,
+		errVal: selectionErr,
+		err:    ev.Error,
+		body:   ev.Data,
 	})
 	return out
 }
@@ -447,12 +563,45 @@ func (m *pirpcMapper) handleMessageStart(raw json.RawMessage) []Event {
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage) []Event {
+func (m *pirpcMapper) clearDiagnostics() {
+	m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
+	m.turnErrAt, m.turnErrInCut = 0, false
+}
+
+// A delta can lack a timestamp. Its holder sequence must still place it
+// after the restored request, before settlement or a newer agent_start.
+func (m *pirpcMapper) pendingCutFailure(startedAt, supersededAt int64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.turnErrInCut || m.cutSettled || m.reattachedCut.request == nil {
+		return ""
+	}
+	if m.turnErrAt != 0 && (m.turnErrAt < startedAt || m.turnErrAt <= supersededAt) {
+		return ""
+	}
+	return m.turnErr
+}
+
+// An attributed cancellation never replaces a provider failure, even if
+// agent_end repeats a different last message or agent_settled flags abort.
+func (m *pirpcMapper) noteDiagnostic(text string, at int64, evidence piAbortEvidence) {
+	if text == "" {
+		return
+	}
+	if piAbortAttribution(text, evidence.observed, evidence.replay) != "" {
+		m.turnAbort = text
+	} else if m.turnErr == "" {
+		m.turnErr, m.turnErrAt, m.turnErrInCut = text, at, evidence.replay
+	}
+}
+
+func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortEvidence) []Event {
 	var delta struct {
-		Type    string `json:"type"`
-		Delta   string `json:"delta"`
-		Content string `json:"content"`
-		Reason  string `json:"reason"`
+		Type    string          `json:"type"`
+		Delta   string          `json:"delta"`
+		Content string          `json:"content"`
+		Reason  string          `json:"reason"`
+		Error   json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(raw, &delta) != nil {
 		return nil
@@ -480,14 +629,21 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage) []Event {
 	case "thinking_delta", "thinking_end":
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "error":
-		if delta.Reason != "" && m.turnErr == "" {
-			m.turnErr = delta.Reason
+		// Pi's reason can be just the stop category. Prefer the detailed
+		// diagnostic from the delta or the subsequent assistant message.
+		var msg pirpcMessage
+		if json.Unmarshal(delta.Error, &msg) == nil && msg.ErrorMessage != "" {
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+		} else if delta.Reason == "error" || delta.Reason == "aborted" && !evidence.observed {
+			m.deltaReason = delta.Reason
+		} else {
+			m.noteDiagnostic(delta.Reason, 0, evidence)
 		}
 	}
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Event {
+func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evidence piAbortEvidence) []Event {
 	var msg pirpcMessage
 	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
 		return nil
@@ -513,18 +669,21 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 			)
 		}
 	}
-	if msg.ErrorMessage != "" {
-		m.turnErr = msg.ErrorMessage
-	} else if msg.StopReason == "error" && m.turnErr == "" {
-		m.turnErr = "assistant turn ended with error"
+	if msg.successfulStep() {
+		m.clearDiagnostics()
+	}
+	m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+	if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
+		m.deltaReason = "assistant turn ended with error"
 	}
 	if msg.Usage != nil {
 		u := msg.Usage
 		model := strings.TrimSpace(msg.Model)
-		if model != "" {
-			m.model = model
-		} else {
+		match := m.matchesUsage(msg.Provider, model)
+		if model == "" {
 			model = m.model
+		} else if match && m.provider != "openrouter" {
+			m.model = model
 		}
 		var at time.Time
 		if m.now != nil {
@@ -549,7 +708,7 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 			CacheRead:  u.CacheRead,
 			CacheWrite: u.CacheWrite,
 		})...)
-		if total > 0 || m.contextWindow > 0 {
+		if match && (total > 0 || m.contextWindow > 0) {
 			tokens := total
 			ctxUsage := &wslive.UsageContext{
 				Tokens: &tokens,
@@ -563,10 +722,11 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 				hit := float64(u.CacheRead) * 100 / float64(denom)
 				ctxUsage.CacheHit = &hit
 			}
-			var cost *wslive.UsageCost
-			if u.Cost != nil && u.Cost.Total > 0 {
-				cost = &wslive.UsageCost{USD: u.Cost.Total}
+			var usd float64
+			if u.Cost != nil {
+				usd = u.Cost.Total
 			}
+			cost := m.usageCost(u.Input, u.Output, u.CacheRead, u.CacheWrite, usd, u.Cost != nil && u.Cost.TotalFromProvider)
 			ev := Event{Live: &wslive.Event{
 				Kind:    wslive.KindStatus,
 				Context: ctxUsage,
@@ -612,24 +772,31 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 	return out
 }
 
-func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope) []Event {
-	if m.turnErr == "" {
-		for i := len(ev.Messages) - 1; i >= 0; i-- {
-			var msg pirpcMessage
-			if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
-				if msg.ErrorMessage != "" {
-					m.turnErr = msg.ErrorMessage
-				}
-				break
-			}
+func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
+	if m.turnErr != "" {
+		return nil
+	}
+	for i := len(ev.Messages) - 1; i >= 0; i-- {
+		var msg pirpcMessage
+		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+			break
 		}
 	}
 	return nil
 }
 
-func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, now int64) []Event {
+func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, now int64, evidence piAbortEvidence) []Event {
+	if m.turnErr == "" && m.turnAbort == "" {
+		m.turnErr = m.deltaReason
+	}
+	if m.turnErr == "" && m.turnAbort != "" && piAbortAttribution(m.turnAbort, evidence.observed, evidence.replay) == "" {
+		// A failed dispatch was withdrawn before settlement.
+		m.turnErr = m.turnAbort
+	}
+	aborted := m.turnErr == "" && (ev.Aborted || m.turnAbort != "")
 	var out []Event
-	if batchEv := m.batches.finish(now, ev.Aborted); batchEv != nil {
+	if batchEv := m.batches.finish(now, aborted); batchEv != nil {
 		out = append(out, *batchEv)
 	}
 	clear(m.pendingTools)
@@ -642,10 +809,14 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 		HarnessState: HarnessIdle,
 		RetryEnd:     true,
 	}
-	if ev.Aborted {
+	if aborted {
 		turnEnd.TurnReason = wslive.TurnAborted
 	}
-	m.turnErr = ""
+	if evidence.replay {
+		m.cutSettled = true
+	}
+	clear(m.abortIDs)
+	m.clearDiagnostics()
 	out = append(out, turnEnd)
 
 	m.requestStats(replies, true)
@@ -655,14 +826,17 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies) []Event {
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
+	var text string
 	if ev.Aborted || strings.TrimSpace(ev.ErrorMessage) != "" {
 		phase = wslive.CompactFailed
+		text = strings.TrimSpace(ev.ErrorMessage)
 	}
 	m.requestStats(replies, false)
 	return []Event{{Live: &wslive.Event{
 		Kind:    wslive.KindCompact,
 		Phase:   phase,
 		Trigger: trigger,
+		Text:    text,
 	}}}
 }
 
@@ -689,7 +863,14 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 	var ctxUsage *wslive.UsageContext
 	if stats.ContextUsage != nil {
 		window := stats.ContextUsage.ContextWindow
-		if window > 0 {
+		if m.provider == "openrouter" {
+			window = m.contextWindow
+			stats.ContextUsage.Percent = nil
+			if tokens := stats.ContextUsage.Tokens; tokens != nil && window > 0 {
+				pct := float64(*tokens) * 100 / float64(window)
+				stats.ContextUsage.Percent = &pct
+			}
+		} else if window > 0 {
 			m.contextWindow = window
 		} else {
 			window = m.contextWindow
@@ -716,9 +897,13 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 			ctxUsage.CacheHit = &hit
 		}
 	}
+	// Pi sums the entire session, including provider totals and calls to
+	// previous models. Do not reprice that history at the current rate.
+	tokens := stats.Tokens
+	trusted := !m.legacySelection && (stats.ContextUsage == nil || stats.ContextUsage.ContextWindow == m.contextWindow)
 	var cost *wslive.UsageCost
-	if stats.Cost > 0 {
-		cost = &wslive.UsageCost{USD: stats.Cost}
+	if m.metadata == nil || trusted && stats.Cost > 0 || !m.mixedStats {
+		cost = m.usageCost(tokens.Input, tokens.Output, tokens.CacheRead, tokens.CacheWrite, stats.Cost, trusted)
 	}
 	if ctxUsage == nil && cost == nil {
 		return nil
@@ -858,11 +1043,12 @@ func extractPiRPCToolResultText(raw json.RawMessage) string {
 func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 	var wrapper struct {
 		Models []struct {
-			ID            string `json:"id"`
-			Provider      string `json:"provider"`
-			Name          string `json:"name"`
-			Reasoning     *bool  `json:"reasoning"`
-			ContextWindow int64  `json:"contextWindow"`
+			ID            string          `json:"id"`
+			Provider      string          `json:"provider"`
+			Name          string          `json:"name"`
+			Metadata      json.RawMessage `json:"wsMetadata"`
+			Reasoning     *bool           `json:"reasoning"`
+			ContextWindow int64           `json:"contextWindow"`
 		} `json:"models"`
 	}
 	if json.Unmarshal(raw, &wrapper) != nil {
@@ -872,11 +1058,13 @@ func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 	seen := map[string]bool{}
 	for _, m := range wrapper.Models {
 		id := strings.TrimSpace(m.ID)
-		if id == "" {
+		if id == "" || len(m.Metadata) > 0 {
 			continue
 		}
 		fullID := id
-		if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
+		if slug := openRouterModelID(m.Provider, id); slug != "" {
+			fullID = "openrouter/" + slug
+		} else if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
 			fullID = provider + "/" + id
 		}
 		if seen[fullID] {

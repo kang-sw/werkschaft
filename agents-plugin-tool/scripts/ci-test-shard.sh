@@ -19,8 +19,8 @@
 #
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
-# Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
-# `wsdashboard 0..1 2`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
+# Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
+# `wsdashboard 0..2 3`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
 # `wsagent 0..3 4`, `wsdashboard 0..5 6`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
@@ -36,8 +36,16 @@
 # runner's tools). The restored compile cache still applies.
 set -euo pipefail
 
+# Match wstestutil's CI detection, including on Bash 3.2. Node-only shards
+# may skip unavailable Playwright unless the caller explicitly opts out.
+case "${CI:-}" in
+  ""|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+  *) export WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}" ;;
+esac
+
 cd "$(dirname "$0")/.."
-# Long jobs retain room for their existing 20-minute Go test timeout.
+# Long jobs retain room for the default 20-minute Go test timeout;
+# WS_SHARD_DEADLINE_SEC overrides both the watchdog budget and Go -timeout.
 shard_budget=840
 if [[ "${1:-}" == long || ( "${1:-}" == lite && "${2:-}" == long ) ]]; then
   shard_budget=1320
@@ -48,6 +56,29 @@ phase_tmp="$(mktemp -d)"
 trap 'rm -rf "$phase_tmp"' EXIT
 log_dir="${WS_SHARD_LOG_DIR:-$phase_tmp}"
 mkdir -p "$log_dir"
+
+# Validate retry controls even on a green run. CI supplies an absolute epoch;
+# the helper clamps it against this shard's already-running watchdog.
+WS_TEST_MAX_RETRIES="${WS_TEST_MAX_RETRIES:-5}"
+if [[ ! "$WS_TEST_MAX_RETRIES" =~ ^[0-9]+$ ||
+      ( -n "${WS_TEST_RETRY_DEADLINE:-}" && ! "$WS_TEST_RETRY_DEADLINE" =~ ^[0-9]+$ ) ]]; then
+  echo "invalid retry count or absolute retry deadline" >&2
+  exit 2
+fi
+export WS_TEST_MAX_RETRIES
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN=python3; else PYTHON_BIN=python; fi
+fi
+retry_enabled() {
+  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]] || return 1
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -list|-list=*|-bench|-bench=*|-fuzz|-fuzz=*|-c|-c=*|-n|-n=*|-h|-help|--help|-args|-exec|-exec=*)
+        return 1 ;;
+    esac
+  done
+}
 
 # Synced checkouts can retain stale gitignored assets from earlier runs, so a
 # standalone run generates them on the test host before Go embeds them;
@@ -62,13 +93,6 @@ if [[ "${CI_TEST_SHARD_PREPARED_ASSETS:-}" == 1 ]]; then
     fi
   done
 else
-  if [[ -z "${PYTHON_BIN:-}" ]]; then
-    if command -v python3 >/dev/null 2>&1; then
-      PYTHON_BIN=python3
-    else
-      PYTHON_BIN=python
-    fi
-  fi
   "$PYTHON_BIN" scripts/generate-package-assets.py
   "$PYTHON_BIN" scripts/generate-package-assets.py --check
 fi
@@ -199,6 +223,24 @@ select_whole_pkg_list() {
   done
 }
 
+# Default 20m keeps the standard whole-package Go test timeout when unset/empty.
+# When WS_SHARD_DEADLINE_SEC is set, derive from remaining shard_deadline minus
+# 60s (accounting for discovery/compile time already spent) and clamp >= 60s:
+# Go treats -timeout <= 0 as no timeout, and Go should panic with stack traces
+# before the outer supervise watchdog kills the process.
+pkg_go_timeout() {
+  if [[ -z "${WS_SHARD_DEADLINE_SEC:-}" ]]; then
+    printf '20m\n'
+    return 0
+  fi
+  local remaining=$(( shard_deadline - $(date +%s) ))
+  local t=$(( remaining - 60 ))
+  if (( t < 60 )); then
+    t=60
+  fi
+  printf '%ss\n' "$t"
+}
+
 # All whole-package selectors share the same execution flags and argv handling.
 run_packages() {
   local selected="$1" pkg pkgs=()
@@ -207,7 +249,7 @@ run_packages() {
     [[ -z "$pkg" ]] && continue
     pkgs+=("$pkg")
   done <<< "$selected"
-  run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+  run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
 }
 
 # Print top-level test names for `<pkg> I N` (one per line).
@@ -256,6 +298,14 @@ shard_log() {
   echo "$marker" >&2
   if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
     echo "$marker" >>"$log_dir/shard.log"
+  fi
+}
+
+log_shard_dir() {
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    shard_log "log_dir=$log_dir (WS_SHARD_LOG_DIR)"
+  else
+    shard_log "log_dir=$log_dir (ephemeral phase_tmp; set WS_SHARD_LOG_DIR to retain)"
   fi
 }
 
@@ -606,6 +656,14 @@ print_failure_summary() {
 
 # File-backed output prevents descendants retaining stdout from blocking us.
 # Timeout cleanup never waits for a stuck child or for taskkill.
+kill_descendants() {
+  local parent="$1" child
+  for child in $(ps -eo pid=,ppid= | awk -v parent="$parent" '$2 == parent {print $1}'); do
+    kill_descendants "$child"
+    kill -KILL "$child" 2>/dev/null || true
+  done
+}
+
 supervise() {
   local label="$1" budget="$2" output="$3"
   shift 3
@@ -621,6 +679,7 @@ supervise() {
   shard_log "$label start watchdog=${budget}s"
   "$@" >"$output" 2>&1 &
   pid=$!
+  local poll_delay=0.1
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - started >= budget )); then
       SUPERVISE_TIMED_OUT=1
@@ -632,6 +691,8 @@ supervise() {
         read -r winpid <"/proc/$pid/winpid" || true
         taskkill //F //T //PID "$winpid" </dev/null >/dev/null 2>&1 &
       fi
+      kill_descendants "$pid"
+      kill -TERM "$pid" 2>/dev/null || true
       kill -KILL "$pid" 2>/dev/null || true
       print_failure_summary "$output" >&2
       tail -n 120 "$output" >&2
@@ -639,7 +700,8 @@ supervise() {
       shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
       return 124
     fi
-    sleep 1
+    sleep "$poll_delay"
+    poll_delay=1
   done
   wait "$pid" || rc=$?
   shard_log "$label end rc=$rc elapsed=$((SECONDS - started))s"
@@ -710,8 +772,32 @@ list_pkg_tests() {
 
 run_go_phase() {
   local rc=0
-  supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
-  cat "$log_dir/packages.log"
+  log_shard_dir
+  local selective=0
+  if retry_enabled "$@"; then
+    selective=1
+    supervise "package tests" "$shard_budget" "$log_dir/packages-driver.log" \
+      "$PYTHON_BIN" scripts/ci_go_retry.py --mode go --log "$log_dir/packages.log" \
+      --deadline "$shard_deadline" -- "$@" || rc=$?
+    cat "$log_dir/packages-driver.log"
+  else
+    supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
+  fi
+  if [[ ! -f "$log_dir/packages.log" ]]; then
+    # A watchdog can kill the driver before it decodes its retained events.
+    if [[ -f "$log_dir/packages.events.log" ]]; then cat "$log_dir/packages.events.log"; fi
+  elif (( selective && rc == 0 )) && [[ " $* " != *" -v "* && " $* " != *" -v=true "* && " $* " != *" -json "* && " $* " != *" -json="* ]]; then
+    sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$log_dir/packages.log"
+  else
+    cat "$log_dir/packages.log"
+  fi
+  if (( rc != 0 )); then
+    if [[ -f "$log_dir/packages.log" ]]; then print_failure_summary "$log_dir/packages.log"; fi
+    if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
+      echo "[ci-test-shard] failing tests/packages (last 40):"
+      grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
+    fi
+  fi
   exit "$rc"
 }
 
@@ -745,6 +831,7 @@ run_binary() { cd "$1" && shift && exec "$@"; }
 run_test_batches() {
   local pkg="$1"
   shift
+  log_shard_dir
   local names=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
     names+=("$1")
@@ -810,7 +897,23 @@ run_test_batches() {
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
       local batch_log="$log_dir/batch-${pkg##*/}-$batches.log"
       rc=0
-      supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+      if retry_enabled "${go_args[@]}"; then
+        # The existing watchdog caps this entire batch, including retries.
+        supervise "$pkg batch $batches" "$watchdog_s" "${batch_log%.log}-driver.log" \
+          "$PYTHON_BIN" scripts/ci_go_retry.py --mode binary --package "$pkg" \
+          --cwd "$pkg" --log "$batch_log" --deadline "$shard_deadline" -- \
+          "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+        cat "${batch_log%.log}-driver.log"
+        if [[ ! -s "$batch_log" ]]; then
+          if [[ -f "${batch_log%.log}.events.binary.log" ]]; then
+            cp "${batch_log%.log}.events.binary.log" "$batch_log"
+          else
+            : >"$batch_log"
+          fi
+        fi
+      else
+        supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+      fi
       if (( rc != 0 || verbose )); then
         if (( rc != 0 )); then print_failure_summary "$batch_log"; fi
         tail -n 120 "$batch_log"
@@ -818,7 +921,8 @@ run_test_batches() {
       else
         sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
       fi
-      if (( SUPERVISE_TIMED_OUT )) || grep -q 'panic: test timed out' "$batch_log"; then
+      # Exit 124 alone may come from the binary. Only a confirmed timeout stops later batches.
+      if (( SUPERVISE_TIMED_OUT )) || { (( rc != 0 )) && grep -q 'panic: test timed out' "$batch_log"; }; then
         return 124
       fi
       (( status == 0 )) && status=$rc
@@ -852,7 +956,7 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
     run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 8m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
@@ -890,7 +994,7 @@ verify_shards() {
   fi
 
   # Resolve the same whole-selector union the runner uses to full module paths.
-  local whole_pkgs rest_whole rest0 rest1 joined_pkgs matrix_pkgs module_prefix
+  local whole_pkgs rest_whole rest0 rest1 linux_pkgs matrix_pkgs module_prefix
   # Normalize relative names without go list, which would hide duplicates.
   module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
   whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
@@ -899,14 +1003,17 @@ verify_shards() {
   rest0="$(select_pkg_list rest 0 2)"
   rest1="$(select_pkg_list rest 1 2)"
   local partition expected label
-  joined_pkgs="$(select_whole_pkg_list mcp+wsagent+rest)"
-  joined_pkgs+=$'\n'"$(select_whole_pkg_list ws-mcp+wsdashboard)"
-  joined_pkgs="$(printf '%s\n' "$joined_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  # Check Linux's separate whole selectors; dashboard test partitions follow below.
+  linux_pkgs=""
+  for label in mcp wsagent rest ws-mcp wsdashboard; do
+    linux_pkgs+="$(select_whole_pkg_list "$label")"$'\n'
+  done
+  linux_pkgs="$(printf '%s' "$linux_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
   for label in whole rest linux; do
     case "$label" in
       whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
       rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
-      linux) partition="$joined_pkgs"; expected="$default_pkgs" ;;
+      linux) partition="$linux_pkgs"; expected="$default_pkgs" ;;
     esac
     dupes="$(printf '%s\n' "$partition" | uniq -d)"
     if [[ -n "$dupes" || "$partition" != "$expected" ]]; then
@@ -918,7 +1025,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:6" "./internal/wsdashboard:2" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
+  for spec in "./internal/mcp:6" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -944,7 +1051,7 @@ verify_shards() {
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/2+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/3+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

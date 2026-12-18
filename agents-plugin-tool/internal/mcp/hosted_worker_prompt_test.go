@@ -20,7 +20,7 @@ func TestHostedWorkerPlaybookPromptHasOneCredentialAndSpawnSteer(t *testing.T) {
 			name               string
 			delegates, mailbox bool
 		}{
-			{"interactive", true, true}, {"no-mailbox", true, false}, {"explore", false, false}, {"ops-runner", false, true},
+			{"interactive", true, true}, {"no-mailbox", true, false}, {"isolated-leaf", false, false}, {"ops-runner", false, true},
 		} {
 			mailbox := scenario.mailbox
 			name := backend + "/" + scenario.name
@@ -101,12 +101,16 @@ func TestHostedWorkerPlaybookPromptHasOneCredentialAndSpawnSteer(t *testing.T) {
 				if strings.Contains(text, "mailbox.send to the returned agent address") && !mailbox {
 					t.Error("delegation tip leaked mailbox")
 				}
+				wantCodeMode := 0
+				if mailbox {
+					wantCodeMode = 1
+				}
+				if count := strings.Count(text, "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."); count != wantCodeMode {
+					t.Errorf("Code Mode mailbox guidance count = %d, want %d:\n%s", count, wantCodeMode, text)
+				}
 				wantMailbox := 0
 				if mailbox && scenario.delegates {
 					wantMailbox = 1
-				}
-				if wantMailbox > 0 && !strings.Contains(text, "call mailbox.send through ws/do using ws.mailbox_send({...})") {
-					t.Fatal("missing Code Mode mailbox gateway guidance")
 				}
 				if count := strings.Count(text, "Continue a hosted child with ws `mailbox.send`."); count != wantMailbox {
 					t.Errorf("child mailbox guidance count = %d, want %d:\n%s", count, wantMailbox, text)
@@ -154,7 +158,6 @@ func TestHostedWorkerPlaybookNonTopLevelImplementerDoesNotReservePlan(t *testing
 	useLeadProfile(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	s := newTestServerWithHarness(t, wsagent.BackendClaude)
-	t.Cleanup(s.Close)
 	parent, err := s.sessions.mint(s.root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +187,7 @@ func TestHostedWorkerPlaybookShippedLeafMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		stem    string
 		mailbox bool
-	}{{"explore", false}, {"ops-runner", true}} {
+	}{{"explore", true}, {"ops-runner", true}} {
 		text, _, err := renderPlaybookBodyForCaller(f.server, f.key, "", rsrc, tc.stem, nil, f.cfg, "", "", "", nil, "", false)
 		if err != nil {
 			t.Fatal(err)

@@ -1,4 +1,32 @@
+import type { compile as vegaLiteCompile } from "vega-lite";
+import type { parse as vegaParse, View as VegaView } from "vega";
+import type { expressionInterpreter } from "vega-interpreter";
+
 export type Rgb = [number, number, number, number];
+
+/**
+ * Published on window.__wbVegaLite by the lazy wb-vega-lite bundle
+ * (vega-lite-classic.ts). Charts must run through expressionInterpreter so
+ * Vega never generates code with Function/eval. The chart runtime (sandbox,
+ * theme, controller) rides in the same lazy bundle behind mountChart, so the
+ * ws-view bundle and Remote Chat never carry it.
+ */
+export interface VegaLiteBridge {
+  compile: typeof vegaLiteCompile;
+  parse: typeof vegaParse;
+  View: typeof VegaView;
+  expressionInterpreter: typeof expressionInterpreter;
+  warnLogLevel: number;
+  /** Builds one <v:chart> shell (or its error card) and its controller. */
+  mountChart(block: ChartBlockSpec, deps: ChartMountDeps): ChartController;
+}
+
+export interface ChartMountDeps {
+  doc: Document;
+  global: WsViewGlobal;
+  /** Terminal failure, with the same reason as the local error card. */
+  onError?: (reason: string) => void;
+}
 
 export interface Palette {
   bg: string; fg: string; card: string; muted: string; mutedFg: string;
@@ -62,7 +90,9 @@ export interface MermaidBlockSpec {
   scenes: ViewSceneSpec[];
   beats: ViewBeatSpec[];
 }
-export interface PreprocessResult { html: string; mmdBlocks: MermaidBlockSpec[]; termBodies: string[] }
+/** Raw <v:chart> attributes and verbatim JSON body, extracted before HTML parsing. */
+export interface ChartBlockSpec { attrs: Record<string, string>; source: string }
+export interface PreprocessResult { html: string; mmdBlocks: MermaidBlockSpec[]; termBodies: string[]; chartBlocks: ChartBlockSpec[] }
 
 export interface DiffWord { k: "new" | "del" | "equal"; t: string }
 export interface DiffItem {
@@ -110,8 +140,17 @@ export interface DiagramController {
   render(): Promise<void>;
   focus(snapshot: ViewFocusSnapshot): Promise<void>;
 }
+/** One mounted <v:chart>; owns its Vega view, observer, listeners and tooltip DOM. */
+export interface ChartController {
+  el: HTMLElement;
+  /** Re-evaluates pending work; renders only when visible with a non-zero stage width. */
+  render(): void;
+  /** Marks the theme dirty and re-renders on the next visible, non-zero observation. */
+  refreshTheme(): void;
+  destroy(): void;
+}
 export interface ViewInstance {
-  el: HTMLElement; state: ViewState; diagrams: DiagramController[]; ready: Promise<void>;
+  el: HTMLElement; state: ViewState; diagrams: DiagramController[]; charts: ChartController[]; ready: Promise<void>;
   sync(): void;
   rerenderMermaid(): Promise<void>;
   destroy(): void;
@@ -136,6 +175,7 @@ export interface WsViewGlobal {
   };
   WsMath?: { render(target: Element): void };
   WsView?: WsViewApi;
+  __wbVegaLite?: VegaLiteBridge;
   WbFrameHost?: unknown;
   parent?: WsViewGlobal;
   top?: WsViewGlobal;

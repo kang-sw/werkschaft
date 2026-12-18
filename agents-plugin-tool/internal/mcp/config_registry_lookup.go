@@ -94,16 +94,19 @@ func configKeyEntryForTool(toolName string) (configKeyEntry, bool) {
 	return configKeyEntry{}, false
 }
 
-// resolveConfigEntryForKey resolves the registry entry for a config.tune runtime
-// key argument (e.g. "workflow.prefer_subagent", "agents.tier",
-// "prompt.UserPreferenceSection"). Unlike configKeyEntryForTool (keyed by tool
-// name), this is keyed by the config key itself, which is what config.tune's
-// generic dispatch receives. The dynamic prompt.* and worktree.profile.*
-// families resolve through their shared templates keyed by the trimmed suffix.
+var codexAppServerMultiplexerKey = declaredConfigKey{
+	Key:          wsconfig.ItemCodexAppServerMultiplexer,
+	Type:         declaredTypeBoolean,
+	Description:  "Share one Codex app-server process across eligible hosted sessions on the same account slot. Read at launch; disabled by default.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "false",
+	DefaultValue: false,
+}
+
 func extraDeclaredConfigKeys() []declaredConfigKey {
 	return slices.Concat(
 		[]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey},
-		[]declaredConfigKey{commitProvenanceKey},
+		[]declaredConfigKey{commitProvenanceKey, codexAppServerMultiplexerKey},
 		gitMergeSizeKeys,
 		reviewWatermarkKeys,
 		werkWebSearchKeys,
@@ -112,6 +115,12 @@ func extraDeclaredConfigKeys() []declaredConfigKey {
 	)
 }
 
+// resolveConfigEntryForKey resolves the registry entry for a config.tune runtime
+// key argument (e.g. "workflow.prefer_subagent", "agents.tier",
+// "prompt.UserPreferenceSection"). Unlike configKeyEntryForTool (keyed by tool
+// name), this is keyed by the config key itself, which is what config.tune's
+// generic dispatch receives. The dynamic prompt.* and worktree.profile.*
+// families resolve through their shared templates keyed by the trimmed suffix.
 func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	for _, entry := range configRegistry {
 		if entry.Key == key {

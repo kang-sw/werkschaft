@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT);
 const evidence = process.env.WS_FULLSCREEN_EVIDENCE;
 assert(evidence, 'an explicit evidence directory is required');
@@ -94,7 +95,7 @@ async function shot(page, name) {
   browser = await chromium.launch({headless:true});
   const context = await browser.newContext({viewport:{width:2400,height:900}});
   await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
-  const page = await context.newPage(); page.setDefaultTimeout(4000);
+  const page = await context.newPage(); applyDefaultTimeouts(page);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin); await page.waitForFunction(() => window.fixtureReady);
   // Monospace text responses are code, with or without the HTML/SVG source flag;

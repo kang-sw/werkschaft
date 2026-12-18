@@ -8,18 +8,18 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt in with an already cached Playwright module and browser. Both daemons
+// Requires an installed Playwright module and browser. Both daemons
 // own temporary stores/listeners; usage is fulfilled by the browser fixture.
 func TestSettingsAndEmptyRootBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(home, "Library", "Caches", "ms-playwright"))

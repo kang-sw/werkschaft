@@ -1,12 +1,12 @@
-conv.board T2 — Peek at another listed session's board and open asks; read-only. Contact it with mailbox.send.
+conv.board T2 — Inspect a listed session's board and open asks without changing them.
 
 ws.conv.board(args: { session_id: string; format?: string; payload?: Record<string, unknown>; session_key?: string }): Record<string, unknown>;
 
-Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.
+Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Read topics, panels, log and open asks without writing or answering. Contact the session via mailbox.send. Mini-assistants may message only their owning lead.
 
 Parameters:
 
-- session_id: string (required) — Target session reply-id (required).
+- session_id: string (required) — Listed session reply-id (session_id from conv.sessions when available).
 
 - payload: Record<string, unknown> (optional) — Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.
 

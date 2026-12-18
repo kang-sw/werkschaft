@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -249,15 +249,7 @@ func TestInjectedPromptBytesAgyLaunchResumeAndExecCutover(t *testing.T) {
 func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 	t.Parallel()
 	manualText := "PiRPC manual v1"
-	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	h := newLeadHarness(t)
-	h.opts.PiRuntime = sharedMgr
-	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
-	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
-	h.opts.Backends[BackendPiRPC] = piReg
-	h.opts.WSMCP = func(root string) (MCPCommand, error) {
-		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
-	}
+	h, holders := newPiRPCFixture(t, nil)
 	h.opts.LeadManual = func(_, _, _ string) (string, error) {
 		return manualText, nil
 	}
@@ -277,7 +269,7 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 			case "get_state":
 				h.holders.out(id, jsonLine(map[string]any{
 					"id": req.ID, "type": "response", "command": "get_state", "success": true,
-					"data": map[string]any{"sessionId": "pi-sess-1", "isStreaming": false, "isCompacting": false},
+					"data": map[string]any{"sessionId": "pi-sess-1", "isStreaming": false, "isCompacting": false, "wsManagedCompaction": true, "autoCompactionEnabled": false},
 				}))
 			case "get_available_models":
 				h.holders.out(id, jsonLine(map[string]any{
@@ -301,7 +293,7 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 			}
 		}
 	}
-	h.startAt("http://127.0.0.1:1")
+	h.start()
 
 	id := h.lead(BackendPiRPC, LeadOptions{}).ID
 	h.send(id, "hello pi")
@@ -321,8 +313,12 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 
 	manualText = "PiRPC manual v2 — expanded for resumed session"
 	h.send(id, "resume pi")
-	_ = h.holder(id)
+	holder2 := h.holder(id)
 	h.idle(id)
+	flags := holders.sessionFlags(t, holder2, h.record(id))
+	if holder1 == holder2 || !slices.Contains(flags, "--session") || !slices.Contains(flags, "--session-dir") {
+		t.Fatal("cold resume did not open the saved session on a fresh Pi child")
+	}
 	rawV2, err := os.ReadFile(instrPath)
 	if err != nil {
 		t.Fatal(err)

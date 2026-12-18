@@ -471,7 +471,7 @@ func TestWSViewArticleLiteralCodePreMathWrefAndIndent(t *testing.T) {
 	wantAll(t, got,
 		`Inline literal <code>*not em* $x$ `+ref+`</code> stays raw.`,
 		`<pre>*not em* $y$ `+ref+`</pre>`,
-		`<span class="ws-math ws-math-inline" data-ws-math="inline">x + &lt;ws:wref q=&quot;123&quot;/&gt;</span>`,
+		`Math ref $x + `+chip+`$ and block:`,
 		`<div class="ws-math ws-math-block" data-ws-math="block">z = &lt;ws:wref q=&quot;123&quot;/&gt;</div>`,
 		`Prose ref `+chip+` and <v:term label="T">Term ref `+chip+`</v:term>.`,
 		`Deep `+chip,
@@ -480,7 +480,80 @@ func TestWSViewArticleLiteralCodePreMathWrefAndIndent(t *testing.T) {
 	)
 	// Reply views must never leak data-wbref trust attributes, <pre> must not
 	// be wrapped in <p>, and 4-space indentation must not produce <pre><code>.
-	wantNone(t, got, `data-wbref=`, `<p><pre>`, `<pre><code>`)
+	wantNone(t, got, `data-wbref=`, `<p><pre>`, `<pre><code>`, `data-ws-math="inline"`)
+}
+
+func TestWSViewArticleCurrencyDollarBoundaries(t *testing.T) {
+	t.Run("currency preserves article markup and chart", func(t *testing.T) {
+		source := `<ws:view>
+  <v:article title="Pricing">
+    <v:beat num="01" title="Cost">
+      <v:em>$1.26</v:em> per request, <v:metric label="Unit" value="$0.268"/> and <v:metric label="Tier" value="$1,000"/>.
+      <v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"x":"A","y":1.26}]},"mark":"bar"}</v:chart>
+    </v:beat>
+  </v:article>
+</ws:view>`
+		p := &pageData{}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}})))
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`<v:metric label="Unit" value="$0.268"/>`,
+			`<v:metric label="Tier" value="$1,000"/>`,
+			`<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"x":"A","y":1.26}]},"mark":"bar"}</v:chart>`,
+		)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `&lt;v:em`, `&lt;v:metric`, `&lt;v:chart`)
+		if p.viewMath || !p.viewChart || p.viewMermaid {
+			t.Fatalf("flags math=%t chart=%t mermaid=%t", p.viewMath, p.viewChart, p.viewMermaid)
+		}
+		if warnings := viewSchemaWarnings(source); len(warnings) != 0 {
+			t.Fatalf("valid currency article chart warnings = %v", warnings)
+		}
+	})
+
+	t.Run("article masks do not create math", func(t *testing.T) {
+		const ref = `<ws:wref q="123"/>`
+		source := `<ws:view><v:article><v:beat num="01" title="Masks">` +
+			`<v:em>$1.26</v:em> $<v:em>wrapped</v:em>$ $` + ref + `$` +
+			`</v:beat></v:article></ws:view>`
+		p := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e2", Text: source}})))
+		chip := wrefQ(123, "plan")
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`$<v:em>wrapped</v:em>$`,
+			`$`+chip+`$`,
+		)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `WSVMASK`, `WSWREFTOKEN`)
+		if p.viewMath {
+			t.Fatal("masked article tags set viewMath")
+		}
+	})
+
+	t.Run("inline action mask does not create math", func(t *testing.T) {
+		const act = `<ws:act name="demo.item.focus" label="Focus"/>`
+		source := `<ws:view><v:article><v:beat num="01" title="Action">$` + act + `$</v:beat></v:article></ws:view>`
+		p := &pageData{allowActions: true}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e3", Text: source}})))
+		wantAll(t, got, `$<span`, `data-ws-act="demo.item.focus"`, `$`)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `WSWACTTOKEN`)
+		if p.viewMath {
+			t.Fatal("masked action tag set viewMath")
+		}
+	})
+
+	t.Run("valid math next to currency renders", func(t *testing.T) {
+		source := `<ws:view><v:article><v:beat num="01" title="Math"><v:em>$1.26</v:em> and $1 + 2 = 3$ and $0 < x < 1$.</v:beat></v:article></ws:view>`
+		p := &pageData{}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e4", Text: source}})))
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`<span class="ws-math ws-math-inline" data-ws-math="inline">1 + 2 = 3</span>`,
+			`<span class="ws-math ws-math-inline" data-ws-math="inline">0 &lt; x &lt; 1</span>`,
+		)
+		if !p.viewMath {
+			t.Fatal("valid arithmetic did not set viewMath")
+		}
+	})
 }
 
 func TestWSViewArticleHTMLBlockBoundaries(t *testing.T) {
@@ -779,25 +852,58 @@ Mlt &lt; Mgt &gt; N
 }
 
 func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
-	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, fs.ErrNotExist })
+	absent := func() ([]byte, error) { return nil, fs.ErrNotExist }
+	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{view: absent, chart: absent})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.viewJSFile.name != "" {
-		t.Fatalf("absent script has a name: %q", a.viewJSFile.name)
+		t.Fatalf("absent view script has a name: %q", a.viewJSFile.name)
 	}
-	doc := (&pageData{}).frameDocument("view", template.HTML("<p>body</p>"), false, false, false, true, a, "")
+	if a.chartJSFile.name != "" {
+		t.Fatalf("absent chart script has a name: %q", a.chartJSFile.name)
+	}
+	doc := (&pageData{}).frameDocument("view", template.HTML("<p>body</p>"), false, false, false, true, true, a, "")
 	wantNone(t, doc, `<script src="">`)
 	wantAll(t, doc, `<link rel="stylesheet" href="`+a.viewCSSFile.name+`">`)
 	if _, _, ok := FrameAsset(""); ok {
 		t.Fatal("empty asset name must never resolve")
 	}
-	denied := errors.New("generated view denied")
-	if _, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, denied }); !errors.Is(err, denied) {
-		t.Fatalf("non-missing generated script error = %v, want %v", err, denied)
+
+	viewOnly, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{
+		view:  func() ([]byte, error) { return []byte("/*view*/"), nil },
+		chart: absent,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	previous := generatedViewScript.Load()
-	t.Cleanup(func() { generatedViewScript.Store(previous) })
+	if viewOnly.chartJSFile.name != "" || viewOnly.viewJSFile.name == "" {
+		t.Fatalf("viewOnly names = view:%q chart:%q", viewOnly.viewJSFile.name, viewOnly.chartJSFile.name)
+	}
+	viewOnlyDoc := (&pageData{}).frameDocument("view", template.HTML("<p>body</p>"), false, false, false, true, true, viewOnly, "")
+	wantNone(t, viewOnlyDoc, `<script src="">`, "wb-vega-lite-")
+	wantAll(t, viewOnlyDoc, `<script src="`+viewOnly.viewJSFile.name+`"></script>`)
+
+	denied := errors.New("generated script denied")
+	if _, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{
+		view:  func() ([]byte, error) { return nil, denied },
+		chart: absent,
+	}); !errors.Is(err, denied) {
+		t.Fatalf("non-missing generated view script error = %v, want %v", err, denied)
+	}
+	if _, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{
+		view:  absent,
+		chart: func() ([]byte, error) { return nil, denied },
+	}); !errors.Is(err, denied) {
+		t.Fatalf("non-missing generated chart script error = %v, want %v", err, denied)
+	}
+
+	previousView := generatedViewScript.Load()
+	previousChart := generatedChartScript.Load()
+	t.Cleanup(func() {
+		generatedViewScript.Store(previousView)
+		generatedChartScript.Store(previousChart)
+	})
 	for _, tc := range []struct {
 		name string
 		body []byte
@@ -807,7 +913,7 @@ func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
 		{"missing", nil, fs.ErrNotExist},
 		{"denied", nil, denied},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run("view/"+tc.name, func(t *testing.T) {
 			calls := 0
 			RegisterGeneratedViewScript(func() ([]byte, error) {
 				calls++
@@ -818,5 +924,262 @@ func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
 				t.Fatalf("provider calls=%d, result=%q, %v; want %q, %v", calls, got, err, tc.body, tc.err)
 			}
 		})
+		t.Run("chart/"+tc.name, func(t *testing.T) {
+			calls := 0
+			RegisterGeneratedChartScript(func() ([]byte, error) {
+				calls++
+				return tc.body, tc.err
+			})
+			got, err := loadGeneratedChartScript()
+			if calls != 1 || !bytes.Equal(got, tc.body) || err != tc.err {
+				t.Fatalf("chart provider calls=%d, result=%q, %v; want %q, %v", calls, got, err, tc.body, tc.err)
+			}
+		})
+	}
+}
+
+func TestWSViewChartFlagAndScriptInjection(t *testing.T) {
+	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{
+		view:  func() ([]byte, error) { return []byte("window.WsView = {};"), nil },
+		chart: func() ([]byte, error) { return []byte("window.__wbVegaLite = {};"), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(a.chartJSFile.name, "wb-vega-lite-") || strings.HasPrefix(a.chartJSFile.name, "wb-frame-") || !strings.HasSuffix(a.chartJSFile.name, ".js") {
+		t.Fatalf("unexpected chart asset name: %q", a.chartJSFile.name)
+	}
+	hexPart := strings.TrimSuffix(strings.TrimPrefix(a.chartJSFile.name, "wb-vega-lite-"), ".js")
+	if len(hexPart) != 12 {
+		t.Fatalf("unexpected chart hash length in %q", a.chartJSFile.name)
+	}
+	chartTag := `<script src="` + a.chartJSFile.name + `"></script>`
+	viewTag := `<script src="` + a.viewJSFile.name + `"></script>`
+
+	// chart=true without view=true must not inject the chart bundle.
+	noViewDoc := (&pageData{}).frameDocument("plain", template.HTML("<p>body</p>"), false, false, false, true, false, a, "")
+	wantNone(t, noViewDoc, a.chartJSFile.name, a.viewJSFile.name)
+
+	cases := []struct {
+		name      string
+		source    string
+		wantChart bool
+	}{
+		{"plain view", `<ws:view><v:card>hello</v:card></ws:view>`, false},
+		{"mermaid only", "<ws:view><v:mermaid>flowchart LR\nA-->B</v:mermaid></ws:view>", false},
+		{"math only", `<ws:view><v:term label="E" formula="E=mc^2"/></ws:view>`, false},
+		{"chart outside article", `<ws:view><v:chart title="Latency">{"mark":"bar","data":{"values":[{"p":"a","ms":1}]}}</v:chart></ws:view>`, true},
+		{"chart inside article", `<ws:view><v:article><v:chart>{"mark":"line"}</v:chart></v:article></ws:view>`, true},
+		{"self-closing chart", `<ws:view><v:chart title="empty"/></ws:view>`, true},
+		{"self-closing chart spaced", `<ws:view><v:chart /></ws:view>`, true},
+		{"multi-view second has chart", "<ws:view><v:card>a</v:card></ws:view>\n\n<ws:view><v:chart>{\"mark\":\"bar\"}</v:chart></ws:view>", true},
+		{"multi-view first has chart", "<ws:view><v:chart>{\"mark\":\"bar\"}</v:chart></ws:view>\n\n<ws:view><v:card>b</v:card></ws:view>", true},
+		{"pre literal chart", `<ws:view><pre><v:chart>x</v:chart></pre></ws:view>`, false},
+		{"nested tag inside pre literal chart", `<ws:view><pre><b><v:chart/></b></pre></ws:view>`, false},
+		{"code literal chart", `<ws:view><code><v:chart>x</v:chart></code></ws:view>`, false},
+		{"textarea uppercase literal chart", `<ws:view><TEXTAREA><v:chart>{"mark":"bar"}</v:chart></TEXTAREA></ws:view>`, false},
+		{"html comment literal chart", `<ws:view><!-- <v:chart>{"mark":"bar"}</v:chart> --></ws:view>`, false},
+		{"attr text chart", `<ws:view><v:card title="<v:chart>">x</v:card></ws:view>`, false},
+		{"fenced code chart", "```xml\n<ws:view><v:chart/></ws:view>\n```", false},
+		{"similar tag prefix", `<ws:view><v:charts>nope</v:charts></ws:view>`, false},
+		{"chart text inside mermaid", "<ws:view><v:mermaid>flowchart LR\nA[\"<v:chart>\"]-->B</v:mermaid></ws:view>", false},
+		{"full chart inside mermaid source", `<ws:view><v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid></ws:view>`, false},
+		{"literal and mermaid chart inside article", `<ws:view><v:article><pre><v:chart>{"mark":"bar"}</v:chart></pre><v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid></v:article></ws:view>`, false},
+		{"chart inside mermaid node annotation", `<ws:view><v:mermaid>flowchart LR; A<v:node for="A"><v:chart>{"mark":"bar"}</v:chart></v:node></v:mermaid></ws:view>`, true},
+	}
+
+	p := &pageData{}
+	for _, tc := range cases {
+		t.Run("panel/"+tc.name, func(t *testing.T) {
+			out := string(p.panelHTML("plan", EntryView{Entry: Entry{ID: "e1", Text: tc.source}}, a))
+			doc := xhtml.UnescapeString(out)
+			if p.viewChart != tc.wantChart {
+				t.Fatalf("p.viewChart = %t, want %t for %s", p.viewChart, tc.wantChart, tc.source)
+			}
+			if tc.wantChart {
+				wantAll(t, doc, chartTag+viewTag)
+			} else {
+				wantNone(t, doc, a.chartJSFile.name, "wb-vega-lite-")
+			}
+		})
+	}
+	// Reset check: after a chart panel, a non-chart panel on the same pageData clears viewChart.
+	_ = p.panelHTML("plan", EntryView{Entry: Entry{ID: "c1", Text: `<ws:view><v:chart>{"mark":"bar"}</v:chart></ws:view>`}}, a)
+	if !p.viewChart {
+		t.Fatal("expected viewChart=true on chart panel")
+	}
+	plainOut := xhtml.UnescapeString(string(p.panelHTML("plan", EntryView{Entry: Entry{ID: "p2", Text: `<ws:view><v:card>ok</v:card></ws:view>`}}, a)))
+	if p.viewChart {
+		t.Fatal("expected viewChart reset on subsequent non-chart panel")
+	}
+	wantNone(t, plainOut, a.chartJSFile.name)
+
+	// Reply view path using real Markdown + expandReplyViews with deterministic assets.
+	rp := &pageData{assets: a, replyViewKey: "reply:chart:0", refTrustPrefix: "r"}
+	replySrc := "<ws:view><v:card>no chart</v:card></ws:view>\n\n<ws:view><v:chart>{\"mark\":\"bar\"}</v:chart></ws:view>"
+	rendered := rp.convertWith(rp.replyMarkdown(), replySrc, "reply", nil)
+	expanded := string(rp.expandReplyViews(rendered))
+	frames := replyViewFrames(t, expanded)
+	if len(frames) != 2 {
+		t.Fatalf("reply frames=%d: %s", len(frames), expanded)
+	}
+	wantNone(t, frames[0]["data-srcdoc"], a.chartJSFile.name, "wb-vega-lite-")
+	wantAll(t, frames[0]["data-srcdoc"], viewTag)
+	wantAll(t, frames[1]["data-srcdoc"], chartTag+viewTag)
+
+	// Real RenderText + FrameAsset path when built on disk.
+	realAssets, err := loadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if realAssets.chartJSFile.name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-vega-lite-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-vega-lite-classic.mjs not built; frontend build has not run")
+	}
+	if !strings.HasPrefix(realAssets.chartJSFile.name, "wb-vega-lite-") || strings.HasPrefix(realAssets.chartJSFile.name, "wb-frame-") {
+		t.Fatalf("real chart asset name=%q", realAssets.chartJSFile.name)
+	}
+	data, ct, ok := FrameAsset(realAssets.chartJSFile.name)
+	if !ok || ct != "text/javascript; charset=utf-8" || string(data) != string(realAssets.chartJSFile.data) {
+		t.Fatalf("FrameAsset(%q) = ok:%t ct:%q len:%d", realAssets.chartJSFile.name, ok, ct, len(data))
+	}
+	realOut := string(RenderText(replySrc, TextTargets{HTML: true, ViewKey: "reply:real:0"}))
+	realFrames := replyViewFrames(t, realOut)
+	if len(realFrames) != 2 {
+		t.Fatalf("real reply frames=%d", len(realFrames))
+	}
+	wantNone(t, realFrames[0]["data-srcdoc"], realAssets.chartJSFile.name, "wb-vega-lite-")
+	wantAll(t, realFrames[1]["data-srcdoc"], `<script src="`+realAssets.chartJSFile.name+`"></script><script src="`+realAssets.viewJSFile.name+`"></script>`)
+}
+
+func TestWSViewChartBodyPreservedVerbatim(t *testing.T) {
+	const ref = `<ws:wref q="123"/>`
+	const act = `<ws:act id="act-1" label="Run"/>`
+	chartJSON := `{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "*bold* _em_ $x^2$ ` + "`inline`" + ` <v:node for=\"A\"> ` + ref + ` ` + act + ` <!-- not a comment --> <a>1 < 2</a>",
+  "data": {
+    "values": [
+      { "phase": "Parse < 1", "ms": 12 },
+      { "phase": "Render $y$", "ms": 28 }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": { "field": "phase", "type": "nominal" },
+    "y": { "field": "ms", "type": "quantitative" }
+  }
+}`
+
+	outsideSrc := "<ws:view>\n<v:chart title=\"Latency\" height=\"360\">\n" + chartJSON + "\n</v:chart>\n" + ref + "\n</ws:view>"
+	pOutside := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+	gotOutside := capturedView(t, string(pOutside.renderPanel(EntryView{Entry: Entry{ID: "c-out", Text: outsideSrc}})))
+	if !pOutside.viewChart || pOutside.viewMermaid || pOutside.viewMath {
+		t.Fatalf("outside flags chart=%t mermaid=%t math=%t", pOutside.viewChart, pOutside.viewMermaid, pOutside.viewMath)
+	}
+	wantOutside := strings.Replace(outsideSrc, "\n"+ref+"\n", "\n"+wrefQ(123, "plan")+"\n", 1)
+	if gotOutside != wantOutside {
+		t.Fatalf("outside <v:chart> body altered:\n%s\nwant:\n%s", gotOutside, wantOutside)
+	}
+
+	insideSrc := "<ws:view>\n  <v:article title=\"Perf\">\n    Intro **markdown** and " + ref + ".\n\n    <v:chart title=\"Latency\" height=\"auto\">\n" + chartJSON + "\n    </v:chart>\n\n    Outro *markdown* and " + ref + ".\n  </v:article>\n</ws:view>"
+	pInside := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+	gotInside := capturedView(t, string(pInside.renderPanel(EntryView{Entry: Entry{ID: "c-in", Text: insideSrc}})))
+	if !pInside.viewChart || pInside.viewMermaid || pInside.viewMath {
+		t.Fatalf("inside flags chart=%t mermaid=%t math=%t", pInside.viewChart, pInside.viewMermaid, pInside.viewMath)
+	}
+	chip := wrefQ(123, "plan")
+	wantAll(t, gotInside,
+		"<v:chart title=\"Latency\" height=\"auto\">\n"+chartJSON+"\n    </v:chart>",
+		"<p>Intro <strong>markdown</strong> and "+chip+".</p>",
+		"<p>Outro <em>markdown</em> and "+chip+".</p>",
+	)
+	// Reply pipeline must also keep chart body verbatim while rendering surrounding article prose.
+	frames := replyViewFrames(t, string(RenderText(insideSrc, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:chart-verbatim:0",
+		References: NewReferenceLookup(wrefState()),
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("reply frames=%d", len(frames))
+	}
+	gotReply := capturedView(t, frames[0]["data-srcdoc"])
+	if gotReply != gotInside {
+		t.Fatalf("reply vs panel mismatch:\n%s\nwant:\n%s", gotReply, gotInside)
+	}
+}
+
+func TestWSViewChartEndTagFastPrefix(t *testing.T) {
+	manySpaces := "</v:chart" + strings.Repeat(" ", 5000)
+	manyOpenFragments := strings.Repeat("</v:chart ", 1000)
+	for _, nonClose := range []string{
+		"</script>",
+		"</div",
+		"</",
+		"</v:charts>",
+		"</v:chart",
+		"</v:chartx>",
+		"</v:chart foo>",
+		"</v:chart/>",
+		"</v:chart />",
+		strings.Repeat("</not-chart", 50),
+		manySpaces,
+		manyOpenFragments,
+	} {
+		if _, _, ok := matchChartEndTag(nonClose); ok {
+			t.Fatalf("unexpected match for %q", nonClose)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = matchChartEndTag(nonClose)
+		}); allocs != 0 {
+			t.Fatalf("matchChartEndTag(%q) allocated %.1f times", nonClose, allocs)
+		}
+	}
+	for _, valid := range []string{"</v:chart>", "</V:CHART >", "</v:chart\n>", "</v:chart\t\r\f >"} {
+		_, rawLen, ok := matchChartEndTag(valid + "trailing")
+		if !ok || rawLen != len(valid) {
+			t.Fatalf("matchChartEndTag(%q) = ok:%t rawLen:%d, want true/%d", valid, ok, rawLen, len(valid))
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = matchChartEndTag(valid + "trailing")
+		}); allocs != 0 {
+			t.Fatalf("matchChartEndTag(%q) allocated %.1f times", valid, allocs)
+		}
+	}
+
+	// Non-closing </ sequences, attribute-bearing close tags and self-closing </v:chart/> inside <v:chart>
+	// must NOT end the opaque region in article, non-article, or lint paths.
+	const ref = `<ws:wref q='123'/>`
+	const act = `<ws:act name='demo.item.focus' label='Focus'/>`
+	body := `{"html":"</script></div</v:charts></ </v:chart foo> </v:chart/> *not-md* ` + ref + ` ` + act + `","mark":"bar"}`
+	for _, src := range []string{
+		"<ws:view><v:chart>" + body + "</v:chart></ws:view>",
+		"<ws:view><v:article><v:chart>" + body + "</v:chart></v:article></ws:view>",
+	} {
+		p := &pageData{View: View{References: NewReferenceLookup(wrefState())}, allowActions: true}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "end-tag", Text: src}})))
+		if !strings.Contains(got, body) || !p.viewChart {
+			t.Fatalf("chart body corrupted or flag lost for %s: %s", src, got)
+		}
+		if strings.Contains(got, "<em>not-md</em>") || strings.Contains(got, "data-wbref") || strings.Contains(got, "WSVACT") {
+			t.Fatalf("chart body leaked markdown/ref/action processing after </v:chart foo> or </v:chart/>: %s", got)
+		}
+		if warns := viewSchemaWarnings(src); len(warns) != 0 {
+			t.Fatalf("unexpected warnings for %s: %v", src, warns)
+		}
+	}
+
+	// Many repeated "</v:chart " fragments without '>' inside an unclosed chart body stay intact and linear.
+	unclosedFragments := strings.Repeat("</v:chart ", 2000) + `{"mark":"bar"}`
+	for _, src := range []string{
+		"<ws:view><v:chart>" + unclosedFragments + "</ws:view>",
+		"<ws:view><v:article><v:chart>" + unclosedFragments + "</v:article></ws:view>",
+	} {
+		resolved, _, _, chartFlag, _ := preprocessViewActions(src, &pageData{})
+		if !chartFlag || !strings.Contains(resolved, unclosedFragments) {
+			t.Fatalf("unclosed repeated fragments altered or chartFlag=%t", chartFlag)
+		}
 	}
 }

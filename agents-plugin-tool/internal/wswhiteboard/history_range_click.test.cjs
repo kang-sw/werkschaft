@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { suiteBudgetMs } = require('../wstestutil/js/testwait.cjs');
 const { readAssetSource } = require('../wsdashboard/testdata/asset-source.cjs');
 
 const wb = __dirname;
@@ -12,7 +13,7 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {tracked:function(){return activeWatches.size;},seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
@@ -37,7 +38,7 @@ function done(){scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));}
 `;
 
 function runCase(name, body) {
-  const r = spawnSync(process.execPath, ['-'], { input: harness + body + '\n})().catch(e=>{console.error(e);process.exitCode=1;});', encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(process.execPath, ['-'], { input: harness + body + '\n})().catch(e=>{console.error(e);process.exitCode=1;});', encoding: 'utf8', cwd: __dirname, timeout: suiteBudgetMs() });
   assert.equal(r.status, 0, name + '\n' + r.stdout + r.stderr);
 }
 
@@ -49,7 +50,7 @@ test('multi-ask turns load via a range page and a narrowed complete gap', () => 
   check('page admits all siblings',entryIds(h),['e2','ask:1','ask:2','e10']);
   check('no refusal',warnings,[]);
   [h,g]=setup(0,10,9);await drain();ranges=[];
-  api.page(h,g,true,50);ranges[0].resolve(answer(row(8),8,8,7));await drain();
+  api.page(h,g,true,50,null,true);ranges[0].resolve(answer(row(8),8,8,7));await drain();
   check('automatic narrows before',g.getAttribute('data-before'),'8');
   check('complete answer fills',api.fill(g,templates(parse(full('a',asks+row(8)+row(10))))),1);
   check('complete admits asks once',entryIds(h).filter(x=>x.startsWith('ask:')),['ask:1','ask:2']);
@@ -108,3 +109,805 @@ test('pointer focus keeps the load button stationary while keyboard focus naviga
   check('keyboard focus navigates',moves,1);
   done();`);
 });
+
+test('rangeHold uses scrolling injected scroller without getComputedStyle and falls back when non-scrolling', () => {
+  runCase('rangeHold-cache', `(async function(){
+  var styleCalls=0;
+  globalThis.getComputedStyle=window.getComputedStyle=function(el){styleCalls++;return {overflowY:el&&el._oy||'visible'};};
+  var doc=document.scrollingElement||document.documentElement;
+  doc.scrollTop=15;doc.scrollHeight=2000;doc.clientHeight=800;
+  var realParent={scrollHeight:900,clientHeight:400,scrollTop:10,_oy:'auto',parentElement:doc};
+  var injected={scrollHeight:1000,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
+  var anchor={isConnected:true,parentElement:realParent,getBoundingClientRect:function(){return {top:120};}};
+  // rangeHold returns the scroll move for the caller's write step (null when
+  // nothing moves or the board writer took it).
+  function hold(a,t,s){var w=api.rangeHold(a,t,s);if(w)w();return w;}
+  hold(anchor,100,injected);
+  check('cache hit skips getComputedStyle and scrolls injected',[styleCalls,injected.scrollTop,realParent.scrollTop],[0,70,10]);
+  var ownerSet=null;
+  window.WsBoardScroll={owns:function(el){return el===injected;},set:function(v,reason,opt){ownerSet=[v,reason,opt];}};
+  hold(anchor,100,injected);
+  check('WsBoardScroll owner routing preserved',[styleCalls,ownerSet],[0,[90,'geometry',{force:true}]]);
+  window.WsBoardScroll=null;
+  var nonScrolling={scrollHeight:400,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
+  styleCalls=0;
+  hold(anchor,100,nonScrolling);
+  check('non-scrolling injected falls back to parent walk',[styleCalls>0,nonScrolling.scrollTop,realParent.scrollTop],[true,50,30]);
+  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
+  var docAnchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
+  styleCalls=0;
+  hold(docAnchor,100,bcol);
+  check('board-only non-scrolling bcol falls back to document',[styleCalls,bcol.scrollTop,doc.scrollTop],[0,0,35]);
+  done();`);
+});
+
+test('board pageSettle measures only and hands its frame and document hold to one later write', () => {
+  runCase('board-settle-doc-hold', `(async function(){
+  globalThis.getComputedStyle=window.getComputedStyle=function(el){return {overflowY:el&&el._oy||'visible'};};
+  var doc=document.scrollingElement||document.documentElement;
+  doc.scrollTop=0;doc.scrollHeight=2000;doc.clientHeight=800;
+  // A board-only page: #bcol does not scroll, the document does.
+  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
+  var anchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
+  var dest=null,sets=0,frames=0;
+  window.WsBoardScroll={owns:function(el){return el===bcol;},set:function(){sets++;},destination:function(){return dest;}};
+  window.historyKit.keep=function(){return {apply:function(){frames++;}};};
+  function held(){return {board:true,inspect:{scroller:bcol},from:0,anchor:anchor,top:100};}
+  var w=api.pageSettle(held(),{});
+  check('board settle returns its writes unapplied',[typeof w,doc.scrollTop,sets,frames],['function',0,0,0]);
+  w();
+  check('the write closes the board batch and scrolls the document by the residual',[frames,doc.scrollTop,sets],[1,20,0]);
+  dest={key:'t:landed'};doc.scrollTop=0;
+  w=api.pageSettle(held(),{});w();
+  check('a landing destination keeps the board frame and skips the row hold',[frames,doc.scrollTop],[2,0]);
+  dest=null;w=api.pageSettle(held(),{});bcol.scrollTop=40;w();
+  check('a later writer of the same flush owns the place',[frames,doc.scrollTop],[2,0]);
+  check('a board moved before the settle owes nothing',api.pageSettle(held(),{})===null,true);
+  done();`);
+});
+
+// Phase probes on the real scheduler: a geometry read in a write step or a
+// write in a read step is recorded; board writers must run outside phases.
+const phasePrelude = `
+var lp=window.wsLayoutScheduler, phaseBad=[];
+function rec(kind,what){var p=lp.phase();if(kind==='read'&&p==='write'||kind==='write'&&(p==='read'||p==='post-write-read')||kind==='board'&&p!=='')phaseBad.push(kind+' '+what+' in '+p);}
+function probeScroller(o,top,height,client){o._top=top;
+  Object.defineProperty(o,'scrollTop',{configurable:true,get(){rec('read','scrollTop');return o._top;},set(v){rec('write','scrollTop');o._top=v;}});
+  Object.defineProperty(o,'scrollHeight',{configurable:true,get(){rec('read','scrollHeight');return height;}});
+  Object.defineProperty(o,'clientHeight',{configurable:true,get(){rec('read','clientHeight');return client;}});return o;}
+function growingAnchor(h){var a=h.querySelector('[data-row="e10"]');
+  a.getBoundingClientRect=function(){rec('read','rect');return {top:50+(h.querySelector('[id="e2"]')?30:0),bottom:70,height:20};};return a;}
+`;
+
+test('a growing mounted page settles keep, pin and row hold through scheduler phases', () => {
+  runCase('phased-settle', `(async function(){` + phasePrelude + `
+  var [h,g]=setup(0,10,9);await drain();
+  var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), owed=[];
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===anchor;}};
+    var k={measure:function(){var from=S.scrollTop;return function(){owed.push('keep');S.scrollTop=from+7;};},end:function(){}};k.apply=function(){k.measure()();};return k;};
+  window.historyKit.pin=function(){var p={measure:function(){var from=S.scrollTop;return function(){owed.push('pin');S.scrollTop=from+9;};},end:function(){}};p.apply=function(){p.measure()();};return p;};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  check('measured writes land in order, the row hold last',[owed,S._top],[['keep','pin'],130]);
+  check('no read in a write step and no write in a read step',phaseBad,[]);
+  done();`);
+});
+
+test('a growing board page runs its frame and board hold outside scheduler phases', () => {
+  runCase('phased-board-settle', `(async function(){` + phasePrelude + `
+  var [h,g]=setup(0,10,9);await drain();
+  var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), sets=[], frames=0;
+  window.WsBoardScroll={owns:function(el){return el===S;},set:function(v,why,opt){rec('board','set');sets.push([v,why,opt]);},destination:function(){return null;}};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===anchor;}};
+    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:false}]]]);
+  check('phases clean',phaseBad,[]);
+  // A board-only page: #bcol does not scroll and the document holds the row.
+  [h,g]=setup(0,10,9);await drain();ranges=[];phaseBad=[];sets=[];frames=0;
+  var doc=document.scrollingElement||document.documentElement;
+  var B=probeScroller({parentElement:doc},0,400,400);probeScroller(doc,15,2000,800);anchor=growingAnchor(h);anchor.parentElement=B;
+  window.WsBoardScroll.owns=function(el){return el===B;};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:B,visible:function(x){return x===anchor;}};
+    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('document hold after the board frame',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,45]);
+  check('document hold phases clean',phaseBad,[]);
+  done();`);
+});
+
+// A middle gap on a scrolled free board: rows land between the first
+// visible row (stationary) and the center reading entry below it, and the
+// board's frame follows that entry. The row hold measured before the frame
+// brings the board back to the row's place; when the center moved exactly
+// as far as the row, the frame already holds it and the unforced set writes
+// nothing. The board double models setTop: an unforced set at the board's
+// own top is a no-op.
+test('a middle-gap board page keeps the first visible row through a frame that follows the center entry', () => {
+  runCase('middle-gap-board-hold', `(async function(){` + phasePrelude + `
+  function middle(rowShift,centerShift){
+    root=templates(parse(full('a',row(1)+lgap(1,10,8)+row(10))));window.wbHistory.init(root);
+    var h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;
+    var S=probeScroller({},500,4000,600), sampled=500, top0=50, st={frames:0,calls:[],writes:[]};
+    var first=h.querySelector('[data-row="e1"]');
+    // The first visible row sits above the gap: it moves by rowShift only
+    // once the page lands, and with the board's scroll.
+    first.getBoundingClientRect=function(){rec('read','rect');return {top:top0+(h.querySelector('[id="e2"]')?rowShift:0)-(S._top-500),bottom:0,height:20};};
+    window.WsBoardScroll={owns:function(el){return el===S;},destination:function(){return null;},
+      set:function(v,why,opt){rec('board','set');st.calls.push([v,why,opt]);if(!(opt&&opt.force)&&Math.abs(v-sampled)<=1)return false;S._top=sampled=v;st.writes.push(v);return true;}};
+    window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===first;}};
+      return {apply:function(){rec('board','frame');st.frames++;S._top=sampled=S._top+centerShift;},end:function(){}};};
+    window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
+    st.h=h;st.g=g;st.S=S;st.first=first;return st;
+  }
+  // Rows land below the first row: it stays, the center moves 120 px.
+  var st=middle(0,120);ranges=[];
+  api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('middle page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(st.g)],[true,false]);
+  check('the frame followed the center, the row hold brought the board back',[st.frames,st.writes,st.S._top],[1,[500],500]);
+  check('the first visible row keeps its place',st.first.getBoundingClientRect().top,50);
+  check('middle-gap phases clean',phaseBad,[]);
+  // The center moved exactly as far as the row: the frame holds both and
+  // the board writer writes nothing more.
+  phaseBad=[];st=middle(120,120);ranges=[];
+  api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('matching shifts: one frame write, the row hold set is a no-op',[st.frames,st.writes,st.calls,st.S._top],[1,[],[[620,'geometry',{force:false}]],620]);
+  check('matching shifts keep the row in place',st.first.getBoundingClientRect().top,50);
+  check('matching-shift phases clean',phaseBad,[]);
+  done();`);
+});
+
+test('forced input settles a page whose read an earlier read left over the frame budget', () => {
+  runCase('forced-budget', `(async function(){
+  var [h,g]=setup(0,10,9);await drain();
+  var timers=[], clock=1000, realNow=Date.now;
+  window.requestAnimationFrame=function(){return 900;};
+  window.setTimeout=function(fn){timers.push(fn);return timers.length;};
+  Date.now=function(){return clock;};
+  try {
+    // An earlier queued read spends the scheduler's 8 ms read budget.
+    window.wsLayoutScheduler.readPhase(function(){clock+=9;});
+    api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+    for(var i=0;i<20&&timers.length;i++){timers.splice(0).forEach(fn=>fn());await drain();}
+  } finally { Date.now=realNow; }
+  check('applied without frames',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  done();`);
+});
+
+test('a click after an automatic answer queued its layout steps settles them without frames', () => {
+  runCase('promoted-queued', `(async function(){
+  var [h,g]=setup(0,10,9);await drain();
+  var frames=[], timers=[];
+  window.requestAnimationFrame=function(fn){frames.push(fn);return frames.length;};
+  window.setTimeout=function(fn){timers.push(fn);return timers.length;};
+  check('automatic page starts',api.page(h,g,true,50,null,false),true);
+  ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  // The automatic resume frame runs the action, which queues layout steps
+  // for a frame that never comes.
+  frames.splice(0).forEach(fn=>fn());await drain();
+  check('queued for a layout frame',[!!root.querySelector('[id="e2"]'),window.wsLayoutScheduler.pending().reads],[false,1]);
+  check('click joins the busy flight',api.load(h,g,'up'),true);
+  for(var i=0;i<20&&timers.length;i++){timers.splice(0).forEach(fn=>fn());await drain();}
+  check('applied without frames and the click asks its own page',[!!root.querySelector('[id="e2"]'),ranges.length],[true,2]);
+  done();`);
+});
+
+// Exercise real assembled navigation and range code, controlling only transport.
+const palettePrelude = `
+const {waitUntil}=require('../wstestutil/js/testwait.cjs');
+
+// Complete the mini DOM's serialization contract for real rolling eviction.
+function htmlOf(n){return '<'+n.tag+Object.keys(n.attrs).map(k=>' '+k+'="'+n.attrs[k].replace(/&/g,'&amp;').replace(/"/g,'&#34;')+'"').join('')+'>'+(n._text||'')+n.children.map(htmlOf).join('')+'</'+n.tag+'>';}
+Object.defineProperty(E.prototype,'outerHTML',{get:function(){return htmlOf(this);}});
+Object.defineProperty(E.prototype,'innerHTML',{get:function(){return (this._text||'')+this.children.map(htmlOf).join('');},set:function(html){this._text='';this.children.slice().forEach(c=>c.remove());templates(parse(html)).children.slice().forEach(c=>this.appendChild(c));}});
+async function idle(g){await waitUntil('range page completed',()=>!api.busy(g));}
+
+function must(label,got,want){require('node:assert/strict').deepEqual(got,want,label);}
+async function reply(index,res){await waitUntil('range request '+index,()=>ranges.length>index);ranges[index].resolve(res);}
+function pick(row,options){return window.wbHistory.seekPalette(topicOf('a'),row,options||{origin:'keyboard'});}
+function itemRow(n,id){return row(n).replace('id="e'+n+'"','id="item-'+id+'"');}
+function panelRow(n,p,lazy){return '<div class="timeline-row" data-row="e'+n+'"><article class="wb-entry panel" data-panel="'+p+'" data-entry="e'+n+'" id="e'+n+'"><details class="entry-panel" id="'+p+'"><summary>version '+n+'</summary><div class="entry-body" '+(lazy?'data-lazy':'')+'>version '+n+'</div></details></article></div>';}
+function bounds(h){return h.querySelectorAll('.history-gap[data-lazy]').map(g=>[+g.getAttribute('data-after'),+g.getAttribute('data-before'),+g.getAttribute('data-count')]);}
+function noFull(){must('no full history',requests.map(r=>r.query),[]);}
+`;
+function paletteCase(name,body){runCase(name,'(async function(){'+palettePrelude+body+'\nnoFull();done();');}
+
+// Keep the real dashboard body cache, ledger, serializer and GET adapter.
+// Share the mini DOM with stream.js so collapse drops JS-only node state.
+const restorePrelude = palettePrelude + `
+await drain();
+const history=window.wbHistory;
+const {loadVirtualWorld}=require('../wsdashboard/testdata/board-virtualize-harness.cjs');
+const {readAssetSource}=require('../wsdashboard/testdata/asset-source.cjs');
+const originalOne=one;
+one=function(n,p){
+  return originalOne(n,p.replaceAll("'",'"').replace(':checked','[checked]'));
+};
+const query=E.prototype.querySelector;
+E.prototype.querySelector=function(s){
+  if(s===':scope > .tophead')return this.children.find(c=>c.matches('.tophead'))||null;
+  return query.call(this,s);
+};
+E.prototype.getBoundingClientRect=function(){return {top:0,bottom:24,height:24};};
+const loading=[],setAttr=E.prototype.setAttribute;
+E.prototype.setAttribute=function(k,v){
+  if(k==='data-loading'&&this.matches('.history-gap,.wb-history'))loading.push(this.className);
+  setAttr.call(this,k,v);
+};
+const subs=new Set();
+let visible=true;
+window.historyKit.seen=()=>({visible});
+window.historyKit.watch=(node,opt)=>{
+  const handle={node,opt,unwatch(){subs.delete(handle);}};
+  subs.add(handle);
+  return handle;
+};
+window.historyKit.unwatch=handle=>handle.unwatch();
+const {ctx}=loadVirtualWorld([],true,{
+  ctx:{wbHistory:history,region:name=>name==='board'?root:null},
+  doc:{createElement:document.createElement}
+});
+ctx.virtualIsNearNode=()=>false;
+const demand=[];
+ctx.boardStubWant=s=>demand.push(s.getAttribute('data-topic'));
+const rid='livesession';
+document.documentElement.setAttribute('data-rid',rid);
+window.fetch=(url,opt)=>new Promise(resolve=>ranges.push({
+  get:(opt?.method||'GET')+' '+url, rev:sec.getAttribute('data-th'),
+  resolve:body=>resolve({ok:!!body,status:body?200:503,json:async()=>body})
+}));
+require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-board.js'),
+  {window,rid,fetch:window.fetch,region:()=>null});
+function reads(){return ranges.map(r=>r.rev+' '+r.get);}
+function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50';}
+function section(rev){
+  const html='<section class="topic" data-topic="a" data-th="'+rev+'"><div class="tophead"></div>'+
+    '<div class="topic-stream"><div class="wb-history" data-history="a"><div class="history-live">'+
+    lgap(0,10,9)+row(10)+'</div></div></div></section>';
+  return templates(parse(html)).firstElementChild;
+}
+function replaceStream(next){
+  sec.querySelector('.topic-stream').remove();
+  sec.appendChild(next||section('v1').querySelector('.topic-stream'));
+  history.init(sec);
+  history.sweep();
+  return host();
+}
+function flightState(h,g){
+  return [api.busy(g),g.hasAttribute('data-loading'),h.hasAttribute('data-loading'),
+    !!h.querySelector('[data-wb-history-placeholder]')];
+}
+const sec=section('v1');
+root.appendChild(sec);
+function host(){return sec.querySelector('.wb-history');}
+function gapOf(h){return h.querySelector('.history-gap[data-lazy]');}
+function older(h){click(gapOf(h).querySelector('[data-load="up"]'));}
+function collapse(){
+  must('cache body',ctx.virtualCollapse(sec),true);
+  must('scalar cache admitted',ctx.boardBodyCache.has('a'),true);
+  must('stream removed',host(),null);
+}
+function hydrateNow(){
+  must('hydrate scalar body',ctx.virtualHydrate(sec,{fromReconcile:true}),true);
+  return host();
+}
+async function hydrate(){
+  hydrateNow();
+  await settle();
+  return host();
+}
+async function admit(){
+  history.init(sec);await settle();
+  must('one automatic GET',reads(),[before(10)]);
+  must('both loading signals observed',loading.slice().sort(),['history-gap','wb-history']);
+  ranges[0].resolve(answer(lrows(8,9),8,9,7));await settle();
+  must('admitted short page',[entryIds(sec),bounds(sec)],[['e8','e9','e10'],[[0,8,7]]]);
+  must('first fill settled',[api.busy(gapOf(host())),sec.querySelectorAll('[data-loading]').length],[false,0]);
+  loading.length=0;
+}
+// Drain promise continuations before advancing each queued frame or input watchdog.
+let seq=0;
+const frames=new Map(), timers=new Map();
+window.requestAnimationFrame=fn=>{frames.set(++seq,fn);return seq;};
+window.cancelAnimationFrame=id=>frames.delete(id);
+window.setTimeout=fn=>{timers.set(++seq,fn);return seq;};
+window.clearTimeout=id=>timers.delete(id);
+async function settle(){
+  await new Promise(setImmediate);
+  while(frames.size||timers.size){
+    for(const queue of [frames,timers])for(const [id,fn] of [...queue])if(queue.delete(id))fn();
+    await new Promise(setImmediate);
+  }
+}
+`;
+function restoreCase(name,body){runCase(name,'(async function(){'+restorePrelude+body+'\nmust("no warnings",warnings,[]);done();');}
+
+test('serialized history measures once in the rolling read and cancels on collapse',()=>{
+  restoreCase('cached live height',`
+    const phases=[],rect=E.prototype.getBoundingClientRect;
+    let height=80;
+    E.prototype.getBoundingClientRect=function(){
+      if(!this.matches('.history-live'))return rect.call(this);
+      phases.push(window.wsLayoutScheduler.phase());
+      return {top:0,bottom:height,height};
+    };
+    gapOf(host()).remove();
+    history.init(sec);
+    must('cold boot measures synchronously',[phases.splice(0),host()._wbHistoryHeight],[[''],80]);
+    await settle();
+    for(const pixels of [125,177]){
+      collapse();
+      const h=hydrateNow(),row=h.querySelector('.timeline-row');
+      must('row restored without reading the live rect',[row?.getAttribute('data-row'),phases],['e10',[]]);
+      height=pixels-0.25;
+      window.wsLayoutScheduler.flush();
+      must('fresh rounded sample',[phases.splice(0),h._wbHistoryHeight],[['read'],pixels]);
+      history.init(sec);
+      await settle();
+      must('no repeat measure or row replacement',[phases,h.querySelector('.timeline-row')===row],[[],true]);
+    }
+    const lazy=replaceStream();
+    await settle();
+    must('next placeholder reserves the last complete height',lazy.querySelector('.history-live').style.minHeight,'177px');
+    ranges[0].resolve(answer(lrows(8,9),8,9,7));await settle();
+    phases.length=0;
+    collapse();
+    const partial=hydrateNow();
+    must('no synchronous read on a partial hit',phases,[]);
+    height=211;
+    await settle();
+    must('partial page measured once',[phases.splice(0),partial._wbHistoryHeight,reads()],[['read'],211,[before(10)]]);
+    collapse();
+    hydrateNow();
+    must('one coalesced host read',window.wsLayoutScheduler.pending().reads,1);
+    collapse();
+    must('collapse cancels the host read',window.wsLayoutScheduler.pending().reads,0);
+    await settle();
+    must('no detached measurement',phases,[]);
+    await hydrate();
+    const next=replaceStream();
+    await settle();
+    must('partial height leaves the complete reservation intact',next.querySelector('.history-live').style.minHeight,'177px');
+    ranges[1].resolve(null);await settle();
+  `);
+});
+
+test('cached partial history restores without another GET or loading until the next click',()=>{
+  restoreCase('cached partial',`
+    await admit();
+    for(let visit=0;visit<2;visit++){
+      const old=host();
+      collapse();
+      const live=await hydrate();
+      must('new history on the same topic',[old.isConnected,live!==old,sec.isConnected],[false,true,true]);
+      must('admitted rows and exclusive cursor',[entryIds(live),bounds(live)],[['e8','e9','e10'],[[0,8,7]]]);
+      must('silent cache hit',[reads(),loading,demand,sec.querySelectorAll('[data-loading]').length],
+        [[before(10)],[],[],0]);
+    }
+    older(host());await settle();
+    must('only the click pages the remaining gap',reads(),[before(10),before(8)]);
+    ranges[1].resolve(answer(lrows(1,7),1,7,0));await settle();
+    must('complete and in order',entryIds(sec),Array.from({length:10},(_,i)=>'e'+(i+1)));
+    must('finished',[bounds(sec),sec.querySelectorAll('[data-loading]').length],[[],0]);
+  `);
+});
+
+test('a live gap merges adjacent admitted folds but a restored fold stays split at the next page seam',()=>{
+  restoreCase('restored fold seam',`
+    const foldsOf=()=>sec.querySelectorAll('.history-live > .timeline-row')
+      .filter(r=>r.querySelector('.system-run')).map(foldOf);
+    history.init(sec);await settle();
+    must('initial automatic page',reads(),[before(10)]);
+    ranges[0].resolve(answer(fold(8,9),8,9,7));await settle();
+    must('gap admits the first fold',[bounds(host()),foldsOf()],
+      [[[0,8,7]],[['e8','2','c8','c9','system:e8','e8','',2]]]);
+    older(host());await settle();
+    must('next page uses the narrowed cursor',reads(),[before(10),before(8)]);
+    ranges[1].resolve(answer(fold(6,7),6,7,5));await settle();
+    must('same live gap merges adjacent admitted folds',foldsOf(),
+      [['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+    collapse();
+    const restored=await hydrate();
+    must('restored fold and gap cursors',[bounds(restored),foldsOf(),reads()],
+      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8)]]);
+    older(restored);await settle();
+    must('explicit page after restore',reads(),[before(10),before(8),before(6)]);
+    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('restored fold stays split at the seam',foldsOf(),
+      [['e4','2','c4','c5','system:e4','e4','',2],
+       ['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+  `);
+});
+
+for(const miss of ['stale revision','byte pressure']){
+  test(miss+' permits a fresh range GET when the cached page is unavailable',()=>{
+    restoreCase(miss,`
+      await admit();collapse();
+      const rev='${miss==='stale revision'?'v2':'v1'}';
+      if(rev==='v2')sec.setAttribute('data-th',rev);
+      else{
+        ctx.wsResidencyLedger.configure({cacheBytes:1});
+        ctx.boardBodyCache.set('pressure',{html:'trim'});
+        must('body really evicted',ctx.boardBodyCache.has('a'),false);
+        ctx.wsResidencyLedger.configure({cacheBytes:1<<20});
+      }
+      must('miss',ctx.virtualHydrate(sec,{fromReconcile:true}),false);
+      must('demand fresh section',demand,['a']);
+      must('install current stub',ctx.virtualInstallStub('a',section(rev),{revision:rev}),true);
+      await hydrate();
+      must('request missing rows once',reads(),[before(10),before(10,rev)]);
+      ranges[1].resolve(answer(lrows(7,9),7,9,6));await settle();
+      must('fresh answer installed',[entryIds(sec),bounds(sec)],[['e7','e8','e9','e10'],[[0,7,6]]]);
+    `);
+  });
+}
+
+for(const state of ['failed','in-flight']){
+  test(state+' automatic fill remains retryable on same revision restore',()=>{
+    restoreCase(state,`
+      history.init(sec);await settle();
+      const h=host(),g=gapOf(h);
+      must('initial GET',reads(),[before(10)]);
+      if(${state==='failed'}){ranges[0].resolve(null);await settle();}
+      collapse();
+      if(${state==='in-flight'}){ranges[0].resolve(answer(row(9),9,9,8));await settle();}
+      must('retired old flight',flightState(h,g),[false,false,false,false]);
+      const live=await hydrate();
+      must('no prior admission',entryIds(live),['e10']);
+      must('restored history retries',reads(),[before(10),before(10)]);
+      ranges[1].resolve(answer(row(9),9,9,8));await settle();
+      must('retry admitted once',[entryIds(live),bounds(live),sec.querySelectorAll('[data-loading]').length],
+        [['e9','e10'],[[0,9,8]],0]);
+    `);
+  });
+}
+
+test('collapse releases topic watches while the observed topic stays connected',()=>{
+  restoreCase('watch teardown',`
+    await admit();
+    must('live topic fold watch',[...subs].filter(w=>w.node===sec&&w.opt.onOut).length,1);
+    collapse();history.sweep();await settle();
+    must('detached stream no longer subscribed',[sec.isConnected,subs.size,api.tracked()],[true,0,0]);
+  `);
+});
+
+test('stream replacement removes old watches and preserves the live topic subscriptions',()=>{
+  restoreCase('watch replacement',`
+    visible=false;
+    history.init(sec);await settle();
+    const old=[...subs],live=replaceStream();await settle();
+    must('observe fold and deferred fill',old.filter(w=>w.node===sec).map(w=>w.opt.margin||'0px').sort(),
+      ['0px','800px']);
+    must('only replacement watches survive',[old.filter(w=>subs.has(w)).length,subs.size,api.tracked()],
+      [0,old.length,old.length]);
+    visible=true;
+    [...subs].find(w=>w.opt.margin==='800px').opt.onChange({visible:true});
+    await settle();
+    must('replacement can fill',reads(),[before(10)]);
+    ranges[0].resolve(answer(row(9),9,9,8));await settle();
+    must('replacement admitted',entryIds(live),['e9','e10']);
+  `);
+});
+
+for(const stale of [false,true]){
+  test('detached automatic restore releases pending snapshot and loading on '+(stale?'board change':'paused page'),()=>{
+    restoreCase('detached restore',`
+      await admit();
+      const saved=history.capture(sec),h=replaceStream(),g=gapOf(h);
+      history.restore(sec,saved);await settle();
+      must('restore requests missing rows',reads(),[before(10),before(10)]);
+      must('pending snapshot carried',history.capture(sec)[0].rows,['e8','e9','e10']);
+      const response=answer(lrows(8,9),8,9,7);
+      if(${stale})document.documentElement.setAttribute('data-board-incarnation','other');
+      else document.documentElement.setAttribute('data-animation-paused','');
+      visible=false;
+      const live=replaceStream();
+      ranges[1].resolve(response);await settle();
+      must('retired without a reveal',[flightState(h,g),api.parked(),history.capture(sec)[0].rows],
+        [[false,false,false,false],0,['e10']]);
+      must('neither stream receives the stale page',[entryIds(h),entryIds(live),reads()],
+        [['e10'],['e10'],[before(10),before(10)]]);
+    `);
+  });
+}
+
+for(const mode of ['explicit','queued click','stale board']){
+  test('detached '+mode+' hands off only live user input on the same board',()=>{
+    restoreCase(mode,`
+      const queued=${mode==='queued click'},stale=${mode==='stale board'};
+      let replacement;
+      if(queued){
+        const g=gapOf(host());
+        g.parentElement.insertBefore(templates(parse(row(1))).firstElementChild,g);
+        g.setAttribute('data-after',1);g.setAttribute('data-count',8);
+        g.querySelector('[data-load="down"]').removeAttribute('hidden');
+        g.querySelector('[data-load="down"]').hidden=false;
+        replacement=sec.querySelector('.topic-stream').cloneNode(true);
+        history.init(sec);await settle();
+        must('automatic GET',reads(),[before(10)]);
+        older(host());
+        click(g.querySelector('[data-load="down"]'));
+      }else{
+        visible=false;
+        history.init(sec);await settle();
+        older(host());
+      }
+      const h=host(),g=gapOf(h),response=answer(row(9),9,9,8);
+      must('one busy request',[reads(),api.busy(g)],[[before(10)],true]);
+      if(stale)document.documentElement.setAttribute('data-rid','next');
+      visible=false;
+      const live=replaceStream(replacement);
+      ranges[0].resolve(response);await settle();
+      must('old flight released',flightState(h,g),[false,false,false,false]);
+      must('old answer discarded',[entryIds(h).includes('e9'),entryIds(live)],[false,queued?['e1','e10']:['e10']]);
+      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50':before(10);
+      must('only last user direction on same board',reads(),stale?[before(10)]:[before(10),next]);
+      if(!stale){
+        const n=queued?2:8;
+        ranges[1].resolve(answer(row(n),n,n,7));await settle();
+        must('fresh answer lands once',[entryIds(live),flightState(live,gapOf(live)),ranges.length],
+          [queued?['e1','e2','e10']:['e8','e10'],[false,false,false,false],2]);
+      }
+    `);
+  });
+}
+
+// Run the dashboard's draft collector and pick against the real history host.
+const draftBridge = `
+const {readAssetSource}=require('../wsdashboard/testdata/asset-source.cjs');
+const lookups=[], notices=[], holds=new Set(), focused=[];
+E.prototype.focus=function(){focused.push(this.id);};
+window.WsBoardVirtual={holdTarget(name){holds.add(name);return ()=>holds.delete(name);}};
+require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-tracker-palette.js'),{
+  window, doc:document, rid:'session', framed:false, live:false, effectJumpEpoch:0, AbortController,
+  region:()=>root, q:()=>[], boardTopicSection:topicOf, boardItem:()=>null,
+  chipList:()=>[{topic:'a',id:42,answer:'private answer'}],
+  topicNoteEntries:()=>[{kind:'panel',boardTopic:'a',id:'p1',value:'private panel note'}],
+  sessionCurrent:()=>()=>true, onSessionReset(){}, cancelBoardJump(){},
+  loadClosedTopic:async()=>true, boardStubTarget:async name=>topicOf(name),
+  toast:key=>notices.push(key), wsT:key=>key,
+  fetch:(url,opts)=>new Promise(resolve=>lookups.push({url,signal:opts.signal,
+    reply:(results,complete=true)=>resolve({ok:true,json:async()=>({complete,results})})}))
+});
+const bridge=window.WsBoardPaletteBridge;
+const anchor={topic:'a',entry:'e70',visibleAfter:30};
+const panelHit={...anchor,kind:'board-panel',panel:'p1'};
+const itemHit={...anchor,kind:'board-item',id:'42',settled:true};
+async function lookup(){
+  await waitUntil('draft anchor lookup',()=>lookups.length>0);
+  must('selected topic held',Array.from(holds),['a']);
+  return lookups[0];
+}
+`;
+
+for(const panel of [true,false]) test('off-tail private '+(panel?'panel note':'answer')+' resolves only its exact jump ID',()=>{
+  paletteCase('draft anchor',draftBridge+`
+    const [h]=setup(0,100,99);
+    const panel=${panel};
+    const draft=bridge.rows().find(r=>r.title===(panel?'private panel note':'private answer'));
+    must('no lookup on collection',lookups.length,0);
+    const hit=panel?panelHit:itemHit;
+    const pending=bridge.pick(draft,{origin:'keyboard'});
+    const request=await lookup();
+    must('only the public ID',request.url,'/s/session/board/search?mode=jump&q='+(panel?'p1':'42'));
+    request.reply([{...hit,topic:'other',entry:'e6'},{...hit,panel:'p11',id:'421',entry:'e7'},
+      {...hit,kind:'board-entry',entry:'e8'},hit]);
+    await reply(0,answer(panel?panelRow(70,'p1',false):itemRow(70,42),70,70,69));
+    await pending;
+    must('one lookup',lookups.length,1);
+    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+    must('visibleAfter',bounds(h),[[0,70,69],[70,100,29]]);
+    must('focus',focused,[panel?'p1':'item-42']);
+    must('released',[holds.size,api.seeks(),notices],[0,0,[]]);
+  `);
+});
+
+test('mounted drafts and unanchored daemon answers need no lookup',()=>{
+  paletteCase('local first',draftBridge+`
+    setup(0,100,99,panelRow(100,'p1',false));
+    await bridge.pick(bridge.rows().find(r=>r.panel));
+    await bridge.pick({kind:'board-answer',topic:'a',id:'42',settled:true,score:1});
+    must('local target focused',focused,['p1']);
+    must('no extra requests',[lookups.length,ranges.length],[0,0]);
+    must('unanchored keyboard result',notices,['js.whiteboard.jump.itemmissing']);
+  `);
+});
+
+test('superseding a draft lookup aborts it and drops late hits',()=>{
+  paletteCase('superseded',draftBridge+`
+    setup(0,100,99,panelRow(100,'p1',false));
+    const rows=bridge.rows();
+    const pending=bridge.pick(rows.find(r=>r.id),{origin:'click'});
+    const request=await lookup();
+    await bridge.pick(rows.find(r=>r.panel));
+    must('cancelled',[request.signal.aborted,holds.size],[true,0]);
+    request.reply([itemHit]);
+    await pending;
+    must('only newer pick lands',[focused,ranges.length,notices,api.seeks()],[['p1'],0,[],0]);
+  `);
+});
+
+test('incomplete draft lookup cannot authorize a historical click',()=>{
+  paletteCase('incomplete',draftBridge+`
+    setup(0,100,99);
+    const pending=bridge.pick(bridge.rows().find(r=>r.id),{origin:'click'});
+    (await lookup()).reply([itemHit],false);
+    await pending;
+    must('unavailable',[focused,ranges.length,notices],[[],0,['js.whiteboard.jump.itemmissing']]);
+  `);
+});
+
+test('settled draft answer without a transition permits one explicit click fallback',()=>{
+  runCase('draft fallback','(async function(){'+palettePrelude+draftBridge+`
+    setup(0,10,9);
+    const pending=bridge.pick(bridge.rows().find(r=>r.id),{origin:'click'});
+    (await lookup()).reply([{kind:'board-item',topic:'a',id:'42',settled:true}]);
+    await waitUntil('settled draft fallback',()=>requests.length>0);
+    requests[0].resolve([{name:'a',html:full('a',itemRow(2,42)+row(10))}]);
+    await pending;
+    must('only one owner read',requests.map(r=>r.query),['name=a']);
+    must('settled target',[focused,ranges.length,notices],[['item-42'],0,[]]);
+    done();`);
+});
+
+for(const kind of ['board-item','board-answer']){
+  test('palette Enter seeks settled '+kind+' beyond tail',()=>{
+    paletteCase(kind,`
+      var [h]=setup(0,100,99);
+      var pending=pick({kind:'`+kind+`',id:'42',entry:'e70',settled:true,visibleAfter:30});
+      await reply(0,answer(itemRow(70,42),70,70,69));
+      must('transition target',(await pending).id,'item-42');
+      must('transition cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+      must('land once',jumps,['item-42']);
+      must('exclusive gaps',bounds(h),[[0,70,69],[70,100,29]]);
+    `);
+  });
+}
+
+test('palette undated legacy click alone gets a single owning fallback',()=>{
+  runCase('legacy','(async function(){'+palettePrelude+`
+    for(var origin of ['keyboard','click']){
+      setup(0,10,9);requests=[];ranges=[];jumps=[];
+      var pending=pick({kind:'board-item',id:'42',settled:true},{origin:origin});
+      if(origin==='click'){
+        await waitUntil('eligible fallback',()=>requests.length===1);
+        must('owning topic',requests[0].query,'name=a');
+        requests[0].resolve([{name:'a',html:full('a',itemRow(2,42)+row(10))}]);
+      }
+      var node=await pending;
+      must('origin outcome',node&&node.id,origin==='click'?'item-42':null);
+      must('no fabricated cursor',ranges.length,0);
+      must('single fallback',requests.length,origin==='click'?1:0);
+    }
+    done();`);
+});
+
+test('palette open unmounted item never fetches history',()=>{
+  paletteCase('open',`
+    setup(0,10,9);
+    for(var origin of ['keyboard','click'])must('open unavailable',await pick({kind:'board-item',id:'42'},{origin:origin}),null);
+    must('no ranges',ranges.length,0);
+  `);
+});
+
+test('palette failed bounded click uses exactly one eligible full fallback',()=>{
+  runCase('fallback','(async function(){'+palettePrelude+`
+    setup(0,100,99);
+    var pending=pick({kind:'board-entry',entry:'e70',visibleAfter:30},{origin:'click'});
+    await reply(0,null);
+    await waitUntil('owning fallback',()=>requests.length===1);
+    must('only owner',requests[0].query,'name=a');
+    requests[0].resolve([{name:'a',html:full('a',row(70)+row(100))}]);
+    must('fallback target',(await pending).id,'e70');
+    must('single attempts',[ranges.length,requests.length],[1,1]);
+    done();`);
+});
+
+test('palette visible panel failed body chunk never falls back',()=>{
+  paletteCase('visible failure',`
+    setup(0,10,9,panelRow(10,'p2',true));
+    var pending=pick({kind:'board-entry',entry:'e10'},{origin:'click'});
+    await reply(0,null);
+    must('visible target',(await pending).id,'e10');
+    must('body only',ranges.map(r=>r.query),['name=a&entry=e10']);
+    must('failed body still lazy',!!root.querySelector('.entry-body[data-lazy]'),true);
+    must('cleanup',api.seeks(),0);
+  `);
+});
+
+for(const kind of ['board-entry','board-panel']){
+  test('palette body chunk preserves exact '+kind+' version',()=>{
+    paletteCase(kind,`
+      var [h]=setup(0,100,99,panelRow(100,'p2',false));
+      var pending=pick({kind:'`+kind+`',entry:'e70',panel:'p1',visibleAfter:30});
+      await reply(0,answer(panelRow(70,'p1',true),70,70,69));
+      await reply(1,{topic:'a',entry:'e70',body_html:'<strong>historical exact version</strong>',incarnation:''});
+      var node=await pending;
+      must('identity',node.id,'`+(kind==='board-panel'?'p1':'e70')+`');
+      must('exact reads',ranges.map(r=>r.query),['name=a&before=71&limit=50','name=a&entry=e70']);
+      must('body installed',!!h.querySelector('[id="e70"] .entry-body[data-lazy]'),false);
+      must('exact body content',h.querySelector('[id="e70"] .entry-body').textContent,'historical exact version');
+      must('other version unchanged',h.querySelector('[id="e100"] .entry-body').textContent,'version 100');
+      must('one navigation',jumps,['`+(kind==='board-panel'?'p1':'e70')+`']);
+      must('cleanup',api.seeks(),0);
+    `);
+  });
+}
+
+test('palette mid-gap seek pages both sides with every exact row once',()=>{
+  paletteCase('mid-gap',`
+    var [h]=setup(0,10,9);
+    var pending=pick({kind:'board-entry',entry:'e5',visibleAfter:5});
+    await reply(0,answer(lrows(4,5),4,5,3));await pending;
+    must('split',bounds(h),[[0,4,3],[5,10,4]]);
+    var sides=h.querySelectorAll('.history-gap[data-lazy]');
+    var older=api.page(h,sides[0],true,50,null,true);
+    await reply(1,answer(lrows(1,3),1,3,0));await idle(sides[0]);
+    var newer=api.page(h,sides[1],false,50,null,true);
+    await reply(2,answer(lrows(6,9),6,9,0));await idle(sides[1]);
+    must('exclusive page cursors',ranges.slice(1).map(r=>r.query),['name=a&before=4&limit=50','name=a&after=5&limit=50']);
+    must('exact rows',entryIds(h),Array.from({length:10},(_,i)=>'e'+(i+1)));
+    must('no empty gaps',bounds(h),[]);
+  `);
+});
+
+test('palette stale counts reaching zero probe both sides before removal',()=>{
+  paletteCase('stale counts',`
+    var [h]=setup(0,10,2);
+    var pending=pick({kind:'board-entry',entry:'e5',visibleAfter:1});
+    await reply(0,answer(row(5),5,5,4));
+    await reply(1,answer(row(6),6,6,3));
+    await reply(2,answer(row(4),4,4,3));await pending;
+    must('zero estimates retain both sides',bounds(h),[[0,5,1],[5,10,1]]);
+    var sides=h.querySelectorAll('.history-gap[data-lazy]');
+    var nextSide=1,next=api.page(h,sides[1],false,50,null,true);
+    await reply(3,answer(row(6),6,6,3));
+    await reply(4,answer(row(7),7,7,2));await idle(sides[nextSide]);
+    must('page zero still retains room',bounds(h),[[0,5,1],[6,10,1]]);
+    next=api.page(h,sides[1],false,50,null,true);
+    await reply(5,answer(lrows(7,9),7,9,0));await idle(sides[nextSide]);
+    nextSide=0;next=api.page(h,sides[0],true,50,null,true);
+    await reply(6,answer(lrows(1,4),1,4,0));await idle(sides[nextSide]);
+    must('all rows',entryIds(h),Array.from({length:10},(_,i)=>'e'+(i+1)));
+    must('no empty placeholders',bounds(h),[]);
+  `);
+});
+
+for(const guard of ['abort','current','epoch']){
+  test('palette '+guard+' guard rejects stale installs',()=>{
+    paletteCase(guard,`
+      var [h]=setup(0,100,99),controller=new AbortController(),current=true;
+      var pending=pick({kind:'board-entry',entry:'e70',visibleAfter:30},{origin:'click',signal:controller.signal,current:()=>current});
+      await waitUntil('transport boundary',()=>ranges.length===1);
+      `+(guard==='abort'?'controller.abort();':guard==='current'?'current=false;':'api.epoch();')+`
+      ranges[0].resolve(answer(row(70),70,70,69));
+      must('stale result',await pending,null);
+      must('no row installed',!!h.querySelector('[id="e70"]'),false);
+      must('no navigation',jumps,[]);
+      must('cleanup',api.seeks(),0);
+    `);
+  });
+}
+
+for(const outcome of ['success','failure','abort']){
+  test('palette '+outcome+' cleans target protection with unrelated eviction active',()=>{
+    paletteCase('protection '+outcome,`
+      var [h]=setup(0,10,9,panelRow(10,'p1',true)+row(11)),controller=new AbortController();
+      var target=h.querySelector('[data-row="e10"]');
+      var pending=pick({kind:'board-entry',entry:'e10'},{origin:'click',signal:controller.signal});
+      await waitUntil('pinned body request',()=>ranges.length===1);
+      must('target alone protected',[api.protected(target),api.protected(h.querySelector('[data-row="e11"]'))],[true,false]);
+      window.wbHistory.evictOffscreen(h,{offscreenTopic:true,force:true});
+      await waitUntil('unrelated eviction',()=>!h.querySelector('[id="e11"]'));
+      must('target retained',target.isConnected,true);
+      `+(outcome==='abort'?'controller.abort();':'')+`
+      ranges[0].resolve(`+(outcome==='success'?"{topic:'a',entry:'e10',body_html:'<strong>loaded</strong>',incarnation:''}":'null')+`);
+      await pending;
+      must('pin and registry cleared',[api.seeks(),api.protected(target)],[0,false]);
+      window.wbHistory.evictOffscreen(h,{offscreenTopic:true,force:true});
+      await waitUntil('released target eviction',()=>!h.querySelector('[id="e10"]'));
+    `);
+  });
+}

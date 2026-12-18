@@ -87,7 +87,9 @@ func extChatProposalArgs(name string) map[string]any {
 func (f *extChatProposalFixture) assertEmpty(t *testing.T) {
 	t.Helper()
 	var count int
-	if err := f.cache.WithReadTx(context.Background(), func(tx *sql.Tx) error { return tx.QueryRow("SELECT count(*) FROM chat_proposals").Scan(&count) }); err != nil {
+	if err := f.cache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM chat_proposals").Scan(&count)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
@@ -105,6 +107,8 @@ func (f *extChatProposalFixture) proposals(t *testing.T) []wschat.Proposal {
 	return rows
 }
 func TestExtChatProposalModesAndPolicy(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{extChatMessageTool, extChatReactionTool} {
 		for _, policy := range []string{"draft default", "approval allowed", "approval missing", "approval false", "unopted approval"} {
 			t.Run(name+"/"+policy, func(t *testing.T) {
@@ -187,6 +191,8 @@ func TestExtChatProposalModesAndPolicy(t *testing.T) {
 	f.assertEmpty(t)
 }
 func TestExtChatProposalCapabilityAndLimitGates(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, tool, missing, want string
 		extra                     map[string]any
@@ -312,6 +318,8 @@ func TestExtChatProposalTrustedIdentityAndNoPrefTools(t *testing.T) {
 	}
 }
 func TestExtChatProposalConcurrentRevocation(t *testing.T) {
+	t.Parallel()
+
 	for _, grant := range []string{"session", "conversation"} {
 		for _, name := range []string{extChatMessageTool, extChatReactionTool} {
 			t.Run(grant+"/"+name, func(t *testing.T) {

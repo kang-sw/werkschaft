@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -58,6 +57,7 @@ func TestHostedRemoteLockedWakeLifecycle(t *testing.T) {
 	}
 	link.hosted.Store(hosted)
 	link.locks.Store(projection)
+	daemon.LockServiceChanged()
 	hosted.Start()
 	t.Cleanup(func() {
 		result, release := hub.StopAllFenced()
@@ -99,7 +99,7 @@ func TestHostedRemoteLockedWakeLifecycle(t *testing.T) {
 	}
 	// Race-instrumented payload, worker and fake SSH each drain on exit, followed
 	// by the real controller's bounded pipe drains. Wait for the hosted exit fact.
-	wstestutil.WaitFor(t, 20*time.Second, "remote hosted completion", func() (bool, string) {
+	wstestutil.Wait(t, "remote hosted completion", func() (bool, string) {
 		done, e := hosted.Get("lead", v.ID)
 		_, tail, _ := hosted.Tail("lead", v.ID, 8192)
 		return e == nil && done.LockState == "done" && done.ExitCode != nil && *done.ExitCode == 0, fmt.Sprintf("%+v %v tail=%s", done, e, tail.Data)

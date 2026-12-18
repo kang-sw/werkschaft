@@ -25,14 +25,15 @@ func childListFixture(total, running int) []wsagent.AgentChild {
 			Address: fmt.Sprintf("id:child-%03d", i), Label: fmt.Sprintf("worker %03d", i),
 			State: state, Tier: "pi.small", Authority: wsagent.PermissionReadOnly,
 			Model: "m", Effort: "low", Cwd: "/workspace",
-			CreatedAt:  base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
-			LastReport: "done: " + strings.Repeat("reported progress on the task. ", 5),
+			CreatedAt: base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
 		}
 	}
 	return children
 }
 
 func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
+	t.Parallel()
+
 	children := childListFixture(43, 3)
 	// An older waiting child recently settled a turn, so it outranks newer records.
 	children[3].Activity = &wsagent.AgentChildActivity{LastActiveAt: "2026-01-02T00:00:00Z"}
@@ -46,7 +47,7 @@ func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
 		t.Fatalf("missing </direct-children> closing tag:\n%s", got)
 	}
 	lines := strings.Split(strings.TrimSpace(section), "\n")
-	if len(lines) != 7 || strings.Count(section, "; tier=pi.small; authority=read-only; last=done:") != 3 {
+	if len(lines) != 7 || strings.Count(section, "; tier=pi.small; authority=read-only") != 3 || strings.Contains(section, "last=") {
 		t.Fatalf("want 3 full rows, 3 names with states and 1 summary, got %q", section)
 	}
 	if lines[3] != "- id:child-003 (worker 003): waiting" || lines[4] != "- id:child-042 (worker 042): closed" || lines[5] != "- id:child-041 (worker 041): waiting" {
@@ -66,7 +67,7 @@ func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
 		t.Fatalf("compaction missing </direct-children> closing tag:\n%s", compacted)
 	}
 	compactionLines := strings.Split(strings.TrimSpace(compactionSection), "\n")
-	if len(compactionLines) != 3 || strings.Count(compactionSection, "; tier=pi.small; authority=read-only; last=done:") != 3 {
+	if len(compactionLines) != 3 || strings.Count(compactionSection, "; tier=pi.small; authority=read-only") != 3 || strings.Contains(compactionSection, "last=") {
 		t.Fatalf("compaction want only 3 active rows, got %q", compactionSection)
 	}
 	for _, unwanted := range []string{"id:child-003", "id:child-042", "id:child-041", "More children", fullAgentListHint} {
@@ -85,7 +86,6 @@ func TestAgentListCompactAndFull(t *testing.T) {
 	agents.agent.children[4].State = wsagent.AgentStarting
 	agents.agent.children[5].State = wsagent.AgentIdle
 	agents.agent.children[5].Error = "daemon exited"
-	agents.agent.children[5].LastReport = "interrupted: daemon exited"
 	agents.agent.children[5].Activity = &wsagent.AgentChildActivity{SettledInterruptError: true, LastActiveAt: "2026-01-02T00:00:00Z"}
 	agents.agent.children[6].CreatedAt = ""
 	f := agentLeadFixture(t, wsManifests(), agents)
@@ -103,15 +103,15 @@ func TestAgentListCompactAndFull(t *testing.T) {
 			t.Errorf("default text lacks %q:\n%s", want, defaultText)
 		}
 	}
-	if strings.Contains(defaultText, "id:child-006") || strings.Contains(defaultText, "daemon exited") || strings.Count(defaultText, "last report:") != 5 {
+	if strings.Contains(defaultText, "id:child-006") || strings.Contains(defaultText, "daemon exited") || strings.Contains(defaultText, "last report:") || strings.Count(defaultText, "  pi.small  read-only") != 5 {
 		t.Errorf("default text contains inactive details or omitted names:\n%s", defaultText)
 	}
-	if full := call(map[string]any{"full": true}); strings.Count(full, "last report:") != 18 || !strings.Contains(full, "id:child-006  closed  pi.small") {
+	if full := call(map[string]any{"full": true}); strings.Count(full, "  pi.small  read-only") != 18 || strings.Contains(full, "last report:") || !strings.Contains(full, "id:child-006  closed  pi.small") || !strings.Contains(full, "error: daemon exited") {
 		t.Errorf("full text = %s", full)
 	}
 	var legacy []wsagent.AgentChild
 	legacyText := call(map[string]any{"format": "json"})
-	if err := json.Unmarshal([]byte(legacyText), &legacy); err != nil || len(legacy) != 18 || legacy[1].Activity != nil || legacy[17].LastReport == "" {
+	if err := json.Unmarshal([]byte(legacyText), &legacy); err != nil || len(legacy) != 18 || legacy[1].Activity != nil || legacy[17].Address != "id:child-017" || legacy[17].CreatedAt == "" || strings.Contains(legacyText, "last_report") {
 		t.Errorf("legacy JSON = %s (%v)", legacyText, err)
 	}
 	if fullJSON := call(map[string]any{"format": "json", "full": true}); fullJSON != legacyText {
@@ -190,6 +190,8 @@ func TestAgentListActiveExecJobs(t *testing.T) {
 }
 
 func TestAgentListClosedExecChildStaysInactive(t *testing.T) {
+	t.Parallel()
+
 	children := []wsagent.AgentChild{{Address: "id:closed", State: wsagent.AgentClosed, ActiveExecJobs: 1}}
 	view := summarizeAgentChildren(children)
 	if len(view.Active) != 0 || len(view.RecentInactive) != 1 {

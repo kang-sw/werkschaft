@@ -155,7 +155,7 @@ func parseUserCommandAdd(norm string) *UserCommand {
 
 // ParseUserCommands splits text at complete, line-delimited <ws:ucmd> blocks,
 // leaving surrounding prose intact and falling back to raw text on malformed
-// tags. Length-framed <textref> bodies remain opaque.
+// tags. Attachment blocks remain opaque.
 func ParseUserCommands(text string) []UserCommandPart {
 	if text == "" {
 		return nil
@@ -164,12 +164,16 @@ func ParseUserCommands(text string) []UserCommandPart {
 		return []UserCommandPart{{Text: text}}
 	}
 	var parts []UserCommandPart
+	pos := 0
 	appendPart := func(raw string, cmd *UserCommand) {
 		if raw == "" {
 			return
 		}
+		start := pos
+		pos += len(raw)
 		if cmd == nil && len(parts) > 0 && parts[len(parts)-1].Command == nil {
-			parts[len(parts)-1].Text += raw
+			prev := &parts[len(parts)-1]
+			prev.Text = text[start-len(prev.Text) : pos]
 			return
 		}
 		parts = append(parts, UserCommandPart{Text: raw, Command: cmd})
@@ -179,9 +183,9 @@ func ParseUserCommands(text string) []UserCommandPart {
 }
 
 func walkUserCommands(text string, visit func(raw string, cmd *UserCommand)) {
-	if strings.Contains(text, textRefOpenPrefix) || strings.Contains(text, textFileOpenPrefix) {
+	if hasAttachmentPrefix(text) {
 		for _, part := range ParseTextBlocks(text) {
-			if part.TextRef != nil || part.TextFile != nil {
+			if part.isAttachment() {
 				visit(part.Text, nil)
 				continue
 			}

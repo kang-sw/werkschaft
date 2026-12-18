@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,6 @@ func TestOverviewPageIntegration(t *testing.T) {
 		"window.WsOverview.refresh()",
 		"window.WsOverview.mount({",
 		"keep: window.wbHistory.place",
-		"window.WsOverview.pick(topic, o)",
 		`doc.addEventListener("ws-overview", queue)`,
 		"if (cardBoard) sessionAfterPaint(mountBoardOverview);",
 		"filter: function (run) { if (window.WsOverview) window.WsOverview.filter(run); else run(); }",
@@ -20,6 +20,48 @@ func TestOverviewPageIntegration(t *testing.T) {
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("missing overview integration %q", want)
+		}
+	}
+	// A held overview exits asynchronously: palettePick awaits shown before it
+	// loads, mounts and lands on the selected topic.
+	palette := regexp.MustCompile(`(?s)\n  function palettePick\([^)]*\) \{.*?\n  \}\n`).FindString(js)
+	if palette == "" {
+		t.Fatal("dashboard.js has no palettePick to carry the held-overview handoff")
+	}
+	shown := regexp.MustCompile(`(?s)\n    function shown\(\) \{.*?\n    \}\n`).FindString(palette)
+	if shown == "" {
+		t.Fatal("palettePick has no shown transition")
+	}
+	rest := strings.Join(strings.Fields(shown), " ")
+	for _, step := range []string{
+		`var overview = window.WsOverview; if (!overview || !overview.holding()) return;`,
+		`return new Promise(function (resolve) { overview.exit(null, resolve, { keep: keep }); }).then(applied);`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("palettePick shown missing or out of order: %s", step)
+		}
+		rest = after
+	}
+	rest = strings.Join(strings.Fields(palette), " ")
+	for _, step := range []string{
+		`return applied().then(shown)`,
+		`loadClosedTopic(row.topic, nav)`,
+		`return present ? mount() : null`,
+		`.then(reveal)`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("palettePick missing or out of order: %s", step)
+		}
+		rest = after
+	}
+	for _, landing := range []string{
+		`paletteLand(owner, row, focus)`,
+		`wbHistory.seekPalette(owner, seek,`,
+	} {
+		if !strings.Contains(rest, landing) {
+			t.Errorf("palettePick missing selected-topic landing after reveal: %s", landing)
 		}
 	}
 	for _, retired := range []string{"boardOverviewHeld", "suspendForOverview", "resumeFromOverview"} {

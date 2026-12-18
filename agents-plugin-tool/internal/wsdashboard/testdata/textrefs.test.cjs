@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { heldFilesSource } = require('./composer-files-harness.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '../assets');
@@ -431,6 +432,7 @@ function buildComposerFixture() {
   // Load images + textrefs + delivery + restore + actions click block
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-images.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-textrefs.js'), ctx);
+  vm.runInContext(heldFilesSource(ctx.window), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-bundles.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-delivery.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js'), ctx);

@@ -357,6 +357,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 		h.mu.Unlock()
 		return
 	}
+	j.delivering = true
 	row, origin := h.rowLocked(j), j.origin
 	h.mu.Unlock()
 	note := h.opts.Sessions.StopNote(row.Owner)
@@ -388,7 +389,11 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 		}
 	}
 	h.mu.Lock()
+	j.delivering = false
 	j.stopNotice = outcome
+	// The first outcome always changes StopNoticeNone, so the existing
+	// HUD wake also publishes the release for either origin.
+	h.releaseNoticeHoldLocked(j)
 	h.hudTouchLocked(j)
 	if outcome == StopNoticePending {
 		h.scheduleRetryLocked()

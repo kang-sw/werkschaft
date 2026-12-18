@@ -9,7 +9,8 @@ import (
 )
 
 func TestWhiteboardReplyPairingWarningsAndCommittedCarrier(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 	plain := wb.update(t, `<wb:topic name="a"><wb:reply>plain answer</wb:reply></wb:topic>`)
 	if strings.Contains(plain, "warning:") {
@@ -62,7 +63,8 @@ func TestWhiteboardReplyPairingWarningsAndCommittedCarrier(t *testing.T) {
 }
 
 func TestWhiteboardReplyPairingCarrierScrubsAuthoredSelector(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 	wb.update(t, `<wb:topic name="a"><wb:reply panel="`+f.keyA+`">answer</wb:reply></wb:topic>`)
 	records := effectsRecords(t, f, f.replyA)
@@ -106,6 +108,8 @@ func TestWhiteboardReplyPairingCarrierScrubsAuthoredSelector(t *testing.T) {
 }
 
 func TestWhiteboardReplyPairingQuickCard(t *testing.T) {
+	t.Parallel()
+
 	if !strings.Contains(whiteboardXMLQuickCard, `<wb:reply about?="..." panel?="name|pN">`) {
 		t.Fatal("reply attribute quick-card stale")
 	}

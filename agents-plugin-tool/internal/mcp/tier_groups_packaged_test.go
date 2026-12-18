@@ -16,14 +16,14 @@ var packagedTierGroupMapping = map[string][]string{
 	"triage":      {"ticket-selector", "ticket-batch-selector", "ticket-classifier"},
 	"implement":   {"implementer", "delegate-implementer", "ticket-worker"},
 	"orchestrate": {"ticket-worker-elevated", "ticket-handler", "ship-handler", "review-handler"},
-	"review":      {"reviewer", "code-review-correctness", "code-review-performance", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
+	"review":      {"code-review-integration", "reviewer", "code-review-correctness", "code-review-performance", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
 	"critique":    {"ticket-reviewer-design", "code-review-fit", "fresh-reader-audit", "fresh-read-doc-auditor"},
 	"design":      {"mockup-writer", "prose-writer"},
 	"ops":         {"ops-runner"},
 }
 
-// The embedded package's roles land on exactly the eight built-in groups, and
-// each group's default chain is the bare size on the caller's harness.
+// Group-routed roles inherit the caller's bare size. The board executor
+// points directly to the lead's medium slot outside those eight groups.
 func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	rsrc, _ := dashboardTierFixture(t)
 	roles, err := packagedTierRoles(rsrc)
@@ -47,9 +47,13 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 28 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 28", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 29 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 29", len(packagedTierGroupMapping), routed)
 	}
+	if got := parents[whiteboardExecutorPlaybook]; got != "@lead.medium" {
+		t.Fatalf("executor parent = %q, want @lead.medium", got)
+	}
+	routed++
 	for name, parent := range parents {
 		if parent == "" {
 			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage", "playbook-web-research"}, name) {
@@ -65,6 +69,12 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	graph := wsconfig.NewTierGraph(roles, wsconfig.TierRouting{}, nil, nil)
 	if err := graph.Err(); err != nil {
 		t.Fatal(err)
+	}
+	for _, lead := range []string{"claude", "codex"} {
+		res, err := graph.Resolve(whiteboardExecutorPlaybook+":medium", "pi", lead)
+		if err != nil || res.Harness != lead || res.Size != "medium" || res.CallerFallthrough {
+			t.Errorf("executor on lead %s = %+v, %v", lead, res, err)
+		}
 	}
 	for group, members := range packagedTierGroupMapping {
 		for _, name := range members {
@@ -117,4 +127,32 @@ func TestPackagedTierGroupOverridesStayInTheirGroup(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The discovery catalog must expose the packaged integration role's routing.
+func TestPackagedIntegrationConfigListReviewRouting(t *testing.T) {
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "") // Exercise the embedded package, not the single-role test tree.
+	f := daemonRenderFixture(t)
+	resp := callRaw(t, f, 1, "config.list", map[string]any{"format": "json"})
+	if toolIsError(t, resp) {
+		t.Fatal(toolText(t, resp))
+	}
+	knob := requireTuningKnob(t, parseTuningCatalogResponse(t, resp), wsconfig.ItemAgentTierRouting)
+	raw, err := json.Marshal(knob.Current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current tierRoutingCurrent
+	if err := json.Unmarshal(raw, &current); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range current.Nodes {
+		if node.Name == "code-review-integration" {
+			if node.Pointers["*"] != "review:*" {
+				t.Fatalf("integration routing = %+v", node)
+			}
+			return
+		}
+	}
+	t.Fatal("integration role missing from config.list")
 }

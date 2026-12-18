@@ -53,7 +53,7 @@ func (s *Service) CreateDrawer(ctx context.Context, d Drawer) (Drawer, error) {
 	d.DrawerID = "drawer_" + uuid.NewString()
 	d.CreatedAtMS = s.opts.Now().UnixMilli()
 	d.UpdatedAtMS = d.CreatedAtMS
-	err := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO chat_drawers(drawer_id,plugin_id,domain,workspace_ext_id,label,icon,accent,sort_order,hidden,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, d.DrawerID, d.PluginID, d.Domain, d.WorkspaceExtID, d.Label, d.Icon, d.Accent, d.SortOrder, d.Hidden, d.CreatedAtMS, d.UpdatedAtMS)
 		return err
 	})
@@ -64,7 +64,7 @@ func (s *Service) CreateDrawer(ctx context.Context, d Drawer) (Drawer, error) {
 }
 func (s *Service) Drawers(ctx context.Context) ([]Drawer, error) {
 	result := []Drawer{}
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result = result[:0]
 		rows, err := tx.QueryContext(ctx, `SELECT drawer_id,plugin_id,domain,workspace_ext_id,label,icon,accent,sort_order,hidden,created_at_ms,updated_at_ms FROM chat_drawers ORDER BY hidden,sort_order,created_at_ms,drawer_id`)
 		if err != nil {
@@ -87,7 +87,7 @@ func (s *Service) UpdateDrawer(ctx context.Context, id string, p DrawerPatch) er
 		return invalid("invalid drawer label or accent")
 	}
 	var plugin string
-	err := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `SELECT plugin_id FROM chat_drawers WHERE drawer_id=?`, id).Scan(&plugin); err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func (s *Service) UpdateDrawer(ctx context.Context, id string, p DrawerPatch) er
 }
 func (s *Service) DeleteDrawer(ctx context.Context, id string) error {
 	var plugin string
-	err := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `SELECT plugin_id FROM chat_drawers WHERE drawer_id=?`, id).Scan(&plugin); err != nil {
 			return err
 		}

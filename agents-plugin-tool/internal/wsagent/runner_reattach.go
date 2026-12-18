@@ -19,11 +19,15 @@ import (
 // assuming a live worker is dead on transient incomplete scans.
 var workerRejoinIncompleteWait = 30 * time.Second
 
-// coreHolderGeneration extracts the Core holder generation prefix from a
-// holderhub Core child ID ("gc-<gen>-<digits>"). Returns ("", false) for
-// legacy per-process holder IDs or generation placeholder records.
-func coreHolderGeneration(id string) (string, bool) {
+// holderGeneration extracts the holder generation prefix from a holderhub Core
+// ("gc-<gen>-<digits>") or shard ("gs-<gen>-<digits>") child ID. Returns
+// ("", false) for PTY ("gp-"), legacy per-process holder IDs, or generation
+// placeholder records.
+func holderGeneration(id string) (string, bool) {
 	rest, ok := strings.CutPrefix(id, "gc-")
+	if !ok {
+		rest, ok = strings.CutPrefix(id, "gs-")
+	}
 	if !ok {
 		return "", false
 	}
@@ -39,25 +43,29 @@ func coreHolderGeneration(id string) (string, bool) {
 	return rest[:sep], true
 }
 
-// isFailedCoreGeneration reports whether info is a holderhub placeholder entry
-// representing a Core generation that failed to attach during List().
-func isFailedCoreGeneration(info wsholder.Info) bool {
+// isFailedHolderGeneration reports whether info is a holderhub placeholder entry
+// representing a Core or shard generation that failed to attach during List().
+// Child IDs ("gc-", "gs-", and PTY "gp-") are excluded.
+func isFailedHolderGeneration(info wsholder.Info) bool {
 	return !info.Attached && info.Child == nil && len(info.Session) == 0 &&
-		info.ID != "" && !strings.HasPrefix(info.ID, "gc-")
+		info.ID != "" &&
+		!strings.HasPrefix(info.ID, "gc-") &&
+		!strings.HasPrefix(info.ID, "gs-") &&
+		!strings.HasPrefix(info.ID, "gp-")
 }
 
-// matchingFailedCorePIDAlive reports whether a failed Core generation
-// placeholder matching holder id reports a still-running Core process PID.
-func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive func(int) bool) bool {
+// matchingFailedGenerationPIDAlive reports whether a failed Core or shard
+// generation placeholder matching holder id reports a still-running holder PID.
+func matchingFailedGenerationPIDAlive(id string, inventory wsholder.Listing, alive func(int) bool) bool {
 	if alive == nil {
 		return false
 	}
-	gen, isCore := coreHolderGeneration(id)
-	if !isCore {
+	gen, ok := holderGeneration(id)
+	if !ok {
 		return false
 	}
 	for _, info := range inventory.Holders {
-		if !isFailedCoreGeneration(info) {
+		if !isFailedHolderGeneration(info) {
 			continue
 		}
 		if info.ID == gen || strings.ReplaceAll(info.ID, ":", "-") == gen {
@@ -74,31 +82,31 @@ func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive fun
 // sibling in the same generation cannot prove completeness (holderhub clears
 // g.err before starting a paginated rescan, and a global discovery error can
 // coexist with unrelated failed placeholders). Absence is only treated as
-// proven during an incomplete census when unrelated/dead Core failure records
-// are present and the worker's own process (and any matching failed Core
-// generation PID) is provably dead.
+// proven during an incomplete census when unrelated/dead Core or shard failure
+// records are present and the worker's own process (and any matching failed
+// holder generation PID) is provably dead.
 func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Listing, alive func(int) bool) bool {
 	if !inventory.Incomplete {
 		return false
 	}
-	var failedCoreGens []wsholder.Info
+	var failedGens []wsholder.Info
 	for _, info := range inventory.Holders {
-		if isFailedCoreGeneration(info) {
-			failedCoreGens = append(failedCoreGens, info)
+		if isFailedHolderGeneration(info) {
+			failedGens = append(failedGens, info)
 		}
 	}
 	// No failed-generation placeholders at all means incompleteness came from
-	// a global discovery error, a first-time Core attach error, or a legacy
-	// incomplete scan that could hide any holder.
-	if len(failedCoreGens) == 0 {
+	// a global discovery error, a first-time Core/shard attach error, or a
+	// legacy incomplete scan that could hide any holder.
+	if len(failedGens) == 0 {
 		return true
 	}
-	if gen, isCore := coreHolderGeneration(id); isCore {
+	if gen, ok := holderGeneration(id); ok {
 		// Check own-generation failure placeholders first: mid-pagination
 		// failures leave earlier siblings attached while still emitting a
 		// failed placeholder for gen. Only settle immediately when both the
-		// failed Core generation PID and the recorded worker PID are provably dead.
-		for _, fg := range failedCoreGens {
+		// failed holder generation PID and the recorded worker PID are provably dead.
+		for _, fg := range failedGens {
 			if fg.ID == gen || strings.ReplaceAll(fg.ID, ":", "-") == gen {
 				if fg.PID > 0 && alive != nil && !alive(fg.PID) && (hostPID <= 0 || !alive(hostPID)) {
 					return false
@@ -186,6 +194,14 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			if c.frozenCut() && c.compactCommand && !c.quitKeepsRetiredHandoff() {
+				c.compacting, c.compactCommand, c.compactCutResume = false, false, false
+				c.compactResume, c.compactResumeInternal = false, false
+				c.clearDroppedPendingCompaction()
+			} else if c.dropFailedRejoinLeadQueuedCompaction(true) {
+				c.compactCutResume = false
+			}
+			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
@@ -211,7 +227,7 @@ func (c *conv) reattach() {
 func (c *conv) checkReattach() {
 	// Before the first scan an unlisted holder may be one not attached yet;
 	// holdersScanned asks again after it.
-	if c.replaying && c.proc == nil && c.rejoinErr != "" && c.r.scanDone() {
+	if c.replaying && c.proc == nil && c.rejoinErr != "" && c.r.holderScanDone(c.rec.HolderID) {
 		// A worker rejoin that failed (reattach) has no process to replay
 		// into. End the recovery so the start put off until the scan runs;
 		// it ends the held process first (retireHolder).
@@ -234,12 +250,18 @@ func (c *conv) checkReattach() {
 	}
 	id, _, _ := hp.HolderInfo()
 	listed, attached := false, false
-	inventory := c.r.opts.Holders.List()
+	_, split := c.r.opts.Holders.(startupHolderHost)
+	inventory := holderInventory(c.r.opts.Holders, id)
 	for _, info := range inventory.Holders {
 		if info.ID == id {
 			listed, attached = true, info.Attached
 			if !attached {
 				continue
+			}
+			if c.rec.BoardSidecarEnabled && c.rec.topLevelInteractiveLead() {
+				var meta holderSession
+				c.wbHolderMatched = id == c.rec.HolderID && json.Unmarshal(info.Session, &meta) == nil &&
+					meta.Kind == holderKindLead && meta.ReplyID == c.rec.ReplyID && meta.Backend == c.rec.Backend
 			}
 			if !c.rec.Lead {
 				var meta holderSession
@@ -265,6 +287,11 @@ func (c *conv) checkReattach() {
 					})
 					c.recoveryFailed("held process association does not match the worker record")
 					c.crossHarnessRetired()
+					return
+				}
+				if c.recoveringBoardSidecar {
+					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
+					c.recoveryFailed(boardSidecarInterrupted)
 					return
 				}
 				if c.retireDowngradedWorker(hp, true) {
@@ -306,6 +333,12 @@ func (c *conv) checkReattach() {
 			c.rejoinIncompleteTimeoutLogged = false
 			return
 		}
+		// A shared host PID cannot prove a virtual child's absence. Until
+		// its own pass completes, neither a dead placeholder nor the legacy
+		// liveness timeout is evidence that the child is gone.
+		if split && shardStartup.covers(id) && inventory.Incomplete {
+			return
+		}
 		if incompleteCensusCoversHolder(id, c.rec.HostPID, inventory, c.r.opts.Alive) {
 			// An incomplete census covering this holder's group cannot yet
 			// prove absence: wait up to workerRejoinIncompleteWait before
@@ -325,7 +358,7 @@ func (c *conv) checkReattach() {
 			}
 			provablyDead := c.rec.HostPID > 0 && c.r.opts.Alive != nil &&
 				!c.r.opts.Alive(c.rec.HostPID) &&
-				!matchingFailedCorePIDAlive(id, inventory, c.r.opts.Alive)
+				!matchingFailedGenerationPIDAlive(id, inventory, c.r.opts.Alive)
 			if !provablyDead {
 				if !c.rejoinIncompleteTimeoutLogged {
 					c.rejoinIncompleteTimeoutLogged = true
@@ -363,6 +396,86 @@ func (c *conv) checkReattach() {
 	}()
 }
 
+type replayedAbort struct {
+	reply, err string
+	compaction bool
+}
+
+// A /compact sub-turn may end after the cut, even without a TurnStart.
+// Preserve the task's abort for settlement if the holder or restore is lost.
+// An ordinary later turn supersedes it.
+func (c *conv) recordReplayTurn(turnErr, reason string, ran bool) {
+	pc := c.rec.PendingCompaction
+	command := pc != nil && (pc.Stage == compactStageRunning || pc.Stage == compactStageCompleted)
+	if abort := c.replayAbort; abort != nil && (command || abort.compaction) {
+		c.reply, reason = abort.reply, wslive.TurnAborted
+		if abort.err != "" {
+			turnErr = abort.err
+		}
+	} else if !ran && c.replayTurnReason == wslive.TurnAborted {
+		reason = c.replayTurnReason
+		if c.replayTurnError != "" {
+			turnErr = c.replayTurnError
+		}
+	}
+	c.replayAbort = nil
+	c.replayTurnError, c.replayTurnReason = turnErr, reason
+}
+
+func (c *conv) clearReplayTurn() {
+	c.replayTurnError, c.replayTurnReason, c.replayAbort = "", "", nil
+}
+
+func (c *conv) hasQueuedTaskResume() bool {
+	pc := c.rec.PendingCompaction
+	return pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
+		c.compactPending != nil && c.compactPending.resume
+}
+
+func (c *conv) settleReplayedTurn() {
+	// A terminal abort (including a provider failure) must not leave
+	// another continuation for the replay tail's kick.
+	if c.replayTurnReason == wslive.TurnAborted || c.replayTurnError != "" && c.hasQueuedTaskResume() {
+		c.dropTaskContinuation()
+	}
+	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
+	if errText != "" {
+		c.setStatus(func() { c.lastErr = errText })
+	}
+	c.settleOrRetry(status, errText, c.turnMark)
+}
+
+func (c *conv) dropTaskContinuation() {
+	if c.compactPending != nil && c.compactPending.resume {
+		c.compactPending = nil
+	}
+	c.compactResume, c.compactResumeInternal = false, false
+	c.clearPendingCompactionResume()
+}
+
+// Reconciliation has already applied any replayed command outcome. Only a
+// live holder with a runnable continuation can own an aborted task. A queued
+// request must run the compactor before a restore can be delivered.
+func (c *conv) hasReplayContinuation() bool {
+	pc := c.rec.PendingCompaction
+	if pc == nil || !pc.Resume ||
+		c.proc == nil || deadACPFailure(c.proc) != nil || c.released() != "" {
+		return false
+	}
+	switch pc.Stage {
+	case compactStageQueued:
+		if c.compactCutAttributor() != nil {
+			return c.restoredCompactCut() != nil
+		}
+		return c.compactPending != nil && c.compactPending.resume
+	case compactStageRunning:
+		return c.compactResume && c.compacting && c.compactCommand
+	case compactStageCompleted:
+		return c.compactResume && c.compactNote != ""
+	}
+	return false
+}
+
 // replayDone ends a rejoin: the state the holder's records rebuilt is
 // written, and the conversation takes input again. A replay that lost
 // records (lost: the ring dropped records, even ones an earlier daemon
@@ -373,6 +486,16 @@ func (c *conv) checkReattach() {
 func (c *conv) replayDone(lost bool) {
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
+	// A saved boundary alone cannot prove the process is still on that
+	// prompt. Replay can also include its end and a newer harness turn.
+	if c.rec.BoardSidecarActive != nil {
+		if c.wbHolderMatched && c.turn && (!lost || boundary) {
+			c.restoreBoardInputs()
+		} else {
+			c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
+		}
+	}
+	c.wbHolderMatched = false
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
 	c.denyReattachedApprovals()
 	if c.heldNativeAutoNeedsRelaunch() {
@@ -382,15 +505,39 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
-	if !c.rec.Lead {
-		c.reconcileWorkerCompactionReplay()
-	}
-	if !c.rec.Lead && c.rec.Parent != nil {
+	frozen := c.frozenCut()
+	c.reconcileCompactionReplay()
+	worker := !c.rec.Lead && c.rec.Parent != nil
+	attributed := worker && c.compactCutAttributor() != nil
+	if worker && !frozen {
+		// A lost replay also needs the restored request before its idle
+		// probe, even when the tail already showed the turn ending.
+		if attributed && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
+		}
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
+			// Keep only a terminal result after the last gap. A newer
+			// TurnStart or an incomplete replay cannot identify its owner.
+			if !attributed || !boundary || c.turn {
+				c.clearReplayTurn()
+			}
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
+			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
+		}
+	}
+	defer c.clearReplayTurn()
+	if c.rec.Lead && (!lost || boundary) {
+		c.reconcileLeadUnanswered(boundary)
+	}
+	if worker && !frozen {
+		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
+			// The command spans replay completion. Restore its failure
+			// owner too, so a watchdog timeout can settle the task.
+			c.recordReplayTurn("", "", true)
+			c.compactCutResume = c.replayTurnError == "" && c.hasReplayContinuation()
 		}
 		if c.rec.TurnOpen && !c.turn {
 			if !lost && !boundary {
@@ -406,16 +553,27 @@ func (c *conv) replayDone(lost bool) {
 				reply := c.reply
 				c.beginTurn(true)
 				c.reply = reply
+			} else if c.replayTurnReason == wslive.TurnAborted && c.replayTurnError == "" && c.hasReplayContinuation() {
+				// Leave TurnOpen intact. The normal kick below owns queued
+				// work, and a running command still has its watchdog.
+				c.compactCutResume = true
 			} else {
-				status := TurnDone
-				if c.replayTurnError != "" {
-					status = TurnFailed
-				}
-				c.settleTurn(status, c.replayTurnError, c.turnMark)
+				c.settleReplayedTurn()
 			}
 		}
+		// The holder snapshot may precede the old interrupt's response.
+		// Match only this restored request until the next task boundary.
+		if !attributed && c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
+			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
+		}
+		if c.compactCutResume {
+			c.settleNativeUnanswered(true)
+		}
 		c.unsteer(true)
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 	}
 	if lost {
 		if boundary {
@@ -461,12 +619,24 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
+	// A missed startup request may have evicted the ws tools. Reconnect
+	// even on a connected transport, but use the failed-server path so a
+	// reconnect during replay doesn't turn this probe into a second strike.
+	if c.rejoinMCPCheck && c.proc != nil {
+		c.rejoinMCPCheck = false
+		c.checkMCP([]string{ReservedMCPServer})
+	}
 	if !c.turn {
 		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
 		if !c.turn {
+			// Held input goes first on a current route. If none started a
+			// turn, replay itself may have left an idle restart due.
+			if c.restartIfDue() {
+				return
+			}
 			c.armIdle()
 		}
 	}
@@ -478,7 +648,7 @@ func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	if c.rec.TurnOpen {
-		c.settleTurn(TurnFailed, text, c.turnMark)
+		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil
 	c.stopProcess("")
@@ -496,23 +666,59 @@ func (c *conv) recoveryFailed(reason string) {
 	c.replaying, c.wrapHold = false, false
 }
 
+func (c *conv) queuedPiCut() piReattachedCut {
+	pc, req := c.rec.PendingCompaction, c.compactPending
+	if c.frozenCut() || c.compactCutAttributor() == nil || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
+		pc == nil || pc.Stage != compactStageQueued || !pc.Resume || pc.AfterSeq < c.rec.TurnStartSeq ||
+		req == nil || !req.resume || req.selfQueued {
+		return piReattachedCut{}
+	}
+	return piReattachedCut{request: req, afterSeq: pc.AfterSeq}
+}
+
+// A recoverer with native turn evidence can invalidate a queued cut when
+// the process starts a newer turn while the original task is still open.
+type compactCutRecoverer interface {
+	matchesCompactCut(req *compactRequest, afterSeq uint64) bool
+	recoveryTurn(startedAt int64) (string, Event, []string, error)
+}
+
+func (c *conv) restoredCompactCut() *compactRequest {
+	cut := c.queuedPiCut()
+	if p, ok := controlsFor(c.proc).recovery.(compactCutRecoverer); ok && !p.matchesCompactCut(cut.request, cut.afterSeq) {
+		return nil
+	}
+	return cut.request
+}
+
 func (c *conv) probeWorkerRecovery() {
 	p := controlsFor(c.proc).recovery
 	if p == nil {
 		c.recoveryFailed("the held process cannot reconcile RPC messages")
 		return
 	}
-	proc, startedAt := c.proc, c.rec.TurnStartedAt
+	proc, startedAt, startSeq := c.proc, c.rec.TurnStartedAt, c.rec.TurnStartSeq
+	req := c.compactCut.recovered
+	if c.compactCutAttributor() != nil && req != c.restoredCompactCut() {
+		req = nil
+	}
 	c.wrapTurnSeen = false
 	go func() {
 		running, err := p.TurnRunning()
-		message, turnErr := "", ""
+		var message string
+		var end Event
 		var taken []string
 		if err == nil && !running {
-			message, turnErr, taken, err = p.recoveryReply(startedAt)
+			if native, ok := p.(compactCutRecoverer); ok {
+				message, end, taken, err = native.recoveryTurn(startedAt)
+			} else {
+				message, end.TurnError, taken, err = p.recoveryReply(startedAt)
+			}
 		}
 		c.do(func() {
-			if c.proc != proc || !c.wrapHold || c.wrapTurnSeen {
+			a := c.compactCutAttributor()
+			if c.proc != proc || !c.wrapHold || c.wrapTurnSeen ||
+				a != nil && (c.rec.TurnStartedAt != startedAt || c.rec.TurnStartSeq != startSeq || !c.rec.TurnOpen) {
 				return
 			}
 			if err != nil {
@@ -531,7 +737,27 @@ func (c *conv) probeWorkerRecovery() {
 			c.update(func(rec *Record) { rec.SteerAnswers = c.steerAnswers })
 			c.reply = message
 			c.wrapHold = false
-			c.endTurn(turnErr, false)
+			terminalErr := c.replayTurnError
+			c.clearReplayTurn()
+			if a != nil {
+				matched := req != nil && req == c.compactCut.recovered && req == c.restoredCompactCut()
+				if !matched {
+					c.compactCut.recovered = nil
+				}
+				// Cancellation can arrive during either RPC. It acknowledges
+				// an abort independently, but never restores a continuation.
+				if a.ownsCompactAbort(end.TurnError, c.interruptAsked, matched) {
+					end.TurnReason, end.TurnError = wslive.TurnAborted, ""
+				}
+				// A saved abort cannot erase an actual terminal failure.
+				if end.TurnError == "" && terminalErr != "" && !a.ownsCompactAbort(terminalErr, c.interruptAsked, matched) {
+					end.TurnReason, end.TurnError = "", terminalErr
+				}
+				c.interruptAsked = false
+				c.summaryReason = end.TurnReason
+				defer func() { c.summaryReason = "" }()
+			}
+			c.endTurn(end.TurnError, false)
 		})
 	}()
 }
@@ -590,7 +816,7 @@ func (c *conv) lineEnd(seq uint64) {
 }
 
 func (c *conv) persistSeq() {
-	if !c.seqDirty {
+	if !c.seqDirty || c.pendingSettlement != nil {
 		return
 	}
 	c.seqDirty, c.live.ringDirty = false, false

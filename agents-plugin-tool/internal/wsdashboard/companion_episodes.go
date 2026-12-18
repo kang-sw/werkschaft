@@ -37,6 +37,8 @@ type CompanionEpisodesOptions struct {
 	Now            func() time.Time
 	Logf           func(format string, args ...any)
 	CheckpointIdle time.Duration // negative disables idle timer; 0 uses default 30s
+	// Tests can expire either startup budget for this open.
+	beforeSQLiteOpen func(context.Context, time.Time) (context.Context, time.Time)
 }
 
 // CompanionEpisode is one machine-local episodic memory record scoped by project.
@@ -205,8 +207,12 @@ func OpenCompanionEpisodes(dir string, opts CompanionEpisodesOptions) (*Companio
 		db:   db,
 		opts: opts,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), companionEpisodesOpenRetryBound)
+	ctx, cancel := context.WithTimeout(context.Background(), wssqlite.OpenInitializationBound)
 	defer cancel()
+	retry := wssqlite.RetryPolicy{BusyUntil: time.Now().Add(companionEpisodesOpenRetryBound), IsBusy: isCompanionSQLiteBusy}
+	if opts.beforeSQLiteOpen != nil {
+		ctx, retry.BusyUntil = opts.beforeSQLiteOpen(ctx, retry.BusyUntil)
+	}
 
 	for _, stmt := range []string{
 		`PRAGMA locking_mode=EXCLUSIVE`,
@@ -216,12 +222,15 @@ func OpenCompanionEpisodes(dir string, opts CompanionEpisodesOptions) (*Companio
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
-		if err := companionSQLiteRetry(ctx, func() error { _, e := db.ExecContext(ctx, stmt); return e }); err != nil {
+		if err := retry.Do(ctx, func(ctx context.Context) error {
+			_, err := db.ExecContext(ctx, stmt)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("companion episodes %s: %s: %w", dbPath, stmt, err)
 		}
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := retry.Do(ctx, s.migrate); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("companion episodes %s: migrate: %w", dbPath, err)
 	}
@@ -237,39 +246,37 @@ func (s *CompanionEpisodesStore) Path() string {
 }
 
 func (s *CompanionEpisodesStore) migrate(ctx context.Context) error {
-	return companionSQLiteRetry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS episodes_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	var raw string
+	switch err := tx.QueryRowContext(ctx, `SELECT value FROM episodes_meta WHERE key = 'schema_version'`).Scan(&raw); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	default:
+		var version int
+		if _, err := fmt.Sscan(raw, &version); err != nil {
+			return fmt.Errorf("invalid schema_version %q", raw)
+		}
+		if version > companionEpisodesSchemaVersion {
+			return fmt.Errorf("%w (%d, binary supports %d)", errCompanionEpisodesNewerSchema, version, companionEpisodesSchemaVersion)
+		}
+	}
+	for _, stmt := range companionEpisodesSchema {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS episodes_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
-			return err
-		}
-		var raw string
-		switch err := tx.QueryRowContext(ctx, `SELECT value FROM episodes_meta WHERE key = 'schema_version'`).Scan(&raw); {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
-			return err
-		default:
-			var version int
-			if _, err := fmt.Sscan(raw, &version); err != nil {
-				return fmt.Errorf("invalid schema_version %q", raw)
-			}
-			if version > companionEpisodesSchemaVersion {
-				return fmt.Errorf("%w (%d, binary supports %d)", errCompanionEpisodesNewerSchema, version, companionEpisodesSchemaVersion)
-			}
-		}
-		for _, stmt := range companionEpisodesSchema {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO episodes_meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(companionEpisodesSchemaVersion)); err != nil {
-			return err
-		}
-		return tx.Commit()
-	})
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO episodes_meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(companionEpisodesSchemaVersion)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *CompanionEpisodesStore) armCheckpointLocked() {
@@ -320,6 +327,15 @@ func (s *CompanionEpisodesStore) Close() error {
 	return db.Close()
 }
 
+// Check admission under the store lock so cancellation while waiting still
+// prevents SQL. Once admitted, the statement and its rows can finish safely.
+func (s *CompanionEpisodesStore) driverContextLocked(ctx context.Context) (context.Context, error) {
+	if s.closed {
+		return nil, errCompanionEpisodesClosed
+	}
+	return wssqlite.DriverContext(ctx)
+}
+
 // AddEpisode inserts a machine-local episode row (indexed automatically in FTS5).
 func (s *CompanionEpisodesStore) AddEpisode(ctx context.Context, in CompanionEpisodeInput) (CompanionEpisode, error) {
 	summary := strings.TrimSpace(in.Summary)
@@ -340,10 +356,11 @@ func (s *CompanionEpisodesStore) AddEpisode(ctx context.Context, in CompanionEpi
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return CompanionEpisode{}, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return CompanionEpisode{}, err
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.db.ExecContext(driverCtx,
 		`INSERT INTO episodes(project_key, created_at, summary, tags, source) VALUES (?, ?, ?, ?, ?)`,
 		projectKey, createdAt, summary, tagsStr, source)
 	if err != nil {
@@ -378,17 +395,15 @@ func (s *CompanionEpisodesStore) SearchEpisodes(ctx context.Context, q Companion
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
+	var rows *sql.Rows
 	if ftsQuery != "" {
 		if projectKey != "" {
-			rows, err = s.db.QueryContext(ctx, `
+			rows, err = s.db.QueryContext(driverCtx, `
 				SELECT e.id, e.project_key, e.created_at, e.summary, e.tags, e.source
 				FROM episodes_fts
 				JOIN episodes e ON e.id = episodes_fts.rowid
@@ -396,7 +411,7 @@ func (s *CompanionEpisodesStore) SearchEpisodes(ctx context.Context, q Companion
 				ORDER BY bm25(episodes_fts), e.created_at DESC, e.id DESC
 				LIMIT ?`, ftsQuery, projectKey, limit)
 		} else {
-			rows, err = s.db.QueryContext(ctx, `
+			rows, err = s.db.QueryContext(driverCtx, `
 				SELECT e.id, e.project_key, e.created_at, e.summary, e.tags, e.source
 				FROM episodes_fts
 				JOIN episodes e ON e.id = episodes_fts.rowid
@@ -406,14 +421,14 @@ func (s *CompanionEpisodesStore) SearchEpisodes(ctx context.Context, q Companion
 		}
 	} else {
 		if projectKey != "" {
-			rows, err = s.db.QueryContext(ctx, `
+			rows, err = s.db.QueryContext(driverCtx, `
 				SELECT id, project_key, created_at, summary, tags, source
 				FROM episodes
 				WHERE project_key = ?
 				ORDER BY created_at DESC, id DESC
 				LIMIT ?`, projectKey, limit)
 		} else {
-			rows, err = s.db.QueryContext(ctx, `
+			rows, err = s.db.QueryContext(driverCtx, `
 				SELECT id, project_key, created_at, summary, tags, source
 				FROM episodes
 				ORDER BY created_at DESC, id DESC
@@ -445,10 +460,11 @@ func (s *CompanionEpisodesStore) SearchEpisodes(ctx context.Context, q Companion
 func (s *CompanionEpisodesStore) ListProjects(ctx context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_key FROM episodes WHERE project_key != '' ORDER BY project_key ASC`)
+	rows, err := s.db.QueryContext(driverCtx, `SELECT DISTINCT project_key FROM episodes WHERE project_key != '' ORDER BY project_key ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -468,11 +484,12 @@ func (s *CompanionEpisodesStore) ListProjects(ctx context.Context) ([]string, er
 func (s *CompanionEpisodesStore) CountEpisodes(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return 0, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return 0, err
 	}
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM episodes`).Scan(&count)
+	err = s.db.QueryRowContext(driverCtx, `SELECT COUNT(*) FROM episodes`).Scan(&count)
 	return count, err
 }
 
@@ -483,18 +500,16 @@ func (s *CompanionEpisodesStore) PruneEpisodes(ctx context.Context, opts Compani
 	if s.closed {
 		return 0, errCompanionEpisodesClosed
 	}
-	var (
-		res sql.Result
-		err error
-	)
+	var stmt string
+	var args []any
 	switch {
 	case opts.ID > 0:
-		res, err = s.db.ExecContext(ctx, `DELETE FROM episodes WHERE id = ?`, opts.ID)
+		stmt = `DELETE FROM episodes WHERE id = ?`
+		args = []any{opts.ID}
 	case opts.All && strings.TrimSpace(opts.ProjectKey) == "" && opts.OlderThanDays <= 0:
-		res, err = s.db.ExecContext(ctx, `DELETE FROM episodes`)
+		stmt = `DELETE FROM episodes`
 	default:
 		var clauses []string
-		var args []any
 		if pk := strings.TrimSpace(opts.ProjectKey); pk != "" {
 			clauses = append(clauses, `project_key = ?`)
 			args = append(args, pk)
@@ -507,8 +522,13 @@ func (s *CompanionEpisodesStore) PruneEpisodes(ctx context.Context, opts Compani
 		if len(clauses) == 0 {
 			return 0, errors.New("prune requires id, project, olderThanDays, or all")
 		}
-		res, err = s.db.ExecContext(ctx, `DELETE FROM episodes WHERE `+strings.Join(clauses, " AND "), args...)
+		stmt = `DELETE FROM episodes WHERE ` + strings.Join(clauses, " AND ")
 	}
+	driverCtx, err := wssqlite.DriverContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.db.ExecContext(driverCtx, stmt, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -551,10 +571,11 @@ func (s *CompanionEpisodesStore) AddPending(ctx context.Context, in SoulPendingI
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return SoulPendingItem{}, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return SoulPendingItem{}, err
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.db.ExecContext(driverCtx,
 		`INSERT INTO soul_pending(soul_id, target, category, content, reasons_json, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		soulID, string(target), strings.TrimSpace(in.Category), in.Content, string(reasonsRaw), source, createdAt)
 	if err != nil {
@@ -582,18 +603,16 @@ func (s *CompanionEpisodesStore) ListPending(ctx context.Context, soulID string)
 	soulID = strings.TrimSpace(soulID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
+	var rows *sql.Rows
 	if soulID != "" {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = s.db.QueryContext(driverCtx,
 			`SELECT id, soul_id, target, category, content, reasons_json, source, created_at FROM soul_pending WHERE soul_id = ? ORDER BY created_at DESC, id DESC`, soulID)
 	} else {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = s.db.QueryContext(driverCtx,
 			`SELECT id, soul_id, target, category, content, reasons_json, source, created_at FROM soul_pending ORDER BY created_at DESC, id DESC`)
 	}
 	if err != nil {
@@ -616,10 +635,11 @@ func (s *CompanionEpisodesStore) ListPending(ctx context.Context, soulID string)
 func (s *CompanionEpisodesStore) GetPending(ctx context.Context, id int64) (SoulPendingItem, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return SoulPendingItem{}, false, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return SoulPendingItem{}, false, err
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := s.db.QueryRowContext(driverCtx,
 		`SELECT id, soul_id, target, category, content, reasons_json, source, created_at FROM soul_pending WHERE id = ?`, id)
 	var item SoulPendingItem
 	var targetRaw, reasonsRaw string
@@ -638,10 +658,11 @@ func (s *CompanionEpisodesStore) GetPending(ctx context.Context, id int64) (Soul
 func (s *CompanionEpisodesStore) DeletePending(ctx context.Context, id int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return false, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return false, err
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM soul_pending WHERE id = ?`, id)
+	res, err := s.db.ExecContext(driverCtx, `DELETE FROM soul_pending WHERE id = ?`, id)
 	if err != nil {
 		return false, err
 	}
@@ -660,15 +681,15 @@ func (s *CompanionEpisodesStore) CountPending(ctx context.Context, soulID string
 	soulID = strings.TrimSpace(soulID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return 0, errCompanionEpisodesClosed
+	driverCtx, err := s.driverContextLocked(ctx)
+	if err != nil {
+		return 0, err
 	}
 	var count int
-	var err error
 	if soulID != "" {
-		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM soul_pending WHERE soul_id = ?`, soulID).Scan(&count)
+		err = s.db.QueryRowContext(driverCtx, `SELECT COUNT(*) FROM soul_pending WHERE soul_id = ?`, soulID).Scan(&count)
 	} else {
-		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM soul_pending`).Scan(&count)
+		err = s.db.QueryRowContext(driverCtx, `SELECT COUNT(*) FROM soul_pending`).Scan(&count)
 	}
 	return count, err
 }
@@ -751,24 +772,6 @@ func buildCompanionFTS5Query(raw string) string {
 		return ""
 	}
 	return strings.Join(tokens, " AND ")
-}
-
-func companionSQLiteRetry(ctx context.Context, fn func() error) error {
-	delay := 10 * time.Millisecond
-	for {
-		err := fn()
-		if err == nil || !isCompanionSQLiteBusy(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-			if delay < 100*time.Millisecond {
-				delay *= 2
-			}
-		}
-	}
 }
 
 func isCompanionSQLiteBusy(err error) bool {

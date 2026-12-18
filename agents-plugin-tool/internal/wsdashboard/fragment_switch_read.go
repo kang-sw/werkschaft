@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 
@@ -10,28 +11,47 @@ import (
 // sessionSwitchReadSource mirrors sse.go sessionPageSourceModeFor's render body
 // with fresh=true and boardJSON=false. Keep its fresh-render fallback in sync.
 func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming, archiveCopy ...bool) pageSource {
-	pages := d.pagesIn(lang)
-	if len(archiveCopy) > 0 {
-		pages.archiveCopy = archiveCopy[0]
+	return d.sessionSwitchReadSourceContext(context.Background(), captured, assets, replyID, lang, theme, timing, archiveCopy...)
+}
+
+func (d *Daemon) sessionSwitchReadSourceContext(ctx context.Context, captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming, archiveCopy ...bool) pageSource {
+	pages := d.fragmentReader(replyID, lang, len(archiveCopy) > 0 && archiveCopy[0])
+	src := d.switchReadSourceForReader(ctx, captured, assets, replyID, theme, timing, pages)
+	if pages.coldID == "" {
+		src.fragment = pages.index
 	}
+	return src
+}
+
+func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, timing *ServerTiming, pages pageReader) pageSource {
+	lang := pages.lang
 	pages.freshSnapshots = true
 	pages.boardJSON = false
 	pages.timing = timing
 	return pageSource{
-		timing: timing,
-		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: false},
+		requestCtx: ctx,
+		timing:     timing,
+		key:        pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: false},
 		render: func(previous *liveRender) pageRender {
 			snap := captured
 			if snap == nil {
 				snap = wsdevassets.Current()
 			}
-			view, inputs, reads, ok, err := pages.readSessionWith(replyID, nil, true, true)
+			pages := pages.forFragmentRead(replyID)
+			view, inputs, reads, ok, err := pages.readSessionWithContext(ctx, replyID, nil, true, true)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}
 			}
 			view.Lang, view.Theme = lang, theme
 			view.Git = d.git.badge(view.Project)
-			if previous != nil && inputs.equal(previous.prev.inputs) && switchReadsEqual(view, reads, previous.prev) {
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
+			reuse := previous != nil && inputs.equal(previous.prev.inputs) && switchReadsEqual(view, reads, previous.prev)
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
+			if reuse {
 				return previous.prev
 			}
 			d.stats.SessionRenders.Add(1)
@@ -56,14 +76,27 @@ func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets 
 			if view.Band.Repo != nil {
 				d.git.follow(view.Project, replyID, *view.Band.Repo)
 			}
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			a := assets
 			if a == nil {
 				a, err = loadDashboardAssetsFor(snap)
 			}
 			var regions regionSet
 			var board *boardTopics
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			if err == nil {
-				regions, board, err = renderSessionRegionsWithAssets(a, view, pages.entryCacheFor(replyID, d.entries), timing)
+				cache := pages.entryCacheFor(replyID, d.entries)
+				if err := ctx.Err(); err != nil {
+					return pageRender{err: err}
+				}
+				regions, board, err = renderSessionRegionsWithAssets(a, view, cache, timing)
+			}
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
 			}
 			if err != nil {
 				recordLiveBuildError(snap, err)
@@ -73,18 +106,30 @@ func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets 
 			}
 			pr.regions = regions
 			started := timing.Start()
+			defer timing.End("split", started, "")
 			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
 			if pr.board == nil && pr.boardJSON == nil {
 				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
 			}
-			timing.End("split", started, "")
+			if err := ctx.Err(); err != nil {
+				return pageRender{err: err}
+			}
 			return pr
 		},
-		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStamp(replyID, in) },
+		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStampContext(ctx, replyID, in) },
 	}
 }
 

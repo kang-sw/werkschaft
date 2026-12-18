@@ -116,11 +116,12 @@ type Registration struct {
 	// ws-mcp, writes this row; the session keeps its session record, so the
 	// daemon reads it as any lead session.
 	Hosted bool `json:"hosted,omitempty"`
-	// HostPID is the hosted session's harness process: the one process the
-	// hosted-session flag holds for. The runner writes 0 before each spawn
-	// and the child's PID right after it, so a harness reading 0 waits
-	// briefly and one reading another PID runs as a plain session.
+	// HostPID names the harness process after spawn. Only a dedicated
+	// process can identify a single lead by PID.
 	HostPID int `json:"host_pid,omitempty"`
+	// SharedHolderID is the virtual child's full gs- ID when siblings
+	// share HostPID. The runner regenerates it from the record's HolderID.
+	SharedHolderID string `json:"shared_holder_id,omitempty"`
 	// HostStopped is set by the runner on a hosted row written while the
 	// session has no harness process and none is starting. It tells a
 	// stopped session (HostPID 0, HostStopped set) from a spawn under way
@@ -149,6 +150,13 @@ type Registration struct {
 	// for a session nobody spawned, and from an older runner; the page then
 	// falls back to the rail layout's nesting.
 	ParentReplyID string `json:"parent_reply_id,omitempty"`
+	// RetiredNonRecoverable and RedirectTo mirror a Move-retired hosted
+	// lead's record flags for display only. Registration does not preserve
+	// unknown members, so an older writer may drop them; readers overlay the
+	// authoritative wsmeta session_redirects tombstone (via AgentSessionMeta)
+	// and never treat these as the sole source. Additive (T0 display).
+	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
+	RedirectTo            string `json:"redirect_to,omitempty"`
 }
 
 // HostMayRun reports whether a hosted row's harness process may still run,
@@ -158,6 +166,11 @@ type Registration struct {
 // (a spawn under way, or a row from a runner that wrote no HostStopped)
 // reads as running.
 func (r Registration) HostMayRun(alive func(pid int) bool) bool {
+	// A sibling can keep the shard alive after this child ended. Conversely,
+	// a lost heartbeat alone cannot rule out a running orphan.
+	if r.SharedHolderID != "" && (r.HostStopped || r.EndedAt != "") {
+		return false
+	}
 	if r.HostPID > 0 {
 		return alive(r.HostPID)
 	}
@@ -616,6 +629,7 @@ func retainsPiHistory(harness string) bool {
 // session's, and whether the runner still serves it.
 type agentRecordEnd struct {
 	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	Lead           bool   `json:"lead"`
 	CompanionRole  string `json:"companion_role"`
 	WhiteboardOnly bool   `json:"whiteboard_only"`

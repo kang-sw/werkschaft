@@ -350,6 +350,69 @@ func TestValidateSyntaxErrorCapAndTemplateBacktickHint(t *testing.T) {
 	}
 }
 
+func TestValidateMultilineAndLargeScriptBlobsHint(t *testing.T) {
+	// (a) Multiline double-quoted and single-quoted syntax errors without backticks or ILLEGAL
+	// emit the blobs / ws.blob("KEY") hint once.
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{
+			name: "multiline-double-quoted",
+			code: "ws.exec_shell({\n  cmd: \"echo \"hello world\"\"\n});",
+		},
+		{
+			name: "multiline-single-quoted",
+			code: "ws.exec_shell({\n  cmd: 'echo 'hello''\n});",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ds, err := Validate(tc.code, nil, Limits{})
+			if err == nil || len(ds) == 0 {
+				t.Fatalf("expected syntax error: err=%v ds=%+v", err, ds)
+			}
+			msg := err.Error()
+			if strings.Contains(msg, "Unexpected token ILLEGAL") {
+				t.Fatalf("test fixture triggered ILLEGAL instead of non-ILLEGAL syntax error:\n%s", msg)
+			}
+			if !strings.Contains(msg, "blobs") || strings.Count(msg, `ws.blob("KEY")`) != 1 {
+				t.Fatalf("expected single ws.blob(\"KEY\") hint in diagnostics, got:\n%s", msg)
+			}
+		})
+	}
+
+	// (b) >=512-byte single-line syntax error without backticks or ILLEGAL emits the hint.
+	prefix := `const s = "`
+	suffix := `" bad;`
+	largeSingleLine := prefix + strings.Repeat("x", 512-len(prefix)-len(suffix)) + suffix
+	if len(largeSingleLine) != 512 || strings.Contains(largeSingleLine, "\n") || strings.Contains(largeSingleLine, "`") {
+		t.Fatalf("unexpected fixture shape: len=%d", len(largeSingleLine))
+	}
+	_, ds, err := Validate(largeSingleLine, nil, Limits{})
+	if err == nil || len(ds) == 0 {
+		t.Fatalf("expected syntax error for 512-byte single-line script: err=%v ds=%+v", err, ds)
+	}
+	if strings.Contains(err.Error(), "Unexpected token ILLEGAL") {
+		t.Fatalf("512-byte fixture triggered ILLEGAL:\n%s", err.Error())
+	}
+	if !strings.Contains(err.Error(), "blobs") || strings.Count(err.Error(), `ws.blob("KEY")`) != 1 {
+		t.Fatalf("expected single ws.blob(\"KEY\") hint for 512-byte single-line syntax error, got:\n%s", err.Error())
+	}
+
+	// (c) Short (<512 bytes) single-line syntax error without backticks or ILLEGAL stays unhinted.
+	shortSingleLine := prefix + strings.Repeat("x", 511-len(prefix)-len(suffix)) + suffix
+	if len(shortSingleLine) != 511 {
+		t.Fatalf("unexpected short fixture len=%d", len(shortSingleLine))
+	}
+	_, ds, err = Validate(shortSingleLine, nil, Limits{})
+	if err == nil || len(ds) == 0 {
+		t.Fatalf("expected syntax error for 511-byte single-line script: err=%v ds=%+v", err, ds)
+	}
+	if strings.Contains(err.Error(), "blobs") || strings.Contains(err.Error(), `ws.blob("KEY")`) {
+		t.Fatalf("short single-line syntax error should not receive blob hint:\n%s", err.Error())
+	}
+}
+
 func TestValidateRawTextAlternatives(t *testing.T) {
 	for _, code := range []string{
 		`ws.blob("KEY");`,

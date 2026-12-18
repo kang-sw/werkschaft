@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -54,8 +55,9 @@ func (d *Daemon) handleExtChatBlobResolve(w http.ResponseWriter, r *http.Request
 			return
 		}
 	} else if d.extCache != nil {
-		err := d.extCache.WithReadTx(r.Context(), func(tx *sql.Tx) error {
-			err := tx.QueryRowContext(r.Context(), `SELECT blob_id FROM ext_blobs WHERE plugin_id=? AND ext_ref=? AND purpose=? ORDER BY created_at DESC,blob_id DESC LIMIT 1`, plugin, ref, purpose).Scan(&blobID)
+		err := d.extCache.WithReadTx(r.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			blobID = ""
+			err := tx.QueryRowContext(ctx, `SELECT blob_id FROM ext_blobs WHERE plugin_id=? AND ext_ref=? AND purpose=? ORDER BY created_at DESC,blob_id DESC LIMIT 1`, plugin, ref, purpose).Scan(&blobID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}

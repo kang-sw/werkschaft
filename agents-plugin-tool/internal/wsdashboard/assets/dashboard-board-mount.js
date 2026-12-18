@@ -218,20 +218,27 @@
   // the column's box, cut to the window. A hidden column (another tab)
   // keeps the last box and moves the gallery off the window instead, so
   // its panes keep their sizes and scroll offsets.
-  var galFrame = 0, galNarrow = false;
+  // The box is read in the layout scheduler's read pass and applied in its
+  // write pass, so a scroll never forces a layout of its own (frontend-
+  // authoring.md section 7); galFrame is the queued read, if any.
+  var galFrame = null, galNarrow = false, GAL_JOB = { owner: "board-gallery", key: "place" };
   function placeGallery() {
-    galFrame = 0;
+    galFrame = null;
     var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery(), col = $("bcol") || cardBoard;
     if (!g || !galNarrow || !col) return;
     var r = col.getBoundingClientRect(), top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
-    if (!(r.width > 0) || bottom <= top) { g.setAttribute("data-away", ""); return; }
-    g.removeAttribute("data-away");
-    g.style.setProperty("--gal-left", r.left + "px");
-    g.style.setProperty("--gal-top", top + "px");
-    g.style.setProperty("--gal-width", r.width + "px");
-    g.style.setProperty("--gal-height", (bottom - top) + "px");
+    wsWritePhase(function () {
+      if (!galNarrow) return;
+      if (!(r.width > 0) || bottom <= top) { g.setAttribute("data-away", ""); return; }
+      g.removeAttribute("data-away");
+      g.style.setProperty("--gal-left", r.left + "px");
+      g.style.setProperty("--gal-top", top + "px");
+      g.style.setProperty("--gal-width", r.width + "px");
+      g.style.setProperty("--gal-height", (bottom - top) + "px");
+    }, GAL_JOB);
   }
-  function queueGallery() { if (galNarrow && !galFrame) galFrame = requestAnimationFrame(placeGallery); }
+  function queueGallery() { if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB); }
+  function cancelGallery() { galFrame = null; window.wsLayoutScheduler.cancelOwner(GAL_JOB.owner); }
 
   if (cardBoard) {
     var dbody = cardBoard.closest(".dbody");
@@ -342,7 +349,7 @@
           galNarrow = mode === "narrow";
           if (galNarrow) queueGallery();
           else {
-            if (galFrame) { cancelAnimationFrame(galFrame); galFrame = 0; }
+            cancelGallery();
             var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
             if (g) {
               g.removeAttribute("data-away");
@@ -468,8 +475,7 @@
     if (window.WsFilesDnd && window.WsFilesDnd.nativeConsume) window.WsFilesDnd.nativeConsume();
     if (filesSheet) { filesSheet.el.hidden = true; filesSheet.el.removeAttribute("data-docked"); }
     root.removeAttribute("data-file-preview"); filePreviewBack = null;
-    if (galFrame) cancelAnimationFrame(galFrame);
-    galFrame = 0; galNarrow = false;
+    cancelGallery(); galNarrow = false;
   }
   boardBoxes().forEach(watchBoard);
   function capturePreviewFocus(root) {
@@ -560,7 +566,20 @@
     var prevTopics = prev && prev.topics ? prev.topics : (boardRendered && boardRendered.topics ? boardRendered.topics : null);
     var held = holdEcho(liveNode, prevTopics ? prevTopics[key] : null, incoming);
     boardSeen[seenKey] = h;
-    if (boardRendered && boardRendered.topics) boardRendered.topics[key] = incoming.cloneNode(true);
+    if (boardRendered && boardRendered.topics) {
+      // After a keyed patch the shown input can be the canonical one itself.
+      // Detach its topics and hashes once, so this write stays off both it and
+      // the accessors older inputs share.
+      if (!boardRendered.staged) {
+        var shown = Object.create(boardRendered);
+        shown.staged = true;
+        shown.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(boardRendered.topics));
+        shown.hashes = Object.assign(Object.create(null), Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null);
+        boardRendered = shown;
+      }
+      Object.defineProperty(boardRendered.topics, key, { value: incoming.cloneNode(true), writable: true, enumerable: true, configurable: true });
+      boardRendered.hashes[key] = h;
+    }
     if (held) { if (window.wbForm) window.wbForm(); return; }
     var hadOverviewLive = liveNode.hasAttribute("data-overview-live");
     var hadOverviewHere = liveNode.classList.contains("overview-here");

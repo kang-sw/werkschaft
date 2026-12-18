@@ -220,3 +220,42 @@ func TestLockWakeTerminalBypassesDiscoveryBackoff(t *testing.T) {
 		})
 	}
 }
+
+func TestLockRemoteWakeIdentityDirectionalJSON(t *testing.T) {
+	type oldWake struct {
+		Domain  string          `json:"domain"`
+		Event   string          `json:"event"`
+		Profile string          `json:"profile"`
+		Remote  json.RawMessage `json:"remote"`
+	}
+	var wakes []wsdashboard.LockWakeBody
+	w := newLockWakesSender(lockControllerOptions{Domain: "job", Remote: lockRemoteOptions{Profile: "build"}}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+		return func(_ context.Context, b wsdashboard.LockWakeBody) { wakes = append(wakes, b) }
+	})
+	profile := wslockremote.Profile{Host: "builder", RemoteRoot: "/work"}
+	w.bindProfile(profile)
+	w.remote("released", wslockremote.Control{State: "released", QueueID: "queue", DeclaredLanes: map[string]wslockremote.DeclaredLane{"default": {Capacity: 6, BaseCapacity: 2}}})
+	w.close()
+	if len(wakes) != 1 || wakes[0].ProfileFingerprint != profile.IdentityFingerprint() {
+		t.Fatalf("wakes=%+v", wakes)
+	}
+	body, err := json.Marshal(wakes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old oldWake
+	if err := json.Unmarshal(body, &old); err != nil || old.Domain != "job" || old.Event != "released" || old.Profile != "build" {
+		t.Fatalf("old=%+v err=%v", old, err)
+	}
+	var remote struct {
+		QueueID       string                               `json:"queue_id"`
+		DeclaredLanes map[string]wslockremote.DeclaredLane `json:"declared_lanes"`
+	}
+	if err := json.Unmarshal(old.Remote, &remote); err != nil || remote.QueueID != "queue" || remote.DeclaredLanes["default"].Capacity != 6 {
+		t.Fatalf("old remote=%+v err=%v", remote, err)
+	}
+	var current wsdashboard.LockWakeBody
+	if err := json.Unmarshal([]byte("{\"domain\":\"old-job\",\"event\":\"running\",\"profile\":\"build\",\"remote\":{\"queue_id\":\"old-queue\",\"declared_lanes\":{\"default\":{\"capacity\":2}}}}"), &current); err != nil || current.ProfileFingerprint != "" || current.Domain != "old-job" || current.Event != "running" {
+		t.Fatalf("legacy wake=%+v err=%v", current, err)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Version anchors remain available after removal of the copy-link menu.
@@ -47,7 +48,7 @@ func panelVersionsState(t *testing.T) *State {
 // The approved panel-first history in Chromium: one write-ordered line, the
 // earlier version folded in place and expandable with its payload, the link
 // menu's two copy targets, and arrival on #eN and #pN. Needs
-// WS_PLAYWRIGHT_MODULE. WS_PANEL_VERSIONS_PAGE=<path> keeps the rendered
+// Playwright. WS_PANEL_VERSIONS_PAGE=<path> keeps the rendered
 // page; WS_PANEL_VERSIONS_SHOTS=<dir> saves captures for the mockup check.
 func TestPanelVersionsHistoryBrowser(t *testing.T) {
 	if testing.Short() {
@@ -72,9 +73,7 @@ func TestPanelVersionsHistoryBrowser(t *testing.T) {
 	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

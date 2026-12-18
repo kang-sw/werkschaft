@@ -15,7 +15,7 @@ import (
 
 func newImportFSFixture(t *testing.T) (*fsFixture, string, string) {
 	t.Helper()
-	fx := newFSFixture(t, wsagent.BackendWerk)
+	fx := newParallelFSFixture(t, wsagent.BackendWerk)
 	state := t.TempDir()
 	fx.s.dashboard.dir = func() (string, error) { return state, nil }
 	own := filepath.Join(state, "sessions", fx.s.mailboxReplyID(fx.key))
@@ -23,6 +23,7 @@ func newImportFSFixture(t *testing.T) (*fsFixture, string, string) {
 }
 
 func TestFSImportOwnership(t *testing.T) {
+	t.Parallel()
 	fx, state, own := newImportFSFixture(t)
 	other := filepath.Join(state, "sessions", "another-session")
 	child, err := fx.s.sessions.mint(fx.root, roleDelegate, fx.key)
@@ -90,6 +91,7 @@ func TestFSImportOwnership(t *testing.T) {
 }
 
 func TestFSImportGrep(t *testing.T) {
+	t.Parallel()
 	fx, state, own := newImportFSFixture(t)
 	mustWrite(t, own, "import-handoff.json", "needle-owner")
 	mustWrite(t, filepath.Join(state, "sessions", "other"), "import-handoff.json", "needle-other")
@@ -122,6 +124,7 @@ func TestFSImportGrep(t *testing.T) {
 }
 
 func TestFSImportAliases(t *testing.T) {
+	t.Parallel()
 	fx, state, own := newImportFSFixture(t)
 	other := filepath.Join(state, "sessions", "other")
 	mustWrite(t, other, "import-handoff.json", "other-private")
@@ -158,6 +161,7 @@ func TestFSImportAliases(t *testing.T) {
 }
 
 func TestFSImportCodeMode(t *testing.T) {
+	t.Parallel()
 	fx, state, own := newImportFSFixture(t)
 	mustWrite(t, own, "import-handoff.json", "owner-private")
 	other := filepath.Join(state, "sessions", "other")
@@ -185,6 +189,7 @@ func TestFSImportCodeMode(t *testing.T) {
 }
 
 func TestFSImportUnavailableState(t *testing.T) {
+	t.Parallel()
 	fx, _, _ := newImportFSFixture(t)
 	fx.s.dashboard.dir = func() (string, error) { return "", errors.New("unavailable") }
 	if err := fx.s.newFSCacheGuard("").checkPath(filepath.Join(fx.root, "import-handoff.json")); err != nil {

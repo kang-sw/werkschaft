@@ -29,9 +29,9 @@ func TestSearchPaletteAssets(t *testing.T) {
 			t.Errorf("host CSS lacks unified command modal rule %q", want)
 		}
 	}
-	for _, want := range []string{"window.WsBoardPaletteBridge", "paletteHydrateOnce", "paletteRows", "palettePick", "parsed.content.querySelector", `p.open = true`} {
+	for _, want := range []string{"window.WsBoardPaletteBridge", "cancelNavigation: paletteCancel", "paletteRows", "palettePick", "holdTarget(row.topic)", "loadClosedTopic(row.topic, nav)", "wbHistory.seekPalette", `p.open = true`} {
 		if !strings.Contains(string(page), want) {
-			t.Errorf("host lacks board hydration bridge hook %q", want)
+			t.Errorf("host lacks board navigation bridge hook %q", want)
 		}
 	}
 	for _, want := range []string{"function trackerSearchAll(", "searchAll: trackerSearchAll", "openItem: function", "function qShortcut("} {
@@ -60,7 +60,7 @@ func TestSearchDrawerSplitOwnership(t *testing.T) {
 		markers []string
 	}{
 		{"dashboard.js", "dashboard-drawer.js", []string{"function drMax()", "function drHeaderBottom()"}},
-		{"dashboard.js", "dashboard-tracker-palette.js", []string{"window.WsBoardPaletteBridge", "function paletteHydrateOnce("}},
+		{"dashboard.js", "dashboard-tracker-palette.js", []string{"window.WsBoardPaletteBridge", "function paletteCancel("}},
 		{"dashboard.css", "dashboard-command-modal.css", []string{".cq-comp-slot {", ".cq-hpick {"}},
 	} {
 		whole, err := dashboardTestAsset("assets/" + tc.logical)

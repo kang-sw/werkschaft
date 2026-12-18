@@ -22,8 +22,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+// Cold page renders and archive/asset routes can exceed 500ms on loaded CI runners, while dead-daemon probes fail fast on ECONNREFUSED.
 func testClient() *http.Client {
-	return &http.Client{Timeout: 500 * time.Millisecond, Transport: localhostTestHTTPTransport()}
+	return &http.Client{Timeout: 30 * time.Second, Transport: localhostTestHTTPTransport()}
 }
 
 func startTestDaemon(t *testing.T, dir, version string) *Daemon {

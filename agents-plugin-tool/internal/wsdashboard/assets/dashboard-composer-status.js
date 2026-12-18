@@ -2,11 +2,11 @@
   // --- interrupt badge ---------------------------------------------------------
   // The badge on the border between the conversation and the composer shows
   // while the session has a live adapter and its lead works on a turn (the
-  // convlive region's data-phase). One click stops the turn and takes every
+  // convlive region's data-phase). A confirmed hold stops the turn and takes every
   // held message back into the composer. It then stays disabled until that
-  // turn ends, so a second click cannot cut the next turn: until the phase
+  // turn ends, so a second hold cannot cut the next turn: until the phase
   // leaves the working set or the region's data-turn (the server's
-  // turn-start stamp) changes from the one seen at the click. The stamp is
+  // turn-start stamp) changes from the one seen at release. The stamp is
   // what catches a next turn that starts at once (held input or mail
   // delivered at turn end), which no page swap ever shows as idle.
   var ibadge = $("ibadge"), ilabel = ibadge && ibadge.querySelector(".ilabel");
@@ -20,6 +20,20 @@
     var c = doc.querySelector("#r-convlive .clive");
     return (c && c.getAttribute("data-turn")) || "";
   }
+  var interruptHold = null, badgeTurn = "";
+  if (ibadge && window.WsHoldConfirm?.attach) {
+    interruptHold = window.WsHoldConfirm.attach(ibadge, {
+      duration: 500,
+      rejectText: wsT("js.interrupt.hold.reject"),
+      canStart: function (el) {
+        return !el.hidden && !el.disabled && !interrupting && liveMode && leadWorking() && badgeTurn === leadTurn();
+      },
+      onConfirm: function (el, held) { if (held) interruptTurn(); }
+    });
+    doc.addEventListener("ws-page-visibility", function () {
+      if (shHidden) interruptHold.cancel();
+    });
+  }
   function syncBadge() {
     compactRelayAgentState();
     // The session page's badge opens the agents island's full view, so it shows there
@@ -31,7 +45,11 @@
     if (typeof syncSendButtonLabel === "function") syncSendButtonLabel();
     if (!ibadge) return;
     var on = liveMode && leadWorking();
-    if (!on || leadTurn() !== interruptedTurn) interrupting = false;
+    var turn = leadTurn();
+    // Keep the request locked through a turn change until its POST settles.
+    if (interruptedTurn !== null && (!on || turn !== interruptedTurn)) interrupting = false;
+    if (interruptHold && (!on || interrupting || turn !== badgeTurn)) interruptHold.cancel();
+    badgeTurn = turn;
     ibadge.hidden = !on;
     ibadge.disabled = interrupting;
     ibadge.classList.toggle("busy", interrupting);
@@ -602,22 +620,32 @@
   function interruptTurn(done) {
     if (interrupting) { if (done) done(true, "", true); return; }
     interrupting = true;
-    interruptedTurn = leadTurn();
+    var turn = leadTurn();
+    interruptedTurn = null;
     syncBadge();
     var originRow = rid, originLive = sessionCurrent(), originals = cancelOriginals(rid);
     post("/s/" + originRow + "/interrupt", {}, trackCancelResponse(function (ok, res) {
       try {
-        if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
+        if (originLive()) {
+          interruptedTurn = turn;
+          if (!ok) interrupting = false;
+          syncBadge();
+        }
+        if (!ok) { noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
-        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture)) {
-          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
-          if (originLive()) noteOk(wsT("js.interrupt.restored"));
+        if (!list.length) {
+          if (originLive()) noteOk(wsT("js.interrupt.ok"));
           return;
         }
-        if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
-        restoreHeld(list);
-        noteOk(wsT("js.interrupt.restored"));
-        ctext.focus();
+        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture) ||
+            list.length > 1 && heldFilePrefix(list) < list.length) {
+          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
+          return;
+        }
+        if (restoreHeld(list) !== false) {
+          noteOk(wsT("js.interrupt.restored"));
+          ctext.focus();
+        }
       } finally {
         if (done) done(ok, ok ? "" : String(res || wsT("js.interrupt.fail", "")));
       }
@@ -647,12 +675,16 @@
   // at its next tool call instead of when its turn ends. The convlive
   // region's next swap shows the steer marker in place of the button.
   function steerHeld(btn) {
+    if (!composerCanSteer()) return;
     btn.disabled = true;
     var id = btn.getAttribute("data-steer");
     post("steer", { id: id }, function (ok, res) {
       if (!ok) { btn.disabled = false; noteWarn(wsT("js.steer.fail", res)); return; }
       outboxAdoptSteered(id, res && res.id);
     });
+  }
+  function composerCanSteer() {
+    return doc.querySelector("#r-convlive .clive")?.getAttribute("data-can-steer") !== "0";
   }
   var steerAllBtn = $("convo-steer-all-btn");
   var steerAllLbl = steerAllBtn && steerAllBtn.querySelector ? steerAllBtn.querySelector(".d-convo-steer-all-lbl") : null;
@@ -666,7 +698,7 @@
   var steeringAll = false;
   function syncSteerAll() {
     if (!steerAllBtn) return;
-    var count = liveMode && doc.querySelectorAll ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
+    var count = liveMode && composerCanSteer() ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
     if (count < 1) {
       steeringAll = false;
       if (!steerAllBtn.hidden) steerAllBtn.hidden = true;
@@ -683,6 +715,11 @@
     if (steerAllBtn.disabled !== steeringAll) steerAllBtn.disabled = steeringAll;
   }
   function steerAllHeld(btn, onDone) {
+    if (!composerCanSteer()) {
+      syncSteerAll();
+      if (onDone) onDone(false);
+      return;
+    }
     if (!btn || btn.disabled || steeringAll) { if (onDone) onDone(false); return; }
     steeringAll = true;
     btn.disabled = true;
@@ -711,7 +748,7 @@
   }
   if (steerAllBtn && typeof MutationObserver === "function") {
     var steerAllLive = $("r-convlive");
-    if (steerAllLive) new MutationObserver(function () { syncSteerAll(); }).observe(steerAllLive, { childList: true, subtree: true });
+    if (steerAllLive) new MutationObserver(function () { syncSteerAll(); }).observe(steerAllLive, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-can-steer"] });
   }
   // applySent marks each board item the session was sent an answer for, or
   // holds one for, from the inbox records the conversation region carries,
@@ -875,9 +912,15 @@
       if (eid) prevSent[eid] = true;
       el.classList.remove("sent-sent", "sent-held");
     });
+    // One pass over the board finds every item; the first match per ID wins.
+    var items = new Map();
+    if (index.size || Object.keys(prevSent).length) boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]").forEach(function (item) {
+      var id = item.getAttribute("data-id");
+      if (id && !items.has(id)) items.set(id, item);
+    });
     var changedSent = [], sentHints = Object.create(null);
     index.forEach(function (recs, id) {
-      var item = boardItem(id), head = item && item.querySelector(".head, .stext");
+      var item = items.get(id), head = item && item.querySelector(".head, .stext");
       if (!head) return;
       delete prevSent[id];
       changedSent.push(id);
@@ -886,13 +929,14 @@
     });
     Object.keys(prevSent).forEach(function (id) {
       changedSent.push(id);
-      sentHints[id] = { openEl: boardItem(id), skipVirtual: true };
+      sentHints[id] = { openEl: items.get(id) || null, skipVirtual: true };
     });
     if (changedSent.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedSent, sentHints);
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     interrupting = false;
-    interruptedTurn = "";
+    interruptedTurn = badgeTurn = "";
+    if (interruptHold) interruptHold.cancel();
     steeringAll = false;
     sentSig = null;
     if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
@@ -909,5 +953,6 @@
     if (sbadge && !sbadge.hidden) subBadge(sbadge, null, !!agpop, !!agpop);
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    if (interruptHold) interruptHold.cancel();
     if (typeof mode !== "undefined") liveMode = mode === "live";
   });

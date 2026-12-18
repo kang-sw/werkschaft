@@ -379,6 +379,8 @@ func TestWhiteboardPanelActionMeasurement(t *testing.T) {
 }
 
 func TestWhiteboardMeasurementWALDelta(t *testing.T) {
+	t.Parallel()
+
 	wal := make([]byte, 32+2*(24+512))
 	binary.BigEndian.PutUint32(wal[0:4], 0x377f0682)
 	binary.BigEndian.PutUint32(wal[8:12], 512)

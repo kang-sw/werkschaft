@@ -2,9 +2,9 @@
 declare namespace ws {
   namespace memo {
     /**
-     * List all machine-global Dashboard Memos shared across every workspace and shown in Dashboard Memo.
+     * Requires a companion-work lead and a memo host. Dashboard Memo displays the same machine-wide list in every workspace.
      * @tier 2
-     * @brief List all machine-global Dashboard Memos shared across every workspace and shown in Dashboard Memo.
+     * @brief List all Dashboard Memos shared across workspaces on this machine.
      */
     function list(args: {
       /**
@@ -22,10 +22,10 @@ declare namespace ws {
 declare namespace ws {
   namespace memo {
     /**
-     * Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * Requires a companion-work lead and a memo host. Creates a memo shared across all workspaces and broadcasts it live to open dashboard tabs.
      * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
-     * @brief Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * @brief Add a machine-wide Dashboard Memo and notify open tabs.
      */
     function add(args: {
       /**
@@ -47,10 +47,10 @@ declare namespace ws {
 declare namespace ws {
   namespace memo {
     /**
-     * Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * Requires a companion-work lead and a memo host. Replaces the memo across all workspaces and broadcasts the change live to open dashboard tabs.
      * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
-     * @brief Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * @brief Edit a machine-wide Dashboard Memo by ID and notify open tabs.
      */
     function edit(args: {
       /**
@@ -76,10 +76,10 @@ declare namespace ws {
 declare namespace ws {
   namespace memo {
     /**
-     * Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.
+     * Requires a companion-work lead and a memo host. Removes the memo across all workspaces and broadcasts the deletion live to open dashboard tabs.
      * @returnShape { deleted_id: string; count: number }
      * @tier 2
-     * @brief Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.
+     * @brief Delete a machine-wide Dashboard Memo by ID and notify open tabs.
      */
     function delete_(args: {
       /**

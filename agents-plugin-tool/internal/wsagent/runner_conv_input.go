@@ -21,17 +21,23 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
-	if c.closed || c.hidden || c.r.opts.Mail == nil {
+	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
+		if c.mailDebounce.bypass {
+			c.stopMailDebounce()
+		}
 		return
 	}
-	if c.holdChildMail() {
+	hold, waiting := c.holdChildMail()
+	if hold {
 		return
 	}
 	rec := c.record()
 	relation := func(sender string) string { return c.r.mailRelation(rec, sender) }
 	var mail []ClaimedMail
 	var err error
+	var recheckParent bool
 	if rec.Lead {
+		c.stopMailDebounce()
 		// The claim and the check that the session is still the daemon's
 		// are one step: a terminal login that takes the row waits for the
 		// lock, and what was claimed before it goes back to the mailbox
@@ -59,11 +65,40 @@ func (c *conv) mailChanged() {
 		unlock()
 		releaseOrder()
 	} else {
+		// Hand off the debounce before disarming it. A drain with no known
+		// mail counts only if an unchecked signal exists or arrives during it.
+		c.mu.Lock()
+		c.mailDraining, c.mailClaimed = true, waiting
+		signal := c.mailSignal.Load()
+		c.mu.Unlock()
+		c.stopMailDebounce()
+
 		// A child's row is never a terminal's: its claim touches no file.
 		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)
+		c.mu.Lock()
+		c.mailDraining, c.mailClaimed = false, len(mail) != 0
+		if err == nil {
+			c.mailChecked = signal
+			recheckParent, c.mailObserved = c.mailObserved, false
+		}
+		c.mu.Unlock()
 	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mailbox: %v\n", rec.ReplyID, err)
+	}
+	// A successful empty drain proves a transient peek failure or stale watch
+	// signal no longer represents pending worker mail. Revalidate a hold the
+	// failed peek or signal published so a resident parent can settle again.
+	if err == nil && len(mail) == 0 && !rec.Lead {
+		c.mu.Lock()
+		refresh := c.holding || c.pendingDuringTurn
+		c.mu.Unlock()
+		if refresh && c.refreshHolding() {
+			c.watched()
+		} else if recheckParent {
+			// The parent alone may have seen an unpeekable watch signal.
+			c.r.releaseParent(rec.ReplyID)
+		}
 	}
 	if len(mail) > 0 {
 		c.stopIdleCompactionNudgeTimer()
@@ -72,15 +107,19 @@ func (c *conv) mailChanged() {
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
 	released := c.released()
+	if released == "" && !c.mailDebounce.noKick {
+		c.steerQueuedMail()
+	}
+	// Do not overtake a refused or queued prefix. A fresh claim stages
+	// all its messages before the first write, just like a restored FIFO.
+	sent := 0
+	if released == "" && len(c.rec.Mail) == 0 && len(mail) > 0 {
+		sent = c.steerMailBatch(mail, nil)
+	}
 	var held []string
-	for _, m := range mail {
-		// Once a steer fails, the rest waits too, so the batch keeps its
-		// order. A held text keeps Drain's text, without a legend; its
-		// sender is kept beside it, in memory, for a refusal found later.
-		if released != "" || len(held) > 0 || !c.steerMail(m) {
-			held = append(held, m.Text)
-			c.holdSender(m.Sender)
-		}
+	for _, m := range mail[sent:] {
+		held = append(held, m.Text)
+		c.holdSender(m.Sender)
 	}
 	if len(held) > 0 {
 		c.update(func(rec *Record) {
@@ -93,6 +132,12 @@ func (c *conv) mailChanged() {
 		})
 	}
 	if len(mail) > 0 {
+		if !rec.Lead {
+			// Every message has now been steered or published in rec.Mail.
+			c.mu.Lock()
+			c.mailClaimed = false
+			c.mu.Unlock()
+		}
 		// The claim changed the session's mail history and held count. A
 		// turn that runs submits nothing now, so nothing else would tell
 		// the page.
@@ -136,9 +181,7 @@ func (c *conv) tellRefusedWake() {
 
 // holdSender records the sender of one pending message. It runs in the loop.
 func (c *conv) holdSender(sender string) {
-	if sender == "" {
-		return
-	}
+	// Anonymous mail occupies a position too, even after a restart.
 	c.heldSenders = append(c.heldSenders, sender)
 }
 
@@ -154,6 +197,9 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 	dead := c.r.deadBindingRefusal(c.record(), checkout)
 	seen := make(map[string]bool)
 	for _, sender := range senders {
+		if sender == "" {
+			continue
+		}
 		if dead != nil {
 			c.r.tellUndeliverable(sender, c.rec.ReplyID, dead)
 		} else if !seen[sender] {
@@ -166,11 +212,10 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // steersMail reports whether a mail claimed now reaches the running turn
 // as a steer rather than waiting for the next turn: a turn runs that
 // takes a message mid-turn, and the harness's catalog profile, when it has
-// one and reported, does not grade steer unsupported. A lead steers
-// through its steer handle, a spawned child through the acknowledged
-// report path (reportSteerer) that keeps its report covering the message.
+// one and reported, does not grade steer unsupported. The transport
+// selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn || c.turnAlarmCheckOnly {
+	if c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -183,10 +228,8 @@ func (c *conv) steersMail() bool {
 	if c.holdsSteer(ctl) {
 		return false
 	}
-	if c.rec.Lead {
-		return ctl.steer != nil
-	}
-	return ctl.reports != nil
+	st, _ := ctl.steerTransport(c.rec.Lead)
+	return st != nil
 }
 
 // steerMail steers one claimed mail into the running turn when the session
@@ -194,115 +237,14 @@ func (c *conv) steersMail() bool {
 // leaves it for the next turn. The steer is a submission of its own, so it
 // carries the legend of its own sender (mailLegend). It runs in the loop.
 func (c *conv) steerMail(m ClaimedMail) bool {
-	if !c.steersMail() {
-		return false
-	}
-	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
-	ctl := controlsFor(c.proc)
-	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
-		queued := false
-		c.admitInput(func() {
-			steer := c.directedSteer(text, nil, 0)
-			steer.Mail = m.Text
-			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
-		})
-		if queued {
-			c.noteGenuineSteer()
-		}
-		return queued
-	}
-	if c.rec.Lead {
-		clean := text
-		directed := c.steerWithDirective(clean, nil)
-		if ctl.confirmSteer {
-			c.steerSeq++
-			seq := c.steerSeq
-			ambientID := newReportID()
-			c.compactionAmbientSteerQueued(ambientID)
-			steered := steeredReport{
-				Text:      directed,
-				Seq:       seq,
-				Mail:      m.Text,
-				AmbientID: ambientID,
-			}
-			if directed != clean {
-				steered.Clean = clean
-			}
-			c.steered = append(c.steered, steered)
-			if c.steerLive == nil {
-				c.steerLive = map[int][]wslive.Event{}
-			}
-			c.steerLive[seq] = []wslive.Event{*wakeEvent("mail", "mailbox", "", directed).Live}
-			c.saveSteered()
-			var err error
-			if refusedBy := c.admitInput(func() { err = ctl.steer.Steer(directed) }); refusedBy != "" {
-				err = checkoutReleasedRefusal(refusedBy)
-			}
-			if err != nil {
-				c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-				delete(c.steerLive, seq)
-				c.dropAmbientSteer(ambientID)
-				c.saveSteered()
-				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-				return false
-			}
-			c.noteGenuineSteer()
-			c.modelWaitExternalSteered()
-			return true
-		}
-		if err := ctl.steer.Steer(directed); err != nil {
-			c.compactionAmbientSettled(false)
-			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-			return false
-		}
-		c.compactionAmbientSettled(true)
-		c.submittedRemoteMail(m.Text)
-		c.noteGenuineSteer()
-		c.modelWaitExternalSteered()
-		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
-		return true
-	}
-	// Persist before the holder write. The child can accept the steer and
-	// outlive this daemon before its acknowledgement reaches the runner.
-	// Text is the labeled steer the child's taken messages match; Mail
-	// keeps Drain's text for a requeue (steeredReport.requeued).
-	clean := text
-	text = c.steerWithDirective(text, nil)
-	ambientID := newReportID()
-	c.compactionAmbientSteerQueued(ambientID)
-	c.steerSeq++
-	seq := c.steerSeq
-	steered := steeredReport{Text: text, Seq: seq, AmbientID: ambientID}
-	if text != clean {
-		steered.Clean = clean
-	}
-	steered.Mail = m.Text
-	c.steered = append(c.steered, steered)
-	c.saveSteered()
-	var err error
-	if refusedBy := c.admitInput(func() { err = ctl.reports.Steer(text) }); refusedBy != "" {
-		// A release landed after mailChanged's snapshot: the mail is held
-		// and its sender told (mailChanged).
-		err = checkoutReleasedRefusal(refusedBy)
-	}
-	if err != nil {
-		c.dropAmbientSteer(ambientID)
-		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-		c.saveSteered()
-		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-		return false
-	}
-	c.noteGenuineSteer()
-	c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
-	c.changed(false)
-	return true
+	return c.steerMailBatch([]ClaimedMail{m}, nil) == 1
 }
 
 // mailLegend is texts as one submission of claimed mail carries them, with
 // the sender legend Options.MailLegend places; texts itself without one.
 // senders are Drain's sender reply-ids, nil for a turn's held texts and
-// reports. The result is only submitted (and shown as the submission's
-// wake or user entry), never stored.
+// reports. The ordinary queue always keeps raw text. The unanswered
+// journal retains the submitted legend for continuation.
 func (c *conv) mailLegend(texts, senders []string) []string {
 	if len(texts) == 0 || c.r.opts.MailLegend == nil {
 		return texts
@@ -316,6 +258,10 @@ func (c *conv) mailLegend(texts, senders []string) []string {
 // inboxChanged takes the inbox's interrupt requests and submits the held
 // messages, starting the process when needed (kick). It runs in the loop.
 func (c *conv) inboxChanged() {
+	if c.boardRoute.Load() != nil {
+		c.signalInbox()
+		return
+	}
 	c.refreshHeld()
 	c.cutoverInstructionGone()
 	c.mu.Lock()
@@ -335,7 +281,9 @@ func (c *conv) inboxChanged() {
 	// An MCP call's end signals the inbox: a milestone that call held goes now.
 	c.steerDeferredMilestone()
 	c.kick()
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 // inboxMutated wakes readers only after an actual inbox mutation.
@@ -350,96 +298,6 @@ func (c *conv) inboxMutated(n int) {
 	}
 }
 
-// steerConfirmedLead stages steered lead inbox records in runner-claims/ and
-// tracks them in Record.Steered until the harness confirms acceptance
-// (SteerAnswer/UserTaken). A write failure, ACP rejection, or process exit
-// before acceptance requeues the exact original inputs into Record.Queued
-// without moving their inbox entries to drained/ or publishing duplicate
-// chat bubbles.
-func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
-	c.mu.Lock()
-	held, heldErr := wsinbox.Held(c.inbox)
-	var toClaim []wsinbox.Record
-	var recs []wsinbox.Record
-	if heldErr == nil {
-		c.syncHeldSnapshotLocked(held)
-		for _, rec := range held {
-			if !rec.Entry.Steer || rec.Entry.Command != nil {
-				continue
-			}
-			if take != nil && !take(rec.Entry) {
-				continue
-			}
-			toClaim = append(toClaim, rec)
-		}
-		if len(toClaim) > 0 {
-			recs, _ = wsinbox.ClaimInputs(c.inbox, toClaim)
-			c.consumeHeldRecordsLocked(recs)
-		}
-	}
-	from := c.drained
-	c.mu.Unlock()
-	c.inboxMutated(len(recs))
-	c.cutoverInstructionLeft(recs)
-	if len(recs) == 0 {
-		return
-	}
-	parts := recordParts(recs)
-	claimNames := make([]string, 0, len(recs))
-	for _, rec := range recs {
-		claimNames = append(claimNames, rec.Name)
-	}
-	if len(parts) == 0 {
-		_ = wsinbox.AcknowledgeClaims(c.inbox, claimNames)
-		return
-	}
-	queued := queuedFromRecords(recs, from, true, true)
-	c.noteSteerWhiteboard(recs)
-	clean := partsText(parts)
-	text := c.steerWithDirective(clean, recs)
-	c.steerSeq++
-	seq := c.steerSeq
-	ambientID := newReportID()
-	c.compactionAmbientSteerQueued(ambientID)
-	steered := steeredReport{
-		Text:        text,
-		Seq:         seq,
-		InboxClaims: claimNames,
-		Queued:      queued,
-		AmbientID:   ambientID,
-	}
-	if text != clean {
-		steered.Clean = clean
-	}
-	c.steered = append(c.steered, steered)
-	if c.steerLive == nil {
-		c.steerLive = map[int][]wslive.Event{}
-	}
-	c.steerLive[seq] = liveEvents(parts)
-	c.saveSteered()
-	var err error
-	if refusedBy := c.admitInput(func() { err = st.Steer(text) }); refusedBy != "" {
-		err = checkoutReleasedRefusal(refusedBy)
-	}
-	if err != nil {
-		// Preserve FIFO order across any already-in-flight unconfirmed steers
-		// (e.g., S1 already in c.steered before S2's write failed): stopProcess
-		// below ends the process before S1 can be confirmed, so requeue all
-		// unconfirmed steers in order now in one atomic record update.
-		c.requeueSteered()
-		c.setStatus(func() { c.lastErr = "send the steered message: " + err.Error() })
-		c.stopProcess("")
-		if !c.closed && !c.quitting {
-			c.signalInbox()
-		}
-		return
-	}
-	if steeredGenuine(recs) {
-		c.noteGenuineSteer()
-	}
-	c.modelWaitSteered()
-}
-
 // kick submits the next turn when no turn runs, starting the process first
 // when there is none. A failed start leaves everything held.
 //
@@ -451,7 +309,15 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+		return false
+	}
 	if c.proc == nil && !c.r.publicationReady() {
+		return false
+	}
+	// After BeginShutdown no processless start is admitted: its input waits
+	// for the next daemon. A live process keeps taking turns.
+	if c.proc == nil && c.r.stopping.Load() {
 		return false
 	}
 	// Send stamps c.rec.Sends/LastActiveAt from outside the loop under mu, so
@@ -466,7 +332,7 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && c.execNotBound(rec) != nil {
 		return false
 	}
-	return !c.closed && !c.hidden && !c.quitting && !c.turn && !c.replaying &&
+	return !c.closed && !c.hidden && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
 		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }
@@ -477,7 +343,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
-	return held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
+	return c.boardRoute.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
 		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
@@ -503,6 +369,11 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.pendingSettlement != nil {
+		// The loop leaves this coalesced signal queued until commit.
+		c.signalInbox()
+		return
+	}
 	if err := c.applyGrantLaunch(); err != nil {
 		c.refuseStart(&admissionRefusal{reason: err.Error()})
 		return
@@ -514,6 +385,10 @@ func (c *conv) kick() {
 		return
 	}
 	if c.rec.DurableTurn != nil && c.r.durableProcess(c.rec.Backend) {
+		if c.owned.isPersistent() || c.recoveringBoardSidecar {
+			c.settleOrRetry(TurnInterrupted, "whiteboard executor interrupted", c.rec.TurnMark)
+			return
+		}
 		c.resumeDurableTurn()
 		return
 	}
@@ -544,6 +419,7 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 			c.releasedCheckout = refused.checkout
 		}
 	})
+	c.refreshHolding()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, refused)
 	c.live.writeSnapshot()
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -554,10 +430,24 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 	// The senders of mail held since its claim hear the refusal now, also
 	// when the claim's own kick was deferred (the first holder scan).
 	c.tellHeldSenders(refused.checkout, refused.Error())
-	c.releaseHeld()
+	// Admission can change after delivery checked it. Do not leave the
+	// caller waiting or replay its failed request on a later wake.
+	if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn && c.pendingSettlement == nil {
+		c.settleOrRetry(TurnFailed, refused.Error(), c.owned.persistent.inputMark)
+	}
 }
 
 func (c *conv) kickInput() {
+	c.retrySteerClaims()
+	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
+		return
+	}
+	// compactIdle itself can fail to settle an abandoned continuation
+	// after canKick has already admitted this pass.
+	if c.pendingSettlement != nil {
+		c.signalInbox()
+		return
+	}
 	// Checked before anything is sent: a released binding gets no
 	// compaction nudge, and no new turn or start below.
 	released := c.released()
@@ -608,14 +498,12 @@ func (c *conv) kickInput() {
 	// Reports parked for a scheduled quota continuation (quota_hop.go) wait
 	// for its turn, or any other input's, and never start one alone.
 	reportsWake := len(reports) > 0 && !c.reportsParked()
-	// A worker fenced after a compaction rotation-cap abort keeps its child
+	// A worker fenced after a compaction rotation-cap abort keeps its queued
 	// reports for the next genuine recovery turn; they wake none
 	// (compaction_cap_fence.go). Durable (Werk) workers are not fenced.
 	fenced := !c.rec.Lead && !durable && c.compactCapAborted != nil
 	if fenced {
-		// Post-abort mail a report hand-off moved into them still wakes, as
-		// claimed mail does: applyCapAbortFence lifts on it.
-		reportsWake = c.capFenceMovedMail(reports)
+		reportsWake = false
 	}
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && !reportsWake && len(pending) == 0 {
 		c.voidCancelled()
@@ -652,6 +540,13 @@ func (c *conv) kickInput() {
 			if c.holdPendingProcessStart(err) {
 				return
 			}
+			if c.r.stopping.Load() {
+				// The daemon is shutting down: nothing was drained, so the
+				// input stays held in the inbox for the next daemon's start.
+				// No error, report or turn settles for a start it defers.
+				c.flushRecord()
+				return
+			}
 			if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
 				return
 			}
@@ -667,10 +562,22 @@ func (c *conv) kickInput() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })
+	}
+	// A mode change can race the launch handshake. Keep input undrained.
+	if !c.syncPiCompactionPolicy() {
+		return
+	}
+	// Cancellation can race a slow start while the loop cannot service
+	// the owner's callback. Withdraw the prompt before the first drain.
+	if c.owned.isPersistent() && c.owned.state.Load() == ownedCancelled && !c.rec.TurnOpen && c.owned.persistent.inputName != "" {
+		c.cancelPersistent(c.owned)
+		if c.pendingSettlement != nil || c.owned != nil {
+			return
+		}
 	}
 	// Preserve Send coverage while keeping non-durable drain I/O off mu.
 	var isolatedCron bool
@@ -735,6 +642,16 @@ func (c *conv) kickInput() {
 	queue := slices.Clone(c.rec.Queued)
 	c.cutoverInstructionLeft(recs)
 	for _, rec := range recs {
+		if c.owned.isPersistent() {
+			c.owned.persistent.trackSteeredInput(rec)
+		}
+		if c.rec.isBoardSidecar() && boardSidecarNotice(rec.Entry.Text()) &&
+			(!c.owned.isPersistent() || rec.Name != c.owned.persistent.inputName) {
+			if orphanClaims[rec.Name] {
+				_ = wsinbox.AcknowledgeClaims(c.inbox, []string{rec.Name})
+			}
+			continue
+		}
 		operator := durable && c.rec.Lead && rec.Entry.Operator
 		var claims []string
 		if orphanClaims[rec.Name] {
@@ -768,18 +685,38 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	if c.persistentInputGone(queue, covered) {
+		// Preserve the rest across a checkpoint retry, just as for a failed send.
+		if !durable && len(recs) > 0 {
+			c.update(func(rec *Record) { rec.Queued = queue })
+		}
+		c.refreshHeld()
+		c.settleOrRetry(TurnInterrupted, "cancelled", c.owned.persistent.inputMark)
+		c.signalInbox()
+		return
+	}
 	cmd, inputs, rest := nextTurn(queue)
 	if c.preTurnHardCompaction(cmd, durable, queue, inputs, mail, orphanClaims) {
 		return
+	}
+	// Only the owned input ID receives the literal prompt, as plain text
+	// outside the user envelope. Other inbox entries keep normal composer
+	// semantics. queue itself keeps the inert notice for any retry.
+	if c.owned.isPersistent() {
+		p := c.owned.persistent
+		for i := range inputs {
+			if p.prompt != "" && p.ownsInput(inputs[i]) {
+				inputs[i].Text = p.prompt
+			}
+		}
 	}
 	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
 	// A command preempts the pending report; mixed external input also loses
 	// alarm-only provenance. Failed sends may retry as ordinary activity.
 	c.alarmCheckPending, c.alarmCheckReport = false, ""
-	parts := make([]string, len(inputs))
+	parts := queuedInputTexts(inputs)
 	var workerInstructionParts []string
-	for i, input := range inputs {
-		parts[i] = input.Text
+	for _, input := range inputs {
 		// Exec and daemon system notices are never a worker instruction.
 		if !c.rec.Lead && cmd == nil && !input.Exec && !input.SystemNotice {
 			if t := strings.TrimSpace(input.Text); t != "" {
@@ -901,7 +838,11 @@ func (c *conv) kickInput() {
 	// The release check above is a snapshot: a release notice can land
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
+	previousInputs, previousWarning := c.wbInputs, c.wbWarning
 	refusedBy := c.admitInput(func() {
+		if c.rec.Lead && c.rec.BoardSidecarEnabled {
+			c.noteBoardSidecarInputs(inputs)
+		}
 		if durable {
 			text := strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")
 			if cmd != nil {
@@ -923,7 +864,7 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.prepareTurnGen()
-		c.setStatus(func() { c.turn, c.lastErr = true, "" })
+		c.setStatus(func() { c.turn, c.lastErr, c.holding, c.holdingShell = true, "", false, false })
 		// The admitted turn is a keep-awake member before its send is
 		// tried; a failed send clears turn below, and the loop step's sync
 		// drops it. A refused input never sets turn, so it never joins.
@@ -941,7 +882,13 @@ func (c *conv) kickInput() {
 			err = c.runCommand(*cmd)
 		}
 	})
-	// A committed durable turn delivers its text on its retry too.
+	// A failed send never started this interaction. A committed durable
+	// turn, on the other hand, delivers the same input on retry.
+	if !committed && (refusedBy != "" || err != nil) && c.wbWarning != previousWarning {
+		c.mu.Lock()
+		c.wbInputs, c.wbWarning = previousInputs, previousWarning
+		c.mu.Unlock()
+	}
 	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a
@@ -959,12 +906,20 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.durableTurnError("start durable turn", err)
+		if c.owned.isPersistent() {
+			if committed {
+				c.stopProcess("")
+			}
+			c.settleOrRetry(TurnFailed, err.Error(), mark)
+			return
+		}
 		if committed {
 			c.stopProcess("")
 			c.retryDurableTurn()
 		}
 		return
 	}
+	var checkpointErr error
 	if err == nil && heldAgy {
 		// The holder accepted the prompt and outlives the daemon from here.
 		// Record the prompt's boundary and take its input off the queue in
@@ -972,7 +927,7 @@ func (c *conv) kickInput() {
 		// response and never submits its input again. Nothing is recorded
 		// before the holder accepts, so a send the holder never took leaves
 		// the input queued and no prompt for a successor to wait on.
-		c.update(func(rec *Record) {
+		checkpointErr = c.update(func(rec *Record) {
 			rec.Queued = rest
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			if len(mail) > 0 {
@@ -984,24 +939,23 @@ func (c *conv) kickInput() {
 			}
 			c.setPromptBoundary(rec, startedAt, true)
 			if ordinary {
-				rec.PendingCompaction = nil
+				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
-			// The open successor supersedes a held turn; the record never
-			// keeps both.
-			rec.HeldTurn = nil
 		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
 		c.setStatus(func() { c.turn, c.lastErr = false, "compaction: "+err.Error() })
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 		c.update(func(rec *Record) { rec.Queued = rest })
 		c.signalInbox()
 		return
 	}
 	if err != nil {
-		if !durable && ordinary && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
+		// No account-slot fallback rotation while the daemon shuts down: its
+		// start would be refused, but the slot change would still commit.
+		if !durable && ordinary && !c.r.stopping.Load() && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
 			c.slot2aVerifyPending = false
 			c.slot2aFallbackRetried = true
 			c.setStatus(func() { c.turn, c.lastErr = false, "" })
@@ -1016,6 +970,13 @@ func (c *conv) kickInput() {
 		// The turn never began: its process ends with no turn to close.
 		c.setStatus(func() { c.turn, c.lastErr = false, "send turn: "+err.Error() })
 		c.stopProcess("")
+		if c.r.stopping.Load() {
+			// The daemon is shutting down, and no retry could start a process:
+			// the record keeps the whole queue, with the drain it came from,
+			// for the next daemon's start to submit. Nothing settles.
+			c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+			return
+		}
 		// The turn stays queued (its mail stays claimed), and nothing else
 		// would submit it before an unrelated signal: it is retried once on
 		// a new process, through the loop's inbox signal rather than on
@@ -1025,7 +986,7 @@ func (c *conv) kickInput() {
 			c.sendRetried = true
 			c.signalInbox()
 		} else {
-			c.settleTurn(TurnFailed, c.lastError(), mark)
+			c.settleOrRetry(TurnFailed, c.lastError(), mark)
 		}
 		return
 	}
@@ -1036,7 +997,7 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		if genuineExternalInput(inputs, mail) || c.reportsCarryMail(reports) {
+		if genuineExternalInput(inputs, mail) {
 			c.noteGenuineExternalInput()
 		} else {
 			// A notice- or report-only turn keeps the hard-cap latches (only
@@ -1065,24 +1026,24 @@ func (c *conv) kickInput() {
 	}
 	c.mu.Unlock()
 	c.stopBgGrace()
+	if c.owned.isPersistent() && slices.ContainsFunc(inputs, c.owned.persistent.ownsInput) {
+		c.owned.persistent.inputName = ""
+		c.owned.persistent.prompt = ""
+	}
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
-	// Under (2892)=a, any successor turn (including one opened by a child
-	// report on a non-collection or collection worker) supersedes a held turn
-	// cleanly without publishing an interim turn done to the parent; only the
-	// final settled turn after children/execs finish reports.
-	if !durable {
-		c.discardCollectionTurn()
-		c.hold(nil)
-	}
+	// Clear derived holding when a turn starts; Turn 2 supersedes any
+	// earlier idle state without retaining an interim held turn.
+	c.refreshHolding()
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
 		// the prompt (above); a second identical write would only cost.
-		c.update(func(rec *Record) {
+		checkpointErr = c.update(func(rec *Record) {
 			rec.Queued = rest
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			rec.TurnStartedAt = startedAt
 			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {
 				rec.Mail = nil
 			}
@@ -1091,11 +1052,11 @@ func (c *conv) kickInput() {
 				c.parkedReports = 0
 			}
 			if ordinary {
-				rec.PendingCompaction = nil
+				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
 			if rec.Parent != nil {
-				rec.TurnOpen, rec.HeldTurn = true, nil
+				rec.TurnOpen = true
 			}
 		})
 	}
@@ -1104,17 +1065,11 @@ func (c *conv) kickInput() {
 		for _, input := range inputs {
 			sentClaims = append(sentClaims, input.InboxClaims...)
 		}
-		if len(sentClaims) > 0 {
-			if ackErr := wsinbox.AcknowledgeClaims(c.inbox, sentClaims); ackErr != nil {
-				fmt.Fprintf(c.r.opts.Log, "agent %s: acknowledge queued claims: %v\n", c.rec.ReplyID, ackErr)
-			} else {
-				c.inboxMutated(len(sentClaims))
-			}
-		}
+		c.finishSteerClaims(sentClaims, checkpointErr == nil)
 	}
-	if len(mail) > 0 || c.reportsCarryMail(reports) {
-		// The held mail reached a turn: no refusal is owed its senders.
-		c.heldSenders, c.mailDebounce.reportMail = nil, nil
+	if !durable && len(mail) > 0 {
+		// The durable path trims senders at commit, even if submit retries.
+		c.trimHeldSenders()
 	}
 	// Mail shows on the page through the session's mail history, so only
 	// the dashboard's own text is a user entry; a turn of mail alone is
@@ -1161,21 +1116,29 @@ func (c *conv) kickInput() {
 // voidCancelled counts the sends no drain took as voided when kick finds
 // nothing to send with no turn running: every send a drain took went in a
 // turn, so one the inbox no longer holds was cancelled from the page, and
-// no turn will ever cover it. A conversation parent whose done turn waited
-// for this child (openChildOf) is released. It runs in the loop.
+// no turn will ever cover it. A conversation parent whose child lost
+// unsettled work is notified via notifyAbnormalExit. It runs in the loop.
 func (c *conv) voidCancelled() {
 	c.mu.Lock()
 	held, err := wsinbox.Held(c.inbox)
-	grew := err == nil && len(held) == 0 && c.sends > max(c.voided, c.settled.mark)
+	previous := max(c.voided, c.settled.mark)
+	grew := err == nil && len(held) == 0 && c.sends > previous
 	if grew {
 		c.voided = c.sends
+		c.syncHeldSnapshotLocked(held)
 		clear(c.deliverySenders)
 		c.syncStateLocked()
 	}
-	parent := c.rec.Parent
 	c.mu.Unlock()
-	if grew && parent != nil && parent.Kind == ParentConversation {
-		c.r.releaseLater(parent.ReplyID)
+	if grew {
+		if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn {
+			p := c.owned.persistent
+			if p.inputName != "" && p.inputMark > previous && p.inputMark <= c.voided {
+				c.settleOrRetry(TurnInterrupted, "cancelled", p.inputMark)
+				return
+			}
+		}
+		c.notifyAbnormalExit("cancelled")
 	}
 }
 
@@ -1216,7 +1179,7 @@ func (c *conv) holdPendingProcessStart(err error) bool {
 				c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
 				c.live.writeSnapshot()
 				c.r.notify(c.rec.ReplyID, c.rec.Root)
-				c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+				c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			}
 		}
 		return err

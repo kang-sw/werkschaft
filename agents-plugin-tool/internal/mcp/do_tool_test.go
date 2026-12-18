@@ -29,9 +29,22 @@ func doTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
+	return doTestServerWithEnv(t, nil)
+}
+
+// newParallelDoTestServer is doTestServer for t.Parallel tests: its state
+// roots live in the server's connection environment (parallelMailboxEnv), so
+// any further server of the test must be built from s.environ().
+func newParallelDoTestServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	return doTestServerWithEnv(t, parallelMailboxEnv(t))
+}
+
+func doTestServerWithEnv(t *testing.T, env []string) (*Server, string) {
+	t.Helper()
 	root := t.TempDir()
 	initGit(t, root)
-	s := newCallTestServer(root)
+	s := newCallTestServerWithEnv(root, env)
 	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -62,7 +75,17 @@ func doValue(t *testing.T, resp response) any {
 	return value
 }
 
+func TestDoMailboxRecvEmptyArray(t *testing.T) {
+	s, key := doTestServer(t)
+	got := doValue(t, runDo(t, s, key, "const res = ws.mailbox_recv(); return Array.isArray(res) && res.length === 0;"))
+	if got != true {
+		t.Fatalf("empty mailbox.recv array check = %#v, want true", got)
+	}
+}
+
 func TestDoAutoInjectJSONFormatParity(t *testing.T) {
+	t.Parallel()
+
 	count := 0
 	for _, meta := range AllToolCatalogMetadata() {
 		if meta.Tier == ToolTierCore && meta.HasFormatParam {
@@ -81,11 +104,127 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	}
 	// compact no longer advertises format (zero-arg lever) but keeps it as a
 	// hidden alias, so Code Mode still receives its JSON result object.
-	if count != 29 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+	if count != 30 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
 		t.Fatalf("core format count=%d or string-return parity changed", count)
 	}
 	if !shouldAutoInjectJSONFormat("compact") {
 		t.Fatal("compact must keep JSON auto-injection through its hidden format alias")
+	}
+}
+
+// String formats are normalized by handlers. An enum would reject these
+// spellings in Code Mode before the handler can apply its own rules.
+func TestDoCoreFormatCompatibility(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		name, format                    string
+		directJSON, innerJSON, rejected bool
+	}{
+		{"doc", "", false, false, false},
+		{"doc", "  JsOn ", true, true, false},
+		{"doc", "invalid", false, false, false},
+		{"runtime.read", "  ", false, true, false},
+		{"runtime.read", " JsON ", true, true, false},
+		{"runtime.read", "invalid", false, false, false},
+		{"git.resolve_impl_branch", "", false, true, false},
+		{"git.resolve_impl_branch", "  JSON ", true, true, false},
+		{"git.resolve_impl_branch", " TeXT ", false, false, false},
+		{"git.resolve_impl_branch", "invalid", false, false, true},
+	} {
+		t.Run(tc.name+"/"+tc.format, func(t *testing.T) {
+			args := map[string]any{"format": tc.format}
+			switch tc.name {
+			case "doc":
+				args["tier"] = 1
+			case "git.resolve_impl_branch":
+				args["ticket_stem"], args["base"] = "260921-feat-example", "develop"
+			}
+			field := map[string]string{"doc": "tools", "runtime.read": "version", "git.resolve_impl_branch": "branch"}[tc.name]
+			code := "return ws." + tc.name + "(" + catalogLiteral(args) + ");"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			inner := runDo(t, s, key, code)
+			if callResponseIsError(t, direct) != tc.rejected || responseIsError(inner) != tc.rejected {
+				t.Fatalf("direct=%s inner=%s", direct, doResponseText(inner))
+			}
+			if tc.rejected {
+				if !strings.Contains(toolText(t, direct), "invalid format") || !strings.Contains(doResponseText(inner), "invalid format") {
+					t.Fatalf("expected handler rejection, got direct=%s inner=%s", direct, doResponseText(inner))
+				}
+				return
+			}
+			text := toolText(t, direct)
+			if tc.directJSON {
+				var out map[string]any
+				if err := json.Unmarshal([]byte(text), &out); err != nil || out[field] == nil {
+					t.Fatalf("expected direct JSON with %s, got %.200s", field, text)
+				}
+			} else if json.Valid([]byte(text)) {
+				t.Fatalf("expected direct text, got %.200s", text)
+			}
+			got := doValue(t, inner)
+			if tc.innerJSON {
+				if obj, ok := got.(map[string]any); !ok || obj[field] == nil {
+					t.Fatalf("expected inner JSON with %s, got %v", field, got)
+				}
+			} else if _, ok := got.(string); !ok {
+				t.Fatalf("expected inner text, got %v", got)
+			}
+		})
+	}
+}
+
+func TestDoCorePaddedJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+	}{
+		{"session.children", "children"},
+		{bootstrapToolName, "session_key"},
+		{"api.list", ""},
+		{"config.list", "knobs"},
+		{"config.get", "scope"},
+		{"config.resolve_agent", "resolved_from"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, key := doTestServer(t)
+			args := map[string]any{"format": " JsON "}
+			switch tc.name {
+			case "api.list":
+				mustWrite(t, s.root, "ai-docs/.deps/go/README.md", "go")
+			case bootstrapToolName:
+				args["root"], args["capability"] = t.TempDir(), "leaf"
+			case "config.get":
+				args["key"] = "workflow.lang"
+			case "config.resolve_agent":
+				args["tier"], args["harness"] = "small", "codex"
+			}
+			call := "ws." + tc.name + "(" + catalogLiteral(args) + ")"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			var out map[string]any
+			text := toolText(t, direct)
+			if tc.name == "api.list" {
+				var domains []string
+				if err := json.Unmarshal([]byte(text), &domains); err != nil || !slices.Equal(domains, []string{"go"}) {
+					t.Fatalf("expected go domain, got %q", text)
+				}
+				got := doValue(t, runDo(t, s, key, "return "+call+";"))
+				if items, ok := got.([]any); !ok || len(items) != 1 || items[0] != "go" {
+					t.Fatalf("expected go domain via ws/do, got %v", got)
+				}
+				return
+			}
+			if err := json.Unmarshal([]byte(text), &out); err != nil || out[tc.field] == nil {
+				t.Fatalf("expected JSON with %s, got %.200s", tc.field, text)
+			}
+			if doValue(t, runDo(t, s, key, "return "+call+"."+tc.field+" != null;")) != true {
+				t.Fatalf("inner JSON missing %s", tc.field)
+			}
+		})
 	}
 }
 
@@ -311,6 +450,8 @@ func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 }
 
 func TestDoDeclarationSchemaSize(t *testing.T) {
+	t.Parallel()
+
 	for _, namespace := range []string{"ws", "wsflow"} {
 		for _, tool := range tools() {
 			if tool["name"] != "do" {
@@ -326,7 +467,8 @@ func TestDoDeclarationSchemaSize(t *testing.T) {
 }
 
 func TestDoStrictDynamicArguments(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, tc := range []struct{ tool, args, want string }{
 		{"todo.add", `{}`, "missing required"},
 		{"doc", `{unknown:true}`, "unknown argument"},
@@ -351,7 +493,8 @@ func TestDoStrictDynamicArguments(t *testing.T) {
 }
 
 func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	cases := []struct {
 		name, outerKey, code, want string
 		wantGuidance               bool
@@ -403,6 +546,8 @@ func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
 }
 
 func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
+	t.Parallel()
+
 	const guidance = "Pass caller session_key on the outer ws/do call."
 	cases := []struct {
 		name, text string
@@ -453,7 +598,8 @@ func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
 }
 
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	_ = s
 	for _, tc := range []struct {
 		name string
@@ -519,7 +665,6 @@ func TestDoReadOnlyChildSafeBoundary(t *testing.T) {
 func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 	f := newHostedKeyFixture(t)
 	s := f.connect(t)
-	t.Cleanup(s.Close)
 	if got := doValue(t, runDo(t, s, "", `return typeof ws.git.status();`)); got != "object" {
 		t.Fatal(got)
 	}
@@ -551,7 +696,8 @@ func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 }
 
 func TestDoRoleParityAndPreflightHooks(t *testing.T) {
-	s, lead := doTestServer(t)
+	t.Parallel()
+	s, lead := newParallelDoTestServer(t)
 	for _, tc := range []struct {
 		role toolRole
 		tool string
@@ -581,7 +727,8 @@ func TestDoRoleParityAndPreflightHooks(t *testing.T) {
 }
 
 func TestDoCompanionSecurityParity(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	body := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -702,7 +849,8 @@ func TestDoObservabilityInMemory(t *testing.T) {
 }
 
 func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	var records []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { records = append(records, ev); return nil })
 	paths := []string{"doc"}
@@ -719,7 +867,8 @@ func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
 }
 
 func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
 	var elapsed atomic.Int64
 	var waiting atomic.Bool
@@ -757,7 +906,8 @@ func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
 }
 
 func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -789,7 +939,6 @@ func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
 func TestDoStaticRetiredPayloadAndCallerPolicies(t *testing.T) {
 	s, key := doTestServer(t)
 	owner := newTestBoardOwner(t, s.root, "test")
-	t.Cleanup(owner.Close)
 	resp := runDo(t, owner, key, `ws.agenda.set({key:"sentinel",value:{x:1}});
 
 ws.whiteboard.update({payload:{}});`)
@@ -824,7 +973,8 @@ ws.agenda.set({key:"denied",value:{}});`)
 }
 
 func TestDoAliasesAndThreeSegmentTools(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	names := make([]string, 0, len(toolCatalog))
 	for _, meta := range toolCatalog {
 		names = append(names, meta.Name)
@@ -901,6 +1051,8 @@ return [found.entries[0].path, typeof st];`)
 }
 
 func TestUnderscoreToolAliasGuards(t *testing.T) {
+	t.Parallel()
+
 	admitted := map[string]bool{"project_tree": true, "git_status": true, "a_b_c": true}
 	aliases := underscoreToolAliases([]string{
 		"fs.glob",      // unambiguous: admitted
@@ -920,6 +1072,8 @@ func TestUnderscoreToolAliasGuards(t *testing.T) {
 }
 
 func TestUnderscoreToolAliasParitySweep(t *testing.T) {
+	t.Parallel()
+
 	paths, underscore := doStaticPaths(connectionDescriptor{})
 	admitted := make(map[string]bool, len(paths))
 	for _, path := range paths {
@@ -977,7 +1131,8 @@ func TestDoAuditSinkServerOptions(t *testing.T) {
 }
 
 func TestDoRejectedUnreadableValuesReturnToolError(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	scripts := []string{
 		`ws.doc({tool:"doc"});
 throw Object.create(null);`,
@@ -1004,7 +1159,6 @@ func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
 	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
 		t.Run("hosted/"+backend, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-			t.Cleanup(s.Close)
 			for _, outerKey := range []string{"", f.hosted, f.child} {
 				name := "omitted-outer"
 				if outerKey == f.hosted {

@@ -102,8 +102,23 @@ func (r *OpenRouter) OpenControlWithReply(ctx context.Context, req Control, opts
 	defer func() { cancel(); <-resetDone }()
 	req.Type = ControlOpen
 	req.Channel = id
+	guarded := req.Kind != "tar_pull" && guardFrom(ctx) != nil
+	if guarded {
+		r.conn.BindSyncGuard(ctx)
+		guardFrom(ctx).open(req.Kind)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if err := r.conn.SendControl(req); err != nil {
 		return nil, err
+	}
+	if guarded {
+		defer func() {
+			if err != nil && ctx.Err() != nil {
+				ch.Reset(ctx.Err().Error())
+			}
+		}()
 	}
 	select {
 	case m := <-ack:

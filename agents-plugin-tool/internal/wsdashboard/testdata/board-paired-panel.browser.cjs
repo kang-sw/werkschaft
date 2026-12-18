@@ -1,10 +1,77 @@
 // Run by TestBoardPairedPanelBrowser against real board region events.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const [base, updates, idJSON] = process.argv.slice(2);
 const ids = JSON.parse(idJSON);
 const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 10000;
 const card = '#' + ids.paired, plain = '#' + ids.plain;
+
+async function assertDashboardPairedLongNote(page, card) {
+  const longNote = 'Long dashboard paired panel note '.repeat(10).trim();
+  const emptyRect = await page.evaluate(sel => {
+    const p = document.querySelector(sel);
+    const head = p.querySelector(':scope > .entry-panel-head');
+    const slot = p.querySelector(':scope > [data-panel-note-slot]');
+    const band = p.querySelector(':scope > .wb-pair-reply');
+    const body = p.querySelector(':scope > .entry-body');
+    return {
+      slotDisplay: getComputedStyle(slot).display,
+      slotHeight: slot.getBoundingClientRect().height,
+      recapWidth: head.querySelector('.entry-recap').getBoundingClientRect().width,
+      bandTop: band.getBoundingClientRect().top,
+      bodyTop: body.getBoundingClientRect().top,
+    };
+  }, card);
+  assert.equal(emptyRect.slotDisplay, 'none');
+  assert.equal(emptyRect.slotHeight, 0);
+
+  await page.evaluate(([sel, text]) => {
+    const p = document.querySelector(sel);
+    const slot = p.querySelector(':scope > [data-panel-note-slot]');
+    window.BoardPopupComposer.shared().close('dash-paired-note-fixture');
+    window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text });
+    window.WsBoardNotes.syncPills(document);
+  }, [card, longNote]);
+  await waitUntil('dashboard paired note pill visible', () => page.evaluate(sel => {
+    const pill = document.querySelector(sel + ' > [data-panel-note-slot] .bpc-pending-pill');
+    return !!pill && pill.getBoundingClientRect().height > 0;
+  }, card));
+
+  const maxGeo = await page.evaluate(sel => {
+    const p = document.querySelector(sel);
+    const head = p.querySelector(':scope > .entry-panel-head');
+    const tools = p.querySelector(':scope > .entry-panel-tools');
+    const slot = p.querySelector(':scope > [data-panel-note-slot]');
+    const band = p.querySelector(':scope > .wb-pair-reply');
+    const body = p.querySelector(':scope > .entry-body');
+    const pr = p.getBoundingClientRect();
+    const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect();
+    const s = slot.getBoundingClientRect(), b = band.getBoundingClientRect(), bd = body.getBoundingClientRect();
+    return {
+      overflow: p.scrollWidth - p.clientWidth,
+      recapWidth: head.querySelector('.entry-recap').getBoundingClientRect().width,
+      sameRow1: Math.abs(h.top - t.top) <= 1,
+      slotBelowRow1: s.top >= Math.max(h.bottom, t.bottom) - 1,
+      bandBelowSlot: b.top >= s.bottom - 1,
+      bodyBelowBand: bd.top >= b.bottom - 1,
+      slotWithinCard: s.left >= pr.left && s.right <= pr.right + 1,
+      bandHeight: b.height,
+      bodyHeight: bd.height,
+    };
+  }, card);
+  assert(maxGeo.overflow <= 1, `maximized paired note overflow: ${JSON.stringify(maxGeo)}`);
+  assert(Math.abs(maxGeo.recapWidth - emptyRect.recapWidth) <= 1, `maximized title width preserved (${maxGeo.recapWidth} vs ${emptyRect.recapWidth})`);
+  assert(maxGeo.sameRow1 && maxGeo.slotBelowRow1 && maxGeo.bandBelowSlot && maxGeo.bodyBelowBand && maxGeo.slotWithinCard, `maximized paired note geometry: ${JSON.stringify(maxGeo)}`);
+  assert(maxGeo.bandHeight > 0 && maxGeo.bodyHeight > 0, `maximized band/body visible: ${JSON.stringify(maxGeo)}`);
+
+  await page.evaluate(sel => {
+    const p = document.querySelector(sel);
+    const slot = p.querySelector(':scope > [data-panel-note-slot]');
+    window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text: '' });
+    window.WsBoardNotes.syncPills(document);
+  }, card);
+}
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -141,6 +208,7 @@ const card = '#' + ids.paired, plain = '#' + ids.plain;
     s = await state(page);
     assert.deepEqual([s.max, s.open, s.aria, s.position, s.body, s.band, s.dmin], [true, true, 'true', 'fixed', true, true, true], 'a changed live version keeps the paired sheet open and maximized');
     assert.equal(await shell.evaluate((n, sel) => n === document.querySelector(sel), card), true, 'the sheet keeps its shell across the version');
+    await assertDashboardPairedLongNote(page, card);
     console.log('the sheet survives a changed live version (sheetkeep)');
 
     await page.locator(card + ' > .entry-panel-tools > .d-min').click();

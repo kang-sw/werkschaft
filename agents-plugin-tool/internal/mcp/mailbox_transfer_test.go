@@ -26,6 +26,7 @@ func (*mailboxPendingBlobs) Get(context.Context, string, int64) (io.ReadCloser, 
 }
 
 func TestMailboxMeshAttachmentPendingResultEndToEnd(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			f := newRemoteMailboxFixture(t, wsremote.ManualPoll)

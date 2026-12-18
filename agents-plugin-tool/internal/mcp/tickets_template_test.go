@@ -8,6 +8,8 @@ import (
 )
 
 func TestTicketTemplate(t *testing.T) {
+	t.Parallel()
+
 	// Each of the 6 accepted type values returns non-empty text and no error.
 	accepted := []string{"feat", "bug", "refactor", "chore", "research", "epic"}
 	for _, tt := range accepted {
@@ -48,6 +50,8 @@ func TestTicketTemplate(t *testing.T) {
 // TestFormatTicketCreateRendersScopeWarning: the out-of-scope create warning
 // reaches the text response, and a create without one renders no warning line.
 func TestFormatTicketCreateRendersScopeWarning(t *testing.T) {
+	t.Parallel()
+
 	with := formatTicketCreate(wsdoc.TicketCreateResult{Path: "p.md", Tip: "tip", Warning: "outside scope"})
 	if !strings.Contains(with, "Created p.md\nwarning: outside scope\nTip: tip\n") {
 		t.Fatalf("warning not rendered:\n%s", with)

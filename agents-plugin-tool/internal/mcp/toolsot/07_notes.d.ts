@@ -2,10 +2,11 @@
 declare namespace ws {
   namespace note {
     /**
-     * Write notes to worktree (ephemeral), clone (project, untracked), machine, or repo (git-tracked) layer. Clone and machine require a reason. Notes persist until erased; session state belongs in agenda.set. Each key is overwritten including priority and expose_to_workers (omitted writes false); higher priority surfaces first.
+     * Write persistent notes by layer as a top-level lead. Notes remain until erased. Use agenda.set for session state. Overwrites preserve visibility but reset omitted priority and expose_to_workers. New keys start visible.
      * @returnsGo wsnote.Record[]
+     * @catalogReturn auto
      * @tier 1
-     * @brief Upsert durable notes by layer; clone/machine require a reason. Session context belongs in agenda.
+     * @brief Save notes by layer. Clone and machine need a reason. Use agenda for sessions.
      */
     function write(args: {
       /**
@@ -13,11 +14,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Layer: worktree by default; clone or machine only for facts needed across worktrees or projects; repo is git-tracked under ai-docs/ws-notes/.
+       * Prefer ephemeral worktree notes. Clone shares untracked notes across project worktrees. Machine spans projects. Repo tracks ai-docs/ws-notes/ in Git.
        */
       layer: "worktree" | "clone" | "machine" | "repo";
       /**
-       * Notes to write, each {"key": string, "value": string, "priority": integer, "expose_to_workers": boolean}. priority defaults to 0 (larger surfaces first); expose_to_workers defaults to false (omitted writes false, even on overwrite) and injects the visible note into spawned workers' instructions.
+       * One or more objects. Each needs a nonblank string key and a string value (may be empty). Optional integer priority defaults to 0 (higher first). Boolean expose_to_workers defaults to false and injects visible notes into worker instructions. No other fields.
        */
       notes: Array<object>;
       /**
@@ -25,7 +26,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Required when layer is "clone" or "machine", rejected as missing when empty: why a session in another worktree (clone) or another project (machine) would fail without this note. Checked only; not stored.
+       * For clone or machine, explain why another worktree or project would fail without this note. Must be nonblank. Checked only, never stored.
        */
       reason?: string;
     }): Record<string, unknown>[];
@@ -35,21 +36,18 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Erase notes by key from the machine, worktree, clone, or repo note layer.
+     * Erase matching keys in one layer as a top-level lead. With format=json, returns trimmed input keys including missing ones.
      * @tier 2
-     * @brief Erase notes by key from the machine, worktree, clone, or repo note layer.
+     * @brief Delete notes by key from one layer.
      */
     function erase(args: {
       /**
        * Your ws session key.
        */
       session_key: string;
-      /**
-       * Which layer to erase from: "machine", "worktree", "clone", or "repo".
-       */
       layer: "machine" | "worktree" | "clone" | "repo";
       /**
-       * Note keys to erase. A missing key is a no-op.
+       * One or more nonblank keys to erase. Missing keys are ignored.
        */
       keys: Array<string>;
       /**
@@ -63,21 +61,18 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Mute notes by key on the machine, worktree, clone, or repo note layer: sets visible=false so they are excluded from the workflow_manual ambient Notes block and its cap budget (a muted note frees a slot for a previously elided visible note), but note.query still returns them unchanged. Idempotent (muting an already-muted key is a no-op) and never restamps written_at.
+     * Mute notes by key as a top-level lead. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
-     * @brief Hide notes from the ambient workflow manual without erasing them; note.query still reads them.
+     * @brief Hide notes from the ambient manual while keeping them readable by note.query.
      */
     function mute(args: {
       /**
        * Your ws session key.
        */
       session_key: string;
-      /**
-       * Which layer to mute on: "machine", "worktree", "clone", or "repo".
-       */
       layer: "machine" | "worktree" | "clone" | "repo";
       /**
-       * Note keys to mute. A missing key is a no-op.
+       * One or more nonblank keys to mute. Missing keys are ignored.
        */
       keys: Array<string>;
       /**
@@ -91,21 +86,18 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Unmute notes by key on the machine, worktree, clone, or repo note layer: sets visible=true, restoring them to the workflow_manual ambient Notes block. Idempotent (unmuting an already-visible key is a no-op) and never restamps written_at.
+     * Unmute notes by key as a top-level lead. Sets visible=true for workflow_manual. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
-     * @brief Unmute notes by key on a note layer, restoring them to the ambient workflow manual.
+     * @brief Restore notes to the ambient workflow manual.
      */
     function unmute(args: {
       /**
        * Your ws session key.
        */
       session_key: string;
-      /**
-       * Which layer to unmute on: "machine", "worktree", "clone", or "repo".
-       */
       layer: "machine" | "worktree" | "clone" | "repo";
       /**
-       * Note keys to unmute. A missing key is a no-op.
+       * One or more nonblank keys to unmute. Missing keys are ignored.
        */
       keys: Array<string>;
       /**
@@ -119,10 +111,11 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Query notes by key glob and written_at range, including bodies hidden by workflow_manual and each note's expose_to_workers worker-exposure flag. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.
+     * Search notes by key glob and written_at range. Includes muted bodies hidden from workflow_manual and each note's expose_to_workers flag. Sorts by highest priority, newest written_at, then key. Any layer failure fails the query.
      * @returnShape ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; })[] | ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; layer?: string; })[]
+     * @catalogReturn { key: string; value: string; visible: boolean }[] | { key: string; value: string; visible: boolean; layer?: string }[]
      * @tier 1
-     * @brief Query notes, including muted bodies; multi-layer results tag each row.
+     * @brief Read notes including muted ones. Multi-layer results tag each row.
      */
     function query(args: {
       /**
@@ -134,20 +127,20 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Optional inclusive lower bound on written_at (RFC3339 or a date prefix such as "2026-08-01").
+       * Inclusive written_at lower bound (RFC3339 or YYYY-MM-DD).
        */
       from?: string;
       /**
-       * Optional key glob (path.Match syntax, e.g. "ticket.*"). Omit or "*" to match every key.
+       * Key glob (path.Match, e.g. ticket.*). Omit or use * for all.
        */
       glob?: string;
       /**
-       * Layer name or array; omit to search all. A single string returns untagged records; array or omission tags each layer.
+       * One string gives untagged rows. A nonempty array (even one layer) or omission (all layers) tags rows by layer.
        * @enumRef noteLayerEnumValues
        */
       layer?: ("worktree" | "clone" | "machine" | "repo") | Array<"worktree" | "clone" | "machine" | "repo">;
       /**
-       * Optional inclusive upper bound on written_at (RFC3339 or a date prefix).
+       * Inclusive written_at upper bound (RFC3339 or YYYY-MM-DD).
        */
       then?: string;
     }): Record<string, unknown>[];

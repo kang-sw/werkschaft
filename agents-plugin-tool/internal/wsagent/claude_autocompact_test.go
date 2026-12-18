@@ -249,7 +249,7 @@ func TestClaudeWorkerInitKeepsCompaction(t *testing.T) {
 // init (2.1.332, "compact" listed) keeps compaction allowed. Its window is
 // known from the init's get_context_usage, so the meter reads tokens over
 // the window with both markers mid-turn. Usage past the hard point stays
-// in the turn (a Claude worker gets no steer) and runs /compact at idle,
+// in the turn until the tool boundary and runs /compact at idle,
 // not "the session catalog reports compaction unsupported".
 func TestClaudeWorkerHardCompactionEndToEnd(t *testing.T) {
 	t.Parallel()

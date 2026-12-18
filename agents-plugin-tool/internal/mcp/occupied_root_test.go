@@ -18,6 +18,8 @@ func (r occupiedRootRunner) RunGit(ctx context.Context, root string, args ...str
 }
 
 func TestGuardOccupiedRoot(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, ref string
 		allowed   []string
@@ -57,6 +59,8 @@ func TestGuardOccupiedRoot(t *testing.T) {
 }
 
 func TestGuardOccupiedRootInspection(t *testing.T) {
+	t.Parallel()
+
 	root := implRootRepo(t, "impl/develop/worker")
 	runGit(t, root, "checkout", "--detach")
 	if err := guardOccupiedRoot(context.Background(), wsgit.ExecRunner{}, root); err != nil {

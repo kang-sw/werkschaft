@@ -16,7 +16,8 @@ import (
 // a later one keeps the previous board beside it, and the page is rendered
 // as after an update.
 func TestWhiteboardLoadReplacesTheCallersBoard(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="handoff" label="Handoff"><wb:panel recap="Design">payload</wb:panel><wb:log>ready</wb:log><wb:add class="check"><wb:title>Verify</wb:title></wb:add></wb:topic>`)
 	data := exportTestWhiteboard(t, f, f.key)
 	zipPath := filepath.Join(t.TempDir(), "board.zip")
@@ -62,7 +63,8 @@ func TestWhiteboardLoadReplacesTheCallersBoard(t *testing.T) {
 // whiteboard.load is the top-level lead's alone: a sub-lead is refused, not
 // rewritten onto its lead's board as the other whiteboard tools are.
 func TestWhiteboardLoadRefusesASublead(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	sub := mintSublead(t, f.s, f.root, f.key, "ticket-runner")
 	resp := f.call(t, "whiteboard.load", map[string]any{"session_key": sub, "path": filepath.Join(t.TempDir(), "b.zip")})
 	if !strings.Contains(resp, whiteboardLeadOnlyDenial("whiteboard.load")) {

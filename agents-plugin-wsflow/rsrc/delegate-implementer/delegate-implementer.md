@@ -72,11 +72,37 @@ remain.
 
 ## Review dispatch
 
-Only when the assignment requires independent review (otherwise skip):
-- **Lite:** `code-review-lite`, plus `code-review-performance:medium` in parallel
-  for runtime code/assets (skip performance for docs, tickets, locales, or notes only).
+Skip unless the assignment either requests independent review or directs
+applying project review policy. Honor an explicit assignment scope first without
+querying (even under `lite` or `off`); otherwise read effective project
+`review_phase` via `{{.McpNamespace}}/config.get` (unset means builtin `lite`;
+no `route.resolve_implement` or lead query under `lite`). Commit the candidate
+after verification passes before sending a review range or dispatching
+reviewers. If scope is unpinned and `review_phase` is `full`, send the lead a
+compact `review-scope` message (summary, `<base>..<head>`, `diff --stat`,
+verification, `proposed: skip|lite|full` + reason; never ask the user) and
+pause for its reply — execute only the selected option (replacing full dispatch
+and its two-round policy when `skip` or `lite` is chosen). Under builtin `lite`,
+run one-pass `lite` directly without querying or escalating; under unoverridden
+`off`, skip review:
+- **Skip:** no reviewers; record `review skipped by lead (<reason>)` under
+  `omitted:`.
+- **Lite:** one-pass `code-review-lite` (no re-review), plus
+  `code-review-performance:medium` in parallel for runtime code/assets (skip
+  performance for docs, tickets, locales, or notes only).
 - **Full:** `code-review-correctness:large`, `code-review-fit:large`,
-  `code-review-test:large`, and `code-review-performance:large` in parallel.
+  `code-review-test:large`, and `code-review-performance:large` in parallel (up
+  to two rounds).
+- **Envelope boundary:** Verify Critical/Important findings against the code and
+  stated contract first. Fix valid in-envelope findings; decline factually false
+  premises untouched under `unresolved:` with `file:line` evidence (never
+  `[won't fix]`). In `full`, pass declined items with that evidence (and
+  `Accepted dispositions` as the sole deferral authority for lead-accepted
+  deferrals) into Round 2; `lite` records declines and unfixed Important items
+  under `unresolved:` only. Escalate spec/surrounding-code resilience boundary
+  calls to the lead with surrounding-code context instead of speculating or
+  widening scope, and report any Important finding still unresolved after the
+  round budget to the lead under `unresolved:` (only unfixable Critical stops).
 - If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
   tier, clamp its `:<size>` to your own tier and record the downgrade under
   `omitted:`.

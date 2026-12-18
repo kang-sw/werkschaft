@@ -96,6 +96,8 @@ func newHostedKeyFixture(t *testing.T) *hostedKeyFixture {
 	f.peerChild = spawnedKey(t, s, f.root, f.peer, wsagent.ParentLead)
 	f.ferruleChild, _ = parseLoginResponse(t, callLogin(t, s, 1, f.root, map[string]any{"parent_session_key": f.hosted}))
 	t.Cleanup(func() { drainMCPBackground(t) })
+	// Register after drainMCPBackground so LIFO closes setup server s before draining.
+	t.Cleanup(s.Close)
 	return f
 }
 
@@ -104,6 +106,7 @@ func (f *hostedKeyFixture) connect(t *testing.T) *Server {
 	t.Helper()
 	hostedSessionEnv(t, f.hosted)
 	s := NewServer(f.root, "test")
+	t.Cleanup(s.Close)
 	s.recordReader = f.records
 	if s.hostedSessionKey() != f.hosted {
 		t.Fatal("precondition: the connection is the hosted session's")

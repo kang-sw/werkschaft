@@ -35,6 +35,27 @@ function bundle(version, body) {
     html: { items: { a: '<p>' + body + '</p>' }, comments: { c: body } } } };
 }
 
+test('tkMount keeps the drawer available without docking on history, remote and gallery-free dashboards', () => {
+  const palette = fs.readFileSync(__dirname + '/assets/dashboard-tracker-palette.js', 'utf8');
+  const mount = palette.slice(palette.indexOf('  function tkMount('), palette.indexOf('  function tkSearch('));
+  for (const mode of ['local', 'history', 'remote', 'no gallery']) {
+    const header = { classList: { add() {} } }, wrap = { querySelector: () => null };
+    const cards = { focusOrCreateGlobal() {}, gallery: () => mode !== 'no gallery' };
+    const calls = [];
+    const c = {
+      window: { WsCards: cards, WsTracker: { mount(adapter, options) { calls.push(options); return {}; } } },
+      doc: { querySelector: sel => sel === '.dwrap' ? wrap : header },
+      root: { hasAttribute: key => key === 'data-sysopen' && mode !== 'remote',
+        getAttribute: key => key === 'data-mode' && mode === 'history' ? 'history' : null },
+      framed: false, tkSupport: false, tkAdapter: {}, tkApi: null, drMax() {}, $: () => null
+    };
+    vm.runInNewContext(mount + '\ntkMount();', c);
+    assert.equal(calls.length, 1, mode);
+    assert.equal(calls[0].header, header, mode);
+    assert.equal(calls[0].docking, mode === 'local' ? cards : null, mode);
+  }
+});
+
 test('summary first, keyed delta, 304, seen union, removals and epoch reset', () => {
   const h = harness(), c = h.c;
   let changes = [];
@@ -94,6 +115,27 @@ test('newer detail before delta and older detail after delta never render mismat
   c.tkProjections.s.held.a = bundle('v1', 'stale');
   c.tkTakeProjection('s', answer({ a: row('a', 'v3') }, 'epoch.5', false, {}));
   assert.equal(c.tkViews.s.items.a.body, 'matching');
+});
+
+test('suspension releases queued visible rows but preserves the open item and explicit waiter', () => {
+  const h = harness(), c = h.c;
+  c.tkTakeProjection('s', answer({ a: row('a'), b: row('b'), c: row('c') }));
+  const adapter = c.tkAdapter;
+  let settled = 0;
+  adapter.detail('s', ['a', 'b', 'c']);
+  adapter.detail('s', ['b'], () => settled++);
+  adapter.releaseDetails('s', 'c');
+  h.flush();
+  assert.deepEqual(h.requests.map(r => new URL(r.path, 'http://test').searchParams.getAll('id').sort()), [['b', 'c']]);
+  assert.equal(settled, 0);
+  h.requests.shift().done(200, { items: { b: bundle('v1', 'waiter'), c: bundle('v1', 'open') } });
+  assert.equal(settled, 1);
+  assert.equal(adapter.detailReady('s', 'c'), true);
+  adapter.detail('s', ['a']);
+  h.flush();
+  assert.equal(h.requests.length, 1);
+  h.requests.shift().done(200, { items: { a: bundle('v1', 'visible again') } });
+  assert.equal(settled, 1);
 });
 
 test('visible ids batch at 100, deduplicate, settle once, ignore retired responses', () => {

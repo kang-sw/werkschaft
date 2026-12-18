@@ -275,14 +275,20 @@
       // "del" is a pending-deletion row's prune time, ahead of now; under
       // a day it takes the warning ink.
       var s = f === "since" ? dur(now - ms) : f === "rel" ? relAge(now - ms) : f === "relago" ? relAgo(now - ms) : f === "del" ? (ms > now ? wsT("js.rail.deletes", relAge(ms - now)) : wsT("js.rail.deletes.due")) : wsT("js.ago", dur(now - ms));
-      if (t.textContent !== s) t.textContent = s;
+      var textChanged = t.textContent !== s;
+      if (textChanged) t.textContent = s;
       if (f === "del") t.classList.toggle("soon", ms - now < 86400000);
+      if (f === "since" && (textChanged || t.wsFmt !== wsI18n.lang)) {
+        var stl = t.getAttribute("data-tl"), sAt = wsDtf("t").format(ms);
+        t.title = s + (stl || sAt ? " \u00b7 " + (stl ? stl + (sAt ? " \u00b7 " + sAt : "") : sAt) : "");
+      }
     }
     if (t.wsFmt === wsI18n.lang) return;
     t.wsFmt = wsI18n.lang;
     if (f === "wd") t.textContent = wsDtf("wd").format(ms);
     else if (f === "dt") t.textContent = wsDtf("dt").format(ms);
     else if (!rel) { var d = new Date(ms); t.textContent = two(d.getHours()) + ":" + two(d.getMinutes()); }
+    if (f === "since") return;
     // data-tl names what the time is; the title leads with it.
     var tl = t.getAttribute("data-tl");
     t.title = (tl ? tl + " \u00b7 " : "") + wsDtf("t").format(ms);
@@ -433,10 +439,12 @@
   // the board-first page. A pane hidden by the tabs view loses its offset, so
   // each pane's last visible offset is kept and put back when it shows again.
   var PANES = ["bcol", "r-tree", "convo"];
-  // A scroll only marks its pane; the offset is read once per frame, in a
-  // frame callback beside the board rail's. ResizeObserver caches whether
-  // each pane is laid out, so scroll callbacks never probe its geometry.
-  var paneScroll = {}, paneMoved = {}, paneVisible = {}, paneFrame = 0;
+  // A scroll only marks its pane; the offset is read once per frame, in the
+  // layout scheduler's read pass (one keyed job), so it lands before that
+  // frame's residency writes instead of after them as a forced layout.
+  // ResizeObserver caches whether each pane is laid out, so scroll callbacks
+  // never probe its geometry.
+  var paneScroll = {}, paneMoved = {}, paneVisible = {}, PANE_JOB = { owner: "pane-scroll", key: "note" };
   var paneObserver = window.ResizeObserver ? new ResizeObserver(function (entries) {
     entries.forEach(function (entry) {
       var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0 && !cvOff(el.id);
@@ -445,7 +453,6 @@
     });
   }) : null;
   function notePanes() {
-    paneFrame = 0;
     PANES.forEach(function (id) {
       if (!paneMoved[id]) return;
       paneMoved[id] = false;
@@ -461,7 +468,7 @@
     if (paneObserver) paneObserver.observe(el);
     el.addEventListener("scroll", function () {
       paneMoved[id] = true;
-      if (!paneFrame) paneFrame = requestAnimationFrame(notePanes);
+      wsReadPhase(notePanes, PANE_JOB);
     }, { passive: true });
   });
   if (paneObserver && $("files")) paneObserver.observe($("files"));

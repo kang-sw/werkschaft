@@ -20,6 +20,7 @@ import (
 // is a scheduling fact computed live at the resolve, not read from a review
 // stamp.
 func TestTicketsQueryPointResolveDispatchBlocked(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -53,6 +54,7 @@ func TestTicketsQueryPointResolveDispatchBlocked(t *testing.T) {
 // the prerequisite is in .done/, the same point-resolve carries no
 // dispatch_blocked line.
 func TestTicketsQueryPointResolveDispatchClearsWhenLanded(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -73,6 +75,7 @@ func TestTicketsQueryPointResolveDispatchClearsWhenLanded(t *testing.T) {
 // and shape. A serialization rename or reshape of this cross-ticket scheduling
 // fact — the field consumers key on — fails here.
 func TestTicketsQueryJSONDispatchBlockedContract(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -125,6 +128,7 @@ func TestTicketsQueryJSONDispatchBlockedContract(t *testing.T) {
 // blocked ticket declares no blocked-by edge — the marker never becomes the
 // typed dispatch_blocked hard gate.
 func TestTicketsQueryBlockedMarkerInBothProjections(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -191,6 +195,7 @@ func TestTicketsQueryBlockedMarkerInBothProjections(t *testing.T) {
 // dispatch_blocked line and the advisory marker as a separate blocked_marker
 // line, so a caller can never conflate the two.
 func TestTicketsQueryBlockedMarkerAndDispatchGateAreDistinctLines(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -214,6 +219,7 @@ func TestTicketsQueryBlockedMarkerAndDispatchGateAreDistinctLines(t *testing.T) 
 }
 
 func TestTicketsQueryPointResolveDispatchGateFailsOpen(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/tickets/ready/260101-feat-consumer.md",
@@ -246,6 +252,7 @@ func TestTicketsQueryPointResolveDispatchGateFailsOpen(t *testing.T) {
 // Point resolution scans terminal directories too, so a read error there must
 // be reported rather than mistaken for a missing ticket.
 func TestTicketsQueryPointResolveTerminalScanError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		// The scan error is injected via chmod 0o000 to deny read, which Windows
 		// does not honor (its file mode only toggles the read-only bit, which
@@ -276,5 +283,29 @@ func TestTicketsQueryPointResolveTerminalScanError(t *testing.T) {
 
 	if !strings.Contains(resp, "permission denied") {
 		t.Fatalf("point-resolve did not report the terminal scan error:\n%s", resp)
+	}
+}
+
+// TestTicketsQueryPointResolveDispatchFlowSequenceBlockedBy verifies that a
+// single-line YAML flow-sequence blocked-by entry passes tickets.verify and
+// triggers dispatch_blocked in tickets.query point-resolve.
+func TestTicketsQueryPointResolveDispatchFlowSequenceBlockedBy(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
+	mustWrite(t, root, "ai-docs/tickets/ready/260101-feat-prereq.md", "---\ntitle: Prereq\n---\n# Prereq\n")
+	consumerPath := "ai-docs/tickets/ready/260101-feat-consumer.md"
+	mustWrite(t, root, consumerPath,
+		"---\ntitle: Consumer\nsage-review-design: completed\nsage-review-completeness: completed\nblocked-by: [260101-feat-prereq]\n---\n# Consumer\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\n## Phases\n\n### Phase 1: X\n")
+	initGit(t, root)
+
+	verifyResp := callScopedTool(t, root, 1, "tickets.verify", map[string]any{"paths": []string{consumerPath}})
+	if !strings.Contains(verifyResp, "verify: PASS") || strings.Contains(verifyResp, "FAIL") || strings.Contains(verifyResp, "WARN") {
+		t.Fatalf("tickets.verify on flow-sequence blocked-by unexpected:\n%s", verifyResp)
+	}
+
+	blocked := callScopedTool(t, root, 2, "tickets.query", map[string]any{"ticket_stem": "260101-feat-consumer"})
+	if !strings.Contains(blocked, "dispatch_blocked: 260101-feat-prereq") {
+		t.Fatalf("point-resolve of a flow-sequence blocked consumer missing dispatch_blocked:\n%s", blocked)
 	}
 }

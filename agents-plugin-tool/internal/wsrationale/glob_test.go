@@ -1,6 +1,7 @@
 package wsrationale
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,10 @@ func TestAssembleBraceGlobs(t *testing.T) {
 		{Kind: "commit", Hash: "stream", Date: "2026-01-01", Text: "stream", Paths: []string{"assets/stream.js"}},
 		{Kind: "commit", Hash: "other", Date: "2025-12-31", Text: "other", Paths: []string{"assets/other.js"}},
 	}
-	result := assemble(records, Options{Paths: []string{"assets/{rail,stream}.js"}}, "", "")
+	result, err := assemble(context.Background(), records, Options{Paths: []string{"assets/{rail,stream}.js"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(result.Threads) != 1 {
 		t.Fatalf("got %d threads, want 1", len(result.Threads))
 	}

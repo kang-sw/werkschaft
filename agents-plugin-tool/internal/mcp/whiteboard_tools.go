@@ -164,21 +164,19 @@ func whiteboardDirtyingTool(name string) bool {
 }
 
 // handleWhiteboardUpdate applies a whiteboard.update call to the board of
-// args' session_key. sublead is non-nil for a marked sub-lead's call, which
-// callTool already rewrote onto its top-level lead's key: Apply then admits
-// status commands only and attributes them (wswhiteboard.Env.StatusAuthor),
-// refusals name the whiteboard-status playbook, and success is one
-// acknowledgement line. A sub-lead write never enables the lead's board knob
-// and never returns the lead directives (the page URL, the applied info). It
-// stamps no user inputs, which the lead's own next entry answers.
+// args' session_key. Dispatch rewrites delegated calls to the owner board.
+// Status sub-leads retain StatusAuthor restrictions. A designated executor
+// writes only for an active intent. Neither path changes the lead's knob
+// or claims inputs from the lead's current inbox.
 func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.update"
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	sidecar := sublead != nil && sublead.sidecar
 	refusal := func(problems []string) string {
-		if sublead != nil {
+		if sublead != nil && !sidecar {
 			return s.commandRefusal(tool, problems, whiteboardStatusPlaybookName)
 		}
 		return s.whiteboardRefusal(tool, problems)
@@ -201,57 +199,76 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		commands = str
 	}
-	var sourceResolver func(string) (string, string, func(), error)
-	if strings.Contains(commands, "src") {
+	var update *boardIntentUpdate
+	if sidecar {
+		if sublead.boardKey != key {
+			return toolErrorTextResponse(id, "whiteboard executor owner mismatch")
+		}
+		update, commands, err = s.boardIntentUpdate(sublead, commands)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
+	var sourceResolver, chartResolver func(string) (string, string, func(), error)
+	// A patch can introduce a chart source without a complete tag in commands.
+	mayIntroduceChartSource := strings.Contains(commands, "<wb:change")
+	if boardSourceMention.MatchString(commands) || mayIntroduceChartSource {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
-			for _, src := range wswhiteboard.PanelSources(commands) {
-				if !filepath.IsAbs(src) || pathUnder(rec.Root, filepath.Clean(src)) {
-					continue
-				}
-				sourceKey := key
-				if sublead != nil {
-					sourceKey = sublead.callerKey
-				}
+			sourceKey := key
+			if sublead != nil {
+				sourceKey = sublead.callerKey
+			}
+			panels := wswhiteboard.PanelSources(commands)
+			if s.boardSourcesNeedPool(commands, rec.Root, panels) {
 				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
-				break
+				chartResolver = sourceResolver
+			} else if len(panels) > 0 || mayIntroduceChartSource {
+				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
 			}
 		}
 	}
-	var (
-		problems []string
-		outcome  wswhiteboard.Outcome
-		observed boardMutationObservation
-	)
-	err = s.sessions.mutateRecordPartsObserved(key, partWhiteboard, partWhiteboard, func(rec *sessionRecord) error {
-		if rec.Whiteboard == nil {
-			rec.Whiteboard = &wswhiteboard.State{}
+	batch := whiteboardBatch{
+		commands: commands,
+		env: func(rec *sessionRecord) wswhiteboard.Env {
+			env := wswhiteboard.Env{
+				Now:            time.Now(),
+				RelatableAgent: s.relatableAgent(key),
+				// wb:panel src reads inside the session's project root, the root
+				// board images resolve against.
+				SourceRoot:         rec.Root,
+				ResolvePanelSource: sourceResolver,
+				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
+			}
+			if sublead != nil && !sidecar {
+				env.StatusAuthor = sublead.author
+			}
+			return env
+		},
+	}
+	if sidecar {
+		batch.admit = func() error { return update.admit(s, sublead) }
+		defer update.unlock()
+	}
+	if sublead == nil || sidecar {
+		batch.stamp = func(ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) error {
+			s.stampFreshBoardInputs(key, update, ctx, fresh)
+			return nil
 		}
-		env := wswhiteboard.Env{
-			Now:            time.Now(),
-			RelatableAgent: s.relatableAgent(key),
-			// wb:panel src reads inside the session's project root, the root
-			// board images resolve against.
-			SourceRoot:         rec.Root,
-			ResolvePanelSource: sourceResolver,
-		}
-		if sublead != nil {
-			env.StatusAuthor = sublead.author
-		}
-		beforeEntry := rec.Whiteboard.EntrySeq
-		outcome, problems = wswhiteboard.Apply(rec.Whiteboard, commands, env)
-		if len(problems) > 0 && (outcome.Accepted == 0 || outcome.Unpartitioned) {
-			return errWhiteboardRefused
-		}
-		rec.pendingMockupBundles = outcome.MockupBundles
-		if sublead == nil {
-			s.stampBoardInputs(key, rec.Whiteboard, beforeEntry)
-		}
-		return nil
-	}, &observed)
+		batch.stampInitial = func(st *wswhiteboard.State, before int) { s.stampInitialInputs(key, update, st, before) }
+	}
+	var observed boardMutationObservation
+	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
+	if sidecar {
+		err = update.finish(outcome, observed.Committed, problems, err)
+	}
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {
-		s.recordWhiteboardEffects(key, outcome.Effects)
+		project := s.recordWhiteboardEffects
+		if sidecar {
+			project = update.execution.project
+		}
+		project(key, outcome.Effects)
 		if sublead == nil {
 			s.whiteboardSeen.observe(key, outcome.SeenIDs)
 		}
@@ -282,12 +299,20 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		text += whiteboardFailedRetry(outcome)
 		return toolErrorTextResponse(id, text)
 	}
-	if sublead != nil {
+	if sublead != nil && !sidecar {
 		return s.subleadWhiteboardResult(id, outcome, problems)
 	}
+	// Dispatch has already resolved executor calls to the board owner's key.
 	var sb strings.Builder
-	for _, warning := range append(outcome.Warnings, wswhiteboard.TakeMermaidErrors(wsmailbox.ReplyID(key))...) {
+	for _, warning := range append(outcome.Warnings, wswhiteboard.TakeRenderErrors(wsmailbox.ReplyID(key))...) {
 		sb.WriteString("warning: " + warning + "\n")
+	}
+	if sidecar {
+		sb.WriteString(whiteboardAcceptedResult(outcome))
+		if len(problems) != 0 {
+			return toolErrorTextResponse(id, sb.String()+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
+		}
+		return toolTextResponse(id, sb.String(), nil)
 	}
 	if len(problems) > 0 {
 		fmt.Fprintf(&sb, "applied: %d accepted commands committed; failed commands were not applied.\n", outcome.Accepted)

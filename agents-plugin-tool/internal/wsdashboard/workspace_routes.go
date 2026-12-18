@@ -17,10 +17,9 @@ import (
 
 // The session rail's workspace routes, served by a daemon that keeps stored
 // workspaces (DaemonOptions.WorkspacesFile). Each is a POST with a JSON
-// body that needs the daemon's own Origin (sameOrigin) and nothing more, as
-// the git drawer's push, pull, and fetch do: a LAN viewer holding the token
-// can use them, since the folder a viewer names is on the daemon's machine
-// whichever machine the browser is on.
+// body that needs the daemon's own Origin (sameOrigin) as the git drawer's push,
+// pull, and fetch do. Worktree deletion and session migration also require
+// a local browser. A LAN viewer holding the token can use the other routes.
 //
 //   - /rail/workspaces/preview {"path"} reads a pasted path as the daemon's
 //     OS reads it (workspacepath.go) and answers what adding it would do,
@@ -37,8 +36,8 @@ import (
 //   - /rail/worktrees/delete/preview {"workspace","path"} and
 //     /rail/worktrees/delete {"workspace","path","force","token"} check and
 //     run git worktree remove of a linked worktree (railworktreedelete.go).
-//     Unlike the others they also need a browser on this machine: a delete
-//     discards files.
+//   - /rail/sessions/migrate/preview and /rail/sessions/migrate inspect and
+//     execute a hosted session clone or move (session_migration_routes.go).
 //
 // The worktree routes act only on a repository the rail shows: a stored
 // workspace, or the repository of a listed session. Every answer's text is
@@ -69,6 +68,8 @@ func (d *Daemon) workspaceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(worktreeAddRoute, d.handleWorktreeAdd)
 	mux.HandleFunc(worktreeDeletePreviewRoute, d.handleWorktreeDeletePreview)
 	mux.HandleFunc(worktreeDeleteRoute, d.handleWorktreeDelete)
+	mux.HandleFunc(sessionMigrationPreviewRoute, d.handleSessionMigrationPreview)
+	mux.HandleFunc(sessionMigrationRoute, d.handleSessionMigration)
 }
 
 // workspaceBody runs the routes' shared checks and decodes the body into

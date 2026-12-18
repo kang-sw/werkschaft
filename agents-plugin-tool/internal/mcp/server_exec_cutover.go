@@ -40,6 +40,18 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
+	if s.routerExplore {
+		return s.routerTool(canonicalName)
+	}
+	// Executor profiles omit do/call. A restricted direct list must still
+	// expose their admitted tools. filteredTools checks live authority.
+	if isBoardSidecarTool(canonicalName) && s.boardSidecarCaller(s.connectionSessionKey()) {
+		if key, entry, ok := s.connectionSessionEntry(); ok {
+			if _, ok := s.boardSidecarFor(key, entry); ok {
+				return true
+			}
+		}
+	}
 	if isBoardExplorerTool(canonicalName) && s.isCodeModeTier0Tool(canonicalName) {
 		return true
 	}
@@ -110,6 +122,9 @@ func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
 // daemon-only binding. Per-call write authority must never promote reads.
 // A future FS-cutover launch declaration joins this projection here.
 func (s *Server) fsReadDirectForRole(entry sessionEntry) bool {
+	if s.routerExplore {
+		return s.routerBoard == nil && s.routerExploreActive()
+	}
 	if entry.companionRole == CompanionRoleRigStudio {
 		if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
 			return s.fileWrites.CurrentAuthority().Valid()

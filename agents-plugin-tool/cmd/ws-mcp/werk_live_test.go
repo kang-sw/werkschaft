@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
@@ -85,14 +86,50 @@ func runWerkLiveFixture(t *testing.T, f *werkDaemonFixture, model string, provid
 		"using your session_key, fs_write on the same path with content exactly %q, "+
 		"then exec_shell with cmd exactly %q and your session_key. "+
 		"Pass only path and content to fs_write. Use these three tools once each. Reply briefly after they finish.", werkLivePath, werkLiveAfter, werkLiveCommand), "workdir-write")
-	select {
-	case report := <-f.reports:
-		if report.Result.ID != id || report.Result.Status != wsagent.TurnDone {
-			t.Fatalf("worker did not complete its turn (requests %d, last HTTP status %d, tool steps %d)",
-				gate.requests.Load(), gate.status.Load(), gate.steps.Load())
+	// Read durable state only on failure; polling must stay in memory.
+	defer func() {
+		if !t.Failed() {
+			return
 		}
-	case <-time.After(2 * time.Minute):
-		t.Fatalf("timed out waiting for the worker report (requests %d, last HTTP status %d, tool steps %d)",
+		rec, err := f.readRecord(&open, id)
+		if err != nil {
+			t.Log("worker durable settlement unavailable")
+			return
+		}
+		status := "absent"
+		if rec.LastTurn != nil {
+			status = "unknown"
+			switch rec.LastTurn.Result.Status {
+			case wsagent.TurnDone, wsagent.TurnFailed, wsagent.TurnInterrupted:
+				status = string(rec.LastTurn.Result.Status)
+			}
+		}
+		t.Logf("worker durable settlement: turn_mark=%d turn_open=%v voided=%d last_turn=%v status=%s",
+			rec.TurnMark, rec.TurnOpen, rec.Voided, rec.LastTurn != nil, status)
+	}()
+	var mail werkChildMail
+	wstestutil.Wait(t, "worker mail", func() (bool, string) {
+		select {
+		case mail = <-f.mails:
+			return true, "mail received"
+		default:
+			return false, fmt.Sprintf("requests=%d last_http_status=%d tool_steps=%d live_exec=%d",
+				gate.requests.Load(), gate.status.Load(), gate.steps.Load(), open.runner.ExecLiveCounts()[id])
+		}
+	})
+	if mail.recipient != "boundworkertestparent" || mail.env.From != "" || mail.hold != nil || mail.env.ReplyTo != "id:"+id || strings.TrimSpace(mail.env.Content) == "" {
+		t.Fatal("worker mail failed validation")
+	}
+	if provider != nil && mail.env.Content != "fixture completed" {
+		t.Fatal("worker mail did not contain the scripted reply")
+	}
+	rec, err := f.readRecord(&open, id)
+	if err != nil {
+		t.Fatal("could not read the worker record")
+	}
+	last := readWerkLastTurn(t, rec)
+	if last == nil || last.Result.Status != wsagent.TurnDone || rec.Provider != string(wscred.ProviderOpenRouter) {
+		t.Fatalf("worker did not complete on the selected provider (requests %d, last HTTP status %d, tool steps %d)",
 			gate.requests.Load(), gate.status.Load(), gate.steps.Load())
 	}
 	if gate.steps.Load() != 3 {
@@ -112,11 +149,11 @@ func runWerkLiveFixture(t *testing.T, f *werkDaemonFixture, model string, provid
 	}
 	open.daemon.Close()
 	select {
-	case <-f.reports:
-		t.Fatal("the worker reported more than once")
+	case <-f.mails:
+		t.Fatal("the worker delivered mail more than once")
 	default:
 	}
-	t.Logf("model %s made %d Responses requests, read and wrote the file, ran one hosted job, and delivered one report",
+	t.Logf("model %s made %d Responses requests, read and wrote the file, ran one hosted job, and delivered one mail",
 		model, gate.requests.Load())
 }
 

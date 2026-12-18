@@ -120,6 +120,53 @@ func TestSessionUsageIngestSanitizationDedupAndGlobalParity(t *testing.T) {
 	}
 }
 
+func TestSessionUsageEphemeralEmptyReplyIDOnlyUpdatesGlobalUsage(t *testing.T) {
+	s, meta, clock := sessionUsageFixture(t, wsmeta.Options{})
+	now := clock.Load()
+	daemon := &Daemon{dir: s.dir, planUsage: s}
+	// Even with caller metadata, an empty ReplyID must never charge the parent.
+	daemon.RecordHarnessTokenUsage(HarnessTokenUsageDelta{
+		Harness: "werk", AtMs: now, Input: 11, Output: 7, CacheRead: 5, CacheWrite: 3,
+		ReplyID: "", RootReplyID: "parent", ParentID: "parent", AgentID: "worker",
+	})
+
+	bucket := wsmeta.HarnessTokenUsageBucket{
+		BucketStart: wsmeta.FloorHarnessBucketStart(now), Harness: "werk", Model: "(unknown)",
+		InputTokens: 11, OutputTokens: 7, CacheReadTokens: 5, CacheWriteTokens: 3, Turns: 1, UpdatedAt: now,
+	}
+	daily := wsmeta.HarnessTokenUsageDaily{
+		DayStart: wsmeta.FloorUTCDayStart(now), Harness: "werk", Model: "(unknown)",
+		InputTokens: 11, OutputTokens: 7, CacheReadTokens: 5, CacheWriteTokens: 3, Turns: 1, UpdatedAt: now,
+	}
+	s.mu.Lock()
+	if len(s.tokenBuckets) != 1 || s.tokenBuckets[bucket.Key()] != bucket ||
+		len(s.harnessDaily) != 1 || s.harnessDaily[daily.Key()] != daily {
+		t.Errorf("global usage in memory: buckets=%+v daily=%+v", s.tokenBuckets, s.harnessDaily)
+	}
+	if len(s.sessionUsage.entries) != 0 || len(s.sessionPending) != 0 {
+		t.Errorf("unexpected session attribution: entries=%v pending=%+v", s.sessionUsage.entries, s.sessionPending)
+	}
+	s.mu.Unlock()
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := s.flushTokenUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap := usageDailyMetaSnapshot(t, meta)
+	if len(snap.HarnessTokenUsageBuckets) != 1 || snap.HarnessTokenUsageBuckets[bucket.Key()] != bucket ||
+		len(snap.HarnessTokenUsageDaily) != 1 || snap.HarnessTokenUsageDaily[daily.Key()] != daily {
+		t.Fatalf("persisted global usage: buckets=%+v daily=%+v", snap.HarnessTokenUsageBuckets, snap.HarnessTokenUsageDaily)
+	}
+	if len(snap.WerkModelUsageDaily) != 0 || len(snap.UsageProjectWorkspaces) != 0 {
+		t.Fatalf("unexpected cost or workspace rows: %+v %+v", snap.WerkModelUsageDaily, snap.UsageProjectWorkspaces)
+	}
+	rows, err := meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{"", "parent", "worker"}})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("session ledger rows = %+v, err = %v", rows, err)
+	}
+}
+
 func TestSessionUsageMemoryOnlySelfWindowsBinsAndPricing(t *testing.T) {
 	now := time.Date(2026, 12, 10, 15, 37, 0, 0, time.UTC).UnixMilli()
 	s := &planUsageStore{now: func() time.Time { return time.UnixMilli(now) }}

@@ -1,0 +1,128 @@
+package wsagent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsholder"
+)
+
+const (
+	agyHostedSessionEnvPrefix = "WS_HOSTED_SESSION"
+	agyPWDEnvName             = "PWD"
+)
+
+var agyShardGates shardSlotGates
+
+// agyShardEligible reports whether spec and its resolved environment may run
+// through the opt-in AGY ACP single-process shard pool (fresh non-ephemeral
+// workers, subagents, and hosted leads carrying at most standard hosted-session
+// overrides, without tracing or incompatible per-session overrides).
+func agyShardEligible(spec StartSpec, env []string) bool {
+	if spec.Ephemeral || spec.Holder == nil || spec.Holder.id != "" {
+		return false
+	}
+	if !spec.Holder.shardEnabled || spec.Holder.http2Capture != nil {
+		return false
+	}
+	if spec.Lead != nil {
+		if spec.Lead.FrameTrace != "" || !leadEnvOnlyStandard(spec.Lead.Env) {
+			return false
+		}
+	}
+	if _, ok := spec.Holder.host.(wsholder.ShardHost); !ok {
+		return false
+	}
+	return !agyEnvHasHTTP2Debug(env)
+}
+
+func agyEnvHasHTTP2Debug(env []string) bool {
+	for _, kv := range env {
+		key, val, ok := strings.Cut(kv, "=")
+		if !ok || !strings.EqualFold(key, "GODEBUG") {
+			continue
+		}
+		for _, part := range strings.Split(val, ",") {
+			part = strings.TrimSpace(part)
+			if strings.EqualFold(part, "http2debug") ||
+				(len(part) > len("http2debug=") && strings.EqualFold(part[:len("http2debug=")], "http2debug=")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// agyShardLaunchArgs builds the shared `agy acp` arguments without
+// `--process-per-session`, preserving resolver prefix args and slot bindings.
+func agyShardLaunchArgs(pre []string, slotHome string) []string {
+	args := append(slices.Clone(pre), "acp")
+	return append(args, agySlotArgs(slotHome)...)
+}
+
+// agyScrubHostedSessionEnv removes any WS_HOSTED_SESSION* and PWD environment
+// variables case-insensitively before hashing a shard profile or spawning a
+// shared host.
+func agyScrubHostedSessionEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if agyIsScrubbedShardEnvKey(name) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func agyIsScrubbedShardEnvKey(name string) bool {
+	if strings.EqualFold(name, agyPWDEnvName) {
+		return true
+	}
+	return len(name) >= len(agyHostedSessionEnvPrefix) &&
+		strings.EqualFold(name[:len(agyHostedSessionEnvPrefix)], agyHostedSessionEnvPrefix)
+}
+
+// agyShardNeutralDir returns a permanent, absolute, non-worktree directory for
+// the shared OS process cwd. The shard adapter replaces this with its own
+// configured neutral directory while ACP session requests keep spec.workDir().
+func agyShardNeutralDir() string {
+	if home, err := os.UserHomeDir(); err == nil {
+		home = wscred.StripWindowsExtendedPrefix(strings.TrimSpace(home))
+		if home != "" && filepath.IsAbs(home) && !strings.ContainsRune(home, 0) {
+			return filepath.Clean(home)
+		}
+	}
+	if tmp := wscred.StripWindowsExtendedPrefix(strings.TrimSpace(os.TempDir())); tmp != "" && filepath.IsAbs(tmp) && !strings.ContainsRune(tmp, 0) {
+		return filepath.Clean(tmp)
+	}
+	if abs, err := filepath.Abs("."); err == nil {
+		return filepath.Clean(abs)
+	}
+	return string(filepath.Separator)
+}
+
+func agyShardProfile(argv []string, slotHome string, env []string) string {
+	return shardProfile(argv, normalizeAgySlotHome(slotHome), agyScrubHostedSessionEnv(env))
+}
+
+func agyBuildShardKey(spec StartSpec, resolvedArgv []string, slotHome string, env []string) wsholder.ShardKey {
+	var credGen uint64
+	if spec.Holder != nil {
+		credGen = spec.Holder.credGen
+	}
+	return wsholder.ShardKey{
+		Harness: BackendAgy,
+		Slot:    wscred.NormalizeAccountSlotID(spec.AccountSlotID),
+		Profile: agyShardProfile(resolvedArgv, slotHome, env),
+		CredGen: credGen,
+	}
+}
+
+func agyAcquireShardSlot(ctx context.Context, slot string) (func(), error) {
+	return agyShardGates.acquire(ctx, slot)
+}

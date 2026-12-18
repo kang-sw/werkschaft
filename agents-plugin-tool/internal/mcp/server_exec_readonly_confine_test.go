@@ -114,6 +114,8 @@ func shellArg(s string) string {
 }
 
 func TestExecVerdictMapping(t *testing.T) {
+	t.Parallel()
+
 	cache := filepath.Join(t.TempDir(), "cache")
 	state := filepath.Join(t.TempDir(), "daemon-state")
 	g := &fsCacheGuard{
@@ -121,8 +123,9 @@ func TestExecVerdictMapping(t *testing.T) {
 			{segments: fsGuardSegments(cache), state: false},
 			{segments: fsGuardSegments(state), state: true},
 		},
-		bound: true,
-		own:   "self123",
+		bound:   true,
+		own:     "self123",
+		lineage: func() []string { return []string{"parent123"} },
 	}
 	cases := []struct {
 		name string
@@ -133,6 +136,12 @@ func TestExecVerdictMapping(t *testing.T) {
 		{"cache_review_artifact", filepath.Join(cache, "proj", "k1", "review-paths", "finding.md"), execjob.CacheArtifact},
 		{"cache_scratch_artifact", filepath.Join(cache, "scratch", "valid123", "note.txt"), execjob.CacheArtifact},
 		{"state_own_attachment", filepath.Join(state, "sessions", "self123", "inbox", "attachments", fsCacheGuardAttachment), execjob.CacheArtifact},
+		{"state_own_binary_attachment", filepath.Join(state, "sessions", "self123", "inbox", "attachments", fsCacheGuardBinaryAttachment), execjob.CacheArtifact},
+		{"state_ancestor_binary_attachment", filepath.Join(state, "sessions", "parent123", "inbox", "attachments", fsCacheGuardBinaryAttachment), execjob.CacheArtifact},
+		{"state_sibling_binary_attachment", filepath.Join(state, "sessions", "sibling", "inbox", "attachments", fsCacheGuardBinaryAttachment), execjob.CacheProtected},
+		{"state_binary_bad_name", filepath.Join(state, "sessions", "self123", "inbox", "attachments", "bad.bin"), execjob.CacheProtected},
+		{"state_binary_bad_index", filepath.Join(state, "sessions", "self123", "inbox", "attachments", "0123456789abcdef-r1.bin"), execjob.CacheProtected},
+		{"state_binary_attachments_dir", filepath.Join(state, "sessions", "self123", "inbox", "attachments"), execjob.CacheProtected},
 		{"state_own_import", filepath.Join(state, "sessions", "self123", "import-handoff.json"), execjob.CacheArtifact},
 		{"cache_dashboard_secret", filepath.Join(cache, "dashboard", "localhost-secret"), execjob.CacheProtected},
 		{"state_endpoint", filepath.Join(state, "endpoint.json"), execjob.CacheProtected},
@@ -148,6 +157,10 @@ func TestExecVerdictMapping(t *testing.T) {
 	var nilGuard *fsCacheGuard
 	if got := nilGuard.execVerdict(filepath.Join(cache, "proj", "k1", "review-paths", "x")); got != execjob.CacheProtected {
 		t.Fatalf("nil guard execVerdict = %v, want CacheProtected", got)
+	}
+	keyless := &fsCacheGuard{roots: g.roots}
+	if got := keyless.execVerdict(filepath.Join(state, "sessions", "self123", "inbox", "attachments", fsCacheGuardBinaryAttachment)); got != execjob.CacheProtected {
+		t.Fatalf("keyless binary attachment execVerdict = %v, want CacheProtected", got)
 	}
 }
 

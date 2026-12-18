@@ -442,6 +442,7 @@
         scheduleDeferredCards(mountEpoch);
       }
       releaseSessionHold();
+      syncGlobalVisibility();
       attachBoardPreview();
       bindUnheldPill();
       syncHoldAll();
@@ -578,6 +579,7 @@
     // stays as it stands meanwhile.
     overview: function (on) {
       overviewOn = !!on;
+      syncGlobalVisibility();
       if (overviewOn && window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
       if (floatQueue) floatQueue();
     },
@@ -620,4 +622,12 @@
     syncMockupElement: syncMockupElement,
     is: isCard
   };
+  if (globalDocking) Object.assign(window.WsCards, {
+    registerGlobalTarget: globalDocking.registerGlobalTarget,
+    focusOrCreateGlobal: globalDocking.focusOrCreateGlobal,
+    createGlobalPanel: globalDocking.createGlobalPanel,
+    removeGlobalPanel: globalDocking.removeGlobalPanel,
+    dockGlobal: globalDocking.dockGlobal,
+    floatGlobal: globalDocking.floatGlobal
+  });
 })();

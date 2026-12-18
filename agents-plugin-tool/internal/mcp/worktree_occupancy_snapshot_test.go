@@ -32,6 +32,8 @@ func (p *worktreeSnapshotReaderProbe) WorktreeChildrenSnapshot(string) []wsagent
 }
 
 func TestWorktreeListOccupancyUsesDiagnosticReader(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, key := worktreeListServer(t)
 	t.Cleanup(s.Close)
 	wt := acquireForTest(t, s, 1, key, base, "impl/test/diagnostic-occupancy")
@@ -154,6 +156,8 @@ func (ownerExecJobs) UnfenceOwner(string)             {}
 // reported live in the worktree runtime snapshot once the exec jobs bind,
 // even though it was cold-parked at startup.
 func TestWorktreeListSnapshotMarksExecOwningOccupantLive(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, key := worktreeListServer(t)
 	t.Cleanup(s.Close)
 	wt := acquireForTest(t, s, 1, key, base, "impl/test/exec-occupant")

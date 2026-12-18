@@ -27,8 +27,19 @@
   function marker(n) { return "[Image #" + n + "]"; }
   // markerNums is the set of image numbers text's markers name.
   function markerNums(text) {
-    var out = {}, re = new RegExp(MARKER, "g"), m;
-    while ((m = re.exec(text))) out[+m[1]] = true;
+    return attachmentMarkerNums(text, MARKER);
+  }
+  function attachmentMarkerNums(text, pattern) {
+    text = String(text || "");
+    var out = {}, re = new RegExp(pattern, "g"), m;
+    if (text.indexOf("<") >= 0) {
+      window.WsCapsules.replaceAttachmentMarkers(text, re, function (mark, n) {
+        out[+n] = true;
+        return mark;
+      });
+    } else {
+      while ((m = re.exec(text))) out[+m[1]] = true;
+    }
     return out;
   }
   // Closed notes live off-DOM. The active popup replaces its stored value
@@ -193,15 +204,18 @@
     bselections.forEach(function (s) { s.images = s.images.filter(function (k) { return k !== n; }); });
     if (mpend) mpend.images = (mpend.images || []).filter(function (k) { return k !== n; });
     var src = "\\[Image #" + n + "\\] ?";
-    var stray = strayChips().filter(function (c) { return new RegExp(src).test(c.note); });
+    function withoutMarker(text) {
+      return window.WsCapsules.replaceAttachmentMarkers(text, new RegExp(src, "g"), function () { return ""; });
+    }
+    var stray = strayChips().filter(function (c) { return markerNums(c.note)[n]; });
     stray.forEach(function (c) {
-      c.note = c.note.replace(new RegExp(src, "g"), "").trim();
+      c.note = withoutMarker(c.note).trim();
       if (!c.answer && !c.note) dropChip(c.id);
     });
     if (stray.length) renderChips();
     var notes = boardNotes();
     notes.filter(function (entry) { return !entry.el; }).forEach(function (entry) {
-      var value = entry.value.replace(new RegExp(src, "g"), "");
+      var value = withoutMarker(entry.value);
       if (value !== entry.value) {
         var saved = window.WsBoardNotes.get(entry.key);
         window.WsBoardNotes.set(entry.key, {
@@ -212,17 +226,22 @@
       }
     });
     [ctext].concat(notes.filter(function (entry) { return entry.el; }).map(function (entry) { return entry.el; })).forEach(function (el) {
-      var re = new RegExp(src, "g"), v = el.value, spans = [], m;
-      while ((m = re.exec(v))) spans.push([m.index, m.index + m[0].length]);
-      spans.reverse().forEach(function (sp) { editField(el, sp[0], sp[1], ""); });
+      deleteAttachmentMarkers(el, src);
     });
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
     syncChips();
     if (window.wbBuildReply) window.wbBuildReply();
     queueDraft();
   }
-  // addFiles attaches image files, their markers going in at el's cursor
-  // (the composer's by default).
+  function deleteAttachmentMarkers(el, src) {
+    var spans = [];
+    window.WsCapsules.replaceAttachmentMarkers(el.value, new RegExp(src, "g"), function (mark, offset) {
+      spans.push([offset, offset + mark.length]);
+      return mark;
+    });
+    spans.reverse().forEach(function (sp) { editField(el, sp[0], sp[1], ""); });
+  }
+  // Images stay synchronous. Only the main composer takes other files.
   function addFiles(files, el, target) {
     var capsuleOwned = !!(target && target.capsule);
     var owner = el === mnote ? mpend : null;
@@ -231,7 +250,7 @@
     var allowText = !capsuleOwned && (!el || el === ctext) && typeof attachDroppedTextFiles === "function";
     var refused = "", added = [], textCandidates = [];
     files.forEach(function (f) {
-      if (!IMG_TYPES[f.type]) {
+      if (!Object.prototype.hasOwnProperty.call(IMG_TYPES, f.type)) {
         if (allowText) { textCandidates.push(f); return; }
         refused = wsT("js.img.type", f.name || wsT("js.img.thefile"));
         return;
@@ -239,7 +258,7 @@
       if (f.size > IMG_BYTES) { refused = wsT("js.img.big", f.name || wsT("js.img.theimage")); return; }
       var count = typeof sharedAttachmentCount === "function" ? sharedAttachmentCount() : imgs.length;
       if (count >= IMG_MAX) {
-        refused = (typeof textFiles !== "undefined" && textFiles.length) ? wsT("js.textfile.max", IMG_MAX) : wsT("js.img.max", IMG_MAX);
+        refused = count > imgs.length ? wsT("js.textfile.max", IMG_MAX) : wsT("js.img.max", IMG_MAX);
         return;
       }
       var it = { name: f.name || "pasted image", url: URL.createObjectURL(f), data: null, ref: "", blob: f, n: nextNum() };
@@ -277,6 +296,7 @@
     Object.keys(imgTrash).forEach(function (k) { release(imgTrash[k]); });
     imgTrash = {};
     if (typeof clearTextTrash === "function") clearTextTrash();
+    if (typeof binFiles !== "undefined") clearBinFileTrash();
   }
   // syncMarkers follows the draft's text (allNums): an image whose marker is
   // gone is dropped (into imgTrash), and a dropped one whose marker is back
@@ -285,6 +305,7 @@
   function syncMarkers() {
     if (holdSync) return;
     if (typeof syncTextMarkers === "function") syncTextMarkers();
+    if (typeof binFiles !== "undefined") syncBinFileMarkers();
     if (!imgs.length && !Object.keys(imgTrash).length) return;
     var have = allNums(), changed = false;
     imgs.slice().forEach(function (it) {
@@ -318,7 +339,8 @@
     var targets = [cimgs, mimgs].concat(bselections.map(function (s) { return s.row; }));
     var signature = JSON.stringify([imgs.map(function (it) { return [it.n, it.url, it.name]; }), homes,
       typeof textRefs === "undefined" ? [] : textRefs,
-      typeof textFiles === "undefined" ? [] : textFiles]);
+      typeof textFiles === "undefined" ? [] : textFiles,
+      typeof binFiles === "undefined" ? [] : binFiles.map(function (it) { return [it.n, it.name, it.bytes, it.ref]; })]);
     if (signature === imgRenderSignature && targets.length === imgRenderTargets.length &&
         targets.every(function (el, i) { return el === imgRenderTargets[i]; })) return;
     imgRenderSignature = signature;
@@ -379,6 +401,9 @@
     }
     allTextChips.sort(function (a, b) { return a.n - b.n; });
     allTextChips.forEach(function (c) { cimgs.appendChild(c.el); });
+    if (typeof binFiles !== "undefined") {
+      binFiles.forEach(function (it) { cimgs.appendChild(makeBinFileChip(it)); });
+    }
     if (typeof icapsuleActive !== "undefined" && icapsuleActive && !icapsuleActive.isConnected && typeof icapsuleClose === "function") {
       icapsuleClose(false);
     }
@@ -386,14 +411,19 @@
   // Rendering is signature-gated, including the current popup container.
   function followImgs() { renderImgs(); }
   // imageFiles is the image files a clipboard or drop carries.
-  function imageFiles(dt) {
+  function imageFiles(dt, checkEntries) {
     var out = [];
     if (!dt) return out;
     if (dt.items && dt.items.length) {
       Array.prototype.forEach.call(dt.items, function (item) {
         if (item.kind !== "file") return;
-        var f = item.getAsFile();
+        var entry, f;
+        try {
+          if (checkEntries && typeof item.webkitGetAsEntry === "function") entry = item.webkitGetAsEntry();
+          if (!entry || !entry.isDirectory) f = item.getAsFile();
+        } catch (_) { /* Inaccessible entries are not eligible for path attachment. */ }
         if (f) out.push(f);
+        else if (checkEntries) noteWarn(wsT("js.img.readfail", entry && entry.name || wsT("js.img.thefile")));
       });
     } else if (dt.files) {
       out = Array.prototype.slice.call(dt.files);
@@ -440,7 +470,7 @@
       if (!hasFiles(e)) return;
       e.preventDefault();
       ctext.focus();
-      addFiles(imageFiles(e.dataTransfer));
+      addFiles(imageFiles(e.dataTransfer, true));
     });
     // EXPLORER-DROP-BEGIN
     // A drag out of an explorer row carries its paths (files-dnd.js): each

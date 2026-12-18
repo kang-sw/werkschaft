@@ -26,7 +26,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "ELEMENT_ARRAY_BUFFER", "STATIC_DRAW", "DYNAMIC_DRAW", "FLOAT", "UNSIGNED_SHORT", "UNSIGNED_INT", "DEPTH_TEST", "SCISSOR_TEST",
     "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL", "ALWAYS", "LESS", "FRONT", "BACK", "NO_ERROR",
     "POINTS", "TRIANGLES", "TRIANGLE_STRIP", "MAX", "STREAM_DRAW", "CURRENT_PROGRAM", "COMPLETION_STATUS_KHR",
-    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS", "MAX_TEXTURE_IMAGE_UNITS", "MAX_TEXTURE_SIZE", "MAX_VIEWPORT_DIMS",
+    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS", "MAX_TEXTURE_IMAGE_UNITS", "MAX_TEXTURE_SIZE", "MAX_VIEWPORT_DIMS", "ARRAY_BUFFER_BINDING",
   ];
   names.forEach((name, index) => { constants[name] = index + 1; });
   const voidMethods = new Set([
@@ -44,6 +44,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "createBuffer", "createVertexArray", "getExtension", "checkFramebufferStatus", "getShaderParameter", "getShaderInfoLog",
     "getProgramParameter", "getProgramInfoLog", "getActiveUniform", "getUniformLocation", "getParameter", "isContextLost", "isTexture", "getError"]);
   let serial = 0, boundTexture: unknown = null, boundFbo: unknown = null, boundBuffer: unknown = null;
+  let arrayBuffer: unknown = null;
   let currentProgram: WebGLProgram | null = null, activeTexture = constants.TEXTURE0;
   const formats = new Map<unknown, unknown>(), attachments = new Map<unknown, unknown>();
   const deleted = new Set<unknown>();
@@ -77,6 +78,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
       if (name === "useProgram") currentProgram = args[0] as WebGLProgram | null;
       if (name === "activeTexture") activeTexture = Number(args[0]);
       if (name === "getParameter") {
+        if (args[0] === constants.ARRAY_BUFFER_BINDING) return arrayBuffer;
         if (args[0] === constants.CURRENT_PROGRAM) return currentProgram;
         if (args[0] === constants.ACTIVE_TEXTURE) return activeTexture;
         if (args[0] === constants.TEXTURE_BINDING_2D || args[0] === constants.TEXTURE_BINDING_3D) return boundTexture;
@@ -88,7 +90,10 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
       }
       if (name === "bindTexture") boundTexture = args[1];
       if (name === "bindFramebuffer") boundFbo = args[1];
-      if (name === "bindBuffer") boundBuffer = args[1];
+      if (name === "bindBuffer") {
+        boundBuffer = args[1];
+        if (args[0] === constants.ARRAY_BUFFER) arrayBuffer = boundBuffer;
+      }
       if (name === "texImage2D") formats.set(boundTexture, args[2]);
       if (name === "framebufferTexture2D") attachments.set(boundFbo, args[3]);
       if (name === "checkFramebufferStatus") {

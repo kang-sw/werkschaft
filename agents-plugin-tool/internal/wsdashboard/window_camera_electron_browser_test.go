@@ -26,14 +26,26 @@ var cameraElectronEnv = map[string]string{
 
 // Run from agents-plugin-tool after building frontend and installing desktop:
 //
-//	WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m \
+//	WS_REQUIRE_FRONTEND_BUILD=1 WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m \
 //	  ./internal/wsdashboard -run '^TestWindowCameraElectronAcceptance$' -v
 //
 // WS_ELECTRON_EVIDENCE optionally selects the parent of fresh evidence folders.
+// Exercises real shortcut entry, shell review and pinned Apply with the current
+// preload, then the arm-only preload and the historical rect-capture peers.
 // This starts only an isolated page fixture, never the installed Desktop/daemon.
 func TestWindowCameraElectronAcceptance(t *testing.T) {
+	runWindowElectronAcceptance(t, false)
+}
+
+// Exercise the production path bridge even on hosts without native window focus.
+func TestComposerFileDropElectronAcceptance(t *testing.T) {
+	runWindowElectronAcceptance(t, true)
+}
+
+func runWindowElectronAcceptance(t *testing.T, composerOnly bool) {
+	t.Helper()
 	if cameraElectronEnv["WS_ELECTRON_ACCEPTANCE"] != "1" {
-		t.Skip("set WS_ELECTRON_ACCEPTANCE=1 for real Electron window camera acceptance")
+		t.Skip("set WS_ELECTRON_ACCEPTANCE=1 for real Electron acceptance")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -49,6 +61,9 @@ func TestWindowCameraElectronAcceptance(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, f.base)
+	if composerOnly {
+		cmd.Args = append(cmd.Args, "--composer-file-drop-only")
+	}
 	link, err := f.d.LoginLink("/s/livesession")
 	if err != nil {
 		t.Fatal(err)
@@ -61,8 +76,16 @@ func TestWindowCameraElectronAcceptance(t *testing.T) {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	out, err := cmd.CombinedOutput()
-	t.Log(string(out))
+	// Even a failed navigation can include the one-use login URL.
+	log := strings.ReplaceAll(string(out), link, "[fixture login]")
+	t.Log(log)
 	if err != nil {
-		t.Fatalf("real Electron window camera acceptance: %v", err)
+		t.Fatalf("real Electron acceptance: %v", err)
+	}
+	if !strings.Contains(log, "\nPASS composer.binary-drop-local-mention {") {
+		t.Fatal("missing Electron composer file drop PASS")
+	}
+	if composerOnly != strings.Contains(log, "ACCEPTANCE PASS 1 named checks;") {
+		t.Fatal("Electron acceptance ran the wrong check set")
 	}
 }

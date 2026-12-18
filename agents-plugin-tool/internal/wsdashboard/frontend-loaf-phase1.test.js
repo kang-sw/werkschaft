@@ -383,6 +383,9 @@ test("hosted rail measurements and stopped callbacks cannot publish during later
   const prelude=go.match(/const railPrelude = `([\s\S]*?)\n`/)[1];
   const c=vm.createContext({});vm.runInContext(prelude,c);
   c.window.wsReadPhase=f=>reads.push(f);c.window.wsWritePhase=f=>writes.push(f);
+  // Keep captured callbacks runnable to exercise the stale guards after cancellation.
+  const cancelled=new Set();
+  c.window.wsLayoutScheduler={cancelOwner:owner=>cancelled.add(owner)};
   vm.runInContext(source('rail.js',true),c);
   c.writes.length=0;
   while(reads.length)reads.shift()();
@@ -396,6 +399,7 @@ test("hosted rail measurements and stopped callbacks cannot publish during later
   assert.equal(c.writes.length,afterOff,'retained writes cannot touch the retired board');
   vm.runInContext(source('rail.js',true),c);
   c.window.wbRail.off();while(reads.length)reads.shift()();
+  assert.equal(cancelled.size,2,'each rail retires its own scheduler jobs');
   assert.equal(writes.length,0,'retained setup observes cancellation');
 });
 

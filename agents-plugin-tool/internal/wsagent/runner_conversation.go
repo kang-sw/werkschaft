@@ -12,7 +12,19 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// BeginShutdown stops new processless starts and cancels in-flight
+// non-durable start handshakes. Idempotent and non-blocking: it takes no
+// runner or conversation lock. The daemon calls it before it stops serving
+// HTTP; Close calls it first for runners closed without a daemon.
+func (r *Runner) BeginShutdown() {
+	r.stopping.Store(true) // before cancel: a canceled start always observes stopping
+	if r.cancelStart != nil {
+		r.cancelStart()
+	}
+}
+
 func (r *Runner) Close() {
+	r.BeginShutdown()
 	phase := wsstate.BeginStartupPhase()
 	defer func() {
 		if r.opts.Log != nil {
@@ -173,6 +185,44 @@ func (r *Runner) summaryOwner(replyID string) *conv {
 	return r.summaryOwners[replyID]
 }
 
+// trackResidentChildLocked runs under r.mu before the conversation loop
+// starts. Parent identity is immutable for the lifetime of a reply ID.
+func (r *Runner) trackResidentChildLocked(c *conv) {
+	if r.residentChildren == nil {
+		r.residentChildren = make(map[ParentRef]map[string]*conv)
+	}
+	if c.rec.Parent == nil {
+		return
+	}
+	parent := *c.rec.Parent
+	kids := r.residentChildren[parent]
+	if kids == nil {
+		kids = make(map[string]*conv)
+		r.residentChildren[parent] = kids
+	}
+	kids[c.rec.ReplyID] = c
+}
+
+// removeResidentLocked removes only this incarnation under r.mu. The caller
+// supplies its record so parking can call this while already holding c.mu.
+// Historical childrenIndex edges survive both parking and closure.
+func (r *Runner) removeResidentLocked(c *conv, rec Record) bool {
+	if c == nil || r.convs[rec.ReplyID] != c {
+		return false
+	}
+	delete(r.convs, rec.ReplyID)
+	if rec.Parent != nil {
+		kids := r.residentChildren[*rec.Parent]
+		if kids[rec.ReplyID] == c {
+			delete(kids, rec.ReplyID)
+			if len(kids) == 0 {
+				delete(r.residentChildren, *rec.Parent)
+			}
+		}
+	}
+	return true
+}
+
 // startConv starts serving rec. It writes the registration and the
 // snapshot, and tells the daemon, before it takes r.mu to list the
 // conversation, so no other conversation's Get, List, or act waits on
@@ -184,13 +234,24 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 }
 
 func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding) *conv {
-	return r.startConvWithCursor(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false)
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false, false)
+}
+
+func (r *Runner) startConvWithMigrationHold(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func()) *conv {
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, nil, slotCursor{}, false, false, true)
 }
 
 func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, loaded, initCursor, hasInitCursor, syncSlotOnStart, false)
+}
+
+func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool, migrationHold bool) *conv {
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	if rec.silent != nil {
+		dir = rec.silent.dir
+	}
 	var validatedSlotCursor slotCursor
 	if !hasInitCursor {
 		var repaired bool
@@ -200,6 +261,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		}
 	}
 	c := &conv{
+		silent:       rec.silent,
 		r:            r,
 		id:           rec.ReplyID,
 		dir:          dir,
@@ -214,6 +276,21 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		mailC:        make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
+		// A deletion timeout must wake even a loop still handling another request.
+		worktreeCloseC: make(chan string, 1),
+	}
+	if rec.topLevelInteractiveLead() {
+		c.boardAdmission = make(chan func())
+		if loaded != nil {
+			// Restore only open Leads, before publishing the actor. A
+			// concurrent page admission can never join this recovery pass.
+			c.routerRecovery = c.recoverBoardForwards()
+		}
+	}
+	// Startup rebuilds settlement fences before constructing any actors.
+	// A restored recipient must also hold its first kick and watcher.
+	if migrationHold || r.provisionalMigrationDestination(rec.ReplyID) {
+		c.migrationHold.Store(true)
 	}
 	if rec.Parent != nil {
 		c.tokenUsageParentID = rec.Parent.ReplyID
@@ -243,7 +320,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	// Derived from the record's immutable backend on every load, with no
 	// stored field, and before any profile or config read.
 	refusal := r.admitWorkerRecord(rec)
-	if !rec.Lead && refusal == nil {
+	if rec.silent != nil {
+		c.workerPermissionLevel, c.workerPermissionSource = PermissionReadOnly, "router"
+	} else if !rec.Lead && refusal == nil {
 		if level, source, err := r.currentWorkerPermission(rec); err == nil {
 			c.workerPermissionLevel = level
 			c.workerPermissionSource = source
@@ -251,27 +330,52 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			c.lastErr = appendDiagnostic(c.lastErr, "worker permission selection: "+err.Error())
 		}
 	}
+	c.recoveringBoardSidecar = rec.isBoardSidecar() && (rec.BoardSidecarRequest != "" || rec.TurnOpen ||
+		rec.DurableTurn != nil || slices.ContainsFunc(rec.Queued, queuedBoardSidecarNotice))
+	originalJournal := rec.UnansweredInputs
+	recoveredInputs := c.recoverUnanswered()
+	rec = c.rec
 	stalePendingCompaction := false
-	if loaded != nil && rec.PendingCompaction != nil {
+	if loaded != nil && c.recoveringBoardSidecar &&
+		rec.PendingCompaction != nil && rec.PendingCompaction.Resume {
+		rec.PendingCompaction, c.rec.PendingCompaction = nil, nil
+		stalePendingCompaction = true
+	}
+	if (loaded != nil || originalJournal != nil) && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
-		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
+		bound := rec.matchesUnanswered()
+		c.compactCutResume = bound || durable && pc.Resume && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
-		deadWorkerStage := !c.compactCutResume && !rec.Lead && (durable || (rec.HolderID == "" && (pc.Stage == compactStageQueued || pc.Stage == compactStageRunning)))
-		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || deadWorkerStage {
+		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
+		deadHolderStage := !bound && !durable && rec.HolderID == "" &&
+			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
+		if (!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
-			// PendingCompaction, or a worker holder exited before completing
+			// PendingCompaction, or a holder exited before completing
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true
-			c.rec.PendingCompaction = nil
+			c.compactCutResume = false
+			c.rec.PendingCompaction, c.rec.UnansweredInputs = nil, nil
 		} else {
+			if bound && !durable && rec.HolderID == "" && c.rec.retireMissingCutHolder() {
+				pc = c.rec.PendingCompaction
+				recoveredInputs = true
+			}
 			// Restore a carry-forward compaction handoff before the loop or
 			// any inbox/mail signal can kick. canKick's scan/replay gates
 			// order delivery after holder reconciliation.
 			c.restorePendingCompaction(pc)
 		}
+	} else if loaded == nil && rec.PendingCompaction != nil && rec.PendingCompaction.Origin == migrationCompactionOrigin {
+		// Newly created migrated leads carry a seeded checkpoint so their
+		// first turn renders <ws-restore> with the checkpoint. Only the
+		// migration origin restores here: no other loaded == nil start
+		// (unpark, reopen, take-over) carries a PendingCompaction today, and
+		// one that later does must choose its restore path explicitly.
+		c.restorePendingCompaction(rec.PendingCompaction)
 	}
 	if loaded != nil && (rec.PendingCompaction == nil || stalePendingCompaction) && r.opts.RestoreBundle != nil {
 		// Install the marker before the loop or any inbox/mail signal can
@@ -282,7 +386,11 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
 		c.queueNativeRecoveryRestore()
 	}
-	c.refreshHeld()
+	if !spawnPending && rec.isBoardSidecar() {
+		c.restoreBoardSidecarInbox()
+	} else {
+		c.refreshHeld()
+	}
 	c.live.coverage = c.snapshotCoverage
 	if rec.Lead {
 		c.leadCompactionMode(rec)
@@ -339,64 +447,24 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		c.live.applyQuiet(wslive.Event{Kind: wslive.KindCommands, Commands: seed})
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
-	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
-	c.heldRes, c.holding = rec.HeldTurn, rec.HeldTurn != nil
-	if c.heldRes != nil {
-		c.heldRes.mark = rec.TurnMark
-	}
-	c.steered = slices.Clone(rec.Steered)
-	for i := range c.steered {
-		c.steered[i].Mark = rec.SteerMarks[c.steered[i].Seq]
-	}
-	c.steerSeq, c.steerAnswers = rec.SteerSeq, rec.SteerAnswers
-	if last := rec.LastTurn; last != nil {
-		// Persisted coverage keeps a wait for queued input from taking a
-		// prior settlement. Legacy records retain their zero-count behavior.
-		c.settled, c.settledReport = last.Result, last.ID
-		c.settled.n, c.settled.mark = 1, last.Mark
-		if !rec.TurnOpen && (last.Result.Status == TurnFailed || last.Result.Status == TurnInterrupted) {
-			c.lastErr = last.Result.Error
-		}
-	}
+	c.restoreSendCoverage()
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
 		// whatever its last turn says (interrupted settles a turn left
 		// open with this reason too).
 		c.lastErr = refusal.Error()
 	}
-	c.writeRegistration()
-	// A row a terminal login took while no daemon ran: the loop lets the
-	// session go before it takes anything else (settle), and nothing below
-	// starts for it.
-	foreign := c.isForeign()
-	if !foreign {
-		if stalePendingCompaction {
-			_ = c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		if r.opts.LiveHost != nil {
-			if slot, ok := r.opts.LiveHost.OpenHostedSlot(dir); ok {
-				c.live.setSlot(slot)
-				if live, ok := slot.(wsdashboard.InProcessLiveSlot); ok {
-					live.KeepAliveInProcess()
-				}
-				if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && c.live.observedSeeded {
-					folder.FoldsObserved()
-				}
-			}
-		}
-		if rec.Lead {
-			// Bind after the slot is fixed: summary retries can wake off-loop.
-			c.live.summaryStore().SetWake(c.live.wake)
-		}
-		// A rejoin keeps the recovery file an earlier daemon left until its
-		// replay folds that file's evidence (finishAgyNativeReplay): this
-		// write, and any before then, reaches the live slot alone.
-		c.live.diskHold = rec.HolderID != ""
-		c.live.writeSnapshot()
+	recoveredWork := c.frozenCut() || recoveredInputs && len(rec.Mail) > 0
+	foreign := false
+	if !rec.cloneStaged && rec.silent == nil {
+		c.reserveUnansweredClaims(originalJournal)
+		foreign = c.startRegistration(stalePendingCompaction || recoveredInputs)
 	}
 	if rec.HolderID != "" && !foreign {
 		c.compactInternalTurn = c.r.internalPrompt(rec)
-		if rec.Parent != nil && (rec.TurnOpen || c.compactInternalTurn) {
+		// A frozen task remains open for its parent. The old prompt
+		// already ended. A running command has its own watchdog.
+		if rec.Parent != nil && (rec.TurnOpen || c.compactInternalTurn) && !c.frozenCut() {
 			c.turn = true
 			c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnStart})
 		}
@@ -435,6 +503,18 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	r.trackResidentChildLocked(c)
+	if r.parkedMailFlush[rec.ReplyID] {
+		c.mailDebounce.flush.Store(true)
+		c.signalMail()
+		delete(r.parkedMailFlush, rec.ReplyID)
+	}
+	if migrationHold {
+		if r.migrating == nil {
+			r.migrating = make(map[string]struct{})
+		}
+		r.migrating[rec.ReplyID] = struct{}{}
+	}
 	if r.convGen == nil {
 		r.convGen = map[string]uint64{}
 	}
@@ -452,7 +532,11 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		claimWidth()
 	}
 	r.wg.Add(1)
-	go c.loop()
+	if rec.cloneStaged {
+		go c.awaitClonePublication()
+	} else {
+		go c.loop()
+	}
 	r.mu.Unlock()
 	if staleParkStop != nil {
 		staleParkStop()
@@ -463,7 +547,65 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	if syncSlotOnStart && r.opts.afterUnparkStartupReconcile != nil {
 		r.opts.afterUnparkStartupReconcile(rec.ReplyID)
 	}
-	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !foreign && !c.isMailStopped() {
+	if !rec.cloneStaged && !foreign && rec.silent == nil {
+		c.startMailWatch(rec)
+	}
+	c.mu.Lock()
+	heldExec := c.heldExec
+	c.mu.Unlock()
+	if (len(rec.Queued) > 0 || len(rec.Reports) > 0 || heldExec > 0 || recoveredWork) && !foreign {
+		// Drained input or an exec completion notice an earlier daemon left
+		// in c.inbox: nothing else would send it or wake a held turn before
+		// the next message. A rejoin's replay end sends it instead (kick waits for it).
+		c.signalInbox()
+	}
+	return c
+}
+
+func (c *conv) startRegistration(persistRecovery bool) bool {
+	r, dir := c.r, c.dir
+	rec := c.record()
+	c.writeRegistration()
+	// A row a terminal login took while no daemon ran: the loop lets the
+	// session go before it takes anything else (settle), and nothing below
+	// starts for it.
+	foreign := c.isForeign()
+	if !foreign {
+		if c.recheckSteerClaims {
+			c.retrySteerClaims()
+		}
+		if persistRecovery {
+			c.wmu.Lock()
+			c.persistRecord()
+			c.wmu.Unlock()
+		}
+		if r.opts.LiveHost != nil {
+			if slot, ok := r.opts.LiveHost.OpenHostedSlot(dir); ok {
+				c.live.setSlot(slot)
+				if live, ok := slot.(wsdashboard.InProcessLiveSlot); ok {
+					live.KeepAliveInProcess()
+				}
+				if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && c.live.observedSeeded {
+					folder.FoldsObserved()
+				}
+			}
+		}
+		if rec.Lead {
+			// Bind after the slot is fixed: summary retries can wake off-loop.
+			c.live.summaryStore().SetWake(c.live.wake)
+		}
+		// A rejoin keeps the recovery file an earlier daemon left until its
+		// replay folds that file's evidence (finishAgyNativeReplay): this
+		// write, and any before then, reaches the live slot alone.
+		c.live.diskHold = rec.HolderID != ""
+		c.live.writeSnapshot()
+	}
+	return foreign
+}
+
+func (c *conv) startMailWatch(rec Record) {
+	r := c.r
+	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !c.isMailStopped() {
 		// Mail that waited while no daemon ran is found by the first check.
 		// A spawned child is watched asleep too: mail to its address wakes
 		// it.
@@ -477,16 +619,4 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			c.signalMail()
 		}
 	}
-	c.mu.Lock()
-	heldExec := c.heldExec
-	c.mu.Unlock()
-	if (len(rec.Queued) > 0 || len(rec.Reports) > 0 || heldExec > 0) && !foreign {
-		// Drained input or an exec completion notice an earlier daemon left
-		// in c.inbox: nothing else would send it or wake a held turn before
-		// the next message. A rejoin's replay end sends it instead (kick waits for it).
-		c.signalInbox()
-	}
-	return c
 }
-
-// requestError is an error a route answers with its status.

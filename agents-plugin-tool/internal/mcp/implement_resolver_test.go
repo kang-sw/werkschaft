@@ -20,6 +20,8 @@ import (
 // review_phase full, no fact combination may drop review; lite and off are
 // pinned by TestResolveImplementReviewPhaseGatesAllocation.
 func TestResolveImplementSmallestSafeChangeStillGetsIndependentReview(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		ReviewPhase: "full",
 		Target:      implementTargetInput{Kind: "inline", Label: "tiny edit", ScopeLabel: "tiny edit", ScopeSlug: "tiny-edit"},
@@ -81,6 +83,8 @@ func containsPrefixed(conditions []string, prefix string) bool {
 }
 
 func TestDeriveImplementFullReviewAllocFourLenses(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		facts normalizedImplementFacts
@@ -137,6 +141,8 @@ func TestDeriveImplementFullReviewAllocFourLenses(t *testing.T) {
 }
 
 func TestImplementReviewPartitionsTreatUnknownAsNonSignal(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		facts normalizedImplementFacts
@@ -224,6 +230,8 @@ func TestImplementReviewPartitionsTreatUnknownAsNonSignal(t *testing.T) {
 }
 
 func TestResolveImplementBranchStopOmitsPlannerInstructions(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "feature"},
 		Facts: implementFactsInput{
@@ -248,6 +256,8 @@ func TestResolveImplementBranchStopOmitsPlannerInstructions(t *testing.T) {
 }
 
 func TestResolveImplementBranchRenameDefaultsToAllowedWhenUnset(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "feature"},
 		Facts: implementFactsInput{
@@ -267,6 +277,8 @@ func TestResolveImplementBranchRenameDefaultsToAllowedWhenUnset(t *testing.T) {
 }
 
 func TestResolveImplementAheadOfMergeRootBlocksRenameRegardlessOfAllowRename(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 2", ScopeSlug: "new", TicketStem: "260900-feat-new-thing"},
 		Facts: implementFactsInput{
@@ -299,6 +311,8 @@ func TestResolveImplementAheadOfMergeRootBlocksRenameRegardlessOfAllowRename(t *
 }
 
 func TestObserveImplementBranchFailsClosedWhenAheadStateCannotBeVerified(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "checkout", "-b", "impl/missing-root/owner")
@@ -308,6 +322,8 @@ func TestObserveImplementBranchFailsClosedWhenAheadStateCannotBeVerified(t *test
 }
 
 func TestObserveImplementBranchVouchedTargetAheadFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, output string
 		err          error
@@ -344,6 +360,8 @@ func TestObserveImplementBranchVouchedTargetAheadFailsClosed(t *testing.T) {
 }
 
 func TestObserveImplementBranchIgnoresShadowingTags(t *testing.T) {
+	t.Parallel()
+
 	for _, shadow := range []string{"target", "merge root", "current"} {
 		t.Run(shadow, func(t *testing.T) {
 			root := t.TempDir()
@@ -387,6 +405,8 @@ func TestObserveImplementBranchIgnoresShadowingTags(t *testing.T) {
 }
 
 func TestResolveImplementNoAheadOfMergeRootAllowsRename(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 2", ScopeSlug: "new"},
 		Facts: implementFactsInput{
@@ -407,6 +427,8 @@ func TestResolveImplementNoAheadOfMergeRootAllowsRename(t *testing.T) {
 }
 
 func TestResolveImplementSameScopeContinuesRegardlessOfAheadOfMergeRoot(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "old"},
 		Facts: implementFactsInput{
@@ -427,6 +449,8 @@ func TestResolveImplementSameScopeContinuesRegardlessOfAheadOfMergeRoot(t *testi
 }
 
 func TestResolveImplementAheadOfMergeRootInertOnCreatePath(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "new"},
 		Facts: implementFactsInput{
@@ -444,6 +468,8 @@ func TestResolveImplementAheadOfMergeRootInertOnCreatePath(t *testing.T) {
 }
 
 func TestResolveImplementCreatePathLeftoverBranch(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 2", ScopeSlug: "next", TicketStem: "260900-feat-next-phase"},
 		Facts: implementFactsInput{
@@ -499,6 +525,8 @@ func TestResolveImplementCreatePathLeftoverBranch(t *testing.T) {
 // no unique commits is observed as a recreate-eligible remnant, and the same
 // branch with a unique commit is observed as an un-landed collision.
 func TestObserveImplementBranchMeasuresLeftoverTargetAheadState(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name           string
 		aheadCommit    bool
@@ -543,6 +571,8 @@ func TestObserveImplementBranchMeasuresLeftoverTargetAheadState(t *testing.T) {
 }
 
 func TestResolveImplementMergeConfirmDefaultsToAskWhenUnset(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "feature"},
 		Facts: implementFactsInput{
@@ -562,6 +592,8 @@ func TestResolveImplementMergeConfirmDefaultsToAskWhenUnset(t *testing.T) {
 }
 
 func TestResolveImplementMergeConfirmSkipHonored(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "feature"},
 		Facts: implementFactsInput{
@@ -584,6 +616,8 @@ func TestResolveImplementMergeConfirmSkipHonored(t *testing.T) {
 }
 
 func TestResolveImplementMergeConfirmNonSkipStillAsks(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 1", ScopeSlug: "feature"},
 		Facts: implementFactsInput{
@@ -606,6 +640,8 @@ func TestResolveImplementMergeConfirmNonSkipStillAsks(t *testing.T) {
 }
 
 func TestResolveImplementMergeTargetPolicyIgnoredOutsideImplementBranchWarns(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "inline", Label: "tiny edit", ScopeLabel: "tiny edit", ScopeSlug: "tiny-edit"},
 		Facts: implementFactsInput{
@@ -645,6 +681,8 @@ func TestResolveImplementMergeTargetPolicyIgnoredOutsideImplementBranchWarns(t *
 // test drives the recreate disjunct end-to-end rather than asserting on
 // deriveImplementBranchPlan directly.
 func TestResolveImplementMergeTargetPolicyIgnoredOnRecreateWarns(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", Label: "feature", ScopeLabel: "Phase 2", ScopeSlug: "next", TicketStem: "260900-feat-next-phase"},
 		Facts: implementFactsInput{
@@ -675,6 +713,8 @@ func TestResolveImplementMergeTargetPolicyIgnoredOnRecreateWarns(t *testing.T) {
 }
 
 func TestResolveImplementMergeTargetPolicyHonoredOnImplementBranchNoWarning(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "inline", Label: "tiny edit", ScopeLabel: "tiny edit", ScopeSlug: "tiny-edit"},
 		Facts: implementFactsInput{
@@ -705,6 +745,8 @@ func TestResolveImplementMergeTargetPolicyHonoredOnImplementBranchNoWarning(t *t
 }
 
 func TestResolveImplementBranchPlanRules(t *testing.T) {
+	t.Parallel()
+
 	base := normalizedImplementFacts{ScopeSlug: "target", MergeTargetPolicy: "feature/base", AllowRename: "no"}
 	cases := []struct {
 		name             string
@@ -822,6 +864,8 @@ func TestResolveImplementBranchPlanRules(t *testing.T) {
 }
 
 func TestResolveImplementMergeRootEncoding(t *testing.T) {
+	t.Parallel()
+
 	t.Run("fresh create on non-main current branch encodes merge root", func(t *testing.T) {
 		n := normalizedImplementFacts{ScopeSlug: "target"}
 		obs := implementBranchObservation{CurrentBranch: "ws-dashboard-dev", StartCommit: "abc123"}
@@ -888,6 +932,8 @@ func TestResolveImplementMergeRootEncoding(t *testing.T) {
 }
 
 func TestDeriveImplementBranchPlanMergeConfirmPassthrough(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name  string
 		facts normalizedImplementFacts
@@ -925,6 +971,8 @@ func TestDeriveImplementBranchPlanMergeConfirmPassthrough(t *testing.T) {
 }
 
 func TestResolveImplementDocSkipAndWarnings(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{
 			Kind:       "inline",
@@ -997,6 +1045,8 @@ func ticketPhaseInput(ticketStem, scopeLabel string) implementInput {
 // same impl-branch stem, so the second phase's observation of the first
 // phase's branch resolves to "continue" rather than "stop" or "rename".
 func TestResolveImplementSameTicketStemAcrossPhasesContinues(t *testing.T) {
+	t.Parallel()
+
 	const stem = "260900-feat-x"
 
 	phase1 := ticketPhaseInput(stem, "Phase 1")
@@ -1019,6 +1069,8 @@ func TestResolveImplementSameTicketStemAcrossPhasesContinues(t *testing.T) {
 }
 
 func TestResolveImplementExactStaleTargetStopsForReacquire(t *testing.T) {
+	t.Parallel()
+
 	const stem = "261115-feat-ws-permission-profile"
 	input := ticketPhaseInput(stem, "Phase 2")
 	first := resolveImplement(input, factsFromTicket(input), implementBranchObservation{CurrentBranch: "develop", StartCommit: "abc123"})
@@ -1049,6 +1101,8 @@ func TestResolveImplementExactStaleTargetStopsForReacquire(t *testing.T) {
 // already carries another ticket's unmerged work, even though both branches
 // share the derivation mechanism.
 func TestResolveImplementDifferentTicketStemStillStops(t *testing.T) {
+	t.Parallel()
+
 	phase1 := ticketPhaseInput("260900-feat-x", "Phase 1")
 	result1 := resolveImplement(phase1, factsFromTicket(phase1), implementBranchObservation{CurrentBranch: "feature/base", StartCommit: "abc123"})
 	if result1.Verdict.BranchPlan.Action != "create" {
@@ -1070,6 +1124,8 @@ func TestResolveImplementDifferentTicketStemStillStops(t *testing.T) {
 // target.scope_slug, not just the empty-scope_slug fallback: the derived
 // word-key wins and a warning explains the override.
 func TestNormalizeImplementFactsTicketStemOverridesCallerScopeSlug(t *testing.T) {
+	t.Parallel()
+
 	input := implementInput{
 		Target: implementTargetInput{Kind: "ticket", TicketStem: "x", ScopeSlug: "caller-supplied"},
 	}
@@ -1090,6 +1146,8 @@ func TestNormalizeImplementFactsTicketStemOverridesCallerScopeSlug(t *testing.T)
 // ticket_stem) keep the existing slugifyImplementScope label-derived path,
 // both when scope_slug is caller-supplied and when it is missing.
 func TestNormalizeImplementFactsInlineUnaffected(t *testing.T) {
+	t.Parallel()
+
 	t.Run("caller-supplied scope_slug is preserved", func(t *testing.T) {
 		input := implementInput{
 			Target: implementTargetInput{Kind: "inline", Label: "tiny edit", ScopeLabel: "tiny edit", ScopeSlug: "tiny-edit"},
@@ -1125,6 +1183,8 @@ func TestNormalizeImplementFactsInlineUnaffected(t *testing.T) {
 // policy.review.override of single or partitioned wins under every value and
 // installs the two-round review todo, while auto follows the knob.
 func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
+	t.Parallel()
+
 	riskyFacts := func() implementFactsInput {
 		return implementFactsInput{
 			Scope: implementScopeFactsInput{
@@ -1209,9 +1269,11 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 				t.Fatalf("conditions missing %s: %v", tc.wantCondition, result.Conditions)
 			}
 			todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
-				BranchPlan:  result.Verdict.BranchPlan,
-				ReviewAlloc: result.Verdict.ReviewAlloc,
-				NeedReview:  result.Verdict.NeedReview,
+				BranchPlan:     result.Verdict.BranchPlan,
+				ReviewAlloc:    result.Verdict.ReviewAlloc,
+				ReviewPhase:    result.Verdict.ReviewPhase,
+				ReviewOverride: result.Verdict.ReviewOverride,
+				NeedReview:     result.Verdict.NeedReview,
 			})
 			var review *todoItem
 			final := ""
@@ -1244,6 +1306,10 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			if review.Instruction != nil {
 				instruction = *review.Instruction
 			}
+			wantQuery := strings.Contains(tc.wantCondition, "=full") && (tc.override == "" || tc.override == "auto")
+			if strings.Contains(instruction, "review-scope") != wantQuery {
+				t.Fatalf("review query eligibility = %v, want %v: %s", !wantQuery, wantQuery, instruction)
+			}
 			if tc.wantAlloc == "lite" {
 				if review.Title != "Review (lite)" || !strings.Contains(instruction, "Run `code-review-lite`") || strings.Contains(instruction, "two rounds") {
 					t.Fatalf("lite review todo = %q: %q", review.Title, instruction)
@@ -1255,7 +1321,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			}
 			// Every non-lite allocation, an override under knob lite included,
 			// installs the two-round protocol.
-			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || strings.Contains(instruction, "code-review-lite") {
+			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || (!wantQuery && strings.Contains(instruction, "code-review-lite")) {
 				t.Fatalf("two-round review todo = %q: %q", review.Title, instruction)
 			}
 		})
@@ -1263,6 +1329,8 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 }
 
 func TestRenderImplementRawKeepsExceptionsAndStructuredDetails(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, action, next string
 		wantNext           bool
@@ -1304,6 +1372,8 @@ func TestRenderImplementRawKeepsExceptionsAndStructuredDetails(t *testing.T) {
 // A lead vouch for an occupied target from the base must allow a safe checkout,
 // while wrong branch/ticket vouches must retain the original stop.
 func TestResolveImplementBaseBranchIdentityVouch(t *testing.T) {
+	t.Parallel()
+
 	const stem = "260101-feat-vouched-target"
 	target := implTicketBranch("develop", stem)
 	input := implementInput{Target: implementTargetInput{Kind: "ticket", TicketStem: stem}}

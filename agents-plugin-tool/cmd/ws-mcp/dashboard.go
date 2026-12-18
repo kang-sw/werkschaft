@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -30,24 +31,31 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+type dashboardServeHooks struct {
+	admission    func() bool
+	onProgress   func(string)
+	desktopStart bool
+}
+
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
 // The launcher's `daemon-start` starts it detached through wsdashboard.Ensure;
 // running it by hand is for diagnosis and, with WS_MCP_DASHBOARD_DEV_SOURCE
 // set, for editing the page assets live.
 func dashboardCommand(args []string) {
-	if code := dashboardServeCommand(args, nil); code != 0 {
+	if code := dashboardServeCommand(args, dashboardServeHooks{}); code != 0 {
 		os.Exit(code)
 	}
 }
 
-// admission runs at the same pre-lock boundary as detached desktop preflight.
-func dashboardServeCommand(args []string, admission func() bool) int {
+// hooks.admission runs at the same pre-lock boundary as detached desktop preflight.
+func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
@@ -119,6 +127,8 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	}
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
+	rationaleCache, closeRationaleCache := newDaemonRationaleCache(logw)
+	defer closeRationaleCache()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	// Keep records unbound pre-lock; StartDaemon owns BindSessions, background
 	// legacy import, and Close under dashboard.lock via DaemonOptions.SessionKeys.
@@ -270,7 +280,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 			}
 		}
 	}
-	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	piRuntime, stopPiProbe := wspiruntime.NewDaemonManager(wspiruntime.SystemOptions())
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
@@ -290,6 +300,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
 		Backends:            poolBackends,
+		OnTokenUsage:        callHarnessTokenUsage,
 		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
 		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
 		ScratchRoot:         companionScratchRoot(dir, logw),
@@ -311,7 +322,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -358,35 +369,54 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	if packageErr != nil {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
-	if (admission != nil && !admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
+	if (hooks.admission != nil && !hooks.admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
+		stopPiProbe()
 		_ = records.Close()
 		closePool()
 		closeTracker()
 		return 0
 	}
+	splash := wssplash.Launch(wssplash.LaunchOptions{
+		Executable: exe,
+		Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
+	})
+	if splash != nil {
+		defer splash.Close()
+	}
+	reportStage := func(stage string) {
+		if splash != nil {
+			splash.Report(stage)
+		}
+		if hooks.onProgress != nil {
+			hooks.onProgress(stage)
+		}
+	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-		Dir:            dir,
-		Port:           *port,
-		LAN:            *lan,
-		Version:        version,
-		StartIntent:    intent,
-		BelowFloor:     *belowFloor,
-		BuildTime:      *buildTime,
-		ContentHash:    contentHash,
-		Executable:     exe,
-		ExecutableInfo: exeInfo,
-		LockWait:       *lockWait,
-		Log:            logw,
-		LogUnderLock:   logw.begin,
-		Proxy:          host,
-		Pprof:          wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Dir:               dir,
+		Port:              *port,
+		LAN:               *lan,
+		Version:           version,
+		StartIntent:       intent,
+		BelowFloor:        *belowFloor,
+		BuildTime:         *buildTime,
+		ContentHash:       contentHash,
+		Executable:        exe,
+		ExecutableInfo:    exeInfo,
+		LockWait:          *lockWait,
+		Log:               logw,
+		LogUnderLock:      logw.begin,
+		OnStartupProgress: reportStage,
+		Proxy:             host,
+		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
 		SessionKeys:    records,
 		Config:         settings,
+		// Warmed after a post-boot delay, then closed by the daemon.
+		RationaleCache: rationaleCache,
 		Worktrees:      sessions,
 		MailWake:       wswake.Mailbox,
 		// Best-effort badge data: reads an existing do-state.db only and
@@ -447,6 +477,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
+		SessionMigration:     agents,
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnSessionGC: func(ctx context.Context, now time.Time, retention time.Duration, check wsdashboard.SessionGCCheck) error {
@@ -512,6 +543,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 			})
 			// Terminate cached ephemeral processes and prune temp dirs before
 			// releasing the singleton lock.
+			run(stopPiProbe)
 			run(closePool)
 			run(companion.Close)
 			wg.Wait()
@@ -524,6 +556,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		},
 	})
 	if err != nil {
+		stopPiProbe()
 		closeDoStates()
 		_ = remoteBridge.close()
 		_ = remoteMail.close()
@@ -536,10 +569,26 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		return 3
 	}
 	if err != nil {
+		splash.Close()
 		closePool()
 		closeTracker()
 		fatal("dashboard", err)
 	}
+	reportStage(wssplash.StageIndex)
+	postStartDone := make(chan struct{})
+	stopReadyBarrier := startStartupReadyBarrier(
+		daemon.InitialRefreshDone(),
+		postStartDone,
+		daemon.Done(),
+		func() {
+			completeStartupReady(reportStage, splash, wssplash.DefaultReadyDrainTimeout)
+		},
+		func() {
+			splash.Close()
+		},
+	)
+	defer stopReadyBarrier()
+	agents.SetUserRouter(ephemeralPool, daemon.RouterChanged)
 	bindArchiveRunner(agents, daemon, dir)
 	hashPhase.Log(logw, "dashboard", "executableHash")
 	// Open the store now, so the start's import of the legacy files (and a
@@ -692,6 +741,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	}
 	stopTrackers.set(stopAllTrackers)
 	totalPhase.Log(logw, "dashboard", "dashboardCommand_total")
+	close(postStartDone)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	select {
@@ -820,15 +870,16 @@ func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wak
 }
 
 func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {
+	// List and Get already return detached snapshots, including token counts.
 	var usage *wsdashboard.EphemeralCallUsage
 	if c.Usage != nil {
-		u := wsdashboard.EphemeralCallUsage{
-			Input:      c.Usage.Input,
-			Output:     c.Usage.Output,
-			CacheRead:  c.Usage.CacheRead,
-			CacheWrite: c.Usage.CacheWrite,
-		}
+		u := wsdashboard.EphemeralCallUsage(*c.Usage)
 		usage = &u
+	}
+	var fold *wsdashboard.EphemeralFoldDiagnostics
+	if c.Fold != nil {
+		f := wsdashboard.EphemeralFoldDiagnostics(*c.Fold)
+		fold = &f
 	}
 	return wsdashboard.EphemeralCallSummary{
 		ID:        c.ID,
@@ -845,6 +896,7 @@ func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.Ephemeral
 		StartedAt: c.StartedAt,
 		EndedAt:   c.EndedAt,
 		Usage:     usage,
+		Fold:      fold,
 		ErrorCode: c.ErrorCode,
 		Flags: wsdashboard.EphemeralCallFlags{
 			Redacted:  c.Flags.Redacted,
@@ -1002,7 +1054,12 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 		OnExit:       onExit,
 		AuditChannel: true,
 	})
-	opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
+	if opts.PrepareLaunch == nil {
+		opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
+		if opts.PrepareShardLaunch == nil {
+			opts.PrepareShardLaunch = dashboardShardLaunch(opts.PrepareLaunch)
+		}
+	}
 	coreManager, err := wsholdergo.NewManager(opts)
 	if err != nil {
 		panic(err)

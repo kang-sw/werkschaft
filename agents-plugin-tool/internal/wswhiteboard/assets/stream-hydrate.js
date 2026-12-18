@@ -1,4 +1,4 @@
-// Resumable history admission and topic hydration, inside the stream IIFE.
+// Resumable history admission, topic hydration, and palette seeks, inside the stream IIFE.
   // Exhaustion removes the shell while its last admitted row may await height.
   // Fold/merge removals still cancel the operation.
   function historyOpLive(h, op) {
@@ -12,52 +12,237 @@
     return false;
   }
   function continueHistoryFill(items) {
-    var epoch = historyEpoch, pending = items;
+    // An owner watchdog must never pull automatic work into a hidden task.
+    var automatic = items.filter(function (item) { return !ownerLoad(item.op); });
+    if (automatic.length) scheduleSlice(function () { progressBatch(automatic); }, { label: 'wb-history:fill-loaded' });
+    var epoch = historyEpoch, pending = items.filter(function (item) { return ownerLoad(item.op); });
+    if (!pending.length) return;
     function run() {
       if (!pending || epoch !== historyEpoch) return;
       var list = pending; pending = null;
       progressBatch(list);
     }
-    if (items.some(function (item) { return item.op.drainWhilePaused; })) {
-      // Race the visible slice against the existing owner-input watchdog.
-      // Only one wins; a parked frame cannot strand an explicit navigation.
-      if (pagePaused()) { Promise.resolve().then(run); return; }
-      var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
-      window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
-    } else scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+    // Race the visible slice against the existing owner-input watchdog.
+    // Only one wins; a parked frame cannot strand an explicit navigation.
+    if (pagePaused()) { Promise.resolve().then(run); return; }
+    var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+    window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
+  }
+  function readFillRows(h, live, rows, resumeFolds, staged) {
+    var kids = Array.from(live.children), heights = new Map(), lower = 0;
+    // A slow closed probe can consume a whole frame. Keep just this fill's
+    // lower bounds across yields so even a long plain tail makes progress.
+    var bounds = h._wbFillBounds || new WeakMap();
+    h._wbFillBounds = null;
+    for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
+      var row = kids[j];
+      if (row.matches('.history-gap')) break;
+      if (isSpacer(row)) { lower += spState(row).h; continue; }
+      if (!row.matches('.timeline-row')) continue;
+      var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
+      var exact = !k || foldFresh(c, k);
+      var height, prior = bounds.get(row);
+      if (k && exact) height = c.h;
+      else if (foldFresh(prior, k)) {
+        height = prior.h;
+        if (k && !staged) resumeFolds = true;
+      } else {
+        // Finish interrupted disclosures before probing another closed
+        // tail. Otherwise a slow discovery pass can starve expansion.
+        if (resumeFolds || !beginMeasure()) break;
+        height = readyHeight(row);
+        if (height !== null) bounds.set(row, { k: k, e: foldEpoch, h: height });
+      }
+      if (exact || height === null) heights.set(row, height);
+      else {
+        if (rows.length >= MEASURE_BUDGET) break;
+        rows.push({ row: row, heights: heights });
+      }
+      if (height === null) break;
+      lower += height;
+    }
+    return { h: h, kids: kids, heights: heights, bounds: bounds, resumeFolds: resumeFolds, lower: lower, edge: kids[j] };
+  }
+  function clearPlaceholder(h, inKeep, keepReserved) {
+    if (!h) return;
+    var live = h.querySelector && h.querySelector('.history-live');
+    var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
+    var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
+    if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
+    function capture() {
+      if (inKeep || !hadReserved || h.isConnected === false) return null;
+      var topic = h.closest && h.closest('section.topic');
+      var seen = kit.seen && kit.seen(topic || h, '0px');
+      return (seen ? seen.visible : topicVisible(h)) ? kit.keep(h) : null;
+    }
+    function remove() {
+      if (ph) {
+        if (ph.remove) ph.remove();
+        else if (ph.parentNode) ph.parentNode.removeChild(ph);
+      }
+      if (live && hadReserved && !keepReserved) {
+        if (live.style) live.style.minHeight = '';
+        if (live.removeAttribute) live.removeAttribute('data-wb-reserved-h');
+      }
+      if (h.removeAttribute) h.removeAttribute('data-loading');
+    }
+    var rec = rollingHosts.get(h);
+    if (rec) rec.clear = null;
+    if (!inKeep && rec && rec.deferred && h.isConnected !== false) {
+      // The range continuation runs after insertion. Capture on the next
+      // clean pass and close the board batch in that pass's write.
+      var job = rec.clear = { owner: h._wbRollingOwner, key: 'placeholder' };
+      window.wsReadPhase(function () {
+        if (rec.clear !== job || h.isConnected === false) return;
+        var kept = rec.placeholderKeep = rec.skipped ? null : capture();
+        window.wsWritePhase(function () {
+          rec.placeholderKeep = null;
+          if (rec.clear !== job || h.isConnected === false) {
+            if (kept) kept.end();
+            return;
+          }
+          rec.clear = null;
+          remove();
+          if (!kept) return;
+          var board = window.WsBoardScroll;
+          if (!kept.measure || board && board.owns(kept.scroller)) { kept.apply(); return; }
+          // Standalone keeps also measure the resulting reading offset.
+          rec.placeholderKeep = kept;
+          window.wsReadPhase(function () {
+            if (rollingHosts.get(h) !== rec) return;
+            rec.placeholderKeep = null;
+            var write = kept.measure();
+            if (write) window.wsWritePhase(write, job);
+          }, job);
+        }, job);
+      }, job);
+      return;
+    }
+    var kept = capture();
+    remove();
+    if (kept) kept.apply();
+  }
+  function dropFillProbe(rec) {
+    if (!rec.probe) return;
+    rec.probe.box.remove();
+    fillProbes.delete(rec.probe.box);
+    rec.probe = null;
+  }
+  // Only an uncovered, loadable gap needs a folded row's expanded height.
+  // Measure inert copies outside the board so live disclosures never open,
+  // even across a frame boundary or when a topic collapses mid-probe.
+  function stageFillProbe(h, rec, rows, width) {
+    var box = document.createElement('div');
+    box.className = 'history-live';
+    box.inert = true;
+    box.style.cssText = 'position:fixed;top:0;left:0;height:0;overflow:hidden;visibility:hidden;contain:strict;width:' + width + 'px';
+    // Cloning directly into the live document can fetch even before
+    // append. Strip resource owners in the template's inert document.
+    var inert = document.createElement('template').content.ownerDocument;
+    rows.forEach(function (item) {
+      var copy = inert.importNode(item.row, true);
+      copy.querySelectorAll('iframe, frame, object, embed, .doc-frame').forEach(function (n) {
+        var stand = inert.createElement('div');
+        stand.style.height = n.style.height;
+        n.replaceWith(stand);
+      });
+      copy.querySelectorAll('script, style, link, source, track, image, use').forEach(function (n) { n.remove(); });
+      copy.querySelectorAll('*').forEach(function (n) {
+        ['id', 'src', 'srcset', 'poster', 'background', 'data-srcdoc', 'data-mockup-src'].forEach(function (a) {
+          if (n.hasAttribute(a)) n.removeAttribute(a);
+        });
+        if (/url\s*\(/i.test(n.getAttribute('style'))) n.removeAttribute('style');
+      });
+      copy.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasureCopy = true; f.open = true; });
+      box.appendChild(copy);
+    });
+    fillProbes.add(box);
+    document.body.appendChild(box);
+    rec.probe = { box: box, rows: rows, epoch: foldEpoch, width: width };
+    resume(h);
+  }
+  function readRollingFill(h, live, rec) {
+    var frame = document.timeline && document.timeline.currentTime;
+    if (frame != null && frame !== measureFrame) { measureStart = null; measureSpent = 0; }
+    var rows = [], probe = rec.probe, width = h._wbLiveW, waiting = null;
+    if (probe && probe.epoch === foldEpoch && probe.width === width) {
+      for (var i = 0; i < probe.rows.length && beginMeasure(); i++) {
+        var item = probe.rows[i], row = item.row;
+        if (row.parentElement !== live || item.key !== foldKey(row)) continue;
+        var height = readyHeight(probe.box.children[i]);
+        if (height === null) { waiting = row; break; }
+        row._wbFullH = { k: item.key, h: height, e: foldEpoch };
+      }
+    }
+    var plan = readFillRows(h, live, rows, false, true);
+    var gap = plan.edge && plan.edge.matches('.history-gap') && plan.edge;
+    var expand = !waiting && rows.length && plan.lower < WINDOW_PX &&
+      (rows.length === MEASURE_BUDGET || gap && !(lazy(gap) && bounded() && h._wbRangeAuto));
+    if (probe || expand) {
+      if (expand) {
+        if (!width) width = h._wbLiveW = live.getBoundingClientRect().width;
+        rows.forEach(function (item) { item.key = item.row._wbFoldKey; });
+        h._wbFillBounds = plan.bounds;
+      }
+      window.wsWritePhase(function () {
+        dropFillProbe(rec);
+        if (expand && rollingHosts.get(h) === rec && h.isConnected !== false && h._wbHistoryFilling &&
+            !h._wbHistoryPending.length && !pagePaused()) stageFillProbe(h, rec, rows, width);
+      }, { owner: h._wbRollingOwner, key: 'fold-probe' });
+      if (expand) return;
+    }
+    // A sufficient closed lower bound already covers the window. A complete
+    // tail or an already admitted bounded page has nothing more to request.
+    rows.forEach(function (item) { plan.heights.set(item.row, plan.bounds.get(item.row).h); });
+    if (waiting) plan.heights.set(waiting, null);
+    plan.epoch = foldEpoch;
+    rec.plan = plan;
+    if (!resumeHistories.has(h)) window.wsWritePhase(function () {
+      if (rollingHosts.get(h) === rec && h.isConnected !== false && h._wbHistoryFilling) resume(h);
+    }, { owner: h._wbRollingOwner, key: 'fill-resume' });
   }
   function fillBatch(list) {
-    var plans = [], rows = [], items = [];
+    var plans = [], rows = [], items = [], resumeFolds = false;
     // Closed heights are lower bounds: the expanded cut cannot lie above
     // the last row discovered here. Cache hits need no disclosure writes.
     (list || []).forEach(function (h) {
-      var live = h.querySelector('.history-live');
-      if (!live || h._wbHistoryPending.length) return;
-      if (!autoHistory()) return;
+      var rec = rollingHosts.get(h), plan, live;
+      if (h._wbHistoryPending.length || !autoHistory()) {
+        if (rec) rec.plan = null;
+        return;
+      }
+      if (rec && rec.deferred) {
+        plan = rec.plan;
+        rec.plan = null;
+        if (!plan) return;
+        live = h.querySelector('.history-live');
+        if (plan.epoch !== foldEpoch || !live || live.children.length !== plan.kids.length ||
+            plan.kids.some(function (n, i) { return n !== live.children[i]; })) {
+          resume(h);
+          return;
+        }
+        plans.push(plan);
+        return;
+      }
+      if (!measureAvailable()) { h._wbHistoryFilling = true; resume(h); return; }
+      live = h.querySelector('.history-live');
+      if (!live) return;
       if (!topicVisible(h, initialSnap)) {
         h._wbHistoryFilling = true;
         fillLater(h);
         return;
       }
-      var kids = Array.from(live.children), heights = new Map(), lower = 0;
-      for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
-        var row = kids[j];
-        if (row.matches('.history-gap')) break;
-        if (!row.matches('.timeline-row')) continue;
-        var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
-        var exact = !k || foldFresh(c, k);
-        var height = k && exact ? c.h : readyHeight(row);
-        if (exact || height === null) heights.set(row, height);
-        else rows.push({ row: row, heights: heights });
-        if (height === null) break;
-        lower += height;
-      }
-      plans.push({ h: h, kids: kids, heights: heights });
+      plan = readFillRows(h, live, rows, resumeFolds);
+      resumeFolds = plan.resumeFolds;
+      plans.push(plan);
     });
-    var grant = measureGrant(rows.length, false), chosen = rows.slice(0, grant);
-    var measured = foldOpen(chosen.map(function (item) { return item.row; }));
+    var measured = [];
     try {
-      chosen.forEach(function (item) { item.heights.set(item.row, fullHeight(item.row)); });
+      foldOpen(rows.map(function (item) { return item.row; }), measured, false);
+      for (var i = 0; i < rows.length && beginMeasure(); i++) {
+        var item = rows[i];
+        item.heights.set(item.row, fullHeight(item.row));
+      }
     } finally { foldShut(measured); }
     plans.forEach(function (plan) {
       var h = plan.h, kids = plan.kids, heights = plan.heights, acc = 0;
@@ -73,8 +258,13 @@
           items.push({ h: h, op: op });
           return;
         }
-        if (n.matches('.timeline-row')) {
+        // Rolled rows still cover their measured part of the bottom window.
+        if (isSpacer(n)) {
+          acc += spState(n).h;
+          if (acc >= WINDOW_PX) break;
+        } else if (n.matches('.timeline-row')) {
           if (!heights.has(n)) {
+            h._wbFillBounds = plan.bounds;
             h._wbHistoryFilling = true;
             resume(h);
             return;
@@ -147,11 +337,11 @@
       }
       while (index < rows.length && work.left > 0) {
         var row = rows[index++];
-        rangeOwner.set(row, gap); staging.appendChild(row); work.left--;
+        ownRangeRow(row, gap); staging.appendChild(row); work.left--;
       }
       if (index < rows.length) return false;
       var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-      var kept = h.isConnected !== false && [older, newer].some(function (n) { return n && rangeOwner.get(n) === gap; }) ? kit.keep(h) : null;
+      var kept = h.isConnected !== false && [older, newer].some(function (n) { return ownsRangeRow(gap, n); }) ? kit.keep(h) : null;
       if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
       if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
       held.appendChild(staging);
@@ -280,6 +470,13 @@
       if (job.onDone) job.onDone(0, true);
       return true;
     }
+    // A superseded palette seek stops between slices. Parts already filled
+    // are complete, so they still get their activation.
+    if (job.current && !job.current()) {
+      if (job.work && job.work.filled) histories(job.root).forEach(admitted);
+      if (job.onDone) job.onDone(job.work && job.work.filled || 0, true);
+      return true;
+    }
     if (!job.work) {
       job.work = [];
       hydrateOne(job.root, job.topic, job.getDetachedRoots, job.work);
@@ -307,7 +504,7 @@
     if (opt && opt.immediate) return new Promise(function (resolve) {
       var index = 0, job = null;
       function run() {
-        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch,
+        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch, current: opt.current,
           onDone: function (n, cancelled) { total += n; if (onEachDone) onEachDone(list[index], n, cancelled); } };
         var jank = window.WsJank, tok = jank ? jank.begin('slice', { op: 'wb-history:hydrate', site: 'owner' }, true) : null, done;
         try { done = advanceHydrate(job); } finally { if (tok) jank.end(tok); }
@@ -336,3 +533,108 @@
     });
   }
   function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
+  /* seekPalette lands one board search hit inside its mounted topic section
+     and resolves the landed element, or null when the target is unavailable
+     or the pick went stale. Order: what the page already holds, an optional
+     resolveAnchor lookup for a missing draft target, one bounded
+     page cut into the lazy gap holding row.entry (seekRange), then, only for
+     a historical target (anchored by an entry, or row.settled) an explicit
+     click still cannot mount, the owning topic's whole history; a lazy panel
+     body takes one entry= read. options.current and options.signal are asked
+     before every install, so a superseded seek writes nothing. The caller
+     owns mounting, pinning and unfolding the topic, focus, and the
+     unavailable notice. */
+  var seeks = new Set();
+  function seekProtected(row) {
+    var held = false;
+    seeks.forEach(function (s) { if (s.row === row) held = true; });
+    return held;
+  }
+  // Protect exactly the target's row from rolling eviction (null releases).
+  function seekHold(seek, node) {
+    var last = seek.row, row = seek.row = node ? rowOf(node) : null;
+    if (last !== row) [last, row].forEach(function (r) {
+      var h = historyHostOf(r), rec = h && rollingHosts.get(h);
+      if (rec) { rec.touched.add(r); queueRolling(h, { lease: true }); }
+    });
+  }
+  // Ids to try, best first. A panel hit names pN, which a newer version may
+  // have taken since the search; its entry is the version the search saw.
+  function seekIds(row) {
+    var kind = row && row.kind, item = kind === 'board-item' || kind === 'board-answer';
+    return (item ? ['item-' + row.id, 'check-' + row.id] : kind === 'board-panel' ? [row.panel, row.entry] : kind === 'board-entry' ? [row.entry] : []).filter(valid);
+  }
+  function seekPanel(node) { return node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.closest('.entry-panel'); }
+  function seekLazyBody(node) {
+    var panel = seekPanel(node);
+    return panel && Array.from(panel.children).find(function (n) { return n.matches('.entry-body[data-lazy]'); }) || null;
+  }
+  function seekLand(node) {
+    var panel = seekPanel(node);
+    if (panel && !isPanelOpen(panel) && seekLazyBody(node)) panel._wbSeekOpen = true;
+    if (panel && panel !== node && !node.matches('.wb-entry.panel')) {
+      setPanelOpen(panel, true);
+      if (panelState) panelState.opened(panel);
+    }
+    return landTarget(node);
+  }
+  function seekPalette(owner, row, options) {
+    options = options || {};
+    var epoch = historyEpoch, signal = options.signal, seek = { row: null }, waited = false;
+    var ids = seekIds(row), at;
+    function live() {
+      return epoch === historyEpoch && !(signal && signal.aborted) && (!options.current || !!options.current()) && !!owner && owner.isConnected !== false;
+    }
+    function locate() {
+      var node = null;
+      ids.some(function (id) { return node = materialize(owner, id, null, { quiet: true }); });
+      if (node) seekHold(seek, node);
+      return node;
+    }
+    // Geometry after a read belongs to the shared frame round (resume).
+    function settle(fn) {
+      function run() { return live() ? fn() : null; }
+      return waited ? resume(owner, run, true) : run();
+    }
+    function release() {
+      if (signal) signal.removeEventListener('abort', release);
+      seekHold(seek, null);
+      seeks.delete(seek);
+    }
+    if (!live()) return Promise.resolve(null);
+    if (row && (row.kind === 'board-topic' || row.kind === 'board-body')) return Promise.resolve(landTarget(owner));
+    if (!ids.length) return Promise.resolve(null);
+    seeks.add(seek);
+    if (signal) signal.addEventListener('abort', release);
+    return Promise.resolve().then(function () {
+      var node = live() ? locate() : null;
+      if (node || !options.resolveAnchor || !live()) return node;
+      waited = true;
+      return options.resolveAnchor(row, signal).then(function (hit) {
+        if (!hit || !live()) return null;
+        row = hit;
+        ids = seekIds(row);
+        return locate();
+      });
+    }).then(function (node) {
+      at = /^e([1-9][0-9]*)$/.exec(row.entry || '');
+      if (node || !at || !live()) return node;
+      waited = true;
+      return seekRange(owner, +at[1], row.visibleAfter, ids, live, locate, true);
+    }).then(function (node) {
+      // An unanchored item that is not settled is open, never in history.
+      if (node || options.origin !== 'click' || !(at || row.settled === true) || !live() || !lazyIn(owner)) return node;
+      waited = true;
+      return hydrateTopic(owner, { immediate: true, current: live }).then(function () { return settle(locate); });
+    }).then(function (node) {
+      var body = node && live() && seekLazyBody(node), read = body && entryRead(body, live);
+      if (read) waited = true;
+      return read ? read.then(function () { return node.isConnected ? node : settle(locate); }) : node;
+    }).then(function (node) {
+      return node ? settle(function () { return node.isConnected ? seekLand(node) : null; }) : null;
+    }).then(function (node) { release(); return node || null; }, function (e) {
+      release();
+      console.warn('Palette seek failed', e);
+      return null;
+    });
+  }

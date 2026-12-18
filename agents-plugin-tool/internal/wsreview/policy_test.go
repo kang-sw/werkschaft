@@ -20,11 +20,11 @@ func TestCheckpointPolicyPrecedence(t *testing.T) {
 		merges, lines int
 		legacy        bool
 	}{
-		{"builtin", "", nil, 10, 5000, false},
+		{"builtin", "", nil, 10, 30000, false},
 		{"file", "merges: 3\nlines: 9\n", nil, 3, 9, false},
 		{"config independently wins", "merges: 3\nlines: 9\n", map[string]string{wsconfig.ItemReviewWatermarkMerges: "2"}, 2, 9, false},
 		{"config leaves legacy", "staleness: 4 commits\n", map[string]string{wsconfig.ItemReviewWatermarkLines: "7"}, 10, 7, false},
-		{"legacy preserved", "staleness: 4 commits\n", nil, 10, 5000, true},
+		{"legacy preserved", "staleness: 4 commits\n", nil, 10, 30000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

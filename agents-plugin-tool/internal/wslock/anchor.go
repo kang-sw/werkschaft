@@ -1,6 +1,7 @@
 package wslock
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -55,7 +56,18 @@ type Anchor interface {
 	// without running anything, and Admit returns that lookup error.
 	// Payload creation failures are diagnosed once on Stderr and return
 	// PayloadStartError; Wait then reports exit 126.
-	Admit(p StartGatePayload) error
+	//
+	// ctx bounds admission until the commitment point. If ctx is already done
+	// on entry, Admit withdraws admission and returns ctx.Err() without running
+	// the payload. Cancellation racing the final handoff is serialized against
+	// commitment: cancellation winning first prevents execution, while once the
+	// handoff commits (the final gate write on POSIX; successful payload resume
+	// on Windows) Admit returns success, retains PayloadPID, and preserves normal
+	// controller fencing even if ctx is cancelled concurrently.
+	Admit(ctx context.Context, p StartGatePayload) error
+	// PayloadPID is zero until successful admission. It retains the admitted
+	// PID after exit, including a POSIX exec failure after the gate opened.
+	PayloadPID() int
 	// Abort withdraws admission before Admit: the identity process exits with
 	// code 125 and the payload never runs. Idempotent; a no-op after Admit.
 	Abort() error

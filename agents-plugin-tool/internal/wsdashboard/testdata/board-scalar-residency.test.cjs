@@ -3,13 +3,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize.test.cjs');
+const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize-harness.cjs');
+// Deliver selectionchange as the board's document listener does. The handler
+// queues a topic count refresh through the layout scheduler, which this harness
+// does not load; that refresh is out of scope here, so it is dropped without
+// leaving a scheduler stub behind for the code under test.
+function selectionChanged(ctx) {
+  const had = Object.prototype.hasOwnProperty.call(ctx, 'wsWritePhase'), prev = ctx.wsWritePhase;
+  ctx.wsWritePhase = () => {};
+  try { ctx.virtualSelectionChanged(); } finally { if (had) ctx.wsWritePhase = prev; else delete ctx.wsWritePhase; }
+}
 function world(nodes) {
   const w = loadVirtualWorld(nodes, true);
   w.ctx.virtualIsNearNode = () => false;
   return w;
 }
-test('scalar collapse preserves kept asks and exact sibling order; palette drains all transitions', () => {
+test('scalar collapse preserves kept asks and exact sibling order; target holds leave scalar state inert', () => {
   const sec = makeTopic('scalar', {withAsk:true});
   sec.appendChild(makeEl('div', {id:'tail'}));
   const {ctx} = world([sec]);
@@ -19,14 +28,10 @@ test('scalar collapse preserves kept asks and exact sibling order; palette drain
   assert.equal(rec.children, null); assert.equal(rec.stashed, null);
   assert.equal(rec.ids.tail, true);
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
-  ctx.virtualBeginSearch();
-  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), true);
-  const roots = ctx.virtualSearchRoots('scalar');
-  assert.equal(roots.length, 2);
-  assert.ok(ctx.wsResidencyLedger.snapshot().detachedNodes.total > 0);
-  ctx.virtualEndSearch();
-  assert.equal(ctx.virtualSearchParsed.size, 0);
-  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), false);
+  ctx.wsWritePhase = () => {};
+  const release = ctx.WsBoardVirtual.holdTarget('scalar');
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
+  release(); release();
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
   assert.equal(ctx.virtualHydrateForTarget('tail'), true);
   assert.equal(sec.children[2], ask);
@@ -63,12 +68,17 @@ test('stale cached revision falls back to demand; selection protects an interact
   ctx.virtualHydrate(sec);
   const selected = sec.children[1];
   ctx.getSelection = () => ({isCollapsed:false,anchorNode:selected,focusNode:selected});
+  // A browser delivers selectionchange with every new selection, and the board's
+  // selection read caches between those events. This harness document dispatches
+  // no events, so deliver it the way the listener would.
+  selectionChanged(ctx);
   let evictions = 0; ctx.wbHistory.evictOffscreen = () => {evictions++;};
   ctx.virtualBatchCollapse([sec]);
   assert.equal(sec.hasAttribute('data-wb-virtual'), false);
   assert.equal(evictions,1);
   assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),true);
   ctx.getSelection = () => null;
+  selectionChanged(ctx);
   ctx.virtualBatchCollapse([sec]);
   assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),false);
   ctx.virtualReset();
@@ -118,7 +128,7 @@ test('a stub transition node drains on the next write phase when hydrate never r
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
   assert.equal(sec.hasAttribute('data-wb-virtual'), true, 'the cached body still hydrates from its HTML');
 });
-test('describe reuses the topic count within a reconcile epoch and cache protection never counts', () => {
+test('describe reuses a valid keyed topic count and cache protection never counts', () => {
   const sec = makeTopic('memo');
   sec.setAttribute('data-test-docked', '1');
   const {ctx} = world([sec]);
@@ -129,14 +139,14 @@ test('describe reuses the topic count within a reconcile epoch and cache protect
   const first = counts;
   assert.ok(first > 0);
   ctx.virtualDescribeNode(sec);
-  assert.equal(counts, first, 'same epoch reuses the topic count');
+  assert.equal(counts, first, 'unchanged topic reuses its count');
   assert.equal(ctx.virtualCacheProtected('memo'), true);
   assert.equal(counts, first, 'cache protection reads flags only');
   assert.equal(ledger.hasLease('topic:memo', 'docked'), true);
   assert.equal(ledger.snapshot().protectedResidency.nodes, orig(sec));
-  ctx.virtualInvalidateCounts();
+  ctx.virtualInvalidateCounts('memo');
   ctx.virtualDescribeNode(sec);
-  assert.ok(counts > first, 'a new reconcile epoch recounts');
+  assert.ok(counts > first, 'invalidating memo recounts that topic');
 });
 test('board and whiteboard surface totals reconcile without double-counting history rows', () => {
   const sec = makeTopic('hist');

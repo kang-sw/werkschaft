@@ -44,6 +44,7 @@ var pageStyleFiles = []string{
 // The page and dashboard use this same ordered stream-script assembly.
 var pageStreamFiles = []string{
 	"stream.js",
+	"stream-lazy.js",
 	"stream-hydrate.js",
 	"stream-navigation.js",
 	"stream-range.js",
@@ -118,7 +119,7 @@ type pageAssets struct {
 	// stylesheet plus frameCSS, and docFrame, each under a name that carries
 	// a hash of its bytes.
 	frameCSSFile, frameJSFile frameFile
-	viewCSSFile, viewJSFile   frameFile
+	viewCSSFile, viewJSFile, chartJSFile frameFile
 	frameI18nFiles            map[string]frameFile
 	// viewer is the image viewer, a self-contained script.
 	viewer      string
@@ -151,14 +152,22 @@ func loadAssetsFor(snap *wsdevassets.Snapshot) (*pageAssets, error) {
 		return liveAssets.Load(snap, func() (*pageAssets, error) {
 			return buildAssets(snap,
 				func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) },
-				func() ([]byte, error) {
-					return readLiveGenerated(snap, devGeneratedViewScript, generatedViewScript.Load())
+				generatedScripts{
+					view: func() ([]byte, error) {
+						return readLiveGenerated(snap, devGeneratedViewScript, generatedViewScript.Load())
+					},
+					chart: func() ([]byte, error) {
+						return readLiveGenerated(snap, devGeneratedChartScript, generatedChartScript.Load())
+					},
 				},
 			)
 		}, snap.RecordError)
 	}
 	assetsOnce.Do(func() {
-		loadedAssets, assetsErr = buildAssets(wsdevassets.Embedded(), embeddedAsset, loadGeneratedViewScript)
+		loadedAssets, assetsErr = buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{
+			view:  loadGeneratedViewScript,
+			chart: loadGeneratedChartScript,
+		})
 	})
 	return loadedAssets, assetsErr
 }
@@ -169,9 +178,19 @@ func embeddedAsset(name string) ([]byte, error) { return assetFS.ReadFile("asset
 // devAssetDir is where the whiteboard assets live under a dev source root.
 const devAssetDir = "internal/wswhiteboard/assets"
 
-const devGeneratedViewScript = "internal/wsdashboard/assets/generated/ws-view-classic.mjs"
+const (
+	devGeneratedViewScript  = "internal/wsdashboard/assets/generated/ws-view-classic.mjs"
+	devGeneratedChartScript = "internal/wsdashboard/assets/generated/ws-view-vega-lite-classic.mjs"
+)
 
-var generatedViewScript atomic.Pointer[func() ([]byte, error)]
+type generatedScripts struct {
+	view, chart func() ([]byte, error)
+}
+
+var (
+	generatedViewScript  atomic.Pointer[func() ([]byte, error)]
+	generatedChartScript atomic.Pointer[func() ([]byte, error)]
+)
 
 // RegisterGeneratedViewScript supplies the embedded classic view bundle from
 // the dashboard package without introducing an import cycle.
@@ -179,14 +198,44 @@ func RegisterGeneratedViewScript(fn func() ([]byte, error)) {
 	generatedViewScript.Store(&fn)
 }
 
-func loadGeneratedViewScript() ([]byte, error) {
-	if provider := generatedViewScript.Load(); provider != nil {
+// RegisterGeneratedChartScript supplies the embedded classic Vega-Lite bundle
+// from the dashboard package without introducing an import cycle.
+func RegisterGeneratedChartScript(fn func() ([]byte, error)) {
+	generatedChartScript.Store(&fn)
+}
+
+func loadGeneratedScript(slot *atomic.Pointer[func() ([]byte, error)], filename string) ([]byte, error) {
+	if provider := slot.Load(); provider != nil {
 		return (*provider)()
 	}
 	// Test-only fallback for standalone package tests (go test ./internal/wswhiteboard),
 	// where wsdashboard is not linked. cmd/ws-mcp always links wsdashboard and
 	// registers its embedded provider; provider errors never fall back to disk.
-	return os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "generated", "ws-view-classic.mjs"))
+	return os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "generated", filename))
+}
+
+func loadGeneratedViewScript() ([]byte, error) {
+	return loadGeneratedScript(&generatedViewScript, "ws-view-classic.mjs")
+}
+
+func loadGeneratedChartScript() ([]byte, error) {
+	return loadGeneratedScript(&generatedChartScript, "ws-view-vega-lite-classic.mjs")
+}
+
+func loadOptionalFrameScript(read func() ([]byte, error), prefix string) (frameFile, error) {
+	if read == nil {
+		return frameFile{}, nil
+	}
+	raw, err := read()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return frameFile{}, nil
+		}
+		return frameFile{}, err
+	}
+	f := newFrameFile("js", string(raw))
+	f.name = strings.Replace(f.name, "wb-frame-", prefix, 1)
+	return f, nil
 }
 
 // frameKeyPrefix keeps the frame's copy and relative body-time strings local
@@ -200,7 +249,7 @@ func whiteboardClientScript(lang string) template.JS {
 
 // buildAssets reads every asset by file name through read and parses the
 // template set.
-func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error), readViewJS func() ([]byte, error)) (*pageAssets, error) {
+func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error), scripts generatedScripts) (*pageAssets, error) {
 	var err error
 	get := func(name string) string {
 		if err != nil {
@@ -292,13 +341,10 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	a.viewCSSFile = newFrameFile("css", viewStyles(get("ws-view.css"), get("page-code.css")))
 	a.viewCSSFile.name = strings.Replace(a.viewCSSFile.name, "wb-frame-", "wb-ws-view-", 1)
 	if err == nil {
-		viewJS, viewErr := readViewJS()
-		if viewErr == nil {
-			a.viewJSFile = newFrameFile("js", string(viewJS))
-			a.viewJSFile.name = strings.Replace(a.viewJSFile.name, "wb-frame-", "wb-ws-view-", 1)
-		} else if !errors.Is(viewErr, fs.ErrNotExist) {
-			err = viewErr
-		}
+		a.viewJSFile, err = loadOptionalFrameScript(scripts.view, "wb-ws-view-")
+	}
+	if err == nil {
+		a.chartJSFile, err = loadOptionalFrameScript(scripts.chart, "wb-vega-lite-")
 	}
 	a.frameI18nFiles = map[string]frameFile{}
 	for _, lang := range wsi18n.Languages() {

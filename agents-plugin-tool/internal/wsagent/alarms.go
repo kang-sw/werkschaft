@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"time"
 
@@ -89,7 +88,7 @@ func (r *Runner) DeliverAlarmCheck(replyID string, expectedGen uint64, text stri
 	}
 	err := ErrAlarmLeadBusy
 	c.do(func() {
-		if c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
+		if r.migrationAdmissionError(replyID) != nil || c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
 			c.compacting || c.compactCommand || c.hasPendingKick() || c.alarmActivityGen != expectedGen {
 			return
 		}
@@ -121,7 +120,7 @@ func (r *Runner) ActiveChildrenSummary(leadReplyID string) []ActiveChildSummary 
 				state = "running"
 			case c.bgTasks > 0 || c.ownsLiveExec():
 				state = "background"
-			case c.holding || c.rec.TurnOpen || len(c.rec.PendingReports) > 0:
+			case c.holding || c.rec.TurnOpen:
 				state = "awaiting-report"
 			case c.held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || c.rec.DurableTurn != nil || c.spawnPending || c.kickDeferred.Load():
 				state = "pending"
@@ -149,39 +148,19 @@ func (r *Runner) ActiveChildrenSummary(leadReplyID string) []ActiveChildSummary 
 	return out
 }
 
-// RunAlarmWatcher resolves the same small-tier routing and provider admission
-// as whiteboard audits, with isolated one-shot attribution and a 60s budget.
+// RunAlarmWatcher uses the shared decision model with a 60s budget.
 func (r *Runner) RunAlarmWatcher(ctx context.Context, pool SupervisorPool, root, replyID, harness, prompt, system string, schema json.RawMessage) (string, error) {
 	if pool == nil {
 		return "", errors.New("alarm watcher pool is unavailable")
 	}
-	cfg := r.opts.Config
-	cfg.RepoRoot = root
-	caller := AgentCaller{Config: cfg, Parent: ParentRef{ReplyID: replyID}, Harness: harness}
-	graph, err := r.tierGraph(caller)
+	acquire, err := r.tinyAcquire(pool, root, replyID, harness, system)
 	if err != nil {
 		return "", err
-	}
-	routed, err := graph.Resolve("small", harness, r.RootLeadHarness(caller))
-	if err != nil {
-		return "", err
-	}
-	target := TierRuntimeHarness(routed.Harness)
-	if target == "" || !pool.SupportsHarness(target) {
-		return "", fmt.Errorf("alarm watcher resolves to %q, which the ephemeral pool cannot run", target)
-	}
-	binding, err := NewTierBindingResolver(cfg, r.opts.Backends).Routed(routed)
-	if err != nil {
-		return "", err
-	}
-	if why := r.workerProviderGap(target, binding.Provider); why != "" {
-		return "", errors.New(why)
 	}
 	return pool.Execute(ctx, EphemeralRequest{
-		Acquire: AcquireSpec{Harness: target, Model: binding.Model, Effort: binding.Effort,
-			Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: system},
-		Prompt: prompt, ResponseSchema: schema, Timeout: 60 * time.Second,
-		Attribution: EphemeralAttribution{Role: "alarm-watcher", Tier: "small", Session: replyID},
+		Acquire: acquire,
+		Prompt:  prompt, ResponseSchema: schema, Timeout: 60 * time.Second,
+		Attribution: EphemeralAttribution{Role: "alarm-watcher", Tier: "tiny", Session: replyID},
 	})
 }
 

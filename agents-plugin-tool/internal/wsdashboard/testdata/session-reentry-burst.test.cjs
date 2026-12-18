@@ -181,6 +181,7 @@ test("dashboard-whiteboard-only skips unchanged server revisions on reentry", ()
   const button = {getAttribute: k => attrs[k], setAttribute(k,v) { writes++; attrs[k]=v; }, addEventListener() {}};
   const live = {getAttribute: k => k === "data-wbonly" ? "1" : "2"};
   const ctx = vm.createContext({rid: "reentry", $: () => button,
+    wsT: key => key, document: new EventTarget(), shHidden: false,
     root: {toggleAttribute() { writes++; }},
     region: () => ({querySelector: () => live}),
     localStorage: {setItem() { stores++; }, removeItem() { stores++; }}});
@@ -379,7 +380,8 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
     ResizeObserver: undefined,
   });
 
-  vm.runInContext(src, ctx);
+  // The engine bridge (WsConvMotionCore) loads before the adapter.
+  vm.runInContext(readAsset("generated/conv-motion-classic.mjs") + "\n" + src, ctx);
   const engine = ctx.window.WsConvMotion.createEngine({
     doc,
     convo: convoEl,

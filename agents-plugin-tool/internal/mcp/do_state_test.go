@@ -25,9 +25,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func newBoundDoStateCallServer(t *testing.T, root string) *Server {
+// newBoundDoStateCallServer builds a server whose sessions.db is exclusively
+// bound under env's state roots (nil: the process environment). Parallel tests
+// pass an existing server's environ() so the restarted server resolves the
+// same isolated cache root and connection environment.
+func newBoundDoStateCallServer(t *testing.T, root string, env []string) *Server {
 	t.Helper()
-	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{})
+	stateOpts := wsstate.Options{Env: env}
+	if env != nil {
+		stateOpts.CacheHome = newProcEnv(env).get(wsstate.EnvCacheHome)
+	}
+	cacheRoot, err := wsstate.CacheRoot(stateOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +44,7 @@ func newBoundDoStateCallServer(t *testing.T, root string) *Server {
 	if err := caches.BindSessions(cacheRoot); err != nil {
 		t.Fatalf("BindSessions: %v", err)
 	}
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", SessionRecords: caches})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env, SessionRecords: caches})
 	s.descriptor = connectionDescriptor{callFallback: true}
 	s.descriptorResolved = true
 	t.Cleanup(s.Close)
@@ -49,7 +57,7 @@ func boundDoTestServer(t *testing.T) *Server {
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
 	initGit(t, root)
-	return newBoundDoStateCallServer(t, root)
+	return newBoundDoStateCallServer(t, root, nil)
 }
 
 func doStateProjectDir(t *testing.T, s *Server, root string) string {
@@ -183,7 +191,8 @@ func doStateDiskSnapshot(t *testing.T, s *Server) map[string]doStateDiskEntry {
 }
 
 func TestDoStateDurabilityAndReopen(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	resp := runDo(t, s, key, `ws.local.set("cursor", {n:7}); ws.global.set("shared", {list:[1,null,true]}); return [ws.local.get("cursor"), ws.global.getWithRev("shared")];`)
 	before := doValue(t, resp)
 	dir := doStateProjectDir(t, s, s.root)
@@ -192,7 +201,7 @@ func TestDoStateDurabilityAndReopen(t *testing.T) {
 		t.Fatalf("local rev: %d %t %v", localRev, found, err)
 	}
 	s.Close()
-	next := newCallTestServer(s.root)
+	next := newCallTestServerWithEnv(s.root, s.environ())
 	defer next.Close()
 	after := doValue(t, runDo(t, next, key, `return [ws.local.get("cursor"), ws.global.getWithRev("shared")];`))
 	if !reflect.DeepEqual(before, after) {
@@ -213,7 +222,8 @@ func TestDoStateDurabilityAndReopen(t *testing.T) {
 }
 
 func TestDoStateConcurrentGlobalUpdate(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	doValue(t, runDo(t, s, key, `return ws.global.set("counter", 0);`))
 	const workers, increments = 4, 12
 	start := make(chan struct{})
@@ -411,7 +421,8 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 }
 
 func TestDoStateKeylessUnknownAndUnusedHaveNoDatabase(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, callerKey := range []string{"", "forged-unknown-key"} {
 		// A valid keyed tool in step 1 must not execute before unavailable state.
 		resp := runDo(t, s, callerKey, fmt.Sprintf(`ws.todo.add({session_key:%q,key:"sentinel",title:"should not run"}); ws.local.set("x",1);`, key))
@@ -445,7 +456,8 @@ func TestDoStateKeylessUnknownAndUnusedHaveNoDatabase(t *testing.T) {
 }
 
 func TestDoStateCallerRootIsolation(t *testing.T) {
-	s, parentKey := doTestServer(t)
+	t.Parallel()
+	s, parentKey := newParallelDoTestServer(t)
 	rootB := t.TempDir()
 	initGit(t, rootB)
 	key, err := s.sessions.mint(rootB, roleLead, parentKey)
@@ -546,7 +558,8 @@ func TestServerCloseDoStateOwnership(t *testing.T) {
 }
 
 func TestDoStateLeavesMetadataUntouched(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	if wsmeta.SchemaVersion != 1 {
 		t.Fatal("metadata schema changed")
 	}
@@ -590,13 +603,14 @@ func TestDoStateLeavesMetadataUntouched(t *testing.T) {
 }
 
 func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
+	t.Parallel()
 	for _, phone := range []bool{false, true} {
 		name := "base"
 		if phone {
 			name = "phone"
 		}
 		t.Run(name, func(t *testing.T) {
-			seedSrv, _ := doTestServer(t)
+			seedSrv, _ := newParallelDoTestServer(t)
 			bodyKey, err := seedSrv.sessions.mintWithCompanionRole(seedSrv.root, roleLead, "", "", CompanionRoleBody)
 			if err != nil {
 				t.Fatal(err)
@@ -619,7 +633,7 @@ func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
 
 			// Fresh server with no open do-state registry simulates post-restart read
 			// while the daemon keeps sessions.db bound under its EXCLUSIVE handle.
-			fresh := newBoundDoStateCallServer(t, seedSrv.root)
+			fresh := newBoundDoStateCallServer(t, seedSrv.root, seedSrv.environ())
 			if phone {
 				host := &testCompanionHost{}
 				if _, _, err := host.store.PhonePickup(bodyKey); err != nil {

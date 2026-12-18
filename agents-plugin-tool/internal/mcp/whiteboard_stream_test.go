@@ -114,7 +114,6 @@ func TestWhiteboardStreamRefreshesPanelLogItemAndRestart(t *testing.T) {
 	f.s.sessions.boards.SetChanged(func(root, _ string) { daemon.Index().Nudge(f.replyID(), root) })
 	f.s.dashboard.dir = src.stateDir
 	f.s.dashboard.sessions = map[string]*dashboardSession{f.key: {replyID: f.replyID(), project: f.root, hosted: true}}
-	t.Cleanup(f.s.Close)
 	stream := openWhiteboardStreamForTest(t, daemon, f.replyID())
 	last := waitWhiteboardRegionForTest(t, stream, "board", "initial item")
 	fingerprint := readFingerprint(t, src, reg)

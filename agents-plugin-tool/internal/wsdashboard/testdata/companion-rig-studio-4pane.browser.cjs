@@ -1,4 +1,5 @@
 'use strict';
+const { desktop, headerInterrupt } = require('./hold-gestures.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -134,6 +135,16 @@ async function checklist(page) {
   context.on('page', observe);
   const page = await context.newPage();
   try {
+    // Studio starts with chat collapsed below 1100px. Use this fixture's
+    // existing narrow four-pane viewport and the standalone Korean subset.
+    await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+    await page.goto(base + '/companion/studio?pack=' + vrm1);
+    await ready(page, vrm1);
+    assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
+    await headerInterrupt(page, '#studioChat', '#studioAgentInterrupt', 'studio-ko', {
+      sizes: [desktop, { width: 1120, height: 840 }], text: '중단하려면 0.5초 길게 누르세요', live: false,
+    });
+    await context.addCookies([{ name: 'ws_dashboard_lang', value: 'en', url: base }]);
     await page.goto(base + '/companion/studio?pack=' + vrm1);
     await ready(page, vrm1);
     // Conversion exercises the read-only legacy selection and its real disk backup.

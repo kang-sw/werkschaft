@@ -65,6 +65,7 @@ var document = { body: new E("body"), getElementById: function (id) { return id 
 var window = { requestAnimationFrame: function (f) { var id = ++frameID; queue.push({ id: id, f: f }); return id; }, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {}, ResizeObserver: function (cb) { ro = cb; this.observe = function () {}; this.disconnect = function () {}; } };
 var requestAnimationFrame = window.requestAnimationFrame, cancelAnimationFrame = function (id) { cancelled[id] = true; }, ResizeObserver = window.ResizeObserver;
 window.cancelAnimationFrame = cancelAnimationFrame;
+window.performance = { now: function () { return 0; } };
 var railOverflow = "auto", railInset = "";
 function getComputedStyle(e) { return { overflowY: e === board ? railOverflow : "visible", paddingTop: "0", getPropertyValue: function (k) { return e === board && k === "--wb-rail-inset" ? railInset : ""; } }; }
 function frame() { var q = queue; queue = []; q.forEach(function (x) { if (!cancelled[x.id]) x.f(); }); }

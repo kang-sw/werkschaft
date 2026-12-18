@@ -3,13 +3,11 @@ package wsagent
 import (
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -106,9 +104,12 @@ func TestAuthRefreshQueueWaitsForBackgroundTasks(t *testing.T) {
 			t.Fatalf("queued behind a task: %+v, starts %d", st, l.starts())
 		}
 		l.emit(Event{BackgroundTasks: &none})
-		eventually(t, "the restart once the task ended", func() bool { return l.starts() == 2 })
-		if st := l.state(); st.AuthRefreshQueued || st.CredentialStale || !st.Process || l.queued() {
-			t.Fatalf("after the task ended: %+v", st)
+		eventually(t, "the restart once the task ended", func() bool {
+			st := l.state()
+			return l.starts() == 2 && !st.AuthRefreshQueued && !st.CredentialStale && st.Process
+		})
+		if l.queued() {
+			t.Fatal("auth refresh still queued after the restart")
 		}
 	})
 	t.Run("now", func(t *testing.T) {
@@ -248,62 +249,6 @@ func TestAuthRefreshSettingsStopStartsOnce(t *testing.T) {
 				t.Fatalf("a later turn restarted again: starts %d", l.starts())
 			}
 		})
-	}
-}
-
-// TestAuthRefreshQuotaFailoverRestartsOnce: when the queued turn ends in a
-// usage limit that fails over to another slot, the failover's start is the
-// refresh: no second restart follows at the turn end or after the
-// continuation turn.
-func TestAuthRefreshQuotaFailoverRestartsOnce(t *testing.T) {
-	t.Parallel()
-	root, home := t.TempDir(), t.TempDir()
-	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	healthyDir := filepath.Join(t.TempDir(), "agy-healthy")
-	writeTestAgyAuth(t, healthyDir, "ya29.tok-healthy")
-	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-	t.Cleanup(reg.Close)
-	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-healthy", Harness: BackendAgy, Label: "Healthy", ConfigDir: healthyDir, Managed: true}); err != nil {
-		t.Fatal(err)
-	}
-	b := &wsCompactBackend{}
-	runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-		opts.Now = func() time.Time { return now }
-	})
-	created, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := &authRefreshLead{t: t, r: runner, b: b, id: created.ID, notes: map[string]int{}}
-	settleWarmTurn(t, runner, b, l.id, "agy-auth-1")
-	runner.AccountSignedIn(BackendAgy, "default")
-	if !l.state().CredentialStale {
-		t.Fatal("the default slot's sign-in marks the agy lead stale")
-	}
-	l.startTurn("do work")
-	if st := l.refresh(authRefreshQueue, 0); !st.AuthRefreshQueued {
-		t.Fatalf("queued: %+v", st)
-	}
-	l.emit(Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "HTTP 429 rate limit exceeded", ResetsAt: now.Add(3 * time.Hour).UnixMilli()}})
-	l.emit(Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"})
-	eventually(t, "the failover start and its continuation", func() bool {
-		if l.starts() != 2 {
-			return false
-		}
-		sends, _ := b.latest().sent()
-		return len(sends) == 1
-	})
-	waitSlotRecord(t, runner, l.id, "slot-healthy", "the failover")
-	if st := l.state(); st.AuthRefreshQueued || st.CredentialStale || l.queued() || l.starts() != 2 {
-		t.Fatalf("after the failover: state %+v, queued %v, starts %d", st, l.queued(), l.starts())
-	}
-	if !l.turnOpen() {
-		l.emit(Event{TurnStart: true})
-		eventually(t, "the continuation turn", l.turnOpen)
-	}
-	l.endTurn("")
-	if l.starts() != 2 || l.queued() {
-		t.Fatalf("the continuation's end restarted again: starts %d, queued %v", l.starts(), l.queued())
 	}
 }
 

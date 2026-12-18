@@ -96,6 +96,17 @@ func hudAdjustCount(counts map[string]int, owner string, delta int) {
 	}
 }
 
+// adjustOwnerLivenessLocked counts running jobs and first notice admissions.
+// The latter keep the owner live without changing the HUD's job lists or totals.
+func (h *Hosted) adjustOwnerLivenessLocked(owner, origin string, delta int) {
+	hudAdjustCount(h.hud.running, owner, delta)
+	if origin == OriginUser {
+		hudAdjustCount(h.hud.userRunning, owner, delta)
+	} else {
+		hudAdjustCount(h.hud.agentRunning, owner, delta)
+	}
+}
+
 // hudIndexLocked adjusts only the old/new owner and domain, including terminal
 // domains so late fence attribution can still locate retained jobs.
 func (h *Hosted) hudIndexLocked(j *hostedJob, s HostedSummary, delta int) {
@@ -109,12 +120,7 @@ func (h *Hosted) hudIndexLocked(j *hostedJob, s HostedSummary, delta int) {
 		b.finished[origin] += delta
 	} else {
 		b.running[origin] += delta
-		hudAdjustCount(h.hud.running, s.Owner, delta)
-		if origin == 0 {
-			hudAdjustCount(h.hud.agentRunning, s.Owner, delta)
-		} else if origin == 1 {
-			hudAdjustCount(h.hud.userRunning, s.Owner, delta)
-		}
+		h.adjustOwnerLivenessLocked(s.Owner, s.Origin, delta)
 	}
 	if delta > 0 {
 		b.jobs[s.ID] = j

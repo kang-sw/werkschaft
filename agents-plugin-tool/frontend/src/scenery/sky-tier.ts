@@ -1,4 +1,4 @@
-import {makeTarget} from './sky-gl.ts';
+import {makeTarget, withInitTargets} from './sky-gl.ts';
 import {estimateSkyVramBytes} from './sky-profile.ts';
 import type {SkyTier, ResolvedSkyProfile} from './sky-profile.ts';
 import {TILE_W, TILE_H, SHADOW_UNIT, PREVIEW_QUALITY} from './sky-presets.ts';
@@ -26,7 +26,11 @@ export function evaluateTierCandidate(currentTier: SkyTier, cssW: number, cssH: 
   return currentTier === 1 ? (pixels >= TIER_PROMOTE_PIXELS ? 2 : 1) : (pixels <= TIER_DEMOTE_PIXELS ? 1 : 2);
 }
 
-export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedSkyProfile, index: number): SkyUnit {
+export function supportsHalfFloatTargets(gl: WebGL2RenderingContext): boolean {
+  return !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+}
+
+export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedSkyProfile, index: number, halfFloatSupported?: boolean): SkyUnit {
   const shadow = index === SHADOW_UNIT;
   const spec = shadow ? undefined : profile.layers[index]!;
   const w = shadow ? profile.shadowSize : spec!.w, h = shadow ? profile.shadowSize : spec!.h;
@@ -36,11 +40,12 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
     const allocate = (halfFloat: boolean) => {
       for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
     };
-    const halfFloat = !shadow && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    const halfFloat = !shadow && (halfFloatSupported ?? supportsHalfFloatTargets(gl));
     if (halfFloat) {
       try {
         allocate(true);
-      } catch {
+      } catch (error) {
+        if (gl.isContextLost()) throw error;
         for (const target of targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
         targets.length = 0;
       }
@@ -54,27 +59,48 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
       pendingPromote: false, pendingBurst: false, burstFade: false, pendingFadeDur: 0, pendingSnap: null,
     };
   } catch (error) {
+    if (gl.isContextLost()) throw error;
     for (const target of targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
     throw error;
   }
 }
 
-/** Replace targets atomically; programs, noise and precipitation geometry stay alive. */
+export function deleteUnitTargets(gl: WebGL2RenderingContext, targets: SkyTarget[]) {
+  if (gl.isContextLost()) return;
+  for (const target of targets) {
+    gl.deleteFramebuffer(target.fbo);
+    gl.deleteTexture(target.tex);
+  }
+}
+
+// Only the unit targets belong to this bank. Programs, atmosphere, noise
+// and geometry stay with the sky across tier changes.
+export function createTierBank(gl: WebGL2RenderingContext, live: SkyResources, profile: ResolvedSkyProfile) {
+  const bank: SkyResources = {...live, profile, units: live.units.map(() => null), targets: []};
+  const halfFloat = supportsHalfFloatTargets(gl);
+  function allocate(index: number, staged: boolean) {
+    withInitTargets(gl, staged, () => {
+      const unit = createUnitTargets(gl, profile, index, halfFloat);
+      bank.units[index] = unit;
+      bank.targets.push(unit.A, unit.B, unit.S);
+    });
+  }
+  return {bank, allocate};
+}
+
 export function reallocateUnitTargets(gl: WebGL2RenderingContext, res: SkyResources, profile: ResolvedSkyProfile): void {
-  const replacements: SkyUnit[] = [];
+  const {bank, allocate} = createTierBank(gl, res, profile);
   try {
-    for (const unit of res.units) if (unit) replacements.push(createUnitTargets(gl, profile, unit.index));
+    for (const unit of res.units) if (unit) allocate(unit.index, false);
+    bank.profile = allocatedProfile(profile, bank);
   } catch (error) {
-    for (const unit of replacements) for (const t of [unit.A, unit.B, unit.S]) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
+    deleteUnitTargets(gl, bank.targets);
     throw error;
   }
-  for (const target of res.targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
-  res.targets = [];
-  for (const next of replacements) {
-    Object.assign(res.units[next.index]!, next);
-    res.targets.push(next.A, next.B, next.S);
-  }
-  res.profile = allocatedProfile(profile, res);
+  deleteUnitTargets(gl, res.targets);
+  res.units = bank.units;
+  res.targets = bank.targets;
+  res.profile = bank.profile;
 }
 
 export function allocatedProfile(profile: ResolvedSkyProfile, res: SkyResources): ResolvedSkyProfile {
@@ -109,9 +135,11 @@ export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkyS
       gl.blitFramebuffer(0, 0, w, h, 0, 0, unit.w, unit.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     }
   } finally {
-    gl.disable(gl.SCISSOR_TEST);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    if (!gl.isContextLost()) {
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
   }
   return w * h;
 }

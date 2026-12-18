@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,86 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestHostedCLIConfigRootAliases(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		name := "symlink"
+		if unavailable {
+			name = "unavailable"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := wstestutil.CanonicalTempDir(t)
+			t.Cleanup(wsconfig.CloseWatchers)
+			env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + base, "USERPROFILE=" + base, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
+			if root := os.Getenv("SYSTEMROOT"); root != "" {
+				env = append(env, "SYSTEMROOT="+root)
+			}
+			alias, target := filepath.Join(base, "alias"), filepath.Join(base, "target")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			lexical := alias + string(filepath.Separator) + "."
+			c := &hostedCLI{hello: wsdashboard.ProxyHello{Cwd: base, ProjectRoot: lexical, Env: map[string]string{
+				wsconfig.EnvConfigHome: filepath.Join(base, "config"), wsstate.EnvCacheHome: filepath.Join(base, "cache"),
+			}}, env: env}
+			check := func(t *testing.T, want string) {
+				t.Helper()
+				for _, opts := range []wsconfig.Options{c.config(), c.configForRoot(lexical)} {
+					if opts.RepoRoot != want || opts.ConfigHome != c.getenv(wsconfig.EnvConfigHome) || opts.CacheHome != c.getenv(wsstate.EnvCacheHome) || strings.Join(opts.Env, "\n") != strings.Join(c.env, "\n") {
+						t.Fatalf("config root = %q, want %q with preserved caller options", opts.RepoRoot, want)
+					}
+				}
+				if c.root(".") != lexical || c.root(lexical) != lexical || c.hello.ProjectRoot != lexical {
+					t.Fatal("config resolution changed lexical document/git root")
+				}
+			}
+			if unavailable {
+				check(t, filepath.Clean(lexical))
+			}
+			t.Run("resolved", func(t *testing.T) {
+				if err := os.Symlink(target, alias); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("directory symlink unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+				check(t, target)
+				// The explicit ticket root differs from the hosted default.
+				c.hello.ProjectRoot = base
+				if got := c.configForRoot(lexical).RepoRoot; got != target {
+					t.Fatalf("explicit root = %q", got)
+				}
+				resolver := wsconfig.NewResolver(c.configForRoot(lexical), nil, nil, nil)
+				if err := resolver.Set(wsconfig.ItemSageReviewDesign, "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+					t.Fatal(err)
+				}
+				defaultResolver := wsconfig.NewResolver(c.config(), nil, nil, nil)
+				if err := defaultResolver.Set(wsconfig.ItemSageReviewDesign, "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+					t.Fatal(err)
+				}
+				stem := "260101-bug-root-test"
+				idea := filepath.Join(target, "ai-docs", "tickets", "idea", stem+".md")
+				if err := os.MkdirAll(filepath.Dir(idea), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(idea, []byte("---\ntitle: Root test\n---\n\nBody.\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				c.ctx, c.stdout, c.stderr = context.Background(), io.Discard, io.Discard
+				if code := c.ticketsCommand([]string{"move", "--root", lexical, "--stem", stem, "--to", "ready"}); code != 0 {
+					t.Fatalf("tickets move exit = %d", code)
+				}
+				body, err := os.ReadFile(filepath.Join(target, "ai-docs", "tickets", "ready", stem+".md"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(body), "\nsage-review-design: skipped\n") {
+					t.Fatalf("move used hosted default instead of explicit root config: %s", body)
+				}
+			})
+		})
+	}
+}
 
 func cliHello(t *testing.T) wsdashboard.ProxyHello {
 	t.Helper()
@@ -70,7 +151,7 @@ func hostedCLIResultWithHost(t *testing.T, host *proxyHost, hello wsdashboard.Pr
 	}
 	client, server := net.Pipe()
 	defer client.Close()
-	_ = client.SetDeadline(wstestutil.Deadline(t, 15*time.Second))
+	_ = client.SetDeadline(wstestutil.WaitDeadline(t))
 	go func() { defer server.Close(); session.Serve(context.Background(), server) }()
 	var stderr strings.Builder
 	scanner := bufio.NewScanner(client)
@@ -366,11 +447,7 @@ func TestHostedCLIWaitDisconnectCancelsOwnerMarker(t *testing.T) {
 		return err == nil && ok && marker.PID == hello.OwnerPID
 	})
 	client.Close()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("disconnect did not cancel CLI wait")
-	}
+	wstestutil.WaitSignal(t, "disconnect cancels CLI wait", done)
 	if marker, ok, err := paths.ReadListeningMarker("amber-tide-fox"); err != nil || ok {
 		t.Fatalf("marker remains: %+v %v", marker, err)
 	}

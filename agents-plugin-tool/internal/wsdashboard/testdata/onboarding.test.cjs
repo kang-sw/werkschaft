@@ -616,7 +616,7 @@ test("Chapters 6 and 7 write project-scoped worktree and review controls with wo
               { key: "review_phase", value: "lite" },
               { key: "review.watermark_mode", value: "require" },
               { key: "review.watermark_merges", type: "integer", value: 10 },
-              { key: "review.watermark_lines", type: "integer", value: 5000 }
+              { key: "review.watermark_lines", type: "integer", value: 30000 }
             ]
           };
         }
@@ -647,6 +647,7 @@ test("Chapters 6 and 7 write project-scoped worktree and review controls with wo
   assert.equal(q(noWs, '[data-wob-config="worktree_pool"]').disabled, true);
   NS(noWs).open("review-gates");
   assert.ok(q(noWs, '[data-wob-project-unavailable="1"]'));
+  assert.equal(q(noWs, '[data-wob-config="review.watermark_lines"]').value, "30000");
 
   // Workspace present but server returns 404: also disables gracefully.
   const noProj = open({

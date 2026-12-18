@@ -69,8 +69,8 @@ module.exports = function renderedEntries(source, fixture) {
   const root = new Node(fixture.root);
   const q = (selector, node = root) => node.querySelectorAll(selector);
   root.createElement = tag => { assert.equal(tag, 'template'); return new Node({ tag }); };
-  const ctx = vm.createContext({ q, framed: false, boardQ: selector => q(selector), doc: root, readItem: () => null });
-  const start = source.indexOf('  function paletteText('), end = source.indexOf('  function paletteClosed(', start);
+  const ctx = vm.createContext({ q, framed: false, doc: root, region: () => root, chipList: () => [], topicNoteEntries: () => [] , window: {} });
+  const start = source.indexOf('  function paletteText('), end = source.indexOf('  function paletteNavTopic(', start);
   assert(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ctx);
   const pages = q('template[data-history-gap]');
@@ -79,32 +79,9 @@ module.exports = function renderedEntries(source, fixture) {
   assert(q('article.historical').length > 0 || pages.some(p => q('article.historical', p.content).length > 0), 'fixture has an earlier panel version');
   const before = JSON.stringify(root.snapshot()), rows = JSON.parse(JSON.stringify(ctx.paletteRows()));
   assert.equal(JSON.stringify(root.snapshot()), before, 'indexing does not mutate the rendered DOM or templates');
-  const entries = rows.filter(r => r.group === 5);
-  const find = text => entries.filter(r => r.title.includes(text));
-  for (const text of ['Older-page needle', 'Live log needle', 'Historical payload needle', 'Latest payload needle', 'Migrated body needle']) {
-    assert.equal(find(text).length, 1, `one entry for ${text}`);
-  }
-  assert(!find('Historical payload needle')[0].title.includes('Latest payload needle'), 'version text is owned by its version');
-  assert(!find('Latest payload needle')[0].title.includes('Historical payload needle'), 'newer panel excludes nested versions');
-  assert(find('Latest payload needle')[0].title.includes('Latest panel recap'), 'panel recap and body share one row');
-  assert(!entries.some(r => r.title.includes('forbiddenScriptNeedle')), 'frame scripts are not indexed');
-  assert(!rows.some(r => r.group === 2 && r.topic === 'stream'), 'bodyless topic cannot inherit panel text or recap');
-  assert(rows.some(r => r.group === 5 && r.topic === 'body' && r.title.includes('Migrated body needle')), 'legacy body writes are searchable as imported panels');
-  assert(!rows.some(r => r.group === 2 && r.topic === 'body'), 'migrated content is not duplicated as a topic body');
-  assert(rows.some(r => r.group === 2 && r.topic === 'legacy' && r.title === 'Topic-owned body needle'), 'unconverted topic-owned bodies remain searchable');
-  assert.equal(new Set(entries.map(r => r.entry)).size, entries.length, 'every entry/version has its own row');
-  const allArticles = q('article.wb-entry').concat(pages.flatMap(p => q('article.wb-entry', p.content)));
-  assert.equal(entries.length, allArticles.length, 'live and inert entries are all indexed');
-  for (const article of allArticles) {
-    const row = entries.find(r => r.entry === article.id);
-    assert(row, article.id);
-    const time = q('time.entry-at', article).find(t => t.closest('.wb-entry') === article);
-    if (time) {
-      assert(row.hint.endsWith(' · ' + time.textContent));
-      if (article.getAttribute('data-kind') !== 'panel') assert(!row.title.includes(time.textContent), 'log/system time is not entry text');
-    }
-    if (article.getAttribute('data-kind') === 'system') assert(row.title.length > 0, 'folded system rows are searchable');
-  }
+  assert.deepEqual(rows, [], 'settled rendered bodies and inert historical versions are daemon search candidates, never local rows');
+  assert(q('article.wb-entry').length > 0, 'live entry fixture remains populated');
+  assert(pages.some(p => q('article.wb-entry', p.content).length > 0), 'inert history fixture remains populated');
   // Mounting changes the source attribute, not what search can read.
   const frame = q('.doc-frame').concat(pages.flatMap(p => q('.doc-frame', p.content)))[0], sourceDoc = frame.attrs['data-srcdoc'];
   assert(sourceDoc);

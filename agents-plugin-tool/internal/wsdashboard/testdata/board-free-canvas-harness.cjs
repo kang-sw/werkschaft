@@ -447,7 +447,7 @@ function makeFreeCanvasWorld(spec, opts = {}) {
   ctx.window = ctx;
   ctx.innerHeight = opts.viewH || 800;
   vm.createContext(ctx);
-  vm.runInContext(anchorSrc, ctx);
+  vm.runInContext(layoutPhaseSrc + anchorSrc, ctx);
   if (opts.beforeInit) opts.beforeInit(ctx);
   ctx.anchorInit();
 

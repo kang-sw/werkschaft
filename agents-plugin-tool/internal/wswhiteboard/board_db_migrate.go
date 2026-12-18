@@ -103,11 +103,11 @@ func MigrateLegacyBoardDir(legacyDir, cacheDir string, opts BoardDBOptions) (boo
 			return false, err
 		}
 	}
-	stageOpts := BoardDBOptions{Logf: opts.Logf}
+	stageOpts := BoardDBOptions{Logf: opts.Logf, beforeSQLiteOpen: opts.beforeSQLiteOpen}
 	if dbExists {
 		board, err := openBoardDBHandle(stagingDir, stageOpts)
 		if err != nil {
-			return false, boardDBRollbackError(filepath.Join(legacyDir, boardDBName), err.Error())
+			return false, boardDBOpenError(filepath.Join(legacyDir, boardDBName), err, true)
 		}
 		loadErr := board.load()
 		if loadErr == nil {
@@ -141,7 +141,7 @@ func MigrateLegacyBoardDir(legacyDir, cacheDir string, opts BoardDBOptions) (boo
 		}
 		board, err := openBoardDBHandle(stagingDir, stageOpts)
 		if err != nil {
-			return false, err
+			return false, boardDBOpenError(filepath.Join(stagingDir, boardDBName), err, false)
 		}
 		if err := board.importState(state, meta, legacyStore); err != nil {
 			_ = board.db.Close()

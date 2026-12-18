@@ -17,8 +17,9 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
-	// CallReason is optional display metadata, retained only in this daemon.
-	CallReason                   string `json:"-"`
+	// CallReason is optional caller-supplied intent persisted on the hosted row
+	// and forwarded into lock projections and lock history.
+	CallReason                   string `json:"call_reason,omitempty"`
 	FetchDest                    string `json:"fetch_dest,omitempty"`
 	SyncMode                     string `json:"sync_mode,omitempty"`
 	Mode                         string `json:"mode,omitempty"`
@@ -192,6 +193,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	if row.LockPriority != "" && row.LockPriority != wslock.PriorityNormal {
 		argv = append(argv, "--priority", row.LockPriority)
 	}
+	if row.Owner != "" {
+		argv = append(argv, "--owner", row.Owner)
+	}
 	if row.LockJobBreakaway {
 		argv = append(argv, "--job-breakaway")
 	}
@@ -255,7 +259,7 @@ func (h *Hosted) syncLockJobs() {
 	for _, j := range h.hud.active {
 		r := j.row
 		if r.LockDomain != "" && !r.Terminal() {
-			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, CallReason: j.callReason, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
+			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, CallReason: r.CallReason, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
 		}
 	}
 	h.mu.Unlock()
@@ -270,6 +274,13 @@ func (h *Hosted) syncLockJobs() {
 		}
 	}
 	h.lockTracked = next
+}
+
+// QueuedNormalExclusive reports launch advice eligibility. A queued display
+// default suffices here, while periodic notices require observed waiting.
+func (v HostedView) QueuedNormalExclusive() bool {
+	return v.LockDomain != "" && !v.Terminal() && v.LockState == "queued" && v.PayloadPID == 0 &&
+		v.LockExclusive && v.LockPriority != wslock.PriorityUser
 }
 
 func (h *Hosted) lockView(v HostedView) HostedView {
@@ -308,6 +319,22 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 			state, position := h.opts.Locks.Status(v.LockLane, v.LockDomain)
 			if state == "running" || state == "queued" || state == "syncing" || state == "fetching" || state == "done" || state == "stopped" {
 				v.LockState, v.QueuePosition = state, position
+			}
+		}
+		// A restored local payload or remote hold can precede its first wake.
+		// Its durable PID proves admission even if projection is absent.
+		if v.PayloadPID > 0 && (v.LockProfile == "" || v.LockMode == wslockremote.ModeHold) && v.LockState == "queued" {
+			v.LockState, v.QueuePosition = "running", 0
+		}
+		// Only launches need a breakdown. Status already refreshed local
+		// lanes, and a newer wake may have admitted the job since then.
+		if (v.Outcome == OutcomeAsync || v.Outcome == OutcomeConverted) && v.QueuedNormalExclusive() {
+			if source, ok := h.opts.Locks.(LockQueueSource); ok {
+				queue := source.CachedLockQueue(v.LockProfile, v.LockLane, v.LockDomain)
+				if queue.State != "" {
+					v.LockState, v.QueuePosition = queue.State, queue.Position
+				}
+				v.LockQueue = queue.Counts
 			}
 		}
 	case v.State == HostedTimedOut:

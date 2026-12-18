@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import * as convMotionCore from "./conv-motion/classic-api.ts";
 
 function asset(file: string) {
   return readFileSync(new URL("../../internal/wsdashboard/assets/dashboard" + file, import.meta.url), "utf8");
@@ -15,6 +16,36 @@ test("flat stream consumes server Sumi tiers and structured group identity", () 
   assert.match(template, /data-do-group="{{.DoID}}"/);
   assert.doesNotMatch(asset("-conversation.js"), /convCallTier|auDoChildren/);
   assert.doesNotMatch(template, /define "turnsummary"|data-conv-turn-drawer/);
+});
+
+test("failed whiteboard and spawn rows use ordinary failure chrome", () => {
+  const css = asset("-audit-rows.css");
+  const block = (selector: string) => {
+    const start = css.indexOf(selector);
+    assert.ok(start >= 0, `${selector} is missing`);
+    const open = css.indexOf("{", start);
+    const close = css.indexOf("}", open);
+    assert.ok(open >= 0 && close > open, `${selector} has no rule body`);
+    return css.slice(open + 1, close);
+  };
+  for (const sumi of ["wb", "spawn"]) {
+    const selector = `.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="${sumi}"]`;
+    const rule = block(selector);
+    for (const declaration of [
+      /height: var\(--sumi-height, 22px\);/,
+      /padding-block: 0;/,
+      /margin-block: 0;/,
+      /border-radius: 6px;/,
+      /background: transparent;/,
+      /opacity: \.95;/,
+      /--sumi-tool: var\(--wb-fail\);/,
+    ]) assert.match(rule, declaration);
+    assert.match(block(`${selector} .au-tool`), /font: 600 11px\/1\.3 var\(--wb-mono\);/);
+    assert.match(block(`${selector} .au-tool`), /color: var\(--wb-fail\);/);
+    assert.match(block(`${selector} .au-mk`), /color: var\(--wb-fail\);/);
+    assert.match(block(`${selector}:is(:hover, :focus-visible, .au-cur, .au-sel)`), /background: var\(--wb-muted\);/);
+    assert.match(block(`.au-calls > li > .au-call-details[open] > summary.au-row.au-fail[data-sumi="${sumi}"]`), /background: var\(--wb-muted\);/);
+  }
 });
 
 function scene() {
@@ -31,7 +62,10 @@ function scene() {
     beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, rect: noop, scale: noop,
     stroke: noop, fill: noop, ellipse: noop,
   };
+  // The adapter drives the engine through the WsConvMotionCore bridge, which
+  // the dashboard loads before it; here the bridge is the TS module itself.
   const motion = runInNewContext(asset("-conv-motion.js") + "\nWsConvMotion", {
+    WsConvMotionCore: convMotionCore,
     ConvoScroll: { following: () => following, glideToBottom: () => glides++, finishGlide: noop },
   });
   const canvas = { getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 480 }) };

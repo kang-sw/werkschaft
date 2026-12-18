@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -41,6 +40,8 @@ type harnessTarget struct {
 	effort       string
 	provider     string
 	resolved     ResolvedProfile
+	sidecar      *boardSidecarRoute
+	boardMode    *bool
 }
 
 // SwitchHarness switches hosted lead conversation id to spec's target harness
@@ -228,6 +229,9 @@ func (c *conv) switchHarnessTarget(target *harnessTarget) error {
 		target:      target,
 	}
 
+	if target.boardMode != nil {
+		req.triggerPath = "whiteboard_sidecar"
+	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	return afterSessionRotation(rotated, err, func(rotated bool, err error) error {
 		if err != nil {
@@ -265,7 +269,7 @@ func mayRaisePermission(sourceLevel, targetLevel PermissionLevel) bool {
 }
 
 func (c *conv) switchBusy(rec Record) bool {
-	if c.turn || c.compacting || c.compactCommand {
+	if c.boardRoute.Load() != nil || c.turn || c.compacting || c.compactCommand {
 		return true
 	}
 	if c.quotaCancelFence.Load() == quotaFenceFiring {
@@ -280,6 +284,17 @@ func (c *conv) switchBusy(rec Record) bool {
 	return false
 }
 
+func (r *Runner) switchTargetSlot(backend string) (string, slotCursor) {
+	slot, cur := r.effectiveHarnessSlotTarget(backend)
+	if r.opts.AccountSlots == nil || !wscred.SupportedSlotHarness(backend) {
+		return "", cur
+	}
+	if slot == "" {
+		slot = r.opts.AccountSlots.ActiveSlot(backend).ID
+	}
+	return storedAccountSlotID(slot), cur
+}
+
 type harnessSwitchState struct {
 	prevRec                 Record
 	hadQuotaContinuation    bool
@@ -289,7 +304,6 @@ type harnessSwitchState struct {
 	prevRecordDirty         bool
 	prevFailure             *wslive.Notice
 	prevMCPBroken           []string
-	prevHeldRes             *TurnResult
 	prevHolding             bool
 	prevCaps                *Capabilities
 	prevCommands            []wslive.SlashCommand
@@ -297,9 +311,6 @@ type harnessSwitchState struct {
 	prevReportedModel       string
 	prevDashboardControl    bool
 	prevUsageLimitSettled   bool
-	prevExhausted           map[string]wslive.Notice
-	prevExhaustReport       string
-	prevExhaustNotice       wslive.Notice
 	prevParkedReports       int
 	prevQuotaAlerted        bool
 	prevQuotaHandled        bool
@@ -307,10 +318,6 @@ type harnessSwitchState struct {
 	prevSlot2aVerify        bool
 	prevSlot2aVerifyGen     uint64
 	prevSlot2aFallback      bool
-	prevSlotExhaustedUntil  map[string]int64
-	prevQuotaFailoverSlot   string
-	prevQuotaFailoverNotice *wslive.Notice
-	prevQuotaFailoverManual bool
 	prevDirtyModel          bool
 	prevDirtyEffort         bool
 	prevDirtyMode           bool
@@ -332,26 +339,16 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	prevRec := c.record()
 	c.mu.Lock()
 	prevSlotCursor := c.harnessSlotCursor
+	prevHolding := c.holding
 	c.mu.Unlock()
-	var targetSlotID string
-	targetSlotCursor := c.r.currentHarnessSlotCursor(target.backend)
-	if c.r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.backend) {
-		dstSlot, dstCur := c.r.effectiveHarnessSlotTarget(target.backend)
-		if dstSlot == "" {
-			dstSlot = c.r.opts.AccountSlots.ActiveSlot(target.backend).ID
-		}
-		targetSlotID = storedAccountSlotID(dstSlot)
-		targetSlotCursor = dstCur
+	targetSlotID, targetSlotCursor := prevRec.AccountSlotID, prevSlotCursor
+	if target.boardMode == nil && (target.sidecar == nil || target.backend != prevRec.Backend) {
+		targetSlotID, targetSlotCursor = c.r.switchTargetSlot(target.backend)
 	}
 	var prevFailure *wslive.Notice
 	if c.failure != nil {
 		f := *c.failure
 		prevFailure = &f
-	}
-	var prevFailoverNotice *wslive.Notice
-	if c.quotaFailoverNotice != nil {
-		n := *c.quotaFailoverNotice
-		prevFailoverNotice = &n
 	}
 	// A reported model is host state too: the target harness must not inherit
 	// the source's ACP model on its Host.
@@ -365,17 +362,13 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevRecordDirty:         c.recordDirty,
 		prevFailure:             prevFailure,
 		prevMCPBroken:           slices.Clone(c.mcpBroken),
-		prevHeldRes:             c.heldRes,
-		prevHolding:             c.holding,
+		prevHolding:             prevHolding,
 		prevCaps:                c.caps,
 		prevCommands:            c.commands,
 		prevActiveMode:          c.activeMode,
 		prevReportedModel:       c.reportedModel,
 		prevDashboardControl:    c.dashboardControlEffective,
 		prevUsageLimitSettled:   c.usageLimitSettled,
-		prevExhausted:           c.exhausted,
-		prevExhaustReport:       c.exhaustReport,
-		prevExhaustNotice:       c.exhaustNotice,
 		prevParkedReports:       c.parkedReports,
 		prevQuotaAlerted:        c.quotaUsageLimitAlerted,
 		prevQuotaHandled:        c.quotaUsageLimitHandled,
@@ -383,10 +376,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevSlot2aVerify:        c.slot2aVerifyPending,
 		prevSlot2aVerifyGen:     c.slot2aVerifyGen,
 		prevSlot2aFallback:      c.slot2aFallbackRetried,
-		prevSlotExhaustedUntil:  maps.Clone(c.slotExhaustedUntil),
-		prevQuotaFailoverSlot:   c.quotaFailoverSlot,
-		prevQuotaFailoverNotice: prevFailoverNotice,
-		prevQuotaFailoverManual: c.quotaFailoverManualOnly,
 		prevDirtyModel:          c.dirtyModel,
 		prevDirtyEffort:         c.dirtyEffort,
 		prevDirtyMode:           c.dirtyMode,
@@ -417,7 +406,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.compactModeMu.Unlock()
 
 	c.setStatus(func() {
-		c.heldRes, c.holding = nil, false
+		c.holding, c.holdingShell = false, false
 		c.caps = nil
 		c.commands = nil
 		c.failure = nil
@@ -435,9 +424,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.retry = nil
 	c.alerted = false
 	c.usageLimitSettled = false
-	c.exhausted = nil
-	c.exhaustReport = ""
-	c.exhaustNotice = wslive.Notice{}
 	c.parkedReports = 0
 	c.quotaUsageLimitAlerted = false
 	c.quotaUsageLimitHandled = false
@@ -445,10 +431,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.slot2aVerifyPending = false
 	c.slot2aVerifyGen = 0
 	c.slot2aFallbackRetried = false
-	c.slotExhaustedUntil = nil
-	c.quotaFailoverSlot = ""
-	c.quotaFailoverNotice = nil
-	c.quotaFailoverManualOnly = false
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 
 	c.wmu.Lock()
@@ -458,14 +440,13 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		c.pendingCompanionChoice = &companionChoiceReadback{
 			profile: c.rec.Profile, backend: c.rec.Backend,
 			model: c.rec.Model, provider: c.rec.Provider, effort: c.rec.Effort,
-			tier: c.rec.Tier, tierBundle: c.rec.TierBundle,
+			tier: c.rec.Tier, tierBundle: c.rec.TierBundle, tierBundleTier: c.rec.bundleTier(),
 		}
 	}
-	c.rec.Profile = target.profile
-	c.rec.Backend = target.backend
-	c.rec.Model = target.model
-	c.rec.Effort = target.effort
-	c.rec.Provider = target.provider
+	if target.boardMode != nil {
+		c.previousBoardMode = &s.prevRec.BoardSidecarEnabled
+	}
+	c.applySwitchSettings(s, target)
 	c.rec.SessionID = ""
 	if c.r.durableProcess(target.backend) {
 		// The durable loop opens its journal during startLoop, before init events
@@ -476,6 +457,28 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.SessionFile = ""
 	resetHarnessDurableFields(&c.rec)
 	c.checkedOrphanClaims = false
+	c.rec.PluginWarning = ""
+	c.syncStateLocked()
+	c.mu.Unlock()
+	c.wmu.Unlock()
+
+	c.live.setAdapterQuiet(target.backend)
+	return s
+}
+
+// A board mode change uses the same fresh context and atomic commit
+// as a harness switch, retaining all of the current launch settings.
+// Called under mu both before start and at commit.
+func (c *conv) applySwitchSettings(s *harnessSwitchState, target *harnessTarget) {
+	if target.boardMode != nil {
+		c.rec.BoardSidecarEnabled = *target.boardMode
+		return
+	}
+	c.rec.Profile = target.profile
+	c.rec.Backend = target.backend
+	c.rec.Model = target.model
+	c.rec.Effort = target.effort
+	c.rec.Provider = target.provider
 	c.rec.PermissionMode = ""
 	if c.rec.CompanionRole == companionRoleRigStudio {
 		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
@@ -487,16 +490,8 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	if mode := c.r.companionLaunchMode(c.rec); mode != "" {
 		c.rec.selectPermissionMode(mode)
 	}
-	c.rec.Tier = ""
-	c.rec.TierBundle = ""
+	target.applyTier(&c.rec)
 	c.rec.PluginIsolation = ""
-	c.rec.PluginWarning = ""
-	c.syncStateLocked()
-	c.mu.Unlock()
-	c.wmu.Unlock()
-
-	c.live.setAdapterQuiet(target.backend)
-	return s
 }
 
 // Context-bound durable state never crosses native journal generations.
@@ -506,11 +501,11 @@ func resetHarnessDurableFields(rec *Record) {
 	rec.DurableTurn = nil
 	rec.DurableSteers = nil
 	rec.DurableInboxClaims = nil
-	rec.DurableHeldReportID = ""
-	rec.HeldTurn = nil
 }
 
 func (c *conv) restoreSwitchRecordLocked(prev Record) {
+	c.previousBoardMode = nil
+	c.rec.BoardSidecarEnabled = prev.BoardSidecarEnabled
 	c.rec.Profile = prev.Profile
 	c.rec.Backend = prev.Backend
 	c.rec.Model = prev.Model
@@ -523,8 +518,6 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.DurableTurn = prev.DurableTurn
 	c.rec.DurableSteers = prev.DurableSteers
 	c.rec.DurableInboxClaims = prev.DurableInboxClaims
-	c.rec.DurableHeldReportID = prev.DurableHeldReportID
-	c.rec.HeldTurn = prev.HeldTurn
 	c.rec.PermissionMode = prev.PermissionMode
 	c.rec.AccountSlotID = prev.AccountSlotID
 	c.rec.PendingAccountSlotID = prev.PendingAccountSlotID
@@ -532,8 +525,10 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.AccountSlotStamp = cloneAccountSlotStamp(prev.AccountSlotStamp)
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
+	c.rec.SpawnerBackend, c.rec.RootLeadHarness = prev.SpawnerBackend, prev.RootLeadHarness
 	c.rec.Tier = prev.Tier
 	c.rec.TierBundle = prev.TierBundle
+	c.rec.TierBundleTier = prev.TierBundleTier
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
 	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
@@ -587,7 +582,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.agyFrameTrace = ""
 
 	c.setStatus(func() {
-		c.heldRes, c.holding = s.prevHeldRes, s.prevHolding
+		c.holding = s.prevHolding
 		c.caps = s.prevCaps
 		c.commands = s.prevCommands
 		c.failure = s.prevFailure
@@ -600,9 +595,6 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 		c.actionNeeded = s.prevActionNeeded
 	})
 	c.usageLimitSettled = s.prevUsageLimitSettled
-	c.exhausted = s.prevExhausted
-	c.exhaustReport = s.prevExhaustReport
-	c.exhaustNotice = s.prevExhaustNotice
 	c.parkedReports = s.prevParkedReports
 	c.quotaUsageLimitAlerted = s.prevQuotaAlerted
 	c.quotaUsageLimitHandled = s.prevQuotaHandled
@@ -610,10 +602,6 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.slot2aVerifyPending = s.prevSlot2aVerify
 	c.slot2aVerifyGen = s.prevSlot2aVerifyGen
 	c.slot2aFallbackRetried = s.prevSlot2aFallback
-	c.slotExhaustedUntil = s.prevSlotExhaustedUntil
-	c.quotaFailoverSlot = s.prevQuotaFailoverSlot
-	c.quotaFailoverNotice = s.prevQuotaFailoverNotice
-	c.quotaFailoverManualOnly = s.prevQuotaFailoverManual
 	c.dirtyModel = s.prevDirtyModel
 	c.dirtyEffort = s.prevDirtyEffort
 	c.dirtyMode = s.prevDirtyMode
@@ -630,6 +618,9 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	// Reconcile any source-harness slot broadcast skipped while c.rec.Backend
 	// provisionally held target.backend during the aborted switch.
 	c.reconcileAdoptedAccountSlot()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 // commitHarnessSwitch persists all switched harness fields and PendingCompaction
@@ -641,11 +632,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	sends := c.rec.Sends
 	saved := clonePendingCompaction(pending)
 	saved.RotatedAfterSends = &sends
-	c.rec.Profile = target.profile
-	c.rec.Backend = target.backend
-	c.rec.Model = target.model
-	c.rec.Effort = target.effort
-	c.rec.Provider = target.provider
+	c.applySwitchSettings(s, target)
 	if !c.r.durableProcess(target.backend) {
 		c.rec.SessionID = ""
 	} else {
@@ -653,22 +640,8 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	}
 	c.rec.SessionFile = ""
 	resetHarnessDurableFields(&c.rec)
-	c.rec.PermissionMode = ""
-	if c.rec.CompanionRole == companionRoleRigStudio {
-		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
-	}
-	c.rec.AccountSlotID = s.targetSlotID
-	c.rec.PendingAccountSlotID = ""
-	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
 	c.harnessSlotCursor = s.targetSlotCursor
-	c.rec.AgyBypass = false
-	if mode := c.r.companionLaunchMode(c.rec); mode != "" {
-		c.rec.selectPermissionMode(mode)
-	}
 	c.rec.QuotaContinuation = nil
-	c.rec.Tier = ""
-	c.rec.TierBundle = ""
-	c.rec.PluginIsolation = ""
 	c.rec.PendingCompaction = saved
 	c.syncStateLocked()
 	c.mu.Unlock()
@@ -701,6 +674,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	}
 	c.mu.Lock()
 	c.pendingCompanionChoice = nil
+	c.previousBoardMode = nil
 	c.mu.Unlock()
 	c.wmu.Unlock()
 

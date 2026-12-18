@@ -18,6 +18,8 @@ import (
 )
 
 func TestWhiteboardRetirementClosedSet(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	removed := []string{
 		"liveboard/index.html", "liveboard/index.stamp.js",
@@ -62,6 +64,8 @@ func TestWhiteboardRetirementClosedSet(t *testing.T) {
 }
 
 func TestWhiteboardRetirementUnknownLivenessKeepsEmbeds(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	mustWrite(t, dir, "unknown-abcdef.html", "embed")
 	mustWrite(t, dir, "board/index.html", "page")
@@ -141,7 +145,8 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 // A missing, empty, or closed session store is no evidence that a board's
 // session is gone: liveness reads unknown, and reading it creates nothing.
 func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	store := f.s.sessions
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: store.cacheHome})
 	if err != nil {
@@ -198,7 +203,8 @@ func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
 // A board folder is retired only on proof: with sessions.db gone the sweep
 // removes nothing, however old the board.
 func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
 	old := retiredBoardForTest(t, f.dir(), "orphanboard", 90*24*time.Hour)
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: f.s.sessions.cacheHome})
@@ -222,14 +228,22 @@ func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) 
 // Removal is serialized with board admission: a held folder is skipped, and a
 // board opened while a removal runs waits for it instead of racing it.
 func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	stores := NewWhiteboardStores(filepath.Join(t.TempDir(), "dashboard"), nil)
 	defer stores.Close()
 	dir := stores.boardDirForKey("somekey")
 
 	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer unblock()
 	done := make(chan error, 1)
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		ran, err := stores.trySweepDir(dir, func() error {
 			close(entered)
 			<-release
@@ -240,7 +254,7 @@ func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 		}
 		done <- err
 	}()
-	<-entered
+	wstestutil.WaitSignal(t, "removal holds the board folder", entered)
 	if !stores.holdsDir(dir) {
 		t.Fatal("a removal in progress is not reported as held")
 	}
@@ -248,26 +262,33 @@ func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 		t.Fatal("a concurrent removal on the same folder was admitted")
 	}
 	admitted := make(chan struct{})
+	workers.Add(1)
 	go func() {
-		_ = stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+		defer workers.Done()
+		if err := stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+			select {
+			case <-release:
+			default:
+				t.Error("a board was admitted during removal")
+			}
 			close(admitted)
 			return nil
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}()
-	select {
-	case <-admitted:
-		t.Fatal("a board was admitted while its folder was being removed")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
+	// useDirectory counts its user before blocking on the sweep's slot lock.
+	wstestutil.Wait(t, "board admission queued behind removal", func() (bool, string) {
+		stores.mu.Lock()
+		defer stores.mu.Unlock()
+		slot := stores.slots[dir]
+		return slot != nil && slot.users == 2, "waiting for both slot users"
+	})
+	unblock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-admitted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("admission never resumed after the removal")
-	}
+	wstestutil.WaitSignal(t, "admission resumes after removal", admitted)
 }
 
 func ageTreeForTest(t *testing.T, path string, age time.Duration) {
@@ -301,7 +322,8 @@ func retiredBoardForTest(t *testing.T, dir, name string, age time.Duration) stri
 }
 
 func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
 	dir := f.dir()
 	const old = 60 * 24 * time.Hour
@@ -319,26 +341,18 @@ func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
 
 	r := &whiteboardRetirement{logf: t.Logf}
 	f.s.sessions.boardRetirement = r
-	start := time.Now()
 	if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
 		t.Fatal(err)
 	}
 	// The sweep is asynchronous: wait for it rather than for the read.
-	waitUntil := func(what string, ok func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for !ok() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s (read returned after %v)", what, time.Since(start))
-			}
-			time.Sleep(10 * time.Millisecond)
+	gone := func(path string) func() (bool, string) {
+		return func() (bool, string) {
+			_, err := os.Stat(path)
+			return os.IsNotExist(err), path + " still exists"
 		}
 	}
-	waitUntil("retired board removal", func() bool { _, err := os.Stat(retired); return os.IsNotExist(err) })
-	waitUntil("backup removal", func() bool {
-		_, err := os.Stat(filepath.Join(dir, "ghost.bak-1"))
-		return os.IsNotExist(err)
-	})
+	wstestutil.Wait(t, "retired board removal", gone(retired))
+	wstestutil.Wait(t, "backup removal", gone(filepath.Join(dir, "ghost.bak-1")))
 	for name, want := range map[string]bool{
 		"ghost.bak-1": false, "ghost.bak-2": false, "ghost.bak-3": false, "ghost.backup-4": false,
 		"shots": true, filepath.Base(f.pageDir()): true,
@@ -360,7 +374,13 @@ func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
 		}
 		f.call(t, "todo.add", map[string]any{"key": string(rune('a' + i)), "title": "fresh"})
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Causal barrier: wait joins every sweep launched so far, so a second
+	// sweep the calls scheduled would have finished before the stat.
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if n := r.wait(ctx); n != 0 {
+		t.Fatalf("sweeps still running = %d", n)
+	}
 	if _, err := os.Stat(retiredLate); err != nil {
 		t.Fatalf("interactive calls ran a second artifact sweep: %v", err)
 	}
@@ -378,7 +398,6 @@ func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newWhiteboardFixture(t)
 			s := newTestBoardOwner(t, f.root, "test")
-			defer s.Close()
 			s.sessionHarness = "claude"
 			f.s = s
 			if s.live.host != nil {
@@ -440,6 +459,8 @@ func hasRetiredWhiteboardHint(text, servedReplyID string) bool {
 }
 
 func TestWhiteboardRetiredHintCheckAllowsStartInServedReplyID(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name          string
 		text          string
@@ -512,7 +533,8 @@ func TestWhiteboardRetiredHintCheckAllowsStartInServedReplyID(t *testing.T) {
 // Connections can use a different session cache; only the board owner's cache
 // establishes liveness for either the cache sweep or legacy retirement.
 func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacyDir := filepath.Dir(legacyWhiteboardBoardDir(f.root, f.replyID()))
 	mustWrite(t, legacyDir, "index.html", "retired")
 	type scan struct {
@@ -544,6 +566,8 @@ func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
 }
 
 func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	entered, barrier := make(chan struct{}), make(chan struct{})
 	var release sync.Once
@@ -555,7 +579,7 @@ func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
 		<-barrier
 		returned.Store(true)
 	}}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	defer func() {
 		release.Do(func() { close(barrier) })

@@ -20,6 +20,9 @@
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const KNOWN_DESTS = { caller: true, lead: true, codex: true, claude: true, agy: true, "pi-rpc": true, pi: true, werk: true, bundle: true };
 
+  function annotate(view) { return window.WsTierPins ? window.WsTierPins.annotateView(view) : view; }
+  function visibleBundles(bundles) { return window.WsTierPins ? window.WsTierPins.visibleBundles(bundles) : (bundles || []); }
+
   function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
   function canon(value) {
     if (Array.isArray(value)) return value.map(canon);
@@ -119,6 +122,7 @@
     if (edge.kind === "@lead") return "@lead";
     if (edge.kind === "@caller" || edge.kind === "caller") return "caller";
     if (edge.dangling) return "missing:" + edge.to;
+    if (edge.pin) return "h:" + edge.pin.harness;
     if (edge.kind === "node") return "n:" + edge.to;
     if (edge.kind === "harness") return "h:" + edge.to;
     return edge.kind === "bundle" ? "b:" + edge.to : "caller";
@@ -149,6 +153,7 @@
     const dyn = dynamicKind(route);
     if (dyn === "@lead") return "lead";
     if (dyn) return "caller";
+    if (route.pin) return destKeyForHarness(route.pin.harness);
     if (route.bundle) return "bundle";
     return route.harness ? destKeyForHarness(route.harness) : "other";
   }
@@ -204,6 +209,7 @@
   }
   function destOfEdge(view, node, edge, seen) {
     if (!edge || edge.dangling) return "other";
+    if (edge.pin) return destKeyForHarness(edge.pin.harness);
     if (edge.selector && edge.selector !== "*" && node && node.routes && node.routes.length) {
       const r = node.routes.find(function (x) { return x.size === edge.selector; });
       if (r) return destOfRoute(r);
@@ -232,6 +238,7 @@
     if (edge.kind === "caller") return "fall";
     if (edge.kind === "@caller" || edge.kind === "@lead") return "explicit-" + edge.kind.slice(1) + (edge.selector !== "*" ? " exc" : "");
     if (edge.selector !== "*") return "exc";
+    if (edge.pin) return "user";
     if (edge.kind === "bundle") return "bundle";
     return node.overrides && Object.prototype.hasOwnProperty.call(node.overrides, edge.selector) ? "user" : "default";
   }
@@ -328,14 +335,14 @@
   // ---- layout: columns by depth (deepest left), terminals on the right
   function terminalIds(view) {
     const ids = ["caller", "@lead"], used = {};
-    (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.kind === "harness") used[e.to] = true; }); });
-    (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (d.kind === "harness") used[d.name] = true; });
+    (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
+    (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (b.pin) used[b.pin.harness] = true; else if (d.kind === "harness") used[d.name] = true; });
     const extra = Object.keys(used).filter(function (h) { return used[h] && PALETTE.indexOf(h) < 0; });
     const harnesses = view.harnesses || [];
     PALETTE.concat(harnesses.filter(function (h) { return extra.indexOf(h) >= 0; }), extra.filter(function (h) { return harnesses.indexOf(h) < 0; }))
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { ids.push("h:" + h); });
-    (view.bundles || []).forEach(function (b) { ids.push("b:" + b.name); });
+    visibleBundles(view.bundles).forEach(function (b) { ids.push("b:" + b.name); });
     return ids;
   }
   function destFamilies(view) {
@@ -367,7 +374,7 @@
         out.push({ key: k, harness: h, dynamic: false, count: counts[k] || 0 });
       }
     });
-    if (((view.bundles && view.bundles.length) || counts.bundle || used.bundle) && !seen.bundle) {
+    if ((visibleBundles(view.bundles).length || counts.bundle || used.bundle) && !seen.bundle) {
       seen.bundle = true;
       out.push({ key: "bundle", dynamic: false, count: counts.bundle || 0 });
     }
@@ -403,6 +410,7 @@
     const dyn = dynamicKind(route);
     if (dyn === "@lead") return "@lead";
     if (dyn) return "caller";
+    if (route.pin) return "h:" + route.pin.harness;
     if (route.bundle) return "b:" + route.bundle;
     return route.harness ? "h:" + route.harness : "";
   }
@@ -472,7 +480,7 @@
           if (key) { lit.keys[key + ">" + tid + ">" + sel] = true; lit.ids["n:" + key] = true; }
           else lit.ids["bare:" + hop.from] = true;
         } else if (key) {
-          const to = decode(hop.to, view, hopEdge), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
+          const to = decode(hop.to, view, hopEdge), id = hopEdge?.pin ? "h:" + hopEdge.pin.harness : to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
           lit.keys[key + ">" + id + ">" + sel] = true;
           lit.ids["n:" + key] = true;
           lit.ids[id] = true;
@@ -551,7 +559,8 @@
     }
     (view.nodes || []).forEach(function (n) {
       (n.edges || []).forEach(function (e) {
-        if (e.kind === "caller") u.caller++;
+        if (e.pin) addH(e.pin.harness, e.selector || "*");
+        else if (e.kind === "caller") u.caller++;
         else if (e.kind === "@caller") { u.caller++; u["@caller"]++; }
         else if (e.kind === "@lead") u["@lead"]++;
         else if (e.kind === "harness") addH(e.to, e.size === "*" ? "*" : e.size);
@@ -560,7 +569,8 @@
     });
     (view.bare || []).forEach(function (b) {
       const d = decode(b.pointer, view);
-      if (d.kind === "caller") { u.caller++; u["@caller"]++; }
+      if (b.pin) addH(b.pin.harness, b.size || "*");
+      else if (d.kind === "caller") { u.caller++; u["@caller"]++; }
       else if (d.kind === "lead") u["@lead"]++;
       else if (d.kind === "harness") addH(d.name, d.size === "*" ? "*" : d.size);
       else if (d.kind === "bundle") u.bundle[d.name] = (u.bundle[d.name] || 0) + 1;
@@ -573,7 +583,7 @@
 
   window.WsTierModel = {
     SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
-    clone: clone, same: same, sh: sh, decode: decode, encode: encode,
+    annotate: annotate, visibleBundles: visibleBundles, clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
     findNode: findNode, findBundle: findBundle, findGlobalBundle: findGlobalBundle, bundleTarget: bundleTarget, refFrom: refFrom, refSel: refSel, refsText: refsText,
     edgeTargetId: edgeTargetId, edgeKey: edgeKey, edgeClass: edgeClass,

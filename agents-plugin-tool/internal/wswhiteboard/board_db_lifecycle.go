@@ -2,7 +2,6 @@
 package wswhiteboard
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -92,21 +91,6 @@ func (b *BoardDB) logf(format string, args ...any) {
 	}
 }
 
-func boardSQLiteRetry(ctx context.Context, fn func() error) error {
-	var err error
-	for {
-		err = fn()
-		if !boardSQLiteBusy(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
-
 func boardSQLiteBusy(err error) bool {
 	if err == nil {
 		return false
@@ -177,7 +161,23 @@ func (b *BoardDB) Close() error {
 		return nil
 	}
 	b.closed = true
+	b.displayProjection = nil
+	b.prevDisplayProjection = nil
+	b.dirtyDisplayTopics = nil
+	b.dirtyDisplayFull = false
+	b.displayHeld = nil
 	b.displayRead.Store(nil)
+	b.inputTopics = nil
+	b.mergedInputs = nil
+	b.batchSeqTopics = nil
+	b.topicBatchSeqs = nil
+	b.topicIndexedLen = nil
+	b.batchSeqFloor = 0
+	b.batchSeqBytes = 0
+	b.topicEntryRev = nil
+	b.topicItemsRev = nil
+	b.stateEventsCache = nil
+	b.noticePlans = nil
 	if b.checkpointTimer != nil {
 		b.checkpointTimer.Stop()
 	}

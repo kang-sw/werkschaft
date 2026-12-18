@@ -1,4 +1,5 @@
 {
+  "agents-plugin-wsflow/agy-config-manifest.json#agy.acp_multiplexer": "a688c1707066a50e",
   "agents-plugin-wsflow/agy-config-manifest.json#agy.avoid_agy_subagent": "d22870b518caa522",
   "agents-plugin-wsflow/agy-config-manifest.json#agy.http2_frame_trace": "82ad4cddecc48337",
   "agents-plugin-wsflow/agy-config-manifest.json#agy.model_wait_retries": "23d56aa8338370b1",

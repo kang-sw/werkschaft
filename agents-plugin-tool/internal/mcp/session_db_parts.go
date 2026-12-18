@@ -64,6 +64,7 @@ func (db *sessionDB) invalidateLocked(key string) {
 	if db.removeIdentityLocked(key) {
 		db.identityInvalidations++
 	}
+	db.invalidateSidecar(key)
 }
 
 func (db *sessionDB) peekIdentityLocked(key string) ([]byte, bool) {
@@ -364,6 +365,26 @@ func (db *sessionDB) readPartsWithRawBoard(key string, parts recordPart, raw io.
 	return rec, boardBlob, nil
 }
 
+// readIdentityColumn reads key's identity bytes afresh from sessions.db,
+// bypassing the in-memory identity cache. Missing rows return exists=false.
+func (db *sessionDB) readIdentityColumn(key string) ([]byte, bool, error) {
+	if db == nil || db.db == nil {
+		return nil, false, errSessionDBClosed
+	}
+	ctx := context.Background()
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	var data []byte
+	err := db.db.QueryRowContext(ctx, `SELECT identity FROM sessions WHERE key = ?`, key).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return append([]byte(nil), data...), true, nil
+}
+
 // writeParts atomically updates only the selected part columns (plus indexed
 // identity projections when partKey is written) and last_touched_at in one SQL
 // statement.
@@ -470,11 +491,12 @@ func (db *sessionDB) writeParts(key string, record *sessionRecord, parts recordP
 		db.invalidateLocked(key)
 		return err
 	}
-	if write&partKey != 0 {
-		if cacheID {
+	if write&partKey != 0 && !cacheID {
+		db.invalidateLocked(key)
+	} else {
+		db.invalidateSidecar(key)
+		if write&partKey != 0 {
 			db.putIdentityLocked(key, idBytes)
-		} else {
-			db.invalidateLocked(key)
 		}
 	}
 	return nil

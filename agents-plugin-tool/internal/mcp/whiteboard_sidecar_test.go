@@ -1,0 +1,372 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+func sidecarListed(t *testing.T, s *Server) map[string]bool {
+	t.Helper()
+	res := s.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+	if responseIsError(res) {
+		t.Fatalf("list: %+v", res)
+	}
+	names := map[string]bool{}
+	for _, tool := range res.Result.(map[string]any)["tools"].([]map[string]any) {
+		names[s.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
+	}
+	return names
+}
+
+func TestWhiteboardExecuteHostedCatalog(t *testing.T) {
+	f := newExecuteFixture(t)
+	enableCatalogMode(t, f.server, f.key)
+	for _, enabled := range []bool{false, true, false} {
+		f.owner.mu.Lock()
+		f.owner.lead.BoardSidecarEnabled = enabled
+		f.owner.mu.Unlock()
+		entry, ok := f.server.lookupSession(f.key)
+		names := discoveryToolNames(f.server.codeModeDiscoveryTools(f.key, entry, ok))
+		if names[whiteboardExecuteTool] != enabled || !names[whiteboardExploreTool] || names["whiteboard.query"] == enabled || names["whiteboard.update"] == enabled {
+			t.Fatalf("opt-in=%v live discovery=%v", enabled, sortedCatalogNames(names))
+		}
+		render := HostedRender{Harness: "claude", Records: f.owner, Boards: f.boards, Conversation: wsmailbox.ReplyID(f.key)}
+		manual, err := RenderLeadManual(f.server.environ(), f.root, render, f.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, _, _ := f.server.codeModeCatalog(f.key, entry, ok)
+		for source, text := range map[string]string{"launch": manual, "live": live} {
+			_, block, found := strings.Cut(text, "namespace whiteboard {")
+			block, _, _ = strings.Cut(block, "\n  }")
+			if !found || strings.Contains(block, "function execute(") != enabled || !strings.Contains(text, "ws.whiteboard.explore —") || strings.Contains(block, "function query(") == enabled || enabled && strings.Contains(block, "function update(") {
+				t.Errorf("%s opt-in=%v board catalog=%q", source, enabled, block)
+			}
+		}
+		if sidecarListed(t, f.server)["whiteboard.update"] == enabled {
+			t.Error("direct update visibility disagrees with opt-in")
+		}
+		if !enabled {
+			if !responseIsError(executeRPC(context.Background(), f.server, whiteboardExecuteTool, executeArgs())) {
+				t.Fatal("ordinary session executed")
+			}
+		} else {
+			for _, name := range []string{"whiteboard.update", "whiteboard.query", whiteboardLoadTool} {
+				if !responseIsError(executeRPC(context.Background(), f.server, name, map[string]any{})) {
+					t.Fatalf("enabled lead retained %s", name)
+				}
+			}
+		}
+	}
+	if len(f.backend.snapshot()) != 0 {
+		t.Fatal("catalog or refused call launched a child")
+	}
+}
+
+func TestWhiteboardExecuteNestedExplore(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	enableCatalogMode(t, w.Server, w.key)
+	want := map[string]bool{"playbook.read": true, "whiteboard.update": true, "whiteboard.query": true, whiteboardExploreTool: true}
+	if names := sidecarListed(t, w.Server); !reflect.DeepEqual(names, want) {
+		t.Fatalf("executor wire=%v", names)
+	}
+	views, err := wsdoc.ReadConvention("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": "whiteboard"}), false)
+	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+		t.Fatal("authenticated board reference missing grammar")
+	}
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	prompt := map[string]any{"session_key": w.key, "prompt": "Read the plan.", "format": "json"}
+	nested := startExecuteRPC(t, context.Background(), w.Server, whiteboardExploreTool, prompt)
+	var spawn exploreTestSpawn
+	wait, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case <-nested.done:
+		t.Fatalf("nested explore refused: %+v", nested.result)
+	case spawn = <-f.host.spawned:
+	case <-wait.Done():
+		t.Fatal("nested spawn cancelled")
+	}
+	if spawn.err != nil || spawn.caller.Parent.ReplyID != w.id || spawn.caller.PolicyKey != w.key {
+		t.Fatalf("nested parent=%+v err=%v", spawn.caller.Parent, spawn.err)
+	}
+	explorer := f.process(t)
+	env := explorer.spec.WSMCP.Env
+	key := env[wsagent.EnvAgentSessionKey]
+	id := wsmailbox.ReplyID(key)
+	s := f.connect(t, id, env, false)
+	rec, ok := f.owner.RecordByReplyID(id)
+	entry, found := s.lookupSession(key)
+	if !ok || rec.Tier != "small" || rec.Parent == nil || rec.Parent.ReplyID != w.id || !found || entry.parent != w.key {
+		t.Fatalf("wrong nested child tier=%s parent=%+v", rec.Tier, rec.Parent)
+	}
+	if names := sidecarListed(t, s); !reflect.DeepEqual(names, map[string]bool{"whiteboard.query": true, whiteboardReadReferencedTool: true}) {
+		t.Fatalf("explorer wire=%v", names)
+	}
+	query := func() response {
+		return executeRPC(context.Background(), s, "whiteboard.query", map[string]any{"session_key": key, "panel": "p1"})
+	}
+	if text := mcpResearchText(t, query(), false); !strings.Contains(text, "Plan") {
+		t.Fatal(text)
+	}
+	for _, name := range []string{"whiteboard.update", whiteboardExploreTool, whiteboardExecuteTool} {
+		if !responseIsError(executeRPC(context.Background(), s, name, map[string]any{"session_key": key})) {
+			t.Fatalf("explorer admitted %s", name)
+		}
+	}
+	// Both connections have cached their markers. Only the binding changes.
+	replacement, _, err := NewAgentKeyStore(f.boards).MintBoardSidecarChild(f.root, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.BindBoardSidecar(f.key, w.key, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if !responseIsError(query()) || !responseIsError(w.update("plan", executeCommands)) || !responseIsError(w.rpc(whiteboardExploreTool, prompt)) {
+		t.Fatal("cached worker or explorer survived rebind")
+	}
+	if len(sidecarListed(t, w.Server)) != 0 || len(sidecarListed(t, s)) != 0 {
+		t.Fatal("revoked tools still advertised")
+	}
+	explorer.proc.reply("Plan found.")
+	if got := exploreResult(t, nested.await(t)); got.Status != "completed" || got.Report != "Plan found." {
+		t.Fatal(got)
+	}
+	w.proc.reply(`{"plan":"done"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
+		t.Fatal(got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
+	f := newExecuteRecovery(t)
+	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendWerk]
+	reg.Backend, reg.ProcessKind, reg.WorkerHTTPMCP = executeLeadBackend{f.backend}, wsagent.ProcessExternal, false
+	f.opts.Holders = lifecycleHolders{}
+	f.opts.Backends = map[string]wsagent.BackendRegistration{wsagent.BackendWerk: reg, wsagent.BackendClaude: f.opts.Backends[wsagent.BackendClaude]}
+	f.opts.ReserveWhiteboardSidecarChange = func(key string) (func(), error) { return f.boards.ReserveWhiteboardSidecarChange(key) }
+	for _, tier := range []string{"medium", "small"} {
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.opts.Config, tier, "", "fixture/model", wsagent.BackendWerk, "low"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.restart(t)
+	lead, err := f.host.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{PermissionLevel: wsagent.PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := f.row(t, lead.ID).WSKey
+	authority := wsfs.AuthorityReadOnly
+	s := NewServerWithOptions(ServerOptions{
+		Root: f.root, Version: "test", Harness: wsagent.BackendWerk, BoardOwner: true, Boards: f.boards,
+		Conversation: lead.ID, Agents: f.host, RecordReader: f.host, CallerBinding: f.host.Runner,
+		Env:         append(os.Environ(), envHostedSession+"=1", envHostedSessionKey+"="+key),
+		ExecCutover: wsagent.BackendWerk, FileWrites: &FileWriteSession{
+			Root: f.root, Authority: wsfs.AuthorityReadOnly, LiveAuthority: true,
+			CurrentAuthority: func() wsfs.Authority { return authority },
+		},
+	})
+	t.Cleanup(func() { s.Close(); joinDashboardNudges(t, s) })
+	enableCatalogMode(t, s, key)
+	const execute = `return ws.whiteboard_execute({intents:{plan:"Check the plan."},format:"json"});`
+	const explore = `return ws.whiteboard_explore({prompt:"Read the plan.",format:"json"});`
+	denied := func(server *Server, caller string) {
+		t.Helper()
+		entry, found := server.lookupSession(caller)
+		names := discoveryToolNames(server.codeModeDiscoveryTools(caller, entry, found))
+		for tool, code := range map[string]string{whiteboardExecuteTool: execute, whiteboardExploreTool: explore} {
+			if names[server.connectionDescriptor().aliases.advertised(tool)] {
+				t.Errorf("advertised %s", tool)
+			}
+			if res := runDo(t, server, caller, code); !responseIsError(res) || !strings.Contains(doResponseText(res), "ChildSafeWSTools") {
+				t.Fatalf("%s escaped the read-only gate: %s", tool, doResponseText(res))
+			}
+		}
+	}
+	denied(s, key)
+	if _, err := f.host.SetWhiteboardSidecar(lead.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	entry, found := s.lookupSession(key)
+	block, _, _ := s.codeModeCatalog(key, entry, found)
+	checkSidecarCatalog(t, block, true, true)
+	for _, code := range []string{`ws.fs_write({path:"denied",content:"test"})`, `ws.agent_spawn({})`, `ws.whiteboard_update({commands:"denied"})`} {
+		if res := runDo(t, s, key, code); !responseIsError(res) || !strings.Contains(doResponseText(res), "ChildSafeWSTools") {
+			t.Fatalf("%s: %s", code, doResponseText(res))
+		}
+	}
+	child, err := s.sessions.mint(f.root, roleLead, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := f.connect(t, wsmailbox.ReplyID(child), map[string]string{wsagent.EnvAgentSessionKey: child, wsagent.EnvPermissionLevel: "read-only"}, false)
+	denied(worker, child)
+	// Supplying the owner's key must not turn the worker connection into the owner.
+	denied(worker, key)
+	authority = "" // A revoked live binding is also treated as read-only by the general gate.
+	denied(s, key)
+	authority = wsfs.AuthorityReadOnly
+	for _, step := range []struct{ code, reply, status string }{
+		{execute, `{"plan":"noop"}`, "noop"},
+		{explore, "Plan found.", "completed"},
+	} {
+		call := startExecuteRPC(t, context.Background(), s, "do", map[string]any{"code": step.code})
+		start, ok := wstestutil.WaitSignalOr(t, "board child dispatch", call.done, f.backend.started)
+		if !ok {
+			t.Fatalf("no child dispatch: %s", doResponseText(call.result))
+		}
+		wstestutil.WaitSignal(t, "board child received prompt", start.proc.inputSent)
+		start.proc.reply(step.reply)
+		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestWhiteboardSidecarIsolation(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	identityBefore := sessionTestRow(t, w.sessions, w.key).identity
+	policyBefore, markerBefore, markerNullBefore := sidecarSQLState(t, w.sessions, w.key)
+	if policyBefore != f.key || markerNullBefore || !strings.Contains(string(markerBefore), w.key) {
+		t.Fatalf("issued sidecar state = policy %q marker %s null=%v", policyBefore, markerBefore, markerNullBefore)
+	}
+	if claimed, err := f.server.sessions.claimSession(mustSessionDirs(t, f.server.sessions), w.key, identityBefore, f.key, f.key); err != nil || claimed {
+		t.Fatalf("claimSession conflict = (%v, %v), want (false, nil)", claimed, err)
+	}
+	policyAfter, markerAfter, markerNullAfter := sidecarSQLState(t, w.sessions, w.key)
+	if after := sessionTestRow(t, w.sessions, w.key).identity; string(after) != string(identityBefore) || policyAfter != policyBefore || markerNullAfter != markerNullBefore || string(markerAfter) != string(markerBefore) {
+		t.Fatalf("conflicting claim rewrote identity/policy/marker: identity=%v policy=%q marker=%s null=%v", string(after) == string(identityBefore), policyAfter, markerAfter, markerNullAfter)
+	}
+	if children, err := f.server.sessions.children(f.key, 3); err != nil || len(children) != 0 {
+		t.Fatalf("private key exposed: %d children, %v", len(children), err)
+	}
+	other, err := f.server.sessions.mint(f.root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLeadBoard(t, f.server, f.key, subleadSeed)
+	status := mintSublead(t, f.server, f.root, f.key, "runner")
+	plain, err := f.server.sessions.mint(f.root, roleLead, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No restrictive allowlist here. The keyed gate itself must reject.
+	ordinary := f.connect(t, wsmailbox.ReplyID(plain), map[string]string{wsagent.EnvAgentSessionKey: plain}, false)
+	for _, key := range []string{plain, status} {
+		for name, args := range map[string]map[string]any{
+			whiteboardExecuteTool: executeArgs(), whiteboardExploreTool: {"prompt": "read"}, "whiteboard.update": {"commands": `<wb:topic name="work"><wb:add class="check"><wb:title>Forbidden</wb:title></wb:add></wb:topic>`},
+		} {
+			args["session_key"] = key
+			if !responseIsError(executeRPC(context.Background(), ordinary, name, args)) {
+				t.Fatalf("child admitted %s", name)
+			}
+		}
+	}
+	mcpResearchText(t, executeRPC(context.Background(), ordinary, "whiteboard.update", map[string]any{"session_key": status, "commands": `<wb:topic name="work"><wb:log>progress</wb:log></wb:topic>`}), false)
+	for _, key := range []string{other, status, f.key} {
+		if !responseIsError(w.rpc("whiteboard.update", map[string]any{"session_key": key, "commands": "intent " + w.request + " plan\n" + executeCommands})) {
+			t.Fatal("executor borrowed another key")
+		}
+	}
+	for _, id := range []string{"", wsmailbox.ReplyID(plain)} {
+		unbound := f.connect(t, id, w.spec.WSMCP.Env, false)
+		if !responseIsError(executeRPC(context.Background(), unbound, "whiteboard.query", map[string]any{"session_key": w.key})) {
+			t.Fatal("unauthenticated connection admitted")
+		}
+	}
+	for _, tc := range []struct{ name, parent, markerChild string }{{"copied", f.key, w.key}, {"wrong-parent", other, ""}, {"missing", f.key, ""}} {
+		key, err := f.server.sessions.mint(f.root, roleLead, tc.parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.name != "missing" {
+			markerChild := tc.markerChild
+			if markerChild == "" {
+				markerChild = key
+			}
+			data, err := json.Marshal(boardSidecarMarker{ChildKey: markerChild, BoardKey: f.key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessionTestExec(t, f.server.sessions, key, `UPDATE sessions SET board_sidecar = ?, policy_parent = ? WHERE key = ?`, data, f.key, key)
+		}
+		f.owner.mu.Lock()
+		f.owner.lead.BoardSidecarKey = key
+		f.owner.mu.Unlock()
+		s := f.connect(t, wsmailbox.ReplyID(key), map[string]string{wsagent.EnvAgentSessionKey: key, wsagent.EnvPermissionLevel: "read-only"}, false)
+		if !responseIsError(executeRPC(context.Background(), s, "whiteboard.query", map[string]any{"session_key": key})) {
+			t.Fatal(tc.name)
+		}
+	}
+	f.owner.mu.Lock()
+	f.owner.lead.BoardSidecarKey = w.key
+	f.owner.lead.ClosedAt = "closed"
+	f.owner.mu.Unlock()
+	if !responseIsError(w.update("plan", executeCommands)) || !responseIsError(w.rpc("whiteboard.query", map[string]any{})) {
+		t.Fatal("dead lead still admitted")
+	}
+	w.proc.reply(`{"plan":"noop"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
+		t.Fatal(got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardSidecarRenderFeedback(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	owner := wsmailbox.ReplyID(f.key)
+	wswhiteboard.RecordRenderError(owner, "p41", "e42", "chart", 1, 2, "owner chart failure")
+	wswhiteboard.RecordRenderError(owner, "p41", "e42", "view", 1, 0, "owner view failure")
+	wswhiteboard.RecordRenderError(w.id, "p51", "e52", "view", 1, 0, "worker-only failure")
+	commands := `<wb:topic name="feedback"><wb:panel name="diagram" recap="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
+	first := mcpResearchText(t, w.update("plan", commands), false)
+	for _, want := range []string{
+		`warning: p41 (e42), view 1, chart 2 failed in the browser: owner chart failure. Correct the <v:chart> Vega-Lite specification in a new panel version.`,
+		`warning: p41 (e42), view 1 failed in the browser: owner view failure. Correct the <ws:view> markup in a new panel version.`,
+		`warning: ws:view <v:chart> has invalid JSON`,
+		`Fix the chart body and resubmit one Vega-Lite JSON object.`,
+		`applied:`,
+	} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("sidecar update missing %q:\n%s", want, first)
+		}
+	}
+	if strings.Contains(first, "worker-only failure") || strings.Count(first, "owner chart failure") != 1 {
+		t.Fatalf("sidecar feedback routing/dedup:\n%s", first)
+	}
+	second := mcpResearchText(t, w.update("plan", `<wb:topic name="feedback" label="feedback"/>`), false)
+	if strings.Contains(second, "owner chart failure") || strings.Contains(second, "owner view failure") {
+		t.Fatalf("sidecar feedback repeated:\n%s", second)
+	}
+	if got := wswhiteboard.TakeRenderErrors(w.id); len(got) != 1 || !strings.Contains(got[0], "worker-only failure") {
+		t.Fatalf("worker-key feedback = %v", got)
+	}
+	w.proc.reply(`{"plan":"done"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
+		t.Fatalf("execution result = %+v", got)
+	}
+	f.checkDelivery(t, w, 0)
+}

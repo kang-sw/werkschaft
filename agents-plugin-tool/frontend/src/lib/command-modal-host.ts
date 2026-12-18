@@ -23,7 +23,8 @@ export interface CompactComposerInstance {
   ta: HTMLTextAreaElement;
   sendBtn: HTMLButtonElement;
   harnessBtn: HTMLButtonElement;
-  setRunning(running: boolean): void;
+  /** A null stop target suspends the control without changing turn state. */
+  setRunning(running: boolean, stopTarget?: string | null): void;
   setSelection(sel: { harness?: string; model?: string; effort?: string }): void;
   setSendDisabled(disabled: boolean): void;
   setPickerOpen(open: boolean): void;
@@ -63,6 +64,7 @@ export interface SessionWindowLike extends Window {
 }
 
 export interface HostWindow extends Window {
+  WsRail?: { fullName?(row: Element): string };
   WsCompactComposer?: {
     create(
       doc: Document,
@@ -78,7 +80,7 @@ export interface HostWindow extends Window {
           agents?: boolean;
         };
         onSend?: () => void;
-        onStop?: () => void;
+        onStop?: () => void | Promise<void>;
         onPick?: (kind: string) => void;
       },
     ): CompactComposerInstance;
@@ -169,8 +171,9 @@ export function resolveLeadFromDOM(win: HostWindow): { rid: string; label: strin
     }
     if (!fRid) fRid = doc.documentElement.getAttribute("data-rid") || "";
     if (!fLabel) {
+      const row = doc.querySelector(`.rs[data-rid="${fRid}"]`);
       fLabel =
-        doc.querySelector(`.rs[data-rid="${fRid}"] .rid`)?.textContent?.trim() ||
+        (row && win.WsRail?.fullName?.(row)) || row?.querySelector(".rid")?.textContent?.trim() ||
         doc.querySelector(".top .sname .snm")?.textContent?.trim() ||
         fRid;
     }

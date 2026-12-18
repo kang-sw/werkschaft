@@ -36,6 +36,7 @@ type WhiteboardNudges struct {
 	registrationLookup func(string) (wsdashboard.Registration, bool)
 	rosterReady        <-chan struct{}
 	rosterMemberIDs    func() []string
+	registrationReader func(string) (wsdashboard.Registration, error)
 	cache, dir         string
 	agents             WhiteboardNudgeAgents
 	log                io.Writer
@@ -222,6 +223,25 @@ func nudgeIdentityUnique(target string, known map[string]nudgeKeyIdentity, reply
 	return true
 }
 
+// hostedProcessRunning checks raw registrations. Their on-disk heartbeat
+// does not advance while the runner owns them. OwnsLive is the same lock-free
+// heartbeat used by the dashboard index, safe even under the board lock.
+func (n *WhiteboardNudges) hostedProcessRunning(r wsdashboard.Registration) bool {
+	if r.HostStopped || r.EndedAt != "" || r.HostPID <= 0 || r.HarnessPID != 0 {
+		return false
+	}
+	if r.SharedHolderID != "" {
+		if owner, ok := n.agents.(interface{ OwnsLive(string) bool }); ok {
+			if !owner.OwnsLive(r.ReplyID) {
+				return false
+			}
+		} else if !r.Live(n.now()) {
+			return false
+		}
+	}
+	return n.alive(r.HostPID)
+}
+
 func (n *WhiteboardNudges) deliveryGate(t nudgeTarget) func() bool {
 	initial, ok := n.initialIdentity(t)
 	if !ok {
@@ -257,10 +277,13 @@ func (n *WhiteboardNudges) deliveryGate(t nudgeTarget) func() bool {
 			return false
 		}
 		if current.Hosted {
-			if !st.Lead || !st.Process || st.ID != id || st.Root != t.root || st.Parent != nil || st.ClosedAt != "" || st.HandedOffAt != "" || st.Status != wsagent.StatusIdle && st.Status != wsagent.StatusRunning || current.EndedAt != "" || current.HostStopped || current.HostPID <= 0 || current.HarnessPID != 0 {
+			if !st.Lead || !st.Process || st.ID != id || st.Root != t.root || st.Parent != nil || st.ClosedAt != "" || st.HandedOffAt != "" || st.Status != wsagent.StatusIdle && st.Status != wsagent.StatusRunning {
 				return false
 			}
-			return recFound && rec.WSKey == t.key && rec.Root == t.root && rec.Lead && rec.Parent == nil && rec.ClosedAt == "" && rec.HandedOffAt == "" && rec.HostPID == current.HostPID && rec.HolderID != "" && rec.Backend == current.Harness && st.Backend == rec.Backend && n.alive(current.HostPID)
+			return recFound && rec.WSKey == t.key && rec.Root == t.root && rec.Lead && rec.Parent == nil &&
+				rec.ClosedAt == "" && rec.HandedOffAt == "" && rec.HostPID == current.HostPID && rec.HolderID != "" &&
+				reg.SharedHolderID == current.SharedHolderID && rec.SharedHolderID() == current.SharedHolderID &&
+				rec.Backend == current.Harness && st.Backend == rec.Backend && n.hostedProcessRunning(current)
 		}
 		// EndedAt/heartbeat describe the MCP connection, not harness death. An
 		// idle live terminal remains eligible, but a missing registration (e.g.
@@ -299,7 +322,7 @@ func (m *memoTicketResolver) TicketStatus(stem string) (string, bool) {
 }
 
 // registrationEligible is only a necessary-condition preflight. It never
-// queries the runner or grants delivery authority; deliveryGate still checks
+// loads runner state or grants delivery authority. deliveryGate still checks
 // identity, owning runner and fresh process evidence immediately before send.
 func (n *WhiteboardNudges) registrationEligible(t nudgeTarget) bool {
 	r, err := n.initialRegistration(wsmailbox.ReplyID(t.key))
@@ -307,7 +330,7 @@ func (n *WhiteboardNudges) registrationEligible(t nudgeTarget) bool {
 		return false
 	}
 	if r.Hosted {
-		if r.EndedAt != "" || r.HostPID <= 0 || r.HarnessPID != 0 || !n.alive(r.HostPID) {
+		if !n.hostedProcessRunning(r) {
 			return false
 		}
 	} else if r.HostPID != 0 || r.HarnessPID <= 0 || !n.alive(r.HarnessPID) {

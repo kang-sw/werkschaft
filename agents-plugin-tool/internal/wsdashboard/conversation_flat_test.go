@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	stdhtml "html"
 	"reflect"
@@ -219,9 +220,164 @@ func TestFlatDoRowsAndSumi(t *testing.T) {
 	if len(rows) != 1 || rows[0].DoHead || rows[0].DoID != "" {
 		t.Fatal("outer fallback")
 	}
-	for name, want := range map[string]string{"mcp__ws__whiteboard.update": "wb", " wb:topic ": "wb", "wsflow/mailbox.recv": "recv", "ws/mail.read": "recv", "ws/mailbox.send": "send", "spawn_agent": "spawn", "ws/agent.spawn_playbook": "spawn", "ws/do": "wsdo", "Read": "tool"} {
+	for name, want := range map[string]string{
+		"mcp__ws__whiteboard.update":        "wb",
+		" wb:topic ":                        "wb",
+		"wsflow/mailbox.recv":               "recv",
+		"ws/mail.read":                      "recv",
+		"ws/mailbox.send":                   "send",
+		"spawn_agent":                       "spawn",
+		"ws/agent.spawn_playbook":           "spawn",
+		"ws/do":                             "wsdo",
+		"mcp_ws_whiteboard_update":          "wb",
+		"mcp_ws_e9b3c778_whiteboard_update": "wb",
+		"mcp_wsflow_e9b3c778_mailbox_send":  "send",
+		"mcp_ws_e9b3c778_mailbox_recv":      "recv",
+		"mcp_ws_do":                         "wsdo",
+		"mcp_ws_e9b3c778_do":                "wsdo",
+		"mcp_ws_e9b3c778_agent_spawn":       "spawn",
+		"mcp_ws_nothex99_do":                "tool",
+		"mcp_ws_e9b3c77_do":                 "tool",
+		"mcp_ws_e9b3c7780_do":               "tool",
+		"mcp_ws_E9B3C778_do":                "tool",
+		"mcp_other_e9b3c778_do":             "tool",
+		"mcp_ws_E9B3C778_whiteboard_update": "tool",
+		"mcp_ws_nothex99_whiteboard_update": "tool",
+		"mcp_ws_e9b3c77_whiteboard_update":  "tool",
+		"mcp_ws_ws_git_status":              "tool",
+		"mcp_ws_mcp_git_status":             "tool",
+		"mcp_ws_mcp_ws_mailbox_send":        "tool",
+		"mcp_ws_ws.do":                      "tool",
+		"mcp_ws_mcp__ws__do":                "tool",
+		"mcp_wsflow_e9b3c778_ws.do":         "tool",
+		"mcp_wsflow_do":                     "wsdo",
+		"mcp__ws__do":                       "wsdo",
+		"Read":                              "tool",
+	} {
 		if got := callSumi(name); got != want {
 			t.Errorf("%s=%s want %s", name, got, want)
+		}
+	}
+}
+
+func TestToolFamilyCategoryAGYAliases(t *testing.T) {
+	for name, want := range map[string]string{
+		"mcp__ws__whiteboard_update":           "tickets",
+		"mcp_ws_whiteboard_update":             "tickets",
+		"mcp_ws_e9b3c778_whiteboard_update":    "tickets",
+		"mcp_wsflow_e9b3c778_tickets_query":    "tickets",
+		"mcp_ws_e9b3c778_git_status":           "git",
+		"mcp_ws_e9b3c778_exec_shell":           "exec",
+		"mcp_ws_e9b3c778_agent_list":           "agent",
+		"mcp_ws_nothex99_whiteboard_update":    "think",
+		"mcp_ws_e9b3c77_whiteboard_update":     "think",
+		"mcp_ws_e9b3c7780_whiteboard_update":   "think",
+		"mcp_ws_E9B3C778_whiteboard_update":    "think",
+		"mcp_other_e9b3c778_whiteboard_update": "think",
+	} {
+		if got := toolFamilyCategory(name); got != want {
+			t.Errorf("toolFamilyCategory(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestAuditToolRowKeepsRawAliasedNameInTitle(t *testing.T) {
+	const name = "mcp_ws_e9b3c778_do"
+	for _, tc := range []struct {
+		kind               string
+		batch              wslive.ToolBatch
+		title, label, sumi string
+	}{
+		{"detail", wslive.ToolBatch{Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "a1", Name: name}}}, name, "do", "wsdo"},
+		{"names", wslive.ToolBatch{Calls: 1, Names: []string{name}}, name + " · 1 call", "do · 1 call", "tool"},
+		{"tally", wslive.ToolBatch{Calls: 1, Tools: []wslive.ToolTally{{Name: name, Calls: 1}}}, name + " · 1 call", "do · 1 call", "tool"},
+		{"mixed", wslive.ToolBatch{Calls: 2, Names: []string{name, "Read"}}, name + ", Read · 2 calls", "do, Read · 2 calls", "tool"},
+		{"anonymous", wslive.ToolBatch{Calls: 1}, "1 call", "1 call", "tool"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			summary := &wslive.ToolSummary{Calls: tc.batch.Calls, Batches: []wslive.ToolBatch{tc.batch}}
+			ctx := makeAuditToolsCtx("e1", 0, "", summary)
+			html := renderNamed(t, "audittools", ctx)
+			want := `<span class="au-tool" title="` + tc.title + `">` + tc.label + `</span>`
+			if !strings.Contains(html, want) || !strings.Contains(html, `data-sumi="`+tc.sumi+`"`) {
+				t.Errorf("want %s and data-sumi=%q in %s", want, tc.sumi, html)
+			}
+		})
+	}
+}
+
+func TestAuditMixedDialectBatchTitles(t *testing.T) {
+	const claude = "mcp__ws__tracker_update"
+	const agy = "mcp_ws_e9b3c778_do"
+	const flow = "mcp_wsflow_git_status"
+	for kind, batch := range map[string]wslive.ToolBatch{
+		"names": {Calls: 3, Names: []string{claude, agy, flow}},
+		"tally": {Calls: 3, Tools: []wslive.ToolTally{
+			{Name: claude, Calls: 1}, {Name: agy, Calls: 1}, {Name: flow, Calls: 1},
+		}},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			summary := &wslive.ToolSummary{Calls: batch.Calls, Batches: []wslive.ToolBatch{batch}}
+			html := renderNamed(t, "audittools", makeAuditToolsCtx("e1", 0, "", summary))
+			const want = `<span class="au-tool" title="tracker_update, ` + agy + `, ` + flow + ` · 3 calls">tracker_update, do, git_status · 3 calls</span>`
+			if !strings.Contains(html, want) {
+				t.Errorf("want %s in %s", want, html)
+			}
+		})
+	}
+}
+
+func TestHeldSteerCapabilityProjection(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		for _, steered := range []bool{false, true} {
+			for _, system := range []bool{false, true} {
+				records := []wsinbox.Record{{Name: "held.json", Entry: wsinbox.Entry{Parts: []string{"payload"}, Steer: steered, SystemNotice: system}}}
+				views := heldViewsWithSteer(records, "", "", allowed)
+				v := views[0]
+				if v.CanSteer != allowed || v.Steer != steered || v.SystemNotice != system {
+					t.Fatalf("projection = %#v", v)
+				}
+				a, err := loadDashboardAssets()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var b bytes.Buffer
+				if err := a.templateFor("en").ExecuteTemplate(&b, "held", v); err != nil {
+					t.Fatal(err)
+				}
+				raw := b.String()
+				if strings.Contains(raw, `class="heldtag steertag"`) != (allowed && steered) || strings.Contains(raw, `data-steer=`) != (allowed && !steered) || !strings.Contains(raw, `data-cancel=`) {
+					t.Fatalf("controls: %s", raw)
+				}
+				origin := `class="src wb">whiteboard`
+				if system {
+					origin = `class="src">system`
+				}
+				if !strings.Contains(raw, origin) {
+					t.Fatalf("origin: %s", raw)
+				}
+			}
+		}
+	}
+}
+
+func TestHeldExecSteerCapabilityProjection(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, allowed := range []bool{false, true} {
+		v := heldViewsWithSteer([]wsinbox.Record{{Name: "exec.json", Entry: wsinbox.Entry{EventID: "exec:job:exit", Parts: []string{"completed"}, Steer: true, SystemNotice: true}}}, "", "", allowed)[0]
+		if v.ExecNotice == nil || !v.Steer || v.CanSteer != allowed {
+			t.Fatalf("projection=%#v", v)
+		}
+		var b bytes.Buffer
+		if err := a.templateFor("en").ExecuteTemplate(&b, "held", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.String()
+		if !strings.Contains(raw, `class="exec-notice held-exec`) || strings.Contains(raw, `class="src`) || strings.Contains(raw, "steer") != allowed {
+			t.Fatalf("allowed=%v exec=%s", allowed, raw)
 		}
 	}
 }

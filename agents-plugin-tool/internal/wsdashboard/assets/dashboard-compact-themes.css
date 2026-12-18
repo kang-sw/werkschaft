@@ -435,7 +435,7 @@
 :root[data-compact="1"][data-cm-theme="butter"] .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
-  padding: 8px 10px 7px;
+  padding: 13px 10px 7px;
   background: var(--cm-composer);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 8%, transparent);
 }
@@ -451,19 +451,17 @@
 }
 
 :root[data-compact="1"][data-cm-theme="butter"] .composer .csend {
-  align-self: flex-end;
-  height: 32px;
   border-radius: 6px;
 }
 
-/* ---- Skyline & Forest compact composer: full-width bar, pill well, circular FAB ---- */
+/* ---- Skyline & Forest compact composer: full-width bar, pill well and send button ---- */
 :is(
   :root[data-compact="1"][data-cm-theme="skyline"],
   :root[data-compact="1"][data-cm-theme="forest"]
 ) .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
-  padding: 8px 10px 7px;
+  padding: 13px 10px 7px;
   background: var(--cm-composer);
   box-shadow: inset 0 1px 0 var(--cm-header-border);
 }
@@ -488,10 +486,8 @@
   :root[data-compact="1"][data-cm-theme="skyline"],
   :root[data-compact="1"][data-cm-theme="forest"]
 ) .composer .csend {
-  align-self: flex-end;
   width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  border-radius: 17px;
 }
 
 /* Forest hides per-message AI avatar & sender label in 1:1 thread */
@@ -511,7 +507,7 @@
 :root[data-compact="1"][data-cm-theme="mint"] .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
-  padding: 8px 10px 7px;
+  padding: 13px 10px 7px;
   background: var(--cm-composer);
   box-shadow: inset 0 1px 0 var(--cm-header-border);
 }
@@ -523,10 +519,8 @@
 }
 
 :root[data-compact="1"][data-cm-theme="mint"] .composer .csend {
-  align-self: flex-end;
   width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  border-radius: 16px;
 }
 
 /* ---- Channel: CSS-only left-aligned flat workspace feed & boxed composer ---- */
@@ -629,7 +623,7 @@
 
 :root[data-compact="1"][data-cm-theme="channel"] .dgrid .convo-shell > .composer {
   margin: 6px 10px 10px;
-  padding: 6px 9px 6px;
+  padding: 13px 9px 6px;
   border-radius: 8px;
   background: var(--cm-composer);
   box-shadow: inset 0 0 0 1px var(--cm-composer-border);
@@ -646,8 +640,6 @@
 }
 
 :root[data-compact="1"][data-cm-theme="channel"] .composer .csend {
-  align-self: flex-end;
-  height: 32px;
   border-radius: 5px;
 }
 

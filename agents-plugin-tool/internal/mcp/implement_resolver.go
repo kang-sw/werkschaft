@@ -93,11 +93,13 @@ type implementResultTarget struct {
 }
 
 type implementVerdict struct {
-	Delegation  string              `json:"delegation"`
-	BranchPlan  implementBranchPlan `json:"branch_plan"`
-	ReviewAlloc string              `json:"review_alloc"`
-	NeedReview  bool                `json:"need_review"`
-	DocMode     string              `json:"doc_mode"`
+	ReviewPhase    string              `json:"-"`
+	ReviewOverride string              `json:"-"`
+	Delegation     string              `json:"delegation"`
+	BranchPlan     implementBranchPlan `json:"branch_plan"`
+	ReviewAlloc    string              `json:"review_alloc"`
+	NeedReview     bool                `json:"need_review"`
+	DocMode        string              `json:"doc_mode"`
 }
 
 type implementBranchPlan struct {
@@ -613,11 +615,13 @@ func resolveImplement(input implementInput, source implementRouteFactsSource, ob
 	conditions := implementConditions(n, source)
 	reason := implementReason(n, reviewAlloc)
 	verdict := implementVerdict{
-		Delegation:  implementDelegationMode,
-		BranchPlan:  branchPlan,
-		ReviewAlloc: reviewAlloc,
-		NeedReview:  reviewAlloc != implementReviewAllocNone,
-		DocMode:     docMode,
+		ReviewPhase:    n.ReviewPhase,
+		ReviewOverride: n.ReviewOverride,
+		Delegation:     implementDelegationMode,
+		BranchPlan:     branchPlan,
+		ReviewAlloc:    reviewAlloc,
+		NeedReview:     reviewAlloc != implementReviewAllocNone,
+		DocMode:        docMode,
 	}
 	agenda := implementAgenda{
 		Delegation:  implementDelegationMode,
@@ -1056,6 +1060,9 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 }
 
 func implementNextAfterBranch(verdict implementVerdict) string {
+	if implementReviewScopeQueryEligible(verdict.ReviewPhase, verdict.ReviewOverride) {
+		return "execute the installed Edit todo, pause for the lead review-scope decision, execute only the selected skip/lite/full option, and then the final action gate in order."
+	}
 	if !verdict.NeedReview {
 		return "execute the installed Edit todo and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
 	}

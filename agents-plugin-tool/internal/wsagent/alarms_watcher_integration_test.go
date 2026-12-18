@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -36,6 +37,7 @@ type alarmWatcherIntegrationTimer struct {
 type alarmWatcherIntegration struct {
 	t       *testing.T
 	h       *leadHarness
+	got     *reports
 	store   *wsalarm.Store
 	watcher *wsalarm.Watcher
 	pool    *fakeSupervisorPool
@@ -69,8 +71,12 @@ func newAlarmWatcherIntegration(t *testing.T, nativeCompaction bool) *alarmWatch
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
 		t.Fatalf("configure small child tier: %v", err)
 	}
+	if wsconfig.UserMessagePreRouterEnabled(h.opts.Config) {
+		t.Fatal("pre-router default must be off")
+	}
 
-	f := &alarmWatcherIntegration{t: t, h: h, store: store, pool: newFakeSupervisorPool(), clock: clock}
+	got := &reports{}
+	f := &alarmWatcherIntegration{t: t, h: h, got: got, store: store, pool: newFakeSupervisorPool(), clock: clock}
 	f.watcher = wsalarm.NewWatcher(wsalarm.WatcherOptions{
 		Store: store,
 		ReadRingTail: func(dir string, n int) ([]wslive.RingRecord, bool) {
@@ -136,14 +142,7 @@ func newAlarmWatcherIntegration(t *testing.T, nativeCompaction bool) *alarmWatch
 		})
 	}
 	h.opts.OnLeadClosed = f.watcher.OnLeadClosed
-	h.opts.Report = func(rep TurnReport) {
-		if rep.Parent.Kind != ParentLead {
-			return
-		}
-		if _, err := h.runner.Deliver(rep.Parent.ReplyID, Delivery{From: rep.Child.ID, Text: ReportText(rep)}); err != nil {
-			t.Errorf("deliver child report: %v", err)
-		}
-	}
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.start()
 	return f
 }
@@ -206,7 +205,7 @@ func (f *alarmWatcherIntegration) arm(id string) wsalarm.Alarm {
 func (f *alarmWatcherIntegration) scriptEmptyStage1(n int) {
 	f.t.Helper()
 	for i := 0; i < n; i++ {
-		f.pool.script("claude-small", supervisorPoolReply{text: `{"suspected":[]}`})
+		f.pool.script("haiku", supervisorPoolReply{text: `{"suspected":[]}`})
 	}
 }
 
@@ -256,6 +255,7 @@ func (f *alarmWatcherIntegration) timerCount() int {
 func (f *alarmWatcherIntegration) completeChildReport(leadID, leadHolder string, n int) {
 	f.t.Helper()
 	before := len(f.h.userInputs(leadHolder))
+	beforeMail := len(f.got.forRecipient(leadID))
 	res, err := f.h.runner.AgentSpawn(
 		LeadCaller(leadID, f.h.root, BackendClaude, f.h.opts.Config),
 		AgentSpawnRequest{Prompt: fmt.Sprintf("child work %d", n), Tier: "small", Authority: "read-only"},
@@ -267,9 +267,19 @@ func (f *alarmWatcherIntegration) completeChildReport(leadID, leadHolder string,
 	childHolder := f.h.holder(childID)
 	f.h.holders.out(childHolder, childTurnLines("child-session", fmt.Sprintf("child-%d", n), "child completion")...)
 	f.h.idle(childID)
-	eventually(f.t, "lead to receive child completion report", func() bool {
-		return len(f.h.userInputs(leadHolder)) > before
+	wstestutil.Wait(f.t, "lead to receive child completion mail", func() (bool, string) {
+		mails := f.got.forRecipient(leadID)
+		inputs := f.h.userInputs(leadHolder)
+		return len(mails) > beforeMail && len(inputs) > before, fmt.Sprintf("mails=%d/%d inputs=%d/%d", len(mails), beforeMail, len(inputs), before)
 	})
+	mails := f.got.forRecipient(leadID)
+	last := mails[len(mails)-1]
+	if last.env.From != "" || last.env.ReplyTo != wsmailbox.ReplyIDPrefix+childID || last.env.Content != "child completion" {
+		f.t.Fatalf("child mail %d = %+v", n, last)
+	}
+	if rec := f.h.record(childID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		f.t.Fatalf("child %d durable state = %+v", n, rec)
+	}
 	f.h.holders.out(leadHolder, turnLines("sess-1", fmt.Sprintf("report-%d", n), "report settled")...)
 	f.h.idle(leadID)
 }
@@ -303,8 +313,12 @@ func TestAlarmWatcherIntegration(t *testing.T) {
 			t.Fatalf("stale timers started %d stage1 calls", got)
 		}
 		f.fireTimer(4)
-		if got := len(f.pool.requests()); got != 1 {
-			t.Fatalf("stage1 calls = %d, want 1", got)
+		reqs := f.pool.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("stage1 calls = %d, want 1", len(reqs))
+		}
+		if req := reqs[0]; req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Attribution.Tier != "tiny" {
+			t.Fatalf("stage1 request = %+v, want tiny default haiku/low attributed to tiny", req)
 		}
 	})
 
@@ -391,7 +405,7 @@ func TestAlarmWatcherIntegration(t *testing.T) {
 		if got := len(f.pool.requests()); got != 0 {
 			t.Fatalf("late close timer started %d stage1 calls", got)
 		}
-		wstestutil.WaitFor(t, 5*time.Second, "closed runner alarm purge", func() (bool, string) {
+		wstestutil.Wait(t, "closed runner alarm purge", func() (bool, string) {
 			return !f.store.HasActive(id), fmt.Sprintf("active=%v", f.store.HasActive(id))
 		})
 	})

@@ -58,7 +58,6 @@ func newFakeGuideHost() *fakeGuideHost {
 func bodyGuideConnection(t *testing.T, backend string) (*Server, string, sessionEntry, *fakeGuideHost) {
 	t.Helper()
 	s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-	t.Cleanup(s.Close)
 	bodyKey, err := s.sessions.mintWithCompanionRole(f.root, roleLead, "", "", CompanionRoleBody)
 	if err != nil {
 		t.Fatal(err)
@@ -182,15 +181,15 @@ func TestDaemonMonitorTitleSubtitleArgs(t *testing.T) {
 // daemon.monitor is listed to the companion body (agy gets it as a direct
 // tool), and agy drops any definition over 1,500 B, so it must fit
 // toolSchemaByteCap on both product namespaces with headroom for the agy
-// description prefix. daemon.highlight is far larger (its steps[] schema) and
-// is only measured, not capped here: it predates this limit.
+// description prefix. Also enforce the wire cap on daemon.highlight with its
+// nested script schema on this same direct surface.
 func TestDaemonMonitorToolFitsByteCap(t *testing.T) {
 	const headroom = 1400
 	for _, ns := range []string{"", "wsflow"} {
 		t.Run("namespace="+ns, func(t *testing.T) {
 			t.Setenv(envNamespace, ns)
 			s, _, _, _ := bodyGuideConnection(t, wsagent.BackendAgy)
-			found := false
+			var found, highlight bool
 			for _, sz := range listedToolSizes(t, s) {
 				switch {
 				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "monitor"):
@@ -202,11 +201,15 @@ func TestDaemonMonitorToolFitsByteCap(t *testing.T) {
 						t.Errorf("%s is %d B, over the %d B headroom target", sz.name, sz.size, headroom)
 					}
 				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "highlight"):
-					t.Logf("%s: %d B (measured only)", sz.name, sz.size)
+					highlight = true
+					t.Logf("%s: %d B", sz.name, sz.size)
+					if sz.size > toolSchemaByteCap {
+						t.Errorf("%s exceeds %d B", sz.name, toolSchemaByteCap)
+					}
 				}
 			}
-			if !found {
-				t.Fatal("daemon.monitor is not listed to the companion body")
+			if !found || !highlight {
+				t.Fatalf("companion body listing: monitor=%t highlight=%t", found, highlight)
 			}
 		})
 	}
@@ -224,7 +227,6 @@ func TestDaemonGuidePhonePostureLocksBody(t *testing.T) {
 
 func TestDaemonGuideWorkersAndUnoptedLeadsNeverSeeGuideTools(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	s.daemonControl = newFakeGuideHost()
 	// An unopted regular lead sees none of the daemon tools.
 	listed := daemonTestListedToolNames(t, s)
@@ -310,7 +312,6 @@ func TestDaemonGuideArgsFormatAndHostFallback(t *testing.T) {
 
 func TestDaemonGuideCompanionWorkNoConfirmation(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	workKey, err := s.sessions.mintWithCompanionRole(f.root, roleLead, "", "", CompanionRoleWork)
 	if err != nil {
 		t.Fatal(err)
@@ -337,5 +338,35 @@ func TestDaemonGuideCompanionWorkNoConfirmation(t *testing.T) {
 	}
 	if host.confirmCalls != 0 {
 		t.Fatalf("companion-work guide tools requested confirmation %d times", host.confirmCalls)
+	}
+}
+
+func TestDaemonHighlightNestedDocs(t *testing.T) {
+	s, key, _, _ := bodyGuideConnection(t, wsagent.BackendClaude)
+	args := map[string]any{"tool": daemonHighlightTool, "session_key": key}
+	text := toolText(t, callToolOnce(t, s, 1, "doc", args))
+	var detail struct {
+		Parameters []struct{ Name, Description string }
+	}
+	docJSON(t, s, key, args, &detail)
+	descriptions := map[string]string{}
+	for _, param := range detail.Parameters {
+		descriptions[param.Name] = param.Description
+	}
+	// Nested fields have no wire prose. Check their guidance on the parent,
+	// not just the names that also appear in the TypeScript signature.
+	for name, fragments := range map[string][]string{
+		"steps":  {"1..12", "target", "ref", "selector", "text", "message", "label", "280", "style", "interaction", "next_label", "after_click_message", "off_target_message", "next_prep_message", "last step", "finish_label", "is_final"},
+		"target": {"Exactly one", "ref", "generation", "selector", "256 bytes", "text", "200 characters"},
+	} {
+		desc := descriptions[name]
+		for _, fragment := range fragments {
+			if !strings.Contains(desc, fragment) {
+				t.Errorf("%s JSON guidance lacks %q: %s", name, fragment, desc)
+			}
+		}
+		if desc == "" || !strings.Contains(text, desc) {
+			t.Errorf("%s text guidance differs from JSON: %q", name, desc)
+		}
 	}
 }

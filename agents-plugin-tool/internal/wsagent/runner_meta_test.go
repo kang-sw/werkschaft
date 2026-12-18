@@ -16,11 +16,11 @@ func TestAgentRecordResidentOverviewFields(t *testing.T) {
 	at := time.Date(2026, 12, 5, 1, 2, 3, 0, time.UTC)
 	rec := Record{ReplyID: "worker", WSKey: "never-serialize", Root: "/root", Cwd: "/worktree", CreatedAt: at.Format(time.RFC3339), LastActiveAt: at.Add(time.Minute).Format(time.RFC3339),
 		InjectedPromptBytes: 4321, Provider: "provider-test",
-		ActiveMs: 1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
+		ActiveMs: 1234, Mail: []string{"one", "two"}, ExtChatAccess: []string{"ext-chat"}, LastTurn: turnStamp(1, TurnFailed)}
 	r := &Runner{closed: map[string]Record{"worker": rec}}
 	before := wsstate.FileIOCounters()["file_io_total"]
 	snap, ok := r.AgentRecord("worker")
-	if !ok || snap.Provider != rec.Provider || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.InjectedPromptBytes != 4321 || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
+	if !ok || snap.Provider != rec.Provider || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.InjectedPromptBytes != 4321 || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.Status != TurnFailed {
 		t.Fatalf("snapshot=%+v", snap)
 	}
 	if _, ok := r.AgentRecord("missing"); ok {
@@ -33,9 +33,9 @@ func TestAgentRecordResidentOverviewFields(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), "never-serialize") {
 		t.Fatalf("JSON=%s err=%v", raw, err)
 	}
-	snap.LastTurn.Summary = "caller mutation"
-	if rec.LastTurn.Result.Message != "summary" {
-		t.Fatal("report alias")
+	snap.ExtChatAccess[0] = "caller mutation"
+	if rec.ExtChatAccess[0] != "ext-chat" {
+		t.Fatal("ext_chat_access alias")
 	}
 	c := &conv{r: r, rec: rec, turn: true}
 	r.convs = map[string]*conv{"worker": c}
@@ -65,7 +65,7 @@ func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
 	r := &Runner{
 		closed: map[string]Record{
 			"held-running": {ReplyID: "held-running", HolderID: "holder", HandedOffAt: fence},
-			"held-done":    {ReplyID: "held-done", HolderID: "holder", HandedOffAt: fence, LastTurn: &PendingReport{Result: TurnResult{Status: "done"}}},
+			"held-done":    {ReplyID: "held-done", HolderID: "holder", HandedOffAt: fence, LastTurn: turnStamp(1, TurnDone)},
 			"held-closed":  {ReplyID: "held-closed", HolderID: "holder", HandedOffAt: fence, ClosedAt: ended},
 			"lead-handed":  {ReplyID: "lead-handed", Lead: true, HandedOffAt: fence},
 		},

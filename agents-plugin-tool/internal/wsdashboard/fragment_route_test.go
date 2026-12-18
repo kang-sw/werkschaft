@@ -1,11 +1,16 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fetchFragment GETs url with the test client and returns the status, the
@@ -216,5 +221,70 @@ func TestSplitFramedPage(t *testing.T) {
 	}
 	if _, err := splitFramedPage(`<p>no page</p>`); err == nil {
 		t.Error("a page with no html or body element split")
+	}
+}
+
+func TestFragmentCancelledWaiterLeavesProducerRunning(t *testing.T) {
+	for _, query := range []string{"", "?regions=tree"} {
+		t.Run("fragment"+query, func(t *testing.T) {
+			f := startPageFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req := httptest.NewRequest(http.MethodGet, "/s/livesession/fragment"+query, nil).WithContext(ctx)
+			lang, _ := requestLang(req)
+			src := f.d.sessionPageSource("livesession", lang, requestTheme(req))
+			cache := f.d.cache
+			p := cache.acquire(src.key)
+			defer cache.release(src.key, p)
+
+			entered, release, published := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			reads := f.src.readCount("livesession")
+			unblock := sync.OnceFunc(func() { close(release) })
+			joined := make(chan struct{})
+			cache.onFlightWait = sync.OnceFunc(func() { close(joined) })
+			render := src.render
+			src.render = func(prev *liveRender) pageRender {
+				close(entered)
+				<-release
+				return render(prev)
+			}
+			var producer pageRender
+			go func() {
+				defer close(published)
+				producer, _ = cache.get(p, src, false)
+			}()
+			defer func() {
+				unblock()
+				wstestutil.WaitSignal(t, "shared producer joined", published)
+			}()
+			wstestutil.WaitSignal(t, "producer owns flight", entered)
+
+			w := httptest.NewRecorder()
+			returned := make(chan struct{})
+			go func() {
+				defer close(returned)
+				f.d.handleSessionFragment(w, req, "livesession")
+			}()
+			defer func() {
+				cancel()
+				unblock()
+				wstestutil.WaitSignal(t, "fragment handler joined", returned)
+			}()
+			wstestutil.WaitSignal(t, "fragment joined shared flight", joined)
+			cancel()
+			wstestutil.WaitSignal(t, "cancelled fragment returned before producer release", returned)
+			assertServerTiming(t, w.Result().Header, fragmentServerTimingNames)
+			if w.Code != http.StatusServiceUnavailable || w.Body.String() != "session temporarily unavailable\n" || w.Header().Get("ETag") != "" {
+				t.Fatalf("cancelled fragment: %d %s", w.Code, w.Body)
+			}
+			if p.generation.Load() != 0 || f.src.readCount("livesession") != reads {
+				t.Fatal("cancelled waiter published or started a duplicate read")
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "shared render published", published)
+			if !producer.ok || producer.err != nil || producer.regions == nil || p.r.view != producer.view || p.generation.Load() != 1 || f.src.readCount("livesession") != reads+1 {
+				t.Fatalf("producer failed: %v, generation=%d reads=%d", producer.err, p.generation.Load(), f.src.readCount("livesession"))
+			}
+		})
 	}
 }

@@ -11,15 +11,16 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestPathWriteRequiresSameSessionGeneratedCachePath(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	parent, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestPathWriteRequiresSameSessionGeneratedCachePath(t *testing.T) {
 	// Proxy reconnects construct a fresh Server in the same daemon process.
 	// The same session key must retain its minted cache-path capability.
 	reconnectPath := generate(21, child, "review")
-	reconnected := NewServer(root, "test")
+	reconnected := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	if resp := callToolOnce(t, reconnected, 22, "path.write", map[string]any{
 		"session_key": child, "path": reconnectPath, "content": "after reconnect\n",
 	}); toolIsError(t, resp) {
@@ -110,11 +111,11 @@ func TestPathWriteRequiresSameSessionGeneratedCachePath(t *testing.T) {
 }
 
 func TestPathGenerateOutputWritesDirectlyAndTrimsTrailingLineEndings(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -162,18 +163,18 @@ func TestPathGenerateOutputWritesDirectlyAndTrimsTrailingLineEndings(t *testing.
 }
 
 func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	// Sequential: asserts the process-wide processGeneratedWrites grant budget.
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	paths := make([]string, 0, maxGeneratedPathGrants+1)
-	for i := 0; i <= maxGeneratedPathGrants; i++ {
+	paths := make([]string, 0, wsmeta.MaxGeneratedPathGrantsPerSession+1)
+	for i := 0; i <= wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		resp := callToolOnce(t, s, i+1, "path.generate", map[string]any{
 			"session_key": key, "kind": "review", "stems": []any{"bounded"},
 		})
@@ -182,24 +183,23 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 		}
 		paths = append(paths, strings.TrimSpace(toolText(t, resp)))
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count > maxGeneratedPathGrants {
-		t.Fatalf("open generated-path grants = %d, want <= %d", count, maxGeneratedPathGrants)
-	}
 	if resp := callToolOnce(t, s, 100, "path.write", map[string]any{
 		"session_key": key, "path": paths[0], "content": "evicted",
 	}); !toolIsError(t, resp) {
 		t.Fatalf("oldest grant remained writable after capacity eviction: %s", resp)
 	}
-	last := paths[len(paths)-1]
 	if resp := callToolOnce(t, s, 101, "path.write", map[string]any{
+		"session_key": key, "path": paths[1], "content": "first retained",
+	}); toolIsError(t, resp) {
+		t.Fatalf("first retained grant write (%s): %s", paths[1], resp)
+	}
+	last := paths[len(paths)-1]
+	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "complete",
 	}); toolIsError(t, resp) {
 		t.Fatalf("newest grant write: %s", resp)
 	}
-	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
+	if resp := callToolOnce(t, s, 103, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "second",
 	}); !toolIsError(t, resp) || !strings.Contains(resp, "one-shot path was already consumed; call path.generate") {
 		t.Fatalf("completed grant was not consumed: %s", resp)
@@ -210,18 +210,18 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 // return every path (v0.50.8 behavior); the budget bounds only which of them
 // path.write accepts.
 func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	// Sequential: asserts the process-wide processGeneratedWrites grant budget.
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	stems := make([]any, 0, maxGeneratedPathGrants+1)
-	for i := 0; i <= maxGeneratedPathGrants; i++ {
+	stems := make([]any, 0, wsmeta.MaxGeneratedPathGrantsPerSession+1)
+	for i := 0; i <= wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		stems = append(stems, fmt.Sprintf("batch-%02d", i))
 	}
 	resp := callToolOnce(t, s, 1, "path.generate", map[string]any{
@@ -243,18 +243,17 @@ func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) 
 			t.Fatalf("generated path %q not allocated: %v", path, err)
 		}
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count > maxGeneratedPathGrants {
-		t.Fatalf("open generated-path grants = %d, want <= %d", count, maxGeneratedPathGrants)
-	}
 	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
 		"session_key": key, "path": paths[0], "content": "over budget",
 	}); !toolIsError(t, resp) {
 		t.Fatalf("batch entry beyond the grant budget was writable: %s", resp)
 	}
 	if resp := callToolOnce(t, s, 3, "path.write", map[string]any{
+		"session_key": key, "path": paths[1], "content": "first within budget",
+	}); toolIsError(t, resp) {
+		t.Fatalf("first retained batch entry write (%s): %s", paths[1], resp)
+	}
+	if resp := callToolOnce(t, s, 4, "path.write", map[string]any{
 		"session_key": key, "path": paths[len(paths)-1], "content": "within budget",
 	}); toolIsError(t, resp) {
 		t.Fatalf("newest batch entry write: %s", resp)
@@ -267,11 +266,11 @@ func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) 
 // path.generate and path.write; the replaced file must then fail path.write's
 // identity check.
 func TestPathGenerateGrantAllowsReplaceSaveAndRefusesReplacedTarget(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -328,11 +327,10 @@ func TestPathGenerateGrantAllowsReplaceSaveAndRefusesReplacedTarget(t *testing.T
 // A grant needs the reservation's creation identity: a GeneratedPath with
 // none is refused (fail closed), and the refusal deletes nothing.
 func TestPathGenerateGrantRefusesUnknownIdentityAndKeepsFiles(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
 	root := t.TempDir()
 	initGit(t, root)
-	generated, err := wsstate.NewManager(wsstate.Options{}).GeneratePaths(root, "review", []string{"known", "unknown"})
+	generated, err := wsstate.NewManager(wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")}).GeneratePaths(root, "review", []string{"known", "unknown"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,17 +355,17 @@ func TestPathGenerateGrantRefusesUnknownIdentityAndKeepsFiles(t *testing.T) {
 // At capacity, a refused new grant must not evict the existing grants: the
 // new grants are validated before any eviction.
 func TestPathGenerateRefusedGrantDoesNotEvictExistingGrants(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	// Sequential: asserts the process-wide processGeneratedWrites grant budget.
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stems := make([]any, 0, maxGeneratedPathGrants)
-	for i := 0; i < maxGeneratedPathGrants; i++ {
+	stems := make([]any, 0, wsmeta.MaxGeneratedPathGrantsPerSession)
+	for i := 0; i < wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		stems = append(stems, fmt.Sprintf("full-%02d", i))
 	}
 	resp := callToolOnce(t, s, 1, "path.generate", map[string]any{
@@ -385,25 +383,24 @@ func TestPathGenerateRefusedGrantDoesNotEvictExistingGrants(t *testing.T) {
 	if err := processGeneratedWrites.grant(key, []wsstate.GeneratedPath{{Kind: "review", Path: notRegular}}); err == nil {
 		t.Fatal("grant of a non-regular artifact was accepted")
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count != maxGeneratedPathGrants {
-		t.Fatalf("grants after a refused grant = %d, want %d (none evicted)", count, maxGeneratedPathGrants)
-	}
-	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
-		"session_key": key, "path": paths[0], "content": "still granted",
-	}); toolIsError(t, resp) {
-		t.Fatalf("a refused grant evicted the oldest existing grant: %s", resp)
+	for i, path := range paths {
+		if resp := callToolOnce(t, s, i+2, "path.write", map[string]any{
+			"session_key": key, "path": path, "content": "still granted",
+		}); toolIsError(t, resp) {
+			if i == 0 {
+				t.Fatalf("a refused grant evicted the oldest existing grant: %s", resp)
+			}
+			t.Fatalf("a refused grant evicted existing grant %d (%s): %s", i, path, resp)
+		}
 	}
 }
 
 func TestPathWriteRefusesSymlinkReplacementAndAcceptsOversizedContent(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -470,11 +467,11 @@ func TestPathWriteRefusesSymlinkReplacementAndAcceptsOversizedContent(t *testing
 }
 
 func TestServeStdioRejectsPathWriteBeyondRequestLimit(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -524,11 +521,11 @@ func TestServeStdioRejectsPathWriteBeyondRequestLimit(t *testing.T) {
 // A lead that minted a path for its reviewer departed from the protocol:
 // grants are per minting key, and the refusal says the remedy.
 func TestPathWriteRefusalNamesTheRemedy(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	parent, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -550,11 +547,11 @@ func TestPathWriteRefusalNamesTheRemedy(t *testing.T) {
 // minted it can write it through path.write (the existing route); another
 // session gains no authority over it.
 func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	ordinaryToolInventory(t, s)
 	owner, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
@@ -596,6 +593,8 @@ func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
 }
 
 func TestNormalizeGeneratedPathKeyForOS(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		path      string
@@ -620,11 +619,11 @@ func TestNormalizeGeneratedPathKeyForOS(t *testing.T) {
 }
 
 func TestPathWriteUnmatchedPathPreservesToken(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -646,11 +645,11 @@ func TestPathWriteUnmatchedPathPreservesToken(t *testing.T) {
 }
 
 func TestPathWriteFailedMatchingAttemptConsumesToken(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)

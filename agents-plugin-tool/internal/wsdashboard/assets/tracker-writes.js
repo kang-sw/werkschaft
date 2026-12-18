@@ -795,7 +795,16 @@
     if (cers.length) cep.refs = cers;
     var ceas = savedAtts('tkcedit', cep.body);
     if (ceas.length) cep.attachments = ceas;
-    commit([['comment.edit', cep]], null, function () { ui.cedit = null; });
+    var store = ui.store, item = ui.item;
+    commit([['comment.edit', cep]], null, function (results) {
+      if (e.body !== cep.body || results.some(function (r) { return r.status !== 'applied'; })) return;
+      if (ui.cedit === e) ui.cedit = null;
+      var view = storeViews.get(store), parked = view && view.drafts.get(item);
+      if (parked && parked.cedit === e) {
+        parked.cedit = null; parked.edits = null;
+        if (!hasThreadDraft(parked)) view.drafts.delete(item);
+      }
+    });
   }
 
   // Kanban drop: only the viewer's own live assignment moves, by the own status menu's rules

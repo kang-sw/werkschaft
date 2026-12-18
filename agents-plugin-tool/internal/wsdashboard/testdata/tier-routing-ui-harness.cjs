@@ -500,6 +500,11 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     inherits: scope === 'project' && !(routing && Object.keys(routing).length),
     bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(size => {
       const pointer = routing?.bare?.[size] || '';
+      const bundle = bundles.find(b => b.name === pointer);
+      if (bundle && !bundle.slots) return {size, pointer, effective: pointer, route: availability({
+        token: size, size, bundle: pointer, harness: bundle.harness, model: bundle.model, effort: bundle.effort,
+        hops: [{from: size, to: pointer, via: 'bare'}]
+      })};
       const [target, sz] = pointer.split('.'), resolved = sz === '*' ? size : sz || size;
       const dynamic = !pointer || target.startsWith('@');
       const h = target === '@lead' ? leadHarness : dynamic ? callerHarness : target;
@@ -521,7 +526,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -549,10 +554,11 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   win.window = win;
   doc.parentNode = win;
   win.document = doc;
-  // Opt-in: the shared badge module plus a stored Global badge map the fake
-  // server keeps in sync (rename moves, value prunes, body.badges replaces).
+  // Opt-in: the shared badge module plus stored Global badge maps the fake
+  // server keeps in sync (rename moves, value prunes, body.badges/tier_badges replace).
   let storedBadges = badges ? JSON.parse(JSON.stringify(badges)) : null;
-  if (badges) win.WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
+  let storedTierBadges = tierBadges ? JSON.parse(JSON.stringify(tierBadges)) : null;
+  if (badges || tierBadges) win.WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
   win.WsHoldConfirm = {
     attach(el, opts) {
       const handle = {
@@ -629,6 +635,28 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
           }
           for (const slug of Object.keys(storedBadges)) if (!value || !value.bundles || !value.bundles[slug]) delete storedBadges[slug];
         }
+        if ((storedTierBadges || body.tier_badges) && body.scope !== 'project') {
+          if (value === null) {
+            if (storedTierBadges) storedTierBadges = {};
+          } else {
+            if (body.tier_badges) storedTierBadges = JSON.parse(JSON.stringify(body.tier_badges));
+            else if (body.bundle_rename && storedTierBadges && storedTierBadges[body.bundle_rename.from]) {
+              storedTierBadges[body.bundle_rename.to] = storedTierBadges[body.bundle_rename.from];
+              delete storedTierBadges[body.bundle_rename.from];
+            }
+            for (const slug of Object.keys(storedTierBadges)) {
+              const b = value && value.bundles && value.bundles[slug];
+              if (!b || !b.slots || typeof b.slots !== 'object') {
+                delete storedTierBadges[slug];
+                continue;
+              }
+              for (const sz of Object.keys(storedTierBadges[slug] || {})) {
+                if (!b.slots[sz]) delete storedTierBadges[slug][sz];
+              }
+              if (!Object.keys(storedTierBadges[slug] || {}).length) delete storedTierBadges[slug];
+            }
+          }
+        }
         return {ok: true, status: 200, json: async () => ({revision: 'rev-next', project_references_left: []})};
       }
       if (url.startsWith('/api/config/tier-routing?')) {
@@ -650,6 +678,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         if (sc === 'global') v.project_override = projectOverride !== undefined ? !!projectOverride : !!storedProject;
         if (storedBadges) v.badges = JSON.parse(JSON.stringify(storedBadges));
+        if (storedTierBadges) v.tier_badges = JSON.parse(JSON.stringify(storedTierBadges));
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
@@ -667,6 +696,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
       throw new Error('unexpected fetch: ' + url);
     }
   };
+  win.WsTierPins = require('../../../frontend/src/tier-pins.ts');
   vm.createContext(sandbox);
   for (const name of [
     'dashboard-settings-combobox.js',
@@ -712,6 +742,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, choiceRefreshes, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     storedBadges: () => storedBadges,
+    storedTierBadges: () => storedTierBadges,
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 

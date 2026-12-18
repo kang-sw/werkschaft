@@ -91,14 +91,7 @@ func (c *conv) refreshAmbient() {
 // the ambient block once, model-only.
 func (c *conv) turnInput(text string, whiteboard bool) string {
 	whiteboardOnly := c.rec.Lead && (whiteboard || c.rec.WhiteboardOnly)
-	if !whiteboardOnly {
-		// A staged whiteboard advisory means nothing outside the mode.
-		c.passive.clearAdvisory()
-	} else if c.passive.hasAdvisoryRevision() {
-		rev, ok := c.boardRevision()
-		c.passive.dropStaleAdvisory(rev, ok)
-	}
-	if block, took := c.passive.render(c.openGen()); block != "" {
+	if block, took := c.passiveForSend(whiteboardOnly); block != "" {
 		// Passive receipts and board notices ride this send; they are
 		// acknowledged only once the send is accepted (passiveTook).
 		c.passiveTook = took
@@ -113,7 +106,7 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 }
 
 // appendAmbient appends the conversation's cached <ws-ambient> block to text,
-// folding in companion live context and whiteboardFirstDirective when applicable.
+// folding in companion live context and the current board directive when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
 	ambient = ambientWithDirective(ambient, c.computerUseAmbient())
@@ -126,7 +119,7 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 		ambient = ambientWithDirective(ambient, live)
 	}
 	if whiteboardOnly {
-		ambient = ambientWithDirective(ambient, whiteboardFirstDirective)
+		ambient = ambientWithDirective(ambient, c.boardDirective())
 	}
 	if ambient == "" {
 		return text
@@ -140,6 +133,13 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 // whiteboardFirstDirective is what a message sent with the composer's
 // whiteboard-only toggle on adds to the model's input.
 const whiteboardFirstDirective = "The user reads your output through the whiteboard only. Use wb:log for status milestones, wb:reply for brief direct answers (~1 paragraph), and wb:panel for longer explanations or durable content; keep plain-text output to a minimum."
+
+func (c *conv) boardDirective() string {
+	if c.rec.BoardSidecarEnabled {
+		return "The user reads only the whiteboard. Verify whiteboard.execute is available and use it for progress and replies. Keep chat to a brief acknowledgement."
+	}
+	return whiteboardFirstDirective
+}
 
 // ambientWithDirective joins directive into block, an already rendered
 // ambient block (empty when none), keeping a single <ws-ambient> element.
@@ -163,13 +163,16 @@ func ambientWithDirective(block, directive string) string {
 // whiteboard state: the steering paths call noteSteerWhiteboard first, and
 // folding recs again over the result changes nothing.
 func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
+	return c.steerWithAmbientDirective(text, recs, c.compactionAmbientBlock())
+}
+
+func (c *conv) steerWithAmbientDirective(text string, recs []wsinbox.Record, directive string) string {
 	whiteboard := c.rec.Lead && whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
-	directive := c.compactionAmbientBlock()
 	if !whiteboard && directive == "" {
 		return text
 	}
 	if whiteboard {
-		text = ambientWithDirective(text, whiteboardFirstDirective)
+		text = ambientWithDirective(text, c.boardDirective())
 	}
 	if directive != "" {
 		text = ambientWithDirective(text, directive)
@@ -181,6 +184,7 @@ func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
 // when flagged and Clean the plain text a requeue falls back to.
 func (c *conv) directedSteer(text string, recs []wsinbox.Record, mark uint64) durableSteer {
 	steer := durableSteer{Text: c.steerWithDirective(text, recs), Mark: mark}
+	steer.Text, steer.passive = c.passiveSteer(steer.Text, recs)
 	if steer.Text != text {
 		steer.Clean = text
 	}

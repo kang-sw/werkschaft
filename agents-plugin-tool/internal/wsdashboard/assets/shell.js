@@ -58,9 +58,8 @@
   //                                   take another session in place (swap)
   //     swapped {ok, rid}             the frame's answer to swap: ok, it now
   //                                   shows rid; else the shell reloads it
-  //     camera-state {id, gen, state} the frozen window overlay for capture
-  //                                   id is "open" or "closed" (gen echoes
-  //                                   camera-frozen's)
+  //     camera-ack {captureId, requestId, rid, gen, ok, reason}
+  //                                   outcome of a pinned Apply
   //   shell to frame
   //     shown   {shown}               the frame was shown or hidden: a
   //                                   hidden one holds its region updates,
@@ -97,15 +96,8 @@
   //                                   finished, ended, or is unavailable
   //     settings-closed {}            the Settings modal closed: read again
   //                                   what it may have changed (Home's card)
-  //     camera-frozen {id, gen, rid, source, label, recipient, viewport, png,
-  //                   snapshot}       one frozen window generation for the
-  //                                   session frame pinned when the status-bar
-  //                                   camera was armed (rid; gen is the
-  //                                   shell's frame generation): a PNG Blob,
-  //                                   its CSS viewport and the DOM snapshot
-  //                                   (or null); the frame draws the overlay
-  //     camera-cancel {id, gen}       drop the overlay for that capture (the
-  //                                   pinned frame lost its session or reloaded)
+  //     camera-attach {captureId, requestId, rid, gen, spec}
+  //                                   final PNG and note for one live composer
   // Frontend-only bound, not a persisted setting or manifest key. Zero keeps
   // the fresh-load path for diagnostics; one destination may be loading.
   // One: only the shown session page stays alive. A session page that
@@ -132,6 +124,7 @@
     scroll: { y: "number" },
     hash: { hash: "string" },
     theme: { theme: "string" },
+    "badge-style": { badgeStyle: "string" },
     appearance: { fontMessenger: "string" },
     settings: { layout: "string", input: "string" },
     "rail-layout": { width: "number", collapsed: "boolean" },
@@ -168,12 +161,8 @@
     "settings-closed": {},
     swap: { rid: "string", path: "string", hash: "string", anchor: "string" },
     swapped: { ok: "boolean", rid: "string" },
-    "camera-frozen": {
-      id: "string", gen: "number", rid: "string", source: "string", label: "string", recipient: "string",
-      viewport: "record", png: "record", snapshot: "?record"
-    },
-    "camera-cancel": { id: "string", gen: "number" },
-    "camera-state": { id: "string", gen: "number", state: "string" }
+    "camera-attach": { captureId: "string", requestId: "string", rid: "string", gen: "number", spec: "record" },
+    "camera-ack": { captureId: "string", requestId: "string", rid: "string", gen: "number", ok: "boolean", reason: "string" }
   };
 
   // message returns m when it is a shell message of a known kind whose
@@ -188,6 +177,7 @@
       else if (t === "record") { if (!v || typeof v !== "object" || Array.isArray(v)) return null; }
       else if (typeof v !== t) return null;
     }
+    if ("badgeStyle" in m && (typeof m.badgeStyle !== "string" || !/^s[0-7]$/.test(m.badgeStyle))) return null;
     if (/^camera-/.test(m.wsShell) && !camera(m)) return null;
     if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean")) return null;
     if (m.wsShell === "scenery" || m.wsShell === "scenery-state" || m.wsShell === "scenery-action") {
@@ -215,18 +205,25 @@
     }
     return m;
   }
-  // camera bounds the status-bar camera messages beyond their field types:
-  // a short id, a finite generation, and for a frozen window a known
-  // source, a bounded viewport, a PNG Blob and a bounded snapshot table.
+  // Bound the envelope before dispatch. The composer also validates the
+  // complete context tree and projection with boundedWindowCapture.
   function camera(m) {
-    if (m.id.length < 1 || m.id.length > 128 || !Number.isSafeInteger(m.gen) || m.gen < 0) return false;
-    if (m.wsShell === "camera-state") return m.state === "open" || m.state === "closed";
-    if (m.wsShell !== "camera-frozen") return true;
-    var edge = function (v) { return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 16384; };
-    if (!/^[a-z0-9]{1,64}$/.test(m.rid) || (m.source !== "main" && m.source !== "secondary") || m.label.length > 256 || m.recipient.length > 256) return false;
-    if (!edge(m.viewport.width) || !edge(m.viewport.height)) return false;
-    if (typeof Blob === "undefined" || !(m.png instanceof Blob) || m.png.type !== "image/png" || !m.png.size || m.png.size > 64 * 1024 * 1024) return false;
-    return m.snapshot === null || Array.isArray(m.snapshot.nodes) && m.snapshot.nodes.length <= 1500;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(m.captureId) || !/^[a-zA-Z0-9_-]{1,128}$/.test(m.requestId) ||
+        !/^[a-z0-9]{1,64}$/.test(m.rid) || !Number.isSafeInteger(m.gen) || m.gen < 0) return false;
+    if (m.wsShell === "camera-ack") return m.ok ? !m.reason : m.reason.length > 0 && m.reason.length <= 128;
+    var s = m.spec, r = s.rect, c = s.context, p = s.projection;
+    if (s.card !== "window" || s.raster !== "ok" || s.lineage !== null || typeof s.note !== "string" || s.note.length > 65536 ||
+        !["ok", "empty", "timeout", "unavailable"].includes(s.lineageState) ||
+        typeof Blob === "undefined" || !(s.image instanceof Blob) || s.image.type !== "image/png" ||
+        !s.image.size || s.image.size > 10 * 1024 * 1024) return false;
+    if (!r || ![r.x, r.y, r.width, r.height].every(function (n) { return Number.isSafeInteger(n) && n >= 0 && n <= 16384; }) ||
+        !r.width || !r.height || !c || c.v !== 1 || (c.source !== "main" && c.source !== "secondary") ||
+        typeof c.partial !== "boolean" || typeof c.truncated !== "boolean" ||
+        !Array.isArray(c.hits) || c.hits.length > 40 || !Array.isArray(c.nodes) || c.nodes.length > c.hits.length * 13) return false;
+    if (s.lineageState !== "ok") return p === null;
+    return !!p && p.v === 1 && p.method === "intersect" && Array.isArray(p.context) && p.context.length <= 6 &&
+      Array.isArray(p.items) && p.items.length <= 5 && (p.center === null || typeof p.center === "string") &&
+      typeof p.ancestorsTruncated === "boolean" && typeof p.itemsTruncated === "boolean" && typeof p.budgetTruncated === "boolean";
   }
   function sceneryRect(r) {
     return !!r && ["left","top","width","height"].every(function (k) {return typeof r[k] === "number" && Number.isFinite(r[k]);}) &&

@@ -113,8 +113,9 @@ func corePlaybookInstalledSection(t *testing.T, mode string) {
 }
 
 func TestCoreWrappersRenderCleanly(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
-	s := NewServer(t.TempDir(), "test")
+	t.Parallel()
+	env := parallelMailboxEnv(t)
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	for _, name := range []string{"lead-ticket", "lead-delegate", "lead-run", "lead-review"} {
 		body, err := s.readPlaybook(name, "", nil)

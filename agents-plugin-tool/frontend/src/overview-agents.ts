@@ -1,4 +1,5 @@
 import { parseAgentUsage, usageLineElement } from "./lib/agent-usage-line.ts";
+import { holdConfirm, type HoldController } from "./lib/hold-confirm.ts";
 import type { AgentUsage } from "./lib/agent-usage-line.ts";
 export interface OverviewAgentsResponse {
   owner: string;
@@ -37,6 +38,7 @@ const english: Record<string, string> = {
   "js.hud.compactorigin.auto": "Auto", "js.hud.compactorigin.manual": "Manual",
   "js.hud.compactorigin.native": "Native",
   "js.interrupt": "Interrupt", "js.interrupt.busy": "Interrupting…",
+  "js.interrupt.hold.reject": "Hold 0.5s to interrupt",
   "js.interrupt.ok": "Interrupted", "js.interrupt.fail": "Interrupt failed",
   "js.subagent.close": "Delete subagent",
   "js.overview.agents.state.working": "Working",
@@ -283,6 +285,8 @@ export function createController(options: ControllerOptions) {
   let resize: ResizeObserver | null = null, fitFrame = 0, observed: HTMLElement | null = null;
   const signatures = new WeakMap<HTMLElement, string>();
   let pop: HTMLElement | null = null, opener: HTMLElement | null = null;
+  let interruptHold: HoldController | undefined;
+  const pendingInterrupts = new Set<string>();
   let selection: { topic: string; id?: string; back: boolean } | null = null, popSignature = "";
   const itemsByID = new Map<string, OverviewAgentItem>();
 
@@ -551,8 +555,13 @@ export function createController(options: ControllerOptions) {
       node.setAttribute("aria-expanded", String(expanded));
     }
   }
+  function clearInterruptHold() {
+    interruptHold?.destroy();
+    interruptHold = undefined;
+  }
   function closePopover(restoreFocus = true): boolean {
     if (!pop) return false;
+    clearInterruptHold();
     pop.remove(); pop = null; selection = null; popSignature = ""; resetWarmState(); syncExpanded();
     if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null; return true;
@@ -587,6 +596,7 @@ export function createController(options: ControllerOptions) {
       pop.addEventListener("click", event => event.stopPropagation()); document.body.append(pop);
     }
     const focusAction = (document.activeElement as HTMLElement | null)?.dataset.ovAction;
+    clearInterruptHold();
     pop.replaceChildren();
     pop.setAttribute("aria-label", item ? t("js.overview.agents.inspector_aria") : t("js.overview.agents.overflow_aria", selection.topic));
     const header = el("div", "d-ov-pop-head");
@@ -618,6 +628,30 @@ export function createController(options: ControllerOptions) {
     }
     syncExpanded(); positionPopover();
     if (focus || focusAction) (pop.querySelector<HTMLElement>(focusAction ? '[data-ov-action="' + focusAction + '"]' : "button"))?.focus({ preventScroll: true });
+  }
+  function syncInterruptBusy(id: string) {
+    if (selection?.id !== id) return;
+    const control = pop?.querySelector<HTMLButtonElement>('[data-ov-action="interrupt"]');
+    if (!control) return;
+    control.disabled = pendingInterrupts.has(id);
+    control.textContent = t(control.disabled ? "js.interrupt.busy" : "js.interrupt");
+  }
+  async function requestInterrupt(id: string) {
+    if (!options.interruptAgent || pendingInterrupts.has(id)) return;
+    // Usage updates replace the popover while the request may still be pending.
+    pendingInterrupts.add(id);
+    syncInterruptBusy(id);
+    try {
+      options.toast?.(t("js.interrupt.busy"));
+      await options.interruptAgent(id);
+      options.toast?.(t("js.interrupt.ok"));
+      notifyChanged();
+    } catch {
+      options.toast?.(t("js.interrupt.fail"), { kind: "warn" });
+    } finally {
+      pendingInterrupts.delete(id);
+      syncInterruptBusy(id);
+    }
   }
   function renderDetail(host: HTMLElement, item: OverviewAgentItem, topic: string) {
     const st = normalizeAgentStatus(item);
@@ -670,13 +704,14 @@ export function createController(options: ControllerOptions) {
     if (data.canControl && options.canControl() && st.active) {
       if (["running", "tool", "permission", "compacting"].includes(st.tone) && options.interruptAgent) {
         const interrupt = button("d-ov-pop-action d-ov-pop-danger", t("js.interrupt")); interrupt.dataset.ovAction = "interrupt";
-        interrupt.addEventListener("click", async () => {
-          interrupt.disabled = true; interrupt.textContent = t("js.interrupt.busy");
-          options.toast?.(t("js.interrupt.busy"));
-          try { await options.interruptAgent!(item.replyId); options.toast?.(t("js.interrupt.ok")); notifyChanged(); }
-          catch { options.toast?.(t("js.interrupt.fail"), { kind: "warn" }); }
-          finally { interrupt.disabled = false; interrupt.textContent = t("js.interrupt"); }
-        }); actions.append(interrupt);
+        interruptHold = holdConfirm(window)?.attach(interrupt, {
+          duration: 500,
+          rejectText: t("js.interrupt.hold.reject"),
+          canStart: () => entered && options.isActive() && options.canControl() && data.canControl &&
+            selection?.id === item.replyId && !pendingInterrupts.has(item.replyId),
+          onConfirm: (_, held) => { if (held) void requestInterrupt(item.replyId); },
+        });
+        actions.append(interrupt);
       }
       if (options.closeAgent) {
         const close = button("d-ov-pop-action d-ov-pop-danger", t("js.subagent.close")); close.dataset.ovAction = "delete";
@@ -685,6 +720,7 @@ export function createController(options: ControllerOptions) {
       }
     }
     host.append(actions);
+    syncInterruptBusy(item.replyId);
   }
   function outside(event: MouseEvent) {
     if (!pop || !(event.target instanceof Node)) return;

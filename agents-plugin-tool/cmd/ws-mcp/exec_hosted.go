@@ -114,6 +114,9 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		projector = nil
 		fmt.Fprintf(logw, "dashboard: exec lock projection unavailable: %v\n", err)
 	} else {
+		if err := projector.OpenIdentityCache(dir); err != nil {
+			fmt.Fprintf(logw, "dashboard: exec lock identity cache unavailable: %v\n", err)
+		}
 		locks = projector // never a typed-nil interface
 	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{

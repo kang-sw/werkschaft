@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -72,7 +73,23 @@ func batchToolResult(t *testing.T, s *Server, key string, args map[string]any) w
 	return got
 }
 
-func TestAgentBatchLocalAndForwarded(t *testing.T) {
+type batchChildMailCall struct {
+	recipient string
+	env       wsmailbox.Envelope
+	hold      *wsagent.CollectionMailHold
+}
+
+type batchTestFixture struct {
+	piFixture
+	dir     string
+	backend *batchTestBackend
+	runner  *wsagent.Runner
+	daemon  *httptest.Server
+	posted  chan batchChildMailCall
+}
+
+func newBatchTestFixture(t *testing.T) *batchTestFixture {
+	t.Helper()
 	f := agentLeadFixture(t, wsManifests(), nil)
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		t.Fatal(err)
@@ -85,18 +102,17 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	backend := &batchTestBackend{procs: make(chan batchTestProcess, 16)}
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
 	reg.Backend = backend
-	report := AgentTurnReporter(io.Discard)
-	reported := make(chan struct{}, 16)
+	posted := make(chan batchChildMailCall, 16)
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir: dir, Keys: NewAgentKeyStore(), TierRoles: PackagedTierRoles,
 		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
 		WSMCP:    func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
-		Report: func(rep wsagent.TurnReport) {
-			report(rep)
-			if rep.CollectionHold() != nil {
-				report(rep) // Duplicate callback must not append another report.
+		ChildMail: func(recipient string, env wsmailbox.Envelope, hold *wsagent.CollectionMailHold) error {
+			if err := PostChildMail(recipient, env, hold); err != nil {
+				return err
 			}
-			reported <- struct{}{}
+			posted <- batchChildMailCall{recipient: recipient, env: env, hold: hold}
+			return nil
 		},
 		RenderAgentPlaybook: func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
 			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: caller.Harness}, caller, ref, resolve)
@@ -108,6 +124,26 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	runner.Start(nil)
 	t.Cleanup(runner.Close)
 	f.server.agents, f.server.callerBinding = runner, runner
+	return &batchTestFixture{piFixture: f, dir: dir, backend: backend, runner: runner, daemon: daemon, posted: posted}
+}
+
+func (f *batchTestFixture) nextChildMail(t *testing.T) batchChildMailCall {
+	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case m := <-f.posted:
+		return m
+	case <-timer.C:
+		t.Fatal("no child mail posted")
+		return batchChildMailCall{}
+	}
+}
+
+func TestAgentBatchLocalAndForwarded(t *testing.T) {
+	bf := newBatchTestFixture(t)
+	f := bf.piFixture
+	dir, backend, runner, daemon := bf.dir, bf.backend, bf.runner, bf.daemon
 	parentID := wsmailbox.ReplyID(f.key)
 	items := []any{
 		batchObject("plain"),
@@ -225,17 +261,22 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	}
 	first := backend.next(t)
 	second := backend.next(t)
+	firstID, secondID := wsmailbox.ReplyID(first.key), wsmailbox.ReplyID(second.key)
 	backend.finish(first.proc, "completion one")
-	wstestutil.WaitSignal(t, "first report callback completed", reported)
+	firstMail := bf.nextChildMail(t)
+	if firstMail.recipient != parentID || firstMail.env.From != "" || firstMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+firstID || firstMail.env.Content != "completion one" || !firstMail.hold.Captured() {
+		t.Fatalf("first child mail = %+v", firstMail)
+	}
 	wstestutil.Wait(t, "one queued report", func() (bool, string) {
 		state := runner.CollectionRestoreState(parentID)
-		return strings.Contains(state, "1 held entries"), state
+		st, err := runner.Get(firstID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && strings.Contains(state, "1 held entries"), state
 	})
 	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 0 {
 		t.Fatalf("completion leaked before the second member: %v %v", got, err)
 	}
 	// A settled member can run again while its sibling is still pending.
-	if _, err := runner.Send(wsmailbox.ReplyID(first.key), "follow up"); err != nil {
+	if _, err := runner.Send(firstID, "follow up"); err != nil {
 		t.Fatal(err)
 	}
 	// Send admits asynchronously; wait until the fixture receives the turn
@@ -247,19 +288,23 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 				return true, ""
 			}
 		}
-		return false, fmt.Sprintf("sends=%d", len(sends))
+		return false, "follow up not sent yet"
 	})
 	backend.finish(first.proc, "follow-up completion")
-	wstestutil.WaitSignal(t, "follow-up report callback completed", reported)
+	followUpMail := bf.nextChildMail(t)
+	if followUpMail.recipient != parentID || followUpMail.env.Content != "follow-up completion" || !followUpMail.hold.Captured() {
+		t.Fatalf("follow-up child mail = %+v", followUpMail)
+	}
+	wstestutil.Wait(t, "follow-up held report", func() (bool, string) {
+		state := runner.CollectionRestoreState(parentID)
+		st, err := runner.Get(firstID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && strings.Contains(state, "2 held entries"), state
+	})
 	select {
 	case <-sub.Hard():
 		t.Fatal("follow-up completion woke early")
 	default:
 	}
-	wstestutil.Wait(t, "follow-up held report", func() (bool, string) {
-		state := runner.CollectionRestoreState(parentID)
-		return strings.Contains(state, "2 held entries"), state
-	})
 	mustSend(t, worker, 48, plain.WSKey, "id:"+parentID, "after manual release")
 	// This sender's original collection was manually released above.
 	select {
@@ -276,9 +321,25 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	default:
 	}
 	backend.finish(second.proc, "completion two")
-	wstestutil.WaitSignal(t, "collected reports wake parent", sub.Hard())
-	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 3 {
+	secondMail := bf.nextChildMail(t)
+	if secondMail.recipient != parentID || secondMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+secondID || secondMail.env.Content != "completion two" {
+		t.Fatalf("second child mail = %+v", secondMail)
+	}
+	wstestutil.WaitSignal(t, "collected reports woke parent", sub.Hard())
+	got, err := mail.Drain(f.root, f.key, nil)
+	if err != nil || len(got) != 3 {
 		t.Fatalf("duplicate callback or missing report: %v %v", got, err)
+	}
+	for i, want := range []struct {
+		sender, text string
+	}{
+		{firstID, "completion one"},
+		{firstID, "follow-up completion"},
+		{secondID, "completion two"},
+	} {
+		if got[i].Sender != want.sender || !strings.Contains(got[i].Text, want.text) {
+			t.Fatalf("drained[%d] = %+v, want sender=%s text=%q", i, got[i], want.sender, want.text)
+		}
 	}
 	for i, params := range []map[string]any{
 		{"agents": []any{}},
@@ -290,6 +351,120 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 		if !toolIsError(t, raw) {
 			t.Fatalf("invalid envelope was accepted: %s", raw)
 		}
+	}
+}
+
+func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		workerMail bool
+		mode       wsagent.CollectionMode
+		betaFail   bool
+		wantBeta   string
+		wantStatus string
+	}{
+		{name: "auto_turn_done", mode: wsagent.CollectionTurnDone, betaFail: true, wantBeta: "turn failed: boom", wantStatus: wsagent.TurnFailed},
+		{name: "auto_any_mail", mode: wsagent.CollectionAnyMail, betaFail: false, wantBeta: "(no final message)", wantStatus: wsagent.TurnDone},
+		{name: "worker_turn_done", workerMail: true, mode: wsagent.CollectionTurnDone, betaFail: true, wantBeta: "turn failed: boom", wantStatus: wsagent.TurnFailed},
+		{name: "worker_any_mail", workerMail: true, mode: wsagent.CollectionAnyMail, wantBeta: "(no final message)", wantStatus: wsagent.TurnDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bf := newBatchTestFixture(t)
+			parentID := wsmailbox.ReplyID(bf.key)
+			out := batchToolResult(t, bf.server, bf.key, map[string]any{
+				"agents":  []any{batchObject("alpha"), batchObject("beta")},
+				"collect": true,
+				"mode":    string(tc.mode),
+			})
+			if out.Collection == nil || out.Collection.Mode != tc.mode || len(out.Collection.Members) != 2 {
+				t.Fatalf("batch = %+v", out)
+			}
+			alphaID, betaID := out.Results[0].ID, out.Results[1].ID
+			var alpha, beta batchTestProcess
+			for range 2 {
+				p := bf.backend.next(t)
+				if wsmailbox.ReplyID(p.key) == alphaID {
+					alpha = p
+				} else {
+					beta = p
+				}
+			}
+			sub := wswake.Mailbox.Subscribe()
+			t.Cleanup(sub.Close)
+			mail := NewLeadMailbox(bf.dir)
+
+			alphaText := "alpha final"
+			if tc.workerMail {
+				alphaText = "alpha interactive mail"
+				worker := NewServerWithOptions(ServerOptions{
+					Root: bf.root, Version: "test", Harness: wsagent.BackendClaude, CallerBinding: bf.runner,
+					Env: append(os.Environ(), wsagent.EnvPiToken+"="+alpha.token, wsagent.EnvPiEndpoint+"="+bf.daemon.URL, envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ",")),
+				})
+				t.Cleanup(worker.Close)
+				wstestutil.Wait(t, "interactive sender running", func() (bool, string) {
+					st, err := bf.runner.Get(alphaID)
+					rec, ok := bf.runner.RecordByReplyID(alphaID)
+					return err == nil && st.Status == wsagent.StatusRunning && !st.Holding && ok && rec.TurnOpen, ""
+				})
+				mustSend(t, worker, 30, alpha.key, "id:"+parentID, alphaText)
+			} else {
+				bf.backend.finish(alpha.proc, alphaText)
+				alphaMail := bf.nextChildMail(t)
+				if alphaMail.recipient != parentID || alphaMail.env.From != "" || alphaMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+alphaID || alphaMail.env.Content != alphaText || !alphaMail.hold.Captured() {
+					t.Fatalf("alpha mail = %+v", alphaMail)
+				}
+			}
+			wstestutil.Wait(t, "alpha held in collection", func() (bool, string) {
+				state := bf.runner.CollectionRestoreState(parentID)
+				st, err := bf.runner.Get(alphaID)
+				ready := err == nil && st.Status == wsagent.StatusIdle && !st.Holding
+				if tc.workerMail {
+					rec, ok := bf.runner.RecordByReplyID(alphaID)
+					ready = err == nil && st.Status == wsagent.StatusRunning && !st.Holding && ok && rec.TurnOpen
+				}
+				return ready && strings.Contains(state, "1 held entries") && strings.Contains(state, alphaID+": satisfied"), state
+			})
+			select {
+			case <-sub.Hard():
+				t.Fatal("collection woke before beta")
+			default:
+			}
+			if got, err := mail.Drain(bf.root, bf.key, nil); err != nil || len(got) != 0 {
+				t.Fatalf("early drain = %+v, %v", got, err)
+			}
+
+			if tc.betaFail {
+				beta.proc.events <- wsagent.Event{TurnEnd: true, TurnError: "boom"}
+			} else {
+				bf.backend.finish(beta.proc, "   ")
+			}
+			betaMail := bf.nextChildMail(t)
+			if betaMail.recipient != parentID || betaMail.env.From != "" || betaMail.env.ReplyTo != wsmailbox.ReplyIDPrefix+betaID || betaMail.env.Content != tc.wantBeta {
+				t.Fatalf("beta mail = %+v", betaMail)
+			}
+			wstestutil.WaitSignal(t, "collection release woke parent", sub.Hard())
+			wstestutil.Wait(t, "beta settled and collection cleared", func() (bool, string) {
+				st, err := bf.runner.Get(betaID)
+				rec, ok := bf.runner.RecordByReplyID(betaID)
+				return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && bf.runner.CollectionRestoreState(parentID) == "" && ok && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
+			})
+			if rec, ok := bf.runner.RecordByReplyID(betaID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != tc.wantStatus {
+				t.Fatalf("beta record: exists=%v turn_open=%v last_turn_present=%v, want status %s", ok, rec.TurnOpen, rec.LastTurn != nil, tc.wantStatus)
+			}
+			got, err := mail.Drain(bf.root, bf.key, nil)
+			if err != nil || len(got) != 2 {
+				t.Fatalf("drained = %+v, %v", got, err)
+			}
+			if got[0].Sender != alphaID || !strings.Contains(got[0].Text, alphaText) || got[1].Sender != betaID || !strings.Contains(got[1].Text, tc.wantBeta) {
+				t.Fatalf("drained mails = %+v", got)
+			}
+			if tc.workerMail {
+				st, err := bf.runner.Get(alphaID)
+				if rec, ok := bf.runner.RecordByReplyID(alphaID); err != nil || st.Status != wsagent.StatusRunning || st.Holding || !ok || !rec.TurnOpen || rec.LastTurn != nil {
+					t.Fatalf("sender settled before collection drain: status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
+				}
+			}
+		})
 	}
 }
 
@@ -388,5 +563,34 @@ func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
 	transport := errors.New("connection closed during response")
 	if got := agentRouteCapability(transport, "fallback"); got != transport {
 		t.Fatalf("ambiguous transport failure rewritten: %v", got)
+	}
+}
+
+// The final explicit send owns release, but still suppresses the send caller's
+// ordinary broadcast. Both direct sends and fanouts use this delivery helper.
+func TestAgentBatchExplicitReleaseSuppressesOrdinaryWake(t *testing.T) {
+	bf := newBatchTestFixture(t)
+	parentID := wsmailbox.ReplyID(bf.key)
+	out := batchToolResult(t, bf.server, bf.key, map[string]any{
+		"agents": []any{batchObject("alpha"), batchObject("beta")}, "collect": true,
+	})
+	if out.Collection == nil {
+		t.Fatal("missing collection")
+	}
+	for range 2 {
+		child := bf.backend.next(t)
+		d, err := bf.server.deliverMailboxCopyAt(child.key, sessionEntry{root: bf.root},
+			mailboxSendIdentity{}, wsmailbox.Address{Kind: wsmailbox.AddressReplyID, ReplyID: parentID},
+			"", nil, "explicit progress", time.Now().UTC().Format(time.RFC3339))
+		if err != nil || !d.held {
+			t.Fatalf("captured delivery must suppress ordinary wake: held=%v err=%v", d.held, err)
+		}
+	}
+	if state := bf.runner.CollectionRestoreState(parentID); state != "" {
+		t.Fatalf("final explicit send failed to release: %s", state)
+	}
+	got, err := NewLeadMailbox(bf.dir).Drain(bf.root, bf.key, nil)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("released batch = %+v, %v", got, err)
 	}
 }

@@ -61,6 +61,8 @@ func provisioningResponseOK(t *testing.T, name string, resp response) string {
 // Live TCP connections prove both processes reached their blocking point;
 // EOF proves cancellation ended them without probing PIDs or sleeping.
 func TestWorktreeProvisioningChildProcess(t *testing.T) {
+	t.Parallel()
+
 	var args []string
 	for i, arg := range os.Args {
 		if arg == "--" && i+1 < len(os.Args) && os.Args[i+1] == "provisioning-peer" {
@@ -525,6 +527,8 @@ func TestWorktreeAcquireTimeoutBeforeFreshMaterializationCleansEmptyIndex(t *tes
 }
 
 func TestWorktreeAcquireStaleProvisioningReuseAndUserLockDiagnostics(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"stale_free", "stale_held", "user"} {
 		t.Run(kind, func(t *testing.T) {
 			root := profileWorktreeFixture(t)
@@ -610,6 +614,8 @@ func TestWorktreeAcquireStaleProvisioningReuseAndUserLockDiagnostics(t *testing.
 }
 
 func TestWorktreeReleaseRecoversStaleProvisioningWithUnmergedCommits(t *testing.T) {
+	t.Parallel()
+
 	for _, userLocked := range []bool{false, true} {
 		t.Run(strconv.FormatBool(userLocked), func(t *testing.T) {
 			root := profileWorktreeFixture(t)

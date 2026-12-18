@@ -375,16 +375,19 @@ function renderItemBlock(entry: IndexedItem, now: number, cmdLimit = 0): string 
     timing.push(`wait=${fmtDuration(Math.max(0, now - item.enqueued_at))}`);
   } else if (item.enqueued_at && startedTs && startedTs >= item.enqueued_at) {
     timing.push(`wait=${fmtDuration(startedTs - item.enqueued_at)}`);
+  } else if (kind === "history" && item.enqueued_at && !startedTs && item.finished_at && item.finished_at >= item.enqueued_at) {
+    timing.push(`wait=${fmtDuration(item.finished_at - item.enqueued_at)}`);
   }
 
   if (kind === "active" && startedTs) {
     timing.push(`run=${fmtDuration(Math.max(0, now - startedTs))}`);
   } else if (kind === "history") {
-    const dur = typeof item.duration_ms === "number" && Number.isFinite(item.duration_ms)
+    const rawDur = typeof item.duration_ms === "number" && Number.isFinite(item.duration_ms)
       ? item.duration_ms
       : item.finished_at && startedTs
         ? Math.max(0, item.finished_at - startedTs)
         : null;
+    const dur = rawDur != null && (startedTs > 0 || rawDur > 0) ? rawDur : null;
     if (dur != null) timing.push(`run=${fmtDuration(dur)}`);
   }
 

@@ -185,6 +185,9 @@ type sessionStore struct {
 	// called both with and without s.mu held.
 	sessionTouchGuard
 	records *SessionRecordCaches
+	// boardSidecar caches immutable marker classification for standalone
+	// stores; shared stores use records.sidecar instead.
+	boardSidecar boardSidecarCache
 }
 
 // knownCompanionReplyIDs caches reply-ids known to belong to companion-body or
@@ -234,6 +237,10 @@ func (s *sessionStore) mintWithPolicyParent(root string, scope toolRole, parent,
 // mintWithCompanionRole mints a key carrying an optional companion capability
 // marker ("companion-body" or "companion-work").
 func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent, policyParent, companionRole string) (string, error) {
+	return s.mintSession(root, scope, parent, policyParent, companionRole, "")
+}
+
+func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner string) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -255,7 +262,7 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimKeyWithPolicyParent(d, candidate, payload, policyParent)
+		claimed, err := s.claimSession(d, candidate, payload, policyParent, sidecarOwner)
 		if err != nil {
 			return "", err
 		}
@@ -582,6 +589,13 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 					continue
 				}
 				visited[childKey] = true
+				// Omit the private executor subtree, including predecessors after
+				// a rebind. A malformed marker also stays hidden.
+				if toolRole(record.Scope) == roleLead {
+					if _, marked := s.lookupBoardSidecarDB(d, db, childKey, true); marked {
+						continue
+					}
+				}
 				childDepth := current.depth + 1
 				children = append(children, sessionChild{
 					key:    childKey,
@@ -736,6 +750,12 @@ func (s *sessionStore) lineageKeys(key string) []string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.lineageKeysLocked(d, key)
+}
+
+// lineageKeysLocked shares the same ancestry rules with source checks inside
+// a board mutation. The caller holds s.mu and supplies a trimmed, nonempty key.
+func (s *sessionStore) lineageKeysLocked(d sessionDirs, key string) []string {
 	record, ok := s.readRecord(d, key, partKey)
 	if !ok {
 		return nil

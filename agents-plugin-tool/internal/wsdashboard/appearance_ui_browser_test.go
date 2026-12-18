@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -12,12 +11,14 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAppearanceUIBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium appearance UI acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
@@ -44,5 +45,40 @@ func TestAppearanceUIBrowser(t *testing.T) {
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium appearance UI: %v", err)
+	}
+}
+
+func TestAppearanceBadgeStyleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Chromium fixture")
+	}
+	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	backend := companionSettingsBackend(t, CompanionConfig{Level: "messenger", Enabled: true, Director: "agent"})
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Config = backend })
+	// Only hosted sessions and children render the composer harness emblem.
+	reg, err := ReadRegistration(f.dir, "livesession")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Hosted = true
+	if err := WriteRegistration(f.dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	// The compact frame needs an active session for its composer.
+	writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 30000})
+	f.d.Index().Refresh()
+	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+		return CompanionBrainInfo{ReplyID: "boardsession", Ready: true}, nil
+	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/appearance-badge-style.browser.cjs", f.base).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium badge shading: %v", err)
 	}
 }

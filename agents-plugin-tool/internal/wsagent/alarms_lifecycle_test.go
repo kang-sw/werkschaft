@@ -8,15 +8,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestRunAlarmWatcherSmallBindingAndRequest(t *testing.T) {
+func TestRunAlarmWatcherTinyBindingAndRequest(t *testing.T) {
 	env := newHopTestEnv(t, false, nil)
+	if wsconfig.UserMessagePreRouterEnabled(env.h.config.Config) {
+		t.Fatal("pre-router default must be off")
+	}
 	pool := newFakeSupervisorPool()
 	const answer = `{"suspected":[]}`
-	pool.script("claude-small", supervisorPoolReply{text: answer})
+	// claude-small remains configured for ordinary small-tier children; the
+	// watcher must independently use the built-in tiny default.
+	pool.script("haiku", supervisorPoolReply{text: answer})
 	schema := json.RawMessage(`{"type":"object"}`)
 	got, err := env.h.runner.RunAlarmWatcher(context.Background(), pool, env.h.root, "alarm-session", BackendClaude, "alarm snapshot", "alarm system", schema)
 	if err != nil || got != answer {
@@ -27,7 +33,7 @@ func TestRunAlarmWatcherSmallBindingAndRequest(t *testing.T) {
 		t.Fatalf("requests=%d", len(reqs))
 	}
 	req := reqs[0]
-	if req.Acquire.Harness != BackendClaude || req.Acquire.Model != "claude-small" || req.Acquire.Mode != PureOneShot || req.Acquire.SystemPrompt != "alarm system" || req.Prompt != "alarm snapshot" || string(req.ResponseSchema) != string(schema) || req.Timeout != 60*time.Second || req.Attribution != (EphemeralAttribution{Role: "alarm-watcher", Tier: "small", Session: "alarm-session"}) {
+	if req.Acquire.Harness != BackendClaude || req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Acquire.Mode != PureOneShot || req.Acquire.SystemPrompt != "alarm system" || req.Prompt != "alarm snapshot" || string(req.ResponseSchema) != string(schema) || req.Timeout != 60*time.Second || req.Attribution != (EphemeralAttribution{Role: "alarm-watcher", Tier: "tiny", Session: "alarm-session"}) {
 		t.Fatalf("request=%+v", req)
 	}
 	if _, err := env.h.runner.RunAlarmWatcher(context.Background(), nil, env.h.root, "alarm-session", BackendClaude, "", "", nil); err == nil {
@@ -206,7 +212,7 @@ func TestActiveChildrenSummaryResidentOnly(t *testing.T) {
 	}
 	a, b, c, d := child("a", "lead"), child("b", "a"), child("c", "lead"), child("d", "lead")
 	a.turn = true
-	b.rec.PendingReports = []PendingReport{{}}
+	b.holding = true
 	c.bgTasks = 1
 	d.rec.Queued = []QueuedInput{{Text: "pending"}}
 	// A dormant direct child still connects an active descendant to its lead.
@@ -271,7 +277,7 @@ func TestAlarmLeadHookGatesAndCompactionSuppression(t *testing.T) {
 
 func alarmReceive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-ch:

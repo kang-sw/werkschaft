@@ -104,7 +104,7 @@ func startPreCutoverHolder(t *testing.T, dir, kind, digit string) (*core.Service
 	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	callCtx, stop := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 10*time.Second)))
+	callCtx, stop := wstestutil.WaitContext(t)
 	defer stop()
 	c, err := core.Dial(callCtx, svc.Endpoint())
 	if err != nil {
@@ -156,6 +156,8 @@ func TestDashboardHoldersDrainPreCutoverNamespace(t *testing.T) {
 	if len(result.Remaining) != 0 {
 		t.Fatalf("full stop left pre-cutover survivors: %+v", result.Remaining)
 	}
+	wstestutil.WaitSignal(t, "core pre-cutover holder retired", coreSvc.Done())
+	wstestutil.WaitSignal(t, "pty pre-cutover holder retired", ptySvc.Done())
 	if coreSvc.State() != "closed" || ptySvc.State() != "closed" {
 		t.Fatalf("pre-cutover holders not retired: core=%s pty=%s", coreSvc.State(), ptySvc.State())
 	}

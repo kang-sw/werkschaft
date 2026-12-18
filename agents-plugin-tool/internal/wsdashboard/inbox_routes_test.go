@@ -921,3 +921,41 @@ func TestMessageCarriesPanelNoteWithoutProse(t *testing.T) {
 		t.Fatalf("held = %+v", held)
 	}
 }
+
+func TestSteerCapabilityRefusalAndDowngrade(t *testing.T) {
+	wake := &countingMailWake{}
+	allowed := false
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.MailWake = wake
+		o.Agents = bootstrapMetaHost{AgentHost: stubAgentHost{}, meta: AgentSessionMeta{CanSteer: &allowed}, found: true}
+	})
+	f.send(t, `{"text":"first","chips":[{"id":"03","answer":"a"}]}`)
+	f.send(t, `{"text":"second"}`)
+	before := f.held(t)
+	wakes, _ := wake.counts()
+	for _, route := range []string{"steer", "steer-all"} {
+		code, _, raw := postJSON(t, f.base+"/s/livesession/"+route, f.base, `{"id":"`+before[0].ID()+`"}`)
+		if code != http.StatusConflict {
+			t.Fatalf("%s = %d: %s", route, code, raw)
+		}
+		if got := f.held(t); !reflect.DeepEqual(got, before) {
+			t.Fatalf("%s mutated queue: %#v", route, got)
+		}
+		// The completed synchronous handler is the causal barrier for its wake call.
+		if got, _ := wake.counts(); got != wakes {
+			t.Fatalf("%s woke %d times", route, got-wakes)
+		}
+	}
+	code, _, raw := postJSON(t, f.base+"/s/livesession/message", f.base, `{"text":"downgraded","steer":true}`)
+	var answer struct {
+		ID      string
+		Steered *bool
+	}
+	if err := json.Unmarshal([]byte(raw), &answer); err != nil || code != http.StatusOK || answer.Steered == nil || *answer.Steered {
+		t.Fatalf("downgrade = %d %s (%v)", code, raw, err)
+	}
+	held := f.held(t)
+	if len(held) != 3 || held[2].ID() != answer.ID || held[2].Entry.Steer || inboxBody(t, held[2].Entry) != "downgraded" {
+		t.Fatalf("downgrade queue = %#v", held)
+	}
+}

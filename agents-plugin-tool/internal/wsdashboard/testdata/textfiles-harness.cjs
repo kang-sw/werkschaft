@@ -1,7 +1,5 @@
 'use strict';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -254,14 +252,14 @@ function createEnv() {
           const store = tables.get(name);
           return {
             get(key) {
-              const r = { result: store.has(key) ? store.get(key) : undefined, onsuccess: null };
+              const r = { result: structuredClone(store.get(key)), onsuccess: null };
               queueMicrotask(() => {
                 if (r.onsuccess) r.onsuccess();
                 if (tx.oncomplete) tx.oncomplete();
               });
               return r;
             },
-            put(val, key) { store.set(key, val); },
+            put(val, key) { store.set(key, structuredClone(val)); },
             delete(key) { store.delete(key); },
             getAll() {
               const r = { result: Array.from(store.values()), onsuccess: null };
@@ -372,6 +370,7 @@ function buildFullFixture(opts) {
     MutationObserver: class { observe() {} disconnect() {} },
     WsCapsules: null,
     WsRail: null,
+    WsCards: { dismissFiles() {} },
   };
 
   const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
@@ -383,7 +382,7 @@ function buildFullFixture(opts) {
     root,
     $: id => doc.getElementById(id),
     q: (sel, p) => (p || doc).querySelectorAll(sel),
-    rid: 'sess-1',
+    rid: opts.rid || 'sess-1',
     shell: false,
     framed: false,
     mode: 'live',
@@ -439,6 +438,8 @@ function buildFullFixture(opts) {
     paintMentions() {},
     shiftMentions() {},
     renderChips() {},
+    syncChips() {},
+    trackMentions() {},
     closeTopicNotes() {},
     dropChip() {},
     putChip() {},
@@ -458,7 +459,6 @@ function buildFullFixture(opts) {
     validCloseRequests(l) { return Array.isArray(l) ? l : []; },
     validPicks(l) { return Array.isArray(l) ? l : []; },
     validConsoles(l) { return Array.isArray(l) ? l : []; },
-    cexecSend() { return false; },
     followConvo() {},
     inBoard() { return false; },
     lockMention() {},
@@ -481,7 +481,8 @@ function buildFullFixture(opts) {
       if (opts.onPost) { opts.onPost(url, body, cb); return; }
       const id = '20261201T000000.000000001Z-abcdef01';
       const tfCount = (body.textFiles ? body.textFiles.length : 0) + (body.textFileRefs ? body.textFileRefs.length : 0);
-      cb(true, { ok: true, id, textFiles: tfCount });
+      const files = (body.files || []).length + (body.fileRefs || []).length;
+      cb(true, { ok: true, id, textFiles: tfCount, files });
     },
     fetch(url, init) {
       fetchCalls.push({ url, init });
@@ -494,9 +495,12 @@ function buildFullFixture(opts) {
     },
   });
 
-  // Load rail.js + capsules.js + popover + images + textrefs + textfiles + delivery + restore + drafts.
+  // Use the real capability, mention and input handlers for drops, picks and undo.
   vm.runInContext(require('./composer-note-source.cjs'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/rail.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-desktop-caps.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/mention.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/ws-input.js'), ctx);
   ctx.WsRail = windowObj.WsRail;
   vm.runInContext(readAssetFile('wsdashboard', 'assets/capsules.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-icapsule-pop.js'), ctx);
@@ -504,6 +508,9 @@ function buildFullFixture(opts) {
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textrefs.js'), ctx);
   ctx.window.WsTextFile = textFile;
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textfiles.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-binfiles.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-exec.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-keyboard.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-animation.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-bundles.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-delivery.js'), ctx);

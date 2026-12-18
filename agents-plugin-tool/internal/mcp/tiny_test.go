@@ -1,0 +1,153 @@
+package mcp
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+func TestDynamicTierRouterUsesTinyDefaultWithPreRouterOff(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
+		t.Fatal("pre-router must default off")
+	}
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	// classifier is unset, so the dynamic router resolves the shared tiny slot
+	// independently of the opt-in user-message pre-router flag.
+	f.claudePool.replyFn = func(string) (string, error) { return `{"tier":"large"}`, nil }
+
+	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
+		"prompt":    "inspect repo",
+		"tier":      "medium",
+		"authority": "read-only",
+		"format":    "json",
+	})
+	var res wsagent.AgentSpawnResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
+		t.Fatalf("agent.spawn dynamic default tiny = %q (%v)", raw, err)
+	}
+	if f.claudePool.callCount() != 1 || f.codexPool.callCount() != 0 {
+		t.Fatalf("classifier calls: claude=%d codex=%d, want 1, 0", f.claudePool.callCount(), f.codexPool.callCount())
+	}
+	if len(f.claudePool.specs) != 1 {
+		t.Fatalf("classifier specs = %+v", f.claudePool.specs)
+	}
+	spec := f.claudePool.specs[0]
+	if !spec.Ephemeral || spec.Model != "haiku" || spec.Effort != "low" {
+		t.Fatalf("classifier StartSpec = %+v, want ephemeral claude default haiku/low", spec)
+	}
+	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
+		t.Fatal("dynamic classifier routing enabled the user-message pre-router")
+	}
+	worker, _ := f.claudeWork.waitStart(t, 0)
+	if worker.Model != "claude-opus-test" {
+		t.Fatalf("spawned worker spec = %+v, want dynamically chosen large model claude-opus-test", worker)
+	}
+}
+
+func TestDynamicTierRouterExplicitClassifierTokenIgnoresTiny(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTiny, `{"harness":"claude","model":"explicit-tiny","effort":"low"}`)
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "codex.small")
+	f.codexPool.replyFn = func(string) (string, error) { return `{"tier":"large"}`, nil }
+
+	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
+		"prompt":    "inspect repo",
+		"tier":      "medium",
+		"authority": "read-only",
+		"format":    "json",
+	})
+	var res wsagent.AgentSpawnResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
+		t.Fatalf("agent.spawn explicit classifier = %q (%v)", raw, err)
+	}
+	if f.codexPool.callCount() != 1 || f.claudePool.callCount() != 0 {
+		t.Fatalf("classifier calls: codex=%d claude=%d, want 1, 0", f.codexPool.callCount(), f.claudePool.callCount())
+	}
+	if len(f.codexPool.specs) != 1 {
+		t.Fatalf("classifier specs = %+v", f.codexPool.specs)
+	}
+	spec := f.codexPool.specs[0]
+	if spec.Model != "codex-mini-test" || spec.Effort != "low" {
+		t.Fatalf("explicit classifier StartSpec = %+v, want static codex.small codex-mini-test/low", spec)
+	}
+	worker, _ := f.claudeWork.waitStart(t, 0)
+	if worker.Model != "claude-opus-test" {
+		t.Fatalf("spawned worker spec = %+v, want dynamically chosen large model claude-opus-test", worker)
+	}
+}
+
+func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if v, err := resolver.Get(f.key, wsconfig.ItemAgentUserMessagePreRouter); err != nil || v.Value != "false" {
+		t.Fatalf("default pre-router = (%+v, %v), want false", v, err)
+	}
+	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
+		t.Fatal("pre-router default enabled routing")
+	}
+	if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTiny, "value": `{"harness":"claude"}`,
+	}); !strings.Contains(out, wsconfig.ItemAgentTiny+" requires") {
+		t.Fatalf("malformed tiny tune = %q, want validation error naming %s", out, wsconfig.ItemAgentTiny)
+	}
+	if out := callToolWithKey(t, f.server, 3, f.key, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTiny, "value": ` { "harness" : "codex" , "model" : "gpt-5.6-luna" , "effort" : "low" } `,
+	}); strings.Contains(out, "error") {
+		t.Fatalf("valid tiny tune = %q", out)
+	}
+	if v, err := resolver.Get(f.key, wsconfig.ItemAgentTiny); err != nil || v.Value != `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}` {
+		t.Fatalf("normalized tiny = (%+v, %v)", v, err)
+	}
+
+	// No generic tier: tiny is a decision slot only.
+	if wsconfig.NormalizedTier("tiny") != "" || f.server.validateDynamicTierChoice("tiny", wsagent.BackendClaude, f.cfg) {
+		t.Fatal("tiny was accepted as a generic spawn tier")
+	}
+
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	path, err := wsconfig.GlobalPath(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc wsconfig.Config
+	if err := json.Unmarshal(configBytes, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.Overrides[wsconfig.ItemAgentTiny] = `{broken`
+	broken, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(path)
+
+	raw := callToolWithKey(t, f.server, 4, f.key, "agent.spawn", map[string]any{
+		"prompt":    "inspect repo",
+		"tier":      "medium",
+		"authority": "read-only",
+		"format":    "json",
+	})
+	var res wsagent.AgentSpawnResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
+		t.Fatalf("agent.spawn malformed tiny = %q (%v)", raw, err)
+	}
+	if f.claudePool.startCount() != 0 || f.codexPool.startCount() != 0 {
+		t.Fatalf("malformed tiny invoked classifier: claude=%d codex=%d", f.claudePool.startCount(), f.codexPool.startCount())
+	}
+	worker, _ := f.claudeWork.waitStart(t, 0)
+	if worker.Model != "claude-sonnet-test" {
+		t.Fatalf("malformed tiny spawn = %+v, want static medium fallback claude-sonnet-test", worker)
+	}
+}

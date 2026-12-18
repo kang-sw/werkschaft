@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 // MailProjection is transient derived state for one delivered recovery payload.
@@ -97,7 +99,7 @@ func annotateMailEnvelopes(text string) string {
 		if i+1 < len(matches) {
 			end = matches[i+1][0]
 		}
-		body := strings.TrimRight(stripMailAmbient(strings.TrimRight(text[m[1]:end], "\r\n")), "\r\n")
+		body := strings.TrimRight(wsmailbox.StripMailAmbient(strings.TrimRight(text[m[1]:end], "\r\n")), "\r\n")
 		if strings.HasPrefix(body, "[relation: ") {
 			if _, rest, ok := strings.Cut(body, "\n"); ok {
 				body = rest
@@ -330,7 +332,7 @@ func envelopeOccurrences(payload string, start, end int, source, key, ringAt str
 			bodyEnd--
 		}
 		// Ambient context belongs to the wake, not the delivered mail body.
-		bodyEnd = bodyStart + len(stripMailAmbient(text[bodyStart:bodyEnd]))
+		bodyEnd = bodyStart + len(wsmailbox.StripMailAmbient(text[bodyStart:bodyEnd]))
 		// Relations are delivery metadata and must survive alongside the reference.
 		if strings.HasPrefix(text[bodyStart:bodyEnd], "[relation: ") {
 			if cut := strings.IndexByte(text[bodyStart:bodyEnd], '\n'); cut >= 0 {
@@ -340,16 +342,6 @@ func envelopeOccurrences(payload string, start, end int, source, key, ringAt str
 		out = append(out, mailOccurrence{start: start + bodyStart, end: start + bodyEnd, peer: html.UnescapeString(text[m[2]:m[3]]), direction: "recv", stamp: stampKey(submatch(text, m, 4)), body: EscapeFramingCloseTags(text[bodyStart:bodyEnd]), identity: submatch(text, m, 6), source: source, key: key, ringAt: ringAt})
 	}
 	return out
-}
-
-// stripMailAmbient recognizes only the trailing block appendAmbient emits.
-func stripMailAmbient(body string) string {
-	if strings.HasSuffix(body, "</ws-ambient>") {
-		if at := strings.LastIndex(body, "\n\n<ws-ambient>"); at >= 0 {
-			return body[:at]
-		}
-	}
-	return body
 }
 
 var mailReadHintRE = regexp.MustCompile(`^\[truncated; call mailbox\.read\(id: "(?:[^"\\]|\\.)*"\) for full body\]$`)

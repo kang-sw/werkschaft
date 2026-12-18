@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -156,6 +157,7 @@ func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 	overrides := testHomeOverrides(t.TempDir())
 	// CI Job Objects may deny breakaway; test daemons may live in the job.
 	overrides["WS_MCP_DAEMON_JOB_LIFETIME"] = "1"
+	overrides[wssplash.EnvNoSplash] = "1"
 	env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		_, replaced := overrides[testEnvKey(entry)]
 		return replaced
@@ -175,7 +177,7 @@ func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 
 func TestDashboardTestEnvIsolatesChildHome(t *testing.T) {
 	outside := t.TempDir()
-	cleared := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "ZDOTDIR"}
+	cleared := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "WS_DESKTOP_ELECTRON_BINARY", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "ZDOTDIR"}
 	for _, key := range cleared {
 		t.Setenv(key, outside)
 	}
@@ -241,12 +243,12 @@ func waitExit(t *testing.T, cmd *exec.Cmd, _ time.Duration) error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	waitCtx, stopWait := wstestutil.WaitContext(t)
+	defer stopWait()
 	select {
 	case err := <-done:
 		return err
-	case <-timer.C:
+	case <-waitCtx.Done():
 		_ = cmd.Process.Kill()
 		<-done
 		t.Fatalf("%s did not exit before test wait deadline", cmd.Path)

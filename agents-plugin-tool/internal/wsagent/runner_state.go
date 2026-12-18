@@ -16,6 +16,15 @@ const (
 	StatusHandedOff = "handed_off"
 )
 
+// ModelMetadataWarning describes only the current runtime's fallback limits.
+type ModelMetadataWarning struct {
+	Model         string `json:"model"`
+	Source        string `json:"source"`
+	ContextWindow int64  `json:"contextWindow"`
+	MaxTokens     int64  `json:"maxTokens"`
+	PricingKnown  bool   `json:"pricingKnown"`
+}
+
 // State is one conversation as the REST routes report it. It never carries
 // the ws session key.
 type State struct {
@@ -103,7 +112,8 @@ type State struct {
 	// Lead marks a hosted lead session; the fields below are its own.
 	Lead bool `json:"lead,omitempty"`
 	// WhiteboardOnly reports the lead's sticky whiteboard-only mode.
-	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	WhiteboardOnly    bool `json:"whiteboard_only,omitempty"`
+	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
@@ -134,10 +144,11 @@ type State struct {
 	// DashboardControlAccess is the persisted opt-in for ws/daemon.* tools,
 	// and DashboardControlAccessEffective is the live process's attach-time
 	// snapshot (equals DashboardControlAccess when no process is running).
-	DashboardControlAccess          bool   `json:"dashboard_control_access,omitempty"`
-	DashboardControlAccessEffective bool   `json:"dashboard_control_access_effective,omitempty"`
-	PluginIsolation                 string `json:"plugin_isolation,omitempty"`
-	PluginWarning                   string `json:"plugin_warning,omitempty"`
+	DashboardControlAccess          bool                  `json:"dashboard_control_access,omitempty"`
+	DashboardControlAccessEffective bool                  `json:"dashboard_control_access_effective,omitempty"`
+	PluginIsolation                 string                `json:"plugin_isolation,omitempty"`
+	PluginWarning                   string                `json:"plugin_warning,omitempty"`
+	ModelMetadataWarning            *ModelMetadataWarning `json:"model_metadata_warning,omitempty"`
 	// Approvals are the tool permission prompts waiting for an answer,
 	// oldest first.
 	Approvals []ApprovalRequest `json:"approvals,omitempty"`
@@ -185,8 +196,9 @@ type State struct {
 	Cwd    string     `json:"cwd,omitempty"`
 	// Tier is a spawned conversation's capability tier, when its spawner
 	// chose the model by one.
-	Tier       string `json:"tier,omitempty"`
-	TierBundle string `json:"tier_bundle,omitempty"`
+	Tier           string `json:"tier,omitempty"`
+	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	// InjectedPromptBytes is the byte length of the Werkschaft-composed system
 	// prompt injected at the conversation's latest process launch, resume, or
 	// rotation. Additive T0 field so cold closedSummary preserves it.
@@ -268,13 +280,21 @@ func (r *Runner) closedRecordState(rec Record) State {
 	return st
 }
 
+func (rec Record) bundleTier() string {
+	if rec.TierBundle == "" {
+		return ""
+	}
+	return rec.TierBundleTier
+}
+
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion
 		}
+		st.WhiteboardSidecar = rec.topLevelInteractiveLead() && rec.BoardSidecarEnabled
 		st.PluginIsolation = leadPluginIsolation(rec.PluginIsolation)
 		st.DashboardControlAccess = rec.DashboardControlAccess
 		st.DashboardControlAccessEffective = rec.DashboardControlAccess

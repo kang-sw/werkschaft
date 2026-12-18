@@ -64,7 +64,8 @@
     if (!d || typeof d !== "object") return true;
     return !d.captureTransfer && !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) &&
       !(d.wpicks && d.wpicks.length) && !(d.wconsoles && d.wconsoles.length) && !keys(d.answers).length && !(d.refs && d.refs.length) &&
-      !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");
+      !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) &&
+      !(d.binFiles && d.binFiles.length) && !(d.lostBinFiles && d.lostBinFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");
   }
 
   // drafts is the draft store: load(rid), save(rid, draft) (an empty draft
@@ -103,25 +104,27 @@
   // stripMarkers removes each image marker ("[Image #n]" and the space after
   // it) naming one of nums from text, moving the mentions after a removed
   // marker with the text and dropping one a removal cuts into.
-  function stripMarkers(text, mentions, nums) {
-    var want = {};
-    (nums || []).forEach(function (n) { want[n] = true; });
-    var re = /\[Image #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
-    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
-    if (!cuts.length) return { text: text, mentions: (mentions || []).slice() };
-    var out = "", at = 0;
-    cuts.forEach(function (c) { out += text.slice(at, c[0]); at = c[1]; });
-    out += text.slice(at);
-    var kept = [];
-    (mentions || []).forEach(function (mn) {
-      var shift = 0, cut = false;
-      cuts.forEach(function (c) {
-        if (c[1] <= mn.start) shift += c[1] - c[0];
-        else if (c[0] < mn.end) cut = true;
-      });
-      if (!cut) kept.push({ start: mn.start - shift, end: mn.end - shift, text: mn.text });
-    });
-    return { text: out, mentions: kept };
+  function stripMarkers(text, mentions, nums, sel) {
+    var want = new Set(nums || []), cuts = [];
+    function strip(mark, n, at) {
+      if (!want.has(+n)) return mark;
+      cuts.push([at, at + mark.length]);
+      return "";
+    }
+    var re = /\[Image #([1-9][0-9]{0,5})\] ?/g;
+    if (want.size) text = text.indexOf("<") < 0 ? text.replace(re, strip) :
+      window.WsCapsules.replaceAttachmentMarkers(text, re, strip);
+    function offset(pos) {
+      var shift = 0;
+      cuts.forEach(function (c) { if (c[0] < pos) shift += Math.min(pos, c[1]) - c[0]; });
+      return pos - shift;
+    }
+    var kept = (mentions || []).filter(function (m) {
+      return !cuts.some(function (c) { return c[0] < m.end && c[1] > m.start; });
+    }).map(function (m) { return Object.assign({}, m, { start: offset(m.start), end: offset(m.end) }); });
+    var out = { text: text, mentions: kept };
+    if (Array.isArray(sel)) out.sel = sel.map(offset);
+    return out;
   }
 
   // A set of strings kept as one JSON array: has(x), toggle(x) returning
@@ -265,6 +268,10 @@
   var KIDS_COLLAPSED = "ws.dashboard.railkids";
   function kidsCollapsed(store) { return stringSet(store, KIDS_COLLAPSED); }
   function attr(el, k) { return el && el.getAttribute ? el.getAttribute(k) : null; }
+  // The visible .rid may be only the leaf of a folder path.
+  function fullName(row) {
+    return attr(row?.querySelector?.(".drren"), "data-label") || attr(row, "data-rid") || "";
+  }
   function kidsOf(row) {
     var k = row && row.nextSibling;
     return k && hasClass(k, "rkids") ? k : null;
@@ -333,6 +340,11 @@
   function dropNoop(item, z) {
     var o = z && z.op;
     if (!o) return true;
+    if (typeof z.noop === "boolean") return z.noop;
+    if (o.op === "move" && !hasClass(item.parentNode, "rkids")) {
+      var plan = window.WsLabelFolders?.drag(item, item.parentNode)?.reorder(z.ref, z.zone === "after");
+      if (plan) return !!(plan.noop || plan.refusal);
+    }
     var rows = rowsIn(item.parentNode), i = rows.indexOf(item);
     if (o.op === "attach" && !o.before && !o.after) {
       return hasClass(item.parentNode, "rkids") && attr(item.parentNode, "data-parent") === o.parent && i === rows.length - 1;
@@ -348,10 +360,13 @@
   // none; a child keeps its own group (data-g), and a children's box it
   // leaves empty goes. It returns the undo, which puts every node back.
   function moveRow(item, ref, zone, make) {
+    var restoreOrder = window.WsLabelFolders?.prepareMove(item, ref, zone);
     var undo = [], from = item.parentNode, kids = kidsOf(item), group = rowGroup(item), had = attr(item, "data-g");
     function put(n, box, next) {
       var p = n.parentNode, s = n.nextSibling;
-      undo.push(function () { if (p) { p.insertBefore(n, s); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
+      // A now-empty folder header may disappear before rollback. The next
+      // projection restores the exact slot and adjacent children by ID.
+      undo.push(function () { if (p) { p.insertBefore(n, s && s.parentNode === p ? s : null); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
       box.insertBefore(n, next);
       markAttnResync(n);
     }
@@ -375,10 +390,13 @@
     }
     if (from && from !== box && hasClass(from, "rkids") && !from.children.length) {
       var fp = from.parentNode, fs = from.nextSibling;
-      undo.push(function () { fp.insertBefore(from, fs); });
+      undo.push(function () { fp.insertBefore(from, fs && fs.parentNode === fp ? fs : null); });
       fp.removeChild(from);
     }
-    return function () { for (var i = undo.length - 1; i >= 0; i--) undo[i](); };
+    return function () {
+      for (var i = undo.length - 1; i >= 0; i--) undo[i]();
+      if (restoreOrder) restoreOrder();
+    };
   }
   // homeWt is the worktree a session row's own group renders in: a
   // top-level row's own, a child's by its data-g; null in a plain-folder
@@ -457,7 +475,9 @@
       hasBg: !!(grip && attr(grip, "data-bg") === "1"),
       revive: grip ? (attr(grip, "data-revive") || "") : "",
       reviveBlocked: grip ? (attr(grip, "data-revive-blocked") || "") : "",
-      storedChild: !!(grip && attr(grip, "data-stored-child") === "1")
+      storedChild: !!(grip && attr(grip, "data-stored-child") === "1"),
+      retired: !!(grip && attr(grip, "data-retired") === "1"),
+      wt: attr(up(row, "rwt"), "data-g") || ""
     };
   }
   function rowRisks(dm) {
@@ -584,12 +604,11 @@
     if (!squadEligible(row) || squadLeader(row)) return null;
     var parent = row.parentNode;
     if (!parent || hasClass(parent, "rkids")) return null;
-    var first = activeTopRows(parent)[0] || null;
+    var first = (window.WsLabelFolders?.serverRows(parent) || activeTopRows(parent))[0] || null;
     if (!first || first === row) return null;
     var rid = attr(row, "data-rid") || "", firstId = attr(first, "data-rid") || "";
     if (!rid || !firstId || rid === firstId) return null;
     var z = { zone: "before", ref: firstId, op: { op: "move", rid: rid, before: firstId } };
-    if (dropNoop(row, z)) return null;
     return z;
   }
   // shows it before that group's first live row). It answers
@@ -605,6 +624,8 @@
     if (!d.live) return { refusal: "ended" };
     var rows = liveRows(item.parentNode), i = rows.indexOf(item), t;
     if (dir === "up" || dir === "down") {
+      var planner = !d.parent && window.WsLabelFolders?.drag(item, item.parentNode);
+      if (planner) return planner.key(dir === "up" ? -1 : 1);
       t = rows[dir === "up" ? i - 1 : i + 1];
       if (!t) return null;
       var tf = rowFacts(t);
@@ -686,6 +707,7 @@
         held = null;
         return s;
       },
+      retain: function (matches) { if (held && !matches(held.html)) held = null; },
       forget: function () { held = null; }
     };
   }
@@ -908,8 +930,10 @@
     wtRollup(r);
   }
 
-  // Summarize only live rows hidden by a worktree fold; ended lists are separate.
-  function wtRollup(r) {
+  // Folder folds supply their exact ownership rows. Worktree folds still
+  // summarize the entire live section, independent of folder visibility.
+  function wtRollup(r, folder, members) {
+    if (folder) return summarize(folder, members, ":scope > .wt-rollup");
     Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcur"), function (wt) {
       if (!hasClass(wt, "wtcol")) wt.classList.remove("wtcur");
     });
@@ -918,7 +942,10 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
-      var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, asks = 0, askSVG = null;
+      summarize(wt, rows, ":scope > .wthd > .wt-rollup");
+    });
+    function summarize(wt, rows, selector) {
+      var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cron = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, cronSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
       rows.forEach(function (row) {
@@ -941,14 +968,17 @@
         var u = row.querySelector(".ubn");
         userExec += u ? parseInt(u.getAttribute("data-userexec"), 10) || 0 : 0;
         if (!userExecSVG) userExecSVG = row.querySelector(".ubn svg");
+        var c = row.querySelector(".cbn");
+        cron += c ? parseInt(c.getAttribute("data-cron"), 10) || 0 : 0;
+        if (c && !cronSVG) cronSVG = c.querySelector("svg");
       });
       wt.classList.toggle("wtcur", cur);
-      var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
+      var slot = wt.querySelector(selector);
       if (!slot) return;
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
       var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
-      var sig = [rows.length, attn, working, sub, exec, userExec, asks, i18n].join("|");
+      var sig = [rows.length, attn, working, sub, exec, userExec, cron, asks, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
@@ -988,6 +1018,16 @@
           if (typeof userExecBadge.setAttribute === "function") userExecBadge.setAttribute("aria-label", userExecLabel);
         }
       }
+      if (cron > 0) {
+        var cronBadge = add("span", "wt-rollup-cbn");
+        if (cronSVG) cronBadge.appendChild(cronSVG.cloneNode(true));
+        cronBadge.appendChild(doc.createTextNode("×" + cron));
+        if (typeof window.wsT === "function") {
+          var cronLabel = window.wsT("js.rail.cron.count", cron);
+          cronBadge.title = cronLabel;
+          if (typeof cronBadge.setAttribute === "function") cronBadge.setAttribute("aria-label", cronLabel);
+        }
+      }
       if (asks > 0) {
         var askBadge = add("span", "wt-rollup-qbn");
         if (askSVG) askBadge.appendChild(askSVG.cloneNode(true));
@@ -999,7 +1039,7 @@
         slot.setAttribute("title", label); slot.setAttribute("aria-label", label); slot.setAttribute("role", "img");
       }
       slot.setAttribute("data-sig", sig);
-    });
+    }
   }
   // A group's header has two lifecycle buttons, archived
   // ("arch") and ended ("del"). Each opens a floating popup (dashboard-rail-
@@ -1378,6 +1418,51 @@
     cl.remove("tmeas");
     return level;
   }
+  // Each shell window owns one binding per strip. Watch only the direct
+  // hosts for replacement. A frame-side session swap leaves both intact.
+  var barOwners = new WeakMap();
+  function barOwner(win, selector, watch) {
+    var owners = barOwners.get(win);
+    if (!owners) { owners = new Map(); barOwners.set(win, owners); }
+    if (owners.has(selector)) return owners.get(selector);
+    var owner = { node: null, stop: null }, suspended = false;
+    function release() {
+      if (owner.stop) owner.stop();
+      owner.node = owner.stop = null;
+    }
+    function sync() {
+      if (suspended || (owner.node && owner.node.isConnected)) return;
+      release();
+      var node = win.document.querySelector(selector);
+      if (node) watch(node, win);
+      else if (hosts) {
+        hosts.disconnect();
+        hosts.observe(win.document.body, { childList: true });
+        var wrap = win.document.querySelector(".dwrap");
+        if (wrap) hosts.observe(wrap, { childList: true });
+      }
+    }
+    var hosts = win.MutationObserver && new win.MutationObserver(sync);
+    owner.bind = function (node, stop) {
+      release();
+      owner.node = node;
+      owner.stop = stop;
+      if (hosts) {
+        hosts.disconnect();
+        hosts.observe(win.document.body, { childList: true });
+        if (node.parentNode && node.parentNode !== win.document.body) hosts.observe(node.parentNode, { childList: true });
+      }
+    };
+    win.addEventListener("pagehide", function () {
+      suspended = true;
+      if (hosts) hosts.disconnect();
+      release();
+    });
+    win.addEventListener("pageshow", function () { suspended = false; sync(); });
+    owners.set(selector, owner);
+    return owner;
+  }
+
   // topWatch keeps topFit current: on a resize of the strip (the window,
   // the drawer's and tracker's room it pads clear of) and on a change of its
   // items (a head swap, a usage redraw, a rename). Its own class changes
@@ -1387,21 +1472,44 @@
   function topWatch(top, win) {
     win = win || window;
     if (!top) return;
-    var fit = function () { topFit(top, win); };
-    var frame = 0;
+    var owner = barOwner(win, ".dwrap > .top", topWatch);
+    var frame = 0, ro, changes, slot, left;
+    owner.bind(top, function () {
+      if (frame) win.cancelAnimationFrame(frame);
+      if (ro) ro.disconnect();
+      if (changes) changes.disconnect();
+      // A pending fonts.ready continuation can outlive this binding.
+      top = slot = left = null;
+    });
+    var fit = function () { if (top) topFit(top, win); };
     var deferFit = function () {
+      if (!top) return;
       if (typeof win.requestAnimationFrame !== "function") { fit(); return; }
       if (frame) return;
       frame = win.requestAnimationFrame(function () { frame = 0; fit(); });
     };
     var inSlot = function (rec) { var n = rec.target; n = n && n.nodeType !== 1 ? n.parentNode : n; return !!(n && n.closest && n.closest(".qsslot")); };
-    if (win.ResizeObserver) {
-      var ro = new win.ResizeObserver(deferFit), slot = top.querySelector(".qsslot"), left = top.querySelector(".top-left");
+    function observeParts() {
+      var nextSlot = top.querySelector(".qsslot"), nextLeft = top.querySelector(".top-left");
+      if (slot === nextSlot && left === nextLeft) return;
+      slot = nextSlot; left = nextLeft;
+      ro.disconnect();
       ro.observe(top);
       if (left) ro.observe(left);
       if (slot) ro.observe(slot); // its search handle is a strip item
     }
-    if (win.MutationObserver) new win.MutationObserver(function (recs) { if (!recs.every(inSlot)) fit(); }).observe(top, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    if (win.ResizeObserver) {
+      ro = new win.ResizeObserver(deferFit);
+      observeParts();
+    }
+    if (win.MutationObserver) {
+      changes = new win.MutationObserver(function (recs) {
+        if (!top || recs.every(inSlot)) return;
+        if (ro && recs.some(function (rec) { return rec.type === "childList"; })) observeParts();
+        fit();
+      });
+      changes.observe(top, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    }
     if (win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
     fit();
   }
@@ -1432,29 +1540,89 @@
     }
     return 0;
   }
+  // The auto right track shrinks with the compact pill. Observe its full
+  // allowance in the grid independently of .bu, and keep the real label
+  // parts measurable in both states. Font loads and counter changes then
+  // arrive as sizes, without a synchronous layout read or a trial expansion.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
-    var fit = function () { botFit(bar, win); };
-    var frame = 0;
-    var deferFit = function () {
-      if (typeof win.requestAnimationFrame !== "function") { fit(); return; }
-      if (frame) return;
-      frame = win.requestAnimationFrame(function () { frame = 0; fit(); });
-    };
-    if (win.ResizeObserver) {
-      var ro = new win.ResizeObserver(deferFit);
-      ro.observe(bar);
-      var right = bar.querySelector("#slot-bot-right, .bot-right");
-      if (right) ro.observe(right);
-      var center = bar.querySelector("#slot-bot-center, .bot-center");
-      if (center) ro.observe(center);
+    var owner = barOwner(win, "#shell-bottom", botWatch);
+    var right = bar.querySelector("#slot-bot-right, .bot-right");
+    if (!right || bar.querySelector(".bot-usage-room")) return;
+    if (!win.ResizeObserver) { botFit(bar, win); return; }
+
+    var room = bar.ownerDocument.createElement("span");
+    room.className = "bot-usage-room";
+    bar.appendChild(room);
+    var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
+    var widths = new Map(), button, pending, stopped = false;
+    function phasedFit(entries) {
+      if (stopped) return;
+      entries.forEach(function (entry) {
+        var box = entry.borderBoxSize[0];
+        if (box.inlineSize || box.blockSize) widths.set(entry.target, box.inlineSize);
+        else widths.delete(entry.target);
+      });
+      // usage.css gives the full pill 7px padding per side. Both rows
+      // use a 6px gap, including between the pill and its neighbours.
+      var full = 14, labels = 0;
+      widths.forEach(function (width, el) {
+        if (el === room) return;
+        if (el.parentNode === button) {
+          full += width + (labels++ ? 6 : 0);
+        } else {
+          full += width + 6;
+        }
+      });
+      var available = widths.get(room) || 0;
+      var compact = available > 0 && full > available + 0.5;
+      if (pending) pending.cancel();
+      pending = null;
+      if (bar.classList.contains("bu") === compact) return;
+      function apply() {
+        if (stopped) return;
+        pending = null;
+        bar.classList.toggle("bu", compact);
+      }
+      if (sched) pending = sched.writePhase(apply, job);
+      else apply();
     }
-    if (win.MutationObserver) {
-      new win.MutationObserver(fit).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    var ro = new win.ResizeObserver(phasedFit);
+    function observe(el) { ro.observe(el, { box: "border-box" }); }
+    // drawFooter replaces the button's children. Only rebind on structural
+    // changes to the two flex rows, never on nested lock/count text edits.
+    function bind() {
+      if (stopped) return;
+      if (pending) pending.cancel();
+      pending = null;
+      widths.clear();
+      ro.disconnect();
+      changes.disconnect();
+      changes.observe(bar, { childList: true });
+      right = bar.querySelector("#slot-bot-right, .bot-right");
+      button = null;
+      if (!right) return;
+      observe(room);
+      button = right.querySelector(".usage-toggle");
+      Array.prototype.forEach.call(right.children, function (el) { if (el !== button) observe(el); });
+      if (button) Array.prototype.forEach.call(button.children, function (el) {
+        if (!el.classList.contains("usage-mini")) observe(el);
+      });
+      changes.observe(right, { childList: true });
+      if (button) changes.observe(button, { childList: true });
     }
-    if (win.document && win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
-    fit();
+    var changes = new win.MutationObserver(bind);
+    owner.bind(bar, function () {
+      stopped = true;
+      if (pending) pending.cancel();
+      pending = null;
+      widths.clear();
+      ro.disconnect();
+      changes.disconnect();
+      room.remove();
+    });
+    bind();
   }
   window.WsRail = {
     homeGroup: homeGroup,
@@ -1492,6 +1660,7 @@
     dropRefusal: dropRefusal,
     kidsCollapsed: kidsCollapsed,
     wtCollapsed: wtCollapsed,
+    fullName: fullName,
     rowFacts: rowFacts,
     dropZone: dropZone,
     dropNoop: dropNoop,

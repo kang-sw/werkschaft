@@ -119,7 +119,7 @@ export class FakeElement {
     this.listeners.set(type, list);
   }
 
-  dispatchEvent(ev: { type: string; target?: unknown; key?: string; preventDefault?: () => void; stopPropagation?: () => void }): boolean {
+  dispatchEvent(ev: { type: string; target?: unknown; key?: string; detail?: number; preventDefault?: () => void; stopPropagation?: () => void }): boolean {
     const eventObj = {
       preventDefault: () => {},
       stopPropagation: () => {},
@@ -134,7 +134,7 @@ export class FakeElement {
 
   click(): void {
     if (this.disabled) return;
-    this.dispatchEvent({ type: "click", target: this });
+    this.dispatchEvent({ type: "click", target: this, detail: 0 });
   }
 
   focus(): void {
@@ -186,12 +186,24 @@ export class FakeDocument {
   documentElement: FakeElement;
   body: FakeElement;
   activeElement: FakeElement | null = null;
+  listeners = new Map<string, Array<(ev: unknown) => void>>();
 
   constructor(leadRid: string) {
     this.documentElement = new FakeElement(this, "html");
     this.documentElement.setAttribute("data-rid", leadRid);
     this.body = new FakeElement(this, "body");
     this.documentElement.append(this.body);
+  }
+
+  addEventListener(type: string, fn: (ev: unknown) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  dispatchEvent(ev: Parameters<FakeElement["dispatchEvent"]>[0]): boolean {
+    for (const fn of this.listeners.get(ev.type) ?? []) fn({ target: this, ...ev });
+    return true;
   }
 
   createElement(tag: string): FakeElement {
@@ -294,11 +306,11 @@ export function setupModalHarness(opts: {
     captured: [] as CapturedBridge[],
     latest: (): CapturedBridge | undefined => bridgeEvents.captured[bridgeEvents.captured.length - 1],
   };
-  const composerState = { running: false, sendDisabled: false, selection: {} as Record<string, unknown> };
+  const composerState = { running: false, stopTarget: null as string | null | undefined, sendDisabled: false, selection: {} as Record<string, unknown> };
   let taEl: FakeElement | null = null;
   let onSubmitCb: (() => void) | undefined;
   let onChangeCb: (() => void) | undefined;
-  let onStopCb: (() => void) | undefined;
+  let onStopCb: (() => Promise<void>) | undefined;
   let onKeyCb: ((ev: KeyboardEvent) => boolean | void) | undefined;
 
   const win: Record<string, unknown> = {
@@ -319,7 +331,7 @@ export function setupModalHarness(opts: {
     setTimeout,
     clearTimeout,
     WsCompactComposer: {
-      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void; onStop?: () => void }) {
+      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void; onStop?: () => Promise<void> }) {
         onStopCb = cOpts?.onStop;
         const root = d.createElement("div");
         root.className = "ccomp";
@@ -334,7 +346,10 @@ export function setupModalHarness(opts: {
           ta,
           sendBtn,
           harnessBtn,
-          setRunning(running: boolean) { composerState.running = running; },
+          setRunning(running: boolean, stopTarget?: string | null) {
+            composerState.running = running;
+            composerState.stopTarget = stopTarget;
+          },
           setSelection(sel: Record<string, unknown>) { composerState.selection = sel; },
           setSendDisabled(disabled: boolean) { composerState.sendDisabled = disabled; },
           setPickerOpen() {},
@@ -423,9 +438,8 @@ export function setupModalHarness(opts: {
     submitInput: () => {
       onSubmitCb?.();
     },
-    triggerStop: () => {
-      onStopCb?.();
-    },
+    // Bridge tests inject an already confirmed action, including stale replies.
+    triggerStop: () => onStopCb?.(),
     getPickerHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-hpick"))!,
     getResetBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-reset"))!,
     getCloseBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-close"))!,

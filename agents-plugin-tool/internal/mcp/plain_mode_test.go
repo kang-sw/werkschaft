@@ -204,6 +204,8 @@ func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 }
 
 func TestWithProjectModeLeavesGitStateUnchanged(t *testing.T) {
+	t.Parallel()
+
 	state := renderSessionState(sessionRecord{})
 	if got := withProjectMode(state, false); got != state {
 		t.Fatalf("withProjectMode(git) changed the state:\n%s", got)

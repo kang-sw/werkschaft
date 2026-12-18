@@ -440,8 +440,32 @@ func cacheRootOf(dir string) (string, bool) {
 	return filepath.Dir(dir), true
 }
 
-// runCacheGC runs one pass over the cache root's large areas. It reads a
-// session registry at most once, shared by project and scratch protection.
+// scratchIndexClean reports whether x holds a complete, error-free session
+// snapshot with no pending unindexed registrations, allowing GCScratch to
+// resolve liveness from RAM and per-ID reads without a full registry scan.
+// Failed persistent index deletions (indexDeletes) reflect already-removed rows
+// and do not make registration liveness uncertain.
+func (x *Index) scratchIndexClean() bool {
+	if x == nil || !x.Loaded() {
+		return false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if len(x.readErrors) > 0 {
+		return false
+	}
+	for id, state := range x.registrations {
+		if state.removed == nil && x.sessions[id] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// runCacheGC runs one pass over the cache root's large areas. Project
+// dead-worktree protection reads the session registry lazily on demand, and
+// scratch protection avoids a full registry scan when the session index is
+// clean.
 func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if !cfg.Enabled {
 		return
@@ -472,8 +496,8 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	removed += binRemoved
 	var registered []Registration
 	var registeredRead, registeredUncertain bool
-	// One registry read per pass serves both the dead-worktree guard and the
-	// scratch liveness set.
+	// Load the full registry at most once per pass when needed lazily by
+	// GCProjects or by the nil/unclean-index GCScratch fallback.
 	loadRegistered := func() {
 		if !registeredRead {
 			var err error
@@ -511,15 +535,37 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if stopped() {
 		return
 	}
-	// Scratch liveness is the daemon's registry rule (regLive: live heartbeat
-	// or runner-owned live); stopped and ended sessions follow the idle TTL. An
-	// unreadable registry makes GCScratch delete nothing (fail closed).
-	loadRegistered()
-	live := map[string]bool{}
+	// Scratch liveness uses RAM and per-ID fail-closed lookups when the session
+	// index is clean, falling back to a full registry read with uncertainty
+	// protection when the index is absent or unclean.
 	now := cfg.now()
-	for _, reg := range registered {
-		if d.regLive(reg, now) {
-			live[reg.ReplyID] = true
+	var liveFn func(string) bool
+	var liveUncertain bool
+	if d.index.scratchIndexClean() {
+		liveFn = func(id string) bool {
+			if d.index.opts.OwnedLive != nil && d.index.opts.OwnedLive(id) {
+				return true
+			}
+			if !ValidReplyID(id) {
+				return false
+			}
+			reg, err := d.readIndexedRegistration(id)
+			if err != nil {
+				return !errors.Is(err, fs.ErrNotExist)
+			}
+			return d.regLive(reg, now)
+		}
+	} else {
+		loadRegistered()
+		live := map[string]bool{}
+		for _, reg := range registered {
+			if d.regLive(reg, now) {
+				live[reg.ReplyID] = true
+			}
+		}
+		liveUncertain = registeredUncertain
+		liveFn = func(id string) bool {
+			return live[id] || (d.index != nil && d.index.opts.OwnedLive != nil && d.index.opts.OwnedLive(id))
 		}
 	}
 	scratch := wsstate.GCScratch(root, wsstate.ScratchGCOptions{
@@ -527,10 +573,8 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 		Grace:         cfg.grace(),
 		TTL:           cfg.ScratchTTL,
 		Stop:          stopped,
-		LiveUncertain: registeredUncertain,
-		Live: func(id string) bool {
-			return live[id] || (d.index != nil && d.index.opts.OwnedLive != nil && d.index.opts.OwnedLive(id))
-		},
+		LiveUncertain: liveUncertain,
+		Live:          liveFn,
 	})
 	if d.log != nil && scratch.Entries > 0 {
 		fmt.Fprintf(d.log, "dashboard: cache gc removed %d scratch entries (%d bytes)\n", scratch.Entries, scratch.Bytes)
@@ -557,9 +601,14 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if d.onCacheGC != nil {
 		d.onCacheGC(ctx)
 	}
-	if !registeredUncertain && !stopped() {
-		if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
-			fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+	if d.onSessionGC != nil && !stopped() {
+		// Session GC consumes the full registry census and its uncertainty;
+		// load it once here when the clean scratch path skipped it.
+		loadRegistered()
+		if !registeredUncertain {
+			if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+			}
 		}
 	}
 }

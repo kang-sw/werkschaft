@@ -9,6 +9,8 @@ import (
 )
 
 func TestProcessEnvironmentFallback(t *testing.T) {
+	t.Parallel()
+
 	for _, env := range [][]string{{"PATH=/usr/bin:/bin", "K=value"}, {"PATH="}, {"K=value"}} {
 		s := &Server{env: newProcEnv(env)}
 		want := wspathenv.DarwinFallback(env)

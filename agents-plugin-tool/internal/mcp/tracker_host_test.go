@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wstracker"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
@@ -71,6 +69,20 @@ func setTrackerGitEnv(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
+// trackerGitEnvEntries are setTrackerGitEnv's settings as "KEY=value"
+// entries, for a connection environment under t.Parallel().
+func trackerGitEnvEntries(t *testing.T) []string {
+	t.Helper()
+	return []string{"GIT_CONFIG_GLOBAL=" + trackerGitConfigFile(t), "GIT_CONFIG_NOSYSTEM=1"}
+}
+
+// trackerGitEnviron is the process environment with trackerGitEnvEntries,
+// for a test's own git commands and tracker hosts.
+func trackerGitEnviron(t *testing.T) []string {
+	t.Helper()
+	return parallelTestEnv(t, trackerGitEnvEntries(t)...)
+}
+
 func TestSetTrackerGitEnvSharesCacheKey(t *testing.T) {
 	if k, ok := testGitEnvKey("initGit"); !ok || k == "" {
 		t.Fatalf("default TestMain env testGitEnvKey returned ok=%t key=%q, want ok=true and non-empty", ok, k)
@@ -96,30 +108,38 @@ func TestSetTrackerGitEnvSharesCacheKey(t *testing.T) {
 func newTrackerLeadFixture(t *testing.T) *whiteboardFixture {
 	t.Helper()
 	setTrackerGitEnv(t)
-	f := newWhiteboardFixture(t)
+	return trackerLeadFixture(t, newWhiteboardFixture(t))
+}
+
+// newParallelTrackerLeadFixture is newTrackerLeadFixture for a test under
+// t.Parallel(): the tracker git settings and the config home (and so the
+// tracker root beside it) reach the Server through its connection
+// environment.
+func newParallelTrackerLeadFixture(t *testing.T) *whiteboardFixture {
+	t.Helper()
+	return trackerLeadFixture(t, newParallelWhiteboardFixtureEnv(t, trackerGitEnvEntries(t)...))
+}
+
+func trackerLeadFixture(t *testing.T, f *whiteboardFixture) *whiteboardFixture {
+	t.Helper()
 	f.s.tracker = trackerLink{opts: wstrackerhost.Options{CheckInterval: time.Nanosecond}}
 	t.Cleanup(func() {
+		// Wait for in-flight checks before newTestBoardOwner's cleanup closes s (and tracker.host).
 		f.s.tracker.checks.Wait()
-		if f.s.tracker.host != nil {
-			f.s.tracker.host.Close()
-		}
 	})
 	return f
 }
 
 func newTrackerSessionFixture(t *testing.T) *trackerSessionFixture {
 	t.Helper()
-	f := newTrackerLeadFixture(t)
+	f := newParallelTrackerLeadFixture(t)
 	ctx := context.Background()
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	if out, err := exec.Command("git", "init", "--quiet", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("init remote: %v: %s", err, out)
-	}
-	root, err := wstrackerhost.Root(wsconfig.Options{})
+	remote := initTrackerRemote(t)
+	root, err := wstrackerhost.Root(f.s.configOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ada, err := wstrackerhost.New(wstrackerhost.Options{Root: root})
+	ada, err := wstrackerhost.New(wstrackerhost.Options{Root: root, Environ: f.s.environ})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +147,7 @@ func newTrackerSessionFixture(t *testing.T) *trackerSessionFixture {
 		t.Fatalf("register ada: %v", err)
 	}
 	ada.Close()
-	bo, err := wstrackerhost.New(wstrackerhost.Options{Root: filepath.Join(t.TempDir(), "bo")})
+	bo, err := wstrackerhost.New(wstrackerhost.Options{Root: filepath.Join(t.TempDir(), "bo"), Environ: f.s.environ})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +204,7 @@ func (f *trackerSessionFixture) sees(t *testing.T, item string) bool {
 // revive through the CONTINUE manual) fetches the registered stores while
 // workflow.tracker_enabled resolves off.
 func TestTrackerSessionCheckRunsAtLeadSessionStartWithKnobOff(t *testing.T) {
+	t.Parallel()
 	f := newTrackerSessionFixture(t)
 
 	item := f.boWrites(t, "before the fresh manual")
@@ -217,6 +238,7 @@ func TestTrackerSessionCheckRunsAtLeadSessionStartWithKnobOff(t *testing.T) {
 // TestTrackerSessionCheckSkipsSpawnedSessions: a key minted under a parent
 // (a worker's) runs no check, through ferrule or the manual.
 func TestTrackerSessionCheckSkipsSpawnedSessions(t *testing.T) {
+	t.Parallel()
 	f := newTrackerSessionFixture(t)
 	item := f.boWrites(t, "not for workers")
 	f.id++
@@ -233,6 +255,7 @@ func TestTrackerSessionCheckSkipsSpawnedSessions(t *testing.T) {
 // TestTrackerSessionCheckNeverFailsTheManual: an unreachable remote leaves
 // the manual intact and is recorded as offline.
 func TestTrackerSessionCheckNeverFailsTheManual(t *testing.T) {
+	t.Parallel()
 	f := newTrackerSessionFixture(t)
 	if err := os.Rename(f.remote, f.remote+".gone"); err != nil {
 		t.Fatal(err)
@@ -250,13 +273,14 @@ func TestTrackerSessionCheckNeverFailsTheManual(t *testing.T) {
 // TestTrackerSessionCheckWithoutStoresTouchesNothing: with no registered
 // store the session start creates no tracker root.
 func TestTrackerSessionCheckWithoutStoresTouchesNothing(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.id++
 	if resp := callToolWithKey(t, f.s, f.id, freshBootstrapKey, "workflow_manual", map[string]any{"root": f.root}); !strings.Contains(resp, "## Session Key") {
 		t.Fatalf("fresh manual: %s", resp)
 	}
 	f.s.tracker.checks.Wait()
-	root, err := wstrackerhost.Root(wsconfig.Options{})
+	root, err := wstrackerhost.Root(f.s.configOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

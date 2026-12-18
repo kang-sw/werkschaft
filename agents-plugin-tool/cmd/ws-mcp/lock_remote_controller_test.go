@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -307,6 +306,7 @@ type controllerFixture struct {
 
 func newControllerFixture(t *testing.T) *controllerFixture {
 	t.Helper()
+	setLockTestHomes(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -362,9 +362,10 @@ type controllerAttempt struct {
 
 func (f *controllerFixture) start(t *testing.T, opts lockControllerOptions, deps lockRemoteControllerDeps) *controllerAttempt {
 	t.Helper()
+	opts.Runtime = opts.lockRuntime()
 	a := &controllerAttempt{done: make(chan struct{}), opts: opts, out: newControllerCapture(), stderr: newControllerCapture(), result: make(chan int, 1), stop: make(chan os.Signal, 1), ssh: make(chan *exec.Cmd, 8)}
 	opts.Stdout, opts.Stderr = a.out, a.stderr
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	a.cancel = cancel
 	deps.Started = func(cmd *exec.Cmd) { a.ssh <- cmd }
 	go func() { a.result <- runLockRemoteControllerWith(ctx, opts, a.stop, deps); close(a.done) }()

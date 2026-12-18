@@ -539,14 +539,46 @@ func TestAgyMapperTrackerWrite(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"b","name":"mcp_ws_tracker_update","status":"failed"}}}`,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c","name":"mcp_ws_tracker.update","status":"in_progress","args":{}}}}`,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c","name":"mcp_ws_tracker.update","status":"completed"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"d","name":"mcp_ws_e9b3c778_tracker_update","status":"in_progress","args":{}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"d","name":"mcp_ws_e9b3c778_tracker_update","status":"completed"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"e","name":"mcp_ws_e9b3c77_tracker_update","status":"in_progress","args":{}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"e","name":"mcp_ws_e9b3c77_tracker_update","status":"completed"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"f","name":"mcp_ws_e9b3c7780_tracker_update","status":"in_progress","args":{}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"f","name":"mcp_ws_e9b3c7780_tracker_update","status":"completed"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"g","name":"mcp_ws_E9B3C778_tracker_update","status":"in_progress","args":{}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"g","name":"mcp_ws_E9B3C778_tracker_update","status":"completed"}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"h","name":"mcp_other_e9b3c778_tracker_update","status":"in_progress","args":{}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"h","name":"mcp_other_e9b3c778_tracker_update","status":"completed"}}}`,
 	} {
 		evs = append(evs, m.mapLine([]byte(line), rr)...)
 	}
-	if n := len(slices.DeleteFunc(slices.Clone(evs), func(ev Event) bool { return !ev.TrackerWrite })); n != 2 {
+	if n := len(slices.DeleteFunc(slices.Clone(evs), func(ev Event) bool { return !ev.TrackerWrite })); n != 3 {
 		t.Fatalf("%d tracker writes: %+v", n, evs)
 	}
 	if agyMCPToolName(ReservedMCPServer, TrackerWriteTool) != "mcp_ws_tracker_update" {
 		t.Fatal(agyMCPToolName(ReservedMCPServer, TrackerWriteTool))
+	}
+}
+
+func TestAgyMCPToolNameMatches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, server, tool string
+		want               bool
+	}{
+		{"mcp_ws_tracker_update", "ws", TrackerWriteTool, true},
+		{"mcp_ws_tracker.update", "ws", TrackerWriteTool, true},
+		{"mcp_ws_e9b3c778_tracker_update", "ws", TrackerWriteTool, true},
+		{"mcp_ws_e9b3c778_tracker.update", "ws", TrackerWriteTool, true},
+		{"mcp_ws_e9b3c77_tracker_update", "ws", TrackerWriteTool, false},
+		{"mcp_ws_e9b3c7780_tracker_update", "ws", TrackerWriteTool, false},
+		{"mcp_ws_E9B3C778_tracker_update", "ws", TrackerWriteTool, false},
+		{"mcp_ws_nothex99_tracker_update", "ws", TrackerWriteTool, false},
+		{"mcp_other_e9b3c778_tracker_update", "ws", TrackerWriteTool, false},
+	} {
+		if got := agyMCPToolNameMatches(tc.name, tc.server, tc.tool); got != tc.want {
+			t.Errorf("agyMCPToolNameMatches(%q, %q, %q) = %v, want %v", tc.name, tc.server, tc.tool, got, tc.want)
+		}
 	}
 }
 

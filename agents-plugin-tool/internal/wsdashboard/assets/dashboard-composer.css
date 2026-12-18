@@ -125,10 +125,10 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-node[data-state="holding"] .hud-ring { --ws-ring-c: var(--ring-hold); box-shadow: 0 0 7px color-mix(in srgb, var(--ring-hold) 45%, transparent); }
 .hud-node:is([data-state="holding"], [data-state="permission"], [data-state="failed"]) .ws-ring-trk { opacity: 1; }
 .hud-node[data-state="permission"] .hud-ring { --ws-ring-c: var(--ring-perm); }
-.hud-node[data-state="permission"] .ws-ring-trk { stroke-dasharray: 20 60; }
 .hud-node[data-state="idle"] .ws-ring-trk { opacity: .5; stroke-dasharray: 2.5 2.5; }
 .hud-node[data-state="failed"] .hud-ring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 .hud-node[data-native] .ws-ring-trk { stroke-dasharray: 2.5 2.5; }
+.hud-node[data-state="permission"] .ws-ring-trk { stroke-dasharray: none; stroke-width: 1.75; }
 .hud-node[data-state="idle"] { opacity: .42; }
 .hud-node[data-state="idle"]:is(:hover, :focus-visible, .is-hovered) { opacity: .8; }
 .hud-badge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
@@ -215,15 +215,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 @media (prefers-reduced-motion: reduce) {
   .spin, .istop { animation-play-state: paused !important; }
 }
-
-
-
-:root[data-animation-paused] .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; } }
-
 @media (prefers-reduced-motion: reduce) {
   .ibadge.busy .istop,
-  .hud-node[data-state="permission"] .ws-ring-trk,
   .tt-cmp .d-now::before { animation-play-state: paused !important; }
 }
 
@@ -285,9 +278,9 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
    the words live in title / aria-label. Active pills take their own hue's
    tint and ring, idle ones a soft outline. The `.cbadges .sbwrap >` prefix outranks the pill
    rules of later sheets (rail-leads, ucmd) without !important. */
-.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .ucmd-trigger) { height: 24px; min-width: 0; gap: 5px; padding: 0 9px 0 8px; border: 0; border-radius: 999px; font-family: inherit; font-size: 11.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
-.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .ucmd-trigger) .i,
-.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .ucmd-trigger) > svg { width: 13px; height: 13px; flex: none; }
+.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .scbadge, .ucmd-trigger) { height: 24px; min-width: 0; gap: 5px; padding: 0 9px 0 8px; border: 0; border-radius: 999px; font-family: inherit; font-size: 11.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .scbadge, .ucmd-trigger) .i,
+.cbadges .sbwrap > :is(.sbadge, .bgbadge, .hbadge, .cronbadge, .scbadge, .ucmd-trigger) > svg { width: 13px; height: 13px; flex: none; }
 /* Each capsule owns one semantic hue (--cap-c) for icon, count, wash and
    ring: history amber, subagents blue, background cyan, monitors orange,
    scheduled mint green. User commands stay neutral chrome with only the
@@ -300,16 +293,30 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .cbadges .sbwrap > .bgbadge { --cap-c: var(--cap-term); }
 .cbadges .sbwrap > [id="monbadge"] { --cap-c: var(--wb-hot); }
 .cbadges .sbwrap > .cronbadge { --cap-c: var(--cap-cron); }
+.cbadges .sbwrap > .scbadge { --cap-c: var(--cap-sidecar); display: inline-flex; align-items: center; cursor: pointer; white-space: nowrap; animation: ibadge-rise .16s ease-out; }
+.cbadges .sbwrap > .scbadge[hidden] { display: none; }
+.scbadge-label { overflow: hidden; text-overflow: ellipsis; }
+.cbadges:has(.scbadge:not([hidden])) .sbwrap { overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; }
+.cbadges:has(.scbadge:not([hidden])) .sbwrap > .scbadge { flex: none; }
+@media (max-width: 600px) { .scbadge-label { display: none; } }
+.scbadge-cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--cap-c) 20%, transparent); color: var(--cap-c); font-size: 10.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.scbadge.is-empty .scbadge-cnt { background: var(--wb-muted); color: var(--wb-muted-fg); }
+@keyframes sc-bump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+.cbadges .sbwrap > .scbadge.is-bumped { animation: sc-bump 260ms ease-out; }
 .cbadges .sbwrap > .ucmd-trigger { --cap-c: var(--wb-fg); }
 .cbadges .sbwrap > .hbadge { --cap-c: var(--tm-amber, var(--cap-amber)); }
 .cbadges .sbwrap > .ucmd-trigger .ucmd-trigger-cnt { color: inherit; }
-.cbadges .sbwrap > :is(.sbadge.idle, .bgbadge.idle, .cronbadge.idle, .ucmd-trigger.is-empty) { opacity: 1; color: color-mix(in srgb, var(--wb-fg) 62%, transparent); background: var(--wb-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) var(--cap-idle-ring), transparent), var(--wb-shadow-hi); }
-.cbadges .sbwrap > :is(.sbadge.idle, .bgbadge.idle, .cronbadge.idle, .ucmd-trigger.is-empty):is(:hover, :focus-visible):not([aria-expanded="true"]) { color: color-mix(in srgb, var(--wb-fg) 84%, transparent); background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) var(--cap-idle-ring-hi), transparent), var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge.idle, .bgbadge.idle, .cronbadge.idle, .scbadge.is-empty, .ucmd-trigger.is-empty) { opacity: 1; color: color-mix(in srgb, var(--wb-fg) 62%, transparent); background: var(--wb-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) var(--cap-idle-ring), transparent), var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge.idle, .bgbadge.idle, .cronbadge.idle, .scbadge.is-empty, .ucmd-trigger.is-empty):is(:hover, :focus-visible):not([aria-expanded="true"]) { color: color-mix(in srgb, var(--wb-fg) 84%, transparent); background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) var(--cap-idle-ring-hi), transparent), var(--wb-shadow-hi); }
 .cbadges .sbwrap > .ucmd-trigger.is-empty .ucmd-play { color: color-mix(in srgb, var(--wb-ok) 70%, transparent); }
-.cbadges .sbwrap > :is(.sbadge:not(.idle), .bgbadge.active, [id="monbadge"], .cronbadge.active, .hbadge) { opacity: 1; color: var(--cap-c); background: color-mix(in srgb, var(--cap-c) 13%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 50%, transparent), var(--wb-shadow-hi); }
-.cbadges .sbwrap > :is(.sbadge:not(.idle), .bgbadge.active, [id="monbadge"], .cronbadge.active, .hbadge):hover { background: color-mix(in srgb, var(--cap-c) 19%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 62%, transparent), var(--wb-shadow-hi); }
-.cbadges .sbwrap > :is(.sbadge, .bgbadge, .cronbadge, .ucmd-trigger, .hbadge)[aria-expanded="true"] { opacity: 1; color: var(--cap-c); background: color-mix(in srgb, var(--cap-c) 18%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px var(--cap-c), var(--wb-shadow-hi); }
-.cbadges .sbwrap > :is(.sbadge, .bgbadge, .cronbadge, .ucmd-trigger, .hbadge):focus-visible { outline: 1.5px solid var(--cap-c); outline-offset: 2px; }
+.cbadges .sbwrap > :is(.sbadge:not(.idle), .bgbadge.active, [id="monbadge"], .cronbadge.active, .scbadge:not(.is-empty), .hbadge) { opacity: 1; color: var(--cap-c); background: color-mix(in srgb, var(--cap-c) 13%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 50%, transparent), var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge:not(.idle), .bgbadge.active, [id="monbadge"], .cronbadge.active, .scbadge:not(.is-empty), .hbadge):hover { background: color-mix(in srgb, var(--cap-c) 19%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 62%, transparent), var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge, .bgbadge, .cronbadge, .scbadge, .ucmd-trigger, .hbadge)[aria-expanded="true"] { opacity: 1; color: var(--cap-c); background: color-mix(in srgb, var(--cap-c) 18%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px var(--cap-c), var(--wb-shadow-hi); }
+.cbadges .sbwrap > :is(.sbadge, .bgbadge, .cronbadge, .scbadge, .ucmd-trigger, .hbadge):focus-visible { outline: 1.5px solid var(--cap-c); outline-offset: 2px; }
 /* History: an amber icon alone, in a round 24px capsule. */
 .cbadges .sbwrap > .hbadge { width: 24px; padding: 0; justify-content: center; }
 .cbadges .sbwrap > .hbadge .hico { width: 13px; height: 13px; color: var(--cap-c); }

@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/text/unicode/norm"
@@ -486,4 +488,146 @@ func TestClaudeKeychainRestorePreservesConcurrentRotation(t *testing.T) {
 		t.Fatalf("corrupt Keychain item was not repaired: got=%q err=%v", raw, err)
 	}
 	backup.Clear()
+}
+
+func TestClaudeCredentialExpiry(t *testing.T) {
+	now := time.UnixMilli(1700000000000)
+	for _, tc := range []struct {
+		name, expiry string
+		want         int64
+	}{
+		{"missing", "", 0}, {"null", "null", 0}, {"zero", "0", 0}, {"negative", "-1", 0},
+		{"seconds", "1700000000", now.UnixMilli()}, {"milliseconds", "1700000000000", now.UnixMilli()},
+		{"quoted-seconds", `"1700000000"`, now.UnixMilli()}, {"quoted-ms", `"1700000000000"`, now.UnixMilli()},
+		{"fraction", "1700000000.001", now.UnixMilli() + 1},
+		{"rfc3339", `"2023-11-14T22:13:20Z"`, now.UnixMilli()},
+		{"rfc3339nano", `"2023-11-14T22:13:20.001Z"`, now.UnixMilli() + 1},
+		{"past", "1699999999999", now.UnixMilli() - 1}, {"future", "1700000000001", now.UnixMilli() + 1},
+		{"unknown", `"tomorrow"`, 0}, {"bool", "true", 0}, {"object", "{}", 0}, {"array", "[]", 0},
+		{"nan", `"NaN"`, 0}, {"infinity", `"Inf"`, 0}, {"overflow", "1e100", 0},
+		{"int64-boundary", "9223372036854775808", 0}, {"float-overflow", "1e999", 0},
+		{"pre-epoch", `"1969-12-31T23:59:59Z"`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := claudeCredentialExpiry([]byte(tc.expiry)); got != tc.want {
+				t.Fatalf("expiry = %d, want %d", got, tc.want)
+			}
+			field := ""
+			if tc.expiry != "" {
+				field = `,"expiresAt":` + tc.expiry
+			}
+			for _, tokens := range []struct{ access, refresh string }{{"secret-access", ""}, {"secret-access", "secret-refresh"}, {"", "secret-refresh"}, {" ", " "}} {
+				raw := []byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":%q,"subscriptionType":" pro "%s}}`, tokens.access, tokens.refresh, field))
+				want := ClaudeSlotAuthUnauthenticated
+				if strings.TrimSpace(tokens.refresh) != "" || (strings.TrimSpace(tokens.access) != "" && (tc.want == 0 || now.UnixMilli() < tc.want)) {
+					want = ClaudeSlotAuthReady
+				}
+				status, sub, hash := parseClaudeCredentialPayloadAt(raw, now)
+				if status != want || sub != "pro" || hash != sha256.Sum256(raw) {
+					t.Fatalf("status=%v sub=%q hash matches=%v, want status=%v", status, sub, hash == sha256.Sum256(raw), want)
+				}
+			}
+		})
+	}
+	raw := []byte(`{"claudeAiOauth":{"accessToken":"secret","expiresAt":1700000000000}}`)
+	for _, tc := range []struct {
+		offset int64
+		want   ClaudeSlotAuthStatus
+	}{{-1, ClaudeSlotAuthReady}, {0, ClaudeSlotAuthUnauthenticated}, {1, ClaudeSlotAuthUnauthenticated}} {
+		status, _, _ := parseClaudeCredentialPayloadAt(raw, time.UnixMilli(now.UnixMilli()+tc.offset))
+		if status != tc.want {
+			t.Fatalf("clock offset %d: status=%v want=%v", tc.offset, status, tc.want)
+		}
+	}
+	if status, _, _ := parseClaudeCredentialPayloadAt([]byte(`{"claudeAiOauth":`), now); status != ClaudeSlotAuthCorrupt {
+		t.Fatal("malformed JSON must be corrupt")
+	}
+}
+
+func TestClaudeDefaultSlotAuthStatus(t *testing.T) {
+	for _, withKeychain := range []bool{false, true} {
+		t.Run(fmt.Sprint(withKeychain), func(t *testing.T) {
+			fk := newFakeClaudeKeychain()
+			var kc ClaudeKeychain
+			if withKeychain {
+				kc = fk
+			}
+			t.Cleanup(SetClaudeKeychainForTest(kc))
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".credentials.json")
+			fk.items[ClaudeKeychainServiceName(dir)] = []byte(`{"claudeAiOauth":{"accessToken":"named-secret"}}`)
+			missing := ClaudeSlotAuthUnauthenticated
+			if withKeychain {
+				missing = ClaudeSlotAuthReady
+			}
+			if got := ClaudeDefaultSlotAuthStatus(dir); got != missing {
+				t.Fatalf("missing = %v want %v", got, missing)
+			}
+			if got := ClaudeDefaultSlotAuthStatus(""); got != ClaudeSlotAuthUnauthenticated {
+				t.Fatal("empty directory accepted")
+			}
+			for _, tc := range []struct {
+				raw  string
+				want ClaudeSlotAuthStatus
+			}{
+				{`{"claudeAiOauth":{"accessToken":"secret"}}`, ClaudeSlotAuthReady},
+				{`{"claudeAiOauth":{"accessToken":"secret","expiresAt":1}}`, ClaudeSlotAuthUnauthenticated},
+				{`{"claudeAiOauth":{"accessToken":"secret","refreshToken":"refresh","expiresAt":1}}`, ClaudeSlotAuthReady},
+				{`{}`, ClaudeSlotAuthUnauthenticated}, {`{`, ClaudeSlotAuthCorrupt},
+			} {
+				if err := os.WriteFile(path, []byte(tc.raw), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if got := ClaudeDefaultSlotAuthStatus(dir); got != tc.want {
+					t.Fatalf("file status=%v want=%v", got, tc.want)
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			// A directory produces a read error even for privileged test runners.
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if got := ClaudeDefaultSlotAuthStatus(dir); got != ClaudeSlotAuthUnreadable {
+				t.Fatalf("unreadable=%v", got)
+			}
+			if len(fk.reads) != 0 {
+				t.Fatalf("default queried named Keychain: %v", fk.reads)
+			}
+		})
+	}
+}
+
+func TestClaudeReauthPreservesRefreshableExpiredRotation(t *testing.T) {
+	fk := newFakeClaudeKeychain()
+	t.Cleanup(SetClaudeKeychainForTest(fk))
+	dir := t.TempDir()
+	service := ClaudeKeychainServiceName(dir)
+	original := []byte(`{"claudeAiOauth":{"accessToken":"original"}}`)
+	rotated := []byte(`{"claudeAiOauth":{"accessToken":"rotated","refreshToken":"refresh","expiresAt":1}}`)
+	fk.items[service] = original
+	backup := CaptureSlotCredentialBackup("claude", dir)
+	defer backup.Clear()
+	if !backup.Ready {
+		t.Fatal("backup not ready")
+	}
+	fk.items[service] = []byte(`{"claudeAiOauth":{"accessToken":"expired","expiresAt":1}}`)
+	if SlotAuthReady("claude", dir) {
+		t.Fatal("expired access-only credential accepted")
+	}
+	fk.beforeWriteIfUnchanged = func() { fk.mu.Lock(); fk.items[service] = bytes.Clone(rotated); fk.mu.Unlock() }
+	if err := backup.RestoreKeychain(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, rotated) {
+		t.Fatal("valid concurrent rotation overwritten")
+	}
+	if !SlotAuthReady("claude", dir) {
+		t.Fatal("refreshable rotation rejected")
+	}
+	info := InspectClaudeSlotCredentials(dir)
+	if info.Status != ClaudeSlotAuthReady || info.Source != ClaudeSlotSourceKeychain || info.Hash != sha256.Sum256(rotated) {
+		t.Fatal("nonsecret rotation metadata mismatch")
+	}
 }

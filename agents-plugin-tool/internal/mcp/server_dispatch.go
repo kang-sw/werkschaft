@@ -59,6 +59,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	if refusal := s.routerExploreRefusal(params.Name, params.Arguments); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
+	if s.routerExplore {
+		opts.suppressPiggyback = true
+	}
 	webResearchAllowed := s.webResearchTools()
 	if opts.doInner {
 		if toolInputSchema(params.Name) == nil {
@@ -94,6 +100,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				arguments, ok := raw.(map[string]any)
 				if !ok {
 					return toolErrorTextResponse(req.ID, "call: arguments must be an object")
+				}
+				if canonicalName == whiteboardExecuteTool && !uniqueBoardIntents(req.Params, true) {
+					return toolErrorTextResponse(req.ID, "whiteboard.execute requires an object of up to 32 unique intents")
 				}
 				outerRaw, _ := params.Arguments["session_key"].(string)
 				outerKey := strings.TrimSpace(outerRaw)
@@ -132,7 +141,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			return toolErrorTextResponse(req.ID, refusal)
 		}
 	}
-	if !schemaOnly && (isWhiteboardTool(params.Name) || params.Name == whiteboardLoadTool) && (!s.boardOwner || s.sessions.boards == nil) {
+	if !schemaOnly && isRawBoardTool(params.Name) && (!s.boardOwner || s.sessions.boards == nil) {
 		return toolTextResponse(req.ID, "", errWhiteboardOwner)
 	}
 	// A hosted lead connection's session_key: omitted is the connection's
@@ -220,17 +229,35 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// read-only, and its denial names the report hand-off instead of the
 	// generic profile text. The whiteboard tools sit beside it for the same
 	// reason: the board is the top-level lead's channel to its user, so a
-	// spawned key can neither write nor read it. A marked sub-lead key alone
-	// passes (subleadBoardFor): its call is rewritten onto its top-level
-	// lead's key, so the write, the board refresh, and the dashboard nudge
-	// all target that board, and handleWhiteboardUpdate admits status only.
+	// spawned key requires an explicit board capability. Rewrite only
+	// admitted board operations, preserving the actual caller for all
+	// authority checks, exploration and piggyback responses.
 	//
 	// dashboard.intake alone resolves its key from the intake cache
 	// (intakeSession), so its call rate reads no key.json; a removed key
 	// still passes here for up to intakeRecheck, for that tool only.
 	callerKey, _ = params.Arguments["session_key"].(string)
+	boardCall := isRawBoardTool(params.Name) || params.Name == whiteboardExecuteTool || params.Name == whiteboardExploreTool
+	if boardCall {
+		// Match sessionStateKey's normalization before the authority lookup.
+		callerKey = strings.TrimSpace(callerKey)
+	}
 	if strings.TrimSpace(callerKey) == "" {
 		callerKey = s.hostedSessionKey()
+	}
+	if boardCall && schemaOnly && callerKey == "" {
+		callerKey = s.connectionSessionKey()
+	}
+	if boardCall && s.hostedSessionKey() == "" {
+		// A worker can also have a rendered status key. Keep that path for
+		// ordinary workers, but never let an isolated board child switch keys.
+		if bound := s.connectionSessionKey(); bound != "" && bound != callerKey {
+			_, executor := s.sessions.boardSidecarBoardKey(bound)
+			_, explorer := s.sessions.boardExplorerBoardKey(bound)
+			if executor || explorer {
+				return toolErrorTextResponse(req.ID, "board workers must use their own session key")
+			}
+		}
 	}
 	if keyStr := callerKey; strings.TrimSpace(keyStr) != "" {
 		lookup := s.lookupSession
@@ -249,11 +276,24 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
 				return toolErrorTextResponse(req.ID, "studio.file_delete is destructive; invoke studio.file_delete as a direct MCP tool call, outside ws/do.")
 			}
+			if params.Name == whiteboardExploreTool && entry.parent != "" {
+				// Nested exploration keeps the worker identity (no rewrite).
+				defer func() {
+					redactBoardKey(&resp, keyStr)
+					redactBoardKey(&resp, entry.parent)
+				}()
+			}
 			if sublead != nil {
 				onBoard := make(map[string]any, len(params.Arguments))
 				for name, value := range params.Arguments {
 					onBoard[name] = value
 				}
+				defer func() {
+					redactBoardKey(&resp, sublead.boardKey)
+					if sublead.sidecar {
+						redactBoardKey(&resp, sublead.callerKey)
+					}
+				}()
 				onBoard["session_key"] = sublead.boardKey
 				params.Arguments = onBoard
 			}
@@ -275,6 +315,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		}
 	}
 	if !callerFound {
+		if boardCall {
+			return toolErrorTextResponse(req.ID, params.Name+": a known session_key is required")
+		}
 		if refusal := s.companionMarkerAllowsTool(sessionEntry{}, params.Name); refusal != "" {
 			return errorResponse(req.ID, -32601, refusal)
 		}
@@ -497,6 +540,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.followups":
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
+		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.inner.RemainingBudget)
+			defer cancel()
+		}
 		return s.handleRationaleQuery(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_plan":
 		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
@@ -604,6 +652,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handlePiTool(ctx, req.ID, params.Name, params.Arguments)
 	case "compact":
 		return s.handleCompact(ctx, req.ID, params.Arguments)
+	case whiteboardExecuteTool:
+		if !opts.callInner && !uniqueBoardIntents(req.Params, false) {
+			return toolErrorTextResponse(req.ID, "whiteboard.execute requires an object of up to 32 unique intents")
+		}
+		return s.handleWhiteboardExecute(ctx, req.ID, params.Arguments)
 	case whiteboardExploreTool:
 		return s.handleWhiteboardExplore(ctx, req.ID, params.Arguments)
 	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":

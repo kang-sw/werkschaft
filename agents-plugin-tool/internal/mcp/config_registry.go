@@ -279,6 +279,17 @@ var rejectBareSpawnTierKey = declaredConfigKey{
 	DefaultValue: false,
 }
 
+var userMessagePreRouterKey = declaredConfigKey{
+	Key:          wsconfig.ItemAgentUserMessagePreRouter,
+	Type:         declaredTypeBoolean,
+	Description:  "Classify incoming hosted user messages before delivery so read-only questions can go to an exploration agent. Uncertain requests go to the lead. Global only and off by default.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "false",
+	DefaultValue: false,
+}
+
+const tinyHelp = `Choose a single decision model for user message routing, tier classification and alarm checks. Set global JSON text such as {"harness":"claude","model":"haiku","effort":"low"}. Reset to use the selected harness's decision default or its existing small route. This setting does not enable message routing.`
+
 // tierRoutingDynamicKey types agent.tier_routing_dynamic as a boolean.
 var tierRoutingDynamicKey = declaredConfigKey{
 	Key:          wsconfig.ItemAgentTierRoutingDynamic,
@@ -307,6 +318,7 @@ var leadIdleTimeoutKey = declaredConfigKey{
 
 var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 	tierRoutingBadgesEntry(),
+	tierRoutingTierBadgesEntry(),
 	leadIdleTimeoutKey.entry(),
 	computerUsePathKey.entry(),
 	computerUseMirrorKey.entry(),
@@ -791,6 +803,26 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 			}
 			return value, nil
 		},
+	},
+	{
+		Key:                   wsconfig.ItemAgentTiny,
+		WriterTool:            "config.tune",
+		ResetTool:             "config.tune",
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON text with harness, model and effort. Omit when reset is true."}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentTiny),
+		ResolverBacked:        true,
+		Normalize:             wsconfig.NormalizeTiny,
+	},
+	{
+		Key:                   wsconfig.ItemAgentUserMessagePreRouter,
+		WriterTool:            "config.tune",
+		ResetTool:             "config.tune",
+		ValueFields:           []tuningField{{Name: "value", Description: "true or false. Omit when reset is true.", Enum: []string{"true", "false"}}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentUserMessagePreRouter),
+		ResolverBacked:        true,
+		Declared:              &userMessagePreRouterKey,
 	},
 	{
 		Key:        wsconfig.ItemAgentChildWaitingDays,

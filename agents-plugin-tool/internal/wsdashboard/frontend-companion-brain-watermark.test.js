@@ -159,6 +159,7 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-md.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-resize.js"), ctx);
+  require("./testdata/appearance-bootstrap.cjs")(win);
   vm.runInContext(readAsset("dashboard-companion-messenger-control.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);

@@ -252,23 +252,33 @@ test('Important 6: wbHistory.sweep prunes disconnected handles from activeWatche
     h.visibleMap.set(liveSec, false);
     h.window.wbHistory.sweep();
     h.window.wbHistory.init(liveSec);
-  h.stepFrame();
+    const early = h.watches.filter(w => !w.unwatched);
+    assert.equal(early.length, 2, 'only the live topic has arm + fillLater watches before rolling');
+    assert.ok(early.every(w => w.node === liveSec), 'no premature descendant watch');
+    h.stepFrame();
   }
   // Sweep once more to confirm all 19 disconnected topics were unwatched.
   h.window.wbHistory.sweep();
   const liveWatches = h.watches.filter(w => !w.unwatched);
-  assert.equal(liveWatches.length, 2, 'only the single live topic retains arm + fillLater watches');
-  assert.ok(liveWatches.every(w => w.node === liveSec), 'every surviving watch belongs to liveSec');
+  // Offscreen IO alone does not display-lock the history body.
+  assert.equal(liveWatches.length, 3);
+  assert.equal(liveWatches.filter(w => w.node === liveSec).length, 2, 'arm + fillLater stay on the topic');
+  assert.equal(liveWatches.filter(w => w.node === liveSec.querySelector('.timeline-row')).length, 1,
+    'rolling tracks the one mounted row');
+  assert.ok(liveWatches.every(w => w.node.isConnected && liveSec.contains(w.node)));
+  assert.equal(h.requests.length, 0, 'offscreen accounting never starts hydration');
 
   // Now reset(): proves activeWatches itself was pruned (not holding the 19 old topics).
   h.resetUnwatchCount();
   h.window.wbHistory.reset();
-  assert.equal(h.unwatchCount, 2, 'reset() only tears down the 2 live handles remaining in activeWatches (zero leaked handles)');
+  assert.equal(h.unwatchCount, 3, 'reset() only tears down the three live handles');
+  assert.ok(h.watches.every(w => w.unwatched));
 });
 
 test('Minor 2: real BoardViewport controller integration with inside-topic placeholder growth, hydration, and reset', async () => {
   // Load real BoardViewport Option B controller + real wbHistory in one VM.
   const boardSources = [
+    'wb/layout-phase.js',
     'dashboard-board-virtual.js',
     'dashboard-board-gesture.js',
     'dashboard-board-free-canvas.js',

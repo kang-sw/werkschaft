@@ -1,0 +1,183 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+type routerPromptData struct {
+	Query    string
+	LeadBusy bool                                                   `json:"lead_busy"`
+	Users    []string                                               `json:"recent_user_messages"`
+	Tail     []string                                               `json:"lead_tail"`
+	Routes   []struct{ Agent, Route, Query, Answer, Status string } `json:"recent_routes"`
+	Roster   []routerAgent
+}
+
+func readRouterPrompt(t *testing.T, raw string) routerPromptData {
+	t.Helper()
+	var got routerPromptData
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestRouterContextBoundaries(t *testing.T) {
+	f := newRouterFixture(t)
+	dir := pinRouterRing(t, f.c)
+	key := f.lead.WSKey
+	var rows []wslive.RingEntry
+	for i := range 8 {
+		rows = append(rows, wslive.RingEntry{Kind: wslive.RingUser, Text: fmt.Sprintf("user%d", i)}, wslive.RingEntry{Kind: wslive.RingReply, Text: fmt.Sprintf("reply%d", i)})
+		card := routerTestCard(i)
+		dispatchRouterCard(t, f.c, card)
+		if !f.c.finishRouter(f.lead.OpenGen, card.ID, TurnDone, fmt.Sprintf("answer%d %s %s", i, key, strings.Repeat("한", 300)), nil) {
+			t.Fatal("finish refused")
+		}
+	}
+	rows = append(rows, wslive.RingEntry{Kind: wslive.RingMail, Text: "private mail"}, wslive.RingEntry{Kind: wslive.RingTools, Text: "tool arguments"},
+		wslive.RingEntry{Kind: wslive.RingUser, Text: "last user " + key + " " + strings.Repeat("한", 600)},
+		wslive.RingEntry{Kind: wslive.RingReply, Text: "last reply " + key + " " + strings.Repeat("한", 600)})
+	if err := wslive.AppendRing(dir, rows); err != nil {
+		t.Fatal(err)
+	}
+	f.classify(t, "explore_new", "look up "+key)
+	raw := f.pool.requests()[0].Prompt
+	for _, secret := range []string{key, "private mail", "tool arguments", "user2", "reply5", "answer1", "\uFFFD"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("disallowed context %q", secret)
+		}
+	}
+	got := readRouterPrompt(t, raw)
+	if got.LeadBusy || !strings.HasPrefix(got.Query, "look up ") || len(got.Users) != 6 || len(got.Tail) != 3 || len(got.Routes) != 6 || len(got.Roster) != 0 {
+		t.Fatalf("wrong context lengths users=%d lead=%d reports=%d", len(got.Users), len(got.Tail), len(got.Routes))
+	}
+	if !slices.Equal(got.Users[:5], []string{"user3", "user4", "user5", "user6", "user7"}) || !slices.Equal(got.Tail[:2], []string{"reply6", "reply7"}) ||
+		!strings.HasPrefix(got.Users[5], "last user ") || len(got.Users[5]) > 512 || !strings.HasPrefix(got.Tail[2], "last reply ") || len(got.Tail[2]) > 1024 {
+		t.Fatal("incorrect transcript order or excerpt limits")
+	}
+	for i, v := range got.Routes {
+		if v.Query != routerTestCard(i+2).Query || v.Route != "explore_new" || v.Agent != "reader" || v.Status != TurnDone || !strings.HasPrefix(v.Answer, fmt.Sprintf("answer%d ", i+2)) || len(v.Answer) > 768 {
+			t.Fatalf("report %d: %+v", i, v)
+		}
+	}
+}
+
+func TestRouterContextIsolationAndReopen(t *testing.T) {
+	f := newRouterFixture(t)
+	pinRouterRing(t, f.c)
+	a, p := f.dispatch(t, "explore_new", "private topic "+f.lead.WSKey+"?", 0)
+	f.classify(t, "explore_new", "other question?")
+	busy := readRouterPrompt(t, f.pool.requests()[1].Prompt)
+	if len(busy.Roster) != 1 || busy.Roster[0].ID != a.Agent || busy.Roster[0].State != "busy" || len(busy.Routes) != 1 || busy.Routes[0].Status != "running" {
+		t.Fatal("in-flight context absent")
+	}
+	f.answer(t, a, p, "private answer")
+	f.classify(t, reuseRouterSlot(a.Agent), "follow-up?")
+	raw := f.pool.requests()[2].Prompt
+	got := readRouterPrompt(t, raw)
+	if strings.Contains(raw, f.lead.WSKey) || len(got.Roster) != 1 || got.Roster[0].State != "idle" || got.Roster[0].ActiveAt <= 0 || got.Roster[0].ID != a.Agent ||
+		!strings.HasPrefix(got.Roster[0].Topic, "private topic") || !strings.HasPrefix(got.Roster[0].Query, "private topic") || len(got.Routes) != 1 || got.Routes[0].Answer != "private answer" {
+		t.Fatal("missing idle context or leaked key")
+	}
+	r, id := f.runner, f.c.id
+	gen, _ := r.RouterRevision(id)
+	clean := func(target string) {
+		t.Helper()
+		f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+		n := len(f.pool.requests())
+		if r.ClassifyPageInput(context.Background(), target, routerQuestion("What is open?")) != nil || len(f.pool.requests()) != n+1 {
+			t.Fatal("expected a Lead decision")
+		}
+		prompt := f.pool.requests()[n].Prompt
+		snapshot := r.RouterHistory(target)
+		if strings.Contains(prompt, "private topic") || strings.Contains(prompt, "private answer") ||
+			strings.Contains(prompt, a.Agent) || len(snapshot.Cards) != 0 || snapshot.Generation == "" ||
+			snapshot.Generation == gen || snapshot.Revision != 0 || r.SetRouterDismissed(target, gen, a.ID, true) {
+			t.Fatal("roster or Q&A crossed an open generation")
+		}
+	}
+	peer, err := r.CreateLead(BackendClaude, f.root, LeadOptions{Model: "claude-large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean(peer.ID)
+	if _, err := r.CloseConversation(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reopen(id); err != nil {
+		t.Fatal(err)
+	}
+	clean(id)
+}
+
+// The ordinary Lead needs a holder and a steerable transport. Silent
+// children must keep the existing holder-free fake process.
+type routerLeadBackend struct{ *fakeBackend }
+type routerHeldLead struct{ harnessInstructionProcess }
+
+func (p routerHeldLead) Steer(text string) error { return fakeSteerProc{p.fakeProc}.Steer(text) }
+func (b routerLeadBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	p, err := b.fakeBackend.Start(ctx, spec)
+	if err != nil || spec.Lead == nil {
+		return p, err
+	}
+	return routerHeldLead{harnessInstructionProcess{p.(fakeSteerProc).fakeProc}}, nil
+}
+
+func TestRouterBusyLead(t *testing.T) {
+	f := newRouterFixture(t)
+	f.runner.Close()
+	reg := f.config.Backends[BackendClaude]
+	reg.Backend = routerLeadBackend{f.backend}
+	f.config.Backends[BackendClaude] = reg
+	f.start()
+	f.runner.SetUserRouter(f.pool, nil)
+	st, err := f.runner.CreateLead(BackendClaude, f.root, LeadOptions{Model: "claude-large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.c = f.runner.resident(st.ID)
+	f.lead = f.c.record()
+	pinRouterRing(t, f.c)
+	if _, err := f.runner.Send(f.c.id, "ordinary work"); err != nil {
+		t.Fatal(err)
+	}
+	lead := f.backend.waitProc(t, 0)
+	eventually(t, "Lead prompt or launch refusal", func() bool {
+		lead.mu.Lock()
+		defer lead.mu.Unlock()
+		return len(lead.sent) > 0 || lead.closed
+	})
+	if len(lead.sent) == 0 || !strings.Contains(lead.nextSent(t), "ordinary work") {
+		t.Fatalf("Lead turn missing: %v", f.state(f.c.id))
+	}
+	card, p := f.dispatch(t, "explore_new", "Where is the log?", 1)
+	prompt := readRouterPrompt(t, f.pool.requests()[0].Prompt)
+	if !prompt.LeadBusy {
+		t.Fatal("busy Lead not reported")
+	}
+	f.answer(t, card, p, "logging.go:42")
+	if !f.c.doLoop(func() {}) {
+		t.Fatal("Lead loop stopped")
+	}
+	steers, _ := lead.steered()
+	rec := f.c.record()
+	busy := func() bool { f.c.mu.Lock(); defer f.c.mu.Unlock(); return f.c.turn }
+	if !busy() || len(steers) != 0 || len(lead.sent) != 0 || len(rec.Queued) != 0 || len(f.reports.list()) != 0 {
+		t.Fatal("explorer interrupted busy Lead")
+	}
+	block, _ := f.c.passive.render(rec.OpenGen)
+	if !strings.Contains(block, card.Query) || !strings.Contains(block, "logging.go:42") {
+		t.Fatal("busy Lead lost passive report")
+	}
+	lead.reply("done")
+	eventually(t, "Lead settled", func() bool { return !busy() })
+}

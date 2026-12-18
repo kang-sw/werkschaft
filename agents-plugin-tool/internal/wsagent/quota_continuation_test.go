@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type quotaSendRecord struct {
@@ -76,11 +77,13 @@ func (p *quotaProc) Close() error {
 
 func (p *quotaProc) nextSend(t *testing.T) quotaSendRecord {
 	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
 	case rec := <-p.sends:
 		return rec
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for process Send")
+	case <-ctx.Done():
+		t.Fatalf("waiting for process Send: %v", ctx.Err())
 		return quotaSendRecord{}
 	}
 }
@@ -591,11 +594,7 @@ func fireQuotaDuringWork(t *testing.T, env *quotaEnv, id string) {
 	env.timers.mu.Unlock()
 	env.advance(time.Hour)
 	env.timers.fire(t, idx)
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("quota timer did not fire")
-	}
+	wstestutil.WaitSignal(t, "quota timer fired", done)
 	c.do(func() { c.onQuotaAfterFence = nil })
 }
 

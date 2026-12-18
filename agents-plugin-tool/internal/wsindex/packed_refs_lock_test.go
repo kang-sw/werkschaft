@@ -211,7 +211,7 @@ func TestPackedRefsLockPersistentNormalRepo(t *testing.T) {
 	if strings.Contains(msg, "kept losing") {
 		t.Fatalf("error masked as CAS loss: %s", msg)
 	}
-	for _, want := range []string{lockPath, "age=1m30s", "not removed automatically"} {
+	for _, want := range []string{fmt.Sprintf("%q", lockPath), "age=1m30s", "not removed automatically"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q missing %q", msg, want)
 		}
@@ -242,7 +242,7 @@ func TestPackedRefsLockPersistentLinkedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvalSymlinks: %v", err)
 	}
-	if wtClient.commonDir != expectedCommon || wtClient.commonDir != mainClient.commonDir {
+	if filepath.Clean(wtClient.commonDir) != filepath.Clean(expectedCommon) || filepath.Clean(wtClient.commonDir) != filepath.Clean(mainClient.commonDir) {
 		t.Fatalf("wtClient.commonDir = %q, mainClient.commonDir = %q, want %q", wtClient.commonDir, mainClient.commonDir, expectedCommon)
 	}
 	if strings.Contains(wtClient.commonDir, "worktrees") {
@@ -272,10 +272,12 @@ func TestPackedRefsLockPersistentLinkedWorktree(t *testing.T) {
 		t.Fatalf("casRef = (%v, %v), want (false, error)", moved, err)
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, lockPath) {
+	if !strings.Contains(msg, fmt.Sprintf("%q", lockPath)) {
 		t.Errorf("diagnostic %q does not name main lock %q", msg, lockPath)
 	}
-	if strings.Contains(msg, filepath.Join(".git", "worktrees")) {
+	fragment := filepath.Join(".git", "worktrees")
+	escapedFragment := fmt.Sprintf("%q", fragment)
+	if strings.Contains(msg, fragment) || strings.Contains(msg, escapedFragment[1:len(escapedFragment)-1]) {
 		t.Errorf("diagnostic %q erroneously named per-worktree path", msg)
 	}
 	if !strings.Contains(msg, "not removed automatically") {
@@ -312,7 +314,7 @@ func TestPackedRefsLockRealGitDeleteClassification(t *testing.T) {
 		t.Fatalf("isPackedRefsLock(%v) = false, want true", err)
 	}
 	msg := err.Error()
-	for _, want := range []string{lockPath, "age=30s", "not removed automatically"} {
+	for _, want := range []string{fmt.Sprintf("%q", lockPath), "age=30s", "not removed automatically"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q missing %q", msg, want)
 		}
@@ -459,7 +461,7 @@ func TestPackedRefsLockSubmitWritePropagation(t *testing.T) {
 	if strings.Contains(msg, "kept losing") {
 		t.Fatalf("error masked as CAS loss: %s", msg)
 	}
-	for _, want := range []string{lockPath, "age=2m0s", "not removed automatically"} {
+	for _, want := range []string{fmt.Sprintf("%q", lockPath), "age=2m0s", "not removed automatically"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q missing %q", msg, want)
 		}

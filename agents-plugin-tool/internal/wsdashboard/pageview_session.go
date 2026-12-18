@@ -8,7 +8,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -108,6 +107,7 @@ type ConvEntry struct {
 	TextRefs []TextRefView
 	// TextFiles are a user message's file-backed <textfile> blocks, taken out of its text.
 	TextFiles []TextFileView
+	BinFiles  []BinFileView
 	// Content keeps grouped source/memo/image display in message order;
 	// nil retains the legacy Text rendering path.
 	Content []SelectionContentPart
@@ -178,10 +178,12 @@ func (e ConvEntry) WhiteboardFallback() string {
 
 // pageInputs is what buildSessionView reads.
 type pageInputs struct {
-	TierBundle string
-	Badges     wsconfig.TierRoutingBadges
-	Session    Session
-	Page       PageContent
+	CanSteer       *bool
+	TierBundle     string
+	TierBundleTier string
+	Badges         tierBadgeMap
+	Session        Session
+	Page           PageContent
 	// Snapshot is the session's live snapshot; nil when it has none.
 	Snapshot *wslive.Snapshot
 	Ring     []wslive.RingRecord
@@ -268,10 +270,13 @@ func adapterPresent(snap *wslive.Snapshot, now time.Time) bool {
 	return snap != nil && snap.Adapter != "" && !snap.Stale(now)
 }
 
-// harnessRunning uses the hosted harness PID, not the holder heartbeat. A
-// terminal session has only its registration heartbeat as a liveness signal.
+// A shared PID cannot establish that a particular child runs. The index
+// projects the runner's in-memory heartbeat onto its registration.
 func harnessRunning(reg Registration, now time.Time) bool {
 	if reg.Hosted {
+		if reg.SharedHolderID != "" {
+			return !reg.HostStopped && reg.HostPID > 0 && reg.Live(now)
+		}
 		return !reg.HostStopped && reg.HostPID > 0 && processAlive(reg.HostPID)
 	}
 	return reg.Live(now)
@@ -293,7 +298,8 @@ func buildSessionView(in pageInputs) SessionView {
 		ProjectName:       filepath.Base(reg.Project),
 		Harness:           reg.Harness,
 		TierBundle:        in.TierBundle,
-		Badge:             resolveTierBadge(in.TierBundle, in.Badges),
+		TierBundleTier:    in.TierBundleTier,
+		Badge:             resolveTierBadge(in.TierBundle, in.TierBundleTier, reg.Harness, in.Badges),
 		Live:              reg.Live(in.Now),
 		Lifecycle:         DeriveSessionLifecycle(reg, in.Session.Hidden, in.Now),
 		ProcessRunning:    harnessRunning(reg, in.Now),
@@ -424,7 +430,8 @@ func buildSessionView(in pageInputs) SessionView {
 	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page), reg)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
-	v.Conversation.Held = heldViews(in.Held, in.AttachDir, reg.ReplyID)
+	v.CanSteer = in.CanSteer == nil || *in.CanSteer
+	v.Conversation.Held = heldViewsWithSteer(in.Held, in.AttachDir, reg.ReplyID, v.CanSteer)
 	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
 	heldForMarks := in.Held
 	if len(in.Claimed) > 0 {

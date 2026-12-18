@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -61,17 +60,31 @@ type durableTurnProcess interface {
 // A failed submit leaves that same input available to a successor. It runs
 // under admitInput, which orders the commit and submit against release.
 func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, startedAt int64, mail, reports, settleHeld, interactive bool) (bool, error) {
+	_ = settleHeld
+	var mails []string
+	if mail {
+		mails = slices.Clone(c.record().Mail)
+	}
+	return c.admitDurableInput(continuationInput{text: text, mail: mails}, rest, mark, startedAt, reports, interactive)
+}
+
+// Admit the rendered input and retire exactly its captured owners in one
+// transaction. A cut already has a stable request ID before the first attempt.
+func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput, mark uint64, startedAt int64, reports, interactive bool) (bool, error) {
 	release, err := c.r.admitDurableTransition()
 	if err != nil {
 		return false, err
 	}
 	defer release()
-	input := &durableTurnInput{ID: newReportID(), Text: text, Operator: interactive}
+	input := &durableTurnInput{Text: captured.text, Operator: interactive}
+	if captured.journal != nil {
+		input.ID = captured.journal.RequestID
+	} else {
+		input.ID = newReportID()
+	}
 	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
 		var texts []string
-		if mail {
-			texts = append(texts, c.rec.Mail...)
-		}
+		texts = append(texts, captured.mail...)
 		if reports {
 			texts = append(texts, c.rec.Reports...)
 		}
@@ -81,42 +94,38 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	}
 	stage := func(rec *Record) {
 		rec.DurableTurn, rec.DurableInboxClaims = input, nil
-		rec.Queued = rest
+		if c.owned.isPersistent() {
+			// The live owner alone may submit this request. Keep the normal
+			// journal identity for settlement without a replayable command.
+			notice := *input
+			notice.Text = boardSidecarDispatchNotice
+			rec.DurableTurn = &notice
+		}
+		if captured.journal == nil {
+			rec.Queued = rest
+		}
 		rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 		c.setPromptBoundary(rec, startedAt, true)
-		if mail {
-			rec.Mail = nil
-		}
+		rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
+		captured.consume(rec)
 		if reports {
 			rec.Reports = nil
 		}
-		rec.HeldTurn, rec.DurableHeldReportID = nil, ""
-		rec.PendingCompaction = nil
 	}
-	held := c.heldRes
-	continuingCollection := c.continuingCollectionTurn()
-	// Under (2892)=a, child reports opening Turn 2 (reports == true, settleHeld
-	// == false) supersede the held Turn 1 result without publishing an interim
-	// turn done; only compactDurableContinue sets settleHeld to flush a held
-	// turn before a standalone compaction continuation.
-	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && settleHeld &&
-		!c.ownsLiveExec() && !(continuingCollection && c.holdsReport()) &&
-		!c.hasOpenReportChild() && !c.shellHoldsReport() && !c.compactHoldsReport()
-	if publishedHeld {
-		err = c.publishWith(*c.heldRes, true, stage)
-	} else {
-		err = c.commitDurableRecord(stage, func() {
-			c.heldRes, c.holding = nil, false
-		})
+	committed, err := c.commitDurableRecordIf(func() bool {
+		return captured.current(&c.rec)
+	}, stage, func() {
+		c.holding, c.holdingShell = false, false
+		c.trimHeldSenders()
+	})
+	if err == nil && !committed {
+		err = errContinuationChanged
 	}
 	if err != nil {
 		if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
 			_ = hooks.DiscardInput(c.rec.ReplyID, input.ID)
 		}
 		return false, err
-	}
-	if !publishedHeld && held != nil && !continuingCollection {
-		held.collectionMember.noReport()
 	}
 	if reports {
 		c.parkedReports = 0
@@ -128,23 +137,16 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 // the same journal as every other prompt. A cut's continuation supersedes
 // the unfinished result atomically, leaving ordinary inputs queued.
 func (c *conv) compactDurableContinue() bool {
+	if !c.continuationClaimsReady() {
+		return true
+	}
 	c.turnDaemonInternal = true
 	c.compactResume = false
-	if !c.compactCutResume && c.heldRes != nil && c.holdsReport() {
-		c.compactResume = true
-		return false
-	}
 	if err := c.ackInboxClaims(); err != nil {
 		c.durableTurnError("acknowledge queued input", err)
-		return c.retryDurableCutContinuation()
+		return c.retryCutContinuation()
 	}
-	text := strings.TrimSpace(c.compactionContinuationNote()) + "\n\nContinue the work that was pending."
-	if !c.rec.Lead {
-		text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
-	}
-	if c.rec.Lead {
-		text = c.appendAmbient(text, c.rec.WhiteboardOnly)
-	}
+	input := c.continuationInput()
 	start := c.r.opts.Now()
 	c.markIdleCompactionContinuationTurn()
 	var committed bool
@@ -155,7 +157,7 @@ func (c *conv) compactDurableContinue() bool {
 	}()
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
-		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), len(c.rec.Mail) > 0, false, !c.compactCutResume, false)
+		committed, err = c.admitDurableInput(input, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false)
 		return err
 	})
 	if checkout, ok := releasedInput(err); ok {
@@ -171,14 +173,14 @@ func (c *conv) compactDurableContinue() bool {
 		c.acceptPendingCompactionNote() // the committed journal retains the exact rendered input for retry
 		c.compactNote = ""              // delivery is acknowledged by submitDurableTurn, including retries
 		c.compactNoteStatic = ""
-		c.compactResumeInternal = false
+		c.compactInternalTurn, c.compactResumeInternal = false, false
 	}
 	if err != nil {
 		c.durableTurnError("continue after compaction", err)
 		if committed {
 			c.retryDurableTurn()
 		}
-		return committed || c.retryDurableCutContinuation()
+		return committed || c.retryCutContinuation()
 	}
 	// submitDurableTurn already set c.turn; beginTurn would skip this event.
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
@@ -196,7 +198,7 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 	c.turnMark, c.reply = c.rec.TurnMark, ""
 	c.snapshotBoardRevision()
 	c.prepareTurnGen()
-	c.setStatus(func() { c.turn, c.lastErr = true, "" })
+	c.setStatus(func() { c.turn, c.lastErr, c.holding, c.holdingShell = true, "", false, false })
 	c.syncAwake()
 	if err := p.submitTurn(input.ID, input.Text, c.rec.DurableSteers, input.Operator); err != nil {
 		c.setStatus(func() { c.turn = false })
@@ -220,6 +222,9 @@ func (c *conv) resumeDurableTurn() {
 		c.refuseStart(checkoutReleasedRefusal(checkout))
 		return
 	}
+	if c.rec.BoardSidecarActive != nil {
+		c.restoreBoardInputs()
+	}
 	if c.proc == nil {
 		if err := c.startProcess(); err != nil {
 			if errors.Is(err, errDurableStopping) {
@@ -235,7 +240,7 @@ func (c *conv) resumeDurableTurn() {
 		}
 		c.setStatus(func() { c.wakeRefused = false })
 	}
-	if _, ok := c.proc.(durableSteerProcess); ok && c.rec.Lead {
+	if _, ok := c.proc.(durableSteerProcess); ok {
 		// Include any interrupted steering claims in the resumed turn's
 		// durable input, before starting the model loop again.
 		c.steerDurableInbox(nil)

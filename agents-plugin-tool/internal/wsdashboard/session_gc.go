@@ -144,7 +144,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				}
 			}
 			r := runtime[id]
-			if r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.CronUnverified || r.UnreadMail > 0 || r.PendingReports > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
+			if r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.CronUnverified || r.UnreadMail > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
 				continue
 			}
 			if r.Known && !r.Closed && !r.Retired {
@@ -213,7 +213,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 					}
 					stamp(record.CreatedAt)
 					stamp(record.LastActiveAt)
-					if record.HostPID != 0 || record.HolderID != "" || record.TurnOpen || len(record.Mail) > 0 || len(record.Queued) > 0 || len(record.PendingReports) > 0 || len(record.Reports) > 0 || record.HeldTurn != nil || record.QuotaContinuation != nil || record.PendingCompaction != nil || record.DurableTurn != nil {
+					if record.HostPID != 0 || record.HolderID != "" || record.TurnOpen || record.Alive || record.Holding || record.UnreadMail > 0 || len(record.Mail) > 0 || len(record.Queued) > 0 || len(record.PendingReports) > 0 || len(record.Reports) > 0 || record.HeldTurn != nil || record.QuotaContinuation != nil || record.PendingCompaction != nil || record.DurableTurn != nil {
 						return
 					}
 					stamp(record.ClosedAt)
@@ -290,6 +290,25 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				check(records, durable)
 			}
 		}
+		// Never delete a member of a closed lead group unless the whole group
+		// passes the shared child proof and no pending expiry claim exists.
+		for id := range allowed {
+			if d.archive.childKVGroupBlocked(ctx, id, rows[id], now, retention) {
+				delete(allowed, id)
+			}
+		}
+		if marked, err := d.meta.ExpiryMarked(ctx, survivors); err != nil {
+			return nil, err
+		} else {
+			for id := range marked {
+				// A surviving child-group claim may release its key only under the
+				// shared proven post-quarantine proof; catalog and mark remain for
+				// the coordinated expiry pass to release once the key is gone.
+				if !d.archive.childKVGroupMarkedAllowed(ctx, id, rows[id], now, retention) {
+					delete(allowed, id)
+				}
+			}
+		}
 		ok, err = ready(ctx)
 		if err != nil || !ok {
 			return nil, err
@@ -318,6 +337,9 @@ type sessionGCRecord struct {
 	MiniOwnerReplyID  string            `json:"mini_owner_reply_id"`
 	HostPID           int               `json:"host_pid"`
 	TurnOpen          bool              `json:"turn_open"`
+	Alive             bool              `json:"alive"`
+	Holding           bool              `json:"holding"`
+	UnreadMail        int               `json:"unread_mail"`
 	Mail              []json.RawMessage `json:"mail"`
 	Queued            []json.RawMessage `json:"queued"`
 	PendingReports    []json.RawMessage `json:"pending_reports"`

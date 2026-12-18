@@ -57,7 +57,13 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	if !wsdashboard.ValidReplyID(id) {
 		return State{}, errUnknown
 	}
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		return State{}, err
+	}
 	if _, err := r.promoteUnknown(id); err != nil {
+		return State{}, err
+	}
+	if err := r.retiredByMoveError(id, nil); err != nil {
 		return State{}, err
 	}
 	if r.opts.LeadKeys == nil || r.opts.Holders == nil {
@@ -72,6 +78,9 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	row, err := wsdashboard.ReadRegistration(r.opts.Dir, id)
 	if err != nil {
 		return State{}, errUnknown
+	}
+	if err := retiredByMoveRegistrationError(row); err != nil {
+		return State{}, err
 	}
 	if row.Harness == BackendPi {
 		return State{}, errPiRetired
@@ -148,6 +157,12 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	if row, err = wsdashboard.ReadRegistration(r.opts.Dir, id); err != nil {
 		return State{}, errUnknown
 	}
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		return State{}, err
+	}
+	if err := retiredByMoveRegistrationError(row); err != nil {
+		return State{}, err
+	}
 	if row.Hosted {
 		return State{}, conflict("the dashboard hosts this session already")
 	}
@@ -177,6 +192,11 @@ func (r *Runner) TakeOver(id string) (State, error) {
 		}
 	} else {
 		old, oldErr = readRecord(dir)
+	}
+	if oldErr == nil {
+		if err := r.retiredByMoveError(id, &old); err != nil {
+			return State{}, err
+		}
 	}
 	if oldErr == nil && old.Lead && old.WSKey == ls.Key && old.Backend == rp.Definition.Backend {
 		// A session the daemon hosted before: its settings, what it still
@@ -261,6 +281,7 @@ func (c *conv) handOff() error {
 	now := c.r.opts.Now()
 	reg := registration(c.record(), now)
 	reg.Hosted, reg.HostPID, reg.HostStopped = false, 0, false
+	reg.SharedHolderID = ""
 	reg.EndedAt = now.UTC().Format(time.RFC3339)
 	err := wsdashboard.WriteRegistration(c.r.opts.Dir, reg)
 	unlock()
@@ -289,6 +310,9 @@ func (r *Runner) ReopenHidden(id string, hidden bool) (State, error) {
 
 // Retained name check: retained Pi records and handoff requests (TestRetiredPiHoldersKeepRunning).
 func (r *Runner) reopen(id string, hidden bool) (State, error) {
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		return State{}, err
+	}
 	if _, err := r.promoteUnknown(id); err != nil {
 		return State{}, err
 	}
@@ -296,6 +320,13 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	_, open := r.convs[id]
 	r.mu.Unlock()
 	rec, closed := r.loadClosedRecord(id)
+	if closed {
+		if err := r.retiredByMoveError(id, &rec); err != nil {
+			return State{}, err
+		}
+	} else if err := r.retiredByMoveError(id, nil); err != nil {
+		return State{}, err
+	}
 	switch {
 	case open:
 		return State{}, conflict("the session is open")
@@ -325,15 +356,23 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		unlock()
+		return State{}, err
+	}
 	if rowForeign(r.opts.Dir, id) {
 		unlock()
 		return State{}, conflict("the session runs in a terminal now. Use Take over on its rail row after the terminal session exits")
 	}
 	// Reload the closed payload after taking LockRegistration so a concurrent
-	// SweepClosedNativeDiscards stamp/deletion is observed before removing the
-	// closed index entry and persisting the reopened record.
+	// SweepClosedNativeDiscards stamp/deletion or Move retirement is observed
+	// before removing the closed index entry and persisting the reopened record.
 	freshRec, ok := r.loadClosedRecord(id)
 	if !ok {
+		if err := r.retiredByMoveError(id, nil); err != nil {
+			unlock()
+			return State{}, err
+		}
 		r.mu.Lock()
 		_, openNow := r.convs[id]
 		_, still := r.closedIndex[id]
@@ -345,6 +384,10 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 		return State{}, errUnknown
 	}
 	rec = freshRec
+	if err := r.retiredByMoveError(id, &rec); err != nil {
+		unlock()
+		return State{}, err
+	}
 	switch {
 	case !rec.Lead:
 		unlock()

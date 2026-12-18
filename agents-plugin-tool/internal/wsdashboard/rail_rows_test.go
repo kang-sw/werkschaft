@@ -56,9 +56,10 @@ func TestRailRowsDiff(t *testing.T) {
 	}
 }
 
-func startStoredRailFixture(t *testing.T) *pageFixture {
+func startStoredRailFixture(t *testing.T, options ...func(*DaemonOptions)) *pageFixture {
 	t.Helper()
-	f := startPageFixture(t, withWorkspaces(t))
+	opts := append([]func(*DaemonOptions){withWorkspaces(t)}, options...)
+	f := startPageFixture(t, opts...)
 	if _, err := f.d.workspaces.add(f.project, false); err != nil {
 		t.Fatal(err)
 	}

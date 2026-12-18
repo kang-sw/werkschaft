@@ -4,6 +4,7 @@ import { mount, applyWeatherState } from '../gallery-scenery.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { createGroundRegistry, defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, dampAngle, DEG } from './math-utils.ts';
+import type { InitTasks } from './init-tasks.ts';
 import type { SkyCameraState, EnvironmentState, GroundAdapter, SceneryInitStats } from './types.ts';
 function fakeGL() {
   const enums = new Map<string, number>();
@@ -600,6 +601,145 @@ test('custom synchronous-only registries remain usable in async mounts', async (
   h.setActive(true); await queue.drain(() => h.isReady());
   assert.equal(ready, 1); assert.equal(f.pending.size, 1); assert.equal(f.draws, 0);
   h.dispose(); assert.equal(f.disposed, 1);
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('late async ground adapter arriving after disposal or context loss is released once without callbacks or touching released GL', async () => {
+  for (const mode of ['dispose', 'lost', 'restored'] as const) {
+    const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    let glCalls = 0;
+    const gl = new Proxy(measured.gl, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          glCalls++;
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    const started: ReturnType<typeof deferred<void>>[] = [];
+    const results: ReturnType<typeof deferred<GroundAdapter>>[] = [];
+    const makeAdapter = (onDispose: () => void): GroundAdapter => ({
+      id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+      setQuality() {}, getGrassCount: () => 0,
+      render() { return { drawCalls: 0, grassInstances: 0 }; },
+      dispose: onDispose,
+    });
+    let lateDisposed = 0, restoredDisposed = 0, ready = 0, restored = 0;
+    const events: string[] = [];
+    const registry = {
+      ...f.options.registry,
+      createAsync(_id: string, _gl: WebGL2RenderingContext, tasks: InitTasks) {
+        const start = deferred(), result = deferred<GroundAdapter>();
+        started.push(start); results.push(result);
+        start.resolve();
+        return result.promise.then(adapter => {
+          tasks.onStage?.({ name: 'initialization finalize', ms: 1 });
+          return adapter;
+        });
+      },
+    };
+    const h = mount({
+      ...f.options, registry, glFactory: () => gl, asyncInit: true, externalPresentation: true,
+      yieldTask: queue.yieldTask,
+      onInitStage: name => { events.push(name); measured.onInitStage(name); },
+      onReady: () => ready++,
+      onContextRestored: () => restored++,
+    });
+    h.setPresentation({ visible: true, width: 320, height: 180 });
+    await queue.drain(() => started.length === 1);
+    await started[0]!.promise;
+    const lateAdapter = makeAdapter(() => lateDisposed++);
+    if (mode === 'dispose') h.dispose();
+    else f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    assert.equal(measured.live.size, 0);
+    const callsAfterAbort = glCalls;
+    if (mode === 'restored') {
+      f.canvas.dispatchEvent(new Event('webglcontextrestored'));
+      await queue.drain(() => started.length === 2);
+      await started[1]!.promise;
+      results[1]!.resolve(makeAdapter(() => restoredDisposed++));
+      await queue.drain(() => h.isReady());
+    }
+    const callsBeforeLate = glCalls;
+    const stagesBeforeLate = events.length;
+    results[0]!.resolve(lateAdapter);
+    await results[0]!.promise;
+    await queue.microtasks();
+    assert.equal(lateDisposed, 1);
+    assert.equal(events.length, stagesBeforeLate);
+    assert.deepEqual(f.reasons, []);
+    if (mode === 'restored') {
+      assert.equal(glCalls, callsBeforeLate);
+      assert.equal(h.isReady(), true); assert.equal(ready, 1); assert.equal(restored, 1);
+      assert.equal(restoredDisposed, 0);
+      h.dispose();
+      assert.equal(restoredDisposed, 1);
+    } else {
+      assert.equal(glCalls, callsAfterAbort);
+      assert.equal(h.isReady(), false); assert.equal(ready, 0); assert.equal(restored, 0);
+      assert.equal(f.pending.size, 0);
+      h.dispose();
+    }
+    assert.equal(lateDisposed, 1);
+    assert.equal(measured.live.size, 0);
+  }
+});
+
+test('synchronously released ground adapters are not double-disposed on callback or mid-preview abort', async () => {
+  for (const when of ['finalize-callback', 'post-ground-preview'] as const) {
+    const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    let groundDisposed = 0, ready = 0, groundEntered = false;
+    const ground: GroundAdapter = {
+      id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+      setQuality() {}, getGrassCount: () => 0,
+      render() { return { drawCalls: 0, grassInstances: 0 }; },
+      dispose() { groundDisposed++; },
+    };
+    const registry = {
+      ...f.options.registry,
+      async createAsync(_id: string, _gl: WebGL2RenderingContext, tasks: InitTasks) {
+        groundEntered = true;
+        tasks.onStage?.({ name: 'initialization finalize', ms: 1 });
+        return ground;
+      },
+    };
+    const groundFinalized = deferred<void>();
+    const h = mount({
+      ...f.options, registry, glFactory: () => measured.gl, asyncInit: true, externalPresentation: true,
+      yieldTask: queue.yieldTask,
+      onInitStage(name) {
+        measured.onInitStage(name);
+        if (groundEntered && name === 'initialization finalize') {
+          if (when === 'finalize-callback') h.dispose();
+          else { h.setActive(false); groundFinalized.resolve(); }
+        }
+      },
+      onReady: () => ready++,
+    });
+    h.setPresentation({ visible: true, width: 320, height: 180 });
+    if (when === 'finalize-callback') {
+      await queue.drain(() => groundDisposed > 0);
+    } else {
+      await queue.drain(() => groundEntered);
+      await groundFinalized.promise;
+      await queue.flushPending();
+      h.dispose();
+    }
+    await queue.flushPending();
+    assert.equal(groundDisposed, 1);
+    assert.equal(measured.live.size, 0);
+    assert.equal(h.isReady(), false);
+    assert.equal(ready, 0);
+    assert.deepEqual(f.reasons, []);
+    assert.equal(f.pending.size, 0);
+  }
 });
 
 test('a resource-builder exception cleans allocations made before the builder returns', async () => {

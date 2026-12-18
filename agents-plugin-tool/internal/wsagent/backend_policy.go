@@ -298,6 +298,21 @@ type ConnectionPolicy struct {
 // on the registered instance. A backend that does not implement one takes the
 // common default named at its use.
 
+// compactCutAttributor distinguishes a daemon cut from a provider failure.
+// Its workers keep the task open across an attributed cut and validate the
+// restored request again when replay or a recovery probe finishes.
+type compactCutAttributor interface {
+	ownsCompactAbort(diagnostic string, observed, replay bool) bool
+}
+
+func (c *conv) compactCutAttributor() compactCutAttributor {
+	if c.r == nil {
+		return nil
+	}
+	a, _ := c.r.opts.Backends[c.rec.Backend].Backend.(compactCutAttributor)
+	return a
+}
+
 // terminalSession is implemented by a backend whose hosted lead a terminal can
 // take over (handoff.go). Without it TakeOver and HandOff are refused.
 // Note: explicit terminal handoff (terminalResume) is deprecated; new
@@ -357,6 +372,21 @@ type accountSlotContinuity interface {
 	slotAuthPreflight(configDir string) error
 	migrateSlotSession(srcConfigDir, dstConfigDir, sessionID string) error
 	isSlot2aTurnRejection(err error) bool
+}
+
+// strictSlotAdmitter opts a backend into credential checks before explicit
+// switches and named launches. Ordinary implicit default launches remain
+// CLI-managed. An auth checker alone does not imply this admission policy.
+type strictSlotAdmitter interface {
+	strictSlotAdmission() bool
+}
+
+func (r *Runner) strictSlotAdmission(backend string) bool {
+	if r == nil {
+		return false
+	}
+	a, ok := r.opts.Backends[backend].Backend.(strictSlotAdmitter)
+	return ok && a.strictSlotAdmission()
 }
 
 // accountSlotAuthChecker is implemented by a backend whose target account slot
@@ -477,6 +507,34 @@ func EffectiveLeadCompactionMode(harness, raw string, registries ...map[string]B
 		return wsconfig.CompactionModeWS
 	}
 	return wsconfig.CompactionDefaults[wsconfig.ItemCompactionLeadMode]
+}
+
+// BackendLaunchCompactionPolicy reports whether harness's backend descriptor
+// negotiates its hosted compaction owner with the process at launch.
+func BackendLaunchCompactionPolicy(harness string, registries ...map[string]BackendRegistration) bool {
+	for _, regs := range registries {
+		if reg, ok := regs[harness]; ok {
+			return reg.LaunchCompactionPolicy
+		}
+	}
+	if reg, ok := BuiltinBackendRegistrations()[harness]; ok {
+		return reg.LaunchCompactionPolicy
+	}
+	return false
+}
+
+// SharedSummaryCatalog reports whether harness's summary windows are keyed by
+// the public OpenRouter model catalogue.
+func SharedSummaryCatalog(harness string, registries ...map[string]BackendRegistration) bool {
+	for _, regs := range registries {
+		if reg, ok := regs[harness]; ok {
+			return reg.SharedSummaryCatalog
+		}
+	}
+	if reg, ok := BuiltinBackendRegistrations()[harness]; ok {
+		return reg.SharedSummaryCatalog
+	}
+	return false
 }
 
 // terminalSessionOf is the registered backend's terminal support, nil when it
@@ -615,13 +673,22 @@ func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLe
 	return grantNativeDaemonOnly(rec.Backend)
 }
 
-// removesNativeToolsAtLaunch distinguishes launch removal from prompt-level
-// refusal and backends that have no native tools. Minimal registrations retain
-// the built-in adapter's capability, independent of the parent's cutover state.
-func (r *Runner) removesNativeToolsAtLaunch(backend string) bool {
+// isolatedLaunchSupport requires a backend with no native tools or verified
+// removal at launch. Refusing permission prompts cannot prevent commands
+// allowed by user rules. Minimal registrations inherit the built-in capability.
+func (r *Runner) isolatedLaunchSupport(backend string) *ExecCutoverSupport {
 	support := r.opts.Backends[backend].ExecCutover
 	if support == nil {
 		support = builtinRegistration(backend).ExecCutover
 	}
-	return support != nil && !support.NoNativeTools && len(support.RejectTools) == 0
+	if support == nil || len(support.RejectTools) != 0 {
+		return nil
+	}
+	return support
+}
+
+// removesNativeToolsAtLaunch excludes backends that have no tools to remove.
+func (r *Runner) removesNativeToolsAtLaunch(backend string) bool {
+	support := r.isolatedLaunchSupport(backend)
+	return support != nil && !support.NoNativeTools
 }

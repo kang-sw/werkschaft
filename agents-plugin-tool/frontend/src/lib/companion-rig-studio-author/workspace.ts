@@ -121,7 +121,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
   });
   let studioReplyId = "", sessionGeneration = 0;
-  const { agentControls, frame, interruptButton, stopButton, closeButton } = mountStudioAgentView({
+  const { agentControls, frame, interruptHold, stopButton, closeButton } = mountStudioAgentView({
     editable, canHydrate: () => state.boot.agents !== false,
     closed: () => { studioReplyId = ""; }, showError,
   });
@@ -369,7 +369,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   const clearContext = reporter.clear;
   let boundPack = "";
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", event => {
+    if (event.persisted) interruptHold?.cancel();
+    else interruptHold?.destroy();
     if (boundPack) clearContext(boundPack);
     events?.close(); events = undefined;
     agentControls.resetCloseArm();
@@ -685,7 +687,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
   });
 
-  interruptButton?.addEventListener("click", () => { void agentControls.action("interrupt"); });
   stopButton?.addEventListener("click", () => { void agentControls.action("stop"); });
   closeButton?.addEventListener("click", () => { void agentControls.action("close"); });
   closeButton?.addEventListener("blur", () => agentControls.resetCloseArm());
@@ -693,7 +694,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (boundPack && editable() && !restartButton.disabled) void startSession(boundPack, packGeneration);
   });
 
-  mountStudioChatPane();
+  mountStudioChatPane(document, undefined, () => interruptHold?.cancel());
   const wave2 = mountStudioWave2(S, { seek, ...selectionSync, simulatorActive: mixerDriver.active,
     getSelection: selectionController.get, getPreviewAsset: authoring.getPreviewAsset,
     getLockedKeyframesSummary: authoring.getLockedKeyframesSummary });

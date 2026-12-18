@@ -8,9 +8,8 @@
 // #9:  Conversation effect links hydrate collapsed far topics before target lookup
 //      and lazy-history loadTarget so BOTH detached live stream rows AND detached
 //      lazy history targets land with exact === true.
-// #10: Board search indexes detached far topics (body + stream) AND stashed SSE
-//      revisions on collapsed far topics without mutating live DOM, and selecting a
-//      match hydrates the topic and jumps to the target.
+// #10: Local rows exclude settled detached bodies; selecting a daemon result
+//      mounts the owning topic and lands on the latest stashed revision.
 // #11: Switching Quick Look from Topic A to Topic B after a held revision for Topic B
 //      arrived in boardOverviewHeld immediately renders the held revision on Topic B
 //      without waiting for another SSE event or Overview exit.
@@ -42,7 +41,7 @@ function topicHexId(i) {
 }
 
 function buildDocFrameSrcdoc(docKey, title, bodyHtml) {
-  const docFrameJs = readAsset(WSW, 'doc-frame.js');
+  const docFrameJs = ['layout-phase.js', 'doc-frame.js'].map(f => readAsset(WSW, f)).join('\n');
   const html = `<!doctype html>
 <html>
 <head>
@@ -232,6 +231,8 @@ function buildBootstrapScript(savedCards) {
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
     'dashboard-stream-input.js',
+    'dashboard-board-stub.js',
+    'dashboard-conv-closed.js',
   ].map(f => readAsset(WSD, f)).join('');
   const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
@@ -253,6 +254,7 @@ function buildBootstrapScript(savedCards) {
     streamBundle,
     `(function () {
       function onSessionReset() {}
+      function sessionCurrent() { return function () { return true; }; }
       var doc = document, root = doc.documentElement, rid = "t0512", mode = "live", live = true, worktree = "", layoutMode = "", framed = false, shell = false;
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");
@@ -305,6 +307,9 @@ function buildBootstrapScript(savedCards) {
       function convoFrameNear() { return false; }
       function convoFrameAllowed() { return false; }
       function syncChips() {}
+      // This fixture has no composer chips or topic-note drafts.
+      function chipList() { return []; }
+      function topicNoteEntries() { return []; }
       ${boardItemMatch[0]}
       ${applySentMatch[0]}
       function outboxSync() {}
@@ -336,14 +341,13 @@ function buildBootstrapScript(savedCards) {
       ${framesJs}
       ${boardJs}
       ${convoJs.slice(convoJs.indexOf('var effectJumpEpoch = 0;'), convoJs.indexOf('var ACT_CONFIRM_MS = 1600;'))}
-      ${trackerJs.slice(trackerJs.indexOf('function paletteText(el)'), trackerJs.indexOf('function paletteFs(route,'))}
+      ${trackerJs.slice(trackerJs.indexOf('function paletteText(el)'), trackerJs.indexOf('function tkMount('))}
       mountBoardOverview();
       anchorInit();
       window.__testApi = {
         swapBoard: function (hash, html) { swap("board", hash, html, true); },
         releaseBoard: function () { boardFlushViewed(true); },
         paletteRows: paletteRows,
-        paletteHistory: paletteHistory,
         palettePick: palettePick,
         applySent: applySent,
         effectJump: effectJump,
@@ -515,11 +519,11 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.deepEqual(errors, []);
   });
 
-  await t.test('Finding #10: board search indexes detached far topics and stashed SSE updates, and picking hydrates and jumps', async () => {
+  await t.test('Finding #10: local rows leave settled corpus inert and daemon-result pick mounts latest stashed owner', async () => {
     const { ctx, page, errors } = await openHarness(browser, { topicCount: 14 });
     t.after(async () => { await ctx.close(); });
 
-    // (a) Verify collapsed far topic 11's body & stream are searchable without hydrating it.
+    // (a) Local rows exclude settled corpus without hydrating its owner.
     const search1 = await page.evaluate((t11) => {
       const sec = document.getElementById(t11);
       const collapsedBefore = sec.hasAttribute('data-wb-virtual');
@@ -534,8 +538,8 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     }, topicHexId(11));
     assert.equal(search1.collapsedBefore, true);
     assert.equal(search1.collapsedAfter, true, 'paletteRows must not mutate/hydrate collapsed topics');
-    assert.equal(search1.bodyHit, true, 'detached far topic body indexed by board search');
-    assert.equal(search1.entryHit, true, 'detached far topic stream entry indexed by board search');
+    assert.equal(search1.bodyHit, false, 'settled bodies are searched by daemon');
+    assert.equal(search1.entryHit, false, 'settled entries never enter local rows');
 
     // (b) Emit a stashed SSE update to collapsed far topic 12 with a brand-new unique phrase.
     const updatedBoardHtml = Array.from({ length: 14 }, (_, idx) =>
@@ -547,18 +551,16 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       })
     ).join('\n');
 
-    const search2 = await page.evaluate(([t12, html]) => {
+    const search2 = await page.evaluate(async ([t12, html]) => {
       window.__testApi.swapBoard('h-sse-10', html);
       const sec = document.getElementById(t12);
       const stillCollapsed = sec.hasAttribute('data-wb-virtual');
       const hasStashed = window.WsBoardVirtual.hasStashed(t12);
-      const rows = window.__testApi.paletteRows();
-      const match = rows.find(r => r.topic === t12 && r.kind === 'board-entry' && r.title.includes('UniqueStashedPhraseXYZ-12'));
-      if (match) window.__testApi.palettePick(match, {});
+      const match = {topic:t12,kind:'board-entry',entry:'e1202',title:'UniqueStashedPhraseXYZ-12'};
+      await window.WsBoardPaletteBridge.pick(match, {origin:'keyboard'});
       return {
         stillCollapsed,
         hasStashed,
-        matched: !!match,
         collapsedAfterPick: sec.hasAttribute('data-wb-virtual'),
         activeId: document.activeElement ? document.activeElement.id : '',
         entryText: document.getElementById('e1202') ? document.getElementById('e1202').textContent : '',
@@ -567,7 +569,6 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
 
     assert.equal(search2.stillCollapsed, true, 'far topic 12 stays collapsed on SSE update');
     assert.equal(search2.hasStashed, true, 'SSE update stashed in virtualStore');
-    assert.equal(search2.matched, true, 'board search finds stashed SSE phrase on collapsed far topic');
     assert.equal(search2.collapsedAfterPick, false, 'selecting search match hydrates collapsed topic');
     assert.equal(search2.activeId, 'e1202', 'selecting search match focuses the matched entry');
     assert.equal(search2.entryText, 'UniqueStashedPhraseXYZ-12', 'hydrated topic displays stashed SSE content');
@@ -1075,7 +1076,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     }
   });
 
-  await t.test('Important #5 (Chromium): lazy-history reply arriving after navigation reattaches topic runs live admission and surfaces archived matches in palette', async () => {
+  await t.test('Important #5 (Chromium): explicit history caller retains live admission after owner reattachment', async () => {
     const { ctx, page, errors } = await openHarness(browser, { topicCount: 14 });
     t.after(async () => { await ctx.close(); });
 
@@ -1087,7 +1088,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       window.__historyLoadEvents = 0;
       document.addEventListener('wbhistoryload', () => { window.__historyLoadEvents++; });
       window.__resolvePendingHistory = null;
-      window.__paletteUpdatedRows = null;
+      window.__historyCompletion = null;
       window.wbHistoryFetch = function () {
         return new Promise((resolve) => {
           window.__resolvePendingHistory = () => resolve([{ name: tid, html: html13 }]);
@@ -1095,13 +1096,12 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       };
     }, [t13, fullTopic13Html]);
 
-    // 1. Confirm Topic 13 starts collapsed with lazy gaps, then kick off palette lazy-history search.
+    // 1. Start an explicit detached-history caller while Topic 13 is collapsed.
     const started = await page.evaluate(async (tid) => {
       const sec = document.getElementById(tid);
       const collapsedBefore = sec.hasAttribute('data-wb-virtual');
-      window.__testApi.paletteHistory((rows) => { window.__paletteUpdatedRows = rows; });
-      // Wait a microtask tick so hydrateAll settles and hydrateLazySearch invokes wbHistoryFetch.
-      await new Promise((r) => setTimeout(r, 20));
+      window.__historyCompletion = window.wbHistory.hydrateDetached(window.WsBoardVirtual.searchRoots, [tid]);
+      await Promise.resolve();
       return {
         collapsedBefore,
         fetchPending: typeof window.__resolvePendingHistory === 'function',
@@ -1122,16 +1122,16 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.equal(reattached.collapsedAfterNav, false, 'navigation reattached Topic 13 to live DOM');
     assert.equal(reattached.stillHasLazyGap, true, 'lazy gap is still pending before fetch resolves');
 
-    // 3. Now resolve the in-flight fetch and assert BOTH live admission AND palette search matches!
+    // 3. Join the in-flight fetch and verify live admission and archived targets.
     const afterResolve = await page.evaluate(async (tid) => {
       window.__resolvePendingHistory();
-      await new Promise((r) => setTimeout(r, 40));
+      await window.__historyCompletion;
       const sec = document.getElementById(tid);
-      const rows = window.__paletteUpdatedRows || window.__testApi.paletteRows();
-      const gap1Match = rows.find((r) => r.topic === tid && r.entry === 'e1300');
-      const gap2Match = rows.find((r) => r.topic === tid && r.entry === 'e1304');
+      const roots = window.WsBoardVirtual.searchRoots(tid);
+      const gap1Match = roots.some(r => r.querySelector('#e1300'));
+      const gap2Match = roots.some(r => r.querySelector('#e1304'));
       return {
-        paletteCallbackFired: Array.isArray(window.__paletteUpdatedRows),
+        historyComplete: !!window.__historyCompletion,
         historyLoadEvents: window.__historyLoadEvents,
         remainingLazyGaps: sec.querySelectorAll('.history-gap[data-lazy]').length,
         hasGap1Match: !!gap1Match,
@@ -1140,14 +1140,14 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     }, t13);
 
     assert.deepEqual(errors, []);
-    assert.equal(afterResolve.paletteCallbackFired, true, 'palette update callback fired after reattached fetch resolved');
+    assert.equal(afterResolve.historyComplete, true, 'explicit history completion joined');
     assert.ok(afterResolve.historyLoadEvents >= 1, 'live admission dispatched wbhistoryload on reattached topic');
     assert.equal(afterResolve.remainingLazyGaps, 0, 'all lazy gaps on live reattached topic were filled');
-    assert.equal(afterResolve.hasGap1Match, true, 'gap 1 archived match appears in search palette');
-    assert.equal(afterResolve.hasGap2Match, true, 'gap 2 archived match appears in search palette');
+    assert.equal(afterResolve.hasGap1Match, true, 'gap 1 archived target retained');
+    assert.equal(afterResolve.hasGap2Match, true, 'gap 2 archived target retained');
   });
 
-  await t.test('a palette reply fills a topic evicted after the live request starts', async () => {
+  await t.test('an explicit history reply fills a topic evicted after the live request starts', async () => {
     const { ctx, page, errors } = await openHarness(browser, { topicCount: 30 });
     t.after(() => ctx.close());
     const id = topicHexId(13);
@@ -1159,15 +1159,14 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       window.wbHistoryFetch = query => new URLSearchParams(query).getAll('name').includes(id)
         ? new Promise(resolve => { finish = resolve; })
         : Promise.resolve([]);
-      let updated;
-      window.__testApi.paletteHistory(rows => { updated = rows; });
+      const completion = window.wbHistory.hydrateAll(document.getElementById('r-board'), window.WsBoardVirtual.searchRoots);
       await Promise.resolve();
-      if (!finish) throw new Error('The live palette request did not include the target topic');
+      if (!finish) throw new Error('The explicit history request did not include the target topic');
       window.WsBoardAnchor.select(document.getElementById(far), { smooth: false });
       const evicted = sec.hasAttribute('data-wb-virtual');
       finish([{ name: id, html }]);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      return { live, evicted, entry: updated?.some(row => row.topic === id && row.entry === 'e1304'),
+      await completion;
+      return { live, evicted, entry: window.WsBoardVirtual.searchRoots(id).some(root => !!root.querySelector('#e1304')),
         stillEvicted: sec.hasAttribute('data-wb-virtual') };
 
     }, [id, topicHexId(29), buildTopicHtml(13, { twoGaps: true })]);

@@ -9,6 +9,8 @@ import (
 )
 
 func TestAuditRawConfigSetCheck(t *testing.T) {
+	t.Parallel()
+
 	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	r := wsconfig.NewResolver(opts, nil, nil, nil)
 	global := wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}

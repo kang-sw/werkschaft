@@ -9,7 +9,7 @@ import (
 
 // TestChatStreamQuestionCardsUnit exercises the chat-stream question capsule
 // hydration and status-resolution functions from dashboard.js under Node so
-// default `go test ./internal/wsdashboard/...` always verifies precedence,
+// `go test -tags browser ./internal/wsdashboard/...` verifies precedence,
 // virtualization lookup, memo flattening, hold delegation, and fallback.
 func TestChatStreamQuestionCardsUnit(t *testing.T) {
 	if testing.Short() {
@@ -21,6 +21,8 @@ func TestChatStreamQuestionCardsUnit(t *testing.T) {
 		"wbUpdateItemID",
 		"wbUpdateFlattenMemo",
 		"wbUpdateIsHeld",
+		"wbUpdateGroupHeld",
+		"wbUpdateHeld",
 		"wbUpdateClassFromEl",
 		"wbUpdateTitleFromEl",
 		"wbUpdateSettledSummary",

@@ -21,7 +21,7 @@ function streamFunction(c, name) {
   vm.runInContext(match[0], c);
 }
 function row(id, attrs = "", inner = "", label = id, cls = "") {
-  return `<div class="rs ${cls}" data-rid="${id}" ${attrs}><a class="rl"><span class="rid">${label}</span></a>${inner}<template class="shp-source">hover</template></div>`;
+  return `<div class="rs ${cls}" data-rid="${id}" ${attrs}><a class="rl"><span class="rid">${label}</span></a><button class="drren" data-label="${label}"></button>${inner}<template class="shp-source">hover</template></div>`;
 }
 const wrap = rows => `<section data-full-rail="1">${rows}</section>`;
 function parse(doc, html) { const box = doc.createElement("div"); box.innerHTML = html; return box; }

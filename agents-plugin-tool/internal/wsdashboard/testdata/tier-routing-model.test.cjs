@@ -354,3 +354,71 @@ test('dest focus excludes unrelated size-exception branches from other destinati
   assert.ok(!callerLit.ids['n:reviewer'], 'caller pin must not light large role routed to lead');
   assert.ok(!callerLit.ids['n:critique'], 'caller pin must not light lead-only critique group');
 });
+
+function pinView() {
+  const pin = { name: 'ws-pin-one', harness: 'custom', model: 'model-a', effort: 'high' };
+  return { nodes: [node('a', [edge(pin.name, 'bundle')], { routes: [{ bundle: pin.name, harness: 'custom', model: 'model-a', hops: [{ from: 'a:*', to: pin.name, via: 'bundle' }] }] })], bundles: [pin], bare: [{ size: 'small', pointer: pin.name, effective: pin.name, route: { bundle: pin.name, harness: 'custom' } }], harnesses: [] };
+}
+
+test('annotated pins use harness terminals, usage and trace without becoming bundle choices', () => {
+  sandbox.window.WsTierPins = require('../../../frontend/src/tier-pins.ts');
+  try {
+    const v = M.annotate(pinView()), e = v.nodes[0].edges[0], r = v.nodes[0].routes[0];
+    assert.equal(M.edgeTargetId(e), 'h:custom');
+    assert.equal(M.destOfRoute(r), 'other');
+    assert.equal(M.destOfEdge(v, v.nodes[0], e), 'other');
+    assert.equal(M.edgeClass(v.nodes[0], e), 'user');
+    assert.equal(M.edgeClass(v.nodes[0], { ...e, selector: 'small' }), 'exc');
+    assert.equal(M.termId(r), 'h:custom');
+    assert.ok(M.layout(v).terms.includes('h:custom'));
+    assert.ok(!M.layout(v).terms.includes('b:ws-pin-one'));
+    assert.equal(M.usage(v).harness.custom.total, 2);
+    assert.deepEqual(plain(M.visibleBundles(v.bundles)), []);
+    assert.ok(!M.destFamilies(v).some(x => x.key === 'bundle'));
+    const lit = M.litFor(v, { type: 'node', name: 'a' });
+    assert.equal(lit.ids['h:custom'], true);
+    assert.equal(lit.ids['b:ws-pin-one'], undefined);
+    assert.equal(M.findBundle(v, 'ws-pin-one').model, 'model-a');
+    assert.equal(M.decode('ws-pin-one', v).kind, 'bundle');
+  } finally { delete sandbox.window.WsTierPins; }
+});
+
+test('without the pin module bundles remain ordinary and unmodified', () => {
+  const v = pinView();
+  assert.equal(M.annotate(v), v);
+  assert.equal(M.visibleBundles(v.bundles).length, 1);
+  assert.ok(M.layout(v).terms.includes('b:ws-pin-one'));
+  assert.equal(M.edgeTargetId(v.nodes[0].edges[0]), 'b:ws-pin-one');
+});
+
+test('pin displays filter palette, matrix and bare options while retaining a readable saved pointer', async () => {
+  const { mountEditor } = require('./tier-routing-ui-harness.cjs');
+  const bundles = { 'ws-pin-one': { harness: 'codex', model: 'model-a', effort: 'high' }, ordinary: { harness: 'claude', model: 'model-b' }, 'ws-pin-multi': { slots: { small: { harness: 'codex', model: 'model-c' } } } };
+  const { card, win, doc, state } = await mountEditor({ storedGlobal: { bundles, nodes: { a: { '*': 'ws-pin-one' } } } });
+  assert.equal(card.querySelector('[data-id="b:ws-pin-one"]'), null);
+  assert.ok(card.querySelector('[data-id="b:ordinary"]'));
+  assert.ok(card.querySelector('[data-id="b:ws-pin-multi"]'));
+  const matrix = card.querySelector('[data-bundle-matrix="global"]');
+  assert.equal(matrix.querySelector('.bm-count').textContent, '2');
+  assert.equal(matrix.querySelector('[data-bundle-row="ws-pin-one"]'), null);
+  const G = win.WsTierGraph, label = 'codex · model-a · high';
+  const route = state.view.nodes.find(n => n.name === 'a').routes[0];
+  const text = G.routeChips(route).textContent;
+  assert.ok(text.includes(label));
+  assert.ok(!text.includes('ws-pin-one'));
+  assert.equal(text.split('model-a').length - 1, 1);
+  assert.equal(G.text('missing.key', 'Fallback {0}', 'value'), 'Fallback value');
+  const host = { S: state, editable: false, root: card };
+  const select = doc.createElement('select');
+  G.bareOptions(host, select, 'small');
+  assert.ok(!Array.from(select.options).some(o => o.value === 'ws-pin-one'));
+  state.view.bare = [{ size: 'small', pointer: 'ws-pin-one', effective: 'ws-pin-one', pin: route.pin, route }];
+  const bare = G.bareCard(host), saved = Array.from(bare.querySelector('select').options).find(o => o.value === 'ws-pin-one');
+  assert.equal(saved.textContent, label);
+  delete win.WsTierPins;
+  const fallback = doc.createElement('select');
+  G.bareOptions(host, fallback, 'small');
+  assert.ok(Array.from(fallback.options).some(o => o.value === 'ws-pin-one'));
+  const fallbackMatrix = win.WsTierBundleMatrix.render(host, false);
+  assert.equal(fallbackMatrix.querySelector('.bm-count').textContent, '3');
+});

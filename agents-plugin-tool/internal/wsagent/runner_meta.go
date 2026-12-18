@@ -307,15 +307,12 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		HostPID:             rec.HostPID,
 		Tier:                rec.Tier,
 		TierBundle:          rec.TierBundle,
+		TierBundleTier:      rec.bundleTier(),
 	}
 	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
 	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	snap.LastActiveAt, _ = time.Parse(time.RFC3339Nano, rec.LastActiveAt)
-	snap.UnreadMail, snap.PendingReports = len(rec.Mail), len(rec.PendingReports)
-	if rec.LastTurn != nil {
-		turn := rec.LastTurn.Result
-		snap.LastTurn = &wsdashboard.AgentTurnSnapshot{Status: turn.Status, Summary: turn.Message, Error: turn.Error}
-	}
+	snap.UnreadMail = len(rec.Mail)
 	// Read only the small resident lifecycle fields. General state projection
 	// includes permission/resume helpers that this passive endpoint does not need.
 	r.mu.Lock()
@@ -341,8 +338,8 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		snap.Holding = c.holding && !c.closed
 		c.mu.Unlock()
 	} else {
-		if snap.LastTurn != nil {
-			snap.Status = snap.LastTurn.Status
+		if rec.LastTurn != nil {
+			snap.Status = rec.LastTurn.Result.Status
 		}
 		// A parked child can own a surviving job until BindExecJobs
 		// rehydrates it; the closed and handed-off overrides below win.

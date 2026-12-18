@@ -13,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -268,20 +267,8 @@ func windowsHolderJobObserveAlive(t *testing.T, handle windows.Handle) {
 	t.Helper()
 	// A positive observation window makes survival independent of scheduling
 	// immediately after the owning Job handle closes.
-	started := time.Now()
-	var exited string
-	wstestutil.WaitFor(t, time.Second, "breakaway grandchild remains alive after Job close", func() (bool, string) {
-		state, err := windows.WaitForSingleObject(handle, 0)
-		if err != nil || state != uint32(windows.WAIT_TIMEOUT) {
-			exited = fmt.Sprintf("state=%d error=%v", state, err)
-			return true, exited
-		}
-		if time.Since(started) >= 500*time.Millisecond {
-			return true, "alive through observation window"
-		}
-		return false, "breakaway grandchild still running"
-	})
-	if exited != "" {
-		t.Fatalf("breakaway grandchild did not survive Job close: %s", exited)
+	state, err := windows.WaitForSingleObject(handle, 500)
+	if err != nil || state != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("breakaway grandchild did not survive Job close: state=%d error=%v", state, err)
 	}
 }

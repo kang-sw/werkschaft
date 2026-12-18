@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -10,14 +9,14 @@ import (
 )
 
 func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"whiteboard-only", "hosted-chat", "standalone"} {
 		t.Run(mode, func(t *testing.T) {
-			setupWorkflowManualNoteEnv(t)
+			env := parallelMailboxEnv(t)
 			root := t.TempDir()
 			initGit(t, root)
-			s := newTestBoardOwner(t, root, "test")
+			s := newTestBoardOwnerWithEnv(t, root, "test", env)
 			s.sessionHarness = "codex"
-			t.Cleanup(s.Close)
 			key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 			render := HostedRender{Harness: "codex"}
 			if mode != "standalone" {
@@ -28,7 +27,7 @@ func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
 			check := func(want bool) {
 				t.Helper()
 				t.Cleanup(func() { drainMCPBackground(t) })
-				parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
+				parts, err := RenderLeadManualParts(env, root, render, key)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -36,7 +35,7 @@ func TestHostedWhiteboardOnlyManualFromLaunch(t *testing.T) {
 					t.Fatalf("launch whiteboard = %v, want %v", got, want)
 				}
 				t.Cleanup(func() { drainMCPBackground(t) })
-				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, "compaction", nil)
+				bundle, err := RenderHostedRestoreBundle(env, root, render, key, "compaction", nil)
 				if err != nil {
 					t.Fatal(err)
 				}

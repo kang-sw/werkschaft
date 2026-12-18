@@ -12,10 +12,50 @@
 <div class="desktop-caps" id="desktop-caps" aria-label="Window controls"><button type="button" class="desktop-cap min" tabindex="-1" data-cap="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button><button type="button" class="desktop-cap max" tabindex="-1" data-cap="toggle-maximize" aria-label="Maximize"><svg class="maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2"/><rect x=".5" y="2.5" width="7" height="7"/></svg></button><button type="button" class="desktop-cap desktop-cap-close" tabindex="-1" data-cap="close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" shape-rendering="geometricPrecision"/></svg></button></div>
 <main class="stack">
   <section class="card" data-k="idle">
-    <h1 class="h2">Connect to your dashboard</h1>
-    <p class="copy">Choose <strong>Connection → Retry</strong> to start or reconnect to the dashboard.</p>
+    <h1 class="h2" data-k="idleTitle">Connect to your dashboard</h1>
+    <p class="copy" data-k="idleCopy">Choose <strong>Connection → Retry</strong> to start or reconnect to the dashboard.</p>
+    <div class="progress startup-progress" data-k="startupProgress" hidden>
+      <div class="progress-head">
+        <span class="progress-label" data-k="startupLabel"></span>
+        <span class="progress-meta num" data-k="startupStep"></span>
+      </div>
+      <div class="progress-track"><div class="progress-fill startup-fill" data-k="startupFill"></div></div>
+    </div>
     <div class="actions">
       <button type="button" class="btn btn-tonal" data-act="retry">Retry</button>
+    </div>
+    <p class="notice" data-notice hidden></p>
+  </section>
+
+  <section class="card" data-k="crash" hidden>
+    <div class="card-top">
+      <span class="pill pill-fail" data-k="cTag">Renderer Crash Loop</span>
+      <span class="pill num" data-k="cExitPill" hidden></span>
+    </div>
+    <h2 class="h2" data-k="cTitle"></h2>
+    <p class="copy" data-k="cCopy"></p>
+    <div class="meta-well">
+      <div class="kv">
+        <span class="k">Crash Reason</span>
+        <span class="v"><span class="code code-fail" data-k="cReason"></span></span>
+      </div>
+      <div class="kv" data-k="cExitRow">
+        <span class="k">Exit Code</span>
+        <span class="v num"><span data-k="cExit"></span></span>
+      </div>
+      <div class="kv" data-k="cDumpsRow">
+        <span class="k">Crash Dumps</span>
+        <span class="v"><span class="code" data-k="cDumpsPath"></span></span>
+      </div>
+      <div class="kv" data-k="cDumpRow">
+        <span class="k">Latest Minidump</span>
+        <span class="v"><span data-k="cLatestDump"></span></span>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-tonal" data-act="retry">Retry</button>
+      <button type="button" class="btn btn-tonal" data-act="copy-diagnostics">Copy Diagnostics</button>
+      <button type="button" class="btn btn-tonal" data-act="open-logs">Open Logs</button>
     </div>
     <p class="notice" data-notice hidden></p>
   </section>

@@ -29,6 +29,7 @@
 // frame guard and WKWebView data-store identifier (one partition does both).
 
 const guard = require('./browser-guard.cjs');
+const crash = require('./crash-diagnostics.cjs');
 const { parseRequest } = require('./browser-msg.cjs');
 const { Slot, coalesce, visibilityChange, Pool } = require('./browser-batch.cjs');
 
@@ -124,10 +125,13 @@ class BrowserCards {
    * @param {Function} [o.onCameraInput] (dashboard, event, input) for focused live cards
    * @param {Function} [o.dashboardUrl] () => pinned dashboard URL; default dashboard.getURL()
    * @param {Function} [o.contentOffset] () => { x, y } of the dashboard view in the window (DIP)
+   * @param {Function} [o.onRendererIncident] (contents, details) => void on card gone/unresponsive
    */
   constructor(o = {}) {
     this._window = o.window;
     this._onCameraInput = o.onCameraInput;
+    this._onTraceInput = o.onTraceInput;
+    this._onRendererIncident = typeof o.onRendererIncident === 'function' ? o.onRendererIncident : null;
     this._suppressed = false;
     this._View = o.WebContentsView;
     this._sessionApi = o.session;
@@ -216,7 +220,7 @@ class BrowserCards {
   focusedContents() {
     for (const [, child] of this._pool.entries()) {
       const wc = child.wc;
-      if (child.shown && wc && !wc.isDestroyed() && wc.isFocused()) return wc;
+      if (child.shown && !child.crashed && wc && !wc.isDestroyed() && wc.isFocused()) return wc;
     }
     return null;
   }
@@ -309,7 +313,7 @@ class BrowserCards {
       child = {
         id, view, wc: view.webContents, url: href, title: '', loading: true,
         back: false, forward: false, rect, visible: r.visible, shown: null, idleSince: null,
-        blockedNow: null,
+        blockedNow: null, crashed: false, unresponsive: false,
       };
       this._wire(child);
       view.setBounds(toRectangle(rect));
@@ -334,6 +338,8 @@ class BrowserCards {
   _navigate(id, href) {
     const child = this._pool.touch(id);
     if (!child) return;
+    child.crashed = false;
+    child.unresponsive = false;
     child.url = href;
     child.loading = true;
     this._load(child, href);
@@ -371,8 +377,25 @@ class BrowserCards {
     if (!child) return;
     const wc = child.wc;
     const history = wc.navigationHistory;
-    if (op === 'reload') wc.reload();
-    else if (op === 'goBack') (history && history.goBack ? history.goBack() : wc.goBack());
+    if (op === 'reload') {
+      const wasCrashed = child.crashed;
+      child.crashed = false;
+      child.unresponsive = false;
+      if (wasCrashed) {
+        child.loading = true;
+        if (typeof wc.getURL === 'function' && (!wc.getURL() || wc.getURL() === 'about:blank') && child.url) {
+          this._load(child, child.url);
+        } else {
+          wc.reload();
+        }
+        this._announce(child);
+      } else {
+        wc.reload();
+      }
+      return;
+    }
+    if (child.crashed) return;
+    if (op === 'goBack') (history && history.goBack ? history.goBack() : wc.goBack());
     else (history && history.goForward ? history.goForward() : wc.goForward());
   }
 
@@ -417,14 +440,15 @@ class BrowserCards {
     const wc = child.wc;
     require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
     const live = () => this._pool.peek(child.id) === child;
+    this._onTraceInput?.(wc, () => live() && !child.crashed && child.shown && wc.isFocused());
     if (this._onCameraInput) wc.on('before-input-event', (event, input) => {
-      if (live() && child.shown && wc.isFocused()) this._onCameraInput(this._dashboard, event, input);
+      if (live() && !child.crashed && child.shown && wc.isFocused()) this._onCameraInput(this._dashboard, event, input);
     });
     // A popup is never a window: an allowed one loads in the card.
     wc.setWindowOpenHandler((details) => {
       try {
         const url = details && details.url;
-        if (live()) {
+        if (live() && !child.crashed) {
           const code = guard.check(typeof url === 'string' ? url : '', this._pin());
           if (code) this._blocked(child, url, code);
           else this._navigate(child.id, new URL(url).href);
@@ -440,7 +464,7 @@ class BrowserCards {
       const code = guard.allowsNavigation(typeof url === 'string' ? url : '', this._pin());
       if (!code) return;
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
-      if (live()) this._blocked(child, url, code);
+      if (live() && !child.crashed) this._blocked(child, url, code);
     };
     wc.on('will-frame-navigate', onNavigation);
     wc.on('will-navigate', onNavigation);
@@ -450,25 +474,62 @@ class BrowserCards {
       event.preventDefault();
       if (typeof callback === 'function') callback('');
     });
+    wc.on('render-process-gone', (_event, details) => {
+      if (!live() || child.crashed) return;
+      child.crashed = true;
+      child.unresponsive = false;
+      child.loading = false;
+      this._incident('render-process-gone', child, crash.loss(details), true);
+      this._say({ id: child.id, event: 'error', code: 'renderer-crashed' });
+    });
+    wc.on('unresponsive', () => {
+      if (!live() || child.crashed || child.unresponsive) return;
+      child.unresponsive = true;
+      this._incident('unresponsive', child, { reason: 'unresponsive', exitCode: null }, true);
+    });
+    wc.on('responsive', () => {
+      if (!live() || child.crashed) return;
+      child.unresponsive = false;
+      this._incident('responsive', child, { reason: 'responsive', exitCode: null }, false);
+    });
     const loading = (value) => () => {
-      if (!live()) return;
+      if (!live() || child.crashed) return;
       child.loading = value;
       this._refresh(child);
     };
     wc.on('did-start-loading', loading(true));
     wc.on('did-stop-loading', loading(false));
-    wc.on('did-navigate', () => live() && this._refresh(child));
+    wc.on('did-navigate', () => live() && !child.crashed && this._refresh(child));
     wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
-      if (isMainFrame !== false && live()) this._refresh(child);
+      if (isMainFrame !== false && live() && !child.crashed) this._refresh(child);
     });
     wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-      if (isMainFrame !== false && code !== -3 && live()) this._refresh(child);
+      if (isMainFrame !== false && code !== -3 && live() && !child.crashed) this._refresh(child);
     });
     wc.on('page-title-updated', (_event, title) => {
-      if (!live()) return;
+      if (!live() || child.crashed) return;
       child.title = guard.clip(typeof title === 'string' ? title : '', MAX_TITLE);
       this._refresh(child);
     });
+  }
+
+  _incident(event, child, details, notify = false) {
+    const wc = child.wc;
+    const fields = {
+      view: 'webcard',
+      processType: 'renderer',
+      id: wc && typeof wc.id === 'number' ? wc.id : null,
+      cardId: crash.scrubText(child.id),
+      ...details,
+    };
+    crash.incident((msg) => this._log(msg), event, fields);
+    if (notify && this._onRendererIncident) {
+      try {
+        this._onRendererIncident(wc, { event, ...fields });
+      } catch (e) {
+        this._log(`browser: onRendererIncident failed: ${e && e.message}`);
+      }
+    }
   }
 
   /** Reports a refused navigation once, however many engine events name it. */

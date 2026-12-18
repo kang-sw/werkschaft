@@ -108,6 +108,7 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, effExcludes []s
 	cmd := wsexec.HideWindow(exec.CommandContext(ctx, opts.Rsync, args...))
 	cmd.Dir = opts.LocalRoot
 	cmd.Env = opts.Env
+	cmd.WaitDelay = time.Second
 	var stderr diagnosticBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -155,7 +156,9 @@ func pushRsync(ctx context.Context, op Opener, opts SyncOptions, effExcludes []s
 		<-waited
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = a.c.Close(); ch.Reset(ctx.Err().Error()) })
+	defer ch.abortSync(ctx)()
+	defer ch.trackSync(ctx)()
+	stop := context.AfterFunc(ctx, func() { _ = a.c.Close() })
 	defer stop()
 	sent, received := make(chan error, 1), make(chan error, 1)
 	go func() { _, err := io.Copy(ch, a.c); err = errors.Join(err, ch.CloseWrite()); sent <- err }()

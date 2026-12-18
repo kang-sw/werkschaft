@@ -108,18 +108,7 @@ func TestStartupHolderRunnerAndRunReuseScan(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "late-holder", "descriptor.json"), []byte("{"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0700); err != nil {
-				t.Fatal(err)
-			}
-			stale := filepath.Join(bin, "holder-old.py")
-			if err := os.WriteFile(stale, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			old := time.Now().Add(-30 * 24 * time.Hour)
-			if err := os.Chtimes(stale, old, old); err != nil {
-				t.Fatal(err)
-			}
+			stale := staleLegacyScript(t, dir)
 			h.ScanForStartup() // terminals' startup discovery entry point
 			done := make(chan struct{})
 			go func() { defer close(done); h.Run() }()
@@ -133,4 +122,21 @@ func TestStartupHolderRunnerAndRunReuseScan(t *testing.T) {
 			}
 		})
 	}
+}
+
+func staleLegacyScript(t *testing.T, dir string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(bin, "holder-old.py")
+	if err := os.WriteFile(stale, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	return stale
 }

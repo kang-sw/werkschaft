@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const dir = path.resolve(__dirname, '..');
 const { readAssetSource } = require('./asset-source.cjs');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const renderer = readAssetSource('wswhiteboard', 'layout-phase.js') + readAssetSource('wswhiteboard', 'activity-lease.js') + readAssetSource('wsdashboard', 'tracker.js');
 const adapterFile = fs.readFileSync(path.join(dir, 'assets/dashboard-tracker.js'), 'utf8');
 const adapter = adapterFile.slice(0, adapterFile.indexOf('  // The drawer hangs from the header'));
@@ -50,6 +51,7 @@ const html = '<!doctype html><html><head><style>body{margin:0} header{height:50p
 const translations = 'window.wsT=(k,...a)=>k+ (a.length?" "+a.join(" "):"");window.wsTn=window.wsT;';
 async function setup(browser, { legacy = false, details = true, missing = '', multipleAssignees = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } }), errors = [], requests = [], pendingDetails = [], pendingViews = [];
+  applyDefaultTimeouts(page);
   const f = fixture();
   if (multipleAssignees) {
     const row = f.summary.items.i0;
@@ -108,6 +110,11 @@ async function acceptance(browser) {
     window.row0 = document.querySelector('[data-rk="mine:a0"]') || document.querySelector('.irow[data-item="i0"]');
     window.row1 = document.querySelector('.irow[data-item="i1"]');
     window.title1 = row1.querySelector('.title'); row1.focus();
+  });
+  // Focus schedules the preview's left, width and top writes. Measure only
+  // mutations during the following unrelated projection update.
+  await page.waitForFunction(() => row1.querySelector('.ir-more').style.top);
+  await page.evaluate(() => {
     window.mutations = []; window.observer = new MutationObserver(records => mutations.push(...records)); observer.observe(row1, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   const changed = structuredClone(h.f.summary.items.i0); changed.data.item.title = 'Changed task';
@@ -143,7 +150,7 @@ async function acceptance(browser) {
       if (missing === 'delta') tkReload();
       else tkAdapter.detail('s', ['i0']);
     }, missing);
-    await assertEventually(() => down.pendingViews.length === 1);
+    await waitUntil('legacy view request after missing ' + missing, () => down.pendingViews.length === 1);
     // Open a different, unloaded item while the downgrade's /view is blocked.
     await down.page.evaluate(() => tkApi.openItemWindow('s', 'i1'));
     await down.page.locator('#tkwinbody [role="status"]').waitFor();
@@ -154,7 +161,7 @@ async function acceptance(browser) {
     assert.equal(await down.page.evaluate(() => tkAdapter.detailReady('s', 'i1')), false);
     assert.equal(down.pendingViews.length, 0, 'failed fallback does not automatically retry');
     await down.page.locator('#tkwinbody [data-act="detail-retry"]').click();
-    await assertEventually(() => down.pendingViews.length === 1);
+    await waitUntil('legacy view request after missing ' + missing, () => down.pendingViews.length === 1);
     await down.pendingViews.shift().fulfill({ contentType: 'application/json', body: JSON.stringify({ view: down.f.v, seen: { badge: [], read: [] } }) });
     await down.page.locator('#tkwinbody .iw-thread').waitFor();
     assert((await down.page.locator('#tkwinbody').textContent()).includes('body 1'));
@@ -168,7 +175,7 @@ async function acceptance(browser) {
   const race = await setup(browser, { details: false });
   await race.page.evaluate(() => tkApi.openItemWindow('s', 'i0'));
   await race.page.waitForFunction(() => document.querySelector('#tkwinbody [role="status"]'));
-  await assertEventually(() => race.pendingDetails.length > 0);
+  await waitUntil('item detail request', () => race.pendingDetails.length > 0);
   const future = detail(race.f, 'i0', 'v2', 'future body');
   await race.pendingDetails.shift().route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: { i0: future } }) });
   await race.page.waitForFunction(() => tkProjections.s.held.i0);
@@ -183,14 +190,14 @@ async function acceptance(browser) {
   race.setCurrent({ cursor: 'epoch.3', reset: false, items: { i0: newer }, removed: [], globals: {} });
   await race.page.evaluate(() => tkReload());
   await race.page.waitForFunction(() => document.querySelector('#tkwinbody [role="status"]'));
-  await assertEventually(() => race.pendingDetails.length > 0);
+  await waitUntil('item detail request', () => race.pendingDetails.length > 0);
   await race.pendingDetails.shift().route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: { i0: detail(race.f, 'i0', 'v2', 'late old body') } }) });
   await race.page.waitForFunction(() => tkProjections.s.held.i0?.data.body === 'late old body');
   assert(!(await race.page.locator('#tkwinbody').textContent()).includes('late old body'));
   // A duplicate request is explicitly retried after a stale answer at an equal
   // cursor; no automatic busy loop can mask an ordering defect.
   await race.page.evaluate(() => tkAdapter.retryDetail('s', 'i0'));
-  await assertEventually(() => race.pendingDetails.length > 0);
+  await waitUntil('item detail request', () => race.pendingDetails.length > 0);
   await race.pendingDetails.shift().route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: { i0: detail(race.f, 'i0', 'v3', 'matching body') } }) });
   await race.page.waitForFunction(() => document.getElementById('tkwinbody').textContent.includes('matching body'));
   assert.equal(await race.page.locator('#cbox').inputValue(), 'draft across detail gap');
@@ -202,8 +209,9 @@ async function acceptance(browser) {
 async function assignmentRows(browser, scope, mode) {
   const h = await setup(browser, { multipleAssignees: true, details: false }), { page } = h;
   try {
+    await page.evaluate(() => tkApi.openStore('s'));
+    await page.waitForFunction(() => window.__tracker.ui.panel.s);
     await page.evaluate(({ scope, mode }) => {
-      tkApi.openStore('s');
       const ui = window.__tracker.ui;
       ui.panel.s.scope = scope; ui.panel.s.modes[scope] = mode; ui.calMonth[scope] = '2026-11';
       tkApi.refresh();
@@ -240,6 +248,7 @@ async function benchmark(browser) {
     const row = { items: n, events: 1000000, surface: 'closed handles', samples: 1 };
     for (const [label, script, modern] of [['before', baseline, false], ['after', renderer, true]]) {
       const page = await browser.newPage();
+      applyDefaultTimeouts(page);
       await page.route('http://tracker.test/', route => route.fulfill({ contentType: 'text/html', body: html }));
       await page.goto('http://tracker.test/'); await page.addScriptTag({ content: translations + script + (modern ? '\n' + adapter : '') });
       row[label] = await page.evaluate(({ factory, n, modern }) => {
@@ -266,7 +275,6 @@ async function benchmark(browser) {
     console.log('BENCH tracker browser ' + JSON.stringify(row));
   }
 }
-async function assertEventually(fn) { for (let i = 0; i < 100; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 20)); } throw Error('timed out waiting for request'); }
 test('tracker projection browser', async t => {
   const browser = await chromium.launch();
   try {

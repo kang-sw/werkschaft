@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -72,8 +73,8 @@ type child interface {
 	// gets to run a tool call. It may be called from the goroutine that
 	// feeds the process.
 	kill()
-	// stop ends the child in order (input EOF, then a signal) and returns
-	// once it has gone; exited is closed when the child's exit was seen.
+	// stop requests shutdown (input EOF, then signals). Only exited
+	// confirms exit if the shutdown grace periods expire.
 	stop(exited <-chan struct{})
 }
 
@@ -130,10 +131,17 @@ func newStreamProcess(mapper lineMapper, proto lineProtocol) *streamProcess {
 // Ephemeral launches skip holder and audit capture unconditionally.
 func startChild(spec StartSpec, cmd *exec.Cmd, mapper lineMapper, proto lineProtocol) (*streamProcess, error) {
 	p := newStreamProcess(mapper, proto)
-	if !spec.Ephemeral {
-		p.prepareAudit(spec, mapper)
+	if spec.Ephemeral || spec.silentReport {
+		if err := p.startEphemeralExec(cmd); err != nil {
+			return nil, err
+		}
+		if spec.ephemeralChildStarted != nil {
+			spec.ephemeralChildStarted(p.exited)
+		}
+		return p, nil
 	}
-	if !spec.Ephemeral && spec.Holder != nil {
+	p.prepareAudit(spec, mapper)
+	if spec.Holder != nil {
 		if err := spec.Holder.start(p, cmd); err != nil {
 			p.closeAudit()
 			return nil, err
@@ -247,24 +255,8 @@ func (p *streamProcess) startExec(cmd *exec.Cmd) error {
 	}
 	p.child = &execChild{cmd: cmd, stdin: stdin}
 	p.startAudit(fmt.Sprintf("proc-%d-%s", cmd.Process.Pid, strconv.FormatInt(time.Now().UnixNano(), 36)))
-	read := make(chan struct{})
 	go func() {
-		defer close(read)
-		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, min(64<<10, maxLineBytes)), maxLineBytes)
-		for sc.Scan() {
-			p.feed(sc.Bytes(), 0, false)
-		}
-		if err := sc.Err(); err != nil {
-			// A line over maxLineBytes or a failed read ends the reader; the
-			// child, left writing to a pipe nobody reads, would block and hold
-			// the turn open, so it is ended here with the error.
-			p.child.kill()
-			p.emit(Event{Fatal: fmt.Errorf("reading %s output: %w", p.child.name(), err)})
-		}
-	}()
-	go func() {
-		<-read
+		p.readOutput(stdout)
 		err := cmd.Wait()
 		if errors.Is(err, exec.ErrWaitDelay) {
 			// The child exited cleanly; only its stderr was still held.
@@ -273,6 +265,77 @@ func (p *streamProcess) startExec(cmd *exec.Cmd) error {
 		p.finish(err)
 	}()
 	return nil
+}
+
+// startEphemeralExec owns both ends of each pipe. Wait must be able to
+// reap the root before inherited writers reach EOF, even if a concurrent
+// Send blocks closing stdin. Only the readers close their ends, after
+// consuming the last bytes buffered by the root.
+func (p *streamProcess) startEphemeralExec(cmd *exec.Cmd) error {
+	input, stdin, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	stdout, output, err := os.Pipe()
+	if err != nil {
+		stdin.Close()
+		return err
+	}
+	defer output.Close()
+	stderr, diagnostic, err := os.Pipe()
+	if err != nil {
+		stdin.Close()
+		stdout.Close()
+		return err
+	}
+	defer diagnostic.Close()
+
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, diagnostic
+	fence, err := startEphemeralChild(cmd)
+	if err != nil {
+		stdin.Close()
+		stdout.Close()
+		stderr.Close()
+		return fmt.Errorf("start %s: %w", filepath.Base(cmd.Path), err)
+	}
+	c := &execChild{cmd: cmd, stdin: stdin, fence: fence}
+	p.child = c
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() {
+		defer readers.Done()
+		defer stdout.Close()
+		p.readOutput(stdout)
+	}()
+	go func() {
+		defer readers.Done()
+		defer stderr.Close()
+		_, _ = io.Copy(p.stderr, stderr)
+	}()
+	go func() {
+		err := cmd.Wait()
+		c.fence()
+		_ = stdin.Close()
+		readers.Wait()
+		p.finish(err)
+	}()
+	return nil
+}
+
+func (p *streamProcess) readOutput(stdout io.Reader) {
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, min(64<<10, maxLineBytes)), maxLineBytes)
+	for sc.Scan() {
+		p.feed(sc.Bytes(), 0, false)
+	}
+	if err := sc.Err(); err != nil {
+		// A line over maxLineBytes or a failed read ends the reader; the
+		// child, left writing to a pipe nobody reads, would block and hold
+		// the turn open, so it is ended here with the error.
+		p.child.kill()
+		p.emit(Event{Fatal: fmt.Errorf("reading %s output: %w", p.child.name(), err)})
+	}
 }
 
 // feed maps one output line and delivers its events. seq is the line's
@@ -288,8 +351,17 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	if p.finished {
 		return
 	}
+	var piEvidence piAbortEvidence
+	piMapper, isPi := p.mapper.(*pirpcMapper)
+	if isPi {
+		piEvidence = piMapper.abortEvidence(seq)
+	}
 	if p.audit != nil {
-		p.audit.line(line, seq, replay)
+		if isPi {
+			p.audit.lineWithEvidence(line, seq, replay, piEvidence)
+		} else {
+			p.audit.line(line, seq, replay)
+		}
 	}
 	var replies lineReplies = p
 	if replay {
@@ -299,6 +371,8 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	buffered := p.holder != nil && p.holder.buffered(seq)
 	if m, ok := p.mapper.(*claudeMapper); ok && (replay || buffered) {
 		evs = m.mapClaudeLine(line, replies, false, buffered)
+	} else if isPi {
+		evs = piMapper.mapPiLine(line, replies, seq, piEvidence)
 	} else if m, ok := p.mapper.(seqLineMapper); ok {
 		evs = m.mapLineSeq(line, replies, seq)
 	} else {
@@ -380,6 +454,9 @@ func (silentReplies) send(any)                     {}
 type execChild struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	// fence is shared by forced shutdown and the root waiter. Run it
+	// once, before draining, so a late kill cannot target a reused ID.
+	fence func()
 }
 
 func (c *execChild) name() string { return filepath.Base(c.cmd.Path) }
@@ -389,9 +466,16 @@ func (c *execChild) write(line []byte) error {
 	return err
 }
 
-func (c *execChild) kill() { _ = c.cmd.Process.Kill() }
+func (c *execChild) kill() {
+	if c.fence != nil {
+		c.fence()
+	}
+	if c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+}
 
-func (c *execChild) stop(exited <-chan struct{}) { stopChild(c.cmd, c.stdin.Close, exited) }
+func (c *execChild) stop(exited <-chan struct{}) { stopChild(c.cmd, c.stdin.Close, exited, c.kill) }
 
 func (p *streamProcess) Events() <-chan Event { return p.events }
 
@@ -511,9 +595,25 @@ func (p *streamProcess) Close() error {
 			p.finish(nil)
 		}
 	})
-	for range p.events {
+	// A timed-out stop leaves the waiter responsible for finish. Never
+	// synthesize an exit or block shutdown draining a still-live stream.
+	select {
+	case <-p.exited:
+	default:
+		return fmt.Errorf("timed out waiting for %s to exit", p.child.name())
 	}
-	return nil
+	timer := time.NewTimer(closeGrace)
+	defer timer.Stop()
+	for {
+		select {
+		case _, ok := <-p.events:
+			if !ok {
+				return nil
+			}
+		case <-timer.C:
+			return fmt.Errorf("timed out draining %s events", p.child.name())
+		}
+	}
 }
 
 // Detach lets go of a process under a session holder without ending it:

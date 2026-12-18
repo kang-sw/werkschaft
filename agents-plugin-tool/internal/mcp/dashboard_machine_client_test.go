@@ -45,6 +45,8 @@ func machineClientEndpoint(t *testing.T, server *httptest.Server) wsdashboard.En
 }
 
 func TestDashboardSendNudgeEndpointBearer(t *testing.T) {
+	t.Parallel()
+
 	body := wsdashboard.NudgeBody{ReplyID: "reply", Project: "/project"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/nudge" {
@@ -72,6 +74,8 @@ func TestDashboardSendNudgeEndpointBearer(t *testing.T) {
 }
 
 func TestSessionRosterEndpointBearer(t *testing.T) {
+	t.Parallel()
+
 	const replyID = "reply +/id"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/session-hire/roster" || r.URL.Query().Get("requester") != replyID {

@@ -1,6 +1,9 @@
 package wsmailbox
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // QueueHold follows a slot in the live mailbox instance. Its callbacks
 // run under the store lock and must not read mail. No hold is serialized.
@@ -49,6 +52,26 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	if err != nil {
 		return err
 	}
+	return tx.enqueue(slot, queues, env, hold)
+}
+
+// enqueue appends to a staged queue, preserving the committed prefix.
+func (tx *Tx) enqueue(slot queueSlot, queues *map[string][]Envelope, env Envelope, hold QueueHold) error {
+	name := slot.name
+	if privateMigrationKey(name) {
+		return fmt.Errorf("cannot enqueue to private mailbox storage")
+	}
+	if tx.in.moveHeld(slot, tx.named[slot.path]) {
+		return tx.enqueueMove(slot, *queues, env, hold)
+	}
+	if len((*queues)[migrationPrefix+name]) != 0 {
+		if queueSize(*queues, name) >= MaxQueueLen {
+			return ErrMoveMailCapacity
+		}
+		if err := restorePrefix(*queues, name); err != nil {
+			return err
+		}
+	}
 	queue, holds := (*queues)[name], tx.holds(slot)
 	if hold == nil && len(holds) == 0 {
 		*queues = AppendQueue(*queues, name, env)
@@ -94,15 +117,24 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 
 // PrependReply returns claimed mail without restoring its former holds.
 func (tx *Tx) PrependReply(name string, returned []Envelope) {
+	tx.insertReply(name, 0, returned)
+}
+
+// insertReply restores already accepted mail without applying the new-send
+// backlog cap. Shift destination holds with their slots on a private copy.
+func (tx *Tx) insertReply(name string, pos int, returned []Envelope) {
 	slot := queueSlot{name: name}
 	reply := tx.Reply()
 	if holds := tx.holds(slot); len(holds) > 0 {
-		tx.setHolds(slot, append(make([]QueueHold, len(returned)), holds...))
+		next := make([]QueueHold, len(holds)+len(returned))
+		copy(next, holds[:pos])
+		copy(next[pos+len(returned):], holds[pos:])
+		tx.setHolds(slot, next)
 	}
 	if reply.Queues == nil {
 		reply.Queues = make(map[string][]Envelope)
 	}
-	reply.Queues[name] = append(returned, reply.Queues[name]...)
+	reply.Queues[name] = slices.Insert(reply.Queues[name], pos, returned...)
 }
 
 // ClaimQueue takes deliverable entries for automatic consumers and every
@@ -110,6 +142,17 @@ func (tx *Tx) PrependReply(name string, returned []Envelope) {
 func (tx *Tx) ClaimQueue(path, name string, automatic bool) ([]Envelope, error) {
 	slot, queues, err := tx.queue(path, name)
 	if err != nil {
+		return nil, err
+	}
+	if privateMigrationKey(name) || tx.in.moveHeld(slot, tx.named[slot.path]) {
+		return nil, nil
+	}
+	if path == "" {
+		// A pre-redirect crash may leave an admission witness. With no
+		// startup fence, this session still owns its original queues.
+		delete(*queues, migrationAdmission+name)
+	}
+	if err := restorePrefix(*queues, name); err != nil {
 		return nil, err
 	}
 	queue, holds := (*queues)[name], tx.holds(slot)
@@ -149,6 +192,9 @@ func (tx *Tx) removeHolds(holds []QueueHold) {
 }
 
 func (tx *Tx) commitHolds() {
+	for guard, n := range tx.charges {
+		guard.remaining -= n
+	}
 	for slot, holds := range tx.queueHolds {
 		tagged := slices.ContainsFunc(holds, func(h QueueHold) bool { return h != nil })
 		if !tagged {

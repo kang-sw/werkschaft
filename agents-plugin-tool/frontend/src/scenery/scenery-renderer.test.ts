@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mountSceneryRenderer, nextReseedSeed, sceneryAttributes, sceneryState, SCENERY_GL_FLAGS } from './scenery-renderer.ts';
+import type { SceneryRenderSurface, SceneryRendererHandle } from './scenery-renderer.ts';
+import { createGroundRegistry } from './ground-registry.ts';
+import { fakeGL } from './testing/sky-fixture.ts';
+
+const clock = () => new Date(2024, 6, 15, 12);
+
+function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean } = {}) {
+  const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 });
+  const base = fakeGL();
+  let losses = 0;
+  const gl = new Proxy(base.gl, { get(target, key) {
+    if (key === 'canvas') return canvas;
+    if (key === 'getExtension') return (name: string) => name === 'WEBGL_lose_context' ? { loseContext() { losses++; } } : null;
+    return Reflect.get(target, key);
+  } });
+  const rafs = new Map<number, FrameRequestCallback>(), timers = new Map<number, () => void>();
+  let serial = 0, frames = 0, disposed = 0, attached = 0;
+  const loops: boolean[] = [], attributes: { seed: string; archetype: string }[] = [], reasons: string[] = [];
+  const env = { hidden: false, dpr: 1 };
+  const registry = createGroundRegistry({ meadow: () => ({
+    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+    setQuality() {}, getGrassCount: () => 0, dispose() {},
+    render() { return { drawCalls: 0, grassInstances: 0 }; },
+  }) });
+  const surface: SceneryRenderSurface = {
+    canvas, gl: options.gl === false ? null : gl, external: !!options.external,
+    raf(fn) { rafs.set(++serial, fn); return serial; },
+    cancelRaf(id) { rafs.delete(id); },
+    setTimeout(fn) { timers.set(++serial, fn); return serial; },
+    clearTimeout(id) { timers.delete(id); },
+    devicePixelRatio: () => env.dpr,
+    documentHidden: () => env.hidden,
+    reducedMotion: !!options.reduced,
+    initialSize: options.external ? undefined : { width: 800, height: 600 },
+    setAttributes(values) { attributes.push(values); },
+    attach() { attached++; },
+    onDispose() { disposed++; },
+    onLoopChange(looping) { loops.push(looping); },
+    onFrame() { frames++; },
+  };
+  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, now: clock, onFallback: reason => reasons.push(reason) });
+  return { handle, canvas, env, rafs, timers, loops, attributes, reasons,
+    get frames() { return frames; }, get disposed() { return disposed; }, get attached() { return attached; }, get losses() { return losses; },
+    frame(time: number) { const entries = [...rafs.values()]; rafs.clear(); for (const fn of entries) fn(time); },
+    settle() { for (let i = 1; i <= 1000 && rafs.size; i++) this.frame(i * 200); assert.equal(rafs.size, 0); },
+  };
+}
+
+test('core runs without DOM globals and requests the shared context flags', () => {
+  for (const name of ['document', 'window', 'requestAnimationFrame', 'matchMedia']) assert.equal(name in globalThis, false, name);
+  assert.equal(Object.isFrozen(SCENERY_GL_FLAGS), true);
+  assert.deepEqual({ ...SCENERY_GL_FLAGS }, { alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'low-power', preserveDrawingBuffer: false });
+});
+
+test('loop start and stop fire onLoopChange once each, never per frame, and the hidden gate stops the loop', t => {
+  // Constant wall time keeps the slow-frame yield out of draw counting.
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture();
+  assert.equal(f.attached, 1); assert.equal(f.handle.isReady(), true);
+  assert.deepEqual(f.loops, [true]); assert.equal(f.handle.isLooping(), true);
+  for (const time of [0, 34, 68, 102]) f.frame(time);
+  assert.deepEqual(f.loops, [true]); assert.ok(f.frames >= 3); assert.equal(f.handle.getStats().frames, f.frames);
+  f.env.hidden = true; f.handle.wake();
+  assert.deepEqual(f.loops, [true, false]); assert.equal(f.rafs.size, 0); assert.equal(f.handle.isLooping(), false);
+  f.handle.wake(); assert.deepEqual(f.loops, [true, false]);
+  f.env.hidden = false; f.handle.wake();
+  assert.deepEqual(f.loops, [true, false, true]); assert.equal(f.rafs.size, 1);
+  f.handle.dispose(); f.handle.dispose();
+  assert.deepEqual(f.loops, [true, false, true, false]);
+  assert.equal(f.disposed, 1); assert.equal(f.losses, 1); assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+});
+
+test('setSize resizes the backing store, keeps omitted axes and force-wakes', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture({ external: true });
+  assert.deepEqual(f.loops, []);
+  f.handle.setPresentation({ visible: true, width: 400, height: 200 }); f.frame(0);
+  assert.deepEqual([f.canvas.width, f.canvas.height], [400, 200]);
+  f.handle.setSize(500, 250); f.frame(100);
+  assert.deepEqual([f.canvas.width, f.canvas.height], [500, 250]);
+  f.handle.setSize(undefined, 300); f.frame(200);
+  assert.deepEqual([f.handle.getStats().width, f.handle.getStats().height], [500, 300]);
+  f.env.dpr = 2; f.frame(300); assert.ok(f.canvas.width > 500);
+  f.handle.dispose();
+});
+
+test('reseedTo applies the chosen seed and reseed() follows the pure helpers', () => {
+  const f = fixture({ external: true });
+  f.handle.setPresentation({ visible: true, width: 400, height: 200 }); f.frame(0);
+  const chosen = nextReseedSeed(sceneryState(clock(), f.handle.elapsedSeconds(), null));
+  f.handle.reseedTo(chosen);
+  const applied = sceneryState(clock(), f.handle.elapsedSeconds(), null, chosen);
+  assert.deepEqual(f.attributes.at(-1), sceneryAttributes(applied));
+  assert.equal(f.handle.getStats().seed, chosen);
+  const expected = nextReseedSeed(applied);
+  assert.equal(f.handle.reseed(), expected); assert.equal(f.attributes.at(-1)!.seed, String(expected));
+  f.handle.applyWeatherState({ seed: 4321, archetype: 'mega_anvil' });
+  assert.deepEqual(f.attributes.at(-1), { seed: '4321', archetype: 'mega_anvil' });
+  f.handle.dispose();
+});
+
+test('setReducedMotion settles the loop with one stop transition and resumes when cleared', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture({ external: true });
+  f.handle.setPresentation({ visible: true, width: 400, height: 200 }); f.frame(0);
+  f.handle.setPointer(1, 1);
+  f.handle.setReducedMotion(true);
+  f.settle();
+  assert.equal(f.handle.isLooping(), false); assert.equal(f.loops.at(-1), false);
+  assert.equal(f.loops.filter(v => !v).length, 1);
+  assert.equal(f.handle.acceptsPointer(), false);
+  const draws = f.frames; f.handle.wake(); assert.equal(f.frames, draws);
+  f.handle.setReducedMotion(false);
+  assert.equal(f.handle.isLooping(), true); assert.equal(f.loops.at(-1), true);
+  assert.equal(f.handle.acceptsPointer(), true);
+  f.handle.dispose();
+});
+
+test('a missing context fails once, releases the owner and never loops', () => {
+  const f = fixture({ gl: false });
+  assert.deepEqual(f.reasons, ['webgl2-unavailable']); assert.equal(f.attached, 1); assert.equal(f.disposed, 1);
+  assert.deepEqual(f.loops, []); assert.equal(f.handle.isReady(), false);
+  f.handle.wake(); f.handle.reseed(); f.handle.dispose();
+  assert.equal(f.disposed, 1); assert.equal(f.rafs.size, 0);
+});

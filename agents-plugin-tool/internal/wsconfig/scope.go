@@ -191,8 +191,14 @@ const (
 	// ItemAgentTierRoutingDynamicClassifier names the tier token (for example
 	// "small" or "claude.small") resolved through the static tier resolver to
 	// run the dynamic tier classifier call when agent.tier_routing_dynamic is
-	// true. Builtin default: empty (defaults to "small").
+	// true. An empty token uses the shared decision model.
 	ItemAgentTierRoutingDynamicClassifier = "agent.tier_routing_dynamic_classifier"
+
+	// ItemAgentTiny pins the decision model independently of spawn tiers.
+	ItemAgentTiny = "agent.tiny"
+
+	// ItemAgentUserMessagePreRouter opts hosted leads into pre-routing.
+	ItemAgentUserMessagePreRouter = "agent.user_message_pre_router"
 
 	// ItemAgentChildWaitingDays is how many days a spawned child agent may
 	// sit in the child-agent-waiting state (asleep, no turn) after its last
@@ -287,6 +293,15 @@ const (
 	// read from repo/project/global/builtin layers (no session scope).
 	ItemAgyPreferNativeSubagent = "agy.prefer_native_subagent"
 	ItemAgyAvoidAgySubagent     = "agy.avoid_agy_subagent"
+	// ItemAgyACPMultiplexer enables opt-in sharing of one agy acp process
+	// across eligible hosted Antigravity (agy) sessions on the same account
+	// slot (default false, dedicated process per session). Read at launch;
+	// package manifests supply the default.
+	ItemAgyACPMultiplexer = "agy.acp_multiplexer"
+
+	// ItemCodexAppServerMultiplexer opts hosted Codex launches into shared app-server processes.
+	// Read from repo/project/global/builtin layers; disabled by default.
+	ItemCodexAppServerMultiplexer = "codex.app_server_multiplexer"
 
 	// ItemExecNativeToolRemoval is the per-harness rollout switch of the
 	// exec cutover: on (the default) launches a dashboard-hosted session
@@ -339,6 +354,7 @@ func init() {
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
 		RegisterDefaultScope(ItemWorkflowTrackerEnabled+"."+bucket, ScopeGlobal)
 	}
+	RegisterDefaultScope(ItemCodexAppServerMultiplexer, ScopeGlobal)
 	// Code mode defaults to global on the bare key and every harness bucket.
 	RegisterDefaultScope(ItemMCPCodeMode, ScopeGlobal)
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
@@ -377,6 +393,8 @@ func init() {
 	RegisterGlobalOnly(ItemAgentTierAliases)
 	RegisterGlobalOnly(ItemWerkEndpoints)
 	RegisterGlobalOnly(ItemAgentChildWaitingDays)
+	RegisterGlobalOnly(ItemAgentTiny)
+	RegisterGlobalOnly(ItemAgentUserMessagePreRouter)
 	RegisterGlobalOnly(ItemAgentKeepAwakeDuringTurns)
 	// The tier routing manual knobs are a cross-project habit like
 	// workflow.lang, so a write naming no scope lands in global; they still

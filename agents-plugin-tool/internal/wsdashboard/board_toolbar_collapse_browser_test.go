@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"golang.org/x/net/websocket"
 )
@@ -22,16 +23,14 @@ import (
 // TestBoardToolbarCollapseBrowser sweeps board toolbar widths from 1600 down to
 // 360 in both Korean and English on the real production session page, verifying
 // that the toolbar collapses monotonically before wrapping to a second row and
-// retains all labels at wide widths. Set WS_PLAYWRIGHT_MODULE to run and
-// optionally WS_TOOLBAR_CAPTURES to write light-theme screenshots.
+// retains all labels at wide widths. Set
+// WS_TOOLBAR_CAPTURES to write light-theme screenshots.
 func TestBoardToolbarCollapseBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium toolbar collapse regression")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

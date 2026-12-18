@@ -1,4 +1,5 @@
 // Run locally: node agents-plugin-tool/internal/wsdashboard/testdata/lead-popover.test.cjs
+const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource } = require('./asset-source.cjs');
 const vm = require('node:vm');
@@ -449,3 +450,709 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.deepEqual(rows.effort.children.map(n => n.value), ['', 'none', 'xhigh', 'max']);
   assert.equal(rows.effort.value, 'max');
 }
+
+function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null } = {}) {
+  const nodes = [], events = [], requests = [], fetchCalls = [], importEvents = [];
+  let curBadgeResp = badgeResp;
+  const defaultHarnesses = harnesses || [
+    { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high', 'low'] },
+    { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }, { id: 'o3' }], efforts: ['high', 'low'] },
+    { harness: 'agy', lead: true, available: true, models: [{ id: 'gemini' }], efforts: ['high'] }
+  ];
+  function mk(tag, cls, text) {
+    const n = {
+      tag, cls: cls || '', value: '', hidden: false, disabled: false,
+      attrs: {}, children: [], listeners: {},
+      style: {
+        setProperty(k, v) { this[k] = String(v); },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; }
+      },
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
+      addEventListener(k, fn) { this.listeners[k] = fn; },
+      focus() { events.push('focus'); },
+      blur() {}
+    };
+    Object.defineProperty(n, 'textContent', {
+      get() { return this.text || ''; },
+      set(value) { this.text = value; this.children = []; }
+    });
+    n.textContent = text || '';
+    const classes = new Set((cls || '').split(' ').filter(Boolean));
+    n.classList = {
+      toggle(k, on) { if (on) classes.add(k); else classes.delete(k); },
+      add(k) { classes.add(k); },
+      remove(k) { classes.delete(k); },
+      contains(k) { return classes.has(k); }
+    };
+    nodes.push(n);
+    return n;
+  }
+  let active, seq = 0;
+  const ctx = vm.createContext({
+    mk, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''), rpPop: () => mk('div'), rpBtn: (cls, text) => mk('button', cls, text),
+    supChoices: { harnesses: defaultHarnesses, tiers },
+    rpId: () => 'row-' + ++seq,
+    tkFetch: () => {},
+    fetch: (url) => {
+      fetchCalls.push(url);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
+    },
+    window: Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
+      addEventListener() {}, removeEventListener() {},
+      MutationObserver: class { observe() {} disconnect() {} }
+    }),
+    doc: { dispatchEvent(ev) { importEvents.push(ev); return true; } },
+    document: { addEventListener() {}, removeEventListener() {}, dispatchEvent(ev) { importEvents.push(ev); return true; } },
+    sessionStorage: { setItem() {} },
+    railOpen() {}, railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
+    rpLive: (p, gen) => active === p && p.gen === gen,
+    railPopClose() { active.el.hidden = true; active = null; },
+    saveDraft() {}, go() {}, toast() {}, leadErr: (st, text) => text || 'HTTP ' + st,
+    railPost: (route, body, done, timeout) => requests.push({ route, body, done, timeout })
+  });
+  vm.runInContext(rail, ctx);
+  ctx.WsRail = ctx.window.WsRail;
+  vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);
+  const p = active = ctx.rpLeadMake();
+  p.open('/repo', 'repo', mk('button'));
+  p.el.hidden = false;
+  const tierInput = nodes.find(n => n.attrs['data-tier-picker']);
+  const tierList = tierInput.parentNode.parentNode.children[1];
+  const harnessGroup = nodes.find(n => n.listeners.click && n.attrs['aria-label'] === 'js.sup.harness');
+  const model = nodes.find(n => n.attrs['data-model-input']);
+  const effort = nodes.find(n => n.attrs['data-effort-knob']);
+  const start = nodes.find(n => n.cls.includes('ns-cta') && n.tag === 'button');
+  const importBtn = nodes.find(n => n.attrs['data-claude-import-trigger']);
+  return {
+    p, ctx, tierInput, tierList, start, importBtn, requests, fetchCalls, importEvents,
+    setBadgeResp(next) { curBadgeResp = next; },
+    async flush() { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); },
+    openTierList() { tierInput.listeners.focus(); },
+    tierItem(val) { return tierList.children.find(li => li.attrs['data-val'] === val); },
+    pickTier(val) {
+      this.openTierList();
+      const li = this.tierItem(val);
+      assert.ok(li, 'tier item exists: ' + val);
+      li.listeners.mousedown({ preventDefault() {} });
+    },
+    pickHarness(key) {
+      const b = harnessGroup.children.find(n => n.attrs['data-harness'] === key);
+      assert.ok(b, 'harness button exists: ' + key);
+      harnessGroup.listeners.click({ target: { closest: () => b } });
+    },
+    pickModel(val) { model.value = val; model.listeners.input(); },
+    pickEffort(val) {
+      const dots = effort.children[0].children.filter(d => d.cls.includes('kdot'));
+      const idx = dots.findIndex(d => d.attrs['data-effort'] === val);
+      assert.ok(idx >= 0, 'effort dot exists: ' + val);
+      effort.listeners.keydown({ key: 'Home', preventDefault() {} });
+      for (let i = 0; i < idx; i++) effort.listeners.keydown({ key: 'ArrowRight', preventDefault() {} });
+    }
+  };
+}
+
+test('tier picker renders 6-case partial badges (text-only, color-only), native fallback, and transitions with single GET per open', async () => {
+  const f = tierFixture({
+    tiers: [
+      { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+      { name: 'review-med', bundle: 'review', tier_bundle_tier: 'medium', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'review-large', bundle: 'review', tier_bundle_tier: 'large', harness: 'agy', model: 'gemini', effort: 'high' },
+      { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'tieronly-small', bundle: 'tieronly', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+      { name: 'tieronly-med', bundle: 'tieronly', tier_bundle_tier: 'medium', harness: 'claude', model: 'opus', effort: 'high' },
+      { name: 'tieronly-large', bundle: 'tieronly', tier_bundle_tier: 'large', harness: 'agy', model: 'gemini', effort: 'high' }
+    ],
+    badgeResp: {
+      badges: { review: { text: 'RV', color: '#2457c5' }, 'legacy-b': { text: 'LB', color: '#1d7348' } },
+      tier_badges: {
+        review: { small: { mode: 'custom', text: 'RS', color: '#c0262d' }, medium: { mode: 'harness' } },
+        tieronly: { small: { mode: 'custom', color: '#e0f2fe' }, medium: { mode: 'harness' } }
+      }
+    }
+  });
+  await f.flush();
+  assert.deepEqual(f.fetchCalls, ['/api/config/tier-routing?scope=global']);
+
+  f.openTierList();
+  // Repeated renders/opens within the same modal open do not refetch.
+  assert.equal(f.fetchCalls.length, 1);
+
+  const smHb = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smHb.getAttribute('data-h'), 'codex');
+  assert.equal(smHb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(smHb.getAttribute('data-tier-bundle-tier'), 'small');
+  assert.equal(smHb.getAttribute('data-hb-text'), 'RV', 'custom per-tier color keeps bundle text and ignores legacy tier text');
+  assert.equal(smHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(smHb.style.getPropertyValue('--hb-bg'), '#c0262d');
+  assert.equal(smHb.style.getPropertyValue('--hb-fg'), '#ffffff');
+
+  const mdHb = f.tierItem('review-med').children.find(c => c.cls.includes('hb'));
+  assert.equal(mdHb.getAttribute('data-h'), 'claude');
+  assert.equal(mdHb.getAttribute('data-tier-bundle'), 'review', 'set bundle + harness mode keeps bundle text without custom bg');
+  assert.equal(mdHb.getAttribute('data-tier-bundle-tier'), 'medium');
+  assert.equal(mdHb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(mdHb.getAttribute('data-hb-bg'), null);
+  assert.equal(mdHb.style.getPropertyValue('--hb-bg'), '');
+  assert.equal(mdHb.style.getPropertyValue('--hb-fg'), '');
+  assert.equal(mdHb.getAttribute('title'), 'js.hb.bundle.title:review,claude');
+
+  const lgHb = f.tierItem('review-large').children.find(c => c.cls.includes('hb'));
+  assert.equal(lgHb.getAttribute('data-h'), 'agy');
+  assert.equal(lgHb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(lgHb.getAttribute('data-tier-bundle-tier'), 'large');
+  assert.equal(lgHb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(lgHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(lgHb.style.getPropertyValue('--hb-bg'), '#2457c5');
+  assert.equal(lgHb.style.getPropertyValue('--hb-fg'), '#ffffff');
+
+  const legHb = f.tierItem('legacy-tier').children.find(c => c.cls.includes('hb'));
+  assert.equal(legHb.getAttribute('data-h'), 'claude');
+  assert.equal(legHb.getAttribute('data-tier-bundle'), 'legacy-b');
+  assert.equal(legHb.getAttribute('data-tier-bundle-tier'), null);
+  assert.equal(legHb.getAttribute('data-hb-text'), 'LB');
+  assert.equal(legHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(legHb.style.getPropertyValue('--hb-bg'), '#1d7348');
+
+  const toSmHb = f.tierItem('tieronly-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(toSmHb.getAttribute('data-h'), 'codex');
+  assert.equal(toSmHb.getAttribute('data-tier-bundle'), 'tieronly');
+  assert.equal(toSmHb.getAttribute('data-tier-bundle-tier'), 'small');
+  assert.equal(toSmHb.getAttribute('data-hb-text'), null, 'unset bundle + custom mode renders color-only with native glyph');
+  assert.equal(toSmHb.getAttribute('data-hb-bg'), '1');
+  assert.equal(toSmHb.style.getPropertyValue('--hb-bg'), '#e0f2fe');
+  assert.equal(toSmHb.style.getPropertyValue('--hb-fg'), '#000000');
+  assert.equal(toSmHb.getAttribute('title'), 'js.hb.bundle.title:tieronly,codex');
+
+  const toMdHb = f.tierItem('tieronly-med').children.find(c => c.cls.includes('hb'));
+  assert.equal(toMdHb.getAttribute('data-h'), 'claude');
+  assert.equal(toMdHb.getAttribute('data-tier-bundle'), null, 'unset bundle + harness mode renders native span without bundle slug');
+  assert.equal(toMdHb.getAttribute('data-tier-bundle-tier'), null);
+  assert.equal(toMdHb.getAttribute('data-hb-text'), null);
+  assert.equal(toMdHb.getAttribute('data-hb-bg'), null);
+  assert.equal(toMdHb.style.getPropertyValue('--hb-bg'), '');
+  assert.equal(toMdHb.style.getPropertyValue('--hb-fg'), '');
+  assert.equal(toMdHb.getAttribute('title'), 'claude');
+
+  assert.equal(f.tierItem('tieronly-large').children.find(c => c.cls.includes('hb')), undefined, 'unset bundle + inherit renders no badge span');
+
+  // Re-opening the modal resets and fetches fresh badges once, reflecting partial transitions and native clearing.
+  f.setBadgeResp({
+    badges: { review: { text: 'RV', color: '#2457c5' } },
+    tier_badges: { review: { small: { mode: 'harness' } } }
+  });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  assert.equal(f.fetchCalls.length, 2);
+  f.openTierList();
+  const smTextOnly = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smTextOnly.getAttribute('data-hb-text'), 'RV');
+  assert.equal(smTextOnly.getAttribute('data-hb-bg'), null);
+  assert.equal(smTextOnly.style.getPropertyValue('--hb-bg'), '');
+
+  f.setBadgeResp({
+    badges: {},
+    tier_badges: { review: { small: { mode: 'custom', color: '#e0f2fe' } } }
+  });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  const smColorOnly = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smColorOnly.getAttribute('data-hb-text'), null);
+  assert.equal(smColorOnly.getAttribute('data-hb-bg'), '1');
+  assert.equal(smColorOnly.style.getPropertyValue('--hb-bg'), '#e0f2fe');
+  assert.equal(smColorOnly.style.getPropertyValue('--hb-fg'), '#000000');
+
+  f.setBadgeResp({
+    badges: {},
+    tier_badges: { review: { small: { mode: 'harness' } } }
+  });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  const smNative = f.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(smNative.getAttribute('data-h'), 'codex');
+  assert.equal(smNative.getAttribute('data-tier-bundle'), null);
+  assert.equal(smNative.getAttribute('data-hb-text'), null);
+  assert.equal(smNative.getAttribute('data-hb-bg'), null);
+  assert.equal(smNative.getAttribute('title'), 'codex');
+
+  f.setBadgeResp({ badges: {}, tier_badges: {} });
+  f.p.open('/repo', 'repo', { getAttribute: () => '' });
+  await f.flush();
+  f.openTierList();
+  assert.equal(f.tierItem('review-small').children.find(c => c.cls.includes('hb')), undefined);
+});
+
+test('exact tier submit sends tier_bundle + tier_bundle_tier; manual override and legacy omit them', async () => {
+  const tiers = [
+    { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' },
+    { name: 'legacy-tier', bundle: 'legacy-b', harness: 'claude', model: 'opus', effort: 'high' }
+  ];
+
+  // Exact match submits tier_bundle + tier_bundle_tier on both /agents/leads and Claude import launch.
+  const f1 = tierFixture({ tiers });
+  await f1.flush();
+  f1.pickTier('review-small');
+  f1.importBtn.listeners.click();
+  assert.equal(f1.importEvents.length, 1);
+  assert.equal(f1.importEvents[0].detail.launch.tier_bundle, 'review');
+  assert.equal(f1.importEvents[0].detail.launch.tier_bundle_tier, 'small');
+  f1.start.listeners.click();
+  assert.equal(f1.requests[0].body.harness, 'codex');
+  assert.equal(f1.requests[0].body.model, 'gpt-5');
+  assert.equal(f1.requests[0].body.effort, 'high');
+  assert.equal(f1.requests[0].body.tier_bundle, 'review');
+  assert.equal(f1.requests[0].body.tier_bundle_tier, 'small');
+
+  // Legacy tier without tier_bundle_tier submits bare tier_bundle only.
+  const f2 = tierFixture({ tiers });
+  await f2.flush();
+  f2.pickTier('legacy-tier');
+  f2.importBtn.listeners.click();
+  assert.equal(f2.importEvents[0].detail.launch.tier_bundle, 'legacy-b');
+  assert.equal(Object.hasOwn(f2.importEvents[0].detail.launch, 'tier_bundle_tier'), false);
+  f2.start.listeners.click();
+  assert.equal(f2.requests[0].body.tier_bundle, 'legacy-b');
+  assert.equal(Object.hasOwn(f2.requests[0].body, 'tier_bundle_tier'), false);
+
+  // Manual model, effort, or harness override drops both tier_bundle and tier_bundle_tier.
+  for (const mutate of [
+    f => f.pickModel('o3'),
+    f => f.pickEffort('low'),
+    f => f.pickHarness('claude')
+  ]) {
+    const f3 = tierFixture({ tiers });
+    await f3.flush();
+    f3.pickTier('review-small');
+    mutate(f3);
+    assert.equal(f3.tierInput.value, '');
+    f3.start.listeners.click();
+    assert.equal(Object.hasOwn(f3.requests[0].body, 'tier_bundle'), false);
+    assert.equal(Object.hasOwn(f3.requests[0].body, 'tier_bundle_tier'), false);
+  }
+
+  // Direct leadBody guard refuses non-bare slugs and mismatched fields.
+  const nonBare = f1.ctx.WsRail.leadBody('/repo', {
+    harness: 'codex', model: 'gpt-5', effort: 'high',
+    tier_bundle: 'review:small', tier_bundle_tier: 'small', tier_resolution: tiers[0]
+  });
+  assert.equal(nonBare.tier_bundle, 'review:small');
+  assert.equal(Object.hasOwn(nonBare, 'tier_bundle_tier'), false);
+});
+
+test('tier picker falls back cleanly with legacy WsBundleBadge or missing module', async () => {
+  const tiers = [
+    { name: 'review-small', bundle: 'review', tier_bundle_tier: 'small', harness: 'codex', model: 'gpt-5', effort: 'high' }
+  ];
+  const fullBB = require('../../../frontend/src/bundle-badge.ts');
+  const legacyBB = { read: fullBB.read, resolve: fullBB.resolve, apply: fullBB.apply, clear: fullBB.clear };
+  const fLegacy = tierFixture({
+    tiers,
+    badgeMod: legacyBB,
+    badgeResp: {
+      badges: { review: { text: 'RV', color: '#2457c5' } },
+      tier_badges: { review: { small: { mode: 'harness' } } }
+    }
+  });
+  await fLegacy.flush();
+  fLegacy.openTierList();
+  const hb = fLegacy.tierItem('review-small').children.find(c => c.cls.includes('hb'));
+  assert.equal(hb.getAttribute('data-tier-bundle'), 'review');
+  assert.equal(hb.getAttribute('data-hb-text'), 'RV');
+  assert.equal(hb.getAttribute('data-hb-bg'), '1');
+  assert.equal(hb.style.getPropertyValue('--hb-bg'), '#2457c5');
+
+  const fNone = tierFixture({ tiers, badgeMod: null });
+  await fNone.flush();
+  assert.deepEqual(fNone.fetchCalls, []);
+  fNone.openTierList();
+  assert.equal(fNone.tierItem('review-small').children.find(c => c.cls.includes('hb')), undefined);
+});
+
+function modelMetadataWarningFixture({ lang = 'en', isChild = false, rid = isChild ? 'worker-1' : 'lead-1' } = {}) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tablePath = path.resolve(__dirname, '../../wsi18n/tables', lang + '.json');
+  const table = JSON.parse(fs.readFileSync(tablePath, 'utf8'));
+  const wsT = (k, ...args) => {
+    let s = table[k] || k;
+    args.forEach((v, i) => { s = s.replaceAll('{' + i + '}', String(v)); });
+    return s;
+  };
+  function el(tag, cls, text) {
+    const classes = new Set((cls || '').split(' ').filter(Boolean));
+    const n = {
+      tag,
+      tagName: tag.toUpperCase(),
+      cls: cls || '',
+      className: cls || '',
+      hidden: false,
+      disabled: false,
+      title: '',
+      value: '',
+      attrs: {},
+      children: [],
+      listeners: {},
+      style: {},
+      parentNode: null,
+      appendChild(child) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, before) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        const idx = before ? this.children.indexOf(before) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        child.parentNode = this;
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+        child.parentNode = null;
+      },
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
+      hasAttribute(k) { return Object.hasOwn(this.attrs, k); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
+      addEventListener(k, fn) { this.listeners[k] = fn; },
+      querySelector(sel) {
+        const check = node => {
+          if (sel.startsWith('.')) return node.classList.contains(sel.slice(1));
+          return false;
+        };
+        for (const c of this.children) {
+          if (check(c)) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = node => {
+          for (const c of node.children) {
+            if (sel === 'button' && c.tag === 'button') out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      classList: {
+        toggle(k, on) {
+          const next = on === undefined ? !classes.has(k) : !!on;
+          if (next) classes.add(k); else classes.delete(k);
+          n.className = n.cls = [...classes].join(' ');
+        },
+        add(k) { classes.add(k); n.className = n.cls = [...classes].join(' '); },
+        remove(k) { classes.delete(k); n.className = n.cls = [...classes].join(' '); },
+        contains(k) { return classes.has(k); }
+      }
+    };
+    Object.defineProperty(n, 'textContent', {
+      get() {
+        if (this.children.length) return this.children.map(c => c.textContent).join('');
+        return this._text || '';
+      },
+      set(v) {
+        this._text = v == null ? '' : String(v);
+        this.children.forEach(c => { c.parentNode = null; });
+        this.children = [];
+      }
+    });
+    Object.defineProperty(n, 'childNodes', { get() { return this.children; } });
+    Object.defineProperty(n, 'firstElementChild', { get() { return this.children[0] || null; } });
+    Object.defineProperty(n, 'nextSibling', {
+      get() {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.children.indexOf(this);
+        return i >= 0 ? (this.parentNode.children[i + 1] || null) : null;
+      }
+    });
+    n.textContent = text || '';
+    return n;
+  }
+
+  const convo = el('div', 'convo');
+  const entries = convo.appendChild(el('div', 'centries'));
+  const mmwbox = convo.appendChild(el('div', 'mmwbox')); mmwbox.hidden = true;
+  const qcbox = convo.appendChild(el('div', 'qcbox')); qcbox.hidden = true;
+  const apbox = convo.appendChild(el('div', 'apbox')); apbox.hidden = true;
+  const rootEl = el('html');
+  rootEl.setAttribute('data-hosted', '1');
+  if (isChild) rootEl.setAttribute('data-child', '1');
+
+  const resets = [], fetches = [], posts = [], pinCalls = [];
+  let epoch = 1, isPinned = true;
+  const doc = {
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const win = { fetch: true, addEventListener() {}, removeEventListener() {}, parent: null };
+  win.parent = win;
+  const ctx = vm.createContext({
+    mode: 'live',
+    framed: false,
+    compact: false,
+    rid,
+    root: rootEl,
+    doc,
+    document: doc,
+    window: win,
+    location: { origin: 'http://127.0.0.1:8080' },
+    convo,
+    rp: { P: null, kind: '' },
+    leadActions: new Set(),
+    harnessSwitchingIds: new Set(),
+    boardSwapGen: 0,
+    sessionEpoch: 1,
+    boardReleaseFrame: 0,
+    swapDotFrame: 0,
+    boardReleaseTimer: 0,
+    swapDotTimer: 0,
+    boardReturnTimer: 0,
+    sessionResetHooks: resets,
+    wsI18n: { lang },
+    wsT,
+    wsTn: k => k,
+    $: id => ({ convo, mmwbox, qcbox, apbox }[id] || null),
+    q: () => [],
+    mk: (tag, cls, text) => el(tag, cls, text),
+    gIcon: name => { const s = el('svg', 'i'); s.setAttribute('data-icon', name); return s; },
+    luIcon: name => { const s = el('svg', 'i li'); s.setAttribute('data-icon', name); return s; },
+    rpBtn: (cls, text) => el('button', cls, text),
+    WsRail: { handedNotice: () => null, approvalText: () => '' },
+    hostedHarnessAdapter: () => ({
+      models: () => [], efforts: () => [], gates: () => ({}),
+      selection: () => ({}), targets: () => [], load() {}, commit() {}, apply() {}
+    }),
+    harnessPopoverDraw() {},
+    harnessPopoverClose() {},
+    harnessPopoverPlace() {},
+    railPopSync() {},
+    railPopClose() {},
+    fmtTimes() {},
+    notifAsk() {},
+    toast() {},
+    leadWorking: () => false,
+    pinned: () => isPinned,
+    queuePinConvo: () => pinCalls.push('queue'),
+    pinConvo: () => pinCalls.push('pin'),
+    sessionCurrent: () => { const myEpoch = epoch; return () => myEpoch === epoch; },
+    onSessionReset: fn => resets.push(fn),
+    onSessionBoot() {},
+    sessionDispose() {},
+    sessionRun: hooks => hooks.forEach(fn => fn()),
+    resetBoardCards() {},
+    BoardViewport: { reset() {} },
+    region: () => null,
+    tkFetch(url, opts, done) { fetches.push({ url, opts, done }); },
+    railPost(url, body, done) { posts.push({ url, body, done }); },
+    clearTimeout() {},
+    CustomEvent: class { constructor(type) { this.type = type; } }
+  });
+  const permSrc = readAssetSource('wsdashboard', 'dashboard-lead-permissions.js');
+  const permHeadEnd = permSrc.indexOf('\n', permSrc.indexOf('  var lead = ')) + 1;
+  vm.runInContext(permSrc.slice(0, permHeadEnd), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-leads.js'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-session-reset.js'), ctx);
+  return {
+    ctx, mmwbox, qcbox, apbox, entries, fetches, posts, pinCalls,
+    resetSession() { epoch++; ctx.resetSession(); },
+    setPinned(v) { isPinned = v; },
+    setLang(next) {
+      const nextTable = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables', next + '.json'), 'utf8'));
+      ctx.wsI18n.lang = next;
+      ctx.wsT = (k, ...args) => {
+        let s = nextTable[k] || k;
+        args.forEach((v, i) => { s = s.replaceAll('{' + i + '}', String(v)); });
+        return s;
+      };
+    }
+  };
+}
+
+test('dashboard template, scroll watcher, reset, and CSS wire mmwbox cleanly', () => {
+  const tmpl = readAssetSource('wsdashboard', 'dashboard.tmpl');
+  assert.match(tmpl, /\{\{if \.Hosted\}\}<div class="mmwbox" id="mmwbox" hidden><\/div><div class="qcbox" id="qcbox" hidden><\/div>/);
+  const scrollSrc = readAssetSource('wsdashboard', 'dashboard-convo-scroll.js');
+  assert.match(scrollSrc, /new Set\(\[convo,\s*\$\("mmwbox"\),\s*\$\("qcbox"\),\s*\$\("apbox"\)\]\)/);
+  const css = readAssetSource('wsdashboard', 'dashboard-rail-leads.css');
+  assert.ok(Buffer.byteLength(css, 'utf8') < 40960, 'dashboard-rail-leads.css must stay under 40960 bytes');
+  assert.match(css, /\.mmwrow\b[^}]*--wb-warn/);
+  assert.equal(/\.mmw[a-z-]*\b[^}]*--wb-fail/.test(css), false, 'model metadata warning must not use failure tone');
+});
+
+test('model metadata warning renders, deduplicates, updates, and clears for both hosted lead and hosted worker', () => {
+  for (const isChild of [false, true]) {
+    const rid = isChild ? 'worker-abc' : 'lead-xyz';
+    const f = modelMetadataWarningFixture({ lang: 'en', isChild, rid });
+    f.ctx.leadFetch();
+    assert.equal(f.fetches.length, 1);
+    assert.equal(f.fetches[0].url, '/agents/' + rid);
+
+    // 1. Provisional warning arrives over /agents/<id>.
+    f.fetches[0].done(200, {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'running',
+      can_control: !isChild,
+      model_metadata_warning: {
+        model: 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+        source: 'provisional',
+        contextWindow: 128000,
+        maxTokens: 8192,
+        pricingKnown: false
+      }
+    });
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+    assert.equal(f.qcbox.hidden, true, 'warning row stays separated from quota box');
+    assert.equal(f.apbox.hidden, true, 'warning row stays separated from approval box');
+    assert.equal(f.entries.children.length, 0, 'warning row is never appended as a historical transcript row');
+    assert.equal(f.posts.length, 0, 'warning renders with zero steer/mail/action posts');
+
+    const firstRow = f.mmwbox.children[0];
+    assert.equal(firstRow.getAttribute('role'), 'status');
+    assert.equal(firstRow.getAttribute('aria-live'), 'polite');
+    assert.equal(firstRow.getAttribute('data-mmw-source'), 'provisional');
+    assert.equal(firstRow.querySelectorAll('button').length, 0, 'nonfatal warning row has no action buttons');
+    assert.equal(firstRow.querySelector('.mmwtitle').textContent, 'Provisional model limits');
+    assert.equal(firstRow.querySelector('.mmwmodel').textContent, 'openrouter/deepseek/deepseek-v4.1-flash-1214');
+    assert.equal(firstRow.querySelector('.mmwprice').textContent, 'Pricing unknown');
+    assert.ok(firstRow.querySelector('.mmwdesc').textContent.includes('128,000'));
+    assert.ok(firstRow.querySelector('.mmwdesc').textContent.includes('8,192'));
+    assert.ok(f.pinCalls.length >= 1, 'pinned conversation scrolls to keep bottom in view');
+    const pinsBeforeDedup = f.pinCalls.length;
+
+    // 2. Repeated identical leadDraw calls deduplicate without recreating the DOM row.
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.children.length, 1);
+    assert.equal(f.mmwbox.children[0], firstRow);
+    assert.equal(f.pinCalls.length, pinsBeforeDedup + 1, 'dedup skips extra warning pin call');
+
+    // 3. Updating from provisional to stale replaces the single row in place.
+    f.ctx.lead.st = {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'idle',
+      can_control: !isChild,
+      model_metadata_warning: {
+        model: 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+        source: 'stale',
+        contextWindow: 1000000,
+        maxTokens: 65536,
+        pricingKnown: true
+      }
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+    const secondRow = f.mmwbox.children[0];
+    assert.notEqual(secondRow, firstRow);
+    assert.equal(secondRow.getAttribute('data-mmw-source'), 'stale');
+    assert.equal(secondRow.querySelector('.mmwtitle').textContent, 'Cached model limits (stale)');
+    assert.equal(secondRow.querySelector('.mmwprice').textContent, 'Cached pricing');
+    assert.ok(secondRow.querySelector('.mmwdesc').textContent.includes('1,000,000'));
+    assert.ok(secondRow.querySelector('.mmwdesc').textContent.includes('65,536'));
+
+    // 4. Authoritative recovery (omitted model_metadata_warning) clears and hides the row.
+    f.ctx.lead.st = { id: rid, lead: !isChild, is_child: isChild, status: 'idle', can_control: !isChild };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+
+    // 5. Reappearing warning after recovery renders again cleanly.
+    f.ctx.lead.st.model_metadata_warning = {
+      model: 'openrouter/vendor/other',
+      source: 'provisional',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      pricingKnown: false
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+
+    // 6. Session switch / teardown clears the row and resets deduplication state.
+    f.resetSession();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+    assert.equal(f.ctx.lead.st, null);
+
+    // 7. Closed / handed_off / 404 clears any warning.
+    f.ctx.lead.st = {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'running',
+      model_metadata_warning: {
+        model: 'openrouter/vendor/other',
+        source: 'provisional',
+        contextWindow: 128000,
+        maxTokens: 8192,
+        pricingKnown: false
+      }
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    f.ctx.lead.st.status = 'closed';
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+  }
+});
+
+test('model metadata warning renders localized copy and escapes malicious model IDs safely', () => {
+  const f = modelMetadataWarningFixture({ lang: 'ko', isChild: true, rid: 'worker-ko' });
+  const maliciousModel = 'openrouter/<img src=x onerror="alert(1)">/<script>evil()</script>';
+  f.ctx.lead.st = {
+    id: 'worker-ko',
+    lead: false,
+    is_child: true,
+    status: 'running',
+    model_metadata_warning: {
+      model: maliciousModel,
+      source: 'provisional',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      pricingKnown: false
+    }
+  };
+  f.ctx.leadDraw();
+  assert.equal(f.mmwbox.hidden, false);
+  const row = f.mmwbox.children[0];
+  assert.equal(row.querySelector('.mmwtitle').textContent, '임시 모델 제한');
+  assert.equal(row.querySelector('.mmwprice').textContent, '요금 정보 없음');
+  assert.equal(row.querySelector('.mmwdesc').textContent, '이 모델의 제한을 확인하지 못해 임시로 컨텍스트 128,000토큰 및 최대 출력 8,192토큰 제한을 적용합니다.');
+  const modelEl = row.querySelector('.mmwmodel');
+  assert.equal(modelEl.textContent, maliciousModel);
+  assert.equal(modelEl.children.length, 0, 'malicious model ID must be plain textContent, never parsed as HTML');
+
+  // Locale change updates existing warning without duplicating rows.
+  f.setLang('ja');
+  f.ctx.lead.st.model_metadata_warning.source = 'stale';
+  f.ctx.lead.st.model_metadata_warning.pricingKnown = true;
+  f.ctx.leadDraw();
+  assert.equal(f.mmwbox.children.length, 1);
+  assert.equal(f.mmwbox.children[0].querySelector('.mmwtitle').textContent, 'キャッシュ済みモデル制限 (古い情報)');
+  assert.equal(f.mmwbox.children[0].querySelector('.mmwprice').textContent, 'キャッシュ済み料金');
+});

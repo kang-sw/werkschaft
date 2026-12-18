@@ -8,6 +8,7 @@ import (
 	"maps"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -171,7 +172,16 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		}
 		jobBreakaway = v
 	}
+	var callReason string
+	if raw, present := args["reason"]; present {
+		v, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("exec.locked: reason must be a string")
+		}
+		callReason = normalizeLockedReason(v)
+	}
 	return &execjob.LockSpec{
+		CallReason:   callReason,
 		Mode:         mode,
 		SyncMode:     syncMode,
 		Lane:         "default",
@@ -189,8 +199,22 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 	}, nil
 }
 
+// normalizeLockedReason collapses whitespace, control, and Unicode format runes
+// to single spaces and bounds the result to 512 valid UTF-8 bytes.
+func normalizeLockedReason(reason string) string {
+	reason = strings.ToValidUTF8(reason, "")
+	parts := strings.FieldsFunc(reason, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+	reason = strings.Join(parts, " ")
+	if len(reason) > 512 {
+		reason = strings.TrimSpace(strings.ToValidUTF8(reason[:512], ""))
+	}
+	return reason
+}
+
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
-func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
+func formatHostedLock(b *strings.Builder, v execjob.HostedView, launch bool) {
 	if v.LockDomain == "" {
 		return
 	}
@@ -233,6 +257,9 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	}
 	if v.LockNotice != "" {
 		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)
+	}
+	if launch && v.QueuedNormalExclusive() {
+		fmt.Fprintf(b, "exclusive_wait: %s\n", v.LockQueue.ExclusiveWaitAdvice())
 	}
 }
 
@@ -288,11 +315,15 @@ func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[s
 }
 
 // lockWithCallReason copies the launch spec so reused callers retain ownership.
+// Precedence: normalized explicit reason > normalized toolCallReason(ctx).
 func lockWithCallReason(ctx context.Context, spec *execjob.LockSpec) *execjob.LockSpec {
 	if spec == nil {
 		return nil
 	}
 	copied := *spec
-	copied.CallReason = toolCallReason(ctx)
+	copied.CallReason = normalizeLockedReason(copied.CallReason)
+	if copied.CallReason == "" {
+		copied.CallReason = normalizeLockedReason(toolCallReason(ctx))
+	}
 	return &copied
 }

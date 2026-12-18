@@ -1,10 +1,12 @@
 package wsagent
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type leadIdleKeys struct {
@@ -57,7 +59,7 @@ func TestLeadIdleTimeoutResolution(t *testing.T) {
 func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
 	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
-	lead, _ := h.settledLead()
+	lead, leadHolder := h.settledLead()
 	child, err := h.runner.Spawn(SpawnSpec{
 		Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite,
 		delegatedAuthority: true, Root: h.root, Prompt: "work", Tier: "small",
@@ -68,7 +70,10 @@ func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
 	}
 	holder := h.holder(child.ID)
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("child-s1", "dontAsk"))
-	eventually(t, "child running", func() bool { return h.state(child.ID).Status == StatusRunning })
+	wstestutil.Wait(t, "child running", func() (bool, string) {
+		st := h.state(child.ID)
+		return st.Status == StatusRunning, fmt.Sprintf("status=%s", st.Status)
+	})
 	c := h.runner.conv(lead)
 	c.do(func() {
 		if c.idleNow() {
@@ -77,6 +82,20 @@ func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
 	})
 	h.holders.out(holder, recoveryWorkerReply("done")...)
 	h.idle(child.ID)
+	if st := h.state(child.ID); !st.Process || st.Status != StatusIdle {
+		t.Fatalf("settled child state = %+v, want Process=true Status=idle", st)
+	}
+	// Child completion mail starts a real turn on the hosted lead; wait for
+	// the holder send and settle it before checking idle eligibility.
+	wstestutil.Wait(t, "lead completion mail turn", func() (bool, string) {
+		inputs := h.userInputs(leadHolder)
+		return len(inputs) == 2, fmt.Sprintf("userInputs=%d", len(inputs))
+	})
+	h.holders.out(leadHolder, replyLine("u2", "done"), resultLine(), stateLine(HarnessIdle))
+	h.idle(lead)
+	if st := h.state(child.ID); !st.Process {
+		t.Fatalf("settled child exited before lead auto-parking: %+v", st)
+	}
 	c.do(func() {
 		if !c.idleNow() {
 			t.Error("settled child prevented auto-parking")
@@ -85,5 +104,8 @@ func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
 		c.idleAfter = time.Nanosecond
 		c.armIdle()
 	})
-	eventually(t, "lead auto-parking", func() bool { return !h.state(lead).Process })
+	wstestutil.Wait(t, "lead auto-parking", func() (bool, string) {
+		st := h.state(lead)
+		return !st.Process, fmt.Sprintf("process=%v status=%s", st.Process, st.Status)
+	})
 }

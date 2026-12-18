@@ -49,8 +49,12 @@ type Hub struct {
 	attachGeneration func(context.Context, core.Record) (*core.Client, error)
 	dialRole         func(context.Context, core.Endpoint) (*core.Client, error)
 	generations      map[string]*generation
-	// drainOnly marks generation record IDs discovered through LegacyCore or
-	// LegacyPTY; protected by mu and dropped with the generation.
+	shardScanMu      sync.Mutex // independent discovery, reconnect and retirement
+	shardScan        uint64     // completed shard scans, protected by mu
+	shardScanDone    chan struct{}
+	shardScanning    bool
+	shardIncomplete  bool
+	// drainOnly marks legacy namespaces and foreign shards under mu.
 	drainOnly        map[string]bool
 	entries          map[string]*entry
 	rawIDs           map[string]string
@@ -62,6 +66,7 @@ type Hub struct {
 	done             chan struct{}
 	wg               sync.WaitGroup
 	retireWake       chan struct{}
+	shardRetireWake  chan struct{}
 	// attachForResync is a test seam for failing resync attach without closing
 	// the shared client connection. Nil uses h.attach(..., true).
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
@@ -72,6 +77,14 @@ type Hub struct {
 	// attempt, outside every lock. Nil in production.
 	reclaimAttempted func(id string, err error)
 	logMu            sync.Mutex
+	shardDiscovery   *core.Manager
+	shardBoot        string
+	shards           map[wsholder.ShardKey]*shardBucket
+	shardLRUHead     *shardBucket
+	shardLRUTail     *shardBucket
+	shardSlots       map[shardSlotKey]map[*shardInstance]struct{}
+	shardByID        map[string]*shardInstance
+	shardFloor       map[shardSlotKey]uint64
 }
 type generation struct {
 	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
@@ -81,6 +94,7 @@ type generation struct {
 	err        error
 	inflight   int // protected by Hub.mu
 	retiring   bool
+	shard      shardRetirement
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
 	// (lazily created, capacity 1) restarts its backoff on a new displacement.
 	// Both are protected by Hub.mu.
@@ -155,14 +169,40 @@ type entry struct {
 	exitSeen             bool
 	persistMu            sync.Mutex
 	persistErr           error
+	shardExitClient      *core.Client // exit enqueued on this client, including delivery in progress
+	shardDurable         bool         // OnExit succeeded, Ack may still be pending
 }
 
 func New(o Options) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{opts: o, retireWake: make(chan struct{}, 1), generations: map[string]*generation{}, drainOnly: map[string]bool{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	var shardDiscovery *core.Manager
+	if o.Core != nil {
+		if sd, err := o.Core.ShardManager(""); err == nil {
+			shardDiscovery = sd
+		}
+	}
+	h := &Hub{
+		opts:            o,
+		shardDiscovery:  shardDiscovery,
+		shardBoot:       newShardBootNonce(),
+		retireWake:      make(chan struct{}, 1),
+		shardRetireWake: make(chan struct{}, 1),
+		generations:     map[string]*generation{},
+		drainOnly:       map[string]bool{},
+		entries:         map[string]*entry{},
+		rawIDs:          map[string]string{},
+		shards:          map[wsholder.ShardKey]*shardBucket{},
+		shardSlots:      map[shardSlotKey]map[*shardInstance]struct{}{},
+		shardByID:       map[string]*shardInstance{},
+		shardFloor:      map[shardSlotKey]uint64{},
+		ctx:             ctx,
+		cancel:          cancel,
+		done:            make(chan struct{}),
+	}
 	h.drained = sync.NewCond(&h.mu)
-	h.wg.Add(1)
-	go h.retirementWorker()
+	h.wg.Add(2)
+	go h.retirementWorker(h.retireWake, false)
+	go h.retirementWorker(h.shardRetireWake, true)
 	return h
 }
 
@@ -180,12 +220,17 @@ func (h *Hub) logf(format string, args ...any) {
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
 func IsPTYID(id string) bool   { return strings.HasPrefix(id, "gp-") }
-func isGoID(id string) bool    { return IsCoreID(id) || IsPTYID(id) }
+func IsShardID(id string) bool { return strings.HasPrefix(id, "gs-") }
+func isGoID(id string) bool    { return IsCoreID(id) || IsPTYID(id) || IsShardID(id) }
 func mappedKind(kind, raw string) string {
-	if kind == "pty" {
+	switch kind {
+	case "pty":
 		return "gp-" + strings.ReplaceAll(raw, ":", "-")
+	case "shard":
+		return "gs-" + strings.ReplaceAll(raw, ":", "-")
+	default:
+		return mapped(raw)
 	}
-	return mapped(raw)
 }
 func (h *Hub) callContext() (context.Context, context.CancelFunc) {
 	return h.scanContext(30 * time.Second)
@@ -219,6 +264,7 @@ func (h *Hub) Run() {
 	if closed {
 		return
 	}
+	h.ScanShardsForStartup()
 	budget := h.opts.InitialScanTimeout
 	if budget <= 0 {
 		budget = 10 * time.Second
@@ -265,6 +311,7 @@ func (h *Hub) Close() {
 	}
 	var clients []*core.Client
 	for _, g := range h.generations {
+		g.shard.cancelRetry()
 		for _, c := range g.clients {
 			if c != nil {
 				clients = append(clients, c)
@@ -278,6 +325,9 @@ func (h *Hub) Close() {
 	h.opts.Legacy.Close()
 	if h.opts.Core != nil {
 		_ = h.opts.Core.Close()
+	}
+	if h.shardDiscovery != nil {
+		_ = h.shardDiscovery.Close()
 	}
 	if h.opts.PTY != nil {
 		_ = h.opts.PTY.Close()
@@ -297,16 +347,25 @@ func (h *Hub) Close() {
 	h.mu.Unlock()
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
+	h.shardScanMu.Lock()
+	h.shardScanMu.Unlock()
 	h.ensureMu.Lock()
 	h.ensureMu.Unlock()
+	h.closeShards()
 	h.wg.Wait()
 }
 func (h *Hub) ensure(ctx context.Context) (*generation, error) {
 	return h.ensureManager(ctx, h.opts.Core, "core")
 }
 func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
-	h.ensureMu.Lock()
-	defer h.ensureMu.Unlock()
+	return h.ensureManagerScoped(ctx, manager, kind, &h.ensureMu)
+}
+func (h *Hub) ensureManagerScoped(ctx context.Context, manager *core.Manager, kind string, ensureMu *sync.Mutex) (*generation, error) {
+	if ensureMu == nil {
+		ensureMu = &h.ensureMu
+	}
+	ensureMu.Lock()
+	defer ensureMu.Unlock()
 	if manager == nil {
 		return nil, errors.New(kind + " holder manager is unavailable")
 	}
@@ -344,6 +403,11 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	return h.adoptRole(g, c, harnessRole)
 }
 func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *generation {
+	return h.installRole(g, c, role, nil)
+}
+
+// A targeted redial must still own the disconnected slot at publication.
+func (h *Hub) installRole(g *generation, c *core.Client, role connectionRole, replacing *core.Client) *generation {
 	h.mu.Lock()
 	if h.closed || h.generations[g.record.ID] != g {
 		h.mu.Unlock()
@@ -359,7 +423,8 @@ func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *gen
 	// strict client.eventMu -> h.mu lock order) before exposing g.clients[role].
 	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
 	h.mu.Lock()
-	if h.closed || h.generations[g.record.ID] != g {
+	if h.closed || h.generations[g.record.ID] != g ||
+		(replacing != nil && (h.stopping || g.retiring || g.clients[role] != replacing)) {
 		h.mu.Unlock()
 		c.Close()
 		return g
@@ -370,6 +435,7 @@ func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *gen
 	}
 	old := g.clients[role]
 	g.clients[role] = c
+	h.dirtyShardLocked(g)
 	if role == harnessRole {
 		g.err = nil
 	}
@@ -402,6 +468,9 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	if h.entries[e.id] != e {
 		return
 	}
+	if e.status.Acked {
+		h.dirtyShardLocked(e.generation)
+	}
 	delete(h.entries, e.id)
 	delete(h.rawIDs, e.raw)
 	close(e.done)
@@ -422,6 +491,9 @@ func (h *Hub) Launch(session json.RawMessage) (string, error) {
 	return h.launch(wsholder.LaunchSpec{Session: session}, h.opts.PTY, "pty")
 }
 func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind string) (string, error) {
+	return h.launchManaged(spec, manager, kind, nil)
+}
+func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kind string, shard *shardInstance) (string, error) {
 	h.mu.Lock()
 	stopping := h.stopping || h.closed
 	h.mu.Unlock()
@@ -449,14 +521,27 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 	}()
 	ctx, cancel := h.callContext()
 	defer cancel()
-	g, err := h.ensureManager(ctx, manager, kind)
+	ensureMu := &h.ensureMu
+	if shard != nil {
+		ensureMu = &shard.ensureMu
+	}
+	g, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
 	if err != nil {
 		return "", err
 	}
 	h.mu.Lock()
+	if shard != nil {
+		shard.adopted = true
+	}
 	if h.stopping || h.closed || g.retiring {
 		h.mu.Unlock()
 		return "", wsholder.ErrStopping
+	}
+	// Retirement may have won the gap between setup and admission. Never
+	// recreate an empty generation via beginSetup for the retired identity.
+	if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
+		h.mu.Unlock()
+		return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
 	}
 	g.inflight++
 	h.mu.Unlock()
@@ -650,7 +735,7 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 	if st.Kind == "terminal" || st.Kind == "pi-login" {
 		mode = "pty"
 	}
-	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: mode, InputClosed: &st.InputClosed}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, PayloadPID: st.PayloadPID, Mode: mode, InputClosed: &st.InputClosed}
 	if st.Exit != nil {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code
@@ -669,8 +754,9 @@ func signalNumber(name string) *int {
 	return nil
 }
 
-// Lock order: lifecycleMu -> scanMu -> generation.setupMu -> mu; selection
-// takes ensureMu -> generation.setupMu -> mu, then mu for registration.
+// Lock order: lifecycleMu -> (scanMu or shardScanMu) -> generation.setupMu -> mu; selection
+// takes ensureMu (Hub.ensureMu for Core/PTY or shardInstance.ensureMu for
+// shards) -> generation.setupMu -> mu, then mu for registration.
 // Retirement never takes ensureMu/setupMu. client.eventMu -> mu remains unchanged. Never wait for
 // admissions while holding scanMu/ensureMu: they may need census to finish.
 func (h *Hub) waitAdmissionsLocked() {
@@ -719,5 +805,8 @@ func (h *Hub) endSetup(g *generation) {
 	g.setupMu.Unlock()
 	h.mu.Lock()
 	g.setupUsers--
+	if g.setupUsers == 0 && g.shard.pending() {
+		h.requestRetirement()
+	}
 	h.mu.Unlock()
 }

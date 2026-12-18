@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +50,7 @@ func cleanupDashboardTestDaemons(t *testing.T, dir string) {
 	t.Helper()
 	// Capture a final published generation before draining all observed ones.
 	if ep, err := wsdashboard.ReadEndpoint(dir); err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := wstestutil.ShortTimeoutContext(t, 2*time.Second)
 		_, healthErr := wsdashboard.Health(ctx, dashboardTestClient, ep)
 		cancel()
 		if healthErr == nil {
@@ -76,7 +77,7 @@ func cleanupDashboardTestDaemons(t *testing.T, dir string) {
 	dashboardTestGenerations.Unlock()
 	// Detached holders are not daemon descendants. Drain every authenticated
 	// generation in this fixture's own state directory before daemon termination.
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir})
 	cancel()
 	if err != nil {
@@ -107,20 +108,6 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 		current, err := dashboardProcessIdentity(ep.PID)
 		return err == nil && (current == "" || current != identity)
 	}
-	wait := func(budget time.Duration) bool {
-		end := wstestutil.Deadline(t, budget)
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			if gone() {
-				return true
-			}
-			if !time.Now().Before(end) {
-				return false
-			}
-			<-ticker.C
-		}
-	}
 	if gone() {
 		return
 	}
@@ -134,32 +121,57 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 			defer cleanupHolderProcess(t, pid, stamp)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 2*time.Second)))
-	if err := wsdashboard.RequestShutdown(ctx, dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
-		t.Logf("daemon %d graceful shutdown: %v", ep.PID, err)
-	}
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, 2*time.Second)
+	shutdownErr := wsdashboard.RequestShutdown(ctx, dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual})
 	cancel()
-	if wait(10 * time.Second) {
-		return
+	if shutdownErr != nil {
+		t.Logf("daemon %d graceful shutdown: %v", ep.PID, shutdownErr)
 	}
-	if identity == "" || targets[ep.PID] != identity {
-		t.Log("ownership or identity unavailable; graceful shutdown only")
-		return
+	canSignal := identity != "" && targets[ep.PID] == identity
+	gracefulWait := 10 * time.Second
+	if shutdownErr != nil {
+		gracefulWait = 2 * time.Second
 	}
-	for _, signal := range []os.Signal{syscall.SIGTERM, os.Kill} {
-		if !same() {
-			break
+	start := time.Now()
+	var sentTerm, sentKill bool
+	var termAt time.Time
+	wstestutil.Wait(t, fmt.Sprintf("daemon %d cleanup exit", ep.PID), func() (bool, string) {
+		if gone() {
+			return true, ""
 		}
-		if err := signalFixtureProcess(ep.PID, identity, signal); err != nil {
-			t.Logf("daemon %d signal %v: %v", ep.PID, signal, err)
+		if !canSignal {
+			if time.Since(start) >= gracefulWait {
+				t.Log("ownership or identity unavailable; graceful shutdown only")
+				return true, ""
+			}
+			return false, "waiting for graceful exit (ownership/identity unavailable)"
 		}
-		if wait(5 * time.Second) {
-			return
+		if !sentTerm && time.Since(start) >= gracefulWait {
+			sentTerm = true
+			termAt = time.Now()
+			if same() {
+				if err := signalFixtureProcess(ep.PID, identity, syscall.SIGTERM); err != nil {
+					t.Logf("daemon %d signal %v: %v", ep.PID, syscall.SIGTERM, err)
+				}
+			}
 		}
-	}
-	if !gone() {
-		t.Errorf("daemon %d survived graceful/TERM/KILL cleanup", ep.PID)
-	}
+		if sentTerm && !sentKill && time.Since(termAt) >= 5*time.Second {
+			sentKill = true
+			if same() {
+				if err := signalFixtureProcess(ep.PID, identity, os.Kill); err != nil {
+					t.Logf("daemon %d signal %v: %v", ep.PID, os.Kill, err)
+				}
+			}
+		}
+		switch {
+		case sentKill:
+			return false, "still alive after graceful/TERM/KILL"
+		case sentTerm:
+			return false, "still alive after graceful/TERM"
+		default:
+			return false, "still alive after graceful shutdown"
+		}
+	})
 }
 
 func TestDashboardCleanupRefusesReusedPID(t *testing.T) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,14 +22,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 )
 
 // TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord drives the user
 // command binding over the real runner and the production key store: with the
-// lead's key record deleted from disk, the list, a page's revision read, a
+// lead's key record deleted from sessions.db, the list, a page's revision read, a
 // cold-cache list and a click's lookup still answer from the runner's memory,
-// (the production store would answer from that file, or not at all).
+// (the production store would answer from that row, or not at all).
 func TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord(t *testing.T) {
 	f := newCallerBindingFixture(t)
 	root := f.hello.Cwd
@@ -42,28 +45,32 @@ func TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	// The key record the production store reads: remove every file under the
-	// key directory so a read of it would fail or return another root.
-	var records []string
-	_ = filepath.WalkDir(os.Getenv("WS_CACHE_HOME"), func(path string, d os.DirEntry, err error) error {
-		if err == nil && strings.Contains(path, f.leadKey) {
-			records = append(records, path)
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-		}
-		return nil
-	})
-	if len(records) == 0 {
-		t.Fatal("found no key record on disk to remove")
+	// Remove only the lead's key row from the fixture's SQLite-backed key
+	// store, after proving it is present and bound to this fixture's root.
+	db, err := sql.Open("sqlite", wssqlite.FileURI(filepath.Join(os.Getenv("WS_CACHE_HOME"), "sessions.db")))
+	if err != nil {
+		t.Fatalf("open sessions.db: %v", err)
 	}
-	for _, path := range records {
-		if err := os.RemoveAll(path); err != nil {
-			t.Fatal(err)
-		}
+	defer db.Close()
+	var storedRoot string
+	if err := db.QueryRow(`SELECT root FROM sessions WHERE key = ?`, f.leadKey).Scan(&storedRoot); err != nil {
+		t.Fatalf("query lead key record: %v", err)
 	}
-	if root, ok := mcp.NewAgentKeyStore().Root(f.leadKey); ok && root != "" {
-		t.Fatalf("the key record is still readable (%q)", root)
+	canonicalRoot := wstestutil.CanonicalPath(root)
+	if storedRoot != canonicalRoot {
+		t.Fatalf("lead key root = %q, want canonical %q", storedRoot, canonicalRoot)
+	}
+	result, err := db.Exec(`DELETE FROM sessions WHERE key = ?`, f.leadKey)
+	if err != nil {
+		t.Fatalf("remove lead key record: %v", err)
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		t.Fatalf("count removed lead key records: %v", err)
+	} else if affected != 1 {
+		t.Fatalf("removed %d lead key records, want 1", affected)
+	}
+	if gotRoot, ok := mcp.NewAgentKeyStore().Root(f.leadKey); ok {
+		t.Fatalf("the key record is still readable (%q)", gotRoot)
 	}
 	for range 25 {
 		cmds, rev, err := u.List(f.lead)
@@ -135,6 +142,17 @@ func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 	ordinaryCLIInventory(t, f.hello.Env["WS_CONFIG_HOME"])
 	ready := make(chan struct{})
 	f.host.userCmdsReady = ready
+	holdUserCommandsWaitPastBudget(t)
+	// A lead's discovery checks the lead (ComposerOpen, its only caller through
+	// the host's agents) right before it waits on the user commands: a causal
+	// barrier for "the first lead's tool list is waiting".
+	discovering := make(chan struct{}, 1)
+	f.host.agents = bindingAgents{Runner: f.runner, bind: func() {
+		select {
+		case discovering <- struct{}{}:
+		default:
+		}
+	}}
 	hello := func(conversation string) wsdashboard.ProxyHello {
 		h := f.hello
 		h.Conversation, h.Version = conversation, "0.50.2"
@@ -180,44 +198,50 @@ func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 		}
 		return out
 	}
-	within := func(what string, limit time.Duration, fn func() error) {
+	// The user commands never settle until ready closes and a lead's discovery
+	// budget outlasts the wait budget, so a call that waited for them would
+	// block until the global wait budget fails it.
+	within := func(what string, fn func() error) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() { done <- fn() }()
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+		defer timer.Stop()
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Fatalf("%s: %v", what, err)
 			}
-		case <-time.After(limit):
+		case <-timer.C:
 			t.Fatalf("%s waited for another session's user commands", what)
 		}
 	}
 	// A worker session is open before the first lead lists.
-	within("the worker's initialize", 3*time.Second, func() error { _, err := call("tok-worker", "initialize"); return err })
+	within("the worker's initialize", func() error { _, err := call("tok-worker", "initialize"); return err })
 
 	type listed struct {
 		names []string
 		err   error
 	}
 	first := make(chan listed, 1)
-	within("the first lead's establishment", 3*time.Second, func() error { _, err := call("tok-lead1", "initialize"); return err })
+	within("the first lead's establishment", func() error { _, err := call("tok-lead1", "initialize"); return err })
 	go func() {
 		r, err := call("tok-lead1", "tools/list")
 		first <- listed{names(r), err}
 	}()
+	wstestutil.WaitSignal(t, "the first lead's tool list reaches the user commands wait", discovering)
 	select {
 	case l := <-first:
 		t.Fatalf("the first lead listed before the user commands settled: %+v", l)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 	// While it waits: another worker call on its open session, the worker's own
 	// list, and a second lead's establishment all go through at once.
-	within("a request on the worker's open session", 3*time.Second, func() error { _, err := call("tok-worker", "tools/list"); return err })
-	within("the second lead's establishment", 3*time.Second, func() error { _, err := call("tok-lead2", "initialize"); return err })
+	within("a request on the worker's open session", func() error { _, err := call("tok-worker", "tools/list"); return err })
+	within("the second lead's establishment", func() error { _, err := call("tok-lead2", "initialize"); return err })
 	// A registration never waits for the store: before it is open it refuses at
 	// once, while the first lead's tool list is still waiting.
-	within("a registration before the store is open", 3*time.Second, func() error {
+	within("a registration before the store is open", func() error {
 		r, err := callParams("tok-lead2", "tools/call", `{"name":"session.register_user_command","arguments":{"id":"x","label":"X","command":"echo x"}}`)
 		if err != nil {
 			return err
@@ -242,12 +266,14 @@ func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 	t.Cleanup(func() { _ = u.Close() })
 	f.host.userCmds.Store(u)
 	close(ready)
+	resumed := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer resumed.Stop()
 	select {
 	case l := <-first:
 		if l.err != nil || (!slices.Contains(l.names, "session.register_user_command") || !slices.Contains(l.names, "session.list_user_commands")) {
 			t.Fatalf("the first lead's list after the settle: %+v", l)
 		}
-	case <-time.After(5 * time.Second):
+	case <-resumed.C:
 		t.Fatal("the first lead's tool list never resumed")
 	}
 	listedCommands, listErr := callParams("tok-lead1", "tools/call", `{"name":"session.list_user_commands","arguments":{"format":"json"}}`)
@@ -271,6 +297,7 @@ func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 func TestHostedConnectionsNeverWaitInAccept(t *testing.T) {
 	f := newCallerBindingFixture(t)
 	f.host.userCmdsReady = make(chan struct{})
+	holdUserCommandsWaitPastBudget(t)
 	for name, conversation := range map[string]string{"lead": f.lead, "worker": f.worker, "none": ""} {
 		hello := f.hello
 		hello.Conversation = conversation
@@ -283,11 +310,10 @@ func TestHostedConnectionsNeverWaitInAccept(t *testing.T) {
 				}
 			}
 		}()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("Accept for %s waited for the user commands", name)
-		}
+		// The user commands never settle here and a lead's discovery budget
+		// outlasts the wait budget, so an Accept that waited for them would
+		// block until the global wait budget fails it.
+		wstestutil.WaitSignal(t, "Accept for "+name+" without waiting for the user commands", done)
 	}
 	// A worker's and a plain connection's lookup never waits either.
 	for _, conversation := range []string{f.worker, ""} {
@@ -296,6 +322,17 @@ func TestHostedConnectionsNeverWaitInAccept(t *testing.T) {
 			t.Fatalf("conversation %q: lookup %v after %v", conversation, host, time.Since(start))
 		}
 	}
+}
+
+// holdUserCommandsWaitPastBudget makes a hosted lead's discovery wait on the
+// unsettled user commands for longer than the global wait budget, so a call
+// that wrongly waits for them fails its positive wait instead of returning
+// once the production budget ends. Set it before any connection is built.
+func holdUserCommandsWaitPastBudget(t *testing.T) {
+	t.Helper()
+	old := userCommandsReadyWait
+	userCommandsReadyWait = 2 * time.Until(wstestutil.WaitDeadline(t))
+	t.Cleanup(func() { userCommandsReadyWait = old })
 }
 
 // bindingAgents is the fixture's runner whose lead check binds the user commands
@@ -327,7 +364,13 @@ func TestUserCommandsLookupReportsACommandsBoundWhileTheBudgetExpires(t *testing
 	userCommandsReadyWait = time.Nanosecond
 	t.Cleanup(func() { userCommandsReadyWait = old })
 	lookup := f.host.userCommandsFor(f.lead)
-	time.Sleep(5 * time.Millisecond)
+	// The lookup's budget ends userCommandsReadyWait after its creation, which
+	// precedes created; wait until the clock has provably passed it.
+	created := time.Now()
+	wstestutil.Wait(t, "the lookup's wait budget is spent", func() (bool, string) {
+		elapsed := time.Since(created)
+		return elapsed > userCommandsReadyWait, "elapsed " + elapsed.String()
+	})
 	if host := lookup(); host == nil {
 		t.Fatal("a store bound during the lead check was not reported once the budget was spent")
 	}

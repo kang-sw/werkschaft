@@ -77,9 +77,24 @@ func projectHistoryItemsFacts(all []EntryView, items []ItemView, transitions map
 // rewrites an existing log. The existing system-entry shape carries one new
 // batch line; gaps in the monotonic entry counter are not batch identifiers.
 func coalesceCreated(work *State, created map[string]Item) {
+	if len(created) < 2 {
+		return
+	}
 	for i := range work.Topics {
 		doc := &work.Topics[i]
-		var out []Entry
+		hasConsecutive := false
+		for j := 0; j+1 < len(doc.Entries); j++ {
+			if _, ok := created[doc.Entries[j].ID]; ok {
+				if _, okNext := created[doc.Entries[j+1].ID]; okNext {
+					hasConsecutive = true
+					break
+				}
+			}
+		}
+		if !hasConsecutive {
+			continue
+		}
+		out := make([]Entry, 0, len(doc.Entries))
 		for at := 0; at < len(doc.Entries); {
 			end := at
 			var names []string
@@ -102,6 +117,6 @@ func coalesceCreated(work *State, created map[string]Item) {
 				at++
 			}
 		}
-		doc.Entries = out
+		doc.Entries = out[:len(out):len(out)]
 	}
 }

@@ -24,6 +24,12 @@ INSERT OR IGNORE INTO sessions (
 // checking unimported legacy disk paths for collisions while migration is
 // incomplete. Returns (false, nil) when the key is already taken.
 func (db *sessionDB) claimKey(key string, payload []byte, policyParent string, now time.Time) (bool, error) {
+	return db.claimSession(key, payload, policyParent, "", now)
+}
+
+// The marker and key share a transaction so a concurrent children walk
+// cannot observe an executor between key publication and classification.
+func (db *sessionDB) claimSession(key string, payload []byte, policyParent, sidecarOwner string, now time.Time) (bool, error) {
 	if db == nil || db.db == nil {
 		return false, errSessionDBClosed
 	}
@@ -80,10 +86,23 @@ func (db *sessionDB) claimKey(key string, payload []byte, policyParent string, n
 	if rows == 0 {
 		return false, nil
 	}
+	if sidecarOwner != "" {
+		if sidecarOwner != policyParent || rec.Parent != sidecarOwner || rec.Scope != string(roleLead) || rec.CompanionRole != "" || sidecarOwner == key || !sessionKeyFilenamePattern.MatchString(sidecarOwner) {
+			return false, errSessionNotFound
+		}
+		marker, err := json.Marshal(boardSidecarMarker{ChildKey: key, BoardKey: sidecarOwner})
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET board_sidecar = ? WHERE key = ?", marker, key); err != nil {
+			return false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		db.invalidateLocked(key)
 		return false, err
 	}
+	db.invalidateSidecar(key)
 	db.putIdentityLocked(key, payload)
 	return true, nil
 }
@@ -441,5 +460,38 @@ func (db *sessionDB) writeMarker(key, column string, payload []byte) error {
 	if rows == 0 {
 		return fmt.Errorf("%w: %s", errSessionNotFound, key)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateSidecar(key)
+	return nil
+}
+
+// readBoardSidecarColumn reads the immutable board_sidecar marker bytes for
+// key. exists reports whether the session row exists; isNull distinguishes a
+// SQL NULL (no marker) from any stored bytes (including malformed markers).
+func (db *sessionDB) readBoardSidecarColumn(key string, ensure bool) (raw []byte, exists, isNull bool, err error) {
+	if db == nil || db.db == nil {
+		return nil, false, false, errSessionDBClosed
+	}
+	if ensure {
+		if err := db.ensureKey(key); err != nil {
+			return nil, false, false, err
+		}
+	}
+	ctx := context.Background()
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	var data []byte
+	err = db.db.QueryRowContext(ctx, `SELECT board_sidecar, board_sidecar IS NULL FROM sessions WHERE key = ?`, key).Scan(&data, &isNull)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, false, nil
+	}
+	if err != nil {
+		return nil, false, false, err
+	}
+	if !isNull {
+		raw = append([]byte(nil), data...)
+	}
+	return raw, true, isNull, nil
 }

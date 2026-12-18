@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installScheduler } = require('./session-swap-voice-ticketmap-overlays.test.cjs');
 
 const asset = n => fs.readFileSync(path.resolve(__dirname, '..', 'assets', n), 'utf8');
 
@@ -48,7 +49,7 @@ class FrozenDate extends Date {
   static now() { return FIXED; }
 }
 
-function setup() {
+async function setup() {
   const made = [];
   const mk = (tag, cls, text) => { const e = fakeEl(tag, cls, text); made.push(e); return e; };
   const nodes = [
@@ -67,22 +68,26 @@ function setup() {
   const kw = { 1: [{ term: 'alpha', weight: 1, ticketIds: [0, 1], tw: [1, 1] }], 2: [{ term: 'beta', weight: 1, ticketIds: [2, 3, 4], tw: [1, 1, 1] }] };
   const G = { nodes, clusters, kw, byCluster: { 1: clusters[0], 2: clusters[1] }, meta: {} };
   const S = { st: { ready: true, todo: true, idea: true, done: true, dropped: true }, cl: new Set(), view: 'C', kw: null, hits: null, sel: null, ego: null, cam: { x: 0, y: 0, k: 1 }, edge: { parent: true, blocked: true, related: true, sim: true }, simEdgeTh: 24 };
-  const tm = { S, ST: ['ready', 'todo', 'idea', 'done', 'dropped'], el: mk, button: (c, t) => mk('button', c, t), kbd: () => mk('kbd'), data: () => G, hue: e => e, clusterLabel: c => 'c' + c.id, isHit: () => false, isDocked: () => false, savePrefs() {}, setKw() {}, simOf: () => 0, mentionButton: () => null };
+  const tm = { S, ST: ['ready', 'todo', 'idea', 'done', 'dropped'], el: mk, button: (c, t) => mk('button', c, t), kbd: () => mk('kbd'), data: () => G, hue: e => e, clusterLabel: c => 'c' + c.id, isHit: () => false, isDocked: () => false, savePrefs() {}, inspShow() {}, graphDone() {}, setKw() {}, simOf: () => 0, mentionButton: () => null };
+  const doc = { createTextNode: t => mk('#text', '', t), createElementNS: (ns, tag) => mk(tag), createElement: mk };
   const ctx = vm.createContext({
-    Date: FrozenDate, getComputedStyle: () => ({ fontFamily: 'sans-serif', getPropertyValue: () => '' }), ticketMap: tm, wsT: k => k, document: { createTextNode: t => mk('#text', '', t), createElementNS: (ns, tag) => mk(tag), createElement: mk }, window: {}, performance: { now: () => 0 },
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {}, root: mk('html'), doc: { createTextNode: t => mk('#text', '', t), createElementNS: (ns, tag) => mk(tag), createElement: mk },
+    Date: FrozenDate, getComputedStyle: () => ({ fontFamily: 'sans-serif', getPropertyValue: () => '' }),
+    ticketMap: tm, wsT: k => k, document: doc, doc, window: {}, setTimeout, clearTimeout, root: mk('html'),
   });
+  const { drain } = installScheduler(ctx);
   for (const f of ['geom', 'date', 'graph']) vm.runInContext(asset(`dashboard-ticketmap-${f}.js`), ctx, { filename: f });
   const g = tm.graph;
   g.mount(mk('div'));
   g.render();
+  await drain();
+  assert.ok(g.probe.stats().W > 0);
   const byId = id => made.find(e => e.id === id);
   const radio = made.filter(e => e.cls === 'd-tm-cdb' || (e.classList && e.classList.contains('d-tm-cdb')));
-  return { g, tm, made, byId, radio };
+  return { g, tm, made, byId, radio, drain };
 }
 
-test('the date capsule hides stars, their edges, hulls and updates the edge count without moving a star', () => {
-  const { g, tm, made, byId, radio } = setup();
+test('the date capsule hides stars, their edges, hulls and updates the edge count without moving a star', async () => {
+  const { g, tm, made, byId, radio, drain } = await setup();
   assert.equal(radio.length, 4);
   const fx = () => made.filter(e => e.tag === 'g' && e.attrs['data-i'] !== undefined).sort((a, b) => a.attrs['data-i'] - b.attrs['data-i']).map(e => e.classList.contains('d-tm-fx'));
   const edgeFx = () => made.filter(e => e.tag === 'path' && /d-tm-ce-(parent|related)/.test(e.attrs.class || '')).map(e => e.classList.contains('d-tm-fx'));
@@ -91,6 +96,7 @@ test('the date capsule hides stars, their edges, hulls and updates the edge coun
   const hulls = () => made.slice(mark).filter(e => e.tag === 'path' && /d-tm-chull/.test(e.attrs.class || '')).length;
   const pos0 = JSON.stringify(g.probe.pos());
   g.layout();
+  await drain();
   const P0 = g.probe.pos(), cx = P0.reduce((a, p) => a + p[0], 0) / P0.length, cy = P0.reduce((a, p) => a + p[1], 0) / P0.length;
   // sig draws two zoom stages: close (k 1.6) shows star titles, mid (k 1.0) the soup.
   const cam = k => g.probe.setCam({ x: 500 - k * cx, y: 350 - k * cy, k });
@@ -101,14 +107,14 @@ test('the date capsule hides stars, their edges, hulls and updates the edge coun
     const soup = g.probe.soup();
     return { labels, soupOn: soup.filter(s => s.on).length, beta: soup.find(s => s.term === 'beta'), sims: byId('tmsimn').text };
   };
-  const pick = i => { mark = made.length; radio[i].fire('click'); };
+  const pick = async i => { mark = made.length; radio[i].fire('click'); await drain(); };
   const all0 = sig();
   assert.deepEqual(fx(), [false, false, false, false, false]);
   assert.deepEqual(edgeFx(), [false, false, false, false, false]);
   assert.equal(all0.sims, '3', 'three similarity edges on all');
   assert.equal(all0.labels, 5, 'every star is titled when close');
   assert.equal(all0.soupOn, 2, 'both soup words show at mid zoom');
-  pick(0); // 1d: a, b, d (closed today)
+  await pick(0); // 1d: a, b, d (closed today)
   assert.equal(tm.date.get(), '1d');
   assert.deepEqual(fx(), [false, false, true, false, true]);
   assert.deepEqual(edgeFx(), [false, true, false, true, true]); // edges a-b, a-c, b-d, c-d, c-e: a-b and b-d survive
@@ -118,10 +124,10 @@ test('the date capsule hides stars, their edges, hulls and updates the edge coun
   assert.equal(one.labels, 3, 'only the three matching stars are titled');
   assert.notDeepEqual([one.beta.wx, one.beta.wy], [all0.beta.wx, all0.beta.wy], 'the soup re-anchors on the visible stars');
   assert.equal(JSON.stringify(g.probe.pos()), pos0, 'layout is not re-run');
-  pick(1); // 7d: the same stars
+  await pick(1); // 7d: the same stars
   assert.deepEqual(fx(), [false, false, true, false, true]);
   assert.equal(sig().sims, '2');
-  pick(3); // all
+  await pick(3); // all
   assert.deepEqual(fx(), [false, false, false, false, false]);
   assert.deepEqual(edgeFx(), [false, false, false, false, false]);
   assert.deepEqual(sig(), all0, 'back on all, everything is as it was');
