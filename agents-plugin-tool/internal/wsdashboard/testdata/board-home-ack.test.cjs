@@ -41,7 +41,7 @@ for (const latched of [[], ['T20'], ['T20', 'NEW']]) {
         boardPending = Object.create(null);
         boardRecordPending();
       }
-    ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
+    ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
       boardPendingBadge(); assert.equal(window.wbPill.pending, latched.length + 1);
       assert.deepEqual(boardPendingNames(), latched.concat('T04'));
       assert.equal(window.wbPill.apply, boardApplyPending, 'explicit navigation acknowledges through the same apply');
@@ -148,7 +148,7 @@ function returningBoard() {
     function openStream(path, h) { handlers = h; return { close: function () {} }; }
   ` + funcs(['docHidden', 'pageHidden', 'prepareSwap', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
     'streamInputBuild', 'streamInputRecord', 'streamInputGet', 'streamInputResolve', 'streamInputReconnect',
-    'boardHeldNow', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
+    'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
     'boardReturnApply', 'stopMainStream', 'syncMainStream', 'connect', 'showRegions']) + `
     boardPendingBadge();
   `, c);
@@ -247,7 +247,7 @@ function docHomeWorld(opts = {}) {
       boardRecordPending();
       ${bumpOnSwap ? "anchorUserScroll++;" : ""}
     }
-  ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
+  ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
     boardPendingBadge();
   `, c);
   return c;
