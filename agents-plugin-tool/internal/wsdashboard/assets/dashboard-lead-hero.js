@@ -339,6 +339,7 @@
     stLine.setAttribute("aria-live", "polite");
     stLine.setAttribute("data-hs-status", "1");
     stLine.hidden = true;
+    if (o.mountModelReload) o.mountModelReload(title, el);
 
     function clearTarget() {
       H.target = H.tProvider = H.tModel = H.tEffort = H.preset = "";

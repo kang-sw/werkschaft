@@ -291,12 +291,22 @@ func (b PiRPCBackend) resolvedPiHome() string {
 }
 
 func recordPiRPCChoices(home string, models []ModelChoice, efforts []string) {
+	recordPiRPCChoicesContext(nil, home, models, efforts)
+}
+
+// recordPiRPCChoicesContext publishes only while ctx is active under the same
+// lock ClearPiRPCChoices uses, so a cancel+clear cannot be undone by a listing
+// that completes afterward.
+func recordPiRPCChoicesContext(ctx context.Context, home string, models []ModelChoice, efforts []string) {
 	if len(models) == 0 && len(efforts) == 0 {
 		return
 	}
 	key := normalizePiRPCHomeKey(home)
 	pirpcChoices.Lock()
 	defer pirpcChoices.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	if pirpcChoices.byHome == nil {
 		pirpcChoices.byHome = map[string]pirpcChoiceEntry{}
 	}
@@ -367,7 +377,10 @@ var pirpcProbeTimeout = 10 * time.Second
 
 // Choices checks runtime readiness even for a warm per-account listing.
 func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
-	if ctx != nil && ctx.Err() != nil {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
 	st, err := b.resolveRuntime()
@@ -378,15 +391,84 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	if err != nil {
 		return nil, nil, err
 	}
+	catalog := b.openRouterCatalog()
 	if models, efforts, ok := cachedPiRPCChoices(home); ok {
-		return models, efforts, nil
+		var snap openRouterSnapshot
+		if catalog != nil {
+			snap, _ = catalog.load(ctx)
+		}
+		return mergePiRPCOpenRouterChoices(models, snap), efforts, nil
 	}
-	models, efforts, err := probePiRPCChoices(ctx, st, home)
-	if err != nil {
-		return nil, efforts, err
+	type probeResult struct {
+		models  []ModelChoice
+		efforts []string
+		err     error
 	}
-	recordPiRPCChoices(home, models, efforts)
-	return models, efforts, nil
+	probeCh := make(chan probeResult, 1)
+	go func() {
+		models, efforts, err := probePiRPCChoices(ctx, st, home)
+		probeCh <- probeResult{models: models, efforts: efforts, err: err}
+	}()
+	var catalogCh chan openRouterSnapshot
+	if catalog != nil {
+		catalogCh = make(chan openRouterSnapshot, 1)
+		go func() {
+			snap, _ := catalog.load(ctx)
+			catalogCh <- snap
+		}()
+	}
+	probe := <-probeCh
+	if probe.err == nil {
+		// Keep only the original bundled inventory trusted by bundledPiRPCModel.
+		// Publish it as soon as the probe succeeds so a slow or timed-out HTTP
+		// fetch neither delays nor loses the bundled partial result.
+		recordPiRPCChoicesContext(ctx, home, probe.models, probe.efforts)
+	}
+	var snap openRouterSnapshot
+	if catalogCh != nil {
+		snap = <-catalogCh
+	}
+	merged := mergePiRPCOpenRouterChoices(probe.models, snap)
+	if probe.err != nil {
+		return merged, probe.efforts, probe.err
+	}
+	return merged, probe.efforts, nil
+}
+
+// mergePiRPCOpenRouterChoices returns a fresh listing with the bundled entries
+// first and newly discovered OpenRouter tool-capable entries appended. Only
+// explicit tool support is admitted for Pi; Werk keeps its permissive list.
+func mergePiRPCOpenRouterChoices(bundled []ModelChoice, snap openRouterSnapshot) []ModelChoice {
+	out := make([]ModelChoice, 0, len(bundled)+len(snap.piChoices))
+	seen := make(map[string]bool, len(bundled)+len(snap.piChoices))
+	clone := func(c ModelChoice) ModelChoice {
+		if c.Thinking != nil {
+			thinking := *c.Thinking
+			c.Thinking = &thinking
+		}
+		if c.Efforts != nil {
+			c.Efforts = slices.Clone(c.Efforts)
+		}
+		return c
+	}
+	for _, model := range bundled {
+		if seen[model.ID] {
+			continue
+		}
+		seen[model.ID] = true
+		out = append(out, clone(model))
+	}
+	for _, model := range snap.piChoices {
+		id := "openrouter/" + model.ID
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		model = clone(model)
+		model.ID = id
+		out = append(out, model)
+	}
+	return out
 }
 
 func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string) ([]ModelChoice, []string, error) {
