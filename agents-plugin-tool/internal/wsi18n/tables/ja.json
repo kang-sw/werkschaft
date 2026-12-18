@@ -7471,6 +7471,7 @@
   "js.wb.diff.full": "v{0} 全体を表示 ↑",
   "js.wb.diff.hint": "クリックで固定 · Escで閉じる",
   "js.wb.diff.modified": "変更",
+  "js.wb.choice_reset": "項目が更新されました。選択を解除しました。",
   "js.wb.diff.pin": "固定",
   "js.wb.diff.previous": "以前の内容",
   "js.wb.diff.removed": "削除",

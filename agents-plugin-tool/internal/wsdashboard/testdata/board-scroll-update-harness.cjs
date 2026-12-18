@@ -152,7 +152,7 @@ function createWorld(count = 24, options = {}) {
     $: id => document.getElementById(id), q: (s, box = document) => [...box.querySelectorAll(s)], region: name => name === 'board' ? board : name === 'aux' ? aux : null,
     live: false, worktree: false, mode: 'live', rid: 'x', framed: false, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null,
     boardReturnTimer: 0, boardRelease: false, boardSnap: null, dialScrubbing: false, ctext: null, mpend: null, TAB: {}, TL_REGIONS: {},
-    editing: () => false, docHidden: () => false, frag: parse, scrollState: () => [], restoreScroll() {}, readAnswers: () => ({}), writeAnswers() {}, frameHeights: () => ({}), setFrameHeights() {},
+    editing: () => false, docHidden: () => false, frag: parse, scrollState: () => [], restoreScroll() {}, readAnswers: () => ({}), writeAnswers() {}, boardChoiceResetNotice() {}, queueDraft() {}, frameHeights: () => ({}), setFrameHeights() {},
     boardRead: f => f(board), captureBoardHistory: () => [], boardBoxes: () => [board], boardReturnApply() {}, boardHoldIndicators() {},
     restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, bandBoard() {}, bindCapsuleNotes() {}, applySent() {}, syncChips() {}, syncSpinnerPhases() {}, mermaid() {}, math() {},
     convoFrameHeights() {}, convoFrame: () => false, inBoard: n => board.contains(n), postTheme() {}, postDoc() {}, wsT: s => s, num: Number,
@@ -163,6 +163,10 @@ function createWorld(count = 24, options = {}) {
   c.onSessionReset = () => {};
   c.onSessionBoot = () => {};
   vm.createContext(c);
+  vm.runInContext([
+    fn('dashboard.js', 'boardCanonicalItem'),
+    fn('dashboard.js', 'boardChoiceResets'),
+  ].join('\n'), c);
   function load(file, pkg = 'wsdashboard') { vm.runInContext(source(pkg, file), c, { filename: file }); }
   load('../../wswhiteboard/assets/layout-phase.js');
   const lpRun = c.lpRun; c.lpRun = (list, op, timed) => { const prev = phase; phase = op; try { return lpRun(list, op, timed); } finally { phase = prev; } };

@@ -7471,6 +7471,7 @@
   "js.wb.diff.full": "查看完整 v{0} ↑",
   "js.wb.diff.hint": "点击固定 · Esc 关闭",
   "js.wb.diff.modified": "已修改",
+  "js.wb.choice_reset": "项目已更新。选择已清除。",
   "js.wb.diff.pin": "固定",
   "js.wb.diff.previous": "之前的内容",
   "js.wb.diff.removed": "已删除",

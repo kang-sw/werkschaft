@@ -7471,6 +7471,7 @@
   "js.wb.diff.full": "Ver toda a v{0} ↑",
   "js.wb.diff.hint": "Clique para fixar · Esc para fechar",
   "js.wb.diff.modified": "Modificado",
+  "js.wb.choice_reset": "Item atualizado. Seleção limpa.",
   "js.wb.diff.pin": "Fixar",
   "js.wb.diff.previous": "Conteúdo anterior",
   "js.wb.diff.removed": "Removido",

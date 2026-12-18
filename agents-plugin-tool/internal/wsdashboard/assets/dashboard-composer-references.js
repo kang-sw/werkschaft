@@ -207,7 +207,8 @@
   }
   function focusTopicNote(ref) {
     var meta = boardNoteMeta(ref);
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(ref); }, { topic: meta.topic })) return;
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate && !gate(function () { focusTopicNote(ref); }, { topic: meta.topic })) return;
     var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === meta.topic; })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");

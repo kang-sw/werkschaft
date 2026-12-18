@@ -354,6 +354,71 @@ function focusedHooks() {
         shown:document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')}));
       const row=(state,type)=>state.events[type]||{seen:0,composed:[],owned:0,queued:0};
 
+      // A focused option is client-only state, not a draft. A real board JSON
+      // delta must replace its canonical choice without submitting, holding,
+      // or moving focus, and must leave one bounded item-local status line.
+      const choiceCard=focus.locator('section.topic[data-topic="alpha"] .card.policy');
+      const choiceA=choiceCard.locator('.opt[data-opt="a"]');
+      await choiceA.focus();
+      await choiceA.click();
+      const submissionsBeforeChoice=submissions.length;
+      await focus.evaluate(() => {
+        window.__choiceCard=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
+        window.__choiceOption=window.__choiceCard.querySelector('.opt[data-opt="a"]');
+      });
+      assert.equal(await choiceA.getAttribute('aria-pressed'),'true','the test starts from a genuinely focused pressed choice');
+      await update('revise-X');
+      await focus.waitForFunction(() => {
+        const card=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
+        const state=window.__jsonTest.state();
+        const notice=card?.querySelector(':scope > .wb-csr-choice-notice');
+        return card?.querySelector('.cbar .title')?.textContent.includes('Revised choice X') &&
+          card?.querySelector('.opt[data-opt="a"]')?.getAttribute('aria-pressed')==='false' &&
+          notice?.textContent==='Item updated. Selection cleared.' &&
+          state.pending.length===0 && !state.queued && !state.retry;
+      });
+      const choiceAfter=await focus.evaluate(() => {
+        const card=window.__choiceCard;
+        const notice=card.querySelector(':scope > .wb-csr-choice-notice');
+        const rect=notice.getBoundingClientRect();
+        return {
+          sameCard:card===document.querySelector('section.topic[data-topic="alpha"] .card.policy'),
+          focused:document.activeElement===window.__choiceOption,
+          pressed:card.querySelector('.opt[data-opt="a"]').getAttribute('aria-pressed'),
+          options:[...card.querySelectorAll('.opt')].map(el=>el.textContent.trim()),
+          notices:card.querySelectorAll(':scope > .wb-csr-choice-notice').length,
+          role:notice.getAttribute('role'), text:notice.textContent,
+          oneLine:notice.scrollHeight<=notice.clientHeight && rect.height>0,
+          conflicts:card.querySelectorAll('.wb-csr-conflict,.wb-csr-conflict-copy,.wb-csr-conflict-dismiss').length,
+          state:window.__jsonTest.state(),
+        };
+      });
+      assert.deepEqual(choiceAfter.options,['aCanonical X','bB'],'the changed choice updates while the unchanged option survives');
+      assert.deepEqual(choiceAfter.pressed,'false');
+      assert.equal(choiceAfter.sameCard,true);
+      assert.equal(choiceAfter.focused,true,'canonical replacement keeps the focused option control');
+      assert.deepEqual([choiceAfter.notices,choiceAfter.role,choiceAfter.text,choiceAfter.oneLine],[1,'status','Item updated. Selection cleared.',true]);
+      assert.equal(choiceAfter.conflicts,0,'draft-free choice reset owns no conflict actions or hold');
+      assert.equal(choiceAfter.state.pending.length,0);
+      assert.equal(submissions.length,submissionsBeforeChoice,'choice reconciliation never submits');
+      const choiceShotDir=process.env.WS_BOARD_HOLD_SHOTS;
+      if (choiceShotDir && transport==='ws') {
+        await choiceCard.screenshot({path:require('node:path').join(choiceShotDir,'choice-notice.png')});
+      }
+
+      // Replaying the same canonical update replaces no second notice and a
+      // real local interaction clears the existing one.
+      await update('revise-X');
+      await focus.waitForFunction(() => document.querySelectorAll('section.topic[data-topic="alpha"] .card.policy > .wb-csr-choice-notice').length===1);
+      await focus.locator('section.topic[data-topic="alpha"] .card.policy .opt[data-opt="b"]').click();
+      await focus.waitForFunction(() => document.querySelectorAll('section.topic[data-topic="alpha"] .card.policy > .wb-csr-choice-notice').length===0);
+      await focus.evaluate(() => {
+        // Keep the next pre-existing editor case independent of this explicit
+        // interaction-clear assertion; no server round trip is needed to
+        // remove the test-only pressed bit.
+        document.querySelector('section.topic[data-topic="alpha"] .card.policy .opt[data-opt="b"]')?.setAttribute('aria-pressed','false');
+      });
+
       // An open empty editor holds its own revision, without inventing a
       // draft. The unrelated chat composer must not retry that pending work.
       await focus.evaluate(()=>{
@@ -835,6 +900,9 @@ function focusedHooks() {
     const unsupportedTab=await context.newPage();
     const unsupported=await open(unsupportedTab,unsupportedBase);
     await unsupported.waitForFunction(()=>window.__messages.some(m=>m.event==='region'&&m.data.name==='panels'));
+    const legacyChoice=unsupported.locator('section.topic[data-topic="alpha"] .opt[data-opt="a"]');
+    await legacyChoice.focus();
+    await legacyChoice.click();
     await update('legacy');
     await unsupported.waitForFunction(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board'));
     await unsupported.waitForFunction(()=>{
@@ -844,6 +912,16 @@ function focusedHooks() {
     const release=unsupported.locator('.wb-oq-top .oq-updates');
     if (await release.isVisible()) await release.click();
     await unsupported.waitForFunction(()=>document.querySelector('section.topic[data-topic="alpha"] .tname')?.textContent.includes('Alpha '));
+    await unsupported.waitForFunction(() => {
+      const card=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
+      const state=window.wbPill?.pending||0;
+      return card?.querySelector('.opt[data-opt="a"]')?.textContent.includes('Legacy X') &&
+        card?.querySelector('.opt[data-opt="b"]')?.textContent.trim()==='bB' &&
+        card?.querySelector('.opt[data-opt="a"]')?.getAttribute('aria-pressed')==='false' &&
+        state===0;
+    });
+    assert.equal(await unsupported.locator('.wb-csr-conflict').count(),0,'legacy changed choice does not retain a blocking edit guard');
+    assert.equal(await unsupported.locator('.wb-csr-choice-notice').count(),1,'legacy changed choice keeps one bounded item-local notice');
     assert.equal(await unsupported.evaluate(()=>window.__queries.some(v=>new URL(v).searchParams.has('board_json_v1'))),true);
     assert.equal(await unsupported.evaluate(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board')),true);
     assert.equal(await unsupported.evaluate(()=>window.__wsBoardJsonStats.snapshots),0);

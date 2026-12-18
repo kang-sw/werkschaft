@@ -55,6 +55,14 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 				}
 				if revision, ok := strings.CutPrefix(op, "revise-"); ok {
 					st.Items[0].Title = "Revised choice " + revision
+					if revision == "X" {
+						// Keep the second option stable while the first option's
+						// canonical text changes under a focused pressed control.
+						st.Items[0].Options = []string{"Canonical X", "B"}
+					}
+				}
+				if op == "legacy" {
+					st.Items[0].Options = []string{"Legacy X", "B"}
 				}
 				if op == "settle" {
 					st.Items[0].Status = wswhiteboard.StatusAnswered
@@ -106,6 +114,9 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 					defer mu.Unlock()
 					_ = json.NewEncoder(w).Encode(counts)
 				case "legacy":
+					// Reuse the existing legacy update path with a changed choice;
+					// the browser must not turn the pressed control into a hold.
+					set("legacy")
 					page, _, _ := f.src.ReadPage(Registration{ReplyID: "boardsession"})
 					page.BoardProjection = nil
 					legacy.src.setPage("boardsession", page)

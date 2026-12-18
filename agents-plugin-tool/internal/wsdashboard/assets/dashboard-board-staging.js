@@ -497,7 +497,7 @@
     if (holds) boardBoxes().forEach(function (box) {
       // Include offscreen and docked owners. Avoid parsing incoming topics or
       // measuring visibility to locate a draft or an intersecting range.
-      q('.wb-csr-conflict, .opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"], [data-no], textarea, input:not(:disabled)', box).forEach(function (el) {
+      q('.wb-csr-conflict, textarea, input:not(:disabled)', box).forEach(function (el) {
         if (/^(TEXTAREA|INPUT)$/.test(el.tagName) && (/^(checkbox|radio)$/.test(el.type) ?
           el.checked === el.defaultChecked : el.value === el.defaultValue)) return;
         protectNode(el);
@@ -580,51 +580,70 @@
     // Explicit board navigation acknowledges the same staged snapshot as home,
     // without starting a competing scroll-to-top operation.
     pill.apply = boardApplyPending;
+    pill.beforeNavigate = boardBeforeNavigate;
     if (pill.update) pill.update();
   }
-  function boardHeldNow(topic) {
-    // A known destination may bypass another topic's draft, never a
-    // selection, IME composition or an unkeyable whole-board replacement.
-    return !!(deferred || boardDragHeld || Object.keys(boardPending).some(function (k) {
-      if (boardPending[k] === "selection") return true;
-      if (boardPending[k] !== "edit") return false;
-      return !topic || topic === k || !boardLatest?.html || virtualComposing?.deref() || boardJsonComposition?.isComposing();
-    }));
-  }
-  // One replaceable navigation and one independent shell-return continuation.
-  // Retire the old intent before flushing: swap can call boardApplied inline.
+  // Explicit pulls apply immediately when Overview is not active. Only the
+  // shell-return lifecycle may retain a callback while Overview is holding.
   function boardApplyPending(retry, options) {
     var lifecycle = !!options?.lifecycle;
-    var i = boardAfterApply.findIndex(function (job) { return job.lifecycle === lifecycle; });
-    if (i >= 0) boardAfterApply.splice(i, 1)[0].cancel?.();
     var overview = window.WsOverview, holding = overview && overview.holding();
-    if (!holding && Object.keys(boardPending).length) boardFlushViewed(true);
-    if (!holding && !boardHeldNow(options?.topic)) return true;
-    if (retry) {
-      boardAfterApply.push({ retry: retry, lifecycle: lifecycle, topic: options?.topic,
-        cancel: options?.cancel, generation: lifecycle ? null : anchorUserScroll });
-      if (holding && !boardAfterApply.waiting) {
-        var waiting = boardAfterApply.waiting = {};
+    if (holding) {
+      if (!lifecycle || !retry) return false;
+      if (!boardAfterApply.length) {
+        var waiting = { retry: retry };
+        boardAfterApply.push(waiting);
         overview.after(function () {
-          if (boardAfterApply.waiting !== waiting) return;
-          delete boardAfterApply.waiting;
+          if (boardAfterApply[0] !== waiting) return;
           boardApplied();
         });
       }
+      return false;
     }
-    return false;
+    if (Object.keys(boardPending).length) boardFlushViewed(true);
+    // Explicit pull reports whether the update landed. Navigation has its own gate.
+    return !deferred && !boardDragHeld && !Object.keys(boardPending).some(function (k) {
+      return boardPending[k] === "selection" || boardPending[k] === "edit";
+    });
+  }
+  // User navigation acknowledges pending bytes before doing any destination
+  // lookup. Only an active Overview needs a replaceable continuation; edit,
+  // selection, composition, drag, deferred, and unkeyed holds never queue or
+  // refuse navigation.
+  function boardBeforeNavigate(retry, options) {
+    var overview = window.WsOverview, holding = overview && overview.holding();
+    boardQ(".wb-csr-choice-notice").forEach(function (notice) { notice.remove(); });
+    if (boardAfterApply.overviewNav && boardAfterApply.overviewNav.retry !== retry) {
+      var prior = boardAfterApply.overviewNav;
+      if (prior.cancel) prior.cancel();
+      if (!holding) boardAfterApply.overviewNav = null;
+    }
+    if (holding) {
+      if (retry) {
+        var waiting = boardAfterApply.overviewNav;
+        if (waiting) {
+          waiting.retry = retry;
+          waiting.cancel = options?.cancel;
+        } else {
+          waiting = boardAfterApply.overviewNav = { retry: retry, cancel: options?.cancel };
+          overview.after(function () {
+            if (boardAfterApply.overviewNav !== waiting) return;
+            boardAfterApply.overviewNav = null;
+            waiting.retry();
+          });
+        }
+      }
+      return false;
+    }
+    if (Object.keys(boardPending).length) boardFlushViewed(true);
+    return true;
   }
   function boardApplied() {
     if (!boardAfterApply.length || window.WsOverview?.holding()) return;
-    boardAfterApply.slice().forEach(function (job) {
-      // Earlier work can synchronously apply again or reset the session.
-      var i = boardAfterApply.indexOf(job);
-      if (i < 0) return;
-      var stale = !job.lifecycle && job.generation !== anchorUserScroll;
-      if (!stale && boardHeldNow(job.topic)) return;
-      boardAfterApply.splice(i, 1);
-      if (stale) job.cancel?.();
-      else job.retry();
+    boardAfterApply.splice(0).forEach(function (job) {
+      // The session reset clears the array before an old lifecycle callback
+      // can run, and the callback itself may synchronously apply another swap.
+      if (job.retry) job.retry();
     });
   }
   // Only a cached shell frame's return gets this exemption, not a browser
@@ -681,7 +700,8 @@
       }
       boardFlash(names, false);
     }
-    if (boardApplyPending(go)) go();
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (!gate || gate(go)) go();
   }
   function boardHoldIndicators() {
     var names = boardPendingNames(), input = boardLatest && boardLatest.html;

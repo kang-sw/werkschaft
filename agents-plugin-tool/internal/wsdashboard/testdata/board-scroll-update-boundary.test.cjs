@@ -5,6 +5,63 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const { createWorld, fn } = require('./board-scroll-update-harness.cjs');
 
+function installChoiceResetHelpers(w) {
+  vm.runInContext([
+    fn('dashboard.js', 'boardCanonicalItem'),
+    fn('dashboard.js', 'boardChoiceResets'),
+  ].join('\n'), w.c);
+}
+
+function choiceTopic(w, topic, id, pick, no = false) {
+  const item = w.el('article', { cls: ['card'], attrs: { 'data-id': id } });
+  if (pick) item.appendChild(w.el('button', { cls: ['opt'], attrs: { 'data-opt': pick[0], 'data-v': pick[1] } }));
+  if (no) item.setAttribute('data-no', '');
+  const section = w.el('section', { cls: ['topic'], attrs: { 'data-topic': topic } });
+  section.appendChild(item);
+  return section;
+}
+
+test('choice resets compare only exact installed items, including data-no, without selector interpolation', () => {
+  const w = createWorld(1), c = w.c;
+  installChoiceResetHelpers(w);
+  const unsafeId = 'item"] .topic[data-topic="untouched';
+  const oldTopic = choiceTopic(w, 'changed', unsafeId, ['kind', 'old']);
+  const nextTopic = choiceTopic(w, 'changed', unsafeId, ['kind', 'new']);
+  const pickReset = c.boardChoiceResets(oldTopic, nextTopic, { [unsafeId]: { pick: 'kind|old' } });
+  assert.equal(pickReset[unsafeId], true, 'changed pick resets for the exact item');
+
+  const sameTopic = choiceTopic(w, 'unchanged', unsafeId, ['kind', 'old']);
+  assert.equal(c.boardChoiceResets(oldTopic, sameTopic, { [unsafeId]: { pick: 'kind|old' } })[unsafeId], undefined,
+    'unchanged canonical pick remains restorable');
+  assert.deepEqual(Object.keys(c.boardChoiceResets(oldTopic, nextTopic, { [unsafeId]: { note: 'typed', checked: true } })), [],
+    'typed note and checked state are not treated as choice resets');
+
+  const noReset = c.boardChoiceResets(
+    choiceTopic(w, 'changed-no', unsafeId, null, true),
+    choiceTopic(w, 'changed-no', unsafeId, null, false),
+    { [unsafeId]: { no: true } },
+  );
+  assert.equal(noReset[unsafeId], true, 'changed data-no resets instead of resurrecting check-no');
+});
+
+test('choice reset helper does not inspect lazy topic maps outside the installed section', () => {
+  const w = createWorld(1), c = w.c;
+  installChoiceResetHelpers(w);
+  let touched = false;
+  const lazyTopics = Object.create(null);
+  Object.defineProperty(lazyTopics, 'untouched', {
+    enumerable: true,
+    get() { touched = true; throw new Error('untouched lazy topic was read'); },
+  });
+  const oldTopic = choiceTopic(w, 'changed', 'item-1', ['kind', 'old']);
+  const nextTopic = choiceTopic(w, 'changed', 'item-1', ['kind', 'new']);
+  oldTopic.topics = lazyTopics;
+  nextTopic.topics = lazyTopics;
+  const saved = { 'item-1': { pick: 'kind|old' } };
+  assert.equal(c.boardChoiceResets(oldTopic, nextTopic, saved)['item-1'], true);
+  assert.equal(touched, false, 'reset comparison receives only canonical old/new section nodes');
+});
+
 function reading(count = 24, at = 3, options) {
   const w = createWorld(count, options), card = w.select(at), ref = card.querySelector('p');
   w.fire('wheel', { deltaY: 20 }); w.native(ref.actualY() - 20); w.drain(); w.advance(281); w.drain();
@@ -702,6 +759,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
     c.wbPill.pending = c.boardPendingNames().length;
     c.wbPill.home = c.boardHome;
     c.wbPill.apply = c.boardApplyPending;
+    c.wbPill.beforeNavigate = c.boardBeforeNavigate;
     c.wbPill.update();
   };
 

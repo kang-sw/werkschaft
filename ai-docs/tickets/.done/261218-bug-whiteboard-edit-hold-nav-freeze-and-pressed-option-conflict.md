@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 40fcf3185553ecb2
 sage-review-completeness-reviewed: 40fcf3185553ecb2
+completed: 2026-12-18
 ---
 
 # Fix Whiteboard Edit-Hold Navigation Freeze, Pressed-Option Conflict Locking, and UI Settings Outside-Click Dismissal
@@ -118,3 +119,28 @@ Verification boundary:
   3. Clicking outside `UI 설정` over the suppressed frame area closes the drawer, clears `data-settings-open`, and restores `.frames` interaction; inside controls and the opener remain functional.
 - **Approved visual contract:** Decision (5886) in this ticket is Owner-approved in lieu of a separate mockup. Record a result capture and a side-by-side comparison against its one-line inline notice, tonal tokens, and no-action/no-focus/no-hold requirements.
 - Report the exact commands and pass/fail output in the phase Result; leave broader unfiltered suites to integration/review sweeps.
+
+### Result (7861fd573a) - 2026-12-18
+
+User navigation acknowledges pending changes and resolves fresh targets immediately, including when an edit, selection or conflict keeps an item pending. Only an active Overview transition coordinates landing. Explicit pull still reports an outstanding edit and the separate shell return is cleaned up on Overview exit or session reset.
+
+Keyed updates and legacy section restoration clear changed draft-free choices without submission. Dirty form controls, notes, IME composition, selection and popup drafts keep their existing protection. A single localized status line explains the reset in all 11 languages. The Settings shell handles outside pointerdown via the existing close lifecycle while frame suppression and opener/inside exclusions stay in place. T0, client only. No protocol or stored-format changes.
+
+| Approved (5886) | Chromium result |
+| --- | --- |
+| One inline tonal line per affected item, without controls, focus movement or pending ownership. | ![Focused option and the single choice reset status](../assets/261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict/choice-notice.png) |
+| Replace the status and clear it on local interaction or navigation. | The 838 × 107 capture shows one muted line using the card and muted foreground tokens. Chromium confirmed the original button kept focus, the reset caused no submission or pending hold, replay left one status and a local option click cleared it. Navigation clears the status in `boardBeforeNavigate`. The capture matches (5886). |
+
+Verified from `agents-plugin-tool` with the local Playwright module and Chromium cache, `WS_REQUIRE_FRONTEND_BUILD=1` and `WS_BOARD_HOLD_SHOTS=/private/tmp/tyke-tag-easel-5886`. All checks below exited 0 unless marked. One existing esbuild size warning for `remote-chat.mjs` (1.1 MB), zero other warnings.
+
+- `node frontend/build.mjs --install` built 90 bundles. `npm run --prefix frontend verify` passed typecheck, 4558 TS tests, Node suites (2377 + 57 + 1 passed, 3 unrelated optional Chromium skips by runner design) and contracts.
+- `python3 scripts/generate-package-assets.py` passed with no tracked asset drift. `go test ./internal/frontendcontract` passed. `go test -count=1 -v ./internal/wsi18n` passed 33.
+- `node --test internal/wsdashboard/testdata/{board-navigation,board-home-ack,board-anchor,session-reset-retention,board-scroll-update-boundary,board-virtualize}.test.cjs internal/wswhiteboard/testdata/pill-layout.test.cjs` passed 181, no skips. `node --test --test-name-pattern='settings' internal/wsdashboard/frontend-idle.test.js` passed 1.
+- `go test -count=1 -v -run '^(TestOverviewDismissDoesNotTouchBoardScroll|TestBoardJSON(ClientTranslationSubset|ParityAndLegacyBytes|WarmMutationAndDelta|SemanticIdentitiesAndInputs|GeneratedDevModule|AssetRoute)|TestBoardSwapCarriesACheckRowsAnswer|TestWhiteboardEffectsHistoryLayoutAndClientGuards|TestBoardTimelineAnswerJumpUsesHistoryOwner|TestConversationPresentationValidatedBoardNavigation|TestConversationBoardNavigationAttribution|TestPill(Layout|RedrawsTypingOnceAFrame|Segments|PendingCountIgnoresObserverDelivery|ReadsFarItemsByTheirTopic|TitleDefersToTheDashboard|CountsAnsweredCheckRows))$' ./internal/wsdashboard ./internal/wswhiteboard` passed 16 untagged tests. Browser-tagged selectors ran in the next command.
+- `go test -tags browser -count=1 -v -run '^(TestBoardHoldPillBrowser|TestBoardJSONLiveBrowser|TestSettingsOutsidePointerBrowser|TestBoardSwapCarriesACheckRowsAnswer|TestBoardTimelineAnswerJumpUsesHistoryOwner|TestConversationPresentationValidatedBoardNavigation)$' ./internal/wsdashboard` passed all six, including both ws and sse. The shell received the suppressed press on `body.dash.live.shell`. The session saw no pointerdown or click until a second gesture, after frame hit-testing returned from none to auto.
+- `go test -tags browser -count=1 -v -run '^TestBoardHoldPillBrowser$' ./internal/wsdashboard` passed all nine configurations, including T05 to T01, Home and Overview with a saved T02 note and its update held.
+- `go test -tags browser -count=1 -v -run '^TestSettingsAndEmptyRootBrowser$' ./internal/wsdashboard` exited 1 before and after the handler change on the unrelated en@601 footer overlap. The compact right slot was 195 px wide with a 216 px lock control. The lead tracks this separately. The original assertion and CSS remain intact. The independent pointer test above passed.
+
+- `node --test internal/wsdashboard/testdata/{wbupdate-virtualstore-perf,board-navigation,session-reset-retention}.test.cjs` passed 82 with no skips after review repairs. `git diff --check 2d600438f5..7861fd573a` passed.
+
+Full correctness, fit, test and performance review covered `2d600438f5..1aea11cdfa44`. A second set of reviewers cleared `1aea11cdfa44..7861fd573ab1` after the Quick Look repair and simultaneous navigation and shell-return coverage in both orders. Quick Look compares against the prior staged item before replacing it and keeps the original topic mounted during active edits and selections. No remaining review findings.

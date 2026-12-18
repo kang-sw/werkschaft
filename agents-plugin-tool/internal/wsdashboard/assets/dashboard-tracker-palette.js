@@ -154,8 +154,8 @@
         }
         nav.wait = resolve;
         (function step() {
-          if (current() && window.wbPill && window.wbPill.apply &&
-              !window.wbPill.apply(step, { topic: row.topic, cancel: cancel })) return;
+          var gate = window.wbPill && window.wbPill.beforeNavigate;
+          if (current() && gate && !gate(step, { topic: row.topic, cancel: cancel })) return;
           nav.wait = null;
           resolve();
         })();

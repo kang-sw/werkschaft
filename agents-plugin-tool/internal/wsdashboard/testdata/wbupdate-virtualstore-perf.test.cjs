@@ -455,7 +455,8 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     'wbUpdateInvalidateVirtual', 'wbUpdateBeginBatch', 'wbUpdateEndBatch',
   ].map(n => extractFn(convSrc, n)).join('\n');
 
-  const swapFn = extractFn(boardSrc, 'prepareSwap') + '\n' + extractFn(boardSrc, 'swap');
+  const swapFn = [extractFn(boardSrc, 'topicKey'), extractFn(dashSrc, 'boardCanonicalItem'),
+    extractFn(dashSrc, 'boardChoiceResets'), extractFn(boardSrc, 'prepareSwap'), extractFn(boardSrc, 'swap')].join('\n');
   const t0 = makeEl('section', { className: 'topic' });
   const t1 = makeEl('section', { className: 'topic' });
   const timers = makeTimerHarness();
@@ -1259,7 +1260,7 @@ function lazyStageHarness() {
     }
     return { topics, hashes, order: keys, before: [], after: [] };
   }
-  return { ctx, node, input, reads, writes };
+  return { ctx, node, input, reads, writes, makeEl };
 }
 
 test('staging preserves lazy descriptors, displayed override hashes and canonical input through full node projection', () => {
@@ -1366,6 +1367,89 @@ test('Overview preview detaches canonical lazy accessors and updates its display
   ctx.patchOverviewPreview({topics:{held:node('held','preview2')}},canonical);
   assert.equal(ctx.boardRendered,staged);
   assert.equal(staged.hashes.held,'preview2'); assert.deepEqual(writes,{});
+});
+
+test('one-argument staged Overview preview compares prior items before skipping stale choice restoration', () => {
+  const {ctx, node, makeEl} = lazyStageHarness();
+  function topic(hash, itemHTML) {
+    const section = node('held', hash);
+    const item = makeEl('article', { className: 'card', attrs: { 'data-id': 'item-1' } });
+    item.outerHTML = itemHTML;
+    section.appendChild(item);
+    return section;
+  }
+  const previous = topic('old', '<article data-id="item-1">old</article>');
+  const incoming = topic('new', '<article data-id="item-1">new</article>');
+  const live = topic('old', '<article data-id="item-1">old</article>');
+  live._connected = true;
+  const parent = { replaceChild(next, old) { assert.equal(old, live); next.parentNode = parent; } };
+  live.parentNode = parent;
+  const incomingClone = topic('new', '<article data-id="item-1">new</article>');
+  incoming.cloneNode = () => incomingClone;
+  ctx.window.WsOverview = {
+    previewNode: () => live,
+    replacePreviewNode() {},
+    syncPlaceholder() {},
+  };
+  ctx.boardRendered = { staged: true, topics: { held: previous }, hashes: { held: 'old' } };
+  ctx.boardSeen['t:held'] = 'old';
+  ctx.boardPending = { held: 'read' };
+  let heldArgs, resetArgs, writeArgs;
+  ctx.holdEcho = (old, prev, next) => { heldArgs = { old, prev, next }; return false; };
+  ctx.readAnswers = () => ({ 'item-1': { pick: 'kind|stale' } });
+  vm.runInContext(extractFn(dashSrc, 'boardCanonicalItem') + extractFn(dashSrc, 'boardChoiceResets'), ctx);
+  const choiceResets = ctx.boardChoiceResets;
+  ctx.boardChoiceResets = (prev, next, saved) => {
+    resetArgs = { prev, next, saved };
+    return choiceResets(prev, next, saved);
+  };
+  ctx.writeAnswers = (target, saved, resets) => { writeArgs = { target, saved, resets }; };
+  Object.assign(ctx, {
+    capturePreviewFocus: () => null, frameHeights: () => null, frameGraftable: () => null,
+    frameKeep: () => null, frameKept() {}, frameGraft() {}, bandBoard() {}, watchBoard() {},
+    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, setFrameHeights() {}, mountFrames() {},
+    indexFrames() {}, mermaid() {}, math() {}, applySent() {}, restorePreviewFocus() {},
+    q: () => [],
+  });
+  ctx.window.wbHistory = { capture: () => null, init() {}, restore() {} };
+  vm.runInContext(extractFn(boardSrc, 'patchOverviewPreview'), ctx);
+  ctx.patchOverviewPreview({ topics: { held: incoming } });
+  assert.equal(heldArgs.prev, previous, 'holdEcho receives the staged topic before its slot is replaced');
+  assert.equal(heldArgs.next, incoming);
+  assert.equal(resetArgs.prev, previous, 'choice comparison uses the staged topic, not the overwritten slot');
+  assert.equal(resetArgs.next, incoming);
+  assert.equal(resetArgs.saved['item-1'].pick, 'kind|stale');
+  assert.equal(writeArgs.resets['item-1'], true, 'changed item skips stale pressed-answer restoration');
+  assert.equal(ctx.boardRendered.hashes.held, 'new');
+  assert.equal(ctx.boardRendered.topics.held, incomingClone);
+  assert.equal(previous.querySelector('[data-id="item-1"]').outerHTML, '<article data-id="item-1">old</article>');
+});
+
+function extractOnPreview(source) {
+  const marker = '      onPreview: function (node) {';
+  const start = source.indexOf(marker);
+  const end = source.indexOf('\n      }\n      });', start);
+  assert.ok(start >= 0 && end >= 0, 'missing Overview onPreview callback');
+  return '\nfunction onPreview(node) {' + source.slice(start + marker.length, end) + '\n}\n';
+}
+
+test('one-argument Quick Look keeps real edit and selection topics displayed', () => {
+  for (const reason of ['edit', 'selection']) {
+    const {ctx, node} = lazyStageHarness();
+    const live = node('held', 'old');
+    let patches = 0, mounts = 0;
+    ctx.window.WsOverview = { previewNode: () => live };
+    ctx.boardPending = { held: reason };
+    ctx.boardLatest = { html: { topics: { held: node('held', 'remote') } } };
+    ctx.patchOverviewPreview = () => { patches++; };
+    ctx.mountFrames = () => { mounts++; };
+    ctx.postDoc = () => {};
+    ctx.q = () => [];
+    vm.runInContext(extractOnPreview(boardSrc), ctx);
+    ctx.onPreview(live);
+    assert.equal(patches, 0, reason + ' does not apply remote preview bytes');
+    assert.equal(mounts, 1, reason + ' still opens and mounts Quick Look');
+  }
 });
 
 test('full morph of staged unchanged topics reuses live sections without evaluating lazy getters', () => {
