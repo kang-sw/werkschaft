@@ -241,3 +241,33 @@ cmd/ws-toolgen, internal/childenv, internal/cpubudget, internal/execjob, interna
 2. Parse Run 1 package events (ignore events with `Test` key; action pass/fail/skip) from both `packages.events.log` files.
 3. Run actual script selection with a temporary fake `go` (`list` prints current package inventory; `test` prints args) and `CI_TEST_SHARD_PREPARED_ASSETS=1 PYTHON_BIN=/usr/bin/true bash scripts/ci-test-shard.sh rest {0,1,2} 3 -list .`, joining selected packages with Run 1 elapsed weights.
 4. Legacy check: same harness with `rest {0,1} 2 -list .`.
+
+
+#### Revised A8 local checkpoint - 2026-12-19 (Decision 6107)
+
+This checkpoint supersedes the original A8 fixture acceptance above. The earlier 38-pass run was not sufficient for search coverage: full four-lens large review of `197e1e5d8896..68d10ea128c4` found one Important Test issue (the invented DOM `textContent` getter), with no Critical/Minor or other-lens findings. The lead revised the contract in `dd3e9cee56f2`, following xlarge design PASS `5865996243efb765`. Production behavior remains unchanged.
+
+Repair evidence:
+
+- `105cd7aafbef` removes the fake getter, palette extraction/calls, clone support and palette-only selector. `7ce22abcefec` removes the remaining unused palette variable. The original `TestMockupFrameMountUnmountReuseAndSearch` name remains, with exact `data-fallback-text` attribute checks on the initial placeholder, mounted iframe, reused iframe and restored placeholder. Reuse checks retain the original three-space fallback string even when the incoming placeholder uses one space. Source, sandbox, `wbFirst`, no-reload reuse, changed-SHA replacement, bulk and class-only unmount checks remain.
+- `467d783ffa96` adds `TestBoardSearchMockupFallbackText` in the existing `wswhiteboard/board_search_test.go`. One temporary board contains a single mockup panel with the token only in its Markdown `Entry.Text`. The test uses real `boardSearchRun` / `ScanBoardSearch` / `Results`, checks the `board-entry` topic/entry/panel/kind and token-bearing title, permits the legitimate `board-panel` companion hit, and rejects an unrelated query. `createDisplayDB` closes its writer and `openTestBoardDB` registers board closure with `t.Cleanup`; no iframe or service is loaded.
+
+Revised verification, all execution commands passing with zero warnings and no named-test skips:
+
+- `go test -tags=heavy,browser -race -count=1 -v ./internal/wsdashboard ./internal/wswhiteboard -run '^(TestMockupFrameMountUnmountReuseAndSearch|TestBoardSearchMockupFallbackText)$'`: both named tests executed and passed (`exec_amusement-snub-corny`).
+- `go test -tags=heavy,browser -race -count=1 ./internal/wswhiteboard -run '^(TestBoardSearchMockupFallbackText|TestBoardSearchRankingContracts|TestMockupPanelRenderingAndFallback)$'`: passed, including independently runnable new regression.
+- `go test -tags=heavy,browser -race -count=1 -json ./internal/wsdashboard ./internal/wscred ./internal/wsagent ./internal/wswhiteboard -run "$WS_CI_STAB_FINAL_TESTS"`: 39 top-level passes, zero failures/skips/warnings (`exec_resisting-overlabor-traitor`; `/tmp/ws-ci-stab-final39-race.jsonl`, empty stderr). This covers all 35 original selectors and four regression tests, including the corrected A8 fixture.
+- `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: passed after both repair leaves and cleanup (`exec_repulsive-dandruff-cubical`); no new ratchet baseline rows.
+- `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags=heavy,browser -c -o <temporary-output-directory>/ ./internal/wsdashboard ./internal/wscred ./internal/wsagent ./internal/wswhiteboard`: all four test binaries compiled (`exec_pampers-lint-gaming`); generated binaries and directory removed.
+- `git diff --check`: passed. Reuse the prior repeated PiRPC/A7 race evidence, wsrsrc contract tests, full/lite verifier, all 46 Python shard tests, Bash syntax, YAML parse and manual count checks: their covered inputs and package inventory are unchanged by the two test-only repairs and ticket revision.
+
+Final exact selector for native Windows acceptance (35 original plus four regressions), from `agents-plugin-tool/`:
+
+```bash
+WS_CI_STAB_FINAL_TESTS='^(TestBoardClosingTopicFolds|TestBoardHistoryHooksSurroundSSESwap|TestBoardKeepsATopicByItsHash|TestBoardPinnedClosedPagesCount|TestBoardTopicsClientHiddenAndRecovery|TestClosedHistoryRetriesAcrossImageStampChangesUnderNode|TestComposerHashPSuffixTopicStaysSeparateFromPanel|TestComposerInlineHashPSuffixTopicStaysSeparateFromPanel|TestComposerPanelNotesSendWithoutProse|TestComposerSendCommitsPopupBeforeReadingTopics|TestComposerShowsTopicNoteChips|TestDashboardConfirmation|TestDashboardConfirmationNativeCallMatcher|TestEntryRowsClientRecovery|TestFrontendLoafPhase1Contracts|TestFrontendRailLayoutContracts|TestFrontendSettingsSectionNodeSuite|TestIndexRegistrationFailedStartupUninstallsListener|TestMockupFrameMountUnmountReuseAndSearch|TestOutboxBubbleHydratesUserCommandCard|TestOutboxParsesUserCommandAddBlock|TestPanelRowsClientRecovery|TestPiRPCShardCheckFilesLockPolicy|TestPiRPCShardSharedAndDedicatedIsolation|TestPublicationFailureRunsBeforeUnlockAfterAgentsStop|TestRailRowsClientRecovery|TestReadPiOpenRouterFingerprintCases|TestSelectionAutoTagFollowsMemoInput|TestSelectionComposerDraftTextOnlyAndLostBytes|TestSelectionComposerPopupImagesAndOwnership|TestSelectionComposerPopupLifecycle|TestSelectionComposerSendSnapshotsAndCancel|TestSelectionSessionSendChords|TestSelectionSourceExtractionCRLFParity|TestStreamKeyedRegionSingleParse|TestTreeRowsClientRecovery|TestUsageCostIngestDeferredLookupFaultRetryAndReplay|TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON|TestBoardSearchMockupFallbackText)$'
+go test -tags=heavy,browser -race -count=1 ./internal/wsdashboard ./internal/wscred ./internal/wsagent ./internal/wswhiteboard -run "$WS_CI_STAB_FINAL_TESTS"
+```
+
+Ticket metadata validation after this evidence-only append returned OK, zero findings and one `sage-review-freshness` warning. Decision (6107) and the revised phase plan remain unchanged; no additional design/completeness revision was required.
+
+The four-lens large final review must clear the updated candidate before handoff. Native Windows acceptance is still pending: execute this selector (including A7, PiRPC and real mockup fallback search) and every Windows `wsagent` leg (0..4 of 5) and `rest` leg (0..2 of 3), with zero failures/leaks and each leg within `WS_SHARD_DEADLINE_SEC=840`. The original expanded-browser base failures remain the documented broader-suite limitation. No Phase 1 Result or ticket closure is recorded here; the ticket stays `ready/` until the lead records native evidence.
