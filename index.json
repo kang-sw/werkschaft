@@ -463,7 +463,14 @@
       }
     },
     "261218-bug-overview-fast-updates-and-dom-hotspots": {
-      "registered_at": "2026-12-18T04:37:49Z"
+      "registered_at": "2026-12-18T04:37:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T05:58:39Z"
+      }
     },
     "261218-feat-rail-virtual-groups-view": {
       "registered_at": "2026-12-18T02:51:41Z"
