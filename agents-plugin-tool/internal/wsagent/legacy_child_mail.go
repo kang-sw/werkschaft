@@ -49,6 +49,20 @@ func hasLegacyChildMailKeys(unknown map[string]json.RawMessage) bool {
 	return false
 }
 
+// legacyMailSettledQuiet reports whether rec carries no undelivered or
+// undecodable retired child-mail payload. It is memory-only and never logs.
+func legacyMailSettledQuiet(rec Record) bool {
+	state, ok := legacyOutstandingMail(rec, nil)
+	return ok && len(state.items) == 0
+}
+
+// historicalLegacyMailPending reports whether an open historical association
+// must stay protected from expiry because its retired child-mail payload is
+// still owed or cannot be decoded safely.
+func historicalLegacyMailPending(rec Record) bool {
+	return hasLegacyChildMailKeys(rec.unknown) && !legacyMailSettledQuiet(rec)
+}
+
 func jsonRawIsNull(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
@@ -174,6 +188,11 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 
 		state, ok := legacyOutstandingMail(rec, r.logf)
 		if !ok {
+			continue
+		}
+		if rec.historicalAssociation && len(state.items) == 0 {
+			// Inert bookkeeping keys on an already-settled historical record
+			// keep its durable bytes untouched; only real owed payload migrates.
 			continue
 		}
 		pending := state.pending

@@ -727,6 +727,7 @@ func (r *Runner) sweepParkedExpiry() {
 		}
 		r.expireLater(rec.ReplyID)
 	}
+	r.sweepHistoricalExpiry()
 }
 
 // parkSweeper ticks the parked expiry sweep.

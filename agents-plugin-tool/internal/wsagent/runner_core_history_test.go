@@ -18,6 +18,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+// coreHistoryClock pins the harness clock near the historical fixture stamps
+// so pre-deadline history stays open and wakeable regardless of wall time.
+func coreHistoryClock() func() time.Time {
+	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	return func() time.Time { return at }
+}
+
 func fakeParkedWatchCount(m *fakeMail, key string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -35,6 +42,7 @@ func fakeParkedWatchCount(m *fakeMail, key string) int {
 func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	const endpoint = "http://127.0.0.1:1"
 	proxyURL := endpoint + wsdashboard.ProxyHTTPPath
@@ -317,6 +325,7 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	got := &reports{}
 	h.opts.ChildMail = h.recordChildMail(got)
@@ -477,6 +486,7 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 func TestCoreHistoryHistoricalParentChildMailOnlyWake(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	got := &reports{}
 	h.opts.ChildMail = h.recordChildMail(got)
@@ -593,6 +603,7 @@ func TestCoreHistoryHistoricalParentChildMailOnlyWake(t *testing.T) {
 func TestCoreHistoryStoppedWorkerLegacyReportDeliveredOnceAcrossRestart(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	got := &reports{}
 	h.opts.ChildMail = h.recordChildMail(got)
@@ -810,6 +821,7 @@ func assertSettledHistoryUnchanged(t *testing.T, h *leadHarness, fixtures []sett
 func TestCoreHistoryHistoricalCacheSweepRecall(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.opts.closedColdCap = 3
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	const endpoint = "http://127.0.0.1:1"
@@ -962,6 +974,7 @@ func TestCoreHistoryHistoricalCacheSweepRecall(t *testing.T) {
 func TestCoreHistoryHistoricalWatcherWakeEvicted(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
 	h.opts.closedColdCap = 1
 	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	const endpoint = "http://127.0.0.1:1"

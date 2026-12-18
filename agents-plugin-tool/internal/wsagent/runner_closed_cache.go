@@ -38,6 +38,8 @@ type closedSummary struct {
 	queuedCount                           int
 	deadBinding                           bool
 	historical                            bool
+	historicalMailPending                 bool
+	holderStopped                         bool
 	retiredHistory                        bool
 	hostPID                               int
 	retiredNonRecoverable                 bool
@@ -143,12 +145,29 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{archiveFacts: recordArchiveFacts(rec), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
+	holderStopped := hadPrev && prev.holderStopped && rec.ClosedAt != "" && rec.HolderID != "" &&
+		prev.openGen == rec.OpenGen && prev.state.ClosedAt == rec.ClosedAt && prev.holderID == rec.HolderID
+	historicalMailPending := hadPrev && prev.historicalMailPending && rec.historicalAssociation &&
+		prev.openGen == rec.OpenGen && prev.state.ClosedAt == rec.ClosedAt
+	if rec.historicalAssociation && rec.ClosedAt == "" {
+		historicalMailPending = historicalLegacyMailPending(rec)
+	}
+	// A lifecycle transition (including historical open -> expired closed)
+	// invalidates any cached closed presentation; the next read hydrates the
+	// current record instead of serving the previous incarnation's state.
+	hydrated := prev.hydrated
+	if !hadPrev || prev.openGen != rec.OpenGen || prev.state.ClosedAt != rec.ClosedAt ||
+		prev.state.HandedOffAt != rec.HandedOffAt || prev.historical != rec.historicalAssociation ||
+		prev.retiredHistory != rec.retiredHistory {
+		hydrated = false
+		delete(r.closedRows, rec.ReplyID)
+	}
+	s := closedSummary{archiveFacts: recordArchiveFactsWithProof(rec, holderStopped), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued),
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
-		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation, retiredHistory: rec.retiredHistory,
-		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
+		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation, historicalMailPending: historicalMailPending, holderStopped: holderStopped, retiredHistory: rec.retiredHistory,
+		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
 	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
