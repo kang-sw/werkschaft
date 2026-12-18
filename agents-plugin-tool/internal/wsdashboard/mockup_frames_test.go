@@ -4,20 +4,22 @@ package wsdashboard
 
 import "testing"
 
-// TestMockupFrameMountUnmountReuseAndSearch pins the frontend lifecycle for
-// mockup snapshot panels:
+// TestMockupFrameMountUnmountReuseAndSearch pins the frontend lifecycle and
+// metadata contract for mockup snapshot panels. Daemon-side search of the
+// fallback metadata is covered by wswhiteboard's board-search test:
 //   - mountFrame sets src (not srcdoc) and omits wbFirst;
 //   - unmountFrame restores a div carrying data-mockup-src, data-mockup-sha,
 //     and data-sandbox without leaving src/srcdoc/sandbox attributes behind;
 //   - morphBoard/frameKeep reuses a mounted mockup iframe across updates when
 //     (data-doc-key, data-mockup-sha) match, and replaces it when sha changes;
-//   - paletteText returns fallback text for mockup frames.
+//   - data-fallback-text remains exact metadata through placeholders, mounts,
+//     reuse, and unmounts (including intentional whitespace).
 func TestMockupFrameMountUnmountReuseAndSearch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "paletteText")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext")
 	runNode(t, "mockup frame lifecycle", frameDOM+`
 var mockupChanges = null;
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }
@@ -44,18 +46,6 @@ El.prototype.moveBefore = function (c, ref) {
   rawInsert.call(this, c, ref);
 };
 El.prototype.querySelector = function (sel) { return q(sel, this)[0] || null; };
-El.prototype.cloneNode = function (deep) {
-  var copy = new El(this.tagName, Object.assign({}, this.attrs));
-  if (deep) this.childNodes.forEach(function (c) { copy.appendChild(c.cloneNode(true)); });
-  return copy;
-};
-Object.defineProperty(El.prototype, "textContent", {
-  get: function () {
-    if (Object.prototype.hasOwnProperty.call(this.attrs, "data-fallback-text")) return this.attrs["data-fallback-text"];
-    return this.childNodes.map(function (c) { return c.textContent || ""; }).join(" ");
-  }
-});
-SEL["script, style, template, noscript"] = function () { return false; };
 var body = new El("body");
 doc.appendChild(body);
 doc.body = body;
@@ -101,9 +91,8 @@ var sec = topic("h1", [p1, p2]);
 board.appendChild(sec);
 boardSeen = { "t:Design": "h1" };
 
-// Search palette reads fallback text before mounting.
 var eb1 = p1.parentNode.parentNode;
-check("paletteText reads fallback text from unmounted mockup placeholder", paletteText(eb1) === "Interactive HTML mockup from demo/index.html.");
+check("initial placeholder preserves exact fallback metadata", p1.getAttribute("data-fallback-text") === "Interactive HTML mockup   from demo/index.html.");
 
 // mountFrames mounts mockup placeholders with src (no srcdoc, no wbFirst).
 mountFrames(sec);
@@ -113,7 +102,7 @@ var f1 = mountedIframes[0], f2 = mountedIframes[1];
 check("mockup iframe sets src, not srcdoc", f1.getAttribute("src") === "/s/rid/board/mockup?entry=e5" && !f1.hasAttribute("srcdoc"));
 check("mockup iframe copies sandbox without allow-same-origin", f1.getAttribute("sandbox") === SANDBOX && !f1.hasAttribute("data-sandbox"));
 check("mockup iframe skips wbFirst", !f1.wbFirst);
-check("paletteText still reads fallback text after mounting", paletteText(f1.parentNode.parentNode) === "Interactive HTML mockup from demo/index.html.");
+check("mounted iframe preserves exact fallback metadata", f1.getAttribute("data-fallback-text") === "Interactive HTML mockup   from demo/index.html.");
 
 // morphBoard preserves f1 (same sha) and replaces f2 (changed sha).
 var nextP1 = mockHolder("entry:e5", "sha1", "/s/rid/board/mockup?entry=e5", "Interactive HTML mockup from demo/index.html.");
@@ -121,6 +110,7 @@ var nextP2 = mockHolder("entry:e6", "sha2-new", "/s/rid/board/mockup?entry=e6", 
 morphBoard(board, [topic("h2", [nextP1, nextP2])]);
 function inBoard(n) { for (; n; n = n.parentNode) if (n === board) return true; return false; }
 check("unchanged mockup iframe is preserved with zero reloads", inBoard(f1) && !f1.reloads && !nextP1.parentNode);
+check("reused mockup iframe retains original fallback whitespace", f1.getAttribute("data-fallback-text") === "Interactive HTML mockup   from demo/index.html." && nextP1.getAttribute("data-fallback-text") === "Interactive HTML mockup from demo/index.html.");
 check("changed mockup sha replaces iframe with placeholder", !inBoard(f2) && inBoard(nextP2) && nextP2.tagName === "DIV");
 
 	// Bulk unmount also handles a class-only mockup iframe and preserves its src.
@@ -130,6 +120,7 @@ check("changed mockup sha replaces iframe with placeholder", !inBoard(f2) && inB
 unmountFrames(board);
 var restored = walk(board, []).filter(function (n) { return n.tagName === "DIV" && n.getAttribute("data-doc-key") === "entry:e5"; })[0];
 check("unmountFrames restores mockup div with data-mockup-src and data-sandbox", restored && restored.getAttribute("data-mockup-src") === "/s/rid/board/mockup?entry=e5" && restored.getAttribute("data-mockup-sha") === "sha1" && restored.getAttribute("data-sandbox") === SANDBOX);
+check("restored placeholder preserves exact fallback metadata", restored && restored.getAttribute("data-fallback-text") === "Interactive HTML mockup   from demo/index.html.");
 check("unmountFrames strips src and sandbox attributes", !restored.hasAttribute("src") && !restored.hasAttribute("sandbox") && !restored.hasAttribute("srcdoc"));
 	var classOnlyRestored = walk(board, []).filter(function (n) { return n.tagName === "DIV" && n.getAttribute("data-mockup-src") === "/s/rid/board/mockup?entry=src-only"; })[0];
 	check("unmountFrames preserves a class-only mockup source", classOnlyRestored && classOnlyRestored.getAttribute("data-sandbox") === SANDBOX && !classOnlyRestored.hasAttribute("src"));
