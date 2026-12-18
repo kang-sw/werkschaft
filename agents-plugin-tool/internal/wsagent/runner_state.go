@@ -115,8 +115,10 @@ type State struct {
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
 	// WhiteboardOnlyRev is the live monotonic revision synchronized with
 	// WhiteboardOnly; additive T0, absent when zero.
-	WhiteboardOnlyRev int64 `json:"whiteboard_only_rev,omitempty"`
-	WhiteboardSidecar bool  `json:"whiteboard_sidecar,omitempty"`
+	WhiteboardOnlyRev       int64 `json:"whiteboard_only_rev,omitempty"`
+	UserMessagePreRouter    bool  `json:"user_message_pre_router,omitempty"`
+	UserMessagePreRouterRev int64 `json:"user_message_pre_router_rev,omitempty"`
+	WhiteboardSidecar       bool  `json:"whiteboard_sidecar,omitempty"`
 	// WhiteboardSidecarBusy reports active board work or rotation that would
 	// reject a sidecar change; projected only by the individual GET.
 	WhiteboardSidecarBusy bool `json:"whiteboard_sidecar_busy,omitempty"`

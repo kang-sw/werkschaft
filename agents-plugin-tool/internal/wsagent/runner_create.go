@@ -96,7 +96,8 @@ type LeadOptions struct {
 	// off. Additive T0.
 	WhiteboardFirst *bool
 	// WhiteboardSidecar is opt-in for this interactive lead only.
-	WhiteboardSidecar bool
+	WhiteboardSidecar    bool
+	UserMessagePreRouter bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy

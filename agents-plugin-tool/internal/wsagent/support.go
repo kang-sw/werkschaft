@@ -369,6 +369,8 @@ type SupportHarness struct {
 	// WhiteboardSidecar advertises support for create-time whiteboard_sidecar
 	// and its live settings path on hosted leads. Additive T0.
 	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
+	// UserMessagePreRouter advertises both lead creation and live mode changes.
+	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
