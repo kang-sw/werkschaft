@@ -310,6 +310,10 @@ function leafMarkup(id: string, version: string): string {
   return `<article class="entry" id="${id}" data-rev="${version}"><p class="body">${version} body</p><textarea class="reply-input"></textarea></article>`;
 }
 
+function choiceLeafMarkup(version: string): string {
+  return `<article class="entry" id="item-choice" data-rev="${version}"><p class="body">${version} body</p><button class="opt" data-opt="yes" aria-pressed="false">Yes</button><button class="btn" data-v="maybe" aria-pressed="false">Maybe</button><button class="no-toggle" aria-pressed="false">No</button><textarea class="reply-input"></textarea></article>`;
+}
+
 function putFragment(dict: Map<string, RenderedFragment>, hash: string, html: string): void {
   dict.set(hash, { hash, kind: "node", html });
 }
@@ -759,6 +763,101 @@ test("forceKeys discards conflicts, restores canonical changed markup and remove
   assert.equal(restored.getAttribute("data-rev"), "v2");
   assert.equal(conflictBars(restored).length, 0);
   assert.equal(f.host.querySelector("#item-b"), null, "resolved deleted item is removed");
+});
+
+test("draft-free pressed choices reset to canonical state without blocking or refreshing", () => {
+  const f = boardFixture([{ key: "choice", id: "item-choice", html: choiceLeafMarkup("v1") }]);
+  const card = f.byKey.get("choice")!;
+  const opt = card.querySelector(".opt")!;
+  const btn = card.querySelector(".btn")!;
+  const noToggle = card.querySelector("button.no-toggle")!;
+  opt.setAttribute("aria-pressed", "true");
+  btn.setAttribute("aria-pressed", "true");
+  noToggle.setAttribute("aria-pressed", "true");
+  card.setAttribute("data-no", "1");
+  setActiveElement(f.doc, opt);
+
+  const next = structuredClone(f.prev);
+  next.th = "0000000000000002";
+  next.nodes.choice!.ref = "choice-v2";
+  putFragment(f.dict, "choice-v2", choiceLeafMarkup("v2"));
+  const resets: Element[] = [];
+  const result = patchTopicDOM(f.section.dom, f.prev, next, f.dict, {
+    isProtected: (el: Element) => defaultIsProtected(el),
+    wsT: (key: string) => key,
+    onChoiceReset: (el: Element) => resets.push(el),
+  });
+
+  assert.equal(result.status, "patched", "a focused choice control is not a draft hold");
+  assert.deepEqual(result.deferred, []);
+  assert.equal(card.getAttribute("data-rev"), "v2");
+  assert.equal(card.getAttribute("data-no"), null, "live-only no state is cleared");
+  assert.equal(opt.getAttribute("aria-pressed"), "false");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(noToggle.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(resets, [card], "the reset hook runs once for the item leaf");
+  assert.equal((f.doc as unknown as { activeElement: TestElement | null }).activeElement, opt, "reset does not move focus");
+
+  const repeat = patchTopicDOM(f.section.dom, result.appliedProjection!, next, f.dict, {
+    isProtected: (el: Element) => defaultIsProtected(el),
+    wsT: (key: string) => key,
+    onChoiceReset: (el: Element) => resets.push(el),
+  });
+  assert.equal(repeat.status, "patched");
+  assert.equal(repeat.mutations, 0, "replaying the applied revision is idempotent");
+  assert.deepEqual(resets, [card]);
+
+  // An unrelated sibling revision must not revisit or refresh the choice leaf.
+  const sibling = boardFixture([
+    { key: "choice", id: "item-choice", html: choiceLeafMarkup("v2") },
+    { key: "other", id: "other", html: leafMarkup("other", "v1") },
+  ]);
+  const siblingCard = sibling.byKey.get("choice")!;
+  const siblingOpt = siblingCard.querySelector(".opt")!;
+  siblingOpt.setAttribute("aria-pressed", "true");
+  const siblingNext = structuredClone(sibling.prev);
+  siblingNext.th = "0000000000000003";
+  siblingNext.nodes.other!.ref = "other-v2";
+  putFragment(sibling.dict, "other-v2", leafMarkup("other", "v2"));
+  const siblingResets: Element[] = [];
+  const siblingResult = patchTopicDOM(sibling.section.dom, sibling.prev, siblingNext, sibling.dict, {
+    isProtected: (el: Element) => defaultIsProtected(el),
+    wsT: (key: string) => key,
+    onChoiceReset: (el: Element) => siblingResets.push(el),
+  });
+  assert.equal(siblingResult.status, "patched");
+  assert.equal(sibling.byKey.get("other")!.getAttribute("data-rev"), "v2");
+  assert.equal(siblingCard.getAttribute("data-rev"), "v2");
+  assert.equal(siblingOpt.getAttribute("aria-pressed"), "true", "unrelated revisions do not refresh the choice leaf");
+  assert.deepEqual(siblingResets, []);
+});
+
+test("draft-free reset does not clear a typed conflict or its copyable state", () => {
+  const f = boardFixture([{ key: "choice", id: "item-choice", html: choiceLeafMarkup("v1") }]);
+  const card = f.byKey.get("choice")!;
+  const choice = card.querySelector(".opt")!;
+  choice.setAttribute("aria-pressed", "true");
+  const field = card.querySelector("textarea")!;
+  setDraft(field, "typed answer");
+  const next = structuredClone(f.prev);
+  next.th = "0000000000000002";
+  next.nodes.choice!.ref = "choice-v2";
+  putFragment(f.dict, "choice-v2", choiceLeafMarkup("v2"));
+
+  let resets = 0;
+  const result = patchTopicDOM(f.section.dom, f.prev, next, f.dict, {
+    isProtected: (el: Element) => defaultIsProtected(el),
+    wsT: (key: string) => key,
+    onChoiceReset: () => { resets++; },
+  });
+  assert.equal(result.status, "deferred");
+  assert.equal(choice.getAttribute("aria-pressed"), "true");
+  assert.equal(fieldValue(field), "typed answer");
+  assert.equal(localDraftText(card.dom), "yes\ntyped answer");
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(card.querySelectorAll("." + CONFLICT_CLASS).length, 1);
+  assert.ok(card.querySelector(".wb-csr-conflict-copy"));
+  assert.equal(resets, 0);
 });
 
 test("history order changes affect layout independently of applied items", () => {

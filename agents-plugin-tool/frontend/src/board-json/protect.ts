@@ -75,7 +75,7 @@ function isDirtyFormControl(el: Element): boolean {
 
 /** A pressed choice is client state, not an unsaved text/control draft. */
 export function hasPressedChoice(card: Element): boolean {
-  return card.hasAttribute("data-no") || card.querySelector(PRESSED_CHOICE_SELECTOR) !== null;
+  return card.hasAttribute("data-no") || card.querySelector(PRESSED_DRAFT_SELECTOR) !== null;
 }
 
 /** Dirty native controls remain protected even when a card also has a choice. */

@@ -129,6 +129,41 @@ function splitClasses(raw: string | null): string[] {
   return raw.trim().split(/\s+/).filter(Boolean);
 }
 
+function restoreDraftFreeChoiceState(liveEl: Element, canonicalEl: Element): number {
+  let mutations = 0;
+  if (liveEl.hasAttribute("data-no")) {
+    liveEl.removeAttribute("data-no");
+    mutations++;
+  }
+  for (const choice of liveEl.querySelectorAll("[data-no]")) {
+    choice.removeAttribute("data-no");
+    mutations++;
+  }
+
+  const liveChoices = [
+    ...(liveEl.matches(CHOICE_SELECTOR) ? [liveEl] : []),
+    ...liveEl.querySelectorAll(CHOICE_SELECTOR),
+  ];
+  const canonicalChoices = [
+    ...(canonicalEl.matches(CHOICE_SELECTOR) ? [canonicalEl] : []),
+    ...canonicalEl.querySelectorAll(CHOICE_SELECTOR),
+  ];
+  for (let i = 0; i < liveChoices.length; i++) {
+    const liveChoice = liveChoices[i]!;
+    const canonicalPressed = canonicalChoices[i]?.getAttribute("aria-pressed");
+    if (canonicalPressed === null || canonicalPressed === undefined) {
+      if (liveChoice.hasAttribute("aria-pressed")) {
+        liveChoice.removeAttribute("aria-pressed");
+        mutations++;
+      }
+    } else if (liveChoice.getAttribute("aria-pressed") !== canonicalPressed) {
+      liveChoice.setAttribute("aria-pressed", canonicalPressed);
+      mutations++;
+    }
+  }
+  return mutations;
+}
+
 function hasOwn(obj: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
@@ -1643,6 +1678,7 @@ export function patchTopicDOM(
       bindSlots(oldRoot, prevNode);
       const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot, undefined, wasDraftFreeChoice);
       if (outcome === "ok") {
+        if (wasDraftFreeChoice) ctx.mutations += restoreDraftFreeChoiceState(liveEl, newRoot);
         notifyChoiceReset(liveEl, wasDraftFreeChoice);
         return;
       }
