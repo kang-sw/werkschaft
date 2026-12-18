@@ -187,7 +187,7 @@
     "ambientRefitFlush": 0,
     "boardRailForced": 0,
     "bcolNonDeferredForced": 0,
-    "convoScrollForced": 14,
+    "convoScrollForced": 0,
     "maxLayoutMs": 5,
     "scrollLayoutMs": 60,
     "hiddenTimers": 0,

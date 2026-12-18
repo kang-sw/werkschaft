@@ -5,14 +5,15 @@
 
 const assert = require('node:assert/strict');
 
-// Reject relaxed budgets before launching Chromium. Only the named #convo
-// sites still have a decrease-only forced-layout allowance.
+// Reject relaxed budgets before launching Chromium. The former #convo
+// decrease-only forced-layout allowance (4938) is retired and hard-frozen at
+// zero; only bcolSchedulerFlush retains a bounded scheduler allowance.
 function assertScrollCeilings(c) {
-  for (const key of ['boardRailForced', 'bcolNonDeferredForced', 'ambientRefitFlush']) {
+  for (const key of ['boardRailForced', 'bcolNonDeferredForced', 'ambientRefitFlush', 'convoScrollForced']) {
     assert.equal(c[key], 0, 'frozen composite ceiling ' + key);
   }
   assert.equal(c.schedulerReadPassFlush, 1, 'frozen composite ceiling schedulerReadPassFlush');
-  for (const [key, max] of Object.entries({ bcolSchedulerFlush: 1, convoScrollForced: 14 })) {
+  for (const [key, max] of Object.entries({ bcolSchedulerFlush: 1 })) {
     assert.ok(Number.isSafeInteger(c[key]) && c[key] >= 0 && c[key] <= max, key + ' must be between 0 and ' + max);
   }
 }

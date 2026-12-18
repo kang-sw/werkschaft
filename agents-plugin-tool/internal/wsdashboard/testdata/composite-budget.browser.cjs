@@ -74,20 +74,21 @@ const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'une
 // AMBIENT_REFIT, isAmbientRefit and tallyFlushes (composite-classify.cjs):
 // a scheduler flush made only of the shell bottom-bar refit counts toward
 // ambientRefitFlush ((4985)=a), every other flush toward the strict count.
-// The #bcol sites (4937) have a zero limit. Only the #convo sites (4938)
-// retain a decrease-only allowance. Each site matches
-// on its top frame (resolved asset file, or url for srcdoc frames, plus the
-// function name) and on every named caller somewhere below it. Outside its
-// surface a match stays hard.
+// The #bcol sites (4937) have a zero limit. The #convo controller (4938) was a
+// decrease-only allowance and is now hard-frozen at zero after its scheduler
+// migration: an unscheduled forced layout anywhere in its asset on #convo is
+// still attributed by file, after scheduler classification takes precedence.
+// Each site matches on its top frame (resolved asset file, or url for srcdoc
+// frames, plus the function name) and on every named caller somewhere below
+// it. Outside its surface a match stays hard.
 const SCROLL_SITES = {
   bcolNonDeferredForced: { surface: '#bcol', sites: [
     { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation.js', callers: ['init', 'virtualHydrate'] },
     { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream.js', top: 'readyHeight', callers: ['fillBatch'] },
     { name: 'srcdoc card init layout', url: 'about:srcdoc', top: 'layout', callers: ['initBody', 'init'] },
   ] },
-  convoScrollForced: { surface: '#convo', owner: '261216-refactor-convo-scroll-read-write-phase-split', sites: [
-    { name: 'convo onScroll', file: 'wsdashboard/assets/dashboard-convo-scroll.js', top: 'onScroll', callers: [] },
-    { name: 'convo capture/edge', file: 'wsdashboard/assets/dashboard-convo-scroll.js', top: 'edge', callers: ['capture'] },
+  convoScrollForced: { surface: '#convo', sites: [
+    { name: 'convo dashboard-convo-scroll.js', file: 'wsdashboard/assets/dashboard-convo-scroll.js', callers: [] },
   ] },
 };
 

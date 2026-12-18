@@ -14,6 +14,16 @@ test('the frozen scroll ceilings keep the visible idle callback separate', () =>
   assertScrollCeilings(ceilings);
   assert.equal(ceilings.idleRaf, 1);
   assert.equal(ceilings.ambientRefitFlush, 0);
+  assert.equal(ceilings.convoScrollForced, 0);
+  assert.equal(ceilings.schedulerReadPassFlush, 1);
+});
+
+test('the retired #convo forced-layout ratchet rejects even one layout', () => {
+  const { ceilings } = require('./composite-budget.json');
+  for (const invalid of [1, 2, 14, undefined, '0', -1, 0.5]) {
+    assert.throws(() => assertScrollCeilings({ ...ceilings, convoScrollForced: invalid }), /convoScrollForced/);
+  }
+  assertScrollCeilings({ ...ceilings, convoScrollForced: 0 });
 });
 
 test('a relaxed or missing scroll ceiling fails before traces are measured', () => {
