@@ -482,13 +482,23 @@ func newPiTestRig(t *testing.T) *piTestRig {
 		if f.daemon != nil {
 			f.daemon.Close()
 		}
-		cleaner := f.newHub()
-		result, release := cleaner.StopAllFenced()
-		release()
-		cleaner.Close()
-		if len(result.Remaining) != 0 {
-			return fmt.Errorf("%d Pi test holders still running", len(result.Remaining))
-		}
+		// The last child stop/ack can race asynchronous drained-tenant retirement
+		// with the final Core inventory correlation. Retry until the holder stop,
+		// acknowledgement and physical owner release all complete together.
+		wstestutil.Wait(t, "Pi test holders stopped and Core owner released", func() (bool, string) {
+			cleaner := f.newHub()
+			result, release := cleaner.StopAllFenced()
+			release()
+			cleaner.Close()
+			if len(result.Remaining) == 0 {
+				return true, ""
+			}
+			details := make([]string, 0, len(result.Remaining))
+			for _, remaining := range result.Remaining {
+				details = append(details, fmt.Sprintf("holder=%s pid=%d err=%s", remaining.Info.ID, remaining.Info.PID, remaining.Error))
+			}
+			return false, fmt.Sprintf("%d Pi test holders still running: %s", len(result.Remaining), strings.Join(details, "; "))
+		})
 		lock := flock.New(filepath.Join(home, "holders-go", f.executable.Generation()+".owner.lock"))
 		defer lock.Close()
 		wstestutil.Wait(t, "Pi Core owner and discovery released", func() (bool, string) {
