@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e7ea7709efa73836
 sage-review-completeness-reviewed: e7ea7709efa73836
+completed: 2026-12-18
 ---
 
 # Fix pi-rpc degeneration thinking cap and short-period repetition false positives
@@ -162,9 +163,9 @@ verify before editing):
   entropy-collapse/compression detection over the 4–8 KiB windows, segment
   reset semantics, latched-trip suppression, and sibling-safe abort ladder
   behavior remain unchanged.
-- This ticket changes ticket markdown only; implementation lands separately in
-  `degeneration_detector.go`, `pirpc_degeneration.go` (if per-stream cap
-  parameters are threaded), and the degeneration tests.
+- Implementation is confined to `degeneration_detector.go`,
+  `pirpc_degeneration.go`, and the existing degeneration tests in `wsagent`;
+  non-`wsagent` adapters remain out of scope.
 
 ## Prior Decisions
 
@@ -237,6 +238,43 @@ signals, abort-ladder changes, and non-`wsagent` adapters.
 
 **Verification boundary:** focused `internal/wsagent` detector, mapper, audit,
 and fixture degeneration tests; no live-provider or network verification.
+
+### Result (deb853b607) - 2026-12-18
+
+- Landed the per-stream policy and short-period correction in `0c1c8bbfc2`
+  after the policy spine `9a11a58855`. Text and `text_end` retain the 98,304-byte
+  cap; thinking uses 1,048,576 bytes through the shared segment helper, including
+  zero-value use and every reset boundary.
+- Short fundamental periods require 256 matched bytes (first trip at
+  `256 + period` bytes). Longer-period aliases cannot bypass that floor;
+  genuine fundamental periods 5–64 retain the 32-repeat threshold. Entropy,
+  broken-tag, latch, and recovery behavior stay intact.
+- Regression coverage in `deb853b607` includes realistic separator/banner,
+  alignment, box-drawing, zero-padding, 192 KiB healthy prose/code thinking,
+  exact cap boundaries, arbitrary byte chunks, reset persistence, mapper/audit
+  parity, and the allocation-free hot stream. Review repair `efbb7ce674`
+  pins the numeric threshold oracles independently of production constants.
+- Verification at `efbb7ce674` (commands run from `agents-plugin-tool/`):
+  - `env -u WS_MCP_NAMESPACE go test -race ./internal/wsagent -run Degeneration -count=1`:
+    exit 0, PASS, 41.605s; zero warnings.
+  - `env -u WS_MCP_NAMESPACE go test ./internal/wstestutil -run "^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$" -count=1`:
+    exit 0, PASS, 3.916s; zero warnings.
+  - Focused changed-boundary tests, compile-only package check, formatting,
+    and diff hygiene passed; zero warnings. Hot-stream allocation assertion
+    remains zero.
+- Review scope: **full**. Round 1 correctness, fit, test, and performance
+  covered `9fde3f7eecbeaf230cb37d928d278e3bd4582a30..deb853b60744b30c4e6feb84367e735a9faa5f37`.
+  No Critical or Important findings. The single Minor (numeric test-oracle
+  independence) was fixed; a fresh Round 2 test reviewer cleared
+  `deb853b60744b30c4e6feb84367e735a9faa5f37..efbb7ce67484d7fe1eaf27cda1c787a547a7d643`.
+  Combined source coverage is through `efbb7ce67484d7fe1eaf27cda1c787a547a7d643`;
+  no unresolved findings.
+- Decisions: T0, no wire/config/store changes. Used Codex implementation/test
+  leaves because the live daemon still contains the old detector; no daemon
+  replacement or live-provider verification was needed. Clarified the stale
+  ticket-drafting-only constraint to match the approved implementation phase.
+- Omitted: live-provider/network checks and broad unrelated suites, per the
+  ticket's focused verification boundary. Config knobs remain deferred.
 
 ## Verification
 

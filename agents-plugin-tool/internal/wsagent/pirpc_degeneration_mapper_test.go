@@ -57,8 +57,8 @@ func TestPiRPCDegenerationTextThinkingAndFallback(t *testing.T) {
 			m := newPiRPCMapper("degeneration", "", true)
 			m.mapLine([]byte(`{"type":"agent_start"}`), nopReplies{})
 			m.mapLine([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), nopReplies{})
-			trip := degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, typ, strings.Repeat("و", 2048)), nopReplies{}))
-			if trip.signal != "repetition" || trip.bytes != 64 || m.replyBuf.Len() != 0 || m.degenerationToolStarted() {
+			trip := degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, typ, degenerationExactShortRepeat("و")), nopReplies{}))
+			if trip.signal != "repetition" || trip.bytes != degenerationShortRepeatMinMatch+len("و") || m.replyBuf.Len() != 0 || m.degenerationToolStarted() {
 				t.Fatalf("bad trip/buffer/tool latch: %+v, buffer=%d, tool=%t", trip, m.replyBuf.Len(), m.degenerationToolStarted())
 			}
 			degenerationCheckSample(t, trip.sample)
@@ -68,14 +68,14 @@ func TestPiRPCDegenerationTextThinkingAndFallback(t *testing.T) {
 
 func TestPiRPCDegenerationSeparateTextAndThinkingCounters(t *testing.T) {
 	m := newPiRPCMapper("separate", "", true)
-	prefix := strings.Repeat("ab", 31)
+	prefix := strings.Repeat("ab", degenerationShortRepeatMinMatch/2)
 	for _, typ := range []string{"text_delta", "thinking_delta"} {
 		if events := m.mapLine(degenerationUpdate(t, typ, prefix), nopReplies{}); len(degenerationTrips(events)) != 0 {
 			t.Fatalf("%s falsely combined counters", typ)
 		}
 	}
 	trip := degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "thinking_delta", "ab"), nopReplies{}))
-	if trip.bytes != 64 {
+	if trip.bytes != degenerationShortRepeatMinMatch+len("ab") {
 		t.Fatalf("thinking threshold counted text bytes: %+v", trip)
 	}
 }
@@ -97,14 +97,17 @@ func TestPiRPCDegenerationResetsAtEverySegmentBoundary(t *testing.T) {
 		for _, typ := range []string{"text_delta", "thinking_delta"} {
 			t.Run(name+"/"+typ, func(t *testing.T) {
 				m := newPiRPCMapper("reset", "", true)
-				prefix := strings.Repeat("ab", 31)
+				prefix := strings.Repeat("ab", degenerationShortRepeatMinMatch/2)
 				m.mapLine(degenerationUpdate(t, typ, prefix), nopReplies{})
 				m.mapLine(boundary, nopReplies{})
+				if typ == "thinking_delta" && m.segments.thinking.noProgressMax != degenerationThinkingNoProgressMax {
+					t.Fatalf("boundary lost thinking cap: %d", m.segments.thinking.noProgressMax)
+				}
 				if events := m.mapLine(degenerationUpdate(t, typ, prefix), nopReplies{}); len(degenerationTrips(events)) != 0 {
 					t.Fatalf("boundary did not reset %s", typ)
 				}
 				trip := degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, typ, "ab"), nopReplies{}))
-				if trip.bytes != 64 {
+				if trip.bytes != degenerationShortRepeatMinMatch+len("ab") {
 					t.Fatalf("trip byte count includes previous segment: %+v", trip)
 				}
 			})
@@ -115,11 +118,11 @@ func TestPiRPCDegenerationResetsAtEverySegmentBoundary(t *testing.T) {
 func TestPiRPCDegenerationTextEndFallbackFollowsSegmentState(t *testing.T) {
 	m := newPiRPCMapper("fallback", "", true)
 	m.mapLine(degenerationUpdate(t, "text_delta", ""), nopReplies{})
-	degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)), nopReplies{}))
+	degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")), nopReplies{}))
 
 	m = newPiRPCMapper("already-seen", "", true)
 	m.mapLine(degenerationUpdate(t, "text_delta", "safe streamed text"), nopReplies{})
-	if events := m.mapLine(degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)), nopReplies{}); len(degenerationTrips(events)) != 0 {
+	if events := m.mapLine(degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")), nopReplies{}); len(degenerationTrips(events)) != 0 {
 		t.Fatal("text_end re-fed content after text_delta")
 	}
 	if got := m.replyBuf.String(); got != "safe streamed text" {
@@ -127,7 +130,41 @@ func TestPiRPCDegenerationTextEndFallbackFollowsSegmentState(t *testing.T) {
 	}
 	// A new assistant message makes text_end content eligible again.
 	m.mapLine([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), nopReplies{})
-	degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)), nopReplies{}))
+	degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")), nopReplies{}))
+}
+
+func TestPiRPCDegenerationPerStreamNoProgressCaps(t *testing.T) {
+	for _, tc := range []struct {
+		typ string
+		max int
+	}{
+		{typ: "text_delta", max: degenerationNoProgressMax},
+		{typ: "thinking_delta", max: degenerationThinkingNoProgressMax},
+		{typ: "text_end", max: degenerationNoProgressMax},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			payload := degenerationDistinct(tc.max)
+			m := newPiRPCMapper("caps", "", true)
+			m.mapLine([]byte(`{"type":"agent_start"}`), nopReplies{})
+			m.mapLine([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), nopReplies{})
+			chunk := len(payload)
+			if tc.typ != "text_end" {
+				chunk = 32749 // Adapter coverage is deliberately larger than detector byte-split coverage.
+			}
+			var trip *degenerationTrip
+			for start := 0; start < len(payload); start += chunk {
+				end := min(start+chunk, len(payload))
+				events := m.mapLine(degenerationUpdate(t, tc.typ, payload[start:end]), nopReplies{})
+				if got := degenerationTrips(events); len(got) > 0 {
+					trip = got[0]
+					break
+				}
+			}
+			if trip == nil || trip.signal != degenerationSignalNoProgress || trip.bytes != tc.max {
+				t.Fatalf("cap trip=%+v, want %s at %d", trip, degenerationSignalNoProgress, tc.max)
+			}
+		})
+	}
 }
 
 func TestPiRPCDegenerationToolArgumentsAreNotOutput(t *testing.T) {
@@ -213,7 +250,7 @@ func TestPiRPCDegenerationLogicalToolLatchIncludingLateStart(t *testing.T) {
 				if !late {
 					m.mapLine(start, nopReplies{})
 				}
-				degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "thinking_delta", strings.Repeat("و", 2048)), nopReplies{}))
+				degenerationAssertTrip(t, m.mapLine(degenerationUpdate(t, "thinking_delta", degenerationExactShortRepeat("و")), nopReplies{}))
 				if late {
 					if m.degenerationToolStarted() {
 						t.Fatal("tool latched before late start")
@@ -243,7 +280,7 @@ func TestPiRPCDegenerationLogicalToolLatchIncludingLateStart(t *testing.T) {
 
 func TestPiRPCDegenerationDirectEventConsumersFailWithoutSettlement(t *testing.T) {
 	m := newPiRPCMapper("direct-consumers", "", true)
-	events := m.mapLine(degenerationUpdate(t, "text_delta", strings.Repeat("و", 2048)), nopReplies{})
+	events := m.mapLine(degenerationUpdate(t, "text_delta", degenerationExactShortRepeat("و")), nopReplies{})
 	degenerationAssertTrip(t, events)
 	t.Run("ephemeral", func(t *testing.T) {
 		pool := ephemeralFoldPool(t, events, nil)
