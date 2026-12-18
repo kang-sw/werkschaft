@@ -287,12 +287,17 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 	if strings.TrimSpace(text) == "" {
 		return State{}, badRequest("text is empty")
 	}
+	releaseInput, err := r.enterMigrationInput(id)
+	if err != nil {
+		return State{}, err
+	}
 	open := r.open
 	if admitted {
 		open = r.openAdmitted
 	}
 	c, err := open(id)
 	if err != nil {
+		releaseInput()
 		return State{}, err
 	}
 	if r.opts.sendAdmitting != nil {
@@ -305,14 +310,19 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		// open rehydrates it, and the send goes to the new conversation.
 		c.mu.Unlock()
 		c.wmu.Unlock()
+		releaseInput()
 		return r.sendAdmitted(id, text, operator, user, sender, true, systemNotice)
 	}
-	defer c.wmu.Unlock()
 	_, err = c.enqueueInputLocked(text, operator, user, sender, systemNotice)
 	if err != nil {
+		c.wmu.Unlock()
+		releaseInput()
 		return State{}, err
 	}
-	return c.state(), nil
+	st := c.state()
+	c.wmu.Unlock()
+	releaseInput()
+	return st, nil
 }
 
 // enqueueInputLocked shares Send's inbox write and coverage stamps with

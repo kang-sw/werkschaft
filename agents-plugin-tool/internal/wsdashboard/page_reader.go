@@ -60,8 +60,9 @@ type pageReader struct {
 	// agents supplies in-memory hosted/child settings metadata when present.
 	agents AgentHost
 	// cardBound reports subordinate card-bound sessions whose Record.Parent is nil.
-	cardBound     func(replyID string) bool
-	answerThrough func(string) int64
+	cardBound       func(replyID string) bool
+	answerThrough   func(string) int64
+	migrationNotice func(string) *SessionMigrationNotice
 }
 
 func (r pageReader) clock() time.Time {
@@ -640,6 +641,9 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 	if err := ctx.Err(); err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
+	if r.migrationNotice != nil {
+		view.Migration = r.migrationNotice(replyID)
+	}
 	return view, inputs, reads, true, nil
 }
 
@@ -867,7 +871,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough, migrationNotice: d.migrationNoticeForReply}
 }
 
 // pagesIn is pages reading in the viewer's language.

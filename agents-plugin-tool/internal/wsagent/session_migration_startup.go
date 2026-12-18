@@ -15,6 +15,7 @@ const migrationStartupTimeout = 30 * time.Second
 // reconcileSessionMigrationsAtStart runs before any record is admitted.
 // Retry rows outlive session purge, so even an empty snapshot needs recovery.
 func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
+	r.loadMigrationViews()
 	r.recoverCloneStages()
 	index := make(map[string]*Record, len(all))
 	for i := range all {
@@ -45,6 +46,7 @@ func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
 		}
 		fmt.Fprintf(r.opts.Log, "agent %s: startup: closed abandoned move destination (source %s never retired)\n", rec.ReplyID, n.SourceReplyID)
 	}
+	r.reconcileSessionMigrationJobsAtStart(all, index, tombs, unknown)
 	if len(unknown) == 0 {
 		return all
 	}

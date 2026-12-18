@@ -917,6 +917,34 @@ var schema = []string{
 		claimed_mail_json BLOB NOT NULL,
 		created_at INTEGER NOT NULL
 	)`,
+	// Async migration job state. T0 additive table: SchemaVersion stays 1 so
+	// older schema-1 binaries ignore and preserve it. Never add it to
+	// keyedTables and never clear it in DeleteSession: terminal jobs retain
+	// their destination identity until bounded terminal cleanup prunes them.
+	`CREATE TABLE IF NOT EXISTS session_migration_job (
+		job_id TEXT PRIMARY KEY,
+		src_reply_id TEXT NOT NULL,
+		dst_reply_id TEXT NOT NULL UNIQUE,
+		mode TEXT NOT NULL,
+		target_root TEXT NOT NULL,
+		phase TEXT NOT NULL CHECK(phase IN ('preparing','summarizing','publishing','completed','failed','canceled')),
+		label TEXT NOT NULL DEFAULT '',
+		target_key TEXT NOT NULL DEFAULT '',
+		snapshot BLOB,
+		continuity BLOB,
+		restart_resume_count INTEGER NOT NULL DEFAULT 0,
+		fallback INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
+	// At most one unfinished job may reserve a source reply-id. Destination
+	// uniqueness stays table-wide (the column UNIQUE) until terminal cleanup
+	// prunes an old row.
+	`CREATE UNIQUE INDEX IF NOT EXISTS session_migration_job_active_source ON session_migration_job(src_reply_id) WHERE phase IN ('preparing','summarizing','publishing')`,
+	// Covering partial indexes serve bounded active/terminal metadata reads
+	// and terminal cleanup without scanning the table or its blob columns.
+	`CREATE INDEX IF NOT EXISTS session_migration_job_active_order ON session_migration_job(created_at, job_id, src_reply_id, dst_reply_id, mode, target_root, phase, label, target_key, restart_resume_count, fallback, updated_at) WHERE phase IN ('preparing','summarizing','publishing')`,
+	`CREATE INDEX IF NOT EXISTS session_migration_job_terminal_order ON session_migration_job(updated_at, job_id, src_reply_id, dst_reply_id, mode, target_root, phase, label, target_key, restart_resume_count, fallback, created_at) WHERE phase IN ('completed','failed','canceled')`,
 	// 261212 Phase 2 indexed retention expiry candidates and delete marks; additive schema-1 (T0).
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry_key ON session_archive_catalog(expiry_basis_at, reply_id, location) WHERE expiry_class != ''`,
 	`CREATE TABLE IF NOT EXISTS session_archive_expiry (

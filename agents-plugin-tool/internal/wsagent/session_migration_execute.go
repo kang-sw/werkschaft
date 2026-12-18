@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,74 +12,64 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 var _ wsdashboard.SessionMigrationBridge = (*Runner)(nil)
+var _ wsdashboard.SessionMigrationJobs = (*Runner)(nil)
 
 // migrationSweepTimeout bounds the post-close 6(d) mail sweep, which runs on
 // a detached context so a dropped request cannot skip it.
 const migrationSweepTimeout = 30 * time.Second
 
+func filepathIsAbsClean(p string) bool {
+	return filepath.IsAbs(p) && p == filepath.Clean(p)
+}
+
+func statMigrationDir(p string) (os.FileInfo, error) {
+	return wsstate.Stat(p)
+}
+
+func wsmailboxReplyID(key string) string {
+	return wsmailbox.ReplyID(key)
+}
+
+type migrationPublishInput struct {
+	sourceID         string
+	mode             wsdashboard.SessionMigrationMode
+	targetRoot       string
+	srcConv          *conv
+	srcRec           Record
+	checkpoint       string
+	fallback         bool
+	preallocatedKey  string
+	turnSnap         migrationTurnSnap
+	srcLabel         string
+	job              *sessionMigrationJob
+	continuity       migrationContinuity
+	verifyContinuity bool
+}
+
+type migrationPublishOutcome struct {
+	Result          wsdashboard.SessionMigrationResult
+	Committed       bool
+	RecoveryPending bool
+	DestinationID   string
+	SourceRetired   bool
+}
+
 // ExecuteSessionMigration clones or moves an open top-level hosted lead session
-// to req.TargetRoot. It enforces strict ordering:
-//  1. Reserve source in r.migrating (409 BlockTransition on concurrent migrate).
-//     For Move, the same r.mu step installs the source's migration hold, so
-//     the source starts no turn and drains no mail until the Move commits or
-//     aborts. Sends and page input are still admitted (held in its inbox);
-//     they abort the Move at step 6 and run once the hold is released.
-//  2. Evaluate readiness for req.Mode (and reject TargetRoot == source Root).
-//  3. Snapshot the source Record and build a read-only checkpoint, capturing
-//     the source's send/page-input/turn generation in the same actor step.
-//  4. Create the idle destination lead with migrationHold + r.migrating set
-//     atomically on publish so no turn/mail or re-migration can start early.
-//  5. Copy external stores in strict order: agenda -> whiteboard -> attachments.
-//  6. Move only. First re-query pooled worktree leases for the source and its
-//     descendants (BlockWorktree refusal if any appeared). Then, atomically on
-//     the source conversation actor, re-check every readiness Move guard
-//     except worktree leases (turn, compaction, holding, transition,
-//     approvals, untransferable mail, open children, exec jobs) and require
-//     the step-3 generation unchanged. Reserve mail capacity and commit
-//     the claims, retry and redirect together (6a), stage mail and mark
-//     retirement (6b), close the source via the normal hosted close
-//     path re-checking the same guards under wmu+mu (6c), wait for its loop to
-//     stop, run a post-close mail sweep on a detached context (6d), and rename
-//     the destination label if creation had to dedupe it.
-//  7. Roll back on any failure before commit: before (6a) discard the partial
-//     destination; after (6a) return transferred mail,
-//     restore the source, forget the redirect and retry, and discard the
-//     destination. Release the source hold only after a successful rollback.
-//     Failed reversal keeps both identities fenced for startup recovery.
-//  8. Release the destination only after durable settlement. A committed
-//     Move with an outstanding sweep returns its held destination.
+// to req.TargetRoot synchronously. It shares preflight validation and the
+// destination copy/publication/retirement steps with AdmitSessionMigration.
 func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.SessionMigrationRequest) (wsdashboard.SessionMigrationResult, error) {
-	if r == nil || r.opts.SessionMigration == nil {
-		return wsdashboard.SessionMigrationResult{}, errSessionMigrationDisabled
+	sourceID, targetRoot, err := r.validateMigrationRequest(ctx, req)
+	if err != nil {
+		return wsdashboard.SessionMigrationResult{}, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		return wsdashboard.SessionMigrationResult{}, err
-	}
-	if req.Mode != wsdashboard.MigrationClone && req.Mode != wsdashboard.MigrationMove {
-		return wsdashboard.SessionMigrationResult{}, badRequest("migration mode must be %q or %q; got %q", wsdashboard.MigrationClone, wsdashboard.MigrationMove, req.Mode)
-	}
-	targetRoot := req.TargetRoot
-	if targetRoot == "" || !filepath.IsAbs(targetRoot) || targetRoot != filepath.Clean(targetRoot) {
-		return wsdashboard.SessionMigrationResult{}, badRequest("target_root must be an absolute, clean path; got %q", req.TargetRoot)
-	}
-	if info, err := wsstate.Stat(targetRoot); err != nil || !info.IsDir() {
-		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must be an existing directory", targetRoot)
-	}
-
-	sourceID := strings.TrimSpace(req.SourceReplyID)
-	if sourceID == "" {
-		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationUnknown}
-	}
-
-	// Step 1: Reserve the source for an in-flight migration; a Move also holds
-	// the source's turns and mail drain in the same step.
 	isMove := req.Mode == wsdashboard.MigrationMove
 	heldSrc, reserved := r.beginSessionMigrationHolding(sourceID, isMove)
 	if !reserved {
@@ -91,18 +82,12 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		if recoveryPending && !committed {
 			return
 		}
-		// Release the hold before the reservation so a following migration's
-		// hold is never cleared by this one.
 		if heldSrc != nil && !committed {
 			heldSrc.releaseMigrationHold()
 		}
 		r.endSessionMigration(sourceID)
 	}()
 
-	// Step 2: Readiness check for the requested mode (excluding our own in-flight
-	// reservation) and same-root validation.
-	// Capture the generation before the lease scan. Clone leaves the source
-	// free to run and rejects any interference with the snapshot.
 	var baseline migrationTurnSnap
 	readiness, err := r.evaluateMigrationReadiness(ctx, sourceID, true, &baseline)
 	if err != nil {
@@ -111,7 +96,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if !readiness.Eligible {
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{Ineligible: readiness.Ineligible}
 	}
-	if r.sameMigrationRoot(readiness.SourceRoot, targetRoot) {
+	if isMove && r.sameMigrationRoot(readiness.SourceRoot, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
 	switch req.Mode {
@@ -125,28 +110,32 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		}
 	}
 
-	// Step 3: Snapshot source Record and build checkpoint without mutating source.
 	srcConv := r.resident(sourceID)
 	if srcConv == nil {
 		return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 	}
 	if isMove && srcConv != heldSrc {
-		// The conversation was replaced after step 1, so the hold is not on it.
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
 			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
 		}
 	}
 	srcRec := srcConv.record()
-	if r.sameMigrationRoot(srcRec.Root, targetRoot) {
+	if isMove && r.sameMigrationRoot(srcRec.Root, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
-	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot(&baseline)
+	frozen, turnSnap, err := srcConv.freezeMigration(ctx, &baseline)
 	if err != nil {
 		if errors.Is(err, errClosed) {
 			return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 		}
 		return wsdashboard.SessionMigrationResult{}, err
 	}
+	checkpoint, fallback, err := r.foldMigration(ctx, frozen, false)
+	if err != nil {
+		return wsdashboard.SessionMigrationResult{}, err
+	}
+	srcRec = cloneMigrationRecord(frozen.Source)
+	frozen = nil
 	if !isMove {
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, err
@@ -156,9 +145,55 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if srcLabel == "" {
 		srcLabel = r.leadLabelOf(srcRec)
 	}
+	outcome, err := r.publishSessionMigration(ctx, migrationPublishInput{
+		sourceID: sourceID, mode: req.Mode, targetRoot: targetRoot,
+		srcConv: srcConv, srcRec: srcRec, checkpoint: checkpoint, fallback: fallback,
+		turnSnap: turnSnap, srcLabel: srcLabel,
+	})
+	committed, recoveryPending = outcome.Committed, outcome.RecoveryPending
+	return outcome.Result, err
+}
 
-	// Step 4: Create the idle destination lead, atomically holding its mail/turns
-	// and reserving it in r.migrating until this migration finishes.
+// migrationPreRouterRefusal refuses a Move whose live source pre-router mode
+// differs from the frozen snapshot. The persisted continuity digest omits this
+// mutable UI mode, so the final source-actor guard and pre-fold recovery guard
+// compare it explicitly through the existing transition refusal.
+func migrationPreRouterRefusal(frozen, live bool) error {
+	if frozen == live {
+		return nil
+	}
+	return &wsdashboard.SessionMigrationRefusal{
+		Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+	}
+}
+
+func (in migrationPublishInput) abortError(ctx context.Context) error {
+	if in.job != nil {
+		if err := in.job.checkActive(); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// publishSessionMigration performs steps 4-8 (create destination, staged store
+// copies, commit/retire, rollback) for both direct and async execution.
+func (r *Runner) publishSessionMigration(ctx context.Context, in migrationPublishInput) (migrationPublishOutcome, error) {
+	var outcome migrationPublishOutcome
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sourceID, targetRoot, req := in.sourceID, in.targetRoot, wsdashboard.SessionMigrationRequest{SourceReplyID: in.sourceID, Mode: in.mode, TargetRoot: in.targetRoot}
+	isMove := in.mode == wsdashboard.MigrationMove
+	srcConv, srcRec, srcLabel := in.srcConv, in.srcRec, in.srcLabel
+	checkpoint, turnSnap := in.checkpoint, in.turnSnap
+	if err := in.abortError(ctx); err != nil {
+		return outcome, err
+	}
+
 	var stage *CloneStage
 	if !isMove {
 		stage = new(CloneStage)
@@ -175,15 +210,19 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		},
 		label:               srcLabel,
 		holdDuringMigration: true,
+		preallocatedKey:     in.preallocatedKey,
+		ensureLead:          in.preallocatedKey != "",
 	})
 	if err != nil {
-		return wsdashboard.SessionMigrationResult{}, err
+		return outcome, err
 	}
 	dstID := dstSt.ID
+	outcome.DestinationID = dstID
 	var routeSource string
+	destCommitted, destRecoveryPending := false, false
 	defer func() {
-		r.finishMigrationRouting(routeSource, dstID, committed)
-		if !recoveryPending {
+		r.finishMigrationRouting(routeSource, dstID, destCommitted)
+		if !destRecoveryPending {
 			r.endSessionMigration(dstID)
 		}
 	}()
@@ -191,11 +230,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	dstConv := r.resident(dstID)
 	if dstConv == nil || stage != nil && stage.owner != dstConv {
 		if stage != nil {
-			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, r.abortClone(stage))
+			return outcome, r.joinRollbackErrors(sourceID, dstID, errClosed, r.abortClone(stage))
 		}
-		// Runner started shutting down while publishing the destination.
 		rbErr := r.discardMigratedLead(dstID)
-		return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, rbErr)
+		return outcome, r.joinRollbackErrors(sourceID, dstID, errClosed, rbErr)
 	}
 	dstRec := dstConv.record()
 	srcRef := MigrationSessionRef{ReplyID: sourceID, WSKey: srcRec.WSKey, Root: srcRec.Root}
@@ -215,45 +253,99 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		return r.joinRollbackErrors(sourceID, dstID, cause, rbErrs...)
 	}
 
-	// Step 5: Copy external stores. Agenda runs first before anything can trigger
-	// the destination's first turn, followed by whiteboard and attachments.
+	if err := in.abortError(ctx); err != nil {
+		return outcome, rollbackDestination(err)
+	}
 	if err := r.opts.SessionMigration.CopyAgenda(ctx, srcRec.WSKey, dstRec.WSKey); err != nil {
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		return outcome, rollbackDestination(err)
+	}
+	if err := in.abortError(ctx); err != nil {
+		return outcome, rollbackDestination(err)
 	}
 	if err := r.opts.SessionMigration.CopyWhiteboard(ctx, srcRef, dstRef); err != nil {
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		return outcome, rollbackDestination(err)
+	}
+	if err := in.abortError(ctx); err != nil {
+		return outcome, rollbackDestination(err)
 	}
 	if err := r.opts.SessionMigration.CopyAttachments(ctx, sourceID, dstID); err != nil {
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		return outcome, rollbackDestination(err)
+	}
+	if err := in.abortError(ctx); err != nil {
+		return outcome, rollbackDestination(err)
 	}
 
-	if req.Mode == wsdashboard.MigrationClone {
+	if in.mode == wsdashboard.MigrationClone {
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
-			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+			return outcome, rollbackDestination(err)
 		}
-		if err := r.commitCloneDestination(ctx, stage, turnSnap); err != nil {
-			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		releasePub := func() {}
+		commitCtx := ctx
+		if in.job != nil {
+			var pubErr error
+			releasePub, pubErr = r.beginJobPublishing(in.job, in.fallback)
+			if pubErr != nil {
+				return outcome, rollbackDestination(pubErr)
+			}
+			commitCtx = context.WithValue(context.Background(), cloneStageKey{}, stage)
 		}
-		committed = true
+		if err := r.commitCloneDestination(commitCtx, stage, turnSnap); err != nil {
+			rbErr := rollbackDestination(err)
+			if in.job != nil {
+				recovery := r.migrationRecoveryPending(dstID)
+				r.finishJobPublishingLocked(in.job, false, in.fallback, recovery)
+				outcome.RecoveryPending = recovery
+				releasePub()
+				return outcome, rbErr
+			}
+			return outcome, rbErr
+		}
+		destCommitted, outcome.Committed = true, true
+		if in.job != nil {
+			r.finishJobPublishingLocked(in.job, true, in.fallback, false)
+			releasePub()
+		}
 		dstConv.releaseMigrationHold()
-		return wsdashboard.SessionMigrationResult{
-			ReplyID:       dstID,
-			Mode:          req.Mode,
-			Root:          dstRec.Root,
-			SourceRetired: false,
-		}, nil
+		outcome.Result = wsdashboard.SessionMigrationResult{
+			ReplyID: dstID, Mode: in.mode, Root: dstRec.Root, SourceRetired: false,
+		}
+		return outcome, nil
 	}
 
-	// Step 6: Move only. Leases are re-queried off the actor first: the source
-	// is held (no turn can acquire one) and open children block the Move, so a
-	// lease cannot appear between this check and the actor section below.
+	// Step 6: Move only.
 	if refusal, err := r.moveLeaseRefusal(ctx, srcRec, sourceID); err != nil {
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		return outcome, rollbackDestination(err)
 	} else if refusal != nil {
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(refusal)
+		return outcome, rollbackDestination(refusal)
+	}
+	if in.verifyContinuity && in.job != nil {
+		// Full continuity verification uses filesystem metadata reads and
+		// runs off the source actor before the final retirement transaction.
+		if err := r.verifyMigrationContinuityValue(srcConv, in.continuity); err != nil {
+			return outcome, rollbackDestination(err)
+		}
+	}
+	releasePub := func() {}
+	actorCtx := ctx
+	if in.job != nil {
+		var pubErr error
+		releasePub, pubErr = r.beginJobPublishing(in.job, in.fallback)
+		if pubErr != nil {
+			return outcome, rollbackDestination(pubErr)
+		}
+		actorCtx = context.Background()
+	}
+	failMovePublication := func(cause error) (migrationPublishOutcome, error) {
+		rbErr := rollbackDestination(cause)
+		if in.job != nil {
+			recovery := destRecoveryPending || r.migrationRecoveryPending(dstID)
+			outcome.RecoveryPending = recovery
+			r.finishJobPublishingLocked(in.job, false, in.fallback, recovery)
+			releasePub()
+		}
+		return outcome, rbErr
 	}
 
-	// Atomically re-validate and retire the source on its actor.
 	r.resumeMu.Lock()
 	fences := r.fenceExec([]string{sourceID})
 
@@ -267,6 +359,18 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	opID := migrationOperationID(sourceID, dstID)
 	ran := srcConv.do(func() {
+		if in.verifyContinuity && in.job != nil {
+			// Minimal final guard: record digest only, no filesystem I/O on
+			// the source actor.
+			if err := r.verifyMigrationContinuityRecord(srcConv, in.continuity); err != nil {
+				stepErr = err
+				return
+			}
+		}
+		if err := migrationPreRouterRefusal(srcRec.UserMessagePreRouter, srcConv.record().UserMessagePreRouter); err != nil {
+			stepErr = err
+			return
+		}
 		refusal := r.revalidateMoveInActor(srcConv, turnSnap)
 		if refusal != nil {
 			stepErr = refusal
@@ -278,24 +382,21 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 
-		// 6(a): The preview is advisory. Reserve under the mailbox lock
-		// before publishing any obligation that must roll forward on crash.
+		// 6(a): Reserve under the mailbox lock before publishing obligations.
 		claimed := slices.Clone(srcConv.record().Mail)
 		routeSource = sourceID
 		r.fenceMigrationSource(sourceID)
-		if err := r.opts.SessionMigration.ReserveMoveMail(ctx, opID, sourceID, dstID, len(claimed)); err != nil {
+		if err := r.opts.SessionMigration.ReserveMoveMail(actorCtx, opID, sourceID, dstID, len(claimed)); err != nil {
 			stepErr = moveMailRefusal(err)
 			return
 		}
 		deferRecovery := func(err error) {
-			// Neither identity may run or be discarded until startup
-			// checks the durable outcome of the attempted reversal.
-			recoveryPending = true
+			destRecoveryPending = true
 			r.deferMigrationRecovery(sourceID, dstID)
 			actorRBErrs = append(actorRBErrs, fmt.Errorf("move rollback requires restart for recovery: %w", err))
 		}
 		defer func() {
-			if !sourceClosed && !recoveryPending {
+			if !sourceClosed && !destRecoveryPending {
 				if err := r.opts.SessionMigration.ReleaseMoveMail(opID, dstID); err != nil {
 					deferRecovery(fmt.Errorf("release aborted mailbox reservation: %w", err))
 				}
@@ -315,9 +416,6 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 				}
 				return
 			}
-			// Keep the forward receipt through reversal. If we crash
-			// with mail back on src, recovery sweeps it to dst without
-			// also injecting the stale claimed texts.
 			if err := r.opts.SessionMigration.TransferMail(context.Background(), "", dstID, sourceID, nil); err != nil {
 				deferRecovery(fmt.Errorf("rollback mail transfer: %w", err))
 				return
@@ -325,7 +423,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			if err := srcConv.update(func(rec *Record) {
 				rec.RetiredNonRecoverable = false
 				rec.RedirectTo = ""
-				rec.Mail = nil // now in the source queue
+				rec.Mail = nil
 			}); err != nil {
 				deferRecovery(fmt.Errorf("rollback source record: %w", err))
 				return
@@ -339,9 +437,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			}
 		}
 
-		// 6(b): Once the mailbox commits, its receipt guards the claims
-		// through source close and the second sweep.
-		if err := r.opts.SessionMigration.TransferMail(ctx, retry.OpID, sourceID, dstID, claimed); err != nil {
+		if err := r.opts.SessionMigration.TransferMail(actorCtx, retry.OpID, sourceID, dstID, claimed); err != nil {
 			stepErr = moveMailRefusal(fmt.Errorf("transfer mail: %w", err))
 			rollbackOnActor()
 			return
@@ -362,8 +458,6 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 
-		// 6(c): Close the source through the normal hosted-lead close path,
-		// atomically re-verifying under wmu+mu that no Send/PageInput raced in.
 		var closeBlockers []wsdashboard.SessionMigrationBlocker
 		closed, closeErr := srcConv.closeIfPermitted(func() bool {
 			if moveStillPermittedLocked(srcConv, turnSnap) {
@@ -394,19 +488,21 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if !ran {
 		r.rollbackExec(fences, sourceID)
 		r.resumeMu.Unlock()
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(r.closedMigrationRefusal(sourceID))
+		return failMovePublication(r.closedMigrationRefusal(sourceID))
 	}
 	if !sourceClosed {
 		r.rollbackExec(fences, sourceID)
 		r.resumeMu.Unlock()
-		if recoveryPending {
-			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, stepErr, actorRBErrs...)
+		if destRecoveryPending {
+			outcome.RecoveryPending = true
+			if in.job != nil {
+				releasePub()
+			}
+			return outcome, r.joinRollbackErrors(sourceID, dstID, stepErr, actorRBErrs...)
 		}
-		return wsdashboard.SessionMigrationResult{}, rollbackDestination(stepErr, actorRBErrs...)
+		return failMovePublication(errors.Join(append([]error{stepErr}, actorRBErrs...)...))
 	}
 
-	// Wait for the source conversation loop to exit (stopping its mail watcher)
-	// before moving it from r.convs into closed history and sweeping mail.
 	<-srcConv.done
 	srcState := srcConv.state()
 	r.mu.Lock()
@@ -426,39 +522,36 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		fmt.Fprintf(r.opts.Log, "agent %s: migration close owned mini: %v\n", sourceID, err)
 	}
 
-	committed = true
+	destCommitted, outcome.Committed, outcome.SourceRetired = true, true, true
 
-	// 6(d): Sweep any envelope a concurrent send enqueued before 6(a) took effect.
-	// Source is already durably retired and closed; log sweep failures without
-	// leaving a half-retired source. The sweep uses a detached, bounded context:
-	// a dropped request or route timeout must not skip it.
 	sweepCtx, cancelSweep := context.WithTimeout(context.Background(), migrationSweepTimeout)
-	recoveryPending = true
+	destRecoveryPending = true
 	if err := r.opts.SessionMigration.TransferMail(sweepCtx, opID, sourceID, dstID, nil); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: post-close migration mail sweep to %s: %v\n", sourceID, dstID, err)
 	} else if r.verifyMoveClose(sourceID, dstID) {
-		recoveryPending = !r.completeMoveTransfer(sweepCtx, opID, dstID)
+		destRecoveryPending = !r.completeMoveTransfer(sweepCtx, opID, dstID)
 	}
 	cancelSweep()
-	if recoveryPending {
+	if destRecoveryPending {
 		r.holdMoveRecipient(opID, dstID)
 	}
 
-	// Move label continuity: once the source is closed, restore the source's
-	// label on the destination if creation had to dedupe it.
 	if srcLabel != "" && dstSt.Label != srcLabel {
 		r.renameMigratedLeadLabel(dstID, dstRec.Root, srcLabel)
 	}
 
-	if !recoveryPending {
+	if !destRecoveryPending {
 		dstConv.releaseMigrationHold()
 	}
-	return wsdashboard.SessionMigrationResult{
-		ReplyID:       dstID,
-		Mode:          req.Mode,
-		Root:          dstRec.Root,
-		SourceRetired: true,
-	}, nil
+	outcome.RecoveryPending = destRecoveryPending
+	if in.job != nil {
+		r.finishJobPublishingLocked(in.job, true, in.fallback, destRecoveryPending)
+		releasePub()
+	}
+	outcome.Result = wsdashboard.SessionMigrationResult{
+		ReplyID: dstID, Mode: in.mode, Root: dstRec.Root, SourceRetired: true,
+	}
+	return outcome, nil
 }
 
 // The provisional fence excludes lifecycle changes while the source actor
@@ -639,32 +732,7 @@ func (r *Runner) joinRollbackErrors(sourceID, dstID string, cause error, rbErrs 
 // after the source has been closed and removed from r.convs. Non-fatal on error.
 func (r *Runner) renameMigratedLeadLabel(dstID, dstRoot, targetLabel string) {
 	r.leadLabelMu.Lock()
-	active := map[string]struct{}{}
-	r.mu.Lock()
-	convs := make([]*conv, 0, len(r.convs))
-	for id, c := range r.convs {
-		if id != dstID {
-			convs = append(convs, c)
-		}
-	}
-	r.mu.Unlock()
-	for _, c := range convs {
-		prev := c.record()
-		if prev.ClosedAt == "" {
-			active[prev.ReplyID] = struct{}{}
-		}
-	}
-	var (
-		assigned = targetLabel
-		err      error
-	)
-	if r.initializeLeadLabel != nil {
-		assigned, err = r.initializeLeadLabel(dstID, targetLabel, active)
-	} else if r.meta != nil {
-		err = r.meta.SetLabel(context.Background(), dstID, targetLabel)
-	} else {
-		err = wsdashboard.WriteSessionLabel(wsdashboard.SessionDir(r.opts.Dir, dstID), targetLabel)
-	}
+	assigned, err := r.assignLeadLabelLocked(Record{ReplyID: dstID}, wsdashboard.SessionDir(r.opts.Dir, dstID), targetLabel)
 	if err == nil && assigned != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}

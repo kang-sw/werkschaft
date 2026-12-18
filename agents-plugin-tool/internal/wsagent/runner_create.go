@@ -394,7 +394,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if root, err = r.opts.LeadKeys.LeadRoot(root); err != nil {
 			return State{}, badRequest("a lead session needs a git worktree or a plain folder: %v", err)
 		}
-		if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
+		if lead.migrationSeed != nil && lead.migrationSeed.preallocatedKey != "" {
+			key = lead.migrationSeed.preallocatedKey
+			if lead.migrationSeed.ensureLead {
+				if err := r.opts.LeadKeys.EnsureLead(root, key); err != nil {
+					return State{}, fmt.Errorf("ensure the lead session key: %w", err)
+				}
+			}
+		} else if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
 		}
 	} else if spawn != nil && spawn.silent != nil {
@@ -540,6 +547,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	var stage *CloneStage
 	if lead != nil && lead.migrationSeed != nil {
 		stage = lead.migrationSeed.stage
+	}
+	if lead != nil && lead.migrationSeed != nil && lead.migrationSeed.preallocatedKey != "" && stage == nil {
+		// A pre-allocated destination key is checked before any session state
+		// is written; the job table also keeps destination reply-ids unique.
+		dstRef := MigrationSessionRef{ReplyID: rec.ReplyID, WSKey: rec.WSKey, Root: rec.Root}
+		if err := r.checkFreshClone(dstRef); err != nil {
+			return State{}, err
+		}
 	}
 	if stage != nil {
 		if err := stage.begin(r, rec); err != nil {
@@ -964,9 +979,7 @@ func (r *Runner) assignLeadLabelLocked(rec Record, dir, label string) (string, e
 	if r.initializeLeadLabel != nil {
 		label, err = r.initializeLeadLabel(rec.ReplyID, label, active)
 	} else {
-		if label == "" {
-			label = wsdashboard.DefaultSessionName(used)
-		}
+		label = wsdashboard.UniqueSessionLabel(label, used)
 		if r.meta != nil {
 			err = r.meta.SetLabel(context.Background(), rec.ReplyID, label)
 		} else {

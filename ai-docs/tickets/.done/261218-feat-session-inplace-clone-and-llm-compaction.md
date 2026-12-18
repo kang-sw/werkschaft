@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1dbe146940b10b51
 sage-review-completeness-reviewed: 1dbe146940b10b51
+completed: 2026-12-19
 ---
 
 # In-Place Session Clone and Default LLM Compaction Across Clone, Move, and Fork
@@ -177,6 +178,13 @@ The session rail's Clone/Move subsystem is synchronous and mechanically summariz
   - `go test ./internal/wsi18n`
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
 
+### Result (858a2f1fb9) - 2026-12-18
+
+- Implemented a read-only, serializable conversation snapshot. The source actor freezes identity, route and live state, then bounded ring and audit reads run off actor. Capture checks end before the pooled fold. Clone retains lifecycle guards during later store copy and publication. Reuse, zero delta, cancellation and mechanical fallback have separate tests.
+- Active lead labels get case-insensitive numeric suffixes within the rune limit. Move restores the source label after retirement. The pre-retirement creation fixture now expects a distinct label while both leads are active.
+- All Phase 1 verification commands passed, including both focused race runs, wsi18n and both wstestutil static guards. Additional wsagent race coverage included ExecuteSessionMigration, CreateMigratedLead, default names and carryover. Zero warnings.
+- Full review covered b8cc5d3d8c..dffc50c8f2 and repair dffc50c8f2..858a2f1fb9. The aggregate 64 MiB limit now includes encoded overhead and duplicate tool bodies before the first fold. A tight-budget fixture exposed and verified a further 22-byte partial-status overrun. Round 2 closed the Important finding. Minor test suggestions concern changed live state/config on replay, full-size freeze and pass-chain observation. Phase 2 exercises persistence through daemon replacement.
+
 ### Phase 2: Async Migration Job Lifecycle, In-Place Same-Root Admission, Routes/SSE Status, and Move Safety
 
 #### Goals
@@ -215,6 +223,14 @@ The session rail's Clone/Move subsystem is synchronous and mechanically summariz
 - For Clone, retain `TestMigrationCloneRejectsSnapshotInterference` capture-time coverage and prove publication succeeds after a source turn/compaction during both fold and store copy. Assert the checkpoint reflects the frozen conversation boundary, store snapshots reflect the later existing copy boundary, and post-export writes do not mutate staged snapshots.
 - Pause the fold and exercise an old frontend's immediate destination URL opening plus preparing-page refresh/restart, sibling-row visibility before a destination lead exists, active completion and terminal failure. When viewing the retiring Move source, assert completion appears in place with a destination link and no forced navigation.
 
+### Result (20bad6fcba) - 2026-12-19
+
+- Dashboard admission reserves a source, preallocates the destination identity and persists the frozen input before returning the existing 200 payload plus job ID and status. Direct synchronous callers retain their contract. Preview advertises `current_clone` separately so legacy target defaults remain compatible. Move still requires another root.
+- The runner keeps up to eight active jobs and 32 recent notices. The rail broker carries preparing siblings, indexed handoff, bounded five-minute terminal notices and aborts without synthetic failed sessions. The normal shell can open a preparing destination before registration. Phase 3 connects live client updates.
+- Send and PageInput durably cancel a pending Move before input admission. Startup restores reservations and Move holds before kicks, waits off the startup path for quiet replay to settle, verifies continuity and resumes the frozen fold at most twice. A replayed TurnStart advances the new actor's generation, so the process-local baseline follows replay. The durable record, ring and inbox checks remain required. Staged store snapshots reflect copy time, while the checkpoint remains frozen at admission.
+- T0. The schema-v1 table is separate from keyed session state (`internal/wsmeta/store.go:920,963`). Keyed reimport and session deletion leave it intact (`import.go:128`, `live.go:611`). Legacy schema reopen and simulated old-daemon input fixtures verify retention and safe refusal on change. No registration fields or MCP schema changes.
+- All four Phase 2 race filters passed, with extra runner selectors for ExecuteSessionMigration and CreateMigratedLead. The localization suite, TestTestwaitRatchet, TestWindowsTestStaticGuards and diff checks passed with zero warnings. Both Move restart cases passed ten repeats after the replay fix. Full review covered `fbc31e83bf..b1d282403c` and repair `b1d282403c..6b0b0c00db`. The repair corrects the drained and claimed directory digests and adds contended CAS and delayed replay regressions. Round 2 closed those items. Follow-up `20bad6fcba` bounds the contention tests with shared waits. The storage race filter and both guards passed again.
+
 ### Phase 3: Unified Clone Modal Current-Worktree Default, Non-Blocking Submit, Preparing Rail UI, and i18n
 
 #### Goals
@@ -247,3 +263,11 @@ The session rail's Clone/Move subsystem is synchronous and mechanically summariz
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` if Go tests/fixtures changed.
   - Verify Clone, Move, and in-place fork each close the modal without changing the current URL/view on async admission or completion; open the stable preparing row on demand, refresh it, and compare completion behavior with the legacy synchronous-response navigation fixture.
   - Verify existing rail SSE/broker updates at admission, summarizing, publication, and abort, with refresh showing the same state and no dedicated status request or polling.
+
+### Result (db7761284a) - 2026-12-19
+
+- Clone defaults to the current worktree or plain folder when preview advertises `current_clone`. Explicit drop targets are preserved. Move requires a different root. Admission closes the modal and leaves the current view in place. Older synchronous responses still open the destination.
+- The existing rail stream carries progress and terminal notices. Opening a preparing destination keeps its URL through refresh and activation. A viewed Move source retains the destination link after retirement. The client bounds notice history and uses explicit `js.rail.mig.*` keys in all 11 locales. English and Korean keys and wording were checked.
+- Typecheck, 100 focused TypeScript tests, 11 isolated stream fixture tests and `npm run verify` passed (7,123 passes, six unrelated skips, zero warnings). The isolated stream fixture now sets the normal session mode when extracting the region handler. All 92 bundles built and checked with one existing remote-chat size advisory per build. Package asset parity, wsi18n, both Go static guards, the focused dashboard race filter and diff checks passed.
+- `TestRailSessionMigrateBrowser` ran against the rendered dashboard, real broker and a controlled job bridge. It covered same-root and cross-root Clone, Move, refresh, active handoff, terminal failure and cancellation, refusal and legacy navigation. Captures exposed a clipped status and an unknown adapter badge. The interim row now keeps the status visible and suppresses unavailable controls. One intermediate concurrent run timed out waiting for the completed rail row. The isolated rerun and three further repeats passed.
+- Full cumulative review covered `b8cc5d3d8c..652b7a9d35`. The repair range `652b7a9d35..db7761284a` makes an open Move source follow the new job after cancellation or failure and uses the shared Playwright wait budget. The focused browser run passed again on the repaired candidate. Four independent read-only reviewers recorded clean receipts for each round. Round 2 confirmed closure of both minor findings and found no regressions.

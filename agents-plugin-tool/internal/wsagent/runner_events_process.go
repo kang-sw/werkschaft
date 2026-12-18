@@ -100,6 +100,9 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.kick()
 	}
 	c.retryDurableTurn()
+	if rejoining {
+		c.r.signalMigrationReplaySettled(c)
+	}
 }
 
 func (c *conv) notifyProcessCrash() {
@@ -149,6 +152,7 @@ func (c *conv) processGone() {
 	if !c.crossHarnessRejoin {
 		c.kick()
 	}
+	c.r.signalMigrationReplaySettled(c)
 }
 
 // dropFailedRejoinLeadQueuedCompaction drops a non-durable lead's restored
@@ -489,6 +493,7 @@ func (c *conv) stopProcess(reason string) {
 	if !c.closed && !c.quitting && c.refreshHolding() {
 		c.watched()
 	}
+	c.r.signalMigrationReplaySettled(c)
 }
 
 // letGo is the daemon's shutdown: a held process (a lead's, or a spawned

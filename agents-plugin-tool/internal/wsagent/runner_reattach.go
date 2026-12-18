@@ -190,6 +190,7 @@ func (c *conv) reattach() {
 			// the keep-awake membership it froze would hold the assertion
 			// for good.
 			c.replaying = false
+			c.r.signalMigrationReplaySettled(c)
 			if c.turn {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
@@ -486,6 +487,7 @@ func (c *conv) hasReplayContinuation() bool {
 // nothing is submitted until the harness ends one (wrapHold), since a
 // message sent into a running turn may be refused.
 func (c *conv) replayDone(lost bool) {
+	defer c.r.signalMigrationReplaySettled(c)
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	// A saved boundary alone cannot prove the process is still on that
@@ -669,6 +671,7 @@ func (c *conv) recoveryFailed(reason string) {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
 	c.replaying, c.wrapHold = false, false
+	c.r.signalMigrationReplaySettled(c)
 }
 
 func (c *conv) queuedPiCut() piReattachedCut {

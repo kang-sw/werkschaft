@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
@@ -83,7 +84,7 @@ func TestSessionMigrationRouteGates(t *testing.T) {
 }
 
 // Seed only cached rail state. No Git subprocess, listener or lister goroutine.
-func migrationDashboard(t *testing.T, f *fakeSessionMigration, workspaces ...storedWorkspace) *Daemon {
+func migrationDashboard(t *testing.T, f SessionMigrationBridge, workspaces ...storedWorkspace) *Daemon {
 	t.Helper()
 	dir := t.TempDir()
 	sandboxHome(t, dir)
@@ -245,6 +246,239 @@ type migrationHTTPError int
 
 func (e migrationHTTPError) Error() string   { return "request failed" }
 func (e migrationHTTPError) HTTPStatus() int { return int(e) }
+
+type fakeSessionMigrationJobs struct {
+	mu          sync.Mutex
+	ready       SessionMigrationReadiness
+	inspections int
+	admitted    []SessionMigrationRequest
+	executed    []SessionMigrationRequest
+	bounded     bool
+	err         error
+	result      SessionMigrationResult
+	views       []SessionMigrationView
+	admitViews  []SessionMigrationView
+	wake        func()
+}
+
+func (f *fakeSessionMigrationJobs) SessionMigrationReadiness(_ context.Context, id string) (SessionMigrationReadiness, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inspections++
+	ready := f.ready
+	ready.SourceReplyID = id
+	return ready, nil
+}
+
+func (f *fakeSessionMigrationJobs) ExecuteSessionMigration(_ context.Context, req SessionMigrationRequest) (SessionMigrationResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.executed = append(f.executed, req)
+	return SessionMigrationResult{ReplyID: "dest", Mode: req.Mode, Root: req.TargetRoot, SourceRetired: req.Mode == MigrationMove}, f.err
+}
+
+func (f *fakeSessionMigrationJobs) AdmitSessionMigration(ctx context.Context, req SessionMigrationRequest) (SessionMigrationResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.admitted = append(f.admitted, req)
+	_, f.bounded = ctx.Deadline()
+	if f.err != nil {
+		return SessionMigrationResult{}, f.err
+	}
+	res := f.result
+	if res.ReplyID == "" {
+		res = SessionMigrationResult{ReplyID: "dest", Mode: req.Mode, Root: req.TargetRoot, JobID: "job-1", Status: MigrationPreparing}
+	}
+	if res.Mode == "" {
+		res.Mode = req.Mode
+	}
+	if res.Root == "" {
+		res.Root = req.TargetRoot
+	}
+	if len(f.admitViews) > 0 {
+		f.views = append([]SessionMigrationView(nil), f.admitViews...)
+	}
+	return res, nil
+}
+
+func (f *fakeSessionMigrationJobs) SessionMigrationViews() []SessionMigrationView {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]SessionMigrationView(nil), f.views...)
+}
+
+func (f *fakeSessionMigrationJobs) SetSessionMigrationWake(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wake = fn
+}
+
+func (f *fakeSessionMigrationJobs) setReady(ready SessionMigrationReadiness) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ready = ready
+}
+
+func (f *fakeSessionMigrationJobs) setViews(views ...SessionMigrationView) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.views = append([]SessionMigrationView(nil), views...)
+}
+
+func (f *fakeSessionMigrationJobs) setResult(res SessionMigrationResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.result = res
+}
+
+func (f *fakeSessionMigrationJobs) setAdmitViews(views ...SessionMigrationView) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.admitViews = append([]SessionMigrationView(nil), views...)
+}
+
+func (f *fakeSessionMigrationJobs) wakeNow() {
+	f.mu.Lock()
+	fn := f.wake
+	f.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (f *fakeSessionMigrationJobs) snapshot() (inspections int, admitted, executed []SessionMigrationRequest, bounded bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inspections, append([]SessionMigrationRequest(nil), f.admitted...), append([]SessionMigrationRequest(nil), f.executed...), f.bounded
+}
+
+func TestSessionMigrationRouteJobsBridgeAdmission(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	f := &fakeSessionMigrationJobs{ready: SessionMigrationReadiness{SourceRoot: source, Eligible: true, CloneReady: true, MoveReady: true}}
+	d := migrationDashboard(t, f, storedWorkspace{Path: source}, storedWorkspace{Path: target})
+	before := d.broker.current()
+	gen := d.migrationGen.Load()
+	raw := migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationClone, TargetRoot: target}, 200)
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		t.Fatalf("admission response %s: %v", raw, err)
+	}
+	for _, key := range []string{"reply_id", "mode", "root", "source_retired", "url", "job_id", "status"} {
+		if _, ok := fields[key]; !ok {
+			t.Errorf("admission response %s lacks %q", raw, key)
+		}
+	}
+	if fields["reply_id"] != "dest" || fields["mode"] != string(MigrationClone) || fields["root"] != target || fields["url"] != "/s/dest" || fields["job_id"] != "job-1" || fields["status"] != MigrationPreparing || fields["source_retired"] != false {
+		t.Fatalf("admission response = %s", raw)
+	}
+	inspections, admitted, executed, bounded := f.snapshot()
+	want := SessionMigrationRequest{SourceReplyID: "lead", Mode: MigrationClone, TargetRoot: target}
+	if inspections != 1 || len(admitted) != 1 || admitted[0] != want || len(executed) != 0 || !bounded || d.broker.unchangedSince([]string{railListRepoKey}, before) || d.migrationGen.Load() <= gen {
+		t.Fatalf("admission bridge=%+v inspections=%d bounded=%v gen=%d->%d", admitted, inspections, bounded, gen, d.migrationGen.Load())
+	}
+	// Move admission stays non-blocking and does not claim retirement yet.
+	f.setResult(SessionMigrationResult{ReplyID: "movedest", Mode: MigrationMove, Root: target, JobID: "job-2", Status: MigrationPreparing, SourceRetired: false})
+	raw = migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationMove, TargetRoot: target}, 200)
+	var moveFields map[string]any
+	if err := json.Unmarshal([]byte(raw), &moveFields); err != nil {
+		t.Fatalf("move admission response %s: %v", raw, err)
+	}
+	if moveFields["reply_id"] != "movedest" || moveFields["mode"] != string(MigrationMove) || moveFields["root"] != target || moveFields["url"] != "/s/movedest" || moveFields["job_id"] != "job-2" || moveFields["status"] != MigrationPreparing || moveFields["source_retired"] != false {
+		t.Fatalf("move admission response = %s", raw)
+	}
+	_, admitted, executed, _ = f.snapshot()
+	if len(admitted) != 2 || len(executed) != 0 {
+		t.Fatalf("admitted=%+v executed=%+v", admitted, executed)
+	}
+}
+
+func TestSessionMigrationRouteLegacySyncResponseShape(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	f := &fakeSessionMigration{}
+	d := migrationDashboard(t, f, storedWorkspace{Path: source}, storedWorkspace{Path: target})
+	f.ready.SourceRoot = source
+	raw := migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationClone, TargetRoot: target}, 200)
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		t.Fatalf("sync response %s: %v", raw, err)
+	}
+	for _, key := range []string{"reply_id", "mode", "root", "source_retired", "url"} {
+		if _, ok := fields[key]; !ok {
+			t.Errorf("sync response %s lacks legacy field %q", raw, key)
+		}
+	}
+	for _, key := range []string{"job_id", "status"} {
+		if _, ok := fields[key]; ok {
+			t.Errorf("sync response %s unexpectedly has %q", raw, key)
+		}
+	}
+}
+
+func TestSessionMigrationRoutePreviewJobsAndCurrentClone(t *testing.T) {
+	base := t.TempDir()
+	plain, repo, linked := filepath.Join(base, "plain"), filepath.Join(base, "repo"), filepath.Join(base, "linked")
+	f := &fakeSessionMigrationJobs{ready: SessionMigrationReadiness{SourceRoot: plain, Eligible: true, CloneReady: true}}
+	f.setViews(SessionMigrationView{JobID: "job-preview", SourceReplyID: "lead", ReplyID: "dest", Root: plain, Status: MigrationSummarizing, Mode: MigrationClone})
+	d := migrationDashboard(t, f, storedWorkspace{Path: plain}, storedWorkspace{Path: repo, Repo: true})
+	d.rail.repos[repo] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: repo, Branch: "main"}, {Path: linked, Branch: "topic"}}}
+	doc := emptyLayout()
+	doc.WorkspaceOrder = []string{plain, repo}
+	replaceLayoutForTest(t, d.layout, doc)
+	if _, err := d.layout.mutateAdmissions(func([]railAdmissionRecord) ([]railAdmissionRecord, error) {
+		return []railAdmissionRecord{{Repository: repo, Path: linked, State: "admitted", Origin: "user"}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(source string) (SessionMigrationReadiness, []migrationTarget, bool) {
+		t.Helper()
+		f.setReady(SessionMigrationReadiness{SourceRoot: source, Eligible: true, CloneReady: true})
+		raw := migrationPost(t, d, sessionMigrationPreviewRoute, migrationBody{ReplyID: "lead"}, 200)
+		var got struct {
+			SessionMigrationReadiness
+			Targets      []migrationTarget `json:"targets"`
+			CurrentClone bool              `json:"current_clone"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("preview %s: %v", raw, err)
+		}
+		return got.SessionMigrationReadiness, got.Targets, got.CurrentClone
+	}
+	ready, targets, currentClone := preview(plain)
+	if ready.JobID != "job-preview" || ready.Status != MigrationSummarizing || !currentClone {
+		t.Fatalf("plain preview readiness=%+v current_clone=%v", ready, currentClone)
+	}
+	if targets[0].Workspace != plain || !targets[0].Current || targets[0].Default != "" || targets[0].Disabled != "no_target" {
+		t.Fatalf("plain current target = %+v", targets[0])
+	}
+	migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationClone, TargetRoot: plain}, 200)
+	migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationMove, TargetRoot: plain}, 400)
+
+	ready, targets, currentClone = preview(linked)
+	if !currentClone {
+		t.Fatalf("repo worktree preview current_clone=false targets=%+v", targets)
+	}
+	if targets[1].Workspace != repo || targets[1].Worktrees == nil {
+		t.Fatalf("repo target = %+v", targets[1])
+	}
+	foundCurrent := false
+	for _, wt := range *targets[1].Worktrees {
+		if wt.Path == linked && wt.Current {
+			foundCurrent = true
+		}
+	}
+	if !foundCurrent {
+		t.Fatalf("repo preview lacks current worktree %s: %+v", linked, targets[1].Worktrees)
+	}
+	migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationClone, TargetRoot: linked}, 200)
+	migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationMove, TargetRoot: linked}, 400)
+	_, admitted, executed, _ := f.snapshot()
+	if len(admitted) != 2 || admitted[0].TargetRoot != plain || admitted[1].TargetRoot != linked || admitted[0].Mode != MigrationClone || admitted[1].Mode != MigrationClone || len(executed) != 0 {
+		t.Fatalf("same-root admission reached bridge as %+v executed=%+v", admitted, executed)
+	}
+	if ready.SourceRoot != linked {
+		t.Fatalf("preview source root = %q, want %q", ready.SourceRoot, linked)
+	}
+}
 
 func TestSessionMigrationRouteErrors(t *testing.T) {
 	target := t.TempDir()

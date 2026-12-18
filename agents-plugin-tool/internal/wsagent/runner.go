@@ -680,6 +680,33 @@ type Runner struct {
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}
+	// migrationInputMu guards the bounded map of per-source input admission
+	// gates. It is a leaf lock and is never held across I/O or callbacks.
+	migrationInputMu    sync.Mutex
+	migrationInputGates map[string]*migrationInputGate
+	// migrationReservationOwners identifies which async job owns a source
+	// migration reservation so late cleanup cannot release a newer one.
+	// Guarded by mu, paired with migrating.
+	migrationReservationOwners map[string]*sessionMigrationJob
+	// Async migration job manager. migrationJobsMu guards the RAM maps and
+	// recent terminal overlay; job locks are leaf locks and are never held
+	// across inference or metadata writes. Views are RAM-only and warmed
+	// explicitly at startup.
+	migrationJobsMu       sync.Mutex
+	migrationJobs         map[string]*sessionMigrationJob
+	migrationJobsBySource map[string]*sessionMigrationJob
+	migrationLoadedActive map[string]wsdashboard.SessionMigrationView
+	migrationRecent       []wsdashboard.SessionMigrationView
+	migrationViewsLoaded  bool
+	migrationViewsLoadMu  sync.Mutex
+	migrationWake         func()
+	migrationJobsShutdown bool
+	migrationJobWG        sync.WaitGroup
+	// migrationReplayMu guards migrationReplaySettled, one-shot channels
+	// closed when a restored Move source actor's rejoin replay ends. A closed
+	// channel stays in the map so a late reader observes settlement.
+	migrationReplayMu      sync.Mutex
+	migrationReplaySettled map[*conv]chan struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

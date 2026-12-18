@@ -199,6 +199,26 @@ type RailRow struct {
 	// registration then reads stopped; while Compacting the row is drawn
 	// working and compacting, never stopped (no Exit, Stopped false).
 	Compacting bool
+	// MigrationStatus and its companions project one bounded RAM-only
+	// session migration job onto this row: the pre-registration destination
+	// sibling row or an existing destination/Move source. Empty when the
+	// row has no migration state. The template exposes them as keyed
+	// data-migration-* attributes for the page script.
+	MigrationStatus      string
+	MigrationJobID       string
+	MigrationSource      string
+	MigrationDestination string
+	MigrationMode        SessionMigrationMode
+	MigrationKey         string
+	MigrationFallback    bool
+	MigrationActive      bool
+	MigrationForSource   bool
+	// MigrationReserved marks the presentation-only pre-registration
+	// destination sibling row for a reserved reply ID that is not indexed yet.
+	// The row stays visible on the physical rail but is not a live session:
+	// layout, hiring, roster, virtual-group eligibility, and virtual-group
+	// projection must not treat it as one.
+	MigrationReserved bool
 	// Virtual projection fields: origin folder/path/branch for the 2-line
 	// virtual origin row, whether the live admitted top-level root is
 	// assignable, and its stored virtual group ID when assigned.

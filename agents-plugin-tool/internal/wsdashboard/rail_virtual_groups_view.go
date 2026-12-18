@@ -15,16 +15,27 @@ type RailVirtualGroup struct {
 	Count    int
 }
 
+// railVirtualMigrationReserved reports a presentation-only pre-registration
+// migration destination row. Its reserved reply ID is not indexed yet, so the
+// physical rail keeps it visible without treating it as a live session.
+func railVirtualMigrationReserved(r *RailRow) bool {
+	return r != nil && r.MigrationReserved
+}
+
 // railVirtualFactsOf reads assignment eligibility from the ordered rail view
 // (before presentation partitioning): only live, admitted, top-level roots
 // are eligible; children, ended/archived rows, pending/rejected workspaces,
-// and unadmitted worktrees are classified for stable refusals.
+// and unadmitted worktrees are classified for stable refusals. Unindexed
+// migration-reserved destination rows are not live sessions and stay unknown.
 func railVirtualFactsOf(view RailView, workspacesEnabled bool) railVirtualFacts {
 	f := railVirtualFacts{kinds: map[string]railVirtualSessionKind{}}
 	var mark func([]RailRow, railVirtualSessionKind)
 	mark = func(rows []RailRow, kind railVirtualSessionKind) {
 		for i := range rows {
 			r := &rows[i]
+			if railVirtualMigrationReserved(r) {
+				continue
+			}
 			if r.ReplyID != "" {
 				if _, exists := f.kinds[r.ReplyID]; !exists {
 					f.kinds[r.ReplyID] = kind
@@ -39,6 +50,9 @@ func railVirtualFactsOf(view RailView, workspacesEnabled bool) railVirtualFacts 
 		if !ws.Repo {
 			for i := range ws.Sessions {
 				r := &ws.Sessions[i]
+				if railVirtualMigrationReserved(r) {
+					continue
+				}
 				kind := railVirtualEligible
 				if r.Child {
 					kind = railVirtualChild
@@ -61,6 +75,9 @@ func railVirtualFactsOf(view RailView, workspacesEnabled bool) railVirtualFacts 
 			wtAdmitted := admitted && (wt.Admission == "" || wt.Admission == "admitted")
 			for j := range wt.Sessions {
 				r := &wt.Sessions[j]
+				if railVirtualMigrationReserved(r) {
+					continue
+				}
 				kind := railVirtualEligible
 				if r.Child {
 					kind = railVirtualChild
@@ -141,6 +158,14 @@ func projectRailVirtualGroups(view *RailView, snap railVirtualGroupsSnapshot, wo
 		if !ws.Repo {
 			for i := range ws.Sessions {
 				r := &ws.Sessions[i]
+				if railVirtualMigrationReserved(r) {
+					if admitted {
+						// A visible preparing row blocks the assigned-empty
+						// placeholder that would hide physical rows.
+						stats.blocked = true
+					}
+					continue
+				}
 				if r.Child || !admitted {
 					continue
 				}
@@ -175,6 +200,13 @@ func projectRailVirtualGroups(view *RailView, snap railVirtualGroupsSnapshot, wo
 			}
 			for i := range wt.Sessions {
 				r := &wt.Sessions[i]
+				if railVirtualMigrationReserved(r) {
+					if wtAdmitted {
+						wstats.blocked = true
+						stats.blocked = true
+					}
+					continue
+				}
 				if r.Child || !wtAdmitted {
 					continue
 				}
@@ -223,7 +255,7 @@ func projectRailVirtualGroups(view *RailView, snap railVirtualGroupsSnapshot, wo
 		if !ws.Repo {
 			for i := range ws.Sessions {
 				r := &ws.Sessions[i]
-				if r.VirtualGroup != "" {
+				if !railVirtualMigrationReserved(r) && r.VirtualGroup != "" {
 					stats.assigned++
 				}
 			}
@@ -236,7 +268,7 @@ func projectRailVirtualGroups(view *RailView, snap railVirtualGroupsSnapshot, wo
 			wt := &ws.Worktrees[j]
 			wstats := &worktreeStats[wi][j]
 			for i := range wt.Sessions {
-				if wt.Sessions[i].VirtualGroup != "" {
+				if !railVirtualMigrationReserved(&wt.Sessions[i]) && wt.Sessions[i].VirtualGroup != "" {
 					wstats.assigned++
 				}
 			}

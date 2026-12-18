@@ -21,6 +21,7 @@ func (r *Runner) BeginShutdown() {
 	if r.cancelStart != nil {
 		r.cancelStart()
 	}
+	r.cancelSessionMigrationJobsForShutdown()
 }
 
 func (r *Runner) Close() {
@@ -61,6 +62,7 @@ func (r *Runner) Close() {
 			stop()
 		}
 	})
+	r.shutdownSessionMigrationJobs()
 	r.wg.Wait()
 	for _, reg := range r.opts.Backends {
 		if b, ok := reg.Backend.(WerkBackend); ok {
@@ -290,7 +292,15 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	// Startup rebuilds settlement fences before constructing any actors.
 	// A restored recipient must also hold its first kick and watcher.
-	if migrationHold || r.provisionalMigrationDestination(rec.ReplyID) {
+	holdSource := migrationHold || r.provisionalMigrationDestination(rec.ReplyID)
+	if !holdSource {
+		r.mu.Lock()
+		if owner := r.migrationReservationOwners[rec.ReplyID]; owner != nil && owner.mode == wsdashboard.MigrationMove {
+			holdSource = true
+		}
+		r.mu.Unlock()
+	}
+	if holdSource {
 		c.migrationHold.Store(true)
 	}
 	if rec.Parent != nil {
@@ -513,7 +523,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		c.signalMail()
 		delete(r.parkedMailFlush, rec.ReplyID)
 	}
-	if migrationHold {
+	if migrationHold || r.migrationReservationOwners[rec.ReplyID] != nil {
 		if r.migrating == nil {
 			r.migrating = make(map[string]struct{})
 		}

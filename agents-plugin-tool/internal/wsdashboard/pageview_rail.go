@@ -35,6 +35,10 @@ const railMessageRunes = 160
 
 // RailView is what the rail region renders.
 type RailView struct {
+	// Aborted jobs have no destination row. Their final state still travels
+	// over the rail stream for viewers of the preparing page.
+	MigrationAborts []SessionMigrationNotice
+
 	Workspaces         []RailWorkspace
 	PendingWorkspaces  []RailWorkspace
 	RejectedWorkspaces []RailWorkspace

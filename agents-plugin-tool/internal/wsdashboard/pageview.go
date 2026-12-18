@@ -74,6 +74,10 @@ type SessionView struct {
 	// (Registration.Hosted): the page answers its tool approvals and
 	// carries its process controls.
 	Hosted bool
+	// Migration is the bounded in-memory session migration state rendered
+	// in place for a preparing/failed/canceled destination or a Move source;
+	// nil for an ordinary session page.
+	Migration *SessionMigrationNotice
 	// HandedOff marks a lead session the daemon hosted and handed to a
 	// terminal, while no terminal runs it: the page reads the command that
 	// resumes it there from the session's agent state.
@@ -361,7 +365,9 @@ func (a AgentNode) IsRunning() bool { return a.Status == wslive.StatusRunning }
 
 // activeChild includes live dependency waits without changing the legacy wire status.
 // Holding already excludes closed children in the live snapshot projection.
-func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding || a.Compacting }
+func activeChild(a wslive.Agent) bool {
+	return a.Status == wslive.StatusRunning || a.Holding || a.Compacting
+}
 
 func (a AgentNode) IsActive() bool { return activeChild(a.Agent) }
 

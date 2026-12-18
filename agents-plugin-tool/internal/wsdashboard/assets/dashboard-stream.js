@@ -943,6 +943,49 @@
     window.wsMarkAssetsSkewed = markAssetsSkewed;
   }
   var mainStream = null, lastCompanionSignature, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
+  var migrationPlaceholder = !!(doc.documentElement && doc.documentElement.hasAttribute && doc.documentElement.hasAttribute("data-migration-placeholder"));
+  // The rail stream hands migration updates to the TS controller; before its
+  // module mounts they queue on window for mount() to drain in order. Rail
+  // renders are large: filter them here so a row without migration markup is
+  // never parsed by the controller, and rows whose markup disappeared travel
+  // as removals so a previous migration snapshot cannot go stale.
+  function migrationUpdatePayload(update) {
+    if (!update || typeof update !== "object") return null;
+    if (update.kind === "full") {
+      if (typeof update.html !== "string") return null;
+      return { kind: "full", html: update.html.indexOf("data-migration-") >= 0 ? update.html : "" };
+    }
+    if (update.kind === "rows") {
+      var order = Array.isArray(update.order) ? update.order : [];
+      var rows = [];
+      var list = Array.isArray(update.rows) ? update.rows : [];
+      for (var i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row || typeof row.html !== "string") continue;
+        if (row.html.indexOf("data-migration-") >= 0) rows.push({ key: row.key, html: row.html });
+        else if (typeof row.key === "string" && row.key) rows.push({ key: row.key, html: "" });
+      }
+      return { kind: "rows", order: order, rows: rows };
+    }
+    return null;
+  }
+  function migrationContext() {
+    if (migrationPlaceholder) return true;
+    var root = doc.documentElement;
+    if (root && root.hasAttribute && root.hasAttribute("data-sysopen")) return true;
+    return typeof doc.querySelector === "function" && !!doc.querySelector("#migration-state");
+  }
+  function migrationRailUpdate(update) {
+    var payload = migrationUpdatePayload(update);
+    if (!payload) return;
+    var api = window.WsRailMigrate;
+    if (api && typeof api.railUpdate === "function") { api.railUpdate(payload); return; }
+    if (!migrationContext()) return;
+    var queued = window.__wsMigUpdates;
+    if (!Array.isArray(queued)) queued = window.__wsMigUpdates = [];
+    queued.push(payload);
+    if (queued.length > 16) queued.shift();
+  }
   var STREAM_RETRY_BASE_MS = 1000, STREAM_RETRY_FACTOR = 2, STREAM_RETRY_CAP_MS = 30000, STREAM_RETRY_JITTER = 0.25;
   var mainRetryAttempt = 0;
   function streamReconnectDelay(attempt, rand) {
@@ -1066,8 +1109,14 @@
     var railFirst = true;
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
-    var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
-    var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (typeof boardJsonQuery === "function" ? boardJsonQuery(withoutBoard) : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
+    var path = shell || migrationPlaceholder ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
+    // A framed migration-state placeholder has no session row yet: it watches
+    // the existing rail stream for its status and indexed handoff, never the
+    // unknown session's events (no polling, no gone/finding loop).
+    var streamQuery = migrationPlaceholder
+      ? "?railrows=1&rowdelta=2&frame=1"
+      : "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (typeof boardJsonQuery === "function" ? boardJsonQuery(withoutBoard) : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : "");
+    var st = openStream(path + streamQuery, {
       message: function (m, raw) {
         if (!attributeOpening || !current() || typeof WsJank === "undefined" || !WsJank) return;
         var ev = m.data || {}, name = m.event === "region" ? ev.name :
@@ -1237,6 +1286,10 @@
     }
     function onRegion(ev) {
       if (!current() || !ev || assetsSkewed) return;
+      if (migrationPlaceholder) {
+        if (ev.name === "rail") migrationRailUpdate({ kind: "full", html: ev.html });
+        return;
+      }
       if (worktree && ev.name !== "rail") return;
       if (ev.name === "mode") {
         flushRegionApplies();
@@ -1253,6 +1306,7 @@
         if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
       }
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
+      if (ev.name === "rail") migrationRailUpdate({ kind: "full", html: ev.html });
       if (ev.name === "rail" && WsRail) {
         var railInput = WsRail.rowInputFull(ev.html, doc);
         streamInputRecord("rail", ev.hash, railInput, true);
@@ -1308,6 +1362,10 @@
     }
     function onRailRows(ev) {
       if (!current() || assetsSkewed) return;
+      if (migrationPlaceholder) {
+        migrationRailUpdate({ kind: "rows", order: ev && ev.order, rows: ev && ev.rows });
+        return;
+      }
       var next = WsRail && WsRail.rowInputPatch(streamInputGet("rail"), ev, doc);
       if (!next) {
         delete streamBaselines["rail"];
@@ -1318,6 +1376,7 @@
         return;
       }
       streamInputRecord("rail", ev.hash, next, true);
+      migrationRailUpdate({ kind: "rows", order: ev.order, rows: ev.rows });
       receiveRegion({ name: "rail", hash: ev.hash, html: next });
     }
     function onBoardJSON(ev, snapshot) {
@@ -1461,10 +1520,31 @@
         if (res.body) res.body.cancel().catch(function () {});
         if (!current()) return;
         mainProbe = null;
-        if (res.status === 404) { banner(wsT("js.banner.gone")); return; }
+        if (res.status === 404) { probeMigrationGone(); return; }
         if (res.ok) { mainRetryAttempt = 0; connect(); return; }
         retry(recheckGone, 3000);
       }).catch(function () { if (current()) { mainProbe = null; retry(recheckGone, 3000); } });
+    }
+    // A viewed Move source disappears when it retires; the same URL then
+    // serves the in-place completion page with a destination link. Probe the
+    // page once (not polling) and reload it in place, else show the gone banner.
+    function probeMigrationGone() {
+      if (!current()) return;
+      var ctl = typeof AbortController === "function" ? new AbortController() : null;
+      mainProbe = ctl;
+      var options = { cache: "no-store" };
+      if (ctl) options.signal = ctl.signal;
+      var pagePath = framed && rid ? location.pathname + location.search : path.replace(/\/events$/, "");
+      fetch(pagePath, options).then(function (res) {
+        if (!current()) return;
+        mainProbe = null;
+        if (!res.ok || typeof res.text !== "function") { banner(wsT("js.banner.gone")); return; }
+        return res.text().then(function (text) {
+          if (!current()) return;
+          if (text.indexOf("data-migration-placeholder") >= 0 && text.indexOf("data-migration-for-source=\"1\"") >= 0) { location.reload(); return; }
+          banner(wsT("js.banner.gone"));
+        });
+      }).catch(function () { if (current()) { mainProbe = null; banner(wsT("js.banner.gone")); } });
     }
   }
 
