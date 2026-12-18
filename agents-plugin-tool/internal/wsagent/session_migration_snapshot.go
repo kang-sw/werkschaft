@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +19,13 @@ import (
 
 const migrationSnapshotVersion = 1
 
+// migrationSnapshotMaxBytes is the hard serialized-size ceiling for one
+// frozen migration snapshot. It uses the documented rotation audit read
+// ceiling (compactionAuditReadBudget), the byte budget that already bounds the
+// captured evidence; marshal refuses larger payloads and decode refuses to
+// parse them before allocating the decoded snapshot.
+const migrationSnapshotMaxBytes = compactionAuditReadBudget
+
 // migrationAuditSnapshot is the bounded audit capture needed by the read-only
 // migration fold. It mirrors compactionAuditCapture without retaining live
 // store handles.
@@ -28,6 +37,7 @@ type migrationAuditSnapshot struct {
 	Lost           bool                     `json:"lost,omitempty"`
 	HistoryUnknown bool                     `json:"history_unknown,omitempty"`
 	Archived       bool                     `json:"archived,omitempty"`
+	Cut            bool                     `json:"cut,omitempty"`
 	OK             bool                     `json:"ok,omitempty"`
 	Status         wscompact.EvidenceStatus `json:"status,omitempty"`
 	Reason         string                   `json:"reason,omitempty"`
@@ -42,6 +52,7 @@ func migrationAuditSnapshotFrom(audit compactionAuditCapture) migrationAuditSnap
 		Lost:           audit.window.Lost,
 		HistoryUnknown: audit.window.HistoryUnknown,
 		Archived:       audit.window.Archived,
+		Cut:            audit.window.Cut,
 		OK:             audit.ok,
 		Status:         audit.tools.Status,
 		Reason:         audit.tools.Reason,
@@ -60,6 +71,7 @@ func (a migrationAuditSnapshot) capture() compactionAuditCapture {
 			Lost:           a.Lost,
 			HistoryUnknown: a.HistoryUnknown,
 			Archived:       a.Archived,
+			Cut:            a.Cut,
 		},
 		ok: a.OK,
 	}
@@ -152,19 +164,137 @@ type migrationSnapshot struct {
 
 func cloneMigrationRecord(rec Record) Record {
 	out := rec
+	if rec.ResolvedDefinition != nil {
+		profile := cloneProfile(*rec.ResolvedDefinition)
+		out.ResolvedDefinition = &profile
+	}
+	if rec.PlaybookCredential != nil {
+		credential := *rec.PlaybookCredential
+		out.PlaybookCredential = &credential
+	}
+	if rec.DeadBindingClosure != nil {
+		closure := *rec.DeadBindingClosure
+		out.DeadBindingClosure = &closure
+	}
 	out.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	out.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	out.QuotaContinuation = cloneQuotaContinuation(rec.QuotaContinuation)
+	out.PendingCompaction = clonePendingCompaction(rec.PendingCompaction)
+	out.AccountSlotStamp = cloneAccountSlotStamp(rec.AccountSlotStamp)
+	out.Answered = slices.Clone(rec.Answered)
 	out.Mail = slices.Clone(rec.Mail)
-	out.Queued = slices.Clone(rec.Queued)
-	if rec.PendingCompaction != nil {
-		pc := *rec.PendingCompaction
-		out.PendingCompaction = &pc
+	out.Queued = cloneMigrationQueued(rec.Queued)
+	out.BoardSidecarQueue = slices.Clone(rec.BoardSidecarQueue)
+	if rec.BoardSidecarActive != nil {
+		active := *rec.BoardSidecarActive
+		active.IDs = slices.Clone(rec.BoardSidecarActive.IDs)
+		out.BoardSidecarActive = &active
 	}
+	if rec.Parent != nil {
+		parent := *rec.Parent
+		out.Parent = &parent
+	}
+	out.DurableSteers = cloneMigrationDurableSteers(rec.DurableSteers)
+	if rec.DurableTurn != nil {
+		turn := *rec.DurableTurn
+		out.DurableTurn = &turn
+	}
+	out.DurableInboxClaims = slices.Clone(rec.DurableInboxClaims)
+	if rec.HarnessInstructionsApplied != nil {
+		stamp := *rec.HarnessInstructionsApplied
+		out.HarnessInstructionsApplied = &stamp
+	}
+	out.Reports = slices.Clone(rec.Reports)
+	if rec.LastTurn != nil {
+		last := *rec.LastTurn
+		out.LastTurn = &last
+	}
+	out.AcceptedEvents = slices.Clone(rec.AcceptedEvents)
+	out.MCPEnv = maps.Clone(rec.MCPEnv)
+	out.Steered = cloneMigrationSteered(rec.Steered)
+	out.UnansweredInputs = cloneMigrationUnanswered(rec.UnansweredInputs)
+	out.SteerMarks = maps.Clone(rec.SteerMarks)
 	if rec.MigrationNotice != nil {
 		notice := *rec.MigrationNotice
 		out.MigrationNotice = &notice
 	}
+	if rec.unknown != nil {
+		out.unknown = make(map[string]json.RawMessage, len(rec.unknown))
+		for key, raw := range rec.unknown {
+			out.unknown[key] = slices.Clone(raw)
+		}
+	}
 	return out
+}
+
+func cloneMigrationQueued(in []QueuedInput) []QueuedInput {
+	if in == nil {
+		return nil
+	}
+	out := make([]QueuedInput, len(in))
+	for i, input := range in {
+		out[i] = input
+		out[i].inboxIDs = slices.Clone(input.inboxIDs)
+		out[i].boardInboxIDs = slices.Clone(input.boardInboxIDs)
+		if input.Command != nil {
+			command := *input.Command
+			out[i].Command = &command
+		}
+		out[i].InboxClaims = slices.Clone(input.InboxClaims)
+	}
+	return out
+}
+
+func cloneMigrationDurableSteers(in []durableSteer) []durableSteer {
+	if in == nil {
+		return nil
+	}
+	out := make([]durableSteer, len(in))
+	for i, steer := range in {
+		out[i] = steer
+		if steer.board != nil {
+			board := *steer.board
+			board.IDs = slices.Clone(steer.board.IDs)
+			out[i].board = &board
+		}
+		if steer.passive != nil {
+			out[i].passive = &passiveReservation{takes: slices.Clone(steer.passive.takes)}
+		}
+	}
+	return out
+}
+
+func cloneMigrationSteered(in []steeredReport) []steeredReport {
+	if in == nil {
+		return nil
+	}
+	out := make([]steeredReport, len(in))
+	for i, steer := range in {
+		out[i] = steer
+		out[i].InboxClaims = slices.Clone(steer.InboxClaims)
+		out[i].Queued = cloneMigrationQueued(steer.Queued)
+	}
+	return out
+}
+
+func cloneMigrationUnanswered(j *unansweredJournal) *unansweredJournal {
+	if j == nil {
+		return nil
+	}
+	out := *j
+	if j.Progress != nil {
+		progress := *j.Progress
+		out.Progress = &progress
+	}
+	if j.Entries != nil {
+		out.Entries = make([]unansweredInput, len(j.Entries))
+		for i, entry := range j.Entries {
+			out.Entries[i] = entry
+			out.Entries[i].InboxIDs = slices.Clone(entry.InboxIDs)
+			out.Entries[i].Queued = cloneMigrationQueued(entry.Queued)
+		}
+	}
+	return &out
 }
 
 func cloneLeadSummary(s *wscompact.LeadSummary) *wscompact.LeadSummary {
@@ -218,10 +348,132 @@ func (c *conv) migrationSummaryRoute(rec Record) migrationSummaryRoute {
 	return route
 }
 
+func readMigrationRing(dir string) []wslive.RingRecord {
+	if dir == "" {
+		return nil
+	}
+	page, err := wslive.ReadRingPage(filepath.Join(dir, "ring"), "", wslive.RingHistoryCap)
+	if err != nil {
+		return nil
+	}
+	return page.Records
+}
+
+// filterMigrationAudit keeps only evidence at or before the frozen audit
+// boundary. A cut newer than the boundary belongs to later activity and is
+// dropped with its window marker.
+func filterMigrationAudit(audit compactionAuditCapture, bound rotationAuditBound) compactionAuditCapture {
+	if !bound.known {
+		return audit
+	}
+	if audit.window.Compaction != nil && audit.window.Compaction.Seq > bound.seq {
+		audit.window.Compaction = nil
+		audit.window.Cut = false
+	}
+	if slices.ContainsFunc(audit.window.Events, func(ev wsaudit.Envelope) bool { return ev.Seq > bound.seq }) {
+		kept := make([]wsaudit.Envelope, 0, len(audit.window.Events))
+		for _, ev := range audit.window.Events {
+			if ev.Seq <= bound.seq {
+				kept = append(kept, ev)
+			}
+		}
+		audit.window.Events = kept
+	}
+	return audit
+}
+
+// migrationToolEvidence derives the bounded tool evidence set from the same
+// frozen audit window instead of a second audit read. The store's tool limits
+// (newest records within MaxRecords/MaxBytes) are applied after the boundary
+// filter, so later activity cannot displace frozen records.
+func migrationToolEvidence(window wsauditstore.CompactionWindow, base wscompact.ToolEvidenceSet) wscompact.ToolEvidenceSet {
+	set := base
+	set.Records = nil
+	if set.Status == wscompact.EvidenceUnavailable || !window.Available {
+		return set
+	}
+	lim := compactionToolEvidenceLimits()
+	type sizedEvent struct {
+		ev   wsaudit.Envelope
+		size int64
+	}
+	var selected []sizedEvent
+	var bytes int64
+	truncated := false
+	for i := len(window.Events) - 1; i >= 0; i-- {
+		ev := window.Events[i]
+		if ev.Kind != wsaudit.KindToolCall && ev.Kind != wsaudit.KindToolResult {
+			continue
+		}
+		size := int64(len(ev.In) + len(ev.Out) + len(ev.Raw))
+		if raw, err := json.Marshal(ev); err == nil {
+			size = int64(len(raw))
+		}
+		if (lim.MaxRecords > 0 && len(selected) >= lim.MaxRecords) || (lim.MaxBytes > 0 && bytes+size > lim.MaxBytes) {
+			truncated = true
+			break
+		}
+		selected = append(selected, sizedEvent{ev: ev, size: size})
+		bytes += size
+	}
+	for i := len(selected) - 1; i >= 0; i-- {
+		ev := selected[i].ev
+		body := ev.In
+		if ev.Kind == wsaudit.KindToolResult {
+			body = ev.Out
+		}
+		parent, _ := ev.Meta["parent_tool"].(string)
+		set.Records = append(set.Records, wscompact.ToolEvidence{
+			Kind: wscompact.ToolEvidenceKind(ev.Kind), ID: ev.ID, Seq: ev.Seq, At: ev.At,
+			CallID: ev.CallID, ParentID: ev.ParentID, ParentTool: parent, Tool: ev.Subkind,
+			Body: body, Failed: auditToolFailed(ev.Meta),
+			Truncated: ev.Meta["truncated"] == true || ev.StoredTrunc != nil,
+			Redacted:  len(ev.Redactions) > 0, Binary: ev.Meta["binary"] == true,
+		})
+	}
+	if truncated {
+		set.Status, set.Reason = wscompact.EvidencePartial, "audit-window-incomplete"
+	}
+	return set
+}
+
+// migrationPriorSummary derives the prior cut summary from the frozen audit
+// window (the same raw-window cut the rotation carryover reader uses) without
+// issuing another audit read.
+func migrationPriorSummary(r *Runner, window wsauditstore.CompactionWindow, replyID string) *wscompact.LeadSummary {
+	if r == nil || strings.TrimSpace(replyID) == "" || window.Compaction == nil || window.Archived {
+		return nil
+	}
+	ev := *window.Compaction
+	if window.HistoryUnknown {
+		meta := make(map[string]any, len(ev.Meta)+1)
+		for key, value := range ev.Meta {
+			meta[key] = value
+		}
+		meta[wsauditstore.MetaHistoryUnknown] = true
+		ev.Meta = meta
+	}
+	if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
+		if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
+			return wscompact.DropCarryoverUnavailableNote(summary)
+		}
+	}
+	if ev.StoredTrunc != nil && ev.StoredTrunc.Out != nil {
+		if log := r.opts.Log; log != nil {
+			fmt.Fprintf(log, "agent %s: warning: compaction carryover unavailable: checkpoint audit event %s was stored as head and tail (%d of %d bytes) under the audit body cap; its carried summary is not parsed\n",
+				replyID, ev.ID, ev.StoredTrunc.Out.HeadBytes+ev.StoredTrunc.Out.TailBytes, ev.StoredTrunc.Out.OriginalBytes)
+		}
+		return wscompact.CarryoverUnavailableSummary()
+	}
+	return wscompact.DropCarryoverUnavailableNote(wscompact.ParseCheckpointSummary(ev.Out))
+}
+
 // freezeMigration captures the bounded read-only migration snapshot on the
-// source actor and fixes its evidence off-actor. The source generation is
-// rechecked at freeze completion so later source turns or compactions do not
-// alter or veto the frozen fold.
+// source actor and fixes its evidence off-actor. Only the bounded drain and
+// actor-owned inputs run on the actor; ring reads, dialog parsing and audit
+// reads run between the start and end generation checks. The source
+// generation is rechecked at freeze completion so later source turns or
+// compactions do not alter or veto the frozen fold.
 func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*migrationSnapshot, migrationTurnSnap, error) {
 	if c == nil || c.r == nil {
 		return nil, migrationTurnSnap{}, errors.New("migration checkpoint: conversation is nil")
@@ -234,25 +486,23 @@ func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*
 	}
 
 	var (
-		rec                        Record
-		snap                       migrationTurnSnap
-		dir                        string
-		turnRotations              int
-		reusedNote                 string
-		drainErr                   error
-		snapshotErr                error
-		ring                       []wslive.RingRecord
-		summaryState, heldMail     string
-		compState                  wscompact.CompactionState
-		route                      migrationSummaryRoute
-		initialPrompt, latestInstr string
-		ticket                     string
+		rec                    Record
+		snap                   migrationTurnSnap
+		dir                    string
+		turnRotations          int
+		reusedNote             string
+		drainErr               error
+		snapshotErr            error
+		summaryState, heldMail string
+		compState              wscompact.CompactionState
+		route                  migrationSummaryRoute
 	)
 	ok := c.do(func() {
 		rec, snap, snapshotErr = c.migrationSourceSnapshot(prior)
 		if snapshotErr != nil {
 			return
 		}
+		rec = cloneMigrationRecord(rec)
 		dir = c.dir
 		turnRotations = c.compactTurnRotations
 		if pc := rec.PendingCompaction; pc != nil && (pc.Stage == "" || pc.Stage == compactStageCompleted) {
@@ -264,15 +514,43 @@ func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*
 		drainCtx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
 		drainErr = flushCompactionCapture(drainCtx, c.proc)
 		cancel()
-		ring = c.readRingRecords()
 		if state := c.r.compactionSummaryWiring().State; state != nil {
 			summaryState = state(rec.WSKey)
 		}
 		heldMail = formatHeldMailRestore(rec.Mail)
 		compState = c.r.compactionState(rec.ReplyID)(time.Time{})
 		route = c.migrationSummaryRoute(rec)
+	})
+	if !ok {
+		return nil, migrationTurnSnap{}, errClosed
+	}
+	if snapshotErr != nil {
+		return nil, migrationTurnSnap{}, snapshotErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, migrationTurnSnap{}, err
+	}
+
+	frozen := &migrationSnapshot{
+		Version:       migrationSnapshotVersion,
+		Source:        rec,
+		Dir:           dir,
+		TurnRotations: turnRotations,
+		ReusedNote:    reusedNote,
+		SummaryState:  summaryState,
+		HeldMail:      heldMail,
+		State:         compState,
+		Route:         route,
+	}
+
+	if reusedNote == "" {
+		ring := readMigrationRing(dir)
+		if err := ctx.Err(); err != nil {
+			return nil, migrationTurnSnap{}, err
+		}
 		dialogRes := wscompact.BuildRingDialog(ring, "ring", rec.WSKey)
-		ticket = dialogRes.Ticket
+		ticket := dialogRes.Ticket
+		initialPrompt, latestInstr := "", ""
 		if !rec.Lead {
 			initialPrompt, latestInstr = rec.InitialPrompt, rec.LatestInstruction
 			if initialPrompt == "" {
@@ -290,33 +568,7 @@ func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*
 				}
 			}
 		}
-	})
-	if !ok {
-		return nil, migrationTurnSnap{}, errClosed
-	}
-	if snapshotErr != nil {
-		return nil, migrationTurnSnap{}, snapshotErr
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, migrationTurnSnap{}, err
-	}
 
-	frozen := &migrationSnapshot{
-		Version:           migrationSnapshotVersion,
-		Source:            cloneMigrationRecord(rec),
-		Dir:               dir,
-		TurnRotations:     turnRotations,
-		ReusedNote:        reusedNote,
-		SummaryState:      summaryState,
-		HeldMail:          heldMail,
-		InitialPrompt:     initialPrompt,
-		LatestInstruction: latestInstr,
-		Ticket:            ticket,
-		State:             compState,
-		Route:             route,
-	}
-
-	if reusedNote == "" {
 		bound := c.captureRotationBound(rec.ReplyID)
 		if err := ctx.Err(); err != nil {
 			return nil, migrationTurnSnap{}, err
@@ -327,40 +579,30 @@ func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*
 		if err := ctx.Err(); err != nil {
 			return nil, migrationTurnSnap{}, err
 		}
+		audit = filterMigrationAudit(audit, bound)
 		if drainErr != nil {
 			audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
 		}
-		if bound.known {
-			kept := make([]wsaudit.Envelope, 0, len(audit.window.Events))
-			for _, ev := range audit.window.Events {
-				if ev.Seq <= bound.seq {
-					kept = append(kept, ev)
-				}
-			}
-			audit.window.Events = kept
-		}
-		toolCtx, cancelTool := context.WithTimeout(ctx, compactionCaptureDrainBudget)
-		toolAudit := c.r.readCompactionAudit(toolCtx, rec.ReplyID, compactionToolEvidenceLimits())
-		cancelTool()
-		if err := ctx.Err(); err != nil {
-			return nil, migrationTurnSnap{}, err
-		}
+		tools := migrationToolEvidence(audit.window, audit.tools)
 		if drainErr != nil {
-			toolAudit.tools.Status, toolAudit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
+			tools.Status, tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
 		}
-		priorSummary := c.r.loadPriorCompactionSummary(ctx, rec.ReplyID)
+		priorSummary := migrationPriorSummary(c.r, audit.window, rec.ReplyID)
 		if err := ctx.Err(); err != nil {
 			return nil, migrationTurnSnap{}, err
 		}
-		frozen.HasDelta = dir == "" || wscompact.HasPostCutDelta(ring) || len(toolAudit.tools.Records) > 0
+		frozen.HasDelta = dir == "" || wscompact.HasPostCutDelta(ring) || len(tools.Records) > 0
 		frozen.DrainTimedOut = drainErr != nil
 		frozen.BoundKnown = bound.known
 		frozen.BoundSeq = bound.seq
 		frozen.Ring = ring
 		frozen.Audit = migrationAuditSnapshotFrom(audit)
-		frozen.Tools = toolAudit.tools
+		frozen.Tools = tools
 		frozen.PriorSummary = cloneLeadSummary(priorSummary)
 		frozen.CarryoverUnavailable = wscompact.HasCarryoverUnavailableNote(priorSummary)
+		frozen.InitialPrompt = initialPrompt
+		frozen.LatestInstruction = latestInstr
+		frozen.Ticket = ticket
 	}
 
 	// Preserve capture-time interference checks through frozen completion.
@@ -384,12 +626,45 @@ func (s *migrationSnapshot) marshal() ([]byte, error) {
 	if s.Version == 0 {
 		return nil, errors.New("migration snapshot version is unset")
 	}
-	return json.Marshal(s)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > migrationSnapshotMaxBytes {
+		return nil, fmt.Errorf("migration snapshot exceeds %d-byte cap (%d bytes)", migrationSnapshotMaxBytes, len(raw))
+	}
+	return raw, nil
+}
+
+func (s *migrationSnapshot) validateDecoded() error {
+	if strings.TrimSpace(s.Source.ReplyID) == "" {
+		return errors.New("migration snapshot: missing source record")
+	}
+	if s.Audit.Available != s.Audit.OK {
+		return errors.New("migration snapshot: audit evidence availability is inconsistent")
+	}
+	if s.Audit.Status != "" && s.Audit.Status != wscompact.EvidenceAvailable && s.Audit.Status != wscompact.EvidencePartial && s.Audit.Status != wscompact.EvidenceUnavailable {
+		return fmt.Errorf("migration snapshot: invalid audit evidence status %q", s.Audit.Status)
+	}
+	if s.ReusedNote == "" && s.HasDelta && len(s.Ring) == 0 && !s.Audit.Available && s.Audit.Compaction == nil && len(s.Audit.Events) == 0 && s.Audit.Status == "" && len(s.Tools.Records) == 0 && s.Tools.Status == "" && !s.DrainTimedOut {
+		return errors.New("migration snapshot: missing frozen evidence")
+	}
+	if s.Route.Enabled {
+		if s.Route.Spec.Harness == "" || len(s.Route.Schema) == 0 || !json.Valid(s.Route.Schema) {
+			// An incomplete route snapshot cannot name a usable summary call;
+			// disable it deterministically so the fold uses mechanical fallback.
+			s.Route = migrationSummaryRoute{}
+		}
+	}
+	return nil
 }
 
 func decodeMigrationSnapshot(raw []byte) (*migrationSnapshot, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("migration snapshot is empty")
+	}
+	if len(raw) > migrationSnapshotMaxBytes {
+		return nil, fmt.Errorf("migration snapshot exceeds %d-byte cap (%d bytes)", migrationSnapshotMaxBytes, len(raw))
 	}
 	var snapshot migrationSnapshot
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
@@ -397,6 +672,9 @@ func decodeMigrationSnapshot(raw []byte) (*migrationSnapshot, error) {
 	}
 	if snapshot.Version != migrationSnapshotVersion {
 		return nil, fmt.Errorf("unsupported migration snapshot version %d", snapshot.Version)
+	}
+	if err := snapshot.validateDecoded(); err != nil {
+		return nil, err
 	}
 	return &snapshot, nil
 }
@@ -424,6 +702,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 	rec := cloneMigrationRecord(frozen.Source)
 	ring := frozen.Ring
 	dialogRes := wscompact.BuildRingDialog(ring, "ring", rec.WSKey)
+	dialogRes.Playbook = wscompact.Scrub(dialogRes.Playbook, rec.WSKey)
 	postCutDialog := wscompact.BuildPostCutRingDialog(ring, "ring", rec.WSKey)
 	priorSummary := cloneLeadSummary(frozen.PriorSummary)
 
@@ -454,7 +733,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 		hasDelta:             frozen.HasDelta,
 		initialPrompt:        frozen.InitialPrompt,
 		latestInstruction:    frozen.LatestInstruction,
-		ticket:               frozen.Ticket,
+		ticket:               wscompact.Scrub(frozen.Ticket, rec.WSKey),
 		summary:              summary,
 		autoFallback:         autoFallback,
 		summaryState:         frozen.SummaryState,
@@ -468,9 +747,10 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 
 	fallback = false
 	if frozen.HasDelta {
+		routeEnabled := frozen.Route.Enabled && frozen.Route.Spec.Harness != "" && len(frozen.Route.Schema) > 0 && json.Valid(frozen.Route.Schema)
 		if forceMechanical {
 			fallback = true
-		} else if !frozen.Route.Enabled {
+		} else if !routeEnabled {
 			fallback = true
 		} else {
 			w := r.compactionSummaryWiring()
@@ -479,6 +759,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 			} else {
 				in.span = flattenRotationAudit(frozen.Audit.capture(), ring, rec.WSKey)
 				spec := frozen.Route.Spec.acquireSpec()
+				spec.SystemPrompt = wscompact.Scrub(spec.SystemPrompt, rec.WSKey)
 				foldBudget := summaryFoldBudget(summaryFoldMaxPasses, pooledSummaryResponseStartBudget, pooledSummaryInferenceBudget)
 				foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 				result := runSummaryFold(foldCtx, summaryFold{
