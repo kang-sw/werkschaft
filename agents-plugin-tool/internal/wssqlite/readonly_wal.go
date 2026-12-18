@@ -26,6 +26,18 @@ const (
 	sqliteMaxPageSize  = 65536
 	snapshotReadChunk  = 32 * 1024
 	snapshotVirtualDB  = "wsmeta-readonly"
+
+	walIndexVersion      = 3007000
+	walIndexHdrSize      = 48
+	walIndexShmHeaderLen = 2 * walIndexHdrSize
+
+	// readonlyWALIndexBudgetBytes bounds the resident page and pending
+	// transaction indexes while scanning an untrusted WAL. Each map entry is
+	// budgeted at 64 bytes; exceeding the explicit entry cap fails closed
+	// instead of growing with attacker-controlled duplicate or distinct pages.
+	readonlyWALIndexBudgetBytes = 16 << 20
+	readonlyWALIndexEntryBytes  = 64
+	readonlyWALMaxIndexEntries  = readonlyWALIndexBudgetBytes / readonlyWALIndexEntryBytes
 )
 
 // ErrSourceChanged reports that the database or WAL identity, size or
@@ -35,13 +47,17 @@ var ErrSourceChanged = errors.New("wssqlite: read-only snapshot source changed w
 // ReadOnlySnapshot is an immutable SQLite connection over a database file and
 // its committed WAL pages. Close verifies that the source files did not change.
 type ReadOnlySnapshot struct {
-	db       *sql.DB
-	vfs      *sqlitevfs.FS
-	dbSrc    *readonlySource
-	walSrc   *readonlySource
-	walPath  string
-	walExist bool
-	closed   bool
+	db        *sql.DB
+	vfs       *sqlitevfs.FS
+	dbSrc     *readonlySource
+	walSrc    *readonlySource
+	walPath   string
+	walExist  bool
+	shmSrc    *readonlySource
+	shmPath   string
+	shmExist  bool
+	shmHeader []byte
+	closed    bool
 }
 
 // DB returns the read-only SQLite connection.
@@ -74,6 +90,8 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		dbSrc:    dbSrc,
 		walPath:  abs + "-wal",
 		walExist: false,
+		shmPath:  abs + "-shm",
+		shmExist: false,
 	}
 	cleanup := func() {
 		if snap.vfs != nil {
@@ -85,6 +103,9 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		if snap.walSrc != nil {
 			_ = snap.walSrc.close()
 		}
+		if snap.shmSrc != nil {
+			_ = snap.shmSrc.close()
+		}
 	}
 	walSrc, exists, err := openReadonlyOptionalSource(snap.walPath)
 	if err != nil {
@@ -93,7 +114,24 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 	}
 	snap.walSrc = walSrc
 	snap.walExist = exists
-	overlay, err := buildReadOnlyOverlay(ctx, dbSrc, walSrc)
+	shmSrc, shmExists, err := openReadonlyOptionalSource(snap.shmPath)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("wssqlite: open read-only WAL index: %w", err)
+	}
+	snap.shmSrc = shmSrc
+	snap.shmExist = shmExists
+	var shmIndex *readonlyWALIndex
+	if walSrc != nil && walSrc.handle.Size > 0 && shmSrc != nil {
+		index, header, err := readReadonlyWALIndex(ctx, shmSrc)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		shmIndex = index
+		snap.shmHeader = header
+	}
+	overlay, err := buildReadOnlyOverlay(ctx, dbSrc, walSrc, shmIndex)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -179,6 +217,12 @@ func (s *ReadOnlySnapshot) Close() error {
 		}
 		s.walSrc = nil
 	}
+	if s.shmSrc != nil {
+		if err := s.shmSrc.close(); err != nil {
+			errs = append(errs, err)
+		}
+		s.shmSrc = nil
+	}
 	return errors.Join(errs...)
 }
 
@@ -261,14 +305,39 @@ func (s *ReadOnlySnapshot) verifySources() error {
 		if err := s.walSrc.verify(); err != nil {
 			return err
 		}
-		return nil
+	} else if s.walPath != "" {
+		if err := requireReadonlyAbsent(s.walPath); err != nil {
+			return err
+		}
 	}
-	if s.walPath == "" {
-		return nil
+	if s.shmExist {
+		if s.shmSrc == nil {
+			return fmt.Errorf("%w: %s disappeared", ErrSourceChanged, s.shmPath)
+		}
+		if err := s.shmSrc.verify(); err != nil {
+			return err
+		}
+		if len(s.shmHeader) > 0 {
+			current := make([]byte, len(s.shmHeader))
+			if err := readReadonlyAt(context.Background(), s.shmSrc.file, 0, current); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrSourceChanged, s.shmPath, err)
+			}
+			if !bytes.Equal(current, s.shmHeader) {
+				return fmt.Errorf("%w: %s header changed", ErrSourceChanged, s.shmPath)
+			}
+		}
+	} else if s.shmPath != "" {
+		if err := requireReadonlyAbsent(s.shmPath); err != nil {
+			return err
+		}
 	}
-	_, err := wsstate.StatPath(s.walPath)
+	return nil
+}
+
+func requireReadonlyAbsent(path string) error {
+	_, err := wsstate.StatPath(path)
 	if err == nil {
-		return fmt.Errorf("%w: %s appeared", ErrSourceChanged, s.walPath)
+		return fmt.Errorf("%w: %s appeared", ErrSourceChanged, path)
 	}
 	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -309,13 +378,64 @@ func sameReadonlyStamp(a, b wsstate.FileStamp) bool {
 	return a.ID == b.ID && a.Size == b.Size && a.ModTime.Equal(b.ModTime)
 }
 
+type readonlyWALIndex struct {
+	mxFrame     uint32
+	nPage       uint32
+	pageSize    uint32
+	bigEndCksum bool
+	salt        [8]byte
+}
+
+func readReadonlyWALIndex(ctx context.Context, shmSrc *readonlySource) (*readonlyWALIndex, []byte, error) {
+	if shmSrc == nil {
+		return nil, nil, errors.New("wssqlite: WAL index source is missing")
+	}
+	if shmSrc.handle.Size < walIndexShmHeaderLen {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: header truncated")
+	}
+	raw := make([]byte, walIndexShmHeaderLen)
+	if err := readReadonlyAt(ctx, shmSrc.file, 0, raw); err != nil {
+		return nil, nil, fmt.Errorf("wssqlite: read WAL index header: %w", err)
+	}
+	if !bytes.Equal(raw[:walIndexHdrSize], raw[walIndexHdrSize:]) {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: header copies disagree")
+	}
+	hdr := raw[:walIndexHdrSize]
+	if version := binary.NativeEndian.Uint32(hdr[0:4]); version != walIndexVersion {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: unsupported version %d", version)
+	}
+	if hdr[12] != 1 {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: uninitialized header")
+	}
+	if hdr[13] > 1 {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: invalid checksum byte order flag %d", hdr[13])
+	}
+	s0, s1 := walChecksumNative(hdr[:40], 0, 0)
+	if s0 != binary.NativeEndian.Uint32(hdr[40:44]) || s1 != binary.NativeEndian.Uint32(hdr[44:48]) {
+		return nil, nil, fmt.Errorf("wssqlite: WAL index is malformed: header checksum mismatch")
+	}
+	encodedPageSize := binary.NativeEndian.Uint16(hdr[14:16])
+	pageSize := uint32(encodedPageSize & 0xfe00)
+	if encodedPageSize&1 != 0 {
+		pageSize |= 1 << 16
+	}
+	idx := &readonlyWALIndex{
+		mxFrame:     binary.NativeEndian.Uint32(hdr[16:20]),
+		nPage:       binary.NativeEndian.Uint32(hdr[20:24]),
+		pageSize:    pageSize,
+		bigEndCksum: hdr[13] != 0,
+	}
+	copy(idx.salt[:], hdr[32:40])
+	return idx, raw, nil
+}
+
 type readonlyOverlay struct {
 	pageSize int64
 	pages    map[uint32]int64
 	size     int64
 }
 
-func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource) (*readonlyOverlay, error) {
+func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, shmIndex *readonlyWALIndex) (*readonlyOverlay, error) {
 	overlay := &readonlyOverlay{
 		pages: map[uint32]int64{},
 		size:  dbSrc.handle.Size,
@@ -358,15 +478,35 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource) (*
 		return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing bytes do not form a frame", remaining%frameSize)
 	}
 	frameCount := remaining / frameSize
-	type pendingFrame struct {
-		pageNo     uint32
-		dataOffset int64
+	if shmIndex != nil {
+		if !bytes.Equal(shmIndex.salt[:], header[16:24]) {
+			return nil, fmt.Errorf("wssqlite: WAL index is malformed: salt does not match WAL header")
+		}
+		if shmIndex.pageSize != pageSize {
+			return nil, fmt.Errorf("wssqlite: WAL index is malformed: page size %d does not match WAL page size %d", shmIndex.pageSize, pageSize)
+		}
+		if shmIndex.bigEndCksum != bigEndianChecksum {
+			return nil, fmt.Errorf("wssqlite: WAL index is malformed: checksum byte order flag does not match WAL header")
+		}
+		if int64(shmIndex.mxFrame) > frameCount {
+			return nil, fmt.Errorf("wssqlite: WAL index is malformed: committed frame %d exceeds WAL frame count %d", shmIndex.mxFrame, frameCount)
+		}
 	}
-	var pending []pendingFrame
+	// Without a validated WAL index every frame must belong to the current
+	// generation. With one, only the committed prefix is parsed strictly;
+	// bytes past mxFrame are an older WAL generation left in place by SQLite
+	// PASSIVE checkpoint recycling. A current-generation frame in that tail is
+	// an uncommitted or corrupt frame and fails closed instead of being ignored.
+	limit := frameCount
+	if shmIndex != nil {
+		limit = int64(shmIndex.mxFrame)
+	}
+	pending := make(map[uint32]int64)
+	var pendingFrames int64
 	var lastCommitPages uint32
 	frameHeader := make([]byte, walFrameHeaderSize)
 	pageBuf := make([]byte, pageSize)
-	for frame := int64(0); frame < frameCount; frame++ {
+	for frame := int64(0); frame < limit; frame++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -392,29 +532,55 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource) (*
 		if s0 != binary.BigEndian.Uint32(frameHeader[16:20]) || s1 != binary.BigEndian.Uint32(frameHeader[20:24]) {
 			return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d checksum mismatch", frame+1)
 		}
-		pending = append(pending, pendingFrame{pageNo: pageNo, dataOffset: offset + walFrameHeaderSize})
+		if _, exists := pending[pageNo]; !exists {
+			if len(overlay.pages)+len(pending) >= readonlyWALMaxIndexEntries {
+				return nil, fmt.Errorf("wssqlite: WAL is malformed: page index exceeds %d-entry bound", readonlyWALMaxIndexEntries)
+			}
+		}
+		pending[pageNo] = offset + walFrameHeaderSize
+		pendingFrames++
 		if dbPages == 0 {
 			continue
 		}
 		if uint64(dbPages)*uint64(pageSize) > uint64(^uint64(0)>>1) {
 			return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d has invalid database page count %d", frame+1, dbPages)
 		}
-		for _, f := range pending {
-			if f.pageNo > dbPages {
-				return nil, fmt.Errorf("wssqlite: WAL is malformed: frame page %d exceeds committed page count %d", f.pageNo, dbPages)
+		for page := range pending {
+			if page > dbPages {
+				return nil, fmt.Errorf("wssqlite: WAL is malformed: frame page %d exceeds committed page count %d", page, dbPages)
 			}
 		}
-		for _, f := range pending {
-			overlay.pages[f.pageNo] = f.dataOffset
+		for page, dataOffset := range pending {
+			overlay.pages[page] = dataOffset
 		}
-		pending = pending[:0]
+		clear(pending)
+		pendingFrames = 0
 		lastCommitPages = dbPages
 	}
 	if len(pending) != 0 {
-		return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing frames have no commit record", len(pending))
+		return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing frames have no commit record", pendingFrames)
+	}
+	if shmIndex != nil {
+		if limit > 0 && lastCommitPages != shmIndex.nPage {
+			return nil, fmt.Errorf("wssqlite: WAL index is malformed: page count %d does not match WAL commit %d", shmIndex.nPage, lastCommitPages)
+		}
+		for frame := limit; frame < frameCount; frame++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			offset := walHeaderSize + frame*frameSize
+			if err := readReadonlyAt(ctx, walSrc.file, offset, frameHeader); err != nil {
+				return nil, fmt.Errorf("wssqlite: read WAL frame header: %w", err)
+			}
+			frameSalt1 := binary.BigEndian.Uint32(frameHeader[8:12])
+			frameSalt2 := binary.BigEndian.Uint32(frameHeader[12:16])
+			if frameSalt1 == salt1 && frameSalt2 == salt2 {
+				return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing frames have no commit record", frameCount-limit)
+			}
+		}
 	}
 	overlay.pageSize = int64(pageSize)
-	if frameCount > 0 {
+	if limit > 0 {
 		overlay.size = int64(lastCommitPages) * int64(pageSize)
 	}
 	return overlay, nil
@@ -488,6 +654,15 @@ func walChecksum(data []byte, bigEndian bool, s0, s1 uint32) (uint32, uint32) {
 		}
 		s0 += x0 + s1
 		s1 += x1 + s0
+		data = data[8:]
+	}
+	return s0, s1
+}
+
+func walChecksumNative(data []byte, s0, s1 uint32) (uint32, uint32) {
+	for len(data) >= 8 {
+		s0 += binary.NativeEndian.Uint32(data[0:4]) + s1
+		s1 += binary.NativeEndian.Uint32(data[4:8]) + s0
 		data = data[8:]
 	}
 	return s0, s1

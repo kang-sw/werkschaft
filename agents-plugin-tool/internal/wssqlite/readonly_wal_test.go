@@ -143,6 +143,100 @@ func writeReadonlyWALFiles(t *testing.T, dbBytes, walBytes []byte) (string, stri
 	return dir, dbPath
 }
 
+func createReadonlyWALSharedStore(t *testing.T, dir string) (*sql.DB, string) {
+	t.Helper()
+	path := filepath.Join(dir, "fixture.sqlite")
+	db, err := sql.Open("sqlite", FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	for _, stmt := range []string{
+		`PRAGMA busy_timeout=100`,
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA wal_autocheckpoint=0`,
+		`CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := db.Exec(`INSERT INTO kv(k, v) VALUES(?, ?)`, fmt.Sprintf("k%d", i), "before"); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE kv SET v = 'after' WHERE k = 'k0'`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	return db, path
+}
+
+func readonlyWALFrameSalts(t *testing.T, wal []byte) (headerSalt [8]byte, tailStale bool) {
+	t.Helper()
+	if len(wal) < walHeaderSize {
+		t.Fatal("WAL header truncated")
+	}
+	copy(headerSalt[:], wal[16:24])
+	pageSize := binary.BigEndian.Uint32(wal[8:12])
+	frameSize := walFrameHeaderSize + int(pageSize)
+	if (len(wal)-walHeaderSize)%frameSize != 0 {
+		t.Fatalf("WAL size %d is not frame aligned", len(wal))
+	}
+	for off := walHeaderSize; off < len(wal); off += frameSize {
+		if string(wal[off+8:off+16]) != string(headerSalt[:]) {
+			return headerSalt, true
+		}
+	}
+	return headerSalt, false
+}
+
+func rewriteReadonlyWALWithPendingDuplicates(t *testing.T, wal []byte, duplicates int, commit bool) []byte {
+	t.Helper()
+	pageSize := binary.BigEndian.Uint32(wal[8:12])
+	frameSize := walFrameHeaderSize + int(pageSize)
+	count := (len(wal) - walHeaderSize) / frameSize
+	if count < 1 {
+		t.Fatal("fixture WAL has no frames")
+	}
+	lastOff := walHeaderSize + (count-1)*frameSize
+	lastHdr := wal[lastOff : lastOff+walFrameHeaderSize]
+	lastPage := wal[lastOff+walFrameHeaderSize : lastOff+frameSize]
+	if binary.BigEndian.Uint32(lastHdr[4:8]) == 0 {
+		t.Fatal("fixture WAL last frame is not a commit")
+	}
+	dupHeader := append([]byte(nil), lastHdr...)
+	binary.BigEndian.PutUint32(dupHeader[4:8], 0)
+	out := append([]byte(nil), wal[:lastOff]...)
+	for i := 0; i < duplicates; i++ {
+		out = append(out, dupHeader...)
+		out = append(out, lastPage...)
+	}
+	if commit {
+		out = append(out, wal[lastOff:]...)
+	}
+	magic := binary.BigEndian.Uint32(out[0:4])
+	bigEndian := magic&1 == 1
+	s0, s1 := walChecksum(out[:24], bigEndian, 0, 0)
+	for off := walHeaderSize; off < len(out); off += frameSize {
+		fh := out[off : off+walFrameHeaderSize]
+		page := out[off+walFrameHeaderSize : off+frameSize]
+		s0, s1 = walChecksum(fh[:8], bigEndian, s0, s1)
+		s0, s1 = walChecksum(page, bigEndian, s0, s1)
+		binary.BigEndian.PutUint32(fh[16:20], s0)
+		binary.BigEndian.PutUint32(fh[20:24], s1)
+	}
+	return out
+}
+
 func mutateReadonlyWALFrame(t *testing.T, wal []byte, frameIndex int, mutate func(header []byte)) []byte {
 	t.Helper()
 	out := append([]byte(nil), wal...)
@@ -291,6 +385,190 @@ func TestReadonlyWALDetectsSourceChangeOnClose(t *testing.T) {
 	if err := snap.Close(); !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("Close = %v, want ErrSourceChanged", err)
 	}
+}
+
+func TestReadonlyWALReadsPassiveRecycledTailWithWALIndex(t *testing.T) {
+	dir := t.TempDir()
+	db, dbPath := createReadonlyWALSharedStore(t, dir)
+	defer db.Close()
+	walBytes, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stale := readonlyWALFrameSalts(t, walBytes); !stale {
+		t.Fatal("fixture WAL has no stale recycled tail")
+	}
+	if _, err := os.Stat(dbPath + "-shm"); err != nil {
+		t.Fatalf("shared WAL has no SHM sidecar: %v", err)
+	}
+	before := readonlyWALSnapshotTree(t, dir)
+	snap, err := OpenReadOnlySnapshot(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated, kept string
+	if err := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'k0'`).Scan(&updated); err != nil {
+		_ = snap.Close()
+		t.Fatal(err)
+	}
+	if err := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'k7'`).Scan(&kept); err != nil {
+		_ = snap.Close()
+		t.Fatal(err)
+	}
+	if updated != "after" || kept != "before" {
+		_ = snap.Close()
+		t.Fatalf("snapshot rows = (%q, %q), want (after, before)", updated, kept)
+	}
+	if err := snap.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after := readonlyWALSnapshotTree(t, dir)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestReadonlyWALRejectsCorruptSaltInsideCommittedPrefixWithWALIndex(t *testing.T) {
+	dir := t.TempDir()
+	db, dbPath := createReadonlyWALSharedStore(t, dir)
+	dbBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	walBytes, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	shmBytes, err := os.ReadFile(dbPath + "-shm")
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, stale := readonlyWALFrameSalts(t, walBytes); !stale {
+		t.Fatal("fixture WAL has no stale recycled tail")
+	}
+	copyDir := t.TempDir()
+	copyPath := filepath.Join(copyDir, "fixture.sqlite")
+	if err := os.WriteFile(copyPath, dbBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyPath+"-wal", walBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyPath+"-shm", shmBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Frame 0 is inside the committed prefix reported by the WAL index.
+	corrupt := mutateReadonlyWALFrame(t, walBytes, 0, func(h []byte) { h[8] ^= 1 })
+	if err := os.WriteFile(copyPath+"-wal", corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := readonlyWALSnapshotTree(t, copyDir)
+	snap, err := OpenReadOnlySnapshot(context.Background(), copyPath)
+	if snap != nil {
+		_ = snap.Close()
+		t.Fatal("corrupt salt opened a snapshot")
+	}
+	if err == nil || !strings.Contains(err.Error(), "salt") {
+		t.Fatalf("OpenReadOnlySnapshot = %v, want salt error", err)
+	}
+	after := readonlyWALSnapshotTree(t, copyDir)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("failed snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestReadonlyWALRejectsPassiveRecycledTailWithoutWALIndex(t *testing.T) {
+	dir := t.TempDir()
+	db, dbPath := createReadonlyWALSharedStore(t, dir)
+	dbBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	walBytes, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, stale := readonlyWALFrameSalts(t, walBytes); !stale {
+		t.Fatal("fixture WAL has no stale recycled tail")
+	}
+	copyDir := t.TempDir()
+	copyPath := filepath.Join(copyDir, "fixture.sqlite")
+	if err := os.WriteFile(copyPath, dbBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyPath+"-wal", walBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := readonlyWALSnapshotTree(t, copyDir)
+	snap, err := OpenReadOnlySnapshot(context.Background(), copyPath)
+	if snap != nil {
+		_ = snap.Close()
+		t.Fatal("stale tail without WAL index opened a snapshot")
+	}
+	if err == nil || !strings.Contains(err.Error(), "salt") {
+		t.Fatalf("OpenReadOnlySnapshot = %v, want salt error", err)
+	}
+	after := readonlyWALSnapshotTree(t, copyDir)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("failed snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestReadonlyWALBoundsDuplicatePendingFrames(t *testing.T) {
+	_, _, dbBytes, walBytes := writeReadonlyWALFixture(t)
+	t.Run("committed-duplicates", func(t *testing.T) {
+		duplicated := rewriteReadonlyWALWithPendingDuplicates(t, walBytes, 1024, true)
+		dir, dbPath := writeReadonlyWALFiles(t, dbBytes, duplicated)
+		before := readonlyWALSnapshotTree(t, dir)
+		snap, err := OpenReadOnlySnapshot(context.Background(), dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var alpha string
+		if err := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&alpha); err != nil {
+			_ = snap.Close()
+			t.Fatal(err)
+		}
+		if alpha != "three" {
+			_ = snap.Close()
+			t.Fatalf("alpha = %q, want three", alpha)
+		}
+		if err := snap.Close(); err != nil {
+			t.Fatal(err)
+		}
+		after := readonlyWALSnapshotTree(t, dir)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+		}
+	})
+	t.Run("uncommitted-duplicates", func(t *testing.T) {
+		duplicated := rewriteReadonlyWALWithPendingDuplicates(t, walBytes, 1024, false)
+		dir, dbPath := writeReadonlyWALFiles(t, dbBytes, duplicated)
+		before := readonlyWALSnapshotTree(t, dir)
+		snap, err := OpenReadOnlySnapshot(context.Background(), dbPath)
+		if snap != nil {
+			_ = snap.Close()
+			t.Fatal("uncommitted duplicate tail opened a snapshot")
+		}
+		if err == nil || !strings.Contains(err.Error(), "no commit record") {
+			t.Fatalf("OpenReadOnlySnapshot = %v, want no commit record", err)
+		}
+		after := readonlyWALSnapshotTree(t, dir)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("failed snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+		}
+	})
 }
 
 func TestReadonlyWALCanceledContextLeavesSources(t *testing.T) {

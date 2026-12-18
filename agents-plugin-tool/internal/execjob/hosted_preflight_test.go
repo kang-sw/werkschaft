@@ -3,6 +3,7 @@ package execjob
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -82,6 +83,24 @@ func hostedPreflightStore(t *testing.T, dir string) *SQLiteHostedStore {
 		t.Fatal(err)
 	}
 	return store
+}
+
+func hostedPreflightWALHasStaleTail(t *testing.T, wal []byte) bool {
+	t.Helper()
+	if len(wal) < 32 {
+		t.Fatal("WAL header truncated")
+	}
+	pageSize := binary.BigEndian.Uint32(wal[8:12])
+	frameSize := 24 + int(pageSize)
+	if (len(wal)-32)%frameSize != 0 {
+		t.Fatalf("WAL size %d is not frame aligned", len(wal))
+	}
+	for off := 32; off < len(wal); off += frameSize {
+		if string(wal[off+8:off+16]) != string(wal[16:24]) {
+			return true
+		}
+	}
+	return false
 }
 
 func hostedPreflightRow(id, state string) HostedJobRow {
@@ -326,6 +345,40 @@ func TestPreflightHostedExecSidecarSafety(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPreflightHostedExecReadsPassiveRecycledWAL(t *testing.T) {
+	dir := t.TempDir()
+	store := hostedPreflightStore(t, dir)
+	defer store.Close()
+	if _, err := store.db.Exec(`PRAGMA wal_autocheckpoint=0`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		if err := store.Put(hostedPreflightRow(fmt.Sprintf("exec_old_%d", i), HostedExited)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(hostedPreflightRow("exec_after_recycle", HostedExited)); err != nil {
+		t.Fatal(err)
+	}
+	walBytes, err := os.ReadFile(filepath.Join(dir, hostedPreflightDBName+"-wal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hostedPreflightWALHasStaleTail(t, walBytes) {
+		t.Fatal("fixture WAL has no stale recycled tail")
+	}
+	before := hostedPreflightSnapshot(t, dir)
+	if err := PreflightHostedExec(context.Background(), dir); err != nil {
+		t.Fatalf("preflight over recycled WAL: %v", err)
+	}
+	if after := hostedPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("recycled WAL preflight changed store:\nbefore %v\nafter  %v", before, after)
+	}
 }
 
 func TestPreflightHostedExecSeesUncheckpointedWAL(t *testing.T) {
