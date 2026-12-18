@@ -8,7 +8,7 @@
   var agentsCtrl = null;
   var overlay = null, overlayRO = null, overlayResizeBound = false, docBound = false;
   var preview = null, previewTimer = 0, previewHoverKey = null, previewLocked = false;
-  var previewLeaveCleanup = null, previewSyncing = false;
+  var previewLeaveCleanup = null, previewSyncing = false, previewObserver = null;
   var midHandled = false, midTimer = 0, restoreFrame = 0;
   var PREVIEW_DELAY = 240;
   var WINDOW_LIMIT = 32, WINDOW_OVERSCAN = 4, ROW_ESTIMATE = 78, SEP_HEIGHT = 17, ROW_GAP = 6, SEP_EXTRA = 23;
@@ -276,6 +276,25 @@
     var pk = preview && preview.key ? keyStr(preview.key) : "";
     overlay.cards.forEach(function (card, k) { card.classList.toggle("d-ov-previewing", k === pk); });
   }
+  function previewRecordsChanged(records) {
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      if (r.type === "attributes" && /^(data-anchor-|data-current$|data-overview-live$)/.test(r.attributeName || "")) continue;
+      return true;
+    }
+    return false;
+  }
+  function observePreviewNode(node) {
+    if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
+    if (!node || !window.MutationObserver) return;
+    previewObserver = new window.MutationObserver(function (records) {
+      if (preview && preview.node === node && previewRecordsChanged(records)) preview.changed = true;
+    });
+    previewObserver.observe(node, { childList: true, subtree: true, attributes: true });
+  }
+  function unobservePreviewNode() {
+    if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
+  }
   function ensurePreviewHost() {
     if (preview && preview.host && preview.host.isConnected) return preview;
     var gal = doc.getElementById("bgal");
@@ -309,6 +328,7 @@
     return preview;
   }
   function restorePreviewNode(opts) {
+    unobservePreviewNode();
     if (!preview || !preview.node) return false;
     var node = preview.node, ph = preview.placeholder;
     var preScrollTop = opts && opts.discard ? 0 : node.scrollTop || 0;
@@ -337,6 +357,7 @@
     previewLocked = false;
     previewHoverKey = null;
     if (!preview) { root.removeAttribute("data-overview-preview"); return false; }
+    unobservePreviewNode();
     var restored = restorePreviewNode(opts);
     [preview.dockedViewport, preview.dockedRail].forEach(function (el) {
       if (el) { el.inert = false; el.removeAttribute("aria-hidden"); }
@@ -356,21 +377,20 @@
     var node = resolveTarget(target);
     if (!node || !node.parentNode || node.hasAttribute("data-state-filtered")) return;
     if (preview && preview.node === node) { syncPreviewMark(); return; }
+    var nextHeight = lockedHeight(node);
     if (!ensurePreviewHost()) return;
     var hadPreview = !!(preview && preview.node);
+    if (previewObserver && previewRecordsChanged(previewObserver.takeRecords())) preview.changed = true;
     var prevChanged = hadPreview && !!preview.changed;
-    if (hadPreview && !prevChanged && preview.node && preview.placeholder && preview.node.getBoundingClientRect && preview.placeholder.getBoundingClientRect) {
-      var liveH = preview.node.getBoundingClientRect().height, phH = preview.placeholder.getBoundingClientRect().height;
-      if (Math.abs(liveH - phH) > 0.5) prevChanged = true;
-    }
     restorePreviewNode({ skipReconcile: !prevChanged });
-    var ph = buildPlaceholder(node, lockedHeight(node));
+    var ph = buildPlaceholder(node, nextHeight);
     node.parentNode.insertBefore(ph, node);
     if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) window.WsBoardAnchor.releaseNode(node, { keepCoords: true });
     moveNode(preview.stage, node, preview.loadingEl);
     node.setAttribute("data-overview-live", "");
     preview.node = node; preview.placeholder = ph; preview.key = keyOf(node);
     preview.changed = false;
+    observePreviewNode(node);
     syncPreviewMark();
     if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
     if (!hadPreview && window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle({ skipVirtual: true });
@@ -387,6 +407,7 @@
   }
   function onPreviewRemoved() {
     if (!preview) return;
+    unobservePreviewNode();
     if (preview.node && preview.node.parentNode === preview.stage) preview.node.remove();
     if (preview.placeholder && preview.placeholder.parentNode) preview.placeholder.remove();
     preview.node = preview.placeholder = preview.key = null;
@@ -650,7 +671,11 @@
       height: Math.max(120, colBottom - top), gutterMode: gutterMode, gutterWidth: gutterWidth };
   }
   function applyPosition(plan) {
+    var prevWidth = overlay.appliedWidth, prevHeight = overlay.appliedHeight;
+    var dimsChanged = prevWidth !== plan.width || prevHeight !== plan.height;
     overlay.geo = plan.geo;
+    overlay.appliedWidth = plan.width;
+    overlay.appliedHeight = plan.height;
     overlay.panel.setAttribute("data-ov-gutter", plan.gutterMode);
     var st = overlay.panel.style;
     if (st.setProperty) {
@@ -661,6 +686,10 @@
       st.setProperty("--ov-height", plan.height + "px");
     }
     if (agentsCtrl) agentsCtrl.onLayoutMode(plan.gutterMode, plan.gutterWidth);
+    if (dimsChanged) {
+      if (prevWidth !== undefined && prevWidth !== plan.width) overlay.heights.clear();
+      scheduleWindowRecompute();
+    }
   }
   function runPositionRead() {
     var state = positionState; positionState = null;
@@ -703,11 +732,11 @@
       else if (cr.top < sr.top + pad) delta = cr.top - sr.top - pad;
       else if (cr.bottom > sr.bottom - pad) delta = cr.bottom - sr.bottom + pad;
       var targetTop = Math.max(0, Math.min(maxTop, top + delta));
-      plan = { overlay: overlay, scroll: scroll, targetTop: targetTop };
+      plan = { overlay: overlay, scroll: scroll, targetTop: targetTop, changed: targetTop !== top };
     }
     window.wsWritePhase(function () {
       if (!on || !overlay || !plan || plan.overlay !== overlay) { revealPending = false; return; }
-      try { if (plan.scroll.scrollTop !== plan.targetTop) plan.scroll.scrollTop = plan.targetTop; }
+      try { if (plan.changed) plan.scroll.scrollTop = plan.targetTop; }
       finally {
         revealPending = false;
         if (revealState) { revealPending = true; window.wsReadPhase(runRevealRead, { owner: "overview", key: "reveal" }); }
@@ -785,6 +814,9 @@
       if (fi < start || fi >= end) extra = fi;
     }
     return { start: start, end: end, prefixes: prefixes, extra: extra };
+  }
+  function scheduleWindowRecompute() {
+    if (on && overlay) refresh();
   }
   function refresh(opts) {
     if (!on || !overlay || !o || !o.board) return;
@@ -873,14 +905,18 @@
     var clientHeight = overlay.scroll ? overlay.scroll.clientHeight || 0 : 0;
     var win = computeWindow(entries, heights, sepAt, scrollTop, clientHeight, st.reveal ? nextRoved : null, focusedKey);
     var start = win.start, end = win.end, prefixes = win.prefixes;
-    var rendered = [], renderedSet = new Map();
+    var rendered = [], renderedSet = new Map(), needsRemeasure = false;
     for (i = start; i < end; i++) {
       var entry = entries[i];
       var info = sourceByKey.get(entry.ks);
       if (!info) continue;
       var data = readCardData(info.node, info.key, entry.ks, false);
       var existing = overlay.cards.get(entry.ks);
+      var rowInfo = overlay.rows.get(entry.ks);
+      var hasRow = !!(rowInfo && rowInfo.card === existing && existing);
+      var contentChanged = !!existing && (existing._stamp !== data.stamp || st.force);
       if (!existing || !existing._stamp || existing._stamp !== data.stamp || st.force) fillCardContent(info.node, data);
+      if ((!hasRow && !(heights.get(entry.ks) > 0)) || contentChanged) needsRemeasure = true;
       rendered.push({ entry: entry, data: data });
       renderedSet.set(entry.ks, true);
     }
@@ -890,7 +926,11 @@
       if (eInfo) {
         var eData = readCardData(eInfo.node, eInfo.key, eEntry.ks, false);
         var eExisting = overlay.cards.get(eEntry.ks);
+        var eRowInfo = overlay.rows.get(eEntry.ks);
+        var eHasRow = !!(eRowInfo && eRowInfo.card === eExisting && eExisting);
+        var eContentChanged = !!eExisting && (eExisting._stamp !== eData.stamp || st.force);
         if (!eExisting || !eExisting._stamp || eExisting._stamp !== eData.stamp || st.force) fillCardContent(eInfo.node, eData);
+        if ((!eHasRow && !(heights.get(eEntry.ks) > 0)) || eContentChanged) needsRemeasure = true;
         extra = { entry: eEntry, data: eData };
         rendered.push({ entry: eEntry, data: eData, extra: true });
         renderedSet.set(eEntry.ks, true);
@@ -921,7 +961,8 @@
       start: start, end: end, sepAt: sepAt, sepRendered: sepRendered, topPad: topPad, bottomPad: bottomPad,
       extra: extra, extraIdx: extraIdx, extraBefore: extraBefore, extraGap: extraGap,
       rovedKey: nextRoved, focus: st.focus !== undefined ? st.focus : hadCardFocus,
-      scrollTop: scrollTop, reveal: st.reveal, center: st.center, force: st.force, preview: st.preview, after: st.after
+      scrollTop: scrollTop, reveal: st.reveal, center: st.center, force: st.force, preview: st.preview, after: st.after,
+      remeasure: needsRemeasure
     };
   }
   function applyRefreshPlan(plan, st) {
@@ -1036,15 +1077,10 @@
       if (c.getAttribute("tabindex") !== tab) c.setAttribute("tabindex", tab);
       if (ck === rovedKey) rovedCard = c;
     }
-    if (plan.focus && rovedCard && rovedCard.focus) rovedCard.focus({ preventScroll: true });
+    if (plan.focus && rovedCard && rovedCard.focus && doc.activeElement !== rovedCard) rovedCard.focus({ preventScroll: true });
     if (agentsCtrl) agentsCtrl.refreshRows();
-    if (overlay.scroll && !plan.reveal) {
-      if (overlay.appliedScrollTop !== plan.scrollTop) {
-        overlay.scroll.scrollTop = plan.scrollTop;
-        overlay.appliedScrollTop = plan.scrollTop;
-      }
-    }
     if (plan.reveal && rovedKey) requestReveal(rovedKey, plan.center);
+    if (plan.remeasure) scheduleWindowRecompute();
     if (plan.preview) schedulePreviewKey(rovedKey);
     if (plan.after && plan.after.length) {
       var after = plan.after.slice();
@@ -1457,8 +1493,10 @@
     notifyAgentsChanged: function () { if (agentsCtrl) agentsCtrl.notifyChanged(); },
     replacePreviewNode: function (oldNode, newNode) {
       if (!preview || preview.node !== oldNode || !newNode) return;
+      unobservePreviewNode();
       oldNode.removeAttribute("data-overview-live"); newNode.setAttribute("data-overview-live", "");
       preview.node = newNode; preview.key = keyOf(newNode);
+      observePreviewNode(newNode);
       syncPlaceholder(newNode, true);
     },
     toggle: function () { if (on) exit(null); else enter(null); },

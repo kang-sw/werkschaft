@@ -1234,4 +1234,175 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
   });
+
+  await t.test('Phase 1 step 2: initial Overview viewport for 100+ topics is populated to the scroll bottom', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2400, height: 940 }, { topicCount: 128 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await waitFrames(page, 8);
+      const layout = await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const sr = sc.getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.d-ov-card')];
+        const bottoms = cards.map(c => c.getBoundingClientRect().bottom);
+        return {
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+          clientHeight: sc.clientHeight,
+          scrollHeight: sc.scrollHeight,
+          scrollBottom: sr.bottom,
+          lastCardBottom: bottoms.length ? Math.max(...bottoms) : 0,
+          scrollTop: sc.scrollTop,
+        };
+      });
+      assert.ok(layout.clientHeight > 0, 'overlay scroll has visible height');
+      assert.ok(layout.rowCount > 0, 'initial rows rendered');
+      assert.ok(layout.lastCardBottom >= layout.scrollBottom - 8, `initial window fills viewport without blank gap: ${JSON.stringify(layout)}`);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview write-phase jobs perform no geometry reads', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 }, { phaseAssert: 'record' });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      await page.evaluate(() => { window.wsLayoutScheduler.violations.length = 0; });
+      await page.evaluate(() => { document.querySelector('.d-ov-card[tabindex="0"]').focus(); });
+      await page.keyboard.press('ArrowDown');
+      await waitFrames(page, 4);
+      await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        sc.scrollTop = Math.floor(sc.scrollHeight / 2);
+      });
+      await waitFrames(page, 4);
+      await page.evaluate(() => { window.WsOverview.refresh(); });
+      await waitFrames(page, 4);
+      const violations = await page.evaluate(() => window.wsLayoutScheduler.violations.slice());
+      const overviewViolations = violations.filter(v => /^overview\//.test(v.detail));
+      assert.deepEqual(overviewViolations, [], 'Overview write-phase jobs perform no geometry reads: ' + JSON.stringify(violations));
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview window recomputes after height expansion without looping', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2400, height: 940 }, { topicCount: 128 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 8);
+      const measure = () => page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const sr = sc.getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.d-ov-card')];
+        const bottoms = cards.map(c => c.getBoundingClientRect().bottom);
+        const row = document.querySelector('.d-ov-row');
+        return {
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+          clientHeight: sc.clientHeight,
+          scrollBottom: sr.bottom,
+          lastCardBottom: bottoms.length ? Math.max(...bottoms) : 0,
+          firstRowHeight: row ? row.getBoundingClientRect().height : 0,
+          pending: window.wsLayoutScheduler.pending(),
+        };
+      });
+      const initial = await measure();
+      assert.ok(initial.lastCardBottom >= initial.scrollBottom - 8, `initial window fills viewport: ${JSON.stringify(initial)}`);
+      await waitFrames(page, 6);
+      const settled = await measure();
+      assert.equal(settled.pending.reads, 0, 'no repeated recompute reads after settle');
+      assert.equal(settled.pending.writes, 0, 'no repeated recompute writes after settle');
+      assert.equal(settled.pending.frame, false, 'no continuous recompute frame after settle');
+      assert.equal(settled.rowCount, initial.rowCount, 'settled window stays stable without looping');
+
+      await page.setViewportSize({ width: 2400, height: 1300 });
+      await waitFrames(page, 8);
+      const expanded = await measure();
+      assert.ok(expanded.clientHeight > initial.clientHeight, 'viewport height expanded');
+      assert.ok(expanded.rowCount > initial.rowCount, 'expanded viewport renders additional rows');
+      assert.ok(expanded.lastCardBottom >= expanded.scrollBottom - 8, `expanded window fills viewport: ${JSON.stringify(expanded)}`);
+
+      await page.evaluate(() => {
+        const topics = [...document.querySelectorAll('#r-board > section.topic')].slice(0, 12);
+        topics.forEach((sec, i) => {
+          const recap = sec.querySelector(':scope > .tophead .rtext');
+          if (recap) recap.textContent = Array.from({ length: 12 }, (_, n) => 'Expanded recap line ' + i + '-' + n + ' for row height growth').join(' ');
+          sec.setAttribute('data-th', (sec.getAttribute('data-th') || '') + '-tall');
+        });
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 8);
+      const tall = await measure();
+      assert.ok(tall.firstRowHeight > expanded.firstRowHeight, `source row height expansion measured: ${JSON.stringify(tall)}`);
+      assert.ok(tall.lastCardBottom >= tall.scrollBottom - 8, `window fills viewport after row height expansion: ${JSON.stringify(tall)}`);
+      await waitFrames(page, 6);
+      const tallSettled = await measure();
+      assert.equal(tallSettled.pending.reads, 0, 'row expansion recompute settles without looping');
+      assert.equal(tallSettled.pending.writes, 0, 'row expansion writes settle without looping');
+      assert.equal(tallSettled.pending.frame, false, 'row expansion leaves no scheduled frame');
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: unchanged Quick Look swaps skip full anchor settle while real changes still settle', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      await page.waitForFunction(() => !!window.WsOverview.previewNode());
+      await page.evaluate(() => {
+        const nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
+        let now = 0, next = 1; const timers = new Map();
+        window.__fakeClock = {
+          advance(ms) {
+            const target = now + ms;
+            for (;;) {
+              let id = null, at = Infinity;
+              for (const [tid, t] of timers) if (t.at <= target && t.at < at) { at = t.at; id = tid; }
+              if (id === null) break;
+              const t = timers.get(id); timers.delete(id); now = t.at; t.fn(...t.args);
+            }
+            now = target;
+          },
+          pending: () => timers.size,
+        };
+        window.setTimeout = function (fn, ms, ...args) { const id = next++; timers.set(id, { fn, at: now + (Number(ms) || 0), args }); return id; };
+        window.clearTimeout = function (id) { timers.delete(id); };
+        window.__restoreFakeClock = function () { window.setTimeout = nativeSet; window.clearTimeout = nativeClear; timers.clear(); };
+        const originalSettle = window.WsBoardAnchor.settle;
+        window.__settleCalls = [];
+        window.WsBoardAnchor.settle = function (opts) { window.__settleCalls.push(opts || null); return originalSettle.apply(this, arguments); };
+      });
+      const hover = topic => page.evaluate(t => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + t + '"]');
+        card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      }, topic);
+      const showTopic = async topic => {
+        await hover(topic);
+        await page.evaluate(() => window.__fakeClock.advance(240));
+        await waitFrames(page, 2);
+      };
+      await showTopic('topic-2');
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-2');
+      await page.evaluate(() => { window.__settleCalls.length = 0; });
+      const swapSettles = [];
+      for (const topic of ['topic-3', 'topic-5', 'topic-2']) {
+        await showTopic(topic);
+        swapSettles.push({ topic, calls: await page.evaluate(() => window.__settleCalls.splice(0)) });
+      }
+      assert.equal(await page.evaluate(() => window.WsOverview.previewNode()?.dataset.topic || null), 'topic-2');
+      assert.deepEqual(swapSettles.filter(s => s.calls.length), [], 'unchanged preview swaps 2->3->5->2 must not trigger full anchor settle: ' + JSON.stringify(swapSettles));
+      await page.evaluate(() => { window.WsOverview.syncPlaceholder(window.WsOverview.previewNode(), true); });
+      await showTopic('topic-3');
+      const afterChange = await page.evaluate(() => window.__settleCalls.length);
+      assert.equal(afterChange, 1, 'structural preview change still performs required anchor settle');
+      await page.evaluate(() => window.__restoreFakeClock());
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
 });
