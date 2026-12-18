@@ -100,7 +100,7 @@
     p.el.hidden = true;
     p.card.dispose();
     p.el.textContent = "";
-    p.card = p.trigger = p.onClose = null;
+    p.card = p.trigger = p.onClose = p.adapter = null;
     trigger.setAttribute("aria-expanded", "false");
     if (onClose) onClose();
     if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });
@@ -141,13 +141,27 @@
       document.addEventListener("focusin", function (e) {
         if (outside(e.target)) harnessPopoverClose(false);
       });
-      document.addEventListener("ws-account-changed", function () {
-        if (!p.el.hidden) harnessPopoverDraw();
+      document.addEventListener("ws-account-changed", function (e) {
+        if (p.el.hidden) return;
+        var detail = e && e.detail;
+        if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+        if (supChoices) { harnessPopoverDraw(); return; }
+        // The account listener clears cached choices before the replacement
+        // GET. Redraw now only when the current or staged harness was disabled
+        // so an unrelated event cannot close the picker and drop its state.
+        var sel = p.adapter && p.adapter.selection ? p.adapter.selection() : {};
+        var cur = String(sel && sel.harness || "");
+        var checked = p.el.querySelector('[data-hs-target][aria-checked="true"]');
+        var target = checked ? String(checked.getAttribute("data-hs-target") || "") : "";
+        var staged = target && target !== cur ? target : "";
+        if ((staged && harnessSwitchDisabled(staged)) ||
+            (!staged && cur && harnessSwitchDisabled(cur))) harnessPopoverDraw();
       });
       window.addEventListener("resize", harnessPopoverPlace);
     }
     p.trigger = trigger;
     p.onClose = onClose;
+    p.adapter = adapter;
     p.card = lmenuHero(adapter);
     p.el.appendChild(p.card.el);
     p.el.hidden = false;
