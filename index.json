@@ -449,19 +449,6 @@
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
     },
-    "261218-bug-compaction-strict-fold-json-extraction": {
-      "registered_at": "2026-12-18T07:14:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T07:47:52Z",
-        "impl": {
-          "branch": "impl/develop/slain-ploy-stunt"
-        }
-      }
-    },
     "261218-bug-overview-fast-updates-and-dom-hotspots": {
       "registered_at": "2026-12-18T04:37:49Z",
       "lease": {
@@ -508,7 +495,14 @@
       }
     },
     "261218-feat-session-inplace-clone-and-llm-compaction": {
-      "registered_at": "2026-12-18T03:39:34Z"
+      "registered_at": "2026-12-18T03:39:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T08:19:12Z"
+      }
     },
     "261218-feat-session-launch-mode-pin-and-forced-rotation-banner": {
       "registered_at": "2026-12-18T06:30:51Z"
