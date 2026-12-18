@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func disabledHarnessRefused(t *testing.T, err error, harness string) {
@@ -351,6 +353,15 @@ func TestDisabledHarnessSwitchMiniBackendPreservesHistoryAndRestores(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	ringDir := wslive.RingDir(wsdashboard.SessionDir(f.h.dir, first.MiniReplyID))
+	wstestutil.Wait(t, "mini turn-end record persisted", func() (bool, string) {
+		recs := chatRecords(t, ringDir)
+		if len(recs) == 0 {
+			return false, "no chat records"
+		}
+		last := recs[len(recs)-1]
+		return last.Kind == wslive.RingTurn, fmt.Sprintf("records=%d last=%+v", len(recs), last)
+	})
 	beforeRing := miniRing(t, f, first.MiniReplyID)
 
 	setDisabledHarnessPolicy(t, f.h.opts.Config, BackendCodex)
@@ -366,8 +377,9 @@ func TestDisabledHarnessSwitchMiniBackendPreservesHistoryAndRestores(t *testing.
 	if after.Backend != BackendClaude || after.ReplyID != first.MiniReplyID || afterState.MiniReplyID != beforeState.MiniReplyID || after.SessionID != before.SessionID || stateErr != nil || afterState != beforeState {
 		t.Fatalf("refused mini switch mutated record: before=%+v/%+v after=%+v/%+v (%v)", before, beforeState, after, afterState, stateErr)
 	}
-	if got := miniRing(t, f, first.MiniReplyID); got != beforeRing || !strings.Contains(got, "mini-private") || !strings.Contains(got, "mini answer") {
-		t.Fatalf("mini history changed while disabled: %q", got)
+	afterRing := miniRing(t, f, first.MiniReplyID)
+	if afterRing != beforeRing || !strings.Contains(afterRing, "mini-private") || !strings.Contains(afterRing, "mini answer") {
+		t.Fatalf("mini history changed while disabled: before=%q after=%q", beforeRing, afterRing)
 	}
 
 	setDisabledHarnessPolicy(t, f.h.opts.Config, BackendClaude)
