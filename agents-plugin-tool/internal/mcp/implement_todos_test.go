@@ -464,9 +464,10 @@ func TestImplementFinalGateRecordsBeforeHandoff(t *testing.T) {
 func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
 	t.Parallel()
 
+	const escalationSignal = "`escalation: uncapped large review-handler required — <boundary; file:line evidence>`"
 	for _, alloc := range []string{"lite", "single", "partitioned: correctness, fit, test", "partitioned"} {
 		text := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
-		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "bounded repair leaves"} {
+		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "bounded repair leaves", "clamping does not introduce a scope-selection round", "Every lite or full reviewer, including a tier-clamped reviewer", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "uncapped large review-handler branch review", "obtain clearance before merge"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q: %s", alloc, want, text)
 			}
@@ -536,6 +537,7 @@ func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
 
 // Check each lead reply independently so full's protocol cannot satisfy lite.
 func TestImplementReviewScopeReplyOptions(t *testing.T) {
+	const escalationSignal = "`escalation: uncapped large review-handler required — <boundary; file:line evidence>`"
 	review := implementReviewInstruction(implementTodoVerdict{
 		ReviewPhase: "full", ReviewOverride: "auto",
 		ReviewAlloc: "partitioned: correctness, fit, test, performance",
@@ -555,15 +557,15 @@ func TestImplementReviewScopeReplyOptions(t *testing.T) {
 	if !ok {
 		t.Fatal(review)
 	}
-	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") {
+	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") || strings.Contains(skip, "escalation:") || strings.Contains(skip, "review-handler") {
 		t.Fatal(skip)
 	}
-	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "runtime code or assets", "One pass, no re-review", "unresolved:"} {
+	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "runtime code or assets", "One pass, no re-review", "unresolved:", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
 		if !strings.Contains(lite, token) {
 			t.Fatalf("lite missing %q: %s", token, lite)
 		}
 	}
-	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "At most two rounds", "blocked / retry"} {
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "At most two rounds", "blocked / retry", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
 		if !strings.Contains(full, token) {
 			t.Fatalf("full missing %q: %s", token, full)
 		}
