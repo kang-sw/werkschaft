@@ -60,6 +60,29 @@ sys.exit(0 if n >= int(sys.argv[1]) else 7)
         env = dict(self.env, **(extra or {}))
         return self.cli(["run", "fixture label", "--"] + self.command(success), env)
 
+    def test_unicode_child_output_replays_under_strict_charmap_stdout(self):
+        payload = "\u2714 pass \u2139 info\n".encode("utf-8")
+        child = self.root / "unicode_child.py"
+        child.write_text("""
+import sys
+sys.stdout.buffer.write(%r)
+sys.stdout.buffer.flush()
+sys.exit(0)
+""" % payload)
+        for encoding in ("cp1252:strict", "ascii:strict"):
+            with self.subTest(encoding=encoding):
+                label = "unicode-" + encoding.replace(":", "-")
+                env = dict(self.env, PYTHONIOENCODING=encoding)
+                out = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT), "run", label, "--",
+                     sys.executable, "-B", str(child)],
+                    env=env, cwd=self.root, capture_output=True, timeout=180)
+                self.assertEqual(out.returncode, 0, out.stderr.decode("utf-8", "replace"))
+                self.assertNotIn(b"UnicodeEncodeError", out.stdout + out.stderr)
+                self.assertIn(payload, out.stdout)
+                log = next((self.root / "ci-retry-logs").glob(label + "-*-attempt-1.log"))
+                self.assertEqual(log.read_bytes(), payload)
+
     def test_initial_pass(self):
         out = self.run_child(1)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
