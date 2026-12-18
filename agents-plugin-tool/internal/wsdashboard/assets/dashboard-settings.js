@@ -131,6 +131,12 @@ var wsSettingsChoiceLabels = {
       content.querySelectorAll("[data-account-tier-provider]").forEach(syncAccountRemedy);
     }
   });
+  var adapterPolicy = window.WsSettingsAdapters && typeof window.WsSettingsAdapters.create === "function"
+    ? window.WsSettingsAdapters.create({
+      el, append, t: tr, request,
+      getScope: function () { return scope; }
+    })
+    : null;
   if (account && typeof account.voiceDeps === "function" && window.WsSettingsVoice && typeof window.WsSettingsVoice.create === "function") {
     voice = window.WsSettingsVoice.create(Object.assign(account.voiceDeps(), {
       onChange: function () {
@@ -792,6 +798,7 @@ var wsSettingsChoiceLabels = {
     snapshot = loaded;
     selection = {scope: loaded.scope, target: loaded.target, context: loaded.context, section: activeSection};
     scope = selection.scope;
+    if (adapterPolicy && loaded.scope === "global" && typeof adapterPolicy.applySnapshot === "function") adapterPolicy.applySnapshot(loaded);
     renderHeader();
     renderLegacyNotice();
     renderCounts();
@@ -910,6 +917,10 @@ var wsSettingsChoiceLabels = {
         var sessionAdapter = window.WsSettingsRows.sessionHarness(snapshot);
         adapter = adapters.includes(requestedProvider) ? requestedProvider :
           (["claude", "agy"].includes(sessionAdapter) ? sessionAdapter : "claude");
+      }
+      if (adapterPolicy) {
+        adapterPolicy.sync();
+        content.append(adapterPolicy.element);
       }
       var tabs = append(el("div", "subtabs"), ...adapters.map(function (name) {
         var tab = button("subtab", sectionName(name), function () {
@@ -1203,12 +1214,12 @@ var wsSettingsChoiceLabels = {
         window.WsSettingsCompanion.destroy();
       });
     }
-    if (account) {
+    if (account || adapterPolicy) {
       var onAccountChanged = function (event) {
-        account.refreshStatus();
+        if (account) account.refreshStatus();
         var detail = event && event.detail;
         if (detail && Array.isArray(detail.disabled_harnesses)) {
-          if (typeof account.applyDisabledHarnesses === "function") account.applyDisabledHarnesses(detail.disabled_harnesses);
+          if (adapterPolicy && typeof adapterPolicy.applyDisabledHarnesses === "function") adapterPolicy.applyDisabledHarnesses(detail.disabled_harnesses);
           if (snapshot && Array.isArray(snapshot.entries)) {
             var policyEntry = snapshot.entries.find(function (item) { return item && item.key === "agent.disabled_harnesses"; });
             if (policyEntry) policyEntry.value = detail.disabled_harnesses.join(",");
@@ -1216,16 +1227,17 @@ var wsSettingsChoiceLabels = {
           }
         }
       };
-      account.refreshStatus();
-      window.parent.document.addEventListener("ws-openai-consent", account.refreshStatus);
+      if (account) account.refreshStatus();
+      if (account) window.parent.document.addEventListener("ws-openai-consent", account.refreshStatus);
       window.parent.document.addEventListener("ws-account-changed", onAccountChanged);
       window.addEventListener("pagehide", function () {
-        window.parent.document.removeEventListener("ws-openai-consent", account.refreshStatus);
+        if (account) window.parent.document.removeEventListener("ws-openai-consent", account.refreshStatus);
         window.parent.document.removeEventListener("ws-account-changed", onAccountChanged);
-        if (typeof account.destroy === "function") account.destroy();
+        if (account && typeof account.destroy === "function") account.destroy();
+        if (adapterPolicy && typeof adapterPolicy.destroy === "function") adapterPolicy.destroy();
         if (voice && typeof voice.destroy === "function") voice.destroy();
       });
-      if (activeSection === "account" && requestedProvider) account.focus(requestedProvider);
+      if (activeSection === "account" && requestedProvider && account) account.focus(requestedProvider);
       if (activeSection === "voice" && voice && requestedProvider) voice.focus(requestedProvider);
     }
     try {

@@ -879,48 +879,10 @@
   background: color-mix(in srgb, var(--wb-warn) 24%, transparent);
 }
 
-/* Harness enable/disable policy */
-.acc-harness-policy {
-  margin: 0 0 12px 36px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--acc-well);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-.acc-harness-policy-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.acc-harness-policy-title { margin: 0; font-size: 12.5px; font-weight: 800; color: var(--wb-fg); }
-.acc-harness-policy-desc { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); }
-.acc-harness-policy-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.acc-harness-policy-notice .account-message { margin: 0; }
-.acc-harness-toggle-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.acc-harness-toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  min-width: 0;
-}
-.acc-harness-toggle-row:hover { background: var(--wb-wash); }
-.acc-harness-toggle-row[data-disabled="true"] .acc-harness-toggle-title { color: var(--wb-muted-fg); }
-.acc-harness-toggle-row[data-locked="true"] { background: color-mix(in srgb, var(--wb-warn) 7%, transparent); }
-.acc-harness-toggle-row .acc-mono-ic { width: 28px; height: 28px; border-radius: 8px; }
-.acc-harness-toggle-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.acc-harness-toggle-title { font-size: 13px; font-weight: 700; color: var(--wb-fg); }
-.acc-harness-toggle-note { margin: 0; font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
-.acc-harness-toggle-note.warn { color: var(--wb-warn-ink); }
-.acc-harness-toggle-ctl { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 7px; }
 .ic-werk { --ic: #4f7cff; }
 
 @media (max-width: 760px) {
   .acc-grp { padding: 14px 12px 10px; }
-  .acc-harness-policy { margin-left: 0; }
-  .acc-harness-toggle-row { flex-wrap: wrap; }
-  .acc-harness-toggle-ctl { margin-left: 0; }
   .acc-prov { margin-left: 0; padding-inline: 0; }
   .acc-kids { margin-left: 6px; padding-left: 12px; }
   .acc-row { flex-wrap: wrap; }
