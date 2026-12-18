@@ -156,6 +156,35 @@
         });
         promote.classList.add("rmpromote");
       }
+      if (window.WsRailVirtual && typeof window.WsRailVirtual.menuItems === "function") {
+        var vItems = window.WsRailVirtual.menuItems(row);
+        if (vItems.length) {
+          var vHead = item(list, "repo", wsT("rail.virtual.group_menu"), function () {});
+          vHead.setAttribute("aria-disabled", "true");
+          vHead.hidden = true;
+          var vSub = list.appendChild(mk("div", "rmsub"));
+          vSub.setAttribute("role", "menu");
+          vSub.setAttribute("aria-label", wsT("rail.virtual.group_menu"));
+          vItems.forEach(function (entry) {
+            var vb = item(vSub, entry.checked ? "check" : "", entry.label, function () { if (entry.run) entry.run(); railPopClose(true); });
+            if (entry.checked) vb.setAttribute("aria-checked", "true");
+            if (entry.disabled) {
+              vb.setAttribute("aria-disabled", "true");
+              vb.title = entry.reason || "";
+            }
+          });
+          var vToggle = item(list, "repo", wsT("rail.virtual.group_menu"), function () {
+            vSub.hidden = !vSub.hidden;
+            vToggle.setAttribute("aria-expanded", String(!vSub.hidden));
+            railPopPlace();
+            if (!vSub.hidden && items(vSub)[0]) items(vSub)[0].focus();
+          });
+          vToggle.setAttribute("aria-haspopup", "menu");
+          vToggle.setAttribute("aria-expanded", "false");
+          vSub.hidden = true;
+          list.insertBefore(vSub, vToggle.nextSibling);
+        }
+      }
       if (d.live) {
         var u = WsRail.underRows(row), chev = gIcon("chev");
         under = item(list, "", wsT("js.rail.menu.under"), function () {

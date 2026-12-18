@@ -75,7 +75,7 @@
     } catch (_) {}
     return false;
   }
-  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!railRootKey || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
+  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!railRootKey || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsRailVirtual && window.WsRailVirtual.busy && window.WsRailVirtual.busy()) || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
   var RAIL_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null;
   var RAIL_SCROLL_KEY = "ws.dashboard.railscroll";
   // rp is the open rail popover (the next blocks): its controller P, kind,
@@ -248,6 +248,7 @@
     railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
     railBarQueue();
+    if (window.WsRailVirtual && typeof window.WsRailVirtual.reapply === "function") window.WsRailVirtual.reapply();
     if (railDropAfterSwap) {
       // The swap schedules scroll restoration after marks. Reveal on the
       // following frame so even an instant reduced-motion reveal wins.

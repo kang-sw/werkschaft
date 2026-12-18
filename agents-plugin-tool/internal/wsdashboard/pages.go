@@ -304,6 +304,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-virtual.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
 	"dashboard-context-bar.css",
@@ -605,6 +606,7 @@ type pageAssetsData struct {
 	RailFolderDropFile     string
 	RailSessionMigrateFile string
 	RailHistoryFile        string
+	RailVirtualGroupsFile  string
 	ClaudeImportPickerFile string
 	BoardAuditFile         string
 	LockTraceFile          string
@@ -856,6 +858,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	railSessionMigrateName, _ := asset(railSessionMigrateAssetFor(snap))
 	railHistoryName, _ := asset(railHistoryAssetFor(snap))
+	railVirtualGroupsName, _ := asset(railVirtualGroupsAssetFor(snap))
 	claudeImportPickerName, _ := asset(claudeImportPickerAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	lockTraceName, _ := asset(lockTraceAssetFor(snap))
@@ -1033,6 +1036,7 @@ window.WsRecoveryDump = { run: function () {
 			RailFolderDropFile:      railFolderDropName,
 			RailSessionMigrateFile:  railSessionMigrateName,
 			RailHistoryFile:         railHistoryName,
+			RailVirtualGroupsFile:   railVirtualGroupsName,
 			ClaudeImportPickerFile:  claudeImportPickerName,
 			BoardAuditFile:          boardAuditName,
 			LockTraceFile:           lockTraceName,

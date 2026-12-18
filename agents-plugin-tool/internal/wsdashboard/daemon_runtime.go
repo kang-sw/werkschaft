@@ -578,6 +578,11 @@ func (d *Daemon) Close() {
 		// After hosted calls (which query it) drained, before SQLite metadata
 		// closes and the lock is released.
 		d.closeRationaleCache()
+		if d.virtualGroups != nil {
+			if err := d.virtualGroups.close(); err != nil {
+				fmt.Fprintf(d.log, "dashboard: virtual groups store close: %v\n", err)
+			}
+		}
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {
 				fmt.Fprintf(d.log, "dashboard: metadata store close: %v\n", err)
