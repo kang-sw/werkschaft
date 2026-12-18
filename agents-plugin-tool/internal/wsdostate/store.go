@@ -356,6 +356,8 @@ func (s *Store) migrateWithRetry(ctx context.Context, retry retryPolicy) error {
 		}
 		for _, stmt := range []string{
 			commitProvenanceDDL,
+			reviewReceiptsDDL,
+			reviewGateOverridesDDL,
 			"CREATE TABLE IF NOT EXISTS kv_state (scope TEXT NOT NULL, scope_id TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT NOT NULL, rev INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(scope, scope_id, key))",
 			"CREATE INDEX IF NOT EXISTS idx_kv_state_scope_updated ON kv_state(scope, scope_id, updated_at)",
 			"CREATE TABLE IF NOT EXISTS kv_meta (name TEXT PRIMARY KEY, next_rev INTEGER NOT NULL)",

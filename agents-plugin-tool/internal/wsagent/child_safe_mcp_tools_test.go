@@ -54,7 +54,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 		"doc", "path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
 		"config.resolve_agent", "config.get", "config.list", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
 		"git.status", "git.merge_base", "git.merge_plan", "api.list", "project_tree", "runtime.read", "compact",
-		"review.marker", "agent.spawn_playbook",
+		"review.marker", "review.receipt", "agent.spawn_playbook",
 		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.recipients", "todo.list", "todo.read", "todo.add",
 		"todo.check", "todo.erase", "todo.clear", "todo.reorder",
 	} {

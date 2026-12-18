@@ -113,7 +113,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Stamp the close date and optional ## Resolution on the ticket. Stage the frontmatter write, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.
+     * Stamp close date and optional ## Resolution. Stage frontmatter, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track only warns; dangerously_override_lease_status leaves it with its holder. Code-bearing done close requires an independent read-only clone-local receipt (dropped, plain-folder, pure-docs, review_phase=off auto-allow); only a top-level lead may set review_gate_override with nonblank reason.
      * @tier 1
      * @brief Stage done or dropped with date and optional resolution. No commit.
      */
@@ -142,6 +142,10 @@ declare namespace ws {
        * Append a ## Resolution (today) section with this text.
        */
       resolution?: string;
+      /**
+       * Lead only. Override the receipt gate for a code-bearing done close; nonblank reason required.
+       */
+      review_gate_override?: boolean;
     }): string;
   }
 }
@@ -201,6 +205,48 @@ declare namespace ws {
        */
       ref?: string;
     }): string;
+  }
+}
+
+declare namespace ws {
+  namespace review {
+    /**
+     * Record a read-only reviewer receipt in the clone-local project store for tickets.close evidence. Requires server-verified read-only authority and derives identity, playbook, tier, worktree, branch, and lineage from authenticated state.
+     * @returnsGo mcp.reviewReceiptJSON
+     * @catalogReturn { ticket_stem: string; branch: string; reviewed_head: string; verdict: string; reviewer_reply_id: string }
+     * @tier 2
+     * @brief Record a read-only review receipt for tickets.close evidence.
+     */
+    function receipt(args: {
+      /**
+       * Ticket stem (YYMMDD-category-name).
+       */
+      ticket_stem: string;
+      /**
+       * Review verdict.
+       */
+      verdict: "clean" | "non-clean" | "blocked";
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Reviewed range's base commit (full 40-hex pinned commit SHA).
+       */
+      base?: string;
+      /**
+       * Reviewed commit on the current branch lineage (full 40-hex pinned commit SHA; defaults to HEAD).
+       */
+      head?: string;
+      /**
+       * Optional findings artifact path or reference.
+       */
+      findings_path?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>;
   }
 }
 

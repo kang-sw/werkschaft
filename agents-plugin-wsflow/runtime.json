@@ -78,6 +78,7 @@
     "tickets.index_init": ">=0.55.11-dev <0.56.0",
     "review.marker": ">=0.55.11-dev <0.56.0",
     "review.stamp": ">=0.55.11-dev <0.56.0",
+    "review.receipt": ">=0.55.11-dev <0.56.0",
     "path.generate": ">=0.55.11-dev <0.56.0",
     "path.write": ">=0.55.11-dev <0.56.0",
     "workflow_manual": ">=0.55.11-dev <0.56.0",

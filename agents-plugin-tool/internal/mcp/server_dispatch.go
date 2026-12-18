@@ -624,6 +624,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleReviewMarker(req.ID, params.Arguments, params.Meta)
 	case "review.stamp":
 		return s.handleReviewStamp(req.ID, params.Arguments, params.Meta)
+	case "review.receipt":
+		return s.handleReviewReceipt(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "tickets.move":
 		return s.handleTicketsMove(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.create_empty":

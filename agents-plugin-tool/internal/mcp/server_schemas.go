@@ -42,7 +42,7 @@ func toolSchemaRequiresSessionKey(name string) bool {
 		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.commit", "git.merge",
 		"rationale.query", "git.followups",
 		"project_tree",
-		"review.marker", "review.stamp",
+		"review.marker", "review.stamp", "review.receipt",
 		"worktree.acquire", "worktree.release", "worktree.remove", "worktree.list",
 		"tickets.query", "tickets.close", "tickets.move", "tickets.create_empty", "tickets.sage_gate", "tickets.sage_stamp", "tickets.verify",
 		"tickets.acquire", "tickets.release", "tickets.index_init", "path.generate", "path.write", "playbook.render":

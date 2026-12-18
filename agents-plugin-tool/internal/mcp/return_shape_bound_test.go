@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 )
 
@@ -39,8 +40,8 @@ func TestReturnShapeBoundHandlers(t *testing.T) {
 		t.Run(group.name, func(t *testing.T) { samples.t = t; group.run(t, samples) })
 	}
 	fixtures := returnShapeStructFixtures()
-	if len(fixtures) != 62 || len(samples.seen) != 62 {
-		t.Errorf("bound handler census: fixtures=%d handlers=%d, want 62 each", len(fixtures), len(samples.seen))
+	if len(fixtures) != 63 || len(samples.seen) != 63 {
+		t.Errorf("bound handler census: fixtures=%d handlers=%d, want 63 each", len(fixtures), len(samples.seen))
 	}
 	for name := range fixtures {
 		c := returnShapeFor(t, name)
@@ -87,6 +88,10 @@ func returnShapeBoundStateHandlers(t *testing.T, samples *returnShapeSamples) {
 	runGit(t, root, "add", "seed.txt")
 	runGit(t, root, "commit", "-m", "test: initial")
 	samples.response("review.marker", s.handleReviewMarker(id, args(map[string]any{"bootstrap": true}), nil))
+	previousWrites := s.fileWrites
+	s.fileWrites = &FileWriteSession{Root: root, Cwd: root, Authority: wsfs.AuthorityReadOnly, CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly }}
+	samples.response("review.receipt", s.handleReviewReceipt(context.Background(), id, args(map[string]any{"ticket_stem": "261206-feat-contract-fixture", "verdict": "clean"}), nil, ""))
+	s.fileWrites = previousWrites
 
 	runner := &compactAgendaTestRunner{result: wsagent.CompactResult{Status: "queued", Reason: "idle boundary"}}
 	s.agents = runner

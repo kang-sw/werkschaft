@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3718c96ed1079c79
 sage-review-completeness-reviewed: 3718c96ed1079c79
+completed: 2026-12-18
 ---
 
 # Minimal review-receipt gate for ws-mcp ticket closure (tickets.close)
@@ -125,6 +126,14 @@ Out of scope for this phase: any change to `tickets.close` or playbook text.
 
 Verification boundary: targeted Go tests in `internal/mcp` and `internal/wsdostate` via single filter/file runs; `go generate ./internal/mcp` staleness check.
 
+### Result (a9e3cfdfb4) - 2026-12-18
+
+Added the authenticated review.receipt tool and clone-local receipt and override tables. The ledger is unchanged. The tool uses on-demand discovery because the full Tier 1 signature exceeded the lead and worker catalog budgets. Static file permissions alone cannot prove read-only authority.
+
+T0 evidence comes from wsdostate/store.go:327-366 and wsdostate/review_evidence_test.go:279. An old schema-1 reader accepts the version, and the simulated legacy write preserves both new tables through the next reopen. Pre-receipt servers refuse unknown tools before dispatch. Prompt fallback and its test are grouped with Phase 3 to keep prompt edits together.
+
+Go 1.23.12 passed 55 focused tests across mcp, wsdostate, wsagent, cmd/ws-mcp and wstestutil, including direct and Code Mode dispatch, store round trips, runtime inventory, schema parity and both static guards. No skips or warnings. Regeneration left no diff. Package asset checks passed. Full independent correctness, fit, test and performance review of f91df64aa5..a9e3cfdfb4 found no material issues. The active daemon did not advertise receipts.
+
 ### Phase 2: Minimal `tickets.close` gate, classifier reuse, and lead override audit
 
 Wire the minimal deterministic gate and the single escape hatch:
@@ -138,6 +147,12 @@ Out of scope for this phase: any second review state machine, lens intersection,
 
 Verification boundary: targeted Go tests in the changed packages via single filter/file runs; `go generate ./internal/mcp` staleness check; `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
 
+### Result (4352aaaae8) - 2026-12-18
+
+Added the MCP close check before mutation, reusable Git pathspec classification of both rename sides, and an audited top-level lead override. A clean receipt can cover an ancestor of HEAD. Missing HEAD provenance blocks code-bearing closes. Dropped tickets, plain folders, review_phase=off and confirmed documentation-only changes bypass evidence storage. Existing close fixtures outside this gate select review_phase=off so their lease and mutation assertions stay intact. The separate non-MCP CLI has no session identity and stays outside this handler.
+
+Go 1.23.12 passed 106 focused tests across seven packages, including both static guards, real Git and store transitions, identity and alias checks, refusal before writes, override replay, and old-schema undeclared-argument refusal. No skips or warnings. The old dispatcher was simulated with its pre-change schema. Go generation, package asset checks and git diff --check passed. Full independent correctness, fit, test and performance review of 8a1cabdd27..4352aaaae8 found no material issues. The current daemon lacks review.receipt, so reviewers returned their artifacts without receipts.
+
 ### Phase 3: Minimal downstream-neutral playbook and prompt wiring
 
 Update only the minimal shipped resources per `## Constraints`:
@@ -150,3 +165,11 @@ Update only the minimal shipped resources per `## Constraints`:
 Out of scope: cross-machine receipt replication, changes to Ticket 1's review-lens escalation/leaf discipline, and moving close authority to lead/merge.
 
 Verification boundary: manifest/asset checks and wsflow unittest suite; targeted Go tests touching shipped-surface/manifest checks; record any deferred broad browser or unfiltered race suites under `omitted:`.
+
+### Result (38112d081e) - 2026-12-18
+
+The shared reviewer prompt now checks discovery for review.receipt, preserves the verdict on older daemons, and reports authentication refusals with recovery in the findings artifact. Ticket-scoped handlers pass the stem and pinned range to read-only reviewers. Workers and leads get instructions for gate refusals, exceptions and ownership. Re-read all four resources from a downstream project's perspective. Rendered prompt tests exercise both namespaces, the lite and four full reviewers, the handler, workers and lead references.
+
+Go 1.23.12 passed 132 focused tests across eight packages including TestTestwaitRatchet and TestWindowsTestStaticGuards. The opt-in manifest generator skipped in that run passed separately with TestValidateRealTree. Python unittest discovery passed 259 of 264 with four Windows-only and one remote-only skip. No warnings. Regenerated the schema, resource manifest and three workflow-manual goldens. Asset checks, generation drift checks and git diff --check passed. Browser and unfiltered race suites were outside the verification boundary.
+
+Full independent correctness, fit, test and performance review of f91df64aa529f831383e0f5533fe0a632795bee8..38112d081ef9c32c5408e5fc951a2a75b6fd3cf0 covered all three phases and found no material issues. The active daemon did not advertise review.receipt. Reviewers returned findings artifacts through the older compatibility path.
