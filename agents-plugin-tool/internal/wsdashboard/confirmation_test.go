@@ -118,7 +118,8 @@ func TestDashboardConfirmationNativeCallMatcher(t *testing.T) {
 		{name: "class method", source: `class Controller { confirm(on) { this.confirmed = on; return true; } } const c = new Controller(); c.confirm(true);`},
 		{name: "this method call", source: `class Controller { run(info) { return this.confirm(info.on); } confirm(on) { return on; } }`},
 		{name: "object method", source: `const o = { confirm(held) { return held; } }; o.confirm(true);`},
-		{name: "comments and strings", source: `// zero window.confirm\n/* confirm(1) */ const s = "confirm(1) window.confirm(1)";`},
+		{name: "comments and strings", source: `// zero window.confirm
+/* confirm(1) */ const s = "confirm(1) window.confirm(1)";`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
