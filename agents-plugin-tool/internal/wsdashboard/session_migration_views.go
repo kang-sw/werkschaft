@@ -508,6 +508,9 @@ func (d *Daemon) overlaySessionMigrations(view *RailView) {
 		}
 	}
 	for _, v := range views {
+		if (v.Status == MigrationFailed || v.Status == MigrationCanceled) && migrationViewFresh(v, now) {
+			view.MigrationAborts = append(view.MigrationAborts, newMigrationNotice(v, false))
+		}
 		if v.ReplyID == "" || seen[v.ReplyID] || d.sessionIndexed(v.ReplyID) {
 			continue
 		}
