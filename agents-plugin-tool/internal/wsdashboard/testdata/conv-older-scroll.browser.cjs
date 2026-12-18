@@ -8,9 +8,9 @@
 // the scrollTop the reader stays above while wheeling on after a page lands.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const [base, scenario = 'near', floorArg = '160', wbArg = '0'] = process.argv.slice(2);
 const floor = Number(floorArg), wbOnly = wbArg === '1';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // The first two laid-out entries whose bottom is below the pane's top, with
 // their offsets. Both original chronological rows must survive paging.
@@ -29,12 +29,25 @@ const offOf = (key) => {
   const e = c.querySelector('[data-entry="' + key + '"]'), r = e && e.getBoundingClientRect();
   return r && r.height ? Math.round(r.top - top) : null;
 };
+const nextFrames = (scope, n = 1) => scope.evaluate(count => new Promise(resolve => {
+  let left = count;
+  const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step));
+  requestAnimationFrame(step);
+}), n);
+const waitForScrollQuiescence = (scope, label) => waitUntil(label, async () => {
+  const a = await scope.evaluate(probe);
+  await nextFrames(scope, 2);
+  const b = await scope.evaluate(probe);
+  return a.st === b.st && a.n === b.n;
+});
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    applyDefaultTimeouts(context);
     const page = await context.newPage();
+    applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     let held = null, fetches = 0;
@@ -45,34 +58,48 @@ const offOf = (key) => {
       held = route;
     });
     await page.goto(base + '/s/leadsess');
-    await page.locator('iframe.sframe.on').waitFor({ timeout: 10000 });
+    await page.locator('iframe.sframe.on').waitFor();
     const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await frame.waitForSelector('#convo [data-entry]', { state: 'attached', timeout: 10000 });
-    await sleep(800);
+    await frame.waitForSelector('#convo [data-entry]', { state: 'attached' });
+    await frame.waitForFunction(() => {
+      const c = document.getElementById('convo');
+      return !!c && c.querySelectorAll('[data-entry]').length > 0;
+    });
+    await nextFrames(frame, 2);
     if (wbOnly) {
-      assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
+      await frame.waitForFunction(() => {
+        const b = document.querySelector('#convo .centries');
+        const trimmed = Number(b?.getAttribute('data-trimmed') || 0);
+        const n = b ? b.querySelectorAll('[data-entry]').length : 0;
+        return trimmed > 0 && n > 0 && n < 50;
+      });
+      assert.equal(await frame.evaluate(() => document.getElementById('session-controls-trigger')?.getAttribute('data-wbonly')), '1', 'whiteboard-only is on');
       const win = await frame.evaluate(() => { const b = document.querySelector('#convo .centries'); return { trimmed: Number(b.getAttribute('data-trimmed') || 0), n: b.querySelectorAll('[data-entry]').length }; });
       assert(win.trimmed > 0 && win.n < 50, 'framed page draws a windowed entry set: ' + JSON.stringify(win));
     }
     const box = await frame.locator('#convo').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await frame.evaluate(() => { const c = document.getElementById('convo'); c.scrollTop = c.scrollHeight; });
-    await sleep(500);
+    await frame.waitForFunction(() => {
+      const c = document.getElementById('convo');
+      return Math.abs(c.scrollHeight - c.clientHeight - c.scrollTop) <= 2;
+    });
+    await waitForScrollQuiescence(frame, 'initial conversation scroll settled');
     const start = await frame.evaluate(probe);
     assert(start.n >= 12 && start.n <= 60, 'initial entries drawn: ' + start.n);
 
     let drawn = start.n;
     for (let cycle = 1; cycle <= 2; cycle++) {
       // Wheel up in trackpad-sized steps until the page request is held.
-      for (let i = 0; i < 600 && !held; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
+      for (let i = 0; i < 600 && !held; i++) { await page.mouse.wheel(0, -90); await nextFrames(frame, 1); }
       assert(held, `cycle ${cycle}: no older page requested`);
       if (scenario === 'edge') {
         // Momentum carries the pane onto its top edge and keeps delivering
         // wheel events there, which scroll nothing.
-        for (let i = 0; i < 40 && (await frame.evaluate(probe)).st > 0; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
-        for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
+        for (let i = 0; i < 40 && (await frame.evaluate(probe)).st > 0; i++) { await page.mouse.wheel(0, -90); await nextFrames(frame, 1); }
+        for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, -90); await nextFrames(frame, 1); }
       }
-      await sleep(100);
+      await waitForScrollQuiescence(frame, `cycle ${cycle} scroll settled before page release`);
       const before = await frame.evaluate(probe);
       assert(before.st < 160, `cycle ${cycle}: page requested away from the top: ${before.st}`);
       if (scenario === 'edge') assert.equal(before.st, 0, `cycle ${cycle}: the pane is not at its top edge`);
@@ -86,8 +113,8 @@ const offOf = (key) => {
       // 1. The page lands with no input: the reader's row stays put.
       await held.continue();
       held = null;
-      await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length > want, drawn, { timeout: 5000 });
-      await sleep(400);
+      await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length > want, drawn);
+      await waitForScrollQuiescence(frame, `cycle ${cycle} prepended page settled`);
       const settled = await frame.evaluate(probe);
       const kept = [];
       for (const s of before.seen) kept.push({ key: s.key, was: s.off, now: await frame.evaluate(offOf, s.key) });
@@ -101,7 +128,7 @@ const offOf = (key) => {
       // 2. The reader's momentum goes on across the new page: no chain of
       // pages, and the view only moves by what the wheel delivered.
       for (let i = 0; i < 30; i++) {
-        await page.mouse.wheel(0, -20); await sleep(16);
+        await page.mouse.wheel(0, -20); await nextFrames(frame, 1);
         const s = await frame.evaluate(probe);
         assert(s.st >= floor && s.n === drawn,`cycle ${cycle}: runaway after the page: ${JSON.stringify(s)}`);
       }
@@ -116,14 +143,21 @@ const offOf = (key) => {
     // 1440p pane, so opening it fetches no older page, or the pane loads
     // the older page at once (nearTop), never leaving a gap.
     const tall = await browser.newContext({ viewport: { width: 2560, height: 1440 }, serviceWorkers: 'block' });
+    applyDefaultTimeouts(tall);
     const tallPage = await tall.newPage();
+    applyDefaultTimeouts(tallPage);
     let loadFetches = 0;
     await tallPage.route(/\/history\?/, route => { loadFetches++; route.continue(); });
     await tallPage.goto(base + '/s/leadsess');
-    await tallPage.locator('iframe.sframe.on').waitFor({ timeout: 10000 });
+    await tallPage.locator('iframe.sframe.on').waitFor();
     const tallFrame = await (await tallPage.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await tallFrame.waitForSelector('#convo [data-entry]', { timeout: 10000 });
-    await sleep(800);
+    await tallFrame.waitForSelector('#convo [data-entry]');
+    await tallFrame.waitForFunction(() => {
+      const c = document.getElementById('convo');
+      return !!c && c.querySelectorAll('[data-entry]').length > 0;
+    });
+    await nextFrames(tallFrame, 2);
+    await waitForScrollQuiescence(tallFrame, 'tall frame initial conversation settled');
     const fill = await tallFrame.evaluate(() => {
       const c = document.getElementById('convo'), box = c.querySelector('.centries');
       return { n: c.querySelectorAll('.centries > [data-entry]:not([hidden])').length, trimmed: box && box.getAttribute('data-trimmed'), sh: c.scrollHeight, ch: c.clientHeight };

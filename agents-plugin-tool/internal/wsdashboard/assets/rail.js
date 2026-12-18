@@ -1173,6 +1173,9 @@
       if (body.permission_level === "full" && f.ack === true) body.permission_full_ack = true;
     } else if (f.mode) body.permission_mode = String(f.mode);
     if (f.dashboardControl === true) body.dashboard_control_access = true;
+    if (f.computerUseAccess === true) body.computer_use_access = true;
+    if (f.whiteboardSidecar === true && f.whiteboardFirst === true) body.whiteboard_sidecar = true;
+    if (Array.isArray(f.extChatAccess) && f.extChatAccess.length) body.ext_chat_access = f.extChatAccess.slice();
     if (typeof f.convHistoryAccess === "boolean") body.conv_history_access = f.convHistoryAccess;
     if (typeof f.whiteboardFirst === "boolean") body.whiteboard_first = f.whiteboardFirst;
     return body;

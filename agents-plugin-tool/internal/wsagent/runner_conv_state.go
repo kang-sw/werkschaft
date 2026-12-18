@@ -110,6 +110,9 @@ func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
 	st := closedState(c.rec)
+	if c.rec.Lead && c.rec.CompanionRole == "" {
+		st.WhiteboardOnlyRev = c.wbOnlyRev
+	}
 	if c.previousBoardMode != nil {
 		st.WhiteboardSidecar = *c.previousBoardMode
 	}

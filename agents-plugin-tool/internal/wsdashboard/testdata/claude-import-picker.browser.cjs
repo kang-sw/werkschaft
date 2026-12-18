@@ -381,7 +381,7 @@ async function runProductionE2E(browser) {
   await nsModal.locator('.ns-label-in').fill('이어받기 E2E');
   await nsModal.locator('.pmseg [data-level="workdir-write"]').click();
   await nsModal.locator('[data-iso-switch]').click();
-  await nsModal.locator('[data-conv-history-switch]').click();
+  await nsModal.locator('[data-surface="new"] [data-control="convHistory"]').click();
 
   // Click trigger button -> picker modal opens.
   await nsModal.locator('[data-testid="ns-claude-import-btn"]').click();

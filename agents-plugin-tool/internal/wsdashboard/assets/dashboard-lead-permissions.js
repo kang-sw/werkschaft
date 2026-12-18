@@ -194,7 +194,8 @@
   // levels. The request generation also rejects an older retry after a newer
   // read has started. A manual reload reserves its generation before POST
   // and waits for a complete GET. Partial lists can erase staged efforts.
-  function leadChoices(done, refresh, active, reload) {
+  // The rail observes fresh responses only, never the initially held list.
+  function leadChoices(done, refresh, active, observe, reload) {
     var held = !reload && !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
     // the final publication, and keep polling light on a slow provider.
@@ -211,6 +212,9 @@
         var pending = ok && v.pickers_pending;
         if (ok && !(reload && pending)) { v.wsEpoch = epoch; supChoices = v; }
         else if (!ok && supChoices) supChoices.wsEpoch = -1;
+        if (observe && epoch === permEpoch && (!active || active())) {
+          observe(ok ? v.harnesses : undefined);
+        }
         var retry = pending && (reload || refresh) && Date.now() < deadline;
         if (reload) {
           if (!retry) done(!!ok && !pending);
@@ -302,33 +306,33 @@
   function permBody(level) {
     return level === "auto" ? { permission_level: "workdir-write", approval_strategy: "native_auto" } : { permission_level: level };
   }
-  // dashboardControlSupported reports whether the current daemon epoch
-  // advertises per-session dashboard_control_access opt-in for harness:
-  // null while unknown (no choices of this epoch), boolean otherwise.
-  function dashboardControlSupported(harness) {
-    if (!supChoices || supChoices.error || supChoices.wsEpoch !== permEpoch) return null;
-    var h = supHarness(harness);
-    return !!(h && h.lead === true && h.dashboard_control === true);
+  function leadAccountEpoch() {
+    return typeof supChoicesGen === "number" ? supChoicesGen : 0;
   }
-  function dashboardControlPreflight(harness, done) {
-    var epoch = permEpoch;
+  // A native creation with opt-ins needs the same fresh harness as a
+  // common level. Never let a late answer replace a newer catalog.
+  function leadPreflight(harness, level, done, signal) {
+    var epoch = permEpoch, request = beginLeadChoices();
     tkFetch("/support/choices", undefined, function (status, v) {
-      if (status === 200 && v && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
-      else if (supChoices) supChoices.wsEpoch = -1;
+      if (signal && signal.aborted) return;
+      if (epoch !== permEpoch || !request.current()) {
+        done(false);
+        return;
+      }
+      if (status !== 200 || !v || v.error || !Array.isArray(v.harnesses)) {
+        if (supChoices) supChoices.wsEpoch = -1;
+        done(false);
+        return;
+      }
+      v.wsEpoch = epoch;
+      supChoices = v;
       var h = supHarness(harness);
-      done(!!h && h.lead === true && h.available === true && h.dashboard_control === true);
-    });
+      done(!!h && h.lead === true && h.available === true &&
+        (!level || (permLevels(harness) || []).indexOf(level) >= 0), h);
+    }, false, signal);
   }
-  // permPreflight re-reads the choices and answers whether the daemon that
-  // answers now offers level on an available lead-capable harness.
   function permPreflight(harness, level, done) {
-    var epoch = permEpoch;
-    tkFetch("/support/choices", undefined, function (status, v) {
-      if (status === 200 && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
-      else if (supChoices) supChoices.wsEpoch = -1;
-      var h = supHarness(harness);
-      done(!!h && h.lead === true && h.available === true && (permLevels(harness) || []).indexOf(level) >= 0);
-    });
+    leadPreflight(harness, level, function (ok) { done(!!level && ok); });
   }
   // permRefused reports a selection route the daemon does not have: an
   // older daemon answers 404 or 405 before any creation or change.
@@ -460,12 +464,14 @@
   // popover redraws, reading the choices again once the stream is back.
   function permStreamSync(on) {
     if (!on) permEpoch++;
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(on);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (sp) sp.permSync(on);
   }
   // permAccountChanged marks or clears cached choices on account/binary changes
   // and immediately re-fetches /support/choices for any open popover.
   function permAccountChanged() {
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(true);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     // An open session form can queue its own recheck behind the initial load.
     if (!sp || cancelLeadReload) beginLeadChoices();

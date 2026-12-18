@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const { makeEnv } = require('./new-session-fixture.cjs');
+const settle = () => new Promise(r => setImmediate(r));
 
 test('without the model picker New Session launches a custom ID with native mode and effort', () => {
   let posted;
@@ -56,7 +57,7 @@ test('new session saves only successful starts and restores available per-harnes
   env.typeModel('opus'); env.pickMode('plan'); env.pickEffort('high');
   click(start); reply(500, {}, 'error'); assert.equal(writes, 0);
   click(start); reply(201, { id: '1' }); assert.equal(writes, 1);
-  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true });
+  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false });
   p.open('root', 'name', btn);
   assert.equal(modelInput.value, 'opus');
   assert.equal(env.checkedMode(), 'plan');
@@ -91,7 +92,7 @@ test('new session saves only successful starts and restores available per-harnes
 function labelEnv() {
   const log = [], labelCalls = [], storage = [];
   let reply, pending, posted;
-  const hs = [{ harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] }];
+  const hs = [{ harness: 'claude', lead: true, available: true, approval_capabilities: {}, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] }];
   const env = makeEnv({
     wsT: s => s,
     localStorage: { getItem: () => null, setItem(k, v) { storage.push(v); } },
@@ -101,14 +102,20 @@ function labelEnv() {
   const { c, p, btn } = env;
   c.go = href => log.push(['go', href]);
   c.setTimeout = setTimeout; c.clearTimeout = clearTimeout;
-  c.fetch = (url, opt) => new Promise(resolve => {
-    labelCalls.push({ url, opt, resolve });
-    log.push(['label', url, JSON.parse(opt.body).label]);
-  });
+  c.fetch = (url, opt) => {
+    if (String(url) === '/api/ext/chat/plugins') return Promise.resolve({ ok: true, json: async () => ({ plugins: [] }) });
+    return new Promise(resolve => {
+      labelCalls.push({ url, opt, resolve });
+      log.push(['label', url, JSON.parse(opt.body).label]);
+    });
+  };
+  const answerOpen = () => { const cb = pending; pending = null; cb(200, { harnesses: hs }); };
+  const answerPreflight = () => { const cb = pending; pending = null; if (cb) cb(200, { harnesses: hs }); };
   p.open('root', 'name', btn);
-  pending(200, { harnesses: hs });
+  answerOpen();
   const input = env.find(p.el, e => e.attrs['data-session-label']);
-  return { ...env, log, labelCalls, storage, input, posted: () => posted, reply: (...a) => reply(...a), open: () => { p.open('root', 'name', btn); pending(200, { harnesses: hs }); } };
+  return { ...env, log, labelCalls, storage, input, posted: () => posted, reply: (...a) => reply(...a), answerPreflight,
+    open: () => { p.open('root', 'name', btn); answerOpen(); } };
 }
 
 test('the session label field sits directly after Start inside the CTA wrapper and is not a combobox or knob', () => {
@@ -130,6 +137,7 @@ test('a typed label is included atomically in creation and never remembered', ()
  const env = labelEnv();
  env.input.value = '  my 라벨  ';
  env.start.events.click();
+ env.answerPreflight();
  assert.equal(env.posted().label, 'my 라벨');
  env.reply(201, {id: 'abc/1'});
  assert.deepEqual(env.log, [['post', '/agents/leads'], ['go', '/s/abc%2F1']]);
@@ -144,6 +152,7 @@ test('an empty or whitespace label sends no label request', () => {
     const env = labelEnv();
     env.input.value = text;
     env.start.events.click();
+    env.answerPreflight();
     env.reply(201, { id: 'x1' });
     assert.deepEqual(env.log, [['post', '/agents/leads'], ['go', '/s/x1']]);
     assert.equal(env.labelCalls.length, 0);
@@ -159,6 +168,7 @@ test('Enter in the label field starts like the button, and is ignored while busy
   key({ key: 'a' });
   assert.deepEqual(env.log, []);
   key();
+  env.answerPreflight();
   assert.deepEqual(env.log, [['post', '/agents/leads']]);
   assert.equal(prevented, 1);
   key();
@@ -663,7 +673,7 @@ for (const field of ['model', 'effort']) {
 test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id> before navigation', () => {
   const store = new Map(), log = [];
   let pending, reply;
-  const hs = [{ harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] }];
+  const hs = [{ harness: 'claude', lead: true, available: true, approval_capabilities: {}, whiteboard_sidecar: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] }];
   const env = makeEnv({
     wsT: s => s,
     localStorage: {
@@ -674,22 +684,24 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
     railPost(path, body, cb) { log.push(['post', path, body]); reply = cb; }
   });
   env.c.go = href => log.push(['go', href]);
-  const wbSw = env.find(env.p.el, e => e.attrs['data-wb-only-switch']);
-  const convSw = env.find(env.p.el, e => e.attrs['data-conv-history-switch']);
-  assert.ok(wbSw && convSw, 'both footer opt-in switches exist');
-  assert.equal(wbSw.attrs['aria-checked'], 'true');
-  assert.equal(convSw.attrs['aria-checked'], 'false');
+  const row = key => env.panelRow(key);
+  const answer = () => { const cb = pending; pending = null; cb(200, { harnesses: hs }); };
 
   env.p.open('root', 'name', env.btn);
-  pending(200, { harnesses: hs });
-  assert.equal(wbSw.attrs['aria-checked'], 'true', 'fresh localStorage starts whiteboardOnly ON');
-  wbSw.events.click();
-  convSw.events.click();
-  assert.equal(wbSw.attrs['aria-checked'], 'false');
-  assert.equal(convSw.attrs['aria-checked'], 'true');
+  answer();
+  assert.ok(row('whiteboardOnly') && row('convHistory'), 'both panel opt-in switches exist');
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'true');
+  assert.equal(row('convHistory').attrs['aria-checked'], 'false');
+
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'true', 'fresh localStorage starts whiteboardOnly ON');
+  row('whiteboardOnly').events.click({ target: row('whiteboardOnly') });
+  row('convHistory').events.click({ target: row('convHistory') });
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'false');
+  assert.equal(row('convHistory').attrs['aria-checked'], 'true');
 
   // Failed start writes neither storage key.
   env.start.events.click({ target: env.start });
+  answer();
   assert.equal(log[0][2].convHistoryAccess, true);
   assert.equal(log[0][2].whiteboardFirst, false);
   reply(500, {}, 'fail');
@@ -698,6 +710,7 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
   // Successful 201 with wbOnly=false saves explicit whiteboardOnly=false and does not seed whiteboardFirst.<id>.
   log.length = 0;
   env.start.events.click({ target: env.start });
+  answer();
   assert.equal(log[0][2].whiteboardFirst, false);
   reply(201, { id: 'sess9' });
   assert.equal(store.has('ws.dashboard.whiteboardFirst.sess9'), false);
@@ -705,13 +718,13 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
 
   // Reopening restores whiteboardOnly=false while convHistory resets to false (never remembered).
   env.p.open('root', 'name', env.btn);
-  pending(200, { harnesses: hs });
-  assert.equal(wbSw.attrs['aria-checked'], 'false', 'whiteboardOnly=false restores from ws.dashboard.newSession');
-  assert.equal(convSw.attrs['aria-checked'], 'false', 'convHistory resets to false on reopen');
+  answer();
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'false', 'whiteboardOnly=false restores from ws.dashboard.newSession');
+  assert.equal(row('convHistory').attrs['aria-checked'], 'false', 'convHistory resets to false on reopen');
 
   // Turning whiteboardOnly back ON seeds whiteboardFirst.<id>="1" before go() and saves whiteboardOnly=true.
-  wbSw.events.click();
-  assert.equal(wbSw.attrs['aria-checked'], 'true');
+  row('whiteboardOnly').events.click({ target: row('whiteboardOnly') });
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'true');
   log.length = 0;
   env.start.events.click({ target: env.start });
   assert.equal(log[0][2].whiteboardFirst, true);
@@ -728,6 +741,7 @@ test('creating a session never triggers post-navigation auto-rename (with label 
   const blankEnv = labelEnv();
   blankEnv.input.value = '   ';
   blankEnv.start.events.click({ target: blankEnv.start });
+  blankEnv.answerPreflight();
   blankEnv.reply(201, { id: 'blank-sess' });
   assert.deepEqual(blankEnv.log, [['post', '/agents/leads'], ['go', '/s/blank-sess']]);
   assert.deepEqual(blankEnv.sessionWrites, []);
@@ -736,6 +750,7 @@ test('creating a session never triggers post-navigation auto-rename (with label 
   const labeledEnv = labelEnv();
   labeledEnv.input.value = '초기 라벨';
   labeledEnv.start.events.click({ target: labeledEnv.start });
+  labeledEnv.answerPreflight();
   labeledEnv.reply(201, { id: 'labeled-sess' });
   await new Promise(r => setImmediate(r));
   assert.deepEqual(labeledEnv.log, [['post', '/agents/leads'], ['go', '/s/labeled-sess']]);
@@ -805,11 +820,11 @@ test('claude import bottom-right trigger dispatches exact launch spec for normal
   // Configure tier, label, isolation, and opt-in flags for a normal (workdir-write) import on codex.
   const labelIn = find(p.el, e => e.attrs['data-session-label']);
   const isoSw = find(p.el, e => e.attrs['data-iso-switch']);
-  const convSw = find(p.el, e => e.attrs['data-conv-history-switch']);
+  const convSw = env.panelRow('convHistory');
   env.pickTier('deep');
   p.level = 'workdir-write';
   isoSw.events.click();
-  convSw.events.click();
+  convSw.events.click({ target: convSw });
   labelIn.value = '  Carried context  ';
 
   importBtn.events.click();
@@ -872,4 +887,248 @@ test('claude import bottom-right trigger dispatches exact launch spec for normal
   assert.equal(docEvents[0].detail.launch.permission_full_ack, true);
   assert.equal(docEvents[0].detail.launch.approval_strategy, '');
   assert.equal(docEvents[0].detail.launch.permission_mode, '');
+});
+
+test('new session resets high-impact grants, persists modes, discovers plugins, and sends supported grants after preflight', async () => {
+  const pending = [], posts = [], store = new Map();
+  const hs = [{
+    harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true
+  }];
+  const plugins = [{ plugin_id: 'plug-a', display_name: 'Plug A', status: 'ready' }];
+  const env = makeEnv({
+    supChoices: { harnesses: hs, tiers: [] },
+    plugins,
+    localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  const click = k => { const r = row(k); assert.ok(r, 'panel row ' + k); r.events.click({ target: r }); };
+  store.set('ws.dashboard.newSession', JSON.stringify({
+    harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true,
+    dashboardControl: true, convHistory: true, computerUse: true, extChat: ['plug-a']
+  }));
+  env.p.open('root', 'name', env.btn);
+  assert.equal(pending.length, 1);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 1, 'discovers plugins on open');
+  assert.equal(row('whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'mode preferences restore');
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+    assert.equal(row(key).getAttribute('aria-checked'), 'false', key + ' resets OFF on open');
+  }
+  click('dashboardControl'); click('convHistory'); click('computerUse');
+  assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
+  assert.equal(row('convHistory').getAttribute('aria-checked'), 'true');
+  assert.equal(row('computerUse').getAttribute('aria-checked'), 'true');
+  click('extChat');
+  const plugin = env.controlsHost.querySelector('[data-plugin-id="plug-a"]');
+  assert.ok(plugin, 'plugin row appears');
+  plugin.dispatchEvent({ type: 'click', bubbles: true });
+  assert.equal(plugin.getAttribute('aria-checked'), 'true');
+  env.start.events.click({ target: env.start });
+  await settle();
+  assert.equal(posts.length, 0, 'native grants wait for fresh support');
+  assert.equal(pending.length, 1);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/agents/leads');
+  const body = posts[0].body;
+  assert.equal(body.dashboardControl, true);
+  assert.equal(body.computerUseAccess, true);
+  assert.equal(body.whiteboardSidecar, true);
+  assert.equal(body.convHistoryAccess, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), ['plug-a']);
+  assert.equal(body.whiteboardFirst, true);
+  posts[0].cb(201, { id: 'sess-grants' }, '');
+  const saved = JSON.parse(store.get('ws.dashboard.newSession'));
+  assert.equal(saved.whiteboardOnly, true);
+  assert.equal(saved.whiteboardSidecar, true);
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'extChat']) {
+    assert.equal(key in saved, false, key + ' is never persisted');
+  }
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(row('whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
+  assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
+  assert.equal(row('convHistory').getAttribute('aria-checked'), 'false');
+  assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
+  click('extChat');
+  assert.equal(env.controlsHost.querySelector('[data-plugin-id="plug-a"]').getAttribute('aria-checked'), 'false', 'chat grants reset on reopen');
+  assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 3, 'discovery repeats per open and before an extChat preflight');
+});
+
+test('new session refuses unsupported grants and keeps the plain request fast', async () => {
+  const pending = [], posts = [];
+  const hs = [{
+    harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    approval_capabilities: {}, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false
+  }];
+  const env = makeEnv({
+    supChoices: { harnesses: hs, tiers: [] },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(row('dashboardControl').disabled, true);
+  assert.equal(row('computerUse').disabled, true);
+  assert.equal(row('whiteboardSidecar').disabled, true);
+  for (const key of ['dashboardControl', 'computerUse', 'whiteboardSidecar']) {
+    const r = row(key);
+    r.events.click({ target: r });
+    assert.equal(r.getAttribute('aria-checked'), 'false', key + ' refuses unsupported enable');
+  }
+  env.start.events.click({ target: env.start });
+  assert.equal(pending.length, 0, 'plain creation skips the support preflight');
+  assert.equal(posts.length, 1);
+  const body = posts[0].body;
+  assert.equal(body.convHistoryAccess, false);
+  assert.equal(body.whiteboardFirst, true);
+  assert.equal(body.dashboardControl, false);
+  assert.equal(body.computerUseAccess, false);
+  assert.equal(body.whiteboardSidecar, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), []);
+});
+
+test('new session capability loss during confirmation clears grants and refuses without posting', async () => {
+  const pending = [], posts = [];
+  const supported = {
+    harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true
+  };
+  const lost = { ...supported, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false };
+  const env = makeEnv({
+    supChoices: { harnesses: [supported], tiers: [] },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  const click = k => { const r = row(k); r.events.click({ target: r }); };
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [supported], tiers: [] });
+  await settle();
+  click('dashboardControl'); click('whiteboardSidecar'); click('computerUse');
+  assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
+  assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
+  env.start.events.click({ target: env.start });
+  assert.equal(posts.length, 0);
+  assert.equal(pending.length, 1);
+  pending.shift()(200, { harnesses: [lost], tiers: [] });
+  assert.equal(posts.length, 0, 'lost support never posts a downgraded launch');
+  assert.equal(env.p.busy, false);
+  assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.changed/);
+  assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
+  assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
+  assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
+  assert.equal(row('dashboardControl').disabled, true);
+});
+
+test('new session chat selection rediscovers plugins before the support preflight', async () => {
+  const pending = [], posts = [];
+  const hs = [{ harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'], approval_capabilities: {} }];
+  const response = data => ({ ok: true, status: 200, async json() { return data; }, async text() { return JSON.stringify(data); } });
+  let pluginFetches = 0, releaseSecond;
+  const fetchImpl = url => {
+    if (String(url) === '/api/ext/chat/plugins') {
+      pluginFetches++;
+      if (pluginFetches === 1) return Promise.resolve(response({ plugins: [{ plugin_id: 'plug-a' }] }));
+      return new Promise(resolve => { releaseSecond = () => resolve(response({ plugins: [{ plugin_id: 'plug-a' }] })); });
+    }
+    return Promise.resolve(response({}));
+  };
+  const env = makeEnv({
+    supChoices: { harnesses: hs, tiers: [] },
+    fetch: fetchImpl,
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(pluginFetches, 1);
+  const ext = row('extChat'); ext.events.click({ target: ext });
+  const plugin = env.controlsHost.querySelector('[data-plugin-id="plug-a"]');
+  plugin.dispatchEvent({ type: 'click', bubbles: true });
+  env.start.events.click({ target: env.start });
+  assert.equal(pluginFetches, 2, 'launch rediscovers plugins for the selected chat grant');
+  assert.equal(pending.length, 0, 'preflight waits for fresh plugin discovery');
+  assert.equal(posts.length, 0);
+  releaseSecond();
+  await settle();
+  assert.equal(pending.length, 1, 'preflight runs after discovery');
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(posts[0].body.extChatAccess)), ['plug-a']);
+});
+
+test('new session labels and bundle provenance require fresh modern metadata and refuse stale responses', async () => {
+  const pending = [], posts = [];
+  const legacy = { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] };
+  const modern = { ...legacy, approval_capabilities: {} };
+  const tiers = [{ name: 'tier-a', bundle: 'bundle-a', tier_bundle_tier: 'small', harness: 'claude', model: 'opus', effort: 'high' }];
+  const env = makeEnv({
+    supChoices: { harnesses: [legacy], tiers: [] },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const labelIn = env.find(env.p.el, e => e.attrs['data-session-label']);
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [legacy], tiers: [] });
+  await settle();
+  labelIn.value = 'Carry';
+  env.start.events.click({ target: env.start });
+  assert.equal(posts.length, 0);
+  assert.equal(pending.length, 1);
+  pending.shift()(200, { harnesses: [legacy], tiers: [] });
+  assert.equal(posts.length, 0, 'v0.55.0-style metadata refuses label without bundle evidence');
+  assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.label_unsupported/);
+
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [modern], tiers: [] });
+  await settle();
+  labelIn.value = 'Carry';
+  env.start.events.click({ target: env.start });
+  pending.shift()(200, { harnesses: [modern], tiers: [] });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.label, 'Carry');
+  posts[0].cb(201, { id: 'sess-label' }, '');
+
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [legacy], tiers });
+  await settle();
+  env.pickTier('tier-a');
+  labelIn.value = 'Carry';
+  env.start.events.click({ target: env.start });
+  pending.shift()(200, { harnesses: [legacy], tiers });
+  assert.equal(posts.length, 2, 'offered bundle metadata authorizes label');
+  assert.equal(posts[1].body.label, 'Carry');
+  assert.equal(posts[1].body.tier_bundle, 'bundle-a');
+  assert.equal(posts[1].body.tier_bundle_tier, 'small');
+  posts[1].cb(201, { id: 'sess-tier' }, '');
+
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [modern], tiers });
+  await settle();
+  env.pickTier('tier-a');
+  env.start.events.click({ target: env.start });
+  pending.shift()(200, { harnesses: [modern], tiers: [{ name: 'tier-a', bundle: 'bundle-a' }] });
+  assert.equal(posts.length, 2, 'pre-v0.55.9 response rejects tier_bundle_tier');
+  assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.changed/);
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: [modern], tiers });
+  await settle();
+  env.pickTier('tier-a');
+  env.start.events.click({ target: env.start });
+  pending.shift()(200, { harnesses: [modern], tiers });
+  assert.equal(posts.length, 3);
+  assert.equal(posts[2].body.tier_bundle, 'bundle-a');
+  assert.equal(posts[2].body.tier_bundle_tier, 'small');
 });

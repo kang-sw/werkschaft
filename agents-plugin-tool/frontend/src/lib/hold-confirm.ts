@@ -15,6 +15,7 @@ export interface HoldController {
 interface HoldConfirm {
   attach(el: HTMLElement, options: HoldOptions & {
     canStart?(el: HTMLElement): boolean;
+    shouldHold?(el: HTMLElement): boolean;
     onConfirm(el: HTMLElement, held: boolean): void;
   }): HoldController;
 }

@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, shots] = process.argv.slice(2);
 
 const LEVELS = ['read-only', 'workdir-write', 'full'];
@@ -17,6 +18,7 @@ const CHOICES = {
   harnesses: [
     {
       harness: 'claude', lead: true, available: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
       models: [{ id: 'claude-opus-4-7' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }],
       efforts: ['low', 'medium', 'high', 'max'],
       permission_modes: ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
@@ -24,6 +26,7 @@ const CHOICES = {
     },
     {
       harness: 'codex', lead: true, available: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
       models: [{ id: 'gpt-5.4' }, { id: 'gpt-5.4-mini' }],
       efforts: ['low', 'medium', 'high', 'xhigh'],
       permission_modes: ['read-only', 'workspace-write', 'danger-full-access'],
@@ -31,6 +34,7 @@ const CHOICES = {
     },
     {
       harness: 'agy', lead: true, available: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
       models: [{ id: 'gemini-3-pro' }],
       efforts: ['low', 'high'],
       permission_modes: ['auto'],
@@ -38,6 +42,7 @@ const CHOICES = {
     },
     {
       harness: 'werk', lead: true, available: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
       model_providers: ['openrouter', 'openai'],
       models: [{ id: 'vendor/fast', provider: 'openrouter' }, { id: 'gpt-5.4', provider: 'openai', display_name: 'GPT-5.4' }],
       efforts: [],
@@ -56,6 +61,218 @@ const CHOICES = {
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
 
+async function runUnifiedControlsFlow(browser, base) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 }, colorScheme: 'dark', locale: 'ko-KR', serviceWorkers: 'block'
+  });
+  await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  const choices = JSON.parse(JSON.stringify(CHOICES));
+  const posts = [], labels = [], seq = [];
+  let createdId = 'freshsess';
+  await context.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
+    if (url.pathname === '/support/choices') return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }, { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }] } });
+    if (url.pathname.startsWith('/agents/leads')) {
+      posts.push({ path: url.pathname, body: req.postDataJSON() });
+      seq.push('lead');
+      return route.fulfill({ status: 201, json: { id: createdId } });
+    }
+    if (url.pathname === '/s/' + createdId + '/label') {
+      labels.push(req.postDataJSON());
+      return route.fulfill({ json: { label: req.postDataJSON().label } });
+    }
+    if (url.pathname === '/s/' + createdId) {
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>fresh session</title>' });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  applyDefaultTimeouts(page);
+  const errors = [];
+  page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+  await page.goto(base + '/');
+  await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
+
+  async function openModal() {
+    if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+      await page.locator('#railbtn').click();
+      await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+    }
+    await page.locator('#rail .rnew').first().click();
+    const modal = page.locator('.rpop.ns-modal:not([hidden])');
+    await modal.waitFor();
+    await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
+    await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
+    await modal.locator('[data-surface="new"] [data-control="convHistory"]:not([disabled])').waitFor();
+    return modal;
+  }
+  async function waitChecked(key, value) {
+    await page.waitForFunction(({ key, value }) => {
+      const el = document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]');
+      return !!el && el.getAttribute('aria-checked') === String(value);
+    }, { key, value });
+  }
+  async function selectGrants(modal) {
+    const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
+    if ((await wb.getAttribute('aria-checked')) !== 'true') await wb.click();
+    await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').click();
+    await modal.locator('[data-surface="new"] [data-control="extChat"]').click();
+    await modal.locator('[data-surface="new"] [data-plugin-id="mock-chat"]').click();
+    await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
+    await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
+    await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
+  }
+
+  let modal = await openModal();
+  assert.equal(await modal.locator('[data-surface="new"]').getAttribute('role'), 'group');
+  assert.match(await modal.locator('[data-surface="new"] .d-sc-heading-text').textContent(), /세션 컨트롤 콘솔/);
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="userInputRouter"], [data-surface="new"] [data-control="user_input_router"]').count(), 0);
+  const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
+  assert.equal(await wb.getAttribute('aria-checked'), 'true', 'draft starts with whiteboard-only ON');
+  await wb.click();
+  assert.equal(await wb.getAttribute('aria-checked'), 'false', 'draft toggle is instant');
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false, 'sidecar hidden when whiteboard-only OFF');
+  await wb.click();
+  assert.equal(await wb.getAttribute('aria-checked'), 'true');
+  await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').click();
+  await waitChecked('whiteboardSidecar', true);
+  await modal.locator('[data-surface="new"] [data-control="extChat"]').click();
+  await modal.locator('[data-surface="new"] [data-plugin-id="mock-chat"]').waitFor({ state: 'visible' });
+  await modal.locator('[data-surface="new"] [data-plugin-id="mock-chat"]').click();
+  await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
+  await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
+  await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '4 / 5');
+  assert.equal(posts.length, 0, 'draft edits never POST');
+
+  // Capability loss during launch reports the change and sends no creation.
+  choices.harnesses[0].computer_use_access = false;
+  await modal.locator('.ns-cta.go').click();
+  const err = modal.locator('.spnote.err:not([hidden])');
+  await err.waitFor();
+  assert.match(await err.textContent(), /세션 옵션이 변경되었거나 확인할 수 없습니다/);
+  assert.equal(posts.length, 0, 'capability loss never posts');
+  assert.equal(await modal.isVisible(), true);
+
+  // Restore support, dispose the failed draft, and start from a fresh modal.
+  choices.harnesses[0].computer_use_access = true;
+  await modal.locator('.ns-x').click();
+  await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
+  assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0, 'closing disposes draft controls');
+  modal = await openModal();
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+    assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets OFF on fresh draft');
+  }
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
+  await selectGrants(modal);
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '4 / 5');
+  await modal.locator('.pmseg [data-level="workdir-write"]').click();
+  await modal.locator('.ns-label-in').fill('fresh');
+  const freshNav = page.waitForResponse(r => new URL(r.url()).pathname === '/s/freshsess');
+  await modal.locator('.ns-cta.go').click();
+  assert.equal((await freshNav).status(), 200);
+  await page.waitForURL('**/s/freshsess');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/agents/leads/permission');
+  const body = posts[0].body;
+  assert.equal(body.whiteboard_first, true);
+  assert.equal(body.whiteboard_sidecar, true);
+  assert.equal(body.dashboard_control_access, true);
+  assert.equal(body.conv_history_access, true);
+  assert.equal(body.computer_use_access, true);
+  assert.deepEqual(body.ext_chat_access, ['mock-chat']);
+  assert.equal(body.permission_level, 'workdir-write');
+  assert.equal('hiring' in body, false, 'hiring is never sent on creation');
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}'));
+  assert.equal(stored.whiteboardOnly, true);
+  assert.equal(stored.whiteboardSidecar, true);
+  assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
+
+  // Modes persist across reopen; high-impact permissions always reset OFF.
+  await page.goto(base + '/');
+  await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
+  modal = await openModal();
+  await waitChecked('whiteboardOnly', true);
+  await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
+  await waitChecked('whiteboardSidecar', true);
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+    assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets after creation');
+  }
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
+  await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').click();
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false);
+  await modal.locator('.ns-x').click();
+  await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
+  assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0);
+  assert.deepEqual(errors, [], 'unified controls page errors');
+  await context.close();
+
+  // Unsupported create-time flags are disabled and omitted from the wire body.
+  const context2 = await browser.newContext({
+    viewport: { width: 1280, height: 900 }, colorScheme: 'dark', locale: 'ko-KR', serviceWorkers: 'block'
+  });
+  await context2.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  const choices2 = JSON.parse(JSON.stringify(CHOICES));
+  for (const h of choices2.harnesses) {
+    h.whiteboard_sidecar = false;
+    h.dashboard_control = false;
+    h.computer_use_access = false;
+  }
+  const posts2 = [];
+  await context2.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
+    if (url.pathname === '/support/choices') return route.fulfill({ json: choices2, headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [] } });
+    if (url.pathname.startsWith('/agents/leads')) {
+      posts2.push({ path: url.pathname, body: req.postDataJSON() });
+      return route.fulfill({ status: 201, json: { id: 'plainsess' } });
+    }
+    if (url.pathname === '/s/plainsess/label') return route.fulfill({ json: { label: req.postDataJSON().label } });
+    if (url.pathname === '/s/plainsess') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>plain session</title>' });
+    return route.continue();
+  });
+  const page2 = await context2.newPage();
+  applyDefaultTimeouts(page2);
+  const errors2 = [];
+  page2.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors2.push(e.stack || e.message); });
+  await page2.goto(base + '/');
+  await page2.locator('#rail .rnew').first().waitFor({ state: 'attached' });
+  if (await page2.locator('#railbtn').isVisible() && !await page2.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+    await page2.locator('#railbtn').click();
+    await page2.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+  }
+  await page2.locator('#rail .rnew').first().click();
+  const modal2 = page2.locator('.rpop.ns-modal:not([hidden])');
+  await modal2.waitFor();
+  await modal2.locator('[data-harness="claude"]:not([disabled])').waitFor();
+  for (const key of ['dashboardControl', 'computerUse']) {
+    await modal2.locator('[data-surface="new"] [data-control="' + key + '"]').waitFor({ state: 'visible' });
+    await page2.waitForFunction(key => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]')?.disabled === true, key);
+  }
+  await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="whiteboardSidecar"]')?.disabled === true);
+  await modal2.locator('[data-surface="new"] [data-control="convHistory"]').click();
+  const plainNav = page2.waitForResponse(r => new URL(r.url()).pathname === '/s/plainsess');
+  await modal2.locator('.ns-cta.go').click();
+  assert.equal((await plainNav).status(), 200);
+  await page2.waitForURL('**/s/plainsess');
+  assert.equal(posts2.length, 1);
+  const plain = posts2[0].body;
+  assert.equal(plain.whiteboard_first, true);
+  assert.equal(plain.conv_history_access, true);
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'dashboard_control_access', 'ext_chat_access', 'hiring']) {
+    assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
+  }
+  assert.deepEqual(errors2, [], 'unsupported flags page errors');
+  await context2.close();
+}
+
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
@@ -70,6 +287,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           const req = route.request(), url = new URL(req.url());
           if (url.origin !== base) return route.abort();
           if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
+          if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }, { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }] } });
           if (url.pathname === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
           if (url.pathname.startsWith('/agents/leads')) {
             posts.push({ path: url.pathname, body: req.postDataJSON() });
@@ -92,17 +310,18 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         const errors = [];
         page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
         await page.goto(base + '/');
-        await page.waitForTimeout(250);
+        await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
 
         async function openModal() {
           if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
             await page.locator('#railbtn').click();
-            await page.waitForTimeout(200);
+            await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
           }
           await page.locator('#rail .rnew').first().click();
           const modal = page.locator('.rpop.ns-modal:not([hidden])');
           await modal.waitFor();
-          await page.waitForTimeout(200);
+          await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
+          await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
           return modal;
         }
 
@@ -253,18 +472,23 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
 
           // Plugin isolation, whiteboard-only (default ON), and conv-history switches
           const iso = modal.locator('[data-iso-switch]');
-          const wb = modal.locator('[data-wb-only-switch]');
-          const conv = modal.locator('[data-conv-history-switch]');
+          const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
+          const conv = modal.locator('[data-surface="new"] [data-control="convHistory"]');
+          const hiringRow = modal.locator('[data-surface="new"] [data-control="hiring"]');
           assert.equal(await iso.getAttribute('aria-checked'), 'false');
           assert.equal(await wb.getAttribute('aria-checked'), 'true');
           assert.equal(await conv.getAttribute('aria-checked'), 'false');
+          assert.equal(await hiringRow.getAttribute('aria-checked'), 'false');
+          assert.equal(await hiringRow.isDisabled(), true, 'hiring is post-creation only');
+          assert.match(await hiringRow.locator('.d-sc-hint').textContent(), /세션 생성 후 사용할 수 있습니다/);
+          assert.equal(await modal.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0);
           await iso.click();
           await wb.click();
           await conv.click();
           assert.equal(await iso.getAttribute('aria-checked'), 'true');
           assert.equal(await wb.getAttribute('aria-checked'), 'false');
           assert.equal(await conv.getAttribute('aria-checked'), 'true');
-          await page.waitForTimeout(180);
+          await modal.locator('[data-surface="new"]').screenshot({ path: out(`ns-console-${theme}-${width}.png`) });
           await page.screenshot({ path: out(`ns-toggles-${theme}-${width}.png`) });
 
           // Dismiss via x button, reopen, dismiss via backdrop scrim click
@@ -299,13 +523,13 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
             await page.screenshot({ path: out(`ns-label-filled-${theme}-${width}.png`) });
           } else await lin.fill('  스모크 라벨  ');
           // wbOnly starts ON by default; enable conv-history to verify both payloads & whiteboardFirst seeding
-          assert.equal(await m.locator('[data-wb-only-switch]').getAttribute('aria-checked'), 'true', `${theme}/${width}: whiteboardOnly starts ON`);
-          await m.locator('[data-conv-history-switch]').click();
+          assert.equal(await m.locator('[data-surface="new"] [data-control="whiteboardOnly"]').getAttribute('aria-checked'), 'true', `${theme}/${width}: whiteboardOnly starts ON`);
+          await m.locator('[data-surface="new"] [data-control="convHistory"]').click();
           leadCreated = true;
           seq.length = 0; labels.length = 0;
           await lin.focus();
-          await Promise.all([page.waitForURL('**/s/newsess'), page.keyboard.press('Enter')]);
-          for (let i = 0; i < 40 && !seq.includes('nav'); i++) await page.waitForTimeout(50);
+          const newNav = page.waitForResponse(r => new URL(r.url()).pathname === '/s/newsess');
+          await Promise.all([page.waitForURL('**/s/newsess'), page.keyboard.press('Enter'), newNav]);
           assert.deepEqual(seq, ['lead', 'nav'], `${theme}/${width}: create, then label, then navigation`);
           assert.equal(posts.at(-1).body.label, '스모크 라벨', `${theme}/${width}: trimmed label payload`);
           assert.equal(posts.at(-1).path, '/agents/leads');
@@ -323,6 +547,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         await context.close();
       }
     }
+    await runUnifiedControlsFlow(browser, base);
     console.log('new-session modal browser QA passed');
   } finally {
     await browser.close();

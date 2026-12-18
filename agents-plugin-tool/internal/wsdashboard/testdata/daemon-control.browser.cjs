@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const [base, ctrl] = process.argv.slice(2);
 
 async function ctrlJSON(path, body) {
@@ -15,19 +16,8 @@ async function ctrlJSON(path, body) {
   return res.json();
 }
 
-async function waitFor(label, fn, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = null;
-  while (Date.now() < deadline) {
-    try {
-      const val = await fn();
-      if (val) return val;
-    } catch (e) {
-      lastErr = e;
-    }
-    await new Promise(r => setTimeout(r, 80));
-  }
-  throw new Error(`timed out waiting for ${label}` + (lastErr ? `: ${lastErr.message}` : ''));
+function waitFor(label, fn) {
+  return waitUntil(label, fn);
 }
 
 const CHOICES_WITH_DC = {
@@ -114,8 +104,11 @@ const CHOICES_WITH_DC = {
 
     // --- Part 1: Multi-tab registration, focused-only banner, non-overlap with
     // data-openai-consent, anti-self-approval, and trusted Approve/Deny/Dismiss.
+    applyDefaultTimeouts(context);
     const page1 = await context.newPage();
     const page2 = await context.newPage();
+    applyDefaultTimeouts(page1);
+    applyDefaultTimeouts(page2);
     for (const [idx, p] of [[1, page1], [2, page2]]) {
       p.on('pageerror', e => {
         if (!/serviceWorker/.test(e.message)) {
@@ -131,7 +124,7 @@ const CHOICES_WITH_DC = {
     await page1.goto(base + '/s/livesession');
     await page1.frameLocator('.sframe.on').locator('#grid').waitFor();
     try {
-      await page1.locator('[data-openai-consent]:not([hidden])').waitFor({ timeout: 5000 });
+      await page1.locator('[data-openai-consent]:not([hidden])').waitFor();
     } catch (e) {
       const diag = await page1.evaluate(() => ({
         shell: document.documentElement.hasAttribute('data-shell'),
@@ -154,8 +147,20 @@ const CHOICES_WITH_DC = {
     assert.ok(tab1 && tab2 && tab1 !== tab2, `expected distinct tab IDs, got ${tab1} / ${tab2}`);
 
     // Make page2 the most recently focused visible tab.
+    await waitFor('both local shell tabs registered before focus switch', async () => {
+      const { tabs } = await ctrlJSON('/ctrl/tabs');
+      const t1 = tabs.find(t => t.tab_id === tab1);
+      const t2 = tabs.find(t => t.tab_id === tab2);
+      return !!(t1 && t2);
+    });
+    const tabsBeforeBlur = await ctrlJSON('/ctrl/tabs');
+    const tab1BeforeBlur = tabsBeforeBlur.tabs.find(t => t.tab_id === tab1);
     await page1.evaluate(() => window.dispatchEvent(new Event('blur')));
-    await new Promise(r => setTimeout(r, 80));
+    await waitFor('page1 blur heartbeat delivered', async () => {
+      const { tabs } = await ctrlJSON('/ctrl/tabs');
+      const t1 = tabs.find(t => t.tab_id === tab1);
+      return !!t1 && (!t1.focused || t1.last_focused_at > (tab1BeforeBlur ? tab1BeforeBlur.last_focused_at : 0));
+    });
     await page2.bringToFront();
     await page2.evaluate(() => window.dispatchEvent(new Event('focus')));
 
@@ -224,7 +229,7 @@ const CHOICES_WITH_DC = {
       btn.click();
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
-    await new Promise(r => setTimeout(r, 200));
+    await page2.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     assert.equal(await confirm2.isVisible(), true, 'untrusted synthetic click must NOT dismiss or approve banner');
 
     // Trusted Playwright click approves and resolves real DaemonCurl (POST /health
@@ -260,23 +265,26 @@ const CHOICES_WITH_DC = {
     async function openRail() {
       if (await page2.locator('#railbtn').isVisible() && !await page2.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page2.locator('#railbtn').click();
-        await page2.waitForTimeout(200);
+        await page2.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
       }
     }
     await openRail();
     await page2.locator('#rail .rnew').first().click();
     const newPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmsec') });
     await newPop.waitFor();
-    const nsSwitch = newPop.locator('[data-dashboard-control-switch="1"]');
+    const nsSwitch = newPop.locator('[data-surface="new"] [data-control="dashboardControl"]');
     await nsSwitch.waitFor();
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === false);
     assert.equal(await nsSwitch.getAttribute('aria-checked'), 'false', 'new-session switch must default OFF');
 
-    // Switching to harness without dashboard_control hides the switch.
+    // Switching to harness without dashboard_control disables the shared control.
     await newPop.locator('.spseg [data-harness="codex"]').click();
-    assert.equal(await nsSwitch.isHidden(), true, 'switch must hide when harness lacks dashboard_control');
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === true);
+    assert.equal(await nsSwitch.isDisabled(), true, 'switch must disable when harness lacks dashboard_control');
 
-    // Back to claude: switch visible and OFF; toggle ON and submit.
+    // Back to claude: switch enabled and OFF; toggle ON and submit.
     await newPop.locator('.spseg [data-harness="claude"]').click();
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === false);
     assert.equal(await nsSwitch.isVisible(), true);
     assert.equal(await nsSwitch.getAttribute('aria-checked'), 'false');
     await nsSwitch.click();
@@ -309,10 +317,12 @@ const CHOICES_WITH_DC = {
     await page2.locator('.rail .rs.cur .rl').click({ button: 'right' });
     const sessPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmstate') });
     await sessPop.waitFor();
-    const dcToggle = sessPop.locator('[data-dashboard-control-toggle="1"]');
-    const dcPending = sessPop.locator('[data-dashboard-control-pending="1"]');
-    const dcStop = sessPop.locator('[data-dashboard-control-stop="1"]');
-    await dcToggle.waitFor();
+    const railPanel = sessPop.locator('[data-surface="rail"]');
+    const dcToggle = railPanel.locator('[data-control="dashboardControl"]');
+    const dcPending = railPanel.locator('.d-sc-restart:has([data-restart="dashboardControl"])');
+    const dcStop = railPanel.locator('[data-stop="dashboardControl"]');
+    await railPanel.waitFor();
+    await railPanel.locator('[data-control="dashboardControl"]:not([disabled])').waitFor();
     assert.equal(await dcToggle.getAttribute('aria-checked'), 'false');
     assert.equal(await dcPending.isHidden(), true, 'no restart banner when persisted == effective');
 
@@ -335,6 +345,10 @@ const CHOICES_WITH_DC = {
     await waitFor('restart banner hides after stop', () => dcPending.isHidden());
     await page2.keyboard.press('Escape');
     await waitFor('session popover closed', () => sessPop.isHidden());
+    if (await page2.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+      await page2.keyboard.press('Escape');
+      await waitFor('rail closed after session popover', () => page2.locator('html').evaluate(el => !el.classList.contains('rail-open')));
+    }
 
     // --- Part 4: Phase 2 — daemon.tabs, cross-frame daemon.dom (password/token
     // masking + exclusion + refs), and daemon.ui (immediate nav/panel/settings +

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -119,6 +121,50 @@ func TestBoardSidecarQueuedInputLegacyRewrite(t *testing.T) {
 			got := reopen(t, changed)
 			if strings.Contains(string(mustJSON(t, got)), "board_sidecar_queue") || !slices.Equal(mustJSON(t, got.Queued), mustJSON(t, changed.Queued)) {
 				t.Fatalf("stale delivery credited or legacy edit lost: %+v", got.Queued)
+			}
+		})
+	}
+
+	// Both released writers (v0.55.0 record.go:313-373 and v0.55.11
+	// record.go:355-425) preserve unknown top-level members across a legacy
+	// read-modify-write. Exercise the real on-disk store: HEAD writes the
+	// record, an old writer rewrites an unrelated field through its legacy
+	// codec, and a fresh HEAD read reopens the record from disk.
+	for _, version := range []string{"v0.55.0", "v0.55.11"} {
+		t.Run("store-reopen/"+version, func(t *testing.T) {
+			dir := t.TempDir()
+			sessionDir := wsdashboard.SessionDir(dir, rec.ReplyID)
+			if err := writeRecord(sessionDir, rec); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(recordPath(sessionDir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var old preSidecarRecord
+			if err := json.Unmarshal(raw, &old); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(old.unknown["board_sidecar_enabled"]), "true") || !strings.Contains(string(old.unknown["board_sidecar_queue"]), id) {
+				t.Fatalf("legacy reader lost additive top-level members: %s", raw)
+			}
+			old.Label = "old writer " + version
+			legacyRaw, err := json.Marshal(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writeFileAtomic(recordPath(sessionDir), append(legacyRaw, '\n'), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := readRecord(sessionDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reopened.Label != old.Label || !reopened.BoardSidecarEnabled || !reopened.WhiteboardOnly {
+				t.Fatalf("reopened record lost opt-in or legacy edit: label=%q sidecar=%v whiteboard_only=%v", reopened.Label, reopened.BoardSidecarEnabled, reopened.WhiteboardOnly)
+			}
+			if reopened.BoardSidecarQueue != nil || len(reopened.Queued) != 2 || !slices.Equal(reopened.Queued[1].boardInboxIDs, []string{id}) || reopened.Queued[1].Text != text {
+				t.Fatalf("reopened record lost queued delivery: queue=%s queued=%+v", reopened.BoardSidecarQueue, reopened.Queued)
 			}
 		})
 	}

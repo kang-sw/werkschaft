@@ -345,6 +345,13 @@ func TestWhiteboardSidecarDetachedToggle(t *testing.T) {
 	}
 	check(true)
 	set(false)
+	if _, err := f.host.SetWhiteboardSidecar(id, true); err == nil || !strings.Contains(err.Error(), "whiteboard_only") {
+		t.Fatalf("sidecar enable without whiteboard_only: %v", err)
+	}
+	check(false)
+	if _, err := f.host.SetWhiteboardOnly(id, true); err != nil {
+		t.Fatalf("enable whiteboard_only: %v", err)
+	}
 	set(true)
 	release, err := f.boards.ReserveWhiteboardSidecarChange(key)
 	if err != nil {

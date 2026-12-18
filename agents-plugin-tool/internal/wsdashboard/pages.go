@@ -94,6 +94,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-highlight.js",
 	"dashboard-composer-selections.js",
 	"dashboard-composer-delivery.js", "dashboard-composer-outbox-bubble.js",
+	"session-controls-classic.mjs",
 	"dashboard-whiteboard-only.js",
 	"dashboard-composer-exec.js",
 	"dashboard-composer-ucmd-editor.js",
@@ -320,6 +321,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-overview.css",
 	"dashboard-overview-agents.css",
 	"dashboard-new-session.css",
+	"dashboard-session-controls.css",
 	"dashboard-session-hire.css",
 	"dashboard-claude-import.css",
 	"dashboard-shell.css",
@@ -715,7 +717,7 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.
-	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == convMotionCoreModule {
+	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == convMotionCoreModule || name == sessionControlsModule {
 		raw, err := generatedAssetFrom(nil, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -727,6 +729,9 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 
 // devAssetDir is where the dashboard assets live under a dev source root.
 const devAssetDir = "internal/wsdashboard/assets"
+
+// sessionControlsModule registers the shared panel before its classic consumers.
+const sessionControlsModule = "session-controls-classic.mjs"
 
 // macWordNavModule is the compiled classic-script build of the macOS word
 // navigation module the mention bundle carries ahead of the capsule editor.
@@ -774,7 +779,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != convMotionCoreModule && name != sessionControlsModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)

@@ -21,9 +21,9 @@ const fragmentVersion = 1
 
 // fragmentSlots are the ids of the per-session elements of the framed page
 // that stand outside every region (the Workpanel's session chip, the
-// composer's model pills, the whiteboard-only toggle): a swap replaces each
+// composer's model pills, the session controls trigger): a swap replaces each
 // whole, as the framed page draws it.
-var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item-states"}
+var fragmentSlots = []string{"wpsession", "composer-harness", "session-controls-trigger", "wb-item-states"}
 
 // handleSessionFragment serves /s/<reply-id>/fragment: the session page as
 // ?frame=1 draws it, as JSON, for a frame already showing another session
