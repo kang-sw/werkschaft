@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+// boardMorphStateSource returns the production board-morph state declaration
+// (boardPaged, boardLone, boardSwapGen) from normalized dashboard source.
+func boardMorphStateSource(t *testing.T, norm string) string {
+	t.Helper()
+	state := regexp.MustCompile(`(?m)^  var boardPaged = [^\n]*\n`).FindString(norm)
+	if state == "" {
+		t.Fatal("dashboard.js holds no board morph state")
+	}
+	return state
+}
+
 // dashboardFuncs returns the named top-level functions of dashboard.js, in
 // order, for a node harness.
 func dashboardFuncs(t *testing.T, names ...string) string {
@@ -16,9 +27,38 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 	}
 	norm := strings.ReplaceAll(string(board), "\r\n", "\n")
 	src := ""
+	// Production helpers these extracted owners call, resolved once here so
+	// every fixture inherits the complete transitive set.
+	deps := map[string][]string{
+		"connect":            {"wsApplyDisabledHarnessBadgesInUpdates"},
+		"flushRegionApplies": {"wsApplyDisabledHarnessBadgesInUpdates"},
+		"prepareSwap":        {"topicKey", "boardChoiceResets"},
+		"boardInputPatch":    {"topicKey"},
+		"boardChoiceResets":  {"boardCanonicalItem"},
+		"boardJump":          {"cancelBoardJump"},
+	}
+	expanded := append([]string{}, names...)
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		seen[name] = true
+	}
+	var addDeps func(string)
+	addDeps = func(name string) {
+		for _, dep := range deps[name] {
+			if seen[dep] {
+				continue
+			}
+			seen[dep] = true
+			expanded = append(expanded, dep)
+			addDeps(dep)
+		}
+	}
+	for _, name := range names {
+		addDeps(name)
+	}
 	// Extracted owners need the same shared transport/cache helpers as the page.
 	needsInputs := map[string]bool{"connect": true, "prepareSwap": true, "keyedInputPatch": true, "mergeTreeRows": true, "mergePanelRows": true, "mergeEntriesRegion": true}
-	for _, name := range names {
+	for _, name := range expanded {
 		if needsInputs[name] {
 			inputs, err := dashboardTestAsset("assets/dashboard-stream-input.js")
 			if err != nil {
@@ -28,13 +68,13 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 			break
 		}
 	}
-	for _, name := range names {
-		if name == "boardJump" {
-			names = append(names, "cancelBoardJump")
+	for _, name := range expanded {
+		if name == "morphBoard" || name == "prepareSwap" {
+			src += boardMorphStateSource(t, norm)
 			break
 		}
 	}
-	for _, name := range names {
+	for _, name := range expanded {
 		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(norm)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)

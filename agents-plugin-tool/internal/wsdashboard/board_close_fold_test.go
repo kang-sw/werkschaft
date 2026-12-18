@@ -2,10 +2,7 @@
 
 package wsdashboard
 
-import (
-	"regexp"
-	"testing"
-)
+import "testing"
 
 // TestBoardClosingTopicFolds pins the board morph's fold on close
 // (dashboard.js morphBoard, forgetOpen, restoreOpen): a topic that closes
@@ -19,20 +16,7 @@ func TestBoardClosingTopicFolds(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := dashboardTestAsset("assets/dashboard.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(data)
-	var src string
-	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "keepTopicHead", "frameGraft"} {
-		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
-		if f == "" {
-			t.Fatalf("dashboard.js holds no %s", name)
-		}
-		src += f
-	}
-	src += dashboardFuncs(t, "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
+	src := dashboardFuncs(t, "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "keepTopicHead", "frameGraft", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
 	runNode(t, "board closing topic fold", `
 var boardSwapGen = 0, bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }

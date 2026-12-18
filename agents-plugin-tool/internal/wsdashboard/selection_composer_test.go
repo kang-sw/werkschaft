@@ -34,29 +34,205 @@ func selectionImagesSource(t *testing.T) string {
 	return block
 }
 
+func normalizeJSNewlines(source string) string {
+	return strings.ReplaceAll(source, "\r\n", "\n")
+}
+
+func jsRegexStart(prev byte) bool {
+	if prev == 0 {
+		return true
+	}
+	return strings.ContainsRune("(,=:[!&|?{};+-*%^~<>", rune(prev))
+}
+
+func jsSkipLiteral(source string, i int) int {
+	quote := source[i]
+	i++
+	for i < len(source) {
+		if source[i] == '\\' {
+			i += 2
+			continue
+		}
+		if source[i] == quote {
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
+func jsSkipRegex(source string, i int) int {
+	i++
+	inClass := false
+	for i < len(source) {
+		ch := source[i]
+		if ch == '\\' {
+			i += 2
+			continue
+		}
+		if ch == '[' {
+			inClass = true
+			i++
+			continue
+		}
+		if ch == ']' {
+			inClass = false
+			i++
+			continue
+		}
+		if ch == '\n' {
+			return i
+		}
+		if ch == '/' && !inClass {
+			i++
+			for i < len(source) && ((source[i] >= 'a' && source[i] <= 'z') || (source[i] >= 'A' && source[i] <= 'Z')) {
+				i++
+			}
+			return i
+		}
+		i++
+	}
+	return i
+}
+
+// jsScanStep advances past comments, string/template literals, and regex
+// literals. literal reports whether the skipped token is an expression value
+// (so a following slash is division, not a regex).
+func jsScanStep(source string, i int, prev byte) (next int, skipped, literal bool) {
+	if source[i] == '/' && i+1 < len(source) {
+		if source[i+1] == '/' {
+			if nl := strings.IndexByte(source[i:], '\n'); nl >= 0 {
+				return i + nl, true, false
+			}
+			return len(source), true, false
+		}
+		if source[i+1] == '*' {
+			if end := strings.Index(source[i+2:], "*/"); end >= 0 {
+				return i + 2 + end + 2, true, false
+			}
+			return len(source), true, false
+		}
+		if jsRegexStart(prev) {
+			return jsSkipRegex(source, i), true, true
+		}
+	}
+	if source[i] == '"' || source[i] == '\'' || source[i] == '`' {
+		return jsSkipLiteral(source, i), true, true
+	}
+	return i, false, false
+}
+
+func jsStatementEnd(source string, start int) int {
+	paren, brace, bracket := 0, 0, 0
+	var prev byte
+	for i := start; i < len(source); {
+		next, skipped, literal := jsScanStep(source, i, prev)
+		if skipped {
+			i = next
+			if literal {
+				prev = 'x'
+			}
+			continue
+		}
+		ch := source[i]
+		switch ch {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ';':
+			if paren == 0 && brace == 0 && bracket == 0 {
+				return i + 1
+			}
+		}
+		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+			prev = ch
+		}
+		i++
+	}
+	return -1
+}
+
+func jsFunctionEnd(source string, start int) int {
+	open := strings.IndexByte(source[start:], '{')
+	if open < 0 {
+		return -1
+	}
+	open += start
+	depth := 0
+	var prev byte
+	for i := open; i < len(source); {
+		next, skipped, literal := jsScanStep(source, i, prev)
+		if skipped {
+			i = next
+			if literal {
+				prev = 'x'
+			}
+			continue
+		}
+		ch := source[i]
+		if ch == '{' {
+			depth++
+		} else if ch == '}' {
+			depth--
+			if depth == 0 {
+				end := i + 1
+				if end < len(source) && source[end] == '\n' {
+					end++
+				}
+				return end
+			}
+		}
+		if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+			prev = ch
+		}
+		i++
+	}
+	return -1
+}
+
 // selectionActualSource extracts actual bindings and complete helpers in their
 // original source order. Only unrelated page startup/event wiring is omitted;
 // no replacement composer state or helper implementation is injected.
 func selectionActualSource(t *testing.T, source string, variables, functions []string, composer bool) string {
 	t.Helper()
+	source = normalizeJSNewlines(source)
 	type piece struct{ start, end int }
 	var pieces []piece
 	for _, prefix := range variables {
-		// Callback initializers continue at four spaces and close at the binding
-		// indentation. Keep that complete declaration, including its terminator.
-		match := regexp.MustCompile(`(?m)^  var ` + regexp.QuoteMeta(prefix) + `[^\n]*\n(?:    [^\n]*\n)*  \}\);\n|^  var ` + regexp.QuoteMeta(prefix) + `[^\n]*\n`).FindStringIndex(source)
+		match := regexp.MustCompile(`(?m)^  var ` + regexp.QuoteMeta(prefix)).FindStringIndex(source)
 		if match == nil {
 			t.Fatalf("missing actual declaration %s", prefix)
 		}
-		pieces = append(pieces, piece{match[0], match[1]})
+		end := jsStatementEnd(source, match[0])
+		if end < 0 {
+			t.Fatalf("unterminated actual declaration %s", prefix)
+		}
+		pieces = append(pieces, piece{match[0], end})
 	}
 	if composer {
-		// Preserve complete object and IIFE initializers, wrapped initializers
-		// whose continuation lines are indented to four spaces and end with the
-		// declaration terminator, and one-line declarations.
-		declaration := regexp.MustCompile(`(?m)^  var (?:[^\n]* = \(function \(\) \{\n(?s:.*?)^  \}\)\(\);\n|[^\n]* = \{\n(?s:.*?)^  \};\n|[^\n]*,\n(?:    [^\n]*\n)*?    [^\n]*;\n|[^\n]*\n)`)
-		for _, p := range declaration.FindAllStringIndex(source, -1) {
-			pieces = append(pieces, piece{p[0], p[1]})
+		// Preserve every complete top-level declaration, including multi-line
+		// class, object, array, callback and IIFE initializers.
+		for _, loc := range regexp.MustCompile(`(?m)^  var `).FindAllStringIndex(source, -1) {
+			end := jsStatementEnd(source, loc[0])
+			if end < 0 {
+				t.Fatal("unterminated composer declaration")
+			}
+			pieces = append(pieces, piece{loc[0], end})
 		}
 		for _, m := range regexp.MustCompile(`(?m)^  function ([A-Za-z0-9_$]+)\(`).FindAllStringSubmatch(source, -1) {
 			functions = append(functions, m[1])
@@ -74,15 +250,9 @@ func selectionActualSource(t *testing.T, source string, variables, functions []s
 		if start < 0 {
 			t.Fatalf("missing actual helper %s", name)
 		}
-		end := 0
-		if m := regexp.MustCompile(`^  function ` + regexp.QuoteMeta(name) + `\([^\n]*\) \{[^\n]*\}\n`).FindStringIndex(source[start:]); m != nil {
-			end = start + m[1]
-		} else {
-			close := strings.Index(source[start:], "\n  }\n")
-			if close < 0 {
-				t.Fatalf("missing helper close %s", name)
-			}
-			end = start + close + 5
+		end := jsFunctionEnd(source, start)
+		if end < 0 {
+			t.Fatalf("missing helper close %s", name)
 		}
 		pieces = append(pieces, piece{start, end})
 	}
@@ -126,6 +296,15 @@ func selectionProductionRuntime(t *testing.T) string {
 	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
 	source += selectionActualSource(t, read("dashboard-animation.js"), nil, []string{"animationSpinBlocks"}, false)
+	source += selectionActualSource(t, selectionComposerSource(t), nil, nil, true)
+	source += selectionActualSource(t, read("dashboard-tracker-palette.js"), []string{"capsuleTopicLoad ="}, []string{"paletteText", "capsuleTopics"}, false)
+	source += selectionActualSource(t, read("dashboard-rail.js"), []string{"railEl =", "railStore ="}, nil, false)
+	source += selectionDraftSource(t)
+	return normalizeJSNewlines(source)
+}
+
+func selectionComposerSource(t *testing.T) string {
+	t.Helper()
 	var composer strings.Builder
 	collectComposer := false
 	for _, name := range dashboardScriptFiles {
@@ -139,11 +318,7 @@ func selectionProductionRuntime(t *testing.T) string {
 			composer.WriteString(mustAsset(t, name))
 		}
 	}
-	source += selectionActualSource(t, composer.String(), nil, nil, true)
-	source += selectionActualSource(t, read("dashboard-tracker-palette.js"), []string{"capsuleTopicLoad ="}, []string{"paletteText", "capsuleTopics"}, false)
-	source += selectionActualSource(t, read("dashboard-rail.js"), []string{"railEl =", "railStore ="}, nil, false)
-	source += selectionDraftSource(t)
-	return source
+	return composer.String()
 }
 
 // The DOM/Range adapter is shared with the existing actual-capsule fixture.
@@ -377,7 +552,35 @@ func selectionDraftSource(t *testing.T) string {
 	if !strings.HasPrefix(block, "  // --- per-session drafts -") {
 		t.Fatal("missing draft section")
 	}
-	return mustAsset(t, "dashboard-cancel-journal.js") + "\n" + block
+	return normalizeJSNewlines(mustAsset(t, "dashboard-cancel-journal.js") + "\n" + block)
+}
+
+// TestSelectionSourceExtractionCRLFParity guards Windows CRLF checkouts: the
+// shared selection extractor must produce the same complete declarations and
+// helpers for CRLF and LF source on every host.
+func TestSelectionSourceExtractionCRLFParity(t *testing.T) {
+	base := normalizeJSNewlines(mustAsset(t, "dashboard.js"))
+	composer := normalizeJSNewlines(selectionComposerSource(t))
+	variables := []string{"doc =", "mode =", "rid =", "shell ="}
+	functions := []string{"q", "$", "load", "save", "boardBoxes"}
+	lf := selectionActualSource(t, base, variables, functions, false)
+	lfComposer := selectionActualSource(t, composer, nil, nil, true)
+	crlfBase := strings.ReplaceAll(base, "\n", "\r\n")
+	crlfComposer := strings.ReplaceAll(composer, "\n", "\r\n")
+	got := selectionActualSource(t, crlfBase, variables, functions, false)
+	gotComposer := selectionActualSource(t, crlfComposer, nil, nil, true)
+	if got != lf {
+		t.Fatal("CRLF source extracted differently from LF source")
+	}
+	if gotComposer != lfComposer {
+		t.Fatal("CRLF composer source extracted differently from LF source")
+	}
+	if strings.Contains(got, "\r") || strings.Contains(gotComposer, "\r") {
+		t.Fatal("extracted source retains CRLF line endings")
+	}
+	if !strings.Contains(gotComposer, "  var LiveOwner = class {") || !strings.Contains(gotComposer, "  function bind(hooks, summary)") {
+		t.Fatal("composer extraction truncated the multi-line class declaration")
+	}
 }
 
 // TestComposerCapsuleVisibility exercises the shipped guard in both page modes.

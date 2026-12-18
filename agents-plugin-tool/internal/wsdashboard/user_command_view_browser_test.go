@@ -23,7 +23,7 @@ func TestOutboxBubbleHydratesUserCommandCard(t *testing.T) {
 		composerFunc(t, src, "outboxBubble")
 	runNode(t, "outbox ucmd hydration", `
 const assert = require("node:assert/strict");
-const window = {};
+const window = { WsCapsules: { skipAttachment: () => -1 } };
 function makeEl(tag) {
   return {
     tagName: tag.toUpperCase(),
@@ -115,6 +115,7 @@ func TestOutboxParsesUserCommandAddBlock(t *testing.T) {
 		composerFunc(t, src, "formatUcmdPreview")
 	runNode(t, "outbox ucmd-add parse", fns+`
 const assert = require("node:assert/strict");
+const window = { WsCapsules: { skipAttachment: () => -1 } };
 const xml = [
   '<ws:ucmd-add scope="worktree" tool="session.register_user_command">',
   '  <request>run &lt;go test&gt; &amp; report</request>',
