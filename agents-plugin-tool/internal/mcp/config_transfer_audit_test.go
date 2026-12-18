@@ -64,6 +64,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.keep_awake_during_turns":               "agents/portable",
 		"agent.quota_continuation":                    "agents/portable",
 		"agent.git_search_roots":                      "/excluded",
+		"agent.disabled_harnesses":                    "/excluded",
 		"mcp.code_mode":                               "agents/portable",
 		"exec.native_tool_removal":                    "agents/portable",
 		"fs.native_tool_removal":                      "agents/portable",

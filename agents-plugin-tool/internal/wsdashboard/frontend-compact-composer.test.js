@@ -832,3 +832,55 @@ test("compact iframe adopts presentation while retaining the real Send controlle
   assert.match(read("dashboard-composer-keyboard.js"), /isBusy: function \(\) \{ return typeof leadWorking/);
   adopted.destroy();
 });
+
+test("compact composer emblem receives disabled-harness warnings and restores without hiding direct Pi", () => {
+  const { inst, doc } = build();
+  doc.querySelectorAll = sel => queryAll(doc.body, sel);
+  inst.emblem.hasAttribute = k => Object.prototype.hasOwnProperty.call(inst.emblem.attrs, k);
+  doc.body.append(inst.el);
+  const stream = read("dashboard-stream.js");
+  const start = stream.indexOf("  function wsDisabledHarnessBadgeName");
+  const end = stream.indexOf("  function flushRegionApplies", start);
+  assert.ok(start >= 0 && end > start, "badge slice markers");
+  const state = { disabled: ["werk"] };
+  const ctx = vm.createContext({
+    doc, document: doc,
+    wsT: (k, ...a) => a.length ? k + "(" + a.join(",") + ")" : k,
+    wsDisabledHarness: name => {
+      let k = String(name == null ? "" : name).trim().toLowerCase();
+      if (k === "pi") k = "werk";
+      return state.disabled.includes(k);
+    }
+  });
+  vm.runInContext(stream.slice(start, end), ctx);
+  inst.setSelection({ harness: "werk", model: "m", effort: "" });
+  inst.emblem.setAttribute("data-h", inst.emblem.dataset.h);
+  ctx.wsApplyDisabledHarnessBadges();
+  assert.equal(inst.emblem.dataset.h, "werk");
+  assert.equal(inst.emblem.getAttribute("data-harness-disabled"), "1");
+  assert.equal(inst.emblem.classList.contains("hb-disabled"), true);
+  assert.equal(inst.emblem.classList.contains("is-disabled"), true);
+  assert.equal(inst.emblem.getAttribute("title"), "js.hb.disabled.title(werk)");
+  assert.equal(inst.emblem.getAttribute("aria-label"), "js.hb.disabled.title(werk)");
+
+  inst.setSelection({ harness: "pi-rpc", model: "pi-m", effort: "" });
+  inst.emblem.setAttribute("data-h", inst.emblem.dataset.h);
+  ctx.wsApplyDisabledHarnessBadges();
+  assert.equal(inst.emblem.dataset.h, "pi-rpc");
+  assert.equal(inst.emblem.getAttribute("data-harness-disabled"), null, "direct Pi alias is not disabled by werk");
+  assert.equal(inst.emblem.classList.contains("hb-disabled"), false);
+  assert.equal(inst.emblem.getAttribute("title"), null);
+
+  inst.setSelection({ harness: "pi", model: "old", effort: "" });
+  inst.emblem.setAttribute("data-h", inst.emblem.dataset.h);
+  ctx.wsApplyDisabledHarnessBadges();
+  assert.equal(inst.emblem.dataset.h, "pi");
+  assert.equal(inst.emblem.getAttribute("data-harness-disabled"), "1", "retired bare pi follows werk");
+  assert.equal(inst.emblem.getAttribute("title"), "js.hb.disabled.title(werk)");
+
+  state.disabled.length = 0;
+  ctx.wsApplyDisabledHarnessBadges();
+  assert.equal(inst.emblem.getAttribute("data-harness-disabled"), null);
+  assert.equal(inst.emblem.classList.contains("hb-disabled"), false);
+  assert.equal(inst.emblem.classList.contains("is-disabled"), false);
+});

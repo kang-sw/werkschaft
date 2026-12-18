@@ -237,7 +237,13 @@
       g.style.setProperty("--gal-height", (bottom - top) + "px");
     }, GAL_JOB);
   }
-  function queueGallery() { if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB); }
+  function queueGallery(ev) {
+    if (ev && ev.target) {
+      var col = $("bcol") || cardBoard;
+      if (ev.target !== doc && ev.target !== window && ev.target !== doc.documentElement && ev.target !== doc.body && ev.target !== col && !(ev.target.contains && ev.target.contains(col))) return;
+    }
+    if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB);
+  }
   function cancelGallery() { galFrame = null; window.wsLayoutScheduler.cancelOwner(GAL_JOB.owner); }
 
   if (cardBoard) {
@@ -446,7 +452,8 @@
         if (!node) return;
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(node, { immediate: true });
         var pk = topicKey(node);
-        if (pk !== null && boardPending[pk] && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
+        var pending = pk !== null ? boardPending[pk] : null;
+        if (pk !== null && pending && pending !== "edit" && pending !== "selection" && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
         var cur = (window.WsOverview && window.WsOverview.previewNode && window.WsOverview.previewNode()) || node;
         if (cur) {
           mountFrames(cur);
@@ -564,7 +571,8 @@
     var seenKey = "t:" + key, h = topicSeen(incoming);
     if (boardSeen[seenKey] === h) return;
     var prevTopics = prev && prev.topics ? prev.topics : (boardRendered && boardRendered.topics ? boardRendered.topics : null);
-    var held = holdEcho(liveNode, prevTopics ? prevTopics[key] : null, incoming);
+    var prevTopic = prevTopics ? prevTopics[key] : null;
+    var held = holdEcho(liveNode, prevTopic, incoming);
     boardSeen[seenKey] = h;
     if (boardRendered && boardRendered.topics) {
       // After a keyed patch the shown input can be the canonical one itself.
@@ -585,6 +593,7 @@
     var hadOverviewHere = liveNode.classList.contains("overview-here");
     var focusSaved = capturePreviewFocus(liveNode);
     var answers = readAnswers(liveNode);
+    var answerChoiceResets = boardChoiceResets(prevTopic, incoming, answers);
     var frameH = frameHeights(liveNode);
     var history = window.wbHistory ? window.wbHistory.capture(liveNode) : null;
     var scrollTop = liveNode.scrollTop;
@@ -610,7 +619,7 @@
     sweepOutImgs(target);
     setFrameHeights(target, frameH);
     mountFrames(target);
-    writeAnswers(target, answers);
+    writeAnswers(target, answers, answerChoiceResets);
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(target);
     if (window.WsTopicReply) window.WsTopicReply.bind(target);
     if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(target);

@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0dcce8402d57952c
 sage-review-completeness-reviewed: 0dcce8402d57952c
+completed: 2026-12-18
 ---
 
 # Split `dashboard-convo-scroll.js` into read/write phases and retire `#convo` ratchet
@@ -30,6 +31,7 @@ Verified against develop HEAD `9f87ba991c8a9d0c58a7430a84724533f0e6c81f` (2026-1
 
 - `(4938)=a` (Owner confirmed): Split `dashboard-convo-scroll.js` (`createConvoScroll` `onScroll` + `capture`/`edge` and transition/pin helpers `toFollow`/`toReading`/`endJump`/`setMode`/`pin`) into `wsReadPhase`/`wsWritePhase`, burn down the `#convo` `dashboard-convo-scroll.js` decrease-only ratchet in `261213-feat-frontend-composite-accumulation-budget-gate` back to `0` while keeping `#convo` `schedulerReadPassFlush <= 1`, and remove the `scroll-listener-read createConvoScroll.onScroll` allowlist debt row.
   - Rejected alternative: Keeping a permanent `#convo` forced-layout exemption or folding the `dashboard-convo-scroll.js` refactor into `261213-feat-frontend-composite-accumulation-budget-gate` (rejected so the gate lands immediately without delaying Wave-2 drain).
+- `(5995)=a` (Owner confirmed, 2026-12-18): Calibrate only `optedOut` / `pure scroll #convo` scheduler read-pass flushes to at most **6**. This supersedes the earlier cap of 1 solely for that profile and scenario; `optedIn` keeps the cap of **1**, as do all other existing profile/scenario caps. Keep `convoScrollForced = 0`, hard layouts at 0, at most one layout per scheduler flush, and the existing total/max layout-duration ceilings. Base `63d29c44` recorded no opted-out scheduler flushes because synchronous `onScroll` geometry consumed 10–14 forced layouts before the scheduler read pass; migration exposes four coalesced read-pass layouts (~0.4 ms each, 1.6 ms total) from existing hover, `DIV.d-acts` animation, and `tickTimes` invalidations while eliminating unscheduled controller layouts. Independent four-lens full review must clear the retained branch before closure.
 - Compatibility tier: **T0 transparent** (`ai-docs/manuals/release-compatibility.md`) — frontend asset scheduling refactor, static contract allowlist tightening, and browser test ratchet retirement only; no MCP, daemon wire, or on-disk store changes.
 
 ## Constraints
@@ -84,3 +86,75 @@ Verified against develop HEAD `9f87ba991c8a9d0c58a7430a84724533f0e6c81f` (2026-1
    - From `agents-plugin-tool/`: `go test -count=1 ./internal/frontendcontract/... ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
    - From `agents-plugin-tool/`: `WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` (`agents-plugin-tool/internal/wsdashboard/composite_budget_browser_test.go#L203-L209`), passing with `0` `#convo` `dashboard-convo-scroll.js` forced layouts and `#convo` `schedulerReadPassFlush <= 1`, plus targeted conversation scroll/follow/jump browser tests.
    - Independent `code-review-lite` and `code-review-performance`.
+
+### Result (bc0a25343f) - 2026-12-18
+
+- Implemented the conversation scroll read/write split, coalesced passive scroll
+  snapshots, ordered offset and DOM writes, and cancellation across reset and
+  superseding jumps. Preserved synchronous ResizeObserver pinning, reading
+  anchors, eviction/restoration, follow recovery, and existing public methods.
+  Removed the synchronous scroll-listener debt and tightened `DebtCeiling` from
+  267 to 246; `convoScrollForced` is now 0. Narrow scroll-target filters and
+  explicit hover/focus child selectors prevent unrelated gallery/toolbar work
+  and broad descendant invalidation during conversation scrolling.
+- Owner `(5995)=a` supersedes the original cap of 1 only for `optedOut` pure-scroll
+  `#convo`: its scheduler read-pass cap is 6. `optedIn` and other existing caps
+  remain 1, maximum layouts per scheduler flush remain 1, unscheduled controller
+  and hard layouts remain 0, and layout-duration ceilings are unchanged. The
+  classifier boundary tests and frontend manual record this exact scope.
+- Independent full review used four uncapped `:large` lenses in both rounds.
+  R1 inspected `63d29c44e22b..5b5b08a138d2` and returned FIX (two Important runtime
+  findings and three Minor documentation/instrumentation findings):
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/655113ae-01-findings.md`.
+  Repairs `0e13af553f`, `96e772edf1`, `ec920184a0`, and `bc0a25343f` cancel and
+  fence old jump fallback timers, rebase newly published anchors after offset
+  compensation, count harness `scrollTop` reads, prove positive CDP invalidation
+  collection, and document the accepted cap. R2 inspected
+  `5b5b08a138d2..bc0a25343f` and returned CLEAR, closing R1-01 through R1-05 with
+  zero Critical, Important, Minor, or follow-up findings:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/1f693f50-01-findings.md`.
+- The initial integrated browser runs exposed a separate test snapshot race:
+  a 50ms stream append followed the final awaited rAF but preceded the Node
+  geometry read (gap 27); the next ResizeObserver pinned gap back to 0 before
+  paint. Exact source comparisons and browser probes retained the synchronous
+  pin path in base, reviewed, and repaired controllers. The authorized test-only
+  `bc0a25343f` requires two new stream lines, FOLLOW, and gap <= 1 in one atomic
+  condition-based sample. It keeps the live stream, real ArrowUp/PageUp actions,
+  READING transition, and held-position assertions. No runtime threshold or wait
+  budget was relaxed.
+- Verification on clean `bc0a25343f45d0469b7e78a41a14104db3d4c0e1`, using local
+  non-exclusive `ws/exec.locked` and durable Playwright paths for browser runs:
+  - Focused controller, harness-consumer, classifier, and board-hold Node tests:
+    159 passed, 0 failed, 0 skipped.
+  - `npm run --prefix agents-plugin-tool/frontend verify`: typechecks and all
+    four Node invocations passed (6,995 passed, 6 skipped, 0 failed). Five skips
+    were unrelated optional Chromium cases without the module environment in
+    that command; one was an existing explicitly skipped case.
+  - From `agents-plugin-tool/`, `go test -count=1 ./internal/frontendcontract/...
+    ./internal/wstestutil/...`: passed, including source contracts, the Go/JS
+    wait ratchets, and Windows static guards.
+  - `TestConversationScrollBrowser` with `-tags browser -count=3`: three
+    consecutive full passes, all six scenarios each. `TestHoverInvalidationBrowser`
+    and `TestBoardToolbarCollapseBrowser`: passed. No browser skips.
+  - `TestConversationPresentationStyleContract` and `TestToolbarFloatingGeometry`:
+    passed. Frontend build, package-assets `--check`, and `git diff --check`:
+    passed. Test commands emitted 0 warnings; the build retained one pre-existing
+    size marker for the unchanged 1.1 MB remote-chat bundle.
+  - Final `TestCompositeAccumulationBudgetBrowser` diagnostic precheck with
+    `WS_COMPOSITE_PROFILES=optedOut`, `WS_REQUIRE_BROWSER_GATE=0`, and
+    `WS_REQUIRE_FRONTEND_BUILD=1`: 211/211 passed in 362.640s; report identity
+    matched the clean commit. Pure-scroll `#convo`: `convoScrollForced=0`,
+    `hard=0`, scheduler flushes 4 <= 6, maximum per flush 1, layout total 1.8ms,
+    maximum 0.4ms. Pure-scroll `#bcol`: scheduler flushes 0 and hard layouts 0.
+- Accepted limit: the earlier full two-profile run was 422/423, with opted-out
+  211/211 and opted-in conversation scheduler flushes 0, controller forced
+  layouts 0, and hard layouts 0. Its sole miss was the pre-existing opted-in
+  companion VRM/ocean visible-frame callback load variance (686.4ms versus
+  300ms), accepted in both review rounds and tracked by
+  `261216-feat-composite-budget-load-aware-frame-ms`. The lead requested the
+  final opted-out precheck rather than another full two-profile run; this Result
+  does not claim that full gate passed. Backend race suites were omitted because
+  the affected surface is frontend scheduling and test/documentation work.
+- No unresolved implementation or review findings remain. The implementation
+  branch is retained for lead integration; no worker merge, push, daemon swap,
+  or worktree release was performed.

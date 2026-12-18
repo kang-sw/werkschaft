@@ -54,6 +54,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemGitMergeSizeHardLines:                gitMergeSizeHardLinesKey.Default,
 		wsconfig.ItemGitMergeSizeExtensions:               gitMergeSizeExtensionsKey.Default,
 		wsconfig.ItemAgentChildWaitingDays:                strconv.Itoa(wsagent.DefaultChildWaitingDays),
+		wsconfig.ItemAgentDisabledHarnesses:               "",
 		wsconfig.ItemAgentKeepAwakeDuringTurns:            keepAwakeDuringTurnsKey.Default,
 		wsconfig.ItemWerkWebResearch:                      werkWebResearchKey.Default,
 		wsconfig.ItemWerkWebResearchMaxUses:               werkWebResearchMaxUsesKey.Default,

@@ -34,11 +34,12 @@ type dashboardTierView struct {
 	Bare []dashboardTierBare `json:"bare,omitempty"`
 	// Harness is the caller harness the traces resolve for: the slot a node
 	// with no pointer of its own falls through to.
-	LeadHarness string   `json:"lead_harness"`
-	Harness     string   `json:"harness"`
-	Harnesses   []string `json:"harnesses"`
-	Sizes       []string `json:"sizes"`
-	MaxHops     int      `json:"max_hops"`
+	LeadHarness       string   `json:"lead_harness"`
+	Harness           string   `json:"harness"`
+	Harnesses         []string `json:"harnesses"`
+	DisabledHarnesses []string `json:"disabled_harnesses"`
+	Sizes             []string `json:"sizes"`
+	MaxHops           int      `json:"max_hops"`
 	// Routing is the value the view describes: the stored overrides, or the
 	// draft as parsed (canonical) when it parses.
 	Routing wsconfig.TierRouting `json:"routing"`
@@ -199,6 +200,12 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	// bundles.
 	harnesses := wsagent.TierHarnesses()
 	shown := wsagent.TierSelectableHarnesses()
+	disabled := wsagent.DisabledHarnessNames(opts)
+	disabledSet := make(map[string]bool, len(disabled))
+	for _, name := range disabled {
+		disabledSet[name] = true
+	}
+	shown = slices.DeleteFunc(shown, func(name string) bool { return disabledSet[name] })
 	if !slices.Contains(shown, harness) {
 		harness = ""
 		// The first harness is the first built-in registration, which the
@@ -210,14 +217,26 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	if leadHarness == "" {
 		leadHarness = harness
 	}
-	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Path: path, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Path: path, Harness: harness, Harnesses: shown, DisabledHarnesses: disabled, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	policy := wsconfig.LoadHarnessPolicy(opts)
 	type availability struct {
 		why   string
 		known bool
 	}
 	checked := map[string]availability{}
 	check := func(h string) (string, bool) {
-		if available == nil || h == "" {
+		if h == "" {
+			return "", true
+		}
+		if policy.Disabled(h) {
+			why := policy.Check(h).Error()
+			if view.Unavailable == nil {
+				view.Unavailable = map[string]string{}
+			}
+			view.Unavailable[h] = why
+			return why, true
+		}
+		if available == nil {
 			return "", true
 		}
 		a, ok := checked[h]

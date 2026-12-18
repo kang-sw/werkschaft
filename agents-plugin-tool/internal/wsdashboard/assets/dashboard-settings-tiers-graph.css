@@ -159,7 +159,12 @@
 .tr-card .dlg:focus-visible, .tr-card .term:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .tr-card .node.unavail, .tr-card .term.unavail { outline: 1px solid color-mix(in srgb, var(--wb-fail) 55%, transparent); outline-offset: -1px; }
 .tr-card .unavail-mark { flex: none; font-size: 9.5px; font-weight: 800; line-height: 15px; width: 15px; text-align: center; border-radius: 50%; background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
-.tr-card .node .tag.warn { color: var(--wb-warn-ink); background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); }
+.tr-card .node .tag.warn, .tr-card .term .tag.warn { color: var(--wb-warn-ink); background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); }
+.tr-card .node.tr-disabled, .tr-card .term.tr-disabled, .tr-card .brow.tr-disabled { outline: 1px solid color-mix(in srgb, var(--wb-warn) 55%, transparent); outline-offset: -1px; }
+.tr-card .tr-disabled-tag { flex: none; color: var(--wb-warn-ink); background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); }
+.tr-card .tr-disabled-ref, .tr-card .pin.tr-disabled { color: var(--wb-warn-ink); }
+.tr-card .tr-disabled .unavail-mark { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-warn-ink); }
+.tr-card .brow.tr-disabled .bsel { color: var(--wb-warn-ink); }
 .tr-card .shake { animation: tr-shake .35s; }
 @keyframes tr-shake { 20%,60% { transform: translateX(-3px); } 40%,80% { transform: translateX(3px); } }
 .tr-card .addb { align-self: flex-start; margin-top: 2px; }

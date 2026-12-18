@@ -8,6 +8,7 @@ tier-role: code-review-lite
 tier-parent: review:*
 includes:
   - code-reviewer
+  - code-review-escalation
 variables:
   - RoleModel
 ---

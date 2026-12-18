@@ -80,6 +80,9 @@ func (r *Runner) bindWebResearchSlot(ownerID string, target *WebResearchTarget, 
 }
 
 func (r *Runner) webResearchTargetReady(caller AgentCaller, ownerID string, target *WebResearchTarget) bool {
+	if disabledHarnessError(caller.Config, target.Harness) != nil {
+		return false
+	}
 	return r.webResearchCapable(caller, target.Harness, target.Binding.Provider) &&
 		r.workerProviderGap(target.Harness, target.Binding.Provider) == "" &&
 		r.bindWebResearchSlot(ownerID, target, false) == nil
@@ -143,6 +146,9 @@ func (r *Runner) resolveWebResearchTarget(caller AgentCaller, ownerID, tier stri
 			return WebResearchTarget{}, err
 		}
 		h := TierRuntimeHarness(resolution.Harness)
+		if err := resolver.CheckHarness(h); err != nil {
+			return WebResearchTarget{}, err
+		}
 		if !r.webResearchCapable(caller, h, binding.Provider) {
 			return WebResearchTarget{}, webResearchRouteError(tier, h, binding.Provider)
 		}
@@ -160,6 +166,9 @@ func (r *Runner) resolveWebResearchTarget(caller AgentCaller, ownerID, tier stri
 	}
 
 	candidate := func(h string) (WebResearchTarget, bool) {
+		if disabledHarnessError(caller.Config, h) != nil {
+			return WebResearchTarget{}, false
+		}
 		if r.spawnableHarness(caller.VerifiedBackend, h) != "" {
 			return WebResearchTarget{}, false
 		}

@@ -468,6 +468,22 @@
       if (permFullOpen()) { permFullDrop(); return; }
       if (!(rp.P.back && rp.P.back())) railPopClose(true);
     }, true);
+    function railPopInsideTarget(t) {
+      if (!t || !t.closest) return false;
+      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t)) return true;
+      return !!t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win, dialog.ws-confirm:has(.rail-close)");
+    }
+    // Settings suppresses frame hit testing while it is open. Capture its
+    // pointerdown before the suppressed frame can swallow the press, reusing
+    // the same inside/opener exclusions as the click fallback. Prevent the
+    // eventual click from reaching the frame after the suppression is lifted.
+    doc.addEventListener("pointerdown", function (e) {
+      var t = e.target;
+      if (rp.kind !== "settings" || rdrag || rdragged || !rp.P || railPopInsideTarget(t)) return;
+      if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
+      e.preventDefault();
+      railPopClose(false);
+    }, true);
     // A click outside the popover and its + closes it (the warning it
     // opened, and the head's permission chip, count as inside). Capture sees
     // the target before the popover's own handlers redraw it.
@@ -475,7 +491,7 @@
       var t = e.target;
       if (rdrag || rdragged || !rp.P || !t || !t.closest) return;
       if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
-      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win, dialog.ws-confirm:has(.rail-close)")) return;
+      if (railPopInsideTarget(t)) return;
       railPopClose(false);
     }, true);
     // A press inside an iframe never reaches the listener above (the shell's

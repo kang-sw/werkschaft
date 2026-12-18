@@ -401,6 +401,9 @@ func (c *conv) restartIfDue() bool {
 // same backend session: it takes what is held as its first turn, or waits
 // for input like after a turn.
 func (c *conv) restartProcess() error {
+	if err := c.r.checkStoredHarness(c.rec.Backend); err != nil {
+		return err
+	}
 	durable := c.r.durableProcess(c.rec.Backend)
 	if durable && c.r.durableStopping.Load() {
 		return errDurableStopping

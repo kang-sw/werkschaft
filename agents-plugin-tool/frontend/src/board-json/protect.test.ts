@@ -9,6 +9,7 @@ import {
   createCompositionTracker,
   defaultIsProtected,
   ensureConflictIndicator,
+  hasPressedChoice,
   localDraftText,
   removeConflictIndicator,
 } from "./protect.ts";
@@ -172,8 +173,13 @@ test("default protection scopes focus, IME, selections and transient UI to their
   assert.equal(localDraftText(unchecked.dom), "no");
   const noCard = addChild(doc, doc.body, "article");
   noCard.setAttribute("data-no", "1");
-  assert.equal(defaultIsProtected(noCard.dom), true);
+  assert.equal(defaultIsProtected(noCard.dom), false, "a no choice alone is transient, not a blocking draft");
   assert.equal(localDraftText(noCard.dom), "no");
+  const nestedNo = addChild(doc, doc.body, "article");
+  const nestedNoControl = addChild(doc, nestedNo, "button");
+  nestedNoControl.setAttribute("data-no", "1");
+  assert.equal(hasPressedChoice(nestedNo.dom), true, "nested live-only no state is still a choice");
+  assert.equal(defaultIsProtected(nestedNo.dom), false);
 
   const transient = addChild(doc, doc.body, "article");
   const trigger = addChild(doc, transient, "button");

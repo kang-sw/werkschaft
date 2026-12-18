@@ -218,6 +218,7 @@
     function resized() { cachedScroller = null; queue(); }
     function onScroll(e) {
       var t = e && e.target;
+      if (t && t.id === "convo") return;
       if (t && !overviewOn) {
         var s = cachedScroller || (cachedScroller = scroller(board) || doc.scrollingElement);
         if (t === s && s !== doc.scrollingElement && s.wbScrollOwner) return;

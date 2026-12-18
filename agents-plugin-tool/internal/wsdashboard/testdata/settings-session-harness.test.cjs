@@ -29,6 +29,69 @@ for (const harness of ['claude', 'codex', 'agy', 'werk', 'pi-rpc']) {
     assert.equal(rows.activeBucket('compaction', compaction), '*');
   });
 }
+function eventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      if (!list.includes(fn)) list.push(fn);
+      listeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const index = list.indexOf(fn);
+      if (index >= 0) list.splice(index, 1);
+    },
+    dispatch(type, event) {
+      for (const fn of [...(listeners.get(type) || [])]) fn(event || {type});
+    },
+    listenerCount(type) { return (listeners.get(type) || []).length; }
+  };
+}
+function lifecycleFixture(parentDocument, snapshot) {
+  const window = eventTarget();
+  const childDocument = eventTarget();
+  window.location = {search: '?session=live'};
+  window.parent = {document: parentDocument};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows.js'), 'utf8'), {window, document: childDocument, URLSearchParams});
+  const buckets = new Map();
+  const rows = window.WsSettingsRows.create({buckets, getSnapshot: () => snapshot});
+  return {window, childDocument, rows, buckets};
+}
+test('settings lifecycle removes account listeners on pagehide without accumulation', () => {
+  const parentDocument = eventTarget();
+  const snapshot = {session_harness: 'claude'};
+  const entries = ['*', 'claude', 'codex'].map(h => ({
+    key: 'workflow.lang',
+    selectors: {harness: h},
+    layers: [{scope: 'global', value: 'inherited', selected: h === 'claude' ? 'claude' : undefined}]
+  }));
+  const first = lifecycleFixture(parentDocument, snapshot);
+  assert.equal(parentDocument.listenerCount('ws-account-changed'), 1);
+  assert.equal(first.childDocument.listenerCount('ws-account-changed'), 1);
+  assert.equal(first.rows.activeBucket('workflow.lang', entries), 'claude');
+  parentDocument.dispatch('ws-account-changed', {detail: {disabled_harnesses: ['claude']}});
+  assert.equal(first.rows.activeBucket('workflow.lang', entries), '*');
+  first.childDocument.dispatch('ws-account-changed', {detail: {disabled_harnesses: []}});
+  assert.equal(first.rows.activeBucket('workflow.lang', entries), 'claude');
+  first.window.dispatch('pagehide', {persisted: false});
+  assert.equal(parentDocument.listenerCount('ws-account-changed'), 0);
+  assert.equal(first.childDocument.listenerCount('ws-account-changed'), 0);
+  assert.equal(first.window.listenerCount('pagehide'), 0);
+  parentDocument.dispatch('ws-account-changed', {detail: {disabled_harnesses: ['claude']}});
+  assert.equal(first.rows.activeBucket('workflow.lang', entries), 'claude');
+
+  const second = lifecycleFixture(parentDocument, snapshot);
+  assert.equal(parentDocument.listenerCount('ws-account-changed'), 1);
+  assert.equal(second.childDocument.listenerCount('ws-account-changed'), 1);
+  assert.equal(second.rows.activeBucket('workflow.lang', entries), 'claude');
+  second.childDocument.dispatch('ws-account-changed', {detail: {disabled_harnesses: ['claude']}});
+  assert.equal(second.rows.activeBucket('workflow.lang', entries), '*');
+  second.window.dispatch('pagehide', {persisted: false});
+  assert.equal(parentDocument.listenerCount('ws-account-changed'), 0);
+  assert.equal(second.childDocument.listenerCount('ws-account-changed'), 0);
+});
 test('completed no-session snapshot never reads stale parent badge', () => {
   const {window} = fixture({});
   assert.equal(window.WsSettingsRows.sessionHarness({}), '');

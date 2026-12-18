@@ -800,6 +800,10 @@ func decodePermissionRequest(w http.ResponseWriter, req *http.Request, v any, st
 
 func writeAnswer(w http.ResponseWriter, status int, value any, err error) {
 	if err != nil {
+		if errors.Is(err, wsconfig.ErrDisabledHarness) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		var re *requestError
 		if errors.As(err, &re) {
 			http.Error(w, re.msg, re.status)

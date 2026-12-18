@@ -449,6 +449,8 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
 // 3. cards.js:floatToolbar skips #bcol scroll events when !overviewOn
 // -------------------------------------------------------------------
 test('cards.js floatToolbar ignores #bcol scroll events outside Overview and updates when overview toggles', () => {
+  const root = makeEl('html');
+  const convo = makeEl('div', { attrs: { id: 'convo' } });
   const bcol = makeEl('div', { attrs: { id: 'bcol' } });
   bcol.wbScrollOwner = true;
   const board = makeEl('div', { attrs: { id: 'r-board' } });
@@ -462,16 +464,21 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   toolbar.appendChild(face);
   bcol.appendChild(toolbar);
   bcol.appendChild(board);
+  root.appendChild(convo);
+  root.appendChild(bcol);
 
   let rectReads = 0;
+  let scrollerLookups = 0;
   face.getBoundingClientRect = () => { rectReads++; return { top: 20, bottom: 52, height: 32, width: 600 }; };
   btn.getBoundingClientRect = () => { rectReads++; return { top: 24, bottom: 48, height: 24, width: 80 }; };
   bcol.getBoundingClientRect = () => { rectReads++; return { top: 0, bottom: 700, height: 700, width: 800 }; };
   board.getBoundingClientRect = () => { rectReads++; return { top: -100, bottom: 900, height: 1000, width: 800 }; };
+  convo.getBoundingClientRect = () => { rectReads++; return { top: 0, bottom: 600, height: 600, width: 800 }; };
 
   const rafs = [];
   const docListeners = new Map();
   const winListeners = new Map();
+  const resizeCallbacks = [];
   const ctx = {
     Map, Set, WeakSet, Object, Array, Math, Date,
     requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; },
@@ -479,14 +486,14 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
     window: {
       innerHeight: 700,
       innerWidth: 1200,
-      ResizeObserver: function () { this.observe = () => {}; },
+      ResizeObserver: function (cb) { resizeCallbacks.push(cb); this.observe = () => {}; },
       addEventListener(type, fn) { (winListeners.get(type) || winListeners.set(type, []).get(type)).push(fn); },
       getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0px', paddingBottom: '0px', gap: '8px' }),
     },
     document: {
-      documentElement: makeEl('html'),
+      documentElement: root,
       body: makeEl('body'),
-      scrollingElement: makeEl('html'),
+      scrollingElement: root,
       getElementById: id => ({ bcol, 'r-board': board, btoolbar: toolbar }[id] || null),
       querySelector: () => null,
       querySelectorAll: () => [],
@@ -494,7 +501,7 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
     },
     $: id => ({ bcol, 'r-board': board, btoolbar: toolbar }[id] || null),
     region: () => board,
-    scroller: () => bcol,
+    scroller: () => { scrollerLookups++; return bcol; },
     maxed: null,
     wsT: k => k,
   };
@@ -512,10 +519,17 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   // Drain boot rAF.
   while (rafs.length) rafs.shift()();
   rectReads = 0;
+  scrollerLookups = 0;
 
-  // Scroll #bcol while overviewOn === false -> zero rAFs, zero rect reads!
+  // Scroll #convo in either mode -> zero rAFs, geometry reads, or scroller lookups.
   const scrollHandlers = docListeners.get('scroll') || [];
   assert.equal(scrollHandlers.length, 1, 'floatToolbar registered scroll handler');
+  for (const fn of scrollHandlers) fn({ target: convo });
+  assert.equal(rafs.length, 0, 'floatToolbar must not queue rAF on #convo scroll outside Overview');
+  assert.equal(rectReads, 0, 'floatToolbar performs zero layout reads on #convo scroll outside Overview');
+  assert.equal(scrollerLookups, 0, 'floatToolbar must not resolve a scroller for #convo scroll outside Overview');
+
+  // Scroll #bcol while overviewOn === false -> zero rAFs, zero rect reads!
   for (let i = 0; i < 5; i++) {
     for (const fn of scrollHandlers) fn({ target: bcol });
   }
@@ -527,6 +541,36 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   assert.equal(rafs.length, 1, 'WsCards.overview(true) triggers floatQueue');
   rafs.shift()();
   assert.ok(rectReads > 0, 'floatToolbar measures when overview is active');
+
+  rectReads = 0;
+  scrollerLookups = 0;
+  for (const fn of scrollHandlers) fn({ target: convo });
+  assert.equal(rafs.length, 0, 'floatToolbar must not queue rAF on #convo scroll in Overview');
+  assert.equal(rectReads, 0, 'floatToolbar performs zero layout reads on #convo scroll in Overview');
+  assert.equal(scrollerLookups, 0, 'floatToolbar must not resolve a scroller for #convo scroll in Overview');
+
+  // Board, document, and both resize paths remain active and measured.
+  const measureAfter = (label, trigger) => {
+    rectReads = 0;
+    scrollerLookups = 0;
+    trigger();
+    assert.equal(rafs.length, 1, label + ' queues one rAF');
+    rafs.shift()();
+    assert.ok(rectReads > 0, label + ' measures geometry');
+  };
+  measureAfter('board scroll', () => {
+    for (const fn of scrollHandlers) fn({ target: board });
+  });
+  measureAfter('document scroll', () => {
+    for (const fn of scrollHandlers) fn({ target: root });
+  });
+  measureAfter('window resize', () => {
+    for (const fn of (winListeners.get('resize') || [])) fn();
+  });
+  assert.equal(resizeCallbacks.length, 1, 'floatToolbar registered ResizeObserver');
+  measureAfter('ResizeObserver resize', () => {
+    for (const fn of resizeCallbacks) fn([{ target: face }]);
+  });
 });
 
 // -------------------------------------------------------------------

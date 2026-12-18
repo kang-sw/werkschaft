@@ -15,6 +15,14 @@ import (
 // Requires an installed Playwright module and browser. Both daemons
 // own temporary stores/listeners; usage is fulfilled by the browser fixture.
 func TestSettingsAndEmptyRootBrowser(t *testing.T) {
+	runSettingsBrowserFixture(t)
+}
+
+func TestSettingsOutsidePointerBrowser(t *testing.T) {
+	runSettingsBrowserFixture(t, "pointer-only")
+}
+
+func runSettingsBrowserFixture(t *testing.T, args ...string) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -31,7 +39,9 @@ func TestSettingsAndEmptyRootBrowser(t *testing.T) {
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	f := startPageFixture(t)
 	empty := startIndexedDaemon(t, t.TempDir(), newPageFake(), time.Hour)
-	cmd := exec.Command("node", "testdata/settings-root.browser.cjs", f.base, endpointURL(empty.Endpoint(), ""))
+	fixtureArgs := []string{"testdata/settings-root.browser.cjs", f.base, endpointURL(empty.Endpoint(), "")}
+	fixtureArgs = append(fixtureArgs, args...)
+	cmd := exec.Command("node", fixtureArgs...)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {

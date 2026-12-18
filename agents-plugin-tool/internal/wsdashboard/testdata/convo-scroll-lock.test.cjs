@@ -509,6 +509,24 @@ test("an unrelated swap during READING writes nothing", () => {
   assert.equal(h.L.controllerWrites, w, "no scrollTop write-back for a swap that moved nothing above");
 });
 
+for (const variant of ["flush", "frames"]) {
+  test(`compensation rebases a freshly published anchor before reveal (${variant})`, () => {
+    const h = reading();
+    assert.equal(h.top, 600);
+    const tok = h.cs.captureAnchor();
+    h.cs.restoreAnchor(tok, false);
+    h.addRow("older", 100, 0);
+    h.convo.dispatch("scroll");
+    if (variant === "flush") h.context.wsLayoutFlush(); else h.frames(3);
+    assert.equal(h.top, 700, "the compensation moved the reader by the inserted row");
+    h.cs.revealed();
+    assert.equal(h.top, 700, "reveal does not undo the compensation");
+    if (variant === "flush") { h.context.wsLayoutFlush(); h.frames(3); } else { h.frames(3); h.context.wsLayoutFlush(); }
+    assert.equal(h.top, 700, "the correction stays through later flushes and frames");
+    assert.equal(h.mode, "reading");
+  });
+}
+
 test("JUMPING: swaps and observers write nothing until scrollend, then READING (FOLLOW at the bottom)", () => {
   const h = createHarness();
   h.settleAll();
@@ -718,4 +736,162 @@ test("shStart passes replay only for a non-push return to a cached #entry= frame
   }
   assert.deepEqual(run(true), [["#entry=X", false]], "a pushed open re-jumps");
   assert.deepEqual(run(false), [["#entry=X", true]], "a history return replays");
+});
+
+// Scheduler phase regressions: passive scroll only queues a read pass, the read
+// pass takes one snapshot, and writes stay in the write phase (offset first).
+test("a passive scroll event queues its read pass without synchronous geometry or visibility reads", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.context.paneObserver, null, "the harness exercises the visible() fallback");
+  let visibleCalls = 0;
+  const visible = h.context.visible;
+  h.context.visible = (...args) => { visibleCalls++; return visible(...args); };
+  h.L.layoutReads = 0;
+  h.convo.dispatch("scroll");
+  assert.equal(h.L.layoutReads, 0, "the passive listener performs no synchronous layout reads");
+  assert.equal(visibleCalls, 0, "the passive listener does not call the visibility fallback synchronously");
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 1, "one read pass is queued");
+  h.context.wsLayoutFlush();
+  assert.equal(h.L.layoutReads > 0, true, "geometry is read in the scheduled read pass");
+  assert.equal(visibleCalls, 1, "the visibility fallback runs in the read pass");
+});
+
+test("a burst of passive scroll events coalesces into a single read-pass snapshot", () => {
+  const h = createHarness();
+  h.settleAll();
+  let visibleCalls = 0;
+  const visible = h.context.visible;
+  h.context.visible = (...args) => { visibleCalls++; return visible(...args); };
+  h.L.layoutReads = 0;
+  for (let i = 0; i < 5; i++) h.convo.dispatch("scroll");
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 1, "the burst keeps one queued scroll read");
+  assert.equal(h.L.layoutReads, 0);
+  h.context.wsLayoutFlush();
+  assert.equal(h.L.layoutReads, 3, "one snapshot reads scrollHeight, clientHeight and scrollTop once each");
+  assert.equal(visibleCalls, 1, "visibility is checked once for the burst");
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 0);
+});
+
+test("a scroll-driven mode change writes the offset in the write phase before DOM and reads nothing after", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-300); h.frames(3);
+  assert.equal(h.mode, "reading");
+  h.drag(h.max - 10);
+  h.L.layoutReads = 0; h.L.writeReads = 0; h.L.writeLog.length = 0;
+  h.convo.dispatch("scroll");
+  assert.equal(h.L.layoutReads, 0, "dispatch reads nothing synchronously");
+  assert.equal(h.L.writeLog.length, 0, "dispatch writes nothing synchronously");
+  h.context.wsLayoutFlush();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+  const writes = h.L.writeLog.slice();
+  const offset = writes.findIndex((w) => w.kind === "offset");
+  const dom = writes.findIndex((w) => w.kind === "dom");
+  assert.ok(offset >= 0, "the planned scroll offset was written");
+  assert.ok(dom > offset, "the scroll offset precedes the mode and capsule DOM writes");
+  assert.equal(writes.every((w) => w.phase === "write"), true, "every mutation runs in the write phase");
+  assert.equal(writes.some((w) => w.kind === "dom" && w.name === "data-scroll" && w.value === "follow"), true, "the mode attribute write is present");
+  assert.equal(h.L.writeReads, 0, "no geometry read runs in the write phase");
+  assert.equal(h.L.layoutReads, 3, "the read pass took one geometry snapshot");
+});
+
+test("reset cancels a pending passive scroll read so it never runs against the discarded layout", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-300); h.frames(3);
+  assert.equal(h.mode, "reading");
+  h.L.layoutReads = 0; h.L.controllerWrites = 0;
+  h.convo.dispatch("scroll");
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 1);
+  h.cs.reset();
+  const pending = h.context.wsLayoutInstance.pending();
+  assert.deepEqual([pending.reads, pending.writes, pending.postReads, pending.trailingWrites, pending.frame], [0, 0, 0, 0, false],
+    "reset cancels the controller owner's queued work");
+  h.context.wsLayoutFlush();
+  assert.equal(h.L.layoutReads, 0, "the cancelled read never touches the discarded layout");
+  assert.equal(h.L.controllerWrites, 0);
+  assert.equal(h.mode, "follow");
+  assert.equal(h.attr, "follow");
+});
+
+test("a scrollend queued for an older jump cannot end a newer jump", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.cs.jump(h.rows.e5), true);
+  h.convo.dispatch("scrollend");
+  assert(h.context.wsLayoutInstance.pending().reads > 0, "the old scrollend queued a jump-end read");
+  assert.equal(h.cs.jump(h.rows.e14), true);
+  const newer = h.L.smooth.to;
+  h.context.wsLayoutFlush();
+  assert.equal(h.mode, "jumping", "the stale scrollend read must not end the newer jump");
+  assert.equal(h.L.smooth.to, newer, "the newer smooth scroll target stays active");
+  h.settleAll();
+  assert.equal(Math.abs(h.topOf("e14") - (h.L.client - 60) / 2) < 1, true, "the newer jump landed on e14");
+});
+
+test("a jump fallback canceled or already queued for an earlier jump cannot end a later jump after reset", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.cs.jump(h.rows.e5), true);
+  let beforeLanding = null, guard = 0;
+  while (h.L.smooth !== null && guard++ < 60) { beforeLanding = h.L.timers.slice(); h.frame(); }
+  assert.equal(h.L.smooth, null, "jump A landed");
+  assert.equal(h.mode, "reading", "native scrollend and its scheduler flush ended jump A");
+  assert.equal(beforeLanding.length, 1, "jump A had one pending idle fallback before landing");
+  const staleFallback = beforeLanding[0].fn, staleAt = beforeLanding[0].at;
+  assert.equal(h.L.timers.length, 0, "landing canceled jump A's owned fallback timer");
+  h.cs.reset();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.cs.jump(h.rows.e14), true);
+  assert.equal(h.mode, "jumping");
+  const bTarget = h.L.smooth.to;
+  let steps = 0;
+  while (h.L.clock < staleAt && steps++ < 60) h.frame();
+  assert.ok(h.L.clock >= staleAt, "advanced through jump A's old fallback deadline");
+  assert.equal(h.mode, "jumping", "jump A's old deadline does not end jump B");
+  assert.deepEqual(h.L.smooth, { to: bTarget }, "jump B's smooth target stays active");
+  staleFallback();
+  h.context.wsLayoutFlush();
+  assert.equal(h.mode, "jumping", "an already-queued jump A fallback callback is fenced by its arm");
+  assert.deepEqual(h.L.smooth, { to: bTarget }, "jump B's smooth target survives the stale callback");
+  let settle = 0;
+  while (h.L.smooth !== null && settle++ < 60) h.frame();
+  h.context.wsLayoutFlush();
+  assert.equal(h.L.smooth, null, "jump B completed");
+  assert.equal(h.mode, "reading", "jump B's own completion ended its jump");
+  assert.equal(Math.abs(h.topOf("e14") - (h.L.client - 60) / 2) < 1, true, "jump B landed on e14");
+});
+
+test("scrollTop reads are counted as geometry and counted in the write phase", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.L.layoutReads = 0; h.L.writeReads = 0;
+  assert.equal(h.top, h.L.st, "harness top observation reads the raw state");
+  assert.equal(h.L.layoutReads, 0, "test observations through h.top are uncounted");
+  assert.equal(h.convo.scrollTop, h.L.st);
+  assert.equal(h.L.layoutReads, 1, "a production scrollTop read counts as one layout read");
+  assert.equal(h.L.writeReads, 0, "a read outside the write phase is not a write-phase read");
+  h.L.layoutReads = 0; h.L.writeReads = 0;
+  h.context.wsWritePhase(() => { void h.convo.scrollTop; });
+  h.context.wsLayoutFlush();
+  assert.equal(h.L.layoutReads, 1);
+  assert.equal(h.L.writeReads, 1, "scrollTop inside wsWritePhase increments writeReads");
+});
+
+test("a phased boot pin and a queued pin do not collide and leave the next phased pin working", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.cs.pinPhased();
+  h.cs.queuePin();
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 1, "queuePin skips while the phased pin is pending");
+  h.context.wsLayoutFlush();
+  assert.equal(h.gap, 0);
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 0);
+  h.stream(50);
+  h.cs.pinPhased();
+  h.context.wsLayoutFlush();
+  assert.equal(h.gap, 0, "the phased pin still writes after the earlier collision");
+  assert.equal(h.context.wsLayoutInstance.pending().reads, 0);
 });

@@ -111,17 +111,26 @@ unoverridden `off`, skip review:
   calls to the lead with surrounding-code context instead of speculating or
   widening scope, and report any Important finding still unresolved after the
   round budget to the lead under `unresolved:` (only unfixable Critical stops).
-- If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
-  tier, clamp its `:<size>` to your own tier and record the downgrade under
-  `omitted:`; tier-clamped reviewers still apply the shared escalation signal
-  without adding a scope-selection round.
+- Include `Reviewer tier: <size>` in each reviewer prompt (the effective
+  assigned tier after any clamping, not the requested tier). If a reviewer's
+  tier exceeds your own, or `agent.spawn*` refuses a higher tier, clamp its
+  `:<size>` to your own tier and record the downgrade under `omitted:`; only
+  eligible `medium`-tier executions (`code-review-lite`, or medium-clamped
+  `code-review-correctness` / `code-review-performance`—full lenses capped to
+  `medium`) apply the escalation signal (medium-native Fit/Test and `:large`
+  runs do not), without adding a scope-selection round.
 - **Escalation signal relay:** Before reporting, inspect every reviewer
   findings artifact—including clean reports—for an `escalation:` line, because
-  a clean verdict does not rule out a review-depth request. Include any emitted
+  a clean verdict does not rule out a review-depth request. Whenever any signal
+  exists (even if echoed across artifacts), include each emitted
   `escalation: uncapped large review-handler required — <boundary; file:line evidence>`
-  line verbatim as an optional `escalation:` line in your report to the lead
-  (omit when absent; do not summarize, weaken, or add a pre-review triage
-  round).
+  line verbatim in your report to the lead and include **one** aggregated
+  `escalated_lenses:` field (required whenever any `escalation:` signal exists:
+  `all` for a `lite` review—even if only `code-review-performance:medium`
+  emitted it—or the unique comma-separated emitting lens name(s) `correctness`,
+  `performance`, or `correctness, performance` for a medium-clamped `full`
+  review; do not summarize, weaken, or add a pre-review triage round). Omit both
+  `escalation:` and `escalated_lenses:` when no reviewer emitted a signal.
 - Do not dispatch `code-reviewer` directly (it is a shared base include without
   a partition checklist or tier-role route; use the partition wrappers above).
 

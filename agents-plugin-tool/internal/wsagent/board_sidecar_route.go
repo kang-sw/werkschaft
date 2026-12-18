@@ -52,6 +52,9 @@ func (r *Runner) boardSidecarTarget(caller AgentCaller, rec Record, resolve func
 	if err != nil {
 		return nil, err
 	}
+	if err := disabledHarnessError(caller.Config, harness); err != nil {
+		return nil, err
+	}
 	profile := r.opts.Backends[harness].WorkerProfile
 	if profile == "" {
 		return nil, ErrHarnessUnsupported

@@ -333,6 +333,40 @@
   function boardRead(read) { var out = {}; boardBoxes().forEach(function (b) { var r = read(b); Object.keys(r).forEach(function (k) { out[k] = r[k]; }); }); return out; }
   function visible(el) { return !!el && el.getClientRects().length > 0; }
 
+  var boardChoiceNoticeBound = false;
+  function boardChoiceNoticeCard(target) {
+    return target && target.closest && target.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
+  }
+  function boardClearChoiceNotice(event) {
+    var card = boardChoiceNoticeCard(event && event.target);
+    if (!card) return;
+    var notice = card.querySelector(":scope > .wb-csr-choice-notice");
+    if (notice) notice.remove();
+  }
+  function boardBindChoiceNoticeClear() {
+    if (boardChoiceNoticeBound) return;
+    boardChoiceNoticeBound = true;
+    ["pointerdown", "keydown", "input", "change", "compositionstart", "selectstart", "click"].forEach(function (type) {
+      doc.addEventListener(type, boardClearChoiceNotice, true);
+    });
+    doc.addEventListener("ws-page-visibility", function () {
+      if (typeof shHidden !== "undefined" && shHidden || doc.hidden) {
+        boardQ(".wb-csr-choice-notice").forEach(function (notice) { notice.remove(); });
+      }
+    }, true);
+  }
+  function boardChoiceResetNotice(card) {
+    if (!card || !card.isConnected) return;
+    boardBindChoiceNoticeClear();
+    var old = card.querySelector(":scope > .wb-csr-choice-notice");
+    if (old) old.remove();
+    var notice = doc.createElement("span");
+    notice.className = "wb-csr-choice-notice";
+    notice.setAttribute("role", "status");
+    notice.textContent = wsT("js.wb.choice_reset");
+    card.appendChild(notice);
+  }
+
   // --- open details: data-key and panel state in memory, peers in storage ---
   // The toggle listener records what the user opened or closed; a swap only
   // re-applies it to the new elements.
@@ -833,6 +867,23 @@
     });
     return out;
   }
+  function boardCanonicalItem(topic, id) {
+    if (!topic || !topic.querySelectorAll) return null;
+    var items = topic.querySelectorAll(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute("data-id") === id) return items[i];
+    }
+    return null;
+  }
+  function boardChoiceResets(previousTopic, nextTopic, saved) {
+    var resets = Object.create(null);
+    Object.keys(saved || {}).forEach(function (id) {
+      if (!saved[id] || (!saved[id].pick && !saved[id].no)) return;
+      var before = boardCanonicalItem(previousTopic, id), after = boardCanonicalItem(nextTopic, id);
+      if (before && after && before.outerHTML !== after.outerHTML) resets[id] = true;
+    });
+    return resets;
+  }
   // setCheckNo presses or releases a check row's x, as the whiteboard form
   // script does: the row carries data-no while it stages "no".
   function setCheckNo(item, on) {
@@ -844,7 +895,7 @@
     else if (item.hasAttribute("data-no")) { item.removeAttribute("data-no"); changed = true; }
     return changed;
   }
-  function writeAnswers(el, saved) {
+  function writeAnswers(el, saved, choiceResets) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("dash", "writeAnswers") : null;
     try {
       var changedIds = [], hints = {}, notes = window.WsBoardNotes, noteScopes = [];
@@ -864,13 +915,17 @@
         var s = saved[id], changed = false;
         if (!s) return;
         var box = item.querySelector("label.ack > input, label.ck > input");
-        if (s.pick) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick && b.getAttribute("aria-pressed") !== "true") { b.setAttribute("aria-pressed", "true"); changed = true; } });
+        if (s.pick && !(choiceResets && choiceResets[id])) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick && b.getAttribute("aria-pressed") !== "true") { b.setAttribute("aria-pressed", "true"); changed = true; } });
+        if (choiceResets && choiceResets[id]) {
+          boardChoiceResetNotice(item);
+          queueDraft();
+        }
         if (notes && Object.prototype.hasOwnProperty.call(s, "note")) {
           var section = item.closest("section.topic[data-topic]");
           changed = restoreNote("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" }, item) || changed;
         }
         if (box && s.checked && !box.checked) { box.checked = true; changed = true; }
-        if (s.no && setCheckNo(item, true)) changed = true;
+        if (s.no && !(choiceResets && choiceResets[id]) && setCheckNo(item, true)) changed = true;
         if (changed) {
           changedIds.push(id);
           hints[id] = { openEl: item, skipVirtual: true };

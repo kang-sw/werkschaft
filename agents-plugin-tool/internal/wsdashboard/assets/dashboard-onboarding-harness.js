@@ -41,13 +41,20 @@
     return null;
   }
 
+  function disabledHarness(name, choices) {
+    if (typeof wsDisabledHarness === "function" && wsDisabledHarness(name)) return true;
+    var list = choices && Array.isArray(choices.disabled_harnesses) ? choices.disabled_harnesses : [];
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    if (key === "pi") key = "werk";
+    return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+  }
   // aggregate is the pure readiness view the wizard and the Home heuristic
   // share. A harness the choices list leaves out or marks unavailable is not
   // installed; an available one whose default login needs a new sign-in is
   // "signin"; anything else available is ready.
   function aggregate(choices, status) {
     var hs = list(choices && choices.harnesses), auths = list(status && status.harness_auth);
-    var harnesses = PRIMARY.map(function (p) {
+    var harnesses = PRIMARY.filter(function (p) { return !disabledHarness(p.id, choices); }).map(function (p) {
       var c = find(hs, p.id), a = find(auths, p.id);
       var state = (a && a.binary_source === "missing_override") ? "missing_override"
         : !c || !c.available ? "missing"
@@ -87,7 +94,7 @@
     var st = {
       disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null, rescanMsg: null,
       raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: "",
-      tierOpen: null, tierHarness: "", tierCtrl: null
+      tierOpen: null, tierHarness: "", tierCtrl: null, loadGen: 0
     };
     if (st.raw) st.data = aggregate(st.raw.choices, st.raw.status);
     var root = el("div", "wob-step wob-harness");
@@ -101,7 +108,9 @@
       });
       if (st.attempt) startPoll();
     }
-    function apply(raw) {
+    function policyGenNow() { return typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined; }
+    function apply(raw, policyGen) {
+      if (raw && raw.choices && typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled(raw.choices, policyGen);
       st.raw = ctx.state.harnessRaw = raw;
       ctx.state.harnessAt = Date.now();
       st.data = ctx.state.harness = aggregate(raw.choices, raw.status);
@@ -143,17 +152,19 @@
       return null;
     }
     function refresh() {
+      var gen = ++st.loadGen, policyGen = policyGenNow();
       st.busy = "recheck";
       render();
       return load(ctx.api).then(function (raw) {
-        if (st.disposed) return;
+        if (st.disposed || gen !== st.loadGen) return;
         st.busy = "";
-        apply(raw);
+        apply(raw, policyGen);
         adoptAttempt();
         render();
       });
     }
     function rescan() {
+      var gen = ++st.loadGen, policyGen = policyGenNow();
       var prevAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
       st.busy = "rescan";
       st.rescanMsg = null;
@@ -163,6 +174,7 @@
         : Promise.resolve({ ok: true, status: 200 });
       return req.then(function (r) {
         if (st.disposed) return;
+        if (gen !== st.loadGen) { if (st.busy === "rescan") { st.busy = ""; render(); } return; }
         if (!r.ok && r.status !== 404) {
           st.busy = "";
           st.rescanMsg = { kind: "err", text: t("js.onboarding.harness.rescan_failed") };
@@ -170,9 +182,9 @@
           return;
         }
         return load(ctx.api).then(function (raw) {
-          if (st.disposed) return;
+          if (st.disposed || gen !== st.loadGen) return;
           st.busy = "";
-          apply(raw);
+          apply(raw, policyGen);
           adoptAttempt();
           var nextAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
           st.rescanMsg = nextAvailable > prevAvailable
@@ -203,11 +215,12 @@
     function tick() {
       if (st.inflight || st.disposed || !st.attempt) return;
       st.inflight = true;
+      var policyGen = policyGenNow();
       ctx.api("/api/account/status").then(function (r) {
         st.inflight = false;
-        if (st.disposed || !st.attempt) return;
+        if (st.disposed || !st.attempt || policyGen !== policyGenNow()) return;
         if (!r.ok || !r.data) return;
-        apply({ choices: st.raw ? st.raw.choices : null, status: r.data });
+        apply({ choices: st.raw ? st.raw.choices : null, status: r.data }, policyGen);
         var h = harnessOf(st.attempt.harness), a = h && h.attempt;
         if (a && (!a.attempt || !st.attempt.attempt || a.attempt === st.attempt.attempt) && pending(a)) {
           // Redraw only when the attempt changed, so a pasted code keeps focus.
@@ -425,6 +438,10 @@
         if (st.rescanMsg.kind) rm.setAttribute("data-kind", st.rescanMsg.kind);
         root.appendChild(rm);
       }
+      if (st.tierOpen && !st.data.harnesses.some(function (h) { return h.id === st.tierHarness; })) {
+        st.tierOpen = false;
+        st.tierHarness = "";
+      }
       if (NS.tiers && st.tierOpen) {
         var tierSlot = el("div", "wob-tiers-slot");
         root.appendChild(tierSlot);
@@ -447,15 +464,21 @@
     var fresh = st.data && Date.now() - (ctx.state.harnessAt || 0) < FRESH_MS;
     if (st.data) { render(); adoptAttempt(); if (!fresh) refreshQuiet(); } else refresh();
     function refreshQuiet() {
-      load(ctx.api).then(function (raw) {
-        if (st.disposed) return;
-        apply(raw);
+      var gen = ++st.loadGen, policyGen = policyGenNow();
+      return load(ctx.api).then(function (raw) {
+        if (st.disposed || gen !== st.loadGen) return;
+        apply(raw, policyGen);
         adoptAttempt();
         render();
       });
     }
     var eventDoc = (typeof window !== "undefined" && window.parent && window.parent !== window && window.parent.document) || (typeof document !== "undefined" ? document : null);
-    function onAccountChanged() {
+    function onAccountChanged(event) {
+      var detail = event && event.detail;
+      if (detail && Array.isArray(detail.disabled_harnesses) && typeof wsSetDisabledHarnesses === "function") {
+        wsSetDisabledHarnesses(detail.disabled_harnesses);
+        if (!st.disposed && st.data) render();
+      }
       if (!st.disposed) refreshQuiet();
     }
     if (eventDoc && typeof eventDoc.addEventListener === "function") {

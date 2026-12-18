@@ -370,6 +370,18 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
     0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
 }
 
+/* A disabled harness badge warns in place: tonal warning wash and ring,
+   without changing its geometry or the localized label in ::before. */
+.hb.hb-disabled, .hb[data-harness-disabled="1"] {
+  --hb-fill: color-mix(in srgb, var(--wb-warn) 20%, var(--wb-card));
+  --hb-ink: var(--wb-warn);
+  --hb-edge: inset 0 0 0 1.5px var(--wb-warn);
+  opacity: .95;
+  background-image: linear-gradient(165deg, color-mix(in srgb, var(--wb-warn) 20%, var(--wb-card)), color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)));
+  outline: 1.5px solid color-mix(in srgb, var(--wb-warn) 78%, transparent);
+  outline-offset: 1px;
+}
+
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
 .top .host { display: inline-flex; align-items: center; box-sizing: border-box; height: 20px; line-height: 1; }
 .host.sm { font-size: 10px; padding: 0 5px; flex: none; }

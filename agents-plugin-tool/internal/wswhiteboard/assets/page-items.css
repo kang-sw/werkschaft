@@ -275,9 +275,10 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .arow.wb-held, .ckrow.wb-held { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-policy) 48%, var(--wb-muted-fg)); }
 .arow.wb-held .atext, .ckrow.wb-held .atext { opacity: .62; transition: opacity .15s; }
 .arow.wb-held:is(:hover, :focus-within) .atext, .ckrow.wb-held:is(:hover, :focus-within) .atext { opacity: 1; }
-/* an open row's .atext has no box, so its bands carry the held dim */
-:is(.arow, .ckrow).wb-held .atext > * { opacity: .62; transition: opacity .15s; }
-:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > * { opacity: 1; }
+/* an open row's .atext has no box, so its bands carry the held dim.
+   Name the real child classes so hover/focus invalidation stays scoped. */
+:is(.arow, .ckrow).wb-held .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: .62; transition: opacity .15s; }
+:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: 1; }
 
 /* acknowledgement rows: a filled class tag leads each row */
 .acks { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }

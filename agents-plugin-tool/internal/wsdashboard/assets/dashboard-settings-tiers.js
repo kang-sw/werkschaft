@@ -59,6 +59,53 @@
       seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
+    // Account settings broadcasts the live disable list on ws-account-changed.
+    // The editor overlays that policy on every loaded view so stale in-flight
+    // loads/previews cannot restore old warnings, while drafts stay untouched.
+    let policyNames = null;
+    function normalizeDisabled(names) {
+      const out = [];
+      (Array.isArray(names) ? names : []).forEach(function (item) {
+        const name = String(item == null ? "" : item).trim().toLowerCase();
+        if (name && out.indexOf(name) < 0) out.push(name);
+      });
+      return out;
+    }
+    function policyView(list) { return { disabled_harnesses: list }; }
+    function scrubDisabledRoute(route, list) {
+      if (!route || typeof route !== "object") return;
+      const text = String(route.binding_error || "") + " " + String(route.unavailable || "");
+      if (text.indexOf("disabled_harness") < 0) return;
+      let named = route.harness || "";
+      if (!named) {
+        const match = /harness "([^"]+)"/.exec(text);
+        named = match ? match[1] : "";
+      }
+      if (named && M.harnessDisabled(policyView(list), named)) return;
+      ["binding_error", "unavailable"].forEach(function (key) {
+        if (route[key] && String(route[key]).indexOf("disabled_harness") >= 0) delete route[key];
+      });
+    }
+    function applyPolicyToView(view, list) {
+      if (!view || typeof view !== "object") return view;
+      view.disabled_harnesses = list.slice();
+      const policy = policyView(list);
+      if (view.unavailable && typeof view.unavailable === "object") {
+        Object.keys(view.unavailable).forEach(function (key) {
+          if (String(view.unavailable[key] || "").indexOf("disabled_harness") >= 0 && !M.harnessDisabled(policy, key)) delete view.unavailable[key];
+        });
+      }
+      (view.nodes || []).forEach(function (node) { (node.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
+      (view.bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
+      (view.global_bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
+      (view.bare || []).forEach(function (row) { scrubDisabledRoute(row.route, list); });
+      return view;
+    }
+    function adoptViewPolicy(view) {
+      if (policyNames !== null) return applyPolicyToView(view, policyNames);
+      if (view && Array.isArray(view.disabled_harnesses)) applyPolicyToView(view, normalizeDisabled(view.disabled_harnesses));
+      return view;
+    }
     // Inspector choices that are not routing yet, kept outside its DOM because
     // every graph edit rebuilds it: incomplete concrete input and chosen modes by
     // pointer, and nodes whose size exceptions are open with none stored.
@@ -238,6 +285,7 @@
       const result = await call(query(scope));
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
       if (stale && stale()) return null;
+      adoptViewPolicy(result.json);
       const s = S.scopes[scope];
       s.base = M.annotate(result.json);
       if (fresh) {
@@ -306,6 +354,7 @@
       }
       if (disposed) return false;
       S.loading = false;
+      adoptViewPolicy(view);
       S.view = M.annotate(view);
       if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
       if (S.drag) S.late = true; else renderAll();
@@ -741,7 +790,7 @@
         return;
       }
       const lines = el("div", "tlines");
-      routes.forEach(function (route) { const line = el("div", "tline"); line.append(G.routeChips(route, "")); lines.append(line); });
+      routes.forEach(function (route) { const line = el("div", "tline"); line.append(G.routeChips(route, "", S.view)); lines.append(line); });
       traceEl.append(lines);
     }
     function renderDock() {
@@ -890,9 +939,33 @@
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && editable && !(e.target.closest && e.target.closest("input, select, textarea"))) { e.preventDefault(); undo(); }
     }
+    function onAccountChanged(event) {
+      if (disposed) return;
+      const detail = event && event.detail;
+      if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+      policyNames = normalizeDisabled(detail.disabled_harnesses);
+      Object.keys(S.scopes).forEach(function (key) {
+        const s = S.scopes[key];
+        if (s && s.base) applyPolicyToView(s.base, policyNames);
+      });
+      if (S.view) applyPolicyToView(S.view, policyNames);
+      if (S.drag) S.late = true;
+      else { renderAll(); if (S.selected && S.view) floating.open(); }
+    }
+    const accountDocs = [];
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) accountDocs.push(window.parent.document);
+    } catch (error) { /* cross-origin parent: fall back to this document */ }
+    if (typeof document !== "undefined" && document && accountDocs.indexOf(document) < 0) accountDocs.push(document);
+    accountDocs.forEach(function (doc) {
+      if (doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", onAccountChanged);
+    });
     function dispose() {
       if (disposed) return;
       disposed = true;
+      accountDocs.forEach(function (doc) {
+        if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
+      });
       if (unsubscribeReload) unsubscribeReload();
       tip.dispose();
       window.removeEventListener("scroll", hideTip, true);

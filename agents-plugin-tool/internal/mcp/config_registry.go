@@ -844,6 +844,19 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		},
 	},
 	{
+		Key:        wsconfig.ItemAgentDisabledHarnesses,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "Comma-separated canonical builtin harness names to disable machine-wide, for example \"claude,codex\"; empty or reset enables all. At least one lead-capable harness must remain enabled.",
+		}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentDisabledHarnesses),
+		ResolverBacked:        true,
+		Normalize:             wsagent.NormalizeDisabledHarnesses,
+	},
+	{
 		// A typed boolean stored as "true"/"false" in the global overrides
 		// map; Declared gives it the boolean domain config.tune and the
 		// settings toggle share. Global-only, which also makes it lead-only.

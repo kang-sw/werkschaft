@@ -78,13 +78,21 @@ func (e *companionEffortMiss) Unwrap() error { return e.error }
 // capability reads and lead admission only, with no model discovery or config
 // writes. Backend availability may cold-check its executable.
 func (r *Runner) ValidateCompanionModelChoice(choice wsconfig.CompanionModelChoice) error {
+	choice.Harness = wsconfig.DirectTierHarness(choice.Harness)
 	if err := wsconfig.ValidateCompanionModelChoice(choice); err != nil {
 		return badRequest("%v", err)
 	}
-	return r.validateCompanionChoice(choice, true)
+	return r.validateCompanionChoiceFor(r.opts.Config, choice, true)
 }
 
 func (r *Runner) validateCompanionChoice(choice wsconfig.CompanionModelChoice, requireEffort bool) error {
+	return r.validateCompanionChoiceFor(r.opts.Config, choice, requireEffort)
+}
+
+func (r *Runner) validateCompanionChoiceFor(cfg wsconfig.Options, choice wsconfig.CompanionModelChoice, requireEffort bool) error {
+	if err := disabledHarnessError(cfg, choice.Harness); err != nil {
+		return err
+	}
 	if why := r.companionHarnessGap(choice.Harness); why != "" {
 		return badRequest("%s", why)
 	}

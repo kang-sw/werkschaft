@@ -29,6 +29,12 @@ const entry = async (f, tag) => {
   await call('stage=entry&tag=' + tag);
   await f.waitForFunction(t => document.getElementById('r-entries').textContent.includes(t), tag, { timeout: 10000 });
 };
+// Appended entry rows ease in via the intentional 280ms glide; wait for arrival
+// before asserting the settled bottom-follow state.
+const glideArrival = f => f.waitForFunction(() => {
+  const c = document.getElementById('convo');
+  return c.scrollHeight - c.clientHeight - c.scrollTop <= 1;
+});
 
 (async () => {
   const server = await chromium.launchServer({ headless: true });
@@ -69,16 +75,19 @@ const entry = async (f, tag) => {
     for (const tag of ['ENTRYA1', 'ENTRYA2', 'ENTRYA3']) {
       const before = await geometry(f);
       await entry(f, tag);
+      await glideArrival(f);
       const after = await atBottom(f, tag);
       assert(after.height > before.height + 60, `${tag}: the append really grew the content: ${JSON.stringify({ before, after })}`);
     }
     // A burst of appends (one frame apart) never leaves the bottom.
-    for (let i = 0; i < 5; i++) { await call('stage=entry&tag=BURST' + i); await f.waitForTimeout(25); }
+    for (let i = 0; i < 5; i++) { await call('stage=entry&tag=BURST' + i); await frames(f, 1); }
     await f.waitForFunction(() => document.getElementById('r-entries').textContent.includes('BURST4'), null, { timeout: 10000 });
+    await glideArrival(f);
     evidence.burst = await atBottom(f, 'burst');
     // Streaming growth of the live reply, and the two together.
     for (const s of ['reply', 'growth']) { const p = await geometry(f); await call('stage=' + s); await f.waitForFunction(x => document.getElementById('r-convlive').textContent.includes('TAIL-' + x), s); const g = await atBottom(f, s); assert(g.height > p.height + 100, s + ' really grows'); }
     await entry(f, 'ENTRYMIX');
+    await glideArrival(f);
     evidence.mixed = await atBottom(f, 'entry after growth');
 
     // (b) Scrolling up disengages: appends and growth leave the reader alone.
@@ -102,6 +111,7 @@ const entry = async (f, tag) => {
     await mode(f, 'follow');
     await atBottom(f, 'wheel back down');
     await entry(f, 'ENTRYC1');
+    await glideArrival(f);
     evidence.rearmed = await atBottom(f, 're-engaged append');
     await call('stage=reply');
     await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-reply'));
@@ -114,6 +124,7 @@ const entry = async (f, tag) => {
     await mode(f, 'reading', 4000); // the intent is seen first, so the follow below is the re-arm
     await mode(f, 'follow', 4000);
     await entry(f, 'ENTRYD1');
+    await glideArrival(f);
     evidence.jitter = await atBottom(f, 'append after a 1px wheel jitter');
     await call('stage=growth');
     await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-growth'));
@@ -130,6 +141,7 @@ const entry = async (f, tag) => {
     await mode(f, 'follow', 4000);
     await atBottom(f, 'clamped onto the bottom');
     await entry(f, 'ENTRYE1');
+    await glideArrival(f);
     evidence.clamped = await atBottom(f, 'append after the clamp');
 
     const regressions = [];

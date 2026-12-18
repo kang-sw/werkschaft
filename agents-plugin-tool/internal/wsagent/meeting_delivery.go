@@ -24,6 +24,9 @@ func (r *Runner) DeliverMeetingTranscript(replyID, text string) error {
 		if r.migrationAdmissionError(replyID) != nil || c.turn || c.compacting || c.compactCommand || c.hasPendingKick() {
 			return
 		}
+		if err = r.checkStoredHarness(c.rec.Backend); err != nil {
+			return
+		}
 		// takeSteer's normal admission owns activity accounting and turn provenance.
 		c.takeSteer(text, 0)
 		err = nil

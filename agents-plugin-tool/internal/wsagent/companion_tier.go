@@ -61,8 +61,18 @@ type CompanionTierOption struct {
 // companionAutoHarnesses excludes explicit-only companion backends so auto
 // never spends their quota unasked, even when only that harness is installed.
 func (r *Runner) companionAutoHarnesses(all []string) []string {
+	return r.companionAutoHarnessesFor(r.opts.Config, all)
+}
+
+// companionAutoHarnessesFor excludes disabled and explicit-only candidates
+// from automatic companion selection.
+func (r *Runner) companionAutoHarnessesFor(cfg wsconfig.Options, all []string) []string {
+	policy := wsconfig.LoadHarnessPolicy(cfg)
 	var out []string
 	for _, name := range all {
+		if policy.Disabled(concretePolicyHarness(name)) {
+			continue
+		}
 		if !r.opts.Backends[name].ManualCompanionOnly && r.opts.Backends[name].crossHarnessRefusal == "" {
 			out = append(out, name)
 		}
@@ -73,10 +83,19 @@ func (r *Runner) companionAutoHarnesses(all []string) []string {
 // companionHarnesses are the registered harnesses that can host a
 // companion lead now (a lead profile, the worker role and an available
 // backend), in the launch preference order: the built-in harness order, then
-// the rest by name. Auto launches only companionAutoHarnesses of them.
+// the rest by name. Disabled harnesses are excluded; auto launches only
+// companionAutoHarnesses of them.
 func (r *Runner) companionHarnesses() []string {
+	return r.companionHarnessesFor(r.opts.Config)
+}
+
+func (r *Runner) companionHarnessesFor(cfg wsconfig.Options) []string {
+	policy := wsconfig.LoadHarnessPolicy(cfg)
 	var usable []string
 	for name := range r.opts.Backends {
+		if policy.Disabled(concretePolicyHarness(name)) {
+			continue
+		}
 		if r.companionHarnessGap(name) == "" {
 			usable = append(usable, name)
 		}
@@ -124,8 +143,8 @@ func (r *Runner) companionHarnessGap(harness string) string {
 // FallbackReason. A ManualCompanionOnly harness is explicit-only.
 func (r *Runner) ResolveCompanionTier(cfg wsconfig.Options, configured, autoSize string) CompanionTierResolution {
 	raw := strings.ToLower(strings.TrimSpace(configured))
-	harnesses := r.companionHarnesses()
-	autos := r.companionAutoHarnesses(harnesses)
+	harnesses := r.companionHarnessesFor(cfg)
+	autos := r.companionAutoHarnessesFor(cfg, harnesses)
 	auto := func(reason string) CompanionTierResolution {
 		out := CompanionTierResolution{Configured: raw, Tier: autoSize, FallbackReason: reason}
 		if len(autos) == 0 {
@@ -162,7 +181,7 @@ func (r *Runner) ResolveCompanionTier(cfg wsconfig.Options, configured, autoSize
 func (r *Runner) ResolveCompanionWork(cfg wsconfig.Options, autoSize string) CompanionTierResolution {
 	selector, choice, active, err := wsconfig.CompanionWorkSelection(cfg)
 	if err == nil && active {
-		if err = r.validateCompanionChoice(choice, false); err == nil {
+		if err = r.validateCompanionChoiceFor(cfg, choice, false); err == nil {
 			return CompanionTierResolution{Direct: true, Harness: choice.Harness, Model: choice.Model,
 				Effort: choice.Effort, Provider: choice.Provider, Available: true}
 		}
@@ -249,6 +268,9 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 		return r.companionBundle(routed, resolver)
 	}
 	harness = TierRuntimeHarness(harness)
+	if err := resolver.CheckHarness(harness); err != nil {
+		return CompanionTierResolution{}, err
+	}
 	if why := r.companionHarnessGap(harness); why != "" {
 		return CompanionTierResolution{}, errors.New(why)
 	}
@@ -267,6 +289,9 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 // after the companion harness and provider checks.
 func (r *Runner) companionBundle(routed wsconfig.TierResolution, resolver *TierBindingResolver) (CompanionTierResolution, error) {
 	harness := TierRuntimeHarness(routed.Harness)
+	if err := resolver.CheckHarness(harness); err != nil {
+		return CompanionTierResolution{}, err
+	}
 	if why := r.companionHarnessGap(harness); why != "" {
 		return CompanionTierResolution{}, errors.New(why)
 	}
@@ -290,7 +315,7 @@ func (r *Runner) companionBundle(routed wsconfig.TierResolution, resolver *TierB
 // tier keys' manifest pattern rejects is left out, since saving it would fail.
 func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOption {
 	out := []CompanionTierOption{{Value: CompanionTierAuto, Kind: CompanionTierKindAuto}}
-	harnesses := r.companionHarnesses()
+	harnesses := r.companionHarnessesFor(cfg)
 	for _, h := range harnesses {
 		tiers, err := wsconfig.HarnessTiers(cfg, h)
 		if err != nil {
@@ -307,7 +332,7 @@ func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOptio
 		return out
 	}
 	resolver := NewTierBindingResolver(cfg, r.opts.Backends)
-	first := firstOf(r.companionAutoHarnesses(harnesses))
+	first := firstOf(r.companionAutoHarnessesFor(cfg, harnesses))
 	aliases, _ := tierAliases(cfg)
 	names := make([]string, 0, len(aliases))
 	for name := range aliases {

@@ -785,7 +785,7 @@
   function permHarnessName(h) { return h ? (typeof permHarness === "function" ? permHarness(String(h)) : String(h)) : ""; }
   function companionPresets() {
     var d = companionPick.data, opts = d && Array.isArray(d.options) ? d.options : [];
-    return opts.filter(function (op) { return op && typeof op.value === "string" && op.value; }).map(function (op) {
+    return opts.filter(function (op) { return op && typeof op.value === "string" && op.value && !(op.harness && composerHarnessDisabled(op.harness)); }).map(function (op) {
       var name = op.kind === "auto" ? wsT("js.lmenu.choice.auto") : op.kind === "alias" && op.target ? op.value + " → " + op.target : op.value;
       return {
         value: op.value, label: name, sub: op.harness ? companionBindingText(op) : "",
@@ -800,13 +800,21 @@
     var cur = String(w.configured || "").toLowerCase() || "auto";
     return companionPresets().some(function (p) { return p.value === cur; }) ? cur : "auto";
   }
+  function composerHarnessDisabled(name) {
+    if (typeof wsDisabledHarness === "function" && wsDisabledHarness(name)) return true;
+    if (typeof harnessSwitchDisabled === "function" && harnessSwitchDisabled(name)) return true;
+    var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    if (key === "pi") key = "werk";
+    return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+  }
   // companionModelProvider names the provider of a picked model among the
   // entries the card lists for that provider (model IDs can repeat across a
   // portable harness's providers): the session's own provider on its
   // harness, a target's listed entries otherwise; a portable harness keeps
   // the listing's provider. The default model has none.
   function companionModelProvider(harness, model, provider) {
-    if (!model) return "";
+    if (!model || composerHarnessDisabled(harness)) return "";
     var m = composerBase.models(harness, provider).filter(function (en) { return String(en.id) === model; })[0];
     if (m && m.provider) return String(m.provider);
     var h = supHarness(harness);
@@ -824,6 +832,7 @@
   // no level data (pending, missing, or a partial listing) and only the
   // server can validate a kept effort.
   function companionEffortLevels(harness, model, provider) {
+    if (composerHarnessDisabled(harness)) return [];
     var h = supHarness(harness), ok = h && h.available !== false;
     var m = ok ? leadModelEntries(harness, provider, false).filter(function (en) { return String(en.id) === model; })[0] : null;
     if (m && m.thinking === false) return [];
@@ -834,6 +843,7 @@
   // {harness, model, provider?, effort?} whose empty model is the harness
   // default. Only an answer carrying the role is published as saved.
   function companionPost(body, done) {
+    if (body && body.harness && composerHarnessDisabled(body.harness)) return;
     var gen = composerGeneration, id = rid;
     if (composerRequest || leadActions.has(id)) return;
     composerRequest = true;
@@ -938,13 +948,15 @@
       var g = companionGates(), sel = composerBase.selection();
       if (!companionOn() || !value || !g) return;
       var p = companionPresets().filter(function (x) { return x.value === value; })[0];
-      if (!p || (p.harness && p.harness !== sel.harness && g.turnBusy)) return;
+      if (!p || (p.harness && (composerHarnessDisabled(p.harness) || (p.harness !== sel.harness && g.turnBusy)))) return;
+      if (!p.harness && composerHarnessDisabled(sel.harness)) return;
       companionPost({ preset: value }, done);
     },
     apply: function (body, choice) {
       if (!companionOn()) { composerBase.apply(body); return; }
       if (!companionGates()) return;
       var sel = composerBase.selection(), harness = sel.harness;
+      if (composerHarnessDisabled(harness)) return;
       var picked = Object.prototype.hasOwnProperty.call(body, "model");
       var model = picked ? String(body.model || "") : sel.model;
       var provider = picked ? (choice && choice.provider) || companionModelProvider(harness, model, sel.provider) : sel.provider;
@@ -962,7 +974,7 @@
       // model (the harness default included) is an exact direct choice.
       if (!companionOn() || !(extra && extra.explicitModel)) { composerBase.commit(target, model, effort, done, extra); return; }
       var g = companionGates();
-      if (!g || g.turnBusy || !composerBase.targets().some(function (h) { return h.harness === target && h.available; })) return;
+      if (!g || g.turnBusy || composerHarnessDisabled(target) || !composerBase.targets().some(function (h) { return h.harness === target && h.available; })) return;
       var out = { harness: target, model: String(model || "") }, provider = extra.provider || companionModelProvider(target, out.model, "");
       if (provider) out.provider = provider;
       if (effort) out.effort = effort;
@@ -1003,6 +1015,7 @@
       if (value && value.textContent !== label) value.textContent = label;
       var emblem = composerTrigger.querySelector(".hud-emblem");
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
+        if (typeof wsRestoreDisabledHarnessBadge === "function") wsRestoreDisabledHarnessBadge(emblem);
         emblem.setAttribute("data-h", st.backend || "");
       }
       // The footer is never re-rendered, so its badge comes from the head
@@ -1018,6 +1031,7 @@
       var srcBackend = src ? src.getAttribute("data-h") : null;
       var matched = !!(cur && cur.slug === bundle && String(cur.tier || "") === tier && (srcBackend === null || srcBackend === backend));
       if (emblem && bb) bb.sync(emblem, bundle, matched ? cur : null, bundle ? wsT("js.hb.bundle.title", bundle, backend) : "", tier);
+      if (emblem && typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges(emblem);
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();

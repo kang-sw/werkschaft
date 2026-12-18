@@ -392,11 +392,11 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 }
 
 @media (hover: hover) {
-  :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):hover .drtail > * { display: none; }
+  :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):hover .drtail > :where(.ract, .chip, .qbn, .drslot) { display: none; }
   :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):hover .d-rhover { display: inline-flex; }
 }
-:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(.d-holding, .d-rfocus) .drtail > *,
-:where(:root:not(.rdragging):not([data-rail-ptr])) .rail .rs:not(.rdkid):focus-within .drtail > * { display: none; }
+:where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(.d-holding, .d-rfocus) .drtail > :where(.ract, .chip, .qbn, .drslot),
+:where(:root:not(.rdragging):not([data-rail-ptr])) .rail .rs:not(.rdkid):focus-within .drtail > :where(.ract, .chip, .qbn, .drslot) { display: none; }
 :where(:root:not(.rdragging)) .rail .rs:not(.rdkid):is(.d-holding, .d-rfocus) .d-rhover,
 :where(:root:not(.rdragging):not([data-rail-ptr])) .rail .rs:not(.rdkid):focus-within .d-rhover { display: inline-flex; }
 

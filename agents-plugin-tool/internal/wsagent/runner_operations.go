@@ -323,6 +323,10 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 		c.mu.Unlock()
 		return "", err
 	}
+	if err := r.checkStoredHarness(c.rec.Backend); err != nil {
+		c.mu.Unlock()
+		return "", err
+	}
 	if c.closed {
 		err := endedError(c.rec)
 		c.mu.Unlock()
@@ -504,6 +508,9 @@ func (r *Runner) Restart(id string) (State, error) {
 	return r.act(id, func(c *conv) error {
 		if !c.rec.Lead {
 			return badRequest("restart applies to a lead session only")
+		}
+		if err := r.checkStoredHarness(c.rec.Backend); err != nil {
+			return err
 		}
 		return c.restartProcess()
 	})

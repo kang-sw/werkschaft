@@ -173,12 +173,14 @@ function bootstrap(opts = {}) {
 // code below is loaded verbatim from the shipping classic-script fragments.
 function boundarySource(opts = {}) {
   return `
+    ${shipped(WSD,'dashboard.js','boardCanonicalItem')}
+    ${shipped(WSD,'dashboard.js','boardChoiceResets')}
     ${shipped(WSD,'dashboard.js','boardRead')}
     function sessionRaf(fn){return requestAnimationFrame(fn);}
     function frag(html) { var t=doc.createElement('template');t.innerHTML=html;return t.content; }
     function editing(){return false;}
     function inBoard(n){return !!(n&&n.closest&&n.closest('section.topic,.bcard'));}
-    function readAnswers(){return {};} function writeAnswers(){}
+    function readAnswers(){return {};} function writeAnswers(){} function boardChoiceResetNotice(){} function queueDraft(){}
     function sweepOutImgs(){} function syncSpinnerPhases(){} function syncChips(){}
     function restoreScroll(){} function scrollState(){return [];}
     function postTheme(){} function forgetOpen(){}

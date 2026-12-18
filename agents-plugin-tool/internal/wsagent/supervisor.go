@@ -732,13 +732,17 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 	if harness == "" {
 		return AcquireSpec{}, "", fmt.Errorf("%s resolves to no harness", stage.Role)
 	}
+	resolver := NewTierBindingResolver(cfg, r.opts.Backends)
+	if err := resolver.CheckHarness(harness); err != nil {
+		return AcquireSpec{}, "", fmt.Errorf("%s: %w", stage.Role, err)
+	}
 	if supervisorIneligible(r.opts.Backends, harness) {
 		return AcquireSpec{}, "", fmt.Errorf("%s resolves to %s, which is excluded from automated supervisor calls", stage.Role, harness)
 	}
 	if !pool.SupportsHarness(harness) {
 		return AcquireSpec{}, "", fmt.Errorf("%s resolves to %s, which the ephemeral pool cannot run", stage.Role, harness)
 	}
-	binding, err := NewTierBindingResolver(cfg, r.opts.Backends).Routed(routed)
+	binding, err := resolver.Routed(routed)
 	if err != nil {
 		return AcquireSpec{}, "", err
 	}

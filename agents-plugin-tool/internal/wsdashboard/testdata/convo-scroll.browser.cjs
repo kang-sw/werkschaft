@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const base = process.env.SCROLL_BASE, updates = process.env.SCROLL_UPDATES;
 const shots = process.env.SCROLL_SHOTS;
 const only = process.env.SCROLL_ONLY ? process.env.SCROLL_ONLY.split(',') : null;
@@ -51,6 +52,7 @@ const hoverConvo = f => f.locator('#convo').hover();
 async function open(browser, name) {
   await fetch(updates + '?stage=initial');
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+  applyDefaultTimeouts(context);
   const errors = [], blocked = [];
   await context.route('**/*', route => {
     const origin = new URL(route.request().url()).origin;
@@ -159,24 +161,58 @@ const cases = {
     await frame.evaluate(() => {
       const box = document.querySelector('#r-convlive .clive') || document.getElementById('r-convlive');
       let n = 0;
+      window.__streamPaused = false;
       window.__stream = setInterval(() => {
+        if (window.__streamPaused) return;
         const p = document.createElement('p'); p.className = 'x-stream'; p.textContent = 'streamed line ' + (n++);
         box.appendChild(p);
       }, 50);
     });
+    const pauseStream = () => frame.evaluate(() => { window.__streamPaused = true; });
+    const resumeStream = () => frame.evaluate(() => { window.__streamPaused = false; });
     for (const key of ['ArrowUp', 'PageUp']) {
-      await frame.locator('#convo').getByText('Conversation paragraph').last().click();
+      // Pause the stream before picking and clicking the focus target: Playwright
+      // auto-scrolls a moving target, which would enter READING before the key.
+      await pauseStream();
+      await frame.waitForFunction(() => {
+        const c = document.getElementById('convo');
+        return c.getAttribute('data-scroll') === 'follow' && c.scrollHeight - c.clientHeight - c.scrollTop <= 1;
+      });
+      const target = key === 'PageUp'
+        ? frame.locator('#convo .x-stream:visible').last()
+        : frame.locator('#convo').getByText('Conversation paragraph').last();
+      await target.click();
       assert.equal(await frame.evaluate(() => document.activeElement.tagName), 'BODY', 'clicking text leaves focus on the page body');
-      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
-      await frames(frame, 6);
-      assert((await geometry(frame)).gap <= 1, key + ': following the stream');
+      const baseline = await frame.evaluate(() => document.querySelectorAll('#convo .x-stream').length);
+      await resumeStream();
+      // The stream appends on a 50ms timer independently of rAF/ResizeObserver:
+      // an append can land after rAF resolves and before a Node geometry snapshot,
+      // ahead of the next frame's ResizeObserver pin. Require new stream progress
+      // and return the FOLLOW bottom-gap geometry atomically from the predicate
+      // that observes it, so the assertion cannot sample that transient.
+      const wait = await frame.waitForFunction(({ baseline, progress }) => {
+        const c = document.getElementById('convo');
+        const streams = document.querySelectorAll('#convo .x-stream').length;
+        if (streams - baseline < progress) return false;
+        if (c.getAttribute('data-scroll') !== 'follow') return false;
+        const top = c.scrollTop, height = c.scrollHeight, client = c.clientHeight;
+        const gap = height - client - top;
+        if (gap > 1) return false;
+        return { top, height, client, gap, streams, progress: streams - baseline };
+      }, { baseline, progress: 2 });
+      const followed = await wait.jsonValue();
+      await wait.dispose();
+      assert(followed.gap <= 1, key + ': following the stream ' + JSON.stringify(followed));
+      assert(followed.progress >= 2, key + ': stream advanced while following ' + JSON.stringify(followed));
       await page.keyboard.press(key);
-      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'reading', null, { timeout: 1000 });
-      await page.waitForTimeout(500); // ten more layout changes from the stream
+      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'reading');
+      const streamed = await frame.locator('#convo .x-stream').count();
+      await frame.waitForFunction(n => document.querySelectorAll('#convo .x-stream').length >= n, streamed + 10); // ten more layout changes from the stream
       const held = await geometry(frame);
       assert(held.gap > 5, `${key}: really scrolled up and the stream did not pull it back: ${JSON.stringify(held)}`);
       assert.equal(await modeOf(frame), 'reading', key);
-      const again = await (async () => { await page.waitForTimeout(300); return geometry(frame); })();
+      await frame.waitForFunction(n => document.querySelectorAll('#convo .x-stream').length >= n, streamed + 16); // six more
+      const again = await geometry(frame);
       assert(again.top <= held.top + 1, `${key}: stayed up: ${JSON.stringify({ held, again })}`);
       await frame.locator('#convo-bottom-btn').click();
       await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');

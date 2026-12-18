@@ -110,6 +110,8 @@ export interface BoardJsonOptions {
   readonly isProtected?: IsProtectedFn;
   readonly composing?: CompositionTracker["isComposing"];
   readonly wsT: TranslateFn;
+  /** Called after a changed item supersedes a local choice without a draft. */
+  readonly onChoiceReset?: (card: Element) => void;
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly caps?: BoardJsonCaps;
@@ -197,6 +199,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       hydrate: options.hydrate,
       isProtected,
       wsT: options.wsT,
+      onChoiceReset: options.onChoiceReset,
       replaceSlot: options.replaceSlot,
       replacePanelFrame: options.replacePanelFrame,
       isPanelProtected(entry) {

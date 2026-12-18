@@ -37,14 +37,6 @@ Apply each gate below that falls within your assigned partition (when no partiti
 - **Factual claims:** when supplied commit messages or `### Result` entries make factual claims about behavior, files, or verification, check them against the diff, code, and available evidence; flag unsupported claims. Skip when no such claims are supplied.
 - **Cross-OS semantics:** [Correctness; Test] when changed paths or APIs depend on platform behavior (path separators, line endings, case, permissions, signals, environment, quoting, or locking), check the relevant OS semantics so host assumptions do not hide regressions. Skip for platform-independent changes.
 
-### Escalation signal
-
-In any review mode, including lite and tier-clamped full reviews, when the actual diff changes concurrency, locking, lifecycle, timeout/cancellation/retry-backoff behavior, or safety/circuit-breaker/abort heuristics, put this single line in the findings artifact, including a clean artifact:
-
-`escalation: uncapped large review-handler required — <boundary; file:line evidence>`
-
-Omit the line when none of those boundaries is present. This requests lead-dispatched review-handler review with large reviewers unconstrained by the worker tier cap, and clearance before merge; it does not change severity, the final status-and-path format, or scope selection. Keeping the signal in clean artifacts prevents a clean verdict from hiding review-depth requirements.
-
 ### Severity
 
 | Level | Meaning | Merge gate |

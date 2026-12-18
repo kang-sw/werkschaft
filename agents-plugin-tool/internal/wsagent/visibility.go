@@ -136,7 +136,11 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 				return false, false, false, errClosed
 			default:
 			}
+			backend := c.rec.Backend
 			c.mu.Unlock()
+			if err := r.checkStoredHarness(backend); err != nil {
+				return false, false, false, err
+			}
 
 			committed := write()
 
