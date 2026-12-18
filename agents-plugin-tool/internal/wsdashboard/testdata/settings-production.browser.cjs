@@ -22,13 +22,18 @@ const [login, selectedSession, siblingSession] = process.argv.slice(2);
       return (await response.json()).entries;
     };
     const global = await get('global');
-    for (const [adapter, count] of Object.entries({claude:13, agy:6, pi:0, dashboard:31})) {
+    for (const [adapter, count] of Object.entries({claude:13, agy:7, pi:0, dashboard:56})) {
       assert.equal(global.filter(entry => entry.key.startsWith(adapter + '.')).length, count);
     }
     assert.equal(global.find(e => e.key === 'dashboard.port').type, 'integer');
     const invalid = await page.request.post(api + 'set', {headers:{Origin:origin},
       data:{scope:'global', key:'dashboard.port', value:9000000}});
     assert.equal(invalid.status(), 400);
+    await frame.locator('[data-settings-section=agents]').click();
+    assert.equal(await row('agent.user_message_pre_router').count(), 0,
+      'retired global pre-router control must not render');
+    assert.equal(await row('agent.tiny').count(), 1,
+      'agent.tiny must remain visible in Global Settings');
 
     const profile = row('workflow.profile');
     await profile.locator('[data-settings-option=orchestrate]').click();

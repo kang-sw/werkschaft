@@ -49,6 +49,38 @@ func TestDynamicTierRouterUsesTinyDefaultWithPreRouterOff(t *testing.T) {
 	}
 }
 
+func TestLegacyPreRouterConfigRemainsT0CompatibleAndDocumentedNoOp(t *testing.T) {
+	t.Parallel()
+	server, _, lead := newParallelManifestServer(t)
+
+	if resp := keyedCall(t, server, 950001, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentUserMessagePreRouter, "value": "true",
+	}); toolIsError(t, resp) {
+		t.Fatalf("legacy pre-router config.tune: %s", toolText(t, resp))
+	}
+	got := configGetJSON(t, server, 950002, map[string]any{
+		"session_key": lead, "key": wsconfig.ItemAgentUserMessagePreRouter,
+	})
+	if got.Value != "true" || got.Scope != string(wsconfig.ScopeGlobal) {
+		t.Fatalf("legacy pre-router config.get = %+v, want true at global scope", got)
+	}
+	list := keyedCall(t, server, 950003, lead, "config.list", map[string]any{})
+	if toolIsError(t, list) {
+		t.Fatalf("legacy pre-router config.list: %s", toolText(t, list))
+	}
+	text := toolText(t, list)
+	for _, want := range []string{
+		wsconfig.ItemAgentUserMessagePreRouter,
+		"no runtime effect",
+		"Unified Session Controls",
+		wsconfig.ItemAgentTiny,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("config.list missing %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestDynamicTierRouterExplicitClassifierTokenIgnoresTiny(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")

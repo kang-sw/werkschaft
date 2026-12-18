@@ -212,6 +212,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	deprecatedKeys := []string{
 		"workflow.profile",
 		wsconfig.ItemAgentTierAliases,
+		wsconfig.ItemAgentUserMessagePreRouter,
 		"dashboard.companion_mode",
 		// The three-state companion_level replaced the binary toggle.
 		"dashboard.companion_enabled",
@@ -268,6 +269,16 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	slices.Sort(panelCompanion)
 	if !slices.Equal(panelCompanion, want) {
 		t.Fatalf("panel companion rows = %v, want %v", panelCompanion, want)
+	}
+	rows := map[string]struct{ Surface string }{}
+	for _, row := range ui {
+		rows[row.Key] = struct{ Surface string }{Surface: row.Surface}
+	}
+	if row, ok := rows[wsconfig.ItemAgentUserMessagePreRouter]; !ok || row.Surface != "deprecated" {
+		t.Fatalf("%s catalog row = %+v, want deprecated surface", wsconfig.ItemAgentUserMessagePreRouter, row)
+	}
+	if row, ok := rows[wsconfig.ItemAgentTiny]; !ok || row.Surface != "" {
+		t.Fatalf("%s catalog row = %+v, want visible settings surface", wsconfig.ItemAgentTiny, row)
 	}
 }
 

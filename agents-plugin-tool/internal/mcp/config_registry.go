@@ -282,7 +282,7 @@ var rejectBareSpawnTierKey = declaredConfigKey{
 var userMessagePreRouterKey = declaredConfigKey{
 	Key:          wsconfig.ItemAgentUserMessagePreRouter,
 	Type:         declaredTypeBoolean,
-	Description:  "Classify incoming hosted user messages before delivery so read-only questions can go to an exploration agent. Uncertain requests go to the lead. Global only and off by default.",
+	Description:  "Deprecated compatibility key. It has no runtime effect; configure per-session user-message pre-router mode in Unified Session Controls instead. Retained as a global-only scalar so existing config files and config.tune/config.get/config.list callers continue to work.",
 	DefaultScope: wsconfig.ScopeGlobal,
 	Default:      "false",
 	DefaultValue: false,
