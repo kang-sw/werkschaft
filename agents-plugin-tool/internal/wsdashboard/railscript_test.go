@@ -489,7 +489,7 @@ check("whiteboard_sidecar only with whiteboard_first true", [
 ], [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: false },
-  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true, whiteboard_sidecar: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_sidecar: true, whiteboard_first: true },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
 ]);
 check("ext_chat_access sent only for a non-empty array", [
