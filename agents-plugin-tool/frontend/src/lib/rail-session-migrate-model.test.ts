@@ -23,6 +23,7 @@ import {
 } from "./rail-session-migrate-model.ts";
 import type { MigrationPreview, MigrationSourceFacts, MigrationTarget } from "./rail-session-migrate-model.ts";
 import {
+  MIGRATION_NOTICE_SEEN_CAP,
   clientMigrationKey,
   mergeRowSnapshot,
   noticeTransitions,
@@ -646,6 +647,158 @@ test("terminal notices cover fallback, failure, cancellation and stay quiet when
   const baselineTerminal = noticeTransitions({}, fallbackDone, true);
   assert.deepEqual(baselineTerminal.notices, [], "opening a terminal page does not replay old notices");
   assert.equal(baselineTerminal.seen["job-1"], "completed|1");
+});
+
+test("notice bookkeeping stays bounded and keeps recently hidden terminal rows quiet", () => {
+  let seen: Record<string, string> = {};
+  const total = MIGRATION_NOTICE_SEEN_CAP + 20;
+  for (let i = 0; i < total; i++) {
+    const snap = railSnapshot([{
+      "data-rid": "dest-" + i,
+      "data-migration-job": "job-" + i,
+      "data-migration-destination": "dest-" + i,
+      "data-migration-mode": "clone",
+      "data-migration-status": "completed",
+      "data-migration-key": "rail.mig.completed",
+    }]);
+    const out = noticeTransitions(seen, snap, false);
+    assert.equal(out.notices.length, 1, "a new terminal job still notifies");
+    seen = out.seen;
+  }
+  assert.equal(Object.keys(seen).length, MIGRATION_NOTICE_SEEN_CAP, "seen signatures stay capped over a long-lived page");
+  const latest = "job-" + (total - 1);
+  assert.ok(seen[latest], "the most recent terminal job stays recorded");
+
+  const hidden = noticeTransitions(seen, railSnapshot([]), false);
+  assert.deepEqual(hidden.notices, []);
+  assert.equal(Object.keys(hidden.seen).length, MIGRATION_NOTICE_SEEN_CAP);
+  const reappeared = noticeTransitions(hidden.seen, railSnapshot([{
+    "data-rid": "dest-" + (total - 1),
+    "data-migration-job": latest,
+    "data-migration-destination": "dest-" + (total - 1),
+    "data-migration-mode": "clone",
+    "data-migration-status": "completed",
+    "data-migration-key": "rail.mig.completed",
+  }]), false);
+  assert.deepEqual(reappeared.notices, [], "a temporarily hidden row does not notify twice");
+});
+
+test("completed Move source keeps its destination link when a later snapshot lacks a matching row", () => {
+  const page = pageState({
+    forSource: true,
+    mode: "move",
+    source: "lead-a",
+    destination: "dest-a",
+    job: "job-1",
+    status: "completed",
+    key: "rail.mig.moved",
+    active: false,
+  });
+  const unrelated = planPlaceholder(page, railSnapshot([{
+    "data-rid": "lead-b",
+    "data-migration-job": "job-9",
+    "data-migration-destination": "dest-b",
+    "data-migration-mode": "clone",
+    "data-migration-status": "summarizing",
+    "data-migration-key": "rail.mig.summarizing",
+    "data-migration-active": "1",
+  }]));
+  assert.equal(unrelated.reload, false);
+  assert.equal(unrelated.status, "completed");
+  assert.equal(unrelated.key, "rail.mig.moved");
+  assert.equal(unrelated.forSource, true);
+  assert.equal(unrelated.destination, "dest-a");
+  assert.equal(unrelated.showOpen, true);
+  assert.equal(unrelated.url, "/s/dest-a");
+
+  const empty = planPlaceholder(page, railSnapshot([]));
+  assert.equal(empty.showOpen, true);
+  assert.equal(empty.url, "/s/dest-a");
+
+  const failed = planPlaceholder(
+    pageState({ ...page, status: "failed", key: "rail.mig.failed", active: false }),
+    railSnapshot([]),
+  );
+  assert.equal(failed.showOpen, false, "only completed source views keep the destination link");
+});
+
+test("retried Move on the same source does not bind a new job to the stale view or old abort", () => {
+  const oldPage = pageState({
+    forSource: true,
+    mode: "move",
+    source: "lead-a",
+    destination: "dest-a",
+    job: "job-1",
+    status: "preparing",
+  });
+  const oldAbort = {
+    "data-migration-abort": "",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-status": "canceled",
+    text: "Canceled",
+  };
+  const newActiveRow = {
+    "data-rid": "lead-a",
+    "data-migration-job": "job-2",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-b",
+    "data-migration-mode": "move",
+    "data-migration-status": "summarizing",
+    "data-migration-key": "rail.mig.summarizing",
+    "data-migration-active": "1",
+    "data-migration-for-source": "1",
+  };
+
+  const staleView = planPlaceholder(oldPage, railSnapshot([newActiveRow]));
+  assert.equal(staleView.status, "preparing", "a new job row does not overwrite the old view job");
+  assert.equal(staleView.job, "job-1");
+  assert.equal(staleView.destination, "dest-a");
+  assert.equal(staleView.showOpen, false);
+
+  const oldCanceled = planPlaceholder(oldPage, railSnapshot([newActiveRow], [oldAbort]));
+  assert.equal(oldCanceled.status, "canceled", "old abort stays on the old job view");
+  assert.equal(oldCanceled.job, "job-1");
+  assert.equal(oldCanceled.destination, "dest-a");
+  assert.equal(oldCanceled.showOpen, false);
+
+  const newPage = pageState({
+    forSource: true,
+    mode: "move",
+    source: "lead-a",
+    destination: "dest-b",
+    job: "job-2",
+    status: "preparing",
+  });
+  const newActive = planPlaceholder(newPage, railSnapshot([newActiveRow], [oldAbort]));
+  assert.equal(newActive.status, "summarizing", "the old abort is not presented in the new job");
+  assert.equal(newActive.key, "rail.mig.summarizing");
+  assert.equal(newActive.job, "job-2");
+  assert.equal(newActive.destination, "dest-b");
+  assert.equal(newActive.showOpen, false);
+
+  const sameDestinationAbort = planPlaceholder(newPage, railSnapshot([], [{
+    ...oldAbort,
+    "data-migration-destination": "dest-b",
+    "data-migration-status": "failed",
+    text: "Failed",
+  }]));
+  assert.equal(sameDestinationAbort.status, "preparing", "a different job id is not a match even at the same destination");
+
+  const newCompletedRow = {
+    ...newActiveRow,
+    "data-migration-status": "completed",
+    "data-migration-key": "rail.mig.moved",
+  };
+  const done = planPlaceholder(newPage, railSnapshot([newCompletedRow], [oldAbort]));
+  assert.equal(done.status, "completed");
+  assert.equal(done.key, "rail.mig.moved");
+  assert.equal(done.job, "job-2");
+  assert.equal(done.destination, "dest-b");
+  assert.equal(done.showOpen, true);
+  assert.equal(done.url, "/s/dest-b");
 });
 
 test("viewed Move source plans follow active, moved fallback and aborted states in place", () => {

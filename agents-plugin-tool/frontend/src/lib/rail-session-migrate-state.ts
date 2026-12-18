@@ -296,6 +296,11 @@ function noticeSignature(status: string, fallback: boolean): string {
   return status + "|" + (fallback ? "1" : "0");
 }
 
+// The seen record is a bounded recent-signature cache: current terminal rows
+// and aborts always remain, and a fixed small tail keeps recently hidden terminal
+// rows from re-notifying without growing across an indefinitely live page.
+export const MIGRATION_NOTICE_SEEN_CAP = 64;
+
 // noticeTransitions compares a snapshot against the last seen signatures and
 // emits one notice for each newly terminal migration job. The first snapshot
 // (baseline) only seeds seen state so opening the page never replays history.
@@ -304,7 +309,6 @@ export function noticeTransitions(
   snapshot: MigrationRailSnapshot,
   baseline: boolean,
 ): MigrationTransitions {
-  const next: Record<string, string> = { ...seen };
   const notices: MigrationNotice[] = [];
   const grouped = new Map<string, MigrationNotice>();
   const add = (
@@ -340,12 +344,19 @@ export function noticeTransitions(
     const id = abort.job || "abort:" + abort.destination + ":" + abort.status;
     add(id, abort.status, false, false, abort.mode, abort.source, abort.destination, abort.job);
   }
+  const currentIDs = new Set(grouped.keys());
+  const next: Record<string, string> = {};
+  for (const id of Object.keys(seen)) {
+    if (!currentIDs.has(id)) next[id] = seen[id]!;
+  }
   for (const [id, notice] of grouped) {
     const sig = noticeSignature(notice.status, notice.fallback);
-    const prior = next[id];
+    const prior = seen[id];
     next[id] = sig;
     if (!baseline && prior !== sig) notices.push(notice);
   }
+  const keys = Object.keys(next);
+  for (let i = 0; i < keys.length - MIGRATION_NOTICE_SEEN_CAP; i++) delete next[keys[i]!];
   return { seen: next, notices };
 }
 
@@ -382,6 +393,7 @@ function pagePlan(
 // viewed preparing destination became indexed and the same URL now serves the
 // real session.
 export function planPlaceholder(page: MigrationPageState, snapshot: MigrationRailSnapshot): PlaceholderPlan {
+  const completedSourceLink = page.forSource && page.status === "completed" && !!page.destination;
   const current = (reload = false): PlaceholderPlan =>
     pagePlan(
       page,
@@ -392,23 +404,43 @@ export function planPlaceholder(page: MigrationPageState, snapshot: MigrationRai
       page.forSource,
       page.destination,
       page.forSource && page.destination ? destinationURL(page.destination) : "",
-      false,
+      completedSourceLink,
       reload,
     );
   if (!page.present) return current();
+  const matchesPage = (row: MigrationRowState): boolean => {
+    if (page.job && row.job && row.job !== page.job) return false;
+    if (page.destination && row.destination && row.destination !== page.destination) return false;
+    return true;
+  };
   const destRow =
-    snapshot.rows.find((row) => !row.forSource && row.rid === page.destination) ??
-    snapshot.rows.find((row) => !row.forSource && row.destination === page.destination) ??
+    snapshot.rows.find((row) => !row.forSource && !!page.destination && row.rid === page.destination && matchesPage(row)) ??
+    snapshot.rows.find(
+      (row) => !row.forSource && !!page.destination && row.destination === page.destination && matchesPage(row),
+    ) ??
     null;
   const sourceRow =
-    snapshot.rows.find((row) => row.forSource && (row.rid === page.source || row.destination === page.destination)) ??
-    null;
-  const abort =
-    snapshot.aborts.find(
-      (item) =>
-        (page.job && item.job === page.job && (item.destination === page.destination || item.source === page.source)) ||
-        (item.destination && item.destination === page.destination),
+    snapshot.rows.find(
+      (row) =>
+        row.forSource &&
+        matchesPage(row) &&
+        ((!!row.rid && row.rid === page.source) ||
+          (!!row.source && row.source === page.source) ||
+          (!!row.destination && row.destination === page.destination)),
     ) ?? null;
+  const abort =
+    snapshot.aborts.find((item) => {
+      if (page.job && item.job) return item.job === page.job;
+      if (page.destination && item.destination) return item.destination === page.destination;
+      return !!(
+        item.source &&
+        page.source &&
+        item.source === page.source &&
+        item.mode &&
+        page.mode &&
+        item.mode === page.mode
+      );
+    }) ?? null;
 
   if (page.forSource) {
     if (sourceRow && sourceRow.status === "completed" && (sourceRow.destination || page.destination)) {
@@ -434,7 +466,8 @@ export function planPlaceholder(page: MigrationPageState, snapshot: MigrationRai
       );
     }
     if (destRow && destRow.status === "completed" && page.destination) {
-      return pagePlan(page, "completed", "rail.mig.moved", destRow.fallback, false, true, page.destination, destinationURL(page.destination, destRow.url), true, false);
+      const destination = destRow.destination || page.destination;
+      return pagePlan(page, "completed", "rail.mig.moved", destRow.fallback, false, true, destination, destinationURL(destination, destRow.url), true, false);
     }
     return current();
   }
@@ -651,12 +684,22 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
     const root = frameDoc.documentElement;
     const rid = root && typeof root.getAttribute === "function" ? root.getAttribute("data-rid") || "" : "";
     if (!rid) return null;
-    const sourceRow =
-      snapshot.rows.find((row) => row.forSource && (row.rid === rid || row.source === rid)) ?? null;
-    const destRow =
-      snapshot.rows.find((row) => !row.forSource && row.mode === "move" && row.source === rid) ?? null;
-    const row = sourceRow ?? destRow;
-    if (!row || !row.destination) return null;
+    const rank = (row: MigrationRowState): number => {
+      if (row.active || row.status === "preparing" || row.status === "summarizing" || row.status === "publishing") return 0;
+      return row.status === "completed" ? 1 : 2;
+    };
+    let row: MigrationRowState | null = null;
+    for (const candidate of snapshot.rows) {
+      if (!candidate.destination) continue;
+      const forRid = candidate.forSource
+        ? candidate.rid === rid || candidate.source === rid
+        : candidate.mode === "move" && candidate.source === rid;
+      if (!forRid) continue;
+      if (!row || rank(candidate) < rank(row) || (rank(candidate) === rank(row) && candidate.forSource && !row.forSource)) {
+        row = candidate;
+      }
+    }
+    if (!row) return null;
     return {
       present: true,
       placeholder: false,
