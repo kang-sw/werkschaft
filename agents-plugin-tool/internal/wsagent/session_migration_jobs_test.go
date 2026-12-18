@@ -125,6 +125,66 @@ func settleMigrationLead(t *testing.T, h *leadHarness, prompt, answer string) (s
 	return id, holder
 }
 
+// settleMigrationLeadWithPreRouter is settleMigrationLead with an explicit
+// UserMessagePreRouter creation mode, so migration regressions cover both the
+// enabled and disabled source record.
+func settleMigrationLeadWithPreRouter(t *testing.T, h *leadHarness, enabled bool, prompt, answer string) (string, string) {
+	t.Helper()
+	id := h.lead(BackendClaude, LeadOptions{UserMessagePreRouter: enabled}).ID
+	h.send(id, prompt)
+	holder := h.holder(id)
+	h.holders.out(holder,
+		stateLine(HarnessRunning),
+		initLine("sid-"+id, "auto"),
+		replyLine("u1", answer),
+		resultLine(),
+		stateLine(HarnessIdle),
+	)
+	h.idle(id)
+	if c := h.runner.resident(id); c != nil {
+		c.do(c.persistSeq)
+	}
+	return id, holder
+}
+
+// assertFrozenPreRouterSnapshot proves the durable frozen snapshot carries
+// the capture-time source pre-router mode.
+func assertFrozenPreRouterSnapshot(t *testing.T, row wsmeta.SessionMigrationJob, enabled bool) {
+	t.Helper()
+	frozen, err := decodeMigrationSnapshot(row.Snapshot)
+	if err != nil {
+		t.Fatalf("decode frozen snapshot: %v", err)
+	}
+	if frozen.Source.UserMessagePreRouter != enabled {
+		t.Fatalf("frozen snapshot pre-router = %v, want %v", frozen.Source.UserMessagePreRouter, enabled)
+	}
+}
+
+// assertDestinationPreRouter checks that a published destination reproduces
+// the pre-router mode in its durable Record, live State, and SessionMeta, with
+// the live revision seeded consistently in both projections.
+func assertDestinationPreRouter(t *testing.T, h *leadHarness, id string, enabled bool) {
+	t.Helper()
+	rec := h.record(id)
+	if rec.UserMessagePreRouter != enabled {
+		t.Fatalf("destination Record pre-router = %v, want %v", rec.UserMessagePreRouter, enabled)
+	}
+	state := h.state(id)
+	if state.UserMessagePreRouter != enabled {
+		t.Fatalf("destination State pre-router = %v, want %v", state.UserMessagePreRouter, enabled)
+	}
+	if state.UserMessagePreRouterRev <= 0 {
+		t.Fatalf("destination State pre-router rev = %d, want seeded > 0", state.UserMessagePreRouterRev)
+	}
+	meta, ok := h.runner.SessionMeta(id)
+	if !ok || meta.UserMessagePreRouter != enabled {
+		t.Fatalf("destination SessionMeta = %+v (ok=%v), want pre-router %v", meta, ok, enabled)
+	}
+	if meta.UserMessagePreRouterRev != state.UserMessagePreRouterRev {
+		t.Fatalf("destination SessionMeta rev = %d, State rev = %d, want equal", meta.UserMessagePreRouterRev, state.UserMessagePreRouterRev)
+	}
+}
+
 func admitMigrationAsync(t *testing.T, r *Runner, req wsdashboard.SessionMigrationRequest) wsdashboard.SessionMigrationResult {
 	t.Helper()
 	type outcome struct {
@@ -355,6 +415,68 @@ func TestSessionMigrationJobsDetachedAdmissionPausedFold(t *testing.T) {
 	recent, ok := findMigrationView(views, res.JobID)
 	if !ok || recent.Status != wsmeta.SessionMigrationPhaseCompleted {
 		t.Fatalf("completed job missing from recent views: %+v", views)
+	}
+}
+
+func TestSessionMigrationJobsFrozenPreRouterMode(t *testing.T) {
+	for _, mode := range []wsdashboard.SessionMigrationMode{wsdashboard.MigrationClone, wsdashboard.MigrationMove} {
+		for _, enabled := range []bool{false, true} {
+			name := string(mode) + "/off"
+			if enabled {
+				name = string(mode) + "/on"
+			}
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					agendas: map[string]string{}, boards: map[string]string{},
+					attachments: map[string][]string{}, mailQueues: map[string][]string{},
+				}
+				h, pool, store := newMigrationJobFixture(t, stores, nil)
+				src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+				if rec := h.record(src); rec.UserMessagePreRouter != enabled {
+					t.Fatalf("source pre-router = %v, want %v", rec.UserMessagePreRouter, enabled)
+				}
+				res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
+					SourceReplyID: src, Mode: mode, TargetRoot: t.TempDir(),
+				})
+				awaitSummaryRequest(t, pool)
+				row := migrationJobRow(t, store, res.JobID)
+				if row.Phase != wsmeta.SessionMigrationPhaseSummarizing {
+					t.Fatalf("paused fold row phase = %q, want summarizing", row.Phase)
+				}
+				assertFrozenPreRouterSnapshot(t, row, enabled)
+
+				if mode == wsdashboard.MigrationClone {
+					// The destination must follow the frozen capture-time mode,
+					// not a post-freeze source toggle.
+					if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+						t.Fatalf("post-freeze SetUserMessagePreRouter: %v", err)
+					}
+					if rec := h.record(src); rec.UserMessagePreRouter != !enabled {
+						t.Fatalf("source post-freeze pre-router = %v, want %v", rec.UserMessagePreRouter, !enabled)
+					}
+					assertFrozenPreRouterSnapshot(t, migrationJobRow(t, store, res.JobID), enabled)
+				}
+
+				releaseSummaryPool(pool)
+				waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseCompleted)
+				wstestutil.Wait(t, "migration destination resident", func() (bool, string) {
+					return h.runner.resident(res.ReplyID) != nil, "destination not resident"
+				})
+				waitMigrationJobReleased(t, h, res.JobID, src)
+				assertDestinationPreRouter(t, h, res.ReplyID, enabled)
+
+				if mode == wsdashboard.MigrationClone {
+					if rec := h.record(src); rec.UserMessagePreRouter != !enabled {
+						t.Fatalf("source post-freeze pre-router changed to %v, want %v", rec.UserMessagePreRouter, !enabled)
+					}
+					if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+						t.Fatal("Clone disturbed the source")
+					}
+				} else if h.runner.resident(src) != nil || !h.runner.RetiredByMove(src) {
+					t.Fatal("Move did not retire the source")
+				}
+			})
+		}
 	}
 }
 

@@ -56,123 +56,149 @@ func assertNoMigrationPoolRequest(t *testing.T, pool *controlledSummaryPool) {
 // with nonzero counters, restoring the Move hold before resumed work.
 func TestSessionMigrationJobStartupResumesFrozenFold(t *testing.T) {
 	for _, mode := range []wsdashboard.SessionMigrationMode{wsdashboard.MigrationClone, wsdashboard.MigrationMove} {
-		t.Run(string(mode), func(t *testing.T) {
-			stores := &fakeMigrationStores{
-				agendas: map[string]string{}, boards: map[string]string{}, attachments: map[string][]string{},
+		for _, enabled := range []bool{false, true} {
+			name := string(mode) + "/off"
+			if enabled {
+				name = string(mode) + "/on"
 			}
-			h, pool, store := newMigrationJobFixture(t, stores, nil)
-			src, _ := settleMigrationLead(t, h, "pre-freeze task alpha", "pre-freeze answer beta")
-			targetRoot := t.TempDir()
-			res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
-				SourceReplyID: src, Mode: mode, TargetRoot: targetRoot,
-			})
-			req := awaitSummaryRequest(t, pool)
-			frozenPrompt := req.Prompt
-			if !strings.Contains(frozenPrompt, "pre-freeze task alpha") {
-				t.Fatalf("frozen fold prompt missing source dialog:\n%s", frozenPrompt)
-			}
-			row := migrationJobRow(t, store, res.JobID)
-			if row.Phase != wsmeta.SessionMigrationPhaseSummarizing {
-				t.Fatalf("paused fold row phase = %q, want summarizing", row.Phase)
-			}
-			if len(row.Snapshot) == 0 || row.RestartResumeCount != 0 {
-				t.Fatalf("paused fold row = %+v", row)
-			}
-			if mode == wsdashboard.MigrationMove && len(row.Continuity) == 0 {
-				t.Fatal("Move admission did not persist continuity evidence")
-			}
-			srcConv := h.runner.resident(src)
-			if srcConv == nil {
-				t.Fatal("source conversation missing before shutdown")
-			}
-			if srcConv.record().Sends == 0 {
-				t.Fatal("source fixture did not establish nonzero send counters")
-			}
-			if mode == wsdashboard.MigrationMove && !srcConv.migrationHold.Load() {
-				t.Fatal("Move admission did not hold the source before the fold")
-			}
-			if mode == wsdashboard.MigrationClone && srcConv.migrationHold.Load() {
-				t.Fatal("Clone admission installed a Move hold")
-			}
-
-			stopMigrationJobRunner(h)
-			afterStop := migrationJobRow(t, store, res.JobID)
-			if afterStop.Phase != wsmeta.SessionMigrationPhaseSummarizing || len(afterStop.Snapshot) == 0 ||
-				afterStop.RestartResumeCount != 0 || afterStop.Fallback ||
-				(mode == wsdashboard.MigrationMove && len(afterStop.Continuity) == 0) {
-				t.Fatalf("shutdown did not leave the frozen job resumable: %+v", afterStop)
-			}
-
-			pool2 := restartMigrationJobRunner(t, h, store)
-			resumed := awaitSummaryRequest(t, pool2)
-			if resumed.Prompt != frozenPrompt {
-				t.Fatalf("resumed fold prompt changed across restart:\nwant=%s\ngot=%s", frozenPrompt, resumed.Prompt)
-			}
-			wstestutil.Wait(t, "restart resume count", func() (bool, string) {
-				r := migrationJobRow(t, store, res.JobID)
-				return r.RestartResumeCount == 1 && r.Phase == wsmeta.SessionMigrationPhaseSummarizing,
-					"count=" + strconv.Itoa(r.RestartResumeCount) + " phase=" + r.Phase
-			})
-
-			runner := h.runner
-			runner.migrationJobsMu.Lock()
-			job := runner.migrationJobsBySource[src]
-			runner.migrationJobsMu.Unlock()
-			if job == nil {
-				t.Fatal("rehydrated job missing after restart")
-			}
-			job.mu.Lock()
-			boundConv, snap := job.sourceConv, job.turnSnap
-			job.mu.Unlock()
-			conv := runner.resident(src)
-			if conv == nil || boundConv != conv {
-				t.Fatalf("startup binding sourceConv=%p, want restored actor %p", boundConv, conv)
-			}
-			if snap.source != conv {
-				t.Fatal("startup binding did not capture the restored actor turn snapshot")
-			}
-			current := conv.migrationTurnSnapNow()
-			if current.sends == 0 || snap.sends != current.sends || snap.sends == 0 ||
-				snap.pageInputs != current.pageInputs || snap.turnGen > current.turnGen || snap.cmpGeneration != current.cmpGeneration {
-				t.Fatalf("startup binding snapshot = %+v, want restored nonzero counters %+v", snap, current)
-			}
-			if mode == wsdashboard.MigrationMove && !conv.migrationHold.Load() {
-				t.Fatal("Move hold was not restored on the source actor before resumed work")
-			}
-			if mode == wsdashboard.MigrationClone && conv.migrationHold.Load() {
-				t.Fatal("Clone restart installed a Move hold")
-			}
-
-			releaseSummaryPool(pool2)
-			done := waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseCompleted)
-			if done.RestartResumeCount != 1 || done.Fallback || done.Snapshot != nil || done.Continuity != nil || done.TargetKey != "" {
-				t.Fatalf("completed resumed row = %+v", done)
-			}
-			wstestutil.Wait(t, "resumed destination resident", func() (bool, string) {
-				return h.runner.resident(res.ReplyID) != nil, "destination not resident"
-			})
-			waitMigrationJobReleased(t, h, res.JobID, src)
-
-			dstRec := h.record(res.ReplyID)
-			if dstRec.PendingCompaction == nil || !strings.Contains(dstRec.PendingCompaction.Note, "pooled unique checkpoint") {
-				t.Fatalf("resumed destination checkpoint = %+v, want pooled summary", dstRec.PendingCompaction)
-			}
-			if dstRec.MigrationNotice == nil || dstRec.MigrationNotice.Mode != string(mode) || dstRec.MigrationNotice.SourceReplyID != src {
-				t.Fatalf("resumed destination notice = %+v", dstRec.MigrationNotice)
-			}
-			if mode == wsdashboard.MigrationClone {
-				if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
-					t.Fatal("resumed Clone disturbed the source")
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					agendas: map[string]string{}, boards: map[string]string{}, attachments: map[string][]string{},
 				}
-			} else {
-				if h.runner.resident(src) != nil || !h.runner.RetiredByMove(src) {
-					t.Fatal("resumed Move did not retire the source")
+				h, pool, store := newMigrationJobFixture(t, stores, nil)
+				src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+				if rec := h.record(src); rec.UserMessagePreRouter != enabled {
+					t.Fatalf("source pre-router = %v, want %v", rec.UserMessagePreRouter, enabled)
 				}
-				if target, ok := h.runner.MailRedirect(src); !ok || target != res.ReplyID {
-					t.Fatalf("resumed Move redirect = (%q, %v), want %q", target, ok, res.ReplyID)
+				targetRoot := t.TempDir()
+				res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
+					SourceReplyID: src, Mode: mode, TargetRoot: targetRoot,
+				})
+				req := awaitSummaryRequest(t, pool)
+				frozenPrompt := req.Prompt
+				if !strings.Contains(frozenPrompt, "pre-freeze task alpha") {
+					t.Fatalf("frozen fold prompt missing source dialog:\n%s", frozenPrompt)
 				}
-			}
-		})
+				row := migrationJobRow(t, store, res.JobID)
+				if row.Phase != wsmeta.SessionMigrationPhaseSummarizing {
+					t.Fatalf("paused fold row phase = %q, want summarizing", row.Phase)
+				}
+				if len(row.Snapshot) == 0 || row.RestartResumeCount != 0 {
+					t.Fatalf("paused fold row = %+v", row)
+				}
+				assertFrozenPreRouterSnapshot(t, row, enabled)
+				if mode == wsdashboard.MigrationMove && len(row.Continuity) == 0 {
+					t.Fatal("Move admission did not persist continuity evidence")
+				}
+				srcConv := h.runner.resident(src)
+				if srcConv == nil {
+					t.Fatal("source conversation missing before shutdown")
+				}
+				if srcConv.record().Sends == 0 {
+					t.Fatal("source fixture did not establish nonzero send counters")
+				}
+				if mode == wsdashboard.MigrationMove && !srcConv.migrationHold.Load() {
+					t.Fatal("Move admission did not hold the source before the fold")
+				}
+				if mode == wsdashboard.MigrationClone && srcConv.migrationHold.Load() {
+					t.Fatal("Clone admission installed a Move hold")
+				}
+				if mode == wsdashboard.MigrationClone {
+					// A resumed Clone follows the persisted frozen snapshot, not a
+					// post-freeze source mode toggle.
+					if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+						t.Fatalf("post-freeze SetUserMessagePreRouter: %v", err)
+					}
+					if rec := h.record(src); rec.UserMessagePreRouter != !enabled {
+						t.Fatalf("source post-freeze pre-router = %v, want %v", rec.UserMessagePreRouter, !enabled)
+					}
+					assertFrozenPreRouterSnapshot(t, migrationJobRow(t, store, res.JobID), enabled)
+				}
+
+				stopMigrationJobRunner(h)
+				afterStop := migrationJobRow(t, store, res.JobID)
+				if afterStop.Phase != wsmeta.SessionMigrationPhaseSummarizing || len(afterStop.Snapshot) == 0 ||
+					afterStop.RestartResumeCount != 0 || afterStop.Fallback ||
+					(mode == wsdashboard.MigrationMove && len(afterStop.Continuity) == 0) {
+					t.Fatalf("shutdown did not leave the frozen job resumable: %+v", afterStop)
+				}
+				assertFrozenPreRouterSnapshot(t, afterStop, enabled)
+
+				pool2 := restartMigrationJobRunner(t, h, store)
+				resumed := awaitSummaryRequest(t, pool2)
+				if resumed.Prompt != frozenPrompt {
+					t.Fatalf("resumed fold prompt changed across restart:\nwant=%s\ngot=%s", frozenPrompt, resumed.Prompt)
+				}
+				wstestutil.Wait(t, "restart resume count", func() (bool, string) {
+					r := migrationJobRow(t, store, res.JobID)
+					return r.RestartResumeCount == 1 && r.Phase == wsmeta.SessionMigrationPhaseSummarizing,
+						"count=" + strconv.Itoa(r.RestartResumeCount) + " phase=" + r.Phase
+				})
+
+				runner := h.runner
+				runner.migrationJobsMu.Lock()
+				job := runner.migrationJobsBySource[src]
+				runner.migrationJobsMu.Unlock()
+				if job == nil {
+					t.Fatal("rehydrated job missing after restart")
+				}
+				job.mu.Lock()
+				boundConv, snap := job.sourceConv, job.turnSnap
+				job.mu.Unlock()
+				conv := runner.resident(src)
+				if conv == nil || boundConv != conv {
+					t.Fatalf("startup binding sourceConv=%p, want restored actor %p", boundConv, conv)
+				}
+				if snap.source != conv {
+					t.Fatal("startup binding did not capture the restored actor turn snapshot")
+				}
+				current := conv.migrationTurnSnapNow()
+				if current.sends == 0 || snap.sends != current.sends || snap.sends == 0 ||
+					snap.pageInputs != current.pageInputs || snap.turnGen > current.turnGen || snap.cmpGeneration != current.cmpGeneration {
+					t.Fatalf("startup binding snapshot = %+v, want restored nonzero counters %+v", snap, current)
+				}
+				if mode == wsdashboard.MigrationMove && !conv.migrationHold.Load() {
+					t.Fatal("Move hold was not restored on the source actor before resumed work")
+				}
+				if mode == wsdashboard.MigrationClone && conv.migrationHold.Load() {
+					t.Fatal("Clone restart installed a Move hold")
+				}
+
+				releaseSummaryPool(pool2)
+				done := waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseCompleted)
+				if done.RestartResumeCount != 1 || done.Fallback || done.Snapshot != nil || done.Continuity != nil || done.TargetKey != "" {
+					t.Fatalf("completed resumed row = %+v", done)
+				}
+				wstestutil.Wait(t, "resumed destination resident", func() (bool, string) {
+					return h.runner.resident(res.ReplyID) != nil, "destination not resident"
+				})
+				waitMigrationJobReleased(t, h, res.JobID, src)
+
+				dstRec := h.record(res.ReplyID)
+				if dstRec.PendingCompaction == nil || !strings.Contains(dstRec.PendingCompaction.Note, "pooled unique checkpoint") {
+					t.Fatalf("resumed destination checkpoint = %+v, want pooled summary", dstRec.PendingCompaction)
+				}
+				if dstRec.MigrationNotice == nil || dstRec.MigrationNotice.Mode != string(mode) || dstRec.MigrationNotice.SourceReplyID != src {
+					t.Fatalf("resumed destination notice = %+v", dstRec.MigrationNotice)
+				}
+				assertDestinationPreRouter(t, h, res.ReplyID, enabled)
+				if mode == wsdashboard.MigrationClone {
+					if rec := h.record(src); rec.UserMessagePreRouter != !enabled {
+						t.Fatalf("restored source pre-router = %v, want %v", rec.UserMessagePreRouter, !enabled)
+					}
+					if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+						t.Fatal("resumed Clone disturbed the source")
+					}
+				} else {
+					if h.runner.resident(src) != nil || !h.runner.RetiredByMove(src) {
+						t.Fatal("resumed Move did not retire the source")
+					}
+					if target, ok := h.runner.MailRedirect(src); !ok || target != res.ReplyID {
+						t.Fatalf("resumed Move redirect = (%q, %v), want %q", target, ok, res.ReplyID)
+					}
+				}
+			})
+		}
 	}
 }
 
