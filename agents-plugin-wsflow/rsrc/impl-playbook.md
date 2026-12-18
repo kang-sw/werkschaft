@@ -73,14 +73,22 @@
   settles, escalate to the lead with surrounding-code context, then apply or
   defer per its answer (record lead-accepted deferrals under `unresolved:` and
   supply them to Round 2 solely through `Accepted dispositions`).
-- **Escalation signal relay:** Before finalizing review or writing the terminal
-  report, inspect every reviewer findings artifact—including clean reports—for
-  an `escalation:` line, because a clean verdict does not rule out a
-  review-depth request. Relay any emitted
+- **Escalation signal relay:** Include `Reviewer tier: <size>` in each reviewer
+  prompt (the effective assigned tier, e.g., `medium` for `code-review-lite`,
+  `code-review-performance:medium`, or any tier-clamped lens, and `large` for
+  uncapped `:large` lenses); only eligible `medium`-tier executions
+  (`code-review-lite`, and medium-clamped `code-review-correctness` /
+  `code-review-performance`) emit `escalation:`. Before finalizing review or
+  writing the terminal report, inspect every reviewer findings artifact—including
+  clean reports—for an `escalation:` line, because a clean verdict does not rule
+  out a review-depth request. Relay each emitted
   `escalation: uncapped large review-handler required — <boundary; file:line evidence>`
-  line verbatim in your report to the lead (do not summarize, weaken, or add a
-  pre-review triage or scope-selection round); omit the line when no reviewer
-  emitted one.
+  line verbatim in your report to the lead along with `escalated_lenses:` (`all`
+  for a `lite` review—even if `code-review-performance:medium` emitted it—or the
+  comma-separated emitting lens name(s) `correctness`, `performance`, or
+  `correctness, performance` for a medium-clamped `full` review; do not
+  summarize, weaken, or add a pre-review triage or scope-selection round). Omit
+  both `escalation:` and `escalated_lenses:` when no reviewer emitted a signal.
 - **Review-scope query:** Honor an explicit task review scope first, then an
   explicit route scope override (even under `lite` or `off`), without querying;
   automatic allocation alone does not pin scope. Otherwise, when `review_phase`

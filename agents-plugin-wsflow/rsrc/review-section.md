@@ -22,7 +22,7 @@ Preserve any caller or user mandatory full-coverage request (such as emergency h
 Dispatch **Bundled launch** `review-handler`, authority: "workdir-write", with child-spawn capability (or render and run it yourself if a higher tier is needed, routing asks to the user).
 
 ```text
-Scenario: branch | range. Mode: full | lite (default full; range always full). Mandatory full: yes | no (default no). Range: <base>..<head>. Config: <path> | none.
+Scenario: branch | range. Mode: full | lite (default full; range always full). Mandatory full: yes | no (default no). Escalated lenses: all | correctness | performance | correctness, performance | none (default none; branch escalation only). Range: <base>..<head>. Config: <path> | none.
 Authority: <ticket or inline contract> | none. Block ticket: <stem> | none.
 Release gate: yes | no. Stamp: track | return (default track). Accepted dispositions: <finding ID and disposition> | none.
 Retry: <prior findings artifact and prior reviewed SHA or repair range> | none.
@@ -44,7 +44,7 @@ When `{{.McpNamespace}}/git.merge` signals `review_watermark_sweep` or `{{.McpNa
 - **`fix`:**
   - *Ordinary review:* ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`{{.SkillNamespace}}:lead-ticket` and `{{.SkillNamespace}}:lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
   - *Immediate sweep:* own bounded in-envelope repairs autonomously per `### Immediate sweep` without asking, capped at one autonomous round; escalate design/policy calls, large changes, out-of-envelope spec/resilience calls, or hard failures.
-- **Re-review:** for repairs on an `impl/<track>/*` branch, run targeted repair-diff re-review over only `<repair-base>..<fix-head>` (`Scenario: branch`, `Retry:` with the prior findings artifact, and actual `Mode: full | lite`, never swallowing unrelated review-track merges); keep the original base while extending head only when re-reviewing a single branch PR itself.
+- **Re-review:** for repairs on an `impl/<track>/*` branch, run targeted repair-diff re-review over only `<repair-base>..<fix-head>` (`Scenario: branch`, `Retry:` with the prior findings artifact, actual `Mode: full | lite`, and the same `Escalated lenses:` value when retrying a branch escalation so repair retries preserve the selected lens set rather than reverting to `none`, never swallowing unrelated review-track merges); keep the original base while extending head only when re-reviewing a single branch PR itself. Merge after a branch escalation still requires uncapped `:large` clearance of the selected lens set over the exact final candidate range `<base>..<head>`, including after repairs.
 - **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
 - **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `{{.SkillNamespace}}:lead-ship` (`{{.McpNamespace}}/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA (the fully cleared `HEAD`, or the folded frontier head from `{{.McpNamespace}}/review.marker(format: json)` only when `pending_fix_heads` is empty, else `none`), and open finding IDs.
 
