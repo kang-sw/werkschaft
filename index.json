@@ -475,18 +475,8 @@
         }
       }
     },
-    "261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict": {
-      "registered_at": "2026-12-18T01:18:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T01:57:12Z",
-        "impl": {
-          "branch": "impl/develop/tyke-tag-easel"
-        }
-      }
+    "261218-bug-companion-sky-bake-stall-and-overlay-yield": {
+      "registered_at": "2026-12-18T04:37:00Z"
     },
     "261218-feat-rail-virtual-groups-view": {
       "registered_at": "2026-12-18T02:51:41Z"
