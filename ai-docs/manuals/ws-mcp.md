@@ -2762,24 +2762,48 @@ downgrade) has the following disclosed residuals:
 
 Minor floor (`<daemon dir>/daemon-minor-floor`): a plain text file beside
 `dashboard.lock` and `last-port` holding one numeric `major.minor` (storage
-type 5 in `performance.md`, read raw by the Python launchers). The lock-owning
-daemon advances it atomically only to a higher minor, after startup
-initialization and before writing `endpoint.json` (no write when equal). An
+type 5 in `performance.md`, read raw by the Python launchers and Electron LKG).
+Under `dashboard.lock`, after `checkMinorFloorForIntent` and (on the first
+`0.56` crossing) the read-only `preflightHolderCutover` locked recheck
+(`daemon_start.go:104-116`, paired with `Ensure`'s preliminary preflight before
+predecessor replacement at `ensure.go:238-244`), `StartDaemon` advances and
+verifies `daemon-minor-floor` atomically (`updateMinorFloor` /
+`verifyDurableMinorFloor`, `daemon_start.go:117-124`) **before**
+`SessionKeys.BindSessions`, `wsmeta.Open`, `Cutover`, `startAgents`, or
+`writeEndpoint` (`daemon_start.go:129,143,160,580,620`; no write when equal). An
 absent file is legacy state and admits any candidate; an unreadable or
-malformed existing file is a startup error, never an admit. Cold starts and
-replacements enforce it at three points, each refusing a lower minor with the
-"update this plugin" error shape: Go `Ensure` (before requesting any drain, so
-a refused successor never stops a running daemon, passing its `--start-intent`
+malformed existing file is a startup error, never an admit. Production commands
+reject unparseable versions (`ValidateCommandVersion`). Cold starts and
+replacements enforce the floor at four points, each refusing a lower minor with
+the "update this plugin" error shape: Go `Ensure` (before requesting any drain,
+so a refused successor never stops a running daemon, passing its `--start-intent`
 of `absence`, `upgrade`, or `replace` to the child), Go `StartDaemon` (under
-the singleton lock, before side effects, using that same intent), and the
-Python launchers (after candidate selection and before staging, including the
-hosted launcher's `last-running-executable.json` restart, which on Windows
-publishes verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the
-twin directly). Live newer daemons
-are still protected by `keepRunning`. The floor also applies when no healthy
-daemon answers.
+the singleton lock, before side effects, using that same intent), the Python
+launchers (after candidate selection and before staging, including the hosted
+launcher's `last-running-executable.json` restart, which on Windows publishes
+verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the twin
+directly), and Electron LKG (`desktop/electron/daemon-connect.cjs`, `lkg.cjs`).
+Live newer daemons are still protected by `keepRunning`. The floor also applies
+when no healthy daemon answers; on a pre-commit `0.56` cutover wait/preflight
+failure while the floor stays below `0.56`, no automatic old-version start or
+acknowledgement runs, and the original owner must be restarted to complete
+durable consumption before retrying the upgrade.
 
-To roll back from 0.52 to a matched v0.51.2 plugin and daemon:
+For `0.56.0` (Owner `(5792)=a`, **T3** boundary in `release-compatibility.md`
+Rows 62–63), post-commit recovery is **forward-only** once
+`daemon-minor-floor=0.56` is written: there is no supported rollback to `0.55.x`
+(later startup failures keep the `0.56` fence and recover forward with a
+`0.56`-compatible runtime). Ordinary `0.55.x` launchers, Electron LKG, and
+direct `StartDaemon` refuse before opening metadata/recovery, and cross-minor
+`/mcp` hellos are rejected (`"update this plugin and restart this session"`). Do
+**not** run `daemon-start --below-floor`, delete `daemon-minor-floor`, or open
+stores/holders directly with an older binary after `0.56` cutover: those forced
+bypasses are unsupported and carry no T2 recovery promise (`0.55.x` never opens
+`sessions.db` and loses post-cutover writes on re-upgrade, while `wsagent`
+missing-holder recovery can settle unseen `gs-` Core tenants as lost and clear
+`Capability`/credentials).
+
+Historical pre-floor example (`0.52` to matched `v0.51.2` plugin and daemon):
 
 1. End sessions that use the 0.52 plugin so their launchers stop reconnecting,
    and stop the newer daemon. The desktop app's Full Quit also closes hosted
@@ -2789,19 +2813,25 @@ To roll back from 0.52 to a matched v0.51.2 plugin and daemon:
    cold-starts its own verified v0.51.2 binary.
 3. Verify the daemon reports v0.51.2 at `/health` before resuming work.
 
-The v0.51.2 pair predates the floor. It leaves the floor file in place and
-starts with its normal arguments. For a floor-aware rollback candidate, use
-that candidate's `daemon-start --below-floor` after stopping the newer
-daemon. Its launcher admits and forwards the flag, and `StartDaemon` lowers
-the floor under the singleton lock before publishing the endpoint.
+The v0.51.2 pair predates the floor, leaves the floor file in place, and starts
+with its normal arguments. While `StartDaemon` still accepts `--below-floor` to
+lower `daemon-minor-floor` mechanically for non-forward-only floor-aware
+candidates, it is explicitly unsupported after the `0.56.0` T3 cutover.
 
 Session holders: the steady-state resident `ws-mcp` process budget is **max 3
 per owner/cache root** in same-version steady state: the daemon, one **Core
-holder** (`kind=core`, pipe children, child IDs `gc-`, discovery records under
+holder** (`kind=core`, pipe children with IDs `gc-` plus multiplexed adapter
+shard tenants with logical IDs `gs-` routed via `holderhub.CoreShardHost` and
+`shard_launch`/`shard_drain`/`shard_inventory` under `wsholdergo`
+`ProtocolVersion = 1` with `multi_tenant_shards`, discovery records under
 `<dashboard dir>/live/holders-go/`), and one **PTY holder** (`kind=pty`,
 PTY/ConPTY children for `terminal` and `pi-login`, child IDs `gp-`, discovery
-records under `<dashboard dir>/live/holders-go/pty/`). No additional shard
-holder processes are part of the budget.
+records under `<dashboard dir>/live/holders-go/pty/`). Eligible `agy`, `codex`,
+and framed Pi SDK shards run inside the Core holder (`RequireCoreShards: true` in
+`cmd/ws-mcp/dashboard.go:1089`, preserving `agy.acp_multiplexer=false` and
+`codex.app_server_multiplexer=false` defaults and custom-env/unset-ACP
+bypasses); no per-tenant listener or standalone `kind=shard` process is part of
+the budget.
 Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
 `internal/holderhub`) so live sessions survive while their holder and child stay
 alive (Windows holders marked not restart-safe have no such guarantee).
@@ -2837,11 +2867,18 @@ exception `(3794)=b` in `release-compatibility.md`.
   Legacy Python holders (`internal/wsholder/manager_launch.go:37-49`) are
   drain-only and never newly launched; `lock-supervisor`
   (`cmd/ws-mcp/main.go:44-49`) is dispatch-only compatibility with no
-  non-test production spawn caller. Current standalone `kind=shard` holders
-  (`holder.go:148-155`, `holderhub/shards.go:420-431`,
-  `wsholdergo/discovery.go:193-211`) are transitional pending
-  `261217-epic-consolidate-adapter-shards-into-core-holder`, which retires them
-  and adds static and runtime guard tests for the <=3 steady-state budget.
+  non-test production spawn caller. Production shard admission, discovery, and
+  retirement already route solely through Core (`RequireCoreShards: true` in
+  `cmd/ws-mcp/dashboard.go:1089`, `holderhub/hub.go:205,230`,
+  `holderhub/core_shards.go:22,107-266`, `wsagent/holder.go:273,313`) with no
+  standalone production fallback; remaining standalone `kind=shard` selection
+  paths (`cmd/ws-mcp/holder.go:173-174`, `holderhub/shards.go:360-442`,
+  `wsholdergo/discovery.go:192-212`, kept reachable only for read-only cutover
+  preflight at `holderhub/preflight.go:52` and non-production tests) await
+  `261217-feat-three-process-guards-and-standalone-shard-cleanup` under
+  `261217-epic-consolidate-adapter-shards-into-core-holder` to remove unreachable
+  standalone selection code and add the final static and runtime guard tests for
+  the <=3 steady-state budget.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash
