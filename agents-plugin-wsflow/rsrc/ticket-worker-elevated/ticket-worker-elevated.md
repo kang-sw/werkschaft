@@ -65,9 +65,13 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    exact files, spine, and explicit affected-behavior test selectors. Tell leaves to stage only their own
    paths and never edit the ticket, append `### Result`, close/re-route the
    ticket, or switch branches. By default, leaves run fast compile/typecheck
-   and focused or short tests, then commit; defer broad package/integration/race
-   suites to one integrated run at phase/ticket end. Each leaf records deferred
-   commands under `omitted:` for you to run. Escalate leaf verification only
+   and focused or short tests, then commit (production code leaves compile the
+   changed package or module's tests and pass focused tests before committing;
+   docs-only leaves run the named document checks); defer broad
+   package/integration/race suites to one integrated run at phase/ticket end.
+   Each leaf records deferred commands under `omitted:` for you to run, and
+   cites a verifiable basis under `omitted:` for any failure dismissed as
+   pre-existing or unrelated. Escalate leaf verification only
    for the explicit reasons in the Implementation Playbook.
    A leaf's done report can cite a commit that never landed. Before the next
    leaf or the Result, confirm each cited commit exists on your branch and
@@ -76,8 +80,9 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    persists.
    Prose leaves run named prose checks and commit only when explicitly
    requested; otherwise you commit their returned files.
-   You own review dispositions; assign non-trivial repair edits to a fresh
-   bounded leaf.
+   You own review dispositions: inspect every reviewer artifact (including clean
+   reports) and relay any emitted `escalation:` line verbatim in your terminal
+   report; assign non-trivial repair edits to a fresh bounded leaf.
 4. **Verify:** At phase/ticket end, run the deferred checks once against the
    integrated result, including your direct edits, per the appended
    Implementation Playbook. Choose checks for the affected surface; pure

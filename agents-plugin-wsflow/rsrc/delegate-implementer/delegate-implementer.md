@@ -36,6 +36,11 @@ deferred checks under `omitted:`):
   non-short full package race suite (concurrency or cross-package invariant
   changes, or an explicit caller request). Leave broader regression checks to
   integration, review sweeps, or CI.
+- **Compile tests before commit:** For production code leaves, compile the
+  changed package or module's tests and pass focused or short tests covering
+  changed behavior before committing, so uncompilable tests or broken behavior
+  do not land in a commit. For docs-only leaves, run the named or applicable
+  document checks instead (report when no applicable suite exists).
 - **Match the surface:** For pure frontend/UI/style/locale/doc changes, run
   applicable frontend/asset or document checks and only directly affected
   backend contract tests, if any; do not run unfiltered backend race suites.
@@ -45,12 +50,14 @@ deferred checks under `omitted:`):
 
 Verify each command's exit status, summary, and any errors, skips, or warnings
 before claiming a pass (for large or truncated logs, inspect the summary and filter for failures
-or warnings instead of reading verbose passing output in full); if the change is
-docs-only or no suite covers it, say so explicitly. Diagnose failures before
-editing: fix wrong code in code and stale tests in tests, never the reverse.
-Resolve every warning your change introduces (pre-existing warnings in untouched
-files are out of scope) and report the total warning count whenever warnings
-remain.
+or warnings instead of reading verbose passing output in full). Diagnose
+failures before editing: fix wrong code in code and stale tests in tests, never
+the reverse. Never dismiss a failing test or check as pre-existing or unrelated
+without citing a verifiable basis a reviewer can cross-check (such as
+reproduction on base `HEAD` or a concrete disjointness proof) and recording it
+under `omitted:` (skip when every run check passed). Resolve every warning your
+change introduces (pre-existing warnings in untouched files are out of scope)
+and report the total warning count whenever warnings remain.
 
 ## Edit
 
@@ -83,8 +90,9 @@ compact `review-scope` message (summary, `<base>..<head>`, `diff --stat`,
 verification, `proposed: skip|lite|full` + reason; never ask the user) and
 pause for its reply — execute only the selected option (replacing full dispatch
 and its two-round policy when `skip` or `lite` is chosen). Under builtin `lite`,
-run one-pass `lite` directly without querying or escalating; under unoverridden
-`off`, skip review:
+run one-pass `lite` directly without a scope query or scope-selection escalation
+(still relay any reviewer-emitted `escalation:` line verbatim); under
+unoverridden `off`, skip review:
 - **Skip:** no reviewers; record `review skipped by lead (<reason>)` under
   `omitted:`.
 - **Lite:** one-pass `code-review-lite` (no re-review), plus
@@ -105,7 +113,15 @@ run one-pass `lite` directly without querying or escalating; under unoverridden
   round budget to the lead under `unresolved:` (only unfixable Critical stops).
 - If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
   tier, clamp its `:<size>` to your own tier and record the downgrade under
-  `omitted:`.
+  `omitted:`; tier-clamped reviewers still apply the shared escalation signal
+  without adding a scope-selection round.
+- **Escalation signal relay:** Before reporting, inspect every reviewer
+  findings artifact—including clean reports—for an `escalation:` line, because
+  a clean verdict does not rule out a review-depth request. Include any emitted
+  `escalation: uncapped large review-handler required — <boundary; file:line evidence>`
+  line verbatim as an optional `escalation:` line in your report to the lead
+  (omit when absent; do not summarize, weaken, or add a pre-review triage
+  round).
 - Do not dispatch `code-reviewer` directly (it is a shared base include without
   a partition checklist or tier-role route; use the partition wrappers above).
 

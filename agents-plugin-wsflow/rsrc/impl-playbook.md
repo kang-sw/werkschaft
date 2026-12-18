@@ -13,15 +13,17 @@
     non-short full package race suite (concurrency or cross-package invariant
     changes, or an explicit caller request). Leave broader regression checks to
     integration, review sweeps, or CI.
+  - **Compile tests before commit:** For production code leaves, compile the
+    changed package or module's tests and pass focused or short tests covering
+    changed behavior before committing, so uncompilable tests or broken behavior
+    do not land in a commit. For docs-only or prose leaves, run the named or
+    applicable document checks instead (report when no applicable suite exists).
   - **Match the surface:** For pure frontend/UI/style/locale/doc changes, run
     applicable frontend/asset or document checks and only directly affected
     backend contract tests, if any; do not run unfiltered backend race suites.
   - **Keep tests independently runnable:** Every new or edited test must run in
     isolation (single test/file filter) with self-contained setup and no order or
     shared-state dependence.
-
-  For docs-only changes, run checks covering the edited docs; report when no
-  applicable suite exists.
 - Reuse passing verification evidence only while its covered inputs (code,
   tests, dependencies, build config, generated files) are unchanged. Claim
   "pass" only after verifying each command's exit status, summary, and any
@@ -41,6 +43,11 @@
   Never patch tests to match broken implementation or vice versa. When a test
   harness lacks a sibling or stub, fix the harness rather than masking the
   broken contract with a defensive check in production code.
+- Never dismiss a failing test or check as pre-existing or unrelated without
+  citing a verifiable basis a reviewer can cross-check (such as reproduction on
+  base `HEAD` or a concrete disjointness proof) and recording it under
+  `omitted:` (or `unresolved:` when it affects the task); unverified dismissals
+  mask regressions introduced by the change. Skip when every run check passed.
 - When a required existing dependency or contract is broken, follow Worker
   Protocol → Broken ticket contract (`blocked / revise`). This excludes files
   you are creating; adapt renamed or moved paths and routine local differences
@@ -66,6 +73,14 @@
   settles, escalate to the lead with surrounding-code context, then apply or
   defer per its answer (record lead-accepted deferrals under `unresolved:` and
   supply them to Round 2 solely through `Accepted dispositions`).
+- **Escalation signal relay:** Before finalizing review or writing the terminal
+  report, inspect every reviewer findings artifact—including clean reports—for
+  an `escalation:` line, because a clean verdict does not rule out a
+  review-depth request. Relay any emitted
+  `escalation: uncapped large review-handler required — <boundary; file:line evidence>`
+  line verbatim in your report to the lead (do not summarize, weaken, or add a
+  pre-review triage or scope-selection round); omit the line when no reviewer
+  emitted one.
 - **Review-scope query:** Honor an explicit task review scope first, then an
   explicit route scope override (even under `lite` or `off`), without querying;
   automatic allocation alone does not pin scope. Otherwise, when `review_phase`
@@ -75,7 +90,9 @@
   1-line reason; never ask the user) and pause for its reply — run only the
   selected option (replacing full dispatch and its two-round policy when `skip`
   or `lite` is chosen). Under builtin `lite`, run one-pass `lite` directly
-  without querying or escalating; under unoverridden `off`, skip review:
+  without a scope query or scope-selection escalation (still relay any
+  reviewer-emitted `escalation:` line verbatim); under unoverridden `off`, skip
+  review:
   - `skip`: no reviewers; log `review skipped by lead (<reason>)` under
     `omitted:`.
   - `lite`: one-pass `code-review-lite` (+ `code-review-performance:medium` on
