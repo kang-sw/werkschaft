@@ -668,12 +668,13 @@ func TestVisitHolderRecordsLongPages(t *testing.T) {
 	if len(got) != count*2 {
 		t.Fatalf("visited %d records, want %d", len(got), count*2)
 	}
-	ids := holderPreflightIDs(got)
-	if !sort.StringsAreSorted(ids) {
-		t.Fatal("visited records not ordered")
-	}
-	if ids[0] != "common000" || ids[len(ids)-1] != "durable259" {
-		t.Fatalf("ids boundary = %q .. %q", ids[0], ids[len(ids)-1])
+	for _, prefix := range []string{"common", "durable"} {
+		for i := 0; i < count; i++ {
+			id := fmt.Sprintf("%s%03d", prefix, i)
+			if _, ok := got[id]; !ok {
+				t.Fatalf("missing visited key %s across batch boundary", id)
+			}
+		}
 	}
 	var assembled map[string]any
 	if err := json.Unmarshal(got["common050"], &assembled); err != nil {

@@ -120,7 +120,7 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(image, "daemon-start", "--start-wait", "10ms")
+	cmd := exec.Command(image, "daemon-start")
 	cmd.Env = append(env, wsexecidentity.ExpectedEnvironment+"="+hash)
 	daemonServeTestDetach(cmd)
 	output, err := cmd.StdoutPipe()
@@ -151,9 +151,20 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if result.Outcome != wsdashboard.OutcomeUnavailable {
 		t.Fatalf("in-process failure outcome = %+v, want unavailable", result)
 	}
-	for _, want := range []string{"restart the original owner", "complete normal durable consumption"} {
+	for _, want := range []string{
+		"holder cutover recheck under dashboard.lock failed before minor floor advancement",
+		"minor floor and original data are unchanged",
+		"restart the original owner to complete normal durable consumption, then retry the upgrade",
+		"holder cutover preflight: legacy holders",
+		"legacy holder descriptor remains",
+	} {
 		if !strings.Contains(result.Error, want) {
 			t.Fatalf("in-process failure error = %q, want %q", result.Error, want)
+		}
+	}
+	for _, timeoutOnly := range []string{"successor did not become ready", "no automatic old-version start"} {
+		if strings.Contains(result.Error, timeoutOnly) {
+			t.Fatalf("in-process failure error = %q, must not be start-wait timeout %q", result.Error, timeoutOnly)
 		}
 	}
 	if raw, readErr := os.ReadFile(filepath.Join(dir, wsdashboard.MinorFloorFile)); readErr != nil || string(raw) != "0.55\n" {
