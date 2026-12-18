@@ -549,6 +549,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.closeInsightsReports()
 		d.closeInsights()
 		d.closeExtensions()
+		if d.virtualGroups != nil {
+			if err := d.virtualGroups.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: virtual groups store close: %v\n", err)
+			}
+		}
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))
 		if metaStore != nil {
 			_ = metaStore.Close()
