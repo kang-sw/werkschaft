@@ -96,8 +96,8 @@ export function defaultIsProtected(el: Element, composing?: (within?: Element) =
   // actual selection lifetime through the external protection hook.
   if (active && active !== doc.body && active !== doc.documentElement &&
       active.tagName !== "IFRAME" && el.contains(active)) {
-    const focusedChoice = active.matches(PRESSED_CHOICE_SELECTOR) ||
-      (active.closest?.(PRESSED_CHOICE_SELECTOR) ?? null) !== null;
+    const focusedChoice = active.matches(CHOICE_SELECTOR) ||
+      (active.closest?.(CHOICE_SELECTOR) ?? null) !== null;
     if (!focusedChoice) return true;
   }
   if (composing && composing.length && composing(el)) return true;

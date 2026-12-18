@@ -807,6 +807,22 @@ test("draft-free pressed choices reset to canonical state without blocking or re
   assert.equal(repeat.mutations, 0, "replaying the applied revision is idempotent");
   assert.deepEqual(resets, [card]);
 
+  // A new revision must still apply while the now-unpressed choice keeps focus.
+  const nextV3 = structuredClone(next);
+  nextV3.th = "0000000000000003";
+  nextV3.nodes.choice!.ref = "choice-v3";
+  putFragment(f.dict, "choice-v3", choiceLeafMarkup("v3"));
+  const changed = patchTopicDOM(f.section.dom, result.appliedProjection!, nextV3, f.dict, {
+    isProtected: (el: Element) => defaultIsProtected(el),
+    wsT: (key: string) => key,
+    onChoiceReset: (el: Element) => resets.push(el),
+  });
+  assert.equal(changed.status, "patched", "an unpressed focused choice does not block the next revision");
+  assert.equal(card.getAttribute("data-rev"), "v3");
+  assert.equal(opt.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(resets, [card]);
+  assert.equal((f.doc as unknown as { activeElement: TestElement | null }).activeElement, opt);
+
   // An unrelated sibling revision must not revisit or refresh the choice leaf.
   const sibling = boardFixture([
     { key: "choice", id: "item-choice", html: choiceLeafMarkup("v2") },

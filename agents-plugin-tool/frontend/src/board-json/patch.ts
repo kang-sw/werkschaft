@@ -633,7 +633,6 @@ function morphAttributes3Way(
   oldEl: Element,
   newEl: Element,
   skipAttrs?: ReadonlySet<string>,
-  restoreChoiceState = false,
 ): number {
   let mutations = 0;
   const names = new Set<string>();
@@ -669,13 +668,7 @@ function morphAttributes3Way(
     }
 
     const liveVal = liveEl.getAttribute(name);
-    const choiceStateAttr = restoreChoiceState && (
-      name === "data-no" ||
-      (name === "aria-pressed" && (
-        liveEl.matches(CHOICE_SELECTOR) || oldEl.matches(CHOICE_SELECTOR) || newEl.matches(CHOICE_SELECTOR)
-      ))
-    );
-    if (CLIENT_STATE_ATTRS.has(name) && liveVal !== oldVal && !choiceStateAttr) {
+    if (CLIENT_STATE_ATTRS.has(name) && liveVal !== oldVal) {
       // Client toggled this interactive state attribute; preserve live value.
       continue;
     }
@@ -831,7 +824,6 @@ function morphChildList3Way(
   oldChildren: Node[],
   newChildren: Node[],
   endAnchor: Node | null,
-  restoreChoiceState = false,
 ): MorphOutcome {
   // Align liveChildren (excluding client-only elements) 1:1 with oldChildren.
   const liveServerNodes: Node[] = [];
@@ -921,7 +913,7 @@ function morphChildList3Way(
       const liveEl = liveNode as Element;
       const oldEl = oldNode as Element;
       const newEl = newNode as Element;
-      const outcome = morphElement3Way(ctx, liveEl, oldEl, newEl, undefined, restoreChoiceState);
+      const outcome = morphElement3Way(ctx, liveEl, oldEl, newEl);
       if (outcome === "deferred") {
         hadDeferred = true;
         anchor = liveEl;
@@ -966,7 +958,6 @@ function morphElement3Way(
   oldEl: Element,
   newEl: Element,
   skipAttrs?: ReadonlySet<string>,
-  restoreChoiceState = false,
 ): MorphOutcome {
   if (liveEl.tagName !== oldEl.tagName || oldEl.tagName !== newEl.tagName) {
     return "diverged";
@@ -982,7 +973,7 @@ function morphElement3Way(
     return oldEl.outerHTML === newEl.outerHTML ? "ok" : "diverged";
   }
 
-  ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs, restoreChoiceState);
+  ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs);
 
   const oldSlotRef = isSlotHost(oldEl);
   const newSlotRef = isSlotHost(newEl);
@@ -1039,7 +1030,6 @@ function morphElement3Way(
     Array.from(oldEl.childNodes),
     Array.from(newEl.childNodes),
     null,
-    restoreChoiceState,
   );
 }
 
@@ -1346,6 +1336,8 @@ export function patchTopicDOM(
 
   const draftFreeChoice = (el: Element): boolean =>
     hasPressedChoice(el) && !hasDirtyFormControl(el) && options.draftOwner?.text(el) == null;
+  const isDraftFreeChoiceItem = (key: string, el: Element): boolean =>
+    hasOwn(prev.items as Record<string, unknown>, key) && draftFreeChoice(el);
   const notifyChoiceReset = (el: Element, wasDraftFreeChoice: boolean): void => {
     if (wasDraftFreeChoice && !hasPressedChoice(el)) options.onChoiceReset?.(el);
   };
@@ -1544,7 +1536,7 @@ export function patchTopicDOM(
           deferredSet.add(item.key);
           cloneNodeSubtreeInto(prev, appliedNodes, item.key);
         } else {
-          const wasDraftFreeChoice = draftFreeChoice(childEl);
+          const wasDraftFreeChoice = isDraftFreeChoiceItem(item.key, childEl);
           const html = assembleNode(next, ctx.insertionDict, item.key);
           const roots = replaceNodeHTML(childEl, html, ctx.hydrate, ctx.prepare);
           ctx.inserted.push(...roots);
@@ -1634,7 +1626,7 @@ export function patchTopicDOM(
     if (retiring.has(key)) {
       // Install the historical article now. Keep its outgoing sheet connected
       // until the new current row has been inserted and prepared.
-      const wasDraftFreeChoice = draftFreeChoice(liveEl);
+      const wasDraftFreeChoice = isDraftFreeChoiceItem(key, liveEl);
       const roots = insertBeforeHTML(liveEl.parentElement!, liveEl, assembleNode(next, ctx.insertionDict, key), ctx.hydrate, ctx.prepare);
       if (roots[0]) {
         loc.childElements.set(key, roots[0]);
@@ -1651,7 +1643,7 @@ export function patchTopicDOM(
     const newFrag = dict.get(nextNode.ref);
     const newRoot = newFrag && parseSanitizedHTML(doc, newFrag.html ?? "").firstElementChild;
     const rebound = newRoot && bindSlots(newRoot, nextNode);
-    const wasDraftFreeChoice = draftFreeChoice(liveEl);
+    const wasDraftFreeChoice = isDraftFreeChoiceItem(key, liveEl);
     const replace = (): void => {
       const html = rebound ? serializedNodeWithSlots(newRoot, ctx.insertionDict)
         : assembleNode(next, ctx.insertionDict, key);
@@ -1676,7 +1668,7 @@ export function patchTopicDOM(
       newRoot.nextElementSibling === null
     ) {
       bindSlots(oldRoot, prevNode);
-      const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot, undefined, wasDraftFreeChoice);
+      const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot);
       if (outcome === "ok") {
         if (wasDraftFreeChoice) ctx.mutations += restoreDraftFreeChoiceState(liveEl, newRoot);
         notifyChoiceReset(liveEl, wasDraftFreeChoice);
