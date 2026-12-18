@@ -509,9 +509,13 @@ export function boardOrderSlots(
     if (node.nodeType === 1) {
       const el = node as Element;
       if (el.hasAttribute("data-card")) continue;
-      if (el.matches("section.topic[data-topic]")) {
-        const key = el.getAttribute("data-topic")!;
-        if (!wanted.has(key) || topics.has(key)) return null;
+      // Quick Look moves the live section to the preview stage and leaves an
+      // inert placeholder in its slot. Ordering follows that slot identity.
+      const placeholder = el.hasAttribute("data-overview-placeholder") &&
+        el.hasAttribute("data-overview-target-topic");
+      if (el.matches("section.topic[data-topic]") || placeholder) {
+        const key = el.getAttribute("data-topic") ?? el.getAttribute("data-overview-target-topic");
+        if (key === null || !wanted.has(key) || topics.has(key)) return null;
         topics.set(key, el);
         positions.push(slots.length);
       }

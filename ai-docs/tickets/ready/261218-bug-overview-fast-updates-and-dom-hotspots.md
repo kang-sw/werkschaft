@@ -190,3 +190,23 @@ Verification boundary:
   - Targeted `-tags browser` tests for overview/board-json/shell-bridge using specific `-run <TestName>` filters (never unfiltered `-tags browser` sweeps)
   - Live-source visual check for the tonal Overview scrim/panel
 - **Wait and isolation rules:** Use the unified wait criteria from `testing.md` and `frontend-authoring.md`; do not add `jstestwait` baseline rows; keep every new/edited test independently runnable in isolation. Report exact commands and pass/fail output in the phase Result; leave broader unfiltered suites to integration/review sweeps.
+
+### Result (db4d26d1c4) - 2026-12-18
+
+Implemented client-only T0 changes from `d5dfdc1c18` through `1ccdb03373`. Keyed JSON updates patch the live Quick Look topic and order its inert slot (`0f234a32be`, `10622aeb7a`). Overview now coalesces layout work, reuses windowed rows, waits for pointer rest and renders without blur (`6d6d7a932b`, `ed2db6f9a9`). Cached shell owners, scoped frame discovery and a sticky-head index replace global scans (`609477c85a`, `a1fb444f34`, `b56e2624c0`). Navigation holds and BoardViewport remain live.
+
+Independent large correctness, fit, test and performance reviews covered the initial candidate through `db4d26d1c4` (R1) and the repair range through `1ccdb03373` (R2). R2 cleared inline focus and scheduled agent fitting (`2dc359d7b9`), lazy nested shell owners (`7339d63132`) and keyboard navigation across unmounted rows (`1ccdb03373`). The lead deferred Minor FIT-001, a possible shared single-topic restoration helper at `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-json.js:635`.
+
+Verification from `agents-plugin-tool/` at the repaired head
+
+- `node frontend/build.mjs --install && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check` passed, 92 bundles. One existing size flag on `remote-chat.mjs`, zero new warnings.
+- `npm run --prefix frontend verify` passed both typechecks and frontend contracts, 7,067 tests passed, three opt-in Chromium skips. Three retired allowances lowered the debt ceiling from 246 to 243.
+- `node --test internal/wsdashboard/testdata/shell-post-layout.test.cjs internal/wsdashboard/testdata/overview-preview-shape.test.cjs` passed 8/8.
+- `go test -count=1 -v -timeout 30m -run '^Test(TicketMapPageIntegration|JSTestwaitRatchet|TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wsdashboard ./internal/frontendcontract ./internal/wstestutil` passed 4/4 with no new wait baseline rows.
+- `go test -count=1 -v -timeout 30m -tags browser -run '^Test(ShellPostLayout|OverviewFilterContracts|OverviewRelatedAgentsBrowser|OverviewAgentsSpinnerBrowser|BoardOverviewTranslucentOverlayBrowser|BoardJSONLiveBrowser)$' ./internal/wsdashboard` passed 6/6, including WebSocket and SSE, 14 related-agent and 18 overlay cases.
+
+Earlier verification and integration limits
+
+- Live-source Chromium in dark and light showed a filled, blur-free panel. The 128-topic trace reduced mounted cards from 128 to 18, connected elements from 5,139 to 3,277 and card synchronizations from 3,072 to 144. Board churn caused zero shell or overlay scans. Eight captures shared one sticky-head seed. No forced layouts were attributed to Overview refresh, positioning, preview or shell dim/post.
+- `go test -count=1 -v ./internal/frontendcontract ./internal/wsdashboard ./internal/wswhiteboard` passed frontendcontract and whiteboard. Dashboard hit the default timeout and base golden drift, since fixed upstream in `e50b08554c`. `go test -count=1 -v -timeout 30m -skip '^TestBoardJSONGoldenParity$' ./internal/wsdashboard` had 3,762 passes, eight skips and one stale Ticket Map assertion, repaired and verified above. Six wider browser failures reproduced on `d5dfdc1c18` (hold header, JSON metrics and rich content, both overlay broker cases, Overview shortcut).
+- `go test -tags browser -count=1 -v -timeout 30m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` passed all DOM and forced-layout ceilings but failed the pre-existing opted-in idle callback budget on the branch based on `d5dfdc1c18` (481.1 ms vs 300 ms, 422/423 checks passed). Companion animation accounted for 110 of 112 callbacks. The lead checks this on an integrated `origin/develop` preview before push. Ceilings are unchanged.

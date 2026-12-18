@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const overviewSrc = readAssetSource('wsdashboard', 'overview.js');
+const schedulerSrc = require('./scheduler-source.cjs')();
 const boardCSS = readAssetSource('wsdashboard', 'dashboard-board.css');
 const overviewCSS = readAssetSource('wsdashboard', 'dashboard-overview.css');
 const shellCSS = readAssetSource('wsdashboard', 'dashboard-shell.css');
@@ -221,6 +222,19 @@ function collectIds(el, out = []) {
   return out;
 }
 
+function installScheduler(ctx, win, microtasks) {
+  vm.runInContext(schedulerSrc, ctx);
+  assert.equal(typeof win.wsLayoutScheduler?.flush, 'function', 'production layout-phase scheduler installed');
+  return function flush() {
+    for (let round = 0; round < 64; round++) {
+      win.wsLayoutScheduler.flush();
+      while (microtasks.length) microtasks.shift()();
+      const pending = win.wsLayoutScheduler.pending();
+      if (!pending.reads && !pending.writes && !pending.postReads && !pending.trailingWrites) break;
+    }
+  };
+}
+
 test('translucent overlay renders summary cards and Quick Look locks inert placeholder height from BoardViewport cache', () => {
   const { El, body, doc, stats } = makeMiniDom();
   const grid = new El('main', { class: 'dgrid live' });
@@ -288,6 +302,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   body.appendChild(bgal);
 
   const cachedHeights = new Map([[topic, 420], [card, 180]]);
+  const microtasks = [];
   const released = [];
   const settled = [];
   const storage = {};
@@ -325,10 +340,12 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     innerWidth: 1600,
     setTimeout: () => 1,
     clearTimeout: () => {},
+    queueMicrotask: fn => microtasks.push(fn),
     wsT: k => k,
     Event: function Event(type) { this.type = type; },
   });
   vm.runInContext(overviewSrc, ctx);
+  const flush = installScheduler(ctx, win, microtasks);
 
   win.WsOverview.mount({
     board,
@@ -340,6 +357,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
 
   // Enter Overview: standalone overlay mounts on body and alpha enters Quick Look.
   win.WsOverview.toggle();
+  flush();
   assert.equal(win.WsOverview.active(), true);
   assert.equal(stats.rafs, 0, 'Overview entry queues 0 rAF');
 
@@ -373,6 +391,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     set: value => { agoTextWrites++; return originalAgoTextDescriptor.set.call(topicAgo, value); },
   });
   win.WsOverview.refresh();
+  flush();
   assert.equal(agoAttrWrites, 0, 'unchanged timestamp attributes are not rewritten');
   assert.equal(agoTextWrites, 0, 'unchanged timestamp text is not rewritten');
   sourceAgo.setAttribute('data-at', '1700000300000');
@@ -380,12 +399,14 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   sourceAgo.setAttribute('title', 'November 14, 2023 at 22:18');
   sourceAgo.textContent = '6m';
   win.WsOverview.refresh();
+  flush();
   assert.equal(topicAgo.getAttribute('data-at'), '1700000300000');
   assert.equal(topicAgo.getAttribute('datetime'), '2023-11-14T22:18:20Z');
   assert.equal(topicAgo.getAttribute('title'), 'November 14, 2023 at 22:18');
   assert.equal(topicAgo.textContent, '6m');
   sourceAgo.parentNode.removeChild(sourceAgo);
   win.WsOverview.refresh();
+  flush();
   assert.equal(topicAgo.hidden, true, 'unstamped topics hide the overview timestamp');
   assert.equal(topicAgo.hasAttribute('data-at'), false, 'unstamped topics clear stale timestamp attributes');
   const icon = ovCards[0].querySelector('svg');
@@ -399,15 +420,18 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   for (const [state, glyph] of Object.entries(mapping)) {
     topic.setAttribute('data-state', state);
     win.WsOverview.refresh();
+    flush();
     assert.equal(ovCards[0].querySelector('use').getAttribute('href'), '#i-' + glyph, state);
   }
   topic.removeAttribute('data-state');
   topic.classList.add('closed');
   win.WsOverview.refresh();
+  flush();
   assert.equal(ovCards[0].querySelector('use').getAttribute('href'), '#i-check');
   topic.classList.remove('closed');
   topic.setAttribute('data-state', 'discussing');
   win.WsOverview.refresh();
+  flush();
   assert.equal(ovCards[1].querySelector('use').getAttribute('href'), '#i-board');
 
   assert.equal(ovCards[0].getAttribute('role'), 'button');
@@ -455,6 +479,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     preventDefault: () => {},
     stopImmediatePropagation: () => {},
   });
+  flush();
 
   assert.equal(doc.activeElement, ovCards[1], 'ArrowDown moves roving focus to second overlay card');
   assert.equal(ovCards[1].classList.contains('d-ov-previewing'), true);
@@ -546,6 +571,7 @@ test('folded topic placeholder keeps <section> selector match and overlay card r
   body.appendChild(bgal);
 
   const storage = {};
+  const microtasks = [];
   const win = {
     innerWidth: 1600,
     innerHeight: 900,
@@ -570,12 +596,15 @@ test('folded topic placeholder keeps <section> selector match and overlay card r
     innerWidth: 1600,
     setTimeout: () => 1,
     clearTimeout: () => {},
+    queueMicrotask: fn => microtasks.push(fn),
     wsT: k => k,
     Event: function Event(type) { this.type = type; },
   });
   vm.runInContext(overviewSrc, ctx);
+  const flush = installScheduler(ctx, win, microtasks);
   win.WsOverview.mount({ board, toolbar, rid: 'folded-rid', place: () => {}, keep: () => {} });
   win.WsOverview.toggle();
+  flush();
 
   const ovCard = body.querySelector('.d-ov-card[data-ov-topic="folded-spec"]');
   assert.ok(ovCard, 'overlay summary card rendered for folded topic');
@@ -701,6 +730,7 @@ test('Overview list reconciles one boundary separator before the trailing closed
   body.appendChild(bgal);
 
   const heights = new Map([[alpha, 420], [beta, 420], [gamma, 420]]);
+  const microtasks = [];
   const win = {
     innerWidth: 1600,
     innerHeight: 900,
@@ -732,12 +762,15 @@ test('Overview list reconciles one boundary separator before the trailing closed
     innerWidth: 1600,
     setTimeout: () => 1,
     clearTimeout: () => {},
+    queueMicrotask: fn => microtasks.push(fn),
     wsT: k => k,
     Event: function Event(type) { this.type = type; },
   });
   vm.runInContext(overviewSrc, ctx);
+  const flush = installScheduler(ctx, win, microtasks);
   win.WsOverview.mount({ board, toolbar, rid: 'sep-rid', place: () => {}, keep: () => {} });
   win.WsOverview.toggle();
+  flush();
 
   const list = body.querySelector('.d-ov-list');
   const seps = () => list.querySelectorAll('.d-ov-closed-sep');
@@ -749,7 +782,9 @@ test('Overview list reconciles one boundary separator before the trailing closed
   assert.equal(list.children[2].querySelector('.d-ov-card').getAttribute('data-ov-topic'), 'beta', 'first trailing closed row follows the separator');
 
   win.WsOverview.refresh();
+  flush();
   win.WsOverview.refresh();
+  flush();
   assert.equal(seps().length, 1, 'repeated refreshes never duplicate the separator');
   assert.equal(list.children.indexOf(seps()[0]), 1, 'separator keeps its position across refreshes');
 
@@ -757,16 +792,19 @@ test('Overview list reconciles one boundary separator before the trailing closed
   beta.setAttribute('data-state-filtered', '');
   gamma.setAttribute('data-state-filtered', '');
   win.WsOverview.refresh();
+  flush();
   assert.equal(seps().length, 0, 'filter hiding the closed side removes the separator');
 
   beta.removeAttribute('data-state-filtered');
   gamma.removeAttribute('data-state-filtered');
   win.WsOverview.refresh();
+  flush();
   assert.equal(seps().length, 1, 'separator returns when the closed side returns');
 
   // Closing the last open topic leaves no active/non-closed row above.
   alpha.classList.add('closed');
   alpha.setAttribute('data-state', 'closed');
   win.WsOverview.refresh();
+  flush();
   assert.equal(seps().length, 0, 'all-closed board has no boundary separator');
 });

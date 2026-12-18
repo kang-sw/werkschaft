@@ -151,6 +151,7 @@
       sessions.forEach(function (s) { if (s.retire) s.retire(); });
       owners.forEach(function (o, scroller) { o.off(!!boardOwner(scroller)); });
       sessions.clear();
+      releaseStickyState();
       invalidate();
     }
     function seen(node, margin) {
@@ -268,6 +269,131 @@
       return y;
     }
     function scrollerTop(scroller) { return scroller === docScroller() ? 0 : scroller.getBoundingClientRect().top + (scroller.clientTop || 0); }
+    // Sticky heads (.tophead, .bc-hd) are indexed once per document and kept
+    // current from subtree and class mutations. Captures still read visibility,
+    // style and geometry fresh in document order; only membership is cached.
+    var stickyKey = typeof Symbol === "function" ? Symbol.for("ws.viewKit.stickyHeads") : "__wsViewKitStickyHeads";
+    var stickyHeld = null;
+    function isStickyHead(node) {
+      if (!node || node.nodeType === 3) return false;
+      if (node.matches) return node.matches('.tophead, .bc-hd');
+      var cl = node.classList;
+      return !!(cl && (cl.contains('tophead') || cl.contains('bc-hd')));
+    }
+    function stickyState() {
+      if (stickyHeld) return stickyHeld;
+      var state = null;
+      try { state = doc[stickyKey]; } catch (e) {}
+      if (!state) {
+        state = { members: new Set(), seeded: false, observer: null, fallback: false, users: 0 };
+        try { doc[stickyKey] = state; } catch (e) {}
+      }
+      state.users++;
+      stickyHeld = state;
+      return state;
+    }
+    function releaseStickyState() {
+      var state = stickyHeld;
+      if (!state) return;
+      stickyHeld = null;
+      state.users--;
+      if (state.users > 0) return;
+      if (state.observer && state.observer.disconnect) state.observer.disconnect();
+      state.observer = null;
+      state.members.clear();
+      state.seeded = false;
+      state.fallback = false;
+      try { if (doc[stickyKey] === state) delete doc[stickyKey]; } catch (e) {}
+    }
+    function stickyRemoveSubtree(state, node) {
+      if (!node || node.nodeType === 3 || !state.members.size) return;
+      state.members.forEach(function (head) {
+        if (head === node || (node.contains && node.contains(head))) state.members.delete(head);
+      });
+    }
+    function stickyAddSubtree(state, node) {
+      if (!node || node.nodeType === 3 || node.isConnected === false) return;
+      if (isStickyHead(node)) state.members.add(node);
+      if (node.children && node.children.length && node.querySelectorAll) {
+        var list = node.querySelectorAll('.tophead, .bc-hd');
+        for (var i = 0; i < list.length; i++) if (list[i].isConnected !== false) state.members.add(list[i]);
+      }
+    }
+    function applyStickyRecords(state, records) {
+      if (!records) return;
+      for (var i = 0; i < records.length; i++) {
+        var record = records[i];
+        if (!record) continue;
+        if (record.type === 'attributes') {
+          var target = record.target;
+          if (!target) continue;
+          if (isStickyHead(target) && target.isConnected !== false) state.members.add(target);
+          else state.members.delete(target);
+        } else if (record.type === 'childList') {
+          var removed = record.removedNodes || [];
+          for (var j = 0; j < removed.length; j++) stickyRemoveSubtree(state, removed[j]);
+          var added = record.addedNodes || [];
+          for (var k = 0; k < added.length; k++) stickyAddSubtree(state, added[k]);
+        }
+      }
+    }
+    function docOrder(a, b) {
+      if (a === b) return 0;
+      if (a.compareDocumentPosition && b.compareDocumentPosition) {
+        var pos = a.compareDocumentPosition(b);
+        if (pos & 2) return 1;
+        if (pos & 4) return -1;
+      }
+      var pa = [], pb = [], x, y;
+      for (x = a; x; x = x.parentElement) pa.push(x);
+      for (y = b; y; y = y.parentElement) pb.push(y);
+      var ia = pa.length - 1, ib = pb.length - 1;
+      while (ia >= 0 && ib >= 0 && pa[ia] === pb[ib]) { ia--; ib--; }
+      if (ia < 0) return -1;
+      if (ib < 0) return 1;
+      var parent = pa[ia].parentElement;
+      if (parent && parent.children) {
+        var ai = Array.prototype.indexOf.call(parent.children, pa[ia]);
+        var bi = Array.prototype.indexOf.call(parent.children, pb[ib]);
+        if (ai >= 0 && bi >= 0 && ai !== bi) return ai - bi;
+      }
+      return 0;
+    }
+    function stickyHeadsFor(scroller, main) {
+      var state = stickyState();
+      if (!state.seeded) {
+        state.seeded = true;
+        if (win.MutationObserver && doc.documentElement) {
+          state.observer = new win.MutationObserver(function (records) { applyStickyRecords(state, records); });
+          state.observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        } else {
+          state.fallback = true;
+        }
+        var initial = doc.querySelectorAll('.tophead, .bc-hd');
+        for (var i = 0; i < initial.length; i++) if (initial[i].isConnected !== false) state.members.add(initial[i]);
+      }
+      if (state.fallback) return Array.from((main ? doc : scroller).querySelectorAll('.tophead, .bc-hd'));
+      if (state.observer && state.observer.takeRecords) {
+        var pending = state.observer.takeRecords();
+        if (pending && pending.length) applyStickyRecords(state, pending);
+      }
+      var docRoot = doc.documentElement;
+      state.members.forEach(function (head) {
+        if (head.isConnected === false || (docRoot && docRoot.contains && !docRoot.contains(head))) state.members.delete(head);
+      });
+      var list = [];
+      state.members.forEach(function (head) {
+        if (head.isConnected === false) return;
+        if (main) {
+          if (docRoot && docRoot.contains && !docRoot.contains(head)) return;
+        } else if (head === scroller || !(scroller.contains && scroller.contains(head))) {
+          return;
+        }
+        list.push(head);
+      });
+      list.sort(docOrder);
+      return list;
+    }
     // bare leaves out the sticky heads: their rects move with the scroll
     // position, so a destination measured against them is too.
     function viewport(scroller, read, bare) {
@@ -278,7 +404,7 @@
       var style = win.getComputedStyle(scroller);
       top += parseFloat(style.scrollPaddingTop) || 0;
       // The rail publishes its clearance on sticky heads, not on the host.
-      if (!bare) Array.from((main ? doc : scroller).querySelectorAll('.tophead, .bc-hd')).filter(rendered).forEach(function (head) {
+      if (!bare) stickyHeadsFor(scroller, main).filter(rendered).forEach(function (head) {
         var hs = win.getComputedStyle(head), h = read(head);
         if (hs.position === 'sticky' && h.height && h.top <= top + (parseFloat(hs.top) || 0) + 1 && h.bottom > top)
           top = Math.max(top, h.bottom);

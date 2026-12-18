@@ -315,8 +315,6 @@
     if (snapshot || result.orderChanged) boardJsonOrderDirty = true;
     if (snapshot) boardJsonDirty.clear();
     (snapshot ? result.topics : result.changedTopics).forEach(function (name) { boardJsonDirty.add(name); });
-    if (!snapshot && result.removedTopics.length) boardJsonStats.slowReasons.removed++;
-    boardJsonSlow = boardJsonSlow || (!snapshot && result.removedTopics.length > 0);
     if (old && !snapshot && !result.orderChanged && !result.changedTopics.length && !shellChanged) {
       // Revision-only deltas share immutable captures, with no topic walk
       // and no prototype chain retaining prior transport inputs.
@@ -327,6 +325,16 @@
       return same;
     }
     var topics = Object.create(null), order = boardJsonCtrl.order().slice(), afterHTML = "";
+    var removedCount = !snapshot && result.removedTopics ? result.removedTopics.length : 0;
+    if (snapshot && old && old.boardJson) {
+      var keptNames = Object.create(null);
+      order.forEach(function (name) { keptNames[name] = true; });
+      (old.order || []).forEach(function (name) { if (!keptNames[name]) removedCount++; });
+    }
+    if (removedCount) {
+      boardJsonStats.slowReasons.removed++;
+      boardJsonSlow = true;
+    }
     var projections = Object.create(null), hashes = Object.create(null);
     order.forEach(function (name) {
       var t = boardJsonCtrl.topic(name), prev = old && old.topics;
@@ -413,25 +421,60 @@
   }
   function boardJsonForget(name) { if (boardJsonCtrl) boardJsonCtrl.forgetApplied(name); }
   boardJsonStats.cache = function () { return boardJsonCtrl && boardJsonCtrl.stats(); };
+  function boardJsonOverviewHolding() {
+    return !!(window.WsOverview && window.WsOverview.holding && window.WsOverview.holding());
+  }
+  function boardJsonPreviewLive() {
+    var overview = window.WsOverview;
+    var live = overview && overview.previewNode ? overview.previewNode() : null;
+    return live && live.isConnected ? live : null;
+  }
+  function boardJsonPreviewTopic(name) {
+    var live = boardJsonPreviewLive();
+    return live && topicKey(live) === name ? live : null;
+  }
   function boardJsonAdoptAll() {
     if (!boardJsonActive) return;
     q("section.topic[data-topic]", region("board")).forEach(boardJsonAdopt);
     if (window.WsCards) window.WsCards.docked().forEach(boardJsonAdopt);
+    var preview = boardJsonPreviewLive();
+    if (preview) boardJsonAdopt(preview);
   }
   function boardJsonSection(name) {
+    var preview = boardJsonPreviewTopic(name);
+    if (preview) return preview;
     var cards = window.WsCards;
     if (cards && cards.pinnedTopic && cards.pinnedTopic(name)) {
-      return cards.docked().find(function (n) { return topicKey(n) === name; });
+      var pinned = cards.docked().find(function (n) { return topicKey(n) === name; });
+      if (pinned) return pinned;
     }
     // Filtered sections are absent from the visible anchor index.
-    return anchorNode("t:" + name) || (boardJsonInput.projections && virtualFindTopic(name));
+    var section = anchorNode("t:" + name);
+    if (section && section.hasAttribute && section.hasAttribute("data-overview-placeholder")) section = null;
+    return section || (boardJsonInput.projections && virtualFindTopic(name));
   }
   function boardJsonReorder(el, order) {
     var cards = window.WsCards;
     if (!cards) return false;
     var slots = boardJsonModule.boardOrderSlots(el, order, cards.docked(), cards.toolbar());
     if (!slots) return false;
+    var overview = window.WsOverview;
+    var live = overview && overview.previewNode ? overview.previewNode() : null;
+    var placeholder = overview && overview.placeholderNode ? overview.placeholderNode() : null;
+    var liveIndex = live && placeholder && live.isConnected && placeholder.isConnected ? slots.indexOf(placeholder) : -1;
+    if (liveIndex >= 0) slots[liveIndex] = live;
     var plan = cards.weave(slots, true);
+    if (liveIndex >= 0 && live && placeholder && placeholder.isConnected) {
+      var planIndex = plan.board.indexOf(live);
+      if (planIndex >= 0) {
+        var duplicate = plan.board.indexOf(placeholder);
+        if (duplicate >= 0 && duplicate !== planIndex) {
+          plan.board.splice(duplicate, 1);
+          if (duplicate < planIndex) planIndex--;
+        }
+        plan.board[planIndex] = placeholder;
+      }
+    }
     cards.settle(el, plan, true);
     anchorRelayout(false);
     return true;
@@ -467,14 +510,12 @@
     if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
     if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () {}; }
     var el = region("board"), fallback = false;
-    var overview = window.WsOverview && window.WsOverview.holding();
     // A matching first snapshot adopts SSR without parsing or patching any topic.
     var allMatch = input.initial && input.order.every(function (name) {
       var section = boardJsonSection(name);
       return section && section.getAttribute("data-th") === input.hashes[name];
     });
     if (input.initial && allMatch) { boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonAdoptAll(); }
-    if (overview) { boardJsonStats.slowReasons.overview++; boardJsonStats.slow++; return null; }
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
     var change = boardJsonUpdate(hash, input);
     var token = change.layout ? BoardScroll.beginUpdate("board") : null;
@@ -522,9 +563,145 @@
         boardJsonRetryPending = false; boardJsonStats.retries++;
         // patchTopic retries deferred leaves against the latest projection.
       }
+      var perTopic = boardJsonOverviewHolding();
+      var previewTouched = false;
+      function fallbackTopic(name, section, reason) {
+        boardJsonStats.slowReasons[reason]++;
+        if (!perTopic) { unpatched[name] = true; fallback = true; return; }
+        if (!input.topics || !Object.prototype.hasOwnProperty.call(input.topics, name) || !input.hashes[name]) {
+          unpatched[name] = true; fallback = true; return;
+        }
+        boardJsonStats.slow++;
+        if (section && boardJsonEditorHeld(name, section)) {
+          boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(section) ? "selection" : "edit";
+          unpatched[name] = true;
+          return;
+        }
+        var live = boardJsonPreviewTopic(name);
+        if (live) {
+          var wantTh = input.hashes[name] || (boardJsonCtrl.topic(name) && boardJsonCtrl.topic(name).th);
+          patchOverviewPreview(input, previous);
+          var after = boardJsonPreviewTopic(name);
+          if (after && after.getAttribute("data-th") === wantTh) {
+            boardSeen["t:" + name] = after.getAttribute("data-th") || input.hashes[name];
+            boardJsonAdopt(after);
+            delete boardPending[name];
+            return;
+          }
+          unpatched[name] = true;
+          if (after) boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(after) ? "selection" : "edit";
+          return;
+        }
+        var source = input.topics[name];
+        if (!source || !source.cloneNode || !section) {
+          if (!source && !section) { delete boardPending[name]; return; }
+          unpatched[name] = true;
+          if (section) boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(section) ? "selection" : "edit";
+          return;
+        }
+        var incoming = source.cloneNode(true), h = input.hashes[name] || incoming.getAttribute("data-th");
+        if (boardRendered && boardRendered.topics) {
+          if (!boardRendered.staged) {
+            var shown = Object.create(boardRendered);
+            shown.staged = true;
+            shown.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(boardRendered.topics));
+            shown.hashes = Object.assign(Object.create(null), Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null);
+            boardRendered = shown;
+          }
+          Object.defineProperty(boardRendered.topics, name, { value: source.cloneNode(true), writable: true, enumerable: true, configurable: true });
+          boardRendered.hashes[name] = h;
+        }
+        if (section.hasAttribute("data-wb-virtual") && typeof virtualStashUpdate === "function" && virtualStashUpdate(section, incoming)) {
+          boardSeen["t:" + name] = h;
+          boardJsonStats.patched++; boardJsonStats.mutations++; mutations++;
+          delete boardPending[name];
+          return;
+        }
+        var newlyClosed = !!(section.classList && !section.classList.contains("closed") && incoming.classList && incoming.classList.contains("closed"));
+        var taken = null;
+        if (section.hasAttribute("data-wb-virtual")) {
+          taken = typeof virtualTakeCollapsed === "function" ? virtualTakeCollapsed(name) : null;
+          if (!taken && typeof virtualDropCollapsed === "function") virtualDropCollapsed(name);
+        }
+        if (newlyClosed) {
+          if (typeof forgetOpen === "function") { forgetOpen(section); forgetOpen(incoming); }
+          if (taken) {
+            taken.openDetails = null;
+            if (taken.stashed) forgetOpen(taken.stashed);
+            if (taken.children) taken.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
+          }
+        }
+        if (window.WsCards && window.WsCards.isDocked && window.WsCards.isDocked(section)) window.WsCards.wrap(incoming);
+        var answers = typeof readAnswers === "function" ? readAnswers(section) : null;
+        var prevTopic = previous && previous.topics ? previous.topics[name] : null;
+        var answerChoiceResets = answers && typeof boardChoiceResets === "function" ? boardChoiceResets(prevTopic, incoming, answers) : Object.create(null);
+        if (taken && taken.answers && typeof boardChoiceResets === "function") {
+          var takenResets = boardChoiceResets(prevTopic, incoming, taken.answers);
+          Object.keys(takenResets).forEach(function (id) { answerChoiceResets[id] = true; });
+        }
+        var frameH = typeof frameHeights === "function" ? frameHeights(section) : null;
+        var history = window.wbHistory && window.wbHistory.capture ? window.wbHistory.capture(section) : null;
+        var scrollTop = section.scrollTop;
+        var hadLive = section.hasAttribute("data-overview-live");
+        var hadHere = section.classList && section.classList.contains("overview-here");
+        var g = typeof frameGraftable === "function" ? frameGraftable(section, incoming) : null;
+        if (typeof boardSheetGraftable === "function") g = boardSheetGraftable(section, incoming, g) || g;
+        var reuse = typeof frameKeep === "function" ? frameKeep([{ old: section, n: incoming, g: g }]) : null;
+        var target = section;
+        if (g) {
+          if (g.sheet && typeof boardSheetGraft === "function") boardSheetGraft(g);
+          else if (typeof frameGraft === "function") frameGraft(g);
+        } else if (section.parentNode) {
+          section.parentNode.replaceChild(incoming, section);
+          target = incoming;
+        } else {
+          if (reuse && typeof frameKept === "function") frameKept(reuse);
+          unpatched[name] = true;
+          boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(section) ? "selection" : "edit";
+          return;
+        }
+        if (reuse && typeof frameKept === "function") frameKept(reuse);
+        if (hadLive) target.setAttribute("data-overview-live", "");
+        if (hadHere) target.classList.add("overview-here");
+        if (typeof bandBoard === "function") bandBoard(target);
+        if (window.wbHistory) {
+          window.wbHistory.init(target);
+          window.wbHistory.restore(target, history);
+          if (taken && taken.history) window.wbHistory.restore(target, taken.history);
+        }
+        if (typeof watchBoard === "function") watchBoard(target);
+        if (typeof restoreOpen === "function") restoreOpen(target);
+        if (typeof fmtTimes === "function") fmtTimes(target);
+        if (typeof sweepOutImgs === "function") sweepOutImgs(target);
+        if (frameH && typeof setFrameHeights === "function") setFrameHeights(target, frameH);
+        if (taken && taken.frameH && typeof setFrameHeights === "function") setFrameHeights(target, taken.frameH);
+        if (typeof mountFrames === "function") mountFrames(target);
+        if (answers && typeof writeAnswers === "function") writeAnswers(target, answers, answerChoiceResets);
+        if (taken && taken.answers && typeof writeAnswers === "function") writeAnswers(target, taken.answers, answerChoiceResets);
+        target.scrollTop = scrollTop || (taken && taken.scrollTop) || 0;
+        if (window.WsBoardNotes && window.WsBoardNotes.syncPills) window.WsBoardNotes.syncPills(target);
+        if (window.WsTopicReply) window.WsTopicReply.bind(target);
+        if (window.BoardPopupComposer && window.BoardPopupComposer.shared().reanchor) window.BoardPopupComposer.shared().reanchor(target);
+        if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate();
+        if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
+        boardJsonBindInserted(target, [target]);
+        boardJsonAdopt(target);
+        if (typeof indexFrames === "function") indexFrames(target);
+        if (typeof virtualRefreshTopic === "function") virtualRefreshTopic(target);
+        if (typeof mermaid === "function") mermaid([target]);
+        if (typeof math === "function") math([target]);
+        if (window.wbForm) window.wbForm();
+        boardSeen["t:" + name] = h;
+        boardJsonStats.mutations++;
+        mutations++; insertedTotal++;
+        delete boardPending[name];
+      }
       changes.forEach(function (name) {
         var section = boardJsonSection(name);
-        if (!section) { boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return; }
+        if (!section) {
+          boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return;
+        }
+        var previewSection = perTopic && boardJsonPreviewTopic(name) === section;
         if (section.hasAttribute("data-wb-virtual")) {
           // The placeholder still proves its unchanged canonical bytes. Leave
           // its detached history and frame lifecycle with the virtual store.
@@ -539,8 +716,10 @@
           if (head && virtualStashUpdate(section, inc, true)) {
             boardSeen["t:" + name] = input.hashes[name];
             boardJsonStats.patched++; boardJsonStats.mutations++;
+            if (previewSection) previewTouched = true;
             return;
           }
+          if (perTopic) { fallbackTopic(name, section, "virtual"); return; }
           boardJsonStats.slowReasons.virtual++; unpatched[name] = true; fallback = true; return;
         }
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
@@ -555,6 +734,7 @@
         // would clobber it, so keyed protection and conflict deferral win.
         if (history && !boardJsonEditorHeld(name, section) && (history.some(function (saved) { return saved.loaded.length || saved.pending.length; }) ||
           before.entries_order.some(function (key) { return !after.entries[key]; }))) {
+          if (perTopic) { fallbackTopic(name, section, "history"); return; }
           boardJsonStats.slowReasons.history++; unpatched[name] = true; fallback = true; return;
         }
         var result = boardJsonCtrl.patchTopic(section, name);
@@ -562,9 +742,12 @@
         mutations += result.mutations;
         insertedTotal += result.inserted.length;
         if (result.status === "fallback") {
-          boardJsonStats.slowReasons[version ? "panelVersion" : section.querySelector(".wb-history") ? "history" : "projection"]++;
+          var reason = version ? "panelVersion" : section.querySelector(".wb-history") ? "history" : "projection";
+          if (perTopic) { fallbackTopic(name, section, reason); return; }
+          boardJsonStats.slowReasons[reason]++;
           unpatched[name] = true; fallback = true; return;
         }
+        if (previewSection && (result.mutations || result.inserted.length)) previewTouched = true;
         var appliedAfter = boardJsonCtrl.applied(name);
         var target = change.motion;
         if (target && target.topic === name && result.mutations && appliedAfter) {
@@ -655,6 +838,12 @@
         boardPendingBadge();
       }
       boardHoldIndicators(); boardApplied();
+      if (perTopic) {
+        var ov = window.WsOverview;
+        var liveNow = ov && ov.previewNode ? ov.previewNode() : null;
+        if (liveNow && liveNow.isConnected && previewTouched && ov && ov.syncPlaceholder) ov.syncPlaceholder(liveNow, true);
+        if (ov && typeof ov.refresh === "function") ov.refresh();
+      }
     }
   }
   function boardJsonApplied(input, previous) {

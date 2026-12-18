@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource } = require('./asset-source.cjs');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { ceilings } = require('./composite-budget.json');
 
 const PLAYWRIGHT_MODULE = process.env.WS_PLAYWRIGHT_MODULE;
 const { chromium } = PLAYWRIGHT_MODULE ? require(PLAYWRIGHT_MODULE) : { chromium: null };
@@ -27,6 +29,9 @@ function buildTopicHtml(idx, opts = {}) {
           </details>
         </div>
       </div>`;
+  const historyHtml = Array.isArray(opts.history) && opts.history.length
+    ? `<div class="wb-history">${opts.history.map(text => `<div class="wb-entry"><span class="entry-recap">${text}</span></div>`).join('')}</div>`
+    : '';
   return `<section class="topic" id="${id}" data-topic="${id}" data-state="${state}" data-th="${rev}" data-size="open"${stubAttrs}>
     <div class="tophead">
       <div class="tbar">
@@ -36,17 +41,19 @@ function buildTopicHtml(idx, opts = {}) {
       <div class="trecap"><div class="rtext">${recap}</div></div>
     </div>
     ${bodyHtml}
+    ${historyHtml}
   </section>`;
 }
 
-function buildFixtureHtml(topicCount = 24) {
+function buildFixtureHtml(topicCount = 24, opts = {}) {
   const css = [
     readAssetSource('wswhiteboard', 'page.css'),
     readAssetSource('wsdashboard', 'dashboard.css'),
   ].join('\n');
   const topics = [];
+  const stubSet = Array.isArray(opts.stubIndices) ? new Set(opts.stubIndices) : null;
   for (let i = 1; i <= topicCount; i++) {
-    topics.push(buildTopicHtml(i, { stub: i === topicCount - 1 }));
+    topics.push(buildTopicHtml(i, { stub: stubSet ? stubSet.has(i) : i === topicCount - 1 }));
   }
   return `<!doctype html>
 <html data-mode="live" data-theme="dark">
@@ -72,10 +79,6 @@ html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
       ${topics.join('\n')}
     </div>
   </div>
-  <aside id="bgal" class="bgal" hidden>
-    <div class="gal-viewport"></div>
-    <div class="gal-rail"></div>
-  </aside>
 </main>
 </div>
 </body>
@@ -89,6 +92,7 @@ function buildBootstrapScript(topicCount = 24) {
       after: document.getElementById('topic-8'), before: document.getElementById('topic-9')
     }); };
     function drop(u, to) {`);
+  const schedulerJs = require('./scheduler-source.cjs')();
   const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const controllerJs = ['virtual', 'stub', 'gesture', 'free-canvas', 'scroll', 'anchor']
     .map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join('\n');
@@ -103,6 +107,7 @@ function buildBootstrapScript(topicCount = 24) {
 
   const resetJs = readAssetSource('wsdashboard', 'dashboard-session-reset.js');
   return [
+    schedulerJs,
     `window.wsT = function (k) { return k; };`,
     `window.wbForm = function () {};`,
     galleryJs,
@@ -113,6 +118,8 @@ function buildBootstrapScript(topicCount = 24) {
       var live = true, worktree = false, framed = false, layoutMode = "", cardIdentity = "ov-overlay-test";
       var cardBoard = doc.getElementById("r-board"), convo = null, grid = doc.getElementById("grid");
       var boardSnap = null, boardDragHeld = null, boardPending = {}, boardSeen = {}, boardRendered = null, boardLatest = null;
+      var boardJsonActive = false, boardJsonLegacyApply = null;
+      function boardChoiceResets() { return Object.create(null); }
       var shHidden = false, shStage = null, sseOn = true, PIN_WIDE = null, galFrame = 0, galNarrow = false;
       var cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var headHeld = null, railMinGen = 0, railRendered = null, railHoverUpdates = null;
@@ -240,7 +247,7 @@ function buildBootstrapScript(topicCount = 24) {
                     return {
                       name: name,
                       hash: "rev-" + idx,
-                      html: ${JSON.stringify(buildTopicHtml(topicCount - 1, { copy: 'Hydrated async stub body!' }))}.replace(/topic-${topicCount - 1}/g, name).replace(/rev-${topicCount - 1}/g, "rev-" + idx)
+                      html: ${JSON.stringify(buildTopicHtml(topicCount - 1, { copy: 'Hydrated async stub body!', history: ['Hydrated context alpha', 'Hydrated context beta'] }))}.replace(/topic-${topicCount - 1}/g, name).replace(/rev-${topicCount - 1}/g, "rev-" + idx)
                     };
                   })
                 });
@@ -294,12 +301,15 @@ async function waitFrames(page, n = 4) {
 async function openHarness(browser, viewport = { width: 2560, height: 960 }, opts = {}) {
   const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.setContent(buildFixtureHtml(24), { waitUntil: 'domcontentloaded' });
+  const topicCount = opts.topicCount || 24;
+  await page.setContent(buildFixtureHtml(topicCount, opts.fixture), { waitUntil: 'domcontentloaded' });
   if (opts.stubHold) await page.evaluate(() => { window.__stubHold = true; });
   if (opts.stubFail) await page.evaluate(() => { window.__stubFail = true; });
-  await page.addScriptTag({ content: buildBootstrapScript(24) });
+  if (opts.phaseAssert) await page.evaluate(mode => { window.wsLayoutPhaseAssert = mode; }, opts.phaseAssert);
+  await page.addScriptTag({ content: buildBootstrapScript(topicCount) });
   await waitFrames(page, 6);
   assert.deepEqual(errors, [], 'bootstrap errors');
   return { ctx, page, errors };
@@ -315,8 +325,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       await page.evaluate(() => window.__dropTopic());
       const before = await page.evaluate(() => JSON.parse(window.__saved['ws.dashboard.cards.ov-overlay-test']).topics);
       assert.ok(before.some(r => r.n === 'topic-5' && r.a));
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-5"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-5"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-5');
@@ -340,6 +351,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         p.innerHTML = window.__testApi.buildTopicHtml(25).replace('class="topic"', 'class="topic closed"') + window.__more;
         document.querySelector('#r-board > .closed-more').replaceWith(p);
         window.WsOverview.toggle();
+      });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-25"]', { state: 'attached' });
+      await page.evaluate(() => {
         document.querySelector('.d-ov-card[data-ov-topic="topic-25"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-25');
@@ -410,8 +424,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false }));
       await waitFrames(page, 6);
       const top = await page.evaluate(() => document.getElementById('bcol').scrollTop);
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-23"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23');
@@ -456,8 +471,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false });
       });
       await waitFrames(page, 6);
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-23"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23' && window.__testApi.stubStatus().inflight);
@@ -472,7 +488,10 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       assert.deepEqual(state, { fails: 0, inflight: true, loading: true, busy: 'true', top });
       await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
       await page.evaluate(() => window.__stubGate.resolvers.shift()());
-      await page.waitForFunction(() => !window.WsOverview.previewNode().hasAttribute('data-wb-stub'));
+      await page.waitForFunction(() => {
+        const n = window.WsOverview.previewNode();
+        return n && !n.hasAttribute('data-wb-stub') && !n.hasAttribute('data-wb-virtual') && !!n.querySelector('.tb-copy');
+      });
       assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), null);
       assert.equal(await page.locator('.d-ov-loading').isHidden(), true);
       assert.equal(await page.evaluate(() => document.getElementById('bcol').scrollTop), top);
@@ -506,6 +525,8 @@ test('Overview translucent overlay regressions (4 required invariants and openin
     // Open Overview, scroll .d-ov-scroll down and up, dismiss via Escape.
     await page.evaluate(() => { window.WsOverview.toggle(); });
     await page.waitForSelector('.d-ov-layer .d-ov-scroll', { state: 'visible' });
+    await page.waitForSelector('.d-ov-card[data-ov-topic="topic-8"]', { state: 'attached' });
+    await waitFrames(page, 2);
     await page.evaluate(() => {
       const sc = document.querySelector('.d-ov-scroll');
       sc.scrollTop = sc.scrollHeight;
@@ -725,7 +746,8 @@ test('Overview translucent overlay regressions (4 required invariants and openin
     });
     await waitFrames(page, 6);
     await page.evaluate(() => { window.WsOverview.toggle(); });
-    await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic=\"topic-6\"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+    await page.waitForSelector('.d-ov-card[data-ov-topic="topic-6"]', { state: 'attached' });
+    await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic="topic-6"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
     await page.waitForFunction(() => window.WsOverview.previewNode()?.getAttribute('data-topic') === 'topic-6');
     await waitFrames(page, 4);
 
@@ -788,5 +810,670 @@ test('Overview translucent overlay regressions (4 required invariants and openin
     assert.ok(afterAbove.scrollTop > before.scrollTop + 100, 'scrollTop compensated for growth above reading line');
     assert.ok(Math.abs(afterAbove.phTop - before.phTop) <= 0.5, `reading reference preserved within 0.5px (${afterAbove.phTop} vs ${before.phTop})`);
     assert.deepEqual(errors, []);
+  });
+
+  await t.test('Phase 1 step 2: 100+ topic Overview keeps virtualized rows and connected DOM within budget with independent scroll, focus, separator, and offscreen navigation', async () => {
+    const topicCount = 128;
+    const { ctx, page, errors } = await openHarness(browser, { width: 2400, height: 940 }, { topicCount });
+    try {
+      await page.evaluate(n => {
+        const topics = [...document.querySelectorAll('#r-board > section.topic')];
+        topics.slice(n - 8).forEach(sec => { sec.classList.add('closed'); sec.setAttribute('data-state', 'closed'); });
+      }, topicCount);
+      await waitFrames(page, 2);
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+
+      const initial = await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const rows = [...document.querySelectorAll('.d-ov-row')];
+        return {
+          rowCount: rows.length,
+          connected: document.querySelectorAll('*').length,
+          ovScrollTop: sc.scrollTop,
+          bcolTop: document.getElementById('bcol').scrollTop,
+        };
+      });
+      assert.ok(initial.rowCount > 0 && initial.rowCount <= 33, `bounded initial rows (${initial.rowCount})`);
+      assert.ok(initial.rowCount < topicCount, 'virtualized window renders fewer rows than topics');
+      assert.ok(initial.connected <= ceilings.connectedPeak, `connected DOM ${initial.connected} within ${ceilings.connectedPeak}`);
+
+      await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        sc.scrollTop = Math.floor(sc.scrollHeight * 0.5);
+      });
+      await waitFrames(page, 4);
+      const mid = await page.evaluate(() => ({
+        ovScrollTop: document.querySelector('.d-ov-scroll').scrollTop,
+        bcolTop: document.getElementById('bcol').scrollTop,
+        rowCount: document.querySelectorAll('.d-ov-row').length,
+        connected: document.querySelectorAll('*').length,
+        topics: [...document.querySelectorAll('.d-ov-card')].map(c => c.dataset.ovTopic),
+      }));
+      assert.ok(mid.ovScrollTop > 0, 'overlay scroll moved independently');
+      assert.equal(mid.bcolTop, initial.bcolTop, '#bcol.scrollTop untouched by overlay scroll');
+      assert.ok(mid.rowCount > 0 && mid.rowCount <= 33, `bounded rows after scroll (${mid.rowCount})`);
+      assert.ok(mid.connected <= ceilings.connectedPeak, `connected DOM ${mid.connected} within ${ceilings.connectedPeak}`);
+      assert.ok(mid.topics.length > 0, 'scrolled window rendered cards');
+
+      const focused = await page.evaluate(() => {
+        const active = document.activeElement;
+        const card = active && active.classList && active.classList.contains('d-ov-card') ? active : document.querySelector('.d-ov-card[tabindex="0"]');
+        if (card && document.activeElement !== card) card.focus();
+        return { topic: card?.dataset.ovTopic || null };
+      });
+      assert.ok(focused.topic, 'roving card focus established');
+      await page.evaluate(() => { document.querySelector('.d-ov-scroll').scrollTop = 0; });
+      await waitFrames(page, 4);
+      const keptFocus = await page.evaluate(topic => {
+        const active = document.activeElement;
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + topic + '"]');
+        return {
+          activeTopic: active?.dataset?.ovTopic || null,
+          connected: !!card && card.isConnected,
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+        };
+      }, focused.topic);
+      assert.equal(keptFocus.activeTopic, focused.topic, 'focused card survives scroll out of window');
+      assert.equal(keptFocus.connected, true, 'focused off-window card stays mounted as extra row');
+      assert.ok(keptFocus.rowCount <= 33, `bounded rows with focused extra row (${keptFocus.rowCount})`);
+
+      await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        sc.scrollTop = sc.scrollHeight;
+      });
+      await waitFrames(page, 4);
+      const bottom = await page.evaluate(n => {
+        const seps = [...document.querySelectorAll('.d-ov-closed-sep')];
+        const sep = seps[0] || null;
+        const cards = [...document.querySelectorAll('.d-ov-card')];
+        let sepBeforeClosed = false;
+        if (sep) {
+          const next = sep.nextElementSibling;
+          const nextCard = next && (next.classList.contains('d-ov-card') ? next : next.querySelector('.d-ov-card'));
+          sepBeforeClosed = !!(nextCard && nextCard.classList.contains('d-ov-closed'));
+        }
+        return {
+          sepCount: seps.length,
+          sepRole: sep ? sep.getAttribute('role') : null,
+          sepBeforeClosed,
+          closed: cards.filter(c => c.classList.contains('d-ov-closed')).map(c => c.dataset.ovTopic),
+          rowCount: cards.length,
+          connected: document.querySelectorAll('*').length,
+          lastClosed: 'topic-' + n,
+        };
+      }, topicCount);
+      assert.equal(bottom.sepCount, 1, 'single boundary separator rendered');
+      assert.equal(bottom.sepRole, 'separator');
+      assert.equal(bottom.sepBeforeClosed, true, 'separator precedes trailing closed block');
+      assert.ok(bottom.closed.includes(bottom.lastClosed), 'trailing closed topics rendered after separator');
+      assert.ok(bottom.rowCount <= 33, `bounded rows at bottom (${bottom.rowCount})`);
+      assert.ok(bottom.connected <= ceilings.connectedPeak, `connected DOM ${bottom.connected} within ${ceilings.connectedPeak}`);
+
+      const navTopic = await page.evaluate(() => {
+        const card = [...document.querySelectorAll('.d-ov-card:not(.d-ov-closed)')]
+          .find(c => Number(c.dataset.ovTopic.replace('topic-', '')) > 50);
+        window.__navTopic = card.dataset.ovTopic;
+        card.scrollIntoView({ block: 'center' });
+        return card.dataset.ovTopic;
+      });
+      await waitFrames(page, 3);
+      await page.locator(`.d-ov-card[data-ov-topic="${navTopic}"]`).click();
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
+      await waitFrames(page, 6);
+      const landed = await page.evaluate(topic => ({
+        current: document.querySelector('section.topic[data-current]')?.dataset.topic || null,
+        offwindow: document.getElementById(topic)?.hasAttribute('data-wb-offwindow') || false,
+        virtual: document.getElementById(topic)?.hasAttribute('data-wb-virtual') || false,
+        connected: document.querySelectorAll('*').length,
+      }), navTopic);
+      assert.equal(landed.current, navTopic, 'clicking offscreen card navigates board to target');
+      assert.equal(landed.offwindow, false, 'target topic mounted in viewport');
+      assert.equal(landed.virtual, false, 'target topic hydrated');
+      assert.ok(landed.connected <= ceilings.connectedPeak, `connected DOM after navigation ${landed.connected} within ${ceilings.connectedPeak}`);
+
+      // Keyboard ArrowDown across an unmounted virtual boundary mounts, focuses,
+      // reveals and previews the next key, then Enter commits the same target.
+      await page.evaluate(() => { if (!window.WsOverview.active()) window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      assert.equal(await page.evaluate(() => window.WsCards.isFourCol()), true, 'wide layout enables Quick Look preview');
+      await page.evaluate(() => { document.querySelector('.d-ov-scroll').scrollTop = 0; });
+      await page.waitForFunction(() => !!document.querySelector('.d-ov-card[data-ov-topic="topic-1"]'));
+      await waitFrames(page, 3);
+      const boundary = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('.d-ov-card:not(.d-ov-closed)')];
+        const topics = cards.map(c => c.dataset.ovTopic).filter(Boolean)
+          .sort((a, b) => Number(a.slice('topic-'.length)) - Number(b.slice('topic-'.length)));
+        const last = topics[topics.length - 1];
+        const next = 'topic-' + (Number(last.slice('topic-'.length)) + 1);
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + last + '"]');
+        card.focus({ preventScroll: true });
+        return { last, next,
+          active: document.activeElement?.dataset.ovTopic || null,
+          nextMounted: !!document.querySelector('.d-ov-card[data-ov-topic="' + next + '"]'),
+          nextClosed: document.getElementById(next)?.classList.contains('closed') || false };
+      });
+      assert.ok(boundary.last && boundary.next, 'identified last mounted open card and its next key');
+      assert.equal(boundary.active, boundary.last, 'last mounted open card focused without scrolling');
+      assert.equal(boundary.nextMounted, false, `next key ${boundary.next} is unmounted before ArrowDown`);
+      assert.equal(boundary.nextClosed, false, 'next key is an open topic');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(target => {
+        const active = document.activeElement;
+        if (!active || !active.classList.contains('d-ov-card') || active.dataset.ovTopic !== target) return false;
+        if (active.getAttribute('tabindex') !== '0') return false;
+        const sc = document.querySelector('.d-ov-scroll'), sr = sc.getBoundingClientRect(), cr = active.getBoundingClientRect();
+        if (!(cr.height > 0 && cr.top >= sr.top && cr.bottom <= sr.bottom)) return false;
+        const preview = window.WsOverview.previewNode();
+        if (!preview || preview.dataset.topic !== target) return false;
+        return document.querySelectorAll('.d-ov-row').length <= 33;
+      }, boundary.next);
+      const crossed = await page.evaluate(target => {
+        const active = document.activeElement, sc = document.querySelector('.d-ov-scroll');
+        const preview = window.WsOverview.previewNode();
+        const stage = preview ? preview.closest('.overview-preview-stage') : null;
+        return {
+          active: active?.dataset?.ovTopic || null,
+          roved: [...document.querySelectorAll('.d-ov-card[tabindex="0"]')].map(c => c.dataset.ovTopic),
+          preview: preview?.dataset?.topic || null,
+          previewInStage: !!(stage && stage.contains(preview)),
+          previewMarked: document.querySelectorAll('.d-ov-card.d-ov-previewing[data-ov-topic="' + target + '"]').length,
+          scrollTop: sc.scrollTop,
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+        };
+      }, boundary.next);
+      assert.equal(crossed.active, boundary.next, 'ArrowDown activates exact unmounted next card');
+      assert.deepEqual(crossed.roved, [boundary.next], 'exactly one roved card at next key');
+      assert.equal(crossed.preview, boundary.next, 'Quick Look preview matches next key');
+      assert.equal(crossed.previewInStage, true, 'preview node moved into Quick Look stage');
+      assert.equal(crossed.previewMarked, 1, 'next key card marked previewing');
+      assert.ok(crossed.scrollTop > 0, 'reveal scrolled overlay to next key');
+      assert.ok(crossed.rowCount <= 33, `bounded rows after keyboard reveal (${crossed.rowCount})`);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
+      await waitFrames(page, 6);
+      const keyboardLanded = await page.evaluate(topic => ({
+        current: document.querySelector('section.topic[data-current]')?.dataset.topic || null,
+        offwindow: document.getElementById(topic)?.hasAttribute('data-wb-offwindow') || false,
+        virtual: document.getElementById(topic)?.hasAttribute('data-wb-virtual') || false,
+      }), boundary.next);
+      assert.equal(keyboardLanded.current, boundary.next, 'Enter commits board navigation to same target');
+      assert.equal(keyboardLanded.offwindow, false, 'keyboard target mounted in viewport');
+      assert.equal(keyboardLanded.virtual, false, 'keyboard target hydrated');
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview reuses cards, context, and badges across source-presence and local updates, and preserves preview marks', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 }, { topicCount: 24, stubHold: true, fixture: { stubIndices: [3] } });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-2"]', { state: 'attached' });
+      await waitFrames(page, 4);
+
+      await page.evaluate(() => {
+        const sec = document.getElementById('topic-2');
+        const hist = document.createElement('div'); hist.className = 'wb-history';
+        ['Context alpha', 'Context beta', 'Context gamma'].forEach(text => {
+          const entry = document.createElement('div'); entry.className = 'wb-entry';
+          const recap = document.createElement('span'); recap.className = 'entry-recap'; recap.textContent = text;
+          entry.appendChild(recap); hist.appendChild(entry);
+        });
+        sec.appendChild(hist);
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 4);
+      const captured = await page.evaluate(() => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="topic-2"]');
+        const context = [...card.querySelectorAll('.d-ov-context-item')];
+        const badge = card.querySelector('.d-ov-badge');
+        window.__ovReuse = { card, context, badge, badgeCount: badge && badge.querySelector('.d-ov-badge-count') };
+        return {
+          stamp: card._stamp,
+          contexts: context.map(n => n.textContent),
+          contextNodes: context.length,
+          badgeCount: badge?.querySelector('.d-ov-badge-count')?.textContent || null,
+        };
+      });
+      assert.equal(captured.contextNodes, 3);
+      assert.deepEqual(captured.contexts, ['Context alpha', 'Context beta', 'Context gamma']);
+
+      await page.evaluate(() => {
+        const chip = document.querySelector('#topic-2 .chip.policy');
+        chip.setAttribute('data-status-count', '4');
+        chip.setAttribute('aria-label', '4 asks');
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 4);
+      const local = await page.evaluate(() => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="topic-2"]');
+        const refs = window.__ovReuse;
+        const badge = card.querySelector('.d-ov-badge');
+        return {
+          sameCard: card === refs.card,
+          sameBadge: badge === refs.badge,
+          sameCount: badge.querySelector('.d-ov-badge-count') === refs.badgeCount,
+          count: badge.querySelector('.d-ov-badge-count')?.textContent,
+          aria: badge.getAttribute('aria-label'),
+          sameContexts: [...card.querySelectorAll('.d-ov-context-item')].every((n, i) => n === refs.context[i]),
+          stamp: card._stamp,
+        };
+      });
+      assert.equal(local.sameCard, true, 'card node reused for local badge freshness');
+      assert.equal(local.sameBadge, true, 'badge node reused');
+      assert.equal(local.sameCount, true, 'badge count node reused');
+      assert.equal(local.count, '4');
+      assert.equal(local.aria, '4 asks');
+      assert.equal(local.sameContexts, true, 'context nodes reused for local update');
+      assert.equal(local.stamp, captured.stamp, 'local badge update keeps source-presence stamp');
+
+      await page.evaluate(() => {
+        const sec = document.getElementById('topic-2');
+        sec.setAttribute('data-th', 'rev-2-v2');
+        sec.querySelector('.wb-history .wb-entry .entry-recap').textContent = 'Context alpha updated';
+        const extra = document.createElement('div'); extra.className = 'wb-entry';
+        const recap = document.createElement('span'); recap.className = 'entry-recap'; recap.textContent = 'Context delta';
+        extra.appendChild(recap); sec.querySelector('.wb-history').appendChild(extra);
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 4);
+      const reused = await page.evaluate(() => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="topic-2"]');
+        const refs = window.__ovReuse;
+        const contexts = [...card.querySelectorAll('.d-ov-context-item')];
+        return {
+          sameCard: card === refs.card,
+          sameBadge: card.querySelector('.d-ov-badge') === refs.badge,
+          sameContexts: contexts.slice(0, refs.context.length).every((n, i) => n === refs.context[i]),
+          contexts: contexts.map(n => n.textContent),
+          stamp: card._stamp,
+        };
+      });
+      assert.equal(reused.sameCard, true, 'card node reused for source change');
+      assert.equal(reused.sameBadge, true, 'badge node reused for source change');
+      assert.equal(reused.sameContexts, true, 'context item nodes reused for source change');
+      assert.deepEqual(reused.contexts, ['Context alpha updated', 'Context beta', 'Context gamma', 'Context delta']);
+      assert.notEqual(reused.stamp, captured.stamp, 'source change invalidates card stamp');
+
+      const markBefore = await page.evaluate(() => ({
+        preview: window.WsOverview.previewNode()?.dataset.topic || null,
+        marked: [...document.querySelectorAll('.d-ov-card.d-ov-previewing')].map(n => n.dataset.ovTopic),
+        order: [...document.querySelectorAll('.d-ov-card')].map(n => n.dataset.ovTopic),
+      }));
+      assert.equal(markBefore.marked.length, 1);
+      assert.equal(markBefore.marked[0], markBefore.preview);
+      const markIdx = markBefore.order.indexOf(markBefore.preview);
+      const key = markIdx < markBefore.order.length - 1 ? 'ArrowDown' : 'ArrowUp';
+      await page.keyboard.press(key);
+      await page.waitForFunction(prev => window.WsOverview.previewNode()?.dataset.topic !== prev, markBefore.preview);
+      await waitFrames(page, 3);
+      const markAfter = await page.evaluate(() => ({
+        preview: window.WsOverview.previewNode()?.dataset.topic || null,
+        marked: [...document.querySelectorAll('.d-ov-card.d-ov-previewing')].map(n => n.dataset.ovTopic),
+      }));
+      assert.equal(markAfter.marked.length, 1);
+      assert.equal(markAfter.marked[0], markAfter.preview);
+      assert.notEqual(markAfter.preview, markBefore.preview, 'preview moved with roving navigation');
+
+      await page.evaluate(() => {
+        document.querySelector('#topic-2 .chip.policy').setAttribute('data-status-count', '6');
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 4);
+      const markRefreshed = await page.evaluate(() => ({
+        preview: window.WsOverview.previewNode()?.dataset.topic || null,
+        marked: [...document.querySelectorAll('.d-ov-card.d-ov-previewing')].map(n => n.dataset.ovTopic),
+      }));
+      assert.equal(markRefreshed.preview, markAfter.preview);
+      assert.deepEqual(markRefreshed.marked, markAfter.marked);
+
+      const stubBefore = await page.evaluate(() => {
+        const sec = document.getElementById('topic-3');
+        const card = document.querySelector('.d-ov-card[data-ov-topic="topic-3"]');
+        window.__stubCard = card;
+        return {
+          hash: sec?.getAttribute('data-th'),
+          stub: sec?.hasAttribute('data-wb-stub'),
+          stamp: card?._stamp || null,
+          recap: card?.querySelector('.d-ov-recap')?.textContent || null,
+          contextCount: card ? card.querySelectorAll('.d-ov-context-item').length : -1,
+        };
+      });
+      assert.equal(stubBefore.stub, true, 'fixture topic-3 starts as stub');
+      assert.ok(stubBefore.hash, 'stub carries data-th hash');
+
+      await page.evaluate(() => { window.__testApi.loadStubs(); });
+      await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
+      await page.evaluate(() => {
+        window.__stubHold = false;
+        while (window.__stubGate.resolvers.length) window.__stubGate.resolvers.shift()();
+      });
+      await page.waitForFunction(() => {
+        const sec = document.getElementById('topic-3');
+        return sec && !sec.hasAttribute('data-wb-stub') && !!sec.querySelector('.tbody');
+      });
+      await waitFrames(page, 4);
+      await page.evaluate(() => window.WsOverview.refresh());
+      await waitFrames(page, 4);
+      const stubAfter = await page.evaluate(() => {
+        const sec = document.getElementById('topic-3');
+        const card = document.querySelector('.d-ov-card[data-ov-topic="topic-3"]');
+        return {
+          hash: sec?.getAttribute('data-th'),
+          stub: sec?.hasAttribute('data-wb-stub'),
+          sameCard: card === window.__stubCard,
+          stamp: card?._stamp || null,
+          recap: card?.querySelector('.d-ov-recap')?.textContent || null,
+          contexts: card ? [...card.querySelectorAll('.d-ov-context-item')].map(n => n.textContent) : [],
+        };
+      });
+      assert.equal(stubAfter.hash, stubBefore.hash, 'hydration preserves data-th hash');
+      assert.equal(stubAfter.stub, false, 'stub hydrated');
+      assert.equal(stubAfter.sameCard, true, 'hydrated card node reused');
+      assert.notEqual(stubAfter.stamp, stubBefore.stamp, 'source presence invalidates card stamp under same hash');
+      assert.deepEqual(stubAfter.contexts, ['Hydrated context alpha', 'Hydrated context beta']);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: 240ms hover dwell restarts on pointer motion and cancels on pointerleave using a fake clock', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      const setup = await page.evaluate(() => {
+        const preview = window.WsOverview.previewNode()?.dataset.topic || null;
+        const cards = [...document.querySelectorAll('.d-ov-card')].map(c => c.dataset.ovTopic);
+        const targets = cards.filter(t => t !== preview);
+        const nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
+        let now = 0, next = 1; const timers = new Map();
+        window.__fakeClock = {
+          advance(ms) {
+            const target = now + ms;
+            for (;;) {
+              let id = null, at = Infinity;
+              for (const [tid, t] of timers) if (t.at <= target && t.at < at) { at = t.at; id = tid; }
+              if (id === null) break;
+              const t = timers.get(id); timers.delete(id); now = t.at; t.fn(...t.args);
+            }
+            now = target;
+          },
+          now: () => now,
+          pending: () => timers.size,
+        };
+        window.setTimeout = function (fn, ms, ...args) { const id = next++; timers.set(id, { fn, at: now + (Number(ms) || 0), args }); return id; };
+        window.clearTimeout = function (id) { timers.delete(id); };
+        window.__restoreFakeClock = function () { window.setTimeout = nativeSet; window.clearTimeout = nativeClear; timers.clear(); };
+        return { preview, targets };
+      });
+      assert.ok(setup.preview, 'initial Quick Look preview active');
+      assert.ok(setup.targets.length >= 3, 'distinct hover targets available');
+      const [a, b, c] = setup.targets;
+      const hover = topic => page.evaluate(t => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + t + '"]');
+        card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      }, topic);
+      const state = () => page.evaluate(() => ({
+        preview: window.WsOverview.previewNode()?.dataset.topic || null,
+        pending: window.__fakeClock.pending(),
+      }));
+      await hover(a);
+      let st = await state();
+      assert.equal(st.preview, setup.preview, 'hover does not preview immediately');
+      await page.evaluate(() => window.__fakeClock.advance(239));
+      st = await state();
+      assert.equal(st.preview, setup.preview, '239ms is below the 240ms dwell');
+      await page.evaluate(() => window.__fakeClock.advance(1));
+      st = await state();
+      assert.equal(st.preview, a, '240ms dwell shows the hovered preview');
+
+      await hover(b);
+      await page.evaluate(() => window.__fakeClock.advance(200));
+      await hover(b);
+      await page.evaluate(() => window.__fakeClock.advance(239));
+      st = await state();
+      assert.equal(st.preview, a, 'pointer motion restarts the 240ms dwell');
+      await page.evaluate(() => window.__fakeClock.advance(1));
+      st = await state();
+      assert.equal(st.preview, b, 'restarted dwell previews at 240ms after last motion');
+
+      await hover(c);
+      await page.evaluate(() => window.__fakeClock.advance(100));
+      await page.evaluate(() => { document.querySelector('.d-ov-list').dispatchEvent(new Event('pointerleave')); });
+      await page.evaluate(() => window.__fakeClock.advance(1000));
+      st = await state();
+      assert.equal(st.preview, b, 'pointerleave cancels pending dwell preview');
+      await page.evaluate(() => window.__restoreFakeClock());
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 4: computed Overview scrim and panel backdrop filters are absent', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 1280, height: 900 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scrim', { state: 'visible' });
+      await page.waitForSelector('.d-ov-panel', { state: 'visible' });
+      const filters = await page.evaluate(() => {
+        const read = el => {
+          const cs = getComputedStyle(el);
+          return {
+            backdropFilter: cs.backdropFilter,
+            webkitBackdropFilter: cs.webkitBackdropFilter || cs.getPropertyValue('-webkit-backdrop-filter'),
+          };
+        };
+        return { scrim: read(document.querySelector('.d-ov-scrim')), panel: read(document.querySelector('.d-ov-panel')) };
+      });
+      for (const [name, f] of Object.entries(filters)) {
+        assert.ok(f.backdropFilter === 'none' || f.backdropFilter === '', `${name} backdrop-filter absent: ${f.backdropFilter}`);
+        assert.ok(f.webkitBackdropFilter === 'none' || f.webkitBackdropFilter === '', `${name} -webkit-backdrop-filter absent: ${f.webkitBackdropFilter}`);
+      }
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview scroll adapter defers geometry reads to the read phase', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      const adapter = await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const proto = Element.prototype;
+        const original = proto.getBoundingClientRect;
+        let reads = 0;
+        proto.getBoundingClientRect = function () { reads++; return original.apply(this, arguments); };
+        try {
+          sc.dispatchEvent(new Event('scroll'));
+          const pending = window.wsLayoutScheduler.pending();
+          return { reads, pendingReads: pending.reads, pendingFrame: pending.frame, phase: window.wsLayoutScheduler.phase() };
+        } finally { proto.getBoundingClientRect = original; }
+      });
+      assert.equal(adapter.reads, 0, 'scroll handler performs no synchronous geometry read');
+      assert.equal(adapter.phase, '', 'scroll handler does not run inside a write phase');
+      assert.ok(adapter.pendingReads > 0 || adapter.pendingFrame, 'scroll handler queues read-phase work');
+      await waitFrames(page, 4);
+      const after = await page.evaluate(() => window.wsLayoutScheduler.pending());
+      assert.equal(after.reads, 0, 'queued read work flushes through scheduler');
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: initial Overview viewport for 100+ topics is populated to the scroll bottom', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2400, height: 940 }, { topicCount: 128 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await waitFrames(page, 8);
+      const layout = await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const sr = sc.getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.d-ov-card')];
+        const bottoms = cards.map(c => c.getBoundingClientRect().bottom);
+        return {
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+          clientHeight: sc.clientHeight,
+          scrollHeight: sc.scrollHeight,
+          scrollBottom: sr.bottom,
+          lastCardBottom: bottoms.length ? Math.max(...bottoms) : 0,
+          scrollTop: sc.scrollTop,
+        };
+      });
+      assert.ok(layout.clientHeight > 0, 'overlay scroll has visible height');
+      assert.ok(layout.rowCount > 0, 'initial rows rendered');
+      assert.ok(layout.lastCardBottom >= layout.scrollBottom - 8, `initial window fills viewport without blank gap: ${JSON.stringify(layout)}`);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview write-phase jobs perform no geometry reads', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 }, { phaseAssert: 'record' });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      await page.evaluate(() => { window.wsLayoutScheduler.violations.length = 0; });
+      await page.evaluate(() => { document.querySelector('.d-ov-card[tabindex="0"]').focus(); });
+      await page.keyboard.press('ArrowDown');
+      await waitFrames(page, 4);
+      await page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        sc.scrollTop = Math.floor(sc.scrollHeight / 2);
+      });
+      await waitFrames(page, 4);
+      await page.evaluate(() => { window.WsOverview.refresh(); });
+      await waitFrames(page, 4);
+      const violations = await page.evaluate(() => window.wsLayoutScheduler.violations.slice());
+      const overviewViolations = violations.filter(v => /^overview\//.test(v.detail));
+      assert.deepEqual(overviewViolations, [], 'Overview write-phase jobs perform no geometry reads: ' + JSON.stringify(violations));
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: Overview window recomputes after height expansion without looping', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2400, height: 940 }, { topicCount: 128 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 8);
+      const measure = () => page.evaluate(() => {
+        const sc = document.querySelector('.d-ov-scroll');
+        const sr = sc.getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.d-ov-card')];
+        const bottoms = cards.map(c => c.getBoundingClientRect().bottom);
+        const row = document.querySelector('.d-ov-row');
+        return {
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+          clientHeight: sc.clientHeight,
+          scrollBottom: sr.bottom,
+          lastCardBottom: bottoms.length ? Math.max(...bottoms) : 0,
+          firstRowHeight: row ? row.getBoundingClientRect().height : 0,
+          pending: window.wsLayoutScheduler.pending(),
+        };
+      });
+      const initial = await measure();
+      assert.ok(initial.lastCardBottom >= initial.scrollBottom - 8, `initial window fills viewport: ${JSON.stringify(initial)}`);
+      await waitFrames(page, 6);
+      const settled = await measure();
+      assert.equal(settled.pending.reads, 0, 'no repeated recompute reads after settle');
+      assert.equal(settled.pending.writes, 0, 'no repeated recompute writes after settle');
+      assert.equal(settled.pending.frame, false, 'no continuous recompute frame after settle');
+      assert.equal(settled.rowCount, initial.rowCount, 'settled window stays stable without looping');
+
+      await page.setViewportSize({ width: 2400, height: 1300 });
+      await waitFrames(page, 8);
+      const expanded = await measure();
+      assert.ok(expanded.clientHeight > initial.clientHeight, 'viewport height expanded');
+      assert.ok(expanded.rowCount > initial.rowCount, 'expanded viewport renders additional rows');
+      assert.ok(expanded.lastCardBottom >= expanded.scrollBottom - 8, `expanded window fills viewport: ${JSON.stringify(expanded)}`);
+
+      await page.evaluate(() => {
+        const topics = [...document.querySelectorAll('#r-board > section.topic')].slice(0, 12);
+        topics.forEach((sec, i) => {
+          const recap = sec.querySelector(':scope > .tophead .rtext');
+          if (recap) recap.textContent = Array.from({ length: 12 }, (_, n) => 'Expanded recap line ' + i + '-' + n + ' for row height growth').join(' ');
+          sec.setAttribute('data-th', (sec.getAttribute('data-th') || '') + '-tall');
+        });
+        window.WsOverview.refresh();
+      });
+      await waitFrames(page, 8);
+      const tall = await measure();
+      assert.ok(tall.firstRowHeight > expanded.firstRowHeight, `source row height expansion measured: ${JSON.stringify(tall)}`);
+      assert.ok(tall.lastCardBottom >= tall.scrollBottom - 8, `window fills viewport after row height expansion: ${JSON.stringify(tall)}`);
+      await waitFrames(page, 6);
+      const tallSettled = await measure();
+      assert.equal(tallSettled.pending.reads, 0, 'row expansion recompute settles without looping');
+      assert.equal(tallSettled.pending.writes, 0, 'row expansion writes settle without looping');
+      assert.equal(tallSettled.pending.frame, false, 'row expansion leaves no scheduled frame');
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Phase 1 step 2: unchanged Quick Look swaps skip full anchor settle while real changes still settle', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 });
+    try {
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      await page.waitForFunction(() => !!window.WsOverview.previewNode());
+      await page.evaluate(() => {
+        const nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
+        let now = 0, next = 1; const timers = new Map();
+        window.__fakeClock = {
+          advance(ms) {
+            const target = now + ms;
+            for (;;) {
+              let id = null, at = Infinity;
+              for (const [tid, t] of timers) if (t.at <= target && t.at < at) { at = t.at; id = tid; }
+              if (id === null) break;
+              const t = timers.get(id); timers.delete(id); now = t.at; t.fn(...t.args);
+            }
+            now = target;
+          },
+          pending: () => timers.size,
+        };
+        window.setTimeout = function (fn, ms, ...args) { const id = next++; timers.set(id, { fn, at: now + (Number(ms) || 0), args }); return id; };
+        window.clearTimeout = function (id) { timers.delete(id); };
+        window.__restoreFakeClock = function () { window.setTimeout = nativeSet; window.clearTimeout = nativeClear; timers.clear(); };
+        const originalSettle = window.WsBoardAnchor.settle;
+        window.__settleCalls = [];
+        window.WsBoardAnchor.settle = function (opts) { window.__settleCalls.push(opts || null); return originalSettle.apply(this, arguments); };
+      });
+      const hover = topic => page.evaluate(t => {
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + t + '"]');
+        card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      }, topic);
+      const showTopic = async topic => {
+        await hover(topic);
+        await page.evaluate(() => window.__fakeClock.advance(240));
+        await waitFrames(page, 2);
+      };
+      await showTopic('topic-2');
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-2');
+      await page.evaluate(() => { window.__settleCalls.length = 0; });
+      const swapSettles = [];
+      for (const topic of ['topic-3', 'topic-5', 'topic-2']) {
+        await showTopic(topic);
+        swapSettles.push({ topic, calls: await page.evaluate(() => window.__settleCalls.splice(0)) });
+      }
+      assert.equal(await page.evaluate(() => window.WsOverview.previewNode()?.dataset.topic || null), 'topic-2');
+      assert.deepEqual(swapSettles.filter(s => s.calls.length), [], 'unchanged preview swaps 2->3->5->2 must not trigger full anchor settle: ' + JSON.stringify(swapSettles));
+      await page.evaluate(() => { window.WsOverview.syncPlaceholder(window.WsOverview.previewNode(), true); });
+      await showTopic('topic-3');
+      const afterChange = await page.evaluate(() => window.__settleCalls.length);
+      assert.equal(afterChange, 1, 'structural preview change still performs required anchor settle');
+      await page.evaluate(() => window.__restoreFakeClock());
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
   });
 });
