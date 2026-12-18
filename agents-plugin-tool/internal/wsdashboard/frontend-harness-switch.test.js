@@ -6,6 +6,11 @@ const vm = require('node:vm');
 const switchSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-switch.js', 'utf8');
 const popoverSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-popover.js', 'utf8');
 const heroSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-hero.js', 'utf8');
+const streamSrc = fs.readFileSync(__dirname + '/assets/dashboard-stream.js', 'utf8');
+const badgeStart = streamSrc.indexOf('  function wsDisabledHarnessBadgeName');
+const badgeEnd = streamSrc.indexOf('  function flushRegionApplies', badgeStart);
+const badgeSlice = streamSrc.slice(badgeStart, badgeEnd);
+assert.ok(badgeStart >= 0 && badgeEnd > badgeStart && badgeSlice.includes('wsBootstrapDisabledHarnessBadges'), 'badge slice markers');
 
 const {
   makeEnv, SAMPLE_CHOICES, WERK_CHOICES,
@@ -661,4 +666,132 @@ test('empty effort catalog suppresses even a live current value and child/host g
     assert.equal(h.hero.querySelector('.lmenu-knob').hidden, true);
     assert.equal(h.trig.disabled, !gates.can_control || !!gates.is_child);
   }
+});
+
+test('live disabled policy hides targets and warns while a disabled current session can switch away with direct Pi preserved', () => {
+  const choices = {
+    harnesses: SAMPLE_CHOICES.harnesses.concat([
+      { harness: 'werk', lead: true, available: true, harness_switch: true, models: [{ id: 'gpt-5' }], efforts: ['high'] },
+      { harness: 'pi-rpc', lead: true, available: true, harness_switch: true, models: [{ id: 'pi-m' }], efforts: ['high'] }
+    ])
+  };
+  const st = {
+    id: 'lead-werk', lead: true, can_control: true, backend: 'werk', status: 'idle',
+    quota_continuation: { status: 'exhausted', attempts: 6, max_attempts: 6 }
+  };
+  const env = makeEnv({ state: st, supChoices: choices });
+  env.ctx.quotaDraw(st);
+  assert.ok(env.qcbox.querySelector('[data-qc-act="switch-harness"]'), 'disabled session still exposes quota switch entry');
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const sess = env.ctx.rp.P;
+  sess.openHarnessSwitch(true);
+  const h = heroParts(sess);
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta', 'werk', 'pi-rpc']);
+  const oldPolicyGen = env.ctx.wsHarnessPolicyGen();
+  const oldChoicesFetch = env.fetches.find(f => f.route === '/support/choices');
+  assert.ok(oldChoicesFetch, 'opening the switcher loads choices');
+  env.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk'] } });
+  assert.deepEqual(Array.from(env.ctx.wsDisabledHarnessNames()), ['werk']);
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta', 'pi-rpc'], 'disabled current werk is hidden while direct Pi target stays');
+  assert.equal(h.chip.classList.contains('is-disabled'), true);
+  assert.equal(h.hero.classList.contains('is-harness-disabled'), true);
+  assert.equal(h.chip.title, 'js.hb.disabled.title(werk)');
+  const warning = h.hero.querySelector('[data-hs-warning]');
+  assert.ok(warning);
+  assert.equal(warning.hidden, false);
+  assert.equal(warning.textContent, 'js.hb.disabled.title(werk)');
+  assert.equal(h.submit.disabled, true, 'no target preselected');
+  assert.equal(env.ctx.harnessSwitchCurrentSupported('werk'), true, 'disabled current session can switch away');
+  assert.equal(env.ctx.wsAdoptChoicesDisabled({ disabled_harnesses: [] }, oldPolicyGen), false, 'stale policy generation rejected');
+  assert.deepEqual(Array.from(env.ctx.wsDisabledHarnessNames()), ['werk']);
+  const newChoicesFetch = env.fetches.filter(f => f.route === '/support/choices').at(-1);
+  assert.notEqual(newChoicesFetch, oldChoicesFetch, 'account change starts a fresh choices read');
+  oldChoicesFetch.done(200, { harnesses: choices.harnesses, disabled_harnesses: [] });
+  assert.deepEqual(Array.from(env.ctx.wsDisabledHarnessNames()), ['werk'], 'stale choices reply cannot re-enable werk');
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta', 'pi-rpc']);
+  newChoicesFetch.done(200, { harnesses: choices.harnesses, disabled_harnesses: ['werk'] });
+  pickTarget(h, 'alpha');
+  assert.equal(h.submit.disabled, false);
+  h.submit.click();
+  assert.equal(env.posts.length, 1);
+  assert.equal(env.posts[0].route, '/agents/lead-1/harness');
+  assert.deepEqual(env.posts[0].body, { harness: 'alpha' });
+  env.ctx.quotaDraw(st);
+  assert.ok(env.qcbox.querySelector('[data-qc-act="switch-harness"]'), 'quota escape stays available while current harness disabled');
+});
+
+test('composer harness popover hides disabled targets live and preserves direct Pi while retired bare pi follows werk', () => {
+  const choices = {
+    harnesses: SAMPLE_CHOICES.harnesses.concat([
+      { harness: 'werk', lead: true, available: true, harness_switch: true, models: [{ id: 'gpt-5' }], efforts: ['high'] },
+      { harness: 'pi-rpc', lead: true, available: true, harness_switch: true, models: [{ id: 'pi-m' }], efforts: ['high'] }
+    ])
+  };
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: choices, composer: true });
+  env.ctx.harnessPopoverOpen(env.composerTrigger, env.ctx.composerAdapter);
+  const pop = env.ctx.doc.body.querySelector('.harness-popover');
+  assert.ok(pop && !pop.hidden, 'composer harness popover opens');
+  const h = heroParts({ el: pop });
+  assert.ok(pillKeys(h).includes('werk'));
+  assert.ok(pillKeys(h).includes('pi-rpc'));
+  env.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk'] } });
+  const fresh = env.fetches.filter(f => f.route === '/support/choices').at(-1);
+  fresh.done(200, { harnesses: choices.harnesses, disabled_harnesses: ['werk'] });
+  assert.equal(pillKeys(h).includes('werk'), false, 'disabled werk disappears from composer targets');
+  assert.ok(pillKeys(h).includes('pi-rpc'), 'direct Pi remains selectable when werk is disabled');
+  assert.equal(env.ctx.wsDisabledHarness('pi'), true, 'historical bare pi follows retired werk');
+  assert.equal(env.ctx.wsDisabledHarness('pi-rpc'), false, 'direct Pi alias stays distinct');
+  env.ctx.wsSetDisabledHarnesses(['pi-rpc']);
+  assert.equal(env.ctx.wsDisabledHarness('pi'), false);
+  assert.equal(env.ctx.wsDisabledHarness('pi-rpc'), true);
+});
+
+test('session badges warn once from a single global snapshot fetch and restore on re-enable', () => {
+  const env = makeEnv({ supChoices: { harnesses: [] } });
+  vm.runInContext(badgeSlice, env.ctx);
+  const badge = (h, title, aria) => {
+    const b = env.ctx.mk('span', 'hb');
+    b.setAttribute('data-h', h);
+    if (title) b.setAttribute('title', title);
+    if (aria) b.setAttribute('aria-label', aria);
+    env.ctx.doc.body.appendChild(b);
+    return b;
+  };
+  const werk = badge('werk', 'Werk original', 'Werk aria');
+  const retiredPi = badge('pi', 'Legacy pi title', 'Legacy pi aria');
+  const directPi = badge('pi-rpc', 'Pi original', 'Pi aria');
+  const codex = badge('codex');
+  env.ctx.wsBootstrapDisabledHarnessBadges();
+  env.ctx.wsBootstrapDisabledHarnessBadges();
+  const snapshots = env.fetches.filter(f => f.route === '/api/config/snapshot?scope=global');
+  assert.equal(snapshots.length, 1, 'badge bootstrap fetches the global snapshot once');
+  snapshots[0].done(200, { entries: [{ key: 'agent.disabled_harnesses', value: 'werk' }] });
+  assert.equal(werk.getAttribute('data-harness-disabled'), '1');
+  assert.equal(werk.classList.contains('hb-disabled'), true);
+  assert.equal(werk.classList.contains('is-disabled'), true);
+  assert.equal(werk.getAttribute('title'), 'js.hb.disabled.title(werk)');
+  assert.equal(werk.getAttribute('aria-label'), 'js.hb.disabled.title(werk)');
+  assert.equal(retiredPi.getAttribute('data-harness-disabled'), '1', 'retired bare pi follows werk policy');
+  assert.equal(retiredPi.getAttribute('title'), 'js.hb.disabled.title(werk)');
+  assert.equal(directPi.getAttribute('data-harness-disabled'), null, 'direct Pi alias stays unmarked when werk disabled');
+  assert.equal(directPi.getAttribute('title'), 'Pi original');
+  assert.equal(directPi.getAttribute('aria-label'), 'Pi aria');
+  assert.equal(codex.getAttribute('data-harness-disabled'), null);
+  env.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk', 'pi-rpc'] } });
+  assert.equal(directPi.getAttribute('data-harness-disabled'), '1');
+  assert.equal(directPi.getAttribute('title'), 'js.hb.disabled.title(pi-rpc)');
+  env.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: [] } });
+  for (const b of [werk, retiredPi, directPi, codex]) {
+    assert.equal(b.getAttribute('data-harness-disabled'), null);
+    assert.equal(b.classList.contains('hb-disabled'), false);
+    assert.equal(b.classList.contains('is-disabled'), false);
+  }
+  assert.equal(werk.getAttribute('title'), 'Werk original');
+  assert.equal(werk.getAttribute('aria-label'), 'Werk aria');
+  assert.equal(retiredPi.getAttribute('title'), 'Legacy pi title');
+  assert.equal(retiredPi.getAttribute('aria-label'), 'Legacy pi aria');
+  assert.equal(directPi.getAttribute('title'), 'Pi original');
+  assert.equal(directPi.getAttribute('aria-label'), 'Pi aria');
+  assert.equal(codex.getAttribute('title'), null);
 });
