@@ -361,6 +361,32 @@ func threeProcessAssertFloor(t *testing.T, dir string) {
 	}
 }
 
+// threeProcessDirectInput returns the line terminator expected by the direct
+// holder child. Windows ConPTY requires CR to submit a line to its scanner;
+// Core pipe children and POSIX PTYs use LF.
+func threeProcessDirectInput(goos, id, line string) []byte {
+	if goos == "windows" && holderhub.IsPTYID(id) {
+		return []byte(line + "\r")
+	}
+	return []byte(line + "\n")
+}
+
+func TestThreeProcessDirectInputTerminator(t *testing.T) {
+	for _, tc := range []struct {
+		name, goos, id, line, want string
+	}{
+		{"windows-pty-live", "windows", "gp-tenant", "live", "live\r"},
+		{"windows-pty-reopen", "windows", "gp-tenant", "reopen", "reopen\r"},
+		{"windows-core-live", "windows", "gc-tenant", "live", "live\n"},
+		{"posix-pty-live", "darwin", "gp-tenant", "live", "live\n"},
+		{"posix-core-reopen", "linux", "gc-tenant", "reopen", "reopen\n"},
+	} {
+		if got := string(threeProcessDirectInput(tc.goos, tc.id, tc.line)); got != tc.want {
+			t.Fatalf("%s input=%q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func threeProcessHolderKindLabel(kind string) string {
 	switch kind {
 	case "":
@@ -1392,7 +1418,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 		})
 	}
 	for _, id := range []string{coreID, ptyID} {
-		if err := s.hub.Input(id, []byte("live\n"), false); err != nil {
+		if err := s.hub.Input(id, threeProcessDirectInput(runtime.GOOS, id, "live"), false); err != nil {
 			t.Fatalf("direct live probe %s: %v", id, err)
 		}
 		wstestutil.Wait(t, "direct live output "+id, func() (bool, string) {
@@ -1546,7 +1572,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 		})
 	}
 	for _, id := range []string{coreID, ptyID} {
-		if err := h2.Input(id, []byte("reopen\n"), false); err != nil {
+		if err := h2.Input(id, threeProcessDirectInput(runtime.GOOS, id, "reopen"), false); err != nil {
 			t.Fatalf("successor direct input %s: %v", id, err)
 		}
 		wstestutil.Wait(t, "successor direct output "+id, func() (bool, string) {

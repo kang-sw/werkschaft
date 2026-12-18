@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -351,6 +352,13 @@ func verifyProjectedTenantHistorySessions(t *testing.T, root string, baseline te
 	}
 }
 
+// tenantHistoryAllowedExtra reports whether an unexpected fixture entry is the
+// empty Windows cold-journal pre-creation allowed for WAL metadata stores.
+func tenantHistoryAllowedExtra(goos, rel string, info fs.FileInfo) bool {
+	return goos == "windows" && rel == "metadata.sqlite-journal" &&
+		info != nil && info.Mode().IsRegular() && info.Size() == 0
+}
+
 func verifyTenantHistoryFiles(t *testing.T, root string, fixture tenantHistoryFixture) {
 	t.Helper()
 	want := map[string]bool{}
@@ -372,14 +380,25 @@ func verifyTenantHistoryFiles(t *testing.T, root string, fixture tenantHistoryFi
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			return nil
-		}
 		rel, err := filepath.Rel(root, file)
 		if err != nil {
 			return err
 		}
-		got[filepath.ToSlash(rel)] = true
+		rel = filepath.ToSlash(rel)
+		if rel == "metadata.sqlite-journal" && !want[rel] {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !tenantHistoryAllowedExtra(runtime.GOOS, rel, info) {
+				t.Fatalf("unexpected fixture entry %s (mode=%v size=%d)", rel, info.Mode(), info.Size())
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		got[rel] = true
 		return nil
 	})
 	tenantHistoryCheck(t, err)
@@ -387,5 +406,38 @@ func verifyTenantHistoryFiles(t *testing.T, root string, fixture tenantHistoryFi
 	// namespace, duplicate ring files or new tenant association may survive.
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("history reader changed file membership:\ngot: %v\nwant: %v", got, want)
+	}
+}
+
+func TestTenantHistoryAllowedExtraJournalRule(t *testing.T) {
+	root := t.TempDir()
+	empty := filepath.Join(root, "empty")
+	tenantHistoryCheck(t, os.WriteFile(empty, nil, 0o600))
+	nonEmpty := filepath.Join(root, "nonempty")
+	tenantHistoryCheck(t, os.WriteFile(nonEmpty, []byte("x"), 0o600))
+	dir := filepath.Join(root, "dir")
+	tenantHistoryCheck(t, os.Mkdir(dir, 0o700))
+	stat := func(path string) fs.FileInfo {
+		info, err := os.Stat(path)
+		tenantHistoryCheck(t, err)
+		return info
+	}
+	emptyInfo := stat(empty)
+	if !tenantHistoryAllowedExtra("windows", "metadata.sqlite-journal", emptyInfo) {
+		t.Fatal("windows zero-byte regular journal should be allowed")
+	}
+	for _, tc := range []struct {
+		name, goos, rel string
+		info            fs.FileInfo
+	}{
+		{"non-windows", "darwin", "metadata.sqlite-journal", emptyInfo},
+		{"non-empty", "windows", "metadata.sqlite-journal", stat(nonEmpty)},
+		{"directory", "windows", "metadata.sqlite-journal", stat(dir)},
+		{"other-extra", "windows", "metadata.sqlite", emptyInfo},
+		{"missing-info", "windows", "metadata.sqlite-journal", nil},
+	} {
+		if tenantHistoryAllowedExtra(tc.goos, tc.rel, tc.info) {
+			t.Fatalf("%s unexpectedly allowed", tc.name)
+		}
 	}
 }
