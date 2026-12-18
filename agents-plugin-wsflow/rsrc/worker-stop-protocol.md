@@ -68,7 +68,21 @@ implementation branch on exit — merging belongs to the lead after your report.
 4. **Record:** Append `### Result (<short-hash>) - YYYY-MM-DD` to each
    completed phase (what landed, verification evidence, decisions). When every
    phase has a Result, call `{{.McpNamespace}}/tickets.close(stem: <stem>,
-   status: "done")` and commit the ticket update.
+   status: "done")` and commit the ticket update. Closing a code-bearing branch
+   to `done` requires at least one clean receipt in the clone-local project
+   store from an independent same-daemon `read-only` reviewer (distinct from
+   both the closing caller and the HEAD `commit_provenance` implementer), while
+   `status: "dropped"`, plain folders, `review_phase` set to `off`, and
+   deterministic pure-docs or non-code diffs auto-allow. Even after a
+   lead-approved `review-scope` `skip` on a code-bearing diff, a receipt-gated
+   server still refuses `tickets.close(status: "done")` without a receipt and
+   requires the lead override when `review_gate_override` is supported. Never
+   bypass a close refusal with raw `git mv`. A refusal leaves the ticket unmoved,
+   so either fix a local gap (run an independent same-daemon `read-only`
+   reviewer or re-commit via `{{.McpNamespace}}/git.commit` if HEAD lacks
+   provenance) or stop and report the actionable refusal verbatim to the lead
+   because only a top-level lead may set `review_gate_override: true` with a
+   non-blank `reason` for rare exceptions when supported.
 5. **Report:** Leave all durable state committed in git/ticket and deliver the
    terminal report below.
 
