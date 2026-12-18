@@ -446,7 +446,8 @@
         if (!node) return;
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(node, { immediate: true });
         var pk = topicKey(node);
-        if (pk !== null && boardPending[pk] && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
+        var pending = pk !== null ? boardPending[pk] : null;
+        if (pk !== null && pending && pending !== "edit" && pending !== "selection" && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
         var cur = (window.WsOverview && window.WsOverview.previewNode && window.WsOverview.previewNode()) || node;
         if (cur) {
           mountFrames(cur);

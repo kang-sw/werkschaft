@@ -1393,7 +1393,7 @@ test('one-argument staged Overview preview compares prior items before skipping 
   };
   ctx.boardRendered = { staged: true, topics: { held: previous }, hashes: { held: 'old' } };
   ctx.boardSeen['t:held'] = 'old';
-  ctx.boardPending = { held: 'edit' };
+  ctx.boardPending = { held: 'read' };
   let heldArgs, resetArgs, writeArgs;
   ctx.holdEcho = (old, prev, next) => { heldArgs = { old, prev, next }; return false; };
   ctx.readAnswers = () => ({ 'item-1': { pick: 'kind|stale' } });
@@ -1423,6 +1423,33 @@ test('one-argument staged Overview preview compares prior items before skipping 
   assert.equal(ctx.boardRendered.hashes.held, 'new');
   assert.equal(ctx.boardRendered.topics.held, incomingClone);
   assert.equal(previous.querySelector('[data-id="item-1"]').outerHTML, '<article data-id="item-1">old</article>');
+});
+
+function extractOnPreview(source) {
+  const marker = '      onPreview: function (node) {';
+  const start = source.indexOf(marker);
+  const end = source.indexOf('\n      }\n      });', start);
+  assert.ok(start >= 0 && end >= 0, 'missing Overview onPreview callback');
+  return '\nfunction onPreview(node) {' + source.slice(start + marker.length, end) + '\n}\n';
+}
+
+test('one-argument Quick Look keeps real edit and selection topics displayed', () => {
+  for (const reason of ['edit', 'selection']) {
+    const {ctx, node} = lazyStageHarness();
+    const live = node('held', 'old');
+    let patches = 0, mounts = 0;
+    ctx.window.WsOverview = { previewNode: () => live };
+    ctx.boardPending = { held: reason };
+    ctx.boardLatest = { html: { topics: { held: node('held', 'remote') } } };
+    ctx.patchOverviewPreview = () => { patches++; };
+    ctx.mountFrames = () => { mounts++; };
+    ctx.postDoc = () => {};
+    ctx.q = () => [];
+    vm.runInContext(extractOnPreview(boardSrc), ctx);
+    ctx.onPreview(live);
+    assert.equal(patches, 0, reason + ' does not apply remote preview bytes');
+    assert.equal(mounts, 1, reason + ' still opens and mounts Quick Look');
+  }
 });
 
 test('full morph of staged unchanged topics reuses live sections without evaluating lazy getters', () => {
