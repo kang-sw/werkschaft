@@ -601,7 +601,10 @@
       return false;
     }
     if (Object.keys(boardPending).length) boardFlushViewed(true);
-    return true;
+    // Explicit pull reports whether the update landed. Navigation has its own gate.
+    return !deferred && !boardDragHeld && !Object.keys(boardPending).some(function (k) {
+      return boardPending[k] === "selection" || boardPending[k] === "edit";
+    });
   }
   // User navigation acknowledges pending bytes before doing any destination
   // lookup. Only an active Overview needs a replaceable continuation; edit,
