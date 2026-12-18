@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, emptyBase] = process.argv.slice(2);
+const [base, emptyBase, fixtureMode] = process.argv.slice(2);
+const pointerOnly = fixtureMode === 'pointer-only';
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -119,6 +120,18 @@ const [base, emptyBase] = process.argv.slice(2);
     await current().locator(editor).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-rid'), 'livesession');
     const oldHint = await current().locator('#ctext').getAttribute('placeholder');
+    const sessionFrame = page.frame({ url: /\/s\/livesession\?frame=1(?:&|$)/ });
+    assert.ok(sessionFrame, 'loaded session frame is available for pointer assertions');
+    if (pointerOnly) {
+      await sessionFrame.evaluate(() => {
+        window.__settingsFramePointerEvents = [];
+        for (const type of ['pointerdown', 'click']) {
+          document.addEventListener(type, event => {
+            window.__settingsFramePointerEvents.push({ type, target: event.target?.tagName?.toLowerCase() || '' });
+          }, true);
+        }
+      });
+    }
     await page.evaluate(() => {
       window.__settingsPointerDown = [];
       document.addEventListener('pointerdown', e => {
@@ -159,6 +172,7 @@ const [base, emptyBase] = process.argv.slice(2);
     console.log('Settings loaded-session actual suppressed-frame hit target:', JSON.stringify(suppressedTarget));
     assert.equal(suppressedTarget.inMenu, false);
     assert.equal(suppressedTarget.isOpener, false);
+    assert.equal(suppressedTarget.target, 'body.dash.live.shell');
     assert.equal(suppressedTarget.framesPointerEvents, 'none');
     await page.mouse.move(suppressedTarget.point.x, suppressedTarget.point.y);
     await page.mouse.down();
@@ -167,6 +181,9 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(outsidePointer.chain.some(name => name.includes('settings-toggle')), false, 'outside pointerdown target is not the settings opener');
     assert.equal(await dialog.isVisible(), false, 'settings closes on the captured pointerdown');
     await page.mouse.up();
+    if (pointerOnly) {
+      assert.deepEqual(await sessionFrame.evaluate(() => window.__settingsFramePointerEvents), [], 'the suppressed first gesture does not reach the session frame');
+    }
     assert.equal(await page.locator('html').getAttribute('data-settings-open'), null);
     assert.equal(await page.locator('.frames').evaluate(e => getComputedStyle(e).pointerEvents), 'auto');
     assert.equal(await page.locator('html').getAttribute('data-rid'), 'livesession', 'outside dismissal does not click through into the session');
@@ -179,8 +196,13 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await dialog.isVisible(), true, 'inside settings pointerdown is excluded');
     await page.mouse.up();
     assert.equal(await dialog.isVisible(), true, 'inside settings control remains open');
+    if (pointerOnly) {
+      await current().locator('html[data-extra-motion="off"]').waitFor();
+      assert.equal(await page.locator('#gmenu [data-extra-motion="off"]').getAttribute('aria-pressed'), 'true', 'inside settings control changes the loaded session');
+    }
     await page.keyboard.press('Escape');
     await openSettings();
+    assert.equal(await dialog.isVisible(), true, 'settings opener opens the dialog');
     const opener = await gear.boundingBox();
     await page.mouse.move(opener.x + opener.width / 2, opener.y + opener.height / 2);
     await page.mouse.down();
@@ -189,6 +211,19 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await dialog.isVisible(), true, 'settings opener pointerdown is excluded');
     await page.mouse.up();
     await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await gear.getAttribute('aria-expanded'), 'false', 'settings opener toggles the dialog closed');
+    if (pointerOnly) {
+      await page.mouse.click(suppressedTarget.point.x, suppressedTarget.point.y);
+      await waitUntil('session frame receives post-dismissal click', async () => {
+        const events = await sessionFrame.evaluate(() => window.__settingsFramePointerEvents);
+        return { ok: events.some(event => event.type === 'pointerdown') && events.some(event => event.type === 'click'), detail: JSON.stringify(events) };
+      });
+      const frameEvents = await sessionFrame.evaluate(() => window.__settingsFramePointerEvents);
+      assert.deepEqual(frameEvents.map(event => event.type), ['pointerdown', 'click'], 'a second deliberate click reaches the session frame after close');
+      console.log('Settings loaded-session outside pointer: exact suppressed hit target, blocked first gesture, inside control effect, opener toggle, and post-close frame hit-testing passed.');
+      await context.close();
+      return;
+    }
     await openSettings();
     assert.equal(await page.locator('#gmenu [data-layout]').count(), 0, 'obsolete layout switcher is removed');
     await page.locator('#gmenu [data-extra-motion="off"]').click();
