@@ -1533,13 +1533,16 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 		t.Fatalf("successor direct ids changed core=%v pty=%v", directCore2, directPTY2)
 	}
 	threeProcessAssertSharedProcessPIDs(t, h2, wantShared, forbidden)
+	const successorMarker = "successor-after-restart"
 	for _, session := range s.sessions {
 		sess := session
-		if err := h2.Input(sess.ID, []byte("{\"type\":\"get_state\"}\n"), false); err != nil {
+		probe := fmt.Sprintf("{\"type\":\"get_state\",\"marker\":%q}\n", successorMarker)
+		if err := h2.Input(sess.ID, []byte(probe), false); err != nil {
 			t.Fatalf("successor shard input %s: %v", sess.ID, err)
 		}
+		reply := "state-" + sess.Name + "-" + successorMarker
 		wstestutil.Wait(t, "successor shard output "+sess.ID, func() (bool, string) {
-			return strings.Count(s.sink.output(sess.ID), "state-"+sess.Name) >= 3, s.sink.dump(sess.ID)
+			return strings.Count(s.sink.output(sess.ID), reply) == 1, s.sink.dump(sess.ID)
 		})
 	}
 	for _, id := range []string{coreID, ptyID} {
