@@ -148,9 +148,11 @@ func TestTicketMapCSSScope(t *testing.T) {
 // drawer keeps no ticket map handle (#thandle, thandleSync and --thr are
 // retired).
 func TestTicketMapPageIntegration(t *testing.T) {
-	life := dashboardJSBlock(t, "\n    function dim() {", "\n    function post() {")
-	if !strings.Contains(life, ".d-tm-back:not([hidden])") {
-		t.Error("dashboard-lifecycle.js dim() does not list .d-tm-back:not([hidden])")
+	owners := dashboardJSBlock(t, "\n    var SH_OWNER_SEL =", "\n    function send(")
+	dimmer := dashboardJSBlock(t, "\n    var SH_DIM_OVERLAY_SEL =", "\n    var SH_POPOVER_SEL =")
+	dim := dashboardJSBlock(t, "\n    function dim() {", "\n    function post() {")
+	if !strings.Contains(owners, ".d-tm-back") || !strings.Contains(dimmer, ".d-tm-back:not([hidden])") || !strings.Contains(dim, "shIsDimOverlay(el)") {
+		t.Error("dashboard-shell-bridge.js must track the ticket map backdrop and dim its frame while visible")
 	}
 	ov, err := dashboardFS.ReadFile("assets/overview.js")
 	if err != nil {
