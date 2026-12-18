@@ -11,13 +11,13 @@ import "testing"
 //     and data-sandbox without leaving src/srcdoc/sandbox attributes behind;
 //   - morphBoard/frameKeep reuses a mounted mockup iframe across updates when
 //     (data-doc-key, data-mockup-sha) match, and replaces it when sha changes;
-//   - paletteBodyText returns data-fallback-text for mockup frames.
+//   - paletteText returns fallback text for mockup frames.
 func TestMockupFrameMountUnmountReuseAndSearch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "paletteText", "paletteBodyText")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "paletteText")
 	runNode(t, "mockup frame lifecycle", frameDOM+`
 var mockupChanges = null;
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }
@@ -44,6 +44,18 @@ El.prototype.moveBefore = function (c, ref) {
   rawInsert.call(this, c, ref);
 };
 El.prototype.querySelector = function (sel) { return q(sel, this)[0] || null; };
+El.prototype.cloneNode = function (deep) {
+  var copy = new El(this.tagName, Object.assign({}, this.attrs));
+  if (deep) this.childNodes.forEach(function (c) { copy.appendChild(c.cloneNode(true)); });
+  return copy;
+};
+Object.defineProperty(El.prototype, "textContent", {
+  get: function () {
+    if (Object.prototype.hasOwnProperty.call(this.attrs, "data-fallback-text")) return this.attrs["data-fallback-text"];
+    return this.childNodes.map(function (c) { return c.textContent || ""; }).join(" ");
+  }
+});
+SEL["script, style, template, noscript"] = function () { return false; };
 var body = new El("body");
 doc.appendChild(body);
 doc.body = body;
@@ -91,7 +103,7 @@ boardSeen = { "t:Design": "h1" };
 
 // Search palette reads fallback text before mounting.
 var eb1 = p1.parentNode.parentNode;
-check("paletteBodyText reads fallback text from unmounted mockup placeholder", paletteBodyText(eb1) === "Interactive HTML mockup from demo/index.html.");
+check("paletteText reads fallback text from unmounted mockup placeholder", paletteText(eb1) === "Interactive HTML mockup from demo/index.html.");
 
 // mountFrames mounts mockup placeholders with src (no srcdoc, no wbFirst).
 mountFrames(sec);
@@ -101,7 +113,7 @@ var f1 = mountedIframes[0], f2 = mountedIframes[1];
 check("mockup iframe sets src, not srcdoc", f1.getAttribute("src") === "/s/rid/board/mockup?entry=e5" && !f1.hasAttribute("srcdoc"));
 check("mockup iframe copies sandbox without allow-same-origin", f1.getAttribute("sandbox") === SANDBOX && !f1.hasAttribute("data-sandbox"));
 check("mockup iframe skips wbFirst", !f1.wbFirst);
-check("paletteBodyText still reads fallback text after mounting", paletteBodyText(f1.parentNode.parentNode) === "Interactive HTML mockup from demo/index.html.");
+check("paletteText still reads fallback text after mounting", paletteText(f1.parentNode.parentNode) === "Interactive HTML mockup from demo/index.html.");
 
 // morphBoard preserves f1 (same sha) and replaces f2 (changed sha).
 var nextP1 = mockHolder("entry:e5", "sha1", "/s/rid/board/mockup?entry=e5", "Interactive HTML mockup from demo/index.html.");

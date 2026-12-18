@@ -70,15 +70,19 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 	s, meta, clock, d := usageCostFixture(t, wsmeta.Options{})
 	now := clock.Load()
 	at := now - 1000
-	s.resolveUsageWorkspace = func(root string) string {
-		if root == "/proj/cost-only" {
-			return "/workspace/cost-only"
+	root := normalizeUsageProjectRoot("/proj/root")
+	costOnlyRoot := normalizeUsageProjectRoot("/proj/cost-only")
+	rootWorkspace := normalizeUsageProjectRoot("/workspace/root")
+	costOnlyWorkspace := normalizeUsageProjectRoot("/workspace/cost-only")
+	s.resolveUsageWorkspace = func(projectRoot string) string {
+		if projectRoot == costOnlyRoot {
+			return costOnlyWorkspace
 		}
-		return "/workspace/root"
+		return rootWorkspace
 	}
 	delta := func(event, model string, in, out, cr, cw int64) HarnessTokenUsageDelta {
 		return HarnessTokenUsageDelta{
-			Provider: "openrouter", EventKind: "message", ProjectRoot: "/proj/root",
+			Provider: "openrouter", EventKind: "message", ProjectRoot: root,
 			AtMs: at, Harness: "pi-rpc", AccountKey: "default", Model: model,
 			Input: in, Output: out, CacheRead: cr, CacheWrite: cw, Turns: 1, SourceEventTokenUsage: true,
 			EventID: event, ReplyID: "root", RootReplyID: "root", AgentID: "root",
@@ -94,7 +98,7 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 	overrideZero := delta("e-zero", "claude-sonnet-4-6", 7, 3, 0, 0)
 	overrideZero.Cost = wsmeta.ReportedCost{Total: usageCostF(0), TotalFromProvider: usageCostB(true)}
 	costOnly := delta("e-costonly", "unlisted-cost-only", 0, 0, 0, 0)
-	costOnly.ProjectRoot = "/proj/cost-only"
+	costOnly.ProjectRoot = costOnlyRoot
 	costOnly.Cost = wsmeta.ReportedCost{Total: usageCostF(0), TotalFromProvider: usageCostB(true)}
 	for _, ev := range []HarnessTokenUsageDelta{actual, pi, catalog, unmatched, overrideZero, costOnly} {
 		s.recordTokenUsage(ev)
@@ -154,12 +158,12 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 			dailyCR += row.CacheReadTokens
 			dailyCW += row.CacheWriteTokens
 			dailyTurns += row.Turns
-			if row.ProjectRoot == "/proj/cost-only" && row.Model == "unlisted-cost-only" &&
+			if row.ProjectRoot == costOnlyRoot && row.Model == "unlisted-cost-only" &&
 				row.Attribution.ProviderActual.Events == 1 && row.Attribution.ProviderActual.USD == 0 &&
 				row.InputTokens+row.OutputTokens+row.CacheReadTokens+row.CacheWriteTokens == 0 {
 				projectCostOnly = true
 			}
-			if row.ProjectRoot == "/proj/root" {
+			if row.ProjectRoot == root {
 				projectRoot = true
 			}
 		}
@@ -230,7 +234,7 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 	if err := s.flushTokenUsage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	wantMappings := map[string]string{"/proj/cost-only": "/workspace/cost-only", "/proj/root": "/workspace/root"}
+	wantMappings := map[string]string{costOnlyRoot: costOnlyWorkspace, root: rootWorkspace}
 	for _, row := range s.UsageProjectWorkspaces() {
 		if wantMappings[row.ProjectRoot] != row.Workspace {
 			t.Fatalf("RAM workspace mapping = %+v, want %v", row, wantMappings)
@@ -255,7 +259,7 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 	}
 	var storedCostOnly bool
 	for _, row := range storedDaily {
-		if row.ProjectRoot == "/proj/cost-only" && row.Model == "unlisted-cost-only" &&
+		if row.ProjectRoot == costOnlyRoot && row.Model == "unlisted-cost-only" &&
 			row.Attribution.ProviderActual.Events == 1 && row.Attribution.ProviderActual.Input == 0 && row.Attribution.ProviderActual.Output == 0 &&
 			row.InputTokens+row.OutputTokens+row.CacheReadTokens+row.CacheWriteTokens == 0 {
 			storedCostOnly = true
