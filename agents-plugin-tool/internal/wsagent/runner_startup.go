@@ -732,7 +732,9 @@ func (r *Runner) loadClosed(rec Record) {
 	}
 	defer r.pruneClosedBase()
 	stoppedProof := false
-	if rec.ClosedAt != "" && rec.HolderID != "" && r.opts.Dir != "" {
+	// Only closed workers can lose a retained holder to child finalization.
+	// Retired Pi ownership is independent and its closed history stays cold.
+	if !rec.Lead && rec.Backend != BackendPi && !dead && rec.ClosedAt != "" && rec.HolderID != "" && r.opts.Dir != "" {
 		if reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, rec.ReplyID); err == nil {
 			stoppedProof = historicalStoppedRegistrationProof(rec, reg)
 		}
