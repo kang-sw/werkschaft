@@ -12,6 +12,7 @@ import {
   applyRefusal,
   blockersFor,
   findTarget,
+  isCurrentSelection,
   migrationDropTarget,
   migrationEligible,
   migrationGate,
@@ -22,8 +23,11 @@ import {
   readyFor,
   reselectWorkspace,
   selectTarget,
+  targetDisabledReason,
+  targetFailureReason,
   targetRoot,
   worktreeLabel,
+  worktreeSelectable,
 } from "./rail-session-migrate-model.ts";
 import type {
   MigrationDropTarget,
@@ -267,7 +271,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wsSel = wsRow.appendChild(mk("select", "rmig-sel"));
     wsSel.addEventListener("change", () => {
       if (!S.preview || S.busy) return;
-      S.sel = reselectWorkspace(S.preview.targets, wsSel.value);
+      S.sel = reselectWorkspace(S.preview.targets, wsSel.value, S.mode, S.preview.currentClone);
       // Preserve any explicit stale drop expectation until a deliberate workspace choice.
       if (S.sel.workspace) S.want = { ...S.sel };
       S.error = "";
@@ -280,7 +284,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
       if (!S.preview || S.busy) return;
       S.sel = { workspace: S.sel.workspace, worktree: wtSel.value };
       // Preserve any explicit stale drop expectation until a deliberate valid worktree choice.
-      if (targetRoot(S.preview.targets, S.sel)) S.want = { ...S.sel };
+      if (targetRoot(S.preview.targets, S.sel, S.mode, S.preview.currentClone)) S.want = { ...S.sel };
       S.error = "";
       render();
     });
@@ -321,6 +325,9 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   function finish(): void {
     S.seq++;
     S.open = false;
+    S.busy = false;
+    S.checking = false;
+    S.error = "";
     abortPreview();
     destroyHold();
     const detail = S.detail;
@@ -331,6 +338,8 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   function setMode(m: MigrationMode): void {
     if (S.busy || S.mode === m) return;
     S.mode = m;
+    wsBuilt = null;
+    wtBuiltFor = null;
     syncHold();
     if (!S.failed) S.error = "";
     render();
@@ -347,14 +356,16 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     const targets = S.preview ? S.preview.targets : [];
     if (wsBuilt === targets) return;
     wsBuilt = targets;
+    const currentClone = !!(S.preview && S.preview.currentClone);
     wsSel.textContent = "";
     if (targets.length) wsSel.appendChild(placeholderOption());
     for (const tg of targets) {
       const o = mk("option", "");
       o.value = tg.workspace;
-      o.textContent = tg.disabled ? tg.name + " — " + t(migrationReasonKey(tg.disabled)) : tg.name;
+      const disabled = targetDisabledReason(tg, S.mode, currentClone);
+      o.textContent = disabled ? tg.name + " — " + t(migrationReasonKey(disabled)) : tg.name;
       o.title = tg.workspace;
-      o.disabled = !!tg.disabled;
+      o.disabled = !!disabled;
       wsSel.appendChild(o);
     }
     wtBuiltFor = null;
@@ -365,6 +376,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wtBuiltFor = tg;
     wtSel.textContent = "";
     if (!tg) return;
+    const currentClone = !!(S.preview && S.preview.currentClone);
     if (tg.worktrees.length) wtSel.appendChild(placeholderOption());
     for (const w of tg.worktrees) {
       const o = mk("option", "");
@@ -374,7 +386,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
       if (w.current) text += " · " + t("js.rail.mig.wt.current");
       o.textContent = text;
       o.title = w.path;
-      o.disabled = w.current;
+      o.disabled = !worktreeSelectable(tg, w.path, S.mode, currentClone);
       wtSel.appendChild(o);
     }
   }
@@ -412,10 +424,9 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
           }
         }
       }
-      if (!targetRoot(p.targets, S.sel)) {
-        const tg = findTarget(p.targets, S.sel.workspace);
-        const reason = (tg && tg.disabled) || "no_target";
-        fact(t(p.targets.length ? migrationReasonKey(reason) : "js.rail.mig.none"), "warn");
+      const targetReason = targetFailureReason(p.targets, S.sel, S.mode, p.currentClone);
+      if (targetReason) {
+        fact(t(p.targets.length ? migrationReasonKey(targetReason) : "js.rail.mig.none"), "warn");
       }
       return;
     }
@@ -464,7 +475,8 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     if (wtInvalid) wtSel.setAttribute("aria-invalid", "true");
     else wtSel.removeAttribute("aria-invalid");
 
-    note.textContent = t(S.mode === "move" ? "js.rail.mig.move.warn" : "js.rail.mig.clone.note");
+    const inPlace = !!p && S.mode === "clone" && p.currentClone && isCurrentSelection(p.targets, S.sel);
+    note.textContent = t(S.mode === "move" ? "js.rail.mig.move.warn" : inPlace ? "js.rail.mig.in_place" : "js.rail.mig.clone.note");
     note.className = "rdnote" + (S.mode === "move" ? " warn" : " rmig-info");
 
     const gate = gateNow();
@@ -533,10 +545,10 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
       if (p) {
         S.preview = p;
         S.sel = S.want.workspace || S.want.worktree
-          ? selectTarget(p.targets, S.want)
-          : targetRoot(p.targets, S.sel)
+          ? selectTarget(p.targets, S.want, S.mode, p.currentClone)
+          : targetRoot(p.targets, S.sel, S.mode, p.currentClone)
             ? S.sel
-            : selectTarget(p.targets);
+            : selectTarget(p.targets, {}, S.mode, p.currentClone);
       } else {
         S.failed = true;
         S.error = r.status === 200 ? t("js.rail.mig.blocked") : errText(r);
@@ -549,7 +561,8 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     const gate = gateNow();
     if (!gate.ok || !S.preview) return undefined;
     if (S.mode === "move" && (!holdCtrl || !fromHold)) return undefined;
-    const root = targetRoot(S.preview.targets, S.sel);
+    if (S.mode === "move" && S.preview.currentClone && isCurrentSelection(S.preview.targets, S.sel)) return undefined;
+    const root = targetRoot(S.preview.targets, S.sel, S.mode, S.preview.currentClone);
     if (!root) return undefined;
     const mode = S.mode;
     const detail = S.detail;
@@ -561,11 +574,19 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
       const res = r.status === 200 ? parseResult(r.json) : null;
       if (n !== S.seq) {
         // The dialog closed meanwhile; the daemon still did it.
-        if (res && detail && detail.toast) detail.toast(t(mode === "move" ? "js.rail.mig.done.move" : "js.rail.mig.done.clone"));
+        if (res && detail && detail.toast) {
+          if (res.preparing) detail.toast(t("js.rail.mig.preparing"));
+          else detail.toast(t(mode === "move" ? "js.rail.mig.done.move" : "js.rail.mig.done.clone"));
+        }
         return;
       }
       S.busy = false;
       if (res) {
+        if (res.preparing) {
+          close();
+          if (detail && detail.toast) detail.toast(t("js.rail.mig.preparing"));
+          return;
+        }
         close();
         if (detail && detail.onOpenSession) detail.onOpenSession(res.url);
         return;
@@ -636,7 +657,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
         mode: S.mode,
         preview: p,
         selection: { ...S.sel },
-        root: p ? targetRoot(p.targets, S.sel) : "",
+        root: p ? targetRoot(p.targets, S.sel, S.mode, p.currentClone) : "",
         busy: S.busy,
         checking: S.checking,
         error: S.error,

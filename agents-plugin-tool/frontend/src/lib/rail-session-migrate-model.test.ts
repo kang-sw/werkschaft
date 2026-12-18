@@ -176,6 +176,9 @@ test("refusals fold into the preview; results and reason keys read back", () => 
     root: "/w/beta",
     sourceRetired: true,
     url: "/s/new-b",
+    jobID: "",
+    status: "",
+    preparing: false,
   });
   assert.equal(parseResult({ reply_id: "x y", url: "https://elsewhere" })?.url, "/s/x%20y", "only a same-page /s/ url is followed");
   assert.equal(migrationReasonKey("exec"), "js.rail.mig.exec");
