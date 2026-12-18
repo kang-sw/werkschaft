@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type disabledHarnessInboxHost struct {
@@ -47,9 +48,12 @@ func TestDisabledHarnessInboxMessageHTTP409AndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.d.Index().Refresh()
-	waitFor(t, "hosted livesession", func() bool {
+	wstestutil.Wait(t, "hosted livesession", func() (bool, string) {
 		s, ok := f.d.Index().Session("livesession")
-		return ok && s.Hosted
+		if !ok {
+			return false, "livesession not indexed"
+		}
+		return s.Hosted, fmt.Sprintf("hosted=%v state=%+v", s.Hosted, s)
 	})
 
 	res := composerHTTP(f.d, http.MethodPost, "/s/livesession/message", `{"text":"blocked"}`, "http://127.0.0.1", "127.0.0.1:1234", nil)

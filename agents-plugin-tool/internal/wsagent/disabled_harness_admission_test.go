@@ -237,6 +237,12 @@ func TestDisabledHarnessWakeAndRestartPreserveStoredSessions(t *testing.T) {
 	disabledHarnessSendAndSettle(t, env, worker.ID, "before-worker", "claude-worker-sid")
 	beforeLead := disabledHarnessSnapshot(env, lead.ID)
 	beforeWorker := disabledHarnessSnapshot(env, worker.ID)
+	startsBefore, _, procsBefore := env.claude.snapshot()
+	sendsBefore := make(map[*wsCompactProc]int, len(procsBefore))
+	for _, p := range procsBefore {
+		sends, _ := p.sent()
+		sendsBefore[p] = len(sends)
+	}
 
 	setDisabledHarnessPolicy(t, cfg, BackendClaude)
 	opts := env.runner.opts
@@ -266,11 +272,15 @@ func TestDisabledHarnessWakeAndRestartPreserveStoredSessions(t *testing.T) {
 	}
 	_, err = env.runner.Restart(lead.ID)
 	disabledHarnessRefused(t, err, BackendClaude)
-	_, _, procs := env.claude.snapshot()
-	if len(procs) > 0 {
-		if sends, _ := procs[len(procs)-1].sent(); len(sends) > 0 {
-			// Only the pre-restart turns could have been sent; a refused wake
-			// must not add a process or send after the restart.
+	startsAfter, _, procsAfter := env.claude.snapshot()
+	if len(startsAfter) != len(startsBefore) || len(procsAfter) != len(procsBefore) {
+		t.Fatalf("disabled wake/restart changed backend starts/procs: starts %d -> %d, procs %d -> %d", len(startsBefore), len(startsAfter), len(procsBefore), len(procsAfter))
+	}
+	for _, p := range procsAfter {
+		sends, _ := p.sent()
+		beforeCount, known := sendsBefore[p]
+		if !known || len(sends) != beforeCount {
+			t.Fatalf("disabled wake/restart changed sends on process %d: before=%d (known=%v) after=%d %q", p.idx, beforeCount, known, len(sends), sends)
 		}
 	}
 	afterLead := disabledHarnessSnapshot(env, lead.ID)

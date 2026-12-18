@@ -102,9 +102,19 @@
       if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
       liveDisabled = normalizeDisabled(detail.disabled_harnesses);
     }
+    function releaseAccountListeners() {
+      accountDocs.forEach(function (doc) {
+        if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
+      });
+    }
     accountDocs.forEach(function (doc) {
       if (doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", onAccountChanged);
     });
+    function onPageHide() {
+      releaseAccountListeners();
+      if (typeof window.removeEventListener === "function") window.removeEventListener("pagehide", onPageHide);
+    }
+    if (typeof window.addEventListener === "function") window.addEventListener("pagehide", onPageHide);
 
     function getScope() { return ctx.getScope ? ctx.getScope() : ctx.scope; }
     function getSelection() { return ctx.getSelection ? ctx.getSelection() : ctx.selection; }
