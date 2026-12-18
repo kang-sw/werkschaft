@@ -481,7 +481,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T20:40:27Z",
         "impl": {
           "branch": "impl/develop/bunny-oops-mango"
@@ -509,19 +509,6 @@
     },
     "261218-feat-ws-mcp-tickets-close-review-evidence-gate": {
       "registered_at": "2026-12-18T02:05:39Z"
-    },
-    "261218-feat-wsflow-review-lenses-escalation-and-leaf-discipline": {
-      "registered_at": "2026-12-18T02:02:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T02:52:07Z",
-        "impl": {
-          "branch": "impl/develop/basis-cupid-knoll"
-        }
-      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
