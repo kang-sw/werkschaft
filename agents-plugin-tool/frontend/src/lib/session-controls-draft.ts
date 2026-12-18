@@ -26,7 +26,7 @@ function support(h?: Harness | null) {
   };
 }
 
-// Never reuse a live owner. Only these two preferences can seed a new draft.
+// Never reuse a live owner. Only mode preferences can seed a new draft.
 export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar?: boolean; userMessagePreRouter?: boolean }) {
   const whiteboardOnly = saved.whiteboardOnly !== false;
   const state: PanelState = {

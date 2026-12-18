@@ -17,8 +17,7 @@
     var rev = Number(clive.getAttribute("data-pre-router-rev"));
     return { on: clive.getAttribute("data-pre-router") === "1", rev: Number.isSafeInteger(rev) && rev > 0 ? rev : 0 };
   }
-  function wbPageInfo(info) {
-    var pre = wbPreRouterInfo();
+  function wbPageInfo(info, pre) {
     if (!pre) return info;
     return { on: info.on, rev: info.rev, preRouter: pre };
   }
@@ -26,7 +25,7 @@
     var info = wbServerInfo(), pre = wbPreRouterInfo();
     if (!info && !pre) return;
     if (wbControls) {
-      if (info) wbControls.page(wbPageInfo(info));
+      if (info) wbControls.page(wbPageInfo(info, pre));
       else wbControls.page({ preRouter: pre });
     } else if (wbFallback && info && (!wbFallback.rev || info.rev > wbFallback.rev)) wbFallback = info;
   }
@@ -73,13 +72,20 @@
     wbReset();
     var trigger = $("session-controls-trigger");
     if (!trigger) return;
-    var info = wbServerInfo();
+    var info = wbServerInfo(), pre = wbPreRouterInfo();
     if (!info) {
       var on = trigger.getAttribute("data-wbonly");
       if (on === null) {
         try { on = localStorage.getItem("ws.dashboard.whiteboardFirst." + rid); } catch (_) {}
       }
       info = { on: on === "1" || on === "on", rev: 0 };
+    }
+    if (!pre) {
+      var preOn = trigger.getAttribute("data-pre-router");
+      if (preOn !== null) {
+        var preRev = Number(trigger.getAttribute("data-pre-router-rev"));
+        pre = { on: preOn === "1" || preOn === "on", rev: Number.isSafeInteger(preRev) && preRev > 0 ? preRev : 0 };
+      }
     }
     var parentDoc = wbParentLoading();
     if (parentDoc) {
@@ -111,7 +117,7 @@
       needsHold: function () { return !!(stopNeedsHold && stopNeedsHold.has(id)); },
       markHold: function (on) { if (on) stopNeedsHold.add(id); else stopNeedsHold.delete(id); },
       hidden: pageHidden
-    }, trigger, wbPageInfo(info));
+    }, trigger, wbPageInfo(info, pre));
     if (lead && lead.st && lead.st.id === id) wbControls.sync(lead.st);
     else if (deferred && typeof leadFetch === "function" && !(lead && lead.busy)) leadFetch();
   }

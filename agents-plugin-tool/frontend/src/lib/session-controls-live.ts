@@ -263,9 +263,10 @@ class LiveOwner {
     if (this.lifetime.signal.aborted) return;
     this.preRouterInFlight--;
     if (typeof reply.data?.user_message_pre_router === "boolean") {
+      if (seq === this.preRouterSeq) this.preRouterUnsupported = false;
       this.confirmPreRouter(reply.data.user_message_pre_router, reply.data.user_message_pre_router_rev, seq);
     } else {
-      if (reply.status === 404) this.preRouterUnsupported = true;
+      if (reply.status === 404 && seq === this.preRouterSeq) this.preRouterUnsupported = true;
       if (seq === this.preRouterSeq) this.error(reply.error || this.tr("js.post.unreachable"));
     }
     if (!this.preRouterInFlight || seq === this.preRouterSeq) this.preRouterOn = this.preRouterConfirmed;
@@ -388,6 +389,7 @@ class LiveOwner {
       capable: !st || (eligible && !st.companion_role),
       whiteboardOnly: this.on, revision: this.revision,
       userMessagePreRouter: this.preRouterOn,
+      preRouterRevision: this.preRouterRevision,
       preRouterSupported: !!h?.user_message_pre_router && !this.preRouterUnsupported && eligible,
       whiteboardSidecar: !!st?.whiteboard_sidecar, sidecarSupported: !!h?.whiteboard_sidecar,
       sidecarBusy: !!this.inFlight || !st || st.status !== "idle" || !!st.compacting || !!st.holding
@@ -567,6 +569,7 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
   let pop: HTMLElement | undefined;
   let events: AbortController | undefined;
   let previous: boolean | undefined;
+  const preRouterEligible = trigger.hasAttribute("data-pre-router");
   const live = bind(hooks, s => {
     const on = s.whiteboardOnly;
     if (previous !== on) {
@@ -578,6 +581,16 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
         if (on) localStorage.setItem(key, "on");
         else localStorage.removeItem(key);
       } catch { /* Storage may be unavailable. */ }
+    }
+    if (preRouterEligible) {
+      const preOn = s.userMessagePreRouter ? "1" : "0";
+      if (trigger.getAttribute("data-pre-router") !== preOn) trigger.setAttribute("data-pre-router", preOn);
+      const preRev = (s.preRouterRevision ?? 0) > 0 ? String(s.preRouterRevision) : null;
+      if (preRev) {
+        if (trigger.getAttribute("data-pre-router-rev") !== preRev) trigger.setAttribute("data-pre-router-rev", preRev);
+      } else if (trigger.hasAttribute("data-pre-router-rev")) {
+        trigger.removeAttribute("data-pre-router-rev");
+      }
     }
     const count = permissionCount(s);
     const label = count ? tr("js.controls.count", count) : "";

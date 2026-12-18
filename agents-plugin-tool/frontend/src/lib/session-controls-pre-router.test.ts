@@ -242,10 +242,12 @@ test('live pre-router ignores stale POST failures and stays capability and permi
   env.pending[1]!.resolve(fixture.makeResponse(200, { user_message_pre_router: false, user_message_pre_router_rev: 3 }));
   await flush();
   assert.equal(ownerFor('pre-router-b').preRouterOn, false);
-  env.pending[0]!.resolve(fixture.makeResponse(500, 'stale failure'));
+  env.pending[0]!.resolve(fixture.makeResponse(404, 'stale unsupported response'));
   await flush();
-  assert.equal(ownerFor('pre-router-b').preRouterOn, false, 'stale failure does not undo the newer answer');
-  assert.deepEqual(env.warn, [], 'stale failure is not reported as the latest error');
+  assert.equal(ownerFor('pre-router-b').preRouterOn, false, 'stale 404 does not undo the newer answer');
+  assert.equal(ownerFor('pre-router-b').preRouterUnsupported, false, 'stale 404 does not hide a supported row');
+  assert.equal(row.hidden, false, 'supported row remains visible after stale 404');
+  assert.deepEqual(env.warn, [], 'stale 404 is not reported as the latest error');
   control.destroy();
 
   const unsupported = setupLive({
@@ -287,14 +289,58 @@ test('whiteboard adapter reads data-pre-router independently of data-wbonly and 
     agent: { user_message_pre_router: false, user_message_pre_router_rev: 2 },
   });
   assert.equal(h.clive.hasAttribute('data-wbonly'), false);
-  h.clive.setAttribute('data-pre-router', '1');
-  h.clive.setAttribute('data-pre-router-rev', '4');
-  h.wbSyncFromServer();
+  h.reset();
+  h.trigger.setAttribute('data-pre-router', '1');
+  h.trigger.setAttribute('data-pre-router-rev', '4');
+  h.boot();
   await h.flush();
   await h.openPanel();
   const row = h.row('userMessagePreRouter', h.panel());
-  assert.ok(row, 'pre-router row renders without a data-wbonly attribute');
-  assert.equal(row.hidden, false);
+  assert.ok(row, 'pre-router row renders from the initial trigger fallback');
   assert.equal(row.getAttribute('aria-checked'), 'true');
   assert.equal(h.wbOnlyOn(), false, 'whiteboard mode remains off');
+  h.reset();
+
+  const h2 = fixture.createSessionHarness({
+    id: 'pre-router-js-clive', serverOn: null,
+    support: preRouterSupport,
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 2 },
+  });
+  h2.clive.setAttribute('data-pre-router', '1');
+  h2.clive.setAttribute('data-pre-router-rev', '4');
+  h2.reset();
+  h2.boot();
+  await h2.flush();
+  await h2.openPanel();
+  const row2 = h2.row('userMessagePreRouter', h2.panel());
+  assert.ok(row2, 'pre-router row renders without a data-wbonly attribute');
+  assert.equal(row2.hidden, false);
+  assert.equal(row2.getAttribute('aria-checked'), 'true');
+  assert.equal(h2.wbOnlyOn(), false, 'whiteboard mode remains off');
+  h2.reset();
+});
+
+test('composer mirrors eligible pre-router trigger state and revision independently while closed', async () => {
+  const env = setupLive({
+    id: 'pre-router-trigger',
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 2 },
+  });
+  env.dom.trigger.setAttribute('data-pre-router', '0');
+  env.dom.trigger.setAttribute('data-pre-router-rev', '4');
+  const control = composer(env.hooks as any, env.dom.trigger as any, {
+    on: false, rev: 10, preRouter: { on: false, rev: 4 },
+  });
+  control.sync({ ...env.dom.agent });
+  await flush();
+
+  const owner = ownerFor('pre-router-trigger');
+  owner.page({ on: true, rev: 11, preRouter: { on: true, rev: 5 } });
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router'), '1');
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router-rev'), '5');
+  assert.equal(env.dom.trigger.getAttribute('data-wbonly'), '1');
+
+  owner.page({ on: false, rev: 12, preRouter: { on: true, rev: 5 } });
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router'), '1', 'whiteboard updates do not roll back pre-router');
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router-rev'), '5');
+  control.destroy();
 });
