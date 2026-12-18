@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3718c96ed1079c79
 sage-review-completeness-reviewed: 3718c96ed1079c79
+completed: 2026-12-18
 ---
 
 # Minimal review-receipt gate for ws-mcp ticket closure (tickets.close)
@@ -164,3 +165,11 @@ Update only the minimal shipped resources per `## Constraints`:
 Out of scope: cross-machine receipt replication, changes to Ticket 1's review-lens escalation/leaf discipline, and moving close authority to lead/merge.
 
 Verification boundary: manifest/asset checks and wsflow unittest suite; targeted Go tests touching shipped-surface/manifest checks; record any deferred broad browser or unfiltered race suites under `omitted:`.
+
+### Result (38112d081e) - 2026-12-18
+
+The shared reviewer prompt now checks discovery for review.receipt, preserves the verdict on older daemons, and reports authentication refusals with recovery in the findings artifact. Ticket-scoped handlers pass the stem and pinned range to read-only reviewers. Workers and leads get instructions for gate refusals, exceptions and ownership. Re-read all four resources from a downstream project's perspective. Rendered prompt tests exercise both namespaces, the lite and four full reviewers, the handler, workers and lead references.
+
+Go 1.23.12 passed 132 focused tests across eight packages including TestTestwaitRatchet and TestWindowsTestStaticGuards. The opt-in manifest generator skipped in that run passed separately with TestValidateRealTree. Python unittest discovery passed 259 of 264 with four Windows-only and one remote-only skip. No warnings. Regenerated the schema, resource manifest and three workflow-manual goldens. Asset checks, generation drift checks and git diff --check passed. Browser and unfiltered race suites were outside the verification boundary.
+
+Full independent correctness, fit, test and performance review of f91df64aa529f831383e0f5533fe0a632795bee8..38112d081ef9c32c5408e5fc951a2a75b6fd3cf0 covered all three phases and found no material issues. The active daemon did not advertise review.receipt. Reviewers returned findings artifacts through the older compatibility path.
