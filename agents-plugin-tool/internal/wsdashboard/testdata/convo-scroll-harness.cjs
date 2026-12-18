@@ -18,8 +18,13 @@ const TOP = 100, WIDTH = 400;
 function createHarness(opts) {
   const o = Object.assign({ rows: 20, rowH: 60, client: 300, atBottom: true }, opts || {});
   const L = { clock: 1000, st: 0, client: o.client, events: [], raf: [], timers: [], ro: [], dirty: false,
-    smooth: null, endPending: false, observed: new Set(), mo: [], layoutReads: 0, controllerWrites: 0, lastWriteReason: "" };
+    smooth: null, endPending: false, observed: new Set(), mo: [], layoutReads: 0, controllerWrites: 0, lastWriteReason: "",
+    writeReads: 0, writeLog: [] };
   const winListeners = {};
+  let sandbox = null;
+  function currentPhase() { return sandbox && sandbox.wsLayoutInstance ? sandbox.wsLayoutInstance.phase() : ""; }
+  function noteRead() { L.layoutReads++; if (currentPhase() === "write") L.writeReads++; }
+  function noteWrite(entry) { L.writeLog.push(Object.assign({ phase: currentPhase() }, entry)); }
 
   class Node {
     constructor(tag, attrs) {
@@ -47,7 +52,7 @@ function createHarness(opts) {
       return null;
     }
     getBoundingClientRect() {
-      L.layoutReads++;
+      noteRead();
       if (!this.isConnected || this.contents) return { top: 0, bottom: 0, height: 0, width: 0 };
       const top = TOP - L.st + this.offset(), height = this.height();
       return { top, bottom: top + height, height, width: WIDTH };
@@ -62,16 +67,16 @@ function createHarness(opts) {
   Object.defineProperties(convo, {
     scrollTop: {
       get() { return L.st; },
-      set(v) { L.controllerWrites++; browserSet(v); }
+      set(v) { noteWrite({ kind: "offset", value: v }); L.controllerWrites++; browserSet(v); }
     },
-    scrollHeight: { get() { L.layoutReads++; return convo.height(); } },
-    clientHeight: { get() { L.layoutReads++; return L.client; } },
+    scrollHeight: { get() { noteRead(); return convo.height(); } },
+    clientHeight: { get() { noteRead(); return L.client; } },
   });
   convo.clientTop = 0; convo.clientWidth = WIDTH;
-  convo.setAttribute = (k, v) => { convo.attrs[k] = String(v); };
+  convo.setAttribute = (k, v) => { noteWrite({ kind: "dom", target: "convo", name: k, value: String(v) }); convo.attrs[k] = String(v); };
   convo.addEventListener = (type, fn) => { (convo.listeners[type] = convo.listeners[type] || []).push(fn); };
   convo.dispatch = (type, ev) => (convo.listeners[type] || []).forEach((fn) => fn(ev || {}));
-  convo.getBoundingClientRect = () => { L.layoutReads++; return { top: TOP, bottom: TOP + L.client, height: L.client, width: WIDTH }; };
+  convo.getBoundingClientRect = () => { noteRead(); return { top: TOP, bottom: TOP + L.client, height: L.client, width: WIDTH }; };
 
   function maxTop() { return Math.max(0, convo.height() - L.client); }
   // The browser's own write: clamped, and its scroll event is queued.
@@ -107,9 +112,9 @@ function createHarness(opts) {
   const btnListeners = {};
   const btn = {
     addEventListener: (t, fn) => { btnListeners[t] = fn; },
-    classList: { toggle(c, on) { btnWrites++; if (on) btnClasses.add(c); else btnClasses.delete(c); }, contains: (c) => btnClasses.has(c) },
-    setAttribute(k, v) { btnWrites++; btnAttrs[k] = String(v); },
-    get tabIndex() { return btnTab; }, set tabIndex(v) { btnWrites++; btnTab = v; },
+    classList: { toggle(c, on) { noteWrite({ kind: "dom", target: "btn", name: "class", value: c, on: !!on }); btnWrites++; if (on) btnClasses.add(c); else btnClasses.delete(c); }, contains: (c) => btnClasses.has(c) },
+    setAttribute(k, v) { noteWrite({ kind: "dom", target: "btn", name: k, value: String(v) }); btnWrites++; btnAttrs[k] = String(v); },
+    get tabIndex() { return btnTab; }, set tabIndex(v) { noteWrite({ kind: "dom", target: "btn", name: "tabIndex", value: v }); btnWrites++; btnTab = v; },
   };
 
   function RO(cb) { L.ro.push(cb); this.observe = (el) => { L.observed.add(el); }; this.unobserve = (el) => { L.observed.delete(el); }; }
@@ -130,7 +135,7 @@ function createHarness(opts) {
     }
   }
   const byId = { convo, "convo-bottom-btn": btn, "r-entries": region, "r-convlive": liveRegion };
-  const sandbox = {
+  sandbox = {
     $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => !L.hidden,
     ResizeObserver: RO, MutationObserver: MO,
     window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO, getComputedStyle: (el) => ({ position: el.position || "static" }) },
@@ -216,7 +221,7 @@ function createHarness(opts) {
     absorbRow(key) {
       const r = this.replaceRow(key, 0);
       r.attrs["data-turn-absorbed"] = "1";
-      r.getBoundingClientRect = () => { L.layoutReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
+      r.getBoundingClientRect = () => { noteRead(); return { top: 0, bottom: 0, height: 0, width: 0 }; };
       return r;
     },
     // Whiteboard-only mode: the row stays in place but is hidden by attr
@@ -225,7 +230,7 @@ function createHarness(opts) {
     hideRow(key, attr) {
       const r = rows[key];
       r.attrs[attr] = attr === "hidden" ? "" : "1"; r.h = 0; L.hiddenReads = L.hiddenReads || 0;
-      r.getBoundingClientRect = () => { L.layoutReads++; L.hiddenReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
+      r.getBoundingClientRect = () => { noteRead(); L.hiddenReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
       clamp();
       return r;
     },
@@ -242,7 +247,7 @@ function createHarness(opts) {
     overlay(position, height) {
       const n = new Node("div", { class: "overlay-" + position });
       n.position = position; n.parentNode = convo; n.height = () => 0;
-      n.getBoundingClientRect = () => { L.layoutReads++; return { top: TOP + 8, bottom: TOP + 8 + height, height, width: WIDTH }; }; // sticky top: 8px, as .d-jump-wrap
+      n.getBoundingClientRect = () => { noteRead(); return { top: TOP + 8, bottom: TOP + 8 + height, height, width: WIDTH }; }; // sticky top: 8px, as .d-jump-wrap
       convo.children.unshift(n); L.dirty = true;
       return n;
     },
