@@ -7,7 +7,7 @@ import { installMaximizeAdapter } from "./lib/overlay-maximize.ts";
 export type OverlayBroker = ReturnType<typeof installOverlayBroker>;
 declare global { interface Window { WsOverlayBroker?: OverlayBroker } }
 export function installOverlayBroker(win: Window) {
-  const frames = new Map<HTMLIFrameElement, () => void>();
+  const frames = new Map<HTMLIFrameElement, { proxy: object | null; refresh: () => void }>();
   let active: ReturnType<OverlayRouter["request"]> | null = null;
   const router = new OverlayRouter({
     origin: win.location.origin, base: win.location.href, parent: win.parent === win ? null : win.parent,
@@ -16,7 +16,7 @@ export function installOverlayBroker(win: Window) {
     clear(timer) { win.clearTimeout(timer as number); },
     present(d, _child, closed) { return present(win, d, closed); },
     expand(child, closed) {
-      const frame = [...frames.keys()].find(f => f.contentWindow === child);
+      const frame = [...frames.keys()].find(f => f.contentWindow === child || frames.get(f)?.proxy === child);
       return frame ? expandFrame(frame, closed) : null;
     },
   });
@@ -41,19 +41,24 @@ export function installOverlayBroker(win: Window) {
   }
   function registerFrame(frame: HTMLIFrameElement) {
     if (frames.has(frame)) return;
-    const refresh = () => {
+    const tracked = { proxy: frame.contentWindow ?? null, refresh: () => {} };
+    tracked.refresh = () => {
       // A WindowProxy survives navigation; revoke every outstanding owner first.
-      if (frame.contentWindow) { router.unregister(frame.contentWindow); router.children.add(frame.contentWindow); }
+      if (tracked.proxy) router.unregister(tracked.proxy);
+      tracked.proxy = frame.contentWindow ?? null;
+      if (tracked.proxy) router.children.add(tracked.proxy);
     };
-    frames.set(frame, refresh);
-    if (frame.contentWindow) router.children.add(frame.contentWindow);
-    frame.addEventListener("load", refresh);
+    frames.set(frame, tracked);
+    if (tracked.proxy) router.children.add(tracked.proxy);
+    frame.addEventListener("load", tracked.refresh);
   }
   function unregisterFrame(frame: HTMLIFrameElement) {
-    const refresh = frames.get(frame);
-    if (!refresh) return;
-    frame.removeEventListener("load", refresh); frames.delete(frame);
-    if (frame.contentWindow) router.unregister(frame.contentWindow);
+    const tracked = frames.get(frame);
+    if (!tracked) return;
+    frame.removeEventListener("load", tracked.refresh); frames.delete(frame);
+    if (tracked.proxy) router.unregister(tracked.proxy);
+    const current = frame.contentWindow ?? null;
+    if (current && current !== tracked.proxy) router.unregister(current);
   }
   function closeTop() {
     return router.closeTop();
@@ -62,22 +67,17 @@ export function installOverlayBroker(win: Window) {
   // viewer.js, which extracts authoritative srcdoc before creating a descriptor.
   const selector = "iframe.sframe, iframe.rsa-chat-frame, iframe.ws-cm-frame, iframe[data-ws-overlay-child]";
   const childless = /^(BR|BUTTON|INPUT|TEXTAREA)$/;
-  const discoverFrames = (root: Element) => {
-    if (root.matches(selector)) registerFrame(root as HTMLIFrameElement);
-    if (childless.test(root.tagName)) return;
-    if (typeof root.querySelectorAll === "function") {
-      root.querySelectorAll<HTMLIFrameElement>(selector).forEach(registerFrame);
-      return;
-    }
-    const frame = typeof root.querySelector === "function" ? root.querySelector<HTMLIFrameElement>(selector) : null;
-    if (frame) registerFrame(frame);
+  const registerMatched = (frame: Element) => {
+    if (!inOverlayDraft(frame)) registerFrame(frame as HTMLIFrameElement);
   };
-  const forgetRemoved = (nodes: ArrayLike<Node>) => {
-    for (const node of Array.from(nodes)) {
-      if (node.nodeType !== 1) continue;
-      for (const frame of Array.from(frames.keys())) {
-        if (node === frame || (typeof (node as Element).contains === "function" && (node as Element).contains(frame))) unregisterFrame(frame);
-      }
+  const discoverFrames = (root: Element) => {
+    if (root.matches(selector)) registerMatched(root);
+    if (childless.test(root.tagName)) return;
+    root.querySelectorAll<HTMLIFrameElement>(selector).forEach(frame => registerMatched(frame));
+  };
+  const discoverInitialFrames = () => {
+    for (const frame of Array.from(win.document.getElementsByTagName("iframe"))) {
+      if (frame.matches(selector)) registerMatched(frame);
     }
   };
   getDocumentMutationHub(win).subscribe({
@@ -85,9 +85,10 @@ export function installOverlayBroker(win: Window) {
     options: { childList: true, subtree: true },
     callback(records) {
       const doc = win.document;
+      let removed = false;
       for (const record of records) {
         if (record.type !== "childList") continue;
-        if (record.removedNodes.length) forgetRemoved(record.removedNodes);
+        if (record.removedNodes.length) removed = true;
         for (const node of Array.from(record.addedNodes)) {
           if (node.nodeType !== 1) continue;
           const el = node as Element;
@@ -95,24 +96,21 @@ export function installOverlayBroker(win: Window) {
             // Direct-body wrappers are the cheap fallback for unregistered hosts.
             // SPAN wrappers may contain frames, matching the maximize prefilter's
             // childless exclusions without scanning board-region subtrees.
-            if (!inOverlayDraft(el)) discoverFrames(el);
+            discoverFrames(el);
           } else if (el.tagName === "IFRAME" && el.matches(selector)) {
-            registerFrame(el as HTMLIFrameElement);
+            registerMatched(el);
           }
         }
       }
-      for (const frame of Array.from(frames.keys())) if (!frame.isConnected) unregisterFrame(frame);
+      // One pass per batch keeps registrations across same-task connected moves
+      // and revokes cached proxies of frames that actually left the document.
+      if (removed) for (const frame of Array.from(frames.keys())) if (!frame.isConnected) unregisterFrame(frame);
     },
   });
+  discoverInitialFrames();
   const body = win.document.body;
-  if (body) {
-    for (const child of Array.from(body.children ?? [])) {
-      if (child.nodeType === 1 && (child as Element).matches(selector)) registerFrame(child as HTMLIFrameElement);
-    }
-    installMaximizeAdapter(win, request);
-  } else {
-    win.document.addEventListener("DOMContentLoaded", () => installMaximizeAdapter(win, request), { once: true });
-  }
+  if (body) installMaximizeAdapter(win, request);
+  else win.document.addEventListener("DOMContentLoaded", () => installMaximizeAdapter(win, request), { once: true });
   return { request, registerFrame, unregisterFrame, closeTop, openDiagram(frame: HTMLIFrameElement, message: Parameters<typeof openSourceDiagram>[2]) { return openSourceDiagram(win, frame, message, request); } };
 }
 if (typeof window !== "undefined" && !window.WsOverlayBroker) window.WsOverlayBroker = installOverlayBroker(window);
