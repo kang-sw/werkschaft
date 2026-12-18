@@ -61,10 +61,20 @@ implementation branch on exit — merging belongs to the lead after your report.
    `unresolved:` only. Escalate spec/surrounding-code resilience boundary calls
    to the lead with surrounding-code context, and report any Important finding
    still unresolved after the round budget under `unresolved:` (never add a
-   stop). Before writing the terminal report, inspect every reviewer findings
-   artifact returned by the review step (including clean reports) for an
-   `escalation:` line and copy each emitted line verbatim into the report below
-   (omit when absent); relaying the signal adds no extra stop or scope round.
+   stop). Include `Reviewer tier: <size>` in each reviewer prompt (the effective
+   assigned tier after any clamping, not the requested tier) so only eligible
+   `medium`-tier executions (`code-review-lite`, or medium-clamped
+   `code-review-correctness` / `code-review-performance`—full lenses capped to
+   `medium`) apply the escalation signal. Before writing the terminal report,
+   inspect every reviewer findings artifact returned by the review step
+   (including clean reports) for an `escalation:` line; when any signal
+   exists (even echoed), copy each emitted line verbatim into the report below
+   and include **one** aggregated `escalated_lenses:` field (`all` for a `lite`
+   review—even when only `code-review-performance:medium` emitted it—or the
+   unique emitting lens name(s) `correctness`, `performance`, or
+   `correctness, performance` for a medium-clamped `full` review; omit both
+   fields when no signal exists); relaying the signal adds no extra stop or
+   scope round.
 4. **Record:** Append `### Result (<short-hash>) - YYYY-MM-DD` to each
    completed phase (what landed, verification evidence, decisions). When every
    phase has a Result, call `{{.McpNamespace}}/tickets.close(stem: <stem>,
@@ -110,6 +120,7 @@ verification: <command: result> (or visual comparison), one per line
 decisions: <decision> — <rationale> (<commit>)   # when any
 unresolved: <finding, severity> — <file:line evidence, lead-accepted deferral, or reason>   # when any
 escalation: uncapped large review-handler required — <boundary; file:line evidence>   # repeat entire line per signal; omit when absent
+escalated_lenses: all | correctness | performance | correctness, performance   # required (one aggregated field) when any signal exists: lite origin -> all (even perf-only); medium-clamped full -> unique emitting lens(es); omit when no escalation
 omitted: <skipped step and reason, or pre-existing/unrelated failure with verifiable basis> | none
 # Stop-only fields per table above:
 blocker: <condition and evidence>

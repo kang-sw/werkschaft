@@ -80,9 +80,10 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    persists.
    Prose leaves run named prose checks and commit only when explicitly
    requested; otherwise you commit their returned files.
-   You own review dispositions: inspect every reviewer artifact (including clean
-   reports) and relay any emitted `escalation:` line verbatim in your terminal
-   report; assign non-trivial repair edits to a fresh bounded leaf.
+   You own review dispositions: follow the appended Implementation Playbook's
+   **Escalation signal relay** rule for `Reviewer tier: <size>`, clean-artifact
+   inspection, verbatim `escalation:` relay, and required `escalated_lenses:`
+   reporting; assign non-trivial repair edits to a fresh bounded leaf.
 4. **Verify:** At phase/ticket end, run the deferred checks once against the
    integrated result, including your direct edits, per the appended
    Implementation Playbook. Choose checks for the affected surface; pure

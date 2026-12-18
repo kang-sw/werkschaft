@@ -8,6 +8,7 @@ tier-role: code-review-performance
 tier-parent: review:*
 includes:
   - code-reviewer
+  - code-review-escalation
 variables:
   - RoleModel
 ---

@@ -678,6 +678,102 @@ func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
 	}
 }
 
+// TestRenderGoldenShippedReviewEscalationIncludeScope verifies the static
+// escalation include resolves through the shipped manifest only for eligible
+// wrappers, and tier_override changes only the recommended tier without
+// changing the rendered body or manifest shape.
+func TestRenderGoldenShippedReviewEscalationIncludeScope(t *testing.T) {
+	t.Parallel()
+
+	rsrcRoot := shippedRsrcRootForTest()
+	const signal = "escalation: uncapped large review-handler required — <boundary; file:line evidence>"
+
+	eligible := []struct {
+		name string
+		tier string
+	}{
+		{"code-review-correctness", "large"},
+		{"code-review-performance", "large"},
+		{"code-review-lite", "medium"},
+	}
+	for _, tc := range eligible {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServerWithHarness(t, "claude")
+			body, tier, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), tc.name, nil, wsconfig.Options{CacheHome: t.TempDir()}, "", "", "", nil, "")
+			if err != nil {
+				t.Fatalf("renderPlaybookBody(%s): %v", tc.name, err)
+			}
+			if tier != tc.tier {
+				t.Errorf("%s tier = %q, want %q", tc.name, tier, tc.tier)
+			}
+			for _, want := range []string{
+				"## Escalation signal",
+				"Applies **only** at `medium` tier",
+				"Reviewer tier: medium | large",
+				signal,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s render missing %q", tc.name, want)
+				}
+			}
+			if n := strings.Count(body, "## Escalation signal"); n != 1 {
+				t.Errorf("%s render carries escalation block %d times, want 1", tc.name, n)
+			}
+		})
+	}
+
+	for _, name := range []string{"code-review-fit", "code-review-test", "code-review-integration", "reviewer", "code-reviewer"} {
+		name := name
+		t.Run(name, func(t *testing.T) {
+			s := newTestServerWithHarness(t, "claude")
+			body, _, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), name, nil, wsconfig.Options{CacheHome: t.TempDir()}, "", "", "", nil, "")
+			if err != nil {
+				t.Fatalf("renderPlaybookBody(%s): %v", name, err)
+			}
+			for _, forbidden := range []string{"## Escalation signal", signal} {
+				if strings.Contains(body, forbidden) {
+					t.Errorf("%s render must not include %q", name, forbidden)
+				}
+			}
+		})
+	}
+
+	t.Run("tier override changes recommended tier only", func(t *testing.T) {
+		configOpts := wsconfig.Options{CacheHome: t.TempDir()}
+		s := newTestServerWithHarness(t, "claude")
+		baseBody, baseTier, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), "code-review-performance", nil, configOpts, "", "", "", nil, "")
+		if err != nil {
+			t.Fatalf("renderPlaybookBody(code-review-performance): %v", err)
+		}
+		if baseTier != "large" {
+			t.Fatalf("code-review-performance tier = %q, want large", baseTier)
+		}
+		overrideBody, overrideTier, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), "code-review-performance", nil, configOpts, "", "", "", nil, "medium")
+		if err != nil {
+			t.Fatalf("renderPlaybookBody(code-review-performance, tier_override=medium): %v", err)
+		}
+		if overrideTier != "medium" {
+			t.Errorf("tier_override recommended tier = %q, want medium", overrideTier)
+		}
+		if overrideBody != baseBody {
+			t.Error("tier_override changed the rendered body; static include rendering must stay tier-override-independent")
+		}
+		if n := strings.Count(overrideBody, "## Escalation signal"); n != 1 {
+			t.Errorf("tier_override render carries escalation block %d times, want 1", n)
+		}
+		manifest, err := os.ReadFile(filepath.Join(rsrcRoot, "manifest.json"))
+		if err != nil {
+			t.Fatalf("read manifest: %v", err)
+		}
+		for _, want := range []string{`"schema_version": 1`, `"code-review-escalation.md"`} {
+			if !strings.Contains(string(manifest), want) {
+				t.Errorf("manifest missing %q", want)
+			}
+		}
+	})
+}
+
 // --- Phase 1 (260620): capability tier routing — register pass-through to capability vocabulary ---
 
 // TestWithRecommendedTier verifies the render/print return channel: a declared tier

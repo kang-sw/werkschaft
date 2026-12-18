@@ -467,10 +467,51 @@ func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
 	const escalationSignal = "`escalation: uncapped large review-handler required — <boundary; file:line evidence>`"
 	for _, alloc := range []string{"lite", "single", "partitioned: correctness, fit, test", "partitioned"} {
 		text := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
-		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "bounded repair leaves", "clamping does not introduce a scope-selection round", "Every lite or full reviewer, including a tier-clamped reviewer", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "uncapped large review-handler branch review", "obtain clearance before merge"} {
+		for _, want := range []string{
+			"commit range <base>..<head>",
+			"Reviewer tier: <size>",
+			"clamp its :<size> to your own tier",
+			"record the downgrade under omitted:",
+			"bounded repair leaves",
+			"clamping does not introduce a scope-selection round",
+			"Only eligible medium-tier executions",
+			"reviewers downscoped from a nominal large tier",
+			"the lite allocation",
+			"medium-native lenses and large runs do not",
+			escalationSignal,
+			"including clean artifacts",
+			"relay any emitted line verbatim",
+			"escalated_lenses:",
+			"`all` for a lite-origin signal",
+			"emitting lens name(s)",
+			"`correctness`, `performance`, or `correctness, performance`",
+			"medium-clamped full signal",
+			"Escalated lenses:",
+			"uncapped large review-handler branch review",
+			"obtain clearance before merge",
+			"uncapped four-`:large` lens clearance",
+			"only the flagged lens(es)",
+			"exact final candidate range",
+			"a lite or tier-clamped review is not clearance",
+			"do not redispatch once that required clearance covers the exact final candidate range",
+		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q: %s", alloc, want, text)
 			}
+		}
+		for _, forbidden := range []string{"Every lite or full reviewer"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("%s retained over-broad escalation scope %q: %s", alloc, forbidden, text)
+			}
+		}
+		if alloc == "lite" {
+			for _, forbidden := range []string{"code-review-correctness", "code-review-fit", "code-review-test"} {
+				if strings.Contains(text, forbidden) {
+					t.Errorf("%s carries wrapper token %q: %s", alloc, forbidden, text)
+				}
+			}
+		} else if strings.Contains(text, "code-review-lite") {
+			t.Errorf("%s carries lite wrapper token: %s", alloc, text)
 		}
 		if alloc != "lite" {
 			for _, want := range []string{"Round 1", "findings", "repair range <prior-sha>..<head>"} {
@@ -560,12 +601,12 @@ func TestImplementReviewScopeReplyOptions(t *testing.T) {
 	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") || strings.Contains(skip, "escalation:") || strings.Contains(skip, "review-handler") {
 		t.Fatal(skip)
 	}
-	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "runtime code or assets", "One pass, no re-review", "unresolved:", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
+	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "runtime code or assets", "One pass, no re-review", "unresolved:", escalationSignal, "Reviewer tier: <size>", "Only eligible medium-tier executions", "medium-native lenses and large runs do not", "escalated_lenses:", "`all` for a lite-origin signal", "Escalated lenses:", "uncapped four-`:large` lens clearance", "flagged lens(es)", "exact final candidate range", "do not redispatch", "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
 		if !strings.Contains(lite, token) {
 			t.Fatalf("lite missing %q: %s", token, lite)
 		}
 	}
-	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "At most two rounds", "blocked / retry", escalationSignal, "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "At most two rounds", "blocked / retry", escalationSignal, "Reviewer tier: <size>", "Only eligible medium-tier executions", "medium-native lenses and large runs do not", "escalated_lenses:", "emitting lens name(s)", "Escalated lenses:", "uncapped four-`:large` lens clearance", "flagged lens(es)", "exact final candidate range", "do not redispatch", "including clean artifacts", "relay any emitted line verbatim", "clamping does not introduce a scope-selection round"} {
 		if !strings.Contains(full, token) {
 			t.Fatalf("full missing %q: %s", token, full)
 		}
