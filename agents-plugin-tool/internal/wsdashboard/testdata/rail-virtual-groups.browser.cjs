@@ -101,11 +101,22 @@ async function assign(page, rid, group) {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => { const m = document.querySelector('.rmenu'); return !m || m.hidden || !m.isConnected; });
 
+    // Rename from a virtual row edits the visible virtual representation, not
+    // the hidden physical row, and Escape closes it without stalling the gate.
+    await page.locator('.vrow[data-vrid="livesession"]').click({ button: 'right' });
+    await vmenu.waitFor({ state: 'visible' });
+    await vmenu.locator('.rmi').filter({ hasText: 'Rename' }).first().click();
+    await page.locator('.vrow[data-vrid="livesession"] .drinp').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('.rs[data-rid="livesession"] .drinp').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.vrow[data-vrid="livesession"] .drinp'));
+    assert.equal(await page.evaluate(() => window.WsRailVirtual.busy()), false);
+
     // An open group form reports busy and participates in the rail swap gate.
     await page.locator('[data-vgroup-add]').click();
     await page.locator('[data-vgroup-name-input]').fill('Draft');
     assert.equal(await page.evaluate(() => window.WsRailVirtual.busy()), true);
-    assert.equal(typeof (await page.evaluate(() => typeof window.wsRailRelease)), 'string');
+    assert.equal(await page.evaluate(() => typeof window.wsRailRelease), 'function');
     await page.locator('[data-vgroup-form] button[type="button"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-vgroup-form]'));
     assert.equal(await page.evaluate(() => window.WsRailVirtual.busy()), false);
@@ -170,7 +181,7 @@ async function assign(page, rid, group) {
     assert.deepEqual(rm.errors, [], `reduced-motion browser errors: ${rm.errors.join('; ')}`);
     await rm.ctx.close();
 
-    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, form busy gate, physical omission, hold-return, delete confirmation, reduced motion');
+    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, virtual rename, form busy gate, physical omission, hold-return, delete confirmation, reduced motion');
   } finally {
     await browser.close();
   }

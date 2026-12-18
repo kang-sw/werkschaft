@@ -191,7 +191,8 @@ function storeMode(on: boolean): void {
 }
 
 function rowIsChild(row: HTMLElement): boolean {
-  return row.hasAttribute("data-stored-child");
+  return !!row.closest(".rkids") || row.hasAttribute("data-stored-child") ||
+    !!row.querySelector(".drgrip[data-stored-child]");
 }
 
 function rowIsEnded(row: HTMLElement): boolean {
@@ -296,12 +297,23 @@ function syncChildren(vrow: HTMLElement, phys: HTMLElement): void {
     b.className = "kidtog";
     b.setAttribute("data-vkids-toggle", "");
     b.setAttribute("aria-expanded", "true");
+    const source = phys.querySelector(".kidtog");
+    if (source) {
+      for (const node of Array.from(source.childNodes)) b.appendChild(node.cloneNode(true));
+    } else {
+      const count = document.createElement("span");
+      count.className = "kn";
+      count.textContent = String(kids.length);
+      b.appendChild(count);
+    }
     const line = vrow.querySelector(".vrow-line1");
     const hold = line?.querySelector(".holdbtn") || null;
     if (line) line.insertBefore(b, hold);
   }
   const button = vrow.querySelector<HTMLButtonElement>("[data-vkids-toggle]");
   if (button) {
+    const count = button.querySelector(".kn");
+    if (count) count.textContent = String(kids.length);
     button.setAttribute("title", window.wsTn ? window.wsTn("js.rail.virtual.kids", kids.length) : String(kids.length));
     button.setAttribute("aria-label", button.getAttribute("title") || "");
     button.setAttribute("aria-expanded", String(!vrow.classList.contains("kcol")));
@@ -480,10 +492,12 @@ function railIsVisible(): boolean {
   if (!rail) return false;
   if (rail.closest("[hidden]")) return false;
   const root = document.documentElement;
+  // Home docks the session rail at every width and keeps it visible even when
+  // the session rail's saved drawer state is collapsed.
+  if (root.hasAttribute("data-home-rail")) return true;
   if (root.getAttribute("data-rail-collapsed") === "true") return false;
   const wide = window.matchMedia ? window.matchMedia("(min-width: 1600px)").matches : true;
-  if (!wide && !root.classList.contains("rail-open")) return false;
-  return rail.getClientRects().length > 0;
+  return wide || root.classList.contains("rail-open");
 }
 
 function reapply(): void {
@@ -1007,7 +1021,7 @@ function init(): void {
   };
   if (typeof MutationObserver !== "undefined") {
     const observer = new MutationObserver(syncPending);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-rail-collapsed"] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-home-rail"] });
     observer.observe(root, { attributes: true, attributeFilter: ["hidden", "class"] });
   }
   window.addEventListener("resize", syncPending);

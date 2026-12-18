@@ -257,6 +257,21 @@ type railVirtualRetainCache struct {
 	known map[string]bool
 }
 
+// forget drops specific catalog memberships without discarding unrelated
+// cached evidence; the next lookup re-reads only those IDs.
+func (c *railVirtualRetainCache) forget(ids ...string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range ids {
+		if id != "" {
+			delete(c.known, id)
+		}
+	}
+}
+
 // railVirtualGroupRetain resolves the current dormant members in one batched
 // catalog read outside the virtual groups store mutex, reusing cached
 // membership while the archive catalog epoch is unchanged. Its predicate is

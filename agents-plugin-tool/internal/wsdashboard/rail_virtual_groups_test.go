@@ -518,8 +518,12 @@ func TestRailVirtualGroupsProjectionAndRender(t *testing.T) {
 		t.Fatal("virtual row physical-state update changed the rail shell")
 	}
 	state4 := keyedRowState{name: regionRail, previous: prev4}
-	if name, _ := state4.event(region4, next4); name != "rail-rows" {
-		t.Fatalf("virtual physical-row update event = %s, want rail-rows", name)
+	name4, ev4 := state4.event(region4, next4)
+	if name4 != "rail-rows" {
+		t.Fatalf("virtual physical-row update event = %s, want rail-rows", name4)
+	}
+	if delta, ok := ev4.(keyedRowsEvent); !ok || len(delta.Rows) == 0 || delta.Rows[0].Key != "r1" {
+		t.Fatalf("virtual physical-row delta = %#v, want nonempty r1 row", ev4)
 	}
 }
 

@@ -125,6 +125,7 @@
 .vghost::after { display: block; content: attr(data-hint); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); margin-top: 1px; }
 .vghost.refuse::after { color: var(--wb-warn); }
 .rail .vrow.vchild-refuse .holdbtn { display: none; }
+.rail .vrow-line1 .drinp { flex: 1 1 auto; min-width: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .rail .holdbtn, .rail .vtoggle, .rail .vtoggle .sw, .rail .vtoggle .sw::after, .rail .vrow, .rail .kidtog .i { transition: none !important; }

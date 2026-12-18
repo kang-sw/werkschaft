@@ -187,11 +187,20 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 }
 func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
 
-// noteCatalogWrite advances the catalog membership epoch so cached dormant
-// membership evidence is invalidated after any catalog mutation.
-func (a *sessionArchive) noteCatalogWrite() {
-	if a != nil {
+// noteCatalogWrite invalidates cached dormant membership evidence after a
+// catalog mutation. Known affected IDs drop individually so unrelated
+// maintenance writes do not force a full historical re-read; no IDs advances
+// the catalog epoch as a conservative fallback.
+func (a *sessionArchive) noteCatalogWrite(ids ...string) {
+	if a == nil {
+		return
+	}
+	if len(ids) == 0 {
 		a.catalogEpoch.Add(1)
+		return
+	}
+	if a.daemon != nil {
+		a.daemon.virtualRetain.forget(ids...)
 	}
 }
 
@@ -416,13 +425,13 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 		if err != nil {
 			return err
 		}
-		a.noteCatalogWrite()
+		a.noteCatalogWrite(r.ReplyID)
 		a.raiseSeqHigh(seq)
 	} else {
 		if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
 			return err
 		}
-		a.noteCatalogWrite()
+		a.noteCatalogWrite(r.ReplyID)
 	}
 	a.invalidate(r.ReplyID)
 	if r.Location == wsmeta.ArchiveMissing {
@@ -654,7 +663,11 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	if err != nil {
 		return rollback(err)
 	}
-	a.noteCatalogWrite()
+	memberIDs := make([]string, 0, len(rows))
+	for _, r := range rows {
+		memberIDs = append(memberIDs, r.ReplyID)
+	}
+	a.noteCatalogWrite(memberIDs...)
 	a.raiseSeqHigh(seq)
 	for _, r := range rows {
 		a.invalidate(r.ReplyID)
