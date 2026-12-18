@@ -825,6 +825,7 @@ type Daemon struct {
 	claudeImport       ClaudeImportBridge
 	claudeImports      *claudeImportJobs
 	sessionMigration   SessionMigrationBridge
+	migrationGen       atomic.Uint64
 	fullStopMu         sync.Mutex
 	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

@@ -272,6 +272,9 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		},
 	}
 	d.snapshots.viewedPaths = d.viewedSnapshotPaths
+	if jobs, ok := d.sessionMigration.(SessionMigrationJobs); ok {
+		jobs.SetSessionMigrationWake(d.wakeSessionMigration)
+	}
 	d.seedMiniPrivacy(metaSnap)
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
 	d.initMeetingsLocked()

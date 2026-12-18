@@ -199,6 +199,20 @@ type RailRow struct {
 	// registration then reads stopped; while Compacting the row is drawn
 	// working and compacting, never stopped (no Exit, Stopped false).
 	Compacting bool
+	// MigrationStatus and its companions project one bounded RAM-only
+	// session migration job onto this row: the pre-registration destination
+	// sibling row or an existing destination/Move source. Empty when the
+	// row has no migration state. The template exposes them as keyed
+	// data-migration-* attributes for the page script.
+	MigrationStatus      string
+	MigrationJobID       string
+	MigrationSource      string
+	MigrationDestination string
+	MigrationMode        SessionMigrationMode
+	MigrationKey         string
+	MigrationFallback    bool
+	MigrationActive      bool
+	MigrationForSource   bool
 }
 
 // The rail row's stage captions (RailRow.ActStage), in precedence order.

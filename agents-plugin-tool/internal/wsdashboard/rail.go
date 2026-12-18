@@ -255,6 +255,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		}
 	}
 	view := buildRailViewWith(inputs, d.rail.lists(wanted), stored, now, d.stateOptions())
+	d.overlaySessionMigrations(&view)
 	view.CanAdd = d.workspaces != nil
 	view.CanSpawn = d.agents != nil
 	if d.archive != nil {
@@ -453,11 +454,12 @@ func (d *Daemon) railSource(pages pageReader, lang, theme string) pageSource {
 			stamp, ok := pages.indexStamp()
 			gen := d.layout.generationSince(d.foreign.filesSince())
 			admGen := d.wsAdmission.generation()
+			migGen := d.migrationGen.Load()
 			var archiveSeq int64
 			if d.archive != nil {
 				archiveSeq = d.archive.seqHighValue()
 			}
-			return stamp + "/" + strconv.FormatUint(gen, 10) + "/" + strconv.FormatUint(admGen, 10) + "/" + strconv.FormatInt(archiveSeq, 10), ok
+			return stamp + "/" + strconv.FormatUint(gen, 10) + "/" + strconv.FormatUint(admGen, 10) + "/" + strconv.FormatInt(archiveSeq, 10) + "/" + strconv.FormatUint(migGen, 10), ok
 		},
 	}
 }
