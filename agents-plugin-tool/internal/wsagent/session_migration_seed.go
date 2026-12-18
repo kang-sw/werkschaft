@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 const migrationCompactionOrigin = "migration"
@@ -23,6 +21,8 @@ type migrationSeed struct {
 	notice              MigrationNotice
 	label               string
 	holdDuringMigration bool
+	preallocatedKey     string
+	ensureLead          bool
 }
 
 // formatRotationRereads counts worktree text lines for summary paths, filters
@@ -118,9 +118,42 @@ func (c *conv) migrationSourceSnapshot(prior *migrationTurnSnap) (Record, migrat
 	return rec, snap, nil
 }
 
+// migrationCloneLifecycle is the post-freeze Clone safety check: source turns
+// and compactions admitted after the frozen snapshot are ordinary activity and
+// do not veto publication, while closed/retired/replaced/transitioning source
+// identities still do.
+func (c *conv) migrationCloneLifecycle(prior *migrationTurnSnap) error {
+	r := c.r
+	r.mu.Lock()
+	transition := r.convs[c.id] != c || r.closing || r.expiring[c.id] != nil || r.unparking[c.id] != nil ||
+		(prior != nil && prior.source != nil && prior.source != c)
+	r.mu.Unlock()
+	c.mu.Lock()
+	rec := c.rec
+	closed := c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff()
+	c.mu.Unlock()
+	switch {
+	case closed:
+		return errClosed
+	case rec.RetiredNonRecoverable || r.RetiredByMove(c.id):
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationRetired}
+	case r.isChildRecord(rec):
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationChild}
+	case rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" || rec.WebResearchOnly:
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationCompanion}
+	case !rec.Lead || c.isForeign():
+		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
+	case transition:
+		return &wsdashboard.SessionMigrationRefusal{
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+		}
+	}
+	return nil
+}
+
 func (c *conv) recheckCloneSnapshot(snap migrationTurnSnap) error {
 	var err error
-	if !c.do(func() { _, _, err = c.migrationSourceSnapshot(&snap) }) || errors.Is(err, errClosed) {
+	if !c.do(func() { err = c.migrationCloneLifecycle(&snap) }) || errors.Is(err, errClosed) {
 		return c.r.closedMigrationRefusal(c.id)
 	}
 	return err
@@ -132,125 +165,14 @@ func (c *conv) migrationCheckpointSnapshot(prior *migrationTurnSnap) (string, mi
 	if c == nil || c.r == nil {
 		return "", migrationTurnSnap{}, errors.New("migration checkpoint: conversation is nil")
 	}
-
-	var (
-		rec           Record
-		dir           string
-		turnRotations int
-		reusedNote    string
-		drainErr      error
-		snapshotErr   error
-		snap          migrationTurnSnap
-	)
-	ok := c.do(func() {
-		rec, snap, snapshotErr = c.migrationSourceSnapshot(prior)
-		if snapshotErr != nil {
-			return
-		}
-		dir = c.dir
-		turnRotations = c.compactTurnRotations
-		if pc := rec.PendingCompaction; pc != nil && (pc.Stage == "" || pc.Stage == compactStageCompleted) {
-			if note := strings.TrimSpace(strings.TrimPrefix(pc.Note, compactionRestoreMarker)); note != "" {
-				reusedNote = note
-				return
-			}
-		}
-		drainCtx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
-		drainErr = flushCompactionCapture(drainCtx, c.proc)
-		cancel()
-	})
-	if !ok {
-		return "", migrationTurnSnap{}, errClosed
+	frozen, snap, err := c.freezeMigration(context.Background(), prior)
+	if err != nil {
+		return "", migrationTurnSnap{}, err
 	}
-	if snapshotErr != nil {
-		return "", migrationTurnSnap{}, snapshotErr
+	checkpoint, _, err := c.r.foldMigration(context.Background(), frozen, false)
+	if err != nil {
+		return "", migrationTurnSnap{}, err
 	}
-	if reusedNote != "" {
-		return reusedNote, snap, nil
-	}
-
-	// Off-actor mechanical checkpoint build matching rotateExternalSession with
-	// the summarizer pool disabled.
-	readCtx, cancelRead := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
-	audit := c.r.readCompactionAudit(readCtx, rec.ReplyID, compactionToolEvidenceLimits())
-	cancelRead()
-	if drainErr != nil {
-		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
-	}
-	tools := audit.tools
-
-	var records []wslive.RingRecord
-	if dir != "" {
-		if page, err := wslive.ReadRingPage(filepath.Join(dir, "ring"), "", wslive.RingHistoryCap); err == nil {
-			records = page.Records
-		}
-	}
-	hasDelta := dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
-	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
-	dialogRes := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
-	postCutDialog := wscompact.BuildPostCutRingDialog(records, "ring")
-	initialPrompt, latestInstruction := "", ""
-	ticket := dialogRes.Ticket
-	if !rec.Lead {
-		initialPrompt, latestInstruction = rec.InitialPrompt, rec.LatestInstruction
-		if initialPrompt == "" {
-			ringInitial, ringLatest := workerTaskFromRing(records)
-			initialPrompt = ringInitial
-			if latestInstruction == "" {
-				latestInstruction = ringLatest
-			}
-		}
-		if ticket == "" {
-			if t := wscompact.TicketRefRE.FindString(latestInstruction); t != "" {
-				ticket = t
-			} else if t := wscompact.TicketRefRE.FindString(initialPrompt); t != "" {
-				ticket = t
-			}
-		}
-	}
-
-	var summary *wscompact.LeadSummary
-	autoFallback := false
-	if !hasDelta {
-		if priorSummary != nil {
-			summary = priorSummary.Clone()
-		} else {
-			summary = emptyWorkerSummary()
-		}
-	} else {
-		priorProse := wscompact.ProseOnlyDraft(priorSummary)
-		fallbackIn := externalRotationInput{rec: rec, dialog: dialogRes, postCutDialog: postCutDialog}
-		summary, autoFallback = rotationFallback(records, rec, rotationFallbackTranscript(fallbackIn, tools), priorProse)
-	}
-	if summary == nil {
-		summary = emptyWorkerSummary()
-	}
-
-	state := c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt)
-	carryoverUnavailable := wscompact.HasCarryoverUnavailableNote(priorSummary)
-	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), carryoverUnavailable)
-	dialog := ""
-	if hasDelta {
-		dialog = dialogRes.Dialog
-	}
-	rereads, _ := formatRotationRereads(rec.Root, rec.WSKey, summary.Paths, autoFallback)
-
-	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-		Lead:                rec.Lead,
-		WorkerRotation:      turnRotations + 1,
-		WorkerRotationLimit: compactTurnRotationCap,
-		Ticket:              ticket,
-		Playbook:            dialogRes.Playbook,
-		InitialPrompt:       initialPrompt,
-		LatestInstruction:   latestInstruction,
-		State:               state,
-		OmitChildren:        rec.Lead && c.r.opts.RestoreBundle != nil,
-		LiveStateOnly:       true,
-		Prose:               prose,
-		Rereads:             rereads,
-		Dialog:              dialog,
-		Secrets:             []string{rec.WSKey},
-	})
 	return checkpoint, snap, nil
 }
 

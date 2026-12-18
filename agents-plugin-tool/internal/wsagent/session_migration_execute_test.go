@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func assertHTTPStatus(t *testing.T, label string, err error, want int) {
@@ -865,7 +866,6 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 		{"unclean_dotdot", validTarget + string(os.PathSeparator) + "sub" + string(os.PathSeparator) + ".."},
 		{"missing_dir", missingTarget},
 		{"not_a_dir", fileTarget},
-		{"same_as_source", src.Root},
 	} {
 		_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
 			SourceReplyID: src.ID,
@@ -874,6 +874,15 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 		})
 		assertHTTPStatus(t, "target "+tc.name, err, http.StatusBadRequest)
 	}
+
+	// Same-root Clone is allowed (covered by dedicated Clone tests); Move
+	// refuses a target root equal to the source root.
+	_, sameRootErr := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src.ID,
+		Mode:          wsdashboard.MigrationMove,
+		TargetRoot:    src.Root,
+	})
+	assertHTTPStatus(t, "same_as_source move", sameRootErr, http.StatusBadRequest)
 
 	// Unknown / empty source -> 409 MigrationUnknown.
 	for _, badSrc := range []string{"", "unknownsrc"} {
@@ -913,6 +922,144 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 	refWT := assertMigrationRefusal(t, "worktree blocked move", err)
 	if !slices.Equal(blockerKinds(refWT.Blockers), []string{wsdashboard.BlockWorktree}) {
 		t.Fatalf("worktree refusal = %+v, want [worktree]", refWT)
+	}
+}
+
+func TestExecuteSessionMigrationSameRootCloneAllowedAndMoveRefused(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{
+		boards: map[string]string{}, agendas: map[string]string{}, attachments: map[string][]string{},
+	}
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.start()
+	src, holder := h.runLead("same-root task alpha")
+	h.holders.out(holder,
+		stateLine(HarnessRunning),
+		replyLine("u1", "same-root answer beta"),
+		resultLine(),
+		stateLine(HarnessIdle),
+	)
+	h.idle(src)
+	srcRec := h.record(src)
+	stores.mu.Lock()
+	stores.boards[src] = "board-same-root"
+	stores.agendas[srcRec.WSKey] = `{"topic":"same-root"}`
+	stores.attachments[src] = []string{"same.png"}
+	stores.mu.Unlock()
+
+	_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: srcRec.Root,
+	})
+	assertHTTPStatus(t, "same-root synchronous move", err, http.StatusBadRequest)
+	if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+		t.Fatal("same-root Move refusal disturbed the source")
+	}
+	if calls := stores.recordedCalls(); len(calls) != 0 {
+		t.Fatalf("same-root Move refusal ran store copies: %v", calls)
+	}
+
+	res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src, Mode: wsdashboard.MigrationClone, TargetRoot: srcRec.Root,
+	})
+	if err != nil {
+		t.Fatalf("same-root synchronous clone: %v", err)
+	}
+	if res.ReplyID == "" || res.ReplyID == src || res.Root != srcRec.Root ||
+		res.Mode != wsdashboard.MigrationClone || res.SourceRetired {
+		t.Fatalf("same-root Clone result = %+v", res)
+	}
+	if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+		t.Fatal("same-root Clone disturbed the source")
+	}
+	dstRec := h.record(res.ReplyID)
+	if dstRec.Root != srcRec.Root || dstRec.MigrationNotice == nil ||
+		dstRec.MigrationNotice.Mode != string(wsdashboard.MigrationClone) || dstRec.MigrationNotice.SourceReplyID != src {
+		t.Fatalf("same-root Clone destination = %+v", dstRec)
+	}
+	stores.mu.Lock()
+	if stores.agendas[dstRec.WSKey] != `{"topic":"same-root"}` || stores.boards[res.ReplyID] != "board-same-root" ||
+		len(stores.attachments[res.ReplyID]) != 1 || stores.attachments[res.ReplyID][0] != "same.png" {
+		t.Fatalf("same-root Clone stores = agenda %q board %q attachments %v",
+			stores.agendas[dstRec.WSKey], stores.boards[res.ReplyID], stores.attachments[res.ReplyID])
+	}
+	transfers := len(stores.transferCalls)
+	stores.mu.Unlock()
+	if transfers != 0 {
+		t.Fatalf("same-root Clone transferred mail %d times", transfers)
+	}
+}
+
+// TestExecuteSessionMigrationMoveRejectsPreRouterDrift toggles the source mode
+// through the public setter while the synchronous Move is paused in the fold or
+// store copy. It must refuse through the existing transition refusal, roll
+// back the destination, and preserve the source and accepted toggle.
+func TestExecuteSessionMigrationMoveRejectsPreRouterDrift(t *testing.T) {
+	for _, stage := range []string{"fold", "copy"} {
+		for _, enabled := range []bool{false, true} {
+			name := stage + "/off"
+			if enabled {
+				name = stage + "/on"
+			}
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					agendas: map[string]string{}, boards: map[string]string{},
+					attachments: map[string][]string{}, mailQueues: map[string][]string{},
+				}
+				h, pool, _ := newMigrationJobFixture(t, stores, nil)
+				src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+				var dstID string
+				stores.mu.Lock()
+				stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error {
+					dstID = dst.ReplyID
+					return nil
+				}
+				if stage == "copy" {
+					stores.onCopyAttachments = func(_, _ string) error {
+						_, err := h.runner.SetUserMessagePreRouter(src, !enabled)
+						return err
+					}
+				}
+				stores.mu.Unlock()
+
+				type outcome struct {
+					res wsdashboard.SessionMigrationResult
+					err error
+				}
+				ch := make(chan outcome, 1)
+				go func() {
+					res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+						SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+					})
+					ch <- outcome{res: res, err: err}
+				}()
+				awaitSummaryRequest(t, pool)
+				if stage == "fold" {
+					if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+						t.Fatalf("toggle source pre-router during fold: %v", err)
+					}
+				}
+				releaseSummaryPool(pool)
+				ctx, cancel := wstestutil.WaitContext(t)
+				defer cancel()
+				var out outcome
+				select {
+				case out = <-ch:
+				case <-ctx.Done():
+					t.Fatal("synchronous Move did not finish after mode drift")
+				}
+				refusal := assertMigrationRefusal(t, "Move mode drift", out.err)
+				if !slices.Equal(blockerKinds(refusal.Blockers), []string{wsdashboard.BlockTransition}) {
+					t.Fatalf("mode-drift blockers = %+v, want BlockTransition", refusal.Blockers)
+				}
+				if dstID == "" {
+					t.Fatal("destination reply-id was never captured before rollback")
+				}
+				assertNoMigrationDestination(t, h, dstID)
+				assertRefusedMoveRollbackStores(t, stores, dstID)
+				assertRefusedMoveSourceUsable(t, h, src, !enabled)
+			})
+		}
 	}
 }
 

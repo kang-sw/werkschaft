@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestOverviewFilterContracts(t *testing.T) {
 
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
-	for _, name := range []string{"all", "keyOf", "boardItems", "overlayCards", "rove", "key"} {
+	for _, name := range []string{"all", "keyOf", "collectBoardItems", "boardItems", "overlayCards", "rove", "key"} {
 		pattern := `(?s)\n  function ` + name + `\([^\n]*\) \{.*?\n  \}\n`
 		if name == "all" || name == "overlayCards" {
 			pattern = `(?m)^  function ` + name + `\([^\n]*\) \{[^\n]*\}$`
@@ -95,6 +96,7 @@ var overlay={list:{querySelectorAll:function(){return [ca,cb];}},cards:new Map([
 function layer(){return "overview";} function classify(){return "item";}
 function swallow(){swallowed++;} function revealOverlayCard(){} function canPreview(){return false;}
 function previewKeepsKey(){return false;} function exit(){}
+var previewLocked=false; function clearPreviewTimer(){} function requestReveal(){} function refresh(){}
 `+src.String()+`
 check("boardItems excludes filtered topics",boardItems().map(function(n){return n.name;}),["a","b"]);
 rove(ca,true,false); key({key:"ArrowDown",target:ca});
@@ -114,9 +116,16 @@ func TestOverviewStateFilterLifecycle(t *testing.T) {
 	}
 
 	js, _ := json.Marshal(mustAsset(t, "overview.js"))
+	phaseSrc, err := os.ReadFile("../wswhiteboard/assets/layout-phase.js")
+	if err != nil {
+		t.Fatalf("read layout-phase.js: %v", err)
+	}
+	phaseJS, _ := json.Marshal(string(phaseSrc))
 	runNode(t, "overview state filter lifecycle", "var OVERVIEW = "+string(js)+";\n"+cardsDOM+`
 var frames=[], kept=[], storage={};
 var doc=new Doc(), root=doc.documentElement, win={matchMedia:function(){return {matches:true};},wsT:function(k){return k;}};
+win.requestAnimationFrame=function(fn){frames.push(fn);return frames.length;};
+win.cancelAnimationFrame=function(){};
 page={doc:doc}; doc.scrollingElement=root;
 doc.querySelector=function(s){return root.querySelector(s);};
 doc.getElementById=function(id){var found=null;(function walk(n){if(found||!n)return;if(n.attrs&&n.attrs.id===id){found=n;return;}(n.children||[]).forEach(walk);})(root);return found;};
@@ -151,6 +160,8 @@ var a=rows[0],b=rows[1],c=rows[2],d=rows[3],button=toolbar.firstChild;
 a.setAttribute("data-state-filtered","");
 var session={getItem:function(k){return storage[k]||null;},setItem:function(k,v){storage[k]=v;},removeItem:function(k){delete storage[k];}};
 new Function("document","window","sessionStorage","getComputedStyle","requestAnimationFrame","cancelAnimationFrame","innerHeight","innerWidth","setTimeout","clearTimeout",OVERVIEW)(doc,win,session,style,function(fn){frames.push(fn);return frames.length;},function(){},500,500,function(){return 1;},function(){});
+check("layout phase installs after overview load",typeof win.wsReadPhase,"undefined");
+new Function("window", "setTimeout", `+string(phaseJS)+`)(win,function(fn){frames.push(fn);return frames.length;});
 var api=win.WsOverview;
 function mount(){api.mount({board:board,toolbar:toolbar,rid:"fixture",place:function(){},keep:function(n,opt){kept.push([n.getAttribute("data-topic")||"toolbar",opt.offset]);}});}
 function drain(){while(frames.length)frames.shift()();}
@@ -158,10 +169,16 @@ function cards(){var l=doc.body.querySelector(".d-ov-list");return l?l.querySele
 function selected(){return cards().filter(function(n){return n.getAttribute("tabindex")==="0";}).map(function(n){return n.getAttribute("data-ov-topic");});}
 function state(){return [api.active(),root.hasAttribute("data-overview"),button.getAttribute("aria-pressed")];}
 mount();var applied=0;api.filter(function(){applied++;});check("off applies immediately",applied,1);
-api.toggle();check("entry topic is roved in overlay",selected(),["b"]);
+api.toggle();drain();check("entry topic is roved in overlay",selected(),["b"]);
+var geoReads=0, origRect=El.prototype.getBoundingClientRect;
+El.prototype.getBoundingClientRect=function(){geoReads++;return origRect.call(this);};
+var scrollEl=doc.body.querySelector(".d-ov-scroll"), framesBefore=frames.length;
+scrollEl.fire("scroll");
+check("scroll adapter schedules without synchronous geometry",[frames.length>framesBefore,geoReads],[true,0]);
+El.prototype.getBoundingClientRect=origRect;drain();
 button.focus();kept=[];
 api.filter(function(){b.setAttribute("data-state-filtered","");a.removeAttribute("data-state-filtered");button.focus();});
-check("filter keeps Overview and toolbar pressed",state(),[true,true,"true"]);
+drain();check("filter keeps Overview and toolbar pressed",state(),[true,true,"true"]);
 check("filtered roved item hands off at or below its old position",selected(),["c"]);
 check("new eligibility joins overlay roving set",cards()[0].getAttribute("tabindex"),"-1");
 check("filter does not steal control focus",doc.activeElement===button,true);
@@ -173,18 +190,76 @@ check("board rows never got tabindex mutated",rows.map(function(n){return n.getA
 storage["ws.dashboard.overview.fixture"]=JSON.stringify({on:true,key:{topic:"b"}});
 mount();drain();check("session restore follows centerline instead of hidden saved entry",selected(),["c"]);
 api.filter(function(){a.setAttribute("data-state-filtered","");c.setAttribute("data-state-filtered","");d.setAttribute("data-state-filtered","");});
-check("zero eligibility has no roving target",selected(),[]);
+drain();check("zero eligibility has no roving target",selected(),[]);
 api.exit(null);check("zero eligibility exits to toolbar with no board scroll",[doc.activeElement===button,kept],[true,[]]);
 rows.forEach(function(n){n.removeAttribute("data-state-filtered");});
-api.toggle();
+api.toggle();drain();
 // The last eligible card falls back upward when no card below it survives.
 cards().forEach(function(n){n.setAttribute("tabindex",n.getAttribute("data-ov-topic")==="d"?"0":"-1");});
 // Rove d via ArrowDown to end, then filter d away.
 var list=cards();
-api.filter(function(){/* keep d roved first */});
+api.filter(function(){/* keep d roved first */});drain();
 // Pick c directly: exits overlay, commits navigation, and focuses c.
 kept=[];
 api.pick(c);check("topic pick exits, commits jump, and focuses selection",[api.active(),doc.activeElement===c,kept[0][0]],[false,true,"c"]);
+process.stdout.write(bad.join("\n"));
+`)
+}
+
+// Pointer dwell must cancel when the pointer leaves the overlay list so a
+// pending preview timer cannot fire after hover left the cards.
+func TestOverviewHoverDwellCancel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	js := mustAsset(t, "overview.js")
+	var src strings.Builder
+	for _, name := range []string{"bindPreviewCancel", "overlayPointerMove"} {
+		f := regexp.MustCompile(`(?s)\n  function ` + name + `\([^\n]*\) \{.*?\n  \}\n`).FindString(js)
+		if f == "" {
+			t.Fatalf("missing %s", name)
+		}
+		src.WriteString(f)
+	}
+	for _, name := range []string{"clearPreviewTimer", "cancelHoverPreview", "unbindPreviewCancel"} {
+		f := regexp.MustCompile(`(?m)^  function ` + name + `\([^\n]*\) \{[^\n]*\}$`).FindString(js)
+		if f == "" {
+			t.Fatalf("missing %s", name)
+		}
+		src.WriteString(f + "\n")
+	}
+	runNode(t, "overview hover dwell cancel", `
+var bad=[];
+function check(name,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(name+": "+JSON.stringify(got));}
+var on=true, preview=null, previewLocked=false, previewHoverKey=null, previewTimer=0, previewLeaveCleanup=null, PREVIEW_DELAY=240;
+var timers={}, nextTimer=1, shown=[];
+function setTimeout(fn,ms){var id=nextTimer++;timers[id]={fn:fn,ms:ms};return id;}
+function clearTimeout(id){delete timers[id];}
+function canPreview(){return true;}
+function keyStr(k){return !k?"":k.card?"c:"+k.card:"t:"+k.topic;}
+function showPreview(card){shown.push(card.getAttribute("data-ov-key"));}
+function emitter(){return {listeners:{},addEventListener:function(t,fn){(this.listeners[t]=this.listeners[t]||[]).push(fn);},removeEventListener:function(t,fn){var l=this.listeners[t]||[],i=l.indexOf(fn);if(i>=0)l.splice(i,1);},fire:function(t){(this.listeners[t]||[]).slice().forEach(function(fn){fn();});}};}
+var list=emitter(), panel=emitter(), win=emitter();
+var card={attrs:{"data-ov-key":"t:a"},getAttribute:function(k){return this.attrs[k];},closest:function(sel){return sel===".d-ov-card"?this:null;}};
+list.contains=function(n){return n===card;};
+var overlay={list:list,panel:panel,cards:new Map([["t:a",card]])};
+var window=win;
+`+src.String()+`
+bindPreviewCancel();
+check("pointerleave bound on list",(list.listeners.pointerleave||[]).length,1);
+overlayPointerMove({target:card});
+check("hover arms a single dwell timer",[previewHoverKey,Object.keys(timers).length],["t:a",1]);
+list.fire("pointerleave");
+check("leaving list cancels dwell timer",[previewHoverKey,Object.keys(timers).length],[null,0]);
+Object.keys(timers).forEach(function(id){timers[id].fn();});
+check("cancelled dwell never previews",shown,[]);
+overlayPointerMove({target:card});
+check("hover rearms after leave",Object.keys(timers).length,1);
+Object.keys(timers).forEach(function(id){timers[id].fn();});
+check("dwell previews while pointer stays",shown,["t:a"]);
+unbindPreviewCancel();
+check("cleanup unbinds list pointerleave",(list.listeners.pointerleave||[]).length,0);
 process.stdout.write(bad.join("\n"));
 `)
 }

@@ -24,20 +24,100 @@ function advance(ms) {
   }
   now = end;
 }
-var all = [], writes = 0;
+var all = [], writes = 0, moList = [];
+function notifyMutation(rec) {
+  moList.forEach(function (m) {
+    if (!m.active || !m.opts) return;
+    var o = m.opts;
+    if (rec.type === 'childList' && !o.childList) return;
+    if (rec.type === 'attributes' && (!o.attributes || (o.attributeFilter && o.attributeFilter.indexOf(rec.attributeName) < 0))) return;
+    if (!o.subtree) { if (m.target !== rec.target) return; }
+    else if (!(m.target === rec.target || (m.target.contains && m.target.contains(rec.target)))) return;
+    m.records.push(rec);
+  });
+}
+function MO(cb) { this.cb = cb; this.records = []; this.target = null; this.opts = null; this.active = false; moList.push(this); }
+MO.prototype.observe = function (target, opt) { this.target = target; this.opts = opt; this.active = true; };
+MO.prototype.disconnect = function () { this.active = false; this.records = []; };
+MO.prototype.takeRecords = function () { var r = this.records; this.records = []; return r; };
+function deliverMutations() {
+  moList.slice().forEach(function (m) {
+    if (m.active && m.cb && m.records.length) { var r = m.takeRecords(); m.cb(r, m); }
+  });
+}
+function makeClassList(el) {
+  function words() { return el._className ? el._className.split(/\s+/).filter(Boolean) : []; }
+  return {
+    contains: function (c) { return words().indexOf(c) >= 0; },
+    add: function (c) { var l = words(); if (l.indexOf(c) < 0) { l.push(c); el.className = l.join(' '); } },
+    remove: function (c) { el.className = words().filter(function (x) { return x !== c; }).join(' '); },
+    toggle: function (c, force) { var has = this.contains(c), want = force === undefined ? !has : !!force; if (want && !has) this.add(c); else if (!want && has) this.remove(c); return want; }
+  };
+}
+function setConnected(n, v) { n.connected = v; (n.children || []).forEach(function (c) { setConnected(c, v); }); }
 function El(name) {
   all.push(this); this.name = name; this.id = name; this.children = []; this.parentElement = null; this.style = {};
+  this._className = ''; this.classList = makeClassList(this);
   this.oy = 'visible'; this.ty = 0; this.y = 0; this.top = 0; this.height = 40; this._scroll = 0;
   this.scrollHeight = 0; this.clientHeight = 0; this.clientWidth = 500; this.clientTop = 0; this.connected = true; this.on = {}; this.attrs = {};
 }
 Object.defineProperty(El.prototype, 'isConnected', { get: function () { return this.connected; } });
+Object.defineProperty(El.prototype, 'className', {
+  get: function () { return this._className; },
+  set: function (v) { var old = this._className; this._className = String(v); if (old !== this._className) notifyMutation({ type: 'attributes', target: this, attributeName: 'class', oldValue: old }); }
+});
 Object.defineProperty(El.prototype, 'scrollTop', { get: function () { return this._scroll; }, set: function (v) { writes++; this._scroll = v; } });
-El.prototype.add = function (n) { n.parentElement = this; this.children.push(n); return n; };
+El.prototype.insertBefore = function (n, ref) {
+  var old = n.parentElement, oldIndex = old ? old.children.indexOf(n) : -1;
+  if (old && oldIndex >= 0) old.children.splice(oldIndex, 1);
+  var idx = ref ? this.children.indexOf(ref) : this.children.length;
+  if (idx < 0) idx = this.children.length;
+  this.children.splice(idx, 0, n); n.parentElement = this;
+  setConnected(n, this.connected);
+  if (old && old !== this) notifyMutation({ type: 'childList', target: old, addedNodes: [], removedNodes: [n], previousSibling: null, nextSibling: null });
+  notifyMutation({ type: 'childList', target: this, addedNodes: [n], removedNodes: old === this ? [n] : [], previousSibling: this.children[idx - 1] || null, nextSibling: this.children[idx + 1] || null });
+  return n;
+};
+El.prototype.appendChild = function (n) { return this.insertBefore(n, null); };
+El.prototype.add = function (n) { return this.insertBefore(n, null); };
+El.prototype.removeChild = function (n) {
+  var i = this.children.indexOf(n);
+  if (i >= 0) this.children.splice(i, 1);
+  n.parentElement = null; setConnected(n, false);
+  notifyMutation({ type: 'childList', target: this, addedNodes: [], removedNodes: [n], previousSibling: null, nextSibling: null });
+  return n;
+};
 El.prototype.contains = function (n) { for (; n; n = n.parentElement) if (n === this) return true; return false; };
 El.prototype.closest = function (sel) { for (var n = this; n; n = n.parentElement) if (sel === '.topic' && n.isTopic || sel === '.entry-panel' && n.panel) return n; return null; };
-El.prototype.matches = function (sel) { return sel === '.doc-frame' && !!this.frame; };
+El.prototype.matches = function (sel) {
+  var self = this;
+  return String(sel).split(',').some(function (part) {
+    part = part.trim();
+    if (part === '.tophead') return !!(self.classList && self.classList.contains('tophead'));
+    if (part === '.bc-hd') return !!(self.classList && self.classList.contains('bc-hd'));
+    if (part === '.doc-frame') return !!self.frame;
+    if (part === '.entry-panel') return !!self.panel;
+    if (part === '.topic') return !!self.isTopic;
+    return false;
+  });
+};
 El.prototype.getAttribute = function (name) { return this.attrs[name] || null; };
-El.prototype.querySelectorAll = function (sel) { var root = this; return all.filter(function (n) { return root !== n && root.contains(n) && n.connected && (sel.includes('.tophead') ? n.sticky : sel === '.doc-frame[data-doc-key]' ? n.frame : n.candidate); }); };
+function fakeQueryMatch(n, sel) {
+  if (sel.indexOf('.tophead') >= 0) return n.matches(sel);
+  if (sel === '.doc-frame[data-doc-key]') return !!n.frame;
+  return !!n.candidate;
+}
+El.prototype.querySelectorAll = function (sel) {
+  var out = [];
+  function walk(node) {
+    (node.children || []).forEach(function (c) {
+      if (c.connected && fakeQueryMatch(c, sel)) out.push(c);
+      walk(c);
+    });
+  }
+  walk(this);
+  return out;
+};
 El.prototype.addEventListener = function (t, f) { (this.on[t] = this.on[t] || []).push(f); };
 El.prototype.removeEventListener = function (t, f) { var l = this.on[t] || [], i = l.indexOf(f); if (i >= 0) l.splice(i, 1); };
 El.prototype.fire = function (t, e) { (this.on[t] || []).slice().forEach(function (f) { f(e || {}); }); };
@@ -65,7 +145,7 @@ RO.prototype.disconnect = function () { this.off = true; };
 RO.prototype.fire = function () { if (!this.off) this.cb([]); };
 var win = {
   document: document, innerHeight: 800, performance: { now: function () { return now; } },
-  IntersectionObserver: IO, ResizeObserver: RO, setTimeout: setTimeout, clearTimeout: clearTimeout,
+  IntersectionObserver: IO, ResizeObserver: RO, MutationObserver: MO, setTimeout: setTimeout, clearTimeout: clearTimeout,
   requestAnimationFrame: function (fn) { return setTimeout(function () { fn(now); }, 16); }, cancelAnimationFrame: clearTimeout,
   getComputedStyle: function (el) { return { overflowY: el.oy, scrollPaddingTop: el.padding || '0', position: el.sticky ? 'sticky' : 'static', top: el.stick !== undefined ? el.stick + 'px' : '0', transform: el.ty ? 'matrix(1,0,0,1,0,' + el.ty + ')' : 'none' }; },
   addEventListener: function (t, f) { (winOn[t] = winOn[t] || []).push(f); },
@@ -124,9 +204,9 @@ check('owned native anchoring remains disabled', [bcol.style.overflowAnchor, bpi
 a.y = -39; b.y = 20; var h = k.keep(a); b.y += 60; a.y += 60; writes = 0; h.apply(); h.apply();
 check('gap selects next panel, one instant write', [bcol.scrollTop, writes, k.keeping(bcol)], [60,1,null]);
 // Sticky clearance picks the inner panel below the head, not the earlier sliver.
-bcol.scrollTop = 0; var head = topic(board, 'head', bcol, 0); head.candidate = false; head.sticky = true; head.height = 30;
+bcol.scrollTop = 0; var head = topic(board, 'head', bcol, 0); head.candidate = false; head.className = 'tophead'; head.sticky = true; head.height = 30;
 a.y = 0; a.height = 29; b.y = 30; h = k.keep(a); b.y += 80; h.apply();
-check('reading line below sticky head', bcol.scrollTop, 80); head.sticky = false;
+check('reading line below sticky head', bcol.scrollTop, 80); head.className = ''; head.sticky = false;
 // Each transaction captures afresh. Nested known mutations correct only at the outer boundary.
 bcol.scrollTop = 0; a.y = 10; a.height = 80; b.y = 120;
 h = k.keep(b); var nested = k.keep(a); a.y += 25; b.y += 25; writes = 0; nested.apply();
@@ -270,7 +350,7 @@ var lands=[];
 El.prototype.scrollTo=function(opt){lands.push(opt.top);this.scrollTop=opt.top;};
 var nav=body.add(new El('nav'));nav.oy='auto';nav.scrollHeight=4000;nav.clientHeight=700;nav.padding='50px';
 var navBoard=nav.add(new El('navBoard'));
-var head=topic(navBoard,'navHead',nav,500);head.candidate=false;head.sticky=true;head.stick=46;
+var head=topic(navBoard,'navHead',nav,500);head.candidate=false;head.className='tophead';head.sticky=true;head.stick=46;
 var target=topic(navBoard,'navTarget',nav,797);
 var k=viewKit(win), ends=[];
 function go(clearance){lands=[];ends=[];k.jump(target,{centerVisible:true,clearance:clearance,onEnd:function(r){ends.push(r);}});advance(2100);}
@@ -533,5 +613,155 @@ check('deeper sibling uses local suffix', snap.scroller(second) === a, true);
 b.add(branch);
 check('fresh snapshot follows moved branch', k.snapshot().scroller(second) === b, true);
 check('direct lookup follows moved branch', k.keep(second, {capture:false}).scroller === b, true);
+`)
+}
+
+// Sticky-head discovery is indexed once per document and maintained from
+// subtree and class mutations. Captures keep style, visibility and geometry
+// fresh, in document order, with scroller containment checked at capture.
+func TestViewKitStickyHeadIndexUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runViewKit(t, `
+var k = viewKit(win);
+var stickyScans = 0, originalDocQSA = document.querySelectorAll;
+document.querySelectorAll = function (sel) {
+  if (sel.indexOf('.tophead') >= 0) stickyScans++;
+  return originalDocQSA.call(document, sel);
+};
+function stickyHead(parent, name, sc, y, cls, height) {
+  var n = parent.add(new El(name));
+  n.sc = sc; n.y = y; n.className = cls; n.sticky = true; n.height = height; n.candidate = false;
+  return n;
+}
+function oldTop(scroller) {
+  var main = scroller === (document.scrollingElement || document.documentElement);
+  var r = main ? { top: 0, bottom: win.innerHeight || scroller.clientHeight } : scroller.getBoundingClientRect();
+  var top = Math.max(0, r.top + (main ? 0 : scroller.clientTop || 0));
+  var bottom = Math.min(win.innerHeight || scroller.clientHeight, main ? r.bottom : r.top + (scroller.clientTop || 0) + scroller.clientHeight);
+  var style = win.getComputedStyle(scroller);
+  top += parseFloat(style.scrollPaddingTop) || 0;
+  var heads = main ? originalDocQSA.call(document, '.tophead, .bc-hd') : scroller.querySelectorAll('.tophead, .bc-hd');
+  heads.filter(k.rendered).forEach(function (head) {
+    var hs = win.getComputedStyle(head), h = head.getBoundingClientRect();
+    if (hs.position === 'sticky' && h.height && h.top <= top + (parseFloat(hs.top) || 0) + 1 && h.bottom > top) top = Math.max(top, h.bottom);
+  });
+  return top;
+}
+function vp(scroller) { return k.keep(body, { scroller: scroller, capture: false }).viewport().top; }
+var h1 = stickyHead(board, 'h1', bcol, 0, 'tophead', 30);
+var h2 = stickyHead(board, 'h2', bcol, 30, 'bc-hd', 50);
+var probe = board.add(new El('probe')); probe.sc = bcol; probe.y = 10; probe.height = 20;
+check('initial document-order sticky top', vp(bcol), 130);
+check('first capture seeds once', stickyScans, 1);
+check('initial parity', vp(bcol), oldTop(bcol));
+for (var i = 0; i < 3; i++) { vp(bcol); k.keep(probe, { capture: false }).viewport(); }
+check('repeated captures do not rescan', stickyScans, 1);
+// Fresh style and geometry reads without membership churn.
+h2.y = 200; check('fresh geometry drops out-of-range head', vp(bcol), 80);
+h2.y = 30; h1.sticky = false; check('fresh style skips non-sticky head', vp(bcol), 50);
+h1.sticky = true; check('style restore', vp(bcol), 130);
+// Same-task reorder is seen through takeRecords and reads in document order.
+var reads = [], r1 = h1.getBoundingClientRect, r2 = h2.getBoundingClientRect;
+h1.getBoundingClientRect = function () { reads.push('h1'); return r1.call(h1); };
+h2.getBoundingClientRect = function () { reads.push('h2'); return r2.call(h2); };
+board.insertBefore(h2, h1);
+reads = [];
+check('same-task reorder reaches capture', vp(bcol), 80);
+check('reordered heads read in document order', reads, ['h2', 'h1']);
+check('reorder parity', vp(bcol), oldTop(bcol));
+board.insertBefore(h1, h2);
+check('same-task reorder back', vp(bcol), 130);
+reads = []; vp(bcol);
+check('restored read order', reads, ['h1', 'h2']);
+h1.getBoundingClientRect = r1; h2.getBoundingClientRect = r2;
+// Class changes enter and leave membership in the same task, and via callback.
+var h3 = board.add(new El('h3')); h3.sc = bcol; h3.y = 80; h3.height = 40; h3.sticky = true; h3.className = 'other'; h3.candidate = false;
+check('unmatched class is excluded', vp(bcol), 130);
+h3.classList.add('tophead');
+check('same-task class add reaches capture', vp(bcol), 170);
+check('class add parity', vp(bcol), oldTop(bcol));
+h3.className = 'other';
+check('same-task class remove reaches capture', vp(bcol), 130);
+h3.className = 'tophead'; deliverMutations();
+check('observer callback class add', vp(bcol), 170);
+h3.className = 'other'; deliverMutations();
+check('observer callback class remove', vp(bcol), 130);
+// Insertion, wrapper subtrees, removal and disconnected entries.
+var nest = body.add(new El('nest')); nest.oy = 'auto'; nest.scrollHeight = 2000; nest.clientHeight = 400; nest.top = 100;
+var nprobe = nest.add(new El('nprobe')); nprobe.sc = nest; nprobe.y = 10; nprobe.height = 20;
+check('empty nested scroller top', vp(nest), 100);
+check('empty nested parity', vp(nest), oldTop(nest));
+var h5 = stickyHead(nest, 'h5', nest, 0, 'bc-hd', 30);
+check('inserted nested head same task', vp(nest), 130);
+check('nested parity', vp(nest), oldTop(nest));
+var wrap2 = nest.add(new El('wrap2')); wrap2.sc = nest; wrap2.y = 30;
+var h6 = stickyHead(wrap2, 'h6', nest, 30, 'tophead', 20);
+check('inserted wrapper head same task', vp(nest), 150);
+check('wrapper parity', vp(nest), oldTop(nest));
+nest.removeChild(wrap2);
+check('removed subtree head same task', vp(nest), 130);
+check('removed subtree parity', vp(nest), oldTop(nest));
+nest.removeChild(h5);
+check('removed head same task', vp(nest), 100);
+nest.appendChild(h5);
+check('reinserted head returns', vp(nest), 130);
+h5.connected = false;
+check('disconnected entry purged at capture', vp(nest), 100);
+h5.connected = true;
+check('direct reconnect without insertion stays out', vp(nest), 100);
+nest.appendChild(h5);
+check('insertion restores purged head', vp(nest), 130);
+// Nested scroller containment checks at capture, including moves.
+var s1 = body.add(new El('s1')); s1.oy = 'auto'; s1.scrollHeight = 2000; s1.clientHeight = 400; s1.top = 100;
+var s2 = body.add(new El('s2')); s2.oy = 'auto'; s2.scrollHeight = 2000; s2.clientHeight = 400; s2.top = 200;
+var s1probe = s1.add(new El('s1probe')); s1probe.sc = s1; s1probe.y = 10; s1probe.height = 20;
+var s2probe = s2.add(new El('s2probe')); s2probe.sc = s2; s2probe.y = 10; s2probe.height = 20;
+var s1head = stickyHead(s1, 's1head', s1, 0, 'tophead', 200);
+check('nested scroller head included', vp(s1), 300);
+check('nested scroller excludes other scroller heads', vp(s2), 200);
+check('nested containment parity s2', vp(s2), oldTop(s2));
+s2.appendChild(s1head); s1head.sc = s2; s1head.y = 0;
+check('moved head leaves old scroller same task', vp(s1), 100);
+check('moved head enters new scroller same task', vp(s2), 400);
+check('moved containment parity', vp(s2), oldTop(s2));
+var m1 = stickyHead(plain, 'm1', html, 0, 'tophead', 30);
+check('main document includes document heads', vp(html), 30);
+check('main document parity', vp(html), oldTop(html));
+check('main inclusion does not scan again', stickyScans, 1);
+// Unrelated churn must not read style/geometry or rescan the document.
+var styleReads = 0, rectReads = 0;
+var origStyle = win.getComputedStyle, origRect = El.prototype.getBoundingClientRect;
+win.getComputedStyle = function (el) { styleReads++; return origStyle(el); };
+El.prototype.getBoundingClientRect = function () { rectReads++; return origRect.call(this); };
+var scansBeforeChurn = stickyScans;
+var other = board.add(new El('other')); other.sc = bcol; other.y = 10; other.className = 'noise';
+other.className = 'noise-2'; other.classList.add('noise-3'); other.classList.remove('noise-3');
+var otherWrap = board.add(new El('otherWrap'));
+var otherLeaf = otherWrap.add(new El('otherLeaf'));
+otherLeaf.className = 'noise-4';
+board.removeChild(otherWrap);
+board.insertBefore(other, h1);
+deliverMutations();
+check('unrelated churn does not read style or geometry', [styleReads, rectReads], [0, 0]);
+check('unrelated churn does not rescan document', stickyScans, scansBeforeChurn);
+win.getComputedStyle = origStyle; El.prototype.getBoundingClientRect = origRect;
+check('unrelated churn keeps parity', vp(bcol), oldTop(bcol));
+// One seed per document across viewKit instances; disposal releases it.
+function stickyObservers() { return moList.filter(function (m) { return m.opts && m.opts.childList && m.opts.attributeFilter && m.opts.attributeFilter.indexOf('class') >= 0; }); }
+var obs = stickyObservers();
+check('one sticky observer for document', obs.length, 1);
+var shared = viewKit(win);
+var shareSc = body.add(new El('shareSc')); shareSc.oy = 'auto'; shareSc.scrollHeight = 1000; shareSc.clientHeight = 200; shareSc.top = 60;
+check('second viewKit reuses document seed', [shared.keep(body, { scroller: shareSc, capture: false }).viewport().top, stickyScans, stickyObservers().length], [60, 1, 1]);
+shared.dispose();
+check('disposing one viewKit keeps shared index alive', [obs[0].active, stickyScans], [true, 1]);
+var stickyKey = typeof Symbol === 'function' ? Symbol.for('ws.viewKit.stickyHeads') : '__wsViewKitStickyHeads';
+k.dispose();
+check('disposal disconnects sticky observer and drops index', [obs[0].active, document[stickyKey]], [false, undefined]);
+var beforeReuse = stickyScans;
+check('reuse after disposal seeds once', [vp(bcol), stickyScans], [oldTop(bcol), beforeReuse + 1]);
 `)
 }

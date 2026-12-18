@@ -68,13 +68,16 @@ func migrationTargets(view RailView, sourceRoot string) []migrationTarget {
 func admitsMigrationTarget(targets []migrationTarget, root string) bool {
 	for _, target := range targets {
 		if !target.Repo {
-			if !target.Current && target.Workspace == root {
+			if target.Workspace == root {
 				return true
 			}
 			continue
 		}
+		if target.Worktrees == nil {
+			continue
+		}
 		for _, wt := range *target.Worktrees {
-			if !wt.Current && wt.Path == root {
+			if wt.Path == root {
 				return true
 			}
 		}
@@ -119,10 +122,13 @@ func (d *Daemon) handleSessionMigrationPreview(w http.ResponseWriter, r *http.Re
 		writeMigrationError(w, lang, err)
 		return
 	}
+	migrationReadinessJob(d.sessionMigrationViews(), body.ReplyID, &ready)
+	targets := migrationTargets(d.railView(d.pagesIn(lang)), ready.SourceRoot)
 	writeJSON(w, http.StatusOK, struct {
 		SessionMigrationReadiness
-		Targets []migrationTarget `json:"targets"`
-	}{ready, migrationTargets(d.railView(d.pagesIn(lang)), ready.SourceRoot)})
+		Targets      []migrationTarget `json:"targets"`
+		CurrentClone bool              `json:"current_clone"`
+	}{ready, targets, currentRootAdmitted(targets, ready.SourceRoot)})
 }
 
 func (d *Daemon) handleSessionMigration(w http.ResponseWriter, r *http.Request) {
@@ -148,29 +154,44 @@ func (d *Daemon) handleSessionMigration(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	root := filepath.Clean(body.TargetRoot)
-	admitted := filepath.IsAbs(root) && admitsMigrationTarget(migrationTargets(d.railView(d.pagesIn(lang)), sourceRoot), root)
+	targets := migrationTargets(d.railView(d.pagesIn(lang)), sourceRoot)
+	admitted := filepath.IsAbs(root) && admitsMigrationTarget(targets, root)
+	if body.Mode == MigrationMove && sourceRoot != "" && samePath(root, sourceRoot) {
+		admitted = false
+	}
 	if admitted && sourceRoot == "" {
 		ready, err := d.sessionMigration.SessionMigrationReadiness(ctx, body.ReplyID)
 		if err != nil {
 			writeMigrationError(w, lang, err)
 			return
 		}
-		admitted = !samePath(root, ready.SourceRoot)
+		sourceRoot = ready.SourceRoot
+		if body.Mode == MigrationMove && samePath(root, sourceRoot) {
+			admitted = false
+		} else {
+			admitted = admitsMigrationTarget(migrationTargets(d.railView(d.pagesIn(lang)), sourceRoot), root)
+		}
 	}
 	if !admitted {
 		http.Error(w, wsi18n.T(lang, "rail.mig.unknown_target"), http.StatusBadRequest)
 		return
 	}
-	result, err := d.sessionMigration.ExecuteSessionMigration(ctx, SessionMigrationRequest{
-		SourceReplyID: body.ReplyID, Mode: body.Mode, TargetRoot: root,
-	})
+	req := SessionMigrationRequest{SourceReplyID: body.ReplyID, Mode: body.Mode, TargetRoot: root}
+	var result SessionMigrationResult
+	var err error
+	if jobs := d.sessionMigrationJobs(); jobs != nil {
+		result, err = jobs.AdmitSessionMigration(ctx, req)
+	} else {
+		result, err = d.sessionMigration.ExecuteSessionMigration(ctx, req)
+	}
 	if err != nil {
 		writeMigrationError(w, lang, err)
 		return
 	}
 
 	// The runner publishes the individual session changes. Wake the shared
-	// rail after both sides of a move have settled.
+	// rail after admission/settlement and advance the rail stamp generation.
+	d.migrationGen.Add(1)
 	d.broker.wake(railListRepoKey)
 	writeJSON(w, http.StatusOK, struct {
 		ReplyID       string               `json:"reply_id"`
@@ -178,7 +199,9 @@ func (d *Daemon) handleSessionMigration(w http.ResponseWriter, r *http.Request) 
 		Root          string               `json:"root"`
 		SourceRetired bool                 `json:"source_retired"`
 		URL           string               `json:"url"`
-	}{result.ReplyID, result.Mode, result.Root, result.SourceRetired, "/s/" + result.ReplyID})
+		JobID         string               `json:"job_id,omitempty"`
+		Status        string               `json:"status,omitempty"`
+	}{result.ReplyID, result.Mode, result.Root, result.SourceRetired, "/s/" + result.ReplyID, result.JobID, result.Status})
 }
 
 func writeMigrationError(w http.ResponseWriter, lang string, err error) {

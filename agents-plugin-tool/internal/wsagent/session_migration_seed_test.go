@@ -58,6 +58,47 @@ func TestMigrationCheckpointReusesUnconsumedPendingCompaction(t *testing.T) {
 	}
 }
 
+func TestMigrationCheckpointZeroDeltaNoPoolCall(t *testing.T) {
+	t.Parallel()
+	h, _ := newCarryoverWSFixture(t, "")
+	pool := newControlledSummaryPool()
+	defer closeSummaryPoolOnce(pool)()
+	installPooledSummary(t, h.runner, pool)
+	id := h.lead(BackendClaude, LeadOptions{}).ID
+	c := h.runner.resident(id)
+	if c == nil {
+		t.Fatal("missing fresh lead conversation")
+	}
+	beforeRec := c.record()
+	ringBefore := c.readRingRecords()
+	frozen, _, err := c.freezeMigration(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("freezeMigration: %v", err)
+	}
+	if frozen.HasDelta {
+		t.Fatalf("fresh lead snapshot has delta: ring=%d audit=%+v", len(frozen.Ring), frozen.Audit)
+	}
+	if !frozen.Route.Enabled {
+		t.Fatalf("fresh lead route disabled: %+v", frozen.Route)
+	}
+	got, fallback, err := h.runner.foldMigration(context.Background(), frozen, false)
+	if err != nil || fallback || !strings.Contains(got, "<compaction-checkpoint") {
+		t.Fatalf("zero delta fold = %q fallback=%v err=%v", got, fallback, err)
+	}
+	select {
+	case req := <-pool.called:
+		t.Fatalf("zero delta migration called pool: %+v", req)
+	default:
+	}
+	afterRec := c.record()
+	if afterRec.HolderID != beforeRec.HolderID || afterRec.SessionID != beforeRec.SessionID || afterRec.PendingCompaction != nil {
+		t.Fatalf("source mutated by zero delta checkpoint: before=%+v after=%+v", beforeRec, afterRec)
+	}
+	if len(c.readRingRecords()) != len(ringBefore) {
+		t.Fatal("zero delta checkpoint mutated source ring")
+	}
+}
+
 func TestMigrationCheckpointMechanicalBuildLeavesSourceUntouched(t *testing.T) {
 	t.Parallel()
 	h, store := newCarryoverWSFixture(t, "")
@@ -213,8 +254,9 @@ func TestCreateMigratedLeadOptionsFirstTurnAndNoticeLifecycle(t *testing.T) {
 		dstRec.WhiteboardOnly != srcRec.WhiteboardOnly {
 		t.Fatalf("copied options mismatch:\nsrc=%+v\ndst=%+v", srcRec, dstRec)
 	}
-	if dstSt.Label != "Migrated Workspace Lead" {
-		t.Fatalf("dst label = %q, want %q", dstSt.Label, "Migrated Workspace Lead")
+	// The source still owns its label until Move retires it in step 6.
+	if want := "Migrated Workspace Lead 2"; dstSt.Label != want {
+		t.Fatalf("dst label = %q, want %q", dstSt.Label, want)
 	}
 
 	// Permission selection copied from source.

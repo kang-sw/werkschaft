@@ -340,13 +340,67 @@ func (r reviewReceiptReasons) diagnostics() []string {
 	return diags
 }
 
+func parseReviewReceiptCreatedAt(raw string) (time.Time, bool) {
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
+}
+
+// reviewReceiptCreatedAtCompare orders timestamps newest-first by parsed time;
+// a valid timestamp beats an empty or unparseable one, and two unparseable
+// values fall back to higher lexical order.
+func reviewReceiptCreatedAtCompare(a, b string) int {
+	ta, oka := parseReviewReceiptCreatedAt(a)
+	tb, okb := parseReviewReceiptCreatedAt(b)
+	switch {
+	case oka && okb:
+		if ta.After(tb) {
+			return 1
+		}
+		if ta.Before(tb) {
+			return -1
+		}
+		return 0
+	case oka:
+		return 1
+	case okb:
+		return -1
+	default:
+		return strings.Compare(a, b)
+	}
+}
+
+// reviewReceiptBetter reports whether candidate outranks current for selection:
+// exact current HEAD beats a strict ancestor, then newer CreatedAt, then
+// lowercased ReviewedHead ASC and ReviewerReplyID ASC as deterministic ties.
+func reviewReceiptBetter(candidate, current wsdostate.ReviewReceipt, trimmedHead string) bool {
+	candidateExact := strings.EqualFold(strings.TrimSpace(candidate.ReviewedHead), trimmedHead)
+	currentExact := strings.EqualFold(strings.TrimSpace(current.ReviewedHead), trimmedHead)
+	if candidateExact != currentExact {
+		return candidateExact
+	}
+	if cmp := reviewReceiptCreatedAtCompare(candidate.CreatedAt, current.CreatedAt); cmp != 0 {
+		return cmp > 0
+	}
+	candidateHead := strings.ToLower(candidate.ReviewedHead)
+	currentHead := strings.ToLower(current.ReviewedHead)
+	if candidateHead != currentHead {
+		return candidateHead < currentHead
+	}
+	return candidate.ReviewerReplyID < current.ReviewerReplyID
+}
+
 func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner, root, head string, rows []wsdostate.ReviewReceipt, closingIDs, implementerIDs map[string]struct{}) (*wsdostate.ReviewReceipt, []string) {
 	if len(rows) == 0 {
 		return nil, []string{"no review receipt exists for this ticket and branch in the clone-local project store"}
 	}
+	trimmedHead := strings.TrimSpace(head)
 	var reasons reviewReceiptReasons
-	lastHead := ""
-	lastAncestor := false
+	ancestorCache := map[string]bool{}
+	var best wsdostate.ReviewReceipt
+	found := false
 	for i := range rows {
 		row := rows[i]
 		reviewerIDs := s.reviewIdentityIDsForReplyID(row.ReviewerReplyID)
@@ -375,18 +429,23 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 			continue
 		}
 		reviewedHead := strings.ToLower(row.ReviewedHead)
-		ancestor := lastAncestor
-		if reviewedHead != lastHead {
+		ancestor, cached := ancestorCache[reviewedHead]
+		if !cached {
 			ok, err := reviewCommitIsAncestor(ctx, runner, root, reviewedHead, head)
 			ancestor = err == nil && ok
-			lastHead = reviewedHead
-			lastAncestor = ancestor
+			ancestorCache[reviewedHead] = ancestor
 		}
 		if !ancestor {
 			reasons.stale = true
 			continue
 		}
-		return &row, nil
+		if !found || reviewReceiptBetter(row, best, trimmedHead) {
+			best = row
+			found = true
+		}
+	}
+	if found {
+		return &best, nil
 	}
 	return nil, reasons.diagnostics()
 }

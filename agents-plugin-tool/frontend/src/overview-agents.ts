@@ -1,5 +1,6 @@
 import { parseAgentUsage, usageLineElement } from "./lib/agent-usage-line.ts";
 import { holdConfirm, type HoldController } from "./lib/hold-confirm.ts";
+import { layoutSchedulerFor, type LayoutScheduler } from "./lib/layout-scheduler.ts";
 import type { AgentUsage } from "./lib/agent-usage-line.ts";
 export interface OverviewAgentsResponse {
   owner: string;
@@ -215,6 +216,14 @@ export function parseOverviewAgentsPayload(raw: unknown): OverviewAgentsResponse
 
 interface OverlayRow { row: HTMLElement; gutter: HTMLElement; card: HTMLElement; topic: string | null }
 interface Overlay { panel: HTMLElement; scroll: HTMLElement; list: HTMLElement; rows: Map<string, OverlayRow> }
+interface FitEntry {
+  strip: HTMLElement; summary: HTMLElement; more: HTMLElement;
+  chips: HTMLElement[]; chipClones: HTMLElement[]; moreClone: HTMLElement;
+}
+interface FitPlan {
+  entry: FitEntry; containerWidth: number; summaryWidth: number;
+  fit: { visibleCount: number; overflowCount: number };
+}
 export interface ControllerOptions {
   rid: string; getOverlay(): Overlay | null; isActive(): boolean;
   openSession(replyId: string): void; jumpToTopic(topic: string): void; canControl(): boolean;
@@ -269,6 +278,9 @@ function contextRing(pct: number): HTMLElement {
 const WARM_FAST_DELAYS_MS = [60, 150, 350, 800, 1500];
 const WARM_SLOW_DELAY_MS = 2000;
 const WARM_MAX_POLLS = 20;
+const FIT_OWNER = "overview-agents";
+const FIT_KEY = "fit";
+const POPOVER_KEY = "popover-position";
 
 function nextWarmDelayMs(attempt: number): number | null {
   if (attempt < 0 || attempt >= WARM_MAX_POLLS) return null;
@@ -282,7 +294,9 @@ export function createController(options: ControllerOptions) {
   let request: AbortController | null = null, generation = 0, etag = "", lastFetch = 0;
   let fetchTimer: ReturnType<typeof setTimeout> | undefined, ticker: ReturnType<typeof setInterval> | undefined;
   let warmTargetId = "", warmAttempt = 0, warmRequested = false, warmTimer: ReturnType<typeof setTimeout> | undefined;
-  let resize: ResizeObserver | null = null, fitFrame = 0, observed: HTMLElement | null = null;
+  let resize: ResizeObserver | null = null, observed: HTMLElement | null = null;
+  let fitGen = 0, popoverGen = 0;
+  let fitMeasure: { gen: number; host: HTMLElement; entries: FitEntry[] } | null = null;
   const signatures = new WeakMap<HTMLElement, string>();
   let pop: HTMLElement | null = null, opener: HTMLElement | null = null;
   let interruptHold: HoldController | undefined;
@@ -487,48 +501,115 @@ export function createController(options: ControllerOptions) {
     syncExpanded(); renderPopover(); scheduleFit();
   }
 
-  function fitRows() {
-    fitFrame = 0;
-    const overlay = options.getOverlay(); if (!entered || !overlay || mode !== "side") return;
-    const plans = Array.from(overlay.list.querySelectorAll<HTMLElement>(".d-ov-ended-strip")).map(strip => {
-      const summary = strip.querySelector<HTMLElement>(".d-ov-ended-summary")!;
-      const chips = Array.from(strip.querySelectorAll<HTMLElement>(".d-ov-echip"));
-      const more = strip.querySelector<HTMLElement>(".d-ov-echip-more")!;
-      // Measure the static label, never the hover expansion. Hidden chips keep
-      // their label in the DOM, so scroll and hover never trigger a fit pass.
-      return { strip, summary, chips, more, width: strip.getBoundingClientRect().width,
-        summaryWidth: Math.min(strip.getBoundingClientRect().width, summary.scrollWidth) };
-    });
-    // A single measurement pass with hidden pills exposed off-layout avoids
-    // per-pill write/read flushes and gives exact localized label widths.
-    for (const plan of plans) {
-      plan.more.parentElement!.hidden = false; plan.more.hidden = false;
-      plan.more.textContent = t("js.overview.agents.ended_more", plan.chips.length);
-      for (const chip of plan.chips) { chip.hidden = false; chip.classList.add("d-ov-measure"); }
-    }
-    const fits = plans.map(plan => ({
-      ...plan,
-      fit: fitEndedRow({ containerWidth: plan.width, summaryWidth: plan.summaryWidth,
-        pillWidths: plan.chips.map(chip => chip.getBoundingClientRect().width),
-        moreWidth: plan.more.getBoundingClientRect().width, gap: 4, trayPad: 10 }),
-    }));
-    for (const plan of fits) {
-      const focusedChip = plan.chips.find(chip => chip === document.activeElement);
-      const focusedMore = plan.more === document.activeElement;
-      plan.chips.forEach((chip, index) => { chip.classList.remove("d-ov-measure"); chip.hidden = index >= plan.fit.visibleCount; });
-      plan.more.textContent = t("js.overview.agents.ended_more", plan.fit.overflowCount);
-      // On ultra-tight gutters the summary alone still opens the complete list.
-      plan.more.hidden = !plan.fit.overflowCount || plan.width < plan.summaryWidth + 48;
-      plan.more.parentElement!.hidden = plan.fit.visibleCount === 0 && plan.more.hidden;
-      if ((focusedChip && (focusedChip.hidden || plan.more.parentElement!.hidden)) ||
-          (focusedMore && (plan.more.hidden || plan.more.parentElement!.hidden))) {
-        (plan.more.hidden || plan.more.parentElement!.hidden ? plan.summary : plan.more).focus({ preventScroll: true });
-      }
-    }
-    positionPopover();
+  function fitScheduler() {
+    return layoutSchedulerFor(window);
+  }
+  function removeFitMeasurement() {
+    if (!fitMeasure) return;
+    const host = fitMeasure.host;
+    fitMeasure = null;
+    if (host.parentNode) host.remove();
+  }
+  function cancelFit() {
+    fitGen++; popoverGen++;
+    const sched = fitScheduler();
+    if (sched) sched.cancelOwner(FIT_OWNER);
+    removeFitMeasurement();
   }
   function scheduleFit() {
-    if (entered && !fitFrame && !document.hidden) fitFrame = requestAnimationFrame(fitRows);
+    if (!entered || document.hidden || mode !== "side") return;
+    const sched = fitScheduler();
+    if (!sched) return;
+    const gen = ++fitGen;
+    sched.writePhase(() => fitPrepare(sched, gen), { owner: FIT_OWNER, key: FIT_KEY });
+  }
+  function fitPrepare(sched: LayoutScheduler, gen: number) {
+    if (gen !== fitGen || !entered || document.hidden || mode !== "side") return;
+    const overlay = options.getOverlay();
+    removeFitMeasurement();
+    if (!overlay) return;
+    const strips = Array.from(overlay.list.querySelectorAll<HTMLElement>(".d-ov-ended-strip"));
+    if (!strips.length) return;
+    // A hidden off-layout mirror measures static label widths without touching
+    // the visible strip or painting an intermediate state.
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    host.style.position = "absolute";
+    host.style.left = "-10000px";
+    host.style.top = "-10000px";
+    host.style.visibility = "hidden";
+    host.style.pointerEvents = "none";
+    host.style.display = "flex";
+    host.style.gap = "4px";
+    host.style.width = "max-content";
+    overlay.panel.append(host);
+    const entries: FitEntry[] = [];
+    for (const strip of strips) {
+      const summary = strip.querySelector<HTMLElement>(".d-ov-ended-summary");
+      const more = strip.querySelector<HTMLElement>(".d-ov-echip-more");
+      if (!summary || !more) continue;
+      const chips = Array.from(strip.querySelectorAll<HTMLElement>(".d-ov-echip"));
+      const chipClones = chips.map(chip => {
+        const clone = chip.cloneNode(true) as HTMLElement;
+        clone.hidden = false;
+        clone.removeAttribute("hidden");
+        clone.setAttribute("aria-expanded", "false");
+        clone.classList.remove("d-ov-measure");
+        host.append(clone);
+        return clone;
+      });
+      const moreClone = more.cloneNode(true) as HTMLElement;
+      moreClone.hidden = false;
+      moreClone.removeAttribute("hidden");
+      moreClone.textContent = t("js.overview.agents.ended_more", chips.length);
+      host.append(moreClone);
+      entries.push({ strip, summary, more, chips, chipClones, moreClone });
+    }
+    if (!entries.length) { host.remove(); return; }
+    fitMeasure = { gen, host, entries };
+    sched.readPhase(() => fitRead(sched, gen), { owner: FIT_OWNER, key: FIT_KEY });
+  }
+  function fitRead(sched: LayoutScheduler, gen: number) {
+    const measure = fitMeasure;
+    if (gen !== fitGen || !measure || measure.gen !== gen || !entered || document.hidden || mode !== "side") return;
+    const overlay = options.getOverlay();
+    if (!overlay) return;
+    const plans: FitPlan[] = [];
+    for (const entry of measure.entries) {
+      if (!entry.strip.isConnected || !overlay.list.contains(entry.strip)) continue;
+      if (!entry.summary.isConnected || !entry.more.isConnected || !entry.chips.every(chip => chip.isConnected && entry.strip.contains(chip))) continue;
+      const containerWidth = entry.strip.getBoundingClientRect().width;
+      const summaryWidth = Math.min(containerWidth, entry.summary.scrollWidth);
+      const pillWidths = entry.chipClones.map(chip => chip.getBoundingClientRect().width);
+      const moreWidth = entry.moreClone.getBoundingClientRect().width;
+      plans.push({ entry, containerWidth, summaryWidth,
+        fit: fitEndedRow({ containerWidth, summaryWidth, pillWidths, moreWidth, gap: 4, trayPad: 10 }) });
+    }
+    sched.writePhase(() => fitApply(sched, gen, plans, measure), { owner: FIT_OWNER, key: FIT_KEY });
+  }
+  function fitApply(sched: LayoutScheduler, gen: number, plans: FitPlan[], measure: { gen: number; host: HTMLElement; entries: FitEntry[] }) {
+    if (fitMeasure === measure) removeFitMeasurement();
+    else if (measure.host.parentNode) measure.host.remove();
+    if (gen !== fitGen || !entered || document.hidden || mode !== "side") return;
+    const overlay = options.getOverlay();
+    if (!overlay) return;
+    for (const plan of plans) {
+      const entry = plan.entry;
+      if (!entry.strip.isConnected || !overlay.list.contains(entry.strip)) continue;
+      const focusedChip = entry.chips.find(chip => chip === document.activeElement);
+      const focusedMore = entry.more === document.activeElement;
+      entry.chips.forEach((chip, index) => { chip.classList.remove("d-ov-measure"); chip.hidden = index >= plan.fit.visibleCount; });
+      entry.more.textContent = t("js.overview.agents.ended_more", plan.fit.overflowCount);
+      // On ultra-tight gutters the summary alone still opens the complete list.
+      entry.more.hidden = !plan.fit.overflowCount || plan.containerWidth < plan.summaryWidth + 48;
+      const tray = entry.more.parentElement;
+      if (tray) tray.hidden = plan.fit.visibleCount === 0 && entry.more.hidden;
+      if ((focusedChip && (focusedChip.hidden || (tray ? tray.hidden : false))) ||
+          (focusedMore && (entry.more.hidden || (tray ? tray.hidden : false)))) {
+        (entry.more.hidden || (tray ? tray.hidden : false) ? entry.summary : entry.more).focus({ preventScroll: true });
+      }
+    }
+    if (pop) schedulePopoverPosition(sched);
   }
   function tick() {
     if (!entered || !options.isActive() || document.hidden) return;
@@ -566,14 +647,50 @@ export function createController(options: ControllerOptions) {
     if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null; return true;
   }
-  function positionPopover() {
-    if (!pop) return;
-    if (!opener?.isConnected) { closePopover(false); return; }
-    const ar = opener.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+  function readPopoverPosition(anchor: HTMLElement, target: HTMLElement) {
+    const ar = anchor.getBoundingClientRect(), pr = target.getBoundingClientRect();
     const width = window.innerWidth, height = window.innerHeight;
     const left = ar.right + 10 + pr.width <= width - 12 ? ar.right + 10 : ar.left - pr.width - 10;
-    pop.style.left = Math.round(Math.max(12, Math.min(left, width - pr.width - 12))) + "px";
-    pop.style.top = Math.round(Math.max(12, Math.min(ar.top - 6, height - pr.height - 12))) + "px";
+    return {
+      left: Math.round(Math.max(12, Math.min(left, width - pr.width - 12))),
+      top: Math.round(Math.max(12, Math.min(ar.top - 6, height - pr.height - 12))),
+    };
+  }
+  function applyPopoverPosition(target: HTMLElement, position: { left: number; top: number }) {
+    target.style.left = position.left + "px";
+    target.style.top = position.top + "px";
+  }
+  function schedulePopoverPosition(sched: LayoutScheduler) {
+    if (!pop) return;
+    const gen = ++popoverGen;
+    sched.readPhase(() => {
+      if (gen !== popoverGen || !entered || !pop) return;
+      const target = pop;
+      if (!opener?.isConnected) {
+        sched.writePhase(() => {
+          if (gen !== popoverGen || !entered || pop !== target) return;
+          closePopover(false);
+        }, { owner: FIT_OWNER, key: POPOVER_KEY });
+        return;
+      }
+      const position = readPopoverPosition(opener, target);
+      sched.writePhase(() => {
+        if (gen !== popoverGen || !entered || pop !== target) return;
+        applyPopoverPosition(target, position);
+      }, { owner: FIT_OWNER, key: POPOVER_KEY });
+    }, { owner: FIT_OWNER, key: POPOVER_KEY });
+  }
+  function onWindowScroll() {
+    if (!pop) return;
+    const sched = fitScheduler();
+    if (sched) schedulePopoverPosition(sched);
+  }
+  function positionPopover() {
+    if (!pop) return;
+    const sched = fitScheduler();
+    if (sched && sched.phase() === "write") { schedulePopoverPosition(sched); return; }
+    if (!opener?.isConnected) { closePopover(false); return; }
+    applyPopoverPosition(pop, readPopoverPosition(opener, pop));
   }
   function section(host: HTMLElement, title: string, text?: string): HTMLElement {
     const box = el("section", "d-ov-pop-section"); box.append(el("h3", "d-ov-pop-heading", title));
@@ -790,6 +907,7 @@ export function createController(options: ControllerOptions) {
     if (document.hidden) {
       request?.abort(); request = null; generation++; pendingRefresh = false; urgentRefresh = false;
       if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined; clearWarmTimer();
+      cancelFit();
     } else {
       if (selectedColdId() && warmAttempt < WARM_MAX_POLLS) {
         if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = undefined; }
@@ -807,7 +925,7 @@ export function createController(options: ControllerOptions) {
     document.addEventListener("click", outside);
     document.addEventListener("keydown", popKey);
     window.addEventListener("resize", positionPopover);
-    window.addEventListener("scroll", positionPopover, true);
+    window.addEventListener("scroll", onWindowScroll, true);
     observed = options.getOverlay()?.list || null;
     if (typeof ResizeObserver !== "undefined" && observed) {
       resize = new ResizeObserver(scheduleFit); resize.observe(observed);
@@ -819,18 +937,19 @@ export function createController(options: ControllerOptions) {
     if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined;
     resetWarmState();
     if (ticker) clearInterval(ticker); ticker = undefined;
-    if (fitFrame) cancelAnimationFrame(fitFrame); fitFrame = 0;
+    cancelFit();
     resize?.disconnect(); resize = null; observed = null;
     document.removeEventListener("visibilitychange", visibility);
     document.removeEventListener("ws:subagent-closed", notifyChanged);
     document.removeEventListener("click", outside); document.removeEventListener("keydown", popKey);
-    window.removeEventListener("resize", positionPopover); window.removeEventListener("scroll", positionPopover, true);
+    window.removeEventListener("resize", positionPopover); window.removeEventListener("scroll", onWindowScroll, true);
     closePopover(false); itemsByID.clear();
   }
   return {
     enter, refreshRows, notifyChanged,
     onLayoutMode(next: "side" | "inline", width: number) {
       const changed = mode !== next; const resized = gutterWidth !== width;
+      if (changed || resized) cancelFit();
       mode = next; gutterWidth = width;
       if (changed) refreshRows(); else if (resized) scheduleFit();
     },

@@ -503,6 +503,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 // shell frames it (framedRequest).
 func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, replyID string) {
 	lang, pref := requestLang(r)
+	if notice, ok := d.migrationPageState(replyID); ok {
+		d.serveMigrationStatePage(w, r, replyID, lang, notice)
+		return
+	}
 	if framedRequest(r) {
 		d.serveFramedPage(w, r, replyID, lang)
 		return
@@ -534,6 +538,10 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 // (?frame=1): framedPage's read, windowed per request on a clone, so the
 // shared render and its hashes stay canonical, whatever ?anchor= names.
 func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID, lang string) {
+	if notice, ok := d.migrationPageState(replyID); ok {
+		d.serveMigrationStatePage(w, r, replyID, lang, notice)
+		return
+	}
 	snap := wsdevassets.Current()
 	page, pr, status := d.framedPageFor(snap, r, replyID)
 	switch status {

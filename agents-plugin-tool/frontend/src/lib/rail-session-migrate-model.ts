@@ -35,12 +35,17 @@ export interface MigrationPreview {
   replyID: string;
   root: string;
   label: string;
+  jobID: string;
+  status: string;
+  preparing: boolean;
   eligible: boolean;
   ineligible: string;
   cloneReady: boolean;
   cloneBlockers: MigrationBlocker[];
   moveReady: boolean;
   moveBlockers: MigrationBlocker[];
+  // True when the source root is an admitted target Clone may select.
+  currentClone: boolean;
   targets: MigrationTarget[];
 }
 
@@ -50,6 +55,10 @@ export interface MigrationResult {
   root: string;
   sourceRetired: boolean;
   url: string;
+  jobID: string;
+  status: string;
+  // True when the route admitted an async job instead of completing inline.
+  preparing: boolean;
 }
 
 export interface MigrationRefusal {
@@ -121,6 +130,7 @@ export const MIGRATION_REASON_KEYS: Readonly<Record<string, string>> = {
   exec_unbound: "js.rail.mig.exec_unbound",
   worktree: "js.rail.mig.worktree",
   no_target: "js.rail.mig.no_target",
+  same_root: "js.rail.mig.same_root",
 };
 
 export function migrationReasonKey(code: string): string {
@@ -198,6 +208,14 @@ function parseTarget(v: unknown): MigrationTarget | null {
   };
 }
 
+function activeMigrationStatus(status: string): boolean {
+  return status === "preparing" || status === "summarizing" || status === "publishing";
+}
+
+function preparingState(jobID: string, status: string): boolean {
+  return activeMigrationStatus(status) || (jobID !== "" && status === "");
+}
+
 // parsePreview reads the preview route's 200 body; null when it is not one.
 export function parsePreview(v: unknown): MigrationPreview | null {
   const p = obj(v);
@@ -210,16 +228,22 @@ export function parsePreview(v: unknown): MigrationPreview | null {
     }
   }
   const eligible = bool(p.eligible);
+  const jobID = str(p.job_id);
+  const status = str(p.status);
   return {
     replyID: str(p.reply_id),
     root: str(p.root),
     label: str(p.label),
+    jobID,
+    status,
+    preparing: preparingState(jobID, status),
     eligible,
     ineligible: str(p.ineligible),
     cloneReady: eligible && bool(p.clone_ready),
     cloneBlockers: parseBlockers(p.clone_blockers),
     moveReady: eligible && bool(p.move_ready),
     moveBlockers: parseBlockers(p.move_blockers),
+    currentClone: bool(p.current_clone),
     targets,
   };
 }
@@ -230,12 +254,17 @@ export function parseResult(v: unknown): MigrationResult | null {
   if (!r || !str(r.reply_id)) return null;
   const mode = r.mode === "clone" ? "clone" : "move";
   const url = str(r.url);
+  const jobID = str(r.job_id);
+  const status = str(r.status);
   return {
     replyID: str(r.reply_id),
     mode,
     root: str(r.root),
     sourceRetired: bool(r.source_retired),
     url: url.startsWith("/s/") ? url : "/s/" + encodeURIComponent(str(r.reply_id)),
+    jobID,
+    status,
+    preparing: preparingState(jobID, status),
   };
 }
 
@@ -274,19 +303,78 @@ export function findTarget(targets: MigrationTarget[], workspace: string): Migra
 }
 
 // worktreeSelectable is a repository target's worktree a session may go to:
-// listed and not the source's own.
-export function worktreeSelectable(t: MigrationTarget, path: string): boolean {
-  return t.repo && t.worktrees.some((w) => w.path === path && !w.current);
+// listed and either not the source's own, or the source's own when Clone may
+// fork in place (current_clone from a daemon that admits it).
+export function worktreeSelectable(
+  t: MigrationTarget,
+  path: string,
+  mode: MigrationMode = "move",
+  currentClone = false,
+): boolean {
+  return t.repo && t.worktrees.some((w) => w.path === path && (!w.current || (mode === "clone" && currentClone)));
 }
 
-function pickWorktree(t: MigrationTarget, want: string): string {
+function currentWorktree(t: MigrationTarget): MigrationWorktree | null {
+  if (!t.repo) return null;
+  return t.worktrees.find((w) => w.current) ?? null;
+}
+
+// currentSelection is the source's own admitted worktree or plain root, if
+// the preview lists it.
+export function currentSelection(targets: MigrationTarget[]): MigrationSelection | null {
+  for (const t of targets) {
+    if (!t.repo) {
+      if (t.current) return { workspace: t.workspace, worktree: "" };
+      continue;
+    }
+    const cur = currentWorktree(t);
+    if (cur) return { workspace: t.workspace, worktree: cur.path };
+  }
+  return null;
+}
+
+// isCurrentSelection reports whether sel names the source's own root.
+export function isCurrentSelection(targets: MigrationTarget[], sel: MigrationSelection): boolean {
+  if (!sel.workspace) return false;
+  const t = findTarget(targets, sel.workspace);
+  if (!t) return false;
+  if (!t.repo) return t.current && !sel.worktree;
+  return t.worktrees.some((w) => w.path === sel.worktree && w.current);
+}
+
+// targetDisabledReason is the localized reason a workspace target cannot be
+// chosen in mode; "" when it has a selectable destination. Clone unlocks the
+// source's own root only when the daemon reported current_clone; Move never
+// allows the same root.
+export function targetDisabledReason(t: MigrationTarget, mode: MigrationMode = "move", currentClone = false): string {
+  if (!t.repo) {
+    if (t.current) {
+      if (mode === "clone" && currentClone) return "";
+      if (mode === "move" && currentClone) return "same_root";
+      return t.disabled || "no_target";
+    }
+    return t.disabled;
+  }
+  if (t.worktrees.some((w) => !w.current || (mode === "clone" && currentClone))) return "";
+  if (t.disabled) {
+    if (currentWorktree(t) && currentClone) return mode === "move" ? "same_root" : t.disabled;
+    return t.disabled;
+  }
+  return "";
+}
+
+function pickWorktree(t: MigrationTarget, want: string, mode: MigrationMode = "move", currentClone = false): string {
   if (!t.repo) return "";
   if (want) {
-    if (worktreeSelectable(t, want)) return want;
+    if (worktreeSelectable(t, want, mode, currentClone)) return want;
     // Leave an explicitly wanted worktree unselected when it is not among the
     // preview's admitted worktrees, so the gate shows no_target rather than
     // silently falling back to the workspace default.
     if (!t.worktrees.some((w) => w.path === want)) return "";
+  }
+  if (mode === "clone" && currentClone) {
+    const cur = currentWorktree(t);
+    if (cur) return cur.path;
   }
   return t.default;
 }
@@ -297,34 +385,78 @@ function pickWorktree(t: MigrationTarget, want: string): string {
 // targets a plain folder, and leaving worktree empty when an explicit
 // worktree is missing from a repo); an explicit worktree without a workspace
 // also stays unselected rather than falling back. When no explicit drop
-// target was supplied (menu-opened), it selects the first enabled workspace
-// in rail order, else the first one, with its default worktree.
-export function selectTarget(targets: MigrationTarget[], want: Partial<MigrationSelection> = {}): MigrationSelection {
+// target was supplied (menu-opened), Clone with current_clone preselects the
+// source's own worktree/plain root for an in-place fork; otherwise it selects
+// the first enabled workspace in rail order, else the first one, with its
+// default worktree.
+export function selectTarget(
+  targets: MigrationTarget[],
+  want: Partial<MigrationSelection> = {},
+  mode: MigrationMode = "move",
+  currentClone = false,
+): MigrationSelection {
   if (want.workspace) {
     const wanted = findTarget(targets, want.workspace);
     if (!wanted || (want.worktree && !wanted.repo)) return { workspace: "", worktree: "" };
-    return { workspace: wanted.workspace, worktree: pickWorktree(wanted, want.worktree || "") };
+    return { workspace: wanted.workspace, worktree: pickWorktree(wanted, want.worktree || "", mode, currentClone) };
   }
   if (want.worktree) return { workspace: "", worktree: "" };
-  const t = targets.find((x) => !x.disabled) || targets[0] || null;
+  if (mode === "clone" && currentClone) {
+    const cur = currentSelection(targets);
+    if (cur) return cur;
+  }
+  const t = targets.find((x) => !targetDisabledReason(x, mode, currentClone)) || targets[0] || null;
   if (!t) return { workspace: "", worktree: "" };
-  return { workspace: t.workspace, worktree: pickWorktree(t, "") };
+  return { workspace: t.workspace, worktree: pickWorktree(t, "", mode, currentClone) };
 }
 
 // reselectWorkspace is the selection after the user picks workspace.
-export function reselectWorkspace(targets: MigrationTarget[], workspace: string): MigrationSelection {
+export function reselectWorkspace(
+  targets: MigrationTarget[],
+  workspace: string,
+  mode: MigrationMode = "move",
+  currentClone = false,
+): MigrationSelection {
   const t = findTarget(targets, workspace);
-  return t ? { workspace, worktree: pickWorktree(t, "") } : { workspace: "", worktree: "" };
+  return t ? { workspace, worktree: pickWorktree(t, "", mode, currentClone) } : { workspace: "", worktree: "" };
 }
 
 // targetRoot is the target_root the execute route takes for sel: a plain
-// folder's own path (only when no explicit worktree is selected), a
-// repository's picked worktree; "" when there is none.
-export function targetRoot(targets: MigrationTarget[], sel: MigrationSelection): string {
+// folder's own path (only when no explicit worktree is selected; its root
+// stays available to Clone when current_clone admits it), a repository's
+// picked worktree (the source's own only for Clone with current_clone); ""
+// when there is none.
+export function targetRoot(
+  targets: MigrationTarget[],
+  sel: MigrationSelection,
+  mode: MigrationMode = "move",
+  currentClone = false,
+): string {
   const t = findTarget(targets, sel.workspace);
-  if (!t || t.disabled) return "";
-  if (!t.repo) return t.current || sel.worktree ? "" : t.default;
-  return worktreeSelectable(t, sel.worktree) ? sel.worktree : "";
+  if (!t) return "";
+  if (!t.repo) {
+    if (sel.worktree) return "";
+    if (t.current) return mode === "clone" && currentClone ? t.workspace : "";
+    return t.disabled ? "" : t.default;
+  }
+  return worktreeSelectable(t, sel.worktree, mode, currentClone) ? sel.worktree : "";
+}
+
+// targetFailureReason explains why sel has no target_root in mode.
+export function targetFailureReason(
+  targets: MigrationTarget[],
+  sel: MigrationSelection,
+  mode: MigrationMode = "move",
+  currentClone = false,
+): string {
+  if (targetRoot(targets, sel, mode, currentClone)) return "";
+  if (mode === "move" && currentClone && isCurrentSelection(targets, sel)) return "same_root";
+  const t = findTarget(targets, sel.workspace);
+  if (t) {
+    const reason = targetDisabledReason(t, mode, currentClone);
+    if (reason) return reason;
+  }
+  return "no_target";
 }
 
 // migrationGate decides whether submit is on for mode.
@@ -340,9 +472,8 @@ export function migrationGate(
   if (!p) return { ok: false, reason: "loading" };
   if (!p.eligible) return { ok: false, reason: p.ineligible || "unknown" };
   if (!readyFor(p, mode)) return { ok: false, reason: "blocked" };
-  if (!targetRoot(p.targets, sel)) {
-    const t = findTarget(p.targets, sel.workspace);
-    return { ok: false, reason: (t && t.disabled) || "no_target" };
+  if (!targetRoot(p.targets, sel, mode, p.currentClone)) {
+    return { ok: false, reason: targetFailureReason(p.targets, sel, mode, p.currentClone) };
   }
   return { ok: true, reason: "" };
 }

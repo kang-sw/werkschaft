@@ -84,6 +84,18 @@ function focusedHooks() {
     return result;
   };
   probe.boardQueued = 0;
+  probe.swaps = 0;
+  probe.morphs = 0;
+  const swapFn = swap;
+  swap = function () {
+    probe.swaps++;
+    return swapFn.apply(this, arguments);
+  };
+  const morphFn = morphBoard;
+  morphBoard = function () {
+    probe.morphs++;
+    return morphFn.apply(this, arguments);
+  };
   const queue = queueRegionApply;
   queueRegionApply = function (ev) {
     if (ev && ev.name === 'board') probe.boardQueued++;
@@ -191,8 +203,8 @@ function focusedHooks() {
   const browser = await chromium.launch({headless:true});
   try {
     const submissions=[], injections=[];
-    async function boardContext() {
-      const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
+    async function boardContext(viewport) {
+      const context = await browser.newContext({viewport:viewport||{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
       require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(context);
       context.on('request', req=>{
         const path=new URL(req.url()).pathname;
@@ -669,6 +681,415 @@ function focusedHooks() {
       if (captures) summary.captureBytes=captured;
       console.log('focused '+JSON.stringify(summary));
     }
+    async function overviewChecks() {
+      await update('ov-base');
+      const ovContext=await boardContext({width:2560,height:1080});
+      const ovTab=await ovContext.newPage();
+      ovTab.on('pageerror', e=>errors.push(e.message));
+      try {
+        const frame=await open(ovTab);
+        await assertInjected(frame);
+        await frame.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+        await frame.waitForFunction(()=>window.WsOverview && window.WsOverview.toggle && window.WsCards && window.WsCards.isFourCol && window.WsCards.isFourCol());
+        await frame.evaluate(()=>{
+          const style=document.createElement('style');
+          style.textContent='#bgal section.topic[data-overview-live]{max-height:140px;overflow-y:auto}';
+          document.head.append(style);
+        });
+        await frame.waitForFunction(()=>{
+          if (document.documentElement.hasAttribute('data-overview')) return true;
+          window.WsOverview.toggle();
+          return document.documentElement.hasAttribute('data-overview');
+        });
+        await frame.locator('.d-ov-card[data-ov-topic="alpha"]').waitFor({state:'visible'});
+        await frame.locator('.d-ov-card[data-ov-topic="alpha"]').hover();
+        await frame.waitForFunction(()=>{
+          const p=window.WsOverview.previewNode(), ph=window.WsOverview.placeholderNode();
+          return p?.getAttribute('data-topic')==='alpha' && p.isConnected && p.hasAttribute('data-overview-live') &&
+            window.WsOverview.inPreview(p) && ph?.isConnected && ph.hasAttribute('data-overview-placeholder');
+        });
+        await drained(frame);
+        const initialScroll=await frame.evaluate(()=>{
+          window.__ovRefs={
+            preview:window.WsOverview.previewNode(),
+            placeholder:window.WsOverview.placeholderNode(),
+            beta:document.querySelector('#r-board section.topic[data-topic="beta"]'),
+            gamma:document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+            bcol:document.getElementById('bcol'),
+          };
+          const p=window.__ovRefs.preview;
+          p.scrollTop=64;
+          window.__ovRefs.bcol.scrollTop=120;
+          return {previewScroll:p.scrollTop,bcolScroll:window.__ovRefs.bcol.scrollTop};
+        });
+        assert.ok(initialScroll.previewScroll>0,'preview node scrolls for scroll preservation checks');
+        const ovStats=()=>frame.evaluate(()=>({
+          overview:window.__wsBoardJsonStats.slowReasons.overview,
+          history:window.__wsBoardJsonStats.slowReasons.history,
+          shell:window.__wsBoardJsonStats.slowReasons.shell,
+          missing:window.__wsBoardJsonStats.slowReasons.missing,
+          swaps:window.__jsonTest.swaps,
+          morphs:window.__jsonTest.morphs,
+          slow:window.__wsBoardJsonStats.slow,
+          patched:window.__wsBoardJsonStats.patched,
+          pending:window.__jsonTest.state().pending,
+        }));
+        const idle=()=>frame.waitForFunction(()=>{
+          const s=window.__jsonTest.state();
+          return !s.pending.length && !s.queued && !s.retry;
+        });
+        const delta=async(op,predicate)=>{
+          const before=await frame.evaluate(()=>window.__wsBoardJsonStats.deltas);
+          await update(op);
+          await frame.waitForFunction(n=>window.__wsBoardJsonStats.deltas>n,before);
+          await frame.waitForFunction(predicate);
+          await drained(frame);
+        };
+        const identities=()=>frame.evaluate(()=>({
+          previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
+          previewLive:window.WsOverview.previewNode()?.isConnected && window.WsOverview.previewNode().hasAttribute('data-overview-live') && window.WsOverview.inPreview(window.WsOverview.previewNode()),
+          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+          placeholderInert:window.__ovRefs.placeholder?.isConnected && window.__ovRefs.placeholder.hasAttribute('data-overview-placeholder') && window.__ovRefs.placeholder.hasAttribute('data-overview-target-topic'),
+          betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
+          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+          previewScroll:window.WsOverview.previewNode()?.scrollTop,
+          bcolScroll:document.getElementById('bcol')?.scrollTop,
+        }));
+
+        // Normal keyed delta: preview patches in place, non-preview tile refreshes.
+        let beforeStats=await ovStats();
+        await delta('ov-alpha-beta',()=>{
+          const p=window.WsOverview.previewNode();
+          const tile=document.querySelector('.d-ov-card[data-ov-topic="beta"]');
+          return p?.textContent.includes('Alpha Live') && p.textContent.includes('Alpha live delta') &&
+            tile?.textContent.includes('Beta Live');
+        });
+        await idle();
+        let ids=await identities();
+        let stats=await ovStats();
+        assert.equal(ids.previewSame,true,'normal keyed delta patches preview live node in place');
+        assert.equal(ids.previewLive,true,'preview node stays live in Quick Look host');
+        assert.equal(ids.placeholderSame,true,'normal keyed delta preserves inert placeholder');
+        assert.equal(ids.placeholderInert,true,'placeholder stays inert and keyed to the preview topic');
+        assert.equal(ids.betaSame,true);
+        assert.equal(ids.gammaSame,true);
+        assert.equal(ids.previewScroll,initialScroll.previewScroll,'normal keyed delta preserves preview scroll');
+        assert.equal(ids.bcolScroll,initialScroll.bcolScroll,'normal keyed delta preserves board scroll');
+        assert.equal(stats.overview,0,'normal keyed delta has zero slowReasons.overview');
+        assert.equal(stats.swaps,beforeStats.swaps,'normal keyed delta does not swap the board');
+        assert.equal(stats.morphs,beforeStats.morphs,'normal keyed delta does not morph the board');
+
+        // Topic-order permutation while Quick Look holds the placeholder slot.
+        beforeStats=await ovStats();
+        await delta('ov-permute',()=>{
+          const slots=[...document.querySelector('#r-board').children].map(el=>el.getAttribute('data-topic')||el.getAttribute('data-overview-target-topic')).filter(Boolean);
+          return slots.join(',')==='gamma,alpha,beta';
+        });
+        await idle();
+        ids=await identities();
+        stats=await ovStats();
+        assert.equal(ids.previewSame,true,'permutation keeps the moved live preview node');
+        assert.equal(ids.previewLive,true);
+        assert.equal(ids.placeholderSame,true,'permutation orders by the same inert placeholder identity');
+        assert.equal(ids.placeholderInert,true);
+        assert.equal(stats.overview,0,'permutation has zero slowReasons.overview');
+        assert.equal(stats.swaps,beforeStats.swaps,'permutation does not swap the board');
+        assert.equal(stats.morphs,beforeStats.morphs,'permutation does not morph the board');
+
+        // Shell structural reconciliation keeps preview and placeholder identities.
+        beforeStats=await ovStats();
+        await delta('ov-shell',()=>!!document.getElementById('ack-all') && document.querySelector('#r-board section.topic[data-topic="gamma"]')?.textContent.includes('Gamma ack shell'));
+        await idle();
+        ids=await identities();
+        stats=await ovStats();
+        assert.equal(ids.previewSame,true,'shell reconciliation keeps preview node');
+        assert.equal(ids.placeholderSame,true,'shell reconciliation keeps placeholder node');
+        assert.equal(ids.gammaSame,true,'shell change patches sibling gamma in place');
+        assert.equal(stats.overview,0);
+        assert.equal(stats.shell,0,'shell change reconciles without shell fallback');
+        assert.equal(stats.swaps,beforeStats.swaps);
+        assert.equal(stats.morphs,beforeStats.morphs);
+
+        // Focused pressed choice in the preview: canonical update keeps focus and node.
+        const choiceBefore=await frame.evaluate(()=>{
+          const p=window.WsOverview.previewNode();
+          const card=p.querySelector('.card.policy');
+          const opt=card.querySelector('.opt[data-opt="a"]');
+          const title=card.querySelector('.cbar .title')?.textContent||'';
+          opt.focus(); opt.click();
+          window.__ovChoice={card,opt,title};
+          p.scrollTop=64;
+          return {title,scroll:p.scrollTop};
+        });
+        beforeStats=await ovStats();
+        await delta('ov-alpha-card',()=>{
+          const card=window.WsOverview.previewNode()?.querySelector('.card.policy');
+          const title=card?.querySelector('.cbar .title')?.textContent||'';
+          return title!==window.__ovChoice.title && title.startsWith('Alpha choice') &&
+            card?.querySelector('.opt[data-opt="a"]')?.textContent.includes('Canonical');
+        });
+        await idle();
+        const choice=await frame.evaluate(()=>{
+          const p=window.WsOverview.previewNode();
+          const card=p.querySelector('.card.policy');
+          const notice=card.querySelector(':scope > .wb-csr-choice-notice');
+          return {
+            samePreview:p===window.__ovRefs.preview,
+            samePlaceholder:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+            sameCard:card===window.__ovChoice.card,
+            focused:document.activeElement===window.__ovChoice.opt,
+            pressed:card.querySelector('.opt[data-opt="a"]')?.getAttribute('aria-pressed'),
+            title:card.querySelector('.cbar .title')?.textContent||'',
+            noticeCount:card.querySelectorAll(':scope > .wb-csr-choice-notice').length,
+            noticeText:notice?.textContent||'',
+            scroll:p.scrollTop,
+          };
+        });
+        stats=await ovStats();
+        assert.equal(choice.samePreview,true);
+        assert.equal(choice.samePlaceholder,true);
+        assert.equal(choice.sameCard,true,'preview card node is reused under focused choice');
+        assert.equal(choice.focused,true,'preview focus stays on the pressed option control');
+        assert.equal(choice.pressed,'false');
+        assert.equal(choice.noticeCount,1);
+        assert.equal(choice.noticeText,'Item updated. Selection cleared.');
+        assert.equal(choice.scroll,choiceBefore.scroll,'focused preview update preserves preview scroll');
+        assert.equal(stats.overview,0);
+        assert.equal(stats.swaps,beforeStats.swaps);
+        assert.equal(stats.morphs,beforeStats.morphs);
+
+        // Transient preview hold delays the next edit until focus releases.
+        const heldBefore=await frame.evaluate(()=>{
+          const p=window.WsOverview.previewNode();
+          const card=p.querySelector('.card.policy');
+          const btn=card.querySelector('.note-toggle');
+          btn.focus();
+          p.scrollTop=64;
+          window.__ovHold={card,btn,title:card.querySelector('.cbar .title')?.textContent||''};
+          return {title:window.__ovHold.title,scroll:p.scrollTop};
+        });
+        beforeStats=await ovStats();
+        const heldDelta=await frame.evaluate(()=>window.__wsBoardJsonStats.deltas);
+        await update('ov-alpha-card');
+        await frame.waitForFunction(n=>window.__wsBoardJsonStats.deltas>n,heldDelta);
+        await frame.waitForFunction(()=>window.__jsonTest.state().pending.includes('alpha'));
+        await drained(frame);
+        const held=await frame.evaluate(()=>({
+          samePreview:window.WsOverview.previewNode()===window.__ovRefs.preview,
+          samePlaceholder:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+          sameCard:window.WsOverview.previewNode().querySelector('.card.policy')===window.__ovHold.card,
+          title:window.__ovHold.card.querySelector('.cbar .title')?.textContent||'',
+          pending:window.__jsonTest.state().pending,
+          conflicts:document.querySelectorAll('.wb-csr-conflict').length,
+          scroll:window.WsOverview.previewNode().scrollTop,
+        }));
+        assert.equal(held.samePreview,true);
+        assert.equal(held.samePlaceholder,true);
+        assert.equal(held.sameCard,true);
+        assert.equal(held.title,heldBefore.title,'held preview card keeps old content');
+        assert.deepEqual(held.pending,['alpha'],'held preview topic stays pending');
+        assert.equal(held.conflicts,0,'transient focus is not a draft conflict');
+        assert.equal(held.scroll,heldBefore.scroll);
+        await frame.evaluate(()=>{
+          window.__ovHold.btn.blur();
+          getSelection().removeAllRanges();
+          const s=window.__jsonTest.state();
+          if (!s.retry && !s.queued) document.dispatchEvent(new Event('wb:note-change',{bubbles:true}));
+        });
+        await frame.waitForFunction(()=>{
+          const card=window.__ovHold.card;
+          const title=card.querySelector('.cbar .title')?.textContent||'';
+          const s=window.__jsonTest.state();
+          return !s.pending.length && !s.queued && !s.retry && title!==window.__ovHold.title && title.startsWith('Alpha choice');
+        });
+        await drained(frame);
+        const released=await frame.evaluate(()=>({
+          previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
+          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+          sameCard:window.WsOverview.previewNode().querySelector('.card.policy')===window.__ovHold.card,
+          title:window.__ovHold.card.querySelector('.cbar .title')?.textContent||'',
+          scroll:window.WsOverview.previewNode().scrollTop,
+        }));
+        stats=await ovStats();
+        assert.equal(released.previewSame,true);
+        assert.equal(released.placeholderSame,true);
+        assert.equal(released.sameCard,true,'delayed preview edit patches the held card in place');
+        assert.notEqual(released.title,heldBefore.title,'delayed preview edit converges after release');
+        assert.equal(released.scroll,heldBefore.scroll);
+        assert.equal(stats.overview,0);
+        assert.equal(stats.swaps,beforeStats.swaps);
+        assert.equal(stats.morphs,beforeStats.morphs);
+
+        // Genuine single-topic history fallback on a non-preview sibling.
+        await frame.evaluate(()=>{
+          window.__ovRefs.beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          window.__ovRefs.gamma=document.querySelector('#r-board section.topic[data-topic="gamma"]');
+        });
+        beforeStats=await ovStats();
+        await delta('ov-history-beta',()=>{
+          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          const tile=document.querySelector('.d-ov-card[data-ov-topic="beta"]');
+          return beta?.textContent.includes('Beta History') && beta.textContent.includes('Beta fallback delta') &&
+            !beta.textContent.includes('Beta history one') && tile?.textContent.includes('Beta History');
+        });
+        await idle();
+        const betaFallback=await frame.evaluate(()=>{
+          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          return {
+            oldBetaDisconnected:!window.__ovRefs.beta.isConnected,
+            newBeta:beta!==window.__ovRefs.beta && beta?.isConnected && beta.hasAttribute('data-topic'),
+            gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+            previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
+            placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+            placeholderConnected:window.__ovRefs.placeholder.isConnected,
+            betaText:beta?.textContent||'',
+          };
+        });
+        stats=await ovStats();
+        assert.equal(betaFallback.oldBetaDisconnected,true,'history fallback replaces only beta section');
+        assert.equal(betaFallback.newBeta,true,'history fallback installs converged beta section');
+        assert.equal(betaFallback.gammaSame,true,'healthy sibling gamma DOM survives single-topic fallback');
+        assert.equal(betaFallback.previewSame,true,'preview DOM survives single-topic fallback');
+        assert.equal(betaFallback.placeholderSame,true,'placeholder identity survives single-topic fallback');
+        assert.equal(betaFallback.placeholderConnected,true);
+        assert(stats.history>beforeStats.history,'history fallback records per-topic reason');
+        assert.equal(stats.overview,0,'per-topic fallback does not use slowReasons.overview');
+        assert.equal(stats.swaps,beforeStats.swaps,'per-topic fallback does not call whole-board swap');
+        assert.equal(stats.morphs,beforeStats.morphs,'per-topic fallback does not morph whole board');
+        await frame.evaluate(()=>{window.__ovRefs.beta2=document.querySelector('#r-board section.topic[data-topic="beta"]');});
+        const betaNextBefore=await ovStats();
+        await delta('ov-beta',()=>{
+          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          return beta?.textContent.includes('Beta Only') && beta.textContent.includes('Beta only delta');
+        });
+        await idle();
+        const betaNext=await frame.evaluate(()=>({
+          sameBeta:window.__ovRefs.beta2===document.querySelector('#r-board section.topic[data-topic="beta"]'),
+          oldBetaDisconnected:!window.__ovRefs.beta.isConnected,
+          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+          previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
+          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+        }));
+        stats=await ovStats();
+        assert.equal(betaNext.sameBeta,true,'next delta resolves replacement beta anchor, not stale node');
+        assert.equal(betaNext.oldBetaDisconnected,true);
+        assert.equal(betaNext.gammaSame,true);
+        assert.equal(betaNext.previewSame,true);
+        assert.equal(betaNext.placeholderSame,true);
+        assert.equal(stats.history,betaNextBefore.history,'next beta delta stays keyed');
+        assert.equal(stats.overview,0);
+        assert.equal(stats.swaps,betaNextBefore.swaps);
+        assert.equal(stats.morphs,betaNextBefore.morphs);
+
+        // Genuine single-topic history fallback on the previewed topic itself.
+        const alphaFallbackBefore=await frame.evaluate(()=>{
+          const p=window.WsOverview.previewNode();
+          p.scrollTop=64;
+          window.__ovRefs.previewBeforeFallback=p;
+          window.__ovRefs.previewFrame=p.querySelector('iframe.doc-frame');
+          window.__ovRefs.beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          window.__ovRefs.gamma=document.querySelector('#r-board section.topic[data-topic="gamma"]');
+          return {scroll:p.scrollTop};
+        });
+        assert.ok(alphaFallbackBefore.scroll>0,'preview scrolls before fallback check');
+        beforeStats=await ovStats();
+        await delta('ov-history-alpha',()=>{
+          const p=window.WsOverview.previewNode();
+          const tile=document.querySelector('.d-ov-card[data-ov-topic="alpha"]');
+          return p?.textContent.includes('Alpha History') && p.textContent.includes('Alpha fallback delta') &&
+            !p.textContent.includes('Alpha history one') && tile?.textContent.includes('Alpha History');
+        });
+        await idle();
+        const alphaFallback=await frame.evaluate(()=>{
+          const p=window.WsOverview.previewNode();
+          return {
+            samePreview:p===window.__ovRefs.previewBeforeFallback && p?.isConnected && p.getAttribute('data-topic')==='alpha',
+            previewFrame:!!window.__ovRefs.previewFrame && p?.querySelector('iframe.doc-frame')===window.__ovRefs.previewFrame,
+            previewLive:p?.hasAttribute('data-overview-live') && window.WsOverview.inPreview(p),
+            placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+            placeholderConnected:window.__ovRefs.placeholder.isConnected,
+            betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
+            gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+            scroll:p?.scrollTop,
+          };
+        });
+        stats=await ovStats();
+        assert.equal(alphaFallback.samePreview,true,'preview fallback grafts the live preview node in place');
+        assert.equal(alphaFallback.previewFrame,true,'preview fallback keeps the preview body frame');
+        assert.equal(alphaFallback.previewLive,true);
+        assert.equal(alphaFallback.placeholderSame,true,'preview fallback keeps the same inert placeholder');
+        assert.equal(alphaFallback.placeholderConnected,true);
+        assert.equal(alphaFallback.betaSame,true,'preview fallback keeps sibling beta DOM');
+        assert.equal(alphaFallback.gammaSame,true,'preview fallback keeps sibling gamma DOM');
+        assert.equal(alphaFallback.scroll,alphaFallbackBefore.scroll,'preview fallback restores preview scroll');
+        assert(stats.history>beforeStats.history,'preview history fallback records per-topic reason');
+        assert.equal(stats.overview,0);
+        assert.equal(stats.swaps,beforeStats.swaps,'preview fallback does not call whole-board swap');
+        assert.equal(stats.morphs,beforeStats.morphs,'preview fallback does not morph whole board');
+        await frame.evaluate(()=>{window.__ovRefs.preview2=window.WsOverview.previewNode();});
+        const alphaNextBefore=await ovStats();
+        await delta('ov-alpha',()=>{
+          const p=window.WsOverview.previewNode();
+          return p?.textContent.includes('Alpha Only') && p.textContent.includes('Alpha only delta');
+        });
+        await idle();
+        const alphaNext=await frame.evaluate(()=>({
+          samePreview:window.WsOverview.previewNode()===window.__ovRefs.preview2,
+          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+          betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
+          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+          scroll:window.WsOverview.previewNode()?.scrollTop,
+        }));
+        stats=await ovStats();
+        assert.equal(alphaNext.samePreview,true,'next delta resolves the fallback-updated preview anchor, not a stale node');
+        assert.equal(alphaNext.placeholderSame,true);
+        assert.equal(alphaNext.betaSame,true);
+        assert.equal(alphaNext.gammaSame,true);
+        assert.equal(alphaNext.scroll,alphaFallbackBefore.scroll);
+        assert.equal(stats.history,alphaNextBefore.history,'next preview delta stays keyed');
+        assert.equal(stats.overview,0);
+        assert.equal(stats.swaps,alphaNextBefore.swaps);
+        assert.equal(stats.morphs,alphaNextBefore.morphs);
+
+        // Membership addition converges tiles and board while preview survives.
+        await frame.evaluate(()=>{
+          window.__ovRefs.preview=window.WsOverview.previewNode();
+          window.__ovRefs.placeholder=window.WsOverview.placeholderNode();
+          window.__ovRefs.beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
+          window.__ovRefs.gamma=document.querySelector('#r-board section.topic[data-topic="gamma"]');
+        });
+        beforeStats=await ovStats();
+        await delta('ov-add-delta',()=>{
+          const deltaSec=document.querySelector('#r-board section.topic[data-topic="delta"]');
+          const tile=document.querySelector('.d-ov-card[data-ov-topic="delta"]');
+          return deltaSec?.textContent.includes('Delta arrived') && tile?.textContent.includes('Delta Added');
+        });
+        await idle();
+        const added=await frame.evaluate(()=>({
+          previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
+          previewLive:window.WsOverview.previewNode()?.hasAttribute('data-overview-live') && window.WsOverview.inPreview(window.WsOverview.previewNode()),
+          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
+          placeholderConnected:window.__ovRefs.placeholder.isConnected,
+          betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
+          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
+          deltaConnected:!!document.querySelector('#r-board section.topic[data-topic="delta"]'),
+          tiles:[...document.querySelectorAll('.d-ov-card')].map(n=>n.getAttribute('data-ov-topic')),
+        }));
+        stats=await ovStats();
+        assert.equal(added.previewSame,true,'membership reconciliation keeps preview live node');
+        assert.equal(added.previewLive,true);
+        assert.equal(added.placeholderSame,true,'membership reconciliation keeps inert placeholder');
+        assert.equal(added.placeholderConnected,true);
+        assert.equal(added.betaSame,true,'membership reconciliation keeps sibling beta DOM');
+        assert.equal(added.gammaSame,true,'membership reconciliation keeps sibling gamma DOM');
+        assert.equal(added.deltaConnected,true);
+        assert(added.tiles.includes('delta'),'Overview tile list converges to new membership: '+added.tiles);
+        assert.equal(stats.overview,0,'membership reconciliation leaves slowReasons.overview at zero');
+        console.log('overview '+JSON.stringify({initialScroll,tiles:added.tiles,history:stats.history,swaps:stats.swaps,morphs:stats.morphs}));
+      } finally {
+        await ovContext.close();
+      }
+    }
     const page=await open(tab);
     await assertInjected(page);
     await page.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
@@ -886,6 +1307,8 @@ function focusedHooks() {
     await deletionTab.close();
 
     await focusedBoardChecks();
+
+    await overviewChecks();
 
     await update('reset');
     const old=await context.newPage(); await old.addInitScript(()=>localStorage.setItem('ws.boardJson','0'));

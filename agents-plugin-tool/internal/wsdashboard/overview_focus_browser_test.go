@@ -49,6 +49,9 @@ function canPreview() { return false; }
 function previewKeepsKey() { return false; }
 function exit() {}
 function keep() { kept.push("keep"); }
+var previewLocked = false;
+function clearPreviewTimer() {}
+function requestReveal(ks, center) { var card = overlay.cards.get(ks); revealOverlayCard(card, center); }
 `+src.String()+`
 // ArrowUp to card above scrollBox top (40 < 80+8) scrolls overlay.scroll upward by 40 - 88 = -48.
 key({ key: "ArrowUp", target: list[1] });

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -47,15 +48,34 @@ func (r *Runner) loadPriorCompactionSummary(ctx context.Context, replyID string)
 	if err != nil || !ok {
 		return nil
 	}
+	return r.decodePriorCompactionSummary(ev, replyID, false)
+}
+
+// decodePriorCompactionSummary applies the single carryover decoding policy to
+// one prior compaction event, whether it came from the latest RAW cut or from
+// a frozen audit window. historyUnknown marks a frozen window whose prior cut
+// may be missing intervening history; the marker is added on a copy so the
+// caller's event stays unchanged.
+func (r *Runner) decodePriorCompactionSummary(ev wsaudit.Envelope, replyID string, historyUnknown bool) *wscompact.LeadSummary {
+	if historyUnknown {
+		meta := make(map[string]any, len(ev.Meta)+1)
+		for key, value := range ev.Meta {
+			meta[key] = value
+		}
+		meta[wsauditstore.MetaHistoryUnknown] = true
+		ev.Meta = meta
+	}
 	if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
 		if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
 			return wscompact.DropCarryoverUnavailableNote(summary)
 		}
 	}
 	if ev.StoredTrunc != nil && ev.StoredTrunc.Out != nil {
-		if log := r.opts.Log; log != nil {
-			fmt.Fprintf(log, "agent %s: warning: compaction carryover unavailable: checkpoint audit event %s was stored as head and tail (%d of %d bytes) under the audit body cap; its carried summary is not parsed\n",
-				replyID, ev.ID, ev.StoredTrunc.Out.HeadBytes+ev.StoredTrunc.Out.TailBytes, ev.StoredTrunc.Out.OriginalBytes)
+		if r != nil {
+			if log := r.opts.Log; log != nil {
+				fmt.Fprintf(log, "agent %s: warning: compaction carryover unavailable: checkpoint audit event %s was stored as head and tail (%d of %d bytes) under the audit body cap; its carried summary is not parsed\n",
+					replyID, ev.ID, ev.StoredTrunc.Out.HeadBytes+ev.StoredTrunc.Out.TailBytes, ev.StoredTrunc.Out.OriginalBytes)
+			}
 		}
 		return wscompact.CarryoverUnavailableSummary()
 	}

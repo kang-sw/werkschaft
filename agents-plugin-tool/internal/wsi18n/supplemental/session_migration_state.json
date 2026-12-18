@@ -1,0 +1,112 @@
+{
+  "en": {
+    "rail.mig.preparing": "Preparing…",
+    "rail.mig.summarizing": "Summarizing…",
+    "rail.mig.publishing": "Publishing…",
+    "rail.mig.completed": "Ready",
+    "rail.mig.canceled": "Canceled",
+    "rail.mig.fallback": "Completed with a mechanical summary",
+    "rail.mig.moved": "Moved",
+    "rail.mig.open": "Open destination"
+  },
+  "ko": {
+    "rail.mig.preparing": "준비 중…",
+    "rail.mig.summarizing": "요약 중…",
+    "rail.mig.publishing": "게시 중…",
+    "rail.mig.completed": "준비됨",
+    "rail.mig.canceled": "취소됨",
+    "rail.mig.fallback": "기계적 요약으로 완료됨",
+    "rail.mig.moved": "이동됨",
+    "rail.mig.open": "대상 열기"
+  },
+  "ja": {
+    "rail.mig.preparing": "準備中…",
+    "rail.mig.summarizing": "要約中…",
+    "rail.mig.publishing": "公開中…",
+    "rail.mig.completed": "準備完了",
+    "rail.mig.canceled": "キャンセル済み",
+    "rail.mig.fallback": "機械的な要約で完了しました",
+    "rail.mig.moved": "移動済み",
+    "rail.mig.open": "移動先を開く"
+  },
+  "zh-Hans": {
+    "rail.mig.preparing": "准备中…",
+    "rail.mig.summarizing": "总结中…",
+    "rail.mig.publishing": "发布中…",
+    "rail.mig.completed": "已就绪",
+    "rail.mig.canceled": "已取消",
+    "rail.mig.fallback": "已通过机械摘要完成",
+    "rail.mig.moved": "已移动",
+    "rail.mig.open": "打开目标"
+  },
+  "zh-Hant": {
+    "rail.mig.preparing": "準備中…",
+    "rail.mig.summarizing": "摘要中…",
+    "rail.mig.publishing": "發佈中…",
+    "rail.mig.completed": "已就緒",
+    "rail.mig.canceled": "已取消",
+    "rail.mig.fallback": "已透過機械摘要完成",
+    "rail.mig.moved": "已移動",
+    "rail.mig.open": "開啟目的地"
+  },
+  "de": {
+    "rail.mig.preparing": "Wird vorbereitet…",
+    "rail.mig.summarizing": "Wird zusammengefasst…",
+    "rail.mig.publishing": "Wird veröffentlicht…",
+    "rail.mig.completed": "Bereit",
+    "rail.mig.canceled": "Abgebrochen",
+    "rail.mig.fallback": "Mit mechanischer Zusammenfassung abgeschlossen",
+    "rail.mig.moved": "Verschoben",
+    "rail.mig.open": "Ziel öffnen"
+  },
+  "es": {
+    "rail.mig.preparing": "Preparando…",
+    "rail.mig.summarizing": "Resumiendo…",
+    "rail.mig.publishing": "Publicando…",
+    "rail.mig.completed": "Listo",
+    "rail.mig.canceled": "Cancelado",
+    "rail.mig.fallback": "Completado con un resumen mecánico",
+    "rail.mig.moved": "Movido",
+    "rail.mig.open": "Abrir destino"
+  },
+  "fr": {
+    "rail.mig.preparing": "Préparation…",
+    "rail.mig.summarizing": "Résumé…",
+    "rail.mig.publishing": "Publication…",
+    "rail.mig.completed": "Prêt",
+    "rail.mig.canceled": "Annulé",
+    "rail.mig.fallback": "Terminé avec un résumé mécanique",
+    "rail.mig.moved": "Déplacé",
+    "rail.mig.open": "Ouvrir la destination"
+  },
+  "it": {
+    "rail.mig.preparing": "Preparazione…",
+    "rail.mig.summarizing": "Riepilogo…",
+    "rail.mig.publishing": "Pubblicazione…",
+    "rail.mig.completed": "Pronto",
+    "rail.mig.canceled": "Annullato",
+    "rail.mig.fallback": "Completato con un riepilogo meccanico",
+    "rail.mig.moved": "Spostato",
+    "rail.mig.open": "Apri destinazione"
+  },
+  "pt-BR": {
+    "rail.mig.preparing": "Preparando…",
+    "rail.mig.summarizing": "Resumindo…",
+    "rail.mig.publishing": "Publicando…",
+    "rail.mig.completed": "Pronto",
+    "rail.mig.canceled": "Cancelado",
+    "rail.mig.fallback": "Concluído com um resumo mecânico",
+    "rail.mig.moved": "Movido",
+    "rail.mig.open": "Abrir destino"
+  },
+  "ru": {
+    "rail.mig.preparing": "Подготовка…",
+    "rail.mig.summarizing": "Суммирование…",
+    "rail.mig.publishing": "Публикация…",
+    "rail.mig.completed": "Готово",
+    "rail.mig.canceled": "Отменено",
+    "rail.mig.fallback": "Завершено с механическим резюме",
+    "rail.mig.moved": "Перемещено",
+    "rail.mig.open": "Открыть назначение"
+  }
+}

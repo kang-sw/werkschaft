@@ -8,7 +8,7 @@ const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/
 const c = vm.createContext({console});
 vm.runInContext(`
 var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
-var backdrops = [], menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
+var queries = [], docNodes = [], toastNodes = [], shHidden = false, shTrackerRev = null, sessionResetHooks = [], lastLayoutState = null;
 var toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }};
 var header = {innerHTML: "head", offsetHeight: 40};
 Object.defineProperty(header, "offsetHeight", {get: function () { reads.push("height"); return 40; }});
@@ -22,125 +22,180 @@ function getComputedStyle() { reads.push("style"); return {paddingRight: "12px",
 function requestAnimationFrame(fn) { var id = ++seq; frames.set(id, fn); return id; }
 function cancelAnimationFrame(id) { frames.delete(id); }
 function flush() { var batch = Array.from(frames.values()); frames.clear(); batch.forEach(function (fn) { fn(); }); }
-function MutationObserver(fn) { this.fn = fn; this.nodes = []; this.observe = function (n, options) { this.nodes.push([n, options]); }; observers.push(this); }
+function MutationObserver(fn) {
+  this.fn = fn; this.nodes = []; this.disconnected = false;
+  this.observe = function (n, options) { if (!this.disconnected) this.nodes.push([n, options]); };
+  this.disconnect = function () { this.disconnected = true; };
+  observers.push(this);
+}
 function ResizeObserver(fn) { this.observe = function () {}; }
+function onSessionReset(fn) { if (typeof fn === "function") sessionResetHooks.push(fn); }
+function matchesSimple(el, part) {
+  part = part.trim();
+  if (!part) return false;
+  if (part === ":modal") return !!el._modal;
+  var neg = part.match(/:not\\(\\[([^\\]]+)\\]\\)/);
+  if (neg) {
+    if (el.hasAttribute(neg[1])) return false;
+    part = part.replace(neg[0], "");
+  }
+  var attrRe = /\\[([^\\]]+)\\]/g, m;
+  while ((m = attrRe.exec(part))) if (!el.hasAttribute(m[1])) return false;
+  part = part.replace(/\\[[^\\]]+\\]/g, "");
+  var tag = part.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+  if (tag) {
+    if (String(el.tagName || "").toLowerCase() !== tag[0].toLowerCase()) return false;
+    part = part.slice(tag[0].length);
+  }
+  var ids = part.match(/#[a-zA-Z0-9_-]+/g) || [];
+  for (var ii = 0; ii < ids.length; ii++) if (el.id !== ids[ii].slice(1)) return false;
+  var cls = part.match(/\\.[a-zA-Z0-9_-]+/g) || [];
+  for (var ci = 0; ci < cls.length; ci++) if (!el.classList.contains(cls[ci].slice(1))) return false;
+  return true;
+}
+function matchesSelector(el, sel) {
+  return String(sel).split(",").some(function (part) { return matchesSimple(el, part); });
+}
+function makeEl(tag, classes, attrMap) {
+  var cls = new Set(classes || []);
+  var a = Object.create(null);
+  if (attrMap) Object.keys(attrMap).forEach(function (k) { a[k] = attrMap[k]; });
+  var el = {
+    nodeType: 1,
+    tagName: String(tag || "div").toUpperCase(),
+    id: (attrMap && attrMap.id) || "",
+    parentNode: null,
+    isConnected: true,
+    _children: [],
+    _rects: [],
+    _read: "",
+    classList: {
+      contains: function (name) { return cls.has(name); },
+      add: function (name) { cls.add(name); },
+      remove: function (name) { cls.delete(name); },
+      toggle: function (name, on) { if (on === undefined ? !cls.has(name) : !!on) cls.add(name); else cls.delete(name); }
+    },
+    hasAttribute: function (k) { return k in a; },
+    getAttribute: function (k) { return k in a ? a[k] : null; },
+    setAttribute: function (k, v) { a[k] = String(v); if (k === "id") el.id = String(v); },
+    removeAttribute: function (k) { delete a[k]; },
+    matches: function (sel) { return matchesSelector(el, sel); },
+    querySelectorAll: function (sel) {
+      var out = [];
+      (function walk(nodes) {
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i].matches(sel)) out.push(nodes[i]);
+          walk(nodes[i]._children);
+        }
+      })(el._children);
+      return out;
+    },
+    getClientRects: function () { if (el._read) reads.push(el._read); return el._rects; }
+  };
+  return el;
+}
+function appendChild(parent, child) { parent._children.push(child); child.parentNode = parent; return child; }
+function mount(el) {
+  docNodes.push(el);
+  (function walk(n) {
+    for (var i = 0; i < n._children.length; i++) { docNodes.push(n._children[i]); walk(n._children[i]); }
+  })(el);
+  return el;
+}
+function setAttr(el, name, value) {
+  if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
+  fireAttr(el, name);
+}
+function setClass(el, name, on) { if (on) el.classList.add(name); else el.classList.remove(name); fireAttr(el, "class"); }
+function fireAttr(el, name) {
+  observers.slice().forEach(function (o) {
+    if (o.disconnected) return;
+    if (o.nodes.some(function (pair) {
+      var opts = pair[1];
+      return pair[0] === el && opts && opts.attributes && (!opts.attributeFilter || opts.attributeFilter.indexOf(name) >= 0);
+    })) o.fn([{type: "attributes", target: el, attributeName: name}]);
+  });
+}
 var window = {innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0,
-  WsShell: {alpha: function () { return .5; }}, addEventListener: function (k, fn) { listeners[k] = fn; }};
-var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, addEventListener: function () {}};
+  WsShell: {alpha: function () { return .5; }}, addEventListener: function (k, fn) { (listeners[k] = listeners[k] || []).push(fn); }};
+var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, querySelectorAll: function (sel) { return q(sel); }, addEventListener: function () {}};
 var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
 function q(sel) {
-  if (sel === ".ssu-back") return backdrops;
-  if (sel === "dialog[open]") return dialogs;
-  if (sel === ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
-  if (sel === ".gal-plus[data-scenery]") return scenery;
-  overlaySelectors.push(sel);
-  return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.classList.contains("open"))) : overlays;
+  queries.push(sel);
+  var out = [];
+  for (var i = 0; i < docNodes.length; i++) if (docNodes[i].matches(sel)) out.push(docNodes[i]);
+  return out;
 }
-function shPost(kind, m) { posts.push([kind, m]); }
+function shPost(kind, m) { posts.push([kind, m]); if (kind === "layout") lastLayoutState = m; }
 window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;
 ` + require('./scheduler-source.cjs')() + '\n;\n' + init + '\nshFrameInit(); flush();', c);
 function run(code) { return vm.runInContext(code, c); }
+function call(code, ...args) {
+  args.forEach((v, i) => { c['__a' + i] = v; });
+  return run(code);
+}
+function vmake(tag, classes, attrs) {
+  return run(`makeEl(${JSON.stringify(tag)}, ${JSON.stringify(classes || [])}, ${JSON.stringify(attrs || {})})`);
+}
+function childOf(parent, el) { el.parentNode = parent; parent._children.push(el); return el; }
+
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height']);
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false, 'initial layout has no toast overlap');
-run('reads = []; writes = [];');
+assert.equal(run('lastLayoutState.toastOverlap'), false, 'initial layout has no toast overlap');
+const seededQueries = Array.from(c.queries);
+assert.equal(seededQueries.length, 1, 'seed performs one combined owner query');
+for (const owner of ['dialog', '.tk-iwin-back', '.wsv-fullscreen', '.ssu-back', '.rpop', '.tk-drawer', '#ec-add-popover', '.icapsule-pop', '.gal-plus']) {
+  assert.ok(seededQueries[0].includes(owner), 'combined owner seed includes ' + owner);
+}
+assert.equal((c.listeners.resize || []).length, 1, 'one resize listener');
+run('reads = []; writes = []; queries = [];');
 const rootObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.root));
 for (let i = 0; i < 54; i++) rootObserver.fn([]);
 assert.equal(c.frames.size, 1, 'root mutation burst schedules one frame');
 run('flush();');
 assert.deepEqual(Array.from(c.reads), [], 'no header or overlay layout reads for ordinary board/root mutations');
 assert.deepEqual(Array.from(c.writes), [], 'unchanged closed overlay state does not write attributes');
-run(`menus = [{getClientRects: function () { reads.push("popover"); return [{}]; }}];`);
-rootObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['popover']);
-assert.equal(run('attrs["data-lifted"]'), '');
-assert.equal(run('posts[posts.length - 1][1].popover'), true);
-run('reads = []; menus = [];'); rootObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), []);
-assert.equal(run('root.hasAttribute("data-lifted")'), false);
-// #tkdrawer[open] triggers the existing body attributeFilter:["open","hidden"] observer (no "class" watch) and lifts/lowers cleanly.
-const bodyAttrObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter));
-assert.ok(bodyAttrObserver, 'body attribute observer exists');
-assert.deepEqual(Array.from(bodyAttrObserver.nodes.find(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter)[1].attributeFilter), ['open', 'hidden']);
+assert.deepEqual(Array.from(c.queries), [], 'cached post performs zero document queries');
 
-// Toast additions/removals use their own child-list observer. An absent or
-// empty toast root must not read any layout geometry.
-const toastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
-assert.ok(toastObserver, 'toast child-list observer exists');
-const toastObserverOptions = toastObserver.nodes.find(([n]) => n === c.toastRoot)[1];
-assert.equal(toastObserverOptions.childList, true);
-assert.equal(toastObserverOptions.subtree, true);
-run('toastNodes = []; scenery = []; reads = [];');
-toastObserver.fn([{addedNodes: [], removedNodes: []}]); run('flush();');
-assert.deepEqual(Array.from(c.reads), [], 'empty toast root has no layout reads');
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false);
-run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
-  scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 150, top: 150, right: 250, bottom: 250}]; }}]; reads = [];`);
-toastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['toast', 'gal'], 'visible toast and Scenery launcher are measured once');
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), true, 'overlapping visible toast lifts portal');
-run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
-  scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 300, top: 100, right: 400, bottom: 200}]; }}]; reads = [];`);
-toastObserver.fn([{addedNodes: [], removedNodes: [c.toastNodes[0]]}]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['toast', 'gal']);
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false, 'non-overlapping visible toast clears the overlap');
-run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return []; }}]; scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}]; reads = [];`);
-toastObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['toast'], 'hidden toast skips Scenery layout reads');
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false);
-run('toastNodes = []; scenery = []; reads = [];');
-
-// Toast.js creates its root lazily. A body child-list event must bind the
-// dedicated observer to the new root so later toast changes still re-layout.
+// No body subtree attribute observer remains: board open/hidden churn cannot
+// queue post/dim, and the body child-list watch inspects only added subtrees.
+const bodyObservers = c.observers.filter(o => o.nodes.some(([n]) => n === c.doc.body));
+assert.ok(bodyObservers.length > 0, 'body child-list observer exists');
+assert.ok(bodyObservers.every(o => o.nodes.every(([n, opts]) => !(n === c.doc.body && (opts.subtree || opts.attributes)))), 'body observer has no subtree attribute watch');
 const bodyChildObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.childList));
-assert.ok(bodyChildObserver, 'body child-list observer exists for late toast roots');
-run('toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }}; toastNodes = []; scenery = []; reads = [];');
-bodyChildObserver.fn([{addedNodes: [c.toastRoot], removedNodes: []}]); run('flush();');
-const lateToastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
-assert.ok(lateToastObserver, 'late-created toast root gets a dedicated observer');
-run(`toastNodes = [{getClientRects: function () { reads.push("late-toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
-  scenery = [{getClientRects: function () { reads.push("late-gal"); return [{left: 150, top: 150, right: 250, bottom: 250}]; }}]; reads = [];`);
-lateToastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['late-toast', 'late-gal'], 'late toast additions trigger layout');
-assert.equal(run('posts[posts.length - 1][1].toastOverlap'), true, 'late toast overlap is reported');
-run('toastNodes = []; scenery = []; reads = [];');
-run(`menus = [{id: "tkdrawer", getClientRects: function () { reads.push("tkdrawer"); return [{}]; }}]; reads = [];`);
-bodyAttrObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['tkdrawer']);
-assert.equal(run('attrs["data-lifted"]'), '');
-assert.equal(run('posts[posts.length - 1][1].popover'), true);
-run('reads = []; menus = [];'); bodyAttrObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), []);
-assert.equal(run('root.hasAttribute("data-lifted")'), false);
-assert.equal(run('posts[posts.length - 1][1].popover'), false);
-run(`dialogs = [{matches: function () { return true; }}]; reads = [];`);
-rootObserver.fn([]); run('flush();');
-assert.deepEqual(Array.from(c.reads), ['style'], 'only an open modal needs its backdrop style');
-assert.equal(run('posts[posts.length - 1][1].dim'), .5);
-// Each new extension surface lifts through the same coalesced body observer.
-for (const surface of ['ecdrawer', 'ec-add-popover', 'ec-dialog', 'bgpop', 'xpeek', 'bpc-pop', 'icapsule-pop']) {
-  run('dialogs = []; menus = [{getClientRects: function () { reads.push("extension"); return [{}]; }}]; reads = [];');
-  bodyAttrObserver.fn([]); run('flush();');
-  assert.deepEqual(Array.from(c.reads), ['extension'], surface);
-  assert.equal(run('root.hasAttribute("data-lifted")'), true, surface);
-  run('menus = []; reads = [];'); bodyAttrObserver.fn([]); run('flush();');
-  assert.equal(run('root.hasAttribute("data-lifted")'), false, surface);
+assert.ok(bodyChildObserver, 'body child-list observer exists');
+{
+  const details = vmake('details', [], {open: ''});
+  const boardWrap = vmake('section', ['topic']);
+  childOf(boardWrap, details);
+  call('mount(__a0)', boardWrap);
+  run('reads = []; posts = []; queries = [];');
+  for (let i = 0; i < 50; i++) {
+    call('setAttr(__a0, "open", null); setAttr(__a0, "open", ""); setAttr(__a0, "hidden", ""); setAttr(__a0, "hidden", null);', details);
+  }
+  assert.equal(c.frames.size, 0, 'board details open/hidden churn schedules no frame');
+  run('flush();');
+  assert.deepEqual(Array.from(c.posts), [], 'board details churn emits no post');
+  assert.deepEqual(Array.from(c.reads), [], 'board details churn reads no geometry or style');
+  assert.deepEqual(Array.from(c.queries), [], 'board details churn performs zero sweeps');
 }
-run('dialogs = []; reads = []; listeners.resize(); flush();');
-assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height'], 'resize refreshes mirrored header geometry');
-run(`overlaySelectors = []; overlays = [{getClientRects: function () { reads.push("wsv-fullscreen"); return [{}]; }}]; reads = [];`);
-bodyAttrObserver.fn([]); run('flush();');
-assert.ok(c.overlaySelectors.some(s => s.includes('.wsv-fullscreen')), 'dim() overlay selector includes .wsv-fullscreen');
-assert.equal(run('posts[posts.length - 1][1].dim'), .5);
-run('overlays = []; reads = [];'); bodyAttrObserver.fn([]); run('flush();');
-assert.equal(run('posts[posts.length - 1][1].dim'), 0);
-const headerObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.header));
-run('reads = []; header.innerHTML = "new header";'); headerObserver.fn([]); run('flush();');
-assert.equal(run('posts.filter(function (p) { return p[0] === "head"; }).slice(-1)[0][1].html'), 'new header');
+{
+  const unrelated = vmake('section', ['unrelated']);
+  call('mount(__a0)', unrelated);
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [unrelated], removedNodes: []}]);
+  assert.equal(c.frames.size, 0, 'unrelated body addition schedules no frame');
+  run('flush();');
+  assert.deepEqual(Array.from(c.posts), [], 'unrelated body addition emits no post');
+  assert.deepEqual(Array.from(c.queries), [], 'unrelated body addition performs zero sweeps');
+}
 
-// Home retains an empty head-region node. Its observer must publish the
-// existing nullable-head contract so the shell selects its sh-own layout.
+// Header mirror semantics remain unchanged (including the nullable empty-head fallback).
+const headerObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.header && opts && opts.subtree));
+run('reads = []; header.innerHTML = "new header";');
+headerObserver.fn([]); run('flush();');
+assert.equal(run('posts.filter(function (p) { return p[0] === "head"; }).slice(-1)[0][1].html'), 'new header');
 for (const empty of ['', ' \n\t ']) {
   c.emptyHead = empty;
   run('posts = []; header.innerHTML = emptyHead;');
@@ -151,13 +206,415 @@ for (const empty of ['', ' \n\t ']) {
   const heads = Array.from(c.posts).filter(p => p[0] === 'head');
   assert.equal(heads.length, 1, 'empty head emits one updated head message');
   assert.equal(heads[0][1].html, null, 'empty or whitespace-only region selects shell-owned header');
-
-  // A later session header must leave the fallback and preserve its markup.
   run('posts = []; header.innerHTML = "  <span>Restored head</span>  ";');
   headerObserver.fn([]); run('flush();');
   const restored = Array.from(c.posts).find(p => p[0] === 'head');
   assert.ok(restored, 'restoring content emits a head message');
   assert.equal(restored[1].html, '  <span>Restored head</span>  ', 'nonempty markup is forwarded unchanged');
+}
+
+// Toast additions/removals use their own child-list observer. An absent or
+// empty toast root must not read any layout geometry.
+const toastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
+assert.ok(toastObserver, 'toast child-list observer exists');
+const toastObserverOptions = toastObserver.nodes.find(([n]) => n === c.toastRoot)[1];
+assert.equal(toastObserverOptions.childList, true);
+assert.equal(toastObserverOptions.subtree, true);
+
+// Scenery is discovered through the body child-list added subtree and stays
+// cached; toast overlap parity covers lazy toasts, hidden toasts and data-scenery changes.
+{
+  const wrapper = vmake('div', ['gallery-wrap']);
+  const portal = vmake('div', ['gal-plus'], {'data-scenery': '', hidden: ''});
+  portal._read = 'gal';
+  portal._rects = [{left: 150, top: 150, right: 250, bottom: 250}];
+  c.sceneryPortal = portal;
+  childOf(wrapper, portal);
+  call('mount(__a0)', wrapper);
+  bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+  assert.ok(c.observers.some(o => !o.disconnected && o.nodes.some(([n, opts]) => n === portal && opts && opts.attributes && opts.attributeFilter && opts.attributeFilter.includes('data-scenery'))), 'nested scenery owner gets a scoped data-scenery observer');
+  run('posts = []; reads = []; queries = [];');
+  toastObserver.fn([{addedNodes: [], removedNodes: []}]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), [], 'empty toast root has no layout reads');
+  assert.equal(run('lastLayoutState.toastOverlap'), false);
+  run(`toastNodes = [makeEl("div", ["wstoast"])]; toastNodes[0]._read = "toast"; toastNodes[0]._rects = [{left: 100, top: 100, right: 200, bottom: 200}]; reads = [];`);
+  toastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), ['toast', 'gal'], 'visible toast and cached Scenery launcher are measured once');
+  assert.equal(run('lastLayoutState.toastOverlap'), true, 'overlapping visible toast lifts portal');
+  run(`toastNodes[0]._rects = [{left: 100, top: 100, right: 200, bottom: 200}]; toastNodes[0]._read = "toast"; sceneryPortal._rects = [{left: 300, top: 100, right: 400, bottom: 200}]; reads = [];`);
+  toastObserver.fn([{addedNodes: [], removedNodes: [c.toastNodes[0]]}]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), ['toast', 'gal']);
+  assert.equal(run('lastLayoutState.toastOverlap'), false, 'non-overlapping visible toast clears the overlap');
+  run(`toastNodes[0]._rects = []; sceneryPortal._rects = [{left: 100, top: 100, right: 200, bottom: 200}]; reads = [];`);
+  toastObserver.fn([]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), ['toast'], 'hidden toast skips Scenery layout reads');
+  assert.equal(run('lastLayoutState.toastOverlap'), false);
+  run(`toastNodes[0]._rects = [{left: 100, top: 100, right: 200, bottom: 200}]; sceneryPortal._rects = [{left: 100, top: 100, right: 200, bottom: 200}]; reads = [];`);
+  call('__a0.removeAttribute("data-scenery"); fireAttr(__a0, "data-scenery")', portal); run('flush();');
+  assert.equal(run('lastLayoutState.toastOverlap'), false, 'removing data-scenery drops the launcher from overlap checks');
+  assert.deepEqual(Array.from(c.reads), ['toast'], 'without data-scenery no Scenery rect read occurs');
+  call('__a0.setAttribute("data-scenery", ""); fireAttr(__a0, "data-scenery")', portal); run('flush();');
+  assert.equal(run('lastLayoutState.toastOverlap'), true, 'restoring data-scenery restores overlap parity');
+  run('toastNodes = []; reads = []; queries = [];');
+}
+
+// Toast.js creates its root lazily. A body child-list event must bind the
+// dedicated observer to the new root so later toast changes still re-layout.
+{
+  run('toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }}; toastNodes = []; reads = [];');
+  bodyChildObserver.fn([{addedNodes: [c.toastRoot], removedNodes: []}]); run('flush();');
+  const lateToastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
+  assert.ok(lateToastObserver, 'late-created toast root gets a dedicated observer');
+  run(`toastNodes = [makeEl("div", ["wstoast"])]; toastNodes[0]._read = "late-toast"; toastNodes[0]._rects = [{left: 100, top: 100, right: 200, bottom: 200}];
+    sceneryPortal._read = "late-gal"; sceneryPortal._rects = [{left: 150, top: 150, right: 250, bottom: 250}]; reads = [];`);
+  lateToastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), ['late-toast', 'late-gal'], 'late toast additions trigger layout');
+  assert.equal(run('lastLayoutState.toastOverlap'), true, 'late toast overlap is reported');
+  run('toastNodes = []; reads = [];');
+}
+
+// Overlay parity for every selector family through cached candidates and scoped
+// observers, including nested owners added inside a direct-body wrapper.
+{
+  for (const cls of ['tk-iwin-back', 'gwin-back', 'wbv', 'bc-scrim', 'd-tm-back', 'au-scrim']) {
+    const el = vmake('div', [cls], {hidden: ''});
+    el._read = 'overlay';
+    el._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    const wrapper = vmake('div', ['dim-wrap']);
+    childOf(wrapper, el);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), 0, `${cls}: hidden overlay contributes no dim`);
+    assert.deepEqual(Array.from(c.reads), [], `${cls}: hidden overlay reads no geometry`);
+    run('reads = [];');
+    call('setAttr(__a0, "hidden", null)', el); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), .5, `${cls}: visible overlay dims`);
+    assert.deepEqual(Array.from(c.reads), ['overlay', 'style'], `${cls}: visible overlay reads geometry then style`);
+    run('reads = [];');
+    call('setAttr(__a0, "hidden", "")', el); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), 0, `${cls}: hidden overlay clears dim`);
+    assert.deepEqual(Array.from(c.reads), [], `${cls}: hiding skips geometry`);
+    assert.deepEqual(Array.from(c.queries), [], `${cls}: cached overlay toggles perform zero sweeps`);
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+  {
+    const el = vmake('div', ['wsv-fullscreen']);
+    el._read = 'overlay';
+    el._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    const wrapper = vmake('div', ['dim-wrap']);
+    childOf(wrapper, el);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), .5, '.wsv-fullscreen contributes dim');
+    assert.deepEqual(Array.from(c.reads), ['overlay', 'style']);
+    assert.deepEqual(Array.from(c.queries), [], '.wsv-fullscreen uses cached candidates');
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+  // Telemetry backdrop .ssu-back.open and unrelated class churn.
+  {
+    const back = vmake('div', ['ssu-back']);
+    back._read = 'backdrop';
+    back._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    const row = vmake('div', ['row']);
+    const child = vmake('div', ['child']);
+    childOf(back, child);
+    const wrapper = vmake('div', ['back-wrap']);
+    childOf(wrapper, back);
+    childOf(wrapper, row);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush(); posts = []; reads = []; queries = [];');
+    function churn() {
+      for (let i = 0; i < 50; i++) {
+        call('fireAttr(__a0, "class"); fireAttr(__a1, "class")', back, child);
+        call('fireAttr(__a0, "class")', row);
+        if (i % 2) back.classList.remove('unrelated'); else back.classList.add('unrelated');
+        call('fireAttr(__a0, "class")', back);
+      }
+      assert.equal(c.frames.size, 0, 'unrelated classes schedule no layout');
+      run('flush();');
+      assert.deepEqual(Array.from(c.reads), [], 'no geometry or style reads');
+      assert.deepEqual(Array.from(c.posts), [], 'no shell messages');
+      assert.deepEqual(Array.from(c.queries), [], 'no dim query');
+    }
+    churn();
+    for (const open of [true, false, true, false]) {
+      if (open) back.classList.add('open'); else back.classList.remove('open');
+      call('fireAttr(__a0, "class"); fireAttr(__a0, "class")', back);
+      assert.equal(c.frames.size, 1, 'backdrop changes coalesce');
+      run('flush();');
+      assert.deepEqual(Array.from(c.posts, ([kind, data]) => [kind, data.dim]), [['layout', open ? .5 : 0]]);
+      assert.deepEqual(Array.from(c.reads), open ? ['backdrop', 'style'] : [], 'only an open backdrop needs measurement');
+      run('posts = []; reads = []; queries = [];');
+      churn();
+    }
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+  // Modal dialog dim and dialog open/close observer (closed dialog seeded via base dialog).
+  {
+    const dialog = vmake('dialog', [], {});
+    dialog._modal = true;
+    dialog._read = 'dialog';
+    const wrapper = vmake('div', ['dialog-wrap']);
+    childOf(wrapper, dialog);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), 0, 'closed dialog contributes no dim');
+    run('reads = [];');
+    call('setAttr(__a0, "open", "")', dialog); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), .5, 'open modal dialog contributes dim');
+    assert.deepEqual(Array.from(c.reads), ['style'], 'only an open modal needs its backdrop style');
+    run('reads = [];');
+    call('setAttr(__a0, "open", null)', dialog); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), 0, 'closed dialog clears dim');
+    assert.deepEqual(Array.from(c.queries), [], 'dialog toggles use cached candidates');
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+  // Popover family parity.
+  const popovers = [
+    ['div', ['rpop'], {hidden: ''}, 'hidden', 'rpop'],
+    ['div', ['wcam-layer'], {}, 'class', 'wcam-layer'],
+    ['div', ['lmenu'], {}, 'class', 'lmenu'],
+    ['div', ['tk-drawer'], {open: ''}, 'open', 'tk-drawer'],
+    ['div', ['ec-pop'], {id: 'ec-add-popover', hidden: ''}, 'hidden', 'ec-add-popover'],
+    ['dialog', ['ec-dialog'], {open: ''}, 'open', 'ec-dialog'],
+    ['div', ['bgpop'], {hidden: ''}, 'hidden', 'bgpop'],
+    ['div', ['xpeek'], {hidden: ''}, 'hidden', 'xpeek'],
+    ['div', ['bpc-pop'], {hidden: ''}, 'hidden', 'bpc-pop'],
+    ['div', ['icapsule-pop'], {hidden: ''}, 'hidden', 'icapsule-pop']
+  ];
+  for (const [tag, classes, attrs, toggle, label] of popovers) {
+    const el = vmake(tag, classes, attrs);
+    el._read = label;
+    el._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    const wrapper = vmake('div', ['pop-wrap']);
+    childOf(wrapper, el);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+    if (toggle === 'hidden' && Object.prototype.hasOwnProperty.call(attrs, 'hidden')) {
+      assert.equal(run('lastLayoutState.popover'), false, `${label}: hidden popover does not lift`);
+      assert.deepEqual(Array.from(c.reads), [], `${label}: hidden popover reads no geometry`);
+      run('reads = [];');
+      call('setAttr(__a0, "hidden", null)', el); run('flush();');
+    }
+    assert.equal(run('lastLayoutState.popover'), true, `${label}: popover lifts`);
+    assert.equal(run('root.hasAttribute("data-lifted")'), true, `${label}: data-lifted set`);
+    assert.deepEqual(Array.from(c.reads), [label], `${label}: only visible popover geometry read`);
+    run('reads = []; posts = [];');
+    if (toggle === 'hidden') call('setAttr(__a0, "hidden", "")', el);
+    else if (toggle === 'open') call('setAttr(__a0, "open", null)', el);
+    else call('setClass(__a0, __a1, false)', el, label);
+    run('flush();');
+    assert.equal(run('lastLayoutState.popover'), false, `${label}: toggled off lowers`);
+    assert.equal(run('root.hasAttribute("data-lifted")'), false, `${label}: data-lifted cleared`);
+    assert.deepEqual(Array.from(c.reads), [], `${label}: off popover skips geometry`);
+    assert.deepEqual(Array.from(c.queries), [], `${label}: cached toggle performs zero sweeps`);
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+  // .shp tooltip rpop never lifts and is never measured.
+  {
+    const shp = vmake('div', ['rpop', 'shp']);
+    shp._read = 'shp';
+    shp._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    const wrapper = vmake('div', ['shp-wrap']);
+    childOf(wrapper, shp);
+    run('reads = []; posts = []; queries = [];');
+    bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+    assert.equal(run('lastLayoutState.popover'), false, '.shp hover card never lifts');
+    assert.deepEqual(Array.from(c.reads), [], '.shp hover card is not measured');
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  }
+}
+
+// Lazy nested owners beneath retained hosts are discovered through direct
+// host child-list observers, without body-subtree observation or fresh
+// document queries. Production sites: #composer's exec peek, .rpop's modal
+// picker, dialog's reparented .wbv and nested dialogs.
+{
+  function hostObserverFor(el) {
+    return c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === el && opts && opts.childList && !opts.subtree));
+  }
+  const composer = vmake('div', ['composer'], {id: 'composer'});
+  const rpop = vmake('div', ['rpop'], {hidden: ''});
+  rpop._read = 'rpop';
+  rpop._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  call('mount(__a0); mount(__a1);', composer, rpop);
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [composer, rpop], removedNodes: []}]); run('flush();');
+  const composerHostObserver = hostObserverFor(composer);
+  const rpopHostObserver = hostObserverFor(rpop);
+  assert.ok(composerHostObserver, 'composer gets a direct child-list host observer');
+  assert.ok(rpopHostObserver, 'rpop gets a direct child-list host observer');
+  assert.ok(composerHostObserver.nodes.every(([, opts]) => opts.childList && !opts.subtree), 'composer host watch is direct child-list only');
+  assert.ok(rpopHostObserver.nodes.every(([, opts]) => opts.childList && !opts.subtree), 'rpop host watch is direct child-list only');
+
+  // Board churn with hosts active still performs zero queries, frames or posts.
+  const boardChurn = vmake('section', ['topic']);
+  const boardDetails = vmake('details', [], {open: ''});
+  childOf(boardChurn, boardDetails);
+  call('mount(__a0)', boardChurn);
+  bodyChildObserver.fn([{addedNodes: [boardChurn], removedNodes: []}]); run('flush();');
+  run('reads = []; posts = []; queries = [];');
+  for (let i = 0; i < 20; i++) call('setAttr(__a0, "open", null); setAttr(__a0, "open", ""); setAttr(__a0, "hidden", ""); setAttr(__a0, "hidden", null);', boardDetails);
+  assert.equal(c.frames.size, 0, 'host watches add no board-churn frames');
+  run('flush();');
+  assert.deepEqual(Array.from(c.posts), [], 'host watches add no board-churn posts');
+  assert.deepEqual(Array.from(c.reads), [], 'host watches add no board-churn reads');
+  assert.deepEqual(Array.from(c.queries), [], 'host watches add no board-churn queries');
+
+  // Exec peek: composer is connected first, then the hidden peek is appended
+  // beneath it and opened/closed through the owner attribute notifications.
+  const xpeek = vmake('div', ['xpeek'], {hidden: ''});
+  xpeek._read = 'xpeek';
+  xpeek._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  childOf(composer, xpeek);
+  run('reads = []; posts = []; queries = [];');
+  composerHostObserver.fn([{addedNodes: [xpeek], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'hidden exec peek does not lift');
+  assert.deepEqual(Array.from(c.reads), [], 'hidden exec peek reads no geometry');
+  assert.deepEqual(Array.from(c.queries), [], 'nested exec peek discovery performs zero document queries');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", null)', xpeek); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'open exec peek lifts the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'open exec peek sets data-lifted');
+  assert.deepEqual(Array.from(c.reads), ['xpeek'], 'open exec peek reads only its own geometry');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", "")', xpeek); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'closing exec peek lowers the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), false, 'closing exec peek clears data-lifted');
+  assert.deepEqual(Array.from(c.reads), [], 'closing exec peek reads no geometry');
+  const xpeekObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === xpeek && opts && opts.attributes));
+  assert.ok(xpeekObserver, 'nested exec peek gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  composerHostObserver.fn([{addedNodes: [], removedNodes: [xpeek]}]); run('flush();');
+  assert.equal(xpeekObserver.disconnected, true, 'removing exec peek disconnects its observer');
+  assert.deepEqual(Array.from(c.queries), [], 'exec peek removal performs zero document queries');
+  assert.deepEqual(Array.from(c.reads), [], 'exec peek removal reads no geometry');
+
+  // Native workspace picker: the rail popover is connected first, then the
+  // picker dialog is appended inside it, opened with showModal semantics,
+  // closed, and removed without any direct-body addition.
+  call('setAttr(__a0, "hidden", null)', rpop); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'visible rail popover lifts the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'visible rail popover sets data-lifted');
+  const picker = vmake('dialog', ['fworkspace-picker'], {});
+  picker._modal = true;
+  picker._read = 'picker';
+  childOf(rpop, picker);
+  run('reads = []; posts = []; queries = [];');
+  rpopHostObserver.fn([{addedNodes: [picker], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), 0, 'closed picker contributes no dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'closed picker leaves only the visible popover measured');
+  assert.deepEqual(Array.from(c.queries), [], 'nested picker discovery performs zero document queries');
+  run('reads = [];');
+  call('setAttr(__a0, "open", "")', picker); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), .5, 'open modal picker dims the shell chrome');
+  assert.equal(run('lastLayoutState.popover'), true, 'open modal picker keeps the popover lift');
+  assert.deepEqual(Array.from(c.reads), ['rpop', 'style'], 'open picker reads its backdrop style only');
+  run('reads = [];');
+  call('setAttr(__a0, "open", null)', picker); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), 0, 'closing picker clears the dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'closed picker skips backdrop style');
+  const pickerObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === picker && opts && opts.attributes));
+  assert.ok(pickerObserver, 'nested picker gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  rpopHostObserver.fn([{addedNodes: [], removedNodes: [picker]}]); run('flush();');
+  assert.equal(pickerObserver.disconnected, true, 'removing picker disconnects its observer');
+  assert.equal(run('lastLayoutState.dim'), 0, 'removed picker leaves no dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'removed picker leaves only the visible popover measured');
+  assert.deepEqual(Array.from(c.queries), [], 'picker removal performs zero document queries');
+  call('setAttr(__a0, "hidden", "")', rpop); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'hidden rail popover lowers the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), false, 'hidden rail popover clears data-lifted');
+
+  // Viewer .wbv built directly in body then reparented into an existing modal
+  // dialog is re-registered by the dialog host watch, not by body observation.
+  const hostDialog = vmake('dialog', [], {});
+  hostDialog._modal = true;
+  hostDialog._read = 'host-dialog';
+  const hostWrap = vmake('div', ['dialog-host-wrap']);
+  childOf(hostWrap, hostDialog);
+  bodyChildObserver.fn([{addedNodes: [hostWrap], removedNodes: []}]); run('flush();');
+  const dialogHostObserver = hostObserverFor(hostDialog);
+  assert.ok(dialogHostObserver, 'dialog gets a direct child-list host observer');
+  const wbv = vmake('div', ['wbv'], {hidden: ''});
+  wbv._read = 'wbv';
+  wbv._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  call('mount(__a0)', wbv);
+  bodyChildObserver.fn([{addedNodes: [wbv], removedNodes: []}]); run('flush();');
+  const wbvObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === wbv && opts && opts.attributes));
+  assert.ok(wbvObserver, 'body-added viewer gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [wbv]}]);
+  dialogHostObserver.fn([{addedNodes: [wbv], removedNodes: []}]); run('flush();');
+  assert.equal(wbvObserver.disconnected, true, 'reparenting drops the old body-owned observer');
+  const movedWbvObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === wbv && opts && opts.attributes));
+  assert.ok(movedWbvObserver, 'reparented viewer is re-registered by the dialog host');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", null)', wbv); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), .5, 'visible reparented viewer dims the shell chrome');
+  assert.deepEqual(Array.from(c.reads), ['wbv', 'style'], 'reparented viewer reads geometry then style');
+  assert.deepEqual(Array.from(c.queries), [], 'reparented viewer toggle performs zero document queries');
+  run('reads = []; posts = []; queries = [];');
+  dialogHostObserver.fn([{addedNodes: [], removedNodes: [wbv]}]); run('flush();');
+  assert.equal(movedWbvObserver.disconnected, true, 'removing reparented viewer disconnects its observer');
+  assert.equal(run('lastLayoutState.dim'), 0, 'removed reparented viewer clears dim');
+  assert.deepEqual(Array.from(c.queries), [], 'reparented viewer removal performs zero document queries');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [hostWrap]}]); run('flush();');
+  assert.equal(dialogHostObserver.disconnected, true, 'removing dialog disconnects its host watch');
+}
+
+// Registration/removal and session reset cleanup.
+{
+  const oldOwner = vmake('div', ['lmenu']);
+  oldOwner._read = 'old-owner';
+  oldOwner._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  const wrapper = vmake('div', ['remove-wrap']);
+  childOf(wrapper, oldOwner);
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [wrapper], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'nested owner registers');
+  const oldObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === oldOwner && opts && opts.attributes));
+  assert.ok(oldObserver, 'nested owner has a scoped attribute observer');
+  assert.deepEqual(Array.from(oldObserver.nodes.find(([n]) => n === oldOwner)[1].attributeFilter), ['class', 'hidden', 'open'], 'popover observer filter is narrow');
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
+  assert.equal(oldObserver.disconnected, true, 'removal disconnects the scoped observer');
+  rootObserver.fn([]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), [], 'removed owner is not measured');
+  assert.equal(run('lastLayoutState.popover'), false, 'removed owner clears popover');
+  assert.deepEqual(Array.from(c.queries), [], 'removal and post perform zero sweeps');
+
+  // Session reset clears old registrations/observers and re-seeds the current document.
+  const oldResetOwner = vmake('div', ['lmenu']);
+  oldResetOwner._read = 'old-reset';
+  oldResetOwner._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  const oldWrap = vmake('div', ['old-reset-wrap']);
+  childOf(oldWrap, oldResetOwner);
+  bodyChildObserver.fn([{addedNodes: [oldWrap], removedNodes: []}]); run('flush();');
+  const resetOldObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === oldResetOwner && opts && opts.attributes));
+  assert.ok(resetOldObserver, 'old owner observed before reset');
+  const newOwner = vmake('div', ['rpop']);
+  newOwner._read = 'new-reset';
+  newOwner._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  run('docNodes = [];');
+  call('mount(__a0)', newOwner);
+  oldResetOwner.isConnected = false;
+  run('queries = []; posts = []; reads = [];');
+  call('sessionResetHooks.forEach(function (fn) { fn(); })');
+  assert.equal(resetOldObserver.disconnected, true, 'session reset disconnects stale owner observer');
+  assert.ok(c.queries.length > 0, 'session reset re-seeds the current document once');
+  const resetNewObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === newOwner && opts && opts.attributes));
+  assert.ok(resetNewObserver, 'session reset registers the current document owner');
+  run('reads = []; posts = []; queries = [];');
+  call('fireAttr(__a0, "class")', oldResetOwner);
+  assert.equal(c.frames.size, 0, 'stale owner mutations no longer schedule');
+  rootObserver.fn([]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'new session owner is active');
+  assert.deepEqual(Array.from(c.reads), ['new-reset'], 'new session owner is measured, stale owner is not');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", "")', newOwner); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'new session owner toggles through its scoped observer');
+  assert.deepEqual(Array.from(c.queries), [], 'post-reset toggles perform zero sweeps');
 }
 
 // Regression: shFrameInit must support compact absent, false, and true without ReferenceError.
@@ -179,7 +636,7 @@ for (const mode of ['absent', false, true]) {
     var window = { innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0, parent: {},
       WsShell: { alpha: function () { return .5; }, message: function (d) { return d; } },
       addEventListener: function (k, fn) { (winListeners[k] = winListeners[k] || []).push(fn); } };
-    var doc = { body: {}, title: "title", querySelector: function () { return header; }, addEventListener: function () {} };
+    var doc = { body: {}, title: "title", querySelector: function () { return header; }, querySelectorAll: q, addEventListener: function () {} };
     var location = { origin: "http://localhost", hash: "" }, history = {};
     function region() { return header; }
     function $() { return null; }
@@ -238,57 +695,4 @@ for (const mode of ['absent', false, true]) {
   }
 }
 
-// Route class mutations through the registered filters, including any
-// subtree watches. A second open reuses the same node without appending it.
-{
-  const body = c.doc.body;
-  const row = {nodeType: 1, parentNode: body, matches: () => false};
-  const classes = new Set(['ssu-back']);
-  const back = {
-    nodeType: 1, parentNode: body, matches: s => s === '.ssu-back',
-    classList: {contains: name => classes.has(name)},
-    getClientRects() { c.reads.push('backdrop'); return [{}]; },
-  };
-  const child = {parentNode: back};
-  function changeClass(target) {
-    for (const observer of c.observers) {
-      if (observer.nodes.some(([node, opts]) => {
-        if (!opts.attributes || (opts.attributeFilter && !opts.attributeFilter.includes('class'))) return false;
-        for (let el = target; el; el = opts.subtree && el.parentNode) if (el === node) return true;
-        return false;
-      })) observer.fn([{type: 'attributes', target, attributeName: 'class'}]);
-    }
-  }
-  c.backdrops.push(back);
-  bodyChildObserver.fn([{addedNodes: [row, back], removedNodes: []}]);
-  run('flush(); posts = []; reads = []; overlaySelectors = [];');
-  function churn() {
-    for (let i = 0; i < 50; i++) {
-      changeClass(row);
-      changeClass(child);
-      if (i % 2) classes.delete('unrelated');
-      else classes.add('unrelated');
-      changeClass(back);
-    }
-    assert.equal(c.frames.size, 0, 'unrelated classes schedule no layout');
-    run('flush();');
-    assert.equal(c.overlaySelectors.length, 0, 'no dim query');
-    assert.equal(c.reads.length, 0, 'no geometry or style reads');
-    assert.equal(c.posts.length, 0, 'no shell messages');
-  }
-  churn();
-  for (const open of [true, false, true, false]) {
-    if (open) classes.add('open');
-    else classes.delete('open');
-    changeClass(back);
-    changeClass(back);
-    assert.equal(c.frames.size, 1, 'backdrop changes coalesce');
-    run('flush();');
-    assert.deepEqual(Array.from(c.posts, ([kind, data]) => [kind, data.dim]), [['layout', open ? .5 : 0]]);
-    assert.deepEqual(Array.from(c.reads), open ? ['backdrop', 'style'] : [], 'only an open backdrop needs measurement');
-    run('posts = []; reads = []; overlaySelectors = [];');
-    churn();
-  }
-}
-
-console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing, telemetry and unrelated class churn passed');
+console.log('shell post layout: cached header, cached overlay candidates, scoped wrappers, lazy toasts, session reset and churn passed');

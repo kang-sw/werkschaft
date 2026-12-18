@@ -22,7 +22,18 @@
     "js.rail.mig.done.clone": "Session cloned.",
     "js.rail.mig.menu.move": "Move to…",
     "js.rail.mig.menu.clone": "Clone to…",
-    "js.rail.mig.drop_hint": "Release to move or clone here"
+    "js.rail.mig.drop_hint": "Release to move or clone here",
+    "js.rail.mig.in_place": "Clone starts a new sibling session in this same workspace or worktree from this session's context. This session stays open unchanged.",
+    "js.rail.mig.same_root": "Move requires a different workspace or worktree.",
+    "js.rail.mig.preparing": "Preparing…",
+    "js.rail.mig.summarizing": "Summarizing…",
+    "js.rail.mig.publishing": "Publishing…",
+    "js.rail.mig.completed": "Ready",
+    "js.rail.mig.canceled": "Canceled",
+    "js.rail.mig.fallback": "Completed with a mechanical summary",
+    "js.rail.mig.moved": "Moved",
+    "js.rail.mig.open": "Open destination",
+    "js.rail.mig.failed": "Could not move or clone the session."
   },
   "ko": {
     "js.rail.mig.title": "세션 이동 또는 복제",
@@ -47,7 +58,18 @@
     "js.rail.mig.done.clone": "세션을 복제했습니다.",
     "js.rail.mig.menu.move": "이동…",
     "js.rail.mig.menu.clone": "복제…",
-    "js.rail.mig.drop_hint": "놓으면 여기로 이동하거나 복제합니다"
+    "js.rail.mig.drop_hint": "놓으면 여기로 이동하거나 복제합니다",
+    "js.rail.mig.in_place": "복제하면 같은 워크스페이스나 워크트리에 이 세션의 컨텍스트로 새 형제 세션을 시작합니다. 이 세션은 그대로 열려 있습니다.",
+    "js.rail.mig.same_root": "이동하려면 다른 워크스페이스나 워크트리가 필요합니다.",
+    "js.rail.mig.preparing": "준비 중…",
+    "js.rail.mig.summarizing": "요약 중…",
+    "js.rail.mig.publishing": "게시 중…",
+    "js.rail.mig.completed": "준비됨",
+    "js.rail.mig.canceled": "취소됨",
+    "js.rail.mig.fallback": "기계적 요약으로 완료됨",
+    "js.rail.mig.moved": "이동됨",
+    "js.rail.mig.open": "대상 열기",
+    "js.rail.mig.failed": "세션을 이동하거나 복제할 수 없습니다."
   },
   "ja": {
     "js.rail.mig.title": "セッションの移動または複製",
@@ -72,7 +94,18 @@
     "js.rail.mig.done.clone": "セッションを複製しました。",
     "js.rail.mig.menu.move": "移動…",
     "js.rail.mig.menu.clone": "複製…",
-    "js.rail.mig.drop_hint": "離すとここへ移動または複製します"
+    "js.rail.mig.drop_hint": "離すとここへ移動または複製します",
+    "js.rail.mig.in_place": "複製すると、この同じワークスペースまたはワークツリーに、このセッションのコンテキストから新しい兄弟セッションを開始します。このセッションはそのまま開いたままです。",
+    "js.rail.mig.same_root": "移動するには別のワークスペースまたはワークツリーが必要です。",
+    "js.rail.mig.preparing": "準備中…",
+    "js.rail.mig.summarizing": "要約中…",
+    "js.rail.mig.publishing": "公開中…",
+    "js.rail.mig.completed": "準備完了",
+    "js.rail.mig.canceled": "キャンセル済み",
+    "js.rail.mig.fallback": "機械的な要約で完了しました",
+    "js.rail.mig.moved": "移動済み",
+    "js.rail.mig.open": "移動先を開く",
+    "js.rail.mig.failed": "セッションを移動または複製できませんでした。"
   },
   "zh-Hans": {
     "js.rail.mig.title": "移动或克隆会话",
@@ -97,7 +130,18 @@
     "js.rail.mig.done.clone": "会话已克隆。",
     "js.rail.mig.menu.move": "移动到…",
     "js.rail.mig.menu.clone": "克隆到…",
-    "js.rail.mig.drop_hint": "松开以移动或克隆到此处"
+    "js.rail.mig.drop_hint": "松开以移动或克隆到此处",
+    "js.rail.mig.in_place": "克隆会在同一工作区或工作树中以此会话的上下文启动一个新的同级会话。此会话保持打开不变。",
+    "js.rail.mig.same_root": "移动需要其他工作区或工作树。",
+    "js.rail.mig.preparing": "准备中…",
+    "js.rail.mig.summarizing": "总结中…",
+    "js.rail.mig.publishing": "发布中…",
+    "js.rail.mig.completed": "已就绪",
+    "js.rail.mig.canceled": "已取消",
+    "js.rail.mig.fallback": "已通过机械摘要完成",
+    "js.rail.mig.moved": "已移动",
+    "js.rail.mig.open": "打开目标",
+    "js.rail.mig.failed": "无法移动或克隆会话。"
   },
   "zh-Hant": {
     "js.rail.mig.title": "移動或複製工作階段",
@@ -122,7 +166,18 @@
     "js.rail.mig.done.clone": "工作階段已複製。",
     "js.rail.mig.menu.move": "移動到…",
     "js.rail.mig.menu.clone": "複製到…",
-    "js.rail.mig.drop_hint": "放開以移動或複製到這裡"
+    "js.rail.mig.drop_hint": "放開以移動或複製到這裡",
+    "js.rail.mig.in_place": "複製會在同一工作區或工作樹中以此工作階段的內容啟動新的同層工作階段。此工作階段保持開啟不變。",
+    "js.rail.mig.same_root": "移動需要其他工作區或工作樹。",
+    "js.rail.mig.preparing": "準備中…",
+    "js.rail.mig.summarizing": "摘要中…",
+    "js.rail.mig.publishing": "發佈中…",
+    "js.rail.mig.completed": "已就緒",
+    "js.rail.mig.canceled": "已取消",
+    "js.rail.mig.fallback": "已透過機械摘要完成",
+    "js.rail.mig.moved": "已移動",
+    "js.rail.mig.open": "開啟目的地",
+    "js.rail.mig.failed": "無法移動或複製工作階段。"
   },
   "de": {
     "js.rail.mig.title": "Sitzung verschieben oder klonen",
@@ -147,7 +202,18 @@
     "js.rail.mig.done.clone": "Sitzung geklont.",
     "js.rail.mig.menu.move": "Verschieben nach…",
     "js.rail.mig.menu.clone": "Klonen nach…",
-    "js.rail.mig.drop_hint": "Loslassen, um hierher zu verschieben oder zu klonen"
+    "js.rail.mig.drop_hint": "Loslassen, um hierher zu verschieben oder zu klonen",
+    "js.rail.mig.in_place": "Klonen startet im selben Arbeitsbereich oder Worktree mit dem Kontext dieser Sitzung eine neue Geschwistersitzung. Diese Sitzung bleibt unverändert geöffnet.",
+    "js.rail.mig.same_root": "Verschieben erfordert einen anderen Arbeitsbereich oder Worktree.",
+    "js.rail.mig.preparing": "Wird vorbereitet…",
+    "js.rail.mig.summarizing": "Wird zusammengefasst…",
+    "js.rail.mig.publishing": "Wird veröffentlicht…",
+    "js.rail.mig.completed": "Bereit",
+    "js.rail.mig.canceled": "Abgebrochen",
+    "js.rail.mig.fallback": "Mit mechanischer Zusammenfassung abgeschlossen",
+    "js.rail.mig.moved": "Verschoben",
+    "js.rail.mig.open": "Ziel öffnen",
+    "js.rail.mig.failed": "Die Sitzung konnte nicht verschoben oder geklont werden."
   },
   "es": {
     "js.rail.mig.title": "Mover o clonar sesión",
@@ -172,7 +238,18 @@
     "js.rail.mig.done.clone": "Sesión clonada.",
     "js.rail.mig.menu.move": "Mover a…",
     "js.rail.mig.menu.clone": "Clonar en…",
-    "js.rail.mig.drop_hint": "Suelta para mover o clonar aquí"
+    "js.rail.mig.drop_hint": "Suelta para mover o clonar aquí",
+    "js.rail.mig.in_place": "Clonar inicia una sesión hermana nueva en este mismo espacio de trabajo o worktree a partir del contexto de esta sesión. Esta sesión sigue abierta sin cambios.",
+    "js.rail.mig.same_root": "Mover requiere otro espacio de trabajo u otro worktree.",
+    "js.rail.mig.preparing": "Preparando…",
+    "js.rail.mig.summarizing": "Resumiendo…",
+    "js.rail.mig.publishing": "Publicando…",
+    "js.rail.mig.completed": "Listo",
+    "js.rail.mig.canceled": "Cancelado",
+    "js.rail.mig.fallback": "Completado con un resumen mecánico",
+    "js.rail.mig.moved": "Movido",
+    "js.rail.mig.open": "Abrir destino",
+    "js.rail.mig.failed": "No se pudo mover ni clonar la sesión."
   },
   "fr": {
     "js.rail.mig.title": "Déplacer ou cloner la session",
@@ -197,7 +274,18 @@
     "js.rail.mig.done.clone": "Session clonée.",
     "js.rail.mig.menu.move": "Déplacer vers…",
     "js.rail.mig.menu.clone": "Cloner vers…",
-    "js.rail.mig.drop_hint": "Relâchez pour déplacer ou cloner ici"
+    "js.rail.mig.drop_hint": "Relâchez pour déplacer ou cloner ici",
+    "js.rail.mig.in_place": "Le clonage démarre une nouvelle session sœur dans ce même espace de travail ou worktree à partir du contexte de cette session. Cette session reste ouverte sans changement.",
+    "js.rail.mig.same_root": "Le déplacement exige un autre espace de travail ou worktree.",
+    "js.rail.mig.preparing": "Préparation…",
+    "js.rail.mig.summarizing": "Résumé…",
+    "js.rail.mig.publishing": "Publication…",
+    "js.rail.mig.completed": "Prêt",
+    "js.rail.mig.canceled": "Annulé",
+    "js.rail.mig.fallback": "Terminé avec un résumé mécanique",
+    "js.rail.mig.moved": "Déplacé",
+    "js.rail.mig.open": "Ouvrir la destination",
+    "js.rail.mig.failed": "Impossible de déplacer ou de cloner la session."
   },
   "it": {
     "js.rail.mig.title": "Sposta o clona la sessione",
@@ -222,7 +310,18 @@
     "js.rail.mig.done.clone": "Sessione clonata.",
     "js.rail.mig.menu.move": "Sposta in…",
     "js.rail.mig.menu.clone": "Clona in…",
-    "js.rail.mig.drop_hint": "Rilascia per spostare o clonare qui"
+    "js.rail.mig.drop_hint": "Rilascia per spostare o clonare qui",
+    "js.rail.mig.in_place": "La clonazione avvia una nuova sessione gemella nello stesso spazio di lavoro o worktree dal contesto di questa sessione. Questa sessione resta aperta senza modifiche.",
+    "js.rail.mig.same_root": "Lo spostamento richiede un'altra area di lavoro o worktree.",
+    "js.rail.mig.preparing": "Preparazione…",
+    "js.rail.mig.summarizing": "Riepilogo…",
+    "js.rail.mig.publishing": "Pubblicazione…",
+    "js.rail.mig.completed": "Pronto",
+    "js.rail.mig.canceled": "Annullato",
+    "js.rail.mig.fallback": "Completato con un riepilogo meccanico",
+    "js.rail.mig.moved": "Spostato",
+    "js.rail.mig.open": "Apri destinazione",
+    "js.rail.mig.failed": "Impossibile spostare o clonare la sessione."
   },
   "pt-BR": {
     "js.rail.mig.title": "Mover ou clonar sessão",
@@ -247,7 +346,18 @@
     "js.rail.mig.done.clone": "Sessão clonada.",
     "js.rail.mig.menu.move": "Mover para…",
     "js.rail.mig.menu.clone": "Clonar para…",
-    "js.rail.mig.drop_hint": "Solte para mover ou clonar aqui"
+    "js.rail.mig.drop_hint": "Solte para mover ou clonar aqui",
+    "js.rail.mig.in_place": "Clonar inicia uma nova sessão irmã neste mesmo espaço de trabalho ou worktree a partir do contexto desta sessão. Esta sessão continua aberta sem alterações.",
+    "js.rail.mig.same_root": "Mover exige outro espaço de trabalho ou worktree.",
+    "js.rail.mig.preparing": "Preparando…",
+    "js.rail.mig.summarizing": "Resumindo…",
+    "js.rail.mig.publishing": "Publicando…",
+    "js.rail.mig.completed": "Pronto",
+    "js.rail.mig.canceled": "Cancelado",
+    "js.rail.mig.fallback": "Concluído com um resumo mecânico",
+    "js.rail.mig.moved": "Movido",
+    "js.rail.mig.open": "Abrir destino",
+    "js.rail.mig.failed": "Não foi possível mover ou clonar a sessão."
   },
   "ru": {
     "js.rail.mig.title": "Переместить или клонировать сессию",
@@ -272,6 +382,17 @@
     "js.rail.mig.done.clone": "Сессия клонирована.",
     "js.rail.mig.menu.move": "Переместить в…",
     "js.rail.mig.menu.clone": "Клонировать в…",
-    "js.rail.mig.drop_hint": "Отпустите, чтобы переместить или клонировать сюда"
+    "js.rail.mig.drop_hint": "Отпустите, чтобы переместить или клонировать сюда",
+    "js.rail.mig.in_place": "Клонирование создаёт новую параллельную сессию в той же рабочей области или worktree на основе контекста этой сессии. Эта сессия остаётся открытой без изменений.",
+    "js.rail.mig.same_root": "Для перемещения нужна другая рабочая область или worktree.",
+    "js.rail.mig.preparing": "Подготовка…",
+    "js.rail.mig.summarizing": "Суммирование…",
+    "js.rail.mig.publishing": "Публикация…",
+    "js.rail.mig.completed": "Готово",
+    "js.rail.mig.canceled": "Отменено",
+    "js.rail.mig.fallback": "Завершено с механическим резюме",
+    "js.rail.mig.moved": "Перемещено",
+    "js.rail.mig.open": "Открыть назначение",
+    "js.rail.mig.failed": "Не удалось переместить или клонировать сеанс."
   }
 }

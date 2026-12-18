@@ -28,6 +28,37 @@ type SessionMigrationBridge interface {
 	ExecuteSessionMigration(ctx context.Context, req SessionMigrationRequest) (SessionMigrationResult, error)
 }
 
+// SessionMigrationJobs extends a runner with durable dashboard admission.
+// Existing direct callers can still execute a migration to completion.
+// The dashboard installs the wake callback before starting the runner.
+type SessionMigrationJobs interface {
+	AdmitSessionMigration(context.Context, SessionMigrationRequest) (SessionMigrationResult, error)
+	SessionMigrationViews() []SessionMigrationView
+	SetSessionMigrationWake(func())
+}
+
+// SessionMigrationView is a bounded RAM projection. It never exposes keys,
+// checkpoint evidence, or durable continuity data to a dashboard client.
+type SessionMigrationView struct {
+	JobID, SourceReplyID, ReplyID string
+	Root, Label, Status           string
+	Mode                          SessionMigrationMode
+	Fallback                      bool
+	// UpdatedAt is the unix-millisecond terminal transition time for a
+	// completed/failed/canceled view (zero for active or unknown). The
+	// dashboard bounds terminal notices and interim rows with it.
+	UpdatedAt int64
+}
+
+const (
+	MigrationPreparing   = "preparing"
+	MigrationSummarizing = "summarizing"
+	MigrationPublishing  = "publishing"
+	MigrationCompleted   = "completed"
+	MigrationCanceled    = "canceled"
+	MigrationFailed      = "failed"
+)
+
 // SessionMigrationMode selects Clone or Move.
 type SessionMigrationMode string
 
@@ -80,6 +111,8 @@ type SessionMigrationReadiness struct {
 	SourceReplyID string `json:"reply_id"`
 	SourceRoot    string `json:"root,omitempty"`
 	Label         string `json:"label,omitempty"`
+	JobID         string `json:"job_id,omitempty"`
+	Status        string `json:"status,omitempty"`
 	Eligible      bool   `json:"eligible"`
 	Ineligible    string `json:"ineligible,omitempty"`
 	// CloneReady and MoveReady are false whenever Eligible is false.
@@ -104,7 +137,9 @@ type SessionMigrationResult struct {
 	Mode    SessionMigrationMode `json:"mode"`
 	Root    string               `json:"root"`
 	// SourceRetired is true after a completed Move.
-	SourceRetired bool `json:"source_retired,omitempty"`
+	SourceRetired bool   `json:"source_retired,omitempty"`
+	JobID         string `json:"job_id,omitempty"`
+	Status        string `json:"status,omitempty"`
 }
 
 // SessionMigrationRefusal is ExecuteSessionMigration's readiness refusal: the

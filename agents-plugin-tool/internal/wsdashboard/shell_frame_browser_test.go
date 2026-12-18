@@ -58,9 +58,83 @@ location.hash = "";
 var history = { pushState: function (s, t, u) { location.hash = u; }, replaceState: function (s, t, u) { location.hash = u; } };
 doc.querySelector = function () { return null; };
 doc.title = "sess - Werkschaft (alpha)";
-var rootAttrs = {}, bodyWatch = [];
+var rootAttrs = {}, observers = [];
 doc.body = {};
-var MutationObserver = window.MutationObserver = function () { var seen = new Map(); this.observe = function (node, opts) { if (node === doc.body) { if (seen.has(node)) bodyWatch[seen.get(node)] = opts; else { seen.set(node, bodyWatch.length); bodyWatch.push(opts); } } }; };
+var MutationObserver = window.MutationObserver = function (fn) {
+  this.fn = fn; this.nodes = []; this.disconnected = false;
+  this.observe = function (node, opts) { if (!this.disconnected) this.nodes.push([node, opts]); observers.push(this); };
+  this.disconnect = function () { this.disconnected = true; };
+};
+function matchesSimple(el, part) {
+  part = part.trim();
+  if (!part) return false;
+  if (part === ":modal") return !!el._modal;
+  var neg = part.match(/:not\(\[([^\]]+)\]\)/);
+  if (neg) { if (el.hasAttribute(neg[1])) return false; part = part.replace(neg[0], ""); }
+  var attrRe = /\[([^\]]+)\]/g, m;
+  while ((m = attrRe.exec(part))) if (!el.hasAttribute(m[1])) return false;
+  part = part.replace(/\[[^\]]+\]/g, "");
+  var tag = part.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+  if (tag) { if (String(el.tagName || "").toLowerCase() !== tag[0].toLowerCase()) return false; part = part.slice(tag[0].length); }
+  var ids = part.match(/#[a-zA-Z0-9_-]+/g) || [];
+  for (var ii = 0; ii < ids.length; ii++) if (el.id !== ids[ii].slice(1)) return false;
+  var cls = part.match(/\.[a-zA-Z0-9_-]+/g) || [];
+  for (var ci = 0; ci < cls.length; ci++) if (!el.classList.contains(cls[ci].slice(1))) return false;
+  return true;
+}
+function matchesSelector(el, sel) { return String(sel).split(",").some(function (part) { return matchesSimple(el, part); }); }
+function makeEl(tag, classes, attrs) {
+  var cls = new Set(classes || []);
+  var a = Object.create(null);
+  if (attrs) Object.keys(attrs).forEach(function (k) { a[k] = String(attrs[k]); });
+  var el = {
+    nodeType: 1, tagName: String(tag || "div").toUpperCase(), id: (attrs && attrs.id) || "",
+    parentNode: null, isConnected: true, _children: [], _rects: [],
+    classList: {
+      contains: function (c) { return cls.has(c); },
+      add: function (c) { cls.add(c); },
+      remove: function (c) { cls.delete(c); }
+    },
+    hasAttribute: function (k) { return k in a; },
+    getAttribute: function (k) { return k in a ? a[k] : null; },
+    setAttribute: function (k, v) { a[k] = String(v); if (k === "id") el.id = String(v); },
+    removeAttribute: function (k) { delete a[k]; },
+    matches: function (sel) { return matchesSelector(el, sel); },
+    querySelectorAll: function (sel) {
+      var out = [];
+      (function walk(nodes) {
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i].matches(sel)) out.push(nodes[i]);
+          walk(nodes[i]._children);
+        }
+      })(el._children);
+      return out;
+    },
+    getClientRects: function () { return el._rects; }
+  };
+  return el;
+}
+function childOf(parent, el) { el.parentNode = parent; parent._children.push(el); return el; }
+function fireAttr(el, name) {
+  observers.slice().forEach(function (o) {
+    if (o.disconnected) return;
+    if (o.nodes.some(function (pair) {
+      var opts = pair[1];
+      return pair[0] === el && opts && opts.attributes && (!opts.attributeFilter || opts.attributeFilter.indexOf(name) >= 0);
+    })) o.fn([{ type: "attributes", target: el, attributeName: name }]);
+  });
+}
+function setOwnerAttr(el, name, value) {
+  if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
+  fireAttr(el, name);
+}
+function fireBodyChild(added, removed) {
+  observers.filter(function (o) {
+    return !o.disconnected && o.nodes.some(function (pair) { return pair[0] === doc.body && pair[1] && pair[1].childList; });
+  }).forEach(function (o) { o.fn([{ addedNodes: added || [], removedNodes: removed || [] }]); });
+}
+function addOwner(el) { var wrapper = makeEl("div"); childOf(wrapper, el); fireBodyChild([wrapper], []); return wrapper; }
+function removeOwner(wrapper) { fireBodyChild([], [wrapper]); }
 var root = { toggleAttribute: function (k, on) { if (on) rootAttrs[k] = true; else delete rootAttrs[k]; }, setAttribute: function (k) { rootAttrs[k] = true; }, removeAttribute: function (k) { delete rootAttrs[k]; }, hasAttribute: function (k) { return !!rootAttrs[k]; }, clientWidth: 1200 };
 function CustomEvent(type) { this.type = type; }
 var pauses = [], mounted = 0;
@@ -98,21 +172,21 @@ var times = 0, tickLast = 0, tickSets = { times: new Map([[{}, 0]]), paces: new 
 function fmtTime() { times++; }
 function pace() {}
 Date.now = function () { return 0; };
-var linkMenus = [], railPops = [], tkDrawers = [];
 q = function (sel) {
   if (/time\[data-ms\]/.test(sel)) return [{}];
   if (sel === "#sse") return [indicator];
-  if (sel === ".rpop:not([hidden])") return railPops;
-  if (sel === ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return railPops.concat(linkMenus, tkDrawers);
   return [];
 };
+doc.querySelectorAll = q;
 `+mustAsset(t, "shell.js")+dashboardFuncs(t, "docHidden", "syncPageVisibility")+open+connect+show+tick+post+search+frame+`
 connect();
 shFrameInit();
 flushAnimationFrames();
 var s = sockets[0];
-check("the body is watched for appended popovers and for hidden/open toggles, neither observe() overwriting the other",
-  [bodyWatch.some(function (o) { return o.childList && !o.subtree; }), bodyWatch.some(function (o) { return o.subtree && o.attributes && o.attributeFilter.indexOf("hidden") >= 0; })], [true, true]);
+var bodyObservers = observers.filter(function (o) { return o.nodes.some(function (p) { return p[0] === doc.body; }); });
+check("the body child-list watch registers appended owner subtrees without a body subtree attribute watch",
+  [bodyObservers.some(function (o) { return o.nodes.some(function (p) { return p[0] === doc.body && p[1] && p[1].childList && !p[1].subtree; }); }),
+   bodyObservers.every(function (o) { return o.nodes.every(function (p) { return !(p[0] === doc.body && (p[1].subtree || p[1].attributes)); }); })], [true, true]);
 check("a framed session page opts into topic and tree rows without the rail", s.url, "ws://localhost:1234/s/rid1/events?h=&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&rowdelta=2&display=1");
 s.onopen({});
 function fromShell(m, src) { m.wsShell = m.wsShell || "shown"; listeners.message.forEach(function (fn) { fn({ source: src || parentWin, origin: location.origin, data: m }); }); flushAnimationFrames(); }
@@ -170,33 +244,46 @@ location.hash = "#/typed";
 listeners.hashchange.forEach(function (fn) { fn({}); });
 check("each way a hash route moves posts its hash", parentWin.hashes, ["#/store", "#/store/item", "#/back", "#/typed"]);
 function popover() { fromShell({ wsShell: "sync" }); return parentWin.layouts[parentWin.layouts.length - 1].popover; }
-var visible = { getClientRects: function () { return [{}]; } };
-var hidden = { getClientRects: function () { return []; } };
-linkMenus = [visible];
+var linkMenu = makeEl("div", ["lmenu"]);
+linkMenu._rects = [{}];
+var linkWrap = addOwner(linkMenu);
 check("a visible link menu lifts its frame above the shell header", popover(), true);
 check("a lifted page drops its background so the shell header and rail show beneath", "data-lifted" in rootAttrs, true);
-linkMenus = [hidden];
+linkMenu._rects = [];
+setOwnerAttr(linkMenu, "hidden", "");
 check("a menu with no layout does not lift the frame", popover(), false);
-linkMenus = [visible]; railPops = [visible];
+linkMenu._rects = [{}];
+setOwnerAttr(linkMenu, "hidden", null);
+var railPop = makeEl("div", ["rpop"]);
+railPop._rects = [{}];
+var railWrap = addOwner(railPop);
 check("a link menu and rail popover share the frame layer", popover(), true);
-linkMenus = [];
+linkMenu._rects = [];
+setOwnerAttr(linkMenu, "hidden", "");
 check("closing the link menu preserves another visible popover", popover(), true);
-railPops = [];
+setOwnerAttr(railPop, "hidden", "");
 check("closing the last popover restores the shell layer", popover(), false);
 check("closing the last popover restores the page background", "data-lifted" in rootAttrs, false);
-var hoverCard = { classList: { contains: function (c) { return c === "shp"; } }, getClientRects: function () { return [{}]; } };
-railPops = [hoverCard];
+var hoverCard = makeEl("div", ["rpop", "shp"]);
+hoverCard._rects = [{}];
+var hoverWrap = addOwner(hoverCard);
 check("a visible read-only hover card does not lift the frame over the shell header and rail", popover(), false);
 check("a hover card keeps the page background", "data-lifted" in rootAttrs, false);
-railPops = [hoverCard, visible];
+setOwnerAttr(railPop, "hidden", null);
 check("an interactive popover beside a hover card still lifts the frame", popover(), true);
-railPops = [];
-tkDrawers = [visible];
+setOwnerAttr(railPop, "hidden", "");
+removeOwner(railWrap);
+removeOwner(hoverWrap);
+var drawer = makeEl("div", ["tk-drawer"], {open: ""});
+drawer._rects = [{}];
+var drawerWrap = addOwner(drawer);
 check("an open tracker drawer lifts its frame above the shell rail and header", popover(), true);
 check("an open tracker drawer drops the page background while lifted", "data-lifted" in rootAttrs, true);
-tkDrawers = [hidden];
+drawer._rects = [];
+setOwnerAttr(drawer, "hidden", "");
 check("a display-none tracker drawer (paged mode) does not lift the frame", popover(), false);
-tkDrawers = [];
+setOwnerAttr(drawer, "open", null);
+removeOwner(drawerWrap);
 check("closing the tracker drawer restores the shell layer", popover(), false);
 check("closing the tracker drawer restores the page background", "data-lifted" in rootAttrs, false);
 process.stdout.write(bad.join("\n"));
