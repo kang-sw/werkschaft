@@ -240,9 +240,11 @@ func TestPublicationFailureRunsBeforeUnlockAfterAgentsStop(t *testing.T) {
 	lock := flock.New(filepath.Join(dir, lockFileName))
 	defer lock.Close()
 	calls := 0
+	var virtualGroups *railVirtualGroupsStore
 	d, err := StartDaemon(DaemonOptions{
 		Dir: dir, Port: 0, Version: "1.0.0", Log: io.Discard, Agents: agents,
-		OnMetaReady: func(*Daemon, *wsmeta.Store, *wsmeta.Snapshot) {
+		OnMetaReady: func(d *Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			virtualGroups = d.virtualGroups
 			// Create the publication obstacle after startup owns its singleton;
 			// platform-independent rename-over-directory failure.
 			if err := os.Mkdir(filepath.Join(dir, endpointFileName), 0700); err != nil {
@@ -269,6 +271,24 @@ func TestPublicationFailureRunsBeforeUnlockAfterAgentsStop(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("pre-unlock cleanup calls=%d", calls)
+	}
+	if virtualGroups == nil {
+		t.Fatal("startup did not open virtual groups store")
+	}
+	virtualGroups.mu.Lock()
+	closed, db := virtualGroups.closed, virtualGroups.db
+	virtualGroups.mu.Unlock()
+	if !closed || db != nil {
+		t.Fatalf("rollback left virtual groups store open: closed=%v dbOpen=%v", closed, db != nil)
+	}
+	reopened := openRailVirtualGroupsStore(dir)
+	defer func() {
+		if err := reopened.close(); err != nil {
+			t.Errorf("close reopened virtual groups store: %v", err)
+		}
+	}()
+	if snap := reopened.current(); snap.Err != nil {
+		t.Fatalf("virtual groups store still held exclusively after rollback: %v", snap.Err)
 	}
 	acquired, err := lock.TryLock()
 	if err != nil || !acquired {
