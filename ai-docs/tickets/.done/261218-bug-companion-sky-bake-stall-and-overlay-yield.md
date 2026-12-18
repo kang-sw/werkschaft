@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 74caacdf11f77c7a
 sage-review-design-reviewed: 74caacdf11f77c7a
+completed: 2026-12-18
 ---
 
 # Remove Companion Sky Bake Main-Thread Stall and Integrate Overlay Yield (P0)
