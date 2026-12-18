@@ -21,6 +21,7 @@ type boardRouterSpy struct {
 	lease                        sync.Mutex
 	attempts, finishes, releases int
 	request                      BoardRouteRequest
+	afterReserve                 func()
 	key, report                  string
 	result                       TurnResult
 }
@@ -38,6 +39,9 @@ func (s *boardRouterSpy) ReserveBoardRoute(req BoardRouteRequest) (BoardRouteExe
 		return nil, err
 	}
 	s.request = req
+	if s.afterReserve != nil {
+		s.afterReserve()
+	}
 	return s, nil
 }
 
