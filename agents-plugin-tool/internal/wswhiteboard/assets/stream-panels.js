@@ -258,7 +258,8 @@
   function chipJump(chip) {
     var id = chip.getAttribute('data-jump');
     if (window.wbBoardJump) { window.wbBoardJump(id, { quiet: true }); return; }
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { chipJump(chip); })) return;
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate && !gate(function () { chipJump(chip); })) return;
     // A dashboard card fold hides the whole topic; reveal it before geometry.
     loadTarget(document, id, window.WsCards && window.WsCards.unfoldTopic, false, { quiet: true });
   }

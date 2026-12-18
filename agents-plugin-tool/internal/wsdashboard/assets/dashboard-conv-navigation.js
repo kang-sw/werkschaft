@@ -74,10 +74,11 @@
     }
     function step() {
       if (epoch !== effectJumpEpoch) return;
-      if (window.wbPill && window.wbPill.apply) {
+      var gate = window.wbPill && window.wbPill.beforeNavigate;
+      if (gate) {
         var owner = !boardWide && window.wbPill.pending && $(topicID);
         var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
-        if (!window.wbPill.apply(step, { topic: name })) return;
+        if (!gate(step, { topic: name })) return;
       }
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       if (boardWide && id !== topicID) {

@@ -580,6 +580,7 @@
     // Explicit board navigation acknowledges the same staged snapshot as home,
     // without starting a competing scroll-to-top operation.
     pill.apply = boardApplyPending;
+    pill.beforeNavigate = boardBeforeNavigate;
     if (pill.update) pill.update();
   }
   function boardHeldNow(topic) {
@@ -614,6 +615,33 @@
     }
     return false;
   }
+  // User navigation acknowledges pending bytes before doing any destination
+  // lookup. Only an active Overview needs a deferred continuation; edit,
+  // selection, composition, drag, deferred, and unkeyed holds never queue or
+  // refuse navigation.
+  function boardBeforeNavigate(retry, options) {
+    var overview = window.WsOverview, holding = overview && overview.holding();
+    boardQ(".wb-csr-choice-notice").forEach(function (notice) { notice.remove(); });
+    var i = boardAfterApply.findIndex(function (job) { return !job.lifecycle; });
+    if (i >= 0) boardAfterApply.splice(i, 1)[0].cancel?.();
+    if (holding) {
+      if (retry) {
+        boardAfterApply.push({ retry: retry, lifecycle: false, navigation: true,
+          cancel: options?.cancel, generation: anchorUserScroll });
+        if (!boardAfterApply.navWaiting) {
+          var waiting = boardAfterApply.navWaiting = {};
+          overview.after(function () {
+            if (boardAfterApply.navWaiting !== waiting) return;
+            delete boardAfterApply.navWaiting;
+            boardApplied();
+          });
+        }
+      }
+      return false;
+    }
+    if (Object.keys(boardPending).length) boardFlushViewed(true);
+    return true;
+  }
   function boardApplied() {
     if (!boardAfterApply.length || window.WsOverview?.holding()) return;
     boardAfterApply.slice().forEach(function (job) {
@@ -621,7 +649,7 @@
       var i = boardAfterApply.indexOf(job);
       if (i < 0) return;
       var stale = !job.lifecycle && job.generation !== anchorUserScroll;
-      if (!stale && boardHeldNow(job.topic)) return;
+      if (!stale && !job.navigation && boardHeldNow(job.topic)) return;
       boardAfterApply.splice(i, 1);
       if (stale) job.cancel?.();
       else job.retry();
@@ -681,7 +709,8 @@
       }
       boardFlash(names, false);
     }
-    if (boardApplyPending(go)) go();
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (!gate || gate(go)) go();
   }
   function boardHoldIndicators() {
     var names = boardPendingNames(), input = boardLatest && boardLatest.html;

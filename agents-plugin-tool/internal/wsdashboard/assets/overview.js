@@ -805,12 +805,13 @@
       if (done) done();
       return;
     }
-    if (window.wbPill && window.wbPill.apply) {
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate) {
       // A newer destination still owes this preview its cleanup and caller
       // completion. A cancelled landing never moves the viewport or focus.
       var intent = { topic: selKey.topic, cancel: function () { commitLand(null, done, { keep: true }, liveKeep); } };
-      var land = function () { if (window.wbPill.apply(land, intent)) commitLand(selKey, done, options, liveKeep); };
-      if (!window.wbPill.apply(land, intent)) return;
+      var land = function () { if (gate(land, intent)) commitLand(selKey, done, options, liveKeep); };
+      if (!gate(land, intent)) return;
     }
     commitLand(selKey, done, options, liveKeep);
   }
