@@ -39,6 +39,7 @@ function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
   const body = new El('body'), frames = new El(); frames.id = 'frames'; body.appendChild(frames);
   const doc = new El('document');
   doc.createElement = tag => new El(tag); doc.documentElement = new El('html'); doc.getElementById = id => id === 'frames' ? frames : null;
+  doc.body = body; doc.defaultView = win;
   const raf = [], tasks = [], events = [], active = [], presentations = [], pointers = [], weather = [], notices = [];
   if (browser) {win.requestAnimationFrame = fn => raf.push(fn); win.setTimeout = fn => tasks.push(fn);}
   win.performance = {now:()=>100}; win.WsJank = {begin:(k,m)=>(events.push(['begin',k,m]),{}), end:()=>events.push(['end']), stage:(...v)=>events.push(['stage',...v])};
@@ -490,4 +491,69 @@ test('suspending before the post-paint mount creates no context and permits a la
     const retry=f.manager.ensureMounted(); await flush(); f.raf.shift()(); await flush(); f.tasks.shift()();
     await retry; assert.equal(f.counts().mounts,1); assert.equal(f.active.at(-1),true); f.manager.dispose();
   }
+});
+
+test('shared overlay signal seeds once per document and honors root overview, hidden ancestors, overlapping overlays and shell state',()=>{
+  const observers=[];
+  class MutationObserver {
+    constructor(callback) {this.callback=callback; this.targets=[]; observers.push(this);}
+    observe(target) {this.targets.push(target);}
+    disconnect() {this.targets.length=0;}
+    emit() {this.callback([{target:doc.body}]);}
+  }
+  const win={MutationObserver,console}, root=new El('html'), body=new El('body');
+  const doc=new El('document'); doc.documentElement=root; doc.body=body; doc.defaultView=win;
+  let nodes=[], hiddenAncestor=false;
+  doc.querySelectorAll=selector=>selector.includes('.d-ov-layer') ? nodes : [];
+  doc.querySelector=selector=>doc.querySelectorAll(selector)[0] || null;
+  const overlay=(hidden=false)=>({closest:selector=>selector==='[hidden]' && hiddenAncestor ? {} : null});
+  const mod=require('../assets/dashboard-scenery-manager.js');
+  const manager=mod.create({window:win,document:doc,portal:false});
+  const signal=win.wsOverlayYield;
+  assert.ok(signal && typeof signal.current==='function' && typeof signal.subscribe==='function','signal seeded before consumers');
+  assert.equal(signal.current(),false);
+  assert.equal(observers.length,1,'one observer per owning document');
+  const events=[];
+  const unsubscribe=signal.subscribe(value=>events.push(value));
+  assert.deepEqual(events,[false],'initial state delivered synchronously');
+  assert.equal(observers.length,1,'subscription reuses the seeded observer');
+  // A second consumer reuses the same seeded signal and observer.
+  const second=mod.create({window:win,document:doc,portal:false});
+  assert.equal(win.wsOverlayYield,signal); assert.equal(observers.length,1);
+  second.dispose();
+  root.setAttribute('data-overview',''); observers[0].emit();
+  assert.equal(signal.current(),true); assert.equal(events.at(-1),true);
+  root.removeAttribute('data-overview'); observers[0].emit();
+  assert.equal(signal.current(),false); assert.equal(events.at(-1),false);
+  // Hidden ancestors and overlapping overlays hold yield until the final release.
+  hiddenAncestor=true; nodes=[overlay()]; observers[0].emit();
+  assert.equal(signal.current(),false,'overlay inside hidden ancestor is inactive');
+  hiddenAncestor=false; observers[0].emit();
+  assert.equal(signal.current(),true);
+  nodes=[overlay(),overlay()]; observers[0].emit();
+  assert.equal(signal.current(),true);
+  nodes=[overlay()]; observers[0].emit();
+  assert.equal(signal.current(),true,'one remaining overlay keeps yield active');
+  nodes=[]; observers[0].emit();
+  assert.equal(signal.current(),false,'final overlay release clears yield');
+  // Shell dim/popover/toast share the same signal and combine with DOM overlays.
+  win.WsSceneryManager=manager;
+  const ent={f:{rid:'r1'}};
+  const bridge=mod.bindShell({window:win,document:doc,current:()=>ent,t:k=>k,send(){}});
+  assert.equal(win.wsOverlayYield,signal); assert.equal(observers.length,1);
+  for (const key of ['dim','popover','toastOverlap']) {
+    ent[key]=key==='dim' ? 0.5 : true; bridge.yieldOverlay(ent);
+    assert.equal(signal.current(),true,key);
+    ent[key]=key==='dim' ? 0 : false; bridge.yieldOverlay(ent);
+    assert.equal(signal.current(),false,key+' release');
+  }
+  nodes=[overlay()]; hiddenAncestor=false; observers[0].emit();
+  ent.dim=0.5; bridge.yieldOverlay(ent);
+  nodes=[]; observers[0].emit();
+  assert.equal(signal.current(),true,'shell state keeps yield through DOM release');
+  ent.dim=0; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),false);
+  unsubscribe(); bridge.dispose(); manager.dispose();
+  assert.equal(observers[0].targets.length,0,'disposing last consumer detaches the observer');
+  signal.subscribe(()=>{}); assert.equal(observers.length,2,'later subscribe creates a fresh observer after disposal');
 });

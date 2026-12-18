@@ -81,9 +81,11 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
   const gl = config.gl ?? fake.gl;
   const listRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const bayRect = { top: 0, bottom: 200, width: 300, height: 200 };
+  const listListeners: Record<string, ((event?: unknown) => void)[]> = {};
   const list = {
     getBoundingClientRect: () => listRect, clientHeight: 200, scrollHeight: 200, scrollTop: 0,
-    addEventListener() {},
+    addEventListener(type: string, fn: (event?: unknown) => void) { (listListeners[type] ??= []).push(fn); },
+    removeEventListener(type: string, fn: (event?: unknown) => void) { listListeners[type] = (listListeners[type] ?? []).filter(x => x !== fn); },
   };
   let railOpen = false, wideMatches = true;
   const doc = { hidden: false, documentElement: { classList: { contains: (c: string) => c === "rail-open" && railOpen } }, addEventListener() {} };
@@ -150,10 +152,11 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
   }
   return {
     advance, stage, fake, visibilityEvents, bayRect, list, canvas, fallbacks,
+    fireList(type: string) { for (const fn of [...(listListeners[type] ?? [])]) fn({}); },
     get contexts() { return contexts; },
     pose: (pose: ShaderPackPose | null) => (canvas as unknown as { __wsShaderPackPose: (pose: ShaderPackPose | null) => void }).__wsShaderPackPose(pose),
     setNarrowRail: (narrow: boolean, open: boolean) => { wideMatches = !narrow; railOpen = open; stage.refresh(); },
-    stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; preset: string | null; profileKey: string | null; weatherActive: boolean; pack: { id: string; layer: string; rev: string } | null; shaderPack: ShaderPackStats | null } }).__wsCompanionStageStats,
+    stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; ambientPaused: boolean; preset: string | null; profileKey: string | null; weatherActive: boolean; pack: { id: string; layer: string; rev: string } | null; shaderPack: ShaderPackStats | null } }).__wsCompanionStageStats,
     pending: () => ({ timers: tasks.size - frames.size, frames: frames.size }),
     stop: () => stage.bind(null),
     refresh: () => stage.refresh(true),
@@ -819,5 +822,81 @@ test("pack capture clock also holds the runtime sky blend", async () => {
     assert.deepEqual(uniform(r, "uWindVec"), wind);
     h.pose(null); h.advance(2000); h.stage.applyWeatherState(null); h.refresh();
     assert.notDeepEqual(uniform(r, "uWindVec"), wind);
+  } finally { h.dispose(); }
+});
+
+test("overlay yield cancels stage callbacks and GL and resumes with one frame", () => {
+  const h = harness(false, 60, "earth");
+  try {
+    h.advance(500);
+    const calls = h.fake.calls.length, frames = h.stats().frames, visibility = h.visibilityEvents.length;
+    h.stage.setOverlayYield(true);
+    assert.equal(h.stats().fpsMode, 0);
+    assert.equal(h.visibilityEvents.at(-1), false);
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+    h.advance(2000);
+    assert.equal(h.fake.calls.length, calls, "zero GL callbacks while yielded");
+    assert.equal(h.stats().frames, frames, "zero draw callbacks while yielded");
+    assert.equal(h.visibilityEvents.length, visibility + 1, "yield reports visibility once");
+    h.stage.setOverlayYield(false);
+    assert.equal(h.stats().frames, frames + 1, "close renders one immediate resume frame");
+    assert.equal(h.stats().fpsMode, 30);
+    h.advance(1000);
+    assert.ok(h.stats().frames > frames + 1, "scheduling resumes after the single resume frame");
+  } finally { h.dispose(); }
+});
+
+test("initial overlay yield suppresses the first GL frame until close", () => {
+  const h = harness(false, 60, "earth", { bind: false });
+  try {
+    h.stage.setOverlayYield(true);
+    const calls = h.fake.calls.length;
+    h.stage.bind(h.list as never);
+    h.advance(500);
+    assert.equal(h.fake.calls.length, calls, "no GL work before or during initial yield");
+    assert.equal(h.stats().frames, 0);
+    assert.equal(h.stats().fpsMode, 0);
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+    h.stage.setOverlayYield(false);
+    assert.equal(h.stats().frames, 1);
+    assert.ok(h.fake.calls.length > calls, "closing the initial yield renders the first frame");
+  } finally { h.dispose(); }
+});
+
+test("scroll input pauses ambient morph temporarily while legacy drawing continues", () => {
+  const h = harness(false, 60, "earth");
+  try {
+    h.advance(100);
+    assert.equal(h.stats().ambientPaused, false);
+    const frames = h.stats().frames;
+    h.list.scrollTop = 100;
+    h.fireList("scroll");
+    assert.equal(h.stats().ambientPaused, true);
+    h.advance(120);
+    assert.equal(h.stats().ambientPaused, true, "ambient pause stays active through the debounce");
+    assert.ok(h.stats().frames > frames, "visible companion animation keeps drawing");
+    h.advance(100);
+    assert.equal(h.stats().ambientPaused, false, "ambient pause resumes causally after input stops");
+    const settled = h.stats().frames;
+    h.advance(200);
+    assert.ok(h.stats().frames > settled, "no resume backlog or stalled cadence");
+  } finally { h.dispose(); }
+});
+
+test("scroll input propagates ambient pause to a mounted ShaderPack sky", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    await h.stage.setShaderPack(cameraPack());
+    h.advance(100);
+    assert.equal(h.stats().ambientPaused, false);
+    const frames = h.draws();
+    h.list.scrollTop = 100;
+    h.fireList("scroll");
+    assert.equal(h.stats().ambientPaused, true);
+    h.advance(120);
+    assert.equal(h.stats().ambientPaused, true);
+    assert.ok(h.draws() > frames, "pack keeps drawing while ambient morph is paused");
+    h.advance(100);
+    assert.equal(h.stats().ambientPaused, false);
   } finally { h.dispose(); }
 });

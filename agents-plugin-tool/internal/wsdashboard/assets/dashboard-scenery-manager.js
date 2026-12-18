@@ -1,8 +1,137 @@
 // One renderer per owning document. Session frames publish presentation only.
 ;(function () {
+  var OVERLAY_SELECTOR = 'dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim, .d-ov-layer, [data-overview]';
+  var overlaySignals = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  function visibleOverlay(doc) {
+    if (!doc) return false;
+    var root = doc.documentElement;
+    if (root && typeof root.hasAttribute === "function" && root.hasAttribute("data-overview")) return true;
+    if (doc.querySelectorAll) {
+      var nodes;
+      try { nodes = doc.querySelectorAll(OVERLAY_SELECTOR); } catch (_) { nodes = []; }
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (node && node !== root && (!node.closest || !node.closest("[hidden]"))) return true;
+      }
+      return false;
+    }
+    var node = doc.querySelector ? doc.querySelector(OVERLAY_SELECTOR) : null;
+    return !!node && (!node.closest || !node.closest("[hidden]"));
+  }
+  function createOverlaySignal(doc, win) {
+    var listeners = [], observer = null, observerAttached = false, state = false, shellYielded = false, disposed = false;
+    function evaluate() { return visibleOverlay(doc) || shellYielded; }
+    function notify() {
+      if (disposed) return;
+      var next = evaluate();
+      if (next === state) return;
+      state = next;
+      var list = listeners.slice();
+      for (var i = 0; i < list.length; i++) {
+        try { list[i](state); } catch (err) {
+          if (win && win.console && typeof win.console.error === "function") win.console.error("Overlay yield listener error", err);
+        }
+      }
+    }
+    function onMutations(records) {
+      if (records && records.some) {
+        if (!records.some(function (record) { return !record.target.closest || !record.target.closest("#ws-scenery-portal"); })) return;
+      }
+      notify();
+    }
+    function attach() {
+      if (observerAttached || disposed) return;
+      var MO = (win && win.MutationObserver) || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+      if (!MO || !doc) return;
+      observer = new MO(onMutations);
+      var root = doc.documentElement, body = doc.body;
+      var bodyOpts = {subtree:true, childList:true, attributes:true, attributeFilter:["open","hidden","class","aria-modal","data-overview"]};
+      if (body) observer.observe(body, bodyOpts);
+      if (root) {
+        if (!body) observer.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:["class","data-overview","open","hidden","aria-modal"]});
+        else observer.observe(root, {attributes:true, attributeFilter:["class","data-overview"]});
+      }
+      observerAttached = true;
+    }
+    function detach() {
+      if (observer && observerAttached && typeof observer.disconnect === "function") observer.disconnect();
+      observer = null;
+      observerAttached = false;
+    }
+    function subscribe(listener) {
+      if (disposed || typeof listener !== "function") return function () {};
+      listeners.push(listener);
+      attach();
+      var next = evaluate();
+      if (next !== state) {
+        state = next;
+        var existing = listeners.slice(0, -1);
+        for (var i = 0; i < existing.length; i++) {
+          try { existing[i](state); } catch (err) {
+            if (win && win.console && typeof win.console.error === "function") win.console.error("Overlay yield listener error", err);
+          }
+        }
+      }
+      try { listener(state); } catch (err) {
+        if (win && win.console && typeof win.console.error === "function") win.console.error("Overlay yield listener error", err);
+      }
+      var active = true;
+      return function () {
+        if (!active) return;
+        active = false;
+        var index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+        if (!listeners.length) detach();
+      };
+    }
+    return {
+      current: function () { return evaluate(); },
+      subscribe: subscribe,
+      ensureObserver: attach,
+      setShell: function (value) {
+        value = !!value;
+        if (value === shellYielded) return;
+        shellYielded = value;
+        notify();
+      },
+      dispose: function () {
+        if (disposed) return;
+        disposed = true;
+        listeners.length = 0;
+        detach();
+      }
+    };
+  }
+  function ensureOverlaySignal(doc, win) {
+    if (!doc) return null;
+    var sig = overlaySignals && overlaySignals.get(doc);
+    win = win || (doc.defaultView || null);
+    if (!sig && win && (!win.document || win.document === doc)) {
+      var existing = win.wsOverlayYield;
+      if (existing && typeof existing.current === "function" && typeof existing.subscribe === "function" &&
+          typeof existing.setShell === "function" && typeof existing.ensureObserver === "function") {
+        sig = existing;
+        if (overlaySignals) overlaySignals.set(doc, sig);
+      }
+    }
+    if (sig) {
+      if (typeof sig.ensureObserver === "function") sig.ensureObserver();
+      return sig;
+    }
+    sig = createOverlaySignal(doc, win);
+    if (overlaySignals) overlaySignals.set(doc, sig);
+    if (win) {
+      try { win.wsOverlayYield = sig; } catch (_) {}
+    }
+    return sig;
+  }
   function bindShell(env) {
     var window = env.window, doc = env.document, root = doc.documentElement;
     var current = env.current, send = env.send, wsT = env.t;
+    var overlaySignal = ensureOverlaySignal(doc, window);
+    if (overlaySignal && window) {
+      try { window.wsOverlayYield = overlaySignal; } catch (_) {}
+    }
     // Only a settled presentation from the currently shown session may own the portal.
     function shSceneryMessage(ent, m) {
       var manager = window.WsSceneryManager;
@@ -32,37 +161,27 @@
         manager.setDrag(p.dragging,m.slotId,m.rid);
       }
     }
-    function shVisibleOverlay(selector) {
-      if (doc.querySelectorAll) {
-        var nodes = doc.querySelectorAll(selector);
-        for (var i = 0; i < nodes.length; i++) {
-          if (!nodes[i].closest || !nodes[i].closest("[hidden]")) return true;
-        }
-        return false;
-      }
-      var node = doc.querySelector(selector);
-      return !!node && (!node.closest || !node.closest("[hidden]"));
-    }
     function shSceneryYield(ent) {
-      if (!window.WsSceneryManager) return;
-      var local = shVisibleOverlay('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
-      window.WsSceneryManager.setOverlayYield(local || !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap)));
+      var shellYield = !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap));
+      if (overlaySignal) overlaySignal.setShell(shellYield);
+      var manager = window.WsSceneryManager;
+      if (manager && typeof manager.setOverlayYield === "function") {
+        manager.setOverlayYield(overlaySignal ? overlaySignal.current() : shellYield);
+      }
     }
-    if (window.MutationObserver) {
-      var sceneryOverlayObserver = new MutationObserver(function (records) {
-        if (records.some(function (record) {return !record.target.closest?.("#ws-scenery-portal");})) shSceneryYield(current());
-      });
-      sceneryOverlayObserver.observe(doc.body, {subtree:true, childList:true, attributes:true, attributeFilter:["open","hidden","class"]});
-      sceneryOverlayObserver.observe(root, {attributes:true, attributeFilter:["class"]});
-      window.addEventListener("resize", function () {
-        window.WsSceneryManager?.beginSwap();
-        if (current()) send(current(),"sync");
-      });
+    function onResize() {
+      window.WsSceneryManager?.beginSwap();
+      if (current()) send(current(),"sync");
     }
-    return {message:shSceneryMessage, yieldOverlay:shSceneryYield};
+    if (window && typeof window.addEventListener === "function") window.addEventListener("resize", onResize);
+    return {message:shSceneryMessage, yieldOverlay:shSceneryYield, dispose:function () {
+      if (window && typeof window.removeEventListener === "function") window.removeEventListener("resize", onResize);
+      if (overlaySignal) overlaySignal.setShell(false);
+    }};
   }
   function create(env) {
     var W = env.window, D = env.document, shellPortal = !!env.portal;
+    var overlaySignal = ensureOverlaySignal(D, W), stopOverlaySignal = null;
     var slots = new Map(), sequence = 0, selected = null, modulePromise = null, mountedPromise = null, handle = null;
     var portal = null, surface = null, bg = null, wrap = null, localParent = null, mountOptions = {};
     var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
@@ -435,6 +554,8 @@
       if (r.width <= 0 || r.height <= 0 || e.clientX < r.left || e.clientX > r.left+r.width || e.clientY < r.top || e.clientY > r.top+r.height) setPointer(null, null);
       else setPointer((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2);
     }
+    function setOverlayYieldValue(v) { v = !!v; if (v === yielded) return; yielded = v; sync(); }
+    if (overlaySignal) stopOverlaySignal = overlaySignal.subscribe(setOverlayYieldValue);
     function setDrag(value, slotId, rid) {
       var s = slots.get((rid || "") + ":" + slotId);
       if (!s) return;
@@ -475,14 +596,19 @@
     if (D.addEventListener) { D.addEventListener("visibilitychange", visibility); D.addEventListener("ws-page-visibility", visibility); D.addEventListener("pointermove", pointer); D.addEventListener("pointerleave", resetPointer); D.addEventListener("dragend", finishDrag); D.addEventListener("drop", finishDrag); }
     return {ensureMounted:ensureMounted, setPresentation:setPresentation, setActive:function (v) { v = !!v; if (v === active) return; active = v; sync(); },
       setWeatherState:setWeatherState, setPointer:setPointer, setDrag:setDrag, reseed:function () {if (handle) {handle.reseed(); notify();}},
-      beginSwap:beginSwap, unregister:unregister, setOverlayYield:function (v) { v = !!v; if (v === yielded) return; yielded = v; sync(); },
-      dispose:dispose, getDiagnostics:diagnostics, diagnostics:diagnostics};
+      beginSwap:beginSwap, unregister:unregister, setOverlayYield:setOverlayYieldValue,
+      dispose:function () {
+        if (stopOverlaySignal) { stopOverlaySignal(); stopOverlaySignal = null; }
+        dispose();
+      }, getDiagnostics:diagnostics, diagnostics:diagnostics};
   }
   var W = typeof window !== "undefined" ? window : null, D = typeof document !== "undefined" ? document : null;
-  var api = {create:create, bindShell:bindShell};
+  var api = {create:create, bindShell:bindShell, overlayYieldFor:ensureOverlaySignal};
   if (W && D && !(typeof module !== "undefined" && module.exports)) {
+    var sharedOverlayYield = ensureOverlaySignal(D, W);
+    if (sharedOverlayYield) W.wsOverlayYield = sharedOverlayYield;
     api = create({window:W, document:D, portal:D.documentElement.hasAttribute("data-shell")});
-    api.create = create; api.bindShell = bindShell; W.WsSceneryManager = api;
+    api.create = create; api.bindShell = bindShell; api.overlayYieldFor = ensureOverlaySignal; W.WsSceneryManager = api;
   }
 
   if (W && D && D.documentElement.hasAttribute("data-frame") && W.parent && W.parent !== W) {

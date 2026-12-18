@@ -27,10 +27,11 @@ export function createStageSky(gl: WebGL2RenderingContext) {
   let qualityProfile: SkyQualityProfileId | null = null;
   let payload: WeatherStatePayload | null = null;
   let runtime: RuntimeBlendFrame | undefined;
-  let previousTime: number | undefined;
+  let previousTime: number | undefined, ambientPaused = false;
   function restoreState() {
     sky?.applyWeatherState(payload);
     sky?.setRuntimeBlend(runtime);
+    sky?.setAmbientPaused(ambientPaused);
   }
   /** Direct pack selection; the returned core remains owned by this adapter. */
   function selectProfile(spec: { profile: SkyQualityProfileId; layers: "ground" | "cirrus" } | null) {
@@ -57,6 +58,7 @@ export function createStageSky(gl: WebGL2RenderingContext) {
       restoreState();
     },
     setRuntimeBlend(next: RuntimeBlendFrame) { runtime = next; sky?.setRuntimeBlend(next); },
+    setAmbientPaused(paused: boolean) { ambientPaused = !!paused; sky?.setAmbientPaused(ambientPaused); },
     update(time: number) {
       if (!sky) return null;
       const dt = previousTime === undefined ? 0 : Math.min(0.2, Math.max(0, time - previousTime));

@@ -232,6 +232,7 @@ export function createRenderer(gl: WebGL2RenderingContext) {
     setPreset: sky.setPreset,
     applyWeatherState: sky.applyWeatherState,
     setRuntimeBlend: sky.setRuntimeBlend,
+    setAmbientPaused: sky.setAmbientPaused,
     needsActiveCadence: sky.needsActiveCadence,
     getProfileKey: sky.getProfileKey,
     render(preset: Preset, frame: Frame) {

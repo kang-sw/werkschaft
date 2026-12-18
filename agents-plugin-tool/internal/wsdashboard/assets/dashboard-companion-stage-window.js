@@ -24,6 +24,7 @@
     let pack = null, packSource = null, packFlight = null;
     let overlay = null;
     let stageVisible = false;
+    let overlayYielded = false, stopOverlayYield = null;
     let lastAdaptedWeather = null;
     let disposed = false;
     function reportScenery(windowModeOverride) {
@@ -53,7 +54,7 @@
     }
     function syncWeather() {
       const eligible = pack ? packSource?.manifest.passes.some(pass => pass.type === "ws-sky" || pass.type === "ws-precip") : TERRESTRIAL.has(preset);
-      if (doc.hidden || !stage || !stageVisible || backend !== "legacy" || !eligible) { stopWeather(); return; }
+      if (doc.hidden || !stage || !stageVisible || overlayYielded || backend !== "legacy" || !eligible) { stopWeather(); return; }
       if (weatherUnsubscribe) return;
       stage.applyWeatherState?.(null);
       if (!window.WsWeatherFeed?.subscribe) return;
@@ -64,10 +65,22 @@
         reportScenery();
       });
     }
+    function applyOverlayYield(value) {
+      value = !!value;
+      if (value === overlayYielded) return;
+      overlayYielded = value;
+      if (stage && typeof stage.setOverlayYield === "function") stage.setOverlayYield(overlayYielded);
+      if (overlayYielded) stopWeather();
+      else syncWeather();
+    }
     let generation = 0, canvasSwaps = 0;
     let backend = "off", tod, quality, view, mode = "bottom";
     const is3d = id => id === "colosseum" || id === "moraine";
     const MODES = ["bottom", "scene-front", "menu-slot", "menu-full"];
+    const overlaySignal = window.wsOverlayYield;
+    if (overlaySignal && typeof overlaySignal.subscribe === "function") {
+      stopOverlayYield = overlaySignal.subscribe(applyOverlayYield);
+    }
 
     function syncWindowResources() {
       windowLease?.setResources({ timers: 0, raf: 0 });
@@ -396,6 +409,7 @@
           stage = handle;
           if (!mountedPack && preset !== mountedPreset) stage.setPreset(preset);
           if (mountedPack) packUnsubscribe = stage.onShaderPackEvent(onPackEvent);
+          if (typeof stage.setOverlayYield === "function") stage.setOverlayYield(overlayYielded);
           // A mode switch during the async mount already moved the bay; catch up.
           if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality || view !== mountedView || mode !== mountedMode)) stage.setOptions({ tod, quality, view, mode });
           else if (mode !== mountedMode) stage.setOptions?.({ mode });
@@ -447,12 +461,13 @@
     return {
       sync,
       debugState() {
-        return { ...stage?.debugState?.(), backend, scene: preset, pack: packSource ? { id: packSource.id, layer: packSource.layer, rev: packSource.rev } : pack, canvasSwaps, pending: !!pending };
+        return { ...stage?.debugState?.(), backend, scene: preset, pack: packSource ? { id: packSource.id, layer: packSource.layer, rev: packSource.rev } : pack, canvasSwaps, pending: !!pending, overlayYielded };
       },
       refresh() { stage?.refresh(); },
       wake() { windowLease?.sync("wake"); stage?.wake(); },
       dispose() {
         disposed = true;
+        if (stopOverlayYield) { stopOverlayYield(); stopOverlayYield = null; }
         if (!windowLease) doc.removeEventListener?.("visibilitychange", syncWeather);
         if (!watchLease) observer.disconnect();
         clear();

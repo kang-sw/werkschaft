@@ -122,3 +122,31 @@ test("gallery only reads the externally stepped environment and reuses a complet
   // The fake intentionally has no stepBake: update cannot double-step it.
   sky.select(null); assert.equal(sky.binding(), null); assert.equal(sky.busy(), false);
 });
+
+test("stage sky forwards ambient pause to the core without GL work and restores it across profile selection", () => {
+  const r = recordingSkyGL(), sky = createStageSky(r.gl);
+  sky.setPreset("cloud");
+  for (let i = 0; i < 400; i++) sky.update(0);
+  r.reset();
+  for (let i = 1; i <= 30; i++) sky.update(i / 6);
+  assert.ok(r.calls.some(c => c.name === "drawArrays"), "unpaused ambient bakes");
+  r.reset();
+  sky.setAmbientPaused(true);
+  assert.equal(r.calls.length, 0, "setAmbientPaused issues no GL work");
+  for (let i = 31; i <= 60; i++) sky.update(i / 6);
+  assert.equal(r.calls.filter(c => c.name === "drawArrays").length, 0, "paused ambient stays silent");
+  r.reset();
+  sky.setPreset("ocean");
+  for (let i = 0; i < 400; i++) sky.update(0);
+  r.reset();
+  for (let i = 1; i <= 30; i++) sky.update(i / 6);
+  assert.equal(r.calls.filter(c => c.name === "drawArrays").length, 0, "adapter restores ambient pause into a new profile core");
+  sky.dispose();
+  const h = recordingSkyGL(), host = createStageSkyHost(h.gl);
+  host.select({ sky: { profile: "rail-compact", layers: "ground" }, precip: false });
+  host.update(0);
+  h.reset();
+  host.setAmbientPaused(true);
+  assert.equal(h.calls.length, 0, "pack stage sky host forwards pause without GL work");
+  host.dispose();
+});

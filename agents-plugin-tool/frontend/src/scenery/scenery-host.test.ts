@@ -62,7 +62,7 @@ function fixture(reduced = false) {
   let timerSerial = 0;
   const view = Object.assign(new EventTarget(), {
     setTimeout(fn: () => void, delay: number) {
-      assert.ok(delay >= 30 && delay <= 1000 / 30);
+      assert.ok(delay > 0 && Number.isFinite(delay));
       timers.set(++timerSerial, fn); return timerSerial;
     },
     clearTimeout(id: number) { timers.delete(id); },
@@ -445,7 +445,7 @@ test('external pointer updates do not change the cadence and drag recenters with
   const f = fixture(), h = mount({ ...f.options, externalPresentation: true });
   h.setPresentation({ visible: true, width: 800, height: 600 }); f.frame(0);
   const rafs = [...f.rafs.keys()];
-  h.setPointer(1, 1); assert.deepEqual([...f.rafs.keys()], rafs); assert.equal(f.timers.size, 0);
+  h.setPointer(1, 1); assert.deepEqual([...f.rafs.keys()], rafs); assert.equal(f.timers.size, 1, 'input schedules only the ambient-pause debounce timer');
   settle(f, 100); assert.equal(f.camera.yaw, 3 * DEG);
   h.setPresentation({ visible: true, dragging: true }); h.setPointer(-1, -1); settle(f, 5000);
   assert.equal(f.camera.yaw, 0); assert.equal(f.camera.pitch, 0);
@@ -937,4 +937,57 @@ test('slow frames yield one lightweight rAF before drawing again without using t
   wall += 16;
   f.frame(120); assert.equal(f.draws, 2);
   h.dispose();
+});
+
+test('gallery input pauses ambient morph causally while drawing continues', () => {
+  const f = fixture(), h = mount(f.options);
+  f.frame(0);
+  const ambient = () => (h as unknown as { isAmbientPaused(): boolean }).isAmbientPaused();
+  assert.equal(ambient(), false);
+  f.canvas.dispatchEvent(new Event('wheel'));
+  assert.equal(ambient(), true);
+  assert.equal(f.timers.size, 1, 'one ambient resume timer');
+  const draws = f.draws;
+  const rafs = [...f.rafs]; f.rafs.clear();
+  for (const [, fn] of rafs) fn(100);
+  assert.equal(ambient(), true, 'rendered frames keep ambient paused until input stops');
+  assert.ok(f.draws > draws, 'visible gallery animation continues');
+  const timers = [...f.timers]; f.timers.clear();
+  for (const [, fn] of timers) fn();
+  assert.equal(ambient(), false, 'debounce resumes ambient morph once');
+  assert.equal(f.timers.size, 0, 'no resume backlog timers');
+  h.dispose();
+});
+
+test('gallery host follows the document overlay signal and resumes with one frame', () => {
+  let value = true;
+  const listeners = new Set<(yielded: boolean) => void>();
+  const signal = {
+    current: () => value,
+    subscribe(listener: (yielded: boolean) => void) { listeners.add(listener); listener(value); return () => listeners.delete(listener); },
+  };
+  const set = (next: boolean) => { value = next; for (const fn of [...listeners]) fn(next); };
+  const f = fixture();
+  (f.doc.defaultView as unknown as { wsOverlayYield?: typeof signal }).wsOverlayYield = signal;
+  const h = mount(f.options);
+  assert.equal(h.isReady(), false);
+  assert.equal(f.pending.size, 0);
+  (h as unknown as { wake(): void }).wake(); f.canvas.dispatchEvent(new Event('wheel'));
+  assert.equal(f.draws, 0); assert.equal(f.pending.size, 0);
+  set(false);
+  assert.equal(h.isReady(), true);
+  assert.equal(f.rafs.size, 1);
+  f.frame(0);
+  assert.equal(f.draws, 1);
+  set(true);
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  const draws = f.draws;
+  f.canvas.dispatchEvent(new Event('wheel')); (h as unknown as { wake(): void }).wake(); f.frame(100);
+  assert.equal(f.draws, draws); assert.equal(f.pending.size, 0);
+  set(false);
+  assert.equal(f.rafs.size, 1);
+  f.frame(200); assert.equal(f.draws, draws + 1);
+  h.dispose();
+  assert.equal(listeners.size, 0, 'host disposal releases the overlay subscription');
+  set(true);
 });
