@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -260,6 +261,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
 	retiredPiHolders := map[string]bool{}
+	var historicalOpen []Record
 	for i := range all {
 		rec := all[i]
 		if rec.Backend == BackendPi {
@@ -299,6 +301,10 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// process; real fresh work wakes it later.
 			all[i].historicalAssociation = true
 			r.loadHistorical(rec)
+			// Keep a stripped clone for startup reachability, expiry and
+			// orphan checks without mutating or persisting the historical
+			// record. It is filtered out again before any loop starts.
+			historicalOpen = append(historicalOpen, historicalStartupRecord(rec))
 		} else {
 			open = append(open, rec)
 			binding := bindingScan.resolveAgentBinding(rec)
@@ -310,6 +316,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 		}
 	}
+	open = append(open, historicalOpen...)
 	var drainedParents []string
 	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
 	protected := make(map[string]bool, len(drainedParents))
@@ -320,6 +327,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// ancestors. Their exit notices need an open parent after registration.
 	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
+	// Historical associations only participate as reachable open parents;
+	// they never enter parking or startup loops themselves.
+	open = slices.DeleteFunc(open, func(rec Record) bool { return rec.historicalAssociation })
 	startup := make([]*conv, 0, len(open))
 	type startupTarget struct {
 		rec     Record
@@ -684,6 +694,27 @@ func historicalSettledRegistration(rec Record, reg wsdashboard.Registration) boo
 	return true
 }
 
+// historicalStartupRecord returns a copy of a historical open record for
+// startup reachability: marked historical and with retired legacy child-mail
+// keys removed from a cloned unknown map, so drain never mutates or persists
+// the retained record.
+func historicalStartupRecord(rec Record) Record {
+	rec.historicalAssociation = true
+	if len(rec.unknown) == 0 {
+		return rec
+	}
+	cloned := maps.Clone(rec.unknown)
+	for _, key := range legacyChildMailKeys {
+		delete(cloned, key)
+	}
+	if len(cloned) == 0 {
+		rec.unknown = nil
+	} else {
+		rec.unknown = cloned
+	}
+	return rec
+}
+
 // loadHistorical lists open record rec at Start as a historical association:
 // present as open in memory with no loop, no stale attach or bearer recovery,
 // and no disk mutation. Its full record and durable exit registration remain
@@ -768,7 +799,7 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 	// the binding CAS). Never rejoin that predecessor. An external lead
 	// has no runner row and is authenticated by the host on dispatch.
 	for _, rec := range open {
-		if !rec.isBoardSidecar() {
+		if rec.historicalAssociation || !rec.isBoardSidecar() {
 			continue
 		}
 		id := rec.Parent.ReplyID
@@ -780,7 +811,10 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 			done[rec.ReplyID] = true
 		}
 	}
-	stays := func(id string) bool { return byID[id] != nil && !done[id] }
+	stays := func(id string) bool {
+		rec := byID[id]
+		return rec != nil && (rec.historicalAssociation || !done[id])
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, rec := range open {
@@ -789,7 +823,7 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 			// admission refusal when a parent disappears. Held and durable
 			// workers end during startup when their conversation parent is gone.
 			recoverable := rec.HolderID != "" || r.durableProcess(rec.Backend)
-			if done[id] || rec.Lead || rec.Parent == nil || !recoverable {
+			if done[id] || rec.historicalAssociation || rec.Lead || rec.Parent == nil || !recoverable {
 				continue
 			}
 			if rec.Parent.Kind == ParentConversation && !stays(rec.Parent.ReplyID) {
