@@ -86,6 +86,29 @@ async function assign(page, rid, group) {
     // placeholder while the virtual card holds origin sublines and hold controls.
     await assign(page, 'boardsession', gid);
     await page.locator('.vrow[data-vrid="boardsession"]').waitFor({ state: 'visible' });
+
+    // Virtual rows expose the shared row menu (context menu and keyboard),
+    // resolve their canonical physical row, and list the assignment submenu.
+    await page.locator('.vrow[data-vrid="boardsession"]').click({ button: 'right' });
+    const vmenu = page.locator('.rmenu');
+    await vmenu.waitFor({ state: 'visible' });
+    const vtoggle = vmenu.locator('.rmi[aria-haspopup="menu"]').filter({ hasText: 'Assign to virtual group' });
+    await vtoggle.waitFor({ state: 'visible' });
+    await vtoggle.click();
+    const vsub = vmenu.locator('.rmsub:not([hidden])');
+    await vsub.waitFor({ state: 'visible' });
+    assert.equal(await vsub.locator('.rmi[aria-checked="true"]').innerText(), 'Team');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => { const m = document.querySelector('.rmenu'); return !m || m.hidden || !m.isConnected; });
+
+    // An open group form reports busy and participates in the rail swap gate.
+    await page.locator('[data-vgroup-add]').click();
+    await page.locator('[data-vgroup-name-input]').fill('Draft');
+    assert.equal(await page.evaluate(() => window.WsRailVirtual.busy()), true);
+    assert.equal(typeof (await page.evaluate(() => typeof window.wsRailRelease)), 'string');
+    await page.locator('[data-vgroup-form] button[type="button"]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-vgroup-form]'));
+    assert.equal(await page.evaluate(() => window.WsRailVirtual.busy()), false);
     if (shots) {
       await page.waitForFunction(() => !!document.querySelector('.rws.vassigned .ws-note'));
       await page.locator('#rail').screenshot({ path: path.join(shots, 'rail-virtual-dark.png') });
@@ -147,7 +170,7 @@ async function assign(page, rid, group) {
     assert.deepEqual(rm.errors, [], `reduced-motion browser errors: ${rm.errors.join('; ')}`);
     await rm.ctx.close();
 
-    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, physical omission, hold-return, delete confirmation, reduced motion');
+    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, form busy gate, physical omission, hold-return, delete confirmation, reduced motion');
   } finally {
     await browser.close();
   }

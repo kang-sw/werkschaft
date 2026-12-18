@@ -52,6 +52,7 @@ declare global {
     wsTn?: (key: string, n: number, ...args: unknown[]) => string;
     WsToast?: ToastApi;
     WsHoldConfirm?: HoldConfirmApi;
+    wsRailRelease?: () => void;
     WsRailVirtual?: {
       reapply(): void;
       busy(): boolean;
@@ -129,6 +130,28 @@ let posting = 0;
 let holdDelegate: HoldDelegate | null = null;
 let drag: VirtualDrag | null = null;
 let initialized = false;
+let pendingSync = false;
+const vrowSignatures = new WeakMap<HTMLElement, string>();
+
+function releaseRail(): void {
+  try {
+    window.wsRailRelease?.();
+  } catch {
+    /* the classic rail script may not be loaded on a minimal page */
+  }
+}
+
+function postBusy(
+  body: Record<string, unknown>,
+  done: (result: { status: number; reply: VirtualReply }) => void,
+): void {
+  posting++;
+  postOp(body).then((result) => {
+    done(result);
+    posting = Math.max(0, posting - 1);
+    releaseRail();
+  });
+}
 
 interface VirtualDrag {
   kind: "group" | "row";
@@ -167,18 +190,8 @@ function storeMode(on: boolean): void {
   }
 }
 
-function physicalRow(p: HTMLElement, rid: string): HTMLElement | null {
-  const rows = p.querySelectorAll<HTMLElement>(".rs[data-rid]");
-  for (const row of rows) {
-    if (row.getAttribute("data-rid") !== rid) continue;
-    if (row.closest(".rended")) continue;
-    return row;
-  }
-  return null;
-}
-
 function rowIsChild(row: HTMLElement): boolean {
-  return !!row.closest(".rkids") || row.hasAttribute("data-stored-child");
+  return row.hasAttribute("data-stored-child");
 }
 
 function rowIsEnded(row: HTMLElement): boolean {
@@ -296,21 +309,56 @@ function syncChildren(vrow: HTMLElement, phys: HTMLElement): void {
   vrow.setAttribute("data-kids", "1");
 }
 
+function vrowSignature(phys: HTMLElement, current: string): string {
+  const label = phys.querySelector(".rid")?.textContent || phys.getAttribute("data-rid") || "";
+  const kids = directChildRows(phys).map((child) => {
+    const rid = child.getAttribute("data-rid") || "";
+    const kidLabel = child.querySelector(".rid")?.textContent || rid;
+    return `${rid}~${kidLabel}~${kidDotClassFor(child)}`;
+  }).join("|");
+  return [
+    phys.hidden ? "1" : "0",
+    label,
+    dotClassFor(phys),
+    phys.getAttribute("data-busy") || "",
+    phys.getAttribute("data-active") || "",
+    phys.getAttribute("data-ap") || "",
+    phys.getAttribute("data-hire") || "",
+    phys.classList.contains("cur") || (phys.getAttribute("data-rid") || "") === current ? "1" : "0",
+    phys.getAttribute("data-vfolder") || "",
+    phys.getAttribute("data-vbranch") || "",
+    phys.getAttribute("data-vorigin") || "",
+    kids,
+  ].join("\u0001");
+}
+
 function syncVirtualRows(p: HTMLElement): void {
   const rows = Array.from(p.querySelectorAll<HTMLElement>(".vrow[data-vrid]"));
   const current = /^\/s\/([^/]+)$/.exec(location.pathname)?.[1] || "";
+  const physByRid = new Map<string, HTMLElement>();
+  for (const row of Array.from(p.querySelectorAll<HTMLElement>(".rs[data-rid]"))) {
+    if (row.closest(".rended") || row.closest(".rkids")) continue;
+    const rid = row.getAttribute("data-rid") || "";
+    if (rid && !physByRid.has(rid)) physByRid.set(rid, row);
+  }
+  const visibleCounts = new Map<string, number>();
   for (const vrow of rows) {
     const rid = vrow.getAttribute("data-vrid") || "";
-    const phys = physicalRow(p, rid);
-    if (!phys) {
-      vrow.hidden = true;
+    const phys = physByRid.get(rid) || null;
+    if (!phys || rowIsEnded(phys) || rowRefusal(phys)) {
+      if (!vrow.hidden) vrow.hidden = true;
+      vrowSignatures.delete(vrow);
       continue;
     }
-    if (rowIsEnded(phys)) {
-      vrow.hidden = true;
-      continue;
+    if (vrow.hidden) vrow.hidden = false;
+    const group = vrow.closest<HTMLElement>(".vgroup[data-vgroup]");
+    if (group) {
+      const gid = group.getAttribute("data-vgroup") || "";
+      visibleCounts.set(gid, (visibleCounts.get(gid) || 0) + 1);
     }
-    vrow.hidden = false;
+    const signature = vrowSignature(phys, current);
+    if (vrowSignatures.get(vrow) === signature) continue;
+    vrowSignatures.set(vrow, signature);
     const label = vrow.querySelector<HTMLAnchorElement>(".vrow-label");
     const physLabel = phys.querySelector(".rid");
     if (label) {
@@ -337,7 +385,7 @@ function syncVirtualRows(p: HTMLElement): void {
     }
     const folder = vrow.querySelector<HTMLElement>(".vorg-folder");
     const folderText = phys.getAttribute("data-vfolder") || "";
-    if (folder && folderText) folder.textContent = folderText;
+    if (folder) folder.textContent = folderText;
     const branch = vrow.querySelector<HTMLElement>(".vorg-branch");
     const sep = vrow.querySelector<HTMLElement>(".vorg-sep");
     const branchText = phys.getAttribute("data-vbranch") || "";
@@ -354,7 +402,8 @@ function syncVirtualRows(p: HTMLElement): void {
     syncChildren(vrow, phys);
   }
   for (const group of Array.from(p.querySelectorAll<HTMLElement>(".vgroup[data-vgroup]"))) {
-    const count = group.querySelectorAll<HTMLElement>(".vrow[data-vrid]:not([hidden])").length;
+    const gid = group.getAttribute("data-vgroup") || "";
+    const count = visibleCounts.get(gid) || 0;
     const badge = group.querySelector<HTMLElement>(".vg-count");
     if (badge) badge.textContent = String(count);
     const body = group.querySelector<HTMLElement>(".vg-body");
@@ -371,17 +420,28 @@ function syncVirtualRows(p: HTMLElement): void {
   }
 }
 
+function rootRows(scope: HTMLElement): HTMLElement[] {
+  return Array.from(scope.querySelectorAll<HTMLElement>(".rs[data-rid]")).filter(
+    (row) => !row.closest(".rkids"),
+  );
+}
+
+function hasBlockedContent(scope: HTMLElement): boolean {
+  if (scope.querySelector(".rended .rs[data-rid]")) return true;
+  for (const wt of Array.from(scope.querySelectorAll<HTMLElement>(".rwt[data-admission]"))) {
+    if (wt.querySelector(".rs[data-rid]")) return true;
+  }
+  return false;
+}
+
 function syncPhysicalEmpty(p: HTMLElement): void {
   const workspaces = Array.from(p.querySelectorAll<HTMLElement>(".rws[data-ws]"));
   for (const ws of workspaces) {
-    const topRows = Array.from(ws.querySelectorAll<HTMLElement>(".rs[data-rid]")).filter(
-      (row) => !row.closest(".rkids") && !row.closest(".rended"),
-    );
-    const eligible = topRows.filter((row) => row.hasAttribute("data-veligible"));
+    const rows = rootRows(ws);
+    const eligible = rows.filter((row) => !row.closest(".rended") && row.hasAttribute("data-veligible"));
     const assigned = eligible.filter((row) => row.hasAttribute("data-vgroup"));
-    const ended = topRows.some((row) => rowIsEnded(row));
-    const pending = ws.querySelector(".rpend, .rrej");
-    const allAssigned = eligible.length > 0 && assigned.length === eligible.length && !ended && !pending;
+    const blocked = hasBlockedContent(ws);
+    const allAssigned = eligible.length > 0 && assigned.length === eligible.length && !blocked;
     ws.classList.toggle("vassigned", allAssigned);
     if (allAssigned) ws.setAttribute("data-vallassigned", "1");
     else ws.removeAttribute("data-vallassigned");
@@ -400,18 +460,30 @@ function syncPhysicalEmpty(p: HTMLElement): void {
     ws.setAttribute("data-vlive", String(eligible.length));
     ws.setAttribute("data-vassigned", String(assigned.length));
     for (const wt of Array.from(ws.querySelectorAll<HTMLElement>(".rwt[data-g]"))) {
-      const rows = Array.from(wt.querySelectorAll<HTMLElement>(".rs[data-rid]")).filter(
-        (row) => !row.closest(".rkids") && !row.closest(".rended"),
-      );
-      const wtEligible = rows.filter((row) => row.hasAttribute("data-veligible"));
+      const unadmitted = wt.hasAttribute("data-admission");
+      const wtRows = rootRows(wt);
+      const wtEligible = unadmitted
+        ? []
+        : wtRows.filter((row) => !row.closest(".rended") && row.hasAttribute("data-veligible"));
       const wtAssigned = wtEligible.filter((row) => row.hasAttribute("data-vgroup"));
-      const wtEnded = rows.some((row) => rowIsEnded(row));
-      const wtAll = wtEligible.length > 0 && wtAssigned.length === wtEligible.length && !wtEnded;
+      const wtBlocked = hasBlockedContent(wt);
+      const wtAll = !unadmitted && wtEligible.length > 0 && wtAssigned.length === wtEligible.length && !wtBlocked;
       wt.classList.toggle("vassigned", wtAll);
       if (wtAll) wt.setAttribute("data-vallassigned", "1");
       else wt.removeAttribute("data-vallassigned");
     }
   }
+}
+
+function railIsVisible(): boolean {
+  const rail = railRoot();
+  if (!rail) return false;
+  if (rail.closest("[hidden]")) return false;
+  const root = document.documentElement;
+  if (root.getAttribute("data-rail-collapsed") === "true") return false;
+  const wide = window.matchMedia ? window.matchMedia("(min-width: 1600px)").matches : true;
+  if (!wide && !root.classList.contains("rail-open")) return false;
+  return rail.getClientRects().length > 0;
 }
 
 function reapply(): void {
@@ -425,10 +497,15 @@ function reapply(): void {
   const vsep = p.querySelector<HTMLElement>("[data-vsep]");
   if (vsep) vsep.hidden = !viewOn;
   if (!viewOn) {
+    pendingSync = false;
     holdDelegate?.cancel();
     return;
   }
-  if (document.hidden) return;
+  if (document.hidden || !railIsVisible()) {
+    pendingSync = true;
+    return;
+  }
+  pendingSync = false;
   syncPhysicalEmpty(p);
   syncVirtualRows(p);
 }
@@ -501,9 +578,7 @@ function openGroupForm(p: HTMLElement, opts: { mode: "create" | "rename"; id?: s
     const body: Record<string, unknown> = opts.mode === "create"
       ? { op: "create", name: raw }
       : { op: "rename", id: opts.id || "", name: raw };
-    posting++;
-    postOp(body).then(({ status, reply }) => {
-      posting = Math.max(0, posting - 1);
+    postBusy(body, ({ status, reply }) => {
       if (reply.applied === true && status === 200) {
         form.remove();
         toast(t("js.rail.virtual.saved"));
@@ -512,7 +587,10 @@ function openGroupForm(p: HTMLElement, opts: { mode: "create" | "rename"; id?: s
       }
     });
   });
-  cancel.addEventListener("click", () => form.remove());
+  cancel.addEventListener("click", () => {
+    form.remove();
+    releaseRail();
+  });
   if (opts.mode === "create") {
     const add = p.querySelector<HTMLElement>("[data-vgroup-add]");
     const zone = p.querySelector<HTMLElement>("[data-vzone]");
@@ -533,26 +611,35 @@ function deleteGroup(p: HTMLElement, id: string): void {
   const group = groupElement(p, id);
   if (!group) return;
   const count = group.querySelectorAll<HTMLElement>(".vrow[data-vrid]").length;
+  const ask = (): Promise<boolean> => {
+    const message = t("js.rail.virtual.delete_confirm");
+    const opts = {
+      accept: t("js.rail.virtual.delete"),
+      cancel: t("js.rail.virtual.cancel"),
+      tone: "danger" as const,
+    };
+    if (typeof window.wsConfirm === "function") {
+      return window.wsConfirm(message, opts).then((ok) => !!ok, () => false);
+    }
+    return Promise.resolve(window.confirm(message));
+  };
   const finish = (confirmed: boolean): void => {
-    posting++;
-    postOp({ op: "delete", id, confirm: confirmed }).then(({ status, reply }) => {
-      posting = Math.max(0, posting - 1);
-      if (reply.applied === true && status === 200) toast(t("js.rail.virtual.saved"));
-      else toast(refusalText(reply.reason, status), "warn");
+    postBusy({ op: "delete", id, confirm: confirmed }, ({ status, reply }) => {
+      if (reply.applied === true && status === 200) {
+        toast(t("js.rail.virtual.saved"));
+      } else if (!confirmed && reply.reason === "confirm") {
+        ask().then((ok) => {
+          if (ok) finish(true);
+        });
+      } else {
+        toast(refusalText(reply.reason, status), "warn");
+      }
     });
   };
   if (count > 0) {
-    if (typeof window.wsConfirm === "function") {
-      window.wsConfirm(t("js.rail.virtual.delete_confirm"), {
-        accept: t("js.rail.virtual.delete"),
-        cancel: t("js.rail.virtual.cancel"),
-        tone: "danger",
-      }).then((ok) => {
-        if (ok) finish(true);
-      });
-    } else if (window.confirm(t("js.rail.virtual.delete_confirm"))) {
-      finish(true);
-    }
+    ask().then((ok) => {
+      if (ok) finish(true);
+    });
     return;
   }
   finish(false);
@@ -621,15 +708,25 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
     drag = null;
     ghost.remove();
     clearDropHighlights(p);
-    if (cancelled) return;
+    if (cancelled) {
+      releaseRail();
+      return;
+    }
     if (state.refusal) {
       toast(refusalText(state.refusal), "warn");
+      releaseRail();
       return;
     }
     const group = dropTargetAt(ev.clientX, ev.clientY);
-    if (!group) return;
+    if (!group) {
+      releaseRail();
+      return;
+    }
     const gid = group.getAttribute("data-vgroup") || "";
-    if (!gid) return;
+    if (!gid) {
+      releaseRail();
+      return;
+    }
     const body: Record<string, unknown> = { rid, group: gid };
     const targetRow = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".vrow[data-vrid]") || null;
     if (targetRow && group.contains(targetRow) && targetRow !== vrow) {
@@ -644,9 +741,7 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
     } else {
       body.op = "assign";
     }
-    posting++;
-    postOp(body).then(({ status, reply }) => {
-      posting = Math.max(0, posting - 1);
+    postBusy(body, ({ status, reply }) => {
       if (reply.applied === true && status === 200) toast(t("js.rail.virtual.saved"));
       else toast(refusalText(reply.reason, status), "warn");
     });
@@ -706,18 +801,22 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
     ghost.remove();
     group.classList.remove("dragging");
     clearDropHighlights(p);
-    if (cancelled) return;
+    if (cancelled) {
+      releaseRail();
+      return;
+    }
     const target = dropTargetAt(ev.clientX, ev.clientY);
-    if (!target || target === group) return;
+    if (!target || target === group) {
+      releaseRail();
+      return;
+    }
     const targetId = target.getAttribute("data-vgroup") || "";
     const rect = target.getBoundingClientRect();
     const after = ev.clientY > rect.top + rect.height / 2;
     const body: Record<string, unknown> = { op: "reorder", id };
     if (after) body.after = targetId;
     else body.before = targetId;
-    posting++;
-    postOp(body).then(({ status, reply }) => {
-      posting = Math.max(0, posting - 1);
+    postBusy(body, ({ status, reply }) => {
       if (reply.applied === true && status === 200) toast(t("js.rail.virtual.saved"));
       else toast(refusalText(reply.reason, status), "warn");
     });
@@ -796,9 +895,7 @@ function menuItems(row: Element): RailVirtualMenuEntry[] {
       label: name,
       checked: gid === current,
       run: () => {
-        posting++;
-        postOp({ op: "assign", rid, group: gid }).then(({ status, reply }) => {
-          posting = Math.max(0, posting - 1);
+        postBusy({ op: "assign", rid, group: gid }, ({ status, reply }) => {
           if (reply.applied === true && status === 200) toast(t("js.rail.virtual.saved"));
           else toast(refusalText(reply.reason, status), "warn");
         });
@@ -809,9 +906,7 @@ function menuItems(row: Element): RailVirtualMenuEntry[] {
     items.push({
       label: t("js.rail.virtual.return"),
       run: () => {
-        posting++;
-        postOp({ op: "unassign", rid }).then(({ status, reply }) => {
-          posting = Math.max(0, posting - 1);
+        postBusy({ op: "unassign", rid }, ({ status, reply }) => {
           if (reply.applied === true && status === 200) toast(t("js.rail.virtual.returned"));
           else toast(refusalText(reply.reason, status), "warn");
         });
@@ -844,6 +939,7 @@ function onClick(e: MouseEvent): void {
   if (cancel) {
     e.preventDefault();
     cancel.closest("[data-vgroup-form]")?.remove();
+    releaseRail();
     return;
   }
   const rename = target.closest<HTMLElement>("[data-vgroup-rename]");
@@ -878,13 +974,17 @@ function setupHold(): void {
     mode: "radial",
     onConfirm(el) {
       const rid = el.getAttribute("data-vreturn") || "";
-      if (!rid) return;
-      posting++;
-      postOp({ op: "unassign", rid }).then(({ status, reply }) => {
-        posting = Math.max(0, posting - 1);
+      if (!rid) {
+        releaseRail();
+        return;
+      }
+      postBusy({ op: "unassign", rid }, ({ status, reply }) => {
         if (reply.applied === true && status === 200) toast(t("js.rail.virtual.returned"));
         else toast(refusalText(reply.reason, status), "warn");
       });
+    },
+    onCancel() {
+      releaseRail();
     },
   });
 }
@@ -902,10 +1002,19 @@ function init(): void {
     if (document.hidden) holdDelegate?.cancel();
     else if (viewOn) reapply();
   });
+  const syncPending = (): void => {
+    if (pendingSync && viewOn) reapply();
+  };
+  if (typeof MutationObserver !== "undefined") {
+    const observer = new MutationObserver(syncPending);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-rail-collapsed"] });
+    observer.observe(root, { attributes: true, attributeFilter: ["hidden", "class"] });
+  }
+  window.addEventListener("resize", syncPending);
   reapply();
   window.WsRailVirtual = {
     reapply,
-    busy: () => !!drag || posting > 0,
+    busy: () => !!drag || posting > 0 || !!(panel()?.querySelector("[data-vgroup-form]")),
     toggle(on?: boolean) {
       setViewMode(typeof on === "boolean" ? on : !viewOn);
     },

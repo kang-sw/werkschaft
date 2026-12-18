@@ -93,6 +93,7 @@ type sessionArchive struct {
 	// must never retain the entire daemon or survive an archive replacement.
 	registrationIdentity     *byte
 	registrationCatalogReads atomic.Int64
+	catalogEpoch             atomic.Uint64
 
 	dir                                       string
 	meta                                      *wsmeta.Store
@@ -185,6 +186,14 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	return a
 }
 func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
+
+// noteCatalogWrite advances the catalog membership epoch so cached dormant
+// membership evidence is invalidated after any catalog mutation.
+func (a *sessionArchive) noteCatalogWrite() {
+	if a != nil {
+		a.catalogEpoch.Add(1)
+	}
+}
 
 func (a *sessionArchive) initArchiveState(ctx context.Context) {
 	if a == nil || a.meta == nil {
@@ -407,11 +416,13 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 		if err != nil {
 			return err
 		}
+		a.noteCatalogWrite()
 		a.raiseSeqHigh(seq)
 	} else {
 		if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
 			return err
 		}
+		a.noteCatalogWrite()
 	}
 	a.invalidate(r.ReplyID)
 	if r.Location == wsmeta.ArchiveMissing {
@@ -643,6 +654,7 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	if err != nil {
 		return rollback(err)
 	}
+	a.noteCatalogWrite()
 	a.raiseSeqHigh(seq)
 	for _, r := range rows {
 		a.invalidate(r.ReplyID)

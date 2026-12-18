@@ -156,6 +156,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		if err = a.meta.CatalogPutBatch(ctx, changed, &m); err != nil {
 			return false, err
 		}
+		a.noteCatalogWrite()
 		if m.Classified {
 			a.classified.Store(true)
 			a.wakeRail()
@@ -188,6 +189,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	a.noteCatalogWrite()
 	if seq > 0 {
 		a.raiseSeqHigh(seq)
 	}

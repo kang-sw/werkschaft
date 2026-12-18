@@ -120,10 +120,10 @@
 .rail .vrow-meta { display: none; }
 .rail .vrefuse { padding: 4px 10px; font-size: 10.5px; color: var(--wb-warn); }
 
-.rail .vghost { position: fixed; z-index: 90; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: var(--wb-card); color: var(--wb-fg); font-size: 12px; font-weight: 650; box-shadow: var(--wb-shadow-hi, 0 2px 8px rgb(0 0 0/.35)); opacity: .94; transform: translate(10px, 10px); white-space: nowrap; }
-.rail .vghost.refuse { background: color-mix(in srgb, var(--wb-fail) 24%, var(--wb-card)); color: var(--wb-fail); }
-.rail .vghost::after { display: block; content: attr(data-hint); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); margin-top: 1px; }
-.rail .vghost.refuse::after { color: var(--wb-warn); }
+.vghost { position: fixed; z-index: 90; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: var(--wb-card); color: var(--wb-fg); font-size: 12px; font-weight: 650; box-shadow: var(--wb-shadow-hi, 0 2px 8px rgb(0 0 0/.35)); opacity: .94; transform: translate(10px, 10px); white-space: nowrap; }
+.vghost.refuse { background: color-mix(in srgb, var(--wb-fail) 24%, var(--wb-card)); color: var(--wb-fail); }
+.vghost::after { display: block; content: attr(data-hint); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); margin-top: 1px; }
+.vghost.refuse::after { color: var(--wb-warn); }
 .rail .vrow.vchild-refuse .holdbtn { display: none; }
 
 @media (prefers-reduced-motion: reduce) {

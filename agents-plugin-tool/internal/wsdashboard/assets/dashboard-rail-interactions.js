@@ -292,13 +292,17 @@
     // ContextMenu key open the row's menu (railRowMenu).
     var RAIL_KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowRight: "in", ArrowLeft: "out" };
     railEl.addEventListener("keydown", function (e) {
-      var t = e.target, row = t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".rs") : null;
-      if (!row || e.ctrlKey || e.metaKey || e.isComposing) return;
+      var t = e.target;
+      var row = t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".rs[data-rid]") : null;
+      var vrow = !row && t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".vrow[data-vrid]") : null;
+      if (!row && !vrow) return;
+      if (e.ctrlKey || e.metaKey || e.isComposing) return;
       if (!e.altKey && ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) {
         e.preventDefault();
-        railRowMenu(row, null);
+        railRowMenu(row || vrow, null);
         return;
       }
+      if (!row) return;
       var dir = RAIL_KEYS[e.key], home = e.key === "Home";
       if ((!dir && !home) || !e.altKey || e.shiftKey) return;
       e.preventDefault();

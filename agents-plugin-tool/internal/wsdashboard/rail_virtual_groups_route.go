@@ -80,14 +80,14 @@ func (d *Daemon) handleRailVirtualGroups(w http.ResponseWriter, r *http.Request)
 	}
 	loaded := d.index == nil || d.index.Loaded()
 	facts := railVirtualFactsOf(d.railOrderedView(d.pages()), d.workspaces != nil)
-	answer, err := d.virtualGroups.apply(req, facts, loaded, d.railVirtualGroupMemberRetained)
+	answer, err := d.virtualGroups.apply(req, facts, loaded, d.railVirtualGroupRetain(facts))
 	if (answer.Reason == vgUnknown || answer.Reason == vgEnded || answer.Reason == vgChild) && d.index != nil && ValidReplyID(req.RID) {
 		// Lifecycle actions (reopen/unhide) can land inside Index.drain's
 		// cooldown; reread the involved row synchronously before failing 409.
 		d.index.reread(req.RID)
 		loaded = d.index.Loaded()
 		facts = railVirtualFactsOf(d.railOrderedView(d.pages()), d.workspaces != nil)
-		answer, err = d.virtualGroups.apply(req, facts, loaded, d.railVirtualGroupMemberRetained)
+		answer, err = d.virtualGroups.apply(req, facts, loaded, d.railVirtualGroupRetain(facts))
 	}
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: rail virtual groups %s: %v\n", req.Op, err)

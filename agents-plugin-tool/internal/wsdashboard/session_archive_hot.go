@@ -561,6 +561,7 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		if err := put(ctx, rows, dueWrites, gone, bf); err != nil {
 			return 0, err
 		}
+		a.noteCatalogWrite()
 		a.catalogWrites.Add(int64(len(rows)))
 		a.dueWrites.Add(int64(len(dueWrites)))
 	}

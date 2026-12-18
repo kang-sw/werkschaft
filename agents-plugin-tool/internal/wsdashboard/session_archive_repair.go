@@ -128,6 +128,7 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		a.noteCatalogWrite()
 		if seq > 0 {
 			a.raiseSeqHigh(seq)
 		}

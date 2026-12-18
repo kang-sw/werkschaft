@@ -428,9 +428,10 @@
     var h = railGate && railGate.release();
     if (h) swap("rail", h.hash, h.html);
   }
+  window.wsRailRelease = railRelease;
   if (doc && doc.addEventListener) doc.addEventListener("ws-board-scroll-idle", railRelease);
   if (shell) window.wsBoardScrollIdle = railRelease;
-  function railEditing() { return !!(railEl && railEl.querySelector(".drinp")); }
+  function railEditing() { return !!(railEl && railEl.querySelector(".drinp, [data-vgroup-form]")); }
   // layoutPost posts body, one rail layout op, to POST /rail/layout;
   // done(status, answer) gets the HTTP status (0: the daemon was not
   // reached) and the parsed answer, {} when it is not JSON. The route

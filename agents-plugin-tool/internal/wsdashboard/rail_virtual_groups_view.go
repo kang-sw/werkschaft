@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -248,32 +249,117 @@ func projectRailVirtualGroups(view *RailView, snap railVirtualGroupsSnapshot, wo
 	}
 }
 
-// railVirtualGroupMemberRetained conservatively keeps assignments whose
-// authoritative catalog membership is uncertain. Pruning is only reached when
-// the index has loaded; an enabled archive store that has not completed
-// classification, or whose catalog cannot be read, retains every member.
-func (d *Daemon) railVirtualGroupMemberRetained(rid string) bool {
+// railVirtualRetainCache caches dormant catalog membership by catalog epoch
+// so unrelated virtual-group edits do not re-read historical rows.
+type railVirtualRetainCache struct {
+	mu    sync.Mutex
+	epoch uint64
+	known map[string]bool
+}
+
+// railVirtualGroupRetain resolves the current dormant members in one batched
+// catalog read outside the virtual groups store mutex, reusing cached
+// membership while the archive catalog epoch is unchanged. Its predicate is
+// safe to call under the store mutex.
+func (d *Daemon) railVirtualGroupRetain(facts railVirtualFacts) func(string) bool {
 	if d == nil || d.index == nil {
+		return func(string) bool { return true }
+	}
+	archive := d.archive
+	if archive == nil || !archive.Enabled() {
+		return func(rid string) bool {
+			_, ok := d.index.PeekSession(rid)
+			return ok
+		}
+	}
+	classified := false
+	if ok, err := archive.isClassified(context.Background()); err == nil && ok {
+		classified = true
+	}
+	if !classified {
+		return func(string) bool { return true }
+	}
+	ids := map[string]bool{}
+	if d.virtualGroups != nil {
+		snap := d.virtualGroups.current()
+		for _, g := range snap.Groups {
+			if g == nil {
+				continue
+			}
+			for _, rid := range g.Members {
+				if rid != "" && !facts.known(rid) {
+					ids[rid] = true
+				}
+			}
+		}
+		for _, list := range snap.Orphans {
+			for _, rid := range list {
+				if rid != "" && !facts.known(rid) {
+					ids[rid] = true
+				}
+			}
+		}
+	}
+	retained := map[string]bool{}
+	active := map[string]bool{}
+	for rid := range ids {
+		if _, ok := d.index.PeekSession(rid); ok {
+			active[rid] = true
+			retained[rid] = true
+		}
+	}
+	cache := &d.virtualRetain
+	epoch := archive.catalogEpoch.Load()
+	cache.mu.Lock()
+	if cache.epoch != epoch || cache.known == nil {
+		cache.epoch = epoch
+		cache.known = map[string]bool{}
+	}
+	var missing []string
+	for rid := range ids {
+		if active[rid] {
+			continue
+		}
+		if v, ok := cache.known[rid]; ok {
+			retained[rid] = v
+		} else {
+			missing = append(missing, rid)
+		}
+	}
+	cache.mu.Unlock()
+	if len(missing) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		rows, err := archive.meta.CatalogGet(ctx, missing)
+		cancel()
+		cache.mu.Lock()
+		if cache.epoch == epoch {
+			if cache.known == nil {
+				cache.known = map[string]bool{}
+			}
+			for _, rid := range missing {
+				if err != nil {
+					cache.known[rid] = true
+					retained[rid] = true
+					continue
+				}
+				_, ok := rows[rid]
+				cache.known[rid] = ok
+				retained[rid] = ok
+			}
+		} else {
+			for _, rid := range missing {
+				retained[rid] = true
+			}
+		}
+		cache.mu.Unlock()
+	}
+	return func(rid string) bool {
+		if v, ok := retained[rid]; ok {
+			return v
+		}
+		if _, ok := d.index.PeekSession(rid); ok {
+			return true
+		}
 		return true
 	}
-	if _, ok := d.index.PeekSession(rid); ok {
-		return true
-	}
-	if d.archive == nil || !d.archive.Enabled() {
-		return false
-	}
-	classified, err := d.archive.isClassified(context.Background())
-	if err != nil || !classified {
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	rows, err := d.archive.meta.CatalogGet(ctx, []string{rid})
-	if err != nil {
-		return true
-	}
-	if _, ok := rows[rid]; ok {
-		return true
-	}
-	return false
 }

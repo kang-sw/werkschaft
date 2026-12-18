@@ -249,6 +249,108 @@ func TestRailVirtualGroupsStorePreservesUnknownMembersAndPrunesLoaded(t *testing
 	}
 }
 
+func TestRailVirtualGroupsDeltaWrites(t *testing.T) {
+	s := openRailVirtualGroupsStore(t.TempDir())
+	defer s.close()
+	g1 := vgMustApply(t, s, railVirtualGroupsRequest{Op: "create", Name: "One"}, vgTestFacts(), false, nil)
+	if !g1.Changed {
+		t.Fatalf("create one = %+v", g1)
+	}
+	g2 := vgMustApply(t, s, railVirtualGroupsRequest{Op: "create", Name: "Two"}, vgTestFacts(), false, nil)
+	if !g2.Changed {
+		t.Fatalf("create two = %+v", g2)
+	}
+	snap := s.current()
+	id1, id2 := snap.Groups[0].ID, snap.Groups[1].ID
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "assign", RID: "root", Group: id1}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("assign root = %+v", ans)
+	}
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "assign", RID: "root2", Group: id2}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("assign root2 = %+v", ans)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE audit_groups(op TEXT, id TEXT)`,
+		`CREATE TABLE audit_members(op TEXT, rid TEXT)`,
+		`CREATE TRIGGER audit_groups_i AFTER INSERT ON virtual_groups BEGIN INSERT INTO audit_groups VALUES('i', NEW.id); END`,
+		`CREATE TRIGGER audit_groups_u AFTER UPDATE ON virtual_groups BEGIN INSERT INTO audit_groups VALUES('u', NEW.id); END`,
+		`CREATE TRIGGER audit_groups_d AFTER DELETE ON virtual_groups BEGIN INSERT INTO audit_groups VALUES('d', OLD.id); END`,
+		`CREATE TRIGGER audit_members_i AFTER INSERT ON virtual_group_members BEGIN INSERT INTO audit_members VALUES('i', NEW.rid); END`,
+		`CREATE TRIGGER audit_members_u AFTER UPDATE ON virtual_group_members BEGIN INSERT INTO audit_members VALUES('u', NEW.rid); END`,
+		`CREATE TRIGGER audit_members_d AFTER DELETE ON virtual_group_members BEGIN INSERT INTO audit_members VALUES('d', OLD.rid); END`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit := func() ([]string, []string) {
+		t.Helper()
+		var groups, members []string
+		rows, err := s.db.Query(`SELECT op || ':' || id FROM audit_groups ORDER BY rowid`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			groups = append(groups, v)
+		}
+		rows.Close()
+		rows, err = s.db.Query(`SELECT op || ':' || rid FROM audit_members ORDER BY rowid`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			members = append(members, v)
+		}
+		rows.Close()
+		return groups, members
+	}
+	clear := func() {
+		if _, err := s.db.Exec(`DELETE FROM audit_groups; DELETE FROM audit_members`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "rename", ID: id1, Name: "Renamed"}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("rename = %+v", ans)
+	}
+	groups, members := audit()
+	if strings.Join(groups, ",") != "u:"+id1 || len(members) != 0 {
+		t.Fatalf("rename wrote groups=%v members=%v, want only u:%s", groups, members, id1)
+	}
+	clear()
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "unassign", RID: "root"}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("unassign = %+v", ans)
+	}
+	groups, members = audit()
+	if len(groups) != 0 || strings.Join(members, ",") != "d:root" {
+		t.Fatalf("unassign wrote groups=%v members=%v, want only d:root", groups, members)
+	}
+	clear()
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "assign", RID: "root", Group: id1}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("reassign = %+v", ans)
+	}
+	groups, members = audit()
+	if len(groups) != 0 || strings.Join(members, ",") != "i:root" {
+		t.Fatalf("reassign wrote groups=%v members=%v, want only i:root", groups, members)
+	}
+	clear()
+	if ans := vgMustApply(t, s, railVirtualGroupsRequest{Op: "delete", ID: id1, Confirm: true}, vgTestFacts(), false, nil); !ans.Changed {
+		t.Fatalf("delete = %+v", ans)
+	}
+	groups, members = audit()
+	// Deleting the first group shifts the surviving group's position, so only
+	// that row and the deleted group/member are written.
+	if strings.Join(groups, ",") != "u:"+id2+",d:"+id1 || strings.Join(members, ",") != "d:root" {
+		t.Fatalf("delete wrote groups=%v members=%v", groups, members)
+	}
+}
+
 func TestRailVirtualGroupsStoreConcurrentOps(t *testing.T) {
 	s := openRailVirtualGroupsStore(t.TempDir())
 	defer s.close()
@@ -349,9 +451,14 @@ func TestRailVirtualGroupsProjectionAndRender(t *testing.T) {
 			t.Errorf("render lacks %s", want)
 		}
 	}
-	// Detached worktree row omits the branch segment in its origin subline.
-	if strings.Contains(html, `data-vrid="w1" data-vgroup="g1" data-veligible="1" data-vfolder="repo" data-vpath="/w/repo" data-vbranch=""`) == false {
-		t.Error("detached virtual row lost its plain origin attributes")
+	// Virtual rows render a stable shell carrying only identity and group;
+	// live presentation is mirrored from the canonical physical row client-side
+	// so physical keyed updates do not invalidate the virtual shell.
+	if strings.Contains(html, `class="vrow" data-vrid="w1" data-vgroup="g1"`) == false {
+		t.Error("detached virtual row lost its stable shell")
+	}
+	if strings.Contains(html, `data-vrid="w1" data-vgroup="g1" data-veligible=`) || strings.Contains(html, `data-vrid="w1" data-vgroup="g1" data-vfolder=`) {
+		t.Error("virtual row shell serialized dynamic physical state")
 	}
 	if strings.Contains(html, `data-vrid="u1"`) || strings.Contains(html, `data-vrid="pe"`) || strings.Contains(html, `data-vrid="missing"`) {
 		t.Error("ineligible or dormant row rendered in virtual zone")
@@ -387,6 +494,32 @@ func TestRailVirtualGroupsProjectionAndRender(t *testing.T) {
 	state3 := keyedRowState{name: regionRail, previous: splitRailRows(html)}
 	if name, _ := state3.event(region3, splitRailRows(string(region3.HTML))); name != "rail-rows" {
 		t.Fatalf("physical row update event = %s, want rail-rows", name)
+	}
+	// A virtual row's dynamic presentation mirrors the canonical physical row,
+	// so a busy/label update on that physical row leaves the virtual shell
+	// byte-identical and arrives as a keyed rail-rows delta.
+	view4 := view
+	view4.Workspaces = append([]RailWorkspace(nil), view.Workspaces...)
+	view4.Workspaces[1] = view.Workspaces[1]
+	view4.Workspaces[1].Worktrees = append([]RailWorktree(nil), view.Workspaces[1].Worktrees...)
+	view4.Workspaces[1].Worktrees[0].Sessions = append([]RailRow(nil), view.Workspaces[1].Worktrees[0].Sessions...)
+	view4.Workspaces[1].Worktrees[0].Sessions[0].Busy = true
+	view4.Workspaces[1].Worktrees[0].Sessions[0].Message = "virtual row changed"
+	region4, err := renderRailRegion(view4, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next4 := splitRailRows(string(region4.HTML))
+	if next4 == nil {
+		t.Fatal("render4 did not split")
+	}
+	prev4 := splitRailRows(html)
+	if strings.Join(next4.shell, "") != strings.Join(prev4.shell, "") {
+		t.Fatal("virtual row physical-state update changed the rail shell")
+	}
+	state4 := keyedRowState{name: regionRail, previous: prev4}
+	if name, _ := state4.event(region4, next4); name != "rail-rows" {
+		t.Fatalf("virtual physical-row update event = %s, want rail-rows", name)
 	}
 }
 

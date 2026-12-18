@@ -395,9 +395,10 @@ func (s *railVirtualGroupsStore) loadLocked(ctx context.Context) error {
 
 // railVirtualGroupsSnapshot is an immutable read of the active working set.
 type railVirtualGroupsSnapshot struct {
-	Groups []*railVirtualGroup
-	Gen    uint64
-	Err    error
+	Groups  []*railVirtualGroup
+	Orphans map[string][]string
+	Gen     uint64
+	Err     error
 }
 
 func (s *railVirtualGroupsStore) current() railVirtualGroupsSnapshot {
@@ -409,7 +410,10 @@ func (s *railVirtualGroupsStore) current() railVirtualGroupsSnapshot {
 	if s.err != nil {
 		return railVirtualGroupsSnapshot{Gen: s.gen, Err: s.err}
 	}
-	return railVirtualGroupsSnapshot{Groups: s.doc.Groups, Gen: s.gen}
+	if s.doc == nil {
+		return railVirtualGroupsSnapshot{Gen: s.gen}
+	}
+	return railVirtualGroupsSnapshot{Groups: s.doc.Groups, Orphans: s.doc.orphans, Gen: s.gen}
 }
 
 // generation is the in-memory generation included in the rail source stamp.
@@ -902,9 +906,9 @@ func railVirtualGroupsEqual(a, b *railVirtualGroupsDoc) bool {
 	return true
 }
 
-// writeLocked commits one WAL transaction with the changed groups, members,
-// and generation. Unknown columns are left untouched by upserts; only rows
-// removed by the op/prune are deleted.
+// writeLocked commits one WAL transaction with only the changed groups,
+// members, and generation. Unknown columns are left untouched by upserts;
+// only rows removed by the op/prune are deleted.
 func (s *railVirtualGroupsStore) writeLocked(before, after *railVirtualGroupsDoc, nextGen uint64) error {
 	ctx, err := wssqlite.DriverContext(context.Background())
 	if err != nil {
@@ -918,75 +922,81 @@ func (s *railVirtualGroupsStore) writeLocked(before, after *railVirtualGroupsDoc
 	if _, err := tx.ExecContext(ctx, `INSERT INTO virtual_groups_meta(key, value) VALUES('gen', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(nextGen)); err != nil {
 		return err
 	}
+	beforeGroups := map[string]*railVirtualGroup{}
+	for _, g := range before.Groups {
+		if g != nil {
+			beforeGroups[g.ID] = g
+		}
+	}
+	afterGroups := map[string]*railVirtualGroup{}
 	for _, g := range after.Groups {
 		if g == nil {
+			continue
+		}
+		afterGroups[g.ID] = g
+		old := beforeGroups[g.ID]
+		if old != nil && old.Name == g.Name && old.Position == g.Position {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO virtual_groups(id, name, position) VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position`, g.ID, g.Name, g.Position); err != nil {
 			return err
 		}
-		for pos, rid := range g.Members {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO virtual_group_members(rid, group_id, position) VALUES(?, ?, ?) ON CONFLICT(rid) DO UPDATE SET group_id = excluded.group_id, position = excluded.position`, rid, g.ID, pos); err != nil {
-				return err
-			}
-		}
 	}
-	// Delete removed groups.
-	for _, g := range before.Groups {
-		if g != nil && after.groupByID(g.ID) == nil {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM virtual_groups WHERE id = ?`, g.ID); err != nil {
-				return err
-			}
-		}
-	}
-	// Delete members that are no longer present anywhere in the new state.
-	keepMembers := map[string]bool{}
-	for _, g := range after.Groups {
-		if g == nil {
+	for id := range beforeGroups {
+		if _, ok := afterGroups[id]; ok {
 			continue
 		}
-		for _, rid := range g.Members {
-			keepMembers[rid] = true
+		if _, err := tx.ExecContext(ctx, `DELETE FROM virtual_groups WHERE id = ?`, id); err != nil {
+			return err
 		}
 	}
-	// Orphan members (unknown group reference) are preserved when unchanged;
-	// prune removes them when loaded, so write their retained state too.
-	for _, ids := range after.orphans {
-		for _, rid := range ids {
-			keepMembers[rid] = true
-		}
-	}
-	for _, g := range before.Groups {
-		if g == nil {
+	beforeMembers := docMemberPositions(before)
+	afterMembers := docMemberPositions(after)
+	for rid, m := range afterMembers {
+		if old, ok := beforeMembers[rid]; ok && old == m {
 			continue
 		}
-		for _, rid := range g.Members {
-			if !keepMembers[rid] {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM virtual_group_members WHERE rid = ?`, rid); err != nil {
-					return err
-				}
-			}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO virtual_group_members(rid, group_id, position) VALUES(?, ?, ?) ON CONFLICT(rid) DO UPDATE SET group_id = excluded.group_id, position = excluded.position`, rid, m.groupID, m.pos); err != nil {
+			return err
 		}
 	}
-	for gid, ids := range before.orphans {
-		for _, rid := range ids {
-			if !keepMembers[rid] {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM virtual_group_members WHERE rid = ? AND group_id = ?`, rid, gid); err != nil {
-					return err
-				}
-			}
+	for rid := range beforeMembers {
+		if _, ok := afterMembers[rid]; ok {
+			continue
 		}
-	}
-	// Orphan members retained by an unchanged write stay in their original
-	// group; write them explicitly in case their position row needs repair.
-	for gid, ids := range after.orphans {
-		for pos, rid := range ids {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO virtual_group_members(rid, group_id, position) VALUES(?, ?, ?) ON CONFLICT(rid) DO UPDATE SET group_id = excluded.group_id, position = excluded.position`, rid, gid, pos); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM virtual_group_members WHERE rid = ?`, rid); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
+}
+
+type railVirtualMemberPos struct {
+	groupID string
+	pos     int
+}
+
+func docMemberPositions(d *railVirtualGroupsDoc) map[string]railVirtualMemberPos {
+	out := map[string]railVirtualMemberPos{}
+	if d == nil {
+		return out
+	}
+	for _, g := range d.Groups {
+		if g == nil {
+			continue
+		}
+		for pos, rid := range g.Members {
+			out[rid] = railVirtualMemberPos{groupID: g.ID, pos: pos}
+		}
+	}
+	for gid, ids := range d.orphans {
+		for pos, rid := range ids {
+			if _, ok := out[rid]; !ok {
+				out[rid] = railVirtualMemberPos{groupID: gid, pos: pos}
+			}
+		}
+	}
+	return out
 }
 
 // withOrphans attaches preserved members whose group_id is unknown to the
