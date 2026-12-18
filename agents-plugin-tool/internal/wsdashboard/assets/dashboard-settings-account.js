@@ -182,7 +182,7 @@
     const h = shared.createHelpers({el, button, append, svgIcon, t});
     const nav = {status: null, projection: null, isLoaded: false, error: false, endpointError: ""};
     let statusLoad = null, endpointLoad = null;
-    let globalSnapshot = null, globalSnapshotLoad = null;
+    let globalSnapshot = null, globalSnapshotLoad = null, globalSnapshotSeq = 0, globalSnapshotApplied = 0;
     let harnessPolicy = null;
 
     const panel = el("div", "account-panel");
@@ -241,17 +241,26 @@
     }
 
     function loadGlobalSnapshot(force) {
+      force = !!force;
       if (!force && globalSnapshot) return Promise.resolve(globalSnapshot);
-      if (globalSnapshotLoad) return globalSnapshotLoad;
-      globalSnapshotLoad = request("/api/config/snapshot?scope=global").then(config => {
+      if (!force && globalSnapshotLoad) return globalSnapshotLoad;
+      const seq = ++globalSnapshotSeq;
+      const load = request("/api/config/snapshot?scope=global").then(config => {
         if (!config || !Array.isArray(config.entries)) throw new Error();
+        if (seq !== globalSnapshotSeq) {
+          if (globalSnapshotLoad) return globalSnapshotLoad;
+          if (globalSnapshotApplied === globalSnapshotSeq) return globalSnapshot;
+          throw new Error();
+        }
         globalSnapshot = config;
+        globalSnapshotApplied = seq;
         if (harnessPolicy) harnessPolicy.applySnapshot(config);
         return config;
       }).finally(() => {
-        globalSnapshotLoad = null;
+        if (globalSnapshotLoad === load) globalSnapshotLoad = null;
       });
-      return globalSnapshotLoad;
+      globalSnapshotLoad = load;
+      return load;
     }
 
     function loadHarnessPolicy(force) {
@@ -319,8 +328,9 @@
     }
 
     function loadEndpoints(force) {
-      if (endpointLoad) return endpointLoad;
-      endpointLoad = loadGlobalSnapshot(!!force).then(config => {
+      force = !!force;
+      if (!force && endpointLoad) return endpointLoad;
+      const load = loadGlobalSnapshot(force).then(config => {
         if (typeof onConfigSnapshot === "function") onConfigSnapshot(config);
         const entry = config.entries.find(item => item.key === shared.endpointKey);
         if (!entry) throw new Error();
@@ -332,12 +342,13 @@
         if (!globalSnapshot && harnessPolicy) harnessPolicy.setLoadFailed();
       }).finally(() => {
         nav.isLoaded = true;
-        endpointLoad = null;
+        if (endpointLoad === load) endpointLoad = null;
         runtimeGroup.updateEndpoints();
         runtimeGroup.updateOpenRouter();
         onChange();
       });
-      return endpointLoad;
+      endpointLoad = load;
+      return load;
     }
 
     harnessPolicy = createHarnessPolicy({
