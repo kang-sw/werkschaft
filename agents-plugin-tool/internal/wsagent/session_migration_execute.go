@@ -646,32 +646,7 @@ func (r *Runner) joinRollbackErrors(sourceID, dstID string, cause error, rbErrs 
 // after the source has been closed and removed from r.convs. Non-fatal on error.
 func (r *Runner) renameMigratedLeadLabel(dstID, dstRoot, targetLabel string) {
 	r.leadLabelMu.Lock()
-	active := map[string]struct{}{}
-	r.mu.Lock()
-	convs := make([]*conv, 0, len(r.convs))
-	for id, c := range r.convs {
-		if id != dstID {
-			convs = append(convs, c)
-		}
-	}
-	r.mu.Unlock()
-	for _, c := range convs {
-		prev := c.record()
-		if prev.ClosedAt == "" {
-			active[prev.ReplyID] = struct{}{}
-		}
-	}
-	var (
-		assigned = targetLabel
-		err      error
-	)
-	if r.initializeLeadLabel != nil {
-		assigned, err = r.initializeLeadLabel(dstID, targetLabel, active)
-	} else if r.meta != nil {
-		err = r.meta.SetLabel(context.Background(), dstID, targetLabel)
-	} else {
-		err = wsdashboard.WriteSessionLabel(wsdashboard.SessionDir(r.opts.Dir, dstID), targetLabel)
-	}
+	assigned, err := r.assignLeadLabelLocked(Record{ReplyID: dstID}, wsdashboard.SessionDir(r.opts.Dir, dstID), targetLabel)
 	if err == nil && assigned != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}

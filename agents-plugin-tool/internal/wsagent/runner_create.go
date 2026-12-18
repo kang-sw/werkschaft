@@ -955,9 +955,7 @@ func (r *Runner) assignLeadLabelLocked(rec Record, dir, label string) (string, e
 	if r.initializeLeadLabel != nil {
 		label, err = r.initializeLeadLabel(rec.ReplyID, label, active)
 	} else {
-		if label == "" {
-			label = wsdashboard.DefaultSessionName(used)
-		}
+		label = wsdashboard.UniqueSessionLabel(label, used)
 		if r.meta != nil {
 			err = r.meta.SetLabel(context.Background(), rec.ReplyID, label)
 		} else {

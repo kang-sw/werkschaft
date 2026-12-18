@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var defaultSessionFirstNames = []string{
@@ -214,11 +216,67 @@ var defaultSessionLastNames = []string{
 	"Youngman",
 }
 
-func generateDefaultSessionName(activeLabels map[string]struct{}) string {
+func labelKey(label string) string {
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func normalizedLabelSet(activeLabels map[string]struct{}) map[string]struct{} {
 	used := make(map[string]struct{}, len(activeLabels))
 	for label := range activeLabels {
-		used[strings.ToLower(strings.TrimSpace(label))] = struct{}{}
+		if key := labelKey(label); key != "" {
+			used[key] = struct{}{}
+		}
 	}
+	return used
+}
+
+func truncateLabelRunes(label string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(label) <= max {
+		return label
+	}
+	return string([]rune(label)[:max])
+}
+
+// uniqueSessionLabelUsed dedupes label against a normalized active-label set.
+// Collisions receive a space + 2-based integer suffix bounded to maxLabelRunes.
+func uniqueSessionLabelUsed(label string, used map[string]struct{}) string {
+	base := strings.TrimSpace(truncateLabelRunes(strings.TrimSpace(label), maxLabelRunes))
+	if base == "" {
+		return generateDefaultSessionNameUsed(used)
+	}
+	if _, exists := used[labelKey(base)]; !exists {
+		return base
+	}
+	for n := 2; ; n++ {
+		suffix := " " + strconv.Itoa(n)
+		limit := maxLabelRunes - utf8.RuneCountInString(suffix)
+		prefix := ""
+		if limit > 0 {
+			prefix = strings.TrimRight(truncateLabelRunes(base, limit), " ")
+		}
+		candidate := prefix + suffix
+		if _, exists := used[labelKey(candidate)]; !exists {
+			return candidate
+		}
+	}
+}
+
+// UniqueSessionLabel returns a case-insensitive unique label for an active
+// reservation. An empty label generates a default session name, a unique
+// explicit label is preserved, and collisions get " 2", " 3", ... within
+// maxLabelRunes.
+func UniqueSessionLabel(label string, active map[string]struct{}) string {
+	return uniqueSessionLabelUsed(label, normalizedLabelSet(active))
+}
+
+func generateDefaultSessionName(activeLabels map[string]struct{}) string {
+	return generateDefaultSessionNameUsed(normalizedLabelSet(activeLabels))
+}
+
+func generateDefaultSessionNameUsed(used map[string]struct{}) string {
 	pair := func(i int) string { return defaultSessionFirstNames[i/100] + " " + defaultSessionLastNames[i%100] }
 	for attempt := 0; attempt < 64; attempt++ {
 		n, err := rand.Int(rand.Reader, big.NewInt(10000))
@@ -226,41 +284,58 @@ func generateDefaultSessionName(activeLabels map[string]struct{}) string {
 			break
 		}
 		name := pair(int(n.Int64()))
-		if _, exists := used[strings.ToLower(name)]; !exists {
+		if _, exists := used[labelKey(name)]; !exists {
 			return name
 		}
 	}
 	for i := 0; i < 10000; i++ {
 		name := pair(i)
-		if _, exists := used[strings.ToLower(name)]; !exists {
+		if _, exists := used[labelKey(name)]; !exists {
 			return name
 		}
 	}
-	return pair(0)
+	return uniqueSessionLabelUsed(pair(0), used)
 }
 
 // InitializeLeadLabel reserves and persists a label before a lead is published.
 // active contains only resident open conversations; historical labels are never scanned.
 func (d *Daemon) InitializeLeadLabel(id, label string, active map[string]struct{}) (string, error) {
-	var indexed []Session
-	if d.index != nil {
-		indexed = d.index.Sessions()
-	}
 	d.labelMu.Lock()
 	defer d.labelMu.Unlock()
 	used := make(map[string]struct{}, len(active))
-	for _, session := range indexed {
-		if session.Live {
-			active[session.ReplyID] = struct{}{}
-			used[session.Label] = struct{}{}
+	add := func(replyID, value string) {
+		if replyID == "" || replyID == id {
+			return
+		}
+		if key := labelKey(value); key != "" {
+			used[key] = struct{}{}
 		}
 	}
 	for replyID := range active {
-		used[d.labels[replyID]] = struct{}{}
+		if replyID == id {
+			continue
+		}
+		if cached, ok := d.labels[replyID]; ok {
+			add(replyID, cached)
+		}
 	}
-	if label == "" {
-		label = generateDefaultSessionName(used)
+	if d.index != nil {
+		for _, session := range d.index.Sessions() {
+			if session.ReplyID == id || !session.Live || session.EndedAt != "" {
+				continue
+			}
+			// Skip transient stale index rows for sessions the runner already closed.
+			if d.closedAt(session.ReplyID) != "" {
+				continue
+			}
+			if cached, ok := d.labels[session.ReplyID]; ok {
+				add(session.ReplyID, cached)
+			} else {
+				add(session.ReplyID, session.Label)
+			}
+		}
 	}
+	label = uniqueSessionLabelUsed(label, used)
 	if d.meta != nil {
 		if err := d.meta.SetLabel(context.Background(), id, label); err != nil {
 			return "", err
