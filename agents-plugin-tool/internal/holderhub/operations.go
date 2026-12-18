@@ -883,6 +883,11 @@ func (h *Hub) retireOtherHashes() {
 // (pre-cutover namespace) generations never receive reservations either, so
 // they retire under the same final inventory regardless of their hash.
 func (h *Hub) retireNamespace(shards bool) {
+	if shards && h.opts.RequireCoreShards {
+		// Production Core-required Hubs never discover or retire standalone
+		// shard generations; Core tenant retirement runs in the Core namespace.
+		return
+	}
 	var managers map[string]*core.Manager
 	if shards {
 		h.shardScanMu.Lock()

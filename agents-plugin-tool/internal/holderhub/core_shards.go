@@ -11,9 +11,10 @@ import (
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
-// CoreShardHost is an explicitly selected tenant adapter. Embedding Hub keeps
-// child operations on the same physical Core clients and attachment owners.
-// Constructing it does not change Hub.LaunchShard or production selection.
+// CoreShardHost is the tenant adapter over a Hub's physical Core clients and
+// attachment owners. Production Hubs require Core shards and route every
+// LaunchShard/DrainShards/DrainShardProfile through this host; explicit tests
+// may still construct it on a standalone-capable Hub without changing routing.
 type CoreShardHost struct{ *Hub }
 
 var _ wsholder.ShardHost = (*CoreShardHost)(nil)
@@ -126,7 +127,7 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 	}()
 	ctx, cancel := h.callContext()
 	defer cancel()
-	g, err := h.ensure(ctx)
+	g, err := h.ensureCoreShardGeneration(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +228,8 @@ func (a *CoreShardHost) drainCoreShards(harness, slot string, credGen uint64, pr
 	boot := h.ensureShardBootLocked()
 	var generations []*generation
 	for _, g := range h.generations {
-		if (g.record.Kind == "" || g.record.Kind == "core") && !g.retiring {
+		if (g.record.Kind == "" || g.record.Kind == "core") && !g.retiring &&
+			!(h.opts.RequireCoreShards && h.drainOnly[g.record.ID]) {
 			g.inflight++
 			generations = append(generations, g)
 		}
@@ -246,6 +248,193 @@ func (a *CoreShardHost) drainCoreShards(harness, slot string, credGen uint64, pr
 		}(g)
 	}
 	drained.Wait()
+}
+
+// ensureCoreShardGeneration selects the physical Core generation for tenant
+// admission. Production Core-required Hubs prefer an authenticated capable
+// expected-hash generation, then a supported same-minor non-retiring capable
+// generation, never a drain-only one. A cold empty root ensures/authenticates
+// the expected Core first; discovery, authentication or inventory uncertainty
+// refuses instead of falling back to standalone shards.
+func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error) {
+	if !h.opts.RequireCoreShards {
+		return h.ensure(ctx)
+	}
+	manager := h.opts.Core
+	if manager == nil {
+		return nil, errors.New("core holder manager is unavailable")
+	}
+	expected, err := manager.ExpectedExecutable()
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	if g := h.pickCoreShardGenerationLocked(expected.Hash); g != nil && !h.coreUncertain && h.coreShardInventoryErrorLocked() == nil {
+		h.mu.Unlock()
+		return g, nil
+	}
+	h.mu.Unlock()
+
+	// Serialize the slow path so concurrent cold admissions share one
+	// discovery, adoption and Ensure rather than attaching duplicate clients.
+	h.ensureMu.Lock()
+	defer h.ensureMu.Unlock()
+	h.mu.Lock()
+	if g := h.pickCoreShardGenerationLocked(expected.Hash); g != nil && !h.coreUncertain && h.coreShardInventoryErrorLocked() == nil {
+		h.mu.Unlock()
+		return g, nil
+	}
+	h.mu.Unlock()
+
+	entries, err := manager.Discover(ctx)
+	if err != nil {
+		h.mu.Lock()
+		h.markIncompleteLocked("core")
+		h.mu.Unlock()
+		return nil, err
+	}
+	if len(entries) > 0 {
+		if err := h.adoptCoreEntries(ctx, entries); err != nil {
+			return nil, err
+		}
+	}
+	h.mu.Lock()
+	if coreErr := h.coreShardInventoryErrorLocked(); coreErr != nil {
+		h.mu.Unlock()
+		return nil, coreErr
+	}
+	if g := h.pickCoreShardGenerationLocked(expected.Hash); g != nil {
+		h.coreUncertain = false
+		h.mu.Unlock()
+		return g, nil
+	}
+	h.coreUncertain = false
+	h.mu.Unlock()
+
+	if _, err := h.ensureManagerLocked(ctx, manager, "core"); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	if coreErr := h.coreShardInventoryErrorLocked(); coreErr != nil {
+		h.mu.Unlock()
+		return nil, coreErr
+	}
+	g := h.pickCoreShardGenerationLocked(expected.Hash)
+	if g != nil {
+		h.coreUncertain = false
+	}
+	h.mu.Unlock()
+	if g != nil {
+		return g, nil
+	}
+	return nil, &core.Error{Code: "unsupported_feature", Message: "holder does not support " + core.FeatureMultiTenantShards, PreAdmission: true}
+}
+
+// adoptCoreEntries authenticates existing Core records for selection without
+// spawning or starting retirement. Any unsupported or unauthenticated live
+// record is uncertainty, never evidence that the root is empty.
+func (h *Hub) adoptCoreEntries(ctx context.Context, entries []core.Discovered) error {
+	for _, d := range entries {
+		if d.Dead && !d.Authenticated {
+			continue
+		}
+		if !d.Supported || !d.Authenticated {
+			h.mu.Lock()
+			h.markIncompleteLocked("core")
+			h.mu.Unlock()
+			if d.Err != nil {
+				return d.Err
+			}
+			return errCoreShardInventory
+		}
+		if d.Record.Kind != "" && d.Record.Kind != "core" {
+			h.mu.Lock()
+			h.markIncompleteLocked("core")
+			h.mu.Unlock()
+			return errCoreShardInventory
+		}
+		g := h.beginSetup(d.Record)
+		h.mu.Lock()
+		c := g.clients[harnessRole]
+		h.mu.Unlock()
+		if c == nil || c.Err() != nil {
+			var err error
+			c, err = h.attachRecord(ctx, d.Record)
+			if err != nil {
+				h.endSetup(g)
+				h.mu.Lock()
+				g.err = err
+				h.markIncompleteLocked("core")
+				h.mu.Unlock()
+				return err
+			}
+			g = h.adopt(d.Record, c)
+		}
+		h.census(ctx, g, c)
+		h.mu.Lock()
+		censusErr := g.err
+		h.mu.Unlock()
+		h.endSetup(g)
+		if censusErr != nil {
+			return censusErr
+		}
+	}
+	return nil
+}
+
+// Caller holds Hub.mu.
+func (h *Hub) coreShardInventoryErrorLocked() error {
+	for _, g := range h.generations {
+		if (g.record.Kind == "" || g.record.Kind == "core") && g.err != nil {
+			return g.err
+		}
+	}
+	return nil
+}
+
+func (h *Hub) coreShardGenerationEligibleLocked(g *generation) bool {
+	if g == nil || h.generations[g.record.ID] != g || g.retiring || h.drainOnly[g.record.ID] {
+		return false
+	}
+	if g.record.Kind != "" && g.record.Kind != "core" {
+		return false
+	}
+	if g.err != nil {
+		return false
+	}
+	c := g.clients[harnessRole]
+	return c != nil && c.Err() == nil && c.Endpoint().ID == g.record.ID && tenantCapable(c)
+}
+
+// Caller holds Hub.mu. Prefer the expected binary hash, then any supported
+// authenticated capable non-retiring generation (holder v1 has no separate
+// daemon-minor field). Drain-only and retiring generations are never chosen.
+func (h *Hub) pickCoreShardGenerationLocked(expectedHash string) *generation {
+	var expected, others []*generation
+	for _, g := range h.generations {
+		if !h.coreShardGenerationEligibleLocked(g) {
+			continue
+		}
+		if expectedHash != "" && g.record.BinaryHash == expectedHash {
+			expected = append(expected, g)
+		} else {
+			others = append(others, g)
+		}
+	}
+	pick := func(list []*generation) *generation {
+		var best *generation
+		for _, g := range list {
+			if best == nil || g.record.StartedAt > best.record.StartedAt ||
+				(g.record.StartedAt == best.record.StartedAt && g.record.ID < best.record.ID) {
+				best = g
+			}
+		}
+		return best
+	}
+	if g := pick(expected); g != nil {
+		return g
+	}
+	return pick(others)
 }
 
 func (a *CoreShardHost) drainCoreGeneration(g *generation, o core.ShardDrainOptions) {

@@ -1086,7 +1086,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw}
+	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, RequireCoreShards: true, OnExit: onExit, Log: logw}
 	// A v0.55.6 daemon kept its Core/PTY generations under <dir>/holders-go[/pty].
 	// Drain-only managers let this daemon adopt, stop and retire those children
 	// (clean forward upgrade) while every new generation starts under

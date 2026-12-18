@@ -14,7 +14,7 @@ import (
 // before waiting for shard discovery, including on the first explicit scan.
 func (h *Hub) Scan() {
 	h.scanNonShards(false)
-	if h.shardDiscovery != nil {
+	if h.shardDiscovery != nil || h.opts.RequireCoreShards {
 		h.shardScanMu.Lock()
 		defer h.shardScanMu.Unlock()
 		h.scanShardsLocked()
@@ -58,6 +58,7 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	defer cancel()
 	h.mu.Lock()
 	h.incomplete = false
+	h.coreUncertain = false
 	h.mu.Unlock()
 	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")

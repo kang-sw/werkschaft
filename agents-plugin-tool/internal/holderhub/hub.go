@@ -27,8 +27,14 @@ type Options struct {
 	// pre-cutover Go holder namespace. Their generations are discovered,
 	// adopted, stopped and retired like other-hash generations, but every new
 	// generation is selected only through Core/PTY.
-	LegacyCore         *core.Manager
-	LegacyPTY          *core.Manager
+	LegacyCore *core.Manager
+	LegacyPTY  *core.Manager
+	// RequireCoreShards commits production shard admission, discovery and
+	// retirement to Core tenants only. Standalone shard namespaces are never
+	// discovered, admitted or retired, and a missing/unauthenticated capable
+	// Core refuses rather than falling back. Internal production wiring sets
+	// this unconditionally; it is not a user setting.
+	RequireCoreShards  bool
 	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
 	InitialScanTimeout time.Duration
 	// Log receives displacement and orphan-reclaim transitions; nil is silent.
@@ -55,11 +61,14 @@ type Hub struct {
 	shardScanning    bool
 	shardIncomplete  bool
 	// drainOnly marks legacy namespaces and foreign shards under mu.
-	drainOnly        map[string]bool
-	entries          map[string]*entry
-	rawIDs           map[string]string
-	sinks            []wsholder.Sink
-	incomplete       bool
+	drainOnly  map[string]bool
+	entries    map[string]*entry
+	rawIDs     map[string]string
+	sinks      []wsholder.Sink
+	incomplete bool
+	// coreUncertain marks Core inventory/authentication uncertainty separately
+	// from PTY so shard admission fails closed only on Core uncertainty.
+	coreUncertain    bool
 	stopping, closed bool
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -189,7 +198,7 @@ type entry struct {
 func New(o Options) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
 	var shardDiscovery *core.Manager
-	if o.Core != nil {
+	if !o.RequireCoreShards && o.Core != nil {
 		if sd, err := o.Core.ShardManager(""); err == nil {
 			shardDiscovery = sd
 		}
@@ -208,14 +217,20 @@ func New(o Options) *Hub {
 		shardSlots:      map[shardSlotKey]map[*shardInstance]struct{}{},
 		shardByID:       map[string]*shardInstance{},
 		shardFloor:      map[shardSlotKey]uint64{},
+		coreShards:      o.RequireCoreShards,
 		ctx:             ctx,
 		cancel:          cancel,
 		done:            make(chan struct{}),
 	}
 	h.drained = sync.NewCond(&h.mu)
-	h.wg.Add(2)
-	go h.retirementWorker(h.retireWake, false)
-	go h.retirementWorker(h.shardRetireWake, true)
+	if o.RequireCoreShards {
+		h.wg.Add(1)
+		go h.retirementWorker(h.retireWake, false)
+	} else {
+		h.wg.Add(2)
+		go h.retirementWorker(h.retireWake, false)
+		go h.retirementWorker(h.shardRetireWake, true)
+	}
 	return h
 }
 
@@ -382,6 +397,10 @@ func (h *Hub) ensureManagerScoped(ctx context.Context, manager *core.Manager, ki
 	}
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
+	return h.ensureManagerLocked(ctx, manager, kind)
+}
+
+func (h *Hub) ensureManagerLocked(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
 	if manager == nil {
 		return nil, errors.New(kind + " holder manager is unavailable")
 	}

@@ -24,7 +24,7 @@ func (h *Hub) ScanForExec() {
 func (h *Hub) ScanShardsForStartup() <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || h.shardDiscovery == nil {
+	if h.closed || (!h.opts.RequireCoreShards && h.shardDiscovery == nil) {
 		return nil
 	}
 	if h.shardScanning || (h.shardScan != 0 && !h.shardIncomplete &&
@@ -64,14 +64,15 @@ func (h *Hub) scanShardsLocked() {
 	}
 	h.shardIncomplete = false
 	closed := h.closed
-	coreShards := h.coreShards
+	requireCore := h.opts.RequireCoreShards
+	coreShards := h.coreShards || requireCore
 	h.mu.Unlock()
 	if !closed && coreShards {
 		// gs- recovery shares Core discovery. The pass channel must cover
 		// its correlation too, including retries after an uncertain census.
 		h.scanNonShards(true)
 	}
-	if !closed {
+	if !closed && !requireCore {
 		ctx, cancel := h.scanContext(30 * time.Second)
 		h.scanManager(ctx, h.shardDiscovery, nil, "shard")
 		cancel()
@@ -89,6 +90,9 @@ func (h *Hub) markIncompleteLocked(kind string) {
 		h.shardIncomplete = true
 	} else {
 		h.incomplete = true
+		if kind == "core" {
+			h.coreUncertain = true
+		}
 	}
 }
 
