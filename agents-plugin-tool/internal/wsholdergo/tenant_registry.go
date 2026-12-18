@@ -498,3 +498,53 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	s.mu.Unlock()
 	return id, nil
 }
+
+// shardDrain selects tenants by exact boot, harness, slot and optional profile.
+// A positive credential generation raises the boot-scoped floor and drains
+// only matching tenants below it; zero drains current matches without raising
+// the floor. Active children stay attached and retirement remains per tenant.
+func (s *Service) shardDrain(o ShardDrainOptions) error {
+	if err := validateShardDrainOptions(o); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if holderKind(s.endpoint.Kind) != holderCore {
+		return refusal("identity", "shard drain requires Core holder")
+	}
+	s.ensureTenantMapsLocked()
+	slot := tenantSlotKey{harness: o.Harness, slot: o.Slot}
+	boot := s.tenantBoots[o.DaemonBootNonce]
+	if o.CredGen > 0 {
+		if boot == nil {
+			boot = &tenantBoot{floors: make(map[tenantSlotKey]uint64)}
+			s.tenantBoots[o.DaemonBootNonce] = boot
+		}
+		if boot.floors == nil {
+			boot.floors = make(map[tenantSlotKey]uint64)
+		}
+		if o.CredGen > boot.floors[slot] {
+			boot.floors[slot] = o.CredGen
+		}
+	}
+	if boot == nil {
+		return nil
+	}
+	floor := boot.floors[slot]
+	for _, e := range s.tenants {
+		if e == nil || e.boot != o.DaemonBootNonce || e.key.Harness != o.Harness || e.key.Slot != o.Slot {
+			continue
+		}
+		if o.Profile != nil && e.key.Profile != *o.Profile {
+			continue
+		}
+		if o.CredGen > 0 && e.key.CredGen >= floor {
+			continue
+		}
+		s.removeTenantFromBucketLocked(e)
+		if e.service != nil {
+			e.service.enterDrainLocked()
+		}
+	}
+	return nil
+}
