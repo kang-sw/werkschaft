@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a892b9b076b60acb
 sage-review-completeness-reviewed: a892b9b076b60acb
+completed: 2026-12-18
 ---
 
 # Sync develop (0048bc62) into track/0.56 and reconcile 51 merge conflicts
@@ -48,6 +49,7 @@ Existing integration seams: `agents-plugin-tool/internal/mcp/session_db_open.go#
 - **(5829) Landing scope (announced).** Under (5792)=a this sync lands only on `track/0.56`. The draft's subsequent track integration is follow-on context. The pinned core-holder epic names `develop` in its Completion Criteria and uses Row 61. This sync preserves that reference, imposes no prerequisite on the epic and does not change its landing contract.
 - **(5830) Child expiry (announced).** The protection and clock rules of (4058), (4071) and the Phase 3 Result of `261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp` apply to both cleanup loops. Use one coordinated deletion path wherever gradual expiry and child GC overlap. Independent quarantine or catalog deletion would bypass a child veto and lose retention evidence.
 - **Compatibility posture:** Preserves the already Owner-approved `0.56.0` **T3** minor boundary from `261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp` (`(4055)=c`, `(5792)=a`); adds no new breaking cross-version surface beyond `0.56.0`. Ported `board-sidecar.json` legacy import remains copy-once and T4-safe alongside existing `sessions.db` markers.
+- **(5842)=a (Owner approved 2026-12-18).** `dashboard.inbox_drain` exposes each chip timestamp as `sent_at` under the approved 0.56.0 T3 boundary (`internal/mcp/dashboard_inbox.go:24-32,107-109`, `toolsot/10_dashboard.d.ts:77`). The adapter reads message text, commands and the top-level interrupt timestamp (`hooks/claude-mod/dashboard.ts:183-215`). Storage stays T0. Both versions write and read the same `sentAt` tag (`internal/wsinbox/inbox.go:158`, `inbox_store.go:80,205-207`), so reopening needs no repair. The separate MCP type preserves historical per-chip times without adding a guard exception.
 
 ## Constraints
 
@@ -150,3 +152,17 @@ Existing integration seams: `agents-plugin-tool/internal/mcp/session_db_open.go#
      - `go test -race ./internal/wstestutil ./internal/wsdostate`
    - Compare the resolution against the pinned source for retained parallel tests, fixtures and CI changes from (5831).
    - Confirm the four deleted files remain absent and production has no legacy lineage store, `serveDashboard`, `DirectStdio` or `DirectCall` entrypoints. Retain the SQL-backed lineage and prune tests, and confirm `codex.app_server_multiplexer` / `agy.acp_multiplexer` defaults remain `false`.
+
+### Result (9c03afca84) - 2026-12-18
+
+- Merge `fbffabb06c` resolved 51 conflicts with ordered parents `bd5a7cb6f219bc1dba354ff7cbed135afc8cf610` and `0048bc62780b0c01ed8557dd693be21fb1e636df`. Verified both pinned develop and `4647772a57191c263ac40f2aef2f45eb5338eb73` as ancestors. The target remains `track/0.56` only.
+- The v1 upgrade adds nullable sidecar bytes without replaying the import cursor. Current schemas skip the write transaction to preserve lock errors. Clone stages agendas privately and Move restores target state on rollback. Coordinated GC keeps catalog evidence until the group passes its protections. A real v0.55.6 prune exposed missing hot directories on retired leads. Recovery now revalidates those leads and permits eligible marked keys to expire.
+- The 0.56.0 manifests and daemon-only store remain intact. The legacy entrypoints remain absent. Compared retained fixtures, parallel tests and CI with the pin. Both multiplexer defaults remain off. Compatibility rows 61 and 62 cover the Pi SDK and session store respectively. The expanded manual cites Row 62 at `ws-mcp.md:657`. Decision (5842)=a landed in `e7d7957ac0` with separate disk and MCP assertions in `9c03afca84`.
+
+Verification from `agents-plugin-tool/` used separate package race runs.
+
+- Build, Windows vet including heavy fixtures, both static guards, tool generation and freshness, package assets and plugin tests passed. The wait baseline removed seven entries and added none. The plugin suite ran 257 tests with five platform skips. Frontend build and verification passed with 6,845 passes and six skips that passed separately in Chromium.
+- Race runs passed for `cmd/ws-mcp` (743 top-level passes), `wsdashboard` (3,778), `wsagent` (3,170), `wsdoc`, `wstestutil` and `wsdostate`. Heavy daemon and cutover checks passed 23 with one Windows skip. The two Python-dependent agent tests, Wref history and all four v0.55.6 archive scenarios passed separately. Remaining skips were platform, helper, rsync and opt-in cases. Seven expected compaction fixture warnings came from wsagent.
+- The unfiltered MCP race run timed out amid Darwin TSan fork failures. Lead-approved continuations and isolated retries accounted for 3,049 passes and ten opt-in or platform skips from the original 3,059 tests. All 30 inbox and catalog race checks passed without skips or warnings, including the new chip test, live snake_case guard and both TypeScript checks. The earlier command timeout exposed a pre-existing fixture cleanup race at `lock_remote_bootstrap_extra_test.go:84`. The lead retained it for separate work on develop. Two command race runs passed with the longer budget. During the final rerun, `TestDashboardHostedAudit` stalled in Darwin `forkExec`. It passed twice in isolation under `-race`. The other 621 unfinished tests ran separately. The combined results matched all 752 original cases, with 743 passes and nine top-level skips.
+- Staged whitespace checks identified 21 inherited lines in eight pinned blobs. Preserved the imported tickets byte for byte. The non-ticket diff passed `git diff --check`.
+- Full correctness, fit, test and performance review covered `bd5a7cb6f2..9c03afca84` against both parents, including the merge and (5842)=a. The two Important findings led to serializing the one process-wide I/O assertion test (`95c6e4cc6c`) and moving owner callbacks and recursive deletion out of the archive lock and affected lanes (`166e834d15`). Recovery rechecks the exact mark and fresh evidence. Regression `3b184996e1` covers both locks, keys returning, durable records and changed marks. All 81 targeted MCP race tests passed after repairs with zero warnings or skips. Four fresh reviewers checked `9c03afca84..3b184996e1`. Both findings closed and no Critical or Important findings remain. The reviewed code head is `3b184996e1311d7777cf5fb10ab464043aafe795`.
