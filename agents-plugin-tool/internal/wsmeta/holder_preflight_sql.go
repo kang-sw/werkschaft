@@ -22,6 +22,8 @@ import (
 // mutation. A non-empty WAL or journal cannot be inspected purely, so it
 // fails uncertain and the owner must checkpoint/retry.
 
+const holderRecordBatchSize = 256
+
 type holderPathStamp struct {
 	exists bool
 	stamp  wsstate.FileStamp
@@ -186,6 +188,30 @@ func inspectHolderDB(ctx context.Context, db *sql.DB) (imported bool, err error)
 	return state == importComplete, nil
 }
 
+func validateHolderCommonIntegrity(ctx context.Context, db *sql.DB) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, check := range []struct {
+		name  string
+		query string
+	}{
+		{"delta", `SELECT d.reply_id FROM agent_record_deltas d WHERE NOT EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id = d.reply_id) LIMIT 1`},
+		{"cursor", `SELECT c.reply_id FROM agent_holder_cursors c WHERE NOT EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id = c.reply_id) LIMIT 1`},
+	} {
+		var id string
+		err := db.QueryRowContext(driverCtx(ctx), check.query).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("holder agent records are unreadable: %w", err)
+		}
+		return fmt.Errorf("holder agent records are incomplete: orphan %s for %s", check.name, id)
+	}
+	return nil
+}
+
 func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(string, json.RawMessage) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -211,13 +237,14 @@ func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(strin
 	if err != nil {
 		return fmt.Errorf("wsmeta: holder records in %s: %w", dir, err)
 	}
-	var other holderRecordIter
-	if imported {
-		other = &holderCommonIter{db: db}
-	} else {
-		other = &holderLegacyIter{dir: dir}
+	if err := validateHolderCommonIntegrity(ctx, db); err != nil {
+		return fmt.Errorf("wsmeta: holder records in %s: %w", dir, err)
 	}
-	if err := mergeHolderIters(ctx, visit, &holderDurableIter{db: db}, other); err != nil {
+	projections := []holderRecordIter{&holderCommonIter{db: db}}
+	if !imported {
+		projections = append(projections, &holderLegacyIter{dir: dir})
+	}
+	if err := mergeHolderIters(ctx, visit, &holderDurableIter{db: db}, projections...); err != nil {
 		return err
 	}
 	if err := db.Close(); err != nil {
@@ -236,144 +263,257 @@ func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(strin
 }
 
 type holderDurableIter struct {
-	db      *sql.DB
-	started bool
-	after   string
+	db    *sql.DB
+	after string
+	batch []holderRecord
+	idx   int
+	done  bool
 }
 
-func (it *holderDurableIter) next(ctx context.Context) (string, json.RawMessage, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", nil, false, err
+func (it *holderDurableIter) next(ctx context.Context) (holderRecord, bool, error) {
+	for it.idx >= len(it.batch) {
+		if it.done {
+			return holderRecord{}, false, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return holderRecord{}, false, err
+		}
+		if err := it.loadBatch(ctx); err != nil {
+			return holderRecord{}, false, err
+		}
 	}
-	var row *sql.Row
-	if !it.started {
-		row = it.db.QueryRowContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records ORDER BY reply_id LIMIT 1`)
-	} else {
-		row = it.db.QueryRowContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT 1`, it.after)
-	}
-	var id, backend string
-	var raw []byte
-	err := row.Scan(&id, &backend, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, false, nil
-	}
+	rec := it.batch[it.idx]
+	it.idx++
+	return rec, true, nil
+}
+
+func (it *holderDurableIter) loadBatch(ctx context.Context) error {
+	it.batch = it.batch[:0]
+	it.idx = 0
+	rows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT ?`, it.after, holderRecordBatchSize)
 	if err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder durable records are unreadable: %w", err)
+		return fmt.Errorf("holder durable records are unreadable: %w", err)
 	}
-	it.started = true
-	it.after = id
-	if err := validReplyID(id); err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder durable record %q is malformed: invalid reply-id", id)
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var id, backend string
+		var raw []byte
+		if err := rows.Scan(&id, &backend, &raw); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("holder durable records are unreadable: %w", err)
+		}
+		if err := validReplyID(id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("wsmeta: holder durable record %q is malformed: invalid reply-id", id)
+		}
+		if backend == "" {
+			_ = rows.Close()
+			return fmt.Errorf("wsmeta: holder durable record %s is malformed: missing backend", id)
+		}
+		shape, err := validateHolderRecord(id, raw)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if shape.Backend != backend {
+			_ = rows.Close()
+			return fmt.Errorf("wsmeta: holder durable record %s is malformed: backend mismatch", id)
+		}
+		it.batch = append(it.batch, holderRecord{id: id, raw: json.RawMessage(raw), shape: shape})
+		it.after = id
 	}
-	if backend == "" {
-		return "", nil, false, fmt.Errorf("wsmeta: holder durable record %s is malformed: missing backend", id)
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("holder durable records are unreadable: %w", err)
 	}
-	shape, err := validateHolderRecord(id, raw)
-	if err != nil {
-		return "", nil, false, err
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("holder durable records are unreadable: %w", err)
 	}
-	if shape.Backend != backend {
-		return "", nil, false, fmt.Errorf("wsmeta: holder durable record %s is malformed: backend mismatch", id)
+	if len(it.batch) < holderRecordBatchSize {
+		it.done = true
 	}
-	return id, json.RawMessage(raw), true, nil
+	return nil
 }
 
 type holderCommonIter struct {
-	db      *sql.DB
-	started bool
-	after   string
+	db    *sql.DB
+	after string
+	batch []holderRecord
+	idx   int
+	done  bool
 }
 
-func (it *holderCommonIter) next(ctx context.Context) (string, json.RawMessage, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", nil, false, err
+func (it *holderCommonIter) next(ctx context.Context) (holderRecord, bool, error) {
+	for it.idx >= len(it.batch) {
+		if it.done {
+			return holderRecord{}, false, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return holderRecord{}, false, err
+		}
+		if err := it.loadBatch(ctx); err != nil {
+			return holderRecord{}, false, err
+		}
 	}
-	var row *sql.Row
-	if !it.started {
-		row = it.db.QueryRowContext(driverCtx(ctx), `SELECT reply_id, snapshot_json FROM agent_records ORDER BY reply_id LIMIT 1`)
-	} else {
-		row = it.db.QueryRowContext(driverCtx(ctx), `SELECT reply_id, snapshot_json FROM agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT 1`, it.after)
+	rec := it.batch[it.idx]
+	it.idx++
+	return rec, true, nil
+}
+
+func (it *holderCommonIter) loadBatch(ctx context.Context) error {
+	it.batch = it.batch[:0]
+	it.idx = 0
+	prevAfter := it.after
+	type commonBase struct {
+		id        string
+		snapshot  []byte
+		nextDelta int64
 	}
-	var id string
-	var snapshot []byte
-	err := row.Scan(&id, &snapshot)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, false, nil
-	}
+	var bases []commonBase
+	rows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, snapshot_json, next_delta FROM agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT ?`, prevAfter, holderRecordBatchSize)
 	if err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent records are unreadable: %w", err)
+		return fmt.Errorf("holder agent records are unreadable: %w", err)
 	}
-	it.started = true
-	it.after = id
-	if err := validReplyID(id); err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %q is malformed: invalid reply-id", id)
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var id string
+		var snapshot []byte
+		var nextDelta int64
+		if err := rows.Scan(&id, &snapshot, &nextDelta); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("holder agent records are unreadable: %w", err)
+		}
+		bases = append(bases, commonBase{id: id, snapshot: snapshot, nextDelta: nextDelta})
 	}
-	if _, err := parseHolderShape(id, snapshot); err != nil {
-		return "", nil, false, err
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("holder agent records are unreadable: %w", err)
 	}
-	drows, err := it.db.QueryContext(driverCtx(ctx), `SELECT patch_json FROM agent_record_deltas WHERE reply_id = ? ORDER BY seq`, id)
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("holder agent records are unreadable: %w", err)
+	}
+	if len(bases) == 0 {
+		it.done = true
+		return nil
+	}
+	baseSet := make(map[string]struct{}, len(bases))
+	for _, b := range bases {
+		if err := validReplyID(b.id); err != nil {
+			return fmt.Errorf("wsmeta: holder agent record %q is malformed: invalid reply-id", b.id)
+		}
+		baseSet[b.id] = struct{}{}
+	}
+	lastID := bases[len(bases)-1].id
+
+	deltas := make(map[string][][]byte)
+	drows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, seq, patch_json FROM agent_record_deltas WHERE reply_id > ? AND reply_id <= ? ORDER BY reply_id, seq`, prevAfter, lastID)
 	if err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record deltas are unreadable: %w", err)
 	}
-	var deltas [][]byte
 	for drows.Next() {
 		if err := ctx.Err(); err != nil {
 			_ = drows.Close()
-			return "", nil, false, err
+			return err
 		}
-		var delta []byte
-		if err := drows.Scan(&delta); err != nil {
+		var id string
+		var seq int64
+		var patch []byte
+		if err := drows.Scan(&id, &seq, &patch); err != nil {
 			_ = drows.Close()
-			return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+			return fmt.Errorf("holder agent record deltas are unreadable: %w", err)
 		}
-		if err := validateHolderPatch(id, delta); err != nil {
+		if _, ok := baseSet[id]; !ok {
 			_ = drows.Close()
-			return "", nil, false, err
+			return fmt.Errorf("wsmeta: holder agent record %s is malformed: orphan delta", id)
 		}
-		deltas = append(deltas, delta)
+		want := int64(len(deltas[id]) + 1)
+		if seq != want {
+			_ = drows.Close()
+			return fmt.Errorf("wsmeta: holder agent record %s is malformed: gapped delta sequence %d (want %d)", id, seq, want)
+		}
+		if err := validateHolderPatch(id, patch); err != nil {
+			_ = drows.Close()
+			return err
+		}
+		deltas[id] = append(deltas[id], patch)
 	}
 	if err := drows.Err(); err != nil {
 		_ = drows.Close()
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record deltas are unreadable: %w", err)
 	}
 	if err := drows.Close(); err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record deltas are unreadable: %w", err)
 	}
-	crows, err := it.db.QueryContext(driverCtx(ctx), `SELECT holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id = ? ORDER BY holder_id`, id)
+
+	cursors := make(map[string]map[string]uint64)
+	crows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id > ? AND reply_id <= ? ORDER BY reply_id, holder_id`, prevAfter, lastID)
 	if err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record cursors are unreadable: %w", err)
 	}
-	cursors := map[string]uint64{}
 	for crows.Next() {
 		if err := ctx.Err(); err != nil {
 			_ = crows.Close()
-			return "", nil, false, err
+			return err
 		}
-		var holder string
+		var id, holder string
 		var seq int64
-		if err := crows.Scan(&holder, &seq); err != nil {
+		if err := crows.Scan(&id, &holder, &seq); err != nil {
 			_ = crows.Close()
-			return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+			return fmt.Errorf("holder agent record cursors are unreadable: %w", err)
+		}
+		if _, ok := baseSet[id]; !ok {
+			_ = crows.Close()
+			return fmt.Errorf("wsmeta: holder agent record %s is malformed: orphan holder cursor", id)
 		}
 		if holder == "" || seq < 0 {
 			_ = crows.Close()
-			return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is malformed: invalid holder cursor", id)
+			return fmt.Errorf("wsmeta: holder agent record %s is malformed: invalid holder cursor", id)
 		}
-		cursors[holder] = uint64(seq)
+		m := cursors[id]
+		if m == nil {
+			m = map[string]uint64{}
+			cursors[id] = m
+		}
+		m[holder] = uint64(seq)
 	}
 	if err := crows.Err(); err != nil {
 		_ = crows.Close()
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record cursors are unreadable: %w", err)
 	}
 	if err := crows.Close(); err != nil {
-		return "", nil, false, fmt.Errorf("wsmeta: holder agent record %s is unreadable: %w", id, err)
+		return fmt.Errorf("holder agent record cursors are unreadable: %w", err)
 	}
-	assembled, err := mergeRecord(snapshot, deltas, cursors)
-	if err != nil {
-		return "", nil, false, holderMalformed(id)
+
+	for _, b := range bases {
+		if wantNext := int64(len(deltas[b.id]) + 1); b.nextDelta != wantNext {
+			return fmt.Errorf("wsmeta: holder agent record %s is malformed: gapped delta sequence (next_delta %d, want %d)", b.id, b.nextDelta, wantNext)
+		}
+		if _, err := parseHolderShape(b.id, b.snapshot); err != nil {
+			return err
+		}
+		raw := b.snapshot
+		if len(deltas[b.id]) > 0 || len(cursors[b.id]) > 0 {
+			assembled, err := mergeRecord(b.snapshot, deltas[b.id], cursors[b.id])
+			if err != nil {
+				return holderMalformed(b.id)
+			}
+			raw = assembled
+		}
+		shape, err := validateHolderRecord(b.id, raw)
+		if err != nil {
+			return err
+		}
+		it.batch = append(it.batch, holderRecord{id: b.id, raw: json.RawMessage(raw), shape: shape})
 	}
-	if _, err := validateHolderRecord(id, assembled); err != nil {
-		return "", nil, false, err
+	it.after = lastID
+	if len(bases) < holderRecordBatchSize {
+		it.done = true
 	}
-	return id, json.RawMessage(assembled), true, nil
+	return nil
 }
