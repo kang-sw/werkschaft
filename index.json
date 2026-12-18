@@ -448,17 +448,7 @@
       }
     },
     "261217-chore-sync-develop-into-track-056": {
-      "registered_at": "2026-12-17T12:53:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-17T13:22:16Z",
-        "impl": {
-          "branch": "impl/track/0.56/gnat-flame-blurt"
-        }
-      }
+      "registered_at": "2026-12-17T12:53:59Z"
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
       "registered_at": "2026-12-17T02:24:19Z"
