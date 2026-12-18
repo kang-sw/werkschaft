@@ -485,7 +485,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T07:47:51Z"
+        "touched_at": "2026-12-18T07:48:09Z",
+        "impl": {
+          "branch": "impl/develop/iron-epic-blurt"
+        }
       }
     },
     "261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker": {
