@@ -504,7 +504,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T05:58:31Z"
+        "touched_at": "2026-12-18T05:59:19Z",
+        "impl": {
+          "branch": "impl/develop/nacho-trade-unlit"
+        }
       }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
