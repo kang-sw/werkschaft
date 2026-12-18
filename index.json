@@ -421,19 +421,6 @@
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
       "registered_at": "2026-12-16T11:09:04Z"
     },
-    "261216-refactor-convo-scroll-read-write-phase-split": {
-      "registered_at": "2026-12-16T00:40:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T01:48:42Z",
-        "impl": {
-          "branch": "impl/develop/blitz-lens-mumps"
-        }
-      }
-    },
     "261217-chore-sync-develop-into-track-056": {
       "registered_at": "2026-12-17T12:53:59Z"
     },
@@ -501,7 +488,14 @@
       }
     },
     "261218-feat-wsflow-selective-medium-escalation": {
-      "registered_at": "2026-12-18T04:05:58Z"
+      "registered_at": "2026-12-18T04:05:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T05:58:31Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
