@@ -5,7 +5,8 @@ const [login, s1, w1] = process.argv.slice(2);
   const browser = await chromium.launch({headless:true});
   try {
     const page = await browser.newPage({viewport:{width:1440,height:960}});
-    page.setDefaultTimeout(10000);
+    const {waitUntil,applyDefaultTimeouts}=require('../../wstestutil/js/testwait.cjs');
+    applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(login);
@@ -13,13 +14,7 @@ const [login, s1, w1] = process.argv.slice(2);
     const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const tab = name => frame().locator('[data-settings-section=' + name + ']');
     const closeDialog = async () => page.evaluate(() => { document.querySelector('#workflow-settings')?.close(); });
-    const until = async (read, want, label) => {
-      for (let i = 0; i < 100; i++) {
-        if (await read() === want) return;
-        await page.waitForTimeout(50);
-      }
-      assert.equal(await read(), want, label);
-    };
+    const until = (read, want, label) => waitUntil(label, async () => await read() === want);
     // Exercise defaults with live harness projections, including values that
     // the routing daemon intentionally excludes from its caller choices.
     let harness = '', saved = false;
@@ -43,7 +38,7 @@ const [login, s1, w1] = process.argv.slice(2);
         await closeDialog();
         await page.evaluate(() => localStorage.setItem('ws.settings.tierCaller', 'codex'));
         await page.goto(base + '/settings?scope=global&worktree=' + w1 + '&session=' + s1);
-        await tab('workflow').waitFor();
+        await tab('workflow').click();
         const pressed = key => frame().locator('[data-bucket-key="' + key + '"][' + (key === 'agents.tier' ? 'aria-selected' : 'aria-pressed') + '=true]');
         await until(() => pressed('workflow.whiteboard_enabled').getAttribute('data-settings-bucket'), saved && harness ? harness : '*', 'smart workflow bucket');
         await frame().locator('[data-bucket-key="workflow.whiteboard_enabled"][data-settings-bucket="codex"]').click();
