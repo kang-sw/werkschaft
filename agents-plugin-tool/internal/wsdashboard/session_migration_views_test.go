@@ -336,6 +336,7 @@ func TestSessionMigrationViewsPageShellFrameRefresh(t *testing.T) {
 	}
 	for _, want := range []string{
 		`id="migration-state"`, `data-migration-placeholder="1"`, `data-migration-status="preparing"`,
+		`data-migration-key="rail.mig.preparing"><span class="chip migst">`,
 		`data-migration-job="job-1"`, `data-migration-source="livesession"`, `data-migration-destination="migdest"`,
 		`data-migration-mode="clone"`, `data-migration-active="1"`,
 		wsi18n.T("en", "rail.mig.preparing"),
