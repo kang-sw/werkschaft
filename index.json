@@ -455,26 +455,13 @@
     "261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker": {
       "registered_at": "2026-12-18T06:30:45Z"
     },
-    "261218-feat-pre-router-session-controls-mode": {
-      "registered_at": "2026-12-18T13:13:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T13:45:03Z",
-        "impl": {
-          "branch": "impl/develop/squid-cedar-aloha"
-        }
-      }
-    },
     "261218-feat-session-inplace-clone-and-llm-compaction": {
       "registered_at": "2026-12-18T03:39:34Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-18T08:19:45Z",
         "impl": {
           "branch": "impl/develop/couch-gully-spoof"
