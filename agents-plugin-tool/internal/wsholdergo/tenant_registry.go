@@ -132,23 +132,46 @@ func shardAdapterName(harness string) string {
 	return harness
 }
 
-func (s *Service) buildTenantCandidate(o ShardLaunchOptions, id string) (*Service, ShardStarter, error) {
+func (s *Service) buildTenantCandidate(o ShardLaunchOptions, id string) (t *Service, starter ShardStarter, err error) {
+	g := &tenantPanicGuard{core: s, key: o.ShardKey, fault: make(chan struct{})}
+	guarded := &tenantStarter{guard: g, done: make(chan struct{})}
+	g.starter = guarded
+	starter = guarded
+	defer func() {
+		if recover() != nil {
+			g.fail()
+			err = refusal("quarantined", "tenant adapter panicked before admission")
+		}
+	}()
 	factory := s.opts.ShardAdapters
 	if factory == nil {
-		return nil, nil, refusal("adapter", "shard adapter factory is unavailable")
+		return nil, guarded, refusal("adapter", "shard adapter factory is unavailable")
 	}
-	starter, err := factory(shardAdapterName(o.Harness), s.opts.ShardNeutralDir, s.opts.ShardDiagnostics)
+	// Raw adapter diagnostics are not a trusted panic boundary. Only the
+	// guard's sanitized function-name stack may reach the tenant diagnostics
+	// sink; adapter-local output can include panic payloads or credentials.
+	guarded.raw, err = factory(shardAdapterName(o.Harness), s.opts.ShardNeutralDir, io.Discard)
 	if err != nil {
-		return nil, starter, refusal("adapter", "shard adapter factory failed")
+		return nil, guarded, refusal("adapter", "shard adapter factory failed")
 	}
-	if starter == nil {
-		return nil, nil, refusal("adapter", "shard adapter factory returned no starter")
+	if guarded.raw == nil {
+		return nil, guarded, refusal("adapter", "shard adapter factory returned no starter")
 	}
-	t, err := s.newTenant(id, starter)
-	if err != nil {
-		return nil, starter, err
+	if registrar, ok := guarded.raw.(TenantPanicHandlerSetter); ok {
+		registrar.SetTenantPanicHandler(g.fail)
 	}
-	return t, starter, nil
+	t, err = s.newTenant(id, guarded)
+	if t != nil {
+		s.mu.Lock()
+		t.tenantPanic = g
+		g.tenant = t
+		if g.failed {
+			g.quarantineLocked()
+			err = refusal("quarantined", "tenant adapter panicked before admission")
+		}
+		s.mu.Unlock()
+	}
+	return t, guarded, err
 }
 
 func (s *Service) releaseTenantPinLocked() {
@@ -418,6 +441,10 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	}
 	o.Session, o.RingBytes = session, ring
 	key := s.liftTenantKeyLocked(boot, o.ShardKey)
+	if s.tenantKeyCoolingLocked(key) {
+		s.mu.Unlock()
+		return "", refusal("quarantined", "shard key is cooling down")
+	}
 	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.mu.Unlock()
 		return id, err
@@ -446,7 +473,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	t, starter, err := s.buildTenantCandidate(o, o.CandidateInstanceID)
 	s.mu.Lock()
 	s.tenantBuilding.Remove(pending)
-	if err == nil && (s.state != "accepting" || building.drained) {
+	if err == nil && (s.state != "accepting" || building.drained || s.tenantKeyCoolingLocked(key)) {
 		err = refusal("draining", "holder or selected shard key is draining")
 	}
 	if err != nil {
@@ -455,6 +482,14 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		return "", err
 	}
 	key = s.liftTenantKeyLocked(boot, key)
+	if t.tenantPanic != nil {
+		t.tenantPanic.key = key
+	}
+	if s.tenantKeyCoolingLocked(key) {
+		s.mu.Unlock()
+		s.discardTenantCandidate(t, starter)
+		return "", refusal("quarantined", "shard key is cooling down")
+	}
 	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.mu.Unlock()
 		s.discardTenantCandidate(t, starter)

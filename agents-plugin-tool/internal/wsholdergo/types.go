@@ -205,6 +205,18 @@ type ShardStarter interface {
 	CloseHost() error
 }
 
+// TenantPanicHandlerSetter optionally registers a tenant-only panic boundary.
+// SetTenantPanicHandler runs before SetDrain and Start; nil unregisters it after
+// host cleanup. Each adapter-owned goroutine must recover at its panic site,
+// release adapter locks, call the handler synchronously without the panic value,
+// then return. The handler captures function names (never values, arguments or
+// file paths), fences admission and schedules real host cleanup. It must not be
+// called while holding a lock needed by CloseHost. Standalone hosts receive no
+// handler and retain their existing behavior.
+type TenantPanicHandlerSetter interface {
+	SetTenantPanicHandler(handler func())
+}
+
 // CleanupNotifier optionally signals when a failed Close can be retried without
 // polling. Each call returns the next event (or nil). Stop/Shutdown also wake a
 // failed cleanup. The child remains active until Close succeeds.

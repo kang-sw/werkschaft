@@ -330,6 +330,12 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 func (s *Service) launch(c *child, spec SpawnSpec) {
 	p, err := s.opts.Starter.Start(context.Background(), spec)
 	spec = SpawnSpec{}
+	// Adapter calls must stay outside the shared Core/tenant lifecycle lock:
+	// tenant recovery synchronously takes it to quarantine the failing tenant.
+	pid := 0
+	if err == nil {
+		pid = p.PID()
+	}
 	s.mu.Lock()
 	s.metadata -= c.launchBytes
 	c.launchBytes = 0
@@ -345,7 +351,7 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 		return
 	}
 	c.proc = p
-	c.pid = p.PID()
+	c.pid = pid
 	c.state = "running"
 	c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	s.pending--
@@ -445,6 +451,9 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	s.mu.Unlock()
 }
 func (s *Service) finishLocked(c *child, exit ExitStatus) {
+	if s.tenantPanic != nil && s.tenantPanic.failed {
+		exit = ExitStatus{Code: -1, Reason: "tenant_panic"}
+	}
 	if c.startedAt == "" {
 		c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	}

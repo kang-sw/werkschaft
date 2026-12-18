@@ -93,7 +93,7 @@ func (s *Service) shardInventory(o ShardInventoryOptions) (ShardInventory, error
 		if metadataBytes < 0 {
 			return ShardInventory{}, refusal("capacity", "shard inventory metadata is invalid")
 		}
-		row := ShardTenant{TenantID: id, Key: entry.key, State: entry.service.state, Children: []Status{}}
+		row := ShardTenant{TenantID: id, Key: entry.key, State: entry.service.tenantStateLocked(), Children: []Status{}}
 		if len(childIDs) == 0 {
 			rowCost := metadataBytes + len(`]}`)
 			if len(result.Tenants) > 0 {
@@ -163,7 +163,7 @@ func shardTenantMetadata(entry *tenantEntry) []byte {
 		Key      ShardKey `json:"key"`
 		State    string   `json:"state"`
 		Children []Status `json:"children"`
-	}{TenantID: entry.id, Key: entry.key, State: entry.service.state, Children: []Status{}}
+	}{TenantID: entry.id, Key: entry.key, State: entry.service.tenantStateLocked(), Children: []Status{}}
 	b, _ := json.Marshal(row)
 	return b
 }

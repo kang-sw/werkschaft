@@ -64,6 +64,11 @@ type Service struct {
 	tenantPins      int
 	logicalTenant   bool
 
+	tenantPanic            *tenantPanicGuard
+	tenantCooldowns        map[ShardKey]*tenantCooldown
+	tenantCooldownOverflow time.Time
+	tenantDiagnosticMu     sync.Mutex // serializes only sanitized sink writes, never adapter work
+
 	reservationHeadroom int
 }
 
