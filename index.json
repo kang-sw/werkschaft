@@ -479,6 +479,9 @@
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
+    },
+    "261219-chore-ci-test-fixture-and-windows-shard-stabilization": {
+      "registered_at": "2026-12-18T22:02:00Z"
     }
   }
 }
