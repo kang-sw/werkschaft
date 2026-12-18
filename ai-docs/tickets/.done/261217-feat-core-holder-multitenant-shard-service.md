@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a9f32e11c11da0a7
 sage-review-completeness-reviewed: a9f32e11c11da0a7
+completed: 2026-12-18
 ---
 
 # Host adapter tenants in Core behind an approved T3 minor boundary
@@ -144,14 +145,44 @@ Implement the tenant registry, identities, flat shard_launch/shard_drain/shard_i
 
 Completion/verification: direct adapter/control tests cover same-key overflow/lifetime replacement, non-reused candidate IDs, daemon boot/generation overlap, exact slot/profile/boot credential fences, bounded multi-page inventory, authentication/frame/error bounds and single physical Core record regardless of tenant count. Existing holder v1 call/auth semantics remain valid at this service boundary; daemon 0.55.x caller continuity is not promised across the approved 0.56 minor boundary.
 
+### Result (f11fdae8fe) - 2026-12-18
+
+Implemented authenticated holder v1 shard controls and bounded inventory, boot-scoped candidate allocation and credential floors, listenerless tenant services and virtual child routing on a single Core record. The command registers lazy adapter factories. The explicitly selected CoreShardHost reuses the physical Hub generation and maps the returned raw identity to gs-. Production selection, both multiplexer defaults and the T3 floor transition remain unchanged.
+
+The integrated focused run on f11fdae8fe passed 264 tests and subtests across wsholdergo, wsholder, holderhub, cmd/ws-mcp and wstestutil, including TestTestwaitRatchet and TestWindowsTestStaticGuards. It reported zero skips and zero warnings. The focused TestCoreShard race run, affected vet checks and diff checks passed.
+
+Full correctness, fit, test and performance review of f42f91667d..f11fdae8fe found no Critical or Important issues. Phase 2 will strengthen the minor replay assertion gap alongside retention and restart tests. Broad suites were omitted in favor of focused integration checks.
+
 ### Phase 2: Tenant isolation and Core-owned lifecycle
 
 Implement tenant panic boundaries/quarantine, independent Limits and adapter-local queues, idle/profile/credential drains, per-instance allocation, reservation pinning and generation-safe retirement. Core remains alive while a tenant has active/reserved/unconsumed work under the established bounded-result semantics. Durable exit persistence precedes Ack; active==0 alone cannot discard an unacked result. One failing/exhausted/drained tenant cannot stop Core/PTY children or siblings. Same/newer-compatible-runtime restart recovers live tenants normally, without first-cutover quiescence or process transplant.
 
 Completion/verification: injected-clock quota/panic/idle/drain, one-tenant queue saturation with live sibling/Core/PTY work, last-exit/Ack failure and real cleanup, uncertain inventory, reservation/Spawn/cancel/expiry vs retirement, generation replacement. Record existing result expiry rather than promising immortal RAM output; no artificial fixture hold may mask loss.
 
+### Result (e7430d61842a) - 2026-12-18
+
+Core owns logical tenants and their retention, reservations, drains, quarantine, per-instance allocation and shutdown. A tenant panic disables its admission and releases adapter startup/PID waiters. Cooldowns cap tracked keys at 1024 and use a shared overflow deadline for new admissions while existing work continues. Panic reports omit raw adapter data. Core, PTY and sibling traffic retain separate service capacity. Tenant transport reserves queued bytes through write completion and resumes retained cursors on pressure relief.
+
+Hub recovery uses authenticated membership, generation checks and a conservative incomplete-census policy. Exits persist locally before Ack and retry after storage failure. If an unacked result reaches the existing bounded retention limit, a current-owner authenticated expiry response after persistence releases Hub residency with an explicit non-Ack outcome. Replay remains bounded by existing retention. No production routing or multiplexer defaults changed.
+
+Full review R1 f11fdae8fe..ce8205b5d8 found two Important issues and one Minor test gap. 550a0af631 and e7430d6184 restore and prove live Hub delivery after transient pressure without reattachment. adceb02ec2 ends impossible Ack retries after authenticated expiry and exercises automatic durability retries. R2 ce8205b5d8..e7430d6184 confirmed closure across all four partitions with no findings remaining.
+
+Focused locked go test -race -count=1 across internal/wsholdergo, internal/wsholder, internal/holderhub, cmd/ws-mcp, internal/wstestutil, internal/acpshard, internal/codexshard and internal/pishard passed 618 tests/subtests including both static guards with 0 skips or warnings. go vet across the same packages and git diff --check passed. The Hub pressure regression passed 21 focused race runs and failed on the prior transport as expected. Broad repository, cross-OS and release suites remain outside this isolated service change.
+
 ### Phase 3: Forward readability and staged T3 compatibility evidence
 
 Use released v0.55.11 and development48e01392 fixtures independently. Released workloads are Core/PTY and optional AGY (false and true); Codex/framed shard hosts are development-only. Verify historical sessions, durable results, raw transcripts, IDs and sequence metadata reopen without destructive rewrite, duplicate delivery or inferred completion; T4 blocks completion. Preserve holder v1 while documenting that daemon major.minor guards require old callers to update the plugin/restart.
 
 Run focused go test ./internal/wsholdergo ./internal/wsholder ./internal/holderhub ./cmd/ws-mcp. Create one new ai-docs/manuals/release-compatibility.md scenario row for Owner (5792)=a, target0.56.0 T3 on track/0.56, using exact source/build/OS identities and verified service tests. Explicitly mark routing floor-order, crash/restart, frozen external-launcher/Electron fallback and old-daemon refusal checks pending under (5775). Routing must append verified results to that same row before production activation. Do not duplicate rows, claim future tests passed or revise old precedents. Service can complete its isolated implementation/evidence stage without enabling production cutover. Record omitted broad suites.
+
+### Result (296c5dd04e6e) - 2026-12-18
+
+Built separate offline history producers from released v0.55.11 (d5135abab00c747c5afaf47ad0e8e805f72bb402) and post-tag development (48e01392ad8160a6be1d502cbc17e05dd9a1a68a). The manifest records the build commands, source, producer and archive identities. Both archives regenerated byte-for-byte. Independent inspection verified all four source archive digests, 46 member digests and both SQLite integrity checks.
+
+TestTenantHistoryFrozenFixtures passed all 14 cases together and independently on Go 1.23.12 darwin/arm64. Both histories cover Core, PTY, serialized AGY disabled and enabled cases, and an unresolved session. Only the development fixture adds Codex and framed shards. Two opens preserve logical records, credentials, unknown fields, IDs, sequences, raw transcript, snapshot and registration bytes and durable exits. Reconciliation and reopening the index preserve exclusive cursors without duplicate entries. Unresolved sessions remain open. This covers serialized history. Routing must separately prove that live work finishes under its original owner.
+
+At 240e93965218 the integrated focused go test -race -count=1 run on Go 1.23.12 darwin/arm64 passed 635 tests and subtests across the eight Phase 2 packages, including both static guards. Zero skips and warnings. go vet and git diff --check passed. Row 63 is the only compatibility table change and all prior rows are byte-identical.
+
+Row 63 records the approved (5792)=a T3 boundary on track/0.56 targeting 0.56.0 with holder v1. Production routing and both multiplexer opt-ins remain disabled. Routing must append (5775) version, preflight, floor-order, refusal, frozen launcher/Electron and crash/restart proof to the same row before activation. Full repository, cross-OS and release suites were omitted at this isolated service stage.
+
+Full correctness, fit, test and performance review of e7430d61842a..296c5dd04e6e found no issues. The reviewed service and evidence span f42f91667daf..296c5dd04e6e across all three phases, including the Phase 2 repair review. The final commit records this Result and closes the ticket.

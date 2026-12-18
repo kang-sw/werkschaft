@@ -85,16 +85,25 @@ type Hub struct {
 	shardSlots       map[shardSlotKey]map[*shardInstance]struct{}
 	shardByID        map[string]*shardInstance
 	shardFloor       map[shardSlotKey]uint64
+	// Core tenant identity and fences belong to this Hub, not a Core generation.
+	coreShards            bool // explicit adapter selection or authenticated tenant capability
+	coreShardSequence     uint64
+	coreShardOldest       uint64
+	coreShardPending      [coreShardCandidateWindow]*coreShardAdmission
+	coreShardFloors       map[shardSlotKey]uint64
+	coreShardFloorVersion uint64
 }
 type generation struct {
-	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
-	setupMu    sync.Mutex // serializes this generation's adopt/census
-	record     core.Record
-	clients    [roleCount]*core.Client
-	err        error
-	inflight   int // protected by Hub.mu
-	retiring   bool
-	shard      shardRetirement
+	coreShardCapable      bool       // authenticated Core hello; protected by Hub.mu
+	coreShardFloorVersion uint64     // last fully applied Hub floor snapshot; protected by Hub.mu
+	setupUsers            int        // pins map identity across setupMu waits; protected by Hub.mu
+	setupMu               sync.Mutex // serializes this generation's adopt/census
+	record                core.Record
+	clients               [roleCount]*core.Client
+	err                   error
+	inflight              int // protected by Hub.mu
+	retiring              bool
+	shard                 shardRetirement
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
 	// (lazily created, capacity 1) restarts its backoff on a new displacement.
 	// Both are protected by Hub.mu.
@@ -169,8 +178,12 @@ type entry struct {
 	exitSeen             bool
 	persistMu            sync.Mutex
 	persistErr           error
+	coreShard            bool // authenticated Core tenant, independent of physical kind
+	coreShardRetry       *time.Timer
+	coreShardBackoff     time.Duration
 	shardExitClient      *core.Client // exit enqueued on this client, including delivery in progress
 	shardDurable         bool         // OnExit succeeded, Ack may still be pending
+	coreShardExpired     bool         // durable result expired remotely; never an Ack
 }
 
 func New(o Options) *Hub {
@@ -309,6 +322,9 @@ func (h *Hub) Close() {
 	if h.cancel != nil {
 		h.cancel()
 	}
+	for _, e := range h.entries {
+		h.cancelCoreShardRetryLocked(e)
+	}
 	var clients []*core.Client
 	for _, g := range h.generations {
 		g.shard.cancelRetry()
@@ -435,6 +451,8 @@ func (h *Hub) installRole(g *generation, c *core.Client, role connectionRole, re
 	}
 	old := g.clients[role]
 	g.clients[role] = c
+	g.coreShardCapable = g.coreShardCapable || tenantCapable(c)
+	h.coreShards = h.coreShards || g.coreShardCapable
 	h.dirtyShardLocked(g)
 	if role == harnessRole {
 		g.err = nil
@@ -448,19 +466,7 @@ func (h *Hub) installRole(g *generation, c *core.Client, role connectionRole, re
 	return g
 }
 func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
-	id := h.rawIDs[st.ChildID]
-	if id == "" {
-		id = mappedKind(g.record.Kind, st.ChildID)
-	}
-	e := h.entries[id]
-	if e == nil {
-		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, role: childRole(g.record.Kind, st.Session), raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
-		h.entries[id] = e
-		h.rawIDs[st.ChildID] = id
-		h.wg.Add(1)
-		go h.deliver(id, e)
-	}
-	return e
+	return h.entryKindLocked(g, st, g.record.Kind)
 }
 
 // The caller holds Hub.mu. Durable exits have drained through their sinks.
@@ -468,9 +474,10 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	if h.entries[e.id] != e {
 		return
 	}
-	if e.status.Acked {
+	if e.status.Acked || e.coreShardExpired {
 		h.dirtyShardLocked(e.generation)
 	}
+	h.cancelCoreShardRetryLocked(e)
 	delete(h.entries, e.id)
 	delete(h.rawIDs, e.raw)
 	close(e.done)
@@ -558,6 +565,10 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	}
 	h.mu.Lock()
 	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
+	if e == nil {
+		h.mu.Unlock()
+		return "", errCoreShardInventory
+	}
 	e.launch = spec
 	h.mu.Unlock()
 	return e.id, nil
@@ -610,7 +621,16 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		}
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
-	if e.generation.retiring {
+	h.mu.Unlock()
+	e.transportMu.Lock()
+	transportHeld := true
+	defer func() {
+		if transportHeld {
+			e.transportMu.Unlock()
+		}
+	}()
+	h.mu.Lock()
+	if h.stopping || h.closed || h.entries[id] != e || h.generations[e.generation.record.ID] != e.generation || e.generation.retiring {
 		h.mu.Unlock()
 		return wsholder.ChildStatus{}, wsholder.ErrStopping
 	}
@@ -686,15 +706,14 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	if spec.HTTP2Capture != nil {
 		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
 	}
-	e.transportMu.Lock()
-	defer e.transportMu.Unlock()
 	ctx, cancel := h.callContext()
 	defer cancel()
 	submitted = true
 	st, err := c.Spawn(ctx, request)
 	var expired *core.Error
-	if firstAttempt && errors.As(err, &expired) && expired.Code == "result_expired" {
+	if firstAttempt && (!IsShardID(id) || e.generation.record.Kind == "shard") && errors.As(err, &expired) && expired.Code == "result_expired" {
 		// Only authoritative expiry of a never-spawned reservation can allocate anew.
+		// Core tenant reservations must never fall back to native Core Reserve.
 		// Preserve consumer bindings without periodic refresh I/O or wire changes.
 		replacement, reserveErr := c.Reserve(ctx)
 		if reserveErr != nil {
@@ -719,6 +738,8 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.needsReattach = false
 	e.ownedEpoch = st.AttachmentEpoch
 	h.mu.Unlock()
+	e.transportMu.Unlock()
+	transportHeld = false
 	if len(rest) > 0 {
 		if err := h.Input(id, rest, spec.InputEOF); err != nil {
 			return childStatus(st), err
@@ -779,6 +800,9 @@ func (h *Hub) endAdmission(g *generation) {
 	h.mu.Lock()
 	g.inflight--
 	drained := g.inflight == 0
+	if drained && g.coreShardCapable {
+		h.dirtyShardLocked(g)
+	}
 	h.drained.Broadcast()
 	h.mu.Unlock()
 	if drained {

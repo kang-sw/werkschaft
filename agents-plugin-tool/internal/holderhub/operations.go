@@ -326,8 +326,11 @@ func (h *Hub) Stop(id string) error {
 		e.replayMu.Lock()
 		defer e.replayMu.Unlock()
 	}
+	if e.coreShard && h.cancelCoreShardReservation(e) {
+		return nil
+	}
 	h.mu.Lock()
-	reserved := e.status.State == "reserved"
+	reserved := e.status.State == "reserved" && !e.coreShard
 	h.mu.Unlock()
 	if reserved {
 		h.mu.Lock()
@@ -395,11 +398,12 @@ func (h *Hub) list(retryExits bool, shards *bool) wsholder.Listing {
 		result.Incomplete = result.Incomplete || h.incomplete
 	}
 	if shards == nil || *shards {
-		result.Incomplete = result.Incomplete || h.shardScanning || h.shardIncomplete
+		result.Incomplete = result.Incomplete || h.shardScanning || h.shardIncomplete ||
+			(h.coreShards && (h.incomplete || !h.initialScanned))
 	}
 	var retry []*entry
 	for id, e := range h.entries {
-		if e.status.Acked || (shards != nil && *shards != (e.generation.record.Kind == "shard")) {
+		if e.status.Acked || (shards != nil && *shards != (e.generation.record.Kind == "shard" || e.coreShard)) {
 			continue
 		}
 		result.Holders = append(result.Holders, h.infoLocked(id, e))
@@ -412,7 +416,7 @@ func (h *Hub) list(retryExits bool, shards *bool) wsholder.Listing {
 		}
 	}
 	for id, g := range h.generations {
-		if g.err != nil && (shards == nil || *shards == (g.record.Kind == "shard")) {
+		if g.err != nil && (shards == nil || (*shards == (g.record.Kind == "shard") || (*shards && g.coreShardCapable))) {
 			result.Incomplete = true
 			result.Holders = append(result.Holders, wsholder.Info{ID: id, PID: g.record.PID, RestartSafe: g.record.IsRestartSafe()})
 		}
@@ -526,7 +530,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		c, client := g.liveClientLocked(), g.clients[harnessRole]
 		h.mu.Unlock()
 		ctx, cancel := h.callContext()
-		err := finalInventory(ctx, c)
+		err := h.finalGenerationInventory(ctx, g, c)
 		if err != nil && g.record.Kind == "shard" && (c == nil || c.Err() != nil) && shardRetired(ctx, g.record) {
 			cancel()
 			h.retireGeneration(id, g, client)
@@ -612,6 +616,9 @@ func (h *Hub) stopReclaiming(id string, e *entry) error {
 // reachable. The delivery worker or a List retry retires them after OnExit.
 // Once retirement is proven, no remote Ack is needed for a durable exit.
 func (h *Hub) forgetGenerationLocked(id string, g *generation) {
+	if h.generations[id] != g {
+		return
+	}
 	delete(h.generations, id)
 	delete(h.drainOnly, id)
 	g.shard.cancelRetry()
@@ -620,7 +627,14 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 		if e.generation != g {
 			continue
 		}
-		if g.record.Kind == "shard" && !e.status.Acked {
+		if e.coreShard && !e.status.Acked {
+			if !e.shardDurable && (e.exitSeen || e.status.State == "exited" ||
+				(e.shardExitClient != nil && e.shardExitClient == e.clientLocked())) {
+				continue
+			}
+			// Physical retirement can release a durable result without forging
+			// an Ack for a result that legitimately expired.
+		} else if g.record.Kind == "shard" && !e.status.Acked {
 			if e.shardDurable {
 				e.status.Acked = true
 				e.persistErr = nil
@@ -642,7 +656,7 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 		clients = g.clients
 		// Keep shard client slots intact so deliver() can drain queued frames
 		// (including OnExit and exitDelivered) after e.done closes, matching scanRecords.
-		if g.record.Kind != "shard" {
+		if g.record.Kind != "shard" && !g.coreShardCapable {
 			g.clients = [roleCount]*core.Client{}
 		}
 		h.forgetGenerationLocked(id, g)
@@ -656,13 +670,17 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 }
 
 var (
-	errInventoryLive    = errors.New("Go child remains live")
-	errInventoryUnacked = errors.New("Go child remains unacknowledged")
+	errInventoryLive     = errors.New("Go child remains live")
+	errInventoryUnacked  = errors.New("Go child remains unacknowledged")
+	errInventoryReserved = fmt.Errorf("%w: reservation remains", errInventoryLive)
 )
 
 func finalInventory(ctx context.Context, c *core.Client) error {
 	if c == nil {
 		return wsholder.ErrDetached
+	}
+	if tenantCapable(c) {
+		return finalCoreShardInventory(ctx, c)
 	}
 	var unacked string
 	for after := ""; ; {
@@ -913,7 +931,9 @@ func (h *Hub) retireNamespace(shards bool) {
 		c := g.liveClientLocked()
 		active := !h.closed && !h.stopping && !g.retiring && g.setupUsers == 0 && g.inflight == 0 && h.generations[id] == g && c != nil && g.err == nil
 		shard := g.record.Kind == "shard"
-		if active && shard {
+		coreTenants := g.coreShardCapable
+		tracked := shard || coreTenants
+		if active && tracked {
 			if g.shard.revision == 0 {
 				g.shard.revision++
 			}
@@ -928,8 +948,12 @@ func (h *Hub) retireNamespace(shards bool) {
 			continue
 		}
 		ctx, cancel := h.callContext()
-		err := finalInventory(ctx, c)
+		err := h.finalGenerationInventory(ctx, g, c)
 		if shard && !h.shardReadyForShutdown(ctx, g, c, revision, err) {
+			cancel()
+			continue
+		}
+		if coreTenants && !h.coreShardReadyForShutdown(g, c, revision, err) {
 			cancel()
 			continue
 		}
@@ -949,7 +973,7 @@ func (h *Hub) retireNamespace(shards bool) {
 		} else {
 			h.mu.Lock()
 			g.retiring = false
-			if shard && revision == g.shard.revision {
+			if tracked && revision == g.shard.revision {
 				h.retryShardLocked(g, c)
 			}
 			h.mu.Unlock()

@@ -33,7 +33,7 @@ func (s *shardRetirement) cancelRetry() {
 // A new client also needs a fresh inventory, even if Drain already succeeded.
 // Delivery, setup completion and Ack each wake the retirement worker.
 func (h *Hub) dirtyShardLocked(g *generation) {
-	if g.record.Kind != "shard" || h.generations[g.record.ID] != g ||
+	if (g.record.Kind != "shard" && !g.coreShardCapable) || h.generations[g.record.ID] != g ||
 		(!h.drainOnly[g.record.ID] && g.shard.revision == 0) {
 		return
 	}

@@ -18,6 +18,14 @@ type inputChunk struct {
 	data []byte
 	eof  bool
 }
+
+// shardReservation retains only fields needed to reproduce Spawn admission.
+type shardReservation struct {
+	ringBytes int
+	ringSkip  string
+	ringPulse string
+}
+
 type child struct {
 	startedAt                                     string
 	skip                                          *regexp.Regexp // immutable after admission
@@ -32,6 +40,7 @@ type child struct {
 	anchor, index, sent, dropped, carry, runFirst uint64
 	id, kind, state                               string
 	session                                       json.RawMessage
+	shardLaunch                                   *shardReservation // immutable settings, retained for Spawn retries
 	digest                                        [32]byte
 	metadata, launchBytes                         int
 	expires                                       time.Time
@@ -200,6 +209,17 @@ func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte,
 // compare a normalized digest and join the same launch; they never take over an
 // existing attachment or retain another copy of its environment.
 func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (Status, error) {
+	s.mu.Lock()
+	if c := s.children[raw.ChildID]; c != nil && c.shardLaunch != nil {
+		// Launch owns these settings for the reservation and every retry. The Go
+		// path does not use ring_ceiling_bytes or exit_copy to write sidecars.
+		o := c.shardLaunch
+		raw.Session = c.session
+		raw.RingBytes = int64(o.ringBytes)
+		raw.RingSkip = o.ringSkip
+		raw.RingPulse = o.ringPulse
+	}
+	s.mu.Unlock()
 	spec, digest, launchBytes, err := normalizeSpecForKind(raw, holderKind(s.endpoint.Kind))
 	if err != nil {
 		return Status{}, err
@@ -215,7 +235,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		s.opts.Hooks.BeforeSpawnAdmission()
 	}
 	s.mu.Lock()
-	if c := s.children[spec.ChildID]; s.state != "accepting" && (c == nil || c.state == "reserved") {
+	if c := s.children[spec.ChildID]; s.state != "accepting" && (c == nil || c.state == "reserved" && (!s.logicalTenant || s.shutdownFence)) {
 		s.mu.Unlock()
 		return Status{}, refusal("draining", "holder is draining")
 	}
@@ -238,7 +258,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		}
 		return s.status(c.id)
 	}
-	if s.state != "accepting" {
+	if s.state != "accepting" && (!s.logicalTenant || s.shutdownFence) {
 		s.mu.Unlock()
 		return Status{}, refusal("draining", "holder is draining")
 	}
@@ -251,7 +271,10 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		return Status{}, uncertain("result_expired", "reservation expired", spec.ChildID)
 	}
 	metadata := len(spec.Session) + len(spec.Kind) + len(c.id) + 256
-	if s.metadata+metadata+launchBytes > s.opts.Limits.MetadataBytes {
+	if c.shardLaunch != nil {
+		metadata += len(c.shardLaunch.ringSkip) + len(c.shardLaunch.ringPulse)
+	}
+	if s.metadata+metadata+launchBytes > s.opts.Limits.MetadataBytes-s.reservationHeadroom {
 		s.mu.Unlock()
 		return Status{}, refusal("capacity", "aggregate metadata capacity reached")
 	}
@@ -307,6 +330,12 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 func (s *Service) launch(c *child, spec SpawnSpec) {
 	p, err := s.opts.Starter.Start(context.Background(), spec)
 	spec = SpawnSpec{}
+	// Adapter calls must stay outside the shared Core/tenant lifecycle lock:
+	// tenant recovery synchronously takes it to quarantine the failing tenant.
+	pid := 0
+	if err == nil {
+		pid = p.PID()
+	}
 	s.mu.Lock()
 	s.metadata -= c.launchBytes
 	c.launchBytes = 0
@@ -322,7 +351,7 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 		return
 	}
 	c.proc = p
-	c.pid = p.PID()
+	c.pid = pid
 	c.state = "running"
 	c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	s.pending--
@@ -422,6 +451,9 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	s.mu.Unlock()
 }
 func (s *Service) finishLocked(c *child, exit ExitStatus) {
+	if s.tenantPanic != nil && s.tenantPanic.failed {
+		exit = ExitStatus{Code: -1, Reason: "tenant_panic"}
+	}
 	if c.startedAt == "" {
 		c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	}

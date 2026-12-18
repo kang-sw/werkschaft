@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,6 +32,24 @@ var shardAdapterFactories = map[string]shardAdapterFactory{
 	"codex": func(native wsholdergo.Starter, neutralDir string, diagnostics io.Writer) wsholdergo.ShardStarter {
 		return codexshard.New(native, neutralDir, diagnostics, version)
 	},
+}
+
+// coreShardAdapterFactory only constructs tenant-local adapters. Directory setup
+// is lazy and shared by this registry, outside ordinary Core startup and Spawn.
+func coreShardAdapterFactory() wsholdergo.ShardAdapterFactory {
+	var once sync.Once
+	var dirErr error
+	return func(adapter, neutralDir string, diagnostics io.Writer) (wsholdergo.ShardStarter, error) {
+		factory := shardAdapterFactories[adapter]
+		if factory == nil {
+			return nil, fmt.Errorf("unknown shard adapter %q", adapter)
+		}
+		once.Do(func() { dirErr = os.MkdirAll(neutralDir, 0o700) })
+		if dirErr != nil {
+			return nil, dirErr
+		}
+		return factory(wsholdergo.NativeStarter(), neutralDir, diagnostics), nil
+	}
 }
 
 type holderArguments struct {
@@ -145,14 +164,16 @@ func holderMain(args []string, stderr io.Writer) int {
 	defer stop()
 	var starter wsholdergo.Starter
 	var executable wsholdergo.ExecutableIdentity
+	var shardAdapters wsholdergo.ShardAdapterFactory
 	switch o.kind {
 	case "core":
 		locks := verifiedHolderLockStarter()
 		starter, executable = locks, locks.identity
+		shardAdapters = coreShardAdapterFactory()
 	case "shard":
 		starter = shardAdapterFactories[o.shardAdapter](wsholdergo.NativeStarter(), filepath.Join(o.cacheDir, "holders-go", "shards"), stderr)
 	}
-	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Executable: executable, InstanceID: o.instanceID, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
+	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{ShardAdapters: shardAdapters, ShardDiagnostics: stderr, Executable: executable, InstanceID: o.instanceID, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return 1
