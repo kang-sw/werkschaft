@@ -49,6 +49,18 @@
     return false;
   }
 
+  function harnessTarget(name) {
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    return key === "pi" ? "werk" : key;
+  }
+  function harnessDisabled(harnessId, choices) {
+    if (typeof wsDisabledHarness === "function" && wsDisabledHarness(harnessId)) return true;
+    var list = choices && Array.isArray(choices.disabled_harnesses) ? choices.disabled_harnesses : [];
+    var target = harnessTarget(harnessId);
+    if (!target) return false;
+    return list.some(function (item) { return harnessTarget(item) === target; });
+  }
+
   function findHarnessChoice(choices, harnessId) {
     var sources = [arr(choices && choices.harnesses), arr(choices && choices.pickers)];
     for (var s = 0; s < sources.length; s++) {
@@ -141,7 +153,7 @@
     return snapshot;
   }
 
-  function modelChoicesFor(harnessId, hChoice, row, draft) {
+  function modelChoicesFor(harnessId, hChoice, row, draft, choices) {
     var list = [], seen = new Set();
     function push(id, model) {
       if (!id || seen.has(id)) return;
@@ -151,9 +163,11 @@
         thinking: model.thinking, available: model.available, isDefault: id === row.def.model || model.is_default
       });
     }
-    arr(hChoice && hChoice.models).forEach(function (m) {
-      if (m && m.id) push(String(m.id), m);
-    });
+    if (!harnessDisabled(harnessId, choices)) {
+      arr(hChoice && hChoice.models).forEach(function (m) {
+        if (m && m.id) push(String(m.id), m);
+      });
+    }
     push(row.def.model, row.def);
     push(row.saved.model, row.saved);
     push(draft.model, draft);
@@ -411,7 +425,7 @@
       var modelSel = window.WsModelPicker ? button("wob-ht-select") : el("select", "wob-ht-select");
       modelSel.setAttribute("data-onboarding-tier-model", r.tier);
       modelSel.value = draft.model;
-      var models = modelChoicesFor(st.harnessId, hChoice, r, draft);
+      var models = modelChoicesFor(st.harnessId, hChoice, r, draft, st.choices);
       var picker = window.WsModelPicker?.attach(modelSel, {
         label: r.tier + " " + t("js.onboarding.tiers.model"), tr: t,
         choices: function () { return models; },
@@ -473,8 +487,15 @@
       return row;
     }
 
+    function visibleHarnesses() {
+      return (st.harnesses || []).filter(function (h) {
+        return h && h.id && !harnessDisabled(h.id, st.choices);
+      });
+    }
+
     function selectTab(harnessId, focusTab) {
       if (st.harnessId === harnessId || ts.busy) return;
+      if (!visibleHarnesses().some(function (h) { return h.id === harnessId; })) return;
       st.harnessId = harnessId;
       ts.feedback = null;
       if (typeof opts.onSelect === "function") opts.onSelect(harnessId);
@@ -493,6 +514,8 @@
       host.textContent = "";
       st.tabEls = {};
       var panelId = "wob-ht-panel";
+      var harnesses = visibleHarnesses();
+      if (harnesses.length && !harnesses.some(function (h) { return h.id === st.harnessId; })) st.harnessId = harnesses[0].id;
       var activeTabId = "wob-ht-tab-" + st.harnessId;
       var drawer = el("section", "wob-ht-drawer");
       drawer.setAttribute("data-onboarding-tier-drawer", st.harnessId);
@@ -505,7 +528,7 @@
       var tabs = el("div", "wob-ht-tabs");
       tabs.setAttribute("role", "tablist");
       tabs.setAttribute("aria-label", t("js.onboarding.tiers.title"));
-      st.harnesses.forEach(function (h, idx) {
+      harnesses.forEach(function (h, idx) {
         var active = h.id === st.harnessId;
         var label = HARNESS_NAME[h.id] ? t(HARNESS_NAME[h.id]) : h.id;
         var tab = button("wob-ht-tab", label, function () { selectTab(h.id, false); });
@@ -518,15 +541,15 @@
         tab.tabIndex = active ? 0 : -1;
         if (active) tab.setAttribute("data-active", "true");
         tab.addEventListener("keydown", function (e) {
-          if (ts.busy || e.altKey || e.ctrlKey || e.metaKey || !st.harnesses.length) return;
-          var n = st.harnesses.length, nextIdx = -1;
+          if (ts.busy || e.altKey || e.ctrlKey || e.metaKey || !harnesses.length) return;
+          var n = harnesses.length, nextIdx = -1;
           if (e.key === "ArrowRight") nextIdx = (idx + 1) % n;
           else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + n) % n;
           else if (e.key === "Home") nextIdx = 0;
           else if (e.key === "End") nextIdx = n - 1;
           if (nextIdx < 0) return;
           e.preventDefault();
-          selectTab(st.harnesses[nextIdx].id, true);
+          selectTab(harnesses[nextIdx].id, true);
         });
         st.tabEls[h.id] = tab;
         tabs.appendChild(tab);

@@ -5,6 +5,8 @@ var WsSettingsCombobox = (function () {
   var choicesPromise = null;
   var choicesData = null;
   var choicesGeneration = 0;
+  var disabledHarnesses = [];
+  var disabledPolicyGen = 0;
   var seq = 0;
   var activeClose = null;
   // Initial loads, pending retries and explicit reloads all notify the same
@@ -13,8 +15,42 @@ var WsSettingsCombobox = (function () {
   var MAX_PENDING_RETRIES = 20;
   var pendingRetries = 0;
 
-  function tr(key) {
-    return typeof window !== "undefined" && typeof window.wsT === "function" ? window.wsT(key) : key;
+  function tr() {
+    return typeof window !== "undefined" && typeof window.wsT === "function" ? window.wsT.apply(window, arguments) : arguments[0];
+  }
+
+  function normalizeHarnessName(name) {
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    return key === "pi" ? "werk" : key;
+  }
+
+  function normalizeDisabledHarnesses(names) {
+    var raw = Array.isArray(names) ? names : String(names == null ? "" : names).split(",");
+    var out = [];
+    raw.forEach(function (item) {
+      var name = normalizeHarnessName(item);
+      if (name && out.indexOf(name) < 0) out.push(name);
+    });
+    return out;
+  }
+
+  function applyDisabledHarnesses(names) {
+    var next = normalizeDisabledHarnesses(names);
+    var changed = next.join(",") !== disabledHarnesses.join(",");
+    disabledHarnesses = next;
+    if (changed) disabledPolicyGen++;
+    return changed;
+  }
+
+  function isHarnessDisabled(name) {
+    var key = normalizeHarnessName(name);
+    if (!key) return false;
+    return disabledHarnesses.some(function (item) { return normalizeHarnessName(item) === key; });
+  }
+
+  function disabledHarnessLabel(name) {
+    var key = normalizeHarnessName(name) || String(name || "");
+    return tr("js.settings.tier_routing.disabled.reference", key);
   }
 
   function invalidateChoices() {
@@ -39,17 +75,28 @@ var WsSettingsCombobox = (function () {
       return Promise.resolve(choicesData);
     }
     var generation = choicesGeneration;
+    var policyGen = disabledPolicyGen;
     choicesPromise = fetch("/support/choices", { credentials: "same-origin", cache: "no-store" })
       .then(function (resp) {
         if (!resp || !resp.ok) throw new Error("choices unavailable");
         return resp.json();
       })
       .then(function (json) {
-        if (generation !== choicesGeneration) return;
+        if (generation !== choicesGeneration || policyGen !== disabledPolicyGen) return;
         if (!json || !Array.isArray(json.harnesses)) throw new Error("invalid choices");
+        if (Array.isArray(json.disabled_harnesses)) {
+          applyDisabledHarnesses(json.disabled_harnesses);
+          policyGen = disabledPolicyGen;
+        }
         // pickers are harnesses that list models for this picker but open no
         // support conversation or lead (a worker-only backend): beside the rest here.
-        choicesData = { harnesses: json.harnesses.concat(Array.isArray(json.pickers) ? json.pickers : []), failed: false };
+        var listed = json.harnesses.concat(Array.isArray(json.pickers) ? json.pickers : []);
+        choicesData = {
+          harnesses: listed.filter(function (h) { return h && !isHarnessDisabled(h.harness); }),
+          all_harnesses: listed.slice(),
+          disabled_harnesses: disabledHarnesses.slice(),
+          failed: false
+        };
         // A picker's model list is fetched in the background and is missing from
         // this answer: ask again shortly rather than keep the answer for the page.
         if (json.pickers_pending && typeof setTimeout === "function" && pendingRetries < MAX_PENDING_RETRIES) {
@@ -68,12 +115,12 @@ var WsSettingsCombobox = (function () {
         return choicesData;
       })
       .catch(function () {
-        if (generation !== choicesGeneration) return;
-        choicesData = { harnesses: [], failed: true };
+        if (generation !== choicesGeneration || policyGen !== disabledPolicyGen) return;
+        choicesData = { harnesses: [], all_harnesses: [], disabled_harnesses: disabledHarnesses.slice(), failed: true };
         return choicesData;
       })
       .then(function (resolved) {
-        if (generation !== choicesGeneration) return;
+        if (generation !== choicesGeneration || policyGen !== disabledPolicyGen) return;
         notifyRefreshHooks();
         return resolved;
       });
@@ -159,18 +206,23 @@ var WsSettingsCombobox = (function () {
 
   function harnessEntry(name) {
     var key = String(name || "").trim().toLowerCase();
-    if (!key || !choicesData || !Array.isArray(choicesData.harnesses)) return null;
-    for (var i = 0; i < choicesData.harnesses.length; i++) {
-      var h = choicesData.harnesses[i];
+    var list = choicesData && Array.isArray(choicesData.all_harnesses) ? choicesData.all_harnesses
+      : choicesData && Array.isArray(choicesData.harnesses) ? choicesData.harnesses : null;
+    if (!key || !list) return null;
+    for (var i = 0; i < list.length; i++) {
+      var h = list[i];
       if (h && String(h.harness || "").trim().toLowerCase() === key) return h;
     }
     return null;
   }
 
-  function backendOptions() {
-    if (choicesData && Array.isArray(choicesData.harnesses) && choicesData.harnesses.length) {
-      return choicesData.harnesses
-        .filter(function (h) { return h && h.harness; })
+  function backendOptions(current) {
+    var out = [];
+    var listed = choicesData && Array.isArray(choicesData.all_harnesses) ? choicesData.all_harnesses
+      : choicesData && Array.isArray(choicesData.harnesses) ? choicesData.harnesses : [];
+    if (listed.length) {
+      out = listed
+        .filter(function (h) { return h && h.harness && !isHarnessDisabled(h.harness); })
         .map(function (h) {
           return {
             id: String(h.harness),
@@ -178,8 +230,14 @@ var WsSettingsCombobox = (function () {
             unavailable: h.available === false
           };
         });
+    } else {
+      out = FALLBACK_HARNESSES.filter(function (id) { return !isHarnessDisabled(id); }).map(function (id) { return { id: id }; });
     }
-    return FALLBACK_HARNESSES.map(function (id) { return { id: id }; });
+    var cur = String(current == null ? "" : current).trim();
+    if (cur && isHarnessDisabled(cur) && !out.some(function (o) { return o.id === cur; })) {
+      out.push({ id: cur, tag: tr("js.settings.tier_routing.disabled.tag"), unavailable: true, disabled: true, title: disabledHarnessLabel(cur) });
+    }
+    return out;
   }
 
   function modelKey(model, provider) {
@@ -192,6 +250,7 @@ var WsSettingsCombobox = (function () {
   }
 
   function modelChoices(harnessName, provider) {
+    if (isHarnessDisabled(harnessName)) return [];
     var h = harnessEntry(harnessName);
     if (!h || !Array.isArray(h.models)) return [];
     var werk = h.harness === "werk";
@@ -218,7 +277,7 @@ var WsSettingsCombobox = (function () {
 
   function providerOptions(harnessName) {
     var key = String(harnessName || "").trim().toLowerCase();
-    if (key !== "werk") return [];
+    if (key !== "werk" || isHarnessDisabled(key)) return [];
     var out = ["openrouter", "openai"];
     var h = harnessEntry(key);
     function add(value) {
@@ -231,6 +290,7 @@ var WsSettingsCombobox = (function () {
   }
 
   function effortOptions(harnessName, model, provider, current) {
+    if (isHarnessDisabled(harnessName)) return current ? [{ id: String(current), tag: "" }] : [];
     var h = harnessEntry(harnessName);
     var werk = String(harnessName || "").trim().toLowerCase() === "werk";
     var picked = werk ? modelSelection(String(model || ""), provider) : { model: model || "", provider: provider || "" };
@@ -504,8 +564,9 @@ var WsSettingsCombobox = (function () {
       items.forEach(function (opt, idx) {
         var li = doc.createElement("li");
         li.id = listId + "-opt-" + idx;
-        li.className = "scb-opt" + (idx === activeIndex ? " is-active" : "") + (opt.unavailable ? " is-unavail" : "");
+        li.className = "scb-opt" + (idx === activeIndex ? " is-active" : "") + (opt.unavailable ? " is-unavail" : "") + (opt.disabled ? " is-disabled" : "");
         li.setAttribute("role", "option");
+        if (opt.disabled) { li.disabled = true; li.setAttribute("aria-disabled", "true"); }
         var isSel = opt.id === input.value;
         li.setAttribute("aria-selected", String(isSel));
         li.dataset.value = opt.id;
@@ -585,6 +646,7 @@ var WsSettingsCombobox = (function () {
     }
 
     function selectOption(opt) {
+      if (opt && opt.disabled) return;
       pendingOpen = null;
       suppressInputOpen = true;
       input.value = opt.id;
@@ -637,8 +699,10 @@ var WsSettingsCombobox = (function () {
       } else if (e.key === "Enter") {
         if (!isOpen) return;
         if (activeIndex >= 0 && renderedItems[activeIndex]) {
+          var chosen = renderedItems[activeIndex];
+          if (chosen.disabled) return;
           e.preventDefault();
-          selectOption(renderedItems[activeIndex]);
+          selectOption(chosen);
         } else {
           close();
         }
@@ -682,7 +746,7 @@ var WsSettingsCombobox = (function () {
 
     popup.addEventListener("click", function (e) {
       var optEl = e.target && e.target.closest ? e.target.closest("li.scb-opt") : null;
-      if (!optEl) return;
+      if (!optEl || optEl.getAttribute("aria-disabled") === "true" || optEl.disabled) return;
       e.preventDefault();
       e.stopPropagation();
       selectOption({ id: optEl.dataset.value });
@@ -729,6 +793,21 @@ var WsSettingsCombobox = (function () {
     modelSelection: modelSelection,
     effortOptions: effortOptions,
     filterOptions: filterOptions,
+    disabledHarnesses: function () { return disabledHarnesses.slice(); },
+    isHarnessDisabled: isHarnessDisabled,
+    setDisabledHarnesses: function (names) {
+      var changed = applyDisabledHarnesses(names);
+      if (changed) {
+        if (choicesPromise && !choicesData) invalidateChoices();
+        if (choicesData) {
+          choicesData.disabled_harnesses = disabledHarnesses.slice();
+          var listed = Array.isArray(choicesData.all_harnesses) ? choicesData.all_harnesses : null;
+          if (listed) choicesData.harnesses = listed.filter(function (h) { return h && !isHarnessDisabled(h.harness); });
+        }
+        notifyRefreshHooks();
+      }
+      return disabledHarnesses.slice();
+    },
     _resetForTest: function () {
       invalidateChoices();
       refreshHooks = [];
@@ -748,7 +827,11 @@ if (typeof window !== "undefined") {
     } catch (_) {}
     if (!eventDoc && typeof document !== "undefined") eventDoc = document;
     if (!eventDoc || typeof eventDoc.addEventListener !== "function") return;
-    function onAccountChanged() {
+    function onAccountChanged(event) {
+      var detail = event && event.detail;
+      if (detail && Array.isArray(detail.disabled_harnesses)) {
+        WsSettingsCombobox.setDisabledHarnesses(detail.disabled_harnesses);
+      }
       WsSettingsCombobox.reloadChoices();
     }
     eventDoc.addEventListener("ws-account-changed", onAccountChanged);
