@@ -123,9 +123,12 @@ func (p *virtualProcess) stopLocked(exit wsholdergo.ExitStatus) {
 
 func (p *virtualProcess) closeExpired() {
 	h := p.host
-	h.mu.Lock()
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+	lock.Lock()
 	if h.closed || h.children[p.id] != p || p.overdue {
-		h.mu.Unlock()
+		lock.Unlock()
 		return
 	}
 	// Keep the child and any undelivered close until the SDK confirms
@@ -134,7 +137,7 @@ func (p *virtualProcess) closeExpired() {
 	h.overdue++
 	h.fenced = true
 	h.stopIfOverdueLocked()
-	h.mu.Unlock()
+	lock.Unlock()
 	h.notifyDrain(true)
 }
 

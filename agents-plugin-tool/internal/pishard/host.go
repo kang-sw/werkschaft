@@ -37,8 +37,9 @@ func New(native wsholdergo.Starter, neutralDir string, _ io.Writer) wsholdergo.S
 // Host owns the native tree until CloseHost succeeds. No native I/O or
 // holder callbacks run under mu.
 type Host struct {
-	native     wsholdergo.Starter
-	neutralDir string
+	tenantPanic tenantPanicBoundary
+	native      wsholdergo.Starter
+	neutralDir  string
 
 	mu                        sync.Mutex
 	drain                     func()
@@ -185,16 +186,19 @@ func (h *Host) scheduleLocked(p *virtualProcess) {
 // Round-robin one line per ready child. Only this goroutine can block in
 // the physical pipe, and the watchdog handles an unresponsive shared host.
 func (h *Host) writeFrames(w io.Writer) {
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		if h.closed {
-			h.mu.Unlock()
+			lock.Unlock()
 			return
 		}
 		if len(h.ready) == 0 {
-			h.mu.Unlock()
+			lock.Unlock()
 			select {
 			case <-h.wake:
 			case <-h.stopping:
@@ -206,7 +210,7 @@ func (h *Host) writeFrames(w io.Writer) {
 		h.ready[0] = nil
 		h.ready = h.ready[1:]
 		if len(p.input) == 0 {
-			h.mu.Unlock()
+			lock.Unlock()
 			continue
 		}
 		frame := p.input[0]
@@ -223,10 +227,12 @@ func (h *Host) writeFrames(w io.Writer) {
 		case p.space <- struct{}{}:
 		default:
 		}
-		h.mu.Unlock()
-		timer := time.AfterFunc(10*time.Second, func() { h.stop(true) })
-		err := encoder.Encode(frame)
-		timer.Stop()
+		lock.Unlock()
+		timer := time.AfterFunc(10*time.Second, func() { defer h.recoverTenant(); h.stop(true) })
+		err := func() error {
+			defer timer.Stop()
+			return encoder.Encode(frame)
+		}()
 		if err != nil {
 			h.stop(true)
 			return
@@ -293,48 +299,68 @@ func (h *Host) stopIfOverdueLocked() {
 }
 
 func (h *Host) notifyDrain(failed bool) {
+	owner := false
+	// Keep drain publication after panic quarantine, but outside Once: its
+	// internal lock must be released before Core's synchronous handler runs.
+	defer func() {
+		if !owner {
+			return
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		close(h.drained)
+		for _, done := range h.localExits {
+			close(done)
+		}
+		h.localExits = nil
+	}()
+	defer h.recoverTenant()
 	h.drainOnce.Do(func() {
+		owner = true
 		h.mu.Lock()
 		drain := h.drain
 		h.mu.Unlock()
 		if failed && drain != nil {
 			drain()
 		}
-		h.mu.Lock()
-		close(h.drained)
-		for _, done := range h.localExits {
-			close(done)
-		}
-		h.localExits = nil
-		h.mu.Unlock()
 	})
 }
 
 func (h *Host) run(proc wsholdergo.Process) {
 	var workers sync.WaitGroup
+	defer func() { workers.Wait(); close(h.joined) }()
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	workers.Add(4)
 	outputDone := make(chan struct{})
 	waited := make(chan struct{})
 	go func() {
 		defer workers.Done()
-		_ = proc.Wait()
+		defer h.recoverTenant()
+		if !h.tenantCall(func() { _ = proc.Wait() }) {
+			h.tenantPanic.waitFailed.Store(true)
+		}
 		close(waited)
 		h.stop(true)
 		if f, ok := proc.(wsholdergo.ProcessOutputFinisher); ok {
-			f.FinishOutput()
+			h.tenantCall(f.FinishOutput)
 		}
 	}()
 	go func() {
 		defer workers.Done()
+		defer h.recoverTenant()
 		h.writeFrames(proc.Stdin())
 	}()
 	go func() {
 		defer workers.Done()
+		defer h.recoverTenant()
 		defer close(outputDone)
 		h.readFrames(proc.Stdout())
 	}()
 	go func() {
 		defer workers.Done()
+		defer h.recoverTenant()
 		_, _ = io.Copy(io.Discard, proc.Stderr())
 	}()
 
@@ -344,7 +370,8 @@ func (h *Host) run(proc wsholdergo.Process) {
 	workers.Add(2)
 	go func() {
 		defer workers.Done()
-		err := h.kill(proc)
+		defer h.recoverTenant()
+		err := h.tenantError(func() error { return h.kill(proc) })
 		close(h.killDone)
 		// A failed signal can strand a draining shard with no attached
 		// client. Keep one retry loop, also woken by a repeated Stop.
@@ -358,13 +385,14 @@ func (h *Host) run(proc wsholdergo.Process) {
 				timer.Stop()
 			case <-timer.C:
 			}
-			err = h.kill(proc)
+			err = h.tenantError(func() error { return h.kill(proc) })
 		}
 	}()
 	go func() {
 		defer workers.Done()
+		defer h.recoverTenant()
 		<-h.killDone
-		_ = proc.Stdin().Close()
+		h.tenantCall(func() { _ = proc.Stdin().Close() })
 	}()
 	<-h.drained
 	// A broken pipe or even a successful signal is not proof of exit.
@@ -376,18 +404,16 @@ func (h *Host) run(proc wsholdergo.Process) {
 		cutoff.Stop()
 	case <-cutoff.C:
 	}
-	h.mu.Lock()
+	lock.Lock()
 	h.ready = nil
 	for _, p := range h.children {
 		if p != nil {
 			p.finishLocked(wsholdergo.ExitStatus{Code: -1, Reason: "host_exited"})
 		}
 	}
-	h.mu.Unlock()
-	_ = proc.Stdout().Close()
-	_ = proc.Stderr().Close()
-	workers.Wait()
-	close(h.joined)
+	lock.Unlock()
+	h.tenantCall(func() { _ = proc.Stdout().Close() })
+	h.tenantCall(func() { _ = proc.Stderr().Close() })
 }
 
 // Serialize automatic and CloseHost retries independently of virtual I/O.
@@ -411,7 +437,8 @@ type closeAttempt struct {
 // CloseHost bounds even a stuck native close. A timeout leaves exactly one
 // cleanup in flight, a returned native error permits another attempt, and
 // success retains the completed join for repeated calls.
-func (h *Host) CloseHost() error {
+func (h *Host) CloseHost() (err error) {
+	defer h.recoverTenantError(&err)
 	h.stop(false)
 	h.mu.Lock()
 	a := h.cleanup
@@ -432,6 +459,15 @@ func (h *Host) CloseHost() error {
 }
 
 func (h *Host) cleanupHost(a *closeAttempt, starting <-chan struct{}) {
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if a.err != nil {
+			h.cleanup = nil
+		}
+		close(a.done)
+	}()
+	defer h.recoverTenantError(&a.err)
 	if starting != nil {
 		<-starting
 	}
@@ -443,14 +479,19 @@ func (h *Host) cleanupHost(a *closeAttempt, starting <-chan struct{}) {
 		// A failed signal may leave Wait blocked. Allow cleanup retries
 		// without launching a second waiter or joining a live tree.
 		if a.err = h.kill(proc); a.err == nil {
+			if h.tenantPanic.failed.Load() {
+				// A panicking close may not have interrupted a blocked pump.
+				// Retry it here before waiting for that pump's join.
+				_ = proc.Stdin().Close()
+				_ = proc.Stdout().Close()
+				_ = proc.Stderr().Close()
+			}
 			<-h.joined
+			if h.tenantPanic.waitFailed.Load() {
+				_ = proc.Wait()
+				h.tenantPanic.waitFailed.Store(false)
+			}
 			a.err = proc.Close()
 		}
 	}
-	h.mu.Lock()
-	if a.err != nil {
-		h.cleanup = nil
-	}
-	close(a.done)
-	h.mu.Unlock()
 }

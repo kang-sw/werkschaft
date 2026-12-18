@@ -47,9 +47,10 @@ func New(native wsholdergo.Starter, neutralDir string, diagnostics io.Writer) ws
 // Host owns the single physical shard process and serializes router updates
 // under a narrow in-memory mutex without holding locks across I/O.
 type Host struct {
-	native     wsholdergo.Starter
-	neutralDir string
-	diag       *diagWriter
+	tenantPanic tenantPanicBoundary
+	native      wsholdergo.Starter
+	neutralDir  string
+	diag        *diagWriter
 
 	closeMu sync.Mutex
 	mu      sync.Mutex
@@ -227,22 +228,25 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 
 // CloseHost shuts down the shared physical process if started, joins its I/O
 // and process tree, and tolerates repeated calls when Process.Close fails.
-func (h *Host) CloseHost() error {
+func (h *Host) CloseHost() (err error) {
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	h.closeMu.Lock()
 	defer h.closeMu.Unlock()
 
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		h.closed = true
 		if h.startDone != nil {
 			sd := h.startDone
-			h.mu.Unlock()
+			lock.Unlock()
 			<-sd
 			continue
 		}
 		proc := h.proc
 		if proc == nil || h.hostClosed {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil
 		}
 		exited := h.hostExited
@@ -260,9 +264,13 @@ func (h *Host) CloseHost() error {
 		hostWaited := h.hostWaited
 		ioDone := h.ioDone
 		stdinDone := h.stdinDone
-		h.mu.Unlock()
+		lock.Unlock()
 
-		if !exited {
+		if h.tenantPanic.failed.Load() {
+			if err := proc.SignalTree("KILL"); err != nil {
+				return err
+			}
+		} else if !exited {
 			if !failed {
 				_ = waitDrainOrExit(stdinDone, hostWaited, hostDrainFlushGrace)
 			}
@@ -283,13 +291,23 @@ func (h *Host) CloseHost() error {
 			}
 		}
 
+		if h.tenantPanic.failed.Load() {
+			// Retry any pipe close that panicked in a pump before joining it.
+			_ = proc.Stdin().Close()
+			_ = proc.Stdout().Close()
+			_ = proc.Stderr().Close()
+		}
 		<-ioDone
+		if h.tenantPanic.waitFailed.Load() {
+			_ = proc.Wait()
+			h.tenantPanic.waitFailed.Store(false)
+		}
 		if err := proc.Close(); err != nil {
 			return err
 		}
-		h.mu.Lock()
+		lock.Lock()
 		h.hostClosed = true
-		h.mu.Unlock()
+		lock.Unlock()
 		return nil
 	}
 }
@@ -617,18 +635,26 @@ func (h *Host) takeFailActionsLocked() failActions {
 }
 
 func (h *Host) triggerDrain(drain func()) {
-	if drain == nil {
-		return
+	// sync.Once releases its own mutex before this recovery runs. Core may
+	// start CloseHost immediately, so even the drain's lock must be unwound.
+	defer h.recoverTenant()
+	if drain != nil {
+		h.drainOnce.Do(drain)
 	}
-	h.drainOnce.Do(drain)
 }
 
 func (h *Host) execFailActions(act failActions) {
+	defer h.recoverTenant()
+	defer func() {
+		for _, pf := range act.pendingFinish {
+			pf.proc.finishLocked(pf.exit)
+		}
+	}()
 	if !act.needed {
 		return
 	}
 	if act.diagMsg != "" {
-		h.diag.writeNote(act.diagMsg)
+		h.tenantCall(func() { h.diag.writeNote(act.diagMsg) })
 	}
 	if !act.closing && act.drain != nil {
 		h.triggerDrain(act.drain)
@@ -650,6 +676,7 @@ func (h *Host) execFailActions(act failActions) {
 				default:
 				}
 				go func(proc wsholdergo.Process, waited <-chan struct{}) {
+					defer h.recoverTenant()
 					timer := time.NewTimer(hostTermGrace)
 					defer timer.Stop()
 					select {
@@ -691,25 +718,28 @@ func (h *Host) broadcastStdinSpaceLocked() {
 
 func (h *Host) runStdinWriter(proc wsholdergo.Process) {
 	defer close(h.stdinDone)
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	stdin := proc.Stdin()
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		if h.stdinAbort {
 			h.stdinQueue = nil
 			h.stdinBytes = 0
 			h.broadcastStdinSpaceLocked()
-			h.mu.Unlock()
+			lock.Unlock()
 			_ = stdin.Close()
 			return
 		}
 		if len(h.stdinQueue) == 0 {
 			if h.stdinDrainClose || h.hostExited {
-				h.mu.Unlock()
+				lock.Unlock()
 				_ = stdin.Close()
 				return
 			}
 			wake := h.stdinWake
-			h.mu.Unlock()
+			lock.Unlock()
 			<-wake
 			continue
 		}
@@ -721,7 +751,7 @@ func (h *Host) runStdinWriter(proc wsholdergo.Process) {
 		}
 		h.stdinBytes -= len(frame)
 		h.broadcastStdinSpaceLocked()
-		h.mu.Unlock()
+		lock.Unlock()
 
 		if err := writeFull(stdin, frame); err != nil {
 			_ = stdin.Close()
@@ -733,6 +763,9 @@ func (h *Host) runStdinWriter(proc wsholdergo.Process) {
 
 func (h *Host) runStdoutReader(proc wsholdergo.Process, done chan struct{}) {
 	defer close(done)
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	readBoundedLines(
 		proc.Stdout(),
 		defaultMaxHostLineBytes,
@@ -740,20 +773,20 @@ func (h *Host) runStdoutReader(proc wsholdergo.Process, done chan struct{}) {
 			if len(line) == 0 {
 				return
 			}
-			h.mu.Lock()
+			lock.Lock()
 			if h.hostClosing || h.closed || h.hostFailed {
-				h.mu.Unlock()
+				lock.Unlock()
 				return
 			}
 			routes, err := h.router.fromHost(line)
 			if err != nil {
-				h.mu.Unlock()
+				lock.Unlock()
 				h.diag.writeNote("acpshard: dropped invalid json-rpc line from host")
 				return
 			}
 			_ = h.applyRoutesLocked(routes)
 			failAct := h.takeFailActionsLocked()
-			h.mu.Unlock()
+			lock.Unlock()
 			if failAct.needed {
 				h.execFailActions(failAct)
 			}
@@ -766,6 +799,7 @@ func (h *Host) runStdoutReader(proc wsholdergo.Process, done chan struct{}) {
 
 func (h *Host) runStderrReader(proc wsholdergo.Process, done chan struct{}) {
 	defer close(done)
+	defer h.recoverTenant()
 	readBoundedLines(
 		proc.Stderr(),
 		defaultMaxDiagLineBytes,
@@ -779,9 +813,16 @@ func (h *Host) runStderrReader(proc wsholdergo.Process, done chan struct{}) {
 }
 
 func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan struct{}) {
-	exit := normalizeHostExit(proc.Wait())
+	defer close(h.ioDone)
+	defer h.finishPanicWait()
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+	exit := wsholdergo.ExitStatus{Code: -1, Reason: "tenant_panic"}
+	waited := h.tenantCall(func() { exit = normalizeHostExit(proc.Wait()) })
+	h.tenantPanic.waitFailed.Store(!waited)
 
-	h.mu.Lock()
+	lock.Lock()
 	if h.hostFailed {
 		if exit.Code == 0 {
 			exit.Code = -1
@@ -790,7 +831,7 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 			exit.Reason = h.failReason
 		}
 	}
-	h.hostExited = true
+	h.hostExited = waited
 	h.hostExit = exit
 	h.stdinAbort = true
 	h.stdinQueue = nil
@@ -803,7 +844,7 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 	h.wakeStdinLocked()
 	drain := h.drain
 	closing := h.hostClosing
-	h.mu.Unlock()
+	lock.Unlock()
 
 	close(h.hostWaited)
 
@@ -813,14 +854,15 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 		h.triggerDrain(drain)
 	}
 
-	_ = proc.SignalTree("KILL")
-	_ = proc.Stdin().Close()
+	h.tenantCall(func() { _ = proc.SignalTree("KILL") })
+	h.tenantCall(func() { _ = proc.Stdin().Close() })
 	if finisher, ok := proc.(wsholdergo.ProcessOutputFinisher); ok {
-		finisher.FinishOutput()
+		h.tenantCall(finisher.FinishOutput)
 	}
 
 	readers := make(chan struct{})
 	go func() {
+		defer h.recoverTenant()
 		<-stdoutDone
 		<-stderrDone
 		close(readers)
@@ -831,14 +873,14 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 	case <-readers:
 		cutoff.Stop()
 	case <-cutoff.C:
-		_ = proc.Stdout().Close()
-		_ = proc.Stderr().Close()
+		h.tenantCall(func() { _ = proc.Stdout().Close() })
+		h.tenantCall(func() { _ = proc.Stderr().Close() })
 		<-readers
 	}
 
 	<-h.stdinDone
 
-	h.mu.Lock()
+	lock.Lock()
 	var toFinish []finishEntry
 	for id, child := range h.children {
 		h.router.stop(id)
@@ -849,13 +891,11 @@ func (h *Host) waitHost(proc wsholdergo.Process, stdoutDone, stderrDone chan str
 		toFinish = append(toFinish, h.pendingFinish...)
 		h.pendingFinish = nil
 	}
-	h.mu.Unlock()
+	lock.Unlock()
 
 	for _, entry := range toFinish {
 		entry.proc.finishLocked(entry.exit)
 	}
-
-	close(h.ioDone)
 }
 
 func normalizeHostExit(exit wsholdergo.ExitStatus) wsholdergo.ExitStatus {
