@@ -21,6 +21,17 @@ func writePiAuthFile(t *testing.T, dir, body string) {
 	}
 }
 
+func piAuthJSON(t *testing.T, key string) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"openrouter": map[string]string{"type": "api_key", "key": key},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 func TestOpenRouterFingerprintTrimsAndUnattributed(t *testing.T) {
 	if got := OpenRouterFingerprint(""); got != "" {
 		t.Fatalf("empty key fingerprint = %q, want empty", got)
@@ -89,16 +100,35 @@ func TestReadPiOpenRouterFingerprintCases(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("OPENROUTER_API_KEY", fixtureKey)
 		marker := filepath.Join(dir, "command-ran")
-		writePiAuthFile(t, dir, `{"openrouter":{"type":"api_key","key":"!touch `+marker+`"}}`)
+		writePiAuthFile(t, dir, piAuthJSON(t, "!touch "+marker))
 		if got, err := ReadPiOpenRouterFingerprint(dir); err != nil || got != "" {
 			t.Fatalf("command key fingerprint = %q, %v; want empty", got, err)
 		}
 		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("command key executed or stat failed unexpectedly: %v", err)
 		}
-		writePiAuthFile(t, dir, `{"openrouter":{"type":"api_key","key":"$OPENROUTER_API_KEY"}}`)
+		writePiAuthFile(t, dir, piAuthJSON(t, "$OPENROUTER_API_KEY"))
 		if got, err := ReadPiOpenRouterFingerprint(dir); err != nil || got != "" || got == expected {
 			t.Fatalf("env key expanded to %q, %v", got, err)
+		}
+	})
+
+	t.Run("backslash path stays literal", func(t *testing.T) {
+		dir := t.TempDir()
+		// A POSIX filename may contain literal backslashes; on Windows these
+		// are path separators. JSON must carry both without turning \t into a
+		// tab or rejecting \U as an invalid escape.
+		marker := filepath.Join(dir, `cmd\tmarker\Users`)
+		body := piAuthJSON(t, "!touch "+marker)
+		if !strings.Contains(body, `\\t`) || !strings.Contains(body, `\\U`) {
+			t.Fatalf("auth body did not JSON-escape path backslashes: %s", body)
+		}
+		writePiAuthFile(t, dir, body)
+		if got, err := ReadPiOpenRouterFingerprint(dir); err != nil || got != "" {
+			t.Fatalf("backslash path command key fingerprint = %q, %v; want empty", got, err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backslash path command executed or stat failed unexpectedly: %v", err)
 		}
 	})
 
