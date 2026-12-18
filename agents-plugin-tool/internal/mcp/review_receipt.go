@@ -24,7 +24,7 @@ const (
 	reviewEvidenceOpenDeadline = 30 * time.Second
 )
 
-var reviewPinnedSHARE = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var reviewPinnedSHARE = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 // reviewReceiptJSON is review.receipt's format=json structured output.
 type reviewReceiptJSON struct {
@@ -43,20 +43,14 @@ type reviewReceiptJSON struct {
 }
 
 type reviewReceiptCaller struct {
-	Key         string
-	ReplyID     string
-	Root        string
-	Playbook    string
-	Tier        string
-	Worktree    string
-	Authority   string
-	Record      wsagent.Record
-	RecordFound bool
-	Entry       sessionEntry
-	EntryFound  bool
+	ReplyID  string
+	Root     string
+	Playbook string
+	Tier     string
+	Worktree string
 }
 
-func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string) response {
+func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, args, _ map[string]any, _ string) response {
 	for _, name := range []string{
 		"reviewer_reply_id", "reply_id", "reviewer_identity", "reviewer_role",
 		"reviewer_authority", "authority", "permission_level", "reviewer_playbook",
@@ -67,19 +61,12 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		}
 	}
 
-	key, _ := args["session_key"].(string)
-	key = strings.TrimSpace(key)
-	if bound := strings.TrimSpace(s.connectionSessionKey()); bound != "" && key != "" && key != bound {
+	key, err := requiredReviewString(args, "session_key")
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
+	}
+	if bound := strings.TrimSpace(s.connectionSessionKey()); bound != "" && key != bound {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: supplied session_key does not match the connection-bound session key"))
-	}
-	if key == "" {
-		key = strings.TrimSpace(callerKey)
-	}
-	if key == "" {
-		key = strings.TrimSpace(s.connectionSessionKey())
-	}
-	if key == "" {
-		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: mandatory session_key is required"))
 	}
 
 	stem, err := requiredReviewString(args, "ticket_stem")
@@ -99,12 +86,12 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: invalid verdict %q (want clean, non-clean, or blocked)", verdict))
 	}
 
-	caller, err := s.resolveReviewReceiptCaller(ctx, key)
+	caller, err := s.resolveReviewReceiptCaller(key)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	root := caller.Root
-	if strings.TrimSpace(root) == "" {
+	root := strings.TrimSpace(caller.Root)
+	if root == "" {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: authenticated session has no project root"))
 	}
 	if s.rootIsPlain(root) {
@@ -118,13 +105,10 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	}
 
 	reviewedHead := currentHead
-	if raw, present, err := optionalReviewString(args, "head"); err != nil {
+	if head, present, err := reviewPinnedArgument(ctx, runner, root, args, "head"); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
-	} else if present && raw != "" {
-		reviewedHead, err = resolveReviewPinnedCommit(ctx, runner, root, raw)
-		if err != nil {
-			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: head: %w", err))
-		}
+	} else if present {
+		reviewedHead = head
 		ok, err := reviewCommitIsAncestor(ctx, runner, root, reviewedHead, currentHead)
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: inspect reviewed head lineage: %w", err))
@@ -135,13 +119,10 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	}
 
 	reviewedBase := ""
-	if raw, present, err := optionalReviewString(args, "base"); err != nil {
+	if base, present, err := reviewPinnedArgument(ctx, runner, root, args, "base"); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
-	} else if present && raw != "" {
-		reviewedBase, err = resolveReviewPinnedCommit(ctx, runner, root, raw)
-		if err != nil {
-			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: base: %w", err))
-		}
+	} else if present {
+		reviewedBase = base
 		ok, err := reviewCommitIsAncestor(ctx, runner, root, reviewedBase, reviewedHead)
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: inspect reviewed base lineage: %w", err))
@@ -179,7 +160,9 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: clone-local project store %s: %w", storeDir, err))
 	}
-	if err := store.UpsertReviewReceipt(ctx, row); err != nil {
+	writeCtx, writeCancel := context.WithTimeout(ctx, reviewEvidenceDeadline)
+	defer writeCancel()
+	if err := store.UpsertReviewReceipt(writeCtx, row); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: write clone-local project store %s: %w", storeDir, err))
 	}
 
@@ -240,132 +223,68 @@ func requiredReviewString(args map[string]any, name string) (string, error) {
 
 func optionalReviewString(args map[string]any, name string) (string, bool, error) {
 	raw, present := args[name]
-	if !present || raw == nil {
+	if !present {
 		return "", false, nil
 	}
 	value, ok := raw.(string)
 	if !ok {
-		return "", false, fmt.Errorf("%s must be a string", name)
+		return "", true, fmt.Errorf("%s must be a string", name)
 	}
 	return strings.TrimSpace(value), true, nil
 }
 
-// resolveReviewReceiptCaller verifies exact read-only authority from either a
-// known live session binding or a daemon-verified stdio child binding. A bare
-// permission environment variable is never accepted as authority.
-func (s *Server) resolveReviewReceiptCaller(ctx context.Context, key string) (reviewReceiptCaller, error) {
+func reviewPinnedArgument(ctx context.Context, runner wsgit.Runner, root string, args map[string]any, name string) (string, bool, error) {
+	raw, present, err := optionalReviewString(args, name)
+	if err != nil || !present {
+		return "", present, err
+	}
+	if raw == "" {
+		return "", true, fmt.Errorf("%s must be nonblank when supplied", name)
+	}
+	sha, err := resolveReviewPinnedCommit(ctx, runner, root, raw)
+	if err != nil {
+		return "", true, fmt.Errorf("%s: %w", name, err)
+	}
+	return sha, true, nil
+}
+
+// resolveReviewReceiptCaller verifies exact read-only authority from the live
+// connection resolver or an authenticated read-only stdio child binding and
+// derives reviewer identity from the known session and daemon agent record.
+func (s *Server) resolveReviewReceiptCaller(key string) (reviewReceiptCaller, error) {
 	replyID := wsmailbox.ReplyID(key)
 	if !wsdashboard.ValidReplyID(replyID) {
 		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: authenticated session key has no valid reply-id")
 	}
-	caller := reviewReceiptCaller{Key: key, ReplyID: replyID, Authority: string(wsfs.AuthorityReadOnly)}
-
-	if s.fileWrites != nil {
-		level := s.fileWrites.AuthorityForCall()
-		if level != wsfs.AuthorityReadOnly {
-			if level == "" {
-				return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: read-only authority is unavailable or revoked on this connection; exact server-verified read-only authority is required")
-			}
+	if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
+		switch level := s.fileWrites.CurrentAuthority(); level {
+		case wsfs.AuthorityReadOnly:
+		case "":
+			return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: read-only authority is unavailable or revoked on this connection; exact server-verified read-only authority is required")
+		default:
 			return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: exact server-verified read-only authority is required; current live authority is %q", string(level))
 		}
-		entry, found := s.lookupSession(key)
-		if !found {
-			return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: unknown_session: session key not found in the live session registry; cannot verify live read-only authority")
-		}
-		caller.Entry = entry
-		caller.EntryFound = true
-		caller.Root = entry.root
-		rec, recFound, _ := s.lookupAgentRecord(key)
-		if recFound && rec.ReplyID != "" && rec.ReplyID != replyID {
-			return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: authenticated reply-id %q does not match daemon agent record reply-id %q", replyID, rec.ReplyID)
-		}
-		caller.Record = rec
-		caller.RecordFound = recFound
-		caller.Playbook = s.callerPlaybookStem(key, rec, recFound)
-		caller.Tier = rec.Tier
-		caller.Worktree, _ = wsstate.WorktreeHash(s.stateOptions(), caller.Root)
-		return caller, nil
+	} else if s.hostedSessionKey() != "" ||
+		s.getenv(wsagent.EnvAgentSessionKey) != key ||
+		s.getenv(wsagent.EnvPermissionLevel) != string(wsagent.PermissionReadOnly) {
+		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: no live read-only authority binding for this connection; an authenticated read-only stdio child binding or server-verified live read-only authority is required")
 	}
-
-	bound := strings.TrimSpace(s.connectionSessionKey())
-	if bound == "" || bound != key {
-		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: no live authority binding for this connection; environment permission flags alone are not a verified binding")
-	}
-	rec, authority, found, err := s.lookupVerifiedReviewBinding(ctx, key)
-	if err != nil {
-		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: verified daemon agent binding unavailable: %w", err)
-	}
+	entry, found := s.lookupSession(key)
 	if !found {
-		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: no verified daemon agent binding for this session key; environment permission flags alone are not a verified binding")
+		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: unknown_session: session key not found in the live session registry; cannot verify live read-only authority")
 	}
-	if authority != string(wsagent.PermissionReadOnly) {
-		if authority == "" {
-			return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: verified daemon binding has no live authority; exact read-only authority is required")
-		}
-		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: verified daemon binding authority is %q; exact read-only authority is required", authority)
+	rec, recFound, _ := s.lookupAgentRecord(key)
+	if recFound && rec.ReplyID != "" && rec.ReplyID != replyID {
+		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: authenticated reply-id %q does not match daemon agent record reply-id %q", replyID, rec.ReplyID)
 	}
-	caller.Record = rec
-	caller.RecordFound = true
-	caller.Root = rec.Root
-	caller.Playbook = s.callerPlaybookStem(key, rec, true)
-	caller.Tier = rec.Tier
+	caller := reviewReceiptCaller{
+		ReplyID:  replyID,
+		Root:     entry.root,
+		Playbook: s.callerPlaybookStem(key, rec, recFound),
+		Tier:     rec.Tier,
+	}
 	caller.Worktree, _ = wsstate.WorktreeHash(s.stateOptions(), caller.Root)
 	return caller, nil
-}
-
-type reviewAgentSnapshotHost interface {
-	AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, bool)
-}
-
-func (s *Server) lookupVerifiedReviewBinding(ctx context.Context, key string) (wsagent.Record, string, bool, error) {
-	replyID := wsmailbox.ReplyID(key)
-	if !wsdashboard.ValidReplyID(replyID) {
-		return wsagent.Record{}, "", false, nil
-	}
-	if host, ok := s.agents.(reviewAgentSnapshotHost); ok {
-		snap, found := host.AgentRecord(replyID)
-		if !found || snap.WSKey != key {
-			return wsagent.Record{}, "", false, nil
-		}
-		return recordFromSnapshot(snap, key), snap.Authority, true, nil
-	}
-	if reader := s.agentRecordReader(); reader != nil {
-		if host, ok := reader.(reviewAgentSnapshotHost); ok {
-			snap, found := host.AgentRecord(replyID)
-			if !found || snap.WSKey != key {
-				return wsagent.Record{}, "", false, nil
-			}
-			return recordFromSnapshot(snap, key), snap.Authority, true, nil
-		}
-		rec, found := reader.RecordByReplyID(replyID)
-		if !found || rec.WSKey != key {
-			return wsagent.Record{}, "", false, nil
-		}
-		authority := ""
-		if rec.MCPEnv[wsagent.EnvAgentSessionKey] == key {
-			authority = rec.MCPEnv[wsagent.EnvPermissionLevel]
-		}
-		return rec, authority, true, nil
-	}
-	dir, err := s.dashboard.stateDir()
-	if err != nil {
-		return wsagent.Record{}, "", false, err
-	}
-	var snap wsdashboard.AgentRecordSnapshot
-	var found bool
-	client := s.metaHTTPClient()
-	err = s.withDaemonMeta(dir, func() error {
-		var fetchErr error
-		snap, found, fetchErr = wsdashboard.FetchAgentRecord(ctx, client, dir, replyID, key, s.endpoint)
-		return fetchErr
-	})
-	if err != nil {
-		return wsagent.Record{}, "", false, err
-	}
-	if !found {
-		return wsagent.Record{}, "", false, nil
-	}
-	return recordFromSnapshot(snap, key), snap.Authority, true, nil
 }
 
 // reviewEvidenceStore opens the clone-local do-state store with bounded wait
@@ -396,38 +315,26 @@ func reviewAttachedBranchHead(ctx context.Context, runner wsgit.Runner, root str
 	if branch == "" {
 		return "", "", fmt.Errorf("HEAD is detached in %q; an attached branch is required", root)
 	}
-	out, err := runner.RunGit(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	head, err := wsreview.ResolveCommitLocal(ctx, runner, root, "HEAD")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve HEAD commit in %q: %w", root, err)
-	}
-	head := strings.TrimSpace(string(out))
-	if _, err := resolveReviewPinnedCommit(ctx, runner, root, head); err != nil {
-		return "", "", fmt.Errorf("validate HEAD commit %q: %w", head, err)
 	}
 	return branch, head, nil
 }
 
-// resolveReviewPinnedCommit validates a full lowercase 40-hex pinned commit
-// SHA whose object is a commit, rejecting tag-object SHAs and abbreviations.
+// resolveReviewPinnedCommit validates a full 40-hex pinned commit SHA whose
+// object is a commit, rejecting tag-object SHAs and abbreviations.
 func resolveReviewPinnedCommit(ctx context.Context, runner wsgit.Runner, root, raw string) (string, error) {
-	sha := strings.TrimSpace(raw)
+	sha := strings.ToLower(strings.TrimSpace(raw))
 	if !reviewPinnedSHARE.MatchString(sha) {
-		return "", fmt.Errorf("pinned commit %q must be a full 40-character lowercase hex SHA", raw)
+		return "", fmt.Errorf("pinned commit %q must be a full 40-character hex SHA", raw)
 	}
-	out, err := runner.RunGit(ctx, root, "cat-file", "-t", sha)
+	resolved, err := wsreview.ResolveCommitLocal(ctx, runner, root, sha)
 	if err != nil {
 		return "", fmt.Errorf("pinned commit %s not found locally: %w", sha, err)
 	}
-	objectType := strings.TrimSpace(string(out))
-	if objectType != "commit" {
-		return "", fmt.Errorf("%s is a %s object, not a commit; tag-object SHAs are refused, pass the pinned commit SHA", sha, objectType)
-	}
-	out, err = runner.RunGit(ctx, root, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
-	if err != nil {
-		return "", fmt.Errorf("pinned commit %s did not resolve as a commit: %w", sha, err)
-	}
-	if resolved := strings.TrimSpace(string(out)); resolved != sha {
-		return "", fmt.Errorf("pinned commit %q is not canonical (resolved to %s)", raw, resolved)
+	if resolved != sha {
+		return "", fmt.Errorf("pinned commit %q resolves to %s; tag-object SHAs are refused, pass the pinned commit SHA", raw, resolved)
 	}
 	return sha, nil
 }
