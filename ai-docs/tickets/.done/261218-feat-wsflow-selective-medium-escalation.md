@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2902141ebb264fba
 sage-review-completeness-reviewed: 2902141ebb264fba
+completed: 2026-12-18
 ---
 
 # Scope the Review Escalation Signal to Medium-Tier Lenses and Make Full-Mode Escalation Rerun Only Flagged Lenses at `:large`
@@ -172,3 +173,11 @@ Implement one coherent shipped-playbook/MCP-instruction/contract-test change wit
   - New/modified Go tests must follow `testing.md` unified wait criteria (no new raw sleeps/timers/timeouts; use `wstestutil.Wait*` if needed; no new ratchet baseline rows).
 - **Whitespace and ticket hygiene:** `git diff --check`; verify the commit/ticket contains no unrelated files or leaked shipped-surface tokens.
 - **Compatibility check:** Confirm T0 still holds: only shipped prose, emitted MCP instruction text, contract tests/fixtures, and resource manifest hashes changed; no tool/argument/schema/protocol/store/event/config-manifest field shape change.
+
+
+### Result (c6d8b824e938) - 2026-12-18
+
+- Implemented the medium-only static escalation include, assigned-tier prompts, aggregated lens provenance, selective flagged-`:large` reruns, retry preservation, and exact-final-candidate clearance. Normal full/range dispatch and the existing `## Review` flow phrasing remain intact; compatibility stays T0.
+- Implementation commits: `9b101fffbff6`, `c1eece8ab3af`, and `c6d8b824e938`; candidate range `d5dfdc1c18c4..c6d8b824e938`.
+- Verification passed with zero warnings: 13 independent fresh-reader audits with accepted clarifications applied; Python discovery 266 tests (5 platform/opt-in skips); focused Go MCP 78 top-level tests (192 including subtests), wsrsrc 113 (332 including subtests; 2 opt-in generator skips), and 4 wait/Windows static guards. Manifest regeneration, check and inventory passed; the new include is listed. All six expected harness goldens were regenerated and compared successfully; whitespace checks passed, with no new testwait baseline rows.
+- Lead R1 independent uncapped four-lens `:large` full review cleared the exact candidate range: 0 Critical, 0 Important, and 2 non-blocking Minors retained as follow-ups: C-M1 at `agents-plugin-tool/internal/mcp/session_state.go:503` (narrow emitted eligibility to the supported lenses), and FIT-01 at `agents-plugin-wsflow/rsrc/worker-stop-protocol.md:64` (replace duplicated explanation with the shared-rule pointer). The echoed escalation signal is satisfied by that complete exact-range review.
