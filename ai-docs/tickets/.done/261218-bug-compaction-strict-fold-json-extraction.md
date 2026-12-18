@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f80255b9bbc97641
 sage-review-completeness-reviewed: f80255b9bbc97641
+completed: 2026-12-18
 ---
 
 # Allow Strict Compaction Fold JSON Extraction From Fenced and Wrapped Replies
@@ -108,3 +109,11 @@ Verification acceptance:
 - From `agents-plugin-tool/`: `go test ./internal/wsagent/...` with focused coverage for the changed fold-validation tests and the unchanged ephemeral extraction cascade.
 - From `agents-plugin-tool/`: the applicable static wait-guard tests under `go test ./internal/wstestutil`, including the unified wait/AST ratchet and Windows parity guards where present.
 - Confirm no prompt or `rsrc/` file changes and no changes to existing `extractJSONReply` consumers.
+
+### Result (c60e127) - 2026-12-18
+
+Landed strict substantive fold extraction in `decodeFoldUpdate` (`agents-plugin-tool/internal/wsagent/compaction_fold_validation.go`) and regression coverage in `agents-plugin-tool/internal/wsagent/compaction_fold_validation_test.go`. The original-raw 1 MiB and UTF-8 prechecks still run before `extractJSONReply`; the unchanged extractor cascade supplies the candidate, then the existing strict seven-key/duplicate/type/EOF/normalized-size/effective-delta checks apply. Added accepted fence/prose/unclosed-fence/stray-brace/escaped-fence-string cases and rejected oversized/ambiguous/truncated/malformed-fence/empty-plus-object/wrapper cases, while retaining the other 16 ineffective-update rejections and leaving `TestEphemeralJSONExtractionCascade` and prompts/rsrc untouched.
+
+Verification: focused `go test ./internal/wsagent -run` fold/extraction suites passed; `go test ./internal/wsagent -run 'TestSummaryFold|TestFoldPool|TestFoldDriver|TestEphemeralJSONExtractionCascade|TestPooledSummary' -count=1` passed; the lead-requested `-race` variant passed (11.321s); `go test ./internal/wstestutil -count=1` passed. Unfiltered `go test ./internal/wsagent/...` did not complete within 5m/20m timeouts due to unrelated long-running suites (lever_hold_test.go, spawn/inbox concurrency tests); focused package coverage passed.
+
+Review: `lite` (code-review-lite + code-review-performance:medium) clean over `e31a586bb80f41963edf92323a9a14f1ce9cc0c7..c60e1275bc91a69e39e8b0473719fe8a8a19ff71`; no escalation signal. Performance reviewer was clamped from `:large` to medium per worker tier cap.
