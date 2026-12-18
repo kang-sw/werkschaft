@@ -262,6 +262,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	bindings := map[string]resolvedAgentBinding{}
 	retiredPiHolders := map[string]bool{}
 	var historicalOpen []Record
+	var legacyHistorical map[string]bool
 	for i := range all {
 		rec := all[i]
 		if rec.Backend == BackendPi {
@@ -271,8 +272,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				r.rememberRetiredPiBinding(rec)
 			}
 			if rec.ClosedAt == "" && !rec.handedOff() {
-				if r.historicalSettledAssociation(rec) {
-					recordsPhase.Count("historical_settled", 1)
+				// Retired Pi never rejoins or wakes. A settled historical row
+				// keeps its durable bytes untouched even if retired legacy
+				// child-mail metadata remains on it; no watcher is installed.
+				if r.historicalSettledAssociationBase(rec) {
+					if r.legacyMailSettled(rec) {
+						recordsPhase.Count("historical_settled", 1)
+					}
 					r.loadClosed(rec)
 					continue
 				}
@@ -290,35 +296,71 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
 			r.restoreRetainedReleaseOccupancy(rec, bindingScan)
-		} else if r.historicalSettledAssociation(rec) {
-			recordsPhase.Count("historical_settled", 1)
-			// A completed holder association left open by an older daemon
-			// (durable stopped registration with recorded exit, no host PID,
-			// and no pending work) stays open and usable in memory as a
-			// historical association. Keep the record, its durable exit row,
-			// credentials, session identity, and position untouched instead of
-			// reattaching, activating its bearer, clearing it, or starting a
-			// process; real fresh work wakes it later.
-			all[i].historicalAssociation = true
-			r.loadHistorical(rec)
-			// Keep a stripped clone for startup reachability, expiry and
-			// orphan checks without mutating or persisting the historical
-			// record. It is filtered out again before any loop starts.
-			historicalOpen = append(historicalOpen, historicalStartupRecord(rec))
 		} else {
-			open = append(open, rec)
-			binding := bindingScan.resolveAgentBinding(rec)
-			bindings[rec.ReplyID] = binding
-			// A checkout removed with its release marker still ends the
-			// binding: the gone path refuses it like a recorded release.
-			if refusal := bindingScan.deadBindingRefusal(rec, binding.ended()); refusal != nil {
-				dead[rec.ReplyID] = refusal
+			base := r.historicalSettledAssociationBase(rec)
+			settled := base && r.legacyMailSettled(rec)
+			if base && !settled {
+				// Outstanding or undecodable legacy child mail is not inert
+				// bookkeeping: keep the record on the startup drain path, then
+				// settle it as historical below only if drain finishes cleanly.
+				if legacyHistorical == nil {
+					legacyHistorical = map[string]bool{}
+				}
+				legacyHistorical[rec.ReplyID] = true
+			}
+			if settled {
+				recordsPhase.Count("historical_settled", 1)
+				// A completed holder association left open by an older daemon
+				// (durable stopped registration with recorded exit, no host PID,
+				// and no pending work) stays open and usable in memory as a
+				// historical association. Keep the record, its durable exit row,
+				// credentials, session identity, and position untouched instead of
+				// reattaching, activating its bearer, clearing it, or starting a
+				// process; real fresh work wakes it later.
+				all[i].historicalAssociation = true
+				r.loadHistorical(rec)
+				// Keep a stripped clone for startup reachability, expiry and
+				// orphan checks without mutating or persisting the historical
+				// record. It is filtered out again before any loop starts.
+				historicalOpen = append(historicalOpen, historicalStartupRecord(rec))
+			} else {
+				open = append(open, rec)
+				binding := bindingScan.resolveAgentBinding(rec)
+				bindings[rec.ReplyID] = binding
+				// A checkout removed with its release marker still ends the
+				// binding: the gone path refuses it like a recorded release.
+				if refusal := bindingScan.deadBindingRefusal(rec, binding.ended()); refusal != nil {
+					dead[rec.ReplyID] = refusal
+				}
 			}
 		}
 	}
 	open = append(open, historicalOpen...)
 	var drainedParents []string
 	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
+	if len(legacyHistorical) != 0 {
+		allIdx := make(map[string]int, len(all))
+		for i := range all {
+			allIdx[all[i].ReplyID] = i
+		}
+		for i := range open {
+			id := open[i].ReplyID
+			if !legacyHistorical[id] {
+				continue
+			}
+			rec := open[i]
+			// Undecodable or still-undelivered payloads retain the normal
+			// recovery path; only records drain settled become historical.
+			if !r.legacyMailSettled(rec) {
+				continue
+			}
+			r.loadHistorical(rec)
+			open[i] = historicalStartupRecord(rec)
+			if idx, ok := allIdx[id]; ok {
+				all[idx].historicalAssociation = true
+			}
+		}
+	}
 	protected := make(map[string]bool, len(drainedParents))
 	for _, id := range drainedParents {
 		protected[id] = true
@@ -429,6 +471,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		})
 	}
 	r.flushDrainedLegacyParents(drainedParents)
+	r.watchHistoricalAssociations()
 	r.startParkSweeper()
 	r.startSupervisor()
 	if r.opts.Holders == nil {
@@ -649,12 +692,22 @@ func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*ad
 	})
 }
 
-// historicalSettledAssociation reports whether rec is an open record whose
+// legacyMailSettled reports whether rec's retired legacy child-mail keys hold
+// no outstanding delivery and decode cleanly. Genuinely inert bookkeeping
+// keys (report_id, last_reported_turn) and unrelated unknown keys are settled.
+func (r *Runner) legacyMailSettled(rec Record) bool {
+	state, ok := legacyOutstandingMail(rec, r.logf)
+	return ok && len(state.items) == 0
+}
+
+// historicalSettledAssociationBase reports whether rec is an open record whose
 // holder association already settled before this daemon started. It requires
 // durable evidence in the session's registration row, not merely HostPID 0:
-// a recorded stopped host with a durable exit, no host process, and a
-// record with no pending turn, input, or handoff fence.
-func (r *Runner) historicalSettledAssociation(rec Record) bool {
+// a recorded stopped host with a durable exit, no host process, and a record
+// with no pending turn, input, or handoff fence. Non-Pi callers also require
+// legacyMailSettled so outstanding or undecodable legacy child mail keeps the
+// record on the normal startup drain path.
+func (r *Runner) historicalSettledAssociationBase(rec Record) bool {
 	if rec.ClosedAt != "" || rec.handedOff() || rec.HandedOffAt != "" ||
 		rec.HolderID == "" || rec.HostPID != 0 ||
 		rec.TurnOpen || rec.DurableTurn != nil || len(rec.DurableSteers) != 0 ||

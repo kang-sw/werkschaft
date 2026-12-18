@@ -17,6 +17,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func fakeParkedWatchCount(m *fakeMail, key string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.parked[key])
+}
+
 // TestCoreHistoryHistoricalSettledAssociations covers frozen historical
 // associations whose record has no closed_at but whose durable registration
 // records a stopped host with a recorded exit and no host PID. Startup must
@@ -46,13 +52,18 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 		sharedHolder        string
 		mcpEnv              map[string]string
 		mcpURL              string
+		unknown             map[string]json.RawMessage
 	}
 	cases := []fixtureCase{
-		{"histcorelead", BackendClaude, "gc-102030405060708090a0b0c0d0e0f001-1", 11, true, &exitZero, nil, "exit", "", map[string]string{"WS_MCP_HARNESS": BackendClaude}, proxyURL},
-		{"histcoreworker", BackendClaude, "gc-102030405060708090a0b0c0d0e0f001-2", 21, false, &exitSeven, nil, "exit", "", nil, ""},
-		{"histsharedlead", BackendClaude, "gs-102030405060708090a0b0c0d0e0f004-1", 31, true, nil, &signalFifteen, "signal", "gs-102030405060708090a0b0c0d0e0f004-1", nil, ""},
-		{"histsharedworker", BackendClaude, "gs-102030405060708090a0b0c0d0e0f004-2", 41, false, &exitThree, nil, "exit", "", nil, ""},
-		{"histpilead", BackendPi, "gs-102030405060708090a0b0c0d0e0f005-1", 51, true, &exitZero, nil, "exit", "", nil, ""},
+		{"histcorelead", BackendClaude, "gc-102030405060708090a0b0c0d0e0f001-1", 11, true, &exitZero, nil, "exit", "", map[string]string{"WS_MCP_HARNESS": BackendClaude}, proxyURL, map[string]json.RawMessage{
+			"custom_keep":             json.RawMessage(`"core-keep"`),
+			legacyKeyReportID:         json.RawMessage(`"core-report"`),
+			legacyKeyLastReportedTurn: json.RawMessage(`"core-report"`),
+		}},
+		{"histcoreworker", BackendClaude, "gc-102030405060708090a0b0c0d0e0f001-2", 21, false, &exitSeven, nil, "exit", "", nil, "", nil},
+		{"histsharedlead", BackendClaude, "gs-102030405060708090a0b0c0d0e0f004-1", 31, true, nil, &signalFifteen, "signal", "gs-102030405060708090a0b0c0d0e0f004-1", nil, "", nil},
+		{"histsharedworker", BackendClaude, "gs-102030405060708090a0b0c0d0e0f004-2", 41, false, &exitThree, nil, "exit", "", nil, "", nil},
+		{"histpilead", BackendPi, "gs-102030405060708090a0b0c0d0e0f005-1", 51, true, &exitZero, nil, "exit", "", nil, "", nil},
 	}
 	type saved struct {
 		id       string
@@ -68,7 +79,7 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 			WSKey: "key-" + c.id, Capability: "cap-" + c.id, MCPToken: "tok-" + c.id,
 			MCPHolder: c.holder, MCPEnv: c.mcpEnv, MCPURL: c.mcpURL,
 			HolderID: c.holder, HolderSeq: c.seq, Lead: c.lead,
-			CreatedAt: stamp, Label: c.id, Listed: true,
+			CreatedAt: stamp, Label: c.id, Listed: true, unknown: c.unknown,
 		}
 		session := wsdashboard.SessionDir(h.dir, c.id)
 		if err := writeRecord(session, rec); err != nil {
@@ -195,6 +206,22 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 		}
 		if _, _, ok := h.runner.ResolveMCPToken("tok-" + s.id); ok {
 			t.Fatalf("historical %s token resolves", s.id)
+		}
+		if cases[i].backend != BackendPi {
+			wstestutil.Wait(t, "historical parked mail watch installed", func() (bool, string) {
+				return fakeParkedWatchCount(h.mail, "key-"+s.id) > 0, fmt.Sprintf("parked watches for %s absent", s.id)
+			})
+		}
+		if s.id == "histcorelead" {
+			if _, ok := rec.unknown[legacyKeyReportID]; !ok {
+				t.Fatal("settled historical lead lost retained legacy bookkeeping key")
+			}
+			if _, ok := rec.unknown[legacyKeyLastReportedTurn]; !ok {
+				t.Fatal("settled historical lead lost retained legacy turn key")
+			}
+			if string(rec.unknown["custom_keep"]) != `"core-keep"` {
+				t.Fatalf("settled historical lead unknown key = %s", rec.unknown["custom_keep"])
+			}
 		}
 	}
 	if h.holders.opCount("launch") != 0 || h.holders.opCount("spawn") != 0 {
@@ -334,18 +361,6 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 	if err := wsdashboard.WriteRegistration(h.dir, parentReg); err != nil {
 		t.Fatal(err)
 	}
-	parentRecordRaw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, parentID), recordFileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	parentRegRaw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, parentID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	readParentReg, err := wsdashboard.ReadRegistrationFresh(h.dir, parentID)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	childRec := Record{
 		SchemaVersion: 1, ReplyID: childID, Profile: AgentWorkerProfile(BackendClaude), Backend: BackendClaude,
@@ -375,34 +390,10 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 	h.start()
 	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
 
-	// The historical parent stays idle, wakeable and byte-for-byte untouched,
-	// including its retained legacy bookkeeping keys.
-	if h.runner.resident(parentID) != nil {
-		t.Fatal("historical parent became resident")
-	}
-	parentState, err := h.runner.Get(parentID)
-	if err != nil || parentState.Status != StatusIdle || parentState.Process {
-		t.Fatalf("historical parent state = %+v, err=%v", parentState, err)
-	}
-	parentRecNow, ok := h.runner.RecordByReplyID(parentID)
-	if !ok || !parentRecNow.historicalAssociation || parentRecNow.HolderID != oldHolder || parentRecNow.ClosedAt != "" {
-		t.Fatalf("historical parent changed: ok=%v rec=%+v", ok, parentRecNow)
-	}
-	if raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, parentID), recordFileName)); err != nil || !bytes.Equal(raw, parentRecordRaw) {
-		t.Fatalf("historical parent record changed: err=%v", err)
-	}
-	if raw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, parentID)); err != nil || !bytes.Equal(raw, parentRegRaw) {
-		t.Fatalf("historical parent registration changed: err=%v", err)
-	}
-	if reg, err := wsdashboard.ReadRegistrationFresh(h.dir, parentID); err != nil || !reflect.DeepEqual(reg, readParentReg) {
-		t.Fatalf("historical parent registration value changed: got=%+v want=%+v err=%v", reg, readParentReg, err)
-	}
-	if _, stripped := parentRecNow.unknown[legacyKeyReportID]; !stripped {
-		t.Fatal("historical parent lost retained legacy bookkeeping key")
-	}
-	if string(parentRecNow.unknown["custom_keep"]) != `"parent-keep"` {
-		t.Fatalf("historical parent unknown key = %s", parentRecNow.unknown["custom_keep"])
-	}
+	// The drained child report is real mailbox work: it wakes the idle
+	// historical parent automatically, with no explicit Send to the parent.
+	// The parent record's retained legacy bookkeeping keys are covered by the
+	// settled-idle byte-preservation case above.
 
 	// The genuine held child was not closed as an orphan and kept ownership.
 	var childNow Record
@@ -427,7 +418,7 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 		t.Fatalf("held child's holder touched: %v", h.holders.opList())
 	}
 
-	// The child's legacy report reached the historical parent's mailbox.
+	// The child's legacy report was published once to the historical parent.
 	mails := got.list()
 	foundReport := false
 	for _, m := range mails {
@@ -438,16 +429,9 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 	if !foundReport {
 		t.Fatalf("drained child mail missing: %+v", mails)
 	}
-	if waiting := h.mail.waiting("key-" + parentID); len(waiting) == 0 || !strings.Contains(strings.Join(waiting, "\n"), "child legacy report") {
-		t.Fatalf("parent mailbox lacks drained child report: %q", waiting)
-	}
 
-	// Real later work wakes the idle historical parent fresh under a new
-	// holder without touching the stale one, and it receives the queued
-	// legacy child report.
-	if _, err := h.runner.Send(parentID, "wake historical parent"); err != nil {
-		t.Fatalf("wake historical parent: %v", err)
-	}
+	// The pending child report alone wakes the historical parent fresh under
+	// a new holder without touching the stale one or activating its bearer.
 	var freshHolder string
 	wstestutil.Wait(t, "historical parent fresh holder", func() (bool, string) {
 		rec, err := h.readRecord(parentID)
@@ -460,9 +444,294 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 	if slices.Contains(h.holders.opList(), "stop "+oldHolder) || slices.Contains(h.holders.opList(), "spawn "+oldHolder) {
 		t.Fatalf("stale historical holder touched: %v", h.holders.opList())
 	}
+	if !slices.Contains(h.holders.opList(), "launch "+freshHolder) {
+		t.Fatalf("historical parent fresh holder not launched: %v", h.holders.opList())
+	}
 	wstestutil.Wait(t, "historical parent receives legacy child mail", func() (bool, string) {
 		inputs := h.userInputs(freshHolder)
 		return strings.Contains(strings.Join(inputs, "\n"), "child legacy report"), strings.Join(inputs, " | ")
 	})
+	if _, _, ok := h.runner.ResolveMCPToken("tok-" + parentID); ok {
+		t.Fatal("historical parent stale bearer is active")
+	}
+	spawn := h.holders.spawned(freshHolder)
+	for k, v := range spawn.Env {
+		if strings.Contains(k, "tok-"+parentID) || strings.Contains(v, "tok-"+parentID) {
+			t.Fatalf("historical parent passed stale bearer in %s=%s", k, v)
+		}
+	}
+	for _, arg := range spawn.Argv {
+		if strings.Contains(arg, "tok-"+parentID) {
+			t.Fatalf("historical parent passed stale bearer in %q", arg)
+		}
+	}
+	h.quiesce(parentID)
+}
+
+// TestCoreHistoryHistoricalParentChildMailOnlyWake covers a settled historical
+// parent with no legacy payload: idle startup leaves its durable bytes and
+// registration untouched and starts no process, while later mail-only child
+// work wakes it fresh under a new holder without an explicit Send and without
+// activating the stale bearer.
+func TestCoreHistoryHistoricalParentChildMailOnlyWake(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	got := &reports{}
+	h.opts.ChildMail = h.recordChildMail(got)
+	const endpoint = "http://127.0.0.1:1"
+	proxyURL := endpoint + wsdashboard.ProxyHTTPPath
+	stamp := "2026-12-01T12:00:00Z"
+	stoppedAt := "2026-12-01T12:01:00Z"
+	exitZero := 0
+
+	const parentID = "histmailparent"
+	const oldHolder = "gc-102030405060708090a0b0c0d0e0f020-1"
+	parentRec := Record{
+		SchemaVersion: 1, ReplyID: parentID, Profile: "fixture", Backend: BackendClaude,
+		Root: h.root, Cwd: h.root, SessionID: "session-" + parentID,
+		WSKey: "key-" + parentID, Capability: "cap-" + parentID, MCPToken: "tok-" + parentID,
+		MCPHolder: oldHolder, MCPEnv: map[string]string{"WS_MCP_HARNESS": BackendClaude}, MCPURL: proxyURL,
+		HolderID: oldHolder, HolderSeq: 9, Lead: true,
+		CreatedAt: stamp, Label: parentID, Listed: true,
+		unknown: map[string]json.RawMessage{"custom_keep": json.RawMessage(`"mail-keep"`)},
+	}
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, parentID), parentRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsdashboard.WriteRegistration(h.dir, wsdashboard.Registration{
+		ReplyID: parentID, Project: h.root, Harness: BackendClaude,
+		Hosted: true, RegisteredAt: stamp, HeartbeatAt: stamp,
+		HostStopped: true, HostExitCode: &exitZero, HostExitReason: "exit", HostStoppedAt: stoppedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parentRecordRaw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, parentID), recordFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentRegRaw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, parentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.endpoint = endpoint
+	h.start()
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+
+	wstestutil.Wait(t, "historical parked mail watch installed", func() (bool, string) {
+		return fakeParkedWatchCount(h.mail, "key-"+parentID) > 0, "parked watch absent"
+	})
+	if h.runner.resident(parentID) != nil {
+		t.Fatal("idle historical parent became resident")
+	}
+	if st, err := h.runner.Get(parentID); err != nil || st.Status != StatusIdle || st.Process {
+		t.Fatalf("idle historical parent state = %+v, err=%v", st, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, parentID), recordFileName)); err != nil || !bytes.Equal(raw, parentRecordRaw) {
+		t.Fatalf("idle historical parent record changed: err=%v", err)
+	}
+	if raw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, parentID)); err != nil || !bytes.Equal(raw, parentRegRaw) {
+		t.Fatalf("idle historical parent registration changed: err=%v", err)
+	}
+	if h.holders.opCount("launch") != 0 || h.holders.opCount("spawn") != 0 {
+		t.Fatalf("idle historical parent started processes: %v", h.holders.opList())
+	}
+
+	// Publish later child mail through the production child-mail route with no
+	// explicit Send to the historical parent.
+	childRec := Record{
+		SchemaVersion: 1, ReplyID: "histlaterchild", Profile: AgentWorkerProfile(BackendClaude), Backend: BackendClaude,
+		Root: h.root, Cwd: h.root, WSKey: "key-histlaterchild",
+	}
+	if err := h.runner.postChildMail(childRec, ParentRef{Kind: ParentConversation, ReplyID: parentID}, "later child mail"); err != nil {
+		t.Fatalf("post later child mail: %v", err)
+	}
+	var freshHolder string
+	wstestutil.Wait(t, "historical parent fresh holder after later mail", func() (bool, string) {
+		rec, err := h.readRecord(parentID)
+		if err != nil {
+			return false, err.Error()
+		}
+		freshHolder = rec.HolderID
+		return rec.HolderID != "" && rec.HolderID != oldHolder && rec.HostPID != 0, fmt.Sprintf("rec=%+v", rec)
+	})
+	if slices.Contains(h.holders.opList(), "stop "+oldHolder) || slices.Contains(h.holders.opList(), "spawn "+oldHolder) {
+		t.Fatalf("stale historical holder touched: %v", h.holders.opList())
+	}
+	if !slices.Contains(h.holders.opList(), "launch "+freshHolder) {
+		t.Fatalf("historical parent fresh holder not launched: %v", h.holders.opList())
+	}
+	wstestutil.Wait(t, "historical parent receives later child mail", func() (bool, string) {
+		inputs := h.userInputs(freshHolder)
+		return strings.Contains(strings.Join(inputs, "\n"), "later child mail"), strings.Join(inputs, " | ")
+	})
+	if _, _, ok := h.runner.ResolveMCPToken("tok-" + parentID); ok {
+		t.Fatal("historical parent stale bearer is active")
+	}
+	spawn := h.holders.spawned(freshHolder)
+	for k, v := range spawn.Env {
+		if strings.Contains(k, "tok-"+parentID) || strings.Contains(v, "tok-"+parentID) {
+			t.Fatalf("historical parent passed stale bearer in %s=%s", k, v)
+		}
+	}
+	for _, arg := range spawn.Argv {
+		if strings.Contains(arg, "tok-"+parentID) {
+			t.Fatalf("historical parent passed stale bearer in %q", arg)
+		}
+	}
+	h.quiesce(parentID)
+}
+
+// TestCoreHistoryStoppedWorkerLegacyReportDeliveredOnceAcrossRestart covers a
+// stopped worker with a durable exit registration, a real typed parent edge,
+// and undelivered legacy pending_reports/held_turn payload. Startup must
+// deliver the payload exactly once to the reachable historical parent, let the
+// parent wake automatically from the mailbox work, then keep the now-settled
+// worker as historical without stale recovery or redelivery across restart.
+func TestCoreHistoryStoppedWorkerLegacyReportDeliveredOnceAcrossRestart(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	got := &reports{}
+	h.opts.ChildMail = h.recordChildMail(got)
+	const endpoint = "http://127.0.0.1:1"
+	proxyURL := endpoint + wsdashboard.ProxyHTTPPath
+	stamp := "2026-12-01T12:00:00Z"
+	stoppedAt := "2026-12-01T12:01:00Z"
+	exitZero := 0
+
+	const parentID = "histstoppedparent"
+	const oldParentHolder = "gc-102030405060708090a0b0c0d0e0f030-1"
+	const workerID = "histstoppedworker"
+	const oldWorkerHolder = "gc-102030405060708090a0b0c0d0e0f030-2"
+	parentRec := Record{
+		SchemaVersion: 1, ReplyID: parentID, Profile: "fixture", Backend: BackendClaude,
+		Root: h.root, Cwd: h.root, SessionID: "session-" + parentID,
+		WSKey: "key-" + parentID, Capability: "cap-" + parentID, MCPToken: "tok-" + parentID,
+		MCPHolder: oldParentHolder, MCPEnv: map[string]string{"WS_MCP_HARNESS": BackendClaude}, MCPURL: proxyURL,
+		HolderID: oldParentHolder, HolderSeq: 11, Lead: true,
+		CreatedAt: stamp, Label: parentID, Listed: true,
+	}
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, parentID), parentRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsdashboard.WriteRegistration(h.dir, wsdashboard.Registration{
+		ReplyID: parentID, Project: h.root, Harness: BackendClaude,
+		Hosted: true, RegisteredAt: stamp, HeartbeatAt: stamp,
+		HostStopped: true, HostExitCode: &exitZero, HostExitReason: "exit", HostStoppedAt: stoppedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	workerRec := Record{
+		SchemaVersion: 1, ReplyID: workerID, Profile: AgentWorkerProfile(BackendClaude), Backend: BackendClaude,
+		Root: h.root, Cwd: h.root, SessionID: "session-" + workerID,
+		WSKey: "key-" + workerID, Capability: "cap-" + workerID,
+		HolderID: oldWorkerHolder, HostPID: 0, HolderSeq: 7, Lead: false,
+		Parent:    &ParentRef{Kind: ParentConversation, ReplyID: parentID},
+		CreatedAt: stamp, Label: workerID, Listed: true,
+		unknown: map[string]json.RawMessage{
+			legacyKeyPendingReports:   json.RawMessage(`[{"id":"r-stopped","result":{"status":"done","message":"stopped legacy report"}}]`),
+			legacyKeyHeldTurn:         json.RawMessage(`{"status":"done","message":"stopped held report"}`),
+			legacyKeyReportID:         json.RawMessage(`"r-stopped"`),
+			legacyKeyLastReportedTurn: json.RawMessage(`"previous"`),
+			"custom_keep":             json.RawMessage(`"worker-keep"`),
+		},
+	}
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, workerID), workerRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsdashboard.WriteRegistration(h.dir, wsdashboard.Registration{
+		ReplyID: workerID, Project: h.root, Harness: BackendClaude,
+		Agent: true, ParentReplyID: parentID, RegisteredAt: stamp, HeartbeatAt: stamp,
+		HostStopped: true, HostExitCode: &exitZero, HostExitReason: "exit", HostStoppedAt: stoppedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.endpoint = endpoint
+	h.start()
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+
+	mails := got.forRecipient(parentID)
+	if len(mails) != 2 {
+		t.Fatalf("legacy deliveries = %d, want 2: %+v", len(mails), mails)
+	}
+	var contents []string
+	for _, m := range mails {
+		contents = append(contents, m.env.Content)
+	}
+	joined := strings.Join(contents, "\n")
+	if !strings.Contains(joined, "stopped legacy report") || !strings.Contains(joined, "stopped held report") {
+		t.Fatalf("legacy deliveries = %q, want pending and held reports", joined)
+	}
+
+	var freshParentHolder string
+	wstestutil.Wait(t, "historical parent fresh holder after stopped worker report", func() (bool, string) {
+		rec, err := h.readRecord(parentID)
+		if err != nil {
+			return false, err.Error()
+		}
+		freshParentHolder = rec.HolderID
+		return rec.HolderID != "" && rec.HolderID != oldParentHolder && rec.HostPID != 0, fmt.Sprintf("rec=%+v", rec)
+	})
+	wstestutil.Wait(t, "historical parent consumes stopped worker reports", func() (bool, string) {
+		inputs := strings.Join(h.userInputs(freshParentHolder), "\n")
+		ok := strings.Contains(inputs, "stopped legacy report") && strings.Contains(inputs, "stopped held report")
+		return ok, inputs
+	})
+	if slices.Contains(h.holders.opList(), "stop "+oldParentHolder) || slices.Contains(h.holders.opList(), "spawn "+oldParentHolder) {
+		t.Fatalf("stale parent holder touched: %v", h.holders.opList())
+	}
+	if slices.Contains(h.holders.opList(), "stop "+oldWorkerHolder) || slices.Contains(h.holders.opList(), "spawn "+oldWorkerHolder) || slices.Contains(h.holders.opList(), "launch "+oldWorkerHolder) {
+		t.Fatalf("stale stopped worker holder touched: %v", h.holders.opList())
+	}
+
+	// The drained worker is now settled historical: payload migrated once,
+	// unrelated unknown preserved, and no loop or stale recovery started.
+	if h.runner.resident(workerID) != nil {
+		t.Fatal("stopped worker became resident after legacy delivery")
+	}
+	if st, err := h.runner.Get(workerID); err != nil || st.Status != StatusIdle || st.Process {
+		t.Fatalf("stopped worker state = %+v, err=%v", st, err)
+	}
+	workerNow, ok := h.runner.RecordByReplyID(workerID)
+	if !ok || !workerNow.historicalAssociation || workerNow.HolderID != oldWorkerHolder || workerNow.ClosedAt != "" {
+		t.Fatalf("stopped worker record = %+v (ok=%v), want settled historical", workerNow, ok)
+	}
+	if hasLegacyChildMailKeys(workerNow.unknown) {
+		t.Fatalf("stopped worker retained legacy payload keys: %v", workerNow.unknown)
+	}
+	if string(workerNow.unknown["custom_keep"]) != `"worker-keep"` {
+		t.Fatalf("stopped worker unknown key = %s", workerNow.unknown["custom_keep"])
+	}
+	workerRawAfterFirst, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, workerID), recordFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Restart: the migrated worker must not redeliver, rewrite, or recover.
+	h.restart()
+	wstestutil.WaitSignal(t, "restart rejoin", h.runner.rejoined)
+	if again := got.forRecipient(parentID); len(again) != 2 {
+		t.Fatalf("restart redelivered legacy mail: %d deliveries %+v", len(again), again)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, workerID), recordFileName)); err != nil || !bytes.Equal(raw, workerRawAfterFirst) {
+		t.Fatalf("stopped worker record changed across restart: err=%v", err)
+	}
+	if h.runner.resident(workerID) != nil {
+		t.Fatal("stopped worker became resident after restart")
+	}
+	if st, err := h.runner.Get(workerID); err != nil || st.Status != StatusIdle || st.Process {
+		t.Fatalf("stopped worker restart state = %+v, err=%v", st, err)
+	}
+	workerAgain, ok := h.runner.RecordByReplyID(workerID)
+	if !ok || !workerAgain.historicalAssociation || workerAgain.HolderID != oldWorkerHolder || workerAgain.ClosedAt != "" {
+		t.Fatalf("stopped worker restart record = %+v (ok=%v), want settled historical", workerAgain, ok)
+	}
+	if slices.Contains(h.holders.opList(), "stop "+oldWorkerHolder) || slices.Contains(h.holders.opList(), "spawn "+oldWorkerHolder) || slices.Contains(h.holders.opList(), "launch "+oldWorkerHolder) {
+		t.Fatalf("stale stopped worker holder touched after restart: %v", h.holders.opList())
+	}
 	h.quiesce(parentID)
 }

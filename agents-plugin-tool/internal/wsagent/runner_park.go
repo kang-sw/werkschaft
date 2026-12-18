@@ -183,6 +183,88 @@ func (r *Runner) watchParked(rec Record, gen uint64) {
 	}
 }
 
+// watchHistoricalAssociations installs one-shot parked mail watches for open
+// historical associations after startup migration and loops are ready. Idle
+// records keep their durable bytes untouched and start nothing; real pending
+// or later mailbox work wakes them fresh under a new holder.
+func (r *Runner) watchHistoricalAssociations() {
+	if r == nil || r.opts.Mail == nil {
+		return
+	}
+	if _, ok := r.opts.Mail.(ParkedMailWatcher); !ok {
+		return
+	}
+	r.mu.Lock()
+	recs := make([]Record, 0)
+	for id, summary := range r.closedIndex {
+		if !summary.historical || summary.state.ClosedAt != "" || summary.state.HandedOffAt != "" || summary.state.Backend == BackendPi || summary.wsKey == "" ||
+			r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil {
+			continue
+		}
+		// The summary holds the watch identity even if the full historical
+		// record later cools out of memory; wakeHistorical loads it lazily.
+		rec := summary.record()
+		if full, ok := r.closed[id]; ok {
+			rec = full
+		}
+		recs = append(recs, rec)
+	}
+	r.mu.Unlock()
+	sort.Slice(recs, func(i, j int) bool { return recs[i].ReplyID < recs[j].ReplyID })
+	for _, rec := range recs {
+		r.watchHistorical(rec)
+	}
+}
+
+// watchHistorical installs rec's one-shot parked mail watch for its current
+// historical incarnation generation. The callback wakes the conversation only
+// while it remains an unwoken historical association in that generation.
+func (r *Runner) watchHistorical(rec Record) {
+	r.parkedWatchMu.Lock()
+	defer r.parkedWatchMu.Unlock()
+	w, ok := r.opts.Mail.(ParkedMailWatcher)
+	if !ok || rec.WSKey == "" {
+		return
+	}
+	id := rec.ReplyID
+	r.mu.Lock()
+	if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || !r.historicalLocked(id) {
+		r.mu.Unlock()
+		return
+	}
+	if r.convGen == nil {
+		r.convGen = map[string]uint64{}
+	}
+	r.convGen[id]++
+	gen := r.convGen[id]
+	r.mu.Unlock()
+	stop := w.WatchParked(rec.Root, rec.WSKey, func() {
+		r.mu.Lock()
+		if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.convGen[id] != gen || !r.historicalLocked(id) {
+			r.mu.Unlock()
+			return
+		}
+		r.wg.Add(1)
+		r.mu.Unlock()
+		go func() {
+			defer r.wg.Done()
+			r.wakeHistoricalIfGen(id, gen)
+		}()
+	})
+	r.mu.Lock()
+	if r.parkStop == nil {
+		r.parkStop = map[string]func(){}
+	}
+	if !r.closing && r.convs[id] == nil && !r.parked[id] && r.unparking[id] == nil && r.convGen[id] == gen && r.historicalLocked(id) && r.parkStop[id] == nil {
+		r.parkStop[id] = stop
+		stop = nil
+	}
+	r.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
 // dropParkedLocked forgets id's parked state and stops its mail watch.
 func (r *Runner) dropParkedLocked(id string) {
 	delete(r.parkedMailFlush, id)
@@ -330,19 +412,36 @@ func (r *Runner) unparkIDs(ids []string) {
 // credentials stay in the record until the loop's fresh launch retires the
 // holder and mints new ones; no stale attach or bearer recovery runs here.
 func (r *Runner) wakeHistorical(id string) *conv {
+	return r.wakeHistoricalWithGen(id, 0, false)
+}
+
+// wakeHistoricalIfGen rehydrates a historical association only while it still
+// belongs to watch incarnation gen, so a delayed watch callback from an earlier
+// historical generation never spuriously wakes a later one.
+func (r *Runner) wakeHistoricalIfGen(id string, gen uint64) *conv {
+	return r.wakeHistoricalWithGen(id, gen, true)
+}
+
+func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *conv {
 	for {
 		r.mu.Lock()
 		if c := r.convs[id]; c != nil {
 			r.mu.Unlock()
+			if checkGen {
+				return nil
+			}
 			return c
 		}
 		rec, ok := r.closed[id]
-		if !ok || !rec.historicalAssociation || rec.CloneIncomplete {
+		if !ok || !rec.historicalAssociation || rec.CloneIncomplete || (checkGen && (r.convGen[id] != gen || r.parked[id])) {
 			r.mu.Unlock()
 			return nil
 		}
 		if ch := r.unparking[id]; ch != nil {
 			r.mu.Unlock()
+			if checkGen {
+				return nil
+			}
 			<-ch
 			continue
 		}
