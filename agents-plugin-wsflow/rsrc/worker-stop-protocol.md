@@ -61,10 +61,10 @@ implementation branch on exit — merging belongs to the lead after your report.
    `unresolved:` only. Escalate spec/surrounding-code resilience boundary calls
    to the lead with surrounding-code context, and report any Important finding
    still unresolved after the round budget under `unresolved:` (never add a
-   stop). Before writing the terminal report, inspect every reviewer artifact
-   (including clean reports) for an `escalation:` line and copy any emitted
-   signal verbatim into `escalation:` below (omit when absent); relaying the
-   signal adds no extra stop or scope round.
+   stop). Before writing the terminal report, inspect every reviewer findings
+   artifact returned by the review step (including clean reports) for an
+   `escalation:` line and copy each emitted line verbatim into the report below
+   (omit when absent); relaying the signal adds no extra stop or scope round.
 4. **Record:** Append `### Result (<short-hash>) - YYYY-MM-DD` to each
    completed phase (what landed, verification evidence, decisions). When every
    phase has a Result, call `{{.McpNamespace}}/tickets.close(stem: <stem>,
@@ -109,7 +109,7 @@ commits: <base>..<head> | none
 verification: <command: result> (or visual comparison), one per line
 decisions: <decision> — <rationale> (<commit>)   # when any
 unresolved: <finding, severity> — <file:line evidence, lead-accepted deferral, or reason>   # when any
-escalation: <verbatim reviewer escalation line(s)>   # when any; omit if absent
+escalation: uncapped large review-handler required — <boundary; file:line evidence>   # repeat entire line per signal; omit when absent
 omitted: <skipped step and reason, or pre-existing/unrelated failure with verifiable basis> | none
 # Stop-only fields per table above:
 blocker: <condition and evidence>

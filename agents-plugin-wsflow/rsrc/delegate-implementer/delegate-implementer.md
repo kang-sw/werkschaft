@@ -35,12 +35,12 @@ deferred checks under `omitted:`):
   On a bounded leaf, record an explicit reason before running an unfiltered,
   non-short full package race suite (concurrency or cross-package invariant
   changes, or an explicit caller request). Leave broader regression checks to
-  integration, review sweeps, or CI.
-- **Compile tests before commit:** For production code leaves, compile the
-  changed package or module's tests and pass focused or short tests covering
-  changed behavior before committing, so uncompilable tests or broken behavior
-  do not land in a commit. For docs-only leaves, run the named or applicable
-  document checks instead (report when no applicable suite exists).
+  integration, review sweeps, or CI. For production code leaves, this same
+  verification includes compiling the changed package or module's tests and
+  passing those focused tests before committing (no duplicate second run at
+  handoff when inputs are unchanged), so uncompilable tests or broken behavior
+  do not land in a commit; for docs-only or prose leaves, run the named or
+  applicable document checks instead, and report when none apply.
 - **Match the surface:** For pure frontend/UI/style/locale/doc changes, run
   applicable frontend/asset or document checks and only directly affected
   backend contract tests, if any; do not run unfiltered backend race suites.
