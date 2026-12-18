@@ -33,11 +33,10 @@ const migrationSnapshotMaxBytes = compactionAuditReadBudget
 // freeze trims oldest evidence to fit the aggregate serialized budget.
 const migrationSnapshotBudgetReason = "migration-snapshot-budget"
 
-// migrationSnapshotSliceOverhead is conservative JSON framing slack per
-// variable snapshot collection (field name, brackets, separators). The exact
-// overhead is smaller; keeping it explicit lets budget selection stay linear
-// without re-marshaling the whole snapshot after every removed record.
-const migrationSnapshotSliceOverhead = 64
+// A single retained collection must cover its JSON framing plus the
+// truncated flag and both partial status/reason pairs, even when those
+// fields were omitted from the fixed payload. Reserve 64 bytes for each.
+const migrationSnapshotSliceOverhead = 3 * 64
 
 // migrationAuditSnapshot is the bounded audit capture needed by the read-only
 // migration fold. It mirrors compactionAuditCapture without retaining live
@@ -797,6 +796,9 @@ func (s *migrationSnapshot) fitSerializedBudget(maxBytes int) error {
 	ringTrimmed := ringCount != len(s.Ring)
 	toolTrimmed := toolCount != len(s.Tools.Records)
 	eventTrimmed := eventCount != len(s.Audit.Events)
+	if (ringTrimmed || toolTrimmed || eventTrimmed) && ringCount+toolCount+eventCount == 0 {
+		return errors.New("migration snapshot budget cannot retain any evidence")
+	}
 	if ringTrimmed {
 		s.Ring = migrationKeptSlice(s.Ring, ringKeep)
 	}
