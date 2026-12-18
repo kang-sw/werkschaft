@@ -30,6 +30,12 @@ Assigned partition: **Test** (general reviewer contract appended below). Review 
    specific candidate regression the existing tests would miss.
 5. **Test isolation** — tests must not share mutable state or depend on
    execution order.
+6. **Realistic non-false-positive fixtures** — when the diff changes a
+   heuristic, filter, detector, or circuit-breaker, verify that test fixtures
+   include a corpus of realistic negative or benign inputs that should not
+   trigger it (not only synthetic positive cases), so false-positive
+   regressions do not pass unchecked. Skip for changes that do not touch such
+   logic.
 
 ## Out of scope
 
