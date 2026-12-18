@@ -13,8 +13,8 @@ import (
 
 // CoreShardHost is the tenant adapter over a Hub's physical Core clients and
 // attachment owners. Production Hubs require Core shards and route every
-// LaunchShard/DrainShards/DrainShardProfile through this host; explicit tests
-// may still construct it on a standalone-capable Hub without changing routing.
+// LaunchShard/DrainShards/DrainShardProfile through this host; explicit test
+// fixtures may still construct it directly without going through Hub routing.
 type CoreShardHost struct{ *Hub }
 
 var _ wsholder.ShardHost = (*CoreShardHost)(nil)
@@ -290,7 +290,7 @@ func (a *CoreShardHost) drainCoreShards(harness, slot string, credGen uint64, pr
 	var generations []*generation
 	for _, g := range h.generations {
 		if (g.record.Kind == "" || g.record.Kind == "core") && !g.retiring &&
-			!(h.opts.RequireCoreShards && h.drainOnly[g.record.ID]) {
+			!h.drainOnly[g.record.ID] {
 			g.inflight++
 			generations = append(generations, g)
 		}

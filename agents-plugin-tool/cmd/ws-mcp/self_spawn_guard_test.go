@@ -1264,8 +1264,7 @@ func (m *guardModel) refAllowed(f *guardFile, name string, node ast.Node) bool {
 		return (f.rel == "cmd/ws-mcp/dashboard.go" && m.inFunc(f, "newDashboardHoldersWithCore", node)) ||
 			(f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManagerFor", node))
 	case "ShardManagerFor":
-		return (f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManager", node)) ||
-			(f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "launchStandaloneShard", node))
+		return f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManager", node)
 	}
 	return false
 }
@@ -1311,9 +1310,6 @@ func validateLaunchShard(fn *guardFunc, add func(string, ...any)) {
 	isCore := func(c *ast.CallExpr) bool {
 		return isCoreShardLaunch(fn.f, c) && len(c.Args) == 2 && exprText(c.Args[0]) == "spec" && exprText(c.Args[1]) == "key"
 	}
-	isStandalone := func(c *ast.CallExpr) bool {
-		return isStandaloneLaunch(c) && len(c.Args) == 2 && exprText(c.Args[0]) == "spec" && exprText(c.Args[1]) == "key"
-	}
 	returnCall := func(ret *ast.ReturnStmt, want func(*ast.CallExpr) bool) bool {
 		if ret == nil || len(ret.Results) != 1 {
 			return false
@@ -1321,26 +1317,25 @@ func validateLaunchShard(fn *guardFunc, add func(string, ...any)) {
 		call, ok := ret.Results[0].(*ast.CallExpr)
 		return ok && want(call)
 	}
-	body := fn.decl.Body
-	if len(body.List) == 1 {
-		if ret, ok := body.List[0].(*ast.ReturnStmt); ok && returnCall(ret, isCore) {
-			return
-		}
-		add("internal/holderhub/shards.go: LaunchShard must return CoreShardHost().LaunchShard(spec, key) directly")
-		return
-	}
-	if len(body.List) == 2 {
-		ifs, ifOK := body.List[0].(*ast.IfStmt)
-		ret, retOK := body.List[1].(*ast.ReturnStmt)
-		if ifOK && retOK && ifs.Init == nil && ifs.Else == nil && exprText(ifs.Cond) == "h.opts.RequireCoreShards" && len(ifs.Body.List) == 1 {
-			if inner, ok := ifs.Body.List[0].(*ast.ReturnStmt); ok && returnCall(inner, isCore) && returnCall(ret, isStandalone) {
-				return
+	list := fn.decl.Body.List
+	if len(list) == 2 {
+		ifs, ok := list[0].(*ast.IfStmt)
+		if ok && ifs.Init == nil && ifs.Else == nil && exprText(ifs.Cond) == "!h.opts.RequireCoreShards" && len(ifs.Body.List) == 1 {
+			if ret, ok := ifs.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 2 && exprText(ret.Results[0]) == "\"\"" && !identIs(ret.Results[1], "nil") &&
+				!anyNode(ifs.Body, func(n ast.Node) bool {
+					c, ok := n.(*ast.CallExpr)
+					return ok && (isCoreShardLaunch(fn.f, c) || isStandaloneLaunch(c))
+				}) {
+				list = list[1:]
 			}
 		}
-		add("internal/holderhub/shards.go: LaunchShard must gate a terminal Core return behind h.opts.RequireCoreShards and otherwise return launchStandaloneShard")
-		return
 	}
-	add("internal/holderhub/shards.go: LaunchShard must either return CoreShardHost().LaunchShard or gate it behind h.opts.RequireCoreShards with terminal returns")
+	if len(list) == 1 {
+		if ret, ok := list[0].(*ast.ReturnStmt); ok && returnCall(ret, isCore) {
+			return
+		}
+	}
+	add("internal/holderhub/shards.go: LaunchShard must fail closed when Core shards are not required and return CoreShardHost().LaunchShard(spec, key) directly")
 }
 func (m *guardModel) validateGates(add func(string, ...any)) {
 	wsholdergoImp := selfSpawnModule + "/internal/wsholdergo"
@@ -1385,8 +1380,8 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 				if isCoreShardLaunch(f, x) && !(f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "LaunchShard", x)) {
 					add("%s: CoreShardHost.LaunchShard outside LaunchShard", f.rel)
 				}
-				if isStandaloneLaunch(x) && !(f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "LaunchShard", x)) {
-					add("%s: launchStandaloneShard outside LaunchShard", f.rel)
+				if isStandaloneLaunch(x) {
+					add("%s: legacy standalone shard selection is forbidden in production", f.rel)
 				}
 			case *ast.SelectorExpr:
 				if x.Sel.Name == "ShardManagerFor" {
@@ -1526,18 +1521,9 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 	if fn := m.fn("internal/holderhub/shards.go", "LaunchShard"); fn != nil {
 		validateLaunchShard(fn, add)
 	}
-	if fn := m.fn("internal/holderhub/shards.go", "launchStandaloneShard"); fn != nil {
-		calls := 0
-		ast.Inspect(fn.decl.Body, func(node ast.Node) bool {
-			if c, ok := node.(*ast.CallExpr); ok {
-				if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "ShardManagerFor" {
-					calls++
-				}
-			}
-			return true
-		})
-		if calls != 1 {
-			add("internal/holderhub/shards.go: launchStandaloneShard must call ShardManagerFor once (got %d)", calls)
+	for _, fn := range m.funcs {
+		if fn.name == "launchStandaloneShard" {
+			add("%s: legacy standalone shard selection is forbidden in production", fn.f.rel)
 		}
 	}
 	for _, name := range []string{"Launch", "LaunchWith"} {
@@ -1797,7 +1783,7 @@ var requiredFuncs = []string{
 	"cmd/ws-mcp/hosted_cli.go:run", "cmd/ws-mcp/main.go:main", "internal/wsholdergo/bootstrap.go:launchCore",
 	"internal/wsholdergo/ensure.go:EnsureHolder", "internal/wsholdergo/ensure.go:EnsureCoreHolder", "internal/wsholdergo/ensure.go:Ensure",
 	"internal/wsholdergo/ensure.go:ensureLockedResult", "internal/wsholdergo/ensure.go:ShardManagerFor",
-	"internal/holderhub/hub.go:New", "internal/holderhub/shards.go:LaunchShard", "internal/holderhub/shards.go:launchStandaloneShard",
+	"internal/holderhub/hub.go:New", "internal/holderhub/shards.go:LaunchShard",
 	"internal/wsdashboard/spawn_unix.go:startDetachedWithPipes", "internal/wsdashboard/spawn_windows.go:startDetachedWithEnvironment",
 	"internal/wsdashboard/ensure.go:DaemonArgs", "internal/execjob/hosted_lock.go:lockedArgv", "internal/execjob/hosted_probe.go:probeArgv",
 	"cmd/ws-mcp/lock_remote_worker.go:lockRemoteWorkerWithDeps", "cmd/ws-mcp/lock_remote_prune_worker.go:startRemotePruneWith",
@@ -2009,18 +1995,25 @@ func New(o Options) *Hub { var d *wsholdergo.Manager; if !o.RequireCoreShards &&
 		shards := `package holderhub
 func (h *Hub) LaunchShard(spec, key any) (string, error) { if h.opts.RequireCoreShards { return h.CoreShardHost().LaunchShard(spec, key) }; return h.launchStandaloneShard(spec, key) }
 func (h *Hub) launchStandaloneShard(spec, key any) (string, error) { m, e := h.opts.Core.ShardManagerFor("i", ""); _ = m; return "", e }`
-		accept("gated LaunchShard", map[string]string{"internal/holderhub/shards.go": shards})
-		accept("phase-3 LaunchShard", map[string]string{"internal/holderhub/shards.go": `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { return h.CoreShardHost().LaunchShard(spec, key) }`})
-		coreReturn := "if h.opts.RequireCoreShards { return h.CoreShardHost().LaunchShard(spec, key) }"
+		phase3 := `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { return h.CoreShardHost().LaunchShard(spec, key) }`
+		failClosed := `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { if !h.opts.RequireCoreShards { return "", errCoreShardsRequired }; return h.CoreShardHost().LaunchShard(spec, key) }`
+		accept("phase-3 LaunchShard", map[string]string{"internal/holderhub/shards.go": phase3})
+		accept("fail-closed LaunchShard", map[string]string{"internal/holderhub/shards.go": failClosed})
+		reject("legacy gated LaunchShard", map[string]string{"internal/holderhub/shards.go": shards})
+		reject("legacy LaunchShard call site", map[string]string{"internal/holderhub/shards.go": `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { return h.launchStandaloneShard(spec, key) }`})
+		reject("legacy standalone declaration", map[string]string{"internal/holderhub/shards.go": `package holderhub; func (h *Hub) launchStandaloneShard(spec, key any) (string, error) { return "", nil }`})
 		for name, mut := range map[string]string{
-			"ungated":            strings.Replace(shards, "if h.opts.RequireCoreShards {", "if true {", 1),
-			"negated":            strings.Replace(shards, "if h.opts.RequireCoreShards {", "if !h.opts.RequireCoreShards {", 1),
-			"extra-manager":      shards + `; func leak(h *Hub) { _, _ = h.opts.Core.ShardManagerFor("i", "") }`,
-			"fallthrough":        strings.Replace(shards, coreReturn, "if h.opts.RequireCoreShards { _, _ = h.CoreShardHost().LaunchShard(spec, key) }", 1),
-			"err_fallback":       strings.Replace(shards, coreReturn, "if h.opts.RequireCoreShards { id, err := h.CoreShardHost().LaunchShard(spec, key); if err == nil { return id, nil } }", 1),
-			"standalone-caller":  shards + `; func leakStandalone(h *Hub) { _, _ = h.launchStandaloneShard(nil, nil) }`,
-			"core-caller":        shards + `; func leakCore(h *Hub) { _, _ = h.CoreShardHost().LaunchShard(nil, nil) }`,
-			"phase3-fallthrough": `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { id, err := h.CoreShardHost().LaunchShard(spec, key); if err == nil { return id, nil }; return "", err }`,
+			"ungated":              strings.Replace(failClosed, "if !h.opts.RequireCoreShards {", "if true {", 1),
+			"negated":              strings.Replace(failClosed, "if !h.opts.RequireCoreShards {", "if h.opts.RequireCoreShards {", 1),
+			"nil-fail-closed":      strings.Replace(failClosed, "errCoreShardsRequired", "nil", 1),
+			"fallback-fail-closed": strings.Replace(failClosed, "return \"\", errCoreShardsRequired", "return h.launchStandaloneShard(spec, key)", 1),
+			"extra-manager":        phase3 + `; func leak(h *Hub) { _, _ = h.opts.Core.ShardManagerFor("i", "") }`,
+			"fallthrough":          strings.Replace(phase3, "return h.CoreShardHost().LaunchShard(spec, key)", "_, _ = h.CoreShardHost().LaunchShard(spec, key); return \"\", nil", 1),
+			"err_fallback":         strings.Replace(phase3, "return h.CoreShardHost().LaunchShard(spec, key)", "id, err := h.CoreShardHost().LaunchShard(spec, key); if err == nil { return id, nil }; return \"\", err", 1),
+			"standalone-caller":    phase3 + `; func leakStandalone(h *Hub) { _, _ = h.launchStandaloneShard(nil, nil) }`,
+			"standalone-in-launch": `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { if h.opts.RequireCoreShards { return h.CoreShardHost().LaunchShard(spec, key) }; return h.launchStandaloneShard(spec, key) }`,
+			"core-caller":          phase3 + `; func leakCore(h *Hub) { _, _ = h.CoreShardHost().LaunchShard(nil, nil) }`,
+			"phase3-fallthrough":   `package holderhub; func (h *Hub) LaunchShard(spec, key any) (string, error) { id, err := h.CoreShardHost().LaunchShard(spec, key); if err == nil { return id, nil }; return "", err }`,
 		} {
 			reject("mutated LaunchShard "+name, map[string]string{"internal/holderhub/shards.go": mut})
 		}

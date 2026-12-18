@@ -19,7 +19,7 @@ import (
 
 func launchShardWorker(t *testing.T, h *Hub, key wsholder.ShardKey) string {
 	t.Helper()
-	id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
+	id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
