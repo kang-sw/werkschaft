@@ -497,7 +497,14 @@
       "registered_at": "2026-12-18T06:30:39Z"
     },
     "261218-feat-whiteboard-bottom-unread-pill-inline-merge": {
-      "registered_at": "2026-12-18T01:02:02Z"
+      "registered_at": "2026-12-18T01:02:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T06:46:12Z"
+      }
     },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
       "registered_at": "2026-12-18T06:30:57Z"
