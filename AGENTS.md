@@ -267,7 +267,7 @@ not stage it unless explicitly requested.
 - Skill/agent authoring: `ai-docs/manuals/skill-authoring.md`
 - Codex behavior notes: `ai-docs/manuals/codex-integration.md`
 - MCP operational runbook: `ai-docs/manuals/ws-mcp.md`
-- Steady-state process budget & exceptions: `ai-docs/manuals/performance.md` Rule 6 and `ai-docs/manuals/ws-mcp.md` Session holders
+- Steady-state process budget & exceptions: [`performance.md`](ai-docs/manuals/performance.md) Rule 6, [`ws-mcp.md`](ai-docs/manuals/ws-mcp.md#session-holders) Session holders, and [`release-compatibility.md`](ai-docs/manuals/release-compatibility.md) Row 63 — max 3 resident `ws-mcp` processes (daemon, Core, PTY), clean Core selection (`0.56.0` T3, `(5792)=a`), default/CI guards [`TestSelfSpawnGuard`](agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go) and [`TestThreeProcessLiveGuard`](agents-plugin-tool/cmd/ws-mcp/three_process_guard_test.go)
 - Release compatibility tiers: `ai-docs/manuals/release-compatibility.md`
 - Frontend authoring & runtime contract: `ai-docs/manuals/frontend-authoring.md`
 - Dashboard & mockup visual style guide: `ai-docs/manuals/dashboard-style.md`
