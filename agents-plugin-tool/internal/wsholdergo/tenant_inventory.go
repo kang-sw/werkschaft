@@ -33,7 +33,13 @@ func (s *Service) shardInventory(o ShardInventoryOptions) (ShardInventory, error
 	}
 	ids := make([]string, 0, len(s.tenants))
 	for id, entry := range s.tenants {
-		if entry == nil || (afterTenant != "" && id < afterTenant) {
+		if entry == nil || entry.service == nil || entry.id != id {
+			return ShardInventory{}, uncertain("inventory_incomplete", "shard inventory tenant service is inconsistent", "")
+		}
+		if boot, _, err := parseTenantInstanceID(id); err != nil || boot != entry.boot {
+			return ShardInventory{}, uncertain("inventory_incomplete", "shard inventory tenant identity is inconsistent", "")
+		}
+		if afterTenant != "" && id < afterTenant {
 			continue
 		}
 		if o.DaemonBootNonce != nil && entry.boot != *o.DaemonBootNonce {
@@ -60,36 +66,36 @@ func (s *Service) shardInventory(o ShardInventoryOptions) (ShardInventory, error
 	// has been rejected by the limit or frame budget.
 	stateJSON, _ := json.Marshal(s.state)
 	maxCursor, _ := json.Marshal(strings.Repeat("f", 32) + "/" + strings.Repeat("f", 32) + ":" + strconv.FormatUint(^uint64(0), 10))
-	baseBytes := len(`{"tenants":[`) + len(`],"next":`) + len(maxCursor) + len(`,"state":`) + len(stateJSON)
+	baseBytes := len(`{"tenants":[`) + len(`],"next":`) + len(maxCursor) + len(`,"state":`) + len(stateJSON) + len(`}`)
 	result := ShardInventory{Tenants: []ShardTenant{}, State: s.state}
 	used := baseBytes
 	lastTenant, lastChild := "", ""
 	rowCount := 0
 	for _, id := range ids {
 		entry := s.tenants[id]
-		if entry == nil || entry.service == nil {
-			continue
-		}
 		childIDs := make([]string, 0, len(entry.service.children))
-		for childID := range entry.service.children {
-			if id == afterTenant && afterChild != "" && childID <= afterChild {
+		for childID, child := range entry.service.children {
+			if child == nil || child.id != childID || !parseQualifiedShardChild(id, childID) {
+				return ShardInventory{}, uncertain("inventory_incomplete", "shard inventory child is inconsistent", childID)
+			}
+			if id == afterTenant && childID <= afterChild {
 				continue
 			}
 			childIDs = append(childIDs, childID)
 		}
 		sort.Strings(childIDs)
-		if len(childIDs) == 0 && (id < afterTenant || (id == afterTenant && afterChild != "")) {
+		if len(childIDs) == 0 && (len(entry.service.children) != 0 || id <= afterTenant) {
 			continue
 		}
 
 		metadata := shardTenantMetadata(entry)
-		metadataBytes := len(metadata) - len(`[]}`)
+		metadataBytes := len(metadata) - len(`]}`)
 		if metadataBytes < 0 {
 			return ShardInventory{}, refusal("capacity", "shard inventory metadata is invalid")
 		}
 		row := ShardTenant{TenantID: id, Key: entry.key, State: entry.service.state, Children: []Status{}}
 		if len(childIDs) == 0 {
-			rowCost := metadataBytes + len(`[]}`)
+			rowCost := metadataBytes + len(`]}`)
 			if len(result.Tenants) > 0 {
 				rowCost++
 			}
@@ -97,7 +103,7 @@ func (s *Service) shardInventory(o ShardInventoryOptions) (ShardInventory, error
 				if lastTenant == "" {
 					return ShardInventory{}, refusal("capacity", "shard inventory row exceeds frame budget")
 				}
-				result.Next = lastTenant + "/"
+				result.Next = lastTenant + "/" + lastChild
 				break
 			}
 			result.Tenants = append(result.Tenants, row)
@@ -113,9 +119,6 @@ func (s *Service) shardInventory(o ShardInventoryOptions) (ShardInventory, error
 				break
 			}
 			child := entry.service.children[childID]
-			if child == nil {
-				continue
-			}
 			status := entry.service.statusLocked(child)
 			statusJSON, err := json.Marshal(status)
 			if err != nil {

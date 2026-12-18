@@ -119,8 +119,6 @@ func (r request) shardValidation() error {
 	return nil
 }
 
-func validateShardRequest(r request) error { return r.shardValidation() }
-
 func validateShardLaunchOptions(o ShardLaunchOptions) error {
 	if o.Harness == "" {
 		return bad("harness is required")
@@ -128,7 +126,8 @@ func validateShardLaunchOptions(o ShardLaunchOptions) error {
 	if o.CandidateInstanceID == "" {
 		return bad("candidate_instance_id is required")
 	}
-	return nil
+	_, _, err := parseTenantInstanceID(o.CandidateInstanceID)
+	return err
 }
 
 func validateShardDrainOptions(o ShardDrainOptions) error {
@@ -174,14 +173,19 @@ func parseQualifiedShardChild(tenantID, childID string) bool {
 
 func validShardChildID(id string) bool {
 	tenantID, rest, ok := strings.Cut(id, ":")
-	return ok && validHex(tenantID, 32) && validDecimalAllocation(rest)
+	_, _, err := parseTenantInstanceID(tenantID)
+	return ok && err == nil && validDecimalAllocation(rest)
 }
 
 // parseShardCursor validates the exclusive inventory position encoded as
 // <tenant_id>/<child_id>, with an empty child_id for an empty tenant.
 func parseShardCursor(cursor string) (tenantID, childID string, err error) {
+	if cursor == "" {
+		return "", "", nil
+	}
 	tenantID, childID, ok := strings.Cut(cursor, "/")
-	if !ok || !validHex(tenantID, 32) || strings.Contains(childID, "/") {
+	_, _, identityErr := parseTenantInstanceID(tenantID)
+	if !ok || identityErr != nil || strings.Contains(childID, "/") {
 		return "", "", bad("malformed shard inventory cursor")
 	}
 	if childID != "" && !parseQualifiedShardChild(tenantID, childID) {
@@ -191,7 +195,7 @@ func parseShardCursor(cursor string) (tenantID, childID string, err error) {
 }
 
 func malformedReply(format string, args ...any) *Error {
-	return refusal("malformed", "invalid shard reply: "+fmt.Sprintf(format, args...))
+	return uncertain("malformed", "invalid shard reply: "+fmt.Sprintf(format, args...), "")
 }
 
 func decodeJSONArray(raw json.RawMessage, what string) ([]json.RawMessage, error) {
@@ -264,8 +268,8 @@ func (t *ShardTenant) UnmarshalJSON(b []byte) error {
 	if err != nil {
 		return err
 	}
-	if !validHex(tenantID, 32) {
-		return malformedReply("tenant_id must be 32 lowercase hex")
+	if _, _, err := parseTenantInstanceID(tenantID); err != nil {
+		return malformedReply("tenant_id must have a valid nonzero incarnation")
 	}
 	rawKey, ok := m["key"]
 	if !ok || isJSONNull(rawKey) {
@@ -278,6 +282,9 @@ func (t *ShardTenant) UnmarshalJSON(b []byte) error {
 	harness, err := decodeRequiredString(keyMap, "harness", "tenant key")
 	if err != nil {
 		return err
+	}
+	if harness == "" {
+		return malformedReply("tenant key requires nonempty harness")
 	}
 	slot, err := decodeRequiredString(keyMap, "slot", "tenant key")
 	if err != nil {
@@ -319,6 +326,20 @@ func (t *ShardTenant) UnmarshalJSON(b []byte) error {
 		if !parseQualifiedShardChild(tenantID, childID) {
 			return malformedReply("tenant child_id is not qualified by tenant_id")
 		}
+		for _, field := range []string{"kind", "state", "pid", "attachment_epoch", "input_closed", "first_seq", "next_seq", "totals"} {
+			if raw, ok := childMap[field]; !ok || isJSONNull(raw) {
+				return malformedReply("tenant child requires %s", field)
+			}
+		}
+		totals, err := decodeJSONObject(childMap["totals"], "tenant child totals")
+		if err != nil {
+			return err
+		}
+		for _, field := range []string{"stdout", "stderr", "combined"} {
+			if _, err := decodeRequiredUint64(totals, field, "tenant child totals"); err != nil {
+				return err
+			}
+		}
 		var status Status
 		if err := json.Unmarshal(rawChild, &status); err != nil {
 			return malformedReply("invalid tenant child status")
@@ -341,6 +362,9 @@ func (t ShardTenant) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON validates the complete shard_inventory result shape.
 func (v *ShardInventory) UnmarshalJSON(b []byte) error {
+	if len(b) > shardInventoryFrameBudget {
+		return malformedReply("inventory exceeds frame budget")
+	}
 	m, err := decodeJSONObject(b, "shard_inventory reply")
 	if err != nil {
 		return err
@@ -377,7 +401,11 @@ func (v *ShardInventory) UnmarshalJSON(b []byte) error {
 		}
 		tenants = append(tenants, t)
 	}
-	*v = ShardInventory{Tenants: tenants, Next: next, State: state}
+	page := ShardInventory{Tenants: tenants, Next: next, State: state}
+	if err := validateShardInventoryPage(page, ShardInventoryOptions{}); err != nil {
+		return err
+	}
+	*v = page
 	return nil
 }
 
@@ -418,4 +446,53 @@ func decodeShardLaunchResult(raw json.RawMessage) (string, error) {
 		return "", malformedReply("child_id must be <tenant_id>:<allocation>")
 	}
 	return childID, nil
+}
+
+func validateShardInventoryPage(v ShardInventory, o ShardInventoryOptions) error {
+	limit := o.Limit
+	if limit == 0 {
+		limit = 128
+	}
+	lastTenant, lastChild, err := parseShardCursor(o.After)
+	if err != nil {
+		return err
+	}
+	count := 0
+	for i, tenant := range v.Tenants {
+		if i > 0 && tenant.TenantID <= v.Tenants[i-1].TenantID {
+			return malformedReply("tenants must be strictly sorted")
+		}
+		if (o.DaemonBootNonce != nil && tenant.TenantID[:16] != *o.DaemonBootNonce) ||
+			(o.Harness != nil && tenant.Key.Harness != *o.Harness) ||
+			(o.Slot != nil && tenant.Key.Slot != *o.Slot) ||
+			(o.Profile != nil && tenant.Key.Profile != *o.Profile) ||
+			(o.CredGen != nil && tenant.Key.CredGen != *o.CredGen) {
+			return malformedReply("tenant does not match inventory filters")
+		}
+		advance := func(childID string) error {
+			if tenant.TenantID < lastTenant || (tenant.TenantID == lastTenant && childID <= lastChild) {
+				return malformedReply("inventory pairs must advance in strict order")
+			}
+			lastTenant, lastChild = tenant.TenantID, childID
+			count++
+			return nil
+		}
+		if len(tenant.Children) == 0 {
+			if err := advance(""); err != nil {
+				return err
+			}
+		}
+		for _, child := range tenant.Children {
+			if err := advance(child.ChildID); err != nil {
+				return err
+			}
+		}
+	}
+	if count > limit {
+		return malformedReply("inventory exceeds requested limit")
+	}
+	if v.Next != "" && (count == 0 || v.Next != lastTenant+"/"+lastChild) {
+		return malformedReply("next must equal the final emitted pair")
+	}
+	return nil
 }
