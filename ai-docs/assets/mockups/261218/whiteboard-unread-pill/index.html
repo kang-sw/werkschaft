@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>화이트보드 하단 새 항목 표시 — 배치·문구 비교</title>
+<style>
+/* ---- canonical Werkschaft dark tokens (page.css, fixed dark theme) ---- */
+:root {
+  color-scheme: dark;
+  --wb-bg: #141518;
+  --wb-fg: #e7e7e4;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-muted-fg: #a2a6ad;
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-topic: #2a2d33;
+  --wb-on-topic: #e4e5e8;
+  --wb-now: #243457;
+  --wb-on-now: #d3defb;
+  --wb-policy: #5b3a1c;
+  --wb-on-policy: #f6d9bd;
+  --wb-announced: #1f4433;
+  --wb-on-announced: #c6ead6;
+  --wb-accent-policy: #e0a36c;
+  --wb-warn: #e0a36c;
+  --wb-warn-ink: #e0a36c;
+  --wb-ok: #6cc39a;
+  --wb-fail: #f0797e;
+  --wb-hot: #fb923c;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-radius: 12px;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --board-amber: #f2b632;
+  --recessed: #16181c;
+  --hover: #25272c;
+  --latest-log: rgb(110 200 130 / .08);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--wb-bg); color: var(--wb-fg); }
+body { font: 14px/1.5 var(--wb-sans); }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent; }
+*:hover { scrollbar-color: color-mix(in srgb, var(--wb-fg) 42%, transparent) transparent; }
+button { font-family: var(--wb-sans); }
+
+/* ---- mock chrome ---- */
+.mock-shell { max-width: 1240px; margin: 0 auto; padding: 22px 20px 38px; }
+.mock-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.kicker { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--wb-muted-fg); }
+h1 { margin: 4px 0 4px; font-size: 20px; line-height: 1.3; font-weight: 800; letter-spacing: -.01em; }
+.sub { margin: 0; max-width: 730px; font-size: 12.5px; line-height: 1.55; color: var(--wb-muted-fg); }
+.state-summary { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.stat { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat.hot { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-fg); }
+
+.controls { margin-top: 14px; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.ctrl-row { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; }
+.ctrl-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ctrl-label { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.seg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; border-radius: 16px; background: var(--wb-muted); }
+.seg button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); font: 600 12px/1 var(--wb-sans); cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s; }
+.seg button:hover { color: var(--wb-fg); background: var(--wb-wash); }
+.seg button.on { background: var(--wb-primary); color: var(--wb-primary-fg); font-weight: 700; }
+.seg button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.seg .rec { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 999px; background: var(--wb-announced); color: var(--wb-on-announced); font-size: 9.5px; font-weight: 800; letter-spacing: .02em; }
+.seg button.on .rec { background: rgb(12 20 36 / .16); color: var(--wb-primary-fg); }
+.seg .mini { font-size: 10px; font-weight: 700; opacity: .72; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.act { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--wb-muted); color: var(--wb-fg); font: 700 12px/1 var(--wb-sans); cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s; }
+.act:hover { background: var(--hover); }
+.act.primary { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-fg); }
+.act.primary:hover { background: color-mix(in srgb, var(--wb-primary) 28%, var(--wb-card)); }
+.act:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+#stage { margin-top: 14px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.grid.single { grid-template-columns: 1fr; }
+@media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+.opt { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.opt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.opt-title { font-size: 13.5px; font-weight: 700; line-height: 1.3; }
+.opt-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); }
+.opt-tag { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+.opt-tag.warn { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-muted)); color: var(--wb-warn); }
+.opt-note { font-size: 11.5px; line-height: 1.5; color: var(--wb-muted-fg); padding: 0 2px; }
+.opt-note.warn { color: var(--wb-warn); }
+
+/* ---- miniature whiteboard viewport ---- */
+.viewport { --pill-bottom: 70px; position: relative; height: 376px; border-radius: 10px; background: var(--wb-bg); overflow: hidden; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 6%, transparent); }
+.grid.single .viewport { height: 500px; }
+.board-scroll { position: absolute; inset: 0 0 62px 0; overflow-y: auto; padding: 12px 12px 16px; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { .board-scroll { scroll-behavior: auto; } }
+.board-inner { position: relative; display: flex; flex-direction: column; gap: 12px; }
+
+/* topic cards & logs (page-items.css / page-stream.css subset) */
+.topic { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; }
+.tbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px; min-height: 30px; background: var(--wb-topic); color: var(--wb-on-topic); }
+.tbar .tname { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tbar .tago { flex: none; font-size: 11px; opacity: .68; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.state-pill { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; }
+.state-pill.discuss { color: #ffb36b; }
+.state-pill.impl { color: #8db8ff; }
+.state-pill.confirm { color: #7fd6a8; }
+.tbody { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.wb-entry { min-width: 0; padding: 5px 7px; border-radius: 8px; overflow-wrap: anywhere; }
+.wb-entry.agent.current { background: var(--latest-log); }
+.wb-entry.agent.current.wb-log-blink { animation: wb-log-arrival 1s ease-in-out 3; }
+@keyframes wb-log-arrival {
+  0%, 100% { background: var(--latest-log); }
+  50% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-entry.agent.current.wb-log-blink { animation: none; }
+}
+.eline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; line-height: 1.4; color: var(--wb-muted-fg); }
+.who { font-weight: 700; }
+.who.agent { color: var(--wb-ok); }
+.who.user { color: var(--wb-primary); }
+.at { font: 11px var(--wb-mono); opacity: .8; font-variant-numeric: tabular-nums; }
+.etext { margin-top: 2px; font-size: 12px; line-height: 1.5; color: color-mix(in srgb, var(--wb-fg) 88%, var(--wb-muted-fg)); }
+.wb-entry.ask .etext { font-weight: 600; color: var(--wb-fg); }
+.quote { margin-top: 4px; padding: 3px 8px; border-left: 2px solid color-mix(in srgb, var(--wb-primary) 55%, transparent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); font-size: 11px; line-height: 1.45; color: var(--wb-muted-fg); }
+.file { display: inline-block; margin-top: 4px; padding: 1px 5px; border-radius: 5px; background: var(--wb-muted); font: 11px/1.4 var(--wb-mono); color: var(--wb-muted-fg); }
+.chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1; white-space: nowrap; }
+.chip.policy { background: var(--wb-policy); color: var(--wb-on-policy); }
+.chip.held { background: color-mix(in srgb, var(--wb-policy) 18%, var(--wb-muted)); color: var(--wb-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-policy) 45%, transparent); }
+.chip.new { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
+.chip.plain { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.arrivals { display: flex; flex-direction: column; gap: 8px; }
+
+/* bottom reply composer bar (page-panels.css subset) */
+.reply { position: absolute; left: 10px; right: 10px; bottom: 4px; height: 54px; margin: 0; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow-hi); }
+.reply textarea { width: 100%; height: 34px; padding: 7px 9px; border: 0; border-radius: 8px; resize: none; background: var(--recessed); color: var(--wb-fg); font: 12.5px/1.4 var(--wb-mono); pointer-events: none; }
+.reply textarea::placeholder { color: var(--wb-muted-fg); opacity: .82; }
+.reply .allok { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--wb-muted); font-size: 12px; font-weight: 700; color: var(--wb-muted-fg); white-space: nowrap; }
+.reply .box { width: 12px; height: 12px; border-radius: 3px; background: var(--recessed); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 30%, transparent); }
+.reply .send { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-fg); font-size: 12px; font-weight: 700; white-space: nowrap; }
+
+/* ---- pill layer ---- */
+.oq-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.bot-center { position: absolute; left: 50%; bottom: var(--pill-bottom); transform: translateX(-50%); }
+.bot-stack { position: absolute; left: 50%; bottom: var(--pill-bottom); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.bot-row { position: absolute; left: 50%; bottom: var(--pill-bottom); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.bot-stack > *, .bot-row > * { pointer-events: auto; }
+.corner-dock { position: absolute; right: 14px; bottom: var(--pill-bottom); }
+
+/* live styles lifted from page-sticky.css */
+.oq-pill {
+  display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box;
+  height: 28px; padding: 3px; border-radius: 999px;
+  background: var(--wb-card); color: var(--wb-fg);
+  box-shadow: 0 0 0 2px var(--wb-bg), var(--wb-shadow-hi);
+  font-family: var(--wb-sans); font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap;
+  pointer-events: auto; transition: background-color .2s, box-shadow .2s;
+}
+.oq-arr { color: var(--wb-muted-fg); padding: 0 2px 0 3px; font-size: 13px; font-weight: 500; line-height: 1; }
+.oq-seg { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border: 0; border-radius: 999px; font: inherit; line-height: 1; cursor: pointer; }
+.oq-seg.open { background: var(--wb-policy); color: var(--wb-on-policy); }
+.oq-seg.held { background: color-mix(in srgb, var(--wb-policy) 18%, var(--wb-muted)); color: var(--wb-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-policy) 45%, transparent); font-weight: 600; }
+.oq-seg .n { font-variant-numeric: tabular-nums; }
+.oq-seg:hover { filter: brightness(1.1); }
+.oq-seg:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+/* current live unread button (Before reference, page-sticky.css) */
+.oq-unread-old {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi); font: 700 12.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+}
+.oq-unread-old:hover { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); }
+.oq-unread-old:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+/* proposed new-arrival capsule / segment */
+.new-pill {
+  display: inline-flex; align-items: center; box-sizing: border-box;
+  height: 28px; padding: 3px; border-radius: 999px;
+  background: var(--wb-card); box-shadow: 0 0 0 2px var(--wb-bg), var(--wb-shadow-hi);
+  pointer-events: auto;
+}
+.new-btn {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 9px; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  color: var(--wb-fg);
+  font: 700 12.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.new-btn .arr { color: var(--wb-primary); font-weight: 800; font-size: 13px; line-height: 1; }
+.new-btn .lbl { color: var(--wb-fg); }
+.new-btn .cnt { font-variant-numeric: tabular-nums; }
+.new-btn:hover { background: color-mix(in srgb, var(--wb-primary) 26%, transparent); }
+.new-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.new-div { flex: none; width: 1px; height: 14px; margin: 0 2px; background: color-mix(in srgb, var(--wb-fg) 18%, transparent); }
+
+/* compact C tooltip preview (hover / keyboard focus) */
+.new-btn .tip {
+  position: absolute; left: 50%; bottom: calc(100% + 9px); z-index: 10;
+  transform: translateX(-50%) translateY(2px);
+  padding: 4px 8px; border-radius: 5px;
+  background: var(--wb-fg); color: var(--wb-bg);
+  font: 600 11.5px/1.2 var(--wb-sans); white-space: nowrap;
+  box-shadow: var(--wb-shadow-hi);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .12s, transform .12s, visibility .12s;
+}
+.new-btn.compact .lbl { display: none; }
+.new-btn.compact:hover .tip, .new-btn.compact:focus-visible .tip { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+
+.mock-foot { margin-top: 16px; font-size: 11.5px; line-height: 1.55; color: var(--wb-muted-fg); }
+@media (max-width: 520px) {
+  .reply { grid-template-columns: 1fr auto; }
+  .reply .allok { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="mock-shell">
+  <header class="mock-head">
+    <div>
+      <div class="kicker">261218 · 화이트보드 UI 목업 · 다크 토널 고정</div>
+      <h1>화이트보드 하단 새 항목 표시</h1>
+      <p class="sub">읽는 위치(스크롤)를 유지한 채 아래쪽 새 항목 도착을 알리고, 하단 질문 캡슐과 겹치지 않는 배치 3안과 문구 후보를 비교합니다. 캡슐을 직접 클릭해도 맨 아래로 이동하며 미읽음이 초기화됩니다.</p>
+    </div>
+    <div class="state-summary" id="stateSummary" aria-live="polite"></div>
+  </header>
+
+  <section class="controls" aria-label="목업 조작">
+    <div class="ctrl-row">
+      <div class="ctrl-group">
+        <div class="ctrl-label">보기</div>
+        <div class="seg" id="viewSeg" role="group" aria-label="미리보기 전환">
+          <button type="button" data-view="all" class="on" aria-pressed="true">전체 비교 (Before + A/B/C)</button>
+          <button type="button" data-view="before" aria-pressed="false">현재 (Before)</button>
+          <button type="button" data-view="a" aria-pressed="false">안 A</button>
+          <button type="button" data-view="b" aria-pressed="false">안 B</button>
+          <button type="button" data-view="c" aria-pressed="false">안 C</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <div class="ctrl-label">보드 상태</div>
+        <div class="seg" id="qSeg" role="group" aria-label="아래 질문 항목 유무">
+          <button type="button" data-q="1" class="on" aria-pressed="true">아래 미결/보류 있음 (충돌 상황)</button>
+          <button type="button" data-q="0" aria-pressed="false">아래 미결/보류 없음 (단독 표시)</button>
+        </div>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-group">
+        <div class="ctrl-label">문구 비교 (안 A/B/C 적용)</div>
+        <div class="seg" id="wordSeg" role="group" aria-label="한국어 문구 후보">
+          <button type="button" data-word="item" class="on" aria-pressed="true">새 항목 N <span class="rec">추천</span></button>
+          <button type="button" data-word="update" aria-pressed="false">새 업데이트 N</button>
+          <button type="button" data-word="news" aria-pressed="false">새 소식 N</button>
+          <button type="button" data-word="min" aria-pressed="false">↓ N <span class="mini">아이콘+숫자 미니멀</span></button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <div class="ctrl-label">안 C 표시 방식</div>
+        <div class="seg" id="cModeSeg" role="group" aria-label="안 C 새 항목 캡슐 표시 방식">
+          <button type="button" data-cmode="label" class="on" aria-pressed="true">라벨형 [↓ 새 항목 N]</button>
+          <button type="button" data-cmode="compact" aria-pressed="false">컴팩트 [↓ N] + 툴팁</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <div class="ctrl-label">시뮬레이션</div>
+        <div class="btn-row">
+          <button type="button" class="act primary" id="arriveBtn">↓ 새 항목 도착 +1</button>
+          <button type="button" class="act" id="resetBtn">맨 아래로 이동 &amp; 초기화</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main id="stage"></main>
+
+  <footer class="mock-foot">
+    <p>고정 다크 토널 표면 계단(--wb-bg → --wb-card → --wb-muted)과 28px 캡슐 규격을 유지했습니다. Before는 현재 구현 문구를 그대로 두었고(문구 후보 미적용), 안 A/B/C는 문구 비교를 실시간 반영합니다. 안 C 컴팩트 모드는 버튼에 호버하거나 키보드 포커스를 주면 툴팁이 나타납니다.</p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  var BASE_ARRIVALS = [
+    { at: "09:52", text: "아래 캡슐 문구 후보를 정리했습니다. 새 항목 3건이 아래쪽에 도착했습니다." },
+    { at: "09:54", text: "하단 질문 캡슐과 겹치지 않도록 28px 한 줄 배치 세 안을 비교 중입니다." },
+    { at: "09:56", text: "문구는 \"새 항목 N\"을 추천합니다. 미확인보다 도착 의미가 분명합니다." }
+  ];
+  var EXTRA_ARRIVALS = [
+    "로그가 하나 더 도착했습니다. 읽던 스크롤 위치는 그대로 유지됩니다.",
+    "보드 변경을 제자리에서 받아왔습니다. 아래쪽 새 로그를 확인해 주세요.",
+    "릴리스 체크리스트가 갱신되었습니다. 맨 아래로 이동하면 새 항목을 읽을 수 있습니다."
+  ];
+  var WORD_LABEL = { item: "새 항목", update: "새 업데이트", news: "새 소식", min: "" };
+  var WORD_TOOLTIP = { item: "새 항목", update: "새 업데이트", news: "새 소식", min: "새 항목" };
+  var WORD_NAME = { item: "새 항목 N", update: "새 업데이트 N", news: "새 소식 N", min: "↓ N (미니멀)" };
+  var VIEW_NAME = { all: "전체 비교", before: "현재 (Before)", a: "안 A", b: "안 B", c: "안 C" };
+
+  var OPTS = {
+    before: {
+      title: "Before · 현재 문제",
+      sub: "질문 캡슐 위에 새 항목 버튼이 2단 세로로 적층됨",
+      tag: "현재 구현",
+      warn: true,
+      note: "문제: 28px + 6px + 28px = 62px 세로 적층. 문구도 현재 구현의 \"N 미확인\" 고정이며, 미답변 항목처럼 읽힙니다."
+    },
+    a: {
+      title: "안 A · 하단 1줄 통합 캡슐",
+      sub: "하단 중앙 캡슐 하나에 [새 항목 | 미결 · 보류]를 합침",
+      tag: "한 줄 통합",
+      warn: false,
+      note: "상단 캡슐과 같은 28px 한 줄. 새 항목 세그먼트에만 은은한 프라이머리 톤과 구분선을 두고, 아래 질문이 없으면 [↓ 새 항목 N]만 남겨 접힙니다."
+    },
+    b: {
+      title: "안 B · 우측 하단 코너 분리",
+      sub: "하단 중앙은 질문 전용, 새 항목은 우측 하단 코너에 고정",
+      tag: "역할 분리",
+      warn: false,
+      note: "스크롤바 옆 코너에 붙어 두 컨트롤이 절대 겹치거나 쌓이지 않습니다. 아래 질문이 없으면 중앙 캡슐만 사라지고 코너 버튼은 그대로 남습니다."
+    },
+    c: {
+      title: "안 C · 하단 1줄 가로 병렬 분리",
+      sub: "질문 캡슐과 새 항목 캡슐을 8px 간격으로 나란히 배치",
+      tag: "병렬 8px",
+      warn: false,
+      note: "항상 28px 한 줄 높이를 유지하며 역할은 분리됩니다. 컴팩트 모드에서는 [↓ N]으로 줄이고 호버·포커스 시 툴팁으로 맨 아래 이동을 안내합니다."
+    }
+  };
+
+  var state = {
+    view: "all",
+    hasQuestions: true,
+    unread: 3,
+    wording: "item",
+    cMode: "label",
+    arrivals: BASE_ARRIVALS.slice()
+  };
+  var mounted = [];
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  function qSegsHTML() {
+    return '<button type="button" class="oq-seg open" data-seg="open" title="아래쪽에서 가장 가까운 미결 항목으로 스크롤">미결 <span class="n">2</span></button>' +
+      '<button type="button" class="oq-seg held" data-seg="held" title="아래쪽에서 가장 가까운 보류 항목으로 스크롤">보류 <span class="n">1</span></button>';
+  }
+
+  function arrivalHTML(entry) {
+    return '<div class="wb-entry agent arrival" data-arrival>' +
+      '<div class="eline"><span class="who agent">에이전트</span><span class="at">' + entry.at + '</span><span class="chip new">새 로그</span></div>' +
+      '<div class="etext">' + entry.text + '</div>' +
+      '</div>';
+  }
+
+  function boardHTML() {
+    return '' +
+      '<section class="topic">' +
+        '<div class="tbar"><span class="tname">토픽: 화이트보드 하단 미읽음 표시</span><span class="state-pill discuss">논의 중</span><span class="tago">2분 전</span></div>' +
+        '<div class="tbody">' +
+          '<div class="wb-entry agent"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:32</span></div><div class="etext">하단 캡슐이 질문 네비게이션 위에 2단으로 쌓여 있습니다. 읽는 위치를 유지한 채 새 항목만 알리는 방식으로 정리할 수 있습니다.</div></div>' +
+          '<div class="wb-entry user"><div class="eline"><span class="who user">사용자</span><span class="at">09:35</span></div><div class="etext">스크롤을 빼앗지 말고, 새 항목이 몇 개 도착했는지만 조용히 보여줬으면 좋겠어요.</div></div>' +
+          '<div class="wb-entry agent ask"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:38</span><span class="chip policy">미결</span></div><div class="etext">새 항목 캡슐을 질문 캡슐과 합칠까요, 아니면 가로로 나란히 둘까요?</div><div class="quote">사용자 · 아래 질문 캡슐과 겹치지 않게만 해주세요</div></div>' +
+          '<div class="wb-entry agent"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:41</span></div><div class="etext">상단 캡슐처럼 한 줄 28px로 맞추는 안부터 정리해 두었습니다.</div><div class="file">ai-docs/assets/mockups/261218/whiteboard-unread-pill/index.html</div></div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="topic">' +
+        '<div class="tbar"><span class="tname">토픽: 릴리스 게이트 정리</span><span class="state-pill impl">진행 중</span><span class="tago">8분 전</span></div>' +
+        '<div class="tbody">' +
+          '<div class="wb-entry agent"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:24</span></div><div class="etext">검토 범위를 develop 기준으로 정리했고 남은 항목은 두 가지입니다.</div></div>' +
+          '<div class="wb-entry user"><div class="eline"><span class="who user">사용자</span><span class="at">09:27</span></div><div class="etext">릴리스 전에 테스트 대기 기준도 같이 맞춰 주세요.</div></div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="topic" data-only-questions>' +
+        '<div class="tbar"><span class="tname">토픽: 세션 레일 접힘 기억</span><span class="state-pill confirm">확인 대기</span><span class="tago">12분 전</span></div>' +
+        '<div class="tbody">' +
+          '<div class="wb-entry agent ask" data-item="open"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:18</span><span class="chip policy">미결</span></div><div class="etext">접힌 레일 상태를 세션별로 기억할까요, 워크스페이스 전체로 둘까요?</div></div>' +
+          '<div class="wb-entry agent ask" data-item="held"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:20</span><span class="chip held">보류</span></div><div class="etext">모바일 폭에서 레일 기본값을 어떻게 둘지 나중에 결정하기로 보류했습니다.</div></div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="topic">' +
+        '<div class="tbar"><span class="tname">토픽: 대시보드 설정 번역</span><span class="state-pill impl">진행 중</span><span class="tago">방금</span></div>' +
+        '<div class="tbody">' +
+          '<div class="wb-entry agent ask" data-item="open"><div class="eline"><span class="who agent">에이전트</span><span class="at">09:32</span><span class="chip policy">미결</span></div><div class="etext">설정 설명 문구의 존댓말 톤을 통일할까요?</div></div>' +
+          '<div class="arrivals">' + state.arrivals.map(arrivalHTML).join("") + '</div>' +
+        '</div>' +
+      '</section>';
+  }
+
+  function pillLayerHTML(key) {
+    if (key === "before") {
+      return '' +
+        '<div class="oq-layer">' +
+          '<div class="bot-stack">' +
+            '<button type="button" class="oq-unread-old" data-jump="1" title="맨 아래로 이동">↓ 3 미확인</button>' +
+            '<div class="oq-pill" data-qpill><span class="oq-arr">↓</span>' + qSegsHTML() + '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (key === "a") {
+      return '' +
+        '<div class="oq-layer">' +
+          '<div class="oq-pill bot-center" data-upill>' +
+            '<button type="button" class="new-btn" data-jump="1"><span class="arr" aria-hidden="true">↓</span><span class="lbl"></span><span class="cnt"></span></button>' +
+            '<span class="new-div" data-div></span>' +
+            '<span class="oq-arr" data-qarrow>↓</span>' +
+            qSegsHTML() +
+          '</div>' +
+        '</div>';
+    }
+    if (key === "b") {
+      return '' +
+        '<div class="oq-layer">' +
+          '<div class="oq-pill bot-center" data-qpill><span class="oq-arr">↓</span>' + qSegsHTML() + '</div>' +
+          '<div class="new-pill corner-dock" data-newpill>' +
+            '<button type="button" class="new-btn" data-jump="1"><span class="arr" aria-hidden="true">↓</span><span class="lbl"></span><span class="cnt"></span></button>' +
+          '</div>' +
+        '</div>';
+    }
+    return '' +
+      '<div class="oq-layer">' +
+        '<div class="bot-row">' +
+          '<div class="oq-pill" data-qpill><span class="oq-arr">↓</span>' + qSegsHTML() + '</div>' +
+          '<div class="new-pill" data-newpill>' +
+            '<button type="button" class="new-btn" data-jump="1"><span class="arr" aria-hidden="true">↓</span><span class="lbl"></span><span class="cnt"></span><span class="tip" role="tooltip"></span></button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function optHTML(key) {
+    var meta = OPTS[key];
+    return '' +
+      '<article class="opt" data-opt="' + key + '">' +
+        '<div class="opt-head">' +
+          '<div><div class="opt-title">' + meta.title + '</div><div class="opt-sub">' + meta.sub + '</div></div>' +
+          '<span class="opt-tag' + (meta.warn ? ' warn' : '') + '">' + meta.tag + '</span>' +
+        '</div>' +
+        '<div class="viewport">' +
+          '<div class="board-scroll" tabindex="0" aria-label="' + meta.title + ' 미리보기 보드">' +
+            '<div class="board-inner">' + boardHTML() + '</div>' +
+          '</div>' +
+          '<div class="reply" aria-hidden="true">' +
+            '<textarea rows="1" readonly tabindex="-1" placeholder="답변이나 메모를 입력…"></textarea>' +
+            '<span class="allok"><span class="box"></span>모두 확인</span>' +
+            '<span class="send">보내기</span>' +
+          '</div>' +
+          pillLayerHTML(key) +
+        '</div>' +
+        '<div class="opt-note' + (meta.warn ? ' warn' : '') + '">' + meta.note + '</div>' +
+      '</article>';
+  }
+
+  function setNewBtn(btn, compact) {
+    if (!btn) return;
+    var label = compact ? "" : WORD_LABEL[state.wording];
+    var lbl = btn.querySelector(".lbl");
+    if (lbl) { lbl.textContent = label; lbl.hidden = !label; }
+    var cnt = btn.querySelector(".cnt");
+    if (cnt) cnt.textContent = String(state.unread);
+    btn.classList.toggle("compact", !!compact);
+    var tipText = "맨 아래 " + WORD_TOOLTIP[state.wording] + " " + state.unread + "개로 이동";
+    btn.title = tipText;
+    btn.setAttribute("aria-label", tipText);
+    var tip = btn.querySelector(".tip");
+    if (tip) tip.textContent = tipText;
+  }
+
+  function updatePanel(p) {
+    var vp = p.viewport, key = p.optKey;
+    var qOn = state.hasQuestions, uOn = state.unread > 0;
+
+    vp.querySelectorAll("[data-item]").forEach(function (el) { el.hidden = !qOn; });
+    vp.querySelectorAll("[data-only-questions]").forEach(function (el) { el.hidden = !qOn; });
+
+    if (key === "before") {
+      var oldBtn = vp.querySelector(".oq-unread-old");
+      oldBtn.hidden = !uOn;
+      oldBtn.textContent = "↓ " + state.unread + " 미확인";
+      var qb = vp.querySelector("[data-qpill]");
+      qb.hidden = !qOn;
+    } else if (key === "a") {
+      var up = vp.querySelector("[data-upill]");
+      var nb = up.querySelector("[data-jump]");
+      nb.hidden = !uOn;
+      setNewBtn(nb, false);
+      up.querySelector("[data-div]").hidden = !(uOn && qOn);
+      up.querySelector("[data-qarrow]").hidden = uOn;
+      up.querySelectorAll(".oq-seg").forEach(function (s) { s.hidden = !qOn; });
+      up.hidden = !uOn && !qOn;
+    } else if (key === "b") {
+      var qb2 = vp.querySelector("[data-qpill]");
+      qb2.hidden = !qOn;
+      var np = vp.querySelector("[data-newpill]");
+      np.hidden = !uOn;
+      if (uOn) setNewBtn(np.querySelector("[data-jump]"), false);
+    } else {
+      var qb3 = vp.querySelector("[data-qpill]");
+      qb3.hidden = !qOn;
+      var np3 = vp.querySelector("[data-newpill]");
+      np3.hidden = !uOn;
+      if (uOn) setNewBtn(np3.querySelector("[data-jump]"), state.cMode === "compact");
+    }
+
+    // Highlight the last N arrival logs as unread (matches --wb-latest-log)
+    var arrivals = Array.prototype.slice.call(vp.querySelectorAll("[data-arrival]"));
+    arrivals.forEach(function (el, i) {
+      var isNew = state.unread > 0 && i >= arrivals.length - state.unread;
+      el.classList.toggle("current", isNew);
+      var chip = el.querySelector(".chip");
+      if (chip) {
+        chip.className = isNew ? "chip new" : "chip plain";
+        chip.textContent = isNew ? "새 로그" : "로그";
+      }
+    });
+  }
+
+  function updateControls() {
+    document.querySelectorAll("#viewSeg button").forEach(function (b) {
+      var on = b.getAttribute("data-view") === state.view;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    document.querySelectorAll("#qSeg button").forEach(function (b) {
+      var on = (b.getAttribute("data-q") === "1") === state.hasQuestions;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    document.querySelectorAll("#wordSeg button").forEach(function (b) {
+      var on = b.getAttribute("data-word") === state.wording;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    document.querySelectorAll("#cModeSeg button").forEach(function (b) {
+      var on = b.getAttribute("data-cmode") === state.cMode;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    var stats = [
+      '<span class="stat">보기: ' + VIEW_NAME[state.view] + '</span>',
+      '<span class="stat' + (state.unread > 0 ? ' hot' : '') + '">미읽음 ' + state.unread + '</span>',
+      '<span class="stat">' + (state.hasQuestions ? '아래 미결 2 · 보류 1' : '아래 질문 없음') + '</span>',
+      '<span class="stat">문구: ' + WORD_NAME[state.wording] + '</span>'
+    ];
+    if (state.view === "c" || state.view === "all") {
+      stats.push('<span class="stat">안 C: ' + (state.cMode === "compact" ? "컴팩트 + 툴팁" : "라벨형") + '</span>');
+    }
+    document.getElementById("stateSummary").innerHTML = stats.join("");
+  }
+
+  function updateAll() {
+    mounted.forEach(updatePanel);
+    updateControls();
+  }
+
+  function jumpBottom() {
+    state.unread = 0;
+    updateAll();
+    mounted.forEach(function (p) {
+      var sc = p.viewport.querySelector(".board-scroll");
+      if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    });
+  }
+
+  function jumpToItem(p, kind) {
+    var sc = p.viewport.querySelector(".board-scroll");
+    if (!sc) return;
+    var target = sc.querySelector('[data-item="' + kind + '"]');
+    if (!target || target.hidden) return;
+    var top = target.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 54;
+    sc.scrollTo({ top: Math.max(0, top), behavior: reduced ? "auto" : "smooth" });
+  }
+
+  function arrive() {
+    var idx = state.arrivals.length;
+    var mins = 9 * 60 + 52 + 2 * idx;
+    var at = pad2(Math.floor(mins / 60)) + ":" + pad2(mins % 60);
+    var text = EXTRA_ARRIVALS[(idx - BASE_ARRIVALS.length) % EXTRA_ARRIVALS.length];
+    var entry = { at: at, text: text };
+    state.arrivals.push(entry);
+    state.unread += 1;
+    mounted.forEach(function (p) {
+      var slot = p.viewport.querySelector(".arrivals");
+      if (!slot) return;
+      slot.insertAdjacentHTML("beforeend", arrivalHTML(entry));
+      var added = slot.lastElementChild;
+      if (added) {
+        added.classList.add("current", "wb-log-blink");
+        added.addEventListener("animationend", function () { added.classList.remove("wb-log-blink"); });
+      }
+    });
+    updateAll();
+  }
+
+  function mount() {
+    var stage = document.getElementById("stage");
+    var keys = state.view === "all" ? ["before", "a", "b", "c"] : [state.view];
+    stage.innerHTML = '<div class="grid' + (keys.length === 1 ? " single" : "") + '">' + keys.map(optHTML).join("") + '</div>';
+    mounted = keys.map(function (key) {
+      var vp = stage.querySelector('.opt[data-opt="' + key + '"] .viewport');
+      var p = { optKey: key, viewport: vp };
+      vp.addEventListener("click", function (ev) {
+        var seg = ev.target.closest(".oq-seg");
+        if (seg) { jumpToItem(p, seg.getAttribute("data-seg")); return; }
+        var jump = ev.target.closest("[data-jump]");
+        if (jump) jumpBottom();
+      });
+      return p;
+    });
+    updateAll();
+  }
+
+  document.getElementById("viewSeg").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-view]");
+    if (!b) return;
+    state.view = b.getAttribute("data-view");
+    mount();
+  });
+  document.getElementById("qSeg").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-q]");
+    if (!b) return;
+    state.hasQuestions = b.getAttribute("data-q") === "1";
+    updateAll();
+  });
+  document.getElementById("wordSeg").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-word]");
+    if (!b) return;
+    state.wording = b.getAttribute("data-word");
+    updateAll();
+  });
+  document.getElementById("cModeSeg").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-cmode]");
+    if (!b) return;
+    state.cMode = b.getAttribute("data-cmode");
+    updateAll();
+  });
+  document.getElementById("arriveBtn").addEventListener("click", arrive);
+  document.getElementById("resetBtn").addEventListener("click", jumpBottom);
+
+  mount();
+})();
+</script>
+</body>
+</html>
