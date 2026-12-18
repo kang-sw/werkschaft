@@ -281,6 +281,7 @@ func (r *Runner) createMigratedLead(src Record, targetRoot string, seed migratio
 		ComputerUseAccess:      src.ComputerUseAccess,
 		ExtChatAccess:          slices.Clone(src.ExtChatAccess),
 		WhiteboardFirst:        &wbOnly,
+		UserMessagePreRouter:   src.UserMessagePreRouter,
 		DashboardControlAccess: src.DashboardControlAccess,
 		migrationSeed:          &seedCopy,
 	}

@@ -599,6 +599,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	hasProcess := false
 	selfSafe := false
 	wbOnlyRev := int64(0)
+	preRouterRev := int64(0)
 	credentialStale := false
 	authRefreshQueued := false
 	var canSteer *bool
@@ -615,6 +616,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
+		preRouterRev = c.userMessagePreRouterRev
 		credentialStale = c.credentialStaleLocked()
 		authRefreshQueued = hasProcess && c.authRefreshQueued && r.credSlotEligible(rec.Backend)
 		c.mu.Unlock()
@@ -655,6 +657,10 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	if !wbCapable {
 		wbOnlyRev = 0
 	}
+	preRouterCapable := r.userMessagePreRouterCapable(rec)
+	if !preRouterCapable {
+		preRouterRev = 0
+	}
 	var hiStatus *wsdashboard.AgentHarnessInstructionsStatus
 	if hasProcess {
 		if st := r.harnessInstructionsStatus(rec); st != nil {
@@ -666,28 +672,30 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		}
 	}
 	return wsdashboard.AgentSessionMeta{
-		CanSteer:              canSteer,
-		Hosted:                rec.Lead,
-		IsChild:               r.isChildRecord(rec),
-		IsCompanion:           isCompanion,
-		Closed:                closed,
-		Active:                active,
-		Compacting:            compacting,
-		HasProcess:            hasProcess,
-		SafeStop:              selfSafe,
-		WhiteboardOnly:        wbCapable && rec.WhiteboardOnly,
-		WhiteboardOnlyRev:     wbOnlyRev,
-		Backend:               rec.Backend,
-		Model:                 rec.Model,
-		Effort:                rec.Effort,
-		LastActiveAt:          rec.LastActiveAt,
-		TierBundle:            rec.TierBundle,
-		TierBundleTier:        rec.bundleTier(),
-		HarnessInstructions:   hiStatus,
-		CredentialStale:       credentialStale,
-		AuthRefreshQueued:     authRefreshQueued,
-		RetiredNonRecoverable: retired,
-		RedirectTo:            redirectTo,
+		CanSteer:                canSteer,
+		Hosted:                  rec.Lead,
+		IsChild:                 r.isChildRecord(rec),
+		IsCompanion:             isCompanion,
+		Closed:                  closed,
+		Active:                  active,
+		Compacting:              compacting,
+		HasProcess:              hasProcess,
+		SafeStop:                selfSafe,
+		WhiteboardOnly:          wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev:       wbOnlyRev,
+		UserMessagePreRouter:    preRouterCapable && rec.UserMessagePreRouter,
+		UserMessagePreRouterRev: preRouterRev,
+		Backend:                 rec.Backend,
+		Model:                   rec.Model,
+		Effort:                  rec.Effort,
+		LastActiveAt:            rec.LastActiveAt,
+		TierBundle:              rec.TierBundle,
+		TierBundleTier:          rec.bundleTier(),
+		HarnessInstructions:     hiStatus,
+		CredentialStale:         credentialStale,
+		AuthRefreshQueued:       authRefreshQueued,
+		RetiredNonRecoverable:   retired,
+		RedirectTo:              redirectTo,
 	}, true
 }
 
@@ -1176,6 +1184,17 @@ func (r *Runner) SetWhiteboardOnlyState(id string, enabled bool) (int64, error) 
 	_, err := r.act(id, func(c *conv) error {
 		var opErr error
 		rev, opErr = c.setWhiteboardOnlyOp(enabled)
+		return opErr
+	})
+	return rev, err
+}
+
+// SetUserMessagePreRouter implements wsdashboard.AgentPreRouterHost.
+func (r *Runner) SetUserMessagePreRouter(id string, enabled bool) (int64, error) {
+	var rev int64
+	_, err := r.act(id, func(c *conv) error {
+		var opErr error
+		rev, opErr = c.setUserMessagePreRouterOp(enabled)
 		return opErr
 	})
 	return rev, err

@@ -113,6 +113,11 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	if c.rec.Lead && c.rec.CompanionRole == "" {
 		st.WhiteboardOnlyRev = c.wbOnlyRev
 	}
+	if c.r.userMessagePreRouterCapable(c.rec) {
+		st.UserMessagePreRouterRev = c.userMessagePreRouterRev
+	} else {
+		st.UserMessagePreRouter = false
+	}
 	if c.previousBoardMode != nil {
 		st.WhiteboardSidecar = *c.previousBoardMode
 	}
