@@ -64,7 +64,7 @@ func TestDisabledHarnessMiniCatalogFiltersDisabledAndRestores(t *testing.T) {
 		}
 		var unavailable *wsagent.MiniUnavailableError
 		if !errors.As(err, &unavailable) || unavailable.Code != "disabled_harness" || unavailable.Harness != harness ||
-			!strings.Contains(err.Error(), "disabled_harness") {
+			!strings.Contains(err.Error(), "disabled_harness") || !strings.Contains(err.Error(), "Harness adapters settings") {
 			t.Fatalf("Resolve(%s) unavailable = %#v (%v)", harness, unavailable, err)
 		}
 	}

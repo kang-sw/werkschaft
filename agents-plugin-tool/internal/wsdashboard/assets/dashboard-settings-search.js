@@ -211,8 +211,12 @@
         if (privateKeys[spec.key]) return;
         var visibleSection = "";
         var adapterTab = "";
+        var searchTarget = "";
         if (!spec.surface) {
-          if (ctx.adapters.includes(spec.section)) {
+          if (spec.key === "agent.disabled_harnesses") {
+            visibleSection = "adapters";
+            searchTarget = "adapters-harness-policy";
+          } else if (ctx.adapters.includes(spec.section)) {
             visibleSection = "adapters";
             adapterTab = spec.section;
           } else if (spec.section === "companion" && companionSectionByKey[spec.key]) {
@@ -250,6 +254,7 @@
               items.push({
                 kind: "key",
                 key: entry.key,
+                target: searchTarget,
                 section: visibleSection,
                 adapterTab: adapterTab,
                 groupLabel: groupLabel,
@@ -276,6 +281,7 @@
         items.push({
           kind: "key",
           key: spec.key,
+          target: searchTarget,
           section: visibleSection,
           adapterTab: adapterTab,
           groupLabel: groupLabel,
@@ -551,6 +557,17 @@
           var secId = pair[0];
           if (!ctx.visible(secId)) return;
           if (secId === "adapters") {
+            var secHits = hits.filter(function (h) { return h.section === "adapters" && !h.adapterTab; });
+            if (secHits.length) {
+              buckets.push({
+                id: "adapters",
+                section: "adapters",
+                adapterTab: "",
+                groupLabel: groupLabel,
+                title: ctx.sectionName("adapters"),
+                items: secHits
+              });
+            }
             ctx.adapters.forEach(function (ad) {
               var adHits = hits.filter(function (h) { return h.section === "adapters" && h.adapterTab === ad; });
               if (adHits.length) {
