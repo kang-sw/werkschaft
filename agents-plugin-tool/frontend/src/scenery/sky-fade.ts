@@ -37,6 +37,8 @@ export interface SkyStageContext {
 
 interface FadeContext extends SkyStageContext {
   readonly units: readonly (SkyUnit | null)[];
+  /** Compact ambient motion multiplier from effective wind/phase evolution. */
+  readonly ambientMotionScale?: number;
   differs(unit: SkyUnit, snap: SkySnapshot): boolean;
   bakeStage(unit: SkyUnit, count: number): number;
 }
@@ -46,7 +48,15 @@ export function createSkyFade(ctx: FadeContext) {
   let reducedMotion = false, ambientPaused = false;
   const morphOrder = () => ROUND_ROBIN.filter(i => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode as keyof typeof MORPH_FADE];
-  const ambientRate = (mode: string) => ctx.profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'];
+  // Full profile keeps its fixed cadence. Compact scales its ambient rate by
+  // the CPU-only wind/phase motion getter (default 1 for standalone contexts),
+  // clamped to a finite 0..1 multiplier.
+  const ambientMotion = () => {
+    if (ctx.profile.id !== 'rail-compact') return 1;
+    const raw = Number(ctx.ambientMotionScale ?? 1);
+    return Number.isFinite(raw) ? clamp(raw, 0, 1) : 1;
+  };
+  const ambientRate = (mode: string) => ctx.profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'] * ambientMotion();
   const ambientCap = () => Math.max(ctx.profile.burstTiles, Math.ceil(ctx.profile.ambientTilesPerSec.normal / 6));
   // Full profile keeps its 4-tile batch; compact's slower rate coalesces into
   // 2-tile strips (ceil(7 / 4) = 2, clamped by burstTiles = 2).
@@ -57,7 +67,8 @@ export function createSkyFade(ctx: FadeContext) {
   const hasBurstWork = () => BURST_ORDER.some(index => !!ctx.units[index]?.stage?.burst);
   function ambientDecision(dt: number, order: readonly number[] = morphOrder()) {
     const mode = ctx.params.morphTickMode;
-    if (ambientPaused || reducedMotion || mode === 'off' || ctx.params.cloudsEnabled === false || !order.length) return {kind: 'blocked' as const};
+    if (ambientPaused || reducedMotion || mode === 'off' || ctx.params.cloudsEnabled === false
+      || !order.length || ambientMotion() <= 0) return {kind: 'blocked' as const};
     const unit = ctx.units[order[rr % order.length]!];
     if (!unit) return {kind: 'blocked' as const};
     if (unit.pendingPromote) return {kind: 'clamp' as const};
@@ -122,7 +133,9 @@ export function createSkyFade(ctx: FadeContext) {
 
   function runBakes(dt: number) {
     const profile = ctx.profile;
-    if (ambientPaused || reducedMotion || ctx.params.morphTickMode === 'off') cancelAmbientStages();
+    const ambientFrozen = ambientMotion() <= 0;
+    if (ambientPaused || ambientFrozen || reducedMotion || ctx.params.morphTickMode === 'off') cancelAmbientStages();
+    if (ambientFrozen) ambientDebt = 0;
     let budget = profile.burstTiles;
     if (profile.tier === 2 && dt > 1 / 60) {
       budget = Math.min(2 * budget, Math.round(budget * dt * 60));
@@ -137,7 +150,7 @@ export function createSkyFade(ctx: FadeContext) {
       if (unit.stage!.done >= unit.totalTiles) finishStage(unit, BURST_FADE);
     }
     if (bursting) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
-    if (ambientPaused) { ambientDebt = 0; return; }
+    if (ambientPaused || ambientFrozen) { ambientDebt = 0; return; }
     const order = morphOrder(), mode = ctx.params.morphTickMode;
     if (reducedMotion || mode === 'off' || ctx.params.cloudsEnabled === false || !order.length) {
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);

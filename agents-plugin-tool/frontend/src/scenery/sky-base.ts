@@ -80,6 +80,18 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   }
   const effectiveWindSpeed = () => Math.max(0, params.windSpeed + (runtimeFrame?.windSpeedDelta ?? 0));
   const effectiveCloudBase = () => params.cloudBaseM + (runtimeFrame?.cloudBaseDeltaM ?? 0);
+  // Ambient cloud morph changes through both wind-driven layer phase (theta)
+  // and vertical evolution (evo). Normalize each to its nominal rate (7.5 m/s
+  // wind, 1x evolution), clamp both to 0..1, and multiply: either zero freezes
+  // ambient work, lower positive motion slows it, and higher motion caps at the
+  // compact 6/7 tiles/s profile rate.
+  const AMBIENT_NOMINAL_WIND = 7.5;
+  function ambientMotionScale() {
+    const wind = effectiveWindSpeed();
+    const evolution = runtimeFrame?.evolutionRateScale ?? 1;
+    if (!Number.isFinite(wind) || !Number.isFinite(evolution) || wind <= 0 || evolution <= 0) return 0;
+    return clamp(Math.min(wind / AMBIENT_NOMINAL_WIND, 1) * Math.min(evolution, 1), 0, 1);
+  }
   function setRuntimeBlend(frame?: RuntimeBlendFrame) {
     runtimeFrame = frame;
     if (frame && !todOverride) {
@@ -488,6 +500,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   const liveFrame = {
     get profile() { return profile; },
     get frameDt() { return frameClock.frameDt; },
+    get ambientMotionScale() { return ambientMotionScale(); },
     get units() { return res?.units ?? []; },
     params, makeSnap, differs, bakeStage,
   };

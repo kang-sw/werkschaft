@@ -218,7 +218,8 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
 });
 
 function scheduler(profileId: 'full' | 'rail-compact' = 'full', mode = 'normal',
-  enabled: readonly SkyLayerName[] = ABOVE_CLOUD_SEA_ENABLED_LAYERS, frameDt = 1 / 30) {
+  enabled: readonly SkyLayerName[] = ABOVE_CLOUD_SEA_ENABLED_LAYERS, frameDt = 1 / 30,
+  ambientMotionScale?: () => number) {
   const {gl, calls} = fakeGL();
   const profile = resolveSkyProfile(profileId, enabled);
   const units: (SkyUnit | null)[] = profile.enabledMask.map((on, i) => on && i !== 2 ? createUnitTargets(gl, profile, i) : null);
@@ -232,12 +233,14 @@ function scheduler(profileId: 'full' | 'rail-compact' = 'full', mode = 'normal',
     refAltitude: 0, light: [0,1,0], atmosphere: [1,0,0],
   });
   for (const unit of units) if (unit) unit.snap = makeSnap(unit.index, 'balanced', 0);
-  const fade = createSkyFade({profile, units, params, frameDt, makeSnap, differs: () => false,
-    bakeStage(unit, count) {
+  const fadeCtx = {profile, units, params, frameDt, makeSnap, differs: () => false,
+    bakeStage(unit: SkyUnit, count: number) {
       const consumed = Math.min(count, unit.totalTiles - unit.stage!.done);
       unit.stage!.done += consumed; baked += consumed;
       return consumed;
-    }});
+    }};
+  if (ambientMotionScale) Object.defineProperty(fadeCtx, 'ambientMotionScale', {get: ambientMotionScale});
+  const fade = createSkyFade(fadeCtx);
   return {profile, params, units, unit: units.find((u): u is SkyUnit => !!u)!, fade, calls,
     get baked() { return baked; }};
 }
@@ -575,6 +578,51 @@ test('setAmbientPaused cancels ambient debt/work, keeps bursts and fades, and re
   h.fade.runBakes(0.25);
   assert.equal(h.unit.fade, 0.25);
   assert.equal(h.unit.pendingPromote, true);
+});
+
+test('compact ambientMotionScale defaults to 1, scales only compact rate, and freezes debt without catch-up', () => {
+  const run = (profile: 'full' | 'rail-compact', scale: (() => number) | undefined, frames: number, dt = 1 / 30) => {
+    const h = scheduler(profile, 'normal', ['hero'], dt, scale);
+    for (let i = 0; i < frames; i++) h.fade.runBakes(dt);
+    return h.baked;
+  };
+  const compactRate = resolveSkyProfile('rail-compact').ambientTilesPerSec.normal;
+  const fullRate = resolveSkyProfile('full').ambientTilesPerSec.normal;
+  const standaloneCompact = run('rail-compact', undefined, 30);
+  assert.ok(standaloneCompact > 0 && standaloneCompact <= compactRate + 2, JSON.stringify({standaloneCompact}));
+  const fullZero = run('full', () => 0, 30);
+  assert.ok(fullZero > 0 && fullZero <= fullRate + 4, 'full cadence ignores compact motion getter');
+
+  const nominal = run('rail-compact', () => 1, 60);
+  const half = run('rail-compact', () => 0.5, 60);
+  assert.ok(nominal > 0 && nominal <= compactRate * 2 + 2);
+  assert.ok(half > 0 && half < nominal * 0.75, JSON.stringify({nominal, half}));
+  for (const scale of [5, Number.POSITIVE_INFINITY, Number.NaN]) {
+    const capped = run('rail-compact', () => scale, 60);
+    assert.ok(capped > 0 && capped <= compactRate * 2 + 2, JSON.stringify({scale, capped}));
+  }
+  assert.equal(run('rail-compact', () => -1, 60), 0);
+
+  let scale = 0;
+  const h = scheduler('rail-compact', 'normal', ['hero'], 1 / 30, () => scale);
+  for (let i = 0; i < 30; i++) h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'zero motion freezes compact ambient work');
+  assert.equal(h.fade.hasAmbientWork(1 / 6), false, 'frozen probe reports no work');
+  scale = 1;
+  for (let i = 0; i < 5; i++) h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'sub-batch debt accrues without drawing');
+  scale = 0;
+  h.fade.runBakes(1 / 30);
+  scale = 1;
+  h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'freeze clears accrued debt without resume catch-up');
+  assert.equal(h.fade.hasAmbientWork(1 / 6), false, 'pure probe does not consume or add debt');
+  let drew = false;
+  for (let i = 0; i < 30; i++) {
+    h.fade.runBakes(1 / 30);
+    if (h.baked > 0) { drew = true; break; }
+  }
+  assert.ok(drew, 'ambient resumes from fresh debt after freeze');
 });
 
 test('preview resolves in four seconds; full rotation stays within ten and compact caps its 10s window', () => {
