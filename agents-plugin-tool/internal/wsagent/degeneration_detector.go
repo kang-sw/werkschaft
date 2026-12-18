@@ -111,7 +111,14 @@ func (d *degenerationDetector) checkByte(b byte) *degenerationTrip {
 	for p := 1; p <= maxPeriod; p++ {
 		if d.ring[(d.total-1-p)&degenerationWindowMask] == b {
 			d.repRun[p]++
-			if int(d.repRun[p]) >= (degenerationMinRepeats-1)*p {
+			minMatch := (degenerationMinRepeats - 1) * p
+			if p <= 4 && minMatch < degenerationShortRepeatMinMatch {
+				minMatch = degenerationShortRepeatMinMatch
+			}
+			if int(d.repRun[p]) >= minMatch {
+				if p > 4 && d.shortRepeatAlias(p) {
+					continue
+				}
 				return d.trip(degenerationSignalRepetition)
 			}
 		} else {
@@ -148,10 +155,24 @@ func (d *degenerationDetector) checkByte(b byte) *degenerationTrip {
 		}
 	}
 
-	if d.total >= degenerationNoProgressMax {
+	noProgressMax := d.noProgressMax
+	if noProgressMax == 0 {
+		noProgressMax = degenerationNoProgressMax
+	}
+	if d.total >= noProgressMax {
 		return d.trip(degenerationSignalNoProgress)
 	}
 	return nil
+}
+
+func (d *degenerationDetector) shortRepeatAlias(p int) bool {
+	candidateLength := int(d.repRun[p]) + p
+	for q := 1; q <= 4; q++ {
+		if int(d.repRun[q]) < degenerationShortRepeatMinMatch && int(d.repRun[q])+q >= candidateLength {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *degenerationDetector) hasSuffix(s string) bool {
