@@ -64,29 +64,29 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
     applyDefaultTimeouts(page.context());
     await page.setContent(html);
     const cdp = await page.context().newCDPSession(page);
-    let traceSink = null;
-    cdp.on('Tracing.dataCollected', e => { if (traceSink) traceSink.push(...e.value); });
 
     const neutral = () => page.mouse.move(640, 800);
 
-    async function withTrace(action) {
+    async function traceWith(targetPage, targetCdp, action) {
       const events = [];
-      traceSink = events;
-      await cdp.send('Tracing.start', {
-        categories: 'toplevel,devtools.timeline,blink,disabled-by-default-devtools.timeline.invalidationTracking',
-        transferMode: 'ReportEvents',
-      });
+      const onData = e => events.push(...e.value);
+      targetCdp.on('Tracing.dataCollected', onData);
       try {
+        await targetCdp.send('Tracing.start', {
+          categories: 'toplevel,devtools.timeline,blink,disabled-by-default-devtools.timeline.invalidationTracking',
+          transferMode: 'ReportEvents',
+        });
         await action();
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
-        await cdp.send('Tracing.end');
+        await targetPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const done = new Promise(resolve => targetCdp.once('Tracing.tracingComplete', resolve));
+        await targetCdp.send('Tracing.end');
         await done;
       } finally {
-        traceSink = null;
+        targetCdp.off('Tracing.dataCollected', onData);
       }
       return events;
     }
+    const withTrace = action => traceWith(page, cdp, action);
 
     function invalidationEvents(events) {
       return events.filter(e => e.name === 'StyleInvalidatorInvalidationTracking' && e.ph === 'I');
@@ -100,7 +100,14 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
         return (e.args?.data?.invalidationList || []).some(item => item.allDescendantsMightBeInvalid === true);
       });
     }
-    function assertNarrow(events, label) {
+    function assertNarrow(events, label, expectedPart) {
+      if (expectedPart) {
+        const observed = invalidationEvents(events)
+          .filter(e => selectorsOf(e).some(s => s.includes(expectedPart)));
+        assert.ok(observed.length > 0,
+          `${label}: expected recognizable StyleInvalidatorInvalidationTracking telemetry for ${expectedPart}; got ` +
+          JSON.stringify(invalidationEvents(events).map(e => e.args?.data)));
+      }
       for (const part of ['.atext >', '.drtail >']) {
         const broad = broadFor(events, part);
         assert.equal(broad.length, 0,
@@ -112,6 +119,35 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
         .filter(s => /\.(?:atext|drtail)\s*>\s*\*/.test(s));
       assert.equal(wildcard.length, 0,
         `${label}: wildcard right-hand child selectors must not remain: ${JSON.stringify(wildcard)}`);
+    }
+
+    // Positive instrumentation control: an isolated broad descendant hover rule
+    // must surface a recognizable allDescendantsMightBeInvalid payload through
+    // the same CDP trace and parser used by the production fixture.
+    const controlPage = await browser.newPage({ viewport: { width: 320, height: 240 } });
+    try {
+      applyDefaultTimeouts(controlPage.context());
+      await controlPage.setContent(`<!doctype html><html><head><style>
+        body { margin: 0; }
+        .control { width: 200px; height: 100px; background: #eee; }
+        .control:hover > * { color: rgb(1, 2, 3); }
+      </style></head><body>
+        <div class="control" id="control"><div class="control-child">control</div></div>
+      </body></html>`);
+      const controlCdp = await controlPage.context().newCDPSession(controlPage);
+      const controlTrace = await traceWith(controlPage, controlCdp, async () => {
+        await controlPage.locator('#control').hover();
+        await controlPage.waitForFunction(() => document.querySelector('#control').matches(':hover'));
+      });
+      const controlBroad = broadFor(controlTrace, '.control:hover >');
+      assert.ok(controlBroad.length > 0,
+        'invalidation tracking control must report allDescendantsMightBeInvalid telemetry; got ' +
+        JSON.stringify(invalidationEvents(controlTrace).map(e => e.args?.data)));
+      assert.ok(controlBroad.some(e => selectorsOf(e).some(s => s.includes('.control:hover > *'))),
+        'invalidation tracking control selector payload must be recognizable; got ' +
+        JSON.stringify(controlBroad.map(e => e.args?.data)));
+    } finally {
+      await controlPage.close();
     }
 
     // Unaffected message hover with nested native details must not schedule a
@@ -144,7 +180,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
         await page.locator(rowSel).hover();
         await waitHeldOpacity(rowSel, '1');
       });
-      assertNarrow(hoverTrace, `${rowSel} hover`);
+      assertNarrow(hoverTrace, `${rowSel} hover`, '.atext >');
 
       await neutral();
       await waitHeldOpacity(rowSel, '0.62');
@@ -153,7 +189,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
         await page.evaluate(sel => document.querySelector(sel + ' input').focus(), rowSel);
         await waitHeldOpacity(rowSel, '1');
       });
-      assertNarrow(focusTrace, `${rowSel} focus-within`);
+      assertNarrow(focusTrace, `${rowSel} focus-within`, '.atext >');
 
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       await neutral();
@@ -195,7 +231,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
       await page.locator('#row1').hover();
       await waitRailHidden();
     });
-    assertNarrow(railHoverTrace, 'rail hover');
+    assertNarrow(railHoverTrace, 'rail hover', '.drtail >');
 
     await neutral();
     await waitRailShown();
@@ -203,7 +239,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
       await page.locator('#row1 .drtail').focus();
       await waitRailHidden();
     });
-    assertNarrow(railFocusTrace, 'rail focus-within');
+    assertNarrow(railFocusTrace, 'rail focus-within', '.drtail >');
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     await neutral();
     await waitRailShown();
@@ -214,7 +250,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
         await page.evaluate(c => document.querySelector('#row1').classList.add(c), cls);
         await waitRailHidden();
       });
-      assertNarrow(trace, `rail ${cls}`);
+      assertNarrow(trace, `rail ${cls}`, '.drtail >');
       await page.evaluate(c => document.querySelector('#row1').classList.remove(c), cls);
       await waitRailShown();
     }
