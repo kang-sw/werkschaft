@@ -2997,6 +2997,7 @@
   "js.pill.noted": "noted",
   "js.pill.open": "open",
   "js.pill.unhold": "Release hold",
+  "js.pill.unread_arrivals": "new items {0}",
   "js.pill.up": "scroll to the nearest open item above",
   "js.pill.upanswered": "scroll to the nearest answered item above",
   "js.pill.upheld": "scroll to the nearest held item above",

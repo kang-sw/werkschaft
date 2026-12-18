@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3db3b58421c92502
 sage-review-completeness-reviewed: 3db3b58421c92502
+completed: 2026-12-18
 ---
 
 # Merge Bottom Unread-Arrival Pill into a Single Row and Replace Reused Copy
@@ -112,3 +113,13 @@ Implement Option A from the approved mockup: merge the unread-arrival control in
 Replace the whiteboard's use of `js.alerthist.unread_pill` with the dedicated `js.pill.unread_arrivals` i18n key added to all 11 `internal/wsi18n/tables/*.json` locale tables; the Korean label is `새 항목 {0}`, rendered as `↓ 새 항목 N`. Leave `js.alerthist.unread_pill` and its alarm-history usage untouched.
 
 Update existing tests referenced under Constraints and add targeted browser assertions for the unified capsule geometry, interactions, overview suppression/restoration, and reduced-motion presentation. Verify all 11 dedicated locale values and placeholders per (5873). Run the fast-verification boundary under Constraints, capture the result for side-by-side comparison with `ai-docs/assets/mockups/261218/whiteboard-unread-pill/index.html`, and record verification evidence plus the omitted full-browser-suite note in the Phase Result.
+
+### Result (bf944a023f) - 2026-12-18
+
+Merged the bottom unread-arrival control into the single 28px bottom `.oq-pill` per Option A: the integrated `.oq-unread` button (separate `.oq-unread-arr` arrow and `.oq-unread-label`), the `.oq-div` divider when below-fold questions coexist, and the existing question arrow/segments now share one row. Removed the floating `.wb-oq-bot > .oq-unread` sibling and the 34px stacking offset. `syncUnread()` keeps arrival visibility, divider visibility, and the question-arrow yield in sync; `show()` includes unread state in the capsule hide/shape keys. Added `js.pill.unread_arrivals` to all 11 locale tables with exactly one `{0}` placeholder (`새 항목 {0}` in ko, `new items {0}` in en, and semantically matched translations in de/es/fr/it/ja/pt-BR/ru/zh-Hans/zh-Hant); `js.alerthist.unread_pill` and alarm history remain intact.
+
+- Verification from `agents-plugin-tool/` exited 0: `go test ./internal/wsi18n -count=1`; `go test ./internal/frontendcontract -count=1` (including `TestJSTestwaitRatchet` and pill.js allowlist discipline); `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' -count=1`; `go test ./internal/wswhiteboard -run 'Pill' -count=1`; `node testdata/pill-layout.test.cjs`; `npm run --prefix frontend verify` (typecheck, node suites, source contract). All passed.
+- Targeted Chromium coverage passed with the durable Playwright environment: `go test -tags browser ./internal/wsdashboard -run '^TestBoardJSONAnchorBrowser$' -count=1` (16.13s) and `TestBoardHoldPillBrowser` (93.27s, all 9 viewport/theme/motion/document configs). The anchor test now asserts single-row 28px geometry with unread + below-fold open/held questions, separate arrow/label gap, 1x14 divider, no floating sibling, click-to-tail reset, question-segment jumps, `:root[data-overview]` suppression/restoration, and `prefers-reduced-motion: reduce` readability/zero motion.
+- Visual comparison: compared `board-bottom-capsule-pill.png` vs `mockup-option-a-pill.png` from Option A `ai-docs/assets/mockups/261218/whiteboard-unread-pill/index.html`: match (28px capsule, 22px segments, primary-tinted arrival wash, 4px arrow/label gap, 1x14 divider, amber open and muted held segments). Captures are in `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/cardiacboundlessdiametergoldmine/shots-261218/`.
+- Omitted: full unfiltered browser suites per project policy (documented verification boundary); targeted Playwright tests above cover the changed capsule. `pill-hold.test.cjs` has an unrelated pre-existing in-card find failure and was not used as a gate.
+- R1 clearance (2026-12-18): lead independent 4-lens uncapped `:large` full-branch review over `55908c66272bd0163dddc8d766e78a8876d5b2b8..441309053852eb53d39ee94f4b7f7574fb0610b4` cleared at `441309053852` with 0 Critical / 0 Important (Correctness/Fit/Performance clean), 2 non-blocking Test Minors T-01 and T-02, and baseline-only B-01 `pill-hold.test.cjs:974` confirmed pre-existing. Consolidated findings: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/874c71dd-01-findings.md`.

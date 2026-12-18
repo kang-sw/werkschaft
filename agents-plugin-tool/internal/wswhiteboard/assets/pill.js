@@ -590,6 +590,7 @@
       : k === "ans" ? wsT("js.pill.downanswered")
       : wsT("js.pill.downnoted");
   }
+  var unread = null, unreadLabel = null, unreadDivider = null, botArrow = null, botHasQuestions = false;
   function wrapper(edge) {
     // Edge modifiers must not share the page header's bare .top class.
     var modifier = edge === "top" ? "wb-oq-top" : "wb-oq-bot";
@@ -609,6 +610,30 @@
       } else arr.setAttribute("aria-hidden", "true");
       arr.textContent = edge === "top" ? "↑" : "↓";
       if (edge === "top") arr.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+      if (edge === "bot") {
+        var unreadBtn = d.createElement("button");
+        unreadBtn.type = "button";
+        unreadBtn.className = "oq-unread";
+        unreadBtn.title = wsT("js.convo.jump.bottom");
+        unreadBtn.hidden = true;
+        var uarr = d.createElement("span");
+        uarr.className = "oq-unread-arr";
+        uarr.setAttribute("aria-hidden", "true");
+        uarr.textContent = "↓";
+        unreadLabel = d.createElement("span");
+        unreadLabel.className = "oq-unread-label";
+        unreadBtn.appendChild(uarr);
+        unreadBtn.appendChild(unreadLabel);
+        unreadBtn.onclick = function () { if (st.tail) st.tail(); };
+        p.appendChild(unreadBtn);
+        unreadDivider = d.createElement("span");
+        unreadDivider.className = "oq-div";
+        unreadDivider.hidden = true;
+        unreadDivider.setAttribute("aria-hidden", "true");
+        p.appendChild(unreadDivider);
+        unread = unreadBtn;
+        botArrow = arr;
+      }
       p.appendChild(arr);
       if (edge === "top") {
         var updates = d.createElement("button");
@@ -650,23 +675,29 @@
   var pills = { top: wraps.top.firstChild, bot: wraps.bot.firstChild };
   var target = { top: {}, bot: {} };
 
-  // Independent of the pending-update and question controls. The viewport
-  // publishes a scalar, so a count change never needs a visibility pass.
-  var unread = null;
-  st.showUnread = function () {
-    if (!unread && !st.unread) return;
-    if (!unread) {
-      unread = d.createElement("button");
-      unread.type = "button";
-      unread.className = "oq-unread";
-      unread.title = wsT("js.convo.jump.bottom");
-      unread.onclick = function () { if (st.tail) st.tail(); };
-      wraps.bot.appendChild(unread);
+  // The new-arrival segment shares the bottom capsule with the question
+  // segments. The viewport publishes a scalar, so a count change updates the
+  // segment and capsule visibility without reading layout, then schedules one
+  // redraw so the capsule width and segment counts reconcile together.
+  function syncUnread() {
+    if (!unread) return;
+    var on = st.unread > 0;
+    if (unread.hidden !== !on) unread.hidden = !on;
+    if (on) {
+      var label = wsT("js.pill.unread_arrivals", st.unread);
+      if (unreadLabel.textContent !== label) unreadLabel.textContent = label;
+      var aria = label + " · " + unread.title;
+      if (unread.getAttribute("aria-label") !== aria) unread.setAttribute("aria-label", aria);
     }
-    unread.hidden = !st.unread;
-    var label = wsT("js.alerthist.unread_pill", st.unread);
-    unread.textContent = "↓ " + label;
-    unread.setAttribute("aria-label", label + " · " + unread.title);
+    var separated = on && botHasQuestions;
+    if (unreadDivider.hidden !== !separated) unreadDivider.hidden = !separated;
+    if (botArrow && botArrow.hidden !== on) botArrow.hidden = on;
+  }
+  st.showUnread = function () {
+    syncUnread();
+    var hide = !botHasQuestions && !(st.unread > 0);
+    if (pills.bot.hidden !== hide) pills.bot.hidden = hide;
+    redrawSoon();
   };
   st.showUnread();
   function clearUnread() {
@@ -706,9 +737,11 @@
   function atTop() { return (root ? root.scrollTop : window.scrollY) <= 4; }
   function show(edge, list, width, home, goal) {
     var p = pills[edge], pending = edge === "top" && st.pending > 0;
+    if (edge === "bot") botHasQuestions = list.length > 0;
+    var unreadOn = edge === "bot" && st.unread > 0;
     // The top capsule has nothing to offer at the very top with no board
     // update pending (no item above either); a latched change keeps it.
-    var hide = edge === "top" ? !pending && !list.length && home : !list.length;
+    var hide = edge === "top" ? !pending && !list.length && home : !list.length && !unreadOn;
     var label = pending ? wsT("js.board.hold.pill") + " " + st.pending : "";
     var groups = { open: [], held: [], ans: [], nt: [] };
     list.forEach(function (el) {
@@ -722,7 +755,7 @@
     });
     target[edge] = {};
     KINDS.forEach(function (k) { var g = groups[k]; if (g.length) target[edge][k] = edge === "top" ? g[g.length - 1] : g[0]; });
-    var shape = [hide, label, groups.open.length, groups.held.length, groups.ans.length, groups.nt.length].join("|");
+    var shape = [hide, label, edge === "bot" && st.unread > 0 ? st.unread : 0, groups.open.length, groups.held.length, groups.ans.length, groups.nt.length].join("|");
     if (shape === p.wbShape) {
       // The invisible copy supplies the new intrinsic width while the real
       // capsule still presents its old width. Both were read before writes.
@@ -744,6 +777,7 @@
       return;
     }
     if (p.hidden !== hide) p.hidden = hide;
+    if (edge === "bot") syncUnread();
     p.classList.toggle("board-updated", !!pending);
     if (edge === "top") {
       var updates = p.querySelector(".oq-updates");

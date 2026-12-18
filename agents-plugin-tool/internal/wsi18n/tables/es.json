@@ -2997,6 +2997,7 @@
   "js.pill.noted": "con nota",
   "js.pill.open": "abiertos",
   "js.pill.unhold": "Quitar de espera",
+  "js.pill.unread_arrivals": "nuevos elementos {0}",
   "js.pill.up": "desplazarse al elemento abierto más cercano hacia arriba",
   "js.pill.upanswered": "desplazarse al elemento respondido más cercano hacia arriba",
   "js.pill.upheld": "desplazarse al elemento en espera más cercano arriba",
