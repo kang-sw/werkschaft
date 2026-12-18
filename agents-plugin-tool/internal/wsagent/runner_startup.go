@@ -356,7 +356,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// it there, before the scan below replays the holder's records.
 		// A turn the last daemon's exit cut off settles there too.
 		binding := target.binding
-		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
+		c := r.startConvWith(target.rec, nil, false, nil, &binding)
+		r.bindStartupMigrationSource(target.rec.ReplyID, c)
+		startup = append(startup, c)
 		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
@@ -365,6 +367,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	for _, send := range deadNotices {
 		send()
 	}
+	r.startStartupMigrationJobs()
 	close(startupLoaded)
 	for _, c := range startup {
 		c.do(func() {

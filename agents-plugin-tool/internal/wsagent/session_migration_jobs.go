@@ -39,6 +39,7 @@ type sessionMigrationJob struct {
 	targetKey        string
 	preallocatedKey  string
 	forcedMechanical bool
+	rehydrated       bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -318,6 +319,24 @@ func (r *Runner) wakeMigrationViews() {
 	}
 }
 
+// markMigrationRowTerminalView moves a persisted job row out of the loaded
+// active overlay and into the bounded recent terminal overlay. It is used by
+// startup recovery, which settles rows without constructing a live job.
+func (r *Runner) markMigrationRowTerminalView(row wsmeta.SessionMigrationJob, phase string, fallback bool) {
+	v := migrationViewFromRow(row)
+	v.Status = phase
+	if fallback {
+		v.Fallback = true
+	}
+	r.migrationJobsMu.Lock()
+	if r.migrationLoadedActive != nil {
+		delete(r.migrationLoadedActive, row.JobID)
+	}
+	r.addRecentLocked(v)
+	r.migrationJobsMu.Unlock()
+	r.wakeMigrationViews()
+}
+
 func (r *Runner) recordJobView(job *sessionMigrationJob, terminal bool) {
 	v := job.view()
 	r.migrationJobsMu.Lock()
@@ -463,6 +482,11 @@ func (r *Runner) releaseJobSourceOwned(job *sessionMigrationJob, releaseHold boo
 	if r.migrationReservationOwners[id] != job {
 		r.mu.Unlock()
 		return false
+	}
+	if c == nil && releaseHold {
+		// Startup may cancel the job between actor construction and source
+		// binding; the reservation owner still proves the hold belongs to it.
+		c = r.convs[id]
 	}
 	if c != nil && releaseHold {
 		c.releaseMigrationHold()
@@ -1131,6 +1155,16 @@ func (r *Runner) runSessionMigrationJob(job *sessionMigrationJob) {
 		r.failSessionMigrationJob(job, errors.New("migration job snapshot is missing"), true)
 		return
 	}
+	if err := r.migrationJobSourceLifecycle(srcConv); err != nil {
+		if job.isCanceled() {
+			return
+		}
+		if r.stopping.Load() || job.ctx.Err() != nil {
+			return
+		}
+		r.failSessionMigrationJob(job, err, true)
+		return
+	}
 	checkpoint, fallback, err := r.foldMigration(job.ctx, frozen, forced)
 	job.releaseSnapshot()
 	if err != nil {
@@ -1239,19 +1273,18 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 		return nil, true, nil
 	}
 	failRow := func(err error) (*sessionMigrationJob, bool, error) {
-		_, _ = r.meta.TransitionSessionMigrationJob(ctx, row.JobID, row.Phase, wsmeta.SessionMigrationPhaseFailed, false)
+		if changed, terr := r.meta.TransitionSessionMigrationJob(ctx, row.JobID, row.Phase, wsmeta.SessionMigrationPhaseFailed, false); terr == nil && changed {
+			r.markMigrationRowTerminalView(row, wsmeta.SessionMigrationPhaseFailed, false)
+		}
 		return nil, true, err
 	}
 	if row.Phase != wsmeta.SessionMigrationPhasePreparing && row.Phase != wsmeta.SessionMigrationPhaseSummarizing {
 		return failRow(fmt.Errorf("unsupported session migration job phase %q", row.Phase))
 	}
+	if err := validateSessionMigrationJobIdentity(row, true); err != nil {
+		return failRow(err)
+	}
 	mode := wsdashboard.SessionMigrationMode(row.Mode)
-	if mode != wsdashboard.MigrationClone && mode != wsdashboard.MigrationMove {
-		return failRow(fmt.Errorf("unsupported session migration job mode %q", row.Mode))
-	}
-	if row.SourceReplyID == "" || row.TargetReplyID == "" || row.SourceReplyID == row.TargetReplyID {
-		return failRow(errors.New("session migration job recovery identity is invalid"))
-	}
 	frozen, err := decodeMigrationSnapshot(row.Snapshot)
 	if err != nil {
 		return failRow(err)
@@ -1294,6 +1327,7 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 	job.continuity = continuity
 	job.snapshot = frozen
 	job.forcedMechanical = row.RestartResumeCount >= migrationRestartResumeMaxAttempts
+	job.rehydrated = true
 	if r.opts.LeadKeys != nil {
 		if canonical, err := r.opts.LeadKeys.LeadRoot(row.TargetRoot); err == nil {
 			job.canonicalRoot = canonical
@@ -1337,9 +1371,9 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 	if src == nil {
 		src = sourceConv
 	}
-	if mode == wsdashboard.MigrationMove && src == nil {
-		return cleanup(errors.New("source conversation unavailable during migration recovery"))
-	}
+	// Startup rehydrates before source conversations exist: the reservation is
+	// installed here and startStartupMigrationJobs binds the actor (and Move
+	// hold) once the source has started.
 	job.sourceConv = src
 	if src != nil {
 		job.turnSnap = src.migrationTurnSnapNow()
@@ -1383,7 +1417,7 @@ func (r *Runner) ResumeSessionMigrationJobWithSnapshot(ctx context.Context, job 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if maxAttempts <= 0 {
+	if maxAttempts <= 0 || maxAttempts > migrationRestartResumeMaxAttempts {
 		maxAttempts = migrationRestartResumeMaxAttempts
 	}
 	job.opMu.Lock()
