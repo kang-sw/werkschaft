@@ -353,7 +353,7 @@
           : disabled ? tr("js.settings.tier_routing.disabled.option", bundleOptionText(b)) : bundleOptionText(b);
         const o = el("option", "", label);
         o.value = b.pointer;
-        if (disabled) o.dataset.tierDisabled = disabledTarget(disabled) || disabled;
+        if (disabled) { o.disabled = true; o.dataset.tierDisabled = disabledTarget(disabled) || disabled; }
         select.append(o);
       }
       select.value = b.pointer;

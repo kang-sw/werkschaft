@@ -195,7 +195,7 @@
       .forEach(function (h) {
         const disabled = harnessDisabled(h);
         const opt = option("harness:" + h, disabled ? disabledOptionLabel(h) : h === RETIRED ? retiredLabel() : dispHarness(h));
-        if (disabled) opt.dataset.tierDisabled = disabledTarget(h) || h;
+        if (disabled) { opt.disabled = true; opt.dataset.tierDisabled = disabledTarget(h) || h; }
         harnesses.append(opt);
       });
     if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
