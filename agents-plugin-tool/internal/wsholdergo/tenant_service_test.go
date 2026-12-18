@@ -12,6 +12,7 @@ import (
 func TestTenantCoreAndVirtualChildOperations(t *testing.T) {
 	f := newTenantTestFixture(t)
 	ctx := testContext(t)
+	log := collect(t, f.c)
 	if f.c.Endpoint().ProtocolVersion != 1 || !f.c.Supports(FeatureMultiTenantShards) {
 		t.Fatal("Core did not advertise v1 tenants")
 	}
@@ -63,9 +64,20 @@ func TestTenantCoreAndVirtualChildOperations(t *testing.T) {
 		if fence.Status.ChildID != item.id || fence.AttachmentEpoch < 2 {
 			t.Fatalf("attach fence=%+v", fence)
 		}
-		if _, err := f.c.Replay(ctx, item.id, fence.AttachmentEpoch, 1); err != nil {
+		// Finish the attach replay before clearing its events; the replay below
+		// must independently deliver non-empty output for this exact owner.
+		tenantReplayEvents(t, log, item.id, fence.AttachmentEpoch, fence.NextSeq, payload)
+		log.mu.Lock()
+		log.events[item.id] = nil
+		log.mu.Unlock()
+		replayed, err := f.c.Replay(ctx, item.id, fence.AttachmentEpoch, 1)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if replayed.Status.ChildID != item.id || replayed.AttachmentEpoch != fence.AttachmentEpoch {
+			t.Fatalf("replay ownership=%+v", replayed)
+		}
+		tenantReplayEvents(t, log, item.id, replayed.AttachmentEpoch, replayed.NextSeq, payload)
 		if n, err := f.c.Stdin(ctx, item.id, fence.AttachmentEpoch, []byte("input"), true); err != nil || n != 5 {
 			t.Fatalf("input=%d %v", n, err)
 		}
@@ -119,5 +131,37 @@ func TestTenantFactoryMappingAndNeutralDirectory(t *testing.T) {
 		if dir != f.s.opts.ShardNeutralDir || f.factory.writers[i] != f.s.opts.ShardDiagnostics {
 			t.Fatalf("factory context[%d]=%q", i, dir)
 		}
+	}
+}
+
+func tenantReplayEvents(t *testing.T, log *eventLog, id string, epoch, next uint64, expected []byte) {
+	t.Helper()
+	var events []Event
+	wstestutil.Wait(t, "replay_done for selected child and epoch", func() (bool, string) {
+		events = log.snapshot(id)
+		for _, e := range events {
+			if e.Op == "replay_done" && e.AttachmentEpoch == epoch && e.FromSeq == next && e.ToSeq == next {
+				return true, fmt.Sprint(events)
+			}
+		}
+		return false, fmt.Sprint(events)
+	})
+	var output []byte
+	for _, e := range events {
+		if e.AttachmentEpoch != epoch {
+			continue
+		}
+		if e.ChildID != id {
+			t.Fatalf("foreign replay child: %+v", e)
+		}
+		if e.Op == "replay_done" {
+			break
+		}
+		if e.Op == "output" {
+			output = append(output, e.Data...)
+		}
+	}
+	if len(expected) == 0 || !bytes.Equal(output, expected) {
+		t.Fatalf("child %s replay=%q want=%q", id, output, expected)
 	}
 }
