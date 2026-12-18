@@ -23,6 +23,23 @@
     list: [], fetched: false, lan: false, gen: 0, tick: 0,
     toast: null, toastTimer: 0, queue: null, modal: null
   };
+  function hireDisabledHarness(k) {
+    if (typeof wsDisabledHarness === "function" && wsDisabledHarness(k)) return true;
+    var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+    var key = String(k == null ? "" : k).trim().toLowerCase();
+    if (key === "pi") key = "werk";
+    return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+  }
+  function hireAccountChanged(event) {
+    var detail = event && event.detail;
+    if (detail && Array.isArray(detail.disabled_harnesses) && typeof wsSetDisabledHarnesses === "function") wsSetDisabledHarnesses(detail.disabled_harnesses);
+    var M = hire.modal;
+    if (!M || M.busy) return;
+    hireModalDraw();
+    var redraw = function () { if (hire.modal === M) hireModalDraw(); };
+    if (typeof leadChoices === "function") leadChoices(redraw, redraw, function () { return hire.modal === M; });
+  }
+  if (HIRE_MODEL && typeof doc !== "undefined" && doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", hireAccountChanged);
   function hireRail() { return doc.getElementById("rail"); }
   function hireRow(rid) {
     var rail = hireRail();
@@ -266,6 +283,12 @@
     try { saved = JSON.parse(localStorage.getItem("ws.dashboard.newSession")) || {}; } catch (_) { saved = {}; }
     if (!saved || typeof saved !== "object") saved = {};
     var harness = k || (typeof saved.harness === "string" && saved.harness) || "claude";
+    if (!k && hireDisabledHarness(harness)) {
+      var hs = typeof leadHarnesses === "function" ? leadHarnesses() : [];
+      var enabled = null;
+      for (var i = 0; i < hs.length; i++) if (hs[i] && hs[i].harness && !hireDisabledHarness(hs[i].harness)) { enabled = hs[i].harness; break; }
+      harness = enabled || (hireDisabledHarness("claude") ? "" : "claude");
+    }
     var by = saved.harnesses && typeof saved.harnesses === "object" ? saved.harnesses[harness] : null;
     if (!by || typeof by !== "object") by = {};
     return {
@@ -281,7 +304,7 @@
   }
   function hireOff(k) {
     var h = supHarness(k);
-    return !!h && (h.lead === true ? h.available !== true : h.available === false);
+    return hireDisabledHarness(k) || (!!h && (h.lead === true ? h.available !== true : h.available === false));
   }
   function hireModalBuild() {
     var M = { id: "", index: 0, p: null, form: null, drafts: Object.create(null), touched: false, busy: false, err: "", segSig: "", seg: Object.create(null), opener: null };
@@ -388,6 +411,7 @@
       doc.body.appendChild(M.el);
       M.opener = opener || doc.activeElement || null;
       var redraw = function () { if (hire.modal === M) hireModalDraw(); };
+      if (typeof wsAdoptChoicesDisabled === "function" && supChoices && !supChoices.wsStale) wsAdoptChoicesDisabled(supChoices);
       leadChoices(redraw, redraw, function () { return hire.modal === M; });
     } else hireDraftSave();
     M.id = id;
@@ -472,11 +496,11 @@
   function hireRowsSet() {
     var M = hire.modal, f = M.form;
     M.rows.set(f.harness, { model: leadModelKey(f.model, f.provider), effort: f.effort, mode: f.permission_mode, provider: f.provider });
-    M.rows.disable(M.busy);
+    M.rows.disable(M.busy || hireDisabledHarness(f.harness));
   }
   function hirePickHarness(k) {
     var M = hire.modal;
-    if (!M.p || M.busy || k === M.form.harness) return;
+    if (!M.p || M.busy || k === M.form.harness || hireDisabledHarness(k)) return;
     M.touched = true;
     M.form = hirePrefill(M.p, k, M.label.value);
     hireModalDraw();
@@ -611,7 +635,7 @@
   }
   function hireApprove() {
     var M = hire.modal;
-    if (!M || !M.p || !hireLabelValid(M.label)) return;
+    if (!M || !M.p || hireOff(M.form && M.form.harness) || !hireLabelValid(M.label)) return;
     var body = HIRE_MODEL.launchBody(hireFormRead());
     hireSend("approve", body, function (v) { toast(wsT("js.hire.created", body.label || (v && v.label) || (v && v.session) || "")); });
   }

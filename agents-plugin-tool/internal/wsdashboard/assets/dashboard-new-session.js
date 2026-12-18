@@ -15,6 +15,9 @@
   var LEAD_DANGER_MODE = { bypassPermissions: 1, "danger-full-access": 1 };
   // The label route's limit (maxLabelRunes in label_route.go).
   var LEAD_LABEL_MAX = 64;
+  function leadHarnessDisabled(k) {
+    return typeof wsDisabledHarness === "function" && wsDisabledHarness(k);
+  }
   // leadLabelClean is the label the field holds as the route reads it: control
   // characters become spaces, the ends are trimmed, and at most LEAD_LABEL_MAX
   // characters stay.
@@ -118,7 +121,8 @@
     hwarn.hidden = true;
     var hbtn = Object.create(null), harnessSig = "";
     function harnessButtons(keep) {
-      var hs = leadHarnesses(), sig = hs.map(function (h) { return h.harness; }).join("\n");
+      var hs = leadHarnesses().filter(function (h) { return h && h.harness && !leadHarnessDisabled(h.harness); });
+      var sig = hs.map(function (h) { return h.harness; }).join("\n");
       if (harnessSig !== sig) {
         harnessSig = sig;
         seg.textContent = "";
@@ -132,7 +136,8 @@
         });
       }
       if (!keep && (!hbtn[P.harness] || off(P.harness))) {
-        P.harness = hs.filter(function (h) { return !off(h.harness); }).map(function (h) { return h.harness; })[0] || hs[0].harness;
+        P.harness = hs.filter(function (h) { return !off(h.harness); }).map(function (h) { return h.harness; })[0] ||
+          (hs.filter(function (h) { return !leadHarnessDisabled(h.harness); }).map(function (h) { return h.harness; })[0] || "");
       }
     }
 
@@ -159,6 +164,7 @@
     var modelPicker = window.WsModelPicker?.attach(modelInput, {
       label: wsT("js.sup.model"), tr: wsT, anchor: modelAnchor, toggle: modelToggle,
       choices: function () {
+        if (leadHarnessDisabled(P.harness)) return [];
         var items = leadModelChoices(P.harness, "", true);
         if (P.harness !== "werk" && items.length) items.unshift({ harness: P.harness, id: "", isDefault: true });
         return items;
@@ -310,10 +316,10 @@
     }
     function setErr(text) { err.textContent = text || ""; err.hidden = !text; }
     function tierUsable(t) {
-      return !!t.harness && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
+      return !!t.harness && !leadHarnessDisabled(t.harness) && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
     }
     function applyTier(t) {
-      if (P.busy || P.loading) return;
+      if (P.busy || P.loading || leadHarnessDisabled(t.harness)) return;
       var mode = freeMode();
       if (t.harness !== P.harness) {
         picks[P.harness] = currentPick();
@@ -340,7 +346,7 @@
     }
     function off(k) {
       var h = supHarness(k);
-      return !hbtn[k] || (!!h && (h.lead === true ? h.available !== true : h.available === false));
+      return leadHarnessDisabled(k) || !hbtn[k] || (!!h && (h.lead === true ? h.available !== true : h.available === false));
     }
     function dropped() {
       var levels = permWithAuto(P.harness, permLevels(P.harness));
@@ -509,7 +515,7 @@
       railPopPlace();
     }
     function setHarness(k) {
-      if (P.harness === k) return;
+      if (P.harness === k || leadHarnessDisabled(k)) return;
       tierPick.manual();
       picks[P.harness] = currentPick();
       P.harness = k;
@@ -642,6 +648,7 @@
       return snap;
     }
     function launch(snap) {
+      if (leadHarnessDisabled(snap.harness)) return;
       notifAsk();
       var gen = P.gen, chosenHarness = snap.harness, chosen = snap.chosen, form = snap.form, level = form.level, wbOnly = !!snap.wbOnly;
       if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
@@ -699,6 +706,14 @@
       });
     }
     function post(gen, chosenHarness, chosen, route, form, label, wbOnly) {
+      if (leadHarnessDisabled(chosenHarness)) {
+        P.busy = false;
+        P.statusText = "";
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var perm = !!form.level;
       var body = WsRail.leadBody(P.root, form);
       // Auto rides on the workdir-write level as its approval strategy.
@@ -806,6 +821,7 @@
       if (branch) { loc.appendChild(gIcon("branch")); loc.appendChild(mk("b", null, branch)); }
       loc.appendChild(mk("code", null, key)).title = key;
       setErr("");
+      if (typeof wsAdoptChoicesDisabled === "function" && supChoices && !supChoices.wsStale) wsAdoptChoicesDisabled(supChoices);
       tierPick.reset();
       harnessButtons();
       setValues(P.harness, { model: "", effort: "", mode: "" });
