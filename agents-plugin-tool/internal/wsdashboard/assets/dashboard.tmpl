@@ -211,6 +211,7 @@ window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .SysOpen .Assets.RailSessionMigrateFile}}<script type="module" src="/s/{{.Assets.RailSessionMigrateFile}}"></script>{{end}}
 {{with .Assets.RailHistoryFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
+{{with .Assets.RailVirtualGroupsFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{with .Assets.ClaudeImportPickerFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 </body></html>
 {{end}}

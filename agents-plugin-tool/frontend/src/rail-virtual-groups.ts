@@ -49,6 +49,7 @@ interface ToastApi {
 
 declare global {
   interface Window {
+    wsTn?: (key: string, n: number, ...args: unknown[]) => string;
     WsToast?: ToastApi;
     WsHoldConfirm?: HoldConfirmApi;
     WsRailVirtual?: {
@@ -288,7 +289,7 @@ function syncChildren(vrow: HTMLElement, phys: HTMLElement): void {
   }
   const button = vrow.querySelector<HTMLButtonElement>("[data-vkids-toggle]");
   if (button) {
-    button.setAttribute("title", t("rail.kids", `${kids.length}`).replace("{0}", String(kids.length)));
+    button.setAttribute("title", window.wsTn ? window.wsTn("js.rail.virtual.kids", kids.length) : String(kids.length));
     button.setAttribute("aria-label", button.getAttribute("title") || "");
     button.setAttribute("aria-expanded", String(!vrow.classList.contains("kcol")));
   }
@@ -331,7 +332,7 @@ function syncVirtualRows(p: HTMLElement): void {
     }
     const hold = vrow.querySelector<HTMLButtonElement>(".holdbtn[data-vreturn]");
     if (hold) {
-      const title = hold.getAttribute("title") || t("rail.virtual.return");
+      const title = hold.getAttribute("title") || t("js.rail.virtual.return");
       hold.setAttribute("aria-label", title);
     }
     const folder = vrow.querySelector<HTMLElement>(".vorg-folder");
@@ -362,7 +363,7 @@ function syncVirtualRows(p: HTMLElement): void {
     if (count === 0 && !empty) {
       const note = document.createElement("div");
       note.className = "vg-empty";
-      note.textContent = t("rail.virtual.empty");
+      note.textContent = t("js.rail.virtual.empty");
       body.appendChild(note);
     } else if (count > 0 && empty) {
       empty.remove();
@@ -390,7 +391,7 @@ function syncPhysicalEmpty(p: HTMLElement): void {
       if (allAssigned && !note) {
         note = document.createElement("div");
         note.className = "ws-note";
-        note.textContent = t("rail.virtual.assigned_placeholder");
+        note.textContent = t("js.rail.virtual.assigned_placeholder");
         wsbody.insertBefore(note, wsbody.firstChild);
       } else if (!allAssigned && note) {
         note.remove();
@@ -543,7 +544,7 @@ function deleteGroup(p: HTMLElement, id: string): void {
   if (count > 0) {
     if (typeof window.wsConfirm === "function") {
       window.wsConfirm(t("js.rail.virtual.delete_confirm"), {
-        accept: t("rail.virtual.delete"),
+        accept: t("js.rail.virtual.delete"),
         cancel: t("js.rail.virtual.cancel"),
         tone: "danger",
       }).then((ok) => {
@@ -806,7 +807,7 @@ function menuItems(row: Element): RailVirtualMenuEntry[] {
   }
   if (current) {
     items.push({
-      label: t("rail.virtual.return"),
+      label: t("js.rail.virtual.return"),
       run: () => {
         posting++;
         postOp({ op: "unassign", rid }).then(({ status, reply }) => {
