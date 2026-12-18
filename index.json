@@ -427,7 +427,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-18T01:48:42Z",
         "impl": {
           "branch": "impl/develop/blitz-lens-mumps"
@@ -461,19 +461,6 @@
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
-    },
-    "261217-feat-werkschaft-harness-disable-toggle": {
-      "registered_at": "2026-12-17T03:09:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T20:40:27Z",
-        "impl": {
-          "branch": "impl/develop/bunny-oops-mango"
-        }
-      }
     },
     "261218-bug-companion-sky-bake-stall-and-overlay-yield": {
       "registered_at": "2026-12-18T04:37:00Z",
