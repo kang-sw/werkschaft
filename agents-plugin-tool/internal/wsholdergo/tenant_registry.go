@@ -2,11 +2,13 @@ package wsholdergo
 
 import (
 	"bytes"
+	"container/list"
 	"encoding/json"
 	"errors"
 	"io"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -23,6 +25,7 @@ type tenantSlotKey struct {
 
 type tenantBoot struct {
 	maxSequence uint64
+	spent       [tenantReplayWindow / 64]uint64
 	floors      map[tenantSlotKey]uint64
 }
 
@@ -34,7 +37,7 @@ type tenantBucketKey struct {
 type tenantBucket struct {
 	key     tenantBucketKey
 	entries []*tenantEntry
-	used    uint64
+	lru     *list.Element
 }
 
 type tenantEntry struct {
@@ -72,7 +75,7 @@ func validateShardLaunchSession(raw json.RawMessage) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, bad("session is required")
 	}
-	if len(raw) > 16<<10 {
+	if len(raw) > maxTenantSessionBytes {
 		return nil, bad("session exceeds 16 KiB")
 	}
 	trimmed := bytes.TrimSpace(raw)
@@ -96,7 +99,7 @@ func validateShardLaunchSession(raw json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, bad("session must be JSON")
 	}
-	if len(normalized) > 16<<10 {
+	if len(normalized) > maxTenantSessionBytes {
 		return nil, bad("session exceeds 16 KiB")
 	}
 	return normalized, nil
@@ -138,7 +141,7 @@ func (s *Service) buildTenantCandidate(o ShardLaunchOptions, id string) (*Servic
 		if starter != nil {
 			_ = starter.CloseHost()
 		}
-		return nil, nil, refusal("adapter", "shard adapter factory failed: "+err.Error())
+		return nil, nil, refusal("adapter", "shard adapter factory failed")
 	}
 	if starter == nil {
 		return nil, nil, refusal("adapter", "shard adapter factory returned no starter")
@@ -172,24 +175,17 @@ func (s *Service) watchTenantDoneLocked(entry *tenantEntry) {
 }
 
 func (s *Service) touchTenantBucketLocked(b *tenantBucket) {
-	if b == nil {
-		return
+	if b != nil {
+		s.tenantLRU.MoveToBack(b.lru)
 	}
-	s.tenantUse++
-	b.used = s.tenantUse
 }
 
 func (s *Service) unlinkTenantBucketLocked(b *tenantBucket) {
-	if b == nil {
-		return
-	}
-	if s.tenantBuckets[b.key] == b {
+	if b != nil && s.tenantBuckets[b.key] == b {
 		delete(s.tenantBuckets, b.key)
+		s.tenantLRU.Remove(b.lru)
+		b.lru = nil
 	}
-}
-
-func tenantEntryEligible(e *tenantEntry) bool {
-	return e != nil && e.service != nil && e.service.state == "accepting"
 }
 
 func (s *Service) pruneTenantBucketLocked(b *tenantBucket) {
@@ -198,7 +194,7 @@ func (s *Service) pruneTenantBucketLocked(b *tenantBucket) {
 	}
 	kept := b.entries[:0]
 	for _, e := range b.entries {
-		if tenantEntryEligible(e) {
+		if e != nil && e.service != nil && e.service.state == "accepting" {
 			kept = append(kept, e)
 			continue
 		}
@@ -237,31 +233,19 @@ func (s *Service) removeTenantFromBucketLocked(e *tenantEntry) {
 	}
 }
 
+// Evict only one indexed bucket (at most eight tenants). Detached residents
+// remain charged to tenantPins until their services and cleanup have finished.
 func (s *Service) evictTenantBucketIfNeededLocked() {
-	for len(s.tenantBuckets) >= maxShardBuckets {
-		var victim *tenantBucket
-		for _, b := range s.tenantBuckets {
-			if victim == nil || b.used < victim.used {
-				victim = b
-			}
-		}
-		if victim == nil {
-			return
-		}
-		delete(s.tenantBuckets, victim.key)
-		for _, e := range victim.entries {
-			if e == nil {
-				continue
-			}
-			if e.bucket == victim {
-				e.bucket = nil
-			}
-			if e.service != nil && e.service.state == "accepting" {
-				e.service.enterDrainLocked()
-			}
-		}
-		victim.entries = nil
+	if len(s.tenantBuckets) < maxShardBuckets {
+		return
 	}
+	victim := s.tenantLRU.Front().Value.(*tenantBucket)
+	s.unlinkTenantBucketLocked(victim)
+	for _, e := range victim.entries {
+		e.bucket = nil
+		e.service.enterDrainLocked()
+	}
+	victim.entries = nil
 }
 
 func (s *Service) addTenantToBucketLocked(e *tenantEntry) {
@@ -271,6 +255,7 @@ func (s *Service) addTenantToBucketLocked(e *tenantEntry) {
 	if b == nil {
 		s.evictTenantBucketIfNeededLocked()
 		b = &tenantBucket{key: bk}
+		b.lru = s.tenantLRU.PushBack(b)
 		s.tenantBuckets[bk] = b
 	}
 	b.entries = append(b.entries, e)
@@ -299,39 +284,26 @@ func reserveTenantChildLocked(t *Service, o ShardLaunchOptions) (string, error) 
 		return "", err
 	}
 	c := t.children[id]
-	if c == nil {
-		return "", refusal("draining", "reserved child is unavailable")
+	c.shardLaunch = &shardReservation{
+		ringBytes: o.RingBytes,
+		ringSkip:  strings.Clone(o.RingSkip),
+		ringPulse: strings.Clone(o.RingPulse),
 	}
-	o.Session = append(json.RawMessage(nil), o.Session...)
-	c.shardLaunch = &o
-	c.session = o.Session
+	c.session = append(json.RawMessage(nil), o.Session...)
 	c.ring.limit = int64(o.RingBytes)
-	c.pulse = o.RingPulse
+	c.pulse = c.shardLaunch.ringPulse
 	return id, nil
 }
 
-func tenantReservationRetryable(err error) bool {
-	var e *Error
-	if !errors.As(err, &e) || !e.PreAdmission || e.Uncertain {
-		return false
-	}
-	return e.Code == "capacity" || e.Code == "draining"
-}
-
-func isTenantDrainingError(err error) bool {
-	var e *Error
-	return errors.As(err, &e) && e.Code == "draining"
-}
-
-func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardLaunchOptions) (string, *tenantEntry, bool, error) {
+func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardLaunchOptions) (string, bool, error) {
 	bk := tenantBucketKey{boot: boot, key: key}
 	b := s.tenantBuckets[bk]
 	if b == nil {
-		return "", nil, false, nil
+		return "", false, nil
 	}
 	s.pruneTenantBucketLocked(b)
 	if s.tenantBuckets[bk] != b {
-		return "", nil, false, nil
+		return "", false, nil
 	}
 	for i := len(b.entries) - 1; i >= 0; i-- {
 		if i >= len(b.entries) {
@@ -341,19 +313,21 @@ func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardL
 		id, err := reserveTenantChildLocked(e.service, o)
 		if err == nil {
 			s.touchTenantEntryLocked(e)
-			return id, e, true, nil
+			return id, true, nil
 		}
-		if !tenantReservationRetryable(err) {
-			return "", nil, true, err
+		var failure *Error
+		if !errors.As(err, &failure) || !failure.PreAdmission || failure.Uncertain ||
+			(failure.Code != "capacity" && failure.Code != "draining") {
+			return "", true, err
 		}
-		if isTenantDrainingError(err) {
+		if failure.Code == "draining" {
 			s.removeTenantFromBucketLocked(e)
 		}
 	}
 	if len(b.entries) >= maxShardsPerKey {
-		return "", nil, true, refusal("capacity", "shard slot overflow capacity reached")
+		return "", true, refusal("capacity", "shard slot overflow capacity reached")
 	}
-	return "", nil, false, nil
+	return "", false, nil
 }
 
 func (s *Service) liftTenantKeyLocked(boot string, key ShardKey) ShardKey {
@@ -365,54 +339,64 @@ func (s *Service) liftTenantKeyLocked(boot string, key ShardKey) ShardKey {
 	return key
 }
 
-func discardTenantCandidate(t *Service, starter ShardStarter) {
+// The construction pin covers cleanup as well as factory residency. A blocked
+// CloseHost cannot create unbounded detached candidates outside the outer cap.
+func (s *Service) discardTenantCandidate(t *Service, starter ShardStarter) {
 	if starter != nil {
 		_ = starter.CloseHost()
 	}
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	if t.state != "closed" {
-		t.state = "closed"
-		t.retired = true
-		t.timerGeneration++
-		if t.timer != nil {
-			t.timer.Stop()
-			t.timer = nil
+	if t != nil {
+		t.mu.Lock()
+		if t.state != "closed" {
+			t.state = "closed"
+			t.retired = true
+			t.timerGeneration++
+			if t.timer != nil {
+				t.timer.Stop()
+				t.timer = nil
+			}
+			close(t.done)
 		}
-		close(t.done)
+		t.mu.Unlock()
 	}
-	t.mu.Unlock()
+	s.mu.Lock()
+	s.releaseTenantPinLocked()
+	s.mu.Unlock()
 }
 
-// shardLaunch reserves a child on an eligible same-boot/key tenant or creates
-// a new tenant from the candidate identity. Factory and adapter work runs
-// outside the shared lifecycle lock; state, floors, reuse and capacity are
-// rechecked before publication.
+// shardLaunch spends each valid candidate before any reservation or factory
+// attempt. The bounded replay window accepts concurrent out-of-order candidates;
+// neither failed attempts nor candidates unused by sharing can be replayed.
 func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
-	if err := validateShardLaunchOptions(o); err != nil {
-		return "", err
-	}
 	boot, incarnation, err := parseTenantInstanceID(o.CandidateInstanceID)
 	if err != nil {
 		return "", err
 	}
-	session, err := validateShardLaunchSession(o.Session)
-	if err != nil {
-		return "", err
+	// Compute bounded validation outside the lifecycle lock, but spend the
+	// candidate before returning any payload validation error.
+	validationErr := validateTenantLaunch(o)
+	var session json.RawMessage
+	var ring int
+	if validationErr == nil {
+		session, validationErr = validateShardLaunchSession(o.Session)
 	}
-	ring, err := validateShardLaunchRing(o)
-	if err != nil {
-		return "", err
+	if validationErr == nil {
+		ring, validationErr = validateShardLaunchRing(o)
 	}
-	o.Session = session
-	o.RingBytes = ring
 
 	s.mu.Lock()
 	if holderKind(s.endpoint.Kind) != holderCore {
 		s.mu.Unlock()
 		return "", refusal("identity", "shard launch requires Core holder")
+	}
+	s.ensureTenantMapsLocked()
+	if err := s.spendTenantCandidateLocked(boot, incarnation); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	if validationErr != nil {
+		s.mu.Unlock()
+		return "", validationErr
 	}
 	if s.state != "accepting" {
 		s.mu.Unlock()
@@ -422,76 +406,57 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		s.mu.Unlock()
 		return "", refusal("identity", "candidate instance id collides with Core identity")
 	}
-	s.ensureTenantMapsLocked()
+	o.Session, o.RingBytes = session, ring
 	key := s.liftTenantKeyLocked(boot, o.ShardKey)
-	bootRec := s.tenantBoots[boot]
-
-	if existing := s.tenants[o.CandidateInstanceID]; existing != nil {
-		if existing.boot != boot || existing.key != key {
-			s.mu.Unlock()
-			return "", refusal("id_conflict", "candidate instance id belongs to another shard key")
-		}
-		if existing.service == nil || existing.service.state != "accepting" {
-			s.mu.Unlock()
-			return "", refusal("draining", "holder is draining")
-		}
-		id, err := reserveTenantChildLocked(existing.service, o)
-		if err == nil {
-			s.touchTenantEntryLocked(existing)
-		}
+	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.mu.Unlock()
 		return id, err
 	}
-	if bootRec != nil && incarnation <= bootRec.maxSequence {
+	if s.tenantPins >= maxTenantResidents {
 		s.mu.Unlock()
-		return "", refusal("id_conflict", "candidate instance id was already allocated")
+		return "", refusal("capacity", "resident tenant capacity reached")
 	}
-	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
-		s.mu.Unlock()
-		return id, err
-	}
-
-	if bootRec == nil {
-		bootRec = &tenantBoot{floors: make(map[tenantSlotKey]uint64)}
-		s.tenantBoots[boot] = bootRec
-	}
-	bootRec.maxSequence = incarnation
+	key.Harness = strings.Clone(key.Harness)
+	key.Slot = strings.Clone(key.Slot)
+	key.Profile = strings.Clone(key.Profile)
+	// Keep only bounded, independently owned launch metadata while the factory
+	// is outside the lock. Sidecar settings are not used by tenant Spawn.
+	o.ShardKey = key
+	o.CandidateInstanceID = strings.Clone(o.CandidateInstanceID)
+	o.RingSkip = strings.Clone(o.RingSkip)
+	o.RingPulse = strings.Clone(o.RingPulse)
+	o.ExitCopy = ""
+	building := &tenantAdmission{boot: strings.Clone(boot), key: key}
+	pending := s.tenantBuilding.PushBack(building)
 	s.tenantPins++
 	s.mu.Unlock()
 
 	t, starter, err := s.buildTenantCandidate(o, o.CandidateInstanceID)
+	s.mu.Lock()
+	s.tenantBuilding.Remove(pending)
+	if err == nil && (s.state != "accepting" || building.drained) {
+		err = refusal("draining", "holder or selected shard key is draining")
+	}
 	if err != nil {
-		s.mu.Lock()
-		s.releaseTenantPinLocked()
 		s.mu.Unlock()
+		s.discardTenantCandidate(t, starter)
 		return "", err
 	}
-
-	s.mu.Lock()
-	if s.state != "accepting" {
-		s.releaseTenantPinLocked()
-		s.mu.Unlock()
-		discardTenantCandidate(t, starter)
-		return "", refusal("draining", "holder is draining")
-	}
 	key = s.liftTenantKeyLocked(boot, key)
-	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
-		s.releaseTenantPinLocked()
+	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.mu.Unlock()
-		discardTenantCandidate(t, starter)
+		s.discardTenantCandidate(t, starter)
 		return id, err
 	}
-	entry := &tenantEntry{id: o.CandidateInstanceID, boot: boot, key: key, service: t}
-	s.ensureTenantMapsLocked()
+	entry := &tenantEntry{id: o.CandidateInstanceID, boot: building.boot, key: key, service: t}
 	s.tenants[entry.id] = entry
 	s.addTenantToBucketLocked(entry)
 	id, err := reserveTenantChildLocked(t, o)
 	if err != nil {
 		delete(s.tenants, entry.id)
 		s.removeTenantFromBucketLocked(entry)
-		s.releaseTenantPinLocked()
 		s.mu.Unlock()
-		discardTenantCandidate(t, starter)
+		s.discardTenantCandidate(t, starter)
 		return "", err
 	}
 	s.watchTenantDoneLocked(entry)
@@ -507,6 +472,9 @@ func (s *Service) shardDrain(o ShardDrainOptions) error {
 	if err := validateShardDrainOptions(o); err != nil {
 		return err
 	}
+	if err := validateTenantKey(o.Harness, o.Slot, o.Profile); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if holderKind(s.endpoint.Kind) != holderCore {
@@ -516,29 +484,36 @@ func (s *Service) shardDrain(o ShardDrainOptions) error {
 	slot := tenantSlotKey{harness: o.Harness, slot: o.Slot}
 	boot := s.tenantBoots[o.DaemonBootNonce]
 	if o.CredGen > 0 {
-		if boot == nil {
-			boot = &tenantBoot{floors: make(map[tenantSlotKey]uint64)}
-			s.tenantBoots[o.DaemonBootNonce] = boot
-		}
-		if boot.floors == nil {
-			boot.floors = make(map[tenantSlotKey]uint64)
+		if boot != nil {
+			if _, exists := boot.floors[slot]; !exists && len(boot.floors) >= maxTenantFloors {
+				return refusal("capacity", "tenant credential floor capacity reached")
+			}
+		} else {
+			var err error
+			boot, err = s.tenantBootLocked(o.DaemonBootNonce)
+			if err != nil {
+				return err
+			}
 		}
 		if o.CredGen > boot.floors[slot] {
+			slot = tenantSlotKey{harness: strings.Clone(o.Harness), slot: strings.Clone(o.Slot)}
 			boot.floors[slot] = o.CredGen
 		}
 	}
-	if boot == nil {
-		return nil
+	var floor uint64
+	if boot != nil {
+		floor = boot.floors[slot]
 	}
-	floor := boot.floors[slot]
+	// A zero/profile drain is transient: cancel only matching in-flight
+	// construction, without retaining an unbounded set of drain tombstones.
+	for el := s.tenantBuilding.Front(); el != nil; el = el.Next() {
+		b := el.Value.(*tenantAdmission)
+		if tenantDrainMatches(b.boot, b.key, o, floor) {
+			b.drained = true
+		}
+	}
 	for _, e := range s.tenants {
-		if e == nil || e.boot != o.DaemonBootNonce || e.key.Harness != o.Harness || e.key.Slot != o.Slot {
-			continue
-		}
-		if o.Profile != nil && e.key.Profile != *o.Profile {
-			continue
-		}
-		if o.CredGen > 0 && e.key.CredGen >= floor {
+		if !tenantDrainMatches(e.boot, e.key, o, floor) {
 			continue
 		}
 		s.removeTenantFromBucketLocked(e)

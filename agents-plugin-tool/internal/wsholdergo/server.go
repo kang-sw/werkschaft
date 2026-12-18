@@ -1,6 +1,7 @@
 package wsholdergo
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -57,8 +58,11 @@ type Service struct {
 	tenants         map[string]*tenantEntry
 	tenantBoots     map[string]*tenantBoot
 	tenantBuckets   map[tenantBucketKey]*tenantBucket
-	tenantUse       uint64
+	tenantLRU       list.List
+	tenantBuilding  list.List
 	tenantPins      int
+
+	reservationHeadroom int
 }
 
 func NewService(o Options) (*Service, error) {

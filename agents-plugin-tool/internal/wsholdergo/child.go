@@ -18,6 +18,14 @@ type inputChunk struct {
 	data []byte
 	eof  bool
 }
+
+// shardReservation retains only fields needed to reproduce Spawn admission.
+type shardReservation struct {
+	ringBytes int
+	ringSkip  string
+	ringPulse string
+}
+
 type child struct {
 	startedAt                                     string
 	skip                                          *regexp.Regexp // immutable after admission
@@ -32,7 +40,7 @@ type child struct {
 	anchor, index, sent, dropped, carry, runFirst uint64
 	id, kind, state                               string
 	session                                       json.RawMessage
-	shardLaunch                                   *ShardLaunchOptions // immutable reservation settings, retained for Spawn retries
+	shardLaunch                                   *shardReservation // immutable settings, retained for Spawn retries
 	digest                                        [32]byte
 	metadata, launchBytes                         int
 	expires                                       time.Time
@@ -206,10 +214,10 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		// Launch owns these settings for the reservation and every retry. The Go
 		// path does not use ring_ceiling_bytes or exit_copy to write sidecars.
 		o := c.shardLaunch
-		raw.Session = o.Session
-		raw.RingBytes = int64(o.RingBytes)
-		raw.RingSkip = o.RingSkip
-		raw.RingPulse = o.RingPulse
+		raw.Session = c.session
+		raw.RingBytes = int64(o.ringBytes)
+		raw.RingSkip = o.ringSkip
+		raw.RingPulse = o.ringPulse
 	}
 	s.mu.Unlock()
 	spec, digest, launchBytes, err := normalizeSpecForKind(raw, holderKind(s.endpoint.Kind))
@@ -263,7 +271,10 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		return Status{}, uncertain("result_expired", "reservation expired", spec.ChildID)
 	}
 	metadata := len(spec.Session) + len(spec.Kind) + len(c.id) + 256
-	if s.metadata+metadata+launchBytes > s.opts.Limits.MetadataBytes {
+	if c.shardLaunch != nil {
+		metadata += len(c.shardLaunch.ringSkip) + len(c.shardLaunch.ringPulse)
+	}
+	if s.metadata+metadata+launchBytes > s.opts.Limits.MetadataBytes-s.reservationHeadroom {
 		s.mu.Unlock()
 		return Status{}, refusal("capacity", "aggregate metadata capacity reached")
 	}

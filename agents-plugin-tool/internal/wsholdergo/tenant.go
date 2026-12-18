@@ -10,7 +10,7 @@ func (s *Service) newTenant(id string, starter ShardStarter) (*Service, error) {
 	endpoint.Address = ""
 	endpoint.Kind = string(holderShard)
 
-	return newService(Options{
+	t, err := newService(Options{
 		Endpoint:        endpoint,
 		IdleGrace:       DefaultIdleGrace,
 		UnconsumedGrace: DefaultUnconsumedGrace,
@@ -30,4 +30,9 @@ func (s *Service) newTenant(id string, starter ShardStarter) (*Service, error) {
 		Clock:   s.opts.Clock,
 		Starter: starter,
 	}, s.mu)
+	if err != nil {
+		return nil, err
+	}
+	t.reservationHeadroom = tenantReservationHeadroom
+	return t, nil
 }
