@@ -429,7 +429,7 @@ function makeEnv(opts = {}) {
   const sessAndGone =
     extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
     extractSlice(leadPermSrc, '  function leadErr(', '  // Preserve the overview') +
-    leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
+    leadPermSrc.slice(leadPermSrc.indexOf('  function wsChoiceFresh(')) +
     heroSrc + popoverSrc +
     leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +
     extractSlice(leadsSrc, '  // leadGone reports', '  // leadFetch reads the viewed session') +

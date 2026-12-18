@@ -394,11 +394,28 @@
         if (b.disabled !== disabled) b.disabled = disabled;
       });
     }
+    function disabledHarness(k) {
+      if (!k) return false;
+      if (typeof wsDisabledHarness === "function" && wsDisabledHarness(k)) return true;
+      if (typeof harnessSwitchDisabled === "function" && harnessSwitchDisabled(k)) return true;
+      var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+      var key = String(k).trim().toLowerCase();
+      return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+    }
     // drawPills lists the session's harness (tinted) and the targets in the
-    // choices' order; the one the fields describe is checked.
+    // choices' order; the one the fields describe is checked. A disabled
+    // current harness is hidden here (the chip and warning stay), and a
+    // disabled target never becomes a selectable radio even if a caller
+    // hands it one before upstream filtering.
     function drawPills(cur, targets, off) {
-      var all = targets.map(function (h) { return String(h.harness); });
-      if (cur && all.indexOf(cur) < 0) all.unshift(cur);
+      var visible = (targets || []).filter(function (h) { return h && !disabledHarness(h.harness); });
+      var all = visible.map(function (h) { return String(h.harness); });
+      if (cur && !disabledHarness(cur) && all.indexOf(cur) < 0) all.unshift(cur);
+      if (!all.length) {
+        if (bar.children.length) bar.textContent = "";
+        H.pillSig = "";
+        return 0;
+      }
       var sig = cur + "\n" + all.join("\n");
       if (H.pillSig !== sig) {
         H.pillSig = sig;
@@ -412,24 +429,30 @@
         });
       }
       var on = H.target || cur;
-      Array.prototype.forEach.call(bar.children, function (b) {
-        var k = b.getAttribute("data-hs-target"), checked = String(k === on);
+      var rows = Array.prototype.map.call(bar.children, function (b) {
+        var k = b.getAttribute("data-hs-target");
+        var entry = visible.filter(function (h) { return h.harness === k; })[0];
+        return { b: b, k: k, entry: entry, disabled: off || !!(entry && !entry.available) || disabledHarness(k) };
+      });
+      var focusRow = rows.filter(function (row) { return !row.disabled && row.k === on; })[0] ||
+        rows.filter(function (row) { return !row.disabled; })[0] || null;
+      rows.forEach(function (row) {
+        var b = row.b, k = row.k, entry = row.entry, checked = String(k === on);
         if (b.getAttribute("aria-checked") !== checked) b.setAttribute("aria-checked", checked);
-        var tab = k === on ? 0 : -1;
+        var tab = row === focusRow ? 0 : -1;
         if (b.tabIndex !== tab) b.tabIndex = tab;
-        var entry = targets.filter(function (h) { return h.harness === k; })[0];
-        var disabled = off || !!(entry && !entry.available);
-        if (b.disabled !== disabled) b.disabled = disabled;
+        if (b.disabled !== row.disabled) b.disabled = row.disabled;
         var tip = entry && entry.tooltip || wsT(k === cur ? "js.lmenu.hs.current" : "js.lmenu.hs.pick", hname(k));
         if (b.title !== tip) b.title = tip;
       });
+      return all.length;
     }
     function draw() {
       if (disposed) return;
       var st = o.selection();
       if (!st) return;
       var cur = String(st.harness || ""), gates = o.gates(), targets = o.targets(), sw = targets.length > 0;
-      var curDisabled = !!cur && typeof wsDisabledHarness === "function" && wsDisabledHarness(cur);
+      var curDisabled = !!cur && disabledHarness(cur);
       if (H.backend !== cur) {
         H.backend = cur;
         clearTarget();
@@ -442,11 +465,14 @@
       }
       var busy = !!gates.inFlight, off = busy || !gates.canControl || gates.isChild;
       var hasT = sw && !!H.target;
-      if (hs.hidden !== !sw) hs.hidden = !sw;
-      if (sw) {
-        drawPills(cur, targets, off);
-        lmenuHide(none, true);
+      var shown = sw ? drawPills(cur, targets, off) : 0;
+      if (!sw) {
+        if (bar.children.length) bar.textContent = "";
+        H.pillSig = "";
       }
+      var showSwitch = sw && shown > 0;
+      if (hs.hidden !== !showSwitch) hs.hidden = !showSwitch;
+      if (sw) lmenuHide(none, true);
       drawPresets(cur, targets, off);
       lmenuClass(el, "has-target", hasT);
       text(tText, hasT ? o.strings.title : wsT("js.lmenu.hero.model"));

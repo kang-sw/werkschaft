@@ -960,6 +960,7 @@
       if (value && value.textContent !== label) value.textContent = label;
       var emblem = composerTrigger.querySelector(".hud-emblem");
       if (emblem && emblem.getAttribute("data-h") !== st.backend) {
+        if (typeof wsRestoreDisabledHarnessBadge === "function") wsRestoreDisabledHarnessBadge(emblem);
         emblem.setAttribute("data-h", st.backend || "");
       }
       // The footer is never re-rendered, so its badge comes from the head
@@ -975,6 +976,7 @@
       var srcBackend = src ? src.getAttribute("data-h") : null;
       var matched = !!(cur && cur.slug === bundle && String(cur.tier || "") === tier && (srcBackend === null || srcBackend === backend));
       if (emblem && bb) bb.sync(emblem, bundle, matched ? cur : null, bundle ? wsT("js.hb.bundle.title", bundle, backend) : "", tier);
+      if (emblem && typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges(emblem);
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();

@@ -575,16 +575,40 @@
   // calls after a policy change. It decorates existing .hb[data-h] badges
   // (the current composer emblem and historic rail, hover, tree and HUD
   // rows) in place and restores their original attributes on re-enable.
+  // Passing a root scopes the scan to one badge or one changed region;
+  // stream applies only rescan the badge-bearing regions they replaced.
   function wsDisabledHarnessBadgeName(name) {
     var key = String(name == null ? "" : name).trim().toLowerCase();
     if (key === "pi") key = "werk";
     return key;
   }
-  function wsApplyDisabledHarnessBadges() {
-    var host = typeof doc !== "undefined" && doc && doc.querySelectorAll ? doc :
-      (typeof document !== "undefined" && document && document.querySelectorAll ? document : null);
-    if (!host || typeof wsDisabledHarness !== "function") return 0;
-    var badges = host.querySelectorAll(".hb[data-h]");
+  function wsRestoreDisabledHarnessBadge(el) {
+    if (!el) return false;
+    var was = el.getAttribute("data-harness-disabled") === "1";
+    if (!was && el.getAttribute("data-ws-badge-orig") !== "1") return false;
+    el.removeAttribute("data-harness-disabled");
+    el.classList.remove("hb-disabled");
+    el.classList.remove("is-disabled");
+    if (el.hasAttribute("data-ws-orig-title")) el.setAttribute("title", el.getAttribute("data-ws-orig-title"));
+    else el.removeAttribute("title");
+    if (el.hasAttribute("data-ws-orig-aria")) el.setAttribute("aria-label", el.getAttribute("data-ws-orig-aria"));
+    else el.removeAttribute("aria-label");
+    el.removeAttribute("data-ws-orig-title");
+    el.removeAttribute("data-ws-orig-aria");
+    el.removeAttribute("data-ws-badge-orig");
+    return true;
+  }
+  function wsApplyDisabledHarnessBadges(root) {
+    if (typeof wsDisabledHarness !== "function") return 0;
+    var scope = root && typeof root.querySelectorAll === "function" ? root : null;
+    var host = scope || (typeof doc !== "undefined" && doc && doc.querySelectorAll ? doc :
+      (typeof document !== "undefined" && document && document.querySelectorAll ? document : null));
+    if (!host) return 0;
+    var badges = [];
+    if (scope && typeof scope.hasAttribute === "function" && scope.hasAttribute("data-h") &&
+        (!scope.classList || !scope.classList.contains("region"))) badges.push(scope);
+    var found = host.querySelectorAll(".hb[data-h]");
+    for (var j = 0; j < found.length; j++) if (found[j] !== scope) badges.push(found[j]);
     var marked = 0;
     for (var i = 0; i < badges.length; i++) {
       var el = badges[i];
@@ -607,38 +631,67 @@
           el.setAttribute("aria-label", warning);
         }
       } else if (was || el.getAttribute("data-ws-badge-orig") === "1") {
-        el.removeAttribute("data-harness-disabled");
-        el.classList.remove("hb-disabled");
-        el.classList.remove("is-disabled");
-        if (el.hasAttribute("data-ws-orig-title")) el.setAttribute("title", el.getAttribute("data-ws-orig-title"));
-        else el.removeAttribute("title");
-        if (el.hasAttribute("data-ws-orig-aria")) el.setAttribute("aria-label", el.getAttribute("data-ws-orig-aria"));
-        else el.removeAttribute("aria-label");
-        el.removeAttribute("data-ws-orig-title");
-        el.removeAttribute("data-ws-orig-aria");
-        el.removeAttribute("data-ws-badge-orig");
+        wsRestoreDisabledHarnessBadge(el);
       }
     }
     return marked;
   }
+  var WS_BADGE_REGIONS = { tree: 1, rail: 1 };
+  function wsApplyDisabledHarnessBadgesInUpdates(updates) {
+    if (typeof wsDisabledHarness !== "function") return;
+    if (typeof wsDisabledHarnessNames === "function" && !wsDisabledHarnessNames().length) return;
+    var get = typeof region === "function" ? region :
+      (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? function (name) { return doc.getElementById("r-" + name); } : null);
+    if (!get) return;
+    (updates || []).forEach(function (ev) {
+      if (!ev || !WS_BADGE_REGIONS[ev.name]) return;
+      var el = get(ev.name);
+      if (el) wsApplyDisabledHarnessBadges(el);
+    });
+  }
+  function wsSnapshotDisabledHarnessNames(v) {
+    var entries = v && Array.isArray(v.entries) ? v.entries : null;
+    var entry = null;
+    if (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i] && entries[i].key === "agent.disabled_harnesses") { entry = entries[i]; break; }
+      }
+    }
+    var raw;
+    if (entry) raw = entry.value;
+    else if (v && Array.isArray(v.disabled_harnesses)) raw = v.disabled_harnesses;
+    else return null;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) raw = raw.value;
+    var parts = Array.isArray(raw) ? raw : String(raw == null ? "" : raw).split(",");
+    var out = [];
+    for (var j = 0; j < parts.length; j++) {
+      var name = String(parts[j] == null ? "" : parts[j]).trim().toLowerCase();
+      if (name && out.indexOf(name) < 0) out.push(name);
+    }
+    return out;
+  }
   // A cold page has server-rendered badges but no account event yet. Read
-  // the shared choices list once (no refresh/poll loop) so existing sessions
-  // warn immediately; later account changes arrive through ws-account-changed.
+  // the global config snapshot once (the low-cost config route, no model or
+  // provider listing and no refresh/poll loop) so existing sessions warn
+  // immediately; later account changes arrive through ws-account-changed.
+  // The bootstrap never advances the lead-choices generation: an in-flight
+  // leadChoices request stays live, while a newer one makes this reply stale.
   var wsBadgeBootstrapStarted = false;
   function wsBootstrapDisabledHarnessBadges() {
-    wsApplyDisabledHarnessBadges();
+    if (typeof wsDisabledHarnessNames !== "function" || wsDisabledHarnessNames().length) wsApplyDisabledHarnessBadges();
     if (wsBadgeBootstrapStarted) return;
     wsBadgeBootstrapStarted = true;
     if (typeof tkFetch !== "function") return;
     var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
     var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
-    var requestGen = typeof supLeadChoicesGen === "number" ? ++supLeadChoicesGen : 0;
-    tkFetch("/support/choices", undefined, function (status, v) {
-      var fresh = typeof wsChoiceFresh === "function" ? wsChoiceFresh(accountGen, policyGen) :
-        (accountGen === (typeof supChoicesGen === "number" ? supChoicesGen : 0) &&
-          (policyGen === undefined || typeof wsHarnessPolicyGen !== "function" || policyGen === wsHarnessPolicyGen()));
-      if (!fresh || (requestGen && requestGen !== supLeadChoicesGen)) return;
-      if (status === 200 && v && typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled(v, policyGen);
+    var hasChoicesGen = typeof supLeadChoicesGen === "number";
+    var requestGen = hasChoicesGen ? supLeadChoicesGen : 0;
+    tkFetch("/api/config/snapshot?scope=global", undefined, function (status, v) {
+      if (!wsChoiceFresh(accountGen, policyGen) || (hasChoicesGen && requestGen !== supLeadChoicesGen)) return;
+      if (status === 200 && v) {
+        var names = wsSnapshotDisabledHarnessNames(v);
+        if (names && typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled({ disabled_harnesses: names }, policyGen);
+      }
       wsApplyDisabledHarnessBadges();
     });
   }
@@ -658,7 +711,7 @@
     var updates = paced ? [pendingRegions.values().next().value] : Array.from(pendingRegions.values());
     updates.forEach(function (ev) { pendingRegions.delete(ev.name); });
     applyRegions(updates);
-    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
+    wsApplyDisabledHarnessBadgesInUpdates(updates);
     if (pendingRegions.size) scheduleRegionApply();
   }
   function queueRegionApply(ev, immediate) {
@@ -983,7 +1036,7 @@
     if (typeof wsBootstrapDisabledHarnessBadges === "function") wsBootstrapDisabledHarnessBadges();
     if (typeof boardJsonStart === "function" && !boardJsonReady) { boardJsonStart().then(function () { connect(withoutBoard); }); return; }
     flushRegionApplies();
-    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
+    wsApplyDisabledHarnessBadgesInUpdates([{ name: "tree" }, { name: "rail" }]);
     if (!window.WebSocket || shHidden) return;
     if (framed && rid) companionStream(false);
     stopMainStream();
