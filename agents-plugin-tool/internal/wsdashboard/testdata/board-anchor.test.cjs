@@ -43,7 +43,7 @@ const shipped = anchorSrc + '\n' +
   vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged', 'boardUserCloses']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
     'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
-    'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
+    'boardHeldNow', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
   funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
@@ -150,6 +150,7 @@ function world(spec, opt = {}) {
       (function w(n) { n.children.forEach(ch => { if (parts.some(p => simple(ch, p))) out.push(ch); w(ch); }); })(box);
       return out;
     },
+    boardQ: () => [],
     boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
     queueMicrotask(fn) { g.raf.push(fn); },
     requestAnimationFrame(fn) { g.raf.push(fn); return fn; },
@@ -398,14 +399,14 @@ test('home: apply then select the first eligible topic; skips filtered and docke
   assert.equal(w.cur(), 'c:u2', 'no eligible topic keeps the card');
 });
 
-test('home waits for the deferred swap to land before selecting', () => {
+test('home selects immediately while a deferred swap is held', () => {
   const w = world([T('A'), T('B')]);
   w.select('t:B'); w.update({ B: 'b2' });
   w.g.boardDragHeld = {};
   w.c.boardHome();
-  assert.ok(w.g.heldSwap, 'the swap was deferred');
-  assert.equal(w.cur(), 't:B', 'still on the card while the swap is held');
-  assert.equal(w.c.boardAfterApply.length, 1);
+  assert.ok(w.g.heldSwap, 'the background swap remains deferred');
+  assert.equal(w.cur(), 't:A', 'user home navigation is not held by the swap');
+  assert.equal(w.c.boardAfterApply.length, 0);
   w.g.boardDragHeld = null;
   const h = w.g.heldSwap; w.g.heldSwap = null;
   w.c.swap('board', h.hash, h.html);

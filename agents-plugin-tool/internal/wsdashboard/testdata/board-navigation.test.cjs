@@ -14,7 +14,7 @@ function environment(pending) {
   let context;
   function node(id, topic) {
     const n = { id, tagName: id.startsWith('topic-') ? 'SECTION' : 'DIV', isConnected: true,
-      hasAttribute: key => key === 'data-topic', getAttribute: () => 'topic',
+      hasAttribute: key => key === 'data-topic', getAttribute: key => key === 'id' ? n.id : key === 'data-id' ? null : 'topic',
       closest(selector) { return selector === '.wb-history' ? null : topic || n; },
       matches: selector => /^(item|check)-/.test(id) && selector.includes('.card.policy[data-id]'),
       querySelector: selector => { const match = /^\[id="([^"]+)"\]$/.exec(selector); return match ? nodes[match[1]] || null : null; },
@@ -34,11 +34,12 @@ function environment(pending) {
     paletteNav: null, AbortController, sessionCurrent: () => () => true,
     anchorUserScroll: 0, virtualComposing: null, boardJsonComposition: null,
     region: () => ({}), loadClosedTopic: () => Promise.resolve(true),
-    boardStubTarget: () => Promise.resolve(nodes['topic-aa']),
+    boardStubTarget: () => Promise.resolve(nodes['topic-aa']), ignorePendingAck: false,
     BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
     boardNoteMeta: topic => ({ kind: "topic", topic, key: "topic:" + topic }), window: { wbPill: {}, WsCards: null },
     doc: { body: { classList: { contains: () => false } } }, root: { getAttribute: () => null },
-    $: id => nodes[id], boardBoxes: () => [{}], boardQ: () => Object.values(nodes).filter(n => n.tagName === 'SECTION'),
+    $: id => nodes[id], boardBoxes: () => [{}], boardQ: selector => selector === '.wb-csr-choice-notice' ? [] : Object.values(nodes).filter(n => n.tagName === 'SECTION'), toast() {},
+    ASK_SELECTOR: '.card.policy[id^="item-"]',
     inBoard: n => !!n && Object.values(nodes).includes(n), q: () => [],
     grid: null, live: false, tkApi: null, effectJumpEpoch: 0,
     boardPending: pending ? { T: [{}] } : {}, boardTopHeld: pending ? { T: {} } : {},
@@ -53,14 +54,14 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardReturnApply', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
+  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
   context.window.wbHistory = { loadTarget(root, id) {
-    assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
+    if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;
   } };
   context.window.wbHistory.seekPalette = async (owner, row) => {
     const id = row.entry || row.panel || 'item-' + row.id;
-    assert.equal(Object.keys(context.boardPending).length, 0, 'apply before seek');
+    if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before seek');
     events.push('load:' + id);
     const target = nodes[id];
     if (target) context.window.wbHistory.navigate(target);
@@ -72,6 +73,7 @@ function environment(pending) {
 
 function heldBoard() {
   const h = environment(false), { context: c, nodes, events } = h;
+  c.ignorePendingAck = true;
   const beta = nodes['topic-aa'];
   beta.getAttribute = () => 'beta';
   let open = false;
@@ -111,10 +113,10 @@ test('held navigation keeps one fresh callback and an independent shell return t
   assert.equal(c.boardAfterApply.length, 0);
 });
 
-test('held navigation opens the unrelated beta pen once and drops older requests before a synchronous swap', () => {
+test('edit-held navigation opens the unrelated beta pen without queueing navigation', () => {
   const { context: c, events } = heldBoard();
   c.focusTopicNote('alpha');
-  assert.equal(c.boardAfterApply.length, 1);
+  assert.equal(c.boardAfterApply.length, 0);
   for (let i = 0; i < 5; i++) c.focusTopicNote('beta');
   assert.equal(events.filter(e => e === 'pen').length, 1);
   assert.equal(events.filter(e => e === 'refocus').length, 4);
@@ -122,24 +124,17 @@ test('held navigation opens the unrelated beta pen once and drops older requests
   assert.equal(c.window.wbPill.pending, 1);
   assert.equal(c.boardAfterApply.length, 0);
   c.boardJump('p33');
-  assert.equal(c.boardAfterApply.length, 1);
-  c.swap = () => { c.boardPending = {}; c.boardApplied(); };
+  assert.equal(c.boardAfterApply.length, 0);
   c.focusTopicNote('beta');
-  assert.ok(!events.includes('load:p33'), 'old jump retired before swap synchronously drained the queue');
   assert.equal(events.at(-1), 'refocus');
 });
 
-test('held navigation through a composer effect can focus beta but a board-wide lookup waits', () => {
+test('edit-held composer and board-wide navigation do not wait for a release', () => {
   const { context: c, events } = heldBoard();
   c.effectJump('topic-aa', 'topic-aa', (found, exact) => { assert.ok(found && exact); c.focusTopicNote('beta'); });
   assert.ok(events.includes('pen'));
-  c.effectJump('topic-aa', 'p33', () => events.push('stale'), { boardWide: true });
-  assert.equal(c.boardAfterApply.length, 1);
-  c.anchorUserScroll++;
-  c.boardPending = {};
-  c.boardApplied();
-  assert.ok(!events.includes('stale'));
-  assert.ok(!events.includes('load:p33'));
+  c.effectJump('topic-aa', 'p33', () => events.push('landed'), { boardWide: true });
+  assert.ok(events.includes('landed'));
   assert.equal(c.boardAfterApply.length, 0);
 });
 
@@ -153,14 +148,8 @@ for (const guard of ['selection', 'IME', 'drag', 'deferred', 'raw', 'target']) {
     if (guard === 'raw') c.boardLatest = { raw: '<div></div>' };
     if (guard === 'target') c.boardPending.beta = 'edit';
     for (let i = 0; i < 5; i++) c.focusTopicNote('beta');
-    assert.equal(c.boardAfterApply.length, 1);
-    assert.deepEqual(events, []);
-    c.boardJsonComposition = c.boardDragHeld = c.deferred = null;
-    c.boardLatest = { html: {} };
-    c.boardPending = { alpha: 'edit' };
-    c.boardApplied();
-    c.boardApplied();
-    assert.deepEqual(events, ['scroll:topic-aa', 'pen']);
+    assert.equal(c.boardAfterApply.length, 0, guard + ' does not queue navigation');
+    assert.ok(events.includes('scroll:topic-aa') || events.includes('pen'));
     assert.equal(c.boardAfterApply.length, 0);
   });
 }
@@ -176,13 +165,13 @@ test('held navigation releases superseded palette leases once and settles on ses
   c.focusTopicNote('beta');
   await second;
   assert.equal(c.paletteNav, null);
-  assert.deepEqual(events, ['release:alpha', 'release:alpha', 'scroll:topic-aa', 'pen']);
+  assert.deepEqual(events, ['release:alpha', 'scroll:topic-aa', 'pen', 'focus:topic-aa', 'scroll:topic-aa', 'release:alpha']);
   const third = c.palettePick({ kind: 'board-topic', topic: 'alpha' });
   c.paletteCancel(); // session reset hook
   await third;
   c.boardPending = {};
   c.boardApplied();
-  assert.deepEqual(events.slice(4), ['release:alpha']);
+  assert.deepEqual(events.slice(3), ['focus:topic-aa', 'scroll:topic-aa', 'release:alpha', 'release:alpha']);
 });
 
 for (const pending of [false, true]) for (const id of ['topic-aa', 'p33', 'item-44']) {
@@ -420,7 +409,7 @@ test('held navigation shares one overview exit and only the latest jump survives
   assert.equal(c.boardAfterApply.length, 0);
 });
 
-test('held navigation supersedes overview landing but completes preview cleanup once', () => {
+test('edit-held overview exit completes cleanup immediately without a navigation queue', () => {
   const { context: c, nodes, events } = heldBoard();
   const preview = nodes['topic-aa'];
   preview.removeAttribute = name => events.push('remove:' + name);
@@ -435,14 +424,9 @@ test('held navigation supersedes overview landing but completes preview cleanup 
   });
   const source = readAssetSource('wsdashboard', 'overview.js');
   vm.runInContext(func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), c);
-  c.boardDragHeld = {};
   c.exit(preview, () => events.push('done'));
-  assert.deepEqual(events, []);
-  c.focusTopicNote('beta');
-  c.boardDragHeld = null;
-  c.boardApplied();
-  c.boardApplied();
-  assert.deepEqual(events, ['remove:data-overview-live', 'done', 'scroll:topic-aa', 'pen']);
+  assert.deepEqual(events, ['scroll:topic-aa', 'stale', 'remove:data-overview-live', 'focus:topic-aa', 'done']);
+  assert.equal(c.boardAfterApply.length, 0);
 });
 
 for (const overview of [false, true]) test('pull-in-place button applies without home navigation; overview=' + overview, () => {
@@ -450,7 +434,7 @@ for (const overview of [false, true]) test('pull-in-place button applies without
   context.st = context.window.wbPill;
   context.st.home = () => { throw Error('pull must not navigate home'); };
   context.window.WsOverview = { holding: () => overview, after: () => { throw Error('refused pull must leave the pill alone'); } };
-  vm.runInContext(func(readAssetSource('wswhiteboard', 'pill.js'), 'click'), context);
+  vm.runInContext('var ASK_SELECTOR = ".card.policy[id^=\\"item-\\"]";' + func(readAssetSource('wswhiteboard', 'pill.js'), 'itemKey') + func(readAssetSource('wswhiteboard', 'pill.js'), 'click'), context);
   context.click('top')({ target: { closest: selector => selector === '.oq-pull' ? {} : null } });
   assert.deepEqual(events, overview ? [] : ['apply'], 'no scroll, focus jump, or home navigation');
   assert.equal(context.window.wbPill.pending, overview ? 1 : 0);
@@ -458,25 +442,36 @@ for (const overview of [false, true]) test('pull-in-place button applies without
 
 test('pill segment rematerializes an applied history target rather than scrolling a detached node', () => {
   const { context, nodes, events } = environment(true);
-  const old = { id: 'item-44', isConnected: true };
+  const old = {
+    id: 'item-44', isConnected: true,
+    getAttribute(key) { return key === 'data-id' ? '0044' : key === 'id' ? this.id : null; }
+  };
   const apply = context.window.wbPill.apply;
   context.st = { apply(retry) { const ready = apply(retry); if (ready) old.isConnected = false; return ready; } };
   context.target = { top: { open: old } }; context.d = context.doc;
   context.d.getElementById = () => null; // The revised row is in an inert gap.
+  context.d.querySelectorAll = () => [];
+  nodes['item-44'] = {
+    id: 'item-44',
+    getAttribute(key) { return key === 'data-id' ? '0044' : key === 'id' ? this.id : null; },
+    scrollIntoView() { events.push('scroll:item-44'); }
+  };
   context.window.wbHistory.loadTarget = (root, id) => { events.push('materialize:' + id); nodes[id].scrollIntoView(); return nodes[id]; };
   const source = readAssetSource('wswhiteboard', 'pill.js');
-  vm.runInContext(func(source, 'click'), context);
+  vm.runInContext('var ASK_SELECTOR = ".card.policy[id^=\\"item-\\"]";' + func(source, 'itemKey') + func(source, 'click'), context);
   context.click('top')({ target: { closest(selector) { return selector === '.oq-seg' ? { getAttribute: () => 'open' } : null; } } });
-  assert.deepEqual(events, ['apply', 'materialize:item-44', 'scroll:item-44']);
+  assert.deepEqual(events, ['materialize:item-44', 'scroll:item-44']);
 });
 
 test('held navigation uses the original pill target ID after segment and node replacement', () => {
   const { context: c, nodes, events } = heldBoard();
   c.st = c.window.wbPill;
-  c.boardDragHeld = {};
+  let holding = true;
+  const callbacks = [];
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
   c.target = { top: { open: nodes['item-44'] } };
   c.d = { getElementById: id => nodes[id] };
-  vm.runInContext(func(readAssetSource('wswhiteboard', 'pill.js'), 'click'), c);
+  vm.runInContext('var ASK_SELECTOR = ".card.policy[id^=\\"item-\\"]";' + func(readAssetSource('wswhiteboard', 'pill.js'), 'itemKey') + func(readAssetSource('wswhiteboard', 'pill.js'), 'click'), c);
   const event = { target: { closest: sel => sel === '.oq-seg' ? { getAttribute: () => 'open' } : null } };
   c.click('top')(event);
   assert.equal(c.boardAfterApply.length, 1);
@@ -484,7 +479,8 @@ test('held navigation uses the original pill target ID after segment and node re
   c.target.top.open = nodes.p33;
   nodes['item-44'].isConnected = false;
   nodes['item-44'] = { id: 'item-44', scrollIntoView() { events.push('fresh'); } };
-  c.boardDragHeld = null;
+  holding = false;
+  callbacks.shift()();
   c.boardApplied();
   assert.deepEqual(events, ['fresh']);
   assert.deepEqual(c.boardPending, { alpha: 'edit' });

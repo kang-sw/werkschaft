@@ -702,6 +702,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
     c.wbPill.pending = c.boardPendingNames().length;
     c.wbPill.home = c.boardHome;
     c.wbPill.apply = c.boardApplyPending;
+    c.wbPill.beforeNavigate = c.boardBeforeNavigate;
     c.wbPill.update();
   };
 
