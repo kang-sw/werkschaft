@@ -271,3 +271,20 @@ go test -tags=heavy,browser -race -count=1 ./internal/wsdashboard ./internal/wsc
 Ticket metadata validation after this evidence-only append returned OK, zero findings and one `sage-review-freshness` warning. Decision (6107) and the revised phase plan remain unchanged; no additional design/completeness revision was required.
 
 The four-lens large final review must clear the updated candidate before handoff. Native Windows acceptance is still pending: execute this selector (including A7, PiRPC and real mockup fallback search) and every Windows `wsagent` leg (0..4 of 5) and `rest` leg (0..2 of 3), with zero failures/leaks and each leg within `WS_SHARD_DEADLINE_SEC=840`. The original expanded-browser base failures remain the documented broader-suite limitation. No Phase 1 Result or ticket closure is recorded here; the ticket stays `ready/` until the lead records native evidence.
+
+
+#### Assertion-reporting closure checkpoint - 2026-12-19
+
+The four-lens large Round 2 review covered the cumulative `197e1e5d8896..aeb7e033f735` range, clearing the prior Important finding with no Critical/Important findings. Test review retained one Minor: `frameDOM` accumulates `check()` failures in `bad`, but this inline fixture never reported them to `runNode`. Lead authorization on 2026-12-18T23:51:39Z permits the one-line harness correction and one final closure-only four-lens large pass; no further round for low-impact synthetic Minor issues is requested.
+
+`91b2668d5eef` adds `if (bad.length) console.log(bad.join("\n"));` at the end of the mockup inline script. It changes no production behavior or shared helper. Only `mockup_frames_test.go` and this checkpoint changed after `aeb7e033f735`.
+
+Final harness verification:
+
+- Ephemeral negative injection used a Go `-overlay` mapping of only `mockup_frames_test.go`, replacing the initial fallback metadata comparison with `false`. `go test -overlay <temporary-overlay> -tags=heavy,browser -race -count=1 ./internal/wsdashboard -run '^TestMockupFrameMountUnmountReuseAndSearch$'` returned the expected exit 1 and reported `initial placeholder preserves exact fallback metadata`. The verification wrapper passed (`exec_spew-undead-gruffly`); `/tmp/ws-ci-stab-negative-injection.log` contains the expected failure. The repository file remained byte-identical during injection, and the temporary overlay/fault was removed before committing.
+- `go test -tags=heavy,browser -race -count=1 -v ./internal/wsdashboard ./internal/wswhiteboard -run '^(TestMockupFrameMountUnmountReuseAndSearch|TestBoardSearchMockupFallbackText)$'`: both named tests executed and passed with zero skips/warnings (`exec_handgrip-idiom-obtrusive`). The metadata/lifecycle assertions now report failures, unlike the earlier passing harness.
+- `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: passed, zero warnings/new violations (`exec_item-skeleton-shopping`).
+- `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags=heavy,browser -c -o <temporary-output>/wsdashboard.test.exe ./internal/wsdashboard`: passed, zero warnings (`exec_cathouse-swimmer-paramount`), generated binary removed. An earlier local Python wrapper typo (`else0`) failed before compilation; it was corrected and this successful rerun supersedes it.
+- `git diff --check`: passed. Reuse unchanged-input evidence for the other 37 tests in `WS_CI_STAB_FINAL_TESTS`, the other three Windows binaries, repeated PiRPC/A7 checks, shard contracts/full+lite verifier, all 46 Python tests, Bash syntax and YAML/manual inventory checks. The final accepted test coverage remains the exact 39-test (35+4) selector above, with the two A8 tests refreshed after the flush.
+
+The single closure-only review will clear the final cumulative candidate range. Native ThinkPad Windows 11 acceptance remains the lead's next step: the exact 39-test selector and all five `wsagent`/three `rest` legs must pass with zero failures/leaks and every leg within 840 seconds. The ticket stays `ready/`, without a Phase 1 Result, closure, or worker merge.
