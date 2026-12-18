@@ -502,7 +502,14 @@
       }
     },
     "261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict": {
-      "registered_at": "2026-12-18T01:18:58Z"
+      "registered_at": "2026-12-18T01:18:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T01:56:35Z"
+      }
     },
     "261218-feat-whiteboard-bottom-unread-pill-inline-merge": {
       "registered_at": "2026-12-18T01:02:02Z"
