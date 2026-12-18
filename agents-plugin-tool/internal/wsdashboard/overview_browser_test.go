@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -95,6 +96,7 @@ var overlay={list:{querySelectorAll:function(){return [ca,cb];}},cards:new Map([
 function layer(){return "overview";} function classify(){return "item";}
 function swallow(){swallowed++;} function revealOverlayCard(){} function canPreview(){return false;}
 function previewKeepsKey(){return false;} function exit(){}
+var previewLocked=false; function clearPreviewTimer(){} function requestReveal(){} function refresh(){}
 `+src.String()+`
 check("boardItems excludes filtered topics",boardItems().map(function(n){return n.name;}),["a","b"]);
 rove(ca,true,false); key({key:"ArrowDown",target:ca});
@@ -114,9 +116,17 @@ func TestOverviewStateFilterLifecycle(t *testing.T) {
 	}
 
 	js, _ := json.Marshal(mustAsset(t, "overview.js"))
+	phaseSrc, err := os.ReadFile("../wswhiteboard/assets/layout-phase.js")
+	if err != nil {
+		t.Fatalf("read layout-phase.js: %v", err)
+	}
+	phaseJS, _ := json.Marshal(string(phaseSrc))
 	runNode(t, "overview state filter lifecycle", "var OVERVIEW = "+string(js)+";\n"+cardsDOM+`
 var frames=[], kept=[], storage={};
 var doc=new Doc(), root=doc.documentElement, win={matchMedia:function(){return {matches:true};},wsT:function(k){return k;}};
+win.requestAnimationFrame=function(fn){frames.push(fn);return frames.length;};
+win.cancelAnimationFrame=function(){};
+new Function("window", "setTimeout", `+string(phaseJS)+`)(win,function(fn){frames.push(fn);return frames.length;});
 page={doc:doc}; doc.scrollingElement=root;
 doc.querySelector=function(s){return root.querySelector(s);};
 doc.getElementById=function(id){var found=null;(function walk(n){if(found||!n)return;if(n.attrs&&n.attrs.id===id){found=n;return;}(n.children||[]).forEach(walk);})(root);return found;};
@@ -158,10 +168,10 @@ function cards(){var l=doc.body.querySelector(".d-ov-list");return l?l.querySele
 function selected(){return cards().filter(function(n){return n.getAttribute("tabindex")==="0";}).map(function(n){return n.getAttribute("data-ov-topic");});}
 function state(){return [api.active(),root.hasAttribute("data-overview"),button.getAttribute("aria-pressed")];}
 mount();var applied=0;api.filter(function(){applied++;});check("off applies immediately",applied,1);
-api.toggle();check("entry topic is roved in overlay",selected(),["b"]);
+api.toggle();drain();check("entry topic is roved in overlay",selected(),["b"]);
 button.focus();kept=[];
 api.filter(function(){b.setAttribute("data-state-filtered","");a.removeAttribute("data-state-filtered");button.focus();});
-check("filter keeps Overview and toolbar pressed",state(),[true,true,"true"]);
+drain();check("filter keeps Overview and toolbar pressed",state(),[true,true,"true"]);
 check("filtered roved item hands off at or below its old position",selected(),["c"]);
 check("new eligibility joins overlay roving set",cards()[0].getAttribute("tabindex"),"-1");
 check("filter does not steal control focus",doc.activeElement===button,true);
@@ -173,15 +183,15 @@ check("board rows never got tabindex mutated",rows.map(function(n){return n.getA
 storage["ws.dashboard.overview.fixture"]=JSON.stringify({on:true,key:{topic:"b"}});
 mount();drain();check("session restore follows centerline instead of hidden saved entry",selected(),["c"]);
 api.filter(function(){a.setAttribute("data-state-filtered","");c.setAttribute("data-state-filtered","");d.setAttribute("data-state-filtered","");});
-check("zero eligibility has no roving target",selected(),[]);
+drain();check("zero eligibility has no roving target",selected(),[]);
 api.exit(null);check("zero eligibility exits to toolbar with no board scroll",[doc.activeElement===button,kept],[true,[]]);
 rows.forEach(function(n){n.removeAttribute("data-state-filtered");});
-api.toggle();
+api.toggle();drain();
 // The last eligible card falls back upward when no card below it survives.
 cards().forEach(function(n){n.setAttribute("tabindex",n.getAttribute("data-ov-topic")==="d"?"0":"-1");});
 // Rove d via ArrowDown to end, then filter d away.
 var list=cards();
-api.filter(function(){/* keep d roved first */});
+api.filter(function(){/* keep d roved first */});drain();
 // Pick c directly: exits overlay, commits navigation, and focuses c.
 kept=[];
 api.pick(c);check("topic pick exits, commits jump, and focuses selection",[api.active(),doc.activeElement===c,kept[0][0]],[false,true,"c"]);

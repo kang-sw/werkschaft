@@ -82,6 +82,7 @@ async function openHarness(browser, options = {}) {
   await page.goto('http://overview.test/s/overview-test');
   await page.addScriptTag({ content: asset('wsdashboard', 'hold-confirm.js') });
   await page.addScriptTag({ content: opts.moduleSource || asset('wsdashboard', 'generated/overview-agents-classic.mjs') });
+  await page.addScriptTag({ content: asset('wsdashboard', 'wb/layout-phase.js') });
   await page.addScriptTag({ content: asset('wsdashboard', 'overview.js') });
   await page.evaluate(() => {
     window.__calls = { open: [], jump: [], interrupt: [], close: [] };
@@ -264,7 +265,8 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
 
   await t.test('V4-B card stretch: normal rows stay compact and tall gutters reveal board context', async sub => {
     const page = await harness(sub, { width: 1440, columns: 2, endedCount: 12 });
-    const metrics = await page.evaluate(() => {
+    const metrics = await page.evaluate(async () => {
+      const nextFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const measure = topic => {
         const card = [...document.querySelectorAll('.d-ov-card')].find(n => n.dataset.ovTopic === topic);
         const gutter = card.parentElement.querySelector('.d-ov-gutter');
@@ -279,6 +281,7 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
         document.querySelector(`[data-topic="${topic}"] .wb-history`).textContent = '';
       }
       window.WsOverview.refresh({ focus: false });
+      await nextFrames();
       const withoutHistory = { zero: measure('topic-6'), one: measure('topic-5') };
 
       // Remove the tall gutter after measuring it, while topic-1's rendered
@@ -290,6 +293,7 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       const transitioned = measure('topic-1');
       document.querySelector('[data-topic="topic-1"] .wb-history').textContent = '';
       window.WsOverview.refresh({ focus: false });
+      await nextFrames();
       const noContextGutter = document.querySelector('.d-ov-card[data-ov-topic="topic-1"]')
         .parentElement.querySelector('.d-ov-gutter');
       noContextGutter.textContent = '';

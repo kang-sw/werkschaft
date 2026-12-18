@@ -72,10 +72,6 @@ html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
       ${topics.join('\n')}
     </div>
   </div>
-  <aside id="bgal" class="bgal" hidden>
-    <div class="gal-viewport"></div>
-    <div class="gal-rail"></div>
-  </aside>
 </main>
 </div>
 </body>
@@ -89,6 +85,7 @@ function buildBootstrapScript(topicCount = 24) {
       after: document.getElementById('topic-8'), before: document.getElementById('topic-9')
     }); };
     function drop(u, to) {`);
+  const schedulerJs = require('./scheduler-source.cjs')();
   const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const controllerJs = ['virtual', 'stub', 'gesture', 'free-canvas', 'scroll', 'anchor']
     .map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join('\n');
@@ -103,6 +100,7 @@ function buildBootstrapScript(topicCount = 24) {
 
   const resetJs = readAssetSource('wsdashboard', 'dashboard-session-reset.js');
   return [
+    schedulerJs,
     `window.wsT = function (k) { return k; };`,
     `window.wbForm = function () {};`,
     galleryJs,
@@ -113,6 +111,8 @@ function buildBootstrapScript(topicCount = 24) {
       var live = true, worktree = false, framed = false, layoutMode = "", cardIdentity = "ov-overlay-test";
       var cardBoard = doc.getElementById("r-board"), convo = null, grid = doc.getElementById("grid");
       var boardSnap = null, boardDragHeld = null, boardPending = {}, boardSeen = {}, boardRendered = null, boardLatest = null;
+      var boardJsonActive = false, boardJsonLegacyApply = null;
+      function boardChoiceResets() { return Object.create(null); }
       var shHidden = false, shStage = null, sseOn = true, PIN_WIDE = null, galFrame = 0, galNarrow = false;
       var cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var headHeld = null, railMinGen = 0, railRendered = null, railHoverUpdates = null;
@@ -315,8 +315,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       await page.evaluate(() => window.__dropTopic());
       const before = await page.evaluate(() => JSON.parse(window.__saved['ws.dashboard.cards.ov-overlay-test']).topics);
       assert.ok(before.some(r => r.n === 'topic-5' && r.a));
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-5"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-5"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-5');
@@ -340,6 +341,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         p.innerHTML = window.__testApi.buildTopicHtml(25).replace('class="topic"', 'class="topic closed"') + window.__more;
         document.querySelector('#r-board > .closed-more').replaceWith(p);
         window.WsOverview.toggle();
+      });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-25"]', { state: 'attached' });
+      await page.evaluate(() => {
         document.querySelector('.d-ov-card[data-ov-topic="topic-25"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-25');
@@ -410,8 +414,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false }));
       await waitFrames(page, 6);
       const top = await page.evaluate(() => document.getElementById('bcol').scrollTop);
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-23"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23');
@@ -456,8 +461,9 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false });
       });
       await waitFrames(page, 6);
+      await page.evaluate(() => { window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-23"]', { state: 'attached' });
       await page.evaluate(() => {
-        window.WsOverview.toggle();
         document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
       });
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23' && window.__testApi.stubStatus().inflight);
@@ -472,7 +478,10 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       assert.deepEqual(state, { fails: 0, inflight: true, loading: true, busy: 'true', top });
       await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
       await page.evaluate(() => window.__stubGate.resolvers.shift()());
-      await page.waitForFunction(() => !window.WsOverview.previewNode().hasAttribute('data-wb-stub'));
+      await page.waitForFunction(() => {
+        const n = window.WsOverview.previewNode();
+        return n && !n.hasAttribute('data-wb-stub') && !n.hasAttribute('data-wb-virtual') && !!n.querySelector('.tb-copy');
+      });
       assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), null);
       assert.equal(await page.locator('.d-ov-loading').isHidden(), true);
       assert.equal(await page.evaluate(() => document.getElementById('bcol').scrollTop), top);
@@ -506,6 +515,8 @@ test('Overview translucent overlay regressions (4 required invariants and openin
     // Open Overview, scroll .d-ov-scroll down and up, dismiss via Escape.
     await page.evaluate(() => { window.WsOverview.toggle(); });
     await page.waitForSelector('.d-ov-layer .d-ov-scroll', { state: 'visible' });
+    await page.waitForSelector('.d-ov-card[data-ov-topic="topic-8"]', { state: 'attached' });
+    await waitFrames(page, 2);
     await page.evaluate(() => {
       const sc = document.querySelector('.d-ov-scroll');
       sc.scrollTop = sc.scrollHeight;
@@ -725,7 +736,8 @@ test('Overview translucent overlay regressions (4 required invariants and openin
     });
     await waitFrames(page, 6);
     await page.evaluate(() => { window.WsOverview.toggle(); });
-    await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic=\"topic-6\"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+    await page.waitForSelector('.d-ov-card[data-ov-topic="topic-6"]', { state: 'attached' });
+    await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic="topic-6"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
     await page.waitForFunction(() => window.WsOverview.previewNode()?.getAttribute('data-topic') === 'topic-6');
     await waitFrames(page, 4);
 
