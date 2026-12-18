@@ -111,8 +111,16 @@ func TestCoreShardRestartScanPreservesIdentityAndOwner(t *testing.T) {
 	if persisted.Load() != 1 || coreShardExitCount(sink, ids[0]) != 1 || f.wire.count("ack") != 1 {
 		t.Fatalf("durable=%d delivered=%d Ack=%d", persisted.Load(), coreShardExitCount(sink, ids[0]), f.wire.count("ack"))
 	}
-	if pids := h.SharedProcessPIDs(); len(pids) != 1 || pids[0] != g.record.PID {
-		t.Fatalf("physical PIDs=%v", pids)
+	pids := h.SharedProcessPIDs()
+	seen := map[int]bool{}
+	for _, pid := range pids {
+		if seen[pid] {
+			t.Fatalf("duplicate physical PID %d in %v", pid, pids)
+		}
+		seen[pid] = true
+	}
+	if len(pids) != 2 || !seen[g.record.PID] || !seen[4321] {
+		t.Fatalf("physical PIDs=%v, want unique generation %d and active adapter 4321", pids, g.record.PID)
 	}
 }
 

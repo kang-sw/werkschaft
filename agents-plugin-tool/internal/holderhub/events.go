@@ -58,9 +58,18 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	defer cancel()
 	h.mu.Lock()
 	h.incomplete = false
-	h.coreUncertain = false
+	// Keep Core selection closed while discovery and censuses are incomplete;
+	// only a complete core scan below clears this uncertainty.
+	h.coreUncertain = true
 	h.mu.Unlock()
+	h.beginCoreInventory()
+	defer h.endCoreInventory()
 	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
+	h.mu.Lock()
+	if !h.incomplete {
+		h.coreUncertain = false
+	}
+	h.mu.Unlock()
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
 }
 
@@ -121,6 +130,10 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
 	defer h.requestRetirement()
+	if kind == "core" {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+	}
 	completeDiscovery := err == nil
 	if err != nil {
 		h.mu.Lock()
@@ -223,6 +236,12 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 // A role-only retry leaves discovery uncertainty unchanged: needsReattach and
 // the dead slot make that role's rows incomplete until recovery succeeds.
 func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, only *connectionRole) {
+	full := only == nil
+	fullCore := full && (g.record.Kind == "" || g.record.Kind == "core")
+	if fullCore {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+	}
 	h.mu.Lock()
 	if h.generations[g.record.ID] != g {
 		h.mu.Unlock()
@@ -234,10 +253,23 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 		h.mu.Unlock()
 		return
 	}
-	if only == nil {
-		g.err = nil
+	if fullCore {
+		h.clearCoreGenerationVerifiedLocked(g)
 	}
 	h.mu.Unlock()
+	complete, uncertain := false, false
+	if full {
+		defer func() {
+			h.mu.Lock()
+			if complete && h.generations[g.record.ID] == g {
+				g.err = nil
+				if fullCore && g.clients[harnessRole] == c {
+					h.markCoreGenerationVerifiedLocked(g, c)
+				}
+			}
+			h.mu.Unlock()
+		}()
+	}
 	var collected *core.Inventory
 	var members map[string]bool
 	if tenantCapable(c) {
@@ -270,6 +302,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			if only == nil {
 				g.err = err
 				h.markIncompleteLocked(g.record.Kind)
+				uncertain = true
 			}
 			h.mu.Unlock()
 			return
@@ -279,6 +312,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				h.mu.Lock()
 				g.err = errCoreShardInventory
 				h.markIncompleteLocked(g.record.Kind)
+				if full {
+					uncertain = true
+				}
 				h.mu.Unlock()
 				return
 			}
@@ -313,12 +349,16 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					h.mu.Lock()
 					e = h.censusEntryLocked(g, st, members)
 					if e == nil {
+						if full {
+							uncertain = true
+						}
 						h.mu.Unlock()
 						return
 					}
 					e.needsReattach = true
 					if only == nil {
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
@@ -335,6 +375,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					if only == nil {
 						g.err = err
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
@@ -347,6 +388,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			}
 			if e == nil || e.generation != g || h.generations[g.record.ID] != g {
 				h.markIncompleteLocked(g.record.Kind)
+				if full {
+					uncertain = true
+				}
 				h.mu.Unlock()
 				return
 			}
@@ -357,6 +401,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				e.needsReattach = true
 				if only == nil {
 					h.markIncompleteLocked(g.record.Kind)
+					uncertain = true
 				}
 				h.mu.Unlock()
 				continue
@@ -390,6 +435,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					e.needsReattach = true
 					if only == nil {
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
@@ -406,6 +452,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			break
 		}
 		after = inv.Next
+	}
+	if full && !uncertain {
+		complete = true
 	}
 }
 
