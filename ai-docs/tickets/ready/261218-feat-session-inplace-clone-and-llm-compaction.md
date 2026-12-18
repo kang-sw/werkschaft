@@ -177,6 +177,13 @@ The session rail's Clone/Move subsystem is synchronous and mechanically summariz
   - `go test ./internal/wsi18n`
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
 
+### Result (858a2f1fb9) - 2026-12-18
+
+- Implemented a read-only, serializable conversation snapshot. The source actor freezes identity, route and live state, then bounded ring and audit reads run off actor. Capture checks end before the pooled fold. Clone retains lifecycle guards during later store copy and publication. Reuse, zero delta, cancellation and mechanical fallback have separate tests.
+- Active lead labels get case-insensitive numeric suffixes within the rune limit. Move restores the source label after retirement. The pre-retirement creation fixture now expects a distinct label while both leads are active.
+- All Phase 1 verification commands passed, including both focused race runs, wsi18n and both wstestutil static guards. Additional wsagent race coverage included ExecuteSessionMigration, CreateMigratedLead, default names and carryover. Zero warnings.
+- Full review covered b8cc5d3d8c..dffc50c8f2 and repair dffc50c8f2..858a2f1fb9. The aggregate 64 MiB limit now includes encoded overhead and duplicate tool bodies before the first fold. A tight-budget fixture exposed and verified a further 22-byte partial-status overrun. Round 2 closed the Important finding. Minor test suggestions concern changed live state/config on replay, full-size freeze and pass-chain observation. Phase 2 exercises persistence through daemon replacement.
+
 ### Phase 2: Async Migration Job Lifecycle, In-Place Same-Root Admission, Routes/SSE Status, and Move Safety
 
 #### Goals
