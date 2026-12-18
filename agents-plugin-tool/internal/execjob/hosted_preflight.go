@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,15 +39,16 @@ func PreflightHostedExec(ctx context.Context, stateDir string) error {
 }
 
 // PreflightHostedExecDB is PreflightHostedExec over an explicit database path.
-// It never creates or modifies the database or its sidecars. When stable
-// WAL/SHM sidecars already exist it opens with mode=ro&readonly_shm=1 so
-// committed WAL rows are visible without writing the SHM file, refusing if
-// the sidecars cannot be read purely. A cleanly closed store has no sidecars;
-// a plain mode=ro open would create them, so that no-WAL snapshot uses
-// mode=ro&immutable=1 and relies on before/after file stamps. It validates
-// schema and unresolved running holder associations, and fails uncertain on
-// any change to the database or sidecars.
-func PreflightHostedExecDB(ctx context.Context, dbPath string) error {
+// It never creates or modifies the database or its sidecars. A non-empty live
+// WAL cannot be opened read-only without modernc SQLite rewriting the SHM
+// read-mark, so the committed database and WAL bytes are streamed into an
+// isolated private temporary snapshot, recovered and queried there, and
+// removed; source stamps must stay identical before, during and after the
+// copy. An empty or absent WAL uses mode=ro&immutable=1 directly on the source
+// so no sidecar is created and the before/after stamp check rejects a racing
+// writer. It validates schema and unresolved running holder associations, and
+// fails uncertain on any change to the database or sidecars.
+func PreflightHostedExecDB(ctx context.Context, dbPath string) (retErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -72,17 +74,49 @@ func PreflightHostedExecDB(ctx context.Context, dbPath string) error {
 
 	opCtx, cancel := context.WithTimeout(ctx, hostedPreflightTimeout)
 	defer cancel()
-	uri := wssqlite.FileURI(dbPath) + "?mode=ro"
-	if before.wal.exists {
-		// validateHostedPreflightState already required WAL and SHM to exist
-		// together. readonly_shm forbids opening or writing the SHM file, so
-		// a pure reader refuses rather than creating or revising a sidecar.
-		uri += "&readonly_shm=1"
+	openPath := dbPath
+	snapshotDir := ""
+	defer func() {
+		if snapshotDir == "" {
+			return
+		}
+		if err := os.RemoveAll(snapshotDir); err != nil {
+			cleanupErr := fmt.Errorf("execjob: hosted exec store temporary snapshot cleanup failed: %w", err)
+			if retErr == nil {
+				retErr = cleanupErr
+			} else {
+				retErr = errors.Join(retErr, cleanupErr)
+			}
+		}
+	}()
+	if before.wal.exists && before.wal.stamp.Size > 0 {
+		snapshotDir, err = os.MkdirTemp("", "ws-execjob-preflight-")
+		if err != nil {
+			return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		}
+		openPath = filepath.Join(snapshotDir, hostedPreflightDBName)
+		if err := copyHostedPreflightSnapshot(opCtx, dbPath, before, openPath); err != nil {
+			return err
+		}
+		copied, err := captureHostedPreflightState(dbPath)
+		if err != nil {
+			return err
+		}
+		if !sameHostedPreflightState(before, copied) {
+			return errors.New("execjob: hosted exec store or sidecar changed while reading")
+		}
+	}
+
+	uri := wssqlite.FileURI(openPath)
+	if snapshotDir != "" {
+		// The snapshot is private and disposable: read-write recovery lets
+		// SQLite rebuild its SHM and replay the copied committed WAL frames.
+		uri += "?mode=rw"
 	} else {
-		// Neither sidecar is present and there is no WAL to ignore.
-		// immutable avoids creating them; the after stamp check rejects a
-		// racing writer that publishes sidecars or changes the DB.
-		uri += "&immutable=1"
+		// No non-empty WAL to replay. immutable avoids creating sidecars; the
+		// after stamp check rejects a racing writer that publishes sidecars or
+		// changes the database.
+		uri += "?mode=ro&immutable=1"
 	}
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
@@ -121,6 +155,86 @@ func PreflightHostedExecDB(ctx context.Context, dbPath string) error {
 		return errors.New("execjob: hosted exec store or sidecar changed while reading")
 	}
 	return nil
+}
+
+// copyHostedPreflightSnapshot streams the source database and WAL into an
+// isolated private snapshot without buffering whole files in memory. It fails
+// closed when the source bytes differ from the captured stamps at any point.
+func copyHostedPreflightSnapshot(ctx context.Context, dbPath string, before hostedPreflightState, openPath string) error {
+	if err := copyHostedPreflightFile(ctx, dbPath, openPath, before.db.stamp); err != nil {
+		return err
+	}
+	return copyHostedPreflightFile(ctx, dbPath+"-wal", openPath+"-wal", before.wal.stamp)
+}
+
+func copyHostedPreflightFile(ctx context.Context, srcPath, dstPath string, expected wsstate.FileStamp) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	src, err := wsstate.OpenReadShared(srcPath)
+	if err != nil {
+		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+	}
+	defer src.Close()
+	openStamp, err := wsstate.StatHandle(src)
+	if err != nil {
+		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+	}
+	if !sameHostedPreflightStamp(openStamp, expected) {
+		return errors.New("execjob: hosted exec store or sidecar changed while reading")
+	}
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+	}
+	buf := make([]byte, 32*1024)
+	var written int64
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = dst.Close()
+			return err
+		}
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if written+int64(n) > expected.Size {
+				_ = dst.Close()
+				return errors.New("execjob: hosted exec store or sidecar changed while reading")
+			}
+			if _, err := dst.Write(buf[:n]); err != nil {
+				_ = dst.Close()
+				return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+			}
+			written += int64(n)
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = dst.Close()
+			return fmt.Errorf("execjob: hosted exec store is unreadable: %w", readErr)
+		}
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+	}
+	if written != expected.Size {
+		return errors.New("execjob: hosted exec store or sidecar changed while reading")
+	}
+	closeStamp, err := wsstate.StatHandle(src)
+	if err != nil {
+		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+	}
+	if !sameHostedPreflightStamp(closeStamp, expected) {
+		return errors.New("execjob: hosted exec store or sidecar changed while reading")
+	}
+	return nil
+}
+
+func sameHostedPreflightStamp(a, b wsstate.FileStamp) bool {
+	if a.ID == (wsstate.FileID{}) || b.ID == (wsstate.FileID{}) {
+		return false
+	}
+	return a.ID == b.ID && a.Size == b.Size && a.ModTime.Equal(b.ModTime)
 }
 
 type hostedPreflightPath struct {
