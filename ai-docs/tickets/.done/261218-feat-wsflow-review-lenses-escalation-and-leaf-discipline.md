@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 14ef5fb4fa10d08e
 sage-review-completeness-reviewed: 14ef5fb4fa10d08e
+completed: 2026-12-18
 ---
 
 # Generalize Review Lenses, Shared Escalation Signal, and Leaf Verification Discipline into Shipped wsflow
@@ -126,3 +127,19 @@ Add four conditional checks to the shared reviewer contract and/or the owning pa
 - **Contacted documentation:** Correct the stale dispatcher-refusal anchors in `ai-docs/manuals/release-compatibility.md:93-95` to the verified `server_dispatch.go:701` and `tool_arguments.go:84-172` sites (5939); preserve the manual's behavior.
 - **Escalation contract check:** Exercise signal discovery in both clean and non-clean reviewer artifacts, verbatim worker relay, initial full branch-review dispatch and clearance/repair/judgment/blocked handling, and unchanged scope-selection behavior (5940-5942). Confirm emitted launch wording remains compatible with allocation-specific assertions in `implement_todos_test.go:537-589`.
 - **Compatibility check:** Confirm the T0 verdict still holds (no tool/argument/schema/store/manifest-field shape change; only prose and emitted instruction text).
+
+### Result (fc330ecb4bda) - 2026-12-18
+
+- Shipped conditional shared-helper behavior/caller checks, weakened-test accounting, factual commit/Result claim verification, cross-OS checks, and realistic benign/non-trigger corpus checks with scoped defaults. Gate headings and reviewer status/artifact-path output remain intact.
+- Added the shared one-line escalation signal for lite/full/clamped reviews, clean-artifact inspection and verbatim worker relay, and lead-owned initial uncapped full four-large branch clearance. Exact-range clearance satisfies echoed signals; scope-selection and existing repair/judgment/blocked paths remain unchanged.
+- Production leaves compile changed package/module tests and pass focused tests before committing as part of the existing verification pass. Docs/prose use applicable document checks; dismissed pre-existing/unrelated failures require a verifiable basis.
+- Corrected the contacted compatibility manual's dispatcher/precheck citations to verified source sites. Compatibility remains T0: only shipped prose, emitted instruction text, tests/fixtures, and resource hashes changed; no tool/argument/schema/protocol/store/manifest-field shape change.
+- Verification: full plugin discovery passed (264 tests; 5 skips; 0 warnings). Focused MCP allocation, rendered-gate, and harness-golden checks passed with `-short -race` (50 pass events including subtests/package result; 0 failures, skips, or warnings). Resource manifest regeneration, `--check`, `--inventory`, golden regeneration/plain comparison, and `git diff --check` passed; only the expected six harness goldens changed.
+- Fresh-reader audits covered all ten changed shipped prose files. New-text timing/default/relay/clearance/corpus ambiguities were repaired in one cycle; unchanged composed-fragment, scope, severity, and output wording stayed outside this ticket.
+- Completed review scope: FULL, uncapped correctness/fit/test/performance `:large`, covering `1ba8d4c6acb3f8ac8c98f0258b93fdfd1f577f34..fc330ecb4bda53fe5f5ff3452b04dedd53b2d29f`. All four reports were clean with complete mandatory coverage and were inspected, including clean artifacts. No repairs or R2 were needed. Artifacts: `5e7f2b9c-01-findings.md` (correctness), `93e8c442-01-findings.md` (fit), `6d6cde89-01-findings.md` (test), `b914ff1b-01-findings.md` (performance).
+- Reviewer signal, preserved verbatim:
+  `escalation: uncapped large review-handler required — review lifecycle now escalates lite findings to an uncapped full pass before clearance; agents-plugin-wsflow/rsrc/review-handler/review-handler.md:49`
+  The complete uncapped four-large exact-candidate review satisfies it; no repeated dispatch is required.
+- Decisions: retain static wording/include contracts and production rendered/golden checks; these do not claim proof of real agent compliance. No fixed leaf size cap, pre-review triage hop, or new scope-selection round was introduced.
+- Dogfood surprise: a reviewer hit the undocumented `ws.local.set` state-JSON byte limit while caching a manual; paged `fs.read` preserved coverage. Reported immediately to the lead for separate follow-up. The explorer's interim stale-hash observation was expected in-progress generation state and was resolved by planned regeneration.
+- Omitted: broad backend/integration/race and frontend suites are outside this prose/instruction surface; focused MCP race and plugin/document checks cover the change. Per explicit lead clarification, the final pure Result/`.done/` closure delta needs ticket verification and whitespace checks, without another reviewer round.
