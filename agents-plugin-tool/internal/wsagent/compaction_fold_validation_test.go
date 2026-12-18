@@ -37,9 +37,72 @@ func TestSummaryFoldRejectsIneffectiveUpdates(t *testing.T) {
 		{"duplicate", `{"current_work":null,"current_work":"new"}`},
 		{"malformed", `{"current_work":"new"`},
 		{"trailing", `{"current_work":"new"} {}`},
-		{"wrapped", `prose {"current_work":"new"}`},
 		{"array", `[{"current_work":"new"}]`},
 		{"reread only", `{"reread":["README.md"]}`},
+	} {
+		for _, withPrior := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/prior=%t", tc.name, withPrior), func(t *testing.T) {
+				in := externalRotationInput{span: span}
+				if withPrior {
+					in.priorSummary = prior.Summary()
+				}
+				f := newFoldDriver(foldDriverRequest(BackendCodex), externalFoldInput(in), 128_000,
+					func(context.Context, EphemeralRequest) (string, error) { return tc.raw, nil })
+				r := runSummaryFold(context.Background(), f)
+				checkFoldDriverFallback(t, r, "rejected_summary", 2)
+				if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection {
+					t.Fatalf("missing rejection: %+v", r)
+				}
+			})
+		}
+	}
+}
+
+func TestSummaryFoldAcceptsExtractedJSONReplies(t *testing.T) {
+	t.Parallel()
+	span := hintDeltaSpan("")
+	prior := &wscompact.SummarySnapshot{CurrentWork: "working", NextStep: "next"}
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"json fence", "Here:\n```json\n{\"current_work\":\"new\"}\n```\nDone", "new"},
+		{"plain fence", "Here:\n```\n{\"current_work\":\"new\"}\n```\nDone", "new"},
+		{"prose wrapped", `Preamble prose. {"current_work":"new"} Epilogue prose.`, "new"},
+		{"escaped fences in string", "{\"current_work\":\"keep ```go\\nfmt.Println()\\n``` fence\"}", "keep ```go\nfmt.Println()\n``` fence"},
+		{"unclosed fence", "Here:\n```json\n{\"current_work\":\"new\"}", "new"},
+		{"stray brace after json", `{"current_work":"new"} }`, "new"},
+	} {
+		for _, withPrior := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/prior=%t", tc.name, withPrior), func(t *testing.T) {
+				in := externalRotationInput{span: span}
+				if withPrior {
+					in.priorSummary = prior.Summary()
+				}
+				f := newFoldDriver(foldDriverRequest(BackendCodex), externalFoldInput(in), 128_000,
+					func(context.Context, EphemeralRequest) (string, error) { return tc.raw, nil })
+				r := runSummaryFold(context.Background(), f)
+				if !r.Accepted || r.HadRejection || r.Attempts != 1 || r.Pass != 1 || r.Summary == nil ||
+					r.Summary.Prose[3] != tc.want {
+					t.Fatalf("accepted extraction result=%+v want=%q", r, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestSummaryFoldRejectsExtractionCandidates(t *testing.T) {
+	t.Parallel()
+	span := hintDeltaSpan("")
+	prior := &wscompact.SummarySnapshot{CurrentWork: "working", NextStep: "next"}
+	for _, tc := range []struct {
+		name, raw string
+	}{
+		{"oversized wrapped", strings.Repeat("x", wscompact.MaxLeadSummaryBytes) + ` {"current_work":"new"}`},
+		{"ambiguous objects", `{"current_work":"one"} {"current_work":"two"}`},
+		{"truncated with brace in string", `{"current_work":"new }`},
+		{"malformed fenced body", "```json\n{\"current_work\": }\n```"},
+		{"empty object in prose and object", `Result {} and {"current_work":"new"}`},
+		{"wrapper object", `{"summary":{"current_work":"new"}}`},
 	} {
 		for _, withPrior := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/prior=%t", tc.name, withPrior), func(t *testing.T) {

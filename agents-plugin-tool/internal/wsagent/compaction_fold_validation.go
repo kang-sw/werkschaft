@@ -17,6 +17,10 @@ func decodeFoldUpdate(raw, secret string) *wscompact.LeadDraft {
 	if len(raw) > wscompact.MaxLeadSummaryBytes || !utf8.ValidString(raw) {
 		return nil
 	}
+	raw, err := extractJSONReply(raw)
+	if err != nil {
+		return nil
+	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil
