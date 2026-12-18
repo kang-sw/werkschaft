@@ -232,7 +232,7 @@ func (h *Host) writeFrames(w io.Writer) {
 		default:
 		}
 		lock.Unlock()
-		timer := time.AfterFunc(10*time.Second, func() { defer h.recoverTenant(); h.stop(true) })
+		timer := time.AfterFunc(10*time.Second, h.writeExpired)
 		err := func() error {
 			defer timer.Stop()
 			return encoder.Encode(frame)
@@ -242,6 +242,11 @@ func (h *Host) writeFrames(w io.Writer) {
 			return
 		}
 	}
+}
+
+func (h *Host) writeExpired() {
+	defer h.recoverTenant()
+	h.stop(true)
 }
 
 func (h *Host) route(f outputFrame) bool {
