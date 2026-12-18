@@ -259,6 +259,17 @@ func TestPreRouterProjectionPathsAndExclusions(t *testing.T) {
 		}
 	}
 
+	// The page can include inline JS that names the attributes. Check the
+	// rendered trigger separately from the live region and the script.
+	triggerSlot := func(t *testing.T, page string) string {
+		t.Helper()
+		frame, err := splitFramedPage(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame.Slots["session-controls-trigger"]
+	}
+
 	assertViews := func(t *testing.T, label string, r pageReader, wantRev, wantLegacyRev int64) {
 		t.Helper()
 		norm, ok := r.session("leadnorm")
@@ -275,13 +286,14 @@ func TestPreRouterProjectionPathsAndExclusions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(normPage, `id="session-controls-trigger"`) || !strings.Contains(normPage, `data-pre-router="1"`) ||
-			!strings.Contains(normPage, `data-wbonly="0"`) || !strings.Contains(string(normRegions[regionConvLive].HTML), `data-pre-router="1"`) {
+		normTrigger := triggerSlot(t, normPage)
+		if !strings.Contains(normTrigger, `id="session-controls-trigger"`) || !strings.Contains(normTrigger, `data-pre-router="1"`) ||
+			!strings.Contains(normTrigger, `data-wbonly="0"`) || !strings.Contains(string(normRegions[regionConvLive].HTML), `data-pre-router="1"`) {
 			t.Fatalf("%s: normal lead page/frame missing pre-router attributes", label)
 		}
 		if wantRev > 0 {
 			wantRevAttr := `data-pre-router-rev="` + strconv.FormatInt(wantRev, 10) + `"`
-			if !strings.Contains(normPage, wantRevAttr) || !strings.Contains(string(normRegions[regionConvLive].HTML), wantRevAttr) {
+			if !strings.Contains(normTrigger, wantRevAttr) || !strings.Contains(string(normRegions[regionConvLive].HTML), wantRevAttr) {
 				t.Fatalf("%s: normal lead page/frame missing %s", label, wantRevAttr)
 			}
 		}
@@ -299,7 +311,8 @@ func TestPreRouterProjectionPathsAndExclusions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(compPage, `id="session-controls-trigger"`) || strings.Contains(compPage, `data-pre-router`) ||
+		compTrigger := triggerSlot(t, compPage)
+		if compTrigger != "" ||
 			strings.Contains(string(compRegions[regionConvLive].HTML), `data-pre-router`) {
 			t.Fatalf("%s: companion lead must not render pre-router controls", label)
 		}
@@ -317,10 +330,11 @@ func TestPreRouterProjectionPathsAndExclusions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(legacyPage, `data-pre-router="0"`) || !strings.Contains(string(legacyRegions[regionConvLive].HTML), `data-pre-router="0"`) {
+		legacyTrigger := triggerSlot(t, legacyPage)
+		if !strings.Contains(legacyTrigger, `data-pre-router="0"`) || !strings.Contains(string(legacyRegions[regionConvLive].HTML), `data-pre-router="0"`) {
 			t.Fatalf("%s: legacy lead missing data-pre-router=0", label)
 		}
-		if wantLegacyRev == 0 && strings.Contains(legacyPage, `data-pre-router-rev=`) {
+		if wantLegacyRev == 0 && strings.Contains(legacyTrigger, `data-pre-router-rev=`) {
 			t.Fatalf("%s: legacy lead rendered a zero revision", label)
 		}
 	}
