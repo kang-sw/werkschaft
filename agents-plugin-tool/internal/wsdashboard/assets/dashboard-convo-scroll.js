@@ -21,13 +21,14 @@
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo && !(typeof swapBoot !== "undefined" && swapBoot) ? convo.scrollTop : 0, canScroll = true;
     var glide = null, glideSeq = 0, glidePendingSeq = null;
     var pendingReadTop = null, phasedTop = null, phasedPin = false;
+    var jumpGen = 0;
     var pinFrame = 0, pinClearPending = false, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
     var epoch = 0, modeWriteHandle = null, modeFollowPending = false;
     var jobOwner = {}, api = {};
     // Local page globals captured so read callbacks never call a free helper.
     function depsOf() {
-      return { $: $, entriesBox: entriesBox, entryKeys: entryKeys, setTimeout: setTimeout, clearTimeout: clearTimeout };
+      return { $: $, entriesBox: entriesBox, entryKeys: entryKeys };
     }
     var deps = depsOf();
     function now() { return Date.now(); }
@@ -208,7 +209,7 @@
     }
     function queuePin() {
       if (typeof swapBoot !== "undefined" && swapBoot) { pinPhased(); return; }
-      if (mode !== FOLLOW || !convo || pinFrame) return;
+      if (mode !== FOLLOW || !convo || pinFrame || phasedPin) return;
       // In the read phase where there is one (its write is a scroll offset).
       pinFrame = -1;
       var ep = epoch;
@@ -225,7 +226,7 @@
         if (same) queueScroll(same);
         return;
       }
-      if (mode === JUMPING) { deps.clearTimeout(jumpTimer); jumpTimer = 0; }
+      if (mode === JUMPING) { globalThis.clearTimeout(jumpTimer); jumpTimer = 0; }
       stateMode(FOLLOW); anchor = null; anchorUntil = 0;
       var p = planPin(s);
       if (p) queueScroll(p);
@@ -233,7 +234,7 @@
     }
     function toFollow() {
       if (mode === FOLLOW) { pin(); return; }
-      if (mode === JUMPING) { deps.clearTimeout(jumpTimer); jumpTimer = 0; }
+      if (mode === JUMPING) { globalThis.clearTimeout(jumpTimer); jumpTimer = 0; }
       setModeNow(FOLLOW); anchor = null; anchorUntil = 0;
       pin(); queueBtn();
     }
@@ -259,7 +260,7 @@
         return;
       }
       if (mode === JUMPING) {
-        deps.clearTimeout(jumpTimer); jumpTimer = 0;
+        globalThis.clearTimeout(jumpTimer); jumpTimer = 0;
         stateMode(READING); anchor = null;
         if (shown() && s.gap <= NEAR) toFollowPhased(s);
         else { queueCapture(); queueBtnFor(s); }
@@ -278,8 +279,8 @@
     // if the reader has moved at most NEAR, it is FOLLOW. A live update can
     // move the bottom away without increasing the distance the reader moved.
     function queueRest() {
-      if (restTimer || mode !== READING || typeof deps.setTimeout !== "function") return;
-      restTimer = deps.setTimeout(rest, Math.max(0, intentAt + REST_MS - now()) + 60);
+      if (restTimer || mode !== READING || typeof globalThis.setTimeout !== "function") return;
+      restTimer = globalThis.setTimeout(rest, Math.max(0, intentAt + REST_MS - now()) + 60);
     }
     function rest() {
       restTimer = 0;
@@ -478,7 +479,7 @@
     function place(el, off) {
       if (typeof swapBoot !== "undefined" && swapBoot) return placePhased(el, off);
       if (!convo || !el || !shown()) return false;
-      if (mode === JUMPING) { deps.clearTimeout(jumpTimer); jumpTimer = 0; }
+      if (mode === JUMPING) { globalThis.clearTimeout(jumpTimer); jumpTimer = 0; }
       setModeNow(READING);
       pendingReadTop = null;
       var s = snap(), y = edge();
@@ -507,11 +508,11 @@
     }
     // --- JUMPING --------------------------------------------------------------
     function armJump(ms) {
-      deps.clearTimeout(jumpTimer);
-      jumpTimer = deps.setTimeout(endJumpPhased, Math.max(0, Math.min(ms, jumpEnd - now())));
+      globalThis.clearTimeout(jumpTimer);
+      jumpTimer = globalThis.setTimeout(endJumpPhased, Math.max(0, Math.min(ms, jumpEnd - now())));
     }
     function endJump() {
-      deps.clearTimeout(jumpTimer); jumpTimer = 0;
+      globalThis.clearTimeout(jumpTimer); jumpTimer = 0;
       if (mode !== JUMPING) return;
       setModeNow(READING); anchor = null;
       var s = snap();
@@ -521,10 +522,10 @@
     // scheduler read pass instead of forcing geometry in the event or timer.
     function endJumpPhased() {
       jumpTimer = 0;
-      var ep = epoch;
+      var ep = epoch, gen = jumpGen;
       wsReadPhase(function () {
-        if (ep !== epoch || mode !== JUMPING) return;
-        deps.clearTimeout(jumpTimer); jumpTimer = 0;
+        if (ep !== epoch || gen !== jumpGen || mode !== JUMPING) return;
+        globalThis.clearTimeout(jumpTimer); jumpTimer = 0;
         stateMode(READING); anchor = null;
         var s = snap();
         if (shown() && s.gap <= NEAR) toFollowPhased(s);
@@ -538,6 +539,7 @@
       if (!convo || !target || typeof target.scrollIntoView !== "function") return false;
       var block = typeof opts === "string" ? opts : opts && opts.block;
       var smooth = !(opts && opts.instant) && !(typeof reducedMotion === "function" && reducedMotion());
+      jumpGen++;
       setModeNow(smooth ? JUMPING : READING);
       pendingReadTop = null;
       anchor = null;
@@ -548,7 +550,7 @@
     }
     // Sending, or the jump-to-bottom button: follow again, now.
     function follow() {
-      if (mode === JUMPING) { deps.clearTimeout(jumpTimer); jumpTimer = 0; }
+      if (mode === JUMPING) { globalThis.clearTimeout(jumpTimer); jumpTimer = 0; }
       setModeNow(FOLLOW); anchor = null; anchorUntil = 0;
       if (typeof swapBoot !== "undefined" && swapBoot) { pinPhased(); queueBtn(); }
       else { pin(); syncBtn(); }
@@ -630,7 +632,7 @@
       queueBtnFor(s);
     }
     function onScrollIntent() {
-      if (!convo || !shown()) return;
+      if (!convo) return;
       var ep = epoch;
       wsReadPhase(function () {
         if (ep !== epoch) return;
@@ -701,9 +703,10 @@
     // as a load does. The listeners stay: #convo itself is kept.
     function reset() {
       epoch++;
+      if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(jobOwner);
       cancelGlide();
       pinFrame = compFrame = capFrame = btnFrame = 0;
-      deps.clearTimeout(restTimer); deps.clearTimeout(jumpTimer);
+      globalThis.clearTimeout(restTimer); globalThis.clearTimeout(jumpTimer);
       restTimer = jumpTimer = 0;
       phasedTop = null; phasedPin = false;
       pinClearPending = false;
@@ -741,12 +744,12 @@
           if (expect.length > 8) expect.shift();
           lastTop = top;
           api.last = "pin";
-        }, { owner: jobOwner, key: "pin-phased-write" });
-      }, { owner: jobOwner, key: "pin" });
+        }, { owner: jobOwner, key: "pin-phased-write", scrollOnly: true });
+      }, { owner: jobOwner, key: "pin-phased" });
     }
     function placePhased(el, off) {
       if (!convo || !el) return false;
-      if (mode === JUMPING) { deps.clearTimeout(jumpTimer); jumpTimer = 0; }
+      if (mode === JUMPING) { globalThis.clearTimeout(jumpTimer); jumpTimer = 0; }
       // Mode and its attribute belong to the boot's initial writes, before
       // anyone measures; a queued follow pin then sees READING and yields.
       setModeNow(READING);
