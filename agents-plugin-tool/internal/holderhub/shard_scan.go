@@ -27,7 +27,8 @@ func (h *Hub) ScanShardsForStartup() <-chan struct{} {
 	if h.closed || h.shardDiscovery == nil {
 		return nil
 	}
-	if h.shardScanning || (h.shardScan != 0 && !h.shardIncomplete) {
+	if h.shardScanning || (h.shardScan != 0 && !h.shardIncomplete &&
+		(!h.coreShards || (h.initialScanned && !h.incomplete))) {
 		return h.shardScanDone
 	}
 	done := h.beginShardScanLocked()
@@ -63,7 +64,13 @@ func (h *Hub) scanShardsLocked() {
 	}
 	h.shardIncomplete = false
 	closed := h.closed
+	coreShards := h.coreShards
 	h.mu.Unlock()
+	if !closed && coreShards {
+		// gs- recovery shares Core discovery. The pass channel must cover
+		// its correlation too, including retries after an uncertain census.
+		h.scanNonShards(true)
+	}
 	if !closed {
 		ctx, cancel := h.scanContext(30 * time.Second)
 		h.scanManager(ctx, h.shardDiscovery, nil, "shard")
@@ -87,7 +94,8 @@ func (h *Hub) markIncompleteLocked(kind string) {
 
 func (h *Hub) incompleteForLocked(id string) bool {
 	if IsShardID(id) {
-		return h.shardScanning || h.shardIncomplete || (h.shardDiscovery != nil && h.shardScan == 0)
+		return h.shardScanning || h.shardIncomplete || (h.shardDiscovery != nil && h.shardScan == 0) ||
+			(h.coreShards && (h.incomplete || !h.initialScanned))
 	}
 	return h.incomplete
 }

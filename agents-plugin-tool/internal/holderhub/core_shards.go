@@ -18,7 +18,12 @@ type CoreShardHost struct{ *Hub }
 
 var _ wsholder.ShardHost = (*CoreShardHost)(nil)
 
-func (h *Hub) CoreShardHost() *CoreShardHost { return &CoreShardHost{Hub: h} }
+func (h *Hub) CoreShardHost() *CoreShardHost {
+	h.mu.Lock()
+	h.coreShards = true
+	h.mu.Unlock()
+	return &CoreShardHost{Hub: h}
+}
 
 // Match Core's bounded candidate replay window. Keep the oldest outstanding
 // candidate within that window even when later callers finish first. Refuse
@@ -168,7 +173,7 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stopping || h.closed || g.retiring {
+	if h.stopping || h.closed || g.retiring || h.generations[g.record.ID] != g {
 		return "", wsholder.ErrStopping
 	}
 	if pending.drained {
@@ -176,11 +181,14 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		// expiry, just as Hub.Stop does for an unspawned reservation.
 		return "", &core.ErrHolderDraining{HolderID: candidate}
 	}
-	// Core returns the selected tenant's actual raw ID, which can differ from
-	// the candidate. Publish gs- before newEntryLocked applies physical kind.
-	id := mappedKind("shard", raw)
-	h.rawIDs[raw] = id
-	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
+	if h.rawIDs[raw] != "" || h.entries[mappedKind("shard", raw)] != nil {
+		return "", errCoreShardInventory
+	}
+	// The authenticated launch reply supplies actual tenant membership.
+	e := h.entryKindLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session}, "shard")
+	if e == nil {
+		return "", errCoreShardInventory
+	}
 	e.launch = spec
 	return e.id, nil
 }
