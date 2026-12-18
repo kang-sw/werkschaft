@@ -39,6 +39,8 @@ import type {
   MigrationSourceFacts,
   MigrationTarget,
 } from "./rail-session-migrate-model.ts";
+import { collectRailSnapshot, createMigrationLiveController } from "./rail-session-migrate-state.ts";
+import type { MigrationRailSnapshot, RailUpdate } from "./rail-session-migrate-state.ts";
 
 export type TranslateFn = (key: string, ...args: Array<string | number>) => string;
 
@@ -115,12 +117,18 @@ export interface RailMigrateApi {
   ): MigrationDropTarget | null;
   open(detail: MigrateOpenDetail): void;
   close(): void;
+  // Live migration notices: the rail stream hands full/keyed rail updates to
+  // this controller, which notifies terminal transitions and keeps a framed
+  // migration-state placeholder page current without polling.
+  railUpdate?(update: RailUpdate): void;
 }
 
 type WinWithMigrate = Window & {
   WsRailMigrate?: RailMigrateApi;
   WsHoldConfirm?: HoldConfirmApi;
+  WsToast?: { show(content: string, opts?: { kind?: string }): unknown };
   wsT?: TranslateFn;
+  __wsMigUpdates?: RailUpdate[];
 };
 
 function fill(key: string, args: Array<string | number>): string {
@@ -678,6 +686,14 @@ export function mount(doc: Document, opts: Omit<MigrateDialogOptions, "doc"> = {
   if (!win) return null;
   if (win.WsRailMigrate) return win.WsRailMigrate;
   let dialog: MigrateDialog | null = null;
+  const live = createMigrationLiveController({
+    doc,
+    t: translator(doc),
+    toast(text, toastOpts) {
+      const w = doc.defaultView as WinWithMigrate | null;
+      if (w && w.WsToast && typeof w.WsToast.show === "function") w.WsToast.show(text, toastOpts);
+    },
+  });
   const api: RailMigrateApi = {
     eligible: migrationEligible,
     dropTarget: migrationDropTarget,
@@ -688,7 +704,20 @@ export function mount(doc: Document, opts: Omit<MigrateDialogOptions, "doc"> = {
     close() {
       if (dialog) dialog.close();
     },
+    railUpdate(update) {
+      live.railUpdate(update);
+    },
   };
   win.WsRailMigrate = api;
+  const queued = win.__wsMigUpdates;
+  if (Array.isArray(queued)) {
+    win.__wsMigUpdates = [];
+    for (const update of queued) live.railUpdate(update);
+  } else if (!live.isPlaceholder()) {
+    const root = typeof doc.getElementById === "function" ? doc.getElementById("rail") : null;
+    if (root && typeof root.querySelectorAll === "function") {
+      live.prime(collectRailSnapshot(root) as MigrationRailSnapshot);
+    }
+  }
   return api;
 }

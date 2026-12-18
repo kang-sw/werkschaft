@@ -501,3 +501,22 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .rfoot > .btn.gear::after { content: attr(aria-label); overflow: hidden; text-overflow: ellipsis; }
 .rail .rfoot > .btn.gear .i { width: 14px; height: 14px; flex: none; }
 .rail .rfoot > .btn.gear:hover { background: var(--wb-muted); color: var(--wb-fg); }
+
+/* Session migration status: normal rail row chips and the framed
+   migration-state page use canonical tonal tokens; active/preparing is a soft
+   primary wash, completed/fallback an ok/warn wash, failure/cancel a fail wash. */
+.rail .chip.migst { flex: 0 1 auto; min-width: 0; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); }
+.rail .rs[data-migration-active="1"] .chip.migst { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.rail .rs[data-migration-status="completed"] .chip.migst { background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card)); color: var(--wb-ok); }
+.rail .rs[data-migration-status="failed"] .chip.migst, .rail .rs[data-migration-status="canceled"] .chip.migst { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
+.rail .chip.migfb { flex: 0 1 auto; min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
+.migstate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 8px 12px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); font-size: 12.5px; line-height: 1.4; }
+.migstate .chip { height: 20px; font-size: 11.5px; padding: 0 8px; flex: none; font-weight: 700; }
+.migstate .chip.migst { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); }
+.migstate[data-migration-active="1"] .chip.migst { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.migstate[data-migration-status="completed"] .chip.migst { background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card)); color: var(--wb-ok); }
+.migstate[data-migration-status="failed"] .chip.migst, .migstate[data-migration-status="canceled"] .chip.migst { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
+.migstate .chip.migfb { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
+.migstate .migopen { color: var(--wb-primary); font-weight: 700; text-decoration: none; border-radius: 5px; padding: 2px 4px; }
+.migstate .migopen:hover { text-decoration: underline; }
+.migstate .migopen:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
