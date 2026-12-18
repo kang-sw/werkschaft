@@ -338,6 +338,7 @@ function matchSimple(el, selector) {
 class Document extends FakeNode {
   constructor() {
     super(9);
+    this.readyState = "complete";
     this.hidden = false;
     this.activeElement = null;
     this.defaultView = null;
@@ -663,6 +664,7 @@ function createSessionHarness(opts = {}) {
       whiteboard_only_rev: serverOn === null ? 0 : serverRev,
     },
   });
+  if (opts.parent) dom.window.parent = opts.parent;
   if (opts.serverOn !== null) {
     dom.clive.setAttribute("data-wbonly", serverOn ? "1" : "0");
     if (serverRev > 0) dom.clive.setAttribute("data-wbonly-rev", String(serverRev));
@@ -731,8 +733,10 @@ function createSessionHarness(opts = {}) {
   vm.createContext(sandbox);
   if (opts.hold !== false) loadClassic(sandbox, "hold-confirm.js");
   loadClassic(sandbox, path.join(assetsDir, "generated", "session-hire-model-classic.mjs"));
-  loadClassic(sandbox, path.join(assetsDir, "generated", "session-controls-classic.mjs"));
-  loadClassic(sandbox, "dashboard-whiteboard-only.js");
+  if (opts.controls !== false) {
+    loadClassic(sandbox, path.join(assetsDir, "generated", "session-controls-classic.mjs"));
+    loadClassic(sandbox, "dashboard-whiteboard-only.js");
+  }
 
   const flush = async (turns = 40) => {
     for (let i = 0; i < turns; i++) await Promise.resolve();

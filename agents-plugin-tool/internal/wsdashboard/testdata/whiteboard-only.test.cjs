@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createSessionHarness, makeResponse, makeEvent } = require("./session-controls-fixture.cjs");
+const { createSessionHarness, loadClassic, makeResponse, makeEvent } = require("./session-controls-fixture.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
 const src = fs.readFileSync(path.join(assets, "dashboard-whiteboard-only.js"), "utf8");
@@ -632,4 +632,124 @@ test("hidden, Escape, outside click, and pagehide close the panel without listen
   assert.ok(h.fetchCalls.slice(fetchesBefore).some((c) => c.method === "GET" && c.url === "/agents/r1"));
   await openRow(h);
   assert.equal(h.dom.document.listenerCount(), baseline.document + 3);
+});
+
+test("session frame defers composer binding to the shell owner installed before parent DOMContentLoaded", async () => {
+  const id = "r1";
+  const parent = createSessionHarness({ id, controls: false, serverOn: true, serverRev: 6 });
+  parent.dom.root.setAttribute("data-mode", "shell");
+  parent.dom.document.readyState = "loading";
+  const parentReady = parent.dom.document.listenerCount("DOMContentLoaded");
+  const frame = createSessionHarness({ id, parent: parent.dom.window, serverOn: false, serverRev: 5 });
+
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), parentReady + 1);
+  assert.equal(frame.wbControls, null, "composer waits for the shell owner");
+  assert.equal(frame.trigger.hidden, true, "trigger stays hidden while binding is deferred");
+  assert.equal(frame.wbOnlyOn(), false);
+  assert.equal(frame.trigger.listenerCount(), 0);
+
+  // SSE and delivery keep working through the fallback while the shell loads.
+  frame.clive.setAttribute("data-wbonly", "1");
+  frame.clive.setAttribute("data-wbonly-rev", "6");
+  frame.wbSyncFromServer();
+  assert.equal(frame.wbOnlyOn(), true, "SSE updates the deferred fallback");
+  frame.lead.st.whiteboard_only = true;
+  frame.lead.st.whiteboard_only_rev = 6;
+
+  loadClassic(parent.sandbox, path.join(assets, "generated", "session-controls-classic.mjs"));
+  assert.equal(typeof parent.sandbox.window.WsSessionControls.ownerFor, "function");
+  parent.dom.document.readyState = "interactive";
+  parent.dom.fireDocument("DOMContentLoaded");
+  await frame.flush();
+  await parent.flush();
+
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), parentReady, "ready listener is removed");
+  assert.notEqual(frame.wbControls, null);
+  assert.equal(frame.trigger.hidden, false);
+  assert.equal(frame.wbControls.on(), true);
+  assert.equal(frame.trigger.getAttribute("data-wbonly"), "1");
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), true);
+  assert.equal(frame.wbOnlyOn(), true);
+
+  const parentOwner = parent.sandbox.window.WsSessionControls.ownerFor(id);
+  assert.equal(frame.sandbox.window.WsSessionControls.ownerFor(id), parentOwner,
+    "frame resolves to the one shell owner without a frame-local registry");
+  const railHost = parent.dom.document.createElement("div");
+  parent.dom.body.appendChild(railHost);
+  const railHooks = {
+    id, tr: parent.tr, refresh() {}, saved() {}, warn() {}, blocked() { return false; },
+    needsHold() { return false; }, markHold() {}, hidden() { return false; },
+  };
+  const railControl = parent.sandbox.window.WsSessionControls.rail(railHooks, railHost, () => {}, () => {});
+  railControl.sync({ ...parent.agent });
+  await parent.flush();
+  const railRow = railHost.querySelector('[data-control="whiteboardOnly"]');
+  assert.ok(railRow);
+  assert.equal(railRow.getAttribute("aria-checked"), "true");
+  await parent.hold(railRow, 1500);
+  await frame.flush();
+  assert.equal(railRow.getAttribute("aria-checked"), "false");
+  assert.equal(frame.wbOnlyOn(), false, "rail toggle propagates to the frame composer");
+  assert.equal(frame.trigger.getAttribute("data-wbonly"), "0");
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), false);
+
+  assert.equal(frame.trigger.listenerCount(), 1);
+  frame.reset();
+  assert.equal(frame.wbControls, null);
+  assert.equal(frame.trigger.listenerCount(), 0);
+  assert.equal(parent.sandbox.window.WsSessionControls.ownerFor(id), parentOwner,
+    "rail still holds the shell owner after the frame resets");
+  railControl.destroy();
+  assert.notEqual(parent.sandbox.window.WsSessionControls.ownerFor(id), parentOwner,
+    "last unsubscribe releases the shell owner");
+  assert.equal(frame.sandbox.window.WsSessionControls.ownerFor(id), parent.sandbox.window.WsSessionControls.ownerFor(id));
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), parentReady);
+  assert.equal(railHost.children.length, 0);
+});
+
+test("reset and pagehide cancel the deferred shell wait and later boot binds once the shell is ready", async () => {
+  const id = "r1";
+  const parent = createSessionHarness({ id, controls: false, serverOn: false, serverRev: 1 });
+  parent.dom.root.setAttribute("data-mode", "shell");
+  parent.dom.document.readyState = "loading";
+  const frame = createSessionHarness({ id, parent: parent.dom.window, serverOn: false, serverRev: 1 });
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 1);
+  assert.equal(frame.wbControls, null);
+
+  frame.reset();
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 0);
+  assert.equal(frame.wbOnlyOn(), false);
+  assert.equal(frame.wbControls, null);
+
+  frame.boot();
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 1, "boot re-arms while the shell is still loading");
+  assert.equal(frame.wbControls, null);
+  frame.pagehide();
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 0);
+
+  loadClassic(parent.sandbox, path.join(assets, "generated", "session-controls-classic.mjs"));
+  parent.dom.document.readyState = "interactive";
+  parent.dom.fireDocument("DOMContentLoaded");
+  await frame.flush();
+  assert.equal(frame.wbControls, null, "cancelled wait never binds late");
+  assert.equal(frame.trigger.listenerCount(), 0);
+
+  frame.pageshow(true);
+  await frame.flush();
+  assert.notEqual(frame.wbControls, null, "persisted pageshow binds to the ready shell owner");
+  assert.equal(frame.trigger.hidden, false);
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 0);
+  frame.reset();
+});
+
+test("cross-origin parent never defers and keeps the frame owner", () => {
+  const blocked = {};
+  Object.defineProperty(blocked, "document", { get() { throw new Error("cross-origin"); } });
+  const frame = createSessionHarness({ serverOn: false, serverRev: 1, parent: blocked });
+  assert.notEqual(frame.wbControls, null, "cross-origin embed binds immediately");
+  assert.equal(frame.trigger.hidden, false);
+  const owner = frame.sandbox.window.WsSessionControls.ownerFor("r1");
+  assert.equal(frame.sandbox.window.WsSessionControls.ownerFor("r1"), owner);
+  frame.reset();
+  assert.notEqual(frame.sandbox.window.WsSessionControls.ownerFor("r1"), owner);
 });

@@ -1,5 +1,5 @@
   // Delivery and stream updates use the same owner even while the panel is closed.
-  var wbControls = null, wbFallback = null;
+  var wbControls = null, wbFallback = null, wbParentWait = null, wbDeferred = false;
   function wbOnlyOn() {
     return wbControls ? wbControls.on() : !!(wbFallback && wbFallback.on);
   }
@@ -16,12 +16,46 @@
     if (wbControls) wbControls.page(info);
     else if (wbFallback && (!wbFallback.rev || info.rev > wbFallback.rev)) wbFallback = info;
   }
+  // The shell owns the shared registry across its session frame. A frame can
+  // load before the shell's inline bundle installs WsSessionControls; binding
+  // then would subscribe to the frame's own owner and miss rail changes.
+  function wbParentLoading() {
+    if (!window.parent || window.parent === window) return null;
+    try {
+      var doc = window.parent.document;
+      var shell = doc && doc.documentElement;
+      if (!shell || shell.getAttribute("data-mode") !== "shell" || doc.readyState !== "loading") return null;
+      var controls = window.parent.WsSessionControls;
+      if (controls && typeof controls.ownerFor === "function") return null;
+      return doc;
+    } catch (_) { return null; }
+  }
+  function wbCancelParentWait() {
+    if (!wbParentWait) return;
+    var wait = wbParentWait;
+    wbParentWait = null;
+    try { wait.doc.removeEventListener("DOMContentLoaded", wait.ready); } catch (_) {}
+  }
+  function wbWaitParent(doc) {
+    wbCancelParentWait();
+    var wait = { doc: doc, ready: null };
+    wait.ready = function () {
+      if (wbParentWait !== wait) return;
+      wbCancelParentWait();
+      wbInit();
+    };
+    wbParentWait = wait;
+    doc.addEventListener("DOMContentLoaded", wait.ready, { once: true });
+  }
   function wbReset() {
+    wbCancelParentWait();
+    wbDeferred = false;
     if (wbControls) wbControls.destroy();
     wbControls = wbFallback = null;
     root.removeAttribute("data-wb-only");
   }
   function wbInit() {
+    var deferred = wbDeferred;
     wbReset();
     var trigger = $("session-controls-trigger");
     if (!trigger) return;
@@ -33,12 +67,21 @@
       }
       info = { on: on === "1" || on === "on", rev: 0 };
     }
+    var parentDoc = wbParentLoading();
+    if (parentDoc) {
+      wbFallback = info;
+      wbDeferred = true;
+      trigger.hidden = true;
+      wbWaitParent(parentDoc);
+      return;
+    }
     // A source checkout without generated modules still sends the server's mode.
     if (!window.WsSessionControls) {
       wbFallback = info;
       trigger.hidden = true;
       return;
     }
+    trigger.hidden = false;
     var id = rid;
     wbControls = window.WsSessionControls.composer({
       id: id, tr: wsT,
@@ -56,6 +99,7 @@
       hidden: pageHidden
     }, trigger, info);
     if (lead && lead.st && lead.st.id === id) wbControls.sync(lead.st);
+    else if (deferred && typeof leadFetch === "function" && !(lead && lead.busy)) leadFetch();
   }
   wbInit();
   if (typeof onSessionReset === "function") onSessionReset(wbReset);
