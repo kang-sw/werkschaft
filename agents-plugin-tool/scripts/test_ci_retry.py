@@ -71,15 +71,16 @@ sys.exit(0)
 """ % payload)
         for encoding in ("cp1252:strict", "ascii:strict"):
             with self.subTest(encoding=encoding):
+                label = "unicode-" + encoding.replace(":", "-")
                 env = dict(self.env, PYTHONIOENCODING=encoding)
                 out = subprocess.run(
-                    [sys.executable, "-B", str(SCRIPT), "run", "unicode", "--",
+                    [sys.executable, "-B", str(SCRIPT), "run", label, "--",
                      sys.executable, "-B", str(child)],
                     env=env, cwd=self.root, capture_output=True, timeout=180)
                 self.assertEqual(out.returncode, 0, out.stderr.decode("utf-8", "replace"))
                 self.assertNotIn(b"UnicodeEncodeError", out.stdout + out.stderr)
                 self.assertIn(payload, out.stdout)
-                log = next((self.root / "ci-retry-logs").glob("unicode-*-attempt-1.log"))
+                log = next((self.root / "ci-retry-logs").glob(label + "-*-attempt-1.log"))
                 self.assertEqual(log.read_bytes(), payload)
 
     def test_initial_pass(self):
