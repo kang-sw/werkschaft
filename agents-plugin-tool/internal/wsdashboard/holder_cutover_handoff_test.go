@@ -1,0 +1,306 @@
+package wsdashboard
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+type cutoverSuccessorRun struct {
+	done chan struct{}
+	d    *Daemon
+	err  error
+}
+
+func launchCutoverSuccessor(dir, home, version string) *cutoverSuccessorRun {
+	r := &cutoverSuccessorRun{done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		r.d, r.err = StartDaemon(DaemonOptions{
+			Dir: dir, Home: home, Port: 0, Version: version, LockWait: 200 * time.Millisecond,
+			Harnesses: testHarnessTraits(),
+		})
+	}()
+	return r
+}
+
+func waitCutoverSuccessor(t *testing.T, r *cutoverSuccessorRun) error {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case <-r.done:
+		return r.err
+	case <-ctx.Done():
+		t.Fatal("successor StartDaemon did not return")
+		return nil
+	}
+}
+
+func cutoverOldServer(t *testing.T, dir string, shutdownCalled *atomic.Bool) (*httptest.Server, Endpoint) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			writeJSON(w, http.StatusOK, HealthInfo{
+				Service: healthService, PID: os.Getpid(), Version: "0.55.8-dev",
+				StartedAt: "2026-01-01T00:00:00Z",
+			})
+		case "/shutdown":
+			shutdownCalled.Store(true)
+			_ = os.Remove(filepath.Join(dir, endpointFileName))
+			writeJSON(w, http.StatusAccepted, map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	ep := Endpoint{
+		SchemaVersion: endpointSchemaVersion, Port: srv.Listener.Addr().(*net.TCPAddr).Port,
+		PID: os.Getpid(), Version: "0.55.8-dev", Token: "old-token", StartedAt: "2026-01-01T00:00:00Z",
+	}
+	if err := writeEndpoint(dir, ep); err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	return srv, ep
+}
+
+func cutoverWriteOldSentinel(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "sessions", "oldreply0001", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("retained old transcript\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestEnsureHandoffCutoverPreliminaryRefusesRealHolderWork(t *testing.T) {
+	for _, spawnBefore := range []bool{false, true} {
+		mode := "direct"
+		if spawnBefore {
+			mode = "prepared"
+		}
+		for _, kind := range []string{"reserved", "live", "unacked"} {
+			t.Run(mode+"/"+kind, func(t *testing.T) {
+				dir := t.TempDir()
+				writeTestMinorFloor(t, dir, "0.55\n")
+				sentinel := cutoverWriteOldSentinel(t, dir)
+				fixture := startCutoverHolderFixture(t, dir)
+				fixture.startRacing(kind)
+				var shutdownCalled atomic.Bool
+				srv, _ := cutoverOldServer(t, dir, &shutdownCalled)
+				defer srv.Close()
+				before := cutoverOldTreeSnapshot(t, dir)
+
+				opts := ensureOpts(dir, "0.56.0-dev", func([]string) error {
+					t.Error("Spawn called despite preliminary preflight refusal")
+					return errors.New("spawn must not run")
+				})
+				opts.HTTP = srv.Client()
+				opts.SpawnBeforeShutdown = spawnBefore
+				opts.StartWait = time.Millisecond
+				opts.PollInterval = time.Hour
+				opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
+					t.Error("PrepareSuccessor called despite preliminary preflight refusal")
+					return nil, errors.New("prepare must not run")
+				}
+				outcome, err := Ensure(context.Background(), opts)
+				if outcome != OutcomeUnavailable || err == nil ||
+					!strings.Contains(err.Error(), "holder cutover preflight before predecessor replacement") ||
+					!strings.Contains(err.Error(), "finish or complete outstanding old-owner work") {
+					t.Fatalf("Ensure = (%s, %v), want preliminary preflight refusal", outcome, err)
+				}
+				if shutdownCalled.Load() {
+					t.Fatal("predecessor drained despite preliminary preflight refusal")
+				}
+				if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+					t.Fatalf("floor after preliminary refusal = %q, want 0.55\\n", got)
+				}
+				if after := cutoverOldTreeSnapshot(t, dir); !cutoverSameTree(before, after) {
+					t.Fatalf("preliminary refusal changed old data:\nbefore %v\nafter  %v", before, after)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("preliminary refusal created metadata store: %v", statErr)
+				}
+				if raw, readErr := os.ReadFile(sentinel); readErr != nil || string(raw) != "retained old transcript\n" {
+					t.Fatalf("old sentinel changed: %q (%v)", raw, readErr)
+				}
+			})
+		}
+	}
+}
+
+func TestEnsureHandoffCutoverRacingWorkAndOriginalOwnerRecovery(t *testing.T) {
+	for _, spawnBefore := range []bool{false, true} {
+		mode := "direct"
+		if spawnBefore {
+			mode = "prepared"
+		}
+		for _, kind := range []string{"reserved", "live", "unacked"} {
+			t.Run(mode+"/"+kind, func(t *testing.T) {
+				dir := t.TempDir()
+				writeTestMinorFloor(t, dir, "0.55\n")
+				sentinel := cutoverWriteOldSentinel(t, dir)
+				fixture := startCutoverHolderFixture(t, dir)
+				var shutdownCalled atomic.Bool
+				srv, _ := cutoverOldServer(t, dir, &shutdownCalled)
+				defer srv.Close()
+				before := cutoverOldTreeSnapshot(t, dir)
+
+				home := t.TempDir()
+				var racingID string
+				var successor *cutoverSuccessorRun
+				triggerRacing := func() {
+					racingID = fixture.startRacing(kind)
+				}
+				spawn := func([]string) error {
+					triggerRacing()
+					successor = launchCutoverSuccessor(dir, home, "0.56.0-dev")
+					return nil
+				}
+				opts := ensureOpts(dir, "0.56.0-dev", spawn)
+				opts.HTTP = srv.Client()
+				opts.SpawnBeforeShutdown = spawnBefore
+				opts.StartWait = time.Millisecond
+				opts.PollInterval = time.Hour
+				opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
+					return func(allow bool) error {
+						if allow {
+							triggerRacing()
+							successor = launchCutoverSuccessor(dir, home, "0.56.0-dev")
+						}
+						return nil
+					}, nil
+				}
+				outcome, err := Ensure(context.Background(), opts)
+				if outcome != OutcomeUnavailable || err == nil ||
+					!strings.Contains(err.Error(), "restart the original owner") ||
+					!strings.Contains(err.Error(), "normal durable consumption") {
+					t.Fatalf("Ensure = (%s, %v), want original-owner recovery guidance", outcome, err)
+				}
+				if !shutdownCalled.Load() {
+					t.Fatal("predecessor was not drained before racing locked recheck")
+				}
+				if successor == nil {
+					t.Fatal("successor was not started after handoff")
+				}
+				startErr := waitCutoverSuccessor(t, successor)
+				if successor.d != nil {
+					successor.d.Close()
+					waitDone(t, successor.d)
+				}
+				if startErr == nil {
+					t.Fatal("locked recheck admitted racing holder work")
+				}
+				wantState := map[string]string{
+					"reserved": "still holds a reservation",
+					"live":     "is still running",
+					"unacked":  "has an unacknowledged exit",
+				}[kind]
+				for _, want := range []string{
+					"holder cutover recheck under " + lockFileName,
+					"restart the original owner",
+					wantState,
+				} {
+					if !strings.Contains(startErr.Error(), want) {
+						t.Fatalf("locked recheck error = %v, want %q", startErr, want)
+					}
+				}
+				if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+					t.Fatalf("floor after locked recheck refusal = %q, want 0.55\\n", got)
+				}
+				// The drained predecessor removes endpoint.json as the handoff signal;
+				// everything else in the old tree must be byte-identical.
+				delete(before, endpointFileName)
+				if after := cutoverOldTreeSnapshot(t, dir); !cutoverSameTree(before, after) {
+					t.Fatalf("locked recheck refusal changed old data:\nbefore %v\nafter  %v", before, after)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("locked recheck refusal opened metadata store: %v", statErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("endpoint published after locked recheck refusal: %v", statErr)
+				}
+				if raw, readErr := os.ReadFile(sentinel); readErr != nil || string(raw) != "retained old transcript\n" {
+					t.Fatalf("old sentinel changed: %q (%v)", raw, readErr)
+				}
+
+				// The original owner completes normal durable consumption and Ack.
+				fixture.consumeRacing(kind, racingID)
+
+				// Simulate the predecessor being gone; retry the 0.56 cutover.
+				srv.Close()
+				if err := os.Remove(filepath.Join(dir, endpointFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				var retry *cutoverSuccessorRun
+				retryOpts := ensureOpts(dir, "0.56.0-dev", func([]string) error {
+					retry = launchCutoverSuccessor(dir, t.TempDir(), "0.56.0-dev")
+					return nil
+				})
+				retryOpts.HTTP = srv.Client()
+				retryOpts.StartWait = positiveEnsureBudget()
+				retryOpts.PollInterval = 10 * time.Millisecond
+				outcome, err = Ensure(context.Background(), retryOpts)
+				if err != nil || outcome != OutcomeStarted {
+					t.Fatalf("retry Ensure = (%s, %v), want started", outcome, err)
+				}
+				if retry == nil {
+					t.Fatal("retry did not start successor")
+				}
+				if err := waitCutoverSuccessor(t, retry); err != nil || retry.d == nil {
+					t.Fatalf("retry StartDaemon = (%v, %v), want running daemon", retry.d, err)
+				}
+				if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+					t.Fatalf("floor after cutover = %q, want 0.56\\n", got)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); statErr != nil {
+					t.Fatalf("metadata store missing after cutover: %v", statErr)
+				}
+				if ep, readErr := ReadEndpoint(dir); readErr != nil || ep.Version != "0.56.0-dev" {
+					t.Fatalf("published endpoint = (%+v, %v), want 0.56.0-dev", ep, readErr)
+				}
+				if raw, readErr := os.ReadFile(sentinel); readErr != nil || string(raw) != "retained old transcript\n" {
+					t.Fatalf("old sentinel changed after cutover: %q (%v)", raw, readErr)
+				}
+
+				// A compatible restart skips first-cutover preflight while Core stays live.
+				retry.d.Close()
+				waitDone(t, retry.d)
+				hooks := holderCutoverStartHooks{preflight: func(context.Context, string) error {
+					t.Error("preflight called on compatible restart with live Core")
+					return errors.New("preflight must be skipped")
+				}}
+				d2, err := startDaemonWithHooks(DaemonOptions{
+					Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.1", LockWait: 200 * time.Millisecond,
+					Harnesses: testHarnessTraits(),
+				}, func(*planUsageStore) {}, hooks)
+				if err != nil {
+					t.Fatalf("compatible restart with live Core: %v", err)
+				}
+				if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+					t.Fatalf("floor after compatible restart = %q, want 0.56\\n", got)
+				}
+				children := fixture.children()
+				if len(children) != 1 || !children[0].Acked || children[0].State != "exited" {
+					t.Fatalf("live Core child after compatible restart = %+v", children)
+				}
+				d2.Close()
+				waitDone(t, d2)
+			})
+		}
+	}
+}

@@ -159,7 +159,7 @@ func (a *floorOrderAgents) Start(func(replyID, project string)) {
 func (a *floorOrderAgents) InboxChanged(string) {}
 func (a *floorOrderAgents) Close()              {}
 
-func TestMinorFloorAdvancesOnlyUpwardAfterInitBeforePublish(t *testing.T) {
+func TestMinorFloorAdvancesOnlyUpwardBeforePublish(t *testing.T) {
 	dir := t.TempDir()
 
 	// 1. Absent -> 0.51.0 writes 0.51 before startup init and before endpoint.
