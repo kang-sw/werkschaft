@@ -142,7 +142,7 @@
       },
       "nonDroppableBytes": 124332
     },
-    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). The observations above predate the restore fix. Decision (5429) requires zero re-traversal loading, at most 12200 unexplained nodes and at most 650 adjacent-cycle growth. One unmeasured warm-up traversal (measurement.warmupCycles) loads lazy history before the measured cycles; connectedPeak observations include the first-traversal cycle of the earlier harness, and plateauTolerance applies to every measured cycle against the first (3754)."
+    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). The observations above predate the restore fix. Decision (5429) requires zero re-traversal loading, at most 12200 unexplained nodes and at most 650 adjacent-cycle growth. One unmeasured warm-up traversal (measurement.warmupCycles) loads lazy history before the measured cycles; connectedPeak observations include the first-traversal cycle of the earlier harness, and plateauTolerance applies to every measured cycle against the first (3754). Owner decision (5995)=a calibrates only the optedOut pure-scroll #convo scheduler read-pass ceiling to optedOutConvoSchedulerReadPassFlush=6; optedIn #convo remains at schedulerReadPassFlush=1 and every other profile/scenario ceiling is unchanged, with convoScrollForced=0 and at most one layout per scheduler flush still strict. On base 63d29c44, optedOut recorded schedulerFlushes=0 because synchronous onScroll consumed 10-14 convoScrollForced native invalidations before wsReadPhase; the migration exposes 4 coalesced read-pass layouts (~0.4 ms each, 1.6 ms total) from preexisting hover, DIV.d-acts animation, and tickTimes invalidations while driving convoScrollForced 10-14 -> 0 and hard layouts -> 0."
   },
   "fixture": {
     "topics": 12,
@@ -184,6 +184,7 @@
     "retraversalLoading": 0,
     "schedulerReadPassFlush": 1,
     "bcolSchedulerFlush": 1,
+    "optedOutConvoSchedulerReadPassFlush": 6,
     "ambientRefitFlush": 0,
     "boardRailForced": 0,
     "bcolNonDeferredForced": 0,
