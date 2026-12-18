@@ -146,6 +146,12 @@ Out of scope for this phase: any second review state machine, lens intersection,
 
 Verification boundary: targeted Go tests in the changed packages via single filter/file runs; `go generate ./internal/mcp` staleness check; `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
 
+### Result (4352aaaae8) - 2026-12-18
+
+Added the MCP close check before mutation, reusable Git pathspec classification of both rename sides, and an audited top-level lead override. A clean receipt can cover an ancestor of HEAD. Missing HEAD provenance blocks code-bearing closes. Dropped tickets, plain folders, review_phase=off and confirmed documentation-only changes bypass evidence storage. Existing close fixtures outside this gate select review_phase=off so their lease and mutation assertions stay intact. The separate non-MCP CLI has no session identity and stays outside this handler.
+
+Go 1.23.12 passed 106 focused tests across seven packages, including both static guards, real Git and store transitions, identity and alias checks, refusal before writes, override replay, and old-schema undeclared-argument refusal. No skips or warnings. The old dispatcher was simulated with its pre-change schema. Go generation, package asset checks and git diff --check passed. Full independent correctness, fit, test and performance review of 8a1cabdd27..4352aaaae8 found no material issues. The current daemon lacks review.receipt, so reviewers returned their artifacts without receipts.
+
 ### Phase 3: Minimal downstream-neutral playbook and prompt wiring
 
 Update only the minimal shipped resources per `## Constraints`:
