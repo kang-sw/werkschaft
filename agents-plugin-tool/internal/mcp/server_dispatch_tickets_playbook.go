@@ -188,6 +188,10 @@ func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, arg
 		return toolTextResponse(id, "", err)
 	}
 	plain := s.rootIsPlain(root)
+	reviewGate, err := s.checkTicketsCloseReviewGate(ctx, root, args, callerKey, stem, status, plain)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
 	result, err := wsdoc.TicketsClose(root, s.gitRunner(), wsdoc.TicketCloseOptions{
 		Env:        s.environ(),
 		TicketStem: stem,
@@ -210,6 +214,9 @@ func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, arg
 		return toolTextResponse(id, "", err)
 	}
 	text := formatTicketMutate("closed", result)
+	if reviewGate != nil {
+		text += reviewGate.text()
+	}
 	text += guard.text()
 	text += s.indexPiggyback(root, wsindex.OpClose, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override)
 	if plain {
