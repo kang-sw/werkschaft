@@ -235,7 +235,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		s.opts.Hooks.BeforeSpawnAdmission()
 	}
 	s.mu.Lock()
-	if c := s.children[spec.ChildID]; s.state != "accepting" && (c == nil || c.state == "reserved") {
+	if c := s.children[spec.ChildID]; s.state != "accepting" && (c == nil || c.state == "reserved" && (!s.logicalTenant || s.shutdownFence)) {
 		s.mu.Unlock()
 		return Status{}, refusal("draining", "holder is draining")
 	}
@@ -258,7 +258,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		}
 		return s.status(c.id)
 	}
-	if s.state != "accepting" {
+	if s.state != "accepting" && (!s.logicalTenant || s.shutdownFence) {
 		s.mu.Unlock()
 		return Status{}, refusal("draining", "holder is draining")
 	}

@@ -66,10 +66,8 @@ func newTenantTestFixture(t *testing.T, customize ...func(*Options)) *tenantTest
 		change(&o)
 	}
 	f.s = testService(t, o)
-	// Phase 1 has no Core-to-tenant shutdown propagation yet. Explicitly shut
-	// down the listenerless services before testService's Core cleanup. This
-	// is teardown only: assertions about retained/unacked results run first.
-	// No synthetic active child, Ack, idle-grace wait, or production flag.
+	// Teardown consumes completed fixture results only after test assertions.
+	// Unspawned reservations expire on the injected clock.
 	t.Cleanup(func() { tenantTestCleanup(t, f.s) })
 	f.c = testClient(t, f.s)
 	return f
@@ -89,6 +87,23 @@ func tenantTestCleanup(t *testing.T, s *Service) {
 	for _, tenant := range tenants {
 		if _, err := tenant.Shutdown(ctx, ShutdownOptions{GraceMS: &zero}); err != nil {
 			t.Error(err)
+		}
+		tenant.mu.Lock()
+		var unacked []string
+		reserved := tenant.hasReservedLocked()
+		for id, c := range tenant.children {
+			if c.state == "exited" && !c.acked {
+				unacked = append(unacked, id)
+			}
+		}
+		tenant.mu.Unlock()
+		for _, id := range unacked {
+			if err := tenant.ack(id); err != nil {
+				t.Error(err)
+			}
+		}
+		if reserved {
+			tenant.opts.Clock.(*fakeClock).Advance(20 * time.Second)
 		}
 		wstestutil.WaitSignal(t, "listenerless tenant teardown", tenant.Done())
 	}

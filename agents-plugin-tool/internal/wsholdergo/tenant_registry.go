@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -138,18 +139,14 @@ func (s *Service) buildTenantCandidate(o ShardLaunchOptions, id string) (*Servic
 	}
 	starter, err := factory(shardAdapterName(o.Harness), s.opts.ShardNeutralDir, s.opts.ShardDiagnostics)
 	if err != nil {
-		if starter != nil {
-			_ = starter.CloseHost()
-		}
-		return nil, nil, refusal("adapter", "shard adapter factory failed")
+		return nil, starter, refusal("adapter", "shard adapter factory failed")
 	}
 	if starter == nil {
 		return nil, nil, refusal("adapter", "shard adapter factory returned no starter")
 	}
 	t, err := s.newTenant(id, starter)
 	if err != nil {
-		_ = starter.CloseHost()
-		return nil, nil, err
+		return nil, starter, err
 	}
 	return t, starter, nil
 }
@@ -158,6 +155,10 @@ func (s *Service) releaseTenantPinLocked() {
 	if s.tenantPins > 0 {
 		s.tenantPins--
 	}
+	if s.tenantPins == 0 {
+		s.resetIdleLocked()
+		s.scheduleLocked()
+	}
 	s.maybeCloseLocked()
 }
 
@@ -165,11 +166,7 @@ func (s *Service) watchTenantDoneLocked(entry *tenantEntry) {
 	go func() {
 		<-entry.service.Done()
 		s.mu.Lock()
-		if cur := s.tenants[entry.id]; cur == entry {
-			delete(s.tenants, entry.id)
-		}
-		s.removeTenantFromBucketLocked(entry)
-		s.releaseTenantPinLocked()
+		s.forgetTenantLocked(entry)
 		s.mu.Unlock()
 	}()
 }
@@ -342,26 +339,39 @@ func (s *Service) liftTenantKeyLocked(boot string, key ShardKey) ShardKey {
 // The construction pin covers cleanup as well as factory residency. A blocked
 // CloseHost cannot create unbounded detached candidates outside the outer cap.
 func (s *Service) discardTenantCandidate(t *Service, starter ShardStarter) {
-	if starter != nil {
-		_ = starter.CloseHost()
-	}
 	if t != nil {
-		t.mu.Lock()
-		if t.state != "closed" {
-			t.state = "closed"
-			t.retired = true
-			t.timerGeneration++
-			if t.timer != nil {
-				t.timer.Stop()
-				t.timer = nil
-			}
-			close(t.done)
-		}
-		t.mu.Unlock()
+		// A drain callback may already own cleanup. Join that lifecycle instead
+		// of calling CloseHost concurrently or releasing its pin early.
+		s.mu.Lock()
+		t.enterDrainLocked()
+		t.maybeCloseLocked()
+		s.mu.Unlock()
+		go func() {
+			<-t.Done()
+			s.mu.Lock()
+			s.releaseTenantPinLocked()
+			s.mu.Unlock()
+		}()
+		return
 	}
-	s.mu.Lock()
-	s.releaseTenantPinLocked()
-	s.mu.Unlock()
+	// Failed factories can still return an owned host. Keep the construction
+	// pin until CloseHost succeeds, just as for an indexed tenant.
+	go func() {
+		if starter != nil {
+			for delay := time.Second; ; delay = min(2*delay, 30*time.Second) {
+				if err := starter.CloseHost(); err == nil {
+					break
+				}
+				ready := make(chan struct{})
+				s.opts.Clock.AfterFunc(delay, func() { close(ready) })
+				<-ready
+			}
+			starter.SetDrain(nil)
+		}
+		s.mu.Lock()
+		s.releaseTenantPinLocked()
+		s.mu.Unlock()
+	}()
 }
 
 // shardLaunch spends each valid candidate before any reservation or factory
@@ -429,6 +439,8 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	building := &tenantAdmission{boot: strings.Clone(boot), key: key}
 	pending := s.tenantBuilding.PushBack(building)
 	s.tenantPins++
+	s.resetIdleLocked()
+	s.scheduleLocked()
 	s.mu.Unlock()
 
 	t, starter, err := s.buildTenantCandidate(o, o.CandidateInstanceID)
@@ -518,7 +530,15 @@ func (s *Service) shardDrain(o ShardDrainOptions) error {
 		}
 		s.removeTenantFromBucketLocked(e)
 		if e.service != nil {
+			// Explicit profile/credential drains revoke unspawned reservations;
+			// idle, lifetime and bucket retirement preserve ordinary expiry.
+			e.service.invalidateReservationsLocked()
+			if e.service.idleAt.IsZero() {
+				e.service.resetIdleLocked()
+			}
 			e.service.enterDrainLocked()
+			e.service.scheduleLocked()
+			e.service.maybeCloseLocked()
 		}
 	}
 	return nil

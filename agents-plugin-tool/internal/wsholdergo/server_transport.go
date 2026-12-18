@@ -200,7 +200,9 @@ func (s *Service) detachLocked(ch *child, reason string) {
 		}
 	}
 	ch.attachment = nil
-	old.conn.enqueueLocked(Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, nil)
+	if reason != "retired" {
+		old.conn.enqueueLocked(Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, nil)
+	}
 }
 func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscription {
 	if conn.closed {

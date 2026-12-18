@@ -40,15 +40,19 @@ func (s *Service) closeShardHost(alreadyClosed bool) error {
 		return nil
 	}
 	if ss, ok := s.opts.Starter.(ShardStarter); ok {
-		return ss.CloseHost()
+		err := ss.CloseHost()
+		if err == nil && s.logicalTenant {
+			ss.SetDrain(nil)
+		}
+		return err
 	}
 	return nil
 }
 
 // EnterDrain gracefully transitions a shard holder to draining without stopping
-// pending launches or active virtual children. Unspawned reservations are
-// invalidated, and retirement starts immediately once active and pending reach
-// zero (including when a shared host failure drains active children to exit).
+// pending launches or active virtual children. Standalone shard reservations
+// are invalidated. Logical tenants retain reservations and unacknowledged
+// results until their ordinary expiry or consumption.
 func (s *Service) EnterDrain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,19 +66,26 @@ func (s *Service) enterDrainLocked() {
 	s.state = "draining"
 	s.idleRetirement = true
 	s.cleanupRetry = 0
-	s.idleAt = time.Time{}
 	s.timerGeneration++
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
 	}
+	if !s.logicalTenant {
+		s.idleAt = time.Time{}
+		s.invalidateReservationsLocked()
+	}
+	s.scheduleLocked()
+	s.maybeCloseLocked()
+}
+
+func (s *Service) invalidateReservationsLocked() {
 	for _, c := range s.children {
 		if c.state == "reserved" {
 			s.removeChildLocked(c)
 			s.pending--
 		}
 	}
-	s.maybeCloseLocked()
 }
 
 func (s *Service) lifetimeExhaustedLocked() bool {
