@@ -58,6 +58,36 @@ const report = {cases: [], screenshots: [], errors: []};
       const answer = page.locator('section[data-topic="T02"] .opt[data-opt]').first();
       await answer.click();
       assert.equal(await answer.getAttribute('aria-pressed'), 'true');
+      // Keep a real saved note draft on the unrelated topic while the user
+      // navigates through the held-update pill and overview. This is distinct
+      // from the pressed option above and must survive every user action.
+      const navDraftCard = page.locator('section[data-topic="T02"] .card.policy').first();
+      await navDraftCard.locator('.note-toggle').click();
+      await page.evaluate(() => {
+        const input=window.BoardPopupComposer.shared().getEditorElement();
+        input.focus();
+        if (input.tagName==='TEXTAREA') input.value='typed navigation draft';
+        else input.textContent='typed navigation draft';
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'typed navigation draft'}));
+        window.__navDraftKey=window.BoardPopupComposer.shared().currentTarget().key;
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => WsBoardNotes.get(window.__navDraftKey)?.text==='typed navigation draft');
+      if (id === '1440-light-reduced-motion') {
+        await update('T02');
+        await page.waitForFunction(() => window.wbPill.pending>0);
+        await pill.locator('.oq-arr').click();
+        await page.waitForFunction(() => window.wbPill.pending===0 && window.__holdScroller().scrollTop<=1);
+        await page.waitForFunction(() => document.querySelector('section[data-topic="T02"] .wb-csr-conflict'));
+        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'pill/home navigation preserves the typed edit');
+        await page.locator('.board-overview').click();
+        await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview'));
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
+        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'overview navigation preserves the typed edit');
+        await page.locator('section[data-topic="T02"] .wb-csr-conflict-dismiss').click();
+        await page.waitForFunction(() => !document.querySelector('section[data-topic="T02"] .wb-csr-conflict'));
+      }
       async function scrollToTopic(name) {
         const selected = await page.evaluate(({name, documentMode}) => {
           const s = window.__holdScroller(), n = document.querySelector(`section.topic[data-topic="${name}"]`);
