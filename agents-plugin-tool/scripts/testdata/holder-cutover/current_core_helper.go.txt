@@ -1,5 +1,7 @@
-// Temporary current-source Core service helper. Python copies this file into a
+// Temporary current-source fixture helper. Python copies this file into a
 // disposable current-source archive under cmd/holder-cutover-core/main.go.
+// Core mode serves the multi-tenant shard service; echo mode serves a real
+// wsdashboard.StartDaemon 0.56.0 MCP endpoint that echoes JSON-RPC lines.
 package main
 
 import (
@@ -11,12 +13,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
@@ -108,22 +112,129 @@ type readyInfo struct {
 	Version string `json:"version"`
 }
 
+const echoDaemonVersion = "0.56.0"
+
+type cutoverEchoHandler struct {
+	mu     sync.Mutex
+	hellos []wsdashboard.ProxyHello
+}
+
+func (h *cutoverEchoHandler) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySession, error) {
+	h.mu.Lock()
+	h.hellos = append(h.hellos, hello)
+	h.mu.Unlock()
+	return &cutoverEchoSession{}, nil
+}
+
+func (h *cutoverEchoHandler) snapshot() (int, []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	versions := make([]string, 0, len(h.hellos))
+	for _, hello := range h.hellos {
+		versions = append(versions, hello.Version)
+	}
+	return len(h.hellos), versions
+}
+
+type cutoverEchoSession struct{}
+
+func (s *cutoverEchoSession) Serve(ctx context.Context, stream io.ReadWriteCloser) {
+	reader := bufio.NewReader(stream)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		if _, err := stream.Write(line); err != nil {
+			return
+		}
+	}
+}
+
+func (s *cutoverEchoSession) Drain(context.Context) bool { return true }
+
 func fail(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "holder-cutover-core: "+format+"\n", args...)
 	os.Exit(1)
 }
 
 func main() {
+	mode := flag.String("mode", "core", "helper mode: core or echo")
 	root := flag.String("root", "", "isolated cache dashboard directory")
 	neutral := flag.String("neutral", "", "adapter neutral directory")
+	home := flag.String("home", "", "isolated home directory (echo mode)")
 	flag.Parse()
-	if *root == "" || *neutral == "" {
+	switch *mode {
+	case "core":
+		runCore(*root, *neutral)
+	case "echo":
+		runEcho(*root, *home)
+	default:
+		fail("unknown --mode %q", *mode)
+	}
+}
+
+func runEcho(root, home string) {
+	if root == "" || home == "" {
+		fail("--root and --home are required for echo mode")
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		fail("echo root: %v", err)
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		fail("echo home: %v", err)
+	}
+	handler := &cutoverEchoHandler{}
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: root, Home: home, ScratchCapture: true, Port: 0,
+		Version: echoDaemonVersion, LockWait: 2 * time.Second, Proxy: handler,
+	})
+	if err != nil {
+		fail("start echo daemon: %v", err)
+	}
+	defer d.Close()
+	endpoint := d.Endpoint()
+	ready := map[string]any{
+		"ready": true, "version": echoDaemonVersion,
+		"root": root, "endpoint": filepath.Join(root, "endpoint.json"),
+		"port": endpoint.Port, "pid": endpoint.PID,
+	}
+	raw, _ := json.Marshal(ready)
+	fmt.Println(string(raw))
+	healthClient := &http.Client{Timeout: 2 * time.Second}
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		switch strings.TrimSpace(scanner.Text()) {
+		case "check":
+			health, healthErr := wsdashboard.Health(context.Background(), healthClient, endpoint)
+			accepted, versions := handler.snapshot()
+			ok := healthErr == nil && health.Version == echoDaemonVersion && health.PID == endpoint.PID
+			out, _ := json.Marshal(map[string]any{
+				"ok": ok, "version": health.Version, "pid": health.PID,
+				"accepted": accepted, "hello_versions": versions,
+				"error": errorText(healthErr),
+			})
+			fmt.Println(string(out))
+		case "stop":
+			d.Close()
+			return
+		}
+	}
+}
+
+func runCore(root, neutral string) {
+	if root == "" || neutral == "" {
 		fail("--root and --neutral are required")
 	}
-	if err := os.MkdirAll(filepath.Join(*root, "holders-go"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "holders-go"), 0o700); err != nil {
 		fail("holders-go: %v", err)
 	}
-	if err := os.MkdirAll(*neutral, 0o700); err != nil {
+	if err := os.MkdirAll(neutral, 0o700); err != nil {
 		fail("neutral dir: %v", err)
 	}
 	endpoint := wsholdergo.Endpoint{
@@ -139,7 +250,7 @@ func main() {
 		IdleGrace:        48 * time.Hour,
 		UnconsumedGrace:  48 * time.Hour,
 		Starter:          starter,
-		ShardNeutralDir:  *neutral,
+		ShardNeutralDir:  neutral,
 		ShardDiagnostics: io.Discard,
 		ShardAdapters: func(name, dir string, diagnostics io.Writer) (wsholdergo.ShardStarter, error) {
 			return &helperStarter{hostPID: os.Getpid()}, nil
@@ -164,7 +275,7 @@ func main() {
 				if marshalErr != nil {
 					return marshalErr
 				}
-				recordPath = filepath.Join(*root, "holders-go", rec.Generation()+".json")
+				recordPath = filepath.Join(root, "holders-go", rec.Generation()+".json")
 				tmp := recordPath + ".tmp"
 				if writeErr := os.WriteFile(tmp, raw, 0o600); writeErr != nil {
 					return writeErr
@@ -216,7 +327,7 @@ func main() {
 		fail("shard_launch: %v", err)
 	}
 	status, err := client.Spawn(context.Background(), wsholdergo.SpawnSpec{
-		ChildID: childID, Kind: "worker", Cwd: *neutral, Argv: []string{"fixture"}, Env: []string{},
+		ChildID: childID, Kind: "worker", Cwd: neutral, Argv: []string{"fixture"}, Env: []string{},
 	})
 	if err != nil {
 		fail("spawn tenant child: %v", err)

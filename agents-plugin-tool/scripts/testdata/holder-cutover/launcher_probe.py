@@ -71,6 +71,8 @@ def main():
     daemon_dir = link.daemon_dir
     metadata_path = daemon_dir / "metadata.sqlite"
     metadata_before = metadata_path.read_bytes() if metadata_path.exists() else None
+    endpoint_path = daemon_dir / "endpoint.json"
+    endpoint_before = endpoint_path.read_bytes() if endpoint_path.exists() else None
     result = {"scenario": scenario, "daemon_dir": str(daemon_dir)}
     if scenario in ("absence", "stale-endpoint"):
         try:
@@ -118,6 +120,21 @@ def main():
         assert "requires minor 0.56 or newer" in err2.getvalue(), err2.getvalue()
         result["refusal"] = proxy.newer_minor
         result["proxy_serve_stderr"] = err2.getvalue()
+    elif scenario == "healthy-endpoint":
+        assert endpoint_before is not None, "healthy endpoint fixture missing endpoint.json"
+        hello = module.proxy_hello("mcp", ["serve", "--stdio"], link.env, link.runtime_version)
+        try:
+            link.connect(hello, allow_start=True)
+            raise AssertionError("frozen launcher connected to a healthy 0.56 daemon")
+        except module.DaemonNewerMinor as exc:
+            message = str(exc)
+            assert "the shared daemon is version 0.56.0" in message, message
+            assert "newer minor than this plugin (0.55.11)" in message, message
+            assert "update this plugin and restart this session" in message, message
+            assert not link.started, "healthy-endpoint refusal marked launcher started"
+            assert not link.start_error, link.start_error
+            assert not link.start_error_newer_minor, "healthy endpoint refusal used starter error"
+            result["refusal"] = message
     elif scenario == "positive-control":
         try:
             link.ensure_healthy(lifecycle_argv=["daemon-start"], allow_start=True)
@@ -137,7 +154,9 @@ def main():
         assert not marker.exists(), "frozen launcher executed the old runtime"
         metadata_after = metadata_path.read_bytes() if metadata_path.exists() else None
         assert metadata_after == metadata_before, "frozen launcher touched metadata"
-        assert not (daemon_dir / "endpoint.json").exists() or scenario == "stale-endpoint"
+        endpoint_after = endpoint_path.read_bytes() if endpoint_path.exists() else None
+        assert endpoint_after == endpoint_before, "frozen launcher touched endpoint.json"
+        assert not (daemon_dir / "endpoint.json").exists() or scenario in ("stale-endpoint", "healthy-endpoint")
     print(json.dumps(result, sort_keys=True))
     return 0
 

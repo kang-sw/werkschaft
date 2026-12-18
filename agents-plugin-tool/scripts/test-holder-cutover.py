@@ -6,6 +6,8 @@ disposable directories, overlays isolated Go fixtures, and exercises:
 
   * direct frozen v0.55.11 wsdashboard.StartDaemon refusal;
   * the real frozen v0.55.11 Python launcher absence/reconnect paths;
+  * the real frozen v0.55.11 launcher refusing a healthy 0.56.0 endpoint and
+    the updated 0.56.0 launcher succeeding against that same endpoint;
   * the real frozen v0.55.11 Electron daemon-connect LKG fallback;
   * malformed/unreadable floor refusal, unchanged prior data, no old takeover,
     and positive controls.
@@ -28,6 +30,7 @@ import tempfile
 
 FROZEN_COMMIT = "d5135abab00c747c5afaf47ad0e8e805f72bb402"
 FROZEN_FLOOR = "0.56\n"
+CURRENT_CLIENT_VERSION = "0.56.0"
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = Path(__file__).resolve().parent / "testdata" / "holder-cutover"
 GO_TEST_PATTERN = "^(TestFrozenHolderCutoverOldStartRefusal|TestFrozenHolderCutoverOldStartPositiveControl)$"
@@ -173,14 +176,18 @@ def probe_command(argv, env, cwd=None):
         raise RuntimeError("probe output was not JSON: %r\nstderr:\n%s" % (lines[-1], completed.stderr))
 
 
+def warning_count(output):
+    return sum(
+        1 for line in output.splitlines()
+        if "warning:" in line.lower() or line.strip().startswith("WARNING")
+    )
+
+
 def go_summary(output):
     passed = sum(1 for line in output.splitlines() if line.strip().startswith("--- PASS:"))
     skipped = sum(1 for line in output.splitlines() if line.strip().startswith("--- SKIP:"))
     failed = sum(1 for line in output.splitlines() if line.strip().startswith("--- FAIL:"))
-    warnings = sum(
-        1 for line in output.splitlines()
-        if "warning:" in line.lower() or line.strip().startswith("WARNING")
-    )
+    warnings = warning_count(output)
     return passed, skipped, failed, warnings
 
 
@@ -189,6 +196,7 @@ def main():
         "old_start_test.go.txt",
         "current_core_helper.go.txt",
         "launcher_probe.py",
+        "client_probe.py",
         "electron_probe.cjs",
     ]
     provenance = {
@@ -198,6 +206,7 @@ def main():
         "machine": platform.machine(),
         "frozen_source_commit": FROZEN_COMMIT,
         "current_source_commit": run_command(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
+        "current_client_version": CURRENT_CLIENT_VERSION,
         "fixture_hashes": {name: sha256_file(FIXTURE_DIR / name) for name in fixture_files},
     }
     go_env = dict(os.environ)
@@ -229,10 +238,17 @@ def main():
 
         current_dir = tmp / "current"
         current_archive_sha = git_archive(
-            provenance["current_source_commit"], ["agents-plugin-tool"],
+            provenance["current_source_commit"],
+            ["agents-plugin-tool", "agents-plugin-wsflow/bin/ws-mcp-launcher.py"],
             current_dir, tmp / "current.tar")
         provenance["current_archive_sha256"] = current_archive_sha
         current_pkg = current_dir / "agents-plugin-tool"
+        launcher = frozen_dir / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
+        current_launcher = current_dir / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
+        if not launcher.is_file() or not current_launcher.is_file():
+            raise RuntimeError("archive did not contain ws-mcp-launcher.py")
+        provenance["frozen_launcher_sha256"] = sha256_file(launcher)
+        provenance["current_launcher_sha256"] = sha256_file(current_launcher)
 
         shutil.copyfile(
             FIXTURE_DIR / "old_start_test.go.txt",
@@ -256,7 +272,7 @@ def main():
         helper_home.mkdir()
         neutral = tmp / "helper-neutral"
         helper = subprocess.Popen(
-            [str(helper_bin), "--root", str(dashboard_dir), "--neutral", str(neutral)],
+            [str(helper_bin), "--mode", "core", "--root", str(dashboard_dir), "--neutral", str(neutral)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, bufsize=1, env=isolated_probe_env(helper_home, cache_root),
         )
@@ -294,17 +310,18 @@ def main():
                 raise RuntimeError("frozen old StartDaemon Go fixture did not pass")
             checks.append("frozen v0.55.11 direct StartDaemon refusal/malformed/unreadable/positive-control")
 
-            launcher = frozen_dir / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
             launcher_probe = FIXTURE_DIR / "launcher_probe.py"
 
             def run_launcher(scenario, cache, expect_unchanged=True):
+                nonlocal warnings
                 work = tmp / ("launcher-" + scenario)
                 work.mkdir(parents=True, exist_ok=True)
                 before = snapshot(Path(cache) / "dashboard") if expect_unchanged else None
-                result, _ = probe_command(
+                result, completed = probe_command(
                     [sys.executable, launcher_probe, launcher, cache, work, scenario],
                     env=isolated_probe_env(work / "home", cache),
                 )
+                warnings += warning_count(completed.stderr)
                 if expect_unchanged:
                     after = snapshot(Path(cache) / "dashboard")
                     if before != after:
@@ -345,13 +362,15 @@ def main():
             electron_probe = FIXTURE_DIR / "electron_probe.cjs"
 
             def run_electron(scenario, dashboard, expect_unchanged=True):
+                nonlocal warnings
                 work = tmp / ("electron-work-" + scenario)
                 work.mkdir(parents=True, exist_ok=True)
                 before = snapshot(dashboard) if expect_unchanged else None
-                result, _ = probe_command(
+                result, completed = probe_command(
                     ["node", electron_probe, electron_dir, dashboard, work, scenario],
                     env=isolated_probe_env(work / "home", dashboard.parent),
                 )
+                warnings += warning_count(completed.stderr)
                 if expect_unchanged:
                     after = snapshot(dashboard)
                     if before != after:
@@ -406,9 +425,123 @@ def main():
                 helper.kill()
                 helper.wait()
 
+        # 5. Frozen 0.55.11 launcher refusal on a healthy 0.56.0 endpoint, then
+        # the updated 0.56.0 launcher succeeds against that same endpoint. The
+        # endpoint is a real current wsdashboard.StartDaemon process in an
+        # isolated disposable root with an in-memory echo ProxyHandler.
+        echo_cache = tmp / "echo-endpoint-cache"
+        echo_dashboard = echo_cache / "dashboard"
+        echo_home = tmp / "echo-endpoint-home"
+        echo_home.mkdir()
+        echo_helper = subprocess.Popen(
+            [str(helper_bin), "--mode", "echo", "--root", str(echo_dashboard), "--home", str(echo_home)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1, env=isolated_probe_env(echo_home, echo_cache),
+        )
+        try:
+            ready_line = echo_helper.stdout.readline()
+            if not ready_line:
+                raise RuntimeError("echo daemon failed to start: %s" % echo_helper.stderr.read())
+            ready = json.loads(ready_line)
+            if (not ready.get("ready") or ready.get("version") != CURRENT_CLIENT_VERSION or
+                    ready.get("endpoint") != str(echo_dashboard / "endpoint.json")):
+                raise RuntimeError("echo daemon ready payload invalid: %r" % ready)
+            echo_endpoint = Path(ready["endpoint"])
+            if echo_dashboard not in echo_endpoint.parents or not echo_endpoint.is_file():
+                raise RuntimeError("echo endpoint missing or outside root: %s" % echo_endpoint)
+            endpoint_record = json.loads(echo_endpoint.read_text(encoding="utf-8"))
+            if (endpoint_record.get("pid") != ready.get("pid") or
+                    endpoint_record.get("port") != ready.get("port") or
+                    endpoint_record.get("version") != CURRENT_CLIENT_VERSION):
+                raise RuntimeError("echo endpoint record mismatch: %r vs %r" % (endpoint_record, ready))
+            checks.append("current-0.56.0 wsdashboard.StartDaemon echo endpoint live")
+
+            echo_endpoint_before = sha256_file(echo_endpoint)
+            echo_metadata_path = echo_dashboard / "metadata.sqlite"
+            echo_metadata_before = sha256_file(echo_metadata_path) if echo_metadata_path.exists() else None
+            echo_pid = ready.get("pid")
+
+            def check_echo():
+                echo_helper.stdin.write("check\n")
+                echo_helper.stdin.flush()
+                line = echo_helper.stdout.readline()
+                check = json.loads(line) if line else {}
+                if not check.get("ok") or echo_helper.poll() is not None:
+                    raise RuntimeError("echo endpoint check failed: %r" % check)
+                if check.get("pid") != echo_pid or check.get("version") != CURRENT_CLIENT_VERSION:
+                    raise RuntimeError("echo endpoint identity changed: %r" % check)
+                return check
+
+            # Frozen v0.55.11 launcher against a healthy 0.56 daemon endpoint.
+            old_healthy = run_launcher("healthy-endpoint", echo_cache, expect_unchanged=False)
+            refusal = old_healthy.get("refusal", "")
+            if ("the shared daemon is version 0.56.0" not in refusal or
+                    "newer minor than this plugin (0.55.11)" not in refusal or
+                    "update this plugin and restart this session" not in refusal):
+                raise RuntimeError("frozen launcher healthy refusal lost guidance: %r" % refusal)
+            if (echo_dashboard / "bin").exists():
+                raise RuntimeError("frozen launcher staged an old runtime against the healthy endpoint")
+            if sha256_file(echo_endpoint) != echo_endpoint_before:
+                raise RuntimeError("frozen launcher rewrote the healthy endpoint")
+            if echo_metadata_before is not None and sha256_file(echo_metadata_path) != echo_metadata_before:
+                raise RuntimeError("frozen launcher changed healthy endpoint metadata")
+            check = check_echo()
+            if check.get("accepted") != 0:
+                raise RuntimeError("frozen launcher opened a session against the newer-minor endpoint: %r" % check)
+            checks.append("frozen launcher healthy-endpoint refusal kept endpoint and opened no session")
+
+            # Updated 0.56.0 caller against the same isolated endpoint.
+            client_probe = FIXTURE_DIR / "client_probe.py"
+            client_work = tmp / "client-current"
+            client_work.mkdir(parents=True, exist_ok=True)
+            current_result, completed = probe_command(
+                [sys.executable, client_probe, current_launcher, echo_cache, client_work,
+                 provenance["current_source_commit"]],
+                env=isolated_probe_env(client_work / "home", echo_cache),
+            )
+            warnings += warning_count(completed.stderr)
+            if (not current_result.get("connected") or
+                    current_result.get("daemon_version") != CURRENT_CLIENT_VERSION or
+                    len(current_result.get("echoed") or []) != 2 or
+                    current_result.get("started") is not False):
+                raise RuntimeError("current launcher result invalid: %r" % current_result)
+            if (echo_dashboard / "bin").exists():
+                raise RuntimeError("current launcher staged its runtime against the healthy endpoint")
+            if sha256_file(echo_endpoint) != echo_endpoint_before:
+                raise RuntimeError("current launcher rewrote the healthy endpoint")
+            if echo_metadata_before is not None and sha256_file(echo_metadata_path) != echo_metadata_before:
+                raise RuntimeError("current launcher changed healthy endpoint metadata")
+            check = check_echo()
+            if check.get("accepted") != 1 or check.get("hello_versions") != [CURRENT_CLIENT_VERSION]:
+                raise RuntimeError("current launcher session not admitted once by 0.56 endpoint: %r" % check)
+            checks.append("current 0.56.0 launcher connected and echoed MCP traffic on same endpoint")
+            check_echo()
+            checks.append("same current-0.56.0 echo endpoint healthy after old refusal and current success")
+
+            echo_helper.stdin.write("stop\n")
+            echo_helper.stdin.flush()
+            try:
+                code = echo_helper.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                echo_helper.kill()
+                echo_helper.wait()
+                raise RuntimeError("echo daemon did not stop cleanly")
+            if code != 0:
+                raise RuntimeError("echo daemon exited %d: %s" % (code, echo_helper.stderr.read()))
+        finally:
+            if echo_helper.poll() is None:
+                echo_helper.kill()
+                echo_helper.wait()
+
     summary = {
         "status": "pass",
         "provenance": provenance,
+        "fixture_assumptions": {
+            "echo_endpoint": "current wsdashboard.StartDaemon Version 0.56.0 with an in-memory echo ProxyHandler, ScratchCapture=true, isolated HOME and WS_CACHE_HOME",
+            "frozen_client_version": "0.55.11",
+            "current_client_version": CURRENT_CLIENT_VERSION,
+            "runtime_stub": "shell marker stub with version metadata; refusal and current success probes must not execute or stage it",
+        },
         "go_tests": {"passed": go_passed, "skipped": go_skipped, "failed": go_failed},
         "checks": checks,
         "skip_count": go_skipped,
