@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 3e69c4263dbecd26
 sage-review-design-reviewed: 3e69c4263dbecd26
+completed: 2026-12-19
 ---
 
 # Keep Overview Fast Delta Updates, Virtualize the List, and Remove Large-DOM Global Scans
@@ -210,3 +211,8 @@ Earlier verification and integration limits
 - Live-source Chromium in dark and light showed a filled, blur-free panel. The 128-topic trace reduced mounted cards from 128 to 18, connected elements from 5,139 to 3,277 and card synchronizations from 3,072 to 144. Board churn caused zero shell or overlay scans. Eight captures shared one sticky-head seed. No forced layouts were attributed to Overview refresh, positioning, preview or shell dim/post.
 - `go test -count=1 -v ./internal/frontendcontract ./internal/wsdashboard ./internal/wswhiteboard` passed frontendcontract and whiteboard. Dashboard hit the default timeout and base golden drift, since fixed upstream in `e50b08554c`. `go test -count=1 -v -timeout 30m -skip '^TestBoardJSONGoldenParity$' ./internal/wsdashboard` had 3,762 passes, eight skips and one stale Ticket Map assertion, repaired and verified above. Six wider browser failures reproduced on `d5dfdc1c18` (hold header, JSON metrics and rich content, both overlay broker cases, Overview shortcut).
 - `go test -tags browser -count=1 -v -timeout 30m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` passed all DOM and forced-layout ceilings but failed the pre-existing opted-in idle callback budget on the branch based on `d5dfdc1c18` (481.1 ms vs 300 ms, 422/423 checks passed). Companion animation accounted for 110 of 112 callbacks. The lead checks this on an integrated `origin/develop` preview before push. Ceilings are unchanged.
+
+
+## Resolution (2026-12-19)
+
+Merged to develop at 5ca68f17d1ff8b1cbbb607c10883923ffaffe86a (v0.56.0 train); R2 4x :large clear (d96c1b8b-01-findings.md); FIT-001 deferred minor.
