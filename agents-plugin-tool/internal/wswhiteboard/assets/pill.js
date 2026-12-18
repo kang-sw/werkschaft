@@ -1023,7 +1023,9 @@
       var el = b && target[edge][b.getAttribute("data-k")];
       if (!el) return;
       var section = el.closest && el.closest("section.topic[data-topic]");
-      var id = itemKey(el), gate = st.beforeNavigate;
+      // History resolves DOM ids. The displayed answer number is only a
+      // fallback for rows without a DOM id.
+      var id = el.id || itemKey(el), gate = st.beforeNavigate;
       if (id) jump(id, section && section.getAttribute("data-topic"));
       else {
         var land = function () { var fresh = el.isConnected === false ? null : el; if (fresh) navigate(fresh); };
