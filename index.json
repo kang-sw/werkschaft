@@ -469,7 +469,14 @@
       "registered_at": "2026-12-18T06:30:45Z"
     },
     "261218-feat-pre-router-session-controls-mode": {
-      "registered_at": "2026-12-18T13:13:13Z"
+      "registered_at": "2026-12-18T13:13:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T13:44:30Z"
+      }
     },
     "261218-feat-session-inplace-clone-and-llm-compaction": {
       "registered_at": "2026-12-18T03:39:34Z",
