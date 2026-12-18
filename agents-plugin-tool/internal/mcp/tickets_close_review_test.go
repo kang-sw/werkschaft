@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -739,4 +741,221 @@ func TestTicketsCloseReviewOldDaemonUndeclaredOverrideRefusedPreWrite(t *testing
 	if reviewReceiptStoreFileExists(t, s, repo.root) {
 		t.Fatal("undeclared-argument precheck refusal created the review store")
 	}
+}
+
+type closeReviewEvalFixture struct {
+	repo      closeReviewRepo
+	s         *Server
+	reviewers []string
+}
+
+func newCloseReviewEvalFixture(t *testing.T, reviewerCount int) closeReviewEvalFixture {
+	t.Helper()
+	repo := newCloseReviewRepo(t, closeReviewStem, map[string]string{"app/main.go": "package app\n"})
+	cache, config := closeReviewEnv(t)
+	records := make([]wsagent.Record, 0, reviewerCount)
+	reviewers := make([]string, 0, reviewerCount)
+	for i := 0; i < reviewerCount; i++ {
+		key := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+		records = append(records, closeReviewRec(key, repo.root))
+		reviewers = append(reviewers, wsmailbox.ReplyID(key))
+	}
+	s := newCloseReviewServer(t, repo.root, cache, config, newTestRecordReader(records...))
+	return closeReviewEvalFixture{repo: repo, s: s, reviewers: reviewers}
+}
+
+func closeReviewCommitFile(t *testing.T, repo *closeReviewRepo, name string) string {
+	t.Helper()
+	mustWrite(t, repo.root, name, "recency\n")
+	runGit(t, repo.root, "add", name)
+	runGit(t, repo.root, "commit", "-m", name)
+	head := strings.TrimSpace(string(runGitOutput(t, repo.root, "rev-parse", "HEAD")))
+	repo.head = head
+	return head
+}
+
+// closeReviewCommitWithSmallerAncestor extends the branch until an ancestor's
+// SHA sorts lexicographically before the new HEAD and returns that ancestor.
+func closeReviewCommitWithSmallerAncestor(t *testing.T, repo *closeReviewRepo) string {
+	t.Helper()
+	seen := []string{repo.head}
+	for i := 0; i < 256; i++ {
+		head := closeReviewCommitFile(t, repo, fmt.Sprintf("recency-%d.txt", i))
+		for _, sha := range seen {
+			if sha < head {
+				return sha
+			}
+		}
+		seen = append(seen, head)
+	}
+	t.Fatal("could not produce an ancestor whose SHA sorts before the new HEAD")
+	return ""
+}
+
+// closeReviewCommitWithAscendingAncestorPair extends the branch until two
+// commits in history have an earlier lexically smaller SHA and a later
+// lexically larger SHA, then adds one final commit so both stay strict
+// ancestors of HEAD.
+func closeReviewCommitWithAscendingAncestorPair(t *testing.T, repo *closeReviewRepo) (older, newer string) {
+	t.Helper()
+	seen := []string{repo.head}
+	for i := 0; i < 256; i++ {
+		head := closeReviewCommitFile(t, repo, fmt.Sprintf("pair-%d.txt", i))
+		for _, sha := range seen {
+			if sha < head {
+				closeReviewCommitFile(t, repo, fmt.Sprintf("pair-head-%d.txt", i))
+				return sha, head
+			}
+		}
+		seen = append(seen, head)
+	}
+	t.Fatal("could not produce an ascending ancestor SHA pair")
+	return "", ""
+}
+
+func closeReviewReceiptRow(repo closeReviewRepo, head, reviewer, verdict, authority, createdAt string) wsdostate.ReviewReceipt {
+	return wsdostate.ReviewReceipt{
+		TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: head,
+		ReviewerReplyID: reviewer, ReviewerPlaybook: "code-reviewer", ReviewerTier: "small",
+		Authority: authority, Verdict: verdict, CreatedAt: createdAt,
+	}
+}
+
+// closeReviewEvaluate sorts rows in LookupReviewReceipts SQL order
+// (reviewed_head ASC, reviewer_reply_id ASC) before invoking the gate evaluator.
+func closeReviewEvaluate(t *testing.T, s *Server, repo closeReviewRepo, rows []wsdostate.ReviewReceipt, closingIDs, implementerIDs map[string]struct{}) *wsdostate.ReviewReceipt {
+	t.Helper()
+	ordered := append([]wsdostate.ReviewReceipt(nil), rows...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].ReviewedHead != ordered[j].ReviewedHead {
+			return ordered[i].ReviewedHead < ordered[j].ReviewedHead
+		}
+		return ordered[i].ReviewerReplyID < ordered[j].ReviewerReplyID
+	})
+	accepted, diags := s.evaluateReviewReceipts(context.Background(), s.gitRunner(), repo.root, repo.head, ordered, closingIDs, implementerIDs)
+	if accepted == nil {
+		t.Fatalf("expected an accepted review receipt, got diagnostics %v", diags)
+	}
+	return accepted
+}
+
+func TestTicketsCloseReviewGateReceiptRecencySelection(t *testing.T) {
+	t.Run("newer-exact-head-beats-older-lexically-smaller-ancestor", func(t *testing.T) {
+		fx := newCloseReviewEvalFixture(t, 2)
+		ancestor := closeReviewCommitWithSmallerAncestor(t, &fx.repo)
+		head := fx.repo.head
+		if !(ancestor < head) {
+			t.Fatalf("fixture ancestor %s does not sort before head %s", ancestor, head)
+		}
+		rows := []wsdostate.ReviewReceipt{
+			closeReviewReceiptRow(fx.repo, ancestor, fx.reviewers[0], "clean", "read-only", "2026-12-18T01:00:00Z"),
+			closeReviewReceiptRow(fx.repo, head, fx.reviewers[1], "clean", "read-only", "2026-12-18T02:00:00Z"),
+		}
+		accepted := closeReviewEvaluate(t, fx.s, fx.repo, rows, nil, nil)
+		if accepted.ReviewedHead != head || accepted.ReviewerReplyID != fx.reviewers[1] {
+			t.Fatalf("selected %s from %s, want exact head %s from %s", accepted.ReviewedHead, accepted.ReviewerReplyID, head, fx.reviewers[1])
+		}
+	})
+
+	t.Run("multiple-exact-head-newer-created-at-and-tie-break", func(t *testing.T) {
+		fx := newCloseReviewEvalFixture(t, 2)
+		first, second := fx.reviewers[0], fx.reviewers[1]
+		if second < first {
+			first, second = second, first
+		}
+		head := fx.repo.head
+		// The first reviewer's timestamp is lexically larger but parses to an
+		// earlier instant than the second reviewer's timestamp.
+		rows := []wsdostate.ReviewReceipt{
+			closeReviewReceiptRow(fx.repo, head, first, "clean", "read-only", "2026-12-18T03:00:00+02:00"),
+			closeReviewReceiptRow(fx.repo, head, second, "clean", "read-only", "2026-12-18T02:00:00Z"),
+		}
+		accepted := closeReviewEvaluate(t, fx.s, fx.repo, rows, nil, nil)
+		if accepted.ReviewerReplyID != second {
+			t.Fatalf("selected reviewer %s, want newer CreatedAt reviewer %s", accepted.ReviewerReplyID, second)
+		}
+
+		tieRows := []wsdostate.ReviewReceipt{
+			closeReviewReceiptRow(fx.repo, head, first, "clean", "read-only", "2026-12-18T04:00:00Z"),
+			closeReviewReceiptRow(fx.repo, head, second, "clean", "read-only", "2026-12-18T04:00:00Z"),
+		}
+		accepted = closeReviewEvaluate(t, fx.s, fx.repo, tieRows, nil, nil)
+		if accepted.ReviewerReplyID != first {
+			t.Fatalf("selected reviewer %s on CreatedAt tie, want lexically smaller reviewer %s", accepted.ReviewerReplyID, first)
+		}
+	})
+
+	t.Run("invalid-exact-head-never-displaces-valid-candidate", func(t *testing.T) {
+		type badCase struct {
+			name string
+			ids  func(bad string) (closing, implementer map[string]struct{})
+		}
+		emptyIDs := func(string) (map[string]struct{}, map[string]struct{}) { return nil, nil }
+		cases := []badCase{
+			{"non-clean-verdict", emptyIDs},
+			{"invalid-authority", emptyIDs},
+			{"invalid-reviewer", emptyIDs},
+			{"self-closing", func(bad string) (map[string]struct{}, map[string]struct{}) {
+				return map[string]struct{}{bad: {}}, nil
+			}},
+			{"self-implementer", func(bad string) (map[string]struct{}, map[string]struct{}) {
+				return nil, map[string]struct{}{bad: {}}
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				fx := newCloseReviewEvalFixture(t, 3)
+				ancestor := closeReviewCommitWithSmallerAncestor(t, &fx.repo)
+				head := fx.repo.head
+				goodExact, goodAncestor, badReviewer := fx.reviewers[0], fx.reviewers[1], fx.reviewers[2]
+				bad := closeReviewReceiptRow(fx.repo, head, badReviewer, "clean", "read-only", "2026-12-18T09:00:00Z")
+				switch tc.name {
+				case "non-clean-verdict":
+					bad.Verdict = "blocked"
+				case "invalid-authority":
+					bad.Authority = "workdir-write"
+				case "invalid-reviewer":
+					bad.ReviewerReplyID = ""
+				}
+				closingIDs, implementerIDs := tc.ids(badReviewer)
+
+				exactRows := []wsdostate.ReviewReceipt{
+					closeReviewReceiptRow(fx.repo, head, goodExact, "clean", "read-only", "2026-12-18T01:00:00Z"),
+					bad,
+				}
+				accepted := closeReviewEvaluate(t, fx.s, fx.repo, exactRows, closingIDs, implementerIDs)
+				if accepted.ReviewerReplyID != goodExact || accepted.ReviewedHead != head {
+					t.Fatalf("selected %s from %s, want valid exact-head receipt from %s", accepted.ReviewedHead, accepted.ReviewerReplyID, goodExact)
+				}
+
+				ancestorRows := []wsdostate.ReviewReceipt{
+					closeReviewReceiptRow(fx.repo, ancestor, goodAncestor, "clean", "read-only", "2026-12-18T01:00:00Z"),
+					bad,
+				}
+				accepted = closeReviewEvaluate(t, fx.s, fx.repo, ancestorRows, closingIDs, implementerIDs)
+				if accepted.ReviewerReplyID != goodAncestor || accepted.ReviewedHead != ancestor {
+					t.Fatalf("selected %s from %s, want valid ancestor receipt %s from %s", accepted.ReviewedHead, accepted.ReviewerReplyID, ancestor, goodAncestor)
+				}
+			})
+		}
+	})
+
+	t.Run("newer-created-at-ancestor-beats-older-lexically-smaller-ancestor", func(t *testing.T) {
+		fx := newCloseReviewEvalFixture(t, 2)
+		olderAncestor, newerAncestor := closeReviewCommitWithAscendingAncestorPair(t, &fx.repo)
+		if !(olderAncestor < newerAncestor) {
+			t.Fatalf("fixture older ancestor %s does not sort before newer ancestor %s", olderAncestor, newerAncestor)
+		}
+		if fx.repo.head == olderAncestor || fx.repo.head == newerAncestor {
+			t.Fatalf("fixture HEAD %s must be distinct from ancestors %s and %s", fx.repo.head, olderAncestor, newerAncestor)
+		}
+		rows := []wsdostate.ReviewReceipt{
+			closeReviewReceiptRow(fx.repo, olderAncestor, fx.reviewers[0], "clean", "read-only", "2026-12-18T01:00:00Z"),
+			closeReviewReceiptRow(fx.repo, newerAncestor, fx.reviewers[1], "clean", "read-only", "2026-12-18T02:00:00Z"),
+		}
+		accepted := closeReviewEvaluate(t, fx.s, fx.repo, rows, nil, nil)
+		if accepted.ReviewedHead != newerAncestor || accepted.ReviewerReplyID != fx.reviewers[1] {
+			t.Fatalf("selected ancestor %s from %s, want newer CreatedAt ancestor %s from %s", accepted.ReviewedHead, accepted.ReviewerReplyID, newerAncestor, fx.reviewers[1])
+		}
+	})
 }
