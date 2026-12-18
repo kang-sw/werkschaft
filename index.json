@@ -447,7 +447,14 @@
       "registered_at": "2026-12-17T02:53:08Z"
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
-      "registered_at": "2026-12-17T02:49:30Z"
+      "registered_at": "2026-12-17T02:49:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.56",
+        "phase": "active",
+        "touched_at": "2026-12-18T19:02:47Z"
+      }
     },
     "261218-epic-workflow-mode-vanilla-and-registry": {
       "registered_at": "2026-12-18T06:30:27Z"
