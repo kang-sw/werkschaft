@@ -456,7 +456,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T07:47:23Z"
+        "touched_at": "2026-12-18T07:47:52Z",
+        "impl": {
+          "branch": "impl/develop/slain-ploy-stunt"
+        }
       }
     },
     "261218-bug-overview-fast-updates-and-dom-hotspots": {
