@@ -2831,3 +2831,287 @@ test('project bare targets retain mixed legacy pi.* pointers with localized anno
   });
   assert.equal(req2.value.nodes.review['*'], 'pi.small');
 });
+
+const dispatchPolicy = (f, names) => f.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: names } });
+const disabledRef = (table, h) => table['js.settings.tier_routing.disabled.reference'].replace('{0}', h);
+const disabledOpt = (table, h) => table['js.settings.tier_routing.disabled.option'].replace('{0}', h);
+const retiredLabel = table => 'pi (' + table['js.settings.tier_routing.retired_pi'] + ')';
+
+function mountComboboxVm(fetchImpl) {
+  const listeners = {};
+  const doc = {
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter(f => f !== fn); },
+    dispatchEvent(evt) { (listeners[evt.type] || []).slice().forEach(fn => fn(evt)); return true; }
+  };
+  const win = {
+    wsT: (key, ...args) => String(enTable[key] !== undefined ? enTable[key] : key).replace(/\{(\d+)\}/g, (m, i) => args[Number(i)] !== undefined ? String(args[Number(i)]) : m),
+    addEventListener() {}, removeEventListener() {}, document: doc
+  };
+  win.window = win;
+  const sandbox = { window: win, document: doc, fetch: fetchImpl, setTimeout: () => 1, clearTimeout() {}, Promise };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-combobox.js'), 'utf8'), sandbox, { filename: 'dashboard-settings-combobox.js' });
+  return { win, doc, cb: win.WsSettingsCombobox };
+}
+
+test('single and multiple disabled harnesses warn across editor surfaces, filter new targets, preserve stored graph and restore on re-enable', async () => {
+  const stored = {
+    nodes: { review: { '*': 'codex.*', large: 'agy.large' }, explore: { '*': 'agy.*' } },
+    bundles: { 'codex-bundle': { harness: 'codex', model: 'm' } }
+  };
+  const f = await mountEditor({ storedGlobal: plain(stored) });
+  const before = plain(f.state.scopes.global.cur);
+  assert.deepEqual(before, stored);
+  dispatchPolicy(f, ['codex', 'agy']);
+  assert.deepEqual(plain(f.state.scopes.global.cur), before, 'stored graph and drafts stay untouched');
+  assert.deepEqual(plain(f.state.view.disabled_harnesses), ['codex', 'agy']);
+  const review = f.card.querySelector('[data-node="review"]');
+  assert.ok(review.classList.contains('tr-disabled'));
+  assert.equal(review.dataset.tierDisabled, 'codex');
+  assert.equal(review.dataset.tierUnavailable, 'codex');
+  assert.equal(review.title, disabledRef(enTable, 'codex'));
+  assert.equal(review.querySelector('.tr-disabled-tag').textContent, enTable['js.settings.tier_routing.disabled.tag']);
+  const explore = f.card.querySelector('[data-node="explore"]');
+  assert.equal(explore.dataset.tierDisabled, 'agy');
+  assert.equal(explore.querySelector('.tr-disabled-tag').textContent, enTable['js.settings.tier_routing.disabled.tag']);
+  const pin = review.querySelector('.pin[data-selector="large"]');
+  assert.ok(pin.classList.contains('tr-disabled'));
+  assert.equal(pin.dataset.tierDisabled, 'agy');
+  for (const h of ['codex', 'agy']) {
+    const term = f.card.querySelector('[data-id="h:' + h + '"]');
+    assert.ok(term, 'stored ' + h + ' terminal stays visible');
+    assert.ok(term.classList.contains('tr-disabled'));
+    assert.equal(term.dataset.tierDisabled, h);
+    assert.equal(term.title, disabledRef(enTable, h));
+    assert.equal(term.querySelector('.tr-disabled-tag').textContent, enTable['js.settings.tier_routing.disabled.tag']);
+  }
+  assert.equal(f.card.querySelector('[data-id="h:claude"]').classList.contains('tr-disabled'), false);
+  selectNode(f.card, 'review');
+  const reviewTarget = control(f.card, '*:target');
+  assert.equal(reviewTarget.value, 'harness:codex');
+  const codexOpt = reviewTarget.options.find(o => o.value === 'harness:codex');
+  assert.equal(codexOpt.disabled, true);
+  assert.equal(codexOpt.dataset.tierDisabled, 'codex');
+  assert.equal(codexOpt.textContent, disabledOpt(enTable, 'codex'));
+  assert.equal(reviewTarget.options.some(o => o.value === 'harness:agy'), false, 'unused disabled harness filtered');
+  assert.ok(reviewTarget.options.some(o => o.value === 'harness:claude' && !o.disabled));
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'codex'));
+  selectNode(f.card, 'explore');
+  const exploreTarget = control(f.card, '*:target');
+  assert.equal(exploreTarget.value, 'harness:agy');
+  const agyOpt = exploreTarget.options.find(o => o.value === 'harness:agy');
+  assert.equal(agyOpt.disabled, true);
+  assert.equal(agyOpt.dataset.tierDisabled, 'agy');
+  assert.equal(exploreTarget.options.some(o => o.value === 'harness:codex'), false);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'agy'));
+  f.card.querySelector('.tr-add-group').click();
+  const grp = f.card.querySelector('.grp-target');
+  assert.ok(!grp.options.some(o => o.value === 'codex.*' || o.value === 'agy.*'));
+  assert.ok(grp.options.some(o => o.value === 'claude.*'));
+  assert.ok(grp.options.some(o => o.value === 'pi-rpc.*'));
+  selectNode(f.card, 'implement');
+  change(control(f.card, '*:target'), 'harness:claude');
+  await tick();
+  await tick();
+  const req = await saveRouting(f);
+  assert.equal(req.value.nodes.review['*'], 'codex.*');
+  assert.equal(req.value.nodes.review.large, 'agy.large');
+  assert.equal(req.value.nodes.explore['*'], 'agy.*');
+  assert.equal(req.value.bundles['codex-bundle'].harness, 'codex');
+  assert.deepEqual(plain(f.state.view.disabled_harnesses), ['codex', 'agy']);
+  assert.equal(f.card.querySelector('[data-node="review"]').dataset.tierDisabled, 'codex');
+  dispatchPolicy(f, []);
+  assert.deepEqual(plain(f.state.view.disabled_harnesses), []);
+  assert.equal(f.card.querySelector('[data-node="review"]').classList.contains('tr-disabled'), false);
+  assert.equal(f.card.querySelector('[data-node="review"] .tr-disabled-tag'), null);
+  assert.equal(f.card.querySelector('[data-id="h:codex"]').classList.contains('tr-disabled'), false);
+  selectNode(f.card, 'review');
+  const reTarget = control(f.card, '*:target');
+  assert.equal(reTarget.value, 'harness:codex');
+  assert.equal(reTarget.options.find(o => o.value === 'harness:codex').disabled, false);
+  assert.ok(reTarget.options.some(o => o.value === 'harness:agy' && !o.disabled));
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref'), null);
+  assert.deepEqual(plain(f.state.scopes.global.cur).nodes.review, { '*': 'codex.*', large: 'agy.large' });
+});
+
+test('stale preview responses cannot restore disabled warnings or block re-enable while drafts survive', async () => {
+  const f = await mountEditor({ storedGlobal: { nodes: { review: { '*': 'codex.*' } } } });
+  selectNode(f.card, 'review');
+  change(control(f.card, '*:target'), 'harness:agy');
+  dispatchPolicy(f, ['agy', 'codex']);
+  assert.deepEqual(plain(f.state.scopes.global.cur).nodes.review, { '*': 'agy.*' }, 'draft stays local');
+  await tick();
+  await tick();
+  assert.equal(f.previews.length, 1);
+  assert.deepEqual(plain(f.state.view.disabled_harnesses), ['agy', 'codex']);
+  assert.equal(f.card.querySelector('[data-node="review"]').dataset.tierDisabled, 'agy');
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'agy'));
+  assert.deepEqual(plain(f.state.scopes.global.cur).nodes.review, { '*': 'agy.*' });
+
+  const g = await mountEditor({
+    unavailable: { codex: 'disabled_harness: harness "codex" is disabled' },
+    storedGlobal: { nodes: { review: { '*': 'codex.*' } } }
+  });
+  assert.equal(g.card.querySelector('[data-node="review"]').dataset.tierDisabled, 'codex', 'legacy refusal still warns before live policy');
+  selectNode(g.card, 'implement');
+  change(control(g.card, '*:target'), 'harness:claude');
+  dispatchPolicy(g, []);
+  await tick();
+  await tick();
+  assert.equal(g.previews.length, 1);
+  assert.deepEqual(plain(g.state.view.disabled_harnesses), []);
+  const node = g.card.querySelector('[data-node="review"]');
+  assert.equal(node.classList.contains('tr-disabled'), false, 'stale preview refusal scrubbed');
+  assert.equal(node.querySelector('.tr-disabled-tag'), null);
+  assert.equal(g.state.view.nodes.find(n => n.name === 'review').routes[0].unavailable, undefined);
+  assert.equal(Object.hasOwn(g.state.view.unavailable, 'codex'), false);
+  assert.equal(g.card.querySelector('[data-id="h:codex"]').classList.contains('tr-disabled'), false);
+  assert.deepEqual(plain(g.state.scopes.global.cur).nodes, { review: { '*': 'codex.*' }, implement: { '*': 'claude.*' } });
+});
+
+test('live bundle modal and matrix reflect disabled harnesses without losing stored values or modal drafts, and new bundles only seed enabled harnesses', async () => {
+  const f = await mountEditor({ storedGlobal: {
+    bundles: {
+      a: { harness: 'codex', model: 'm' },
+      multi: { slots: { small: { harness: 'codex', model: 'm' }, large: { harness: 'claude', model: 'c' } } },
+      retired: { harness: 'pi', model: 'old' },
+      direct: { harness: 'pi-rpc', model: 'direct' }
+    },
+    nodes: { review: { '*': 'codex.*' } }
+  } });
+  openBundle(f, 'multi');
+  let d = modal(f);
+  const smallInput = d.querySelector('[data-editor-row="small"] .tr-bundle-model');
+  smallInput.value = 'edited-model';
+  smallInput.dispatchEvent({ type: 'input', bubbles: true });
+  dispatchPolicy(f, ['codex']);
+  d = modal(f);
+  assert.equal(d.querySelector('[data-editor-row="small"] .tr-bundle-model').value, 'edited-model', 'modal draft survives');
+  assert.equal(d.querySelector('[data-editor-row="small"]').dataset.tierDisabled, 'codex');
+  let sel = d.querySelector('[data-editor-row="small"] .tr-bundle-harness');
+  assert.equal(sel.value, 'codex');
+  let opt = sel.options.find(o => o.value === 'codex');
+  assert.equal(opt.disabled, true);
+  assert.equal(opt.dataset.tierDisabled, 'codex');
+  assert.equal(opt.textContent, disabledOpt(enTable, 'codex'));
+  const matrix = f.card.querySelector('[data-bundle-matrix="global"]');
+  assert.equal(matrix.querySelector('[data-bundle-row="multi"]').dataset.tierDisabled, 'codex');
+  assert.equal(matrix.querySelector('[data-bundle-row="a"]').dataset.tierDisabled, 'codex');
+  assert.equal(matrix.querySelector('[data-bundle-row="direct"]').dataset.tierDisabled, undefined);
+  dispatchPolicy(f, []);
+  d = modal(f);
+  assert.equal(d.querySelector('[data-editor-row="small"] .tr-bundle-model').value, 'edited-model');
+  assert.equal(d.querySelector('[data-editor-row="small"]').dataset.tierDisabled, undefined);
+  sel = d.querySelector('[data-editor-row="small"] .tr-bundle-harness');
+  assert.equal(sel.value, 'codex');
+  assert.equal(sel.options.find(o => o.value === 'codex').disabled, false);
+  assert.equal(f.card.querySelector('[data-bundle-matrix="global"] [data-bundle-row="multi"]').dataset.tierDisabled, undefined);
+  d.querySelector('.bm-cancel-btn').click();
+  dispatchPolicy(f, ['werk']);
+  openBundle(f, 'retired');
+  d = modal(f);
+  sel = d.querySelector('.tr-bundle-harness');
+  assert.equal(sel.value, 'pi');
+  opt = sel.options.find(o => o.value === 'pi');
+  assert.equal(opt.disabled, true);
+  assert.equal(opt.dataset.tierDisabled, 'werk');
+  assert.equal(opt.textContent, retiredLabel(enTable) + ' (' + enTable['js.settings.tier_routing.disabled.tag'] + ')');
+  assert.equal(sel.options.find(o => o.value === 'pi-rpc').disabled, false);
+  d.querySelector('.bm-cancel-btn').click();
+  openBundle(f, 'direct');
+  d = modal(f);
+  sel = d.querySelector('.tr-bundle-harness');
+  assert.equal(sel.value, 'pi-rpc');
+  assert.equal(sel.options.find(o => o.value === 'pi-rpc').disabled, false);
+  d.querySelector('.bm-cancel-btn').click();
+  dispatchPolicy(f, ['claude', 'codex', 'agy', 'werk']);
+  f.card.querySelector('.addb').click();
+  d = modal(f);
+  sel = d.querySelector('.tr-bundle-harness');
+  assert.equal(sel.value, 'pi-rpc');
+  assert.deepEqual(sel.options.map(o => o.value), ['pi-rpc']);
+  d.querySelector('.bm-cancel-btn').click();
+});
+
+test('retired Pi follows Werk disable while explicit Pi alias stays independent and stored values survive re-enable', async () => {
+  const f = await mountEditor({ storedGlobal: {
+    nodes: { review: { '*': 'pi.small' }, explore: { '*': 'pi-rpc.*' } },
+    bundles: { old: { harness: 'pi', model: 'old' }, direct: { harness: 'pi-rpc', model: 'direct' } }
+  } });
+  dispatchPolicy(f, ['werk']);
+  assert.equal(f.card.querySelector('[data-node="review"]').dataset.tierDisabled, 'werk');
+  assert.equal(f.card.querySelector('[data-node="review"]').title, disabledRef(enTable, 'werk'));
+  assert.equal(f.card.querySelector('[data-node="explore"]').dataset.tierDisabled, undefined);
+  const piTerm = f.card.querySelector('[data-id="h:pi"]');
+  assert.ok(piTerm.classList.contains('tr-disabled'));
+  assert.equal(piTerm.dataset.tierDisabled, 'werk');
+  assert.equal(f.card.querySelector('[data-id="h:pi-rpc"]').classList.contains('tr-disabled'), false);
+  selectNode(f.card, 'review');
+  let target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:pi');
+  let piOpt = target.options.find(o => o.value === 'harness:pi');
+  assert.equal(piOpt.disabled, true);
+  assert.equal(piOpt.dataset.tierDisabled, 'werk');
+  assert.equal(piOpt.textContent, retiredLabel(enTable) + ' (' + enTable['js.settings.tier_routing.disabled.tag'] + ')');
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').disabled, false);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'werk'));
+  selectNode(f.card, 'explore');
+  target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:pi-rpc');
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').disabled, false);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref'), null);
+  dispatchPolicy(f, ['pi-rpc']);
+  assert.equal(f.card.querySelector('[data-node="review"]').dataset.tierDisabled, undefined);
+  assert.equal(f.card.querySelector('[data-node="explore"]').dataset.tierDisabled, 'pi-rpc');
+  target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:pi-rpc');
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').disabled, true);
+  assert.equal(target.options.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi (' + enTable['js.settings.tier_routing.disabled.tag'] + ')');
+  selectNode(f.card, 'review');
+  target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:pi');
+  assert.equal(target.options.find(o => o.value === 'harness:pi').disabled, false);
+  assert.equal(target.options.find(o => o.value === 'harness:pi').textContent, retiredLabel(enTable));
+  assert.equal(target.options.some(o => o.value === 'harness:pi-rpc'), false);
+  dispatchPolicy(f, []);
+  assert.equal(f.card.querySelector('[data-node="review"]').classList.contains('tr-disabled'), false);
+  assert.equal(f.card.querySelector('[data-node="explore"]').classList.contains('tr-disabled'), false);
+  assert.deepEqual(plain(f.state.scopes.global.cur).nodes, { review: { '*': 'pi.small' }, explore: { '*': 'pi-rpc.*' } });
+});
+
+test('stale combobox choices responses are rejected across policy generations and cached policy updates restore choices', async () => {
+  const pending = [];
+  const { doc, cb } = mountComboboxVm(url => new Promise(resolve => pending.push({ url, resolve })));
+  const reply = payload => ({ ok: true, status: 200, json: async () => payload });
+  const stale = cb.loadChoices();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].url, '/support/choices');
+  doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['claude'] } });
+  assert.deepEqual(Array.from(cb.disabledHarnesses()), ['claude']);
+  pending.shift().resolve(reply({ harnesses: [{ harness: 'claude', models: [{ id: 'c' }] }, { harness: 'codex', models: [{ id: 'x' }] }], disabled_harnesses: ['codex'] }));
+  assert.equal(await stale, undefined, 'stale response resolves without committing');
+  assert.deepEqual(Array.from(cb.disabledHarnesses()), ['claude'], 'stale payload policy ignored');
+  assert.ok(cb.backendOptions('codex').some(o => o.id === 'codex' && !o.disabled));
+  assert.ok(!cb.backendOptions('').some(o => o.id === 'claude'), 'current policy still filters claude');
+  const fresh = cb.loadChoices();
+  assert.equal(pending.length, 1);
+  pending.shift().resolve(reply({ harnesses: [{ harness: 'claude', models: [{ id: 'c' }] }, { harness: 'codex', models: [{ id: 'x' }] }], disabled_harnesses: ['claude'] }));
+  const data = await fresh;
+  assert.deepEqual(Array.from(data.harnesses, h => h.harness), ['codex']);
+  assert.deepEqual(Array.from(cb.modelOptions('codex'), o => o.id), ['x']);
+  assert.deepEqual(Array.from(cb.modelOptions('claude')), []);
+  const claudeOpt = cb.backendOptions('claude').find(o => o.id === 'claude');
+  assert.equal(claudeOpt.disabled, true);
+  assert.equal(claudeOpt.tag, enTable['js.settings.tier_routing.disabled.tag']);
+  cb.setDisabledHarnesses(['codex']);
+  assert.deepEqual(Array.from(cb.modelOptions('codex')), []);
+  assert.equal(cb.backendOptions('codex').find(o => o.id === 'codex').disabled, true);
+  assert.deepEqual(Array.from(cb.modelOptions('claude'), o => o.id), ['c']);
+  cb.setDisabledHarnesses([]);
+  assert.deepEqual(Array.from(cb.modelOptions('codex'), o => o.id), ['x']);
+  assert.equal(cb.backendOptions('codex').find(o => o.id === 'codex').disabled, undefined);
+  assert.equal(pending.length, 0);
+});

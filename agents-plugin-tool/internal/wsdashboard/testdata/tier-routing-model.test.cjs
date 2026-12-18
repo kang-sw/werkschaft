@@ -422,3 +422,79 @@ test('pin displays filter palette, matrix and bare options while retaining a rea
   const fallbackMatrix = win.WsTierBundleMatrix.render(host, false);
   assert.equal(fallbackMatrix.querySelector('.bm-count').textContent, '3');
 });
+
+test('disabled harness helpers distinguish single/multiple, retired pi->werk, and direct pi-rpc', () => {
+  const disabledView = names => ({ disabled_harnesses: names });
+  assert.equal(M.harnessTarget('pi'), 'werk');
+  assert.equal(M.harnessTarget(' PI '), 'werk');
+  assert.equal(M.harnessTarget('pi-rpc'), 'pi-rpc');
+  assert.equal(M.harnessTarget('werk'), 'werk');
+  for (const [names, name, want] of [
+    [['codex'], 'codex', true],
+    [['codex'], 'agy', false],
+    [['codex', 'agy'], 'codex', true],
+    [['codex', 'agy'], 'agy', true],
+    [['codex', 'agy'], 'claude', false],
+    [['werk'], 'werk', true],
+    [['werk'], 'pi', true],
+    [['werk'], 'pi-rpc', false],
+    [['pi-rpc'], 'pi-rpc', true],
+    [['pi-rpc'], 'pi', false],
+    [['pi-rpc'], 'werk', false],
+    [['pi'], 'werk', true],
+    [['pi'], 'pi', true],
+    [['pi'], 'pi-rpc', false],
+    [[], 'codex', false]
+  ]) assert.equal(M.harnessDisabled(disabledView(names), name), want, names.join(',') + ' -> ' + name);
+  assert.equal(M.harnessDisabled(null, 'codex'), false);
+  assert.equal(M.harnessDisabled({}, 'codex'), false);
+});
+
+test('routeDisabledHarness follows live policy, clears stale refusals after re-enable, and keeps retired Pi distinct', () => {
+  const live = { disabled_harnesses: ['codex', 'agy'] };
+  assert.equal(M.routeDisabledHarness(live, { harness: 'codex' }), 'codex');
+  assert.equal(M.routeDisabledHarness(live, { harness: 'claude' }), '');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: [] }, { harness: 'codex', binding_error: 'disabled_harness: harness "codex" is disabled' }), '');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['codex'] }, { binding_error: 'disabled_harness: harness "codex" is disabled' }), 'codex');
+  assert.equal(M.routeDisabledHarness({}, { harness: 'agy', unavailable: 'disabled_harness: harness "agy" is disabled' }), 'agy');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['codex'] }, { harness: 'agy', unavailable: 'disabled_harness: harness "agy" is disabled' }), '');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['werk'] }, { harness: 'pi' }), 'pi');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['werk'] }, { harness: 'pi-rpc' }), '');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['pi-rpc'] }, { harness: 'pi-rpc' }), 'pi-rpc');
+  assert.equal(M.routeDisabledHarness({ disabled_harnesses: ['pi-rpc'] }, { harness: 'pi' }), '');
+});
+
+test('evalDrop refuses disabled harness targets with localized reason while preserving retired Pi and direct Pi', () => {
+  const v = { max_hops: 8, nodes: [], harnesses: ['claude', 'codex', 'agy', 'werk', 'pi-rpc'], disabled_harnesses: ['codex', 'agy', 'werk'] };
+  for (const zone of ['harness:codex:*', 'harness:codex:medium', 'harness:agy:*']) {
+    const drop = M.evalDrop(v, { type: 'node', name: 'a' }, zone);
+    assert.equal(drop.ok, false, zone);
+    assert.match(drop.reason, /js\.settings\.tier_routing\.drop\.disabled:/);
+  }
+  assert.match(M.evalDrop(v, { type: 'node', name: 'a' }, 'harness:codex:medium').reason, /:codex$/);
+  const bareDrop = M.evalDrop(v, { type: 'bare', name: 'small' }, 'harness:agy:*');
+  assert.equal(bareDrop.ok, false);
+  assert.match(bareDrop.reason, /:agy$/);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'a' }, 'harness:claude:*').ok, true);
+  const retired = M.evalDrop(v, { type: 'node', name: 'a' }, 'harness:pi:*');
+  assert.equal(retired.ok, false);
+  assert.match(retired.reason, /:werk$/);
+  const direct = M.evalDrop(v, { type: 'node', name: 'a' }, 'harness:pi-rpc:*');
+  assert.equal(direct.ok, true);
+  assert.equal(direct.ptr, 'pi-rpc.*');
+  const directOnly = Object.assign({}, v, { disabled_harnesses: ['pi-rpc'] });
+  assert.equal(M.evalDrop(directOnly, { type: 'node', name: 'a' }, 'harness:pi-rpc:*').ok, false);
+  assert.equal(M.evalDrop(directOnly, { type: 'node', name: 'a' }, 'harness:pi:*').ok, true);
+  assert.equal(M.evalDrop(directOnly, { type: 'node', name: 'a' }, 'harness:werk:*').ok, true);
+});
+
+test('layout hides disabled harness terminals unless a stored route still references them', () => {
+  const empty = { nodes: [], harnesses: ['claude', 'codex', 'agy', 'werk', 'pi-rpc'], disabled_harnesses: ['codex', 'agy'] };
+  const terms = M.layout(empty).terms;
+  assert.ok(terms.includes('h:claude') && terms.includes('h:werk') && terms.includes('h:pi-rpc'));
+  assert.ok(!terms.includes('h:codex') && !terms.includes('h:agy'));
+  const stored = { nodes: [node('review', [edge('codex', 'harness')], { routes: [{ harness: 'codex' }] })], harnesses: ['claude', 'codex', 'agy', 'werk', 'pi-rpc'], disabled_harnesses: ['codex', 'agy'] };
+  const storedTerms = M.layout(stored).terms;
+  assert.ok(storedTerms.includes('h:codex'), 'stored reference keeps a warning terminal');
+  assert.ok(!storedTerms.includes('h:agy'), 'unused disabled harness stays hidden');
+});

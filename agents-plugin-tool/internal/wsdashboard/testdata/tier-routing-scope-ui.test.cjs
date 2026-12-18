@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { enTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
+const { enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
 
 test('transfer refresh at project scope rereads both global and targeted project scopes', async () => {
   const f = await mountEditor({
@@ -244,3 +244,87 @@ for (const referenced of [false, true]) {
     }
   });
 }
+
+test('project scope warns and preserves stored disabled harness options natively disabled with localized retired labels, then restores on re-enable', async () => {
+  for (const [loc, table] of [['en', enTable], ['ko', koTable]]) {
+    const storedProject = {
+      nodes: { review: { '*': 'codex.*' }, explore: { '*': 'pi.small' } },
+      bare: { small: 'codex.small', medium: 'pi.medium', large: 'pi-rpc.large', xlarge: 'codex.large' }
+    };
+    const f = await mountEditor({ scope: 'project', table, storedProject: JSON.parse(JSON.stringify(storedProject)) });
+    f.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['codex', 'werk'] } });
+    const ref = h => table['js.settings.tier_routing.disabled.reference'].replace('{0}', h);
+    const optLabel = h => table['js.settings.tier_routing.disabled.option'].replace('{0}', h);
+    const retired = table['js.settings.tier_routing.retired_pi'];
+    const tag = table['js.settings.tier_routing.disabled.tag'];
+    assert.equal(f.card.querySelector('[data-node="review"]').dataset.tierDisabled, 'codex');
+    assert.equal(f.card.querySelector('[data-node="explore"]').dataset.tierDisabled, 'werk');
+    const small = f.card.querySelector('[data-bare="small"] .bsel');
+    assert.equal(small.value, 'codex.small', loc + ': stored codex value kept');
+    const smallOpt = small.options.find(o => o.value === 'codex.small');
+    assert.equal(smallOpt.disabled, true, loc + ': stored codex option natively disabled');
+    assert.equal(smallOpt.dataset.tierDisabled, 'codex');
+    assert.equal(smallOpt.textContent, optLabel('codex.small'));
+    const smallRow = f.card.querySelector('[data-bare="small"]');
+    assert.equal(smallRow.dataset.tierDisabled, 'codex');
+    assert.equal(smallRow.querySelector('.tr-disabled-ref').textContent, ref('codex'));
+    const medium = f.card.querySelector('[data-bare="medium"] .bsel');
+    assert.equal(medium.value, 'pi.medium');
+    const legacy = medium.options.find(o => o.value === 'pi.medium');
+    assert.equal(legacy.disabled, true, loc + ': stored retired pi option natively disabled');
+    assert.equal(legacy.dataset.tierDisabled, 'werk');
+    assert.equal(legacy.textContent, retired + ' (pi.medium · ' + tag + ')');
+    const mediumRow = f.card.querySelector('[data-bare="medium"]');
+    assert.equal(mediumRow.dataset.tierDisabled, 'werk');
+    assert.equal(mediumRow.querySelector('.tr-disabled-ref').textContent, ref('werk'));
+    const large = f.card.querySelector('[data-bare="large"] .bsel');
+    assert.equal(large.value, 'pi-rpc.large');
+    const direct = large.options.find(o => o.value === 'pi-rpc.large');
+    assert.equal(direct.disabled, false, loc + ': direct Pi alias stays enabled when werk disabled');
+    assert.equal(direct.textContent, 'pi.large');
+    assert.equal(f.card.querySelector('[data-bare="large"]').dataset.tierDisabled, undefined);
+    for (const row of f.card.querySelectorAll('[data-bare]')) {
+      const sel = row.querySelector('.bsel');
+      assert.ok(!sel.options.some(o => o.value === 'codex.*' || o.value === 'werk.*'), loc + ': disabled harness groups filtered');
+    }
+    assert.ok(large.options.some(o => o.value === 'pi-rpc.*'));
+    f.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: [] } });
+    const small2 = f.card.querySelector('[data-bare="small"] .bsel');
+    assert.equal(small2.value, 'codex.small');
+    assert.equal(small2.options.find(o => o.value === 'codex.small').disabled, false);
+    assert.equal(f.card.querySelector('[data-bare="small"]').dataset.tierDisabled, undefined);
+    const medium2 = f.card.querySelector('[data-bare="medium"] .bsel');
+    assert.equal(medium2.value, 'pi.medium');
+    assert.equal(medium2.options.find(o => o.value === 'pi.medium').disabled, false);
+    assert.equal(medium2.options.find(o => o.value === 'pi.medium').textContent, retired + ' (pi.medium)');
+    assert.equal(f.card.querySelector('[data-node="review"]').classList.contains('tr-disabled'), false);
+    assert.equal(f.card.querySelector('[data-node="explore"]').classList.contains('tr-disabled'), false);
+    f.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['pi-rpc'] } });
+    const large3 = f.card.querySelector('[data-bare="large"] .bsel');
+    assert.equal(large3.value, 'pi-rpc.large');
+    const directOff = large3.options.find(o => o.value === 'pi-rpc.large');
+    assert.equal(directOff.disabled, true, loc + ': stored direct Pi option natively disabled');
+    assert.equal(directOff.dataset.tierDisabled, 'pi-rpc');
+    assert.equal(directOff.textContent, optLabel('pi-rpc.large'));
+    const medium3 = f.card.querySelector('[data-bare="medium"] .bsel');
+    assert.equal(medium3.value, 'pi.medium');
+    assert.equal(medium3.options.find(o => o.value === 'pi.medium').disabled, false);
+    assert.equal(f.card.querySelector('[data-bare="medium"]').dataset.tierDisabled, undefined);
+  }
+});
+
+test('project read-only bundle modal keeps a stored disabled harness option natively disabled with its value', async () => {
+  const f = await mountEditor({ scope: 'project', storedGlobal: { bundles: { shared: { harness: 'codex', model: 'm' } } } });
+  f.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['codex'] } });
+  f.card.querySelector('[data-bundle-matrix="global"] [data-bundle-row="shared"]').click();
+  const d = f.card.querySelector('dialog.bm-dialog[open]');
+  assert.ok(d);
+  const sel = d.querySelector('.tr-bundle-harness');
+  assert.equal(sel.value, 'codex');
+  assert.equal(sel.disabled, true, 'read-only control disabled');
+  const opt = sel.options.find(o => o.value === 'codex');
+  assert.equal(opt.disabled, true, 'stored disabled harness option natively disabled');
+  assert.equal(opt.dataset.tierDisabled, 'codex');
+  assert.equal(opt.textContent, enTable['js.settings.tier_routing.disabled.option'].replace('{0}', 'codex'));
+  assert.equal(f.previews.length, 0);
+});
