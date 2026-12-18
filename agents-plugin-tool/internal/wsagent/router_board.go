@@ -155,7 +155,8 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	c, id := b.lead, b.card.ID
 	r := c.r
 	lead, live := r.routerLead(c.id)
-	if !live || !b.matches(lead) || !r.userMessagePreRouterCapable(lead) || !lead.UserMessagePreRouter || !lead.WhiteboardOnly || r.isChildRecord(lead) || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
+		!lead.WhiteboardOnly || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
 		return nil
 	}
 	spec, err := r.boardWorkerSpec(lead)
@@ -199,7 +200,8 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 		return nil
 	}
 	lead, live = r.routerLead(c.id)
-	if !live || !b.matches(lead) || !r.userMessagePreRouterCapable(lead) || !lead.UserMessagePreRouter || !lead.WhiteboardOnly || r.boundBoardSidecarBusy(lead) ||
+	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
+		!lead.WhiteboardOnly || r.boundBoardSidecarBusy(lead) ||
 		r.userRouter.Load() != u {
 		return nil
 	}

@@ -653,11 +653,12 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		redirectTo = rec.RedirectTo
 	}
 	isCompanion := rec.CompanionRole != ""
+	isChild := r.isChildRecord(rec)
 	wbCapable := rec.Lead && !isCompanion
 	if !wbCapable {
 		wbOnlyRev = 0
 	}
-	preRouterCapable := r.userMessagePreRouterCapable(rec)
+	preRouterCapable := rec.topLevelInteractiveLead() && !isChild
 	if !preRouterCapable {
 		preRouterRev = 0
 	}
@@ -674,7 +675,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	return wsdashboard.AgentSessionMeta{
 		CanSteer:                canSteer,
 		Hosted:                  rec.Lead,
-		IsChild:                 r.isChildRecord(rec),
+		IsChild:                 isChild,
 		IsCompanion:             isCompanion,
 		Closed:                  closed,
 		Active:                  active,
@@ -1192,7 +1193,7 @@ func (r *Runner) SetWhiteboardOnlyState(id string, enabled bool) (int64, error) 
 // SetUserMessagePreRouter implements wsdashboard.AgentPreRouterHost.
 func (r *Runner) SetUserMessagePreRouter(id string, enabled bool) (int64, error) {
 	var rev int64
-	_, err := r.act(id, func(c *conv) error {
+	_, err := r.actDuringBoardRoute(id, func(c *conv) error {
 		var opErr error
 		rev, opErr = c.setUserMessagePreRouterOp(enabled)
 		return opErr
@@ -1317,6 +1318,16 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 
 // act runs fn in the conversation's loop and returns its state after.
 func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
+	return r.actWith(id, false, fn)
+}
+
+// actDuringBoardRoute runs fn in the loop while a board route pins it. Only
+// immediate mode controls that must take effect during board work use this.
+func (r *Runner) actDuringBoardRoute(id string, fn func(c *conv) error) (State, error) {
+	return r.actWith(id, true, fn)
+}
+
+func (r *Runner) actWith(id string, duringBoard bool, fn func(c *conv) error) (State, error) {
 	c, err := r.open(id)
 	if err != nil {
 		return State{}, err
@@ -1326,14 +1337,14 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 			err = endedError(c.record())
 			return
 		}
-		if c.boardRoute.Load() != nil {
+		if !duringBoard && c.boardRoute.Load() != nil {
 			err = ErrConversationBusy
 			return
 		}
 		err = fn(c)
 	}) {
 		if c.isParkedOut() {
-			return r.act(id, fn)
+			return r.actWith(id, duringBoard, fn)
 		}
 		return State{}, endedError(c.record())
 	}

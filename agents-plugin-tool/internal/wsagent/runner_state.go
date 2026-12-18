@@ -224,11 +224,12 @@ type State struct {
 // still refresh a handed-off terminal's evidence through closedState.
 func (r *Runner) memoryClosedState(rec Record) State {
 	if st, ok := r.closedRows[rec.ReplyID]; ok {
-		if !r.userMessagePreRouterCapable(rec) {
+		isChild := r.isChildRecord(rec)
+		if !rec.topLevelInteractiveLead() || isChild {
 			st.UserMessagePreRouter = false
 			st.UserMessagePreRouterRev = 0
 		}
-		st.IsChild = r.isChildRecord(rec)
+		st.IsChild = isChild
 		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
 		return st
@@ -288,11 +289,12 @@ func (r *Runner) closedStateWithCommands(rec Record) (State, []wslive.SlashComma
 
 func (r *Runner) closedRecordState(rec Record) State {
 	st := closedState(rec)
-	if !r.userMessagePreRouterCapable(rec) {
+	isChild := r.isChildRecord(rec)
+	if !rec.topLevelInteractiveLead() || isChild {
 		st.UserMessagePreRouter = false
 		st.UserMessagePreRouterRev = 0
 	}
-	st.IsChild = r.isChildRecord(rec)
+	st.IsChild = isChild
 	if st.Status == StatusClosed {
 		if refusal := r.admitWorkerRecord(rec); refusal != nil {
 			st.Error = refusal.Error()

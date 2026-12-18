@@ -10,6 +10,12 @@ func (r *Runner) userMessagePreRouterCapable(rec Record) bool {
 	return rec.topLevelInteractiveLead() && !r.isChildRecord(rec)
 }
 
+// userMessagePreRouterActive reports whether rec may route input right now.
+// Check the disabled flag first so the common off path skips child lookup.
+func (r *Runner) userMessagePreRouterActive(rec Record) bool {
+	return rec.UserMessagePreRouter && r.userMessagePreRouterCapable(rec)
+}
+
 // bumpUserMessagePreRouterRevLocked advances c.userMessagePreRouterRev
 // monotonically. Caller holds c.mu (or owns c before its loop starts).
 func (c *conv) bumpUserMessagePreRouterRevLocked() int64 {
