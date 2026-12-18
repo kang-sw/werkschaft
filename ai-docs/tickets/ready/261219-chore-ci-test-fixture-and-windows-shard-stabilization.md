@@ -148,3 +148,90 @@ Locate each helper and test by symbol name under `agents-plugin-tool/internal/ws
 - Validate `.github/workflows/ws-mcp-ci.yml` YAML syntax and confirm every Windows `wsagent` (`0..4` of `5`) and `rest` (`0..2` of `3`) matrix entry aligns with its shard total and `WS_SHARD_DEADLINE_SEC=840`.
 - **Required lead-managed Windows acceptance before closure:** The worker hands off the implementation SHA, exact target test selectors/build tags, local results, and unresolved Windows checks to the lead. The lead records native Windows results for all 35 named tests, including A7 cleanup and PiRPC isolation, and a full Windows `wsagent` (5 shards) / `rest` (3 shards) execution with zero failures and every shard finishing within the unchanged 840s watchdog. Record the run/artifact references and durations in the Result; until this evidence exists, implementation may be reviewable but the ticket must remain open. The worker does not trigger live Actions runs.
 - From `agents-plugin-tool/`, run `go test -count=1 ./internal/wsrsrc -run '^(TestCITestShardSelection|TestCIWaitBudgetTimeoutAlignment)$'`, `bash scripts/ci-test-shard.sh verify`, and the shard-script Python tests (`python3 scripts/test_ci_test_shard.py`). Verify both full and lite inventories with zero gaps or duplicates for `wsagent/5` and `rest/3`; retain coverage for supported selectors. Check `bash -n scripts/ci-test-shard.sh` and ensure workflow, dispatch options, contract expectations, verifier output, and manual all describe the same counts and strict watchdog.
+
+
+#### Local implementation checkpoint - 2026-12-19 (native Windows acceptance pending)
+
+This is a reviewable local checkpoint, not a completed Phase 1 Result. Decision (01) still requires lead-managed native Windows acceptance before closure. The ticket remains in `ready/`; no runtime behavior, live daemon, Actions run, or multiplexer setting was changed.
+
+Implemented checkpoints: `cc7716378a` (shared Node fixtures and CRLF extraction), `91cb047a58` (confirmation matcher, mockup marker and canonical usage-cost fixture roots), `d971ba7729` (JSON escaping and Windows empty owner-lock scanner policy), `51c636fbc6` (comment/string matcher fixture), `196701746fa6` (Windows matrix and measured rest pins), and `4a0a765b0e2f` (manual inventory).
+
+Diagnosis and contract preservation:
+
+- A8's regex matched legitimate lexical `confirm` functions and class methods in assembled assets. The test now uses esbuild lexical resolution to identify free native confirmation calls; focused regressions preserve detection of actual global calls.
+- A10's Windows failures had correct totals but expected slash paths instead of the canonical backslash project roots returned by production. Fixtures and expected maps now use `normalizeUsageProjectRoot`; both cases also passed locally with `TZ=UTC`.
+- PiRPC's privacy walker tried to read a live zero-byte `*.owner.lock` sentinel on Windows, where `LockFileEx` denies that read. The test skips only Windows zero-byte owner-lock sentinels; all other file/read failures and secret checks remain strict. A policy regression covers nonempty owner locks, other files, and POSIX behavior. This is a test observer issue, not a production RPC defect.
+- `piAuthJSON` marshals fixture maps; a backslash-path regression preserves the no-command/environment-expansion assertions.
+- A7 needed no additional changes: both rollback/cleanup tests passed, including three race repetitions.
+
+Local verification (all passing execution commands emitted zero warnings; ticket metadata validation emitted one advisory warning, described below):
+
+- `go test -tags=heavy,browser -race -count=1 -json ./internal/wsdashboard ./internal/wscred ./internal/wsagent -run "$WS_CI_STAB_TESTS"`: 38 top-level passes, zero failures/skips, covering all 35 ticket tests plus `TestSelectionSourceExtractionCRLFParity`, `TestDashboardConfirmationNativeCallMatcher`, and `TestPiRPCShardCheckFilesLockPolicy`. JSON evidence: `/tmp/ws-ci-stab-integrated-race.jsonl` (exec `exec_gloating-unsnap-outlook`). After correcting a literal newline in the matcher regression, `go test -tags=browser -race -count=1 ./internal/wsdashboard -run '^TestDashboardConfirmationNativeCallMatcher$'` also passed.
+- `go test -tags=heavy,browser -race -count=3 -json ./internal/wsagent ./internal/wsdashboard -run '^(TestPiRPCShardSharedAndDedicatedIsolation|TestPiRPCShardCheckFilesLockPolicy|TestIndexRegistrationFailedStartupUninstallsListener|TestPublicationFailureRunsBeforeUnlockAfterAgentsStop)$'`: 12 top-level passes, zero failures/skips (`/tmp/ws-ci-stab-repeat-race.jsonl`).
+- `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: passed after scheduling changes; no new ratchet baseline rows.
+- `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags=heavy,browser -c -o /tmp/ws-ci-stab-windows-<package>.test.exe ./internal/<package>` for `wsdashboard`, `wscred`, and `wsagent`: all compiled; dashboard compile refreshed after the matcher fixture correction. Generated binaries removed.
+- `go test -count=1 ./internal/wsrsrc -run '^(TestCITestShardSelection|TestCIWaitBudgetTimeoutAlignment)$'`: passed (36.631s).
+- `bash scripts/ci-test-shard.sh verify`: full and lite passed; 108 total packages, 106 default plus two long; `rest/3` has 34/34/34 packages, with zero gaps/duplicates. Legacy `rest/2` and supported arbitrary-count selector semantics remain covered.
+- `bash -n scripts/ci-test-shard.sh`: passed. Ruby `YAML.load_file` parsed `.github/workflows/ws-mcp-ci.yml` successfully (PyYAML unavailable). Contract tests verify `wsagent` indices 0..4 of 5, `rest` indices 0..2 of 3, dispatch options, and unchanged `WS_SHARD_DEADLINE_SEC=840`.
+- Focused Python shard tests passed; `python3 scripts/test_ci_test_shard.py`: all 46 tests passed (157.916s), zero skips/warnings.
+- `git diff --check`: passed. `tickets.verify`: OK with zero findings and one `sage-review-freshness` warning after adding this implementation evidence. The phase plan and Decisions are unchanged, so no design/completeness rerun was needed; full candidate code review follows. Only test/fixture, CI scheduling, and documentation paths changed.
+
+Exact selector for local reproduction and lead-managed native Windows acceptance (run from `agents-plugin-tool/`, build tags `heavy,browser`, including the three extra regression tests):
+
+```bash
+WS_CI_STAB_TESTS='^(TestBoardClosingTopicFolds|TestBoardHistoryHooksSurroundSSESwap|TestBoardKeepsATopicByItsHash|TestBoardPinnedClosedPagesCount|TestBoardTopicsClientHiddenAndRecovery|TestClosedHistoryRetriesAcrossImageStampChangesUnderNode|TestComposerHashPSuffixTopicStaysSeparateFromPanel|TestComposerInlineHashPSuffixTopicStaysSeparateFromPanel|TestComposerPanelNotesSendWithoutProse|TestComposerSendCommitsPopupBeforeReadingTopics|TestComposerShowsTopicNoteChips|TestDashboardConfirmation|TestDashboardConfirmationNativeCallMatcher|TestEntryRowsClientRecovery|TestFrontendLoafPhase1Contracts|TestFrontendRailLayoutContracts|TestFrontendSettingsSectionNodeSuite|TestIndexRegistrationFailedStartupUninstallsListener|TestMockupFrameMountUnmountReuseAndSearch|TestOutboxBubbleHydratesUserCommandCard|TestOutboxParsesUserCommandAddBlock|TestPanelRowsClientRecovery|TestPiRPCShardCheckFilesLockPolicy|TestPiRPCShardSharedAndDedicatedIsolation|TestPublicationFailureRunsBeforeUnlockAfterAgentsStop|TestRailRowsClientRecovery|TestReadPiOpenRouterFingerprintCases|TestSelectionAutoTagFollowsMemoInput|TestSelectionComposerDraftTextOnlyAndLostBytes|TestSelectionComposerPopupImagesAndOwnership|TestSelectionComposerPopupLifecycle|TestSelectionComposerSendSnapshotsAndCancel|TestSelectionSessionSendChords|TestSelectionSourceExtractionCRLFParity|TestStreamKeyedRegionSingleParse|TestTreeRowsClientRecovery|TestUsageCostIngestDeferredLookupFaultRetryAndReplay|TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON)$'
+go test -tags=heavy,browser -race -count=1 ./internal/wsdashboard ./internal/wscred ./internal/wsagent -run "$WS_CI_STAB_TESTS"
+```
+
+Broader verification limitation (`omitted:`): an expanded dashboard race sweep passed 70 of 72 top-level tests, with no skips or warnings, but failed two out-of-scope browser cases: `TestEntryRowsMissingBaselineBrowser` (`testdata/entry-rows-first-full.browser.cjs:34`, stale same-key first-full replacement) and `TestPanelRowsBrowser` (`testdata/panel-rows.browser.cjs:149`, null `isConnected`). Both failed identically with all modified dashboard Go test files restored from base `197e1e5d8896` via `go test -overlay /var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/ws-ci-stab-base-zaw3o3cl/overlay.json -tags=heavy,browser -race -count=1 -run '^(TestEntryRowsMissingBaselineBrowser|TestPanelRowsBrowser)$' ./internal/wsdashboard` (exec `exec_lanky-visibly-disk`, exit 1, retained transcript completion 2026-12-18T22:51:22Z). Production sources and the two failing browser test scripts were unchanged by this ticket. Expanded log: `/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/ws-ci-stab-dashboard-4i9ewwt4/race.jsonl`. These are verified base failures, not a passing broad sweep.
+
+Remaining acceptance: the lead must run the exact test selector natively on Windows (including A7 cleanup and PiRPC isolation), then all five Windows `wsagent` shards and all three Windows `rest` shards with zero failures and each finishing within the unchanged 840-second watchdog. Record native run/artifact references and per-shard durations before appending the Phase 1 Result and closing. Local cross-compilation and scheduling weights do not establish this outcome.
+
+Measured rest scheduling evidence follows. The old and new memberships are included so the distribution remains reviewable after temporary source logs expire.
+
+##### Windows rest shard measurement evidence (`196701746fa6`)
+
+##### Source evidence
+- `/private/tmp/ws-v05512-ci-run1/extracted/ci-shard-logs-windows-latest-rest-0/packages.events.log`
+- `/private/tmp/ws-v05512-ci-run1/extracted/ci-shard-logs-windows-latest-rest-1/packages.events.log`
+- Parsed package-level events only (`Test` absent), action in start/pass/fail/skip; `wswhiteboard` started but never completed in rest-1 (unfinished before watchdog; historical script note 284-349s).
+- Per-package `Elapsed` durations overlap in the concurrent `go test` invocation; sums are scheduling weights only, never wall-clock predictions.
+
+##### OLD 2-way membership (Run 1 actual events)
+- rest-0: 51/51 complete packages, elapsed sum 1085.445s
+- rest-1: 51 started packages, 50/51 complete, known elapsed sum 1824.279s, `internal/wswhiteboard` unfinished
+- Legacy 2-way script selection on current inventory reproduces exactly 51/51 package membership and known sums 1085.445s / 1824.279s.
+
+###### Old rest-0 (51)
+cmd/ws-ext-mock-chat, cmd/ws-toolgen, internal/acpshard, internal/claudeagents, internal/cpubudget, internal/frontendcontract, internal/holderhub, internal/mcpframe, internal/pythonresolve, internal/werk, internal/wsalerthistory, internal/wsaudit, internal/wsauditstore, internal/wsblob, internal/wsbufio, internal/wschat, internal/wsclaudeimport, internal/wscomputeruse, internal/wsconfigservice, internal/wscred, internal/wsdevassets, internal/wsdo, internal/wsdoc/wsdoctest, internal/wsexec, internal/wsext, internal/wsgit, internal/wsharnessenv, internal/wsholdertest, internal/wsinbox, internal/wsindex, internal/wskey, internal/wslive, internal/wslockhistory, internal/wslockview, internal/wsmeeting, internal/wsnetguard, internal/wsostelemetry, internal/wspathenv, internal/wspricing, internal/wsproctree, internal/wsrationale, internal/wsredact, internal/wsremoterelay, internal/wsruntimeupdate, internal/wssplash, internal/wsstate, internal/wssyntax, internal/wstracker, internal/wstrackertest, internal/wswake, internal/wsweb
+
+###### Old rest-1 (51; wswhiteboard unfinished)
+cmd/ws-remote-relay, deploy/cf-remote-relay, internal/childenv, internal/codexshard, internal/execjob, internal/gitbatch, internal/mcp/toolgen, internal/pishard, internal/textreader, internal/wsalarm, internal/wsattach, internal/wsawake, internal/wsbootstrap, internal/wscatalog, internal/wschat/mockadapter, internal/wscompact, internal/wsconfig, internal/wsconvidx, internal/wscron, internal/wsdirwatch, internal/wsdoc, internal/wsdostate, internal/wsexecidentity, internal/wsfs, internal/wsholder, internal/wsholdergo, internal/wsi18n, internal/wsinsights, internal/wslock, internal/wslockremote, internal/wsmailbox, internal/wsmeta, internal/wsnote, internal/wspackage, internal/wspiruntime, internal/wspricingcache, internal/wsprovenance, internal/wsrationalecache, internal/wsremote, internal/wsremoteaccount, internal/wsreview, internal/wsrsrc, internal/wssensitive, internal/wssqlite, internal/wsstore, internal/wstestutil, internal/wstrackerhook, internal/wsusercmd, internal/wsweather, internal/wswhiteboard, internal/wsxmlcmd
+
+##### NEW 3-way pin map (count == 3 only; legacy map retained for rest/2 and arbitrary counts)
+- bucket 0 pins: holderhub, wsholdergo, wsi18n, wsmeta, wsrationalecache, wswhiteboard
+- bucket 1 pins: wsdoc, wsgit, wslock, wslockhistory, wsrationale, wsremote, wsreview
+- bucket 2 pins: execjob, wsauditstore, wsext, wsindex, wsremoterelay, wsrsrc, wstracker
+- Unpinned packages: LC_ALL=C sorted round-robin i % 3.
+- Pins cover the 19 heaviest measured packages (>=52.8s) plus wswhiteboard (unfinished, historical 284-349s).
+
+##### NEW 3-way membership (actual script selection on current 108-package module, 102 rest packages)
+- bucket 0: 34 packages, known weight sum 737.679s + wswhiteboard UNKNOWN
+- bucket 1: 34 packages, known weight sum 1085.881s
+- bucket 2: 34 packages, known weight sum 1086.164s
+- Whiteboard uncertainty: wb=300s -> [1037.679, 1085.881, 1086.164], max 1086.164; wb=320s -> [1057.679, 1085.881, 1086.164], max 1086.164; wb=349s -> [1086.679, 1085.881, 1086.164], max 1086.679. Worst-case max <=~1086.7s; spread at lower estimate is 48.5s, at upper estimate 0.8s.
+
+###### New bucket 0 (34)
+cmd/ws-ext-mock-chat, deploy/cf-remote-relay, internal/claudeagents, internal/frontendcontract, internal/holderhub, internal/mcpframe, internal/textreader, internal/wsalerthistory, internal/wsawake, internal/wsbufio, internal/wschat/mockadapter, internal/wscomputeruse, internal/wsconvidx, internal/wsdevassets, internal/wsdoc/wsdoctest, internal/wsexecidentity, internal/wsholder, internal/wsholdergo, internal/wsi18n, internal/wsinsights, internal/wslockremote, internal/wsmeeting, internal/wsmeta, internal/wsostelemetry, internal/wspiruntime, internal/wsproctree, internal/wsrationalecache, internal/wsremoteaccount, internal/wssplash, internal/wsstore, internal/wstrackerhook, internal/wswake, internal/wswhiteboard, internal/wsxmlcmd
+
+###### New bucket 1 (34)
+cmd/ws-remote-relay, internal/acpshard, internal/codexshard, internal/gitbatch, internal/pishard, internal/werk, internal/wsattach, internal/wsblob, internal/wscatalog, internal/wsclaudeimport, internal/wsconfig, internal/wscred, internal/wsdirwatch, internal/wsdoc, internal/wsdostate, internal/wsfs, internal/wsgit, internal/wsholdertest, internal/wskey, internal/wslock, internal/wslockhistory, internal/wslockview, internal/wsnetguard, internal/wspackage, internal/wspricing, internal/wsprovenance, internal/wsrationale, internal/wsremote, internal/wsreview, internal/wsruntimeupdate, internal/wssqlite, internal/wssyntax, internal/wstrackertest, internal/wsweather
+
+###### New bucket 2 (34)
+cmd/ws-toolgen, internal/childenv, internal/cpubudget, internal/execjob, internal/mcp/toolgen, internal/pythonresolve, internal/wsalarm, internal/wsaudit, internal/wsauditstore, internal/wsbootstrap, internal/wschat, internal/wscompact, internal/wsconfigservice, internal/wscron, internal/wsdo, internal/wsexec, internal/wsext, internal/wsharnessenv, internal/wsinbox, internal/wsindex, internal/wslive, internal/wsmailbox, internal/wsnote, internal/wspathenv, internal/wspricingcache, internal/wsredact, internal/wsremoterelay, internal/wsrsrc, internal/wssensitive, internal/wsstate, internal/wstestutil, internal/wstracker, internal/wsusercmd, internal/wsweb
+
+##### Exact measurement commands
+1. Package inventory: `cd agents-plugin-tool && go list ./... | grep -vE '/(internal/mcp|internal/wsdashboard|cmd/ws-mcp|internal/wsagent|internal/wsledger|internal/wstrackerhost)$' | sed 's|github.com/kang-sw/devenv/||' | LC_ALL=C sort`
+2. Parse Run 1 package events (ignore events with `Test` key; action pass/fail/skip) from both `packages.events.log` files.
+3. Run actual script selection with a temporary fake `go` (`list` prints current package inventory; `test` prints args) and `CI_TEST_SHARD_PREPARED_ASSETS=1 PYTHON_BIN=/usr/bin/true bash scripts/ci-test-shard.sh rest {0,1,2} 3 -list .`, joining selected packages with Run 1 elapsed weights.
+4. Legacy check: same harness with `rest {0,1} 2 -list .`.
