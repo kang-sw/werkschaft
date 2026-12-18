@@ -91,7 +91,6 @@ var sec = topic("h1", [p1, p2]);
 board.appendChild(sec);
 boardSeen = { "t:Design": "h1" };
 
-var eb1 = p1.parentNode.parentNode;
 check("initial placeholder preserves exact fallback metadata", p1.getAttribute("data-fallback-text") === "Interactive HTML mockup   from demo/index.html.");
 
 // mountFrames mounts mockup placeholders with src (no srcdoc, no wbFirst).
