@@ -573,12 +573,7 @@
       const bGroup = document.createElement("optgroup");
       bGroup.label = tr("js.settings.tier_routing.group.bundles");
       offered.forEach(function (b) {
-        if (M.bundleDisabledHarness) {
-          if (!b.slots && M.bundleDisabledHarness(groupView, b, "", "")) return;
-          if (b.slots && !M.SIZES.some(function (s) { return !M.bundleDisabledHarness(groupView, b, s, ""); })) {
-            if (M.SIZES.some(function (s) { return Boolean(M.bundleDisabledHarness(groupView, b, s, "")); })) return;
-          }
-        }
+        if (M.bundleDisabledHarness(groupView, b, "*", "")) return;
         const o = el("option", "", b.name);
         o.value = M.bundleTarget(b);
         bGroup.append(o);

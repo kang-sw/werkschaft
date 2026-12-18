@@ -3199,6 +3199,7 @@ test('inspector and group filter disabled bundle selectors, preserve stored bund
       'single-off': { harness: 'codex', model: 'm' },
       'single-on': { harness: 'claude', model: 'c' },
       mixed: { slots: { small: { harness: 'codex', model: 'ms' }, large: { harness: 'claude', model: 'ml' } } },
+      'sparse-off': { slots: { small: { harness: 'codex', model: 's' } } },
       'mixed-off': { slots: {
         small: { harness: 'codex', model: 's' }, medium: { harness: 'codex', model: 'm' },
         large: { harness: 'codex', model: 'l' }, xlarge: { harness: 'codex', model: 'xl' }
@@ -3263,7 +3264,9 @@ test('inspector and group filter disabled bundle selectors, preserve stored bund
 
   f.card.querySelector('.tr-add-group').click();
   const grp = f.card.querySelector('.grp-target');
-  assert.ok(!grp.options.some(o => o.value === 'single-off' || o.value === 'mixed-off'));
+  for (const ptr of ['single-off', 'mixed-off:*', 'sparse-off:*']) {
+    assert.ok(!grp.options.some(o => o.value === ptr), ptr + ' has no enabled target for the new group');
+  }
   assert.ok(grp.options.some(o => o.value === 'mixed:*'));
   assert.ok(grp.options.some(o => o.value === 'single-on'));
   grp.value = 'mixed:*';
