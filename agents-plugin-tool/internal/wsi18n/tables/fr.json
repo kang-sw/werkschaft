@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "La connexion par défaut est indisponible tant qu'un emplacement de compte nommé est actif. Basculez d'abord sur Par défaut.",
   "js.settings.account.harness_auth_started": "Terminez la connexion dans le navigateur, ou copiez le lien et collez ci-dessous le code de connexion ou l'URL de rappel.",
   "js.settings.account.harness_auth_unsupported": "Cet outil CLI ou cette méthode de connexion n'est pas pris en charge.",
+  "js.settings.account.harness_policy_title": "Harnesses",
   "js.settings.account.harness_disable_last_lead": "Au moins un harnais compatible lead doit rester activé. Activez d’abord un autre harnais ou modifiez agent.disabled_harnesses dans le fichier de configuration global pour rétablir la situation.",
   "js.settings.account.harness_summary": "Actif : {0} · {1} emplacements",
   "js.settings.account.harness_toggle_disable": "Désactiver {0}",

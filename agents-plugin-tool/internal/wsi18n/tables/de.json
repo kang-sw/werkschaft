@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "Die Standard-Anmeldung ist nicht verfügbar, solange ein benannter Konto-Slot aktiv ist. Wechseln Sie zuerst zu Standard.",
   "js.settings.account.harness_auth_started": "Schließe die Anmeldung im Browser ab oder kopiere den Link und füge unten den Anmeldecode oder die Callback-URL ein.",
   "js.settings.account.harness_auth_unsupported": "Dieses CLI-Tool oder diese Anmeldemethode wird nicht unterstützt.",
+  "js.settings.account.harness_policy_title": "Harnesses",
   "js.settings.account.harness_disable_last_lead": "Mindestens ein lead-fähiges Harness muss aktiviert bleiben. Aktiviere zuerst ein anderes Harness oder bearbeite agent.disabled_harnesses in der globalen Konfigurationsdatei, um es wiederherzustellen.",
   "js.settings.account.harness_summary": "Aktiv: {0} · {1} Slots",
   "js.settings.account.harness_toggle_disable": "{0} deaktivieren",

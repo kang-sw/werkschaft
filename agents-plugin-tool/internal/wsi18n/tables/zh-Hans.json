@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "命名账号槽位处于活动状态时无法使用默认登录。请先切换到默认。",
   "js.settings.account.harness_auth_started": "请在浏览器中完成登录，或复制链接并在下方粘贴登录码或回调 URL。",
   "js.settings.account.harness_auth_unsupported": "不支持此 CLI 工具或登录方式。",
+  "js.settings.account.harness_policy_title": "Harness",
   "js.settings.account.harness_disable_last_lead": "必须至少保留一个支持 lead 的 harness 处于启用状态。请先启用另一个 harness，或编辑全局配置文件中的 agent.disabled_harnesses 以恢复。",
   "js.settings.account.harness_summary": "当前：{0} · {1} 个槽位",
   "js.settings.account.harness_toggle_disable": "禁用 {0}",

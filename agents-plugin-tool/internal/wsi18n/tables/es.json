@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "El inicio de sesión predeterminado no está disponible mientras haya una ranura de cuenta con nombre activa. Cambia primero a Predeterminado.",
   "js.settings.account.harness_auth_started": "Completa el inicio de sesión en el navegador o copia el enlace y pega abajo el código de acceso o la URL de callback.",
   "js.settings.account.harness_auth_unsupported": "Esta herramienta CLI o método de inicio de sesión no es compatible.",
+  "js.settings.account.harness_policy_title": "Harnesses",
   "js.settings.account.harness_disable_last_lead": "Al menos un harness con capacidad de lead debe permanecer habilitado. Habilita primero otro harness o edita agent.disabled_harnesses en el archivo de configuración global para recuperarlo.",
   "js.settings.account.harness_summary": "Activo: {0} · {1} espacios",
   "js.settings.account.harness_toggle_disable": "Deshabilitar {0}",

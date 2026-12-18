@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "L'accesso predefinito non è disponibile mentre è attivo uno slot account con nome. Passa prima a Predefinito.",
   "js.settings.account.harness_auth_started": "Completa l'accesso nel browser oppure copia il link e incolla qui sotto il codice di accesso o l'URL di callback.",
   "js.settings.account.harness_auth_unsupported": "Questo strumento CLI o metodo di accesso non è supportato.",
+  "js.settings.account.harness_policy_title": "Harness",
   "js.settings.account.harness_disable_last_lead": "Almeno un harness compatibile con lead deve rimanere abilitato. Abilita prima un altro harness o modifica agent.disabled_harnesses nel file di configurazione globale per ripristinare.",
   "js.settings.account.harness_summary": "Attivo: {0} · {1} slot",
   "js.settings.account.harness_toggle_disable": "Disabilita {0}",

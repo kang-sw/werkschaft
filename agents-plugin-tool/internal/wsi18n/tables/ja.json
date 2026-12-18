@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "名前付きアカウントスロットが有効な間は、デフォルトのサインインを使用できません。先にデフォルトに切り替えてください。",
   "js.settings.account.harness_auth_started": "ブラウザーでサインインを完了するか、リンクをコピーして下にログインコードまたはコールバック URL を貼り付けてください。",
   "js.settings.account.harness_auth_unsupported": "この CLI ツールまたはサインイン方法はサポートされていません。",
+  "js.settings.account.harness_policy_title": "ハーネス",
   "js.settings.account.harness_disable_last_lead": "リード対応ハーネスを少なくとも1つは有効のままにする必要があります。先に別のハーネスを有効にするか、グローバル設定ファイルの agent.disabled_harnesses を編集して復旧してください。",
   "js.settings.account.harness_summary": "有効: {0} · スロット {1} 件",
   "js.settings.account.harness_toggle_disable": "{0} を無効化",

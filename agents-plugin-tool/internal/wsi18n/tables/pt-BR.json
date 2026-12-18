@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "O login padrão fica indisponível enquanto um slot de conta nomeado está ativo. Mude para Padrão primeiro.",
   "js.settings.account.harness_auth_started": "Conclua o login no navegador ou copie o link e cole abaixo o código de login ou a URL de callback.",
   "js.settings.account.harness_auth_unsupported": "Esta ferramenta CLI ou método de login não é suportado.",
+  "js.settings.account.harness_policy_title": "Harnesses",
   "js.settings.account.harness_disable_last_lead": "Pelo menos um harness compatível com lead deve permanecer habilitado. Habilite outro harness primeiro ou edite agent.disabled_harnesses no arquivo de configuração global para recuperar.",
   "js.settings.account.harness_summary": "Ativo: {0} · {1} slots",
   "js.settings.account.harness_toggle_disable": "Desabilitar {0}",

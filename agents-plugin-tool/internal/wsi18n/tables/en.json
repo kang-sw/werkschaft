@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "Default sign-in is unavailable while a named account slot is active. Switch to Default first.",
   "js.settings.account.harness_auth_started": "Complete sign-in in your browser, or copy the link and paste the login code or callback URL below.",
   "js.settings.account.harness_auth_unsupported": "This CLI tool or sign-in method is not supported.",
+  "js.settings.account.harness_policy_title": "Harnesses",
   "js.settings.account.harness_disable_last_lead": "At least one lead-capable harness must stay enabled. Enable another harness first, or edit agent.disabled_harnesses in the global config file to recover.",
   "js.settings.account.harness_summary": "Active: {0} · {1} slots",
   "js.settings.account.harness_toggle_disable": "Disable {0}",

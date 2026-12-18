@@ -3762,6 +3762,7 @@
   "js.settings.account.harness_auth_slot_active": "Вход по умолчанию недоступен, пока активен именованный слот учётной записи. Сначала переключитесь на «По умолчанию».",
   "js.settings.account.harness_auth_started": "Завершите вход в браузере или скопируйте ссылку и вставьте ниже код входа или URL обратного вызова.",
   "js.settings.account.harness_auth_unsupported": "Этот CLI-инструмент или способ входа не поддерживается.",
+  "js.settings.account.harness_policy_title": "Harness-ы",
   "js.settings.account.harness_disable_last_lead": "Хотя бы один харнесс с поддержкой лида должен оставаться включённым. Сначала включите другой харнесс или отредактируйте agent.disabled_harnesses в глобальном файле конфигурации для восстановления.",
   "js.settings.account.harness_summary": "Активен: {0} · слотов: {1}",
   "js.settings.account.harness_toggle_disable": "Отключить {0}",

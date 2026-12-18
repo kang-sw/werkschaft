@@ -19,7 +19,7 @@
     const root = el("section", "acc-harness-policy");
     root.dataset.accountHarnessPolicy = "1";
     const head = append(el("div", "acc-harness-policy-head"),
-      el("h4", "acc-harness-policy-title", t("js.onboarding.step.harness")),
+      el("h4", "acc-harness-policy-title", t("js.settings.account.harness_policy_title")),
       el("p", "acc-harness-policy-desc", t("js.settings.key.agent.disabled_harnesses.description")));
     const loadNotice = el("div", "acc-harness-policy-notice");
     loadNotice.dataset.harnessPolicyError = "1";
