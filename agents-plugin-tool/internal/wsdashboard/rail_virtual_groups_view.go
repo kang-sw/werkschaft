@@ -255,10 +255,24 @@ type railVirtualRetainCache struct {
 	mu    sync.Mutex
 	epoch uint64
 	known map[string]bool
+	// fences tracks per-ID invalidation generations for lookups currently in
+	// flight; entries drop when the last lookup finishes so long-lived daemons
+	// retain no per-deleted-ID state.
+	fences map[string]*railVirtualRetainFence
+	// beforePublish is a test seam run after a catalog read and before its
+	// result is published.
+	beforePublish func()
+}
+
+type railVirtualRetainFence struct {
+	refs int
+	gen  uint64
 }
 
 // forget drops specific catalog memberships without discarding unrelated
-// cached evidence; the next lookup re-reads only those IDs.
+// cached evidence; the next lookup re-reads only those IDs. In-flight
+// lookups for a forgotten ID advance its fence so their stale result cannot
+// be published after the invalidation.
 func (c *railVirtualRetainCache) forget(ids ...string) {
 	if c == nil {
 		return
@@ -266,8 +280,12 @@ func (c *railVirtualRetainCache) forget(ids ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, id := range ids {
-		if id != "" {
-			delete(c.known, id)
+		if id == "" {
+			continue
+		}
+		delete(c.known, id)
+		if f := c.fences[id]; f != nil {
+			f.gen++
 		}
 	}
 }
@@ -331,6 +349,7 @@ func (d *Daemon) railVirtualGroupRetain(facts railVirtualFacts) func(string) boo
 		cache.known = map[string]bool{}
 	}
 	var missing []string
+	captured := map[string]uint64{}
 	for rid := range ids {
 		if active[rid] {
 			continue
@@ -339,6 +358,16 @@ func (d *Daemon) railVirtualGroupRetain(facts railVirtualFacts) func(string) boo
 			retained[rid] = v
 		} else {
 			missing = append(missing, rid)
+			fence := cache.fences[rid]
+			if fence == nil {
+				if cache.fences == nil {
+					cache.fences = map[string]*railVirtualRetainFence{}
+				}
+				fence = &railVirtualRetainFence{}
+				cache.fences[rid] = fence
+			}
+			fence.refs++
+			captured[rid] = fence.gen
 		}
 	}
 	cache.mu.Unlock()
@@ -346,24 +375,38 @@ func (d *Daemon) railVirtualGroupRetain(facts railVirtualFacts) func(string) boo
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		rows, err := archive.meta.CatalogGet(ctx, missing)
 		cancel()
+		if hook := cache.beforePublish; hook != nil {
+			hook()
+		}
 		cache.mu.Lock()
-		if cache.epoch == epoch {
-			if cache.known == nil {
-				cache.known = map[string]bool{}
-			}
-			for _, rid := range missing {
-				if err != nil {
-					cache.known[rid] = true
-					retained[rid] = true
-					continue
+		epochCurrent := cache.epoch == epoch
+		for _, rid := range missing {
+			fence := cache.fences[rid]
+			fenced := fence != nil && fence.gen == captured[rid]
+			switch {
+			case !epochCurrent || !fenced:
+				// Invalidation raced this lookup: conservatively retain for this
+				// caller and leave the cache entry missing for a fresh re-read.
+				retained[rid] = true
+			case err != nil:
+				if cache.known == nil {
+					cache.known = map[string]bool{}
+				}
+				cache.known[rid] = true
+				retained[rid] = true
+			default:
+				if cache.known == nil {
+					cache.known = map[string]bool{}
 				}
 				_, ok := rows[rid]
 				cache.known[rid] = ok
 				retained[rid] = ok
 			}
-		} else {
-			for _, rid := range missing {
-				retained[rid] = true
+			if fence != nil {
+				fence.refs--
+				if fence.refs == 0 {
+					delete(cache.fences, rid)
+				}
 			}
 		}
 		cache.mu.Unlock()

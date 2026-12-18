@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func vgTestFacts() railVirtualFacts {
@@ -348,6 +351,113 @@ func TestRailVirtualGroupsDeltaWrites(t *testing.T) {
 	// that row and the deleted group/member are written.
 	if strings.Join(groups, ",") != "u:"+id2+",d:"+id1 || strings.Join(members, ",") != "d:root" {
 		t.Fatalf("delete wrote groups=%v members=%v", groups, members)
+	}
+}
+
+func TestRailVirtualGroupsRetainFencesInFlightInvalidation(t *testing.T) {
+	const deletedID = "deletedarchived"
+	const controlID = "controlarchived"
+	const liveID = "liveroot"
+	dir := t.TempDir()
+	meta, snap := openTestMetaStore(t, dir)
+	idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: meta})
+	t.Cleanup(idx.Close)
+	layout := openRailLayoutStoreFromMeta(dir, meta, snap)
+	d := &Daemon{dir: dir, meta: meta, index: idx, layout: layout, log: io.Discard}
+	a := newSessionArchive(d)
+	d.archive = a
+	ctx := context.Background()
+	rows := []wsmeta.CatalogRow{
+		{ReplyID: deletedID, Location: wsmeta.ArchiveArchived, BucketDate: "20261211", DateSource: "test"},
+		{ReplyID: controlID, Location: wsmeta.ArchiveArchived, BucketDate: "20261211", DateSource: "test"},
+	}
+	if err := meta.CatalogPutBatch(ctx, rows, &wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}); err != nil {
+		t.Fatalf("seed archive catalog: %v", err)
+	}
+	idx.Refresh()
+	if !idx.Loaded() {
+		t.Fatal("index did not load")
+	}
+	store := openRailVirtualGroupsStore(dir)
+	d.virtualGroups = store
+	t.Cleanup(func() { _ = store.close() })
+	setupFacts := railVirtualFacts{kinds: map[string]railVirtualSessionKind{
+		liveID:    railVirtualEligible,
+		deletedID: railVirtualEligible,
+		controlID: railVirtualEligible,
+	}}
+	if ans := vgMustApply(t, store, railVirtualGroupsRequest{Op: "create", Name: "Group"}, setupFacts, false, nil); !ans.Changed {
+		t.Fatalf("create group = %+v", ans)
+	}
+	gid := store.current().Groups[0].ID
+	for _, rid := range []string{deletedID, controlID} {
+		if ans := vgMustApply(t, store, railVirtualGroupsRequest{Op: "assign", RID: rid, Group: gid}, setupFacts, false, nil); !ans.Changed {
+			t.Fatalf("assign %s = %+v", rid, ans)
+		}
+	}
+	pruneFacts := railVirtualFacts{kinds: map[string]railVirtualSessionKind{liveID: railVirtualEligible}}
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var startedOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	d.virtualRetain.beforePublish = func() {
+		startedOnce.Do(func() { close(started) })
+		<-release
+	}
+	type opResult struct {
+		ans railVirtualGroupsAnswer
+		err error
+	}
+	racing := make(chan opResult, 1)
+	go func() {
+		retain := d.railVirtualGroupRetain(pruneFacts)
+		ans, err := store.apply(railVirtualGroupsRequest{Op: "rename", ID: gid, Name: "Racing"}, pruneFacts, true, retain)
+		racing <- opResult{ans: ans, err: err}
+	}()
+	wstestutil.WaitSignal(t, "catalog lookup to return before cache publication", started)
+	if err := idx.purge(deletedID); err != nil {
+		t.Fatalf("purge %s: %v", deletedID, err)
+	}
+	unblock()
+	res, ok := wstestutil.WaitSignalOr(t, "racing virtual group operation", nil, racing)
+	if !ok || res.err != nil || !res.ans.Changed {
+		t.Fatalf("racing operation = %+v ok=%v", res, ok)
+	}
+	d.virtualRetain.beforePublish = nil
+
+	// A subsequent loaded-index operation re-reads the invalidated ID while the
+	// extant dormant archived control stays cached and retained.
+	fresh := d.railVirtualGroupRetain(pruneFacts)
+	next, err := store.apply(railVirtualGroupsRequest{Op: "assign", RID: liveID, Group: gid}, pruneFacts, true, fresh)
+	if err != nil || !next.Changed {
+		t.Fatalf("subsequent operation = %+v, err=%v", next, err)
+	}
+	members := store.current().Groups[0].Members
+	hasDeleted, hasControl := false, false
+	for _, rid := range members {
+		if rid == deletedID {
+			hasDeleted = true
+		}
+		if rid == controlID {
+			hasControl = true
+		}
+	}
+	if hasDeleted {
+		t.Fatalf("deleted ID survived prune: %v", members)
+	}
+	if !hasControl {
+		t.Fatalf("dormant archived control was pruned: %v", members)
+	}
+
+	// Fence state stays bounded: completed lookups and later invalidations of
+	// non-in-flight IDs leave no per-ID entries behind.
+	a.noteCatalogWrite(deletedID, controlID, "unrelateddormant")
+	d.virtualRetain.mu.Lock()
+	fences := len(d.virtualRetain.fences)
+	d.virtualRetain.mu.Unlock()
+	if fences != 0 {
+		t.Fatalf("fence entries leaked: %d", fences)
 	}
 }
 
