@@ -191,12 +191,6 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			}
 		},
 	})
-	var werkUsage atomic.Pointer[func(wsdashboard.WerkUsageDelta)]
-	callWerkUsage := func(delta wsdashboard.WerkUsageDelta) {
-		if fn := werkUsage.Load(); fn != nil && *fn != nil {
-			(*fn)(delta)
-		}
-	}
 	var harnessTokenUsage atomic.Pointer[func(wsdashboard.HarnessTokenUsageDelta)]
 	callHarnessTokenUsage := func(delta wsagent.TokenUsageDelta) {
 		fn := harnessTokenUsage.Load()
@@ -208,21 +202,27 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			atMs = delta.At.UnixMilli()
 		}
 		(*fn)(wsdashboard.HarnessTokenUsageDelta{
-			ProjectRoot: delta.ProjectRoot,
-			AtMs:        atMs,
-			Harness:     delta.Harness,
-			AccountKey:  delta.AccountKey,
-			Model:       delta.Model,
-			Input:       delta.Input,
-			Output:      delta.Output,
-			CacheRead:   delta.CacheRead,
-			CacheWrite:  delta.CacheWrite,
-			Turns:       1,
-			EventID:     delta.EventID,
-			ReplyID:     delta.ReplyID,
-			RootReplyID: delta.RootReplyID,
-			AgentID:     delta.AgentID,
-			ParentID:    delta.ParentID,
+			OpenRouterFingerprint: delta.OpenRouterFingerprint,
+			Werk:                  delta.Werk,
+			Provider:              delta.Provider,
+			EventKind:             delta.EventKind,
+			Cost:                  delta.Cost,
+			ProjectRoot:           delta.ProjectRoot,
+			AtMs:                  atMs,
+			Harness:               delta.Harness,
+			AccountKey:            delta.AccountKey,
+			Model:                 delta.Model,
+			Input:                 delta.Input,
+			Output:                delta.Output,
+			CacheRead:             delta.CacheRead,
+			CacheWrite:            delta.CacheWrite,
+			SourceEventTokenUsage: delta.SourceEventTokenUsage,
+			Turns:                 1,
+			EventID:               delta.EventID,
+			ReplyID:               delta.ReplyID,
+			RootReplyID:           delta.RootReplyID,
+			AgentID:               delta.AgentID,
+			ParentID:              delta.ParentID,
 		})
 	}
 	// Bound once the mailbox sweep and tracker hooks start; Close calls them
@@ -289,7 +289,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	companionHooks.nativeAutoOptions = func(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		return host.mcpOptions(hello)
 	}
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, nil, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -626,8 +626,6 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	quotaResetAt.Store(&quotaFn)
 	quotaSlotFn := daemon.QuotaResetAtForSlot
 	quotaResetAtForSlot.Store(&quotaSlotFn)
-	werkUsageFn := daemon.RecordWerkUsage
-	werkUsage.Store(&werkUsageFn)
 	harnessTokenUsageFn := daemon.RecordHarnessTokenUsage
 	harnessTokenUsage.Store(&harnessTokenUsageFn)
 	readers.bind(host, daemon)

@@ -139,7 +139,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsagent/permission.go", "pi.stop", 1, classPersisted, "legacy tool names in stored profiles", "TestRetiredPiProfileRemainsReadable"),
 		site("internal/wsagent/permission.go", "pi.transcript", 1, classPersisted, "legacy tool names in stored profiles", "TestRetiredPiProfileRemainsReadable"),
 		site("internal/wsagent/permission.go", "pi.wait", 1, classPersisted, "legacy tool names in stored profiles", "TestRetiredPiProfileRemainsReadable"),
-		site("internal/wsagent/retired_pi_tiers.go", "BackendPi", 3, classPersisted, "stored Pi tier alias to werk and direct pi.<tier> refusal", "TestRetiredPiTierRedirectsToWerk"),
+		site("internal/wsagent/retired_pi_tiers.go", "BackendPi", 3, classPersisted, "stored Pi selectors, holders and resolved backends stay guarded", "TestRetiredPiTierRedirectsToWerk"),
 		site("internal/wsagent/retired_pi_tiers.go", "BackendWerk", 4, classPersisted, "stored Pi tier alias to werk", "TestRetiredPiTierRedirectsToWerk"),
 		site("internal/wsagent/runner_create.go", "BackendPi", 2, classPersisted, "legacy profile and record backend", "TestRetiredPiProfileRemainsReadable"),
 		site("internal/wsagent/runner_startup.go", "BackendPi", 2, classPersisted, "retained holder descriptors", "TestRetiredPiRealHolderSurvivesStartup"),
@@ -233,6 +233,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/plan_usage_probe.go", "codex_cli_rs", 1, classExternal, "the provider's usage endpoint originator header", "TestPlanUsageIgnoresPiLogin"),
 		site("internal/wsdashboard/account_routes.go", `json:"pi_runtime,omitempty"`, 1, classExternal, "managed Pi runtime status JSON field on /api/account/status", "TestPiAccountRoutesAccessControlAndStatus"),
 		site("internal/wsdashboard/account_routes.go", `json:"pi_login,omitempty"`, 1, classExternal, "ephemeral Pi PTY login status JSON field on /api/account/status", "TestPiAccountRoutesAccessControlAndStatus"),
+		site("internal/wsdashboard/usage_cost.go", `json:"pi_estimate"`, 1, classExternal, "external usage API JSON field for Pi-reported cost estimates", "TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON"),
 		site("internal/wsdashboard/plan_usage_insights.go", "werk", 2, classPersisted, "provider daily rows project the persisted harness label used by normalized telemetry", "TestInsightsDailyPlanUsageRetainedOverviewAndZeroIO"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "claude", 1, classDeclarative, "canonical token matrix harness column matching usage cards", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "agy", 1, classDeclarative, "canonical token matrix harness column matching usage cards", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
@@ -240,6 +241,9 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "codex", 2, classPersisted, "canonical token matrix harness column and persisted codex_openai bucket normalization", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "pi-rpc", 2, classPersisted, "canonical token matrix harness column and persisted pirpc/pi bucket normalization", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "pi", 1, classPersisted, "persisted legacy pi token-bucket harness alias", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessPiRPC", 2, classPersisted, "canonical persisted OpenRouter ledger harness value", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessPiAlias", 1, classExternal, "public OpenRouter usage wire harness alias", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessWerk", 11, classPersisted, "persisted Werk ledger value and mandated old persisted Werk overlap subtraction", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart", "TestOpenRouterCostsRotationSourcesLegacyOverlapAndZero"),
 	)
 
 	// cmd/ws-mcp

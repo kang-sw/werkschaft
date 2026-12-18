@@ -161,6 +161,8 @@ func (s *Server) resolveDynamicClassifier(classifierToken, callerHarness string,
 		}
 	}
 	if classifierToken != "" {
+		// A stored classifier selector keeps its legacy spelling's static
+		// fallback; fresh explicit writes canonicalize before persistence.
 		if isRetiredDirectTierToken(classifierToken) {
 			return wsagent.AcquireSpec{}, false
 		}
@@ -201,6 +203,8 @@ func (s *Server) validateDynamicTierChoice(chosen, callerHarness string, configO
 	tierResolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
 	walkHarness := strings.ToLower(strings.TrimSpace(callerHarness))
 	lookupToken := strings.TrimSpace(chosen)
+	// Classifier output is validated only as a canonical allowed candidate;
+	// never alias it here into another harness spelling.
 	if lookupToken == "" || isRetiredDirectTierToken(lookupToken) {
 		return false
 	}

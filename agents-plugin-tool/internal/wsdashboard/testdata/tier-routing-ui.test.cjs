@@ -538,11 +538,21 @@ test('outside dismissal preserves triggers; nested combobox and Escape close one
   const { card, win, doc } = await mountEditor();
   card.querySelector('.tr-add-group').click();
   const pop = card.querySelector('[data-tier-inspector]');
-  const menu = doc.createElement('ul');
-  menu.className = 'scb-pop';
-  doc.body.append(menu);
-  doc.dispatchEvent({type: 'pointerdown', target: menu});
-  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+  // A genuine portaled model picker is owned by the trigger inside the panel.
+  const input = doc.createElement('input');
+  pop.append(input);
+  const picker = win.WsModelPicker.attach(input, {
+    label: 'Model', tr: win.wsT, choices: () => [{harness: 'codex', id: 'model-a'}], onPick() {}
+  });
+  picker.open();
+  const modelList = doc.body.querySelector('.ws-model-pop .ws-model-list');
+  assert.ok(modelList, 'model popup portals to the body');
+  assert.ok(win.WsModelPicker.owns(pop, modelList));
+  assert.equal(win.WsModelPicker.owns(pop, doc.body), false);
+  doc.dispatchEvent({type: 'pointerdown', target: modelList});
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop, 'owned portal does not dismiss the panel');
+  picker.dispose();
+  input.remove();
   let comboOpen = true;
   win.WsSettingsCombobox = { closeActive() { const wasOpen = comboOpen; comboOpen = false; return wasOpen; } };
   const escape = () => win.dispatchEvent({type: 'keydown', key: 'Escape', target: pop, preventDefault() {}, stopPropagation() {}});
@@ -1402,7 +1412,10 @@ test('Escape closes combobox, badge popover, inline rename, then modal while gra
   assert.equal(chip.getAttribute('aria-expanded'), 'true');
   d.querySelector('.bm-model-wrap .scb-btn').click();
   await tick();
-  assert.ok(d.querySelector('.scb-pop'));
+  const popup = d.querySelector('.ws-model-pop');
+  assert.ok(popup);
+  assert.ok(f.win.WsModelPicker.owns(d, popup.querySelector('.ws-model-list')), 'dialog owns its portaled picker');
+  assert.equal(f.win.WsModelPicker.owns(d, f.doc.body), false);
   assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
   assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
   assert.ok(d.querySelector('.bm-tier-badge-pop'));
@@ -1486,15 +1499,20 @@ test('dialog fixture dispatches capture before bubble, supports prevention, stop
 
 for (const action of ['discard', 'reset']) {
   test('pending rename participates in ' + action + ' and its Undo', async () => {
-    const initial = {bundles: {a: single()}};
+    const initial = {bundles: {a: single()}, nodes: {review: {'*': 'a'}}};
     const f = await mountEditor({storedGlobal: initial});
     openBundle(f, 'a');
     rename(f, 'b');
     await applyBundle(f);
     f.card.querySelector(action === 'discard' ? '.tr-discard' : '.reset-scope').click();
     await tick();
-    assert.equal(f.state.scopes.global.pendingRename, null);
-    assert.deepEqual(plain(f.state.scopes.global.cur), action === 'discard' ? initial : null);
+    if (action === 'discard') {
+      assert.equal(f.state.scopes.global.pendingRename, null);
+      assert.deepEqual(plain(f.state.scopes.global.cur), initial);
+    } else {
+      assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'}, 'surviving custom bundle keeps its staged rename');
+      assert.deepEqual(plain(f.state.scopes.global.cur), {bundles: {b: single()}}, 'routes clear, renamed bundle stays');
+    }
     f.card.querySelector('.tr-undo').click();
     await tick();
     assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'});
@@ -1502,9 +1520,14 @@ for (const action of ['discard', 'reset']) {
     f.card.querySelector('.reset-scope').click();
     await tick();
     const request = await saveRouting(f);
-    assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
-    assert.equal(Object.hasOwn(request, 'value'), false, 'reset endpoint omits value');
-    assert.equal(f.state.scopes.global.saved, null);
+    assert.deepEqual(request.bundle_rename, {from: 'a', to: 'b'});
+    assert.ok(request.value.bundles.a, 'inverted payload restores the source key');
+    assert.equal(request.value.bundles.b, undefined);
+    assert.equal(request.value.nodes, undefined, 'routes are cleared');
+    assert.equal(f.state.scopes.global.saved.bundles.b.model, 'model-a', 'final name after reload');
+    assert.equal(f.state.scopes.global.saved.bundles.a, undefined);
+    assert.equal(f.state.scopes.global.pendingRename, null);
+    assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true, 'retained bundle alone is not reset-eligible');
   });
 }
 
@@ -1749,6 +1772,12 @@ const authorPin = async (f, selector, slot) => {
   await tick();
   if (slot.effort) { change(control(f.card, selector + ':effort'), slot.effort); await tick(); }
 };
+// rerenderHeader refreshes header controls from live state without editing the draft.
+const rerenderHeader = async f => {
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  await tick();
+  await tick();
+};
 
 test('size exceptions wait behind an off switch, open without writing and ignore packaged size defaults', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
@@ -1980,10 +2009,275 @@ test('undo, discard and scope reset never leave a pointer to a missing pin', asy
 
   f.card.querySelector('[data-tier-reset="global"]').click();
   await tick();
-  assert.deepEqual(draft(f), {});
+  assert.deepEqual(draft(f), {bundles: {'ws-pin-aaaaaaaa': opus}}, 'saved pin survives while its route clears');
   f.card.querySelector('.tr-undo').click();
   await tick();
   assert.deepEqual(draft(f), stored);
+});
+
+test('global reset clears routes while keeping custom bundles, saved pins and fallback bundles', async () => {
+  const savedPin = 'ws-pin-aaaaaaaa';
+  const refPin = 'ws-pin-bbbbbbbb';
+  const fallback = 'ws-pin-multi';
+  const fallbackBundle = {slots: {small: {harness: 'codex', model: 'fb-s'}, large: {harness: 'claude', model: 'fb-l'}}};
+  const stored = {
+    nodes: {
+      review: {'*': 'custom:*'},
+      'my-group': {},
+      explore: {'*': refPin}
+    },
+    bundles: {
+      custom: single('custom-model'),
+      [savedPin]: opus,
+      [refPin]: opus,
+      [fallback]: fallbackBundle
+    }
+  };
+  const f = await mountEditor({storedGlobal: stored});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const unsavedPins = Object.keys(s.cur.bundles).filter(name => name.startsWith('ws-pin-') && name !== savedPin && name !== refPin && name !== fallback);
+  assert.equal(unsavedPins.length, 1, 'one unsaved pin authored');
+  const reset = f.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, false);
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.hint']);
+  reset.click();
+  await tick();
+  const kept = {
+    custom: single('custom-model'),
+    [savedPin]: opus,
+    [refPin]: opus,
+    [fallback]: fallbackBundle
+  };
+  assert.deepEqual(plain(s.cur), {bundles: kept}, 'routes, empty user node and unsaved pin removed; saved pins and fallback bundle kept');
+  assert.deepEqual(f.previews[f.previews.length - 1].value, {bundles: kept}, 'dirty draft previews retained routing');
+  assert.equal(s.label, enTable['js.settings.tier_routing.edit.reset_scope']);
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set', 'surviving bundles save through set');
+  assert.deepEqual(req.value, {bundles: kept});
+  assert.equal(Object.hasOwn(req, 'bundle_rename'), false);
+  assert.deepEqual(plain(s.saved), {bundles: kept}, 'reload shows retained bundles');
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true, 'retained bundles alone disable reset');
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').title, enTable['js.settings.tier_routing.reset_all.none']);
+});
+
+test('saved pins survive route removal even without visible references and save through set', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}}});
+  const s = f.state.scopes.global;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {[pin]: opus}});
+  assert.deepEqual(f.previews[f.previews.length - 1].value, {bundles: {[pin]: opus}});
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.value, {bundles: {[pin]: opus}});
+  assert.deepEqual(plain(s.saved), {bundles: {[pin]: opus}});
+  const reset = f.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, true, 'saved pin alone is retained, not reset-eligible');
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.none']);
+});
+
+test('global reset with no surviving bundles previews null and saves through reset', async () => {
+  const stored = {nodes: {review: {'*': 'codex.*'}, 'my-group': {}}};
+  const f = await mountEditor({storedGlobal: stored});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'claude', model: 'opus'});
+  assert.ok(Object.keys(s.cur.bundles).some(name => name.startsWith('ws-pin-')));
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(s.cur, null);
+  assert.equal(f.previews[f.previews.length - 1].value, null, 'preview carries explicit null');
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/reset');
+  assert.equal(Object.hasOwn(req, 'value'), false, 'reset omits value');
+  assert.equal(Object.hasOwn(req, 'bundle_rename'), false);
+  assert.equal(Object.hasOwn(req, 'badges'), false);
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false);
+  assert.equal(s.saved, null);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+});
+
+test('global reset returning to the saved value reuses the base view without a write', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}}});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  change(control(f.card, '*:target'), 'harness:codex');
+  await tick();
+  const previewsAfterEdit = f.previews.length;
+  assert.ok(previewsAfterEdit >= 1);
+  assert.ok(s.cur.nodes.review);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {a: single()}});
+  assert.equal(f.previews.length, previewsAfterEdit, 'clean reset reuses the base view');
+  assert.equal(f.card.querySelector('.tr-save').disabled, true);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.ok(s.cur.nodes.review, 'undo restores the staged route override');
+});
+
+test('global reset eligibility handles synthetic bare and unsaved-pin-only drafts without mutating ineligible clicks', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const bareF = await mountEditor({storedGlobal: {bundles: {a: single()}, bare: {large: 'claude.*'}}});
+  assert.equal(bareF.card.querySelector('[data-tier-reset="global"]').disabled, false);
+  bareF.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(bareF.state.scopes.global.cur), {bundles: {a: single()}});
+  assert.deepEqual(bareF.previews[bareF.previews.length - 1].value, {bundles: {a: single()}});
+
+  const pinF = await mountEditor({storedGlobal: null});
+  const ps = pinF.state.scopes.global;
+  ps.cur = {bundles: {[pin]: opus}};
+  await rerenderHeader(pinF);
+  const reset = pinF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, false, 'unsaved pin alone enables reset');
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.hint']);
+  reset.click();
+  await tick();
+  assert.equal(ps.cur, null);
+  assert.equal(ps.undo.length, 1);
+  assert.equal(pinF.card.querySelector('[data-tier-reset="global"]').disabled, true);
+  assert.equal(pinF.card.querySelector('[data-tier-reset="global"]').title, enTable['js.settings.tier_routing.reset_all.none']);
+  const undoBefore = ps.undo.length, previewsBefore = pinF.previews.length;
+  pinF.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(ps.cur, null, 'ineligible click leaves the draft untouched');
+  assert.equal(ps.undo.length, undoBefore, 'ineligible click leaves undo history untouched');
+  assert.equal(pinF.previews.length, previewsBefore, 'ineligible click issues no preview');
+
+  const emptyF = await mountEditor({storedGlobal: null});
+  const es = emptyF.state.scopes.global;
+  const emptyReset = emptyF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(emptyReset.disabled, true);
+  assert.equal(emptyReset.title, enTable['js.settings.tier_routing.reset_all.none']);
+  emptyReset.click();
+  await tick();
+  assert.equal(es.cur, null);
+  assert.equal(es.undo.length, 0);
+  assert.equal(emptyF.previews.length, 0);
+
+  const guardF = await mountEditor({storedGlobal: {bundles: {a: single()}, nodes: {review: {'*': 'a'}}}});
+  const gs = guardF.state.scopes.global;
+  const guardBtn = guardF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(guardBtn.disabled, false);
+  gs.cur = {bundles: {a: single()}};
+  const guardUndo = gs.undo.length, guardPreviews = guardF.previews.length;
+  guardBtn.click();
+  await tick();
+  assert.deepEqual(plain(gs.cur), {bundles: {a: single()}});
+  assert.equal(gs.undo.length, guardUndo);
+  assert.equal(guardF.previews.length, guardPreviews);
+});
+
+test('global reset keeps staged bundle additions, edits and deletions, and the surviving rename saves inverted', async () => {
+  const initial = {nodes: {review: {'*': 'a:*'}}, bundles: {a: single('a-m'), b: single('b-m'), drop: single('drop-m')}};
+  const f = await mountEditor({storedGlobal: initial});
+  const s = f.state.scopes.global;
+  f.card.querySelector('.addb').click();
+  rename(f, 'c');
+  change(modal(f).querySelector('.tr-bundle-model'), 'c-m');
+  await applyBundle(f);
+  openBundle(f, 'b');
+  change(modal(f).querySelector('.tr-bundle-model'), 'b-m2');
+  await applyBundle(f);
+  openBundle(f, 'drop');
+  modal(f).querySelector('.tr-delete')._holdConfirm.confirm();
+  await tick();
+  openBundle(f, 'a');
+  rename(f, 'a2');
+  await applyBundle(f);
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'});
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {
+    a2: single('a-m'),
+    b: single('b-m2'),
+    c: {harness: 'claude', model: 'c-m'}
+  }}, 'staged additions and edits kept, deletion stays deleted, routes cleared');
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'}, 'rename survives with its bundle');
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.bundle_rename, {from: 'a', to: 'a2'});
+  assert.ok(req.value.bundles.a);
+  assert.equal(req.value.bundles.a2, undefined);
+  assert.equal(req.value.bundles.b.model, 'b-m2');
+  assert.equal(req.value.bundles.c.model, 'c-m');
+  assert.equal(req.value.bundles.drop, undefined);
+  assert.equal(req.value.nodes, undefined);
+  assert.deepEqual(Object.keys(s.saved.bundles).sort(), ['a2', 'b', 'c']);
+  assert.equal(s.saved.bundles.a2.model, 'a-m');
+  assert.equal(s.pendingRename, null);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+});
+
+test('global reset clears a pending rename when its target does not survive and project reset clears rename', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const f = await mountEditor({storedGlobal: null});
+  const s = f.state.scopes.global;
+  s.cur = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+  s.pendingRename = {from: 'a', to: pin};
+  await rerenderHeader(f);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(s.cur, null, 'unsaved pin leaves with the routes');
+  assert.equal(s.pendingRename, null, 'rename is cleared when its target does not survive');
+
+  const proj = await mountEditor({
+    scope: 'project',
+    storedGlobal: {bundles: {a: single()}},
+    storedProject: {nodes: {review: {'*': 'a:*'}}}
+  });
+  const ps = proj.state.scopes.project;
+  ps.pendingRename = {from: 'a', to: 'b'};
+  proj.card.querySelector('[data-tier-reset="project"]').click();
+  await tick();
+  assert.equal(ps.cur, null);
+  assert.equal(ps.pendingRename, null);
+  assert.deepEqual(plain(proj.state.scopes.global.cur), {bundles: {a: single()}}, 'project reset leaves Global draft alone');
+});
+
+test('undo restores the pre-reset draft including pin and rename; discard restores saved', async () => {
+  const initial = {nodes: {review: {'*': 'a'}}, bundles: {a: single('a-m')}};
+  const f = await mountEditor({storedGlobal: initial});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const pin = s.cur.nodes.review['*'];
+  assert.match(pin, PIN);
+  openBundle(f, 'a');
+  rename(f, 'a2');
+  await applyBundle(f);
+  const preReset = plain(s.cur), preRename = plain(s.pendingRename);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {a2: single('a-m')}}, 'unsaved pin dropped, renamed bundle kept');
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'});
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), preReset, 'undo restores the unsaved pin and route');
+  assert.deepEqual(plain(s.pendingRename), preRename);
+  assert.ok(s.cur.bundles[pin], 'pin restored');
+  f.card.querySelector('.tr-discard').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), initial, 'discard restores the saved graph');
+  assert.equal(s.pendingRename, null);
+});
+
+test('without the pin module global reset keeps every bundle as ordinary', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}, bundles: {custom: single()}}});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const pin = s.cur.nodes.review['*'];
+  assert.match(pin, PIN);
+  delete f.win.WsTierPins;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {custom: single(), [pin]: {harness: 'codex', model: 'gpt-5.5'}}}, 'without pin recognition no bundle is pruned');
 });
 
 test('a pointer whose pin is already missing reads as unresolved and keeps its stored value', async () => {
@@ -2238,4 +2532,302 @@ test('the size column takes the width of its longest label', () => {
   assert.match(css, /\.tr-card \.prow \{[^}]*grid-template-columns: minmax\(0, 1fr\) max-content;/);
   assert.match(css, /\.tr-card \.prow \.sizesel \{ max-width: none; \}/);
   assert.match(badges, /\.prow[^{]*\{[^}]*grid-template-columns: minmax\(0, 1fr\) auto max-content;/);
+});
+
+test('bundle matrix and modal format pi-rpc as Pi while preserving retired pi, arbitrary bundle names, and canonical saves', async () => {
+  const f = await mountEditor({
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-custom': {harness: 'pi-rpc', model: 'pi-m', effort: 'high'},
+        'pi-mix': {slots: {small: {harness: 'pi-rpc'}, medium: {harness: 'pi', model: 'old-m'}, large: {harness: 'pi-rpc', model: 'pi-l', effort: 'medium'}}}
+      },
+      nodes: {review: {'*': 'pi-rpc.*', small: 'pi-rpc.small'}, explore: {'*': 'pi-rpc-custom'}}
+    }
+  });
+  const customBadge = f.card.querySelector('[data-bundle-row="pi-rpc-custom"] .hb.sm');
+  assert.equal(f.card.querySelector('[data-bundle-row="pi-rpc-custom"] .bm-name-btn').textContent, 'pi-rpc-custom');
+  assert.equal(customBadge.getAttribute('data-h'), 'pi-rpc');
+  assert.equal(customBadge.title, 'Pi');
+  assert.equal(customBadge.getAttribute('aria-label'), 'Pi');
+
+  const mixRow = f.card.querySelector('[data-bundle-row="pi-mix"]');
+  const cells = mixRow.querySelectorAll('.bm-tier-cell');
+  assert.equal(cells[0].title, 'Pi');
+  assert.equal(cells[0].querySelector('.hb.sm').getAttribute('data-h'), 'pi-rpc');
+  assert.equal(cells[0].querySelector('.hb.sm').title, 'Pi');
+  assert.equal(cells[0].querySelector('.hb.sm').getAttribute('aria-label'), 'Pi');
+  assert.equal(cells[2].title, 'Pi · pi-l · medium');
+
+  openBundle(f, 'pi-mix');
+  const smallRow = rowNode(f, 'small');
+  const smallSel = smallRow.querySelector('.tr-bundle-harness');
+  assert.equal(smallSel.value, 'pi-rpc');
+  assert.equal(smallSel.options.find(o => o.value === 'pi-rpc').textContent, 'Pi');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('data-h'), 'pi-rpc');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('title'), 'Pi');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('aria-label'), 'Pi');
+  const medSel = rowNode(f, 'medium').querySelector('.tr-bundle-harness');
+  assert.equal(medSel.value, 'pi');
+  assert.equal(medSel.options.find(o => o.value === 'pi').textContent, 'pi (retired → werk)');
+
+  modal(f).querySelectorAll('.bm-mode-seg button')[0].click();
+  const pillTexts = modal(f).querySelectorAll('.bm-inline-confirm label span').map(n => n.textContent);
+  assert.ok(pillTexts.includes('S: Pi'));
+  assert.ok(pillTexts.includes('L: pi-l'));
+  modal(f).querySelector('.bm-cancel-btn').click();
+
+  openBundle(f, 'pi-rpc-custom');
+  const singleBadge = modal(f).querySelector('.hb.sm');
+  assert.equal(singleBadge.getAttribute('data-h'), 'pi-rpc');
+  assert.equal(singleBadge.getAttribute('title'), 'Pi');
+  assert.equal(singleBadge.getAttribute('aria-label'), 'Pi');
+  change(modal(f).querySelector('.tr-bundle-model'), 'pi-m2');
+  await applyBundle(f);
+  const request = await saveRouting(f);
+  assert.equal(request.value.bundles['pi-rpc-custom'].harness, 'pi-rpc');
+  assert.equal(request.value.bundles['pi-rpc-custom'].model, 'pi-m2');
+  assert.equal(request.value.bundles['pi-mix'].slots.small.harness, 'pi-rpc');
+  assert.equal(request.value.bundles['pi-mix'].slots.medium.harness, 'pi');
+  assert.deepEqual(request.value.nodes.review, {'*': 'pi-rpc.*', small: 'pi-rpc.small'});
+  assert.equal(request.value.nodes.explore['*'], 'pi-rpc-custom');
+});
+
+test('graph, palette, tip, traces, and inspector display Pi, pi.*, retired pi, and concrete pin labels while saving canonical pi-rpc payloads', async () => {
+  const f = await mountEditor({
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-custom': {harness: 'pi-rpc', model: 'pi-m', effort: 'high'},
+        'ws-pin-aaaaaaaa': {harness: 'pi-rpc', model: 'pi-concrete', effort: 'high'}
+      },
+      nodes: {
+        review: {'*': 'pi-rpc.*', small: 'pi-rpc.small'},
+        explore: {'*': 'ws-pin-aaaaaaaa'},
+        implement: {'*': 'pi.small'}
+      }
+    }
+  });
+
+  const term = f.card.querySelector('[data-id="h:pi-rpc"]');
+  assert.equal(term.dataset.drop, 'harness:pi-rpc:*');
+  assert.equal(term.querySelector('.tn').textContent, 'Pi');
+  for (const s of SIZES) {
+    assert.equal(term.querySelector('[data-drop="harness:pi-rpc:' + s + '"]').title, 'Pin to pi.' + s);
+  }
+  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('Pi'), true);
+  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('pi-rpc'), false);
+
+  const bTerm = f.card.querySelector('[data-id="b:pi-rpc-custom"]');
+  assert.equal(bTerm.querySelector('.tn').textContent, 'pi-rpc-custom');
+  assert.equal(bTerm.querySelector('.tsub').textContent, 'Pi · pi-m · high');
+
+  assert.equal(f.card.querySelector('[data-node="review"] .pin[data-selector="small"]').title, 'S → pi.small');
+  f.card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const revTip = f.card.querySelector('.tr-tip');
+  assert.match(revTip.querySelector('.tt-route').textContent, /pi\.medium/);
+  assert.match(revTip.querySelector('dl').textContent, /pi\.\*/);
+  assert.match(revTip.querySelector('dl').textContent, /pi\.small/);
+  assert.match(revTip.querySelector('.tt-path').textContent, /pi\.medium/);
+
+  f.card.querySelector('[data-node="explore"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const expTip = f.card.querySelector('.tr-tip');
+  assert.match(expTip.querySelector('.tt-route').textContent, /Pi · pi-concrete · high/);
+  assert.match(expTip.querySelector('.tt-path').textContent, /Pi · pi-concrete · high/);
+  assert.doesNotMatch(expTip.textContent, /ws-pin-aaaaaaaa/);
+
+  selectNode(f.card, 'implement');
+  const impOpts = control(f.card, '*:target').options;
+  assert.equal(impOpts.find(o => o.value === 'harness:pi').textContent, 'pi (retired → werk)');
+  assert.equal(impOpts.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /pi\.small/);
+
+  selectNode(f.card, 'review');
+  const revTarget = control(f.card, '*:target');
+  assert.equal(revTarget.value, 'harness:pi-rpc');
+  assert.equal(revTarget.options.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.equal(revTarget.options.find(o => o.value === 'bundle:pi-rpc-custom').textContent, 'pi-rpc-custom');
+  assert.equal(control(f.card, '*:size').value, '*');
+  const inspTrace = f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent;
+  for (const s of SIZES) assert.match(inspTrace, new RegExp('pi\\.' + s));
+  assert.match(inspTrace, /Pi · pi-rpc-model/);
+  assert.match(f.card.querySelector('.trace .tlines').textContent, /Pi · pi-rpc-model/);
+
+  selectNode(f.card, 'explore');
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /Pi · pi-concrete · high/);
+  assert.equal(f.state.scopes.global.cur.bundles['ws-pin-aaaaaaaa'].harness, 'pi-rpc');
+
+  selectNode(f.card, 'ticket-impl');
+  change(control(f.card, '*:target'), 'harness:pi-rpc');
+  await tick();
+  change(control(f.card, '*:size'), 'medium');
+  await tick();
+  assert.equal(f.state.scopes.global.cur.nodes['ticket-impl']['*'], 'pi-rpc.medium');
+  assert.match(f.card.querySelector('.dock .dl').textContent, /pi\.medium/);
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /pi\.medium/);
+
+  f.card.querySelector('.tr-add-group').click();
+  const grpSel = f.card.querySelector('.grp-target');
+  assert.equal(grpSel.options.find(o => o.value === 'pi-rpc.*').textContent, 'pi.*');
+  assert.equal(grpSel.options.find(o => o.value === 'pi-rpc-custom').textContent, 'pi-rpc-custom');
+  change(grpSel, 'pi-rpc.*');
+  assert.match(f.card.querySelector('.grp-hint').textContent, /pi\.\*/);
+  const grpForm = f.card.querySelector('.grp-form');
+  grpForm.querySelector('input').value = 'pi-group';
+  grpForm.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+
+  const request = await saveRouting(f);
+  assert.equal(request.value.nodes['pi-group']['*'], 'pi-rpc.*');
+  assert.equal(request.value.nodes['ticket-impl']['*'], 'pi-rpc.medium');
+  assert.equal(request.value.bundles['ws-pin-aaaaaaaa'].harness, 'pi-rpc');
+  assert.deepEqual(request.value.nodes.review, {'*': 'pi-rpc.*', small: 'pi-rpc.small'});
+});
+
+test('project bare options and read-only concrete pin inspector display Pi and pi.* while saving canonical pi-rpc.*', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-alias': {harness: 'pi-rpc', model: 'pi-m', effort: 'low'},
+        'ws-pin-aaaaaaaa': {harness: 'pi-rpc', model: 'pi-concrete', effort: 'high'}
+      },
+      nodes: {explore: {'*': 'ws-pin-aaaaaaaa'}}
+    },
+    storedProject: {
+      nodes: {explore: {'*': 'ws-pin-aaaaaaaa'}},
+      bare: {small: 'pi-rpc.*', medium: 'pi-rpc.medium', large: 'pi-rpc-alias'}
+    }
+  });
+  selectNode(f.card, 'explore');
+  const cx = f.card.querySelector('[data-tier-inspector] .tr-cx-value');
+  assert.equal(cx.textContent, 'Pi · pi-concrete · high');
+  assert.equal(cx.title, 'Pi · pi-concrete · high');
+  assert.equal(f.state.view.bundles.find(b => b.name === 'ws-pin-aaaaaaaa').harness, 'pi-rpc');
+
+  const smallBare = f.card.querySelector('[data-bare="small"] .bsel');
+  assert.equal(smallBare.value, 'pi-rpc.*');
+  const piGroup = smallBare.querySelectorAll('optgroup').find(g => g.label === 'Pi');
+  assert.ok(piGroup, 'Pi optgroup exists');
+  assert.equal(smallBare.options.find(o => o.value === 'pi-rpc.*').textContent, enTable['js.settings.tier_routing.bare.keep'].replace('{0}', 'pi'));
+  for (const s of SIZES) {
+    assert.equal(smallBare.options.find(o => o.value === 'pi-rpc.' + s).textContent, 'pi.' + s);
+  }
+  assert.equal(smallBare.options.find(o => o.value === 'pi-rpc-alias').textContent, 'pi-rpc-alias');
+  assert.equal(f.card.querySelector('[data-bare="medium"] .bsel').value, 'pi-rpc.medium');
+  assert.equal(f.card.querySelector('[data-bare="large"] .bsel').value, 'pi-rpc-alias');
+
+  change(f.card.querySelector('[data-bare="xlarge"] .bsel'), 'pi-rpc.xlarge');
+  await tick();
+  const request = await saveRouting(f);
+  assert.deepEqual(request.value.bare, {
+    small: 'pi-rpc.*',
+    medium: 'pi-rpc.medium',
+    large: 'pi-rpc-alias',
+    xlarge: 'pi-rpc.xlarge'
+  });
+});
+
+test('project bare targets retain mixed legacy pi.* pointers with localized annotation while offering only active pi-rpc.* choices and saving cleanly', async () => {
+  for (const [loc, table] of [['en', enTable], ['ko', koTable]]) {
+    const keepLabel = table['js.settings.tier_routing.bare.keep'].replace('{0}', 'pi');
+    const retiredPrefix = table['js.settings.tier_routing.retired_pi'];
+    for (const [rowSize, legacyPtr] of [
+      ['small', 'pi.*'],
+      ['small', 'pi.small'],
+      ['medium', 'pi.medium'],
+      ['large', 'pi.large'],
+      ['xlarge', 'pi.xlarge']
+    ]) {
+      const activeRow = rowSize === 'medium' ? 'small' : 'medium';
+      const f = await mountEditor({
+        scope: 'project',
+        table,
+        storedProject: {
+          bare: { [rowSize]: legacyPtr, [activeRow]: 'pi-rpc.large' }
+        }
+      });
+      const sel = f.card.querySelector(`[data-bare="${rowSize}"] .bsel`);
+      assert.equal(sel.value, legacyPtr, `${loc}/${rowSize}: preserves exact legacy value`);
+      const legacyOpt = sel.options.find(o => o.value === legacyPtr);
+      assert.ok(legacyOpt, `${loc}/${rowSize}: visible fallback option exists`);
+      assert.equal(legacyOpt.textContent, `${retiredPrefix} (${legacyPtr})`, `${loc}/${rowSize}: localized retired annotation`);
+
+      const piGroup = sel.querySelectorAll('optgroup').find(g => g.label === 'Pi');
+      assert.ok(piGroup, `${loc}/${rowSize}: Pi optgroup exists`);
+      const keepOpt = sel.options.find(o => o.value === 'pi-rpc.*');
+      assert.equal(keepOpt.textContent, keepLabel);
+      assert.notEqual(keepOpt.textContent, legacyOpt.textContent);
+      for (const s of SIZES) {
+        const activeOpt = sel.options.find(o => o.value === 'pi-rpc.' + s);
+        assert.equal(activeOpt.textContent, 'pi.' + s);
+        assert.notEqual(activeOpt.textContent, legacyOpt.textContent);
+      }
+      assert.deepEqual(
+        sel.options.filter(o => o.value === 'pi.*' || SIZES.some(s => o.value === 'pi.' + s)).map(o => o.value),
+        [legacyPtr],
+        `${loc}/${rowSize}: only the stored legacy value is present`
+      );
+
+      const activeSel = f.card.querySelector(`[data-bare="${activeRow}"] .bsel`);
+      assert.equal(activeSel.value, 'pi-rpc.large');
+      for (const otherSize of SIZES.filter(s => s !== rowSize)) {
+        const otherSel = f.card.querySelector(`[data-bare="${otherSize}"] .bsel`);
+        assert.equal(
+          otherSel.options.some(o => o.value === 'pi.*' || o.value === 'pi' || SIZES.some(s => o.value === 'pi.' + s)),
+          false,
+          `${loc}/${otherSize}: no legacy pi choice exposed`
+        );
+      }
+    }
+  }
+
+  // Mixed legacy + active project bare and route node case: unrelated save keeps legacy pointers intact.
+  const mixedProject = {
+    nodes: { review: { '*': 'pi.small' }, explore: { '*': 'pi-rpc.*' } },
+    bare: { small: 'pi.*', medium: 'pi.medium', large: 'pi-rpc.large' }
+  };
+  const f1 = await mountEditor({
+    scope: 'project',
+    storedGlobal: { nodes: { review: { '*': 'pi.small' } } },
+    storedProject: plain(mixedProject)
+  });
+  assert.equal(f1.card.querySelector('[data-id="h:pi"] [data-tier-retired="pi"]').textContent, enTable['js.settings.tier_routing.retired_pi']);
+  assert.equal(f1.card.querySelector('[data-id="h:pi-rpc"] .tn').textContent, 'Pi');
+  selectNode(f1.card, 'review');
+  const revTarget = control(f1.card, '*:target');
+  assert.equal(revTarget.value, 'harness:pi');
+  assert.equal(control(f1.card, '*:size').value, 'small');
+  assert.equal(revTarget.options.find(o => o.value === 'harness:pi').textContent, 'pi (retired → werk)');
+  selectNode(f1.card, 'explore');
+  const expTarget = control(f1.card, '*:target');
+  assert.equal(expTarget.value, 'harness:pi-rpc');
+  assert.equal(expTarget.options.some(o => o.value === 'harness:pi'), false);
+
+  selectNode(f1.card, 'implement');
+  change(control(f1.card, '*:target'), 'harness:codex');
+  await tick();
+  const req1 = await saveRouting(f1);
+  assert.deepEqual(req1.value.bare, { small: 'pi.*', medium: 'pi.medium', large: 'pi-rpc.large' });
+  assert.equal(req1.value.nodes.review['*'], 'pi.small');
+  assert.equal(req1.value.nodes.explore['*'], 'pi-rpc.*');
+  assert.equal(req1.value.nodes.implement['*'], 'codex.*');
+  assert.equal(f1.card.querySelector('[data-bare="small"] .bsel').value, 'pi.*');
+  assert.equal(f1.card.querySelector('[data-bare="medium"] .bsel').value, 'pi.medium');
+
+  // Fresh active Pi bare selection writes canonical pi-rpc.small without altering existing legacy pointers.
+  const f2 = await mountEditor({
+    scope: 'project',
+    storedProject: plain(mixedProject)
+  });
+  const xlargeSel = f2.card.querySelector('[data-bare="xlarge"] .bsel');
+  assert.equal(xlargeSel.options.find(o => o.value === 'pi-rpc.small').textContent, 'pi.small');
+  change(xlargeSel, 'pi-rpc.small');
+  await tick();
+  const req2 = await saveRouting(f2);
+  assert.deepEqual(req2.value.bare, {
+    small: 'pi.*',
+    medium: 'pi.medium',
+    large: 'pi-rpc.large',
+    xlarge: 'pi-rpc.small'
+  });
+  assert.equal(req2.value.nodes.review['*'], 'pi.small');
 });

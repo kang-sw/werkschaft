@@ -28,6 +28,11 @@ func piAbortAttribution(diagnostic string, observed, replay bool) string {
 	if text == "" {
 		return ""
 	}
+	// Degeneration settlement is a failure, never an abort/compaction-cut
+	// cancellation even when the abort ladder also flagged the harness abort.
+	if strings.EqualFold(text, degenerationAbortedError) {
+		return ""
+	}
 	exact := strings.EqualFold(text, "Request aborted") || strings.EqualFold(text, "This operation was aborted")
 	switch {
 	case observed && (exact || compactCutCancellation(text)):

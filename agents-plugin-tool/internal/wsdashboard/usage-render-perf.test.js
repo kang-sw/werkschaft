@@ -201,7 +201,9 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
 
   const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const syncBlock = popJs.match(/\n  function railPopSync\([\s\S]*?\n  function railPopRootState\([\s\S]*?\n  \}/)[0];
-  const openBlock = popJs.match(/\n  function railConfirmOpen\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
+  const openStart = popJs.indexOf('\n  function railPopOpen('), openEnd = popJs.indexOf('\n  // railRevive', openStart);
+  assert.ok(openStart >= 0 && openEnd > openStart, 'railPopOpen block exists');
+  const openBlock = popJs.slice(openStart, openEnd);
   const rowMenuBlock = popJs.match(/\n  function railRowMenu\([\s\S]*?\n  \}/)[0];
 
   const root = { classList: makeClassList(), setAttribute() {}, removeAttribute() {} };
@@ -227,7 +229,6 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
     root,
     railEl: { appendChild() {} },
     rp: { P: null, kind: '', ws: '', btn: null, placeClean: false },
-    rpConf: mkPop(),
     rpRow: mkPop(),
     gmenu: popEl,
     rpKey: (k) => k + '-key',
@@ -249,11 +250,6 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
 
   assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
   ctx.railPopOpen('settings', btn);
-  assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
-  ctx.railPopClose(false);
-  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
-
-  ctx.railConfirmOpen({ rid: 'r1' }, btn);
   assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
   ctx.railPopClose(false);
   assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
@@ -697,6 +693,25 @@ test('Bundle A-2 Werk v3 perf: zero hover transitions, .up-w-cpanel containment,
   legRow.emit('click', { stopPropagation() {} });
   assert.equal(pop.el.querySelector('.up-w-svg'), svgBefore);
   assert.ok(hasClass(legRow, 'is-pin'));
+
+  // Model filtering redraws the chart only and cancels stale pointer work.
+  const table = pop.el.querySelector('.up-w-models');
+  const kpi = pop.el.querySelector('.up-w-kpi');
+  const button = table.querySelector('.up-w-select');
+  hit1.emit('pointermove', { clientX: 300 });
+  const pending = env.rafs.at(-1);
+  assert.equal(env.rafs.length, 3);
+  assert.equal(pending.cancelled, false);
+  button.emit('click', { stopPropagation() {} });
+  assert.equal(pending.cancelled, true);
+  assert.notEqual(pop.el.querySelector('.up-w-svg'), svgBefore);
+  assert.equal(pop.el.querySelector('.up-w-models'), table);
+  assert.equal(pop.el.querySelector('.up-w-kpi'), kpi);
+  assert.equal(pop.el.querySelector('.up-w-select'), button);
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  pop.el.querySelector('.up-w-clear').emit('click', { stopPropagation() {} });
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(pop.el.querySelector('.up-w-select'), button);
 
   pop.close();
 });

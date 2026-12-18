@@ -38,7 +38,7 @@ interface TableRow {
 interface TableHandle {
   paint(rows: TableRow[], totals: UsageTotals, footLabel: string): void;
   coverageText(subtotal: UsageTotals): string;
-  patchPrice(node: Element, subtotal: UsageTotals): void;
+  patchPrice(node: Element, subtotal: UsageTotals, summary: boolean): void;
 }
 
 /** The surface of WsUsage.tokenViewD(doc) this modal uses. */
@@ -48,7 +48,7 @@ interface TokenViewDKit {
   exactTitle(n: number): string;
   percent(value: number | null, digits: number): string;
   priceNote(parent: Element, pricing: unknown): HTMLElement;
-  table(spec: { host: Element; checks: Element; defs: HarnessDef[]; pricing: unknown; state: TableState; onLayout?: () => void }): TableHandle;
+  table(spec: { host: Element; checks: Element; breakdown: Element; defs: HarnessDef[]; pricing: unknown; state: TableState; onLayout?: () => void }): TableHandle;
 }
 
 type TranslateFn = (key: string, ...args: string[]) => string;
@@ -155,9 +155,14 @@ export function mount(doc: Document): SessionUsageModalHandle {
       const value = kpi.appendChild(el("b", ""));
       return { kpi, label, value };
     });
+    const usd = kpis[6]!;
+    usd.label.textContent = translate("js.usage.tm_d_combined") + " ($)";
+    const price = usd.value.appendChild(el("span", "d-price-value"));
+    const coverage = usd.value.appendChild(el("small", ""));
     const spark = ribbon.appendChild(el("div", "up-tv-d-spark ssu-spark"));
     const sparkLabel = spark.appendChild(el("span", ""));
     const bars = spark.appendChild(el("div", "up-tv-d-bars"));
+    const breakdown = content.appendChild(el("div", "d-price-breakdown"));
     const notebar = content.appendChild(el("div", "ssu-notebar"));
     const noteHost = notebar.appendChild(el("div", "ssu-note-host"));
     const checks = notebar.appendChild(el("div", "ssu-checks"));
@@ -174,7 +179,7 @@ export function mount(doc: Document): SessionUsageModalHandle {
       }
     });
     doc.body.appendChild(back);
-    return { back, pop, scope, sync, syncText, rangeButtons, close, status, content, kpis, sparkLabel, bars, noteHost, checks, tableHost };
+    return { back, pop, scope, sync, syncText, rangeButtons, close, status, content, kpis, price, coverage, sparkLabel, bars, breakdown, noteHost, checks, tableHost };
   }
 
   function focusables(): HTMLElement[] {
@@ -305,12 +310,14 @@ export function mount(doc: Document): SessionUsageModalHandle {
       defs.forEach((d) => tableState.expanded.add(d.id));
       expandedSeeded = true;
     }
+    ui.breakdown.textContent = "";
     ui.noteHost.textContent = "";
     ui.checks.textContent = "";
     ui.tableHost.textContent = "";
     const note = k.priceNote(ui.noteHost, p.treeMatrix.pricing);
     note.insertBefore(el("span", "ssu-note-scope"), note.firstChild);
-    table = k.table({ host: ui.tableHost, checks: ui.checks, defs, pricing: p.treeMatrix.pricing, state: tableState });
+    table = k.table({ host: ui.tableHost, checks: ui.checks, breakdown: ui.breakdown,
+      defs, pricing: p.treeMatrix.pricing, state: tableState });
   }
 
   function paintRange(): void {
@@ -334,14 +341,9 @@ export function mount(doc: Document): SessionUsageModalHandle {
       slot.value.textContent = value;
       slot.value.title = exact === null ? "" : k.exactTitle(exact);
     });
-    const usd = ui.kpis[6]!;
-    usd.label.textContent = translate("js.ssu.kpi_estimate");
-    usd.value.textContent = "";
-    const price = usd.value.appendChild(el("span", "d-price-value"));
-    // patchPrice prints "—" when no token in range is priced, never $0.00.
-    table.patchPrice(price, view.totals);
-    usd.value.appendChild(el("small", "", translate("js.ssu.kpi_cover", table.coverageText(view.totals))));
-    usd.kpi.title = price.title;
+    table.patchPrice(ui.price, view.totals, true);
+    ui.coverage.textContent = translate("js.ssu.kpi_cover", table.coverageText(view.totals));
+    ui.kpis[6]!.kpi.title = ui.price.title;
 
     const bins = sparkBins(payload.treeMatrix, range);
     const max = Math.max(1, ...bins.values);

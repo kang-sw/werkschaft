@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -60,6 +59,7 @@ func (a *archiveTrashAgents) Handler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":              id,
+				"lead":            true,
 				"backend":         "claude",
 				"status":          "running",
 				"can_control":     true,
@@ -108,17 +108,8 @@ func (a *archiveTrashAgents) Handler() http.Handler {
 	})
 }
 
-// TestRailArchiveTrashBrowser verifies the archived popup row hover
-// .d-rarchive-trash hold-to-close button in headless Chromium:
-//   - hovering an archived popup row reveals the red danger trash button
-//     inline inside .dracts alongside .drcopy and .drarch.unarch;
-//   - short click, early release, pointer leave, and Escape cancellation send no
-//     POST /agents/<id>/close;
-//   - holding 1500ms to .d-hold-ready then releasing sends POST /agents/<id>/close
-//     and normal SSE rail refresh moves the row from Archive to Deleted;
-//   - keyboard Tab focus, Space/Enter short press, Escape/early-keyup cancel,
-//     and 1500ms ready-then-release hold behave identically;
-//   - a 500 close failure toasts and keeps the row in Archive.
+// TestRailArchiveTrashBrowser exercises pointer and keyboard confirmation,
+// Escape across a streamed rail replacement, and partial failure disclosure.
 func TestRailArchiveTrashBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -214,15 +205,15 @@ func TestRailArchiveTrashBrowser(t *testing.T) {
 		t.Fatal("fixture must use an ephemeral port, never the shared daemon port")
 	}
 
-	waitFor(t, "archived trash browser fixture sessions indexed", func() bool {
+	wstestutil.Wait(t, "archived trash browser fixture sessions indexed", func() (bool, string) {
 		_, liveOK := d.Index().Session("livesess")
 		p, pOK := d.Index().Session("archptr")
 		k, kOK := d.Index().Session("archkbd")
 		f, fOK := d.Index().Session("archfail")
-		return liveOK && pOK && kOK && fOK && p.Hidden && k.Hidden && f.Hidden
+		return liveOK && pOK && kOK && fOK && p.Hidden && k.Hidden && f.Hidden, ""
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/rail-archive-trash.browser.cjs", base)
 	cmd.WaitDelay = 5 * time.Second

@@ -150,7 +150,7 @@ func TestTierRoutingStylesAreScoped(t *testing.T) {
 		}
 	}
 	css := mustAsset(t, "dashboard-settings-tiers.css")
-	for _, want := range []string{"position: fixed; z-index: 3500;", "overflow-y: auto;", "width: min(360px, calc(100vw - 16px));", "background: var(--wb-card); border-radius: 10px;", "var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line)", "prefers-reduced-motion"} {
+	for _, want := range []string{"position: fixed", "z-index: var(--z-popovers, 60)", "overflow-y: auto;", "width: min(360px, calc(100vw - 16px));", "background: var(--wb-card); border-radius: 10px;", "var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line)", "prefers-reduced-motion"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard-settings-tiers.css lacks %q", want)
 		}

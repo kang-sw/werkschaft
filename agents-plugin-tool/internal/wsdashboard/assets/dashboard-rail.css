@@ -231,21 +231,46 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .drgrip:not([data-drag="1"]),
 :root:not([data-can-control]) .rail :is(.rs.ended, .rs.archived) .drgrip { display: none; }
 .rdragging.drno, .rdragging.drno * { cursor: not-allowed !important; }
-.drhint { position: fixed; z-index: 47; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+/* Clamp against the hint's own size without measuring during a drag. */
+.drhint {
+  position: fixed; z-index: 47; left: var(--hint-x); top: var(--hint-y);
+  transform: translate(min(0px, 100vw - var(--hint-x) - 100% - 8px), min(0px, 100vh - var(--hint-y) - 100% - 8px));
+  width: max-content; max-width: min(344px, 100vw - 16px); box-sizing: border-box; overflow-wrap: anywhere; white-space: pre-wrap;
+  padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg);
+  font-size: 12px; font-weight: 600; box-shadow: var(--wb-shadow-hi); pointer-events: none;
+}
+.drhint.rplacement, .drhint[data-life] {
+  --hint-tone: var(--wb-primary);
+  padding: 8px 10px; border-radius: 10px; line-height: 1.45;
+  background: color-mix(in srgb, var(--hint-tone) 14%, var(--wb-card)); color: var(--wb-fg);
+}
+.drhint[data-life="del"] { --hint-tone: var(--wb-fail); }
 /* a hosted lead's drop on another workspace or worktree opens the Move/Clone
    modal: that workspace (or worktree) takes a primary tint, and the hint
    reads as an action, not a refusal */
 .drhint.rmig { background: var(--wb-primary); color: var(--wb-primary-fg); }
 .rail .rws.d-rmig-target, .rail .rwt.d-rmig-target { border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
-.rpop.d-rconf { gap: 8px; }
-.rpop .d-rconf-note { margin: 0; font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
-.rpop .d-rconf-risks { margin: 0; padding: 7px 10px 7px 24px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); font-size: 12px; display: grid; gap: 3px; }
-.rpop .d-rconf-row { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding-top: 2px; }
-.rpop .d-rconf-btn { white-space: nowrap; flex: none; font: inherit; font-size: 12px; font-weight: 700; border: 0; border-radius: 999px; padding: 4px 14px; cursor: pointer; background: var(--wb-muted); color: var(--wb-muted-fg); }
-.rpop .d-rconf-btn.go { background: var(--wb-primary); color: var(--wb-primary-fg); }
-.rpop .d-rconf-btn.d-rconf-danger { background: var(--wb-fail); color: var(--wb-card); }
-.rpop .d-rconf-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.rpop .d-rconf-btn:disabled { opacity: .45; cursor: default; }
+
+/* Keep the confirmation and report actions reachable while the full cascade
+   scrolls. Labels and reply IDs wrap independently, including on narrow screens. */
+dialog.rdeldlg.ws-confirm > .rail-close {
+  flex: 0 1 auto; min-height: 4em; overflow-y: auto; overscroll-behavior: contain;
+  overflow-wrap: anywhere; user-select: text; line-height: 1.5;
+}
+.rail-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; border-radius: 8px; }
+.rail-close + .rdrow { flex-wrap: wrap; }
+.rdeldlg .rail-close + .rdrow .pbtn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.rail-close > * + * { margin-top: 10px; }
+.rail-close h3 { margin: 0 0 4px; font-size: 12px; font-weight: 700; }
+.rail-close [data-group="failed"] h3 { color: var(--wb-fail); }
+.rail-close [data-group="excluded"] h3 { color: var(--wb-muted-fg); }
+.rail-close :is(ol, ul) { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--wb-wash); }
+.rail-close ul { list-style: none; }
+.rail-close ol { padding-inline-start: 3.5em; }
+.rail-close li { padding: 4px 0; }
+.rail-close bdi { font-weight: 700; }
+.rail-close code { font: 12px var(--wb-mono); color: var(--wb-muted-fg); unicode-bidi: isolate; margin-inline-start: 6px; }
+.rail-close li span { display: inline-block; max-width: 100%; background: var(--wb-muted); border-radius: 7px; padding: 1px 6px; margin-inline-start: 6px; font-size: 11.5px; box-sizing: border-box; }
 /* the tree: a parent's children box (.rkids) indents its rows one step
    from the harness column (16px; 12px in the overlay rail) under a guide
    line. The parent's toggle (chevron, person, child count) opens its
@@ -264,6 +289,16 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs.kcol + .rkids { display: none; }
 /* Label folders share the list with real ownership units. Cap indentation
    so deep paths still leave room for the leaf and session controls. */
+/* The root action occupies the guide gutter. It must not move the hit rows. */
+.rail .rsessions:has(> .rlabel-root) { position: relative; }
+.rail .rlabel-root {
+  position: absolute; top: 0; left: -31px; width: 26px; height: 26px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px;
+  color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  font: 700 17px/1 var(--wb-sans); cursor: pointer;
+}
+.rail .rlabel-root:is(:hover, :focus-visible, .rdkid) { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rail .rlabel-root:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .rail .rsessions > .rlabel-hidden { display: none; }
 .rail .rsessions > :is(.rlabel-folder, .rs, .rkids) {
   --label-indent: min(calc(var(--label-depth, 0) * 10px), 20%);
@@ -338,7 +373,8 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .dracts button { display: inline-grid; place-items: center; width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
 .rail .dracts .i { width: 13px; height: 13px; stroke-width: 1.6; }
 .rail .dracts button:hover, .rail .dracts button:focus-visible { color: var(--wb-primary); background: var(--wb-muted); outline: none; }
-.rail .drarch.busy, .rail .drstop.busy { opacity: .55; cursor: progress; }
+.rail .drarch.busy, .rail .drarch:disabled, .rail .drstop.busy { opacity: .55; cursor: progress; }
+.rail .dracts :is(.drarch, .d-rarchive-trash):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; }
 .rail .drstop { position: relative; overflow: hidden; isolation: isolate; }
 .rail .drstop .i { position: relative; z-index: 1; }
 .rail .drstop.d-stop-safe { color: var(--wb-muted-fg); }
@@ -347,13 +383,9 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .drstop.d-stop-unsafe { color: var(--wb-fail); }
 .rail .dracts .d-rarchive-trash:hover, .rail .dracts .d-rarchive-trash:focus-visible,
 .rail .drstop.d-stop-unsafe:hover, .rail .drstop.d-stop-unsafe:focus-visible { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent); }
-.rail .dracts .d-rarchive-trash::before,
 .rail .drstop.d-stop-unsafe::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 34%, transparent); transform: scale(0); transform-origin: center; opacity: 0; pointer-events: none; z-index: 0; }
-.rail .dracts .d-rarchive-trash.d-hold-active::before,
 .rail .drstop.d-stop-unsafe.d-hold-active::before { opacity: 1; animation: d-hold-radial var(--d-hold-dur, 1500ms) linear forwards; }
-.rail .dracts .d-rarchive-trash.d-hold-ready,
 .rail .drstop.d-stop-unsafe.d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
-.rail .dracts .d-rarchive-trash.d-hold-ready::before,
 .rail .drstop.d-stop-unsafe.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 @keyframes d-hold-radial { from { transform: scale(0); } to { transform: scale(1); } }
 /* a row's rename: the input stands where the name was */

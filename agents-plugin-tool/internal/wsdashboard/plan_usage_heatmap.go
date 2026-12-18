@@ -148,14 +148,16 @@ func (s *planUsageStore) heatmapView(model string, nowMs int64) (heatmapResponse
 	for h, a := range aggs {
 		hv := heatmapHarness{Hourly: []heatmapHour{}, Rolling: map[string]tokenMatrixRollingWindow{}}
 		for offset := 0; offset < tokenMatrixHourlyCount; offset++ {
-			if agg := a.hourly[offset]; agg != nil && agg.totals != (tokenMatrixTotals{}) {
-				hv.Hourly = append(hv.Hourly, heatmapHour{Offset: offset, tokenMatrixTotals: agg.totals})
+			if agg := a.hourly[offset]; agg != nil {
+				if totals := agg.totals(); totals != (tokenMatrixTotals{}) {
+					hv.Hourly = append(hv.Hourly, heatmapHour{Offset: offset, tokenMatrixTotals: totals})
+				}
 			}
 		}
 		for i, window := range windows {
 			agg := a.rolling[i]
 			hv.Rolling[window.key] = tokenMatrixRollingWindow{StartMs: end - window.hours*wsmeta.HarnessUsageBucketMs,
-				EndMs: end, Totals: agg.totals, Models: agg.sortedModels()}
+				EndMs: end, Totals: agg.totals(), Models: agg.sortedModels()}
 		}
 		out.Harnesses[h] = hv
 	}

@@ -30,7 +30,7 @@ async function carrier(locator) {
       inlineBg: el.style.getPropertyValue('--hb-bg').trim(),
       inlineFg: el.style.getPropertyValue('--hb-fg').trim(),
       bundle: el.getAttribute('data-tier-bundle'), tier: el.getAttribute('data-tier-bundle-tier'),
-      title: el.getAttribute('title'),
+      title: el.getAttribute('title'), aria: el.getAttribute('aria-label'),
       content: before.content, bg: cs.backgroundColor, fg: cs.color,
       boxShadow: cs.boxShadow, opacity: cs.opacity,
       contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
@@ -54,7 +54,7 @@ async function probeNative(scope, h) {
     return res;
   }, h);
 }
-function assertBadge(c, { h, slug, tier = null, text = null, bg = null, fg = null, content = null, native = null }, label) {
+function assertBadge(c, { h, slug, tier = null, text = null, bg = null, fg = null, content = null, native = null, displayHarness = h }, label) {
   assert.ok(c.cls.split(/\s+/).includes('hb'), label + ': canonical span.hb ' + c.cls);
   assert.equal(c.h, h, label + ': data-h keeps the actual harness');
   assert.equal(c.text, text, label + ': data-hb-text');
@@ -83,7 +83,7 @@ function assertBadge(c, { h, slug, tier = null, text = null, bg = null, fg = nul
       assert.equal(c.opacity, native.opacity, label + ': native opacity');
     }
   }
-  assert.equal(c.title, slug + ' bundle · runs on ' + h, label + ': title');
+  assert.equal(c.title, slug + ' bundle · runs on ' + displayHarness, label + ': title');
   assert.ok(c.width > 0, label + ': visible');
 }
 function assertDefault(c, h, label, native = null) {
@@ -363,7 +363,7 @@ function assertDefault(c, h, label, native = null) {
     await modal.locator('.bm-drop-marker').waitFor({ state: 'visible' });
     if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-drag-light.png'), animations: 'disabled' });
     await page.mouse.up();
-    assert.equal(await modal.locator('.bm-drop-marker').count(), 0);
+    await modal.locator('.bm-drop-marker').waitFor({ state: 'detached' });
     assert.deepEqual(await order(), [before[1], before[0], before[2], before[3]], 'drop inserts small after medium');
     await handle('medium').press('ArrowUp');
     assert.deepEqual(await order(), before, 'the keyboard moves it back');
@@ -451,12 +451,15 @@ function assertDefault(c, h, label, native = null) {
     assert.equal(await modal.locator('.bm-tier-badge-text').count(), 0);
     await tierChip('small').waitFor();
     await tierChip('large').waitFor();
-    assertDefault(await carrier(tierPreview('small')), 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
+    const piPreview = await carrier(tierPreview('small'));
+    assertDefault(piPreview, 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
+    assert.equal(piPreview.title, 'Pi', 'pi-fast-mix native preview title');
+    assert.equal(piPreview.aria, 'Pi', 'pi-fast-mix native preview aria-label');
     await editor.locator('.bm-badge-text').fill('PF');
     await editor.locator('.bm-badge-swatch[data-color="#2457c5"]').click();
     await (await tierPop('small')).locator('.bm-tier-badge-mode').selectOption('harness');
     assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').isHidden(), true, 'pi-rpc harness mode hides custom color picker');
-    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'pi-fast-mix small harness retains pi-rpc ring');
+    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'], displayHarness: 'Pi' }, 'pi-fast-mix small harness retains pi-rpc ring');
     assertBadge(await carrier(tierPreview('large')), { h: 'werk', slug: 'pi-fast-mix', tier: 'large', text: 'PF', ...BLUE }, 'pi-fast-mix large inherit uses bundle color');
     await assertModalNoOverflow();
     if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-pirpc-modal-light.png'), animations: 'disabled' });
@@ -483,7 +486,7 @@ function assertDefault(c, h, label, native = null) {
     await setScope('global');
     assertDefault(await carrier(rowBadge('deep-design')), 'claude', 'state 1 native default after reload', native.claude);
     assertBadge(await carrier(matrixSlot('pi-fast-mix', 4)), { h: 'werk', slug: 'pi-fast-mix', tier: 'large', text: 'PF', ...BLUE }, 'state 2 matrix pi-fast-mix large inherit after reload');
-    assertBadge(await carrier(matrixSlot('pi-fast-mix', 2)), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'state 3 matrix pi-fast-mix small harness ring after reload');
+    assertBadge(await carrier(matrixSlot('pi-fast-mix', 2)), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'], displayHarness: 'Pi' }, 'state 3 matrix pi-fast-mix small harness ring after reload');
     assertBadge(await carrier(matrixSlot('cost-saver', 2)), { h: 'claude', slug: 'cost-saver', tier: 'small', native: native.claude, ...GREEN }, 'state 4 matrix cost-saver small Cl + green after reload');
     assertBadge(await carrier(matrixSlot('cost-saver', 3)), { h: 'codex', slug: 'cost-saver', tier: 'medium', native: native.codex, ...SUN }, 'state 4 matrix cost-saver medium Co + sun after reload');
     assertBadge(await carrier(matrixSlot('cost-saver', 5)), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', native: native.agy, ...RED }, 'state 4 matrix cost-saver xlarge Ag + red after reload');
@@ -498,7 +501,7 @@ function assertDefault(c, h, label, native = null) {
     await openBundle('pi-fast-mix');
     assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-mode').inputValue(), 'harness');
     assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').isHidden(), true);
-    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'reloaded pi-fast-mix small modal preview');
+    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'], displayHarness: 'Pi' }, 'reloaded pi-fast-mix small modal preview');
     await modal.locator('.bm-cancel-btn').click();
     await modal.waitFor({ state: 'hidden' });
 

@@ -223,6 +223,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 	if rest != "" {
 		id, action, _ = strings.Cut(rest, "/")
 	}
+	// Only the additive side-channel routes (and plan-token close) carry
+	// no-store on error responses; legacy paths keep their original headers.
+	if action == "close-preview" || action == "close-outcome" ||
+		(action == "close" && len(req.Header.Values(railClosePlanHeader)) > 0) {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if req.Method == http.MethodPost && !writeAllowed(req) {
 		http.Error(w, "agent routes take a JSON body from this machine's clients or the dashboard's own pages", http.StatusForbidden)
 		return
@@ -379,7 +385,36 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		st, err := r.AuthRefresh(id, body.Mode, confirmed)
 		writeAnswer(w, http.StatusOK, view(st), err)
+	case action == "close-preview":
+		var body struct{}
+		if !decode(w, req, &body) {
+			return
+		}
+		preview, err := r.railClosePreviewHTTP(req, id, local, own)
+		writeAnswer(w, http.StatusOK, preview, err)
+	case action == "close-outcome":
+		var body struct{}
+		if !decode(w, req, &body) {
+			return
+		}
+		token, present, bad := railCloseHeaderToken(req)
+		if !present || bad {
+			http.Error(w, "invalid close plan header", http.StatusBadRequest)
+			return
+		}
+		outcome, err := r.railCloseOutcomeHTTP(req, id, token, local, own)
+		writeAnswer(w, http.StatusOK, outcome, err)
 	case action == "close":
+		token, present, bad := railCloseHeaderToken(req)
+		if present && bad {
+			http.Error(w, "invalid close plan header", http.StatusBadRequest)
+			return
+		}
+		if present {
+			st, err := r.closeConversationWithRailPlan(req, id, token, local, own)
+			writeAnswer(w, http.StatusOK, view(st), err)
+			return
+		}
 		st, err := r.CloseConversation(id)
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/dashboard-control":
@@ -644,7 +679,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 // leadControl reports whether action is one of a lead session's control
 // writes, which take the trusted gate; send and interrupt do not.
 func leadControl(action string) bool {
-	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "close" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
+	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
 }
 
 // leadMove reports whether action moves a lead session between the daemon

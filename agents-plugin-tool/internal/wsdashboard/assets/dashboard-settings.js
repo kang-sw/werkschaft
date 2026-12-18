@@ -818,6 +818,7 @@ var wsSettingsChoiceLabels = {
   }
 
   function renderContent() {
+    tierMatrix.dispose();
     if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
       extensionsPanel.teardownPanels();
     }

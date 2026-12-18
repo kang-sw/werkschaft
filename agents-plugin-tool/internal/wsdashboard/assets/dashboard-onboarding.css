@@ -169,6 +169,9 @@
 .wob-ht-ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .wob-ht-lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
 .wob-ht-select { width: 100%; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--wob-wash-hi); color: var(--wb-fg); font: 500 12px/1 var(--wb-mono, ui-monospace, monospace); cursor: pointer; }
+button.wob-ht-select { position: relative; padding-right: 22px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+button.wob-ht-select::after { content: "▾"; position: absolute; right: 7px; color: var(--wb-muted-fg); }
+button.wob-ht-select:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .wob-ht-select:disabled { opacity: .5; cursor: not-allowed; }
 .wob-ht-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .wob-ht-state { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--wob-wash); color: var(--wb-muted-fg); font: 600 11px/1 var(--wb-sans, system-ui, sans-serif); white-space: nowrap; }

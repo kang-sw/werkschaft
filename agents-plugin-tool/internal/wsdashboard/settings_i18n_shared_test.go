@@ -51,7 +51,7 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

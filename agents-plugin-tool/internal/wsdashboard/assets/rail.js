@@ -194,6 +194,16 @@
     level: "js.rail.layout.level", stars: "js.rail.layout.stars", child: "js.rail.layout.child",
     toplevel: "js.rail.layout.toplevel", invalid: "js.rail.layout.invalid", retry: "js.rail.layout.retry",
     store: "js.rail.layout.store", hiring: "js.rail.layout.hiring",
+    "missing-source": "js.rail.layout.missing-source",
+    "not-detached": "js.rail.layout.not-detached",
+    "root-position-required": "js.rail.layout.root-position-required",
+    "hidden-target": "js.rail.layout.hidden-target",
+    "missing-folder": "js.rail.layout.missing-folder",
+    "missing-reference": "js.rail.layout.missing-reference",
+    "unrepresentable": "js.rail.layout.unrepresentable",
+    "edge": "js.rail.layout.edge",
+    "folder-path": "js.rail.layout.folder-path",
+    "label": "js.rail.layout.label",
     control: "js.rail.drag.control", child_life: "js.rail.drag.child",
     hosted: "js.rail.drag.hosted", blocked: "js.rail.drag.blocked"
   };
@@ -286,7 +296,8 @@
   // workspace and group, live, its parent (a child's), kids (a stored
   // parent), and first, its first child while its children show.
   function rowFacts(row) {
-    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws"), kid1 = kids && !hasClass(row, "kcol") ? rowsIn(kids)[0] : null;
+    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws"), kid1 = kids && !hasClass(row, "kcol") ?
+      find(kids, function (child) { return hasClass(child, "rs"); }, true) : null;
     return {
       rid: attr(row, "data-rid") || "", ws: attr(ws, "data-ws") || "", group: rowGroup(row),
       live: !hasClass(row, "ended"), parent: box && hasClass(box, "rkids") ? attr(box, "data-parent") || "" : "",
@@ -334,22 +345,28 @@
   function rowsIn(box) {
     return box ? Array.prototype.filter.call(box.children, function (c) { return hasClass(c, "rs"); }) : [];
   }
+  function nextRow(item) {
+    for (var node = item.nextSibling; node; node = node.nextSibling) if (hasClass(node, "rs")) return node;
+    return null;
+  }
   // dropNoop reports a drop (z, from dropZone) that leaves the dragged row
   // item where it stands: a move right next to it, on the side it is on, or
   // an attach to its own parent while it is already the last child.
   function dropNoop(item, z) {
+    if (z && typeof z.noop === "boolean") return z.noop;
+    if (z && z.transfer) return false;
     var o = z && z.op;
     if (!o) return true;
-    if (typeof z.noop === "boolean") return z.noop;
     if (o.op === "move" && !hasClass(item.parentNode, "rkids")) {
-      var plan = window.WsLabelFolders?.drag(item, item.parentNode)?.reorder(z.ref, z.zone === "after");
+      var plan = window.WsLabelFolders?.drag(item, item.parentNode)?.place(z.ref, z.zone === "after");
       if (plan) return !!(plan.noop || plan.refusal);
     }
-    var rows = rowsIn(item.parentNode), i = rows.indexOf(item);
     if (o.op === "attach" && !o.before && !o.after) {
-      return hasClass(item.parentNode, "rkids") && attr(item.parentNode, "data-parent") === o.parent && i === rows.length - 1;
+      return hasClass(item.parentNode, "rkids") && attr(item.parentNode, "data-parent") === o.parent && !nextRow(item);
     }
     if (o.op !== "move") return false;
+    if (z.anchor) return o.before ? nextRow(item) === z.anchor : nextRow(z.anchor) === item;
+    var rows = rowsIn(item.parentNode), i = rows.indexOf(item);
     var j = -1;
     rows.forEach(function (r, k) { if (attr(r, "data-rid") === (o.before || o.after)) j = k; });
     return j >= 0 && (o.before ? j === i + 1 : j === i - 1);
@@ -480,14 +497,6 @@
       wt: attr(up(row, "rwt"), "data-g") || ""
     };
   }
-  function rowRisks(dm) {
-    var out = [];
-    if (!dm) return out;
-    if (dm.hasProcess) out.push("proc");
-    if (dm.hasKids) out.push("kids");
-    if (dm.hasBg) out.push("bg");
-    return out;
-  }
   function lifecycleEligibility(dm, canControl) {
     if (!dm) return { eligible: false, refusal: "unknown" };
     if (dm.child) return { eligible: false, refusal: "child_life" };
@@ -559,19 +568,19 @@
     var enc = encodeURIComponent(dm.rid);
     if (target.section === "arch") {
       if (dm.section === "del") {
-        return { action: "reopen-archive", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: true }, targetSection: "arch", risks: [] };
+        return { action: "reopen-archive", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: true }, targetSection: "arch" };
       }
-      return { action: "archive", rid: dm.rid, url: "/agents/" + enc + "/hide", body: {}, targetSection: "arch", risks: rowRisks(dm) };
+      return { action: "archive", rid: dm.rid, url: "/agents/" + enc + "/hide", body: {}, targetSection: "arch" };
     }
     if (target.section === "del") {
-      return { action: "delete", rid: dm.rid, url: "/agents/" + enc + "/close", body: {}, targetSection: "del", risks: rowRisks(dm) };
+      return { action: "delete", rid: dm.rid, targetSection: "del" };
     }
     if (target.section === "active") {
       var rp = restoreOp(dm, target.targetRow, target.frac, opts.activeRows);
       if (dm.section === "arch") {
-        return { action: "unarchive", rid: dm.rid, url: "/agents/" + enc + "/unhide", body: {}, targetSection: "active", risks: [], restore: rp };
+        return { action: "unarchive", rid: dm.rid, url: "/agents/" + enc + "/unhide", body: {}, targetSection: "active", restore: rp };
       }
-      return { action: "reopen-active", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: false }, targetSection: "active", risks: [], restore: rp };
+      return { action: "reopen-active", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: false }, targetSection: "active", restore: rp };
     }
     return { refusal: "unknown" };
   }
@@ -1631,7 +1640,6 @@
     activeTopRows: activeTopRows,
     rowSection: rowSection,
     rowMeta: rowMeta,
-    rowRisks: rowRisks,
     lifecycleEligibility: lifecycleEligibility,
     restoreOp: restoreOp,
     lifecycleDrop: lifecycleDrop,

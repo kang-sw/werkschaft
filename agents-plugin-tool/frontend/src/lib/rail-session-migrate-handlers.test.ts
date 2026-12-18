@@ -5,6 +5,8 @@ import { createContext, Script } from "node:vm";
 import { mount } from "./rail-session-migrate.ts";
 import type { MigrateOpenDetail } from "./rail-session-migrate.ts";
 import { PREVIEW_ROUTE } from "./rail-session-migrate-model.ts";
+import { planLabelPlacement } from "./rail-label-folders.ts";
+import type { LabelEffect, LabelSource } from "./rail-label-folders.ts";
 
 function asset(filename: string) {
   return new Script(readFileSync(new URL("../../../internal/wsdashboard/assets/" + filename, import.meta.url), "utf8"), { filename });
@@ -23,7 +25,7 @@ class Element {
   children: Element[] = [];
   hidden = false;
   open = false;
-  style = {};
+  style = { setProperty(name: string, value: string) { Object.assign(this, { [name]: value }); } };
   attrs = new Map<string, string>();
   events = new Map<string, Array<(e: unknown) => void>>();
   classes = new Set<string>();
@@ -98,7 +100,7 @@ function mk(tag: string, className = "", textContent = "") {
 type Row = "lead" | "child" | "CLI" | "retired" | "archived" | "deleted" | "remote";
 
 function harness(kind: Row = "lead") {
-  const win = mk("window");
+  const win = mk("window") as Element & { WsLabelFolders?: unknown };
   const body = mk("body");
   const root = body.add("dashboard", { "data-can-control": "1" });
   if (kind !== "remote") root.setAttribute("data-sysopen", "1");
@@ -194,7 +196,7 @@ function harness(kind: Row = "lead") {
     assert.deepEqual(layouts, []);
     api?.close();
   }
-  return { src, dest, list, menu, drag, release, checkOpen, opens, layouts, requests };
+  return { src, dest, win, ctx, list, menu, drag, release, checkOpen, opens, layouts, requests };
 }
 
 for (const mode of ["move", "clone"] as const) {
@@ -256,12 +258,54 @@ for (const admission of ["pending", "rejected"]) {
   });
 }
 
-test("a same-group reorder reaches layoutSave without opening migration", () => {
+test("a same-group reorder reaches railLabelDrop through the planner without opening migration", () => {
   const h = harness();
-  h.drag(h.list.add("rs", { "data-rid": "lead-b" }));
+  const source = h.list.children.find((row) => row.getAttribute("data-rid") === "lead-a");
+  assert.ok(source);
+  source.add("drren", { "data-label": "Lead A" });
+  const target = h.list.add("rs", { "data-rid": "lead-b" });
+  target.add("drren", { "data-label": "Lead B" });
+  const drops: Array<{ item: Element; request: LabelEffect }> = [];
+  h.ctx.railLabelDrop = (item: Element, request: LabelEffect) => drops.push({ item, request });
+  h.win.WsLabelFolders = {
+    drag(item: Element, box: Element) {
+      const rows = box.children
+        .filter((row) => row.classList.contains("rs"))
+        .map((row) => ({
+          rid: row.getAttribute("data-rid") ?? "",
+          label: row.querySelector(".drren")?.getAttribute("data-label") ?? "",
+        }));
+      const sourceLabel: LabelSource = {
+        kind: "top",
+        rid: item.getAttribute("data-rid") ?? "",
+        label: item.querySelector(".drren")?.getAttribute("data-label") ?? "",
+      };
+      return {
+        place(ref: string, after: boolean) {
+          const plan = planLabelPlacement(rows, sourceLabel, { kind: "row", rid: ref, after });
+          assert.equal(plan.allowed, true);
+          assert.equal(plan.noop, false);
+          return { transfer: plan };
+        },
+        mountRoot() {},
+        stale() { return ""; },
+        dispose() {},
+      };
+    },
+  };
+  h.drag(target);
   h.release();
   assert.deepEqual(h.opens, []);
   assert.deepEqual(h.requests, []);
-  assert.equal(h.layouts.length, 1);
-  assert.deepEqual({ ...h.layouts[0] }, { op: "move", rid: "lead-a", after: "lead-b" });
+  assert.deepEqual(h.layouts, []);
+  assert.equal(drops.length, 1);
+  const [drop] = drops;
+  assert.ok(drop);
+  assert.equal(drop.item.getAttribute("data-rid"), "lead-a");
+  assert.deepEqual({ ...drop.request.source }, { kind: "top", rid: "lead-a", label: "Lead A" });
+  assert.deepEqual({ ...drop.request.op }, { op: "move", rid: "lead-a", after: "lead-b" });
+  assert.equal(drop.request.label, "Lead A");
+  assert.equal(drop.request.label, drop.request.source.label);
+  assert.equal(drop.request.destination, "row");
+  assert.equal(drop.request.destinationPath, "");
 });

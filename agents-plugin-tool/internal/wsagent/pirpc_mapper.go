@@ -39,6 +39,12 @@ type pirpcEnvelope struct {
 	Messages  []json.RawMessage `json:"messages"`
 	WillRetry bool              `json:"willRetry"`
 	Aborted   bool              `json:"aborted"`
+	// SDK usage stamps applied before output buffering/replay. They keep
+	// identity and original observation time stable across replay.
+	WsUsageID               string `json:"wsUsageID"`
+	WsObservedAt            int64  `json:"wsObservedAt"`
+	WsOpenRouterFingerprint string `json:"wsOpenRouterFingerprint"`
+	Timestamp               int64  `json:"timestamp"`
 	// compaction events
 	Reason       string `json:"reason"`
 	ErrorMessage string `json:"errorMessage"`
@@ -90,23 +96,14 @@ type pirpcSessionStatsData struct {
 
 type pirpcMessage struct {
 	Role         string          `json:"role"`
+	ResponseID   string          `json:"responseId"`
 	Provider     string          `json:"provider"`
 	Model        string          `json:"model"`
 	Content      json.RawMessage `json:"content"`
 	Timestamp    int64           `json:"timestamp"`
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage"`
-	Usage        *struct {
-		Input       int64 `json:"input"`
-		Output      int64 `json:"output"`
-		CacheRead   int64 `json:"cacheRead"`
-		CacheWrite  int64 `json:"cacheWrite"`
-		TotalTokens int64 `json:"totalTokens"`
-		Cost        *struct {
-			Total             float64 `json:"total"`
-			TotalFromProvider bool    `json:"totalFromProvider"`
-		} `json:"cost"`
-	} `json:"usage"`
+	Usage        *pirpcUsage     `json:"usage"`
 }
 
 // A completed retry supersedes the failed attempt even when a later
@@ -140,6 +137,7 @@ type pirpcMapper struct {
 	contextWindow int64
 	model         string
 	replyBuf      strings.Builder
+	lineReplaying bool
 	turnErr       string
 	turnErrAt     int64
 	turnErrInCut  bool
@@ -153,6 +151,16 @@ type pirpcMapper struct {
 	finalStatsIDs map[string]struct{}
 	persisted     map[string]bool
 	now           func() int64
+
+	// Degeneration detection belongs to the logical Pi agent run, not one
+	// model step. The shared segment helper keeps text and thinking separate;
+	// a latched trip suppresses all later failed output until settlement and
+	// the next real agent_start resets it. degenerationTool is read by the
+	// actor after disposal/settlement, so it is atomic outside m.mu.
+	segments            degenerationSegments
+	degeneration        *degenerationTrip
+	degenerationSettled bool
+	degenerationTool    atomic.Bool
 	// sessionToken is the per-session MCP token the child was launched with
 	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
 	// an error body echoes it. Set once before the first line is mapped.
@@ -321,6 +329,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.lineReplaying = replaying
 
 	switch ev.Type {
 	case "response":
@@ -331,6 +340,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		m.replyBuf.Reset()
 		m.clearDiagnostics()
 		clear(m.abortIDs)
+		m.resetDegenerationForAgentStartLocked()
 		// A queued tool call belongs to an agent that already started.
 		// Pi turn_start alone just starts its next model step.
 		if seq == 0 || seq > m.reattachedCut.afterSeq {
@@ -346,12 +356,13 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "message_update":
 		return m.handleMessageUpdate(ev.AssistantMessageEvent, evidence)
 	case "message_end":
-		return m.handleMessageEnd(ev.Message, replaying, evidence)
+		return m.handleMessageEnd(ev, replaying, evidence)
 	case "tool_execution_start":
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
 		return m.handleToolEnd(ev, now)
 	case "turn_end":
+		m.resetDegenerationSegmentsLocked()
 		if batchEv := m.batches.finish(now, false); batchEv != nil {
 			return []Event{*batchEv}
 		}
@@ -368,14 +379,20 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 			Trigger: trigger,
 		}}}
 	case "compaction_end":
-		return m.handleCompactionEnd(ev, replies)
+		return m.handleCompactionEnd(ev, replies, replaying)
 	case "auto_retry_start":
+		if m.degeneration != nil {
+			return nil
+		}
 		return []Event{{Retry: &wslive.Retry{
 			Attempt:    ev.Attempt,
 			MaxRetries: ev.MaxAttempts,
 			Error:      ev.ErrorMessage,
 		}}}
 	case "auto_retry_end":
+		if m.degeneration != nil {
+			return nil
+		}
 		if ev.Success {
 			m.clearDiagnostics()
 		}
@@ -557,6 +574,7 @@ func (m *pirpcMapper) handleMessageStart(raw json.RawMessage) []Event {
 			return []Event{{UserTaken: text}}
 		}
 	case "assistant":
+		m.resetDegenerationSegmentsLocked()
 		m.replyBuf.Reset()
 		m.msgSeq++
 	}
@@ -596,17 +614,21 @@ func (m *pirpcMapper) noteDiagnostic(text string, at int64, evidence piAbortEvid
 }
 
 func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortEvidence) []Event {
-	var delta struct {
-		Type    string          `json:"type"`
-		Delta   string          `json:"delta"`
-		Content string          `json:"content"`
-		Reason  string          `json:"reason"`
-		Error   json.RawMessage `json:"error"`
+	// A latched trip suppresses every later stream update, including error
+	// diagnostics and thinking, before decoding its payload. The actor decides
+	// disposal/retry from the one degeneration event and its tool latch.
+	if m.degeneration != nil {
+		return nil
 	}
+	var delta pirpcMessageUpdate
 	if json.Unmarshal(raw, &delta) != nil {
 		return nil
 	}
 	pending := len(m.pendingTools)
+	text, trip := m.segments.feed(delta.Type, delta.Delta, delta.Content)
+	if trip != nil {
+		return m.tripDegenerationLocked(trip)
+	}
 	switch delta.Type {
 	case "text_delta":
 		if delta.Delta == "" {
@@ -622,11 +644,13 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 			},
 		}
 	case "text_end":
-		if m.replyBuf.Len() == 0 && delta.Content != "" {
-			m.replyBuf.WriteString(delta.Content)
+		if text != "" {
+			m.replyBuf.WriteString(text)
 		}
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
-	case "thinking_delta", "thinking_end":
+	case "thinking_delta":
+		return []Event{{ModelActivity: &pending, ModelContent: true}}
+	case "thinking_end":
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "error":
 		// Pi's reason can be just the stop category. Prefer the detailed
@@ -643,18 +667,38 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evidence piAbortEvidence) []Event {
+func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, evidence piAbortEvidence) []Event {
+	// Any message_end closes the active segment, even for a malformed or
+	// non-assistant message, matching the independent audit adapter.
+	m.resetDegenerationSegmentsLocked()
+	tripped := m.degeneration != nil
 	var msg pirpcMessage
-	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
+	if tripped {
+		var meta struct {
+			Role       string      `json:"role"`
+			ResponseID string      `json:"responseId"`
+			Provider   string      `json:"provider"`
+			Model      string      `json:"model"`
+			Timestamp  int64       `json:"timestamp"`
+			Usage      *pirpcUsage `json:"usage"`
+		}
+		if json.Unmarshal(env.Message, &meta) != nil || meta.Role != "assistant" {
+			return nil
+		}
+		msg.Role, msg.ResponseID, msg.Provider, msg.Model, msg.Timestamp, msg.Usage = meta.Role, meta.ResponseID, meta.Provider, meta.Model, meta.Timestamp, meta.Usage
+	} else if json.Unmarshal(env.Message, &msg) != nil || msg.Role != "assistant" {
 		return nil
 	}
 	var out []Event
-	text := extractPiRPCContentText(msg.Content)
-	if strings.TrimSpace(text) == "" {
-		text = m.replyBuf.String()
+	var text string
+	if !tripped {
+		text = extractPiRPCContentText(msg.Content)
+		if strings.TrimSpace(text) == "" {
+			text = m.replyBuf.String()
+		}
 	}
 	m.replyBuf.Reset()
-	if strings.TrimSpace(text) != "" {
+	if !tripped && strings.TrimSpace(text) != "" {
 		source := fmt.Sprintf("pi-rpc/%s/%d/%d", m.sessionID, m.turnSeq, m.msgSeq)
 		if replaying || !m.persisted[source] {
 			if !replaying {
@@ -669,12 +713,14 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 			)
 		}
 	}
-	if msg.successfulStep() {
-		m.clearDiagnostics()
-	}
-	m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
-	if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
-		m.deltaReason = "assistant turn ended with error"
+	if !tripped {
+		if msg.successfulStep() {
+			m.clearDiagnostics()
+		}
+		m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+		if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
+			m.deltaReason = "assistant turn ended with error"
+		}
 	}
 	if msg.Usage != nil {
 		u := msg.Usage
@@ -685,18 +731,15 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 		} else if match && m.provider != "openrouter" {
 			m.model = model
 		}
-		var at time.Time
-		if m.now != nil {
-			at = time.UnixMilli(m.now())
+		provider, deltaModel := piUsageIdentity(m.provider, m.model, msg.Provider, msg.Model)
+		wireTime := msg.Timestamp
+		if wireTime == 0 {
+			wireTime = env.Timestamp
 		}
-		td, hasTD := normalizeTokenUsageDelta(TokenUsageDelta{
-			At:         at,
-			Model:      model,
-			Input:      u.Input,
-			Output:     u.Output,
-			CacheRead:  u.CacheRead,
-			CacheWrite: u.CacheWrite,
-		})
+		at := m.piUsageAt(wireTime, env.WsObservedAt, replaying)
+		td, hasTD := normalizeTokenUsageDelta(u.tokenDelta(
+			provider, deltaModel, piUsageEventMessage,
+			piUsageStableEventID(piUsageEventMessage, provider, msg.ResponseID, env.WsUsageID), env.WsOpenRouterFingerprint, at))
 		total := u.TotalTokens
 		if total == 0 {
 			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
@@ -722,11 +765,7 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 				hit := float64(u.CacheRead) * 100 / float64(denom)
 				ctxUsage.CacheHit = &hit
 			}
-			var usd float64
-			if u.Cost != nil {
-				usd = u.Cost.Total
-			}
-			cost := m.usageCost(u.Input, u.Output, u.CacheRead, u.CacheWrite, usd, u.Cost != nil && u.Cost.TotalFromProvider)
+			cost := m.messageUsageCost(u)
 			ev := Event{Live: &wslive.Event{
 				Kind:    wslive.KindStatus,
 				Context: ctxUsage,
@@ -744,6 +783,11 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 }
 
 func (m *pirpcMapper) handleToolStart(ev pirpcEnvelope, now int64) []Event {
+	// Any start proves side effects for this logical agent run, including a
+	// late start after the trip (before teardown) and an invalid start with no
+	// call id. The latch clears only at the next real agent_start.
+	m.degenerationTool.Store(true)
+	m.resetDegenerationSegmentsLocked()
 	if ev.ToolCallID == "" {
 		return nil
 	}
@@ -773,7 +817,7 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 }
 
 func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
-	if m.turnErr != "" {
+	if m.degeneration != nil || m.turnErr != "" {
 		return nil
 	}
 	for i := len(ev.Messages) - 1; i >= 0; i-- {
@@ -787,16 +831,27 @@ func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence)
 }
 
 func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, now int64, evidence piAbortEvidence) []Event {
-	if m.turnErr == "" && m.turnAbort == "" {
-		m.turnErr = m.deltaReason
+	tripped := m.degeneration != nil
+	if tripped {
+		// True settlement ends the latched run as a failure, never as a normal
+		// abort (which could acknowledge a compaction cut). The trip stays
+		// latched until the next real agent_start resets it.
+		m.degenerationSettled = true
+		m.turnErr = degenerationAbortedError
+		m.turnAbort = ""
+		m.deltaReason = ""
+	} else {
+		if m.turnErr == "" && m.turnAbort == "" {
+			m.turnErr = m.deltaReason
+		}
+		if m.turnErr == "" && m.turnAbort != "" && piAbortAttribution(m.turnAbort, evidence.observed, evidence.replay) == "" {
+			// A failed dispatch was withdrawn before settlement.
+			m.turnErr = m.turnAbort
+		}
 	}
-	if m.turnErr == "" && m.turnAbort != "" && piAbortAttribution(m.turnAbort, evidence.observed, evidence.replay) == "" {
-		// A failed dispatch was withdrawn before settlement.
-		m.turnErr = m.turnAbort
-	}
-	aborted := m.turnErr == "" && (ev.Aborted || m.turnAbort != "")
+	aborted := !tripped && m.turnErr == "" && (ev.Aborted || m.turnAbort != "")
 	var out []Event
-	if batchEv := m.batches.finish(now, aborted); batchEv != nil {
+	if batchEv := m.batches.finish(now, aborted || tripped); batchEv != nil {
 		out = append(out, *batchEv)
 	}
 	clear(m.pendingTools)
@@ -819,11 +874,13 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 	m.clearDiagnostics()
 	out = append(out, turnEnd)
 
-	m.requestStats(replies, true)
+	if !tripped {
+		m.requestStats(replies, true)
+	}
 	return out
 }
 
-func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies) []Event {
+func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies, replaying bool) []Event {
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
 	var text string
@@ -831,13 +888,39 @@ func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies)
 		phase = wslive.CompactFailed
 		text = strings.TrimSpace(ev.ErrorMessage)
 	}
-	m.requestStats(replies, false)
-	return []Event{{Live: &wslive.Event{
+	if m.degeneration != nil {
+		// Keep the compaction boundary visible without carrying failed output.
+		text = ""
+	}
+	out := Event{Live: &wslive.Event{
 		Kind:    wslive.KindCompact,
 		Phase:   phase,
 		Trigger: trigger,
 		Text:    text,
-	}}}
+	}}
+	var result struct {
+		Usage      *pirpcUsage `json:"usage"`
+		Timestamp  int64       `json:"timestamp"`
+		ResponseID string      `json:"responseId"`
+		Provider   string      `json:"provider"`
+		Model      string      `json:"model"`
+	}
+	if len(ev.Result) > 0 && json.Unmarshal(ev.Result, &result) == nil && result.Usage != nil {
+		provider, model := piUsageIdentity(m.provider, m.model, result.Provider, result.Model)
+		wireTime := result.Timestamp
+		if wireTime <= 0 {
+			wireTime = ev.Timestamp
+		}
+		at := m.piUsageAt(wireTime, ev.WsObservedAt, replaying)
+		td, ok := normalizeTokenUsageDelta(result.Usage.tokenDelta(
+			provider, model, piUsageEventCompaction,
+			piUsageStableEventID(piUsageEventCompaction, provider, result.ResponseID, ev.WsUsageID), ev.WsOpenRouterFingerprint, at))
+		if ok {
+			out.TokenUsages = []TokenUsageDelta{td}
+		}
+	}
+	m.requestStats(replies, false)
+	return []Event{out}
 }
 
 func (m *pirpcMapper) requestStats(replies lineReplies, final bool) {
@@ -919,6 +1002,21 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 }
 
 func (m *pirpcMapper) handleExtensionUIRequest(ev pirpcEnvelope, replies lineReplies) []Event {
+	if m.degeneration != nil {
+		// Suppress post-latch notices/retries that could echo failed output;
+		// still cancel a prompt so the aborted turn does not wait on it.
+		switch ev.Method {
+		case "select", "confirm", "input", "editor":
+			if ev.ID != "" {
+				replies.send(map[string]any{
+					"type":      "extension_ui_response",
+					"id":        ev.ID,
+					"cancelled": true,
+				})
+			}
+		}
+		return nil
+	}
 	switch ev.Method {
 	case "notify":
 		var msg string

@@ -183,6 +183,8 @@
       if (!ui.open || MN || !t || !t.closest) return;
       if (ui.docking && t.closest('[data-launch], .gal-plus, .gal-dot.empty')) return;
       if (t.closest('#tkdrawer, #tkclip, #tkhandles, #tkmenu, #tkcap, #tkwin, #tkdlg, #tkpm, #tkorged, #tkqs, .ws-confirm, #harness-popover, .wsm-pop') || own(t)) return;
+      var harness = $('harness-popover');
+      if (harness && window.WsModelPicker?.owns(harness, t)) return;
       collapse();
     }, true);
     document.addEventListener('click', function (e) {

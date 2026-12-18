@@ -78,6 +78,21 @@ func (c *conv) handle(ev Event) {
 	if !quiet && len(ev.TokenUsages) > 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
+	if d := c.degeneration; d != nil && !quiet {
+		if ev.toolStarted || c.degenerationToolLatchedNow() {
+			d.toolLatched = true
+		}
+		if d.aborting() || d.phase == degenerationPhaseRestore {
+			if ev.TurnStart {
+				d.cancelled = true
+			}
+			// Usage and the holder line cursor were handled above. Suppress
+			// failed output and watchdog/compaction effects only.
+			if ev.Live != nil || ev.Fatal != nil || ev.ModelActivity != nil {
+				return
+			}
+		}
+	}
 	if ev.Alert == nil && !ev.LineEnd && !ev.ReplayDone && ev.Fatal == nil && (ev.GenuineActivity || ev.ToolBoundary) {
 		c.clearLoginFailureOnActivity(quiet)
 	}
@@ -132,6 +147,10 @@ func (c *conv) handle(ev Event) {
 		c.summaryProjection(ev, quiet)
 	case ev.Harness != nil:
 		c.harnessReported(*ev.Harness, quiet)
+	case ev.degeneration != nil && ev.Live == nil:
+		if !quiet {
+			c.handleDegenerationTrip(ev.degeneration)
+		}
 	case ev.Live != nil:
 		if ev.Live.Kind == wslive.KindCommands {
 			// The list is offered without the commands of unsupported items
@@ -156,7 +175,11 @@ func (c *conv) handle(ev Event) {
 			if !quiet && !c.replaying && len(ev.answeredSteers) != 0 {
 				c.answerDurableSteers(ev.TurnID, ev.answeredSteers)
 			}
-			c.accumulateFinalReply(ev.Live.Text)
+			// The degeneration truncation marker stays in the ring and live
+			// history but is never the turn's reply or retry success message.
+			if ev.degeneration == nil {
+				c.accumulateFinalReply(ev.Live.Text)
+			}
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
 			c.replayCompactionSeq(*ev.Live, ev.Seq)
@@ -229,6 +252,9 @@ func (c *conv) handle(ev Event) {
 		if quiet {
 			return
 		}
+		if c.degenerationTeardownActive() {
+			return
+		}
 		if c.handleACPDeadSession(ev.Fatal) {
 			return
 		}
@@ -256,6 +282,9 @@ func (c *conv) handle(ev Event) {
 			c.cancelFoldedTurn()
 		}
 		if beforeTask {
+			return
+		}
+		if !quiet && c.degenerationConsumeTurnEnd(ev) {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
@@ -310,6 +339,9 @@ func (c *conv) handle(ev Event) {
 				c.slot2aFallbackRetried = false
 			}
 		}
+		// Clear the completed retry before endTurn can admit its successor.
+		// A pending send acknowledgement belongs only to the old channel.
+		c.resetDegenerationForNewTurn()
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
 		c.endTurn(ev.TurnError, quiet)
@@ -572,7 +604,16 @@ func (c *conv) emitTokenUsages(seq uint64, deltas []TokenUsageDelta) {
 			norm.ParentID = c.rec.Parent.ReplyID
 		}
 		norm.RootReplyID = c.tokenUsageRootReplyID()
-		if seq > 0 {
+		sourceEventUsage := c.r.lifecycleOrDefault(norm.Harness).SourceEventTokenUsage
+		norm.SourceEventTokenUsage = sourceEventUsage
+		if sourceEventUsage {
+			// Source-event identity prefers the mapper's provider+responseId
+			// or SDK wsUsageID. Fall back to holder sequence; an unstamped
+			// seq-0 legacy delivery must not mint a process-local counter.
+			if norm.EventID == "" && seq > 0 {
+				norm.EventID = fmt.Sprintf("%s:%s:%d:%d", c.rec.ReplyID, c.rec.HolderID, seq, i)
+			}
+		} else if seq > 0 {
 			norm.EventID = fmt.Sprintf("%s:%s:%d:%d", c.rec.ReplyID, c.rec.HolderID, seq, i)
 		} else {
 			norm.EventID = fmt.Sprintf("%s:d:%d:%d", c.rec.ReplyID, norm.At.UnixMilli(), tokenUsageDeliveryCounter.Add(1))

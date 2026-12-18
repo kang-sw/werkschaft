@@ -1,0 +1,110 @@
+.ws-model-pop {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  z-index: var(--z-modal, 70);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 10px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  max-height: 360px;
+  overflow: visible;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 13px/1.4 var(--wb-sans);
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+}
+.ws-model-pop[data-ready] { opacity: 1; pointer-events: auto; }
+.ws-model-pop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  transform-origin: left;
+}
+/* Animate the surface independently so the measured box and text stay stable. */
+@media (prefers-reduced-motion: no-preference) {
+  .ws-model-pop[data-ready]::before { animation: ws-model-expand .13s ease-out; }
+  .ws-model-pop[data-ready] > * { animation: ws-model-enter .13s ease-out; }
+}
+@keyframes ws-model-expand { from { transform: scaleX(var(--ws-model-from)); } }
+@keyframes ws-model-enter { from { opacity: 0; } }
+.ws-model-pop .ws-model-search {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: inherit;
+}
+.ws-model-search::placeholder { color: var(--wb-muted-fg); }
+.ws-model-search:focus, [role="combobox"][aria-controls^="ws-model-list-"]:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+.ws-model-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.ws-model-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 2px 8px;
+  align-items: start;
+  padding: 7px 9px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ws-model-option:hover, .ws-model-option.is-active { background: var(--wb-muted); }
+.ws-model-option[aria-selected="true"] { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.ws-model-option.is-active { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent); }
+.ws-model-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  align-items: center;
+  min-width: 0;
+}
+.ws-model-primary { min-width: 0; font-weight: 600; }
+.ws-model-badge {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  background: var(--wb-wash);
+}
+.ws-model-check { visibility: hidden; text-align: center; color: var(--wb-primary); font-weight: 800; }
+.ws-model-option[aria-selected="true"] .ws-model-check { visibility: visible; }
+.ws-model-secondary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--wb-muted-fg);
+  font: 11.5px/1.4 var(--wb-mono);
+}
+.ws-model-option mark {
+  border-radius: 2px;
+  color: inherit;
+  background: color-mix(in srgb, var(--wb-primary) 24%, transparent);
+}
+.ws-model-empty { padding: 12px; text-align: center; color: var(--wb-muted-fg); }

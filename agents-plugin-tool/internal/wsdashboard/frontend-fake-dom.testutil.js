@@ -37,8 +37,13 @@ function createFakeDOM() {
   }
 
   function matchesSimple(el, sel) {
-    const s = sel.trim();
+    let s = sel.trim();
     if (!s) return false;
+    if (s.endsWith(":disabled")) {
+      if (!el.disabled) return false;
+      s = s.slice(0, -":disabled".length).trim();
+    }
+    if (!s) return true;
     let rest = s;
     const tagM = rest.match(/^[a-zA-Z0-9_-]+/);
     if (tagM) {
@@ -86,6 +91,7 @@ function createFakeDOM() {
     constructor(tag, doc) {
       this.tagName = String(tag || "div").toUpperCase();
       this.nodeType = 1;
+      this.tag = String(tag || "div").toLowerCase();
       this.ownerDocument = doc;
       this.parentNode = null;
       this.childNodes = [];
@@ -123,6 +129,13 @@ function createFakeDOM() {
         get(target, prop) { return target[prop]; }
       });
     }
+    get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+    get firstChild() { return this.childNodes[0] || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const arr = this.parentNode.childNodes;
+      return arr[arr.indexOf(this) + 1] || null;
+    }
     get className() { return this._className; }
     set className(v) { this.classList._load(v); }
     get children() { return this.childNodes.filter(n => n && n.nodeType === 1); }
@@ -156,7 +169,19 @@ function createFakeDOM() {
       }
     }
     getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; }
-    removeAttribute(name) { delete this.attributes[name]; }
+    removeAttribute(name) {
+      delete this.attributes[name];
+      if (name.startsWith("data-")) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        delete this.dataset[camel];
+      }
+    }
+    toggleAttribute(name, force) {
+      const next = force === undefined ? !this.hasAttribute(name) : !!force;
+      if (next) this.setAttribute(name, ""); else this.removeAttribute(name);
+      return next;
+    }
+    hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name); }
     append(...items) {
       for (const item of items) {
         if (item == null) continue;
@@ -170,6 +195,18 @@ function createFakeDOM() {
       }
     }
     appendChild(item) { this.append(item); return item; }
+    insertBefore(item, ref) {
+      if (!item) return item;
+      if (item.parentNode) item.remove();
+      item.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx < 0) this.childNodes.push(item); else this.childNodes.splice(idx, 0, item);
+      return item;
+    }
+    removeChild(item) {
+      if (item && item.parentNode === this) item.remove();
+      return item;
+    }
     prepend(...items) {
       const normalized = [];
       for (const item of items) {
@@ -205,8 +242,14 @@ function createFakeDOM() {
       if (!this.parentNode) return;
       const idx = this.parentNode.childNodes.indexOf(this);
       if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+      const oldParent = this.parentNode;
       this.parentNode = null;
+      if (this.ownerDocument && this.ownerDocument.activeElement && this.contains(this.ownerDocument.activeElement)) {
+        this.ownerDocument.activeElement = null;
+      }
     }
+    matches(sel) { return matchesSelector(this, sel); }
+    getClientRects() { return [this.getBoundingClientRect()]; }
     contains(other) {
       let cur = other;
       while (cur) {
@@ -238,12 +281,16 @@ function createFakeDOM() {
     focus() {
       this.focused = true;
       this.ownerDocument.activeElement = this;
+      if (!this._suppressFocus) this.dispatchEvent({ type: "focus", bubbles: false });
     }
     select() {}
     scrollIntoView() { this.scrolledIntoView = true; }
     getBoundingClientRect() { return this._rect; }
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
+    removeEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      this.listeners[type] = (this.listeners[type] || []).filter(e => !(e.fn === fn && e.capture === capture));
+    }
     dispatchEvent(ev) {
       const event = Object.assign({
         target: this,
@@ -270,22 +317,42 @@ function createFakeDOM() {
     body: null,
     createElement(tag) { return new FakeElement(tag, doc); },
     createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
-    addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) { docListeners[type] = (docListeners[type] || []).filter(f => f !== fn); },
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const signal = options && typeof options === "object" ? options.signal : null;
+      if (signal && signal.aborted) return;
+      const entry = { fn, capture };
+      (docListeners[type] ||= []).push(entry);
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, capture));
+    },
+    removeEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      docListeners[type] = (docListeners[type] || []).filter(e => !(e.fn === fn && e.capture === capture));
+    },
     dispatchEvent(ev) {
       const event = Object.assign({
-        preventDefault() {},
-        stopPropagation() {},
-        stopImmediatePropagation() {}
+        target: doc,
+        currentTarget: doc,
+        bubbles: true,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this._stopped = true; },
+        stopImmediatePropagation() { this._stopped = true; this._stopImmediate = true; }
       }, ev);
-      for (const fn of (docListeners[event.type] || []).slice()) fn(event);
+      for (const entry of (docListeners[event.type] || []).slice()) {
+        const fn = entry.fn || entry;
+        fn.call(doc, event);
+        if (event._stopImmediate) break;
+      }
+      return !event.defaultPrevented;
     }
   };
+  doc.defaultView = null;
   doc.documentElement = new FakeElement("html", doc);
   doc.documentElement.lang = "en";
   doc.body = new FakeElement("body", doc);
   doc.documentElement.append(doc.body);
-  return { doc, FakeElement };
+  return { doc, FakeElement, win: doc.defaultView };
 }
 
 // Loads the Pi account modules into a vm context with fake window/document/fetch/EventSource/timers.

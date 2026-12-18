@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -59,6 +60,7 @@ type miniEntry struct {
 	saved       wsmeta.MiniAssistantRecord
 	recoveryErr error
 	closing     int
+	railClosing bool
 }
 
 // MiniManager owns type 2 mini metadata in memory, seeded once at startup.
@@ -392,7 +394,7 @@ func (m *MiniManager) SetHarness(ctx context.Context, leadReplyID, harness, prov
 		return MiniState{}, err
 	}
 	next := e.rec
-	next.ExplicitHarness = strings.TrimSpace(harness)
+	next.ExplicitHarness = wsconfig.DirectTierHarness(strings.TrimSpace(harness))
 	next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = provider, model, effort
 	if next.ExplicitHarness == "" {
 		next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = "", "", ""
@@ -450,6 +452,12 @@ func (m *MiniManager) beginOwnerClose(ctx context.Context, leadReplyID string) (
 }
 
 func (m *MiniManager) closeForLeadLocked(ctx context.Context, e *miniEntry, leadReplyID string) error {
+	// A rail close already owns the mini teardown while holding resumeMu and
+	// later takes e.mu in finish. Refuse legacy teardown here, under e.mu,
+	// before it can wait on resumeMu and invert the lock order.
+	if e.railClosing {
+		return errMiniRailCloseInProgress
+	}
 	if _, err := m.lead(leadReplyID, true); err != nil {
 		return err
 	}

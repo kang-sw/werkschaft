@@ -92,7 +92,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 		}
 	}
 	if !deps.SkipPreflightGuard {
-		matched, notice, err := checkRemoteGuard(s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, deps.Guard)
+		matched, notice, err := checkRemoteGuard(s.RemoteRoot, s.GuardProcesses, s.GuardProcessGlobs, s.GuardOverrideFile, deps.Guard)
 		sendNotice(notice)
 		if err != nil {
 			remoteError(c, "guard", err)
@@ -227,7 +227,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 	}
 	watchGuard := deps.Guard
 	watchGuard.SelfPIDs = tree.selfPIDs
-	guardCh, stopGuard := startRemoteGuardWatcher(ctx, s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, watchGuard, sendNotice)
+	guardCh, stopGuard := startRemoteGuardWatcher(ctx, s.RemoteRoot, s.GuardProcesses, s.GuardProcessGlobs, s.GuardOverrideFile, watchGuard, sendNotice)
 	var waitErr error
 	ended := false
 	if err == nil {

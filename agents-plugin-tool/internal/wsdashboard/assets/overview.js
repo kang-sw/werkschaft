@@ -757,6 +757,7 @@
     if (!state) hint();
   }
   function commitLand(key, done, options, liveKeep) {
+    liveKeep = liveKeep?.deref();
     var live = findBoardNode(key);
     if (live && live.isConnected && !live.hasAttribute("data-state-filtered")) {
       var anc = window.WsBoardAnchor;
@@ -789,7 +790,7 @@
     var resolved = target ? resolveTarget(target) : null;
     var selKey = resolved && !resolved.hasAttribute("data-state-filtered") ? keyOf(resolved) : null;
     var samePreview = !!(selKey && preview && preview.node && matchesKey(preview.node, selKey));
-    var liveKeep = samePreview ? preview.node : null;
+    var liveKeep = samePreview ? new WeakRef(preview.node) : null;
     unbindPreviewCancel();
     teardownPreview(samePreview ? { skipReconcile: true, keepLiveAttr: true } : undefined);
     unmountOverlay();
@@ -805,8 +806,11 @@
       return;
     }
     if (window.wbPill && window.wbPill.apply) {
-      var land = function () { if (window.wbPill.apply(land)) commitLand(selKey, done, options, liveKeep); };
-      if (!window.wbPill.apply(land)) return;
+      // A newer destination still owes this preview its cleanup and caller
+      // completion. A cancelled landing never moves the viewport or focus.
+      var intent = { topic: selKey.topic, cancel: function () { commitLand(null, done, { keep: true }, liveKeep); } };
+      var land = function () { if (window.wbPill.apply(land, intent)) commitLand(selKey, done, options, liveKeep); };
+      if (!window.wbPill.apply(land, intent)) return;
     }
     commitLand(selKey, done, options, liveKeep);
   }

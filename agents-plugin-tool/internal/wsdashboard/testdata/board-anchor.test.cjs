@@ -43,7 +43,7 @@ const shipped = anchorSrc + '\n' +
   vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged', 'boardUserCloses']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
     'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
-    'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed']) +
+    'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
   funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
@@ -363,6 +363,27 @@ test('staging: other card admitted, current card staged, leaving applies the new
   w.c.anchorSelect(w.node('t:C'), { still: true });
   assert.equal(w.cur(), 't:C'); assert.equal(w.node('t:B').attrs['data-th'], 'b3', 'newest revision applied on leaving');
   assert.equal(w.g.window.wbPill.pending, 0); assert.equal(Object.keys(w.c.boardPending).length, 0);
+});
+
+test('selection release flushes a held topic after its frame loses ownership', () => {
+  const w = world([T('A'), T('B')]);
+  w.c.boardJsonActive = false;
+  const held = w.node('t:A');
+  w.g.window.WsBoardSelection = { activeIn: root => root === held || (root.contains && root.contains(held)) };
+  w.update({ A: 'a2', B: 'b2' });
+  assert.equal(w.node('t:A').attrs['data-th'], 'r1', 'selected topic stays staged');
+  assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'safe sibling applies live');
+  assert.equal(w.c.boardPending.A, 'selection');
+  w.c.boardSelectionReleased(w.node('t:B'));
+  assert.equal(w.c.boardReleaseFrame, 0, 'releasing an unrelated frame keeps the selection hold');
+  assert.equal(w.node('t:A').attrs['data-th'], 'r1');
+  w.g.window.WsBoardSelection = { activeIn: () => false };
+  w.c.boardSelectionReleased(held);
+  assert.ok(w.c.boardReleaseFrame, 'release schedules the deferred flush');
+  while (w.g.raf.length) w.g.raf.shift()();
+  assert.equal(w.node('t:A').attrs['data-th'], 'a2', 'deferred newest revision lands after release');
+  assert.equal(w.c.boardReleaseFrame, 0);
+  assert.equal(Object.keys(w.c.boardPending).length, 0);
 });
 
 test('home: apply then select the first eligible topic; skips filtered and docked, keeps the card when none', () => {

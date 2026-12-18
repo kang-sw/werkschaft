@@ -37,75 +37,147 @@
     return m ? m[1] : name;
   }
   function leadErr(status, text) { return text || (status ? "HTTP " + status : wsT("js.post.unreachable")); }
-  // Shared by the child header, tree, and HUD. Keep a pending/closed set so
-  // repeated clicks cannot send two close requests while a stream catches up.
-  var subagentClosing = Object.create(null), subagentDialog = null;
-  function markChildCloseButton(el) {
-    var closed = wsT("js.subagent.closed");
-    el.disabled = true;
-    el.title = closed;
-    el.setAttribute("aria-label", closed);
+  // Keep pending and recently closed IDs across keyed replacements. Bound
+  // suppression in long-lived shells and forget a successful reopen.
+  var subagentClosing = Object.create(null), recentRailClosed = new Map();
+  var preCloseRows = new WeakSet();
+  function clearRailClosed(id) {
+    recentRailClosed.delete(id);
+    if (subagentClosing[id] === "closed") delete subagentClosing[id];
+  }
+  // A changed region can reuse the target row when a different session
+  // changes. Neither that row nor a local redraw proves a reopen.
+  function reconcileRailClosed(rows, coldHash) {
+    if (!recentRailClosed.size) return;
+    var reopened = new Set();
+    rows.forEach(function (row) {
+      var id = row.getAttribute("data-rid");
+      if (!recentRailClosed.has(id) || (coldHash && recentRailClosed.get(id) === coldHash) || preCloseRows.has(row)) return;
+      var section = WsRail.rowSection(row);
+      if (section === "active" || section === "arch") {
+        clearRailClosed(id);
+        reopened.add(id);
+      }
+    });
+    if (!reopened.size) return;
+    document.querySelectorAll("[data-subagent-closed], [data-child-close]").forEach(function (el) {
+      if (!reopened.has(el.getAttribute("data-reply-id"))) return;
+      el.removeAttribute("data-subagent-closed");
+      if (el.hasAttribute("data-child-close")) markChildCloseButton(el, true);
+    });
+    document.dispatchEvent(new CustomEvent("ws:subagent-reopened"));
+  }
+  if (typeof document !== "undefined") document.addEventListener("ws:rail-close-rows", function (e) {
+    reconcileRailClosed(e.detail.rows, e.detail.coldHash);
+  });
+  function markChildCloseButton(el, reopened) {
+    var label = wsT(reopened ? "js.subagent.close" : "js.subagent.closed");
+    el.disabled = !reopened;
+    el.title = label;
+    el.setAttribute("aria-label", label);
     var lbl = el.querySelector && el.querySelector(".tph-close-lbl");
-    if (lbl) lbl.textContent = closed;
-    else el.textContent = closed;
+    if (lbl) lbl.textContent = label;
+    else el.textContent = label;
   }
-  function subagentCloseSend(replyId, trigger, onDone) {
-    if (trigger) trigger.disabled = true;
-    fetch("/agents/" + encodeURIComponent(replyId) + "/close", {
-      method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json" }, body: "{}"
-    }).then(function (r) {
-      return r.text().then(function (body) {
-        if (r.status !== 200) throw new Error(leadErr(r.status, body.trim()));
-        document.querySelectorAll("[data-reply-id]").forEach(function (el) {
-          if (el.getAttribute("data-reply-id") === replyId) {
-            el.setAttribute("data-subagent-closed", "1");
-            if (el.hasAttribute("data-child-close")) markChildCloseButton(el);
-          }
-        });
-        subagentClosing[replyId] = "closed";
-        document.dispatchEvent(new CustomEvent("ws:subagent-closed", { detail: { replyId: replyId } }));
-      });
-    }).catch(function (err) {
-      delete subagentClosing[replyId];
-      if (trigger && trigger.isConnected) trigger.disabled = false;
-      toast(wsT("js.subagent.close.error", err.message || wsT("js.post.unreachable")));
-    }).then(onDone);
+  function markRailClosed(ids) {
+    var closed = new Set(ids);
+    var rail = framed ? shParentDoc().getElementById("r-rail") : region("rail");
+    var hash = rail && rail.getAttribute("data-h");
+    if (rail) rail.querySelectorAll(".rs[data-rid]").forEach(function (row) {
+      if (closed.has(row.getAttribute("data-rid"))) preCloseRows.add(row);
+    });
+    document.querySelectorAll("[data-reply-id]").forEach(function (el) {
+      if (!closed.has(el.getAttribute("data-reply-id"))) return;
+      el.setAttribute("data-subagent-closed", "1");
+      if (el.hasAttribute("data-child-close")) markChildCloseButton(el);
+    });
+    closed.forEach(function (id) {
+      if (recentRailClosed.size >= 1024) clearRailClosed(recentRailClosed.keys().next().value);
+      recentRailClosed.set(id, hash);
+      subagentClosing[id] = "closed";
+      document.dispatchEvent(new CustomEvent("ws:subagent-closed", { detail: { replyId: id } }));
+    });
   }
-  function subagentCloseDirect(replyId, trigger) {
-    if (!root.hasAttribute("data-can-control") || !replyId || subagentClosing[replyId]) return;
-    subagentClosing[replyId] = true;
-    subagentCloseSend(replyId, trigger, function () {});
+  function railCloseRow(id) {
+    var r = region("rail");
+    return r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
   }
-  function subagentClose(replyId, label, state, trigger) {
-    if (!root.hasAttribute("data-can-control") || !replyId || subagentClosing[replyId]) return;
-    subagentClosing[replyId] = true;
-    function restore() { if (trigger && trigger.isConnected && trigger.focus) trigger.focus(); }
-    function cancel() { delete subagentClosing[replyId]; restore(); }
-    function send() { subagentCloseSend(replyId, trigger, restore); }
-    if (state === "idle" || state === "done" || state === "failed") { send(); return; }
-    if (subagentDialog && subagentDialog.open) { cancel(); return; }
-    var dl = mk("dialog", "rdeldlg"), title = dl.appendChild(mk("h2", "rdhd"));
-    subagentDialog = dl;
-    title.id = rpId();
-    title.textContent = wsT("js.subagent.close.title", label || replyId);
-    dl.setAttribute("aria-labelledby", title.id);
-    var phase = state === "replying" ? "thinking" : state;
-    var phaseKey = { thinking: "js.hud.state.thinking", tool: "js.hud.state.tool", holding: "js.hud.state.holding", permission: "js.hud.state.permission" }[phase] || "js.hud.state.thinking";
-    dl.appendChild(mk("div", "rdpath", wsT("js.subagent.close.state", wsT(phaseKey))));
-    dl.appendChild(mk("p", "", wsT("js.subagent.close.explain")));
-    var row = dl.appendChild(mk("div", "rdrow"));
-    var no = row.appendChild(rpBtn("pbtn", wsT("js.rail.cancel")));
-    var yes = row.appendChild(rpBtn("pbtn danger", wsT("js.subagent.close")));
-    function end(confirmed) {
-      dl.close(); dl.remove(); subagentDialog = null;
-      if (confirmed) send(); else cancel();
+  function railCloseRefind(id, opener) {
+    var key = CSS.escape(id);
+    var named = opener?.id && document.getElementById(opener.id);
+    if (named) return named;
+    if (opener?.matches('[data-ov-action="delete"]')) {
+      var pop = document.querySelector(".d-ov-agent-pop");
+      if (pop?.querySelector('[data-ov-action="open"]')?.getAttribute("href") === "/s/" + encodeURIComponent(id)) {
+        return pop.querySelector('[data-ov-action="delete"]');
+      }
     }
-    no.addEventListener("click", function () { end(false); });
-    yes.addEventListener("click", function () { end(true); });
-    dl.addEventListener("cancel", function (e) { e.preventDefault(); end(false); });
-    dl.addEventListener("click", function (e) { if (e.target === dl) end(false); });
-    document.body.appendChild(dl); dl.showModal(); no.focus();
+    var child = ["[data-child-close]", ".aclose", ".hud-close"].find(function (sel) { return opener?.matches(sel); });
+    if (child) return document.querySelector(child + '[data-reply-id="' + key + '"]') || document.getElementById("sbadge");
+    var trash = opener?.matches(".d-rarchive-trash");
+    var row = trash ? document.querySelector('.rfpop:not([hidden]) .rs[data-rid="' + key + '"]') : railCloseRow(id);
+    if (!row) return trash && rp.kind === "fold" ? railPopBtn() : railBtn;
+    var sel = trash ? ".d-rarchive-trash" : opener?.matches(".rc-rail-more") ? ".rc-rail-more" : ".rl";
+    var button = row.querySelector(sel) || row.querySelector(".rl");
+    if (button?.closest(".d-rhover")) {
+      // The pointer has left the row for the dialog. Reveal its controls
+      // until :focus-within can take over from the temporary focus mark.
+      root.removeAttribute("data-rail-ptr");
+      row.classList.add("d-rfocus");
+      try { button.focus({ preventScroll: true }); }
+      finally { row.classList.remove("d-rfocus"); }
+    }
+    return button;
+  }
+  function refreshRailCloseView() {
+    leadEpoch++;
+    leadFetch();
+    connect();
+  }
+  // The shell owns the rail stream and the active frame owns the session.
+  // Ask each to reconcile its own current state, including on unknown outcome.
+  if (typeof document !== "undefined") document.addEventListener("ws:rail-close-refresh", refreshRailCloseView);
+  function refreshRailClose() {
+    refreshRailCloseView();
+    var other = framed ? shParentDoc() : shell && shOn && shOn.el.contentDocument;
+    if (other && other !== document) other.dispatchEvent(new CustomEvent("ws:rail-close-refresh"));
+  }
+  function railCloseToast(lines, ok) {
+    window.WsToast.show(lines.join("\n"), { kind: ok ? "info" : "warn" });
+  }
+  async function requestRailClose(id, opener, eligible) {
+    if (!id || !root.hasAttribute("data-can-control") || subagentClosing[id] || leadActions.has(id)) return;
+    if (!window.WsRailClose) { railCloseToast([wsT("js.rail.close.unavailable")], false); return; }
+    var current = sessionCurrent();
+    subagentClosing[id] = true;
+    leadActions.add(id);
+    try {
+      await window.WsRailClose.request(id, opener, {
+        guard: function (target) {
+          if (target === id && current() && root.hasAttribute("data-can-control") &&
+              subagentClosing[id] === true && !lifeBusy[id] && archBusy !== id && stopBusy !== id &&
+              (rid !== id || !lead.st || (!leadGone(lead.st) && lead.st.can_control)) &&
+              (!eligible || eligible(id))) return true;
+          railCloseToast([wsT("js.rail.close.unavailable")], false);
+          return false;
+        },
+        markClosed: markRailClosed,
+        refresh: refreshRailClose,
+        refind: function (target) { return railCloseRefind(target, opener); },
+        t: wsT, toast: railCloseToast
+      });
+    } finally {
+      if (subagentClosing[id] === true) delete subagentClosing[id];
+      leadActions.delete(id);
+      if (rid === id && lead.st) composerSync(lead.st);
+      if (rp.P && rp.kind === "sess" && rp.P.rid === id) rp.P.draw();
+      if (rp.P && rp.kind === "row" && rp.ws === id && rp.P.sess) rp.P.sess.fetch();
+    }
+  }
+  // Preserve the overview and HUD callback. Labels and state for confirmation
+  // come from the preview, even when a child looks idle in the current DOM.
+  function subagentClose(replyId, label, state, trigger) {
+    return requestRailClose(replyId, trigger);
   }
   if (typeof document !== "undefined") document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest && e.target.closest("[data-child-close]");
@@ -475,12 +547,17 @@
   function leadModels(harness, provider, spawn) {
     return leadModelEntries(harness, provider, spawn).map(function (m) { return spawn ? leadModelKey(String(m.id), m.provider) : String(m.id); });
   }
-  function leadModelLabels(harness, provider, spawn) {
-    var labels = Object.create(null);
-    leadModelEntries(harness, provider, spawn).forEach(function (m) {
-      labels[spawn ? leadModelKey(String(m.id), m.provider) : String(m.id)] = (m.display_name || String(m.id)) + (spawn && m.provider && m.provider !== "openrouter" ? " · " + (m.provider === "openai" ? "OpenAI" : m.provider) : "");
+  // Spawn fields encode the endpoint in their value. The session menu
+  // already scopes its catalog to the active provider and submits bare IDs.
+  function leadModelChoices(harness, provider, spawn) {
+    return leadModelEntries(harness, provider, spawn).map(function (m) {
+      var id = String(m.id);
+      return {
+        harness: harness, provider: m.provider || (harness === "werk" ? "openrouter" : undefined),
+        id: id, label: m.display_name, value: spawn ? leadModelKey(id, m.provider) : id,
+        thinking: m.thinking, available: m.available, isDefault: m.is_default
+      };
     });
-    return labels;
   }
   function leadEfforts(harness, model, provider) {
     var h = supHarness(harness);
@@ -494,37 +571,48 @@
   // leadOptions lists "default" and list in sel with cur picked (added when
   // the list lacks it). An unchanged list is left alone, so a redraw never
   // closes an open select.
-  function leadOptions(sel, list, cur, labels) {
+  function leadOptions(sel, list, cur) {
     var all = list.slice();
     if (cur && all.indexOf(cur) < 0) all.push(cur);
-    var sig = JSON.stringify(all.map(function (v) { return [v, labels && labels[v]]; }));
+    var sig = JSON.stringify(all);
     if (sel.wsSig !== sig) {
       sel.wsSig = sig;
       sel.textContent = "";
       sel.appendChild(mk("option", null, wsT("js.sup.default"))).value = "";
-      all.forEach(function (v) { sel.appendChild(mk("option", null, labels && labels[v] || v)).value = v; });
+      all.forEach(function (v) { sel.appendChild(mk("option", null, v)).value = v; });
     }
     if (sel.value !== (cur || "")) sel.value = cur || "";
   }
-  // leadRows builds, under box, the three option rows the spawn popover and
-  // the session menu share (model, permission mode, effort; label left,
-  // control right); changed(select) runs on a pick. With adv (the advanced
-  // disclosure) inline(false) moves the native mode row there; own(mode,
-  // note) shows the mode a permission level decides, the row then fixed,
-  // and free() is the user's own native pick either way. With keep (the
-  // spawn popover) a model or effort the form holds stays a real, enabled
-  // option on an available harness even when the catalog lists none, so
-  // the shown value is the one sent.
+  // Hire and the session menu share a model button and native mode and
+  // effort selects. changed(control) runs on a pick. With adv, inline(false)
+  // moves the mode row into the disclosure. own(mode, note) fixes the mode
+  // while free() remembers the user's own pick. Hire (keep) can submit a
+  // held value even when the catalog lists no models or efforts.
   function leadRows(box, changed, adv, keep) {
     var R = {}, own = "", ownNote = "", free = "", extra = "", inline = true, busyNow = false, cur = { harness: "", active: "", modes: [] };
-    function row(label, cls) {
-      var r = box.appendChild(mk("div", "sprc")), l = r.appendChild(mk("label", null, label)), s = r.appendChild(mk("select", "spsm" + (cls ? " " + cls : "")));
+    function row(label, control) {
+      var r = box.appendChild(mk("div", "sprc")), l = r.appendChild(mk("label", null, label));
+      var s = r.appendChild(control || mk("select", "spsm"));
       s.id = rpId();
       l.htmlFor = s.id;
       s.addEventListener("change", function () { changed(s); });
       return { row: r, sel: s };
     }
-    var m = row(wsT("js.sup.model"), "mono");
+    var choices = [];
+    var m = row(wsT("js.sup.model"), window.WsModelPicker ? rpBtn("spsm mono") : mk("select", "spsm mono"));
+    m.sel.value = "";
+    m.sel.disabled = true;
+    R.picker = window.WsModelPicker?.attach(m.sel, {
+      label: wsT("js.sup.model"), tr: wsT,
+      choices: function () { return choices; },
+      onPick: function (value) {
+        if (value !== cur.model) m.sel.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      onOpen: function (popup) {
+        if (!keep) lmenuLayerSet({ el: popup, anchor: m.sel, close: R.picker.close });
+      },
+      onClose: function (popup) { if (!keep) lmenuLayerDrop(popup); }
+    });
     var modelNote = keep && box.appendChild(mk("p", "spdesc"));
     if (modelNote) {
       modelNote.id = rpId();
@@ -568,10 +656,17 @@
     };
     // set shows harness's choices with v's model, effort, and mode picked.
     R.set = function (harness, v) {
-      var h = supHarness(harness), models = leadModels(harness, v.provider, keep), efforts = leadEfforts(harness, v.model, v.provider), modes = leadModes(harness);
+      var h = supHarness(harness), models = leadModelChoices(harness, v.provider, keep), efforts = leadEfforts(harness, v.model, v.provider), modes = leadModes(harness);
       own = ownNote = extra = "";
       cur.modes = modes;
-      leadOptions(m.sel, models, v.model, leadModelLabels(harness, v.provider, keep));
+      cur.model = v.model || "";
+      if (!R.picker) leadOptions(m.sel, models.map(function (item) { return item.value; }), cur.model);
+      else if (m.sel.value !== cur.model) m.sel.value = cur.model;
+      choices = [{ harness: harness, id: "", isDefault: true }].concat(models);
+      if (cur.model && !models.some(function (item) { return item.value === cur.model; })) {
+        var held = keep ? leadModelPick(cur.model) : { model: cur.model, provider: v.provider };
+        choices.push({ harness: harness, id: held.model, provider: held.provider, value: cur.model });
+      }
       if (modelNote) {
         var notice = h && h.model_notice || "";
         if (modelNote.textContent !== notice) modelNote.textContent = notice;
@@ -590,11 +685,16 @@
       R.disable = function (busy) {
         var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
         busyNow = !!busy;
-        m.sel.disabled = busy || unavailable || (!models.length && !(keep && v.model));
+        var disabled = busyNow || unavailable || (!models.length && !(keep && cur.model));
+        if (m.sel.disabled !== disabled) {
+          m.sel.disabled = disabled;
+          R.picker?.refresh();
+        }
         e.sel.disabled = busy || unavailable || (!efforts.length && !v.effort);
         p.sel.disabled = busy || unavailable || !modes.length || !!own;
       };
       R.disable(false);
+      R.picker?.refresh();
       R.notes(harness, v.active);
     };
     // notes writes the lines under the mode and the effort; active is the

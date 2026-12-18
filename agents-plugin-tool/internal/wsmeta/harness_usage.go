@@ -38,16 +38,20 @@ type HarnessTokenUsageKey struct {
 // for one (BucketStart, Harness, AccountKey, Model) 1-hour UTC bucket.
 // InputTokens is always normalized raw non-cached input tokens.
 type HarnessTokenUsageBucket struct {
-	BucketStart      int64
-	Harness          string
-	AccountKey       string
-	Model            string
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	Turns            int64
-	UpdatedAt        int64
+	Attribution CostAttribution
+	BucketStart int64
+	Harness     string
+	AccountKey  string
+	Model       string
+	// OpenRouterFingerprint is populated only on OpenRouterUsage snapshot rows:
+	// canonical lowercase SHA-256 hex or empty when unattributed.
+	OpenRouterFingerprint string `json:"-"`
+	InputTokens           int64
+	OutputTokens          int64
+	CacheReadTokens       int64
+	CacheWriteTokens      int64
+	Turns                 int64
+	UpdatedAt             int64
 }
 
 // Key returns the bucket's map key.
@@ -153,11 +157,26 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 	}
 	cleanDaily := sanitizeHarnessTokenUsageDaily(daily, dailyPruneBeforeMs)
 	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
-	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
+	cleanCost := sanitizeHarnessCostEvents(f.CostEvents, dailyPruneBeforeMs)
+	// Cost detail follows session turns. The legacy bucket-only writer can
+	// prune hours independently while callers still need per-turn attribution.
+	detailCutoff := f.SessionPruneBeforeMs
+	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && len(cleanCost) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 && f.WerkPruneBeforeMs <= 0 {
+		settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, nil)
 		return nil
 	}
-	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
-		if len(clean) > 0 {
+	var acceptedIDs []string
+	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		acceptedIDs = nil
+		costAccepted, derivedBuckets, derivedDaily, derivedTurns, werkAdmitted, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0, f.WerkPruneBeforeMs)
+		if err != nil {
+			return err
+		}
+		acceptedIDs = costAccepted
+		if len(clean) > 0 || len(derivedBuckets) > 0 {
+			allBuckets := make([]HarnessTokenUsageBucket, 0, len(clean)+len(derivedBuckets))
+			allBuckets = append(allBuckets, clean...)
+			allBuckets = append(allBuckets, derivedBuckets...)
 			stmt, err := tx.PrepareContext(driverCtx(ctx), `
 				INSERT INTO harness_token_usage_buckets (
 					bucket_start, harness, account_key, model,
@@ -175,7 +194,7 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 				return err
 			}
 			defer stmt.Close()
-			for _, b := range clean {
+			for _, b := range allBuckets {
 				if _, err := stmt.ExecContext(driverCtx(ctx),
 					b.BucketStart, b.Harness, b.AccountKey, b.Model,
 					b.InputTokens, b.OutputTokens, b.CacheReadTokens, b.CacheWriteTokens, b.Turns, b.UpdatedAt,
@@ -189,7 +208,10 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 				return err
 			}
 		}
-		if err := addHarnessTokenUsageDaily(ctx, tx, cleanDaily); err != nil {
+		allDaily := make([]HarnessTokenUsageDaily, 0, len(cleanDaily)+len(derivedDaily))
+		allDaily = append(allDaily, cleanDaily...)
+		allDaily = append(allDaily, derivedDaily...)
+		if err := addHarnessTokenUsageDaily(ctx, tx, allDaily); err != nil {
 			return err
 		}
 		if err := upsertUsageProjectWorkspaces(ctx, tx, cleanWorkspaces); err != nil {
@@ -199,12 +221,31 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_token_usage_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_seen WHERE ts_ms < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
+			if werkAdmitted {
+				if err := pruneWerkModelUsageDailyTx(ctx, tx, dailyPruneBeforeMs); err != nil {
+					return err
+				}
+			}
 			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err
 			}
 		}
-		return addSessionTokenUsageTurns(ctx, tx, turns, f.SessionPruneBeforeMs)
+		allTurns := make([]SessionTokenUsageTurn, 0, len(turns)+len(derivedTurns))
+		allTurns = append(allTurns, turns...)
+		allTurns = append(allTurns, derivedTurns...)
+		return addSessionTokenUsageTurns(ctx, tx, allTurns, f.SessionPruneBeforeMs)
 	})
+	if err != nil {
+		return err
+	}
+	settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, acceptedIDs)
+	return nil
 }
 
 // LoadHarnessTokenUsage reads stored 1-hour buckets at or after sinceMs.
@@ -214,31 +255,53 @@ func (s *Store) LoadHarnessTokenUsage(ctx context.Context, sinceMs int64) ([]Har
 	}
 	var out []HarnessTokenUsageBucket
 	err := s.read(ctx, func(q querier) error {
-		rows, err := q.QueryContext(driverCtx(ctx), `
+		var err error
+		out, err = loadHarnessTokenUsageBuckets(ctx, q, sinceMs)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func loadHarnessTokenUsageBuckets(ctx context.Context, q querier, sinceMs int64) ([]HarnessTokenUsageBucket, error) {
+	rows, err := q.QueryContext(driverCtx(ctx), `
 			SELECT bucket_start, harness, account_key, model,
 			       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
 			FROM harness_token_usage_buckets
 			WHERE bucket_start >= ?
 			ORDER BY bucket_start ASC, harness ASC, account_key ASC, model ASC
 		`, sinceMs)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var b HarnessTokenUsageBucket
-			if err := rows.Scan(
-				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
-				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
-			); err != nil {
-				return err
-			}
-			out = append(out, b)
-		}
-		return rows.Err()
-	})
 	if err != nil {
 		return nil, err
+	}
+	var out []HarnessTokenUsageBucket
+	for rows.Next() {
+		var b HarnessTokenUsageBucket
+		if err := rows.Scan(
+			&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
+			&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
+		); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	attrs, err := loadHarnessBucketCostAttribution(ctx, q, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Attribution = attrs[out[i].Key()]
 	}
 	return out, nil
 }

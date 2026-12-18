@@ -369,6 +369,8 @@
       switchedNow: "js.usage.switched_now", switchFailed: "js.usage.switch_failed", cancel: "js.usage.cancel",
       singleAccount: "js.usage.single_account", codexOpenai: "js.usage.codex_openai",
       werkOpenai: "js.usage.werk_openai", openrouter: "js.usage.openrouter",
+      orKeys: "js.usage.openrouter_keys", orShared: "js.usage.openrouter_shared",
+      orPi: "js.usage.openrouter_pi", orLegacy: "js.usage.openrouter_legacy",
       keyBal: "js.usage.key_bal", keyRem: "js.usage.key_rem", keyDay: "js.usage.key_day", keyTok: "js.usage.key_tok",
       balance: "js.usage.balance", keyLimit: "js.usage.key_limit", spendDaily: "js.usage.spend_daily",
       colCost: "js.usage.col_cost", colTokens: "js.usage.col_tokens",
@@ -380,6 +382,9 @@
       syncOk: "js.usage.sync_ok", syncBusy: "js.usage.sync_busy", syncErr: "js.usage.sync_err", syncStale: "js.usage.sync_stale",
       group1Title: "js.usage.group1_title", group1Hint: "js.usage.group1_hint",
       group2Title: "js.usage.group2_title", group2Hint: "js.usage.group2_hint", group2Body: "js.usage.group2_body",
+      werkRequests: "js.usage.werk_requests", werkClearFilter: "js.usage.werk_clear_filter",
+      werkFilterModel: "js.usage.werk_filter_model", werkLegacy: "js.usage.werk_legacy",
+      werkModels: "js.usage.werk_models", werkHarnessShare: "js.usage.werk_harness_share",
       werkSetupCta: "js.usage.werk_setup_cta",
       werkSlimTitle: "js.usage.werk_slim_title", werkSlimDesc: "js.usage.werk_slim_desc", werkSlimCta: "js.usage.werk_slim_cta",
       werkTabBars: "js.usage.werk_tab_bars", werkTabStrata: "js.usage.werk_tab_strata", werkTabLabel: "js.usage.werk_tab_label",
@@ -509,6 +514,7 @@
       items.forEach(function (item) {
         var entry = item.entry, enabled = item.enabled;
         parts.push(entry.harness || "", entry.group || "", entry.label || "", entry.status || "");
+        if (item.slot) parts.push(item.slot.id, item.slot.activePiSlot, item.source, entry.pending, entry.openrouter?.creditsRestricted);
         if (entry.harness === "openrouter" && entry.openrouter) {
           var or = entry.openrouter;
           parts.push("or", or.balance, or.usageDaily, or.limitRemaining, or.totalCostUsd, or.totalInputTokens, or.totalOutputTokens);
@@ -543,10 +549,14 @@
       var now = Date.now(), rendered = 0;
       var items = [];
       sorted(data.entries).forEach(function (entry) {
-        if (entry.pending) return;
+        if (entry.pending || (orSlots && entry.harness === "openrouter")) return;
         var windows = active(entry, now), enabled = windows.filter(function (v) { return !v.disabled; });
         if (windows.length && !enabled.length) return;
         items.push({ entry: entry, enabled: enabled });
+      });
+      (orSlots || []).forEach(function (slot) {
+        if (!slot.shared && !slot.activePiSlot) return;
+        items.push({ entry: slot.entry, slot: slot, source: openRouterLabel(slot, true), enabled: [] });
       });
       var sig = footerSig(items, now);
       if (button === lastFooterBtn && button.children.length > 0 && sig === lastFooterSig) return false;
@@ -564,42 +574,35 @@
         if (agyCount >= 2 && groupLabel) {
           group.appendChild(el("span", "usage-group-label", groupLabel));
         }
-        if (entry.harness === "openrouter" && entry.openrouter) {
-          var or = entry.openrouter, orCol = null;
-          if (typeof or.balance === "number") {
-            orCol = el("span", "usage-column");
-            var orCur = el("span", "usage-current");
-            orCur.appendChild(el("span", "usage-key", t("keyBal")));
-            orCur.appendChild(el("span", "usage-number", formatUsd(or.balance)));
-            orCol.appendChild(orCur);
-            if (typeof or.usageDaily === "number") orCol.appendChild(el("span", "usage-pace", formatUsd(or.usageDaily)));
-            orCol.title = name + " " + t("balance") + ": " + formatUsd(or.balance);
+        if (item.slot) {
+          group.setAttribute("data-or-key", item.slot.id);
+          group.appendChild(el("span", "usage-group-label", item.source));
+          name += " · " + item.source;
+        }
+        if (entry.harness === "openrouter" && (item.slot || entry.openrouter)) {
+          var or = entry.openrouter || {}, value, key, desc;
+          if (typeof or.balance === "number" && !or.creditsRestricted) {
+            key = "keyBal"; desc = "balance"; value = formatUsd(or.balance);
           } else if (typeof or.limitRemaining === "number") {
-            orCol = el("span", "usage-column");
-            var remCur = el("span", "usage-current");
-            remCur.appendChild(el("span", "usage-key", t("keyRem")));
-            remCur.appendChild(el("span", "usage-number", formatUsd(or.limitRemaining)));
-            orCol.appendChild(remCur);
-            orCol.title = name + " " + t("keyLimit") + ": " + formatUsd(or.limitRemaining);
+            key = "keyRem"; desc = "keyLimit"; value = formatUsd(or.limitRemaining);
           } else if (typeof or.usageDaily === "number") {
-            orCol = el("span", "usage-column");
-            var dayCur = el("span", "usage-current");
-            dayCur.appendChild(el("span", "usage-key", t("keyDay")));
-            dayCur.appendChild(el("span", "usage-number", formatUsd(or.usageDaily)));
-            orCol.appendChild(dayCur);
-            orCol.title = name + " " + t("spendDaily") + ": " + formatUsd(or.usageDaily);
-          } else if (or.totalCostUsd > 0 || (or.totalInputTokens || 0) + (or.totalOutputTokens || 0) > 0) {
-            orCol = el("span", "usage-column");
-            var locCur = el("span", "usage-current");
-            var orTok = (or.totalInputTokens || 0) + (or.totalOutputTokens || 0);
-            locCur.appendChild(el("span", "usage-key", or.totalCostUsd > 0 ? t("colCost") : t("keyTok")));
-            locCur.appendChild(el("span", "usage-number", or.totalCostUsd > 0 ? formatUsd(or.totalCostUsd) : formatTokens(orTok)));
-            orCol.appendChild(locCur);
-            orCol.title = name + " " + (or.totalCostUsd > 0 ? t("colCost") + ": " + formatUsd(or.totalCostUsd) : t("colTokens") + ": " + formatTokens(orTok));
+            key = "keyDay"; desc = "spendDaily"; value = formatUsd(or.usageDaily);
+          } else if (or.totalCostUsd > 0) {
+            key = desc = "colCost"; value = formatUsd(or.totalCostUsd);
+          } else if ((or.totalInputTokens || 0) + (or.totalOutputTokens || 0) > 0) {
+            key = "keyTok"; desc = "colTokens"; value = formatTokens((or.totalInputTokens || 0) + (or.totalOutputTokens || 0));
           }
-          if (orCol) {
+          if (key) {
+            var orCol = el("span", "usage-column"), orCur = el("span", "usage-current");
+            orCur.appendChild(el("span", "usage-key", t(key)));
+            orCur.appendChild(el("span", "usage-number", value));
+            orCol.appendChild(orCur);
+            if (key === "keyBal" && typeof or.usageDaily === "number") orCol.appendChild(el("span", "usage-pace", formatUsd(or.usageDaily)));
+            orCol.title = name + " " + t(desc) + ": " + value;
             orCol.setAttribute("aria-label", orCol.title);
             columns.appendChild(orCol);
+          } else if (item.slot) {
+            columns.appendChild(el("span", "usage-empty", openRouterStatus(entry)));
           }
         } else if (entry.harness === "werk_openai" && !enabled.length && entry.werk) {
           var wk = entry.werk, wkTok = (wk.totalInputTokens || 0) + (wk.totalOutputTokens || 0);

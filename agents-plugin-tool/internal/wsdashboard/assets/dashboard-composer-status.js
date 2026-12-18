@@ -551,8 +551,7 @@
     // Card actions. A linked card's summary opens its session; any other
     // card's summary toggles its batches as a details does. The chevron
     // toggles without navigating, copy writes the reply-id, and expand-all
-    // opens or closes every running card. The stop (.aclose) is
-    // dashboard-hud.js's.
+    // opens or closes every running card. dashboard-hud.js handles permanent close (.aclose).
     agpop.addEventListener("click", function (e) {
       var t = e.target && e.target.closest ? e.target : null;
       if (!t) return;
@@ -606,7 +605,8 @@
       if (inside) sbadge.focus();
     });
     doc.addEventListener("pointerdown", function (e) {
-      if (agpop.hidden || agPinned() || (agisland || agpop).contains(e.target) || sbadge.contains(e.target)) return;
+      if (agpop.hidden || agPinned() || (agisland || agpop).contains(e.target) || sbadge.contains(e.target) ||
+          e.target.closest?.("dialog.ws-confirm:has(.rail-close)")) return;
       agOpen(false);
     }, true);
     window.addEventListener("resize", function () { agDone = ""; agBox = undefined; agSize(); });

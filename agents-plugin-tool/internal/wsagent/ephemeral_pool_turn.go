@@ -25,6 +25,11 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 	if p.onTokenUsage == nil || len(modelUsage) == 0 {
 		return
 	}
+	// Source-event usage was already delivered at event granularity; never
+	// add a second per-model aggregate for the same call.
+	if slot.lifecycle.SourceEventTokenUsage {
+		return
+	}
 	at := p.now()
 	for model, usage := range modelUsage {
 		p.onTokenUsage(TokenUsageDelta{
@@ -37,6 +42,42 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 			CacheRead:  usage.CacheRead,
 			CacheWrite: usage.CacheWrite,
 		})
+	}
+}
+
+// emitEphemeralPiTokenUsage delivers one source event's usage through the
+// pool's callback. It builds identity only from slot metadata so mapper
+// reply/session and project identity cannot leak out of an isolated ephemeral
+// call.
+func (p *EphemeralPool) emitEphemeralPiTokenUsage(slot *ephemeralSlot, d TokenUsageDelta) {
+	if p.onTokenUsage == nil {
+		return
+	}
+	d.ProjectRoot = ""
+	d.ReplyID = ""
+	d.RootReplyID = ""
+	d.AgentID = ""
+	d.ParentID = ""
+	d.SourceEventTokenUsage = true
+	d.Harness = slot.key.harness
+	d.AccountKey = storedAccountSlotID(slot.key.accountSlotID)
+	if strings.TrimSpace(d.Model) == "" {
+		d.Model = slot.key.model
+	}
+	if strings.TrimSpace(d.Provider) == "" {
+		d.Provider = slot.key.provider
+	}
+	if d.At.IsZero() {
+		d.At = p.now()
+	}
+	// Ephemeral OpenRouter Werk events keep their compatibility detail so
+	// derived legacy rows can subtract overlap on reload; other ephemeral
+	// providers never had legacy rows and stay detail-free.
+	if strings.TrimSpace(d.Provider) != "openrouter" {
+		d.Werk = nil
+	}
+	if norm, ok := normalizeTokenUsageDelta(d); ok {
+		p.onTokenUsage(norm)
 	}
 }
 
@@ -67,6 +108,7 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		}
 	}()
 	proc := slot.proc
+	sourceEventUsage := slot.lifecycle.SourceEventTokenUsage
 	var events <-chan Event
 	if twoPhase {
 		// Activity may precede the transport's return. Single-phase calls
@@ -93,6 +135,36 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		}
 		cp := usage
 		return &cp
+	}
+	consumeUsage := func(ev Event) {
+		if split := ev.acpOutput; split != nil {
+			usage.ThoughtTokens = &split.thought
+			usage.VisibleOutputTokens = &split.visible
+			hasUsage = true
+		}
+		for _, delta := range ev.TokenUsages {
+			if norm, ok := normalizeTokenUsageDelta(delta); ok {
+				usage.Input += norm.Input
+				usage.Output += norm.Output
+				usage.CacheRead += norm.CacheRead
+				usage.CacheWrite += norm.CacheWrite
+				hasUsage = true
+				if sourceEventUsage {
+					p.emitEphemeralPiTokenUsage(slot, norm)
+				} else if modelUsage != nil {
+					model := norm.Model
+					if model == "" {
+						model = slot.key.model
+					}
+					total := modelUsage[model]
+					total.Input += norm.Input
+					total.Output += norm.Output
+					total.CacheRead += norm.CacheRead
+					total.CacheWrite += norm.CacheWrite
+					modelUsage[model] = total
+				}
+			}
+		}
 	}
 	terminal := false
 	var terminalReply string
@@ -127,31 +199,28 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			if ev.SessionID != "" {
 				slot.sessionID = ev.SessionID
 			}
-			if split := ev.acpOutput; split != nil {
-				usage.ThoughtTokens = &split.thought
-				usage.VisibleOutputTokens = &split.visible
-				hasUsage = true
-			}
-			for _, delta := range ev.TokenUsages {
-				if norm, ok := normalizeTokenUsageDelta(delta); ok {
-					usage.Input += norm.Input
-					usage.Output += norm.Output
-					usage.CacheRead += norm.CacheRead
-					usage.CacheWrite += norm.CacheWrite
-					hasUsage = true
-					if modelUsage != nil {
-						model := norm.Model
-						if model == "" {
-							model = slot.key.model
+			consumeUsage(ev)
+			if ev.degeneration != nil {
+				// The marker/trip already sits at the head of the queue while a
+				// separately queued usage report (message_end/compaction_end) may
+				// follow it. Drain only events already buffered before teardown
+				// discards them, without waiting for settlement or more network I/O.
+			drain:
+				for {
+					select {
+					case queued, ok := <-events:
+						if !ok {
+							break drain
 						}
-						total := modelUsage[model]
-						total.Input += norm.Input
-						total.Output += norm.Output
-						total.CacheRead += norm.CacheRead
-						total.CacheWrite += norm.CacheWrite
-						modelUsage[model] = total
+						if queued.SessionID != "" {
+							slot.sessionID = queued.SessionID
+						}
+						consumeUsage(queued)
+					default:
+						break drain
 					}
 				}
+				return "", usagePtr(), modelUsage, false, errors.New(degenerationAbortedError)
 			}
 			if ev.Live != nil {
 				if status := ev.Live.Context; status != nil && status.Window > 0 {

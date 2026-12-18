@@ -100,11 +100,8 @@ func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 // terminals keep their role recommendation. compat is "" for a token that is
 // not routed and when the binding does not resolve.
 func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, sessionKey string, leadHarnesses ...string) (model, effort, compat string, ok bool) {
-	tier = strings.TrimSpace(tier)
+	tier = wsconfig.DirectTierToken(strings.TrimSpace(tier))
 	if err := refuseDirectDynamicTier(configOpts, tier); err != nil {
-		return "", "", "", false
-	}
-	if h, t, dotted := strings.Cut(strings.ToLower(tier), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
 		return "", "", "", false
 	}
 	bare := bareRouted(tier, configOpts)

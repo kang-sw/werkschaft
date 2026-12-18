@@ -4,6 +4,8 @@
 // caption or state=zero/nonlive fixture), AGPOP_ROWS ({keys, peers}: every row the agents region renders),
 // AGPOP_SHOTS (optional screenshot directory).
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { closeFixture, preview } = require('./rail-close-browser-helpers.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.AGPOP_BASE, shots = process.env.AGPOP_SHOTS;
 const rows = JSON.parse(process.env.AGPOP_ROWS);
@@ -18,6 +20,7 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
     { name: 'ws_dashboard_theme', value: scheme, url: base }
   ]);
   const tab = await ctx.newPage(), errors = [];
+  applyDefaultTimeouts(tab);
   tab.on('pageerror', e => errors.push(e.message));
   await tab.goto(base + '/s/livesession');
   const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
@@ -27,13 +30,15 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
   // lazyTree): the island reads its .ag-source, the list comes on open (a
   // pinned island opens at once, so it materializes the list on load).
   if (stub) assert.deepEqual(await frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .agp-hd')]), [true, false], 'the first paint serves the lazy agents stub');
-  await tab.waitForTimeout(500);
+  await frame.waitForFunction(() => !!window.WsRailClose && document.querySelector('#agisland[data-mode]:not([data-mode="loading"])'));
+  if (!stub) await frame.locator('#agpop .agp-hd').waitFor();
   return { ctx, tab, frame, errors };
 }
 // open is the full view's state; island and convo are the island's visible
 // box and the conversation grid cell it overlays, after its size transition.
 const state = async (frame) => {
-  await frame.waitForTimeout(300);
+  await frame.waitForFunction(() => !document.querySelector('#agisland').getAnimations()
+    .some(a => a instanceof CSSTransition && a.playState === 'running'));
   return frame.evaluate(() => {
     const pop = document.getElementById('agpop'), badge = document.getElementById('sbadge'), island = document.getElementById('agisland');
     const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
@@ -68,7 +73,7 @@ const drag = async (tab, frame, dx) => {
   await tab.mouse.move(x + dx / 2, y, { steps: 4 });
   await tab.mouse.move(x + dx, y, { steps: 4 });
   await tab.mouse.up();
-  await frame.waitForTimeout(100);
+  await frame.locator('#agpgrip:not(.is-dragging)').waitFor();
 };
 const fits = (s, what) => {
   const i = s.island, c = s.convo;
@@ -192,6 +197,7 @@ const assertObservationGlass = async (frame, scheme) => {
       let s = await state(frame);
       assert(!s.open && s.expanded === 'false', 'closed at load');
       assert.equal(s.mode, 'compact', 'live running/failed agents start in compact HUD mode');
+      await frame.locator('#agcompact .hud-lines path[d*="M"]').first().waitFor({ state: 'attached' });
       const compactHud = await frame.evaluate(() => {
         const nodes = [...document.querySelectorAll('#agcompact .hud-node')];
         const svgPath = document.querySelector('#agcompact .hud-lines path')?.getAttribute('d') || '';
@@ -302,11 +308,11 @@ const assertObservationGlass = async (frame, scheme) => {
         pressed: document.querySelector('#agpop [data-agp-all]').getAttribute('aria-pressed') }));
       assert.deepEqual(await runOpen(), { open: [true, false], pressed: 'false' }, 'one running card open before expand-all');
       await frame.click('#agpop [data-agp-all]');
-      await frame.waitForTimeout(50);
+      await frame.locator('#agpop [data-agp-all][aria-pressed="true"]').waitFor();
       assert.deepEqual(await runOpen(), { open: [true, true], pressed: 'true' }, 'expand-all opens every running card');
       await shot(tab, `expandall-${scheme}-1440`);
       await frame.click('#agpop [data-agp-all]');
-      await frame.waitForTimeout(50);
+      await frame.locator('#agpop [data-agp-all][aria-pressed="false"]').waitFor();
       assert.deepEqual(await runOpen(), { open: [false, false], pressed: 'false' }, 'collapse-all closes them');
       // Copy writes the card's reply-id and shows its check for a moment.
       const a2 = '#agpop .agp-card:has(> details[data-key="agent-a2"])';
@@ -314,22 +320,23 @@ const assertObservationGlass = async (frame, scheme) => {
       await frame.waitForFunction((sel) => document.querySelector(sel + ' .agp-copy').classList.contains('is-copied'), a2);
       assert.equal(await frame.evaluate(() => navigator.clipboard.readText()), 'csschild', 'copy writes the reply-id');
       assert.equal(await frame.evaluate((sel) => document.querySelector(sel + ' > details').open, a2), false, 'copy does not toggle the card');
-      await frame.waitForFunction((sel) => !document.querySelector(sel + ' .agp-copy').classList.contains('is-copied'), a2, { timeout: 4000 });
-      // The stop is two-step: the first click arms it and sends nothing, the
-      // second sends one close.
-      let closes = 0;
-      await tab.route('**/agents/csschild/close', async route => { closes++; await route.fulfill({ status: 200, body: '{}' }); });
-      const stop = frame.locator(`${a2} .aclose`);
-      assert(await stop.isVisible(), 'a controller sees the stop on a running card');
+      await frame.waitForFunction((sel) => !document.querySelector(sel + ' .agp-copy').classList.contains('is-copied'), a2);
+      // The card shares the same confirmation and plan-token flow as the rail.
+      const plan = { target: { id: 'csschild', label: 'worker-css', state: 'running' } };
+      const calls = await closeFixture(tab, { csschild: plan });
+      const stop = frame.locator(a2 + ' .aclose');
       await stop.click();
-      assert.equal(await stop.evaluate(el => el.classList.contains('is-confirming')), true, 'the first click arms the stop');
-      await frame.waitForTimeout(150);
-      assert.equal(closes, 0, 'an armed stop sends nothing');
-      await shot(tab, `interrupt-confirm-${scheme}-1440`);
+      const dialog = await preview(frame, plan);
+      await shot(tab, 'interrupt-confirm-' + scheme + '-1440');
+      await dialog.locator('.pbtn:not(.danger)').click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(calls, ['csschild/close-preview']);
+      assert.ok(await stop.evaluate(el => el === document.activeElement));
       await stop.click();
-      await frame.waitForTimeout(300);
-      assert.equal(closes, 1, 'the confirming click sends one close');
-      await tab.unroute('**/agents/csschild/close');
+      await preview(frame, plan);
+      await dialog.locator('.danger').click();
+      await stop.waitFor({ state: 'hidden' });
+      assert.deepEqual(calls, ['csschild/close-preview', 'csschild/close-preview', 'csschild/close', 'csschild/close-outcome']);
       // Esc, outside click and the close button collapse it.
       await tab.keyboard.press('Escape');
       assert.equal((await state(frame)).open, false, 'Esc closes');
@@ -367,7 +374,7 @@ const assertObservationGlass = async (frame, scheme) => {
       wide(g.w, 640, c, 'the width survives a reload');
       assert.equal(await again.frame.locator('#agpop .agent:not(.root)').count() > 0, true, 'a pinned reload materializes the list');
       // The strip above a panel that opened straight away still draws its connectors.
-      await again.frame.waitForFunction(() => (document.querySelector('#agcompact .hud-lines path')?.getAttribute('d') || '').includes('M'), null, { timeout: 5000 });
+      await again.frame.waitForFunction(() => (document.querySelector('#agcompact .hud-lines path')?.getAttribute('d') || '').includes('M'));
       await again.frame.click('#agclose');
       await again.tab.close();
       again = await open(b, { width: 1440, scheme, ctx });
@@ -384,6 +391,7 @@ const assertObservationGlass = async (frame, scheme) => {
       const { ctx, tab, frame } = await open(b, { width, scheme });
       await shot(tab, `closed-${scheme}-${width}`);
       await frame.click('#sbadge');
+      await frame.locator('#agpop .agp-hd').waitFor();
       let s = await state(frame);
       assert(s.open, `${width}: opens`);
       fits(s, `${scheme} ${width}`);
@@ -417,19 +425,20 @@ const assertObservationGlass = async (frame, scheme) => {
       const checkIdle = async (what) => {
         const idle = await frame.evaluate(() => {
           const badge = document.getElementById('sbadge'), probe = document.createElement('span');
-          probe.style.color = 'var(--wb-muted-fg)'; badge.appendChild(probe);
-          const muted = getComputedStyle(probe).color; probe.remove();
+          probe.style.color = 'color-mix(in srgb, var(--wb-fg) 62%, transparent)'; badge.appendChild(probe);
+          const idleInk = getComputedStyle(probe).color; probe.remove();
           return { visible: !badge.hidden && badge.getClientRects().length > 0, idle: badge.classList.contains('idle'),
             count: badge.querySelector('.slabel').textContent, spinner: getComputedStyle(badge.querySelector('.ws-spin-blocks, .spin')).display,
-            color: getComputedStyle(badge).color, muted };
+            color: getComputedStyle(badge).color, idleInk };
         });
         assert.deepEqual([idle.visible, idle.idle, idle.count, idle.spinner], [true, true, '0', 'none'], `${what}: zero badge stays visible and quiet`);
-        assert.equal(idle.color, idle.muted, `${what}: badge uses the muted color`);
+        assert.equal(idle.color, idle.idleInk, `${what}: idle badge uses 62% foreground`);
         assert.equal((await state(frame)).open, false, `${what}: starts closed`);
         assert.equal((await state(frame)).mode, 'idle', `${what}: empty HUD forest drops to idle pill`);
         await frame.waitForFunction(() => document.querySelector('#agidle .hud-obs'));
         await assertGlass(frame, 'dark', 'idle');
         await frame.click('#sbadge');
+        await frame.locator('#agpop details[data-key*="ended"]').first().waitFor();
         const s = await state(frame);
         assert(s.open && s.expanded === 'true', `${what}: zero badge opens the island`);
         assert(await frame.isVisible('#agpop details[data-key*="ended"]'), `${what}: ended agent is accessible`);

@@ -999,7 +999,16 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	return st, nil
 }
 
+type closeCascadeRecorder interface {
+	nodeClosed(id string)
+	nodeFailed(id string)
+}
+
 func (r *Runner) closeCascade(id string, order []string) (State, error) {
+	return r.closeCascadeTracked(id, order, nil)
+}
+
+func (r *Runner) closeCascadeTracked(id string, order []string, recorder closeCascadeRecorder) (State, error) {
 	// Fence the whole tree first, then stop each conversation's jobs (whole
 	// process groups, no notice) before closing it, deepest first. A job
 	// that fails to stop keeps its conversation and ancestors open. Roll
@@ -1008,6 +1017,9 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 	fences := r.fenceExec(order)
 	for i, d := range order {
 		if err := r.stopExec(d); err != nil {
+			if recorder != nil {
+				recorder.nodeFailed(d)
+			}
 			r.rollbackExec(fences, order[i:]...)
 			return State{}, fmt.Errorf("close %s: an exec job did not stop, so it and the sessions above it stay open: %w", d, err)
 		}
@@ -1015,6 +1027,9 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 			break
 		}
 		if _, err := r.closeOne(d); err != nil {
+			if recorder != nil {
+				recorder.nodeFailed(d)
+			}
 			// A descendant whose failed retirement stop left its holder
 			// running refuses the close of every conversation above it.
 			if errors.Is(err, errHolderNotEnded) || errors.Is(err, errDurableClose) {
@@ -1022,12 +1037,22 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 				return State{}, err
 			}
 			r.rollbackExec(fences, d)
+			continue
+		}
+		if recorder != nil {
+			recorder.nodeClosed(d)
 		}
 	}
 	st, err := r.closeOne(id)
 	if err != nil {
+		if recorder != nil {
+			recorder.nodeFailed(id)
+		}
 		r.rollbackExec(fences, id)
 		return st, err
+	}
+	if recorder != nil {
+		recorder.nodeClosed(id)
 	}
 	r.releaseParent(id)
 	return st, nil

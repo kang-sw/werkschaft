@@ -34,6 +34,15 @@ type Snapshot struct {
 	WerkModelUsageDaily      map[WerkModelUsageDailyKey]WerkModelUsageDaily
 	UsageProjectWorkspaces   map[string]UsageProjectWorkspace
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
+	// OpenRouterKeyBalances holds identity-scoped balance history keyed by
+	// canonical lowercase SHA-256 fingerprint and then 3-hour bucket start.
+	// The legacy singleton OpenRouterBalanceBuckets stays shared-key only.
+	OpenRouterKeyBalances map[string]map[int64]OpenRouterBalanceBucket
+	// OpenRouterUsage holds preaggregated admitted ledger subsets for provider
+	// openrouter across pi-rpc and werk, including cost-absent and explicit-zero
+	// events. BucketStart 0 rows are lifetime aggregates (including carry rows);
+	// positive 3-hour buckets are non-carry detail within Werk retention.
+	OpenRouterUsage []HarnessTokenUsageBucket
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
 	BootstrapDismissals map[string]int64
@@ -220,6 +229,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		WerkModelUsageDaily:      map[WerkModelUsageDailyKey]WerkModelUsageDaily{},
 		UsageProjectWorkspaces:   map[string]UsageProjectWorkspace{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
+		OpenRouterKeyBalances:    map[string]map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
 		BootstrapStaleDismissals: map[BootstrapStaleDismissalKey]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
@@ -258,6 +268,12 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 		return err
 	}
 	if err := loadUsageDailySnapshot(ctx, q, snap); err != nil {
+		return err
+	}
+	if err := loadOpenRouterUsageSnapshot(ctx, q, snap); err != nil {
+		return err
+	}
+	if err := loadHarnessTokenUsageSnapshot(ctx, q, snap); err != nil {
 		return err
 	}
 	if err := loadWerkEfforts(ctx, q, snap); err != nil {
@@ -496,17 +512,6 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 			snap.WerkModelUsageBuckets[b.Key()] = b
 			return nil
 		}},
-		{`SELECT bucket_start, harness, account_key, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at FROM harness_token_usage_buckets`, func(r scanner) error {
-			var b HarnessTokenUsageBucket
-			if err := r.Scan(
-				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
-				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
-			); err != nil {
-				return err
-			}
-			snap.HarnessTokenUsageBuckets[b.Key()] = b
-			return nil
-		}},
 		{`SELECT bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_balance_buckets`, func(r scanner) error {
 			var b OpenRouterBalanceBucket
 			if err := r.Scan(
@@ -515,6 +520,26 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.OpenRouterBalanceBuckets[b.BucketStart] = b
+			return nil
+		}},
+		{`SELECT fingerprint, bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_key_balance_buckets ORDER BY fingerprint, bucket_start`, func(r scanner) error {
+			var fingerprint string
+			var b OpenRouterBalanceBucket
+			if err := r.Scan(
+				&fingerprint, &b.BucketStart, &b.BalanceUSD, &b.TotalCredits, &b.TotalUsage, &b.TopupUSD, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			fingerprint = normalizeOpenRouterFingerprint(fingerprint)
+			if fingerprint == "" {
+				return nil
+			}
+			buckets := snap.OpenRouterKeyBalances[fingerprint]
+			if buckets == nil {
+				buckets = map[int64]OpenRouterBalanceBucket{}
+				snap.OpenRouterKeyBalances[fingerprint] = buckets
+			}
+			buckets[b.BucketStart] = b
 			return nil
 		}},
 		{`SELECT repo_key, dismissed_at FROM bootstrap_prompt_dismissals`, func(r scanner) error {

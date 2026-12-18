@@ -21,6 +21,7 @@ type request struct {
 	Rows            int        `json:"rows,omitempty"`
 	Cols            int        `json:"cols,omitempty"`
 	RequestOnly     bool       `json:"request_only,omitempty"`
+	ShardSession    bool       `json:"shard_session,omitempty"` // opt-in disposal/expiry evidence; feature-gated
 	Text            string     `json:"text,omitempty"`
 	Op              string     `json:"op"`
 	RequestID       uint64     `json:"request_id"`

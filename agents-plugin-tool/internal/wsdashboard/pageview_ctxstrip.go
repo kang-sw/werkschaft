@@ -85,13 +85,17 @@ func ctxStripHalf(t *tokenMatrixTotals) CtxStripHalf {
 	if den := t.CacheRead + t.CacheWrite + t.Input; den > 0 {
 		h.Hit = strconv.Itoa(int(math.Round(float64(t.CacheRead)/float64(den)*100))) + "%"
 	}
+	pricedTokens := t.pricedTokenTotal()
 	switch {
-	case t.PricedTokens > 0:
+	case pricedTokens > 0 || t.hasReportedCost():
 		h.Priced = true
-		h.USD = ctxStripUSD(t.PricedUSD)
+		h.USD = ctxStripUSD(t.pricedUSDTotal())
 		if t.UnpricedTokens > 0 {
-			cov := math.Floor(float64(t.PricedTokens)/float64(t.PricedTokens+t.UnpricedTokens)*1000) / 10
-			h.Coverage = strconv.FormatFloat(cov, 'f', 1, 64) + "%"
+			denom := pricedTokens + t.UnpricedTokens
+			if denom > 0 {
+				cov := math.Floor(float64(pricedTokens)/float64(denom)*1000) / 10
+				h.Coverage = strconv.FormatFloat(cov, 'f', 1, 64) + "%"
+			}
 		}
 	case t.UnpricedTokens > 0 || total > 0:
 		h.Unpriced = true

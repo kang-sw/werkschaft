@@ -146,6 +146,38 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
   var activeBeatIdx = hasBeats ? 0 : -1;
   var focusedMode = false;
 
+  // Stable diagram and target identities are independent of the fullscreen
+  // viewer's positional snapshot. Only explicit gestures publish choices.
+  const diagramKey = spec.attrs.key || spec.attrs.id || spec.attrs.title || "";
+  const sceneKeys = spec.scenes.map(scene => scene.label);
+  const beatKeys = spec.beats.map(beat => beat.title || JSON.stringify(beat.focus));
+  let restoredNode = false;
+  const choose = deps.continuity?.diagram(diagramKey, type, (control, value) => {
+    if (control === "node") {
+      if (hasBeats || (value && (!targetIds.includes(value) ||
+          (flow && (!declared.has(value) || !Object.hasOwn(tileMap, value))) ||
+          (hasValidRender && !Object.hasOwn(nodeBoxMap, value))))) return false;
+      activeNodeId = value;
+      restoredNode = !!value && !hasValidRender;
+    } else {
+      const keys = control === "scene" ? sceneKeys : beatKeys;
+      const index = keys.indexOf(value);
+      if (index < 0 || keys.lastIndexOf(value) !== index) return false;
+      const ids = control === "scene" ? spec.scenes[index]!.focus : spec.beats[index]!.focus;
+      if (ids.some(id => (flow && !declared.has(id)) || (hasValidRender && !Object.hasOwn(nodeBoxMap, id)))) return false;
+      if (control === "scene") activeSceneIdx = index;
+      else activeBeatIdx = index;
+    }
+    refreshFocusState(false);
+    return true;
+  });
+  function selectNode(id: string, moveCamera: boolean) {
+    activeNodeId = id;
+    restoredNode = false;
+    choose?.("node", id);
+    refreshFocusState(moveCamera);
+  }
+
   function computePadding() {
     var topPad = spec.scenes.length ? 54 : 38;
     // Reserve bottom space for unified bottom-center < [Fit/100%] > dock
@@ -407,8 +439,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     focusShell();
     if ((!overflows || camMode !== "100") && !(focusedMode && camMode === "zoom")) {
       if (activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
-        activeNodeId = "";
-        refreshFocusState(false);
+        selectNode("", false);
       }
       return;
     }
@@ -434,8 +465,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     viewport.classList.remove("wsv-panning");
     try { viewport.releasePointerCapture(ev.pointerId); } catch (e) { /* noop */ }
     if (!wasMoved && activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
-      activeNodeId = "";
-      refreshFocusState(false);
+      selectNode("", false);
     }
   }
   viewport.addEventListener("pointerup", endDrag);
@@ -530,9 +560,9 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     btn.textContent = sc.label;
     btn.addEventListener("click", function () {
       activeSceneIdx = idx;
-      if (sc.focus.length === 0) activeNodeId = "";
-      else if (activeNodeId && sc.focus.indexOf(activeNodeId) === -1) activeNodeId = "";
-      refreshFocusState(true);
+      choose?.("scene", sc.label);
+      if (!sc.focus.includes(activeNodeId)) selectNode("", true);
+      else refreshFocusState(true);
     });
     sceneBar.appendChild(btn);
     return btn;
@@ -568,8 +598,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     closeBtn.type = "button"; closeBtn.className = "wsv-popover-close"; closeBtn.setAttribute("aria-label", "닫기"); closeBtn.textContent = "×";
     closeBtn.addEventListener("click", function (ev) {
       ev.stopPropagation();
-      activeNodeId = "";
-      refreshFocusState(true);
+      selectNode("", true);
     });
     head.appendChild(titles);
     head.appendChild(closeBtn);
@@ -593,14 +622,12 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
       prevBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         var prev = detailNodes[(curIdx - 1 + detailNodes.length) % detailNodes.length]!;
-        activeNodeId = prev.id;
-        refreshFocusState(true);
+        selectNode(prev.id, true);
       });
       nextBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         var next = detailNodes[(curIdx + 1) % detailNodes.length]!;
-        activeNodeId = next.id;
-        refreshFocusState(true);
+        selectNode(next.id, true);
       });
       foot.appendChild(prevBtn); foot.appendChild(idxLbl); foot.appendChild(nextBtn);
       card.appendChild(foot);
@@ -709,8 +736,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     var targetIdx;
     if (curIdx < 0) targetIdx = delta > 0 ? 0 : spec.nodes.length - 1;
     else targetIdx = (curIdx + delta + spec.nodes.length) % spec.nodes.length;
-    activeNodeId = spec.nodes[targetIdx]!.id;
-    refreshFocusState(true);
+    selectNode(spec.nodes[targetIdx]!.id, true);
   }
 
   dockPrevBtn.addEventListener("click", function (ev) { ev.stopPropagation(); stepNavigation(-1); });
@@ -782,6 +808,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
       }
       if (chosen !== activeBeatIdx) {
         activeBeatIdx = chosen;
+        choose?.("beat", beatKeys[chosen]!);
         refreshFocusState(true);
       }
     }
@@ -820,6 +847,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
 
   function selectBeat(idx: number, scrollRail: boolean) {
     activeBeatIdx = Math.max(0, Math.min(beatItems.length - 1, idx));
+    choose?.("beat", beatKeys[activeBeatIdx]!);
     if (scrollRail && beatRail && beatItems[activeBeatIdx]) {
       suppressScrollUntil = performance.now() + 520;
       var bi = beatItems[activeBeatIdx]!;
@@ -987,8 +1015,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
         var beatMatch = beatItems.findIndex(function (bi) { return bi.spec.focus.indexOf(n.id) !== -1; });
         if (beatMatch !== -1) selectBeat(beatMatch, true);
       } else {
-        activeNodeId = (activeNodeId === n.id) ? "" : n.id;
-        refreshFocusState(true);
+        selectNode((activeNodeId === n.id) ? "" : n.id, true);
       }
     }
 
@@ -1168,7 +1195,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
           if (hasBeats) {
             var idx = beatItems.findIndex(function (bi) { return bi.spec.focus.indexOf(id) !== -1; });
             if (idx >= 0) selectBeat(idx, true);
-          } else { activeNodeId = activeNodeId === id ? "" : id; refreshFocusState(true); }
+          } else { selectNode(activeNodeId === id ? "" : id, true); }
         }
         hostG.addEventListener("click", activate);
         hostG.addEventListener("keydown", function (event) { var ev = event as KeyboardEvent; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activate(ev); } });
@@ -1210,6 +1237,13 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
 
     slotLayer.style.visibility = "";
     hasValidRender = true;
+    // Native diagrams can only resolve authored targets after Mermaid's
+    // first successful layout, including diagrams inside initially hidden tabs.
+    if (restoredNode && !Object.hasOwn(nodeBoxMap, activeNodeId)) {
+      activeNodeId = spec.attrs.active || "";
+      deps.continuity?.invalidate("node", diagramKey);
+    }
+    restoredNode = false;
     degenerateRetries = 0;
 
     if (autoHeight && !focusedMode) {
@@ -1434,8 +1468,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
     if (termController.state.anchorEl || popovers.some(function (p) { return !p.el.hidden; })) return;
     if (!ev.defaultPrevented && shell.contains(doc.activeElement) && !isZoomOverlayOpen() && ev.key === "Escape" && activeNodeId && !hasBeats) {
       ev.preventDefault();
-      activeNodeId = "";
-      refreshFocusState(true);
+      selectNode("", true);
     }
   }
   doc.addEventListener("keydown", onEsc);

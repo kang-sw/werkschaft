@@ -21,6 +21,9 @@ var selected = null, reading = null, held = null, jump = null, dest = null, land
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
 var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
+// Only the viewport can decide when an arrival has actually been seen.
+// Unread includes in-flight arrivals until a glide lands or is interrupted.
+var unread = 0, tailTop = null;
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
 const isNum = v => typeof v === "number" && isFinite(v);
@@ -123,7 +126,13 @@ function writeTop(top, behavior, force, why, raw) {
   if (request !== intent || batch !== epoch) return; // input or teardown inside the setter
   if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
 }
-function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
+function nudge(delta, why) {
+  if (Math.abs(delta) < EPS) return;
+  // Free-board drags must use the model extent measured for this frame. The
+  // native echo hint can describe an earlier extent after tail growth.
+  var max = isFree ? getModel().maxScroll() : maxScroll();
+  writeTop(clampTop(sampledTop + delta, max), "instant", false, why);
+}
 function adoptTop(top) { sampledTop = lastTop = top; }
 // Stores bind once the session URL is final (bind after reset), never before.
 // The shell-backed height table comes from the later session-view fragment.
@@ -181,6 +190,7 @@ function onInput(e) {
     if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
     armDeadman();
   }
+  tailTop = null;
   intent++; anchorUserScroll++; closeLeaked();
   var wasSmooth = !!jump?.smooth;
   forgetEcho();
@@ -216,6 +226,25 @@ function onScrollEnd(e) {
   if (applying || !col || isDead(true) || e.target !== col) return;
   scrollEnded = true; dirty |= SCROLLED; schedule();
 }
+function showUnread(count) {
+  var pill = window.wbPill || (window.wbPill = {});
+  if (pill.unread === count) return;
+  pill.unread = count;
+  pill.showUnread?.();
+}
+function tailJump(smooth) {
+  // vpComputeFrame clamps against the new prefix sums, including any late
+  // heights delivered under a glide. Never compute a destination in a writer.
+  return { rawTop: Number.MAX_SAFE_INTEGER, smooth, why: "tail" };
+}
+function goToTail() {
+  if (!col || isDead(true) || pageHidden() || !freeBoard()) return false;
+  intent++; dropDest(); dropJump();
+  held = landedKey = glideTail = tailTop = null;
+  jump = tailJump(false);
+  dirty |= NAV; navNow();
+  return true;
+}
 function bind(el) {
   var same = el === col && !isDead(false);
   if (!same) {
@@ -227,6 +256,8 @@ function bind(el) {
   col.wbScrollOwner = true;
   col.style.overflowAnchor = "none";
   if (same) return col;
+  showUnread(unread);
+  window.wbPill.tail = goToTail;
   if (isDead(false)) {
     var swapped = phase === RESET;
     phase = MOUNTING; bindStores();
@@ -308,8 +339,8 @@ function isEcho(top) {
 }
 
 // The center anchor: the innermost element on the band's 50% line, at its card's model Y.
-function pickHeld(at) {
-  if (!freeBoard() || !((isNum(at) ? at : col.scrollTop) > EPS)) return null;
+function pickHeld(at, includeTop) {
+  if (!freeBoard() || (!includeTop && !((isNum(at) ? at : col.scrollTop) > EPS))) return null;
   var a = boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
   if (i < 0) return null;
   a.cardY = model.cardY(i); a.scrollTop = isNum(at) ? at : col.scrollTop;
@@ -412,11 +443,21 @@ function measureFrame() {
     else adoptTop(top);
     // Without a scroll event, the native rounding of our fractional write is no motion.
   } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }
+  // A native scroll can move before its event or between prepare and
+  // commit. Revalidate against this read, before planning any scroll write.
+  if (jump?.why === "tail" && (hidden || inputHeld() || dragPending ||
+      (!jump.started && isNum(jump.from) && Math.abs(top - jump.from) > 1))) {
+    dropJump(); tailTop = null; held = null;
+  }
   var ended = scrollEnded;
   if (ended) {
     scrollEnded = false;
-    if (jump && !jump.key) dropJump();
+    if (jump && !jump.key && (jump.why !== "tail" || jump.started)) dropJump();
     if (!inputHeld()) { idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); mode = READING; }
+  }
+  if (isNum(tailTop)) {
+    if (hidden || !isFree || jump || dest || mode !== READING || inputHeld() || Math.abs(top - tailTop) > 1) tailTop = null;
+    else if (flags & SIZES) jump = tailJump(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   }
   if (!board) {
     return { apply() { if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel"); }, publish() {} };
@@ -533,6 +574,11 @@ function measureFrame() {
       anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
     } else reading = null;
     if (!nextFree) return;
+    if (!hidden && !jump && Math.abs(sampledTop - m.maxScroll()) <= 1) {
+      unread = 0;
+      if (wasJump?.why === "tail") tailTop = sampledTop;
+    }
+    if (!hidden) showUnread(jump?.why === "tail" ? 0 : unread);
     // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
     if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
     // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
@@ -631,6 +677,9 @@ function land(n, t, smooth, off) {
 }
 function clearRuntime() {
   dropDest(); clearTimers(); clearInput();
+  unread = 0; tailTop = null;
+  showUnread(0);
+  window.wbPill.tail = null;
   dragPending = scrollEnded = remeasure = false; jump = held = glideTail = null; mode = IDLE;
 }
 function reset() {
@@ -648,6 +697,7 @@ function reset() {
 }
 function suspend() {
   if (phase === SUSPENDED) return;
+  tailTop = null;
   dropDest(); phase = SUSPENDED; mode = IDLE; clearTimers(); jump = held = null;
   var board = region("board");
   if (col && board) BoardViewportDOM.applyFlow(col, board, nodes, null);
@@ -691,17 +741,40 @@ var viewport = {
         if (depth && dirty) schedule();
       });
     }
-    if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard() && window.wsLayoutScheduler.phase() !== "write") {
+    var token = { id: ++intent, gen, epoch, reason: reason || "update", done: false };
+    if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard() && !pageHidden() && window.wsLayoutScheduler.phase() !== "write") {
       var top = col.scrollTop;
+      if (reason === "board") {
+        tailTop = null;
+        token.top = top;
+        token.follow = mode === READING && !inputHeld() && !dragPending && !pointersAll.size &&
+          Math.abs(top - getModel().maxScroll()) <= 1;
+      }
       // Unchanged scroll may already have unmeasured image/frame growth.
       // Keep that pre-layout hold; user motion needs a new pre-morph capture.
-      if (!held || !(top > EPS) || Math.abs(top - held.scrollTop) > EPS) held = pickHeld(top);
+      // A permutation can move the first visible topic even at scroll zero.
+      if (!held || !(top > EPS) || Math.abs(top - held.scrollTop) > EPS) held = pickHeld(top, reason === "board" && !token.follow);
     }
-    return { id: ++intent, gen, epoch, reason: reason || "update", done: false };
+    return token;
   },
   commitUpdate(token) {
-    if (!token || token.done || token.gen !== gen || token.epoch !== epoch) return;
+    if (!token || token.done || token.gen !== gen) return;
     token.done = true;
+    if (token.arrivals && !isDead(true)) {
+      unread += token.arrivals;
+      if (token.epoch !== epoch) {
+        // User input took ownership between capture and apply. Account for
+        // the patch without reviving its navigation or closing a newer batch.
+        remeasure = true; invalidate(GEOMETRY, false);
+        return;
+      }
+      if (token.follow && !jump && !dest && mode === READING && !inputHeld() && !dragPending && !pageHidden()) {
+        jump = tailJump(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+        jump.from = token.top;
+        dirty |= NAV;
+      }
+    }
+    if (token.epoch !== epoch) return;
     if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
@@ -751,6 +824,8 @@ var scroll = Object.assign({}, viewport, {
   // Edge autoscroll of a held drag: one step per frame, only for a live pointer.
   drag(d, step) {
     if (!col || isDead(true) || !d?.on || d.scr !== col || dragPending || !(d.id != null ? pointersAll.has(d.id) : pointersAll.size)) return false;
+    if (jump?.why === "tail") cancelNavigation(true);
+    tailTop = null;
     dragPending = true; mode = GESTURING; armDeadman();
     nudge(step, "jump"); schedule();
     return true;

@@ -95,6 +95,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 			LeadCompactionWSOnly:        true,
 			WorkerCompactionWSOnly:      true,
 			EphemeralNoScratchCwd:       true,
+			SourceEventTokenUsage:       true,
 		},
 		// The harness has no native process tools: shell goes through the
 		// ws exec tools, so every worker runs under the exec cutover (which

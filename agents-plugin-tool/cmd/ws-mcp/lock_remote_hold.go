@@ -42,7 +42,7 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
 	}
 	hooks.Hold = func(ctx context.Context) (int, string) {
-		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard)
+		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		hooks.Notice(notice)
 		if err != nil {
 			failed = true

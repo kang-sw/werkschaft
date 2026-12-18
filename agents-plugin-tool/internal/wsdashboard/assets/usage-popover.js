@@ -198,6 +198,12 @@
       var rawLayout = computePopoverLayout();
       var layout = rawLayout === "tabbed" ? "wide" : rawLayout;
       werkLastLayout = layout;
+      if (werkFilter !== null && !werkHasHistory(werkFilter)) werkFilter = null;
+      if (layout === "empty" || layout === "single" || layout === "matrix-only") {
+        werkPinKey = null;
+        // Empty and token-only layouts can skip drawGroup2 entirely.
+        clearWerkCard();
+      }
       if (layout === "empty") {
         syncWerkSlimLayout(false, false);
         chartCache = null;
@@ -342,7 +348,7 @@
       });
     }
     function consumeCodexReset(slotId, creditId) {
-      var sid = slotId || "default";
+      var sid = slotId || "default", epoch = accountEpoch;
       if (rmState.consumingCreditId || !creditId) return Promise.resolve();
       // Redemption retires reads before they can update cache, badges or modal state.
       rmReadSeq[sid] = (rmReadSeq[sid] || 0) + 1;
@@ -354,7 +360,7 @@
         function (e, s) { return resetErrorText(e, s, true); }).then(function (res) {
         rmState.consumingCreditId = null;
         if (res && res.resets && typeof res.resets === "object") applyResetSnapshot(sid, res.resets);
-        if (res && res.usage && Array.isArray(res.usage.entries)) { loadError = false; data = res.usage; mergeResetSummary(data); drawFooter(); drawPopover(); }
+        if (epoch === accountEpoch && Array.isArray(res?.usage?.entries)) { loadError = false; applyUsagePayload(res.usage); drawFooter(); drawPopover(); }
         else refresh(false);
         if (rmState.open && rmState.slotId === sid) { rmState.feedback = resetOutcomeMeta(res && res.outcome); renderResetModal(rmUi, rmState); }
       }).catch(function (err) {
@@ -384,11 +390,19 @@
       if (rmUi.dialog && rmUi.dialog.focus) rmUi.dialog.focus();
       fetchCodexResets(rmState.slotId, false);
     }
+    // A poll started before a switch cannot satisfy its refresh.
+    var accountEpoch = 0, accountDeferred = false;
+    function invalidateUsage() {
+      accountEpoch++;
+      followPopover = false;
+      clearFollowUps();
+    }
     function refresh(force) {
-      if (pending) {
+      if (pending || doc.hidden) {
         if (force) forceQueued = true;
         return pending;
       }
+      var epoch = accountEpoch;
       forceQueued = false;
       refreshing = true;
       if (shown) drawSync(Date.now());
@@ -399,49 +413,46 @@
         if (!r.ok) throw new Error("usage unavailable");
         return r.json();
       }).then(function (next) {
+        if (epoch !== accountEpoch) return;
         loadError = false;
-        data = next && Array.isArray(next.entries) ? next : { entries: [], warnPercent: 80, critPercent: 95 };
-        mergeResetSummary(data);
+        applyUsagePayload(next, force);
         refreshing = false;
         drawFooter();
         drawPopover();
-        if (force) followUp();
       }).catch(function () {
+        if (epoch !== accountEpoch) return;
         loadError = true;
         refreshing = false;
         data.entries.forEach(function (entry) { entry.status = "usage unavailable"; });
         drawPopover();
       }).then(function () {
         pending = null;
-        if (forceQueued && !force) return refresh(true);
+        if (epoch !== accountEpoch || (forceQueued && !force)) return refresh(forceQueued);
+        forceQueued = false;
       });
       return pending;
     }
-    function clearFollowUps() {
-      followUps.forEach(function (id) { window.clearTimeout(id); });
-      followUps = [];
-    }
-    function followUp() {
-      clearFollowUps();
-      if (!shown) return;
-      followUps = [2000, 11000, 32000].map(function (ms) {
-        return window.setTimeout(function () { if (shown && !doc.hidden) refresh(false); }, ms);
-      });
-    }
     function fetchAccountStatus() {
       if (!switcherOn) return Promise.resolve();
+      accountDeferred = doc.hidden;
+      if (accountDeferred) return Promise.resolve();
       if (accountPending) return accountPending;
+      var epoch = accountEpoch;
       accountPending = window.fetch("/api/account/status", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
         if (!r.ok) return null;
         return r.json();
       }).then(function (next) {
+        if (epoch !== accountEpoch) return;
         accountData = next && typeof next === "object" && typeof next.loopback_peer === "boolean" ? next : null;
+        drawFooter();
         drawPopover();
       }).catch(function () {
+        if (epoch !== accountEpoch) return;
         accountData = null;
         drawPopover();
       }).then(function () {
         accountPending = null;
+        if (shown && epoch !== accountEpoch) return fetchAccountStatus();
       });
       return accountPending;
     }
@@ -460,6 +471,7 @@
         });
       }).then(function (res) {
         confirmConv = null;
+        invalidateUsage();
         if (onSuccess) onSuccess(res);
         return Promise.all([fetchAccountStatus(), refresh(false)]);
       }).catch(function () {
@@ -822,7 +834,7 @@
           closeResetsModal(false);
           clearTokenView();
           if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
-          werkPendingDraw = null;
+          clearWerkCard();
           werkHoverModel = null;
           lastHoverTarget = null;
           chartCache = null;
@@ -837,7 +849,7 @@
           focusKey = null;
           focusLocked = false;
           previewState = null;
-          clearFollowUps();
+          endPopoverFollowUps();
         },
         focus: function () {
           flushTokenView();
@@ -865,11 +877,16 @@
     // Only connected, visible pages trigger periodic queries. The daemon
     // coalesces viewers and does no background polling with no page open.
     window.setInterval(function () { if (!doc.hidden) { drawFooter(); drawPopover(); refresh(false); } }, 300000);
-    doc.addEventListener("visibilitychange", function () { if (!doc.hidden) refresh(false); });
+    doc.addEventListener("visibilitychange", function () {
+      if (doc.hidden) return clearFollowUps();
+      if (shown && accountDeferred) fetchAccountStatus();
+      refresh(forceQueued);
+    });
     if (switcherOn) {
       doc.addEventListener("ws-account-changed", function () {
-        if (shown) { fetchAccountStatus(); refresh(false); }
-        else refresh(false);
+        invalidateUsage();
+        if (shown) fetchAccountStatus();
+        refresh(false);
       });
     }
     return { sync: drawFooter, makePopover: makePopover };

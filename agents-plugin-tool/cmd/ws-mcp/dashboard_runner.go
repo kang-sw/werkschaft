@@ -31,6 +31,7 @@ type companionRunnerHooks struct {
 	endpoint              wsdashboard.EndpointProvider
 	registrationLookup    func(string, string) (wsdashboard.Registration, bool)
 	sessionAddressContext func(string, string, string) (string, string, string)
+	cachedSessionLabel    func(string) string
 	squadContext          func(string) (wsdashboard.SquadView, bool)
 	remote                *remoteMailbox
 	nativeAutoOptions     func(wsdashboard.ProxyHello) mcp.ServerOptions
@@ -224,6 +225,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionFilesWritten: companion.onFilesWritten,
 		CompanionStudioContext:  companion.studioContext,
 		SessionAddressContext:   companion.sessionAddressContext,
+		CachedSessionLabel:      companion.cachedSessionLabel,
 		SquadContext:            companion.squadContext,
 		OnCompanionClose:        companion.onClose,
 		OnRevokeDaemonGrants:    onRevokeDaemonGrants,

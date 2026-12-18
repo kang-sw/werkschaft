@@ -502,7 +502,7 @@ check("another input is indented JSON", R.approvalText({ pattern: "x", n: 2 }), 
 check("no input", [R.approvalText(null), R.approvalText({}), R.approvalText(undefined)], ["", "", ""]);
 check("a long input is capped", R.approvalText({ command: new Array(5000).join("x") }).length, 4001);
 
-// lifecycle drag-and-drop helpers: sections, eligibility, risks, targets, and restore positioning.
+// lifecycle drag-and-drop helpers: sections, eligibility, target plans, and restore positioning.
 var lws = new El("rws", { "data-ws": "/w/a" });
 var lwt1 = lws.appendChild(new El("rwt", { "data-g": "/w/a/wt1" }));
 var lbox1 = lwt1.appendChild(new El("rsessions"));
@@ -557,10 +557,9 @@ check("lifecycle sections & boxes", [
 var mLead = R.rowMeta(actLead), mAct1 = R.rowMeta(act1), mKid = R.rowMeta(kid1), mCli = R.rowMeta(actCli);
 var mArchRow = R.rowMeta(archRow), mArchPlain = R.rowMeta(archPlain);
 var mDelOk = R.rowMeta(delOk), mDelBlk = R.rowMeta(delBlk), mDelSC = R.rowMeta(delStoredChild), mDelCli = R.rowMeta(delCli);
-check("rowMeta & risks", [
-  mArchRow.storedChild, mDelSC.storedChild, mKid.child,
-  R.rowRisks(mLead), R.rowRisks(mAct1), R.rowRisks(mArchPlain)
-], [false, true, true, ["proc"], ["kids", "bg"], []]);
+check("rowMeta & child ownership (no risk list)", [
+  mArchRow.storedChild, mDelSC.storedChild, mKid.child, R.rowRisks
+], [false, true, true, undefined]);
 
 // a Move-retired row (data-retired) and the worktree a row sits in feed the
 // Move/Clone eligibility and drop target (rail-session-migrate.mjs).
@@ -571,13 +570,13 @@ check("rowMeta retired & worktree", [
   R.rowMeta(rtRow).retired, R.rowMeta(rtRow).wt, R.rowMeta(rtRow).ws, mAct1.retired, mAct1.wt, R.rowMeta(flatArch).wt
 ], [true, "/w/r/wt", "/w/r", false, "/w/a/wt1", ""]);
 
-check("active->arch/del valid & risky", [
+check("active->arch/del valid plans carry no risk flags", [
   R.lifecycleDrop(mLead, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
   R.lifecycleDrop(mAct1, { section: "del", groupKey: R.groupKey(lrfhD) }, { canControl: true }),
   R.lifecycleDrop(mAct1, { section: "active", groupKey: R.groupKey(act1) }, { canControl: true })
 ], [
-  { action: "archive", rid: "actLead", url: "/agents/actLead/hide", body: {}, targetSection: "arch", risks: ["proc"] },
-  { action: "delete", rid: "act1", url: "/agents/act1/close", body: {}, targetSection: "del", risks: ["kids", "bg"] },
+  { action: "archive", rid: "actLead", url: "/agents/actLead/hide", body: {}, targetSection: "arch" },
+  { action: "delete", rid: "act1", targetSection: "del" },
   null
 ]);
 
@@ -612,20 +611,20 @@ check("arch <-> del & active restore positions (no star partition)", [
   R.lifecycleDrop(mArchRow, { section: "active", groupKey: R.groupKey(actLead), targetRow: actLead, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
   R.lifecycleDrop(mArchRow, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
   R.lifecycleDrop(mArchPlain, { section: "active", groupKey: R.groupKey(kid1), targetRow: kid1, frac: 0.5 }, { canControl: true, activeRows: rows1 }).restore.op,
-  [dDelOkAct.action, dDelOkAct.rid, dDelOkAct.url, dDelOkAct.body, dDelOkAct.targetSection, dDelOkAct.risks, dDelOkAct.restore.op, dDelOkAct.restore.ref === act1, dDelOkAct.restore.after, dDelOkAct.restore.boxTop],
+  [dDelOkAct.action, dDelOkAct.rid, dDelOkAct.url, dDelOkAct.body, dDelOkAct.targetSection, dDelOkAct.restore.op, dDelOkAct.restore.ref === act1, dDelOkAct.restore.after, dDelOkAct.restore.boxTop],
   R.lifecycleDrop(mDelSC, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
-  [dWt2EmptyAct.action, dWt2EmptyAct.rid, dWt2EmptyAct.url, dWt2EmptyAct.body, dWt2EmptyAct.targetSection, dWt2EmptyAct.risks, dWt2EmptyAct.restore.op, dWt2EmptyAct.restore.ref, dWt2EmptyAct.restore.after, dWt2EmptyAct.restore.boxTop]
+  [dWt2EmptyAct.action, dWt2EmptyAct.rid, dWt2EmptyAct.url, dWt2EmptyAct.body, dWt2EmptyAct.targetSection, dWt2EmptyAct.restore.op, dWt2EmptyAct.restore.ref, dWt2EmptyAct.restore.after, dWt2EmptyAct.restore.boxTop]
 ], [
-  { action: "delete", rid: "archPlain", url: "/agents/archPlain/close", body: {}, targetSection: "del", risks: [] },
-  { action: "reopen-archive", rid: "delOk", url: "/agents/delOk/reopen", body: { hidden: true }, targetSection: "arch", risks: [] },
+  { action: "delete", rid: "archPlain", targetSection: "del" },
+  { action: "reopen-archive", rid: "delOk", url: "/agents/delOk/reopen", body: { hidden: true }, targetSection: "arch" },
   { noop: true, refusal: "" },
   { op: "move", rid: "archPlain", after: "act1" },
   { op: "move", rid: "archRow", before: "actLead" },
   { op: "move", rid: "archRow", before: "act1" },
   { op: "move", rid: "archPlain", after: "act1" },
-  ["reopen-active", "delOk", "/agents/delOk/reopen", { hidden: false }, "active", [], { op: "move", rid: "delOk", before: "act1" }, true, false, false],
+  ["reopen-active", "delOk", "/agents/delOk/reopen", { hidden: false }, "active", { op: "move", rid: "delOk", before: "act1" }, true, false, false],
   { op: "detach", rid: "delStoredChild", before: "act1" },
-  ["unarchive", "archWt2", "/agents/archWt2/unhide", {}, "active", [], null, null, false, true]
+  ["unarchive", "archWt2", "/agents/archWt2/unhide", {}, "active", null, null, false, true]
 ]);
 
 if (bad.length) console.log(bad.join("\n"));
@@ -985,6 +984,7 @@ var i18n = {
     "js.rail.moved.after": "moved after",
     "js.rail.moved.under": "moved under",
     "js.rail.moved.top": "moved top",
+    "js.rail.drag.editing": "Finish editing the label before dragging a session.",
     "js.post.unreachable": "Server unreachable"
   },
   ko: {
@@ -1000,6 +1000,7 @@ var i18n = {
     "js.rail.moved.after": "뒤로 이동",
     "js.rail.moved.under": "하위로 이동",
     "js.rail.moved.top": "상위로 이동",
+    "js.rail.drag.editing": "세션을 드래그하기 전에 라벨 편집을 끝내세요.",
     "js.post.unreachable": "서버에 연결할 수 없음"
   }
 };
@@ -1019,6 +1020,7 @@ function kidFold() {}
 
 var railEl = mk("div", "rail");
 function region(name) { return name === "rail" ? railEl : null; }
+function railEditing() { return !!(railEl && railEl.querySelector(".drinp")); }
 
 function makeRow(id, opts) {
   opts = opts || {};
@@ -1227,6 +1229,24 @@ function topOrder(g) {
   await Promise.resolve();
   check("keyboard-focused promote commits exact move op", posts[posts.length - 1].body, { op: "move", rid: "f2", before: "f1" });
   check("keyboard-focused promote moves f2 to slot 0", topOrder(g3), ["f2", "f1", "f3"]);
+
+  // 7. Inline rail editing blocks railMove with localized feedback and no post.
+  var editInp = mk("input", "drinp");
+  railEl.appendChild(editInp);
+  toasts = [];
+  said = [];
+  var postsBeforeEdit = posts.length;
+  lang = "en";
+  P.open("f3", f3);
+  findPromote().click();
+  await Promise.resolve();
+  check("railEditing blocks promote without posting or reordering", [posts.length, topOrder(g3), toasts, said], [
+    postsBeforeEdit,
+    ["f2", "f1", "f3"],
+    ["Finish editing the label before dragging a session."],
+    ["Finish editing the label before dragging a session."]
+  ]);
+  editInp.remove();
 
   if (bad.length) console.log(bad.join("\n"));
 })().catch(function (e) { console.log("UNCAUGHT: " + (e && e.stack || e)); });

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -356,6 +357,11 @@ type pirpcProcess struct {
 	worker       bool
 	piHome       string
 	promptBytes  int
+
+	promptMu         sync.Mutex
+	promptCapture    piPromptCapture
+	degenerationHold atomic.Bool
+	sessionFile      string
 }
 
 func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -375,6 +381,10 @@ func (p *pirpcProcess) processControls() processControls {
 		reset:        p,
 		// mode is intentionally nil: lead permission switches restart the
 		// process via LifecyclePolicy.RestartLeadOnPermissionChange.
+	}
+	if p.degenerationHold.Load() {
+		controls.steer, controls.queuedSteers, controls.commands, controls.turns = nil, nil, nil, nil
+		return controls
 	}
 	if p.worker {
 		controls.reports = p
@@ -408,6 +418,10 @@ func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
 		}
 		return fmt.Errorf("get_state: %w", err)
 	}
+	var state pirpcStateData
+	if json.Unmarshal(raw, &state) == nil {
+		p.sessionFile = state.SessionFile
+	}
 	if err := p.policy.open(raw, spec.wsManagedCompaction); err != nil {
 		return err
 	}
@@ -422,12 +436,23 @@ func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
 // Send submits a user turn via `prompt`, or `follow_up` when a turn is already
 // active on the Pi RPC stream.
 func (p *pirpcProcess) Send(text string) error {
+	return p.sendPrompt(context.Background(), text, false)
+}
+
+func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) error {
+	revision := p.invalidatePrompt()
 	cmdType := "prompt"
-	if p.m.running() {
+	if !retry && p.m.running() {
 		cmdType = "follow_up"
 	}
-	_, err := p.call(cmdType, map[string]any{"type": cmdType, "message": text})
-	return err
+	raw, err := p.callContext(ctx, cmdType, map[string]any{"type": cmdType, "message": text})
+	if err != nil {
+		return err
+	}
+	if cmdType == "prompt" {
+		p.capturePromptResponse(revision, text, raw)
+	}
+	return nil
 }
 
 // Reset clears the conversation in-stream with Pi's `new_session` RPC so an
@@ -436,6 +461,7 @@ func (p *pirpcProcess) Send(text string) error {
 // `success:false` response, `cancelled:true` from an extension veto, a dead
 // process, ctx end) is returned; the pool then restarts the slot cold.
 func (p *pirpcProcess) Reset(ctx context.Context) error {
+	p.invalidatePrompt()
 	raw, err := p.callContext(ctx, "newSession", map[string]any{"type": "new_session"})
 	if err != nil {
 		return fmt.Errorf("new_session: %w", err)
@@ -455,6 +481,10 @@ func (p *pirpcProcess) Reset(ctx context.Context) error {
 }
 
 func (p *pirpcProcess) Steer(text string) error {
+	p.invalidatePrompt()
+	if p.degenerationHold.Load() {
+		return errors.New("pi-rpc backend: degeneration recovery in progress")
+	}
 	if !p.worker {
 		_, err := p.call("steer", map[string]any{"type": "steer", "message": text})
 		return err
@@ -545,6 +575,7 @@ func (p *pirpcProcess) SetEffort(effort string) error {
 }
 
 func (p *pirpcProcess) RunCommand(cmd wsinbox.Command) error {
+	p.invalidatePrompt()
 	if cmd.Name != "compact" {
 		return ErrUnsupported
 	}

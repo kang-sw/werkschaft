@@ -75,7 +75,7 @@ function returningBoard() {
     function clearTimeout(id) { timers.delete(id); }
     var shHidden = false, doc = { hidden: false, scrollingElement: null }, scroller = { scrollTop: 240 };
     var anchor = 360, captures = 0, corrections = 0, morphs = 0;
-    var el = { firstElementChild: {}, children: [], contains: function (n) { return n === this || n === this.firstElementChild; }, getAttribute: function () { return this.hash; }, setAttribute: function (k, v) { this.hash = v; } };
+    var el = { firstElementChild: {}, children: [], contains: function (n) { return n === this || n === this.firstElementChild; }, getAttribute: function () { return this.hash; }, setAttribute: function (k, v) { this.hash = v; }, querySelector: function () { return null; } };
     function region(name) { return name === 'board' ? el : null; }
     function $(id) { return id === 'bcol' ? scroller : null; }
     function boardBoxes() { return [el]; }
@@ -140,14 +140,16 @@ function returningBoard() {
     function railNoteDisconnect() {}
     function trackerLost() {}
     var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
-    var daemonBridgeEnabled = false, daemonTabId = '';
+    var daemonBridgeEnabled = false, daemonTabId = '', assetsSkewed = false;
     var mode = 'live', shell = false, worktree = false, framed = true, rid = 'session';
     function held() { return ''; }
     function boardInputFull(input) { return input; }
     function boardInputPatch(previous, ev) { return ev.next; }
+    var streamBaselines = Object.create(null), streamConnected = false, railAttention = null;
     var handlers;
     function openStream(path, h) { handlers = h; return { close: function () {} }; }
   ` + funcs(['docHidden', 'pageHidden', 'prepareSwap', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
+    'streamInputBuild', 'streamInputRecord', 'streamInputGet', 'streamInputResolve', 'streamInputReconnect',
     'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
     'boardReturnApply', 'stopMainStream', 'syncMainStream', 'connect', 'showRegions']) + `
     boardPendingBadge();
@@ -210,5 +212,119 @@ test('shell return with no new snapshot expires; browser-tab visibility alone ne
     assert.ok(boardReturnTimer);
     shHidden = true; syncMainStream();
     assert.equal(boardReturnTimer, 0, 'leaving again cancels the old window');
+  `, c);
+});
+
+function docHomeWorld(opts = {}) {
+  const documentMode = opts.documentMode !== false;
+  const hasTopic = opts.hasTopic !== false;
+  const bumpOnSwap = !!opts.bumpOnSwap;
+  const c = vm.createContext({ assert });
+  vm.runInContext(`
+    var swaps = 0, rendered = 'old', selected = [], jumps = [], flashed = [];
+    var first = {
+      key: 'T01',
+      closest: function (sel) { return ${documentMode ? "sel === '.dgrid.board' ? {} : null" : "null"}; }
+    };
+    var window = {
+      wbPill: { update: function () {} },
+      wbHistory: { jump: function (node, opt) { jumps.push({ node: node, opt: opt }); } }
+    };
+    var deferred = null, boardDragHeld = null, boardOverviewHeld = null, boardAfterApply = [];
+    function boardFlash(names, inView) { flashed.push({ names: names, inView: inView }); }
+    function topicKey(n) { return n.key; }
+    function anchorCards() { return ${hasTopic ? "[{ key: null }, first, { key: 'T20' }]" : "[{ key: null }]"}; }
+    function anchorSelect(n, opt) { selected.push({ node: n, opt: opt }); return true; }
+    var anchorUserScroll = 0, boardReleaseFrame = 0, boardRelease = false;
+    var boardPending = Object.create(null);
+    var boardLatest = { hash: 'latest', html: { content: 'new' } };
+    boardPending.T04 = 'read';
+    var boardChanges = [{ names: ['T04'] }];
+    function swap(name, hash, input, still) {
+      swaps++;
+      assert.equal(boardRelease, true, 'explicit navigation owns the release');
+      rendered = input.content;
+      boardPending = Object.create(null);
+      boardRecordPending();
+      ${bumpOnSwap ? "anchorUserScroll++;" : ""}
+    }
+  ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
+    boardPendingBadge();
+  `, c);
+  return c;
+}
+
+test('document-flow home selects first with still:true and routes top:0 through wbHistory.jump', () => {
+  const c = docHomeWorld({ documentMode: true });
+  vm.runInContext(`
+    window.wbPill.home();
+    assert.equal(swaps, 1);
+    assert.equal(rendered, 'new');
+    assert.equal(window.wbPill.pending, 0);
+    assert.deepEqual(selected, [{ node: first, opt: { still: true } }]);
+    assert.deepEqual(jumps, [{ node: first, opt: { top: 0, behavior: 'instant' } }]);
+    assert.deepEqual(flashed, [{ names: ['T04'], inView: false }]);
+  `, c);
+});
+
+test('document-flow home defers while held and runs still select plus doc jump once on release', () => {
+  const c = docHomeWorld({ documentMode: true });
+  vm.runInContext(`
+    deferred = {};
+    window.wbPill.home();
+    assert.equal(swaps, 1);
+    assert.equal(boardAfterApply.length, 1);
+    assert.deepEqual(selected, []);
+    assert.deepEqual(jumps, []);
+    deferred = null;
+    boardApplied();
+    boardApplied();
+    assert.equal(boardAfterApply.length, 0);
+    assert.deepEqual(selected, [{ node: first, opt: { still: true } }]);
+    assert.deepEqual(jumps, [{ node: first, opt: { top: 0, behavior: 'instant' } }]);
+  `, c);
+});
+
+test('document-flow home suppresses doc scroll when user scrolls before deferred release', () => {
+  const c = docHomeWorld({ documentMode: true });
+  vm.runInContext(`
+    deferred = {};
+    window.wbPill.home();
+    assert.equal(boardAfterApply.length, 1);
+    assert.deepEqual(jumps, []);
+    anchorUserScroll++;
+    deferred = null;
+    boardApplied();
+    assert.equal(boardAfterApply.length, 0);
+    assert.deepEqual(selected, []);
+    assert.deepEqual(jumps, [], 'stale generation must not cause an unintended doc scroll');
+  `, c);
+});
+
+test('document-flow home suppresses doc scroll on stale synchronous generation or missing first topic', () => {
+  const staleSync = docHomeWorld({ documentMode: true, bumpOnSwap: true });
+  vm.runInContext(`
+    window.wbPill.home();
+    assert.equal(swaps, 1);
+    assert.deepEqual(selected, []);
+    assert.deepEqual(jumps, []);
+  `, staleSync);
+
+  const noTopic = docHomeWorld({ documentMode: true, hasTopic: false });
+  vm.runInContext(`
+    window.wbPill.home();
+    assert.equal(swaps, 1);
+    assert.deepEqual(selected, []);
+    assert.deepEqual(jumps, []);
+  `, noTopic);
+});
+
+test('live board home preserves anchorSelect smooth:false and never calls wbHistory.jump', () => {
+  const c = docHomeWorld({ documentMode: false });
+  vm.runInContext(`
+    window.wbPill.home();
+    assert.equal(swaps, 1);
+    assert.deepEqual(selected, [{ node: first, opt: { smooth: false } }]);
+    assert.deepEqual(jumps, []);
   `, c);
 });

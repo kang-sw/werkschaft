@@ -780,6 +780,7 @@
       var flight = rangeFlights.get(body);
       if (flight) flight.cancel();
     });
+    window.wbLatestLog?.cancel?.(row);
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
     rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });

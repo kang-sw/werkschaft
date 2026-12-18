@@ -8,7 +8,12 @@ export const SESSION_USAGE_RANGES: readonly SessionUsageRange[] = ["all", "5h", 
 
 export const HOUR_MS = 3_600_000;
 
+const COST_SOURCES = ["provider_actual", "pi_estimate", "pricing_catalog_estimate"] as const;
+type CostSource = { usd: number; tokens: number; events?: number };
+type CostSources = Partial<Record<typeof COST_SOURCES[number], CostSource>>;
+
 export interface UsageTotals {
+  costSources?: CostSources;
   input: number;
   output: number;
   cacheRead: number;
@@ -81,6 +86,14 @@ export function tokenSum(t: Partial<UsageTotals> | undefined): number {
   return (Number(t.input) || 0) + (Number(t.output) || 0) + (Number(t.cacheRead) || 0) + (Number(t.cacheWrite) || 0);
 }
 
+function sourcePresent(part: CostSource | undefined): part is CostSource {
+  return !!part && (part.usd > 0 || part.tokens > 0 || (part.events ?? 0) > 0);
+}
+
+function hasPrice(t: UsageTotals): boolean {
+  return t.pricedTokens > 0 || t.pricedUSD > 0 || COST_SOURCES.some(key => sourcePresent(t.costSources?.[key]));
+}
+
 export function addTotals(dst: UsageTotals, src: Partial<UsageTotals> | undefined): void {
   if (!src) return;
   dst.input += Number(src.input) || 0;
@@ -88,10 +101,24 @@ export function addTotals(dst: UsageTotals, src: Partial<UsageTotals> | undefine
   dst.cacheRead += Number(src.cacheRead) || 0;
   dst.cacheWrite += Number(src.cacheWrite) || 0;
   dst.turns += Number(src.turns) || 0;
-  dst.pricedUSD += Number(src.pricedUSD) || 0;
-  dst.pricedTokens += Number(src.pricedTokens) || 0;
-  dst.unpricedTokens += Number(src.unpricedTokens) || 0;
+  const usd = Number(src.pricedUSD) || 0;
+  const tokens = Number(src.pricedTokens) || 0;
+  dst.pricedUSD += usd;
+  dst.pricedTokens += tokens;
+  dst.unpricedTokens += Math.max(Number(src.unpricedTokens) || 0, tokenSum(src) - tokens);
   dst.unmatchedModelRows += Number(src.unmatchedModelRows) || 0;
+  // Older responses only priced tokens through the catalog. Fold the split
+  // independently of the combined fields, including zero-token reports.
+  const sources: CostSources = src.costSources ?? { pricing_catalog_estimate: { usd, tokens } };
+  for (const key of COST_SOURCES) {
+    const part = sources[key];
+    if (!sourcePresent(part)) continue;
+    const split = dst.costSources ??= {};
+    const sum = split[key] ??= { usd: 0, tokens: 0, events: 0 };
+    sum.usd += part.usd;
+    sum.tokens += part.tokens;
+    sum.events = (sum.events ?? 0) + (part.events ?? 0);
+  }
 }
 
 /**
@@ -108,7 +135,10 @@ export function classifyResponse(status: number | null, body: unknown): SessionU
   const payload = body as unknown as SessionUsagePayload;
   if (!isRecord(matrix["harnesses"])) payload.treeMatrix.harnesses = {};
   if (!Array.isArray(matrix["hourly"])) payload.treeMatrix.hourly = [];
-  const used = Object.values(payload.treeMatrix.harnesses).some((h) => tokenSum(h?.totalsAll) > 0 || (Number(h?.totalsAll?.turns) || 0) > 0);
+  const used = Object.values(payload.treeMatrix.harnesses).some((h) => {
+    const totals = h?.totalsAll;
+    return totals && (tokenSum(totals) > 0 || totals.turns > 0 || hasPrice(totals));
+  });
   return used ? { kind: "data", payload } : { kind: "empty", payload };
 }
 
@@ -163,7 +193,7 @@ export function cacheHitPercent(t: UsageTotals): number | null {
 
 /**
  * coveragePercent is the priced share of token mass, floored to 0.1 so a
- * partial estimate never reads 100%; null when nothing was classified.
+ * partial coverage never reads 100%. Empty windows have no coverage.
  */
 export function coveragePercent(t: UsageTotals): number | null {
   const count = t.pricedTokens + t.unpricedTokens;
@@ -178,7 +208,7 @@ export interface RangeKpis {
   turns: number;
   active: number;
   roster: number;
-  /** priced is false when no token had a price: the estimate shows "—", never $0.00. */
+  /** An explicit zero charge counts as priced even without tokens. */
   priced: boolean;
   pricedUSD: number;
   coverage: number | null;
@@ -188,7 +218,7 @@ export function rangeKpis(view: RangeView): RangeKpis {
   const t = view.totals;
   return {
     total: tokenSum(t), input: t.input, output: t.output, cacheHit: cacheHitPercent(t), turns: t.turns,
-    active: view.active, roster: view.roster, priced: t.pricedTokens > 0, pricedUSD: t.pricedUSD, coverage: coveragePercent(t),
+    active: view.active, roster: view.roster, priced: hasPrice(t), pricedUSD: t.pricedUSD, coverage: coveragePercent(t),
   };
 }
 

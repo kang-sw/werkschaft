@@ -26,13 +26,6 @@
   function hudClosed(replyId) {
     return typeof subagentClosing !== "undefined" && subagentClosing && subagentClosing[replyId] === "closed";
   }
-  // hudConfirm holds the armed panel stop buttons' revert timers by reply-id.
-  var HUD_CONFIRM_MS = 4000, hudConfirm = Object.create(null);
-  function hudDisarm(rid, agpop) {
-    if (hudConfirm[rid]) clearTimeout(hudConfirm[rid]);
-    delete hudConfirm[rid];
-    q(".aclose.is-confirming", agpop).forEach(function (el) { if (el.getAttribute("data-reply-id") === rid) el.classList.remove("is-confirming"); });
-  }
   function hudPanelOpen(agpop) { return !!agpop && !agpop.hidden; }
 
   function hudStateText(st, holdingShell) {
@@ -153,6 +146,7 @@
         close = doc.createElement("button"); close.type = "button"; close.className = "hud-close";
         close.textContent = "\u00d7"; slot.appendChild(close);
       }
+      close.setAttribute("data-reply-id", node.replyId);
       var closeLabel = wsT(node.closeActive ? "js.subagent.close.active" : "js.subagent.close.ended", label);
       close.setAttribute("aria-label", closeLabel);
       close.setAttribute("title", closeLabel);
@@ -162,7 +156,7 @@
     Object.assign(entry.data, {
         id: node.id || "", replyId: node.replyId || "", linked: !!node.linked, label: label,
         tierRank: rank, tierSource: node.tierSource || "", harness: harness, state: state, model: node.model || "", effort: node.effort || "",
-        closeActive: !!node.closeActive, holdingShell: state === "holding" && !!node.holdingShell,
+        holdingShell: state === "holding" && !!node.holdingShell,
         elapsedMs: Number(node.elapsedMs) || 0, activeSince: Number(node.activeSince) || 0,
         chain: Array.isArray(node.chain) ? node.chain : [],
         task: node.task || own.task || "", overflow: Number(node.overflow) || 0,
@@ -620,9 +614,7 @@
           var target = owner && hudRegistry[owner.getAttribute("data-id")];
           if (hudCanControl() && target && target.data.replyId && typeof subagentClose === "function") {
             hudHideTooltip();
-            var state = target.data.state;
-            if (target.data.closeActive && (state === "failed" || state === "idle")) state = "holding";
-            subagentClose(target.data.replyId, target.data.label, state, close);
+            subagentClose(target.data.replyId, target.data.label, target.data.state, close);
           }
           return;
         }
@@ -644,32 +636,20 @@
         hudFocusNode(id, agpop, agOpenFn);
       });
     }
-    // A panel card's stop is two-step: the first click arms it (is-confirming,
-    // reverting after HUD_CONFIRM_MS), the second sends the close without the
-    // dialog. An ended (idle) agent has nothing to interrupt, so one click
-    // closes it. The armed state is kept by reply-id so a tree swap that
-    // replaces the button keeps it (hudProject re-applies it).
     if (agpop) agpop.addEventListener("click", function (e) {
       var close = e.target && e.target.closest && e.target.closest(".aclose");
       if (!close) return;
       e.preventDefault(); e.stopPropagation();
       var rid = close.getAttribute("data-reply-id");
-      if (!rid || !hudCanControl() || typeof subagentCloseDirect !== "function") return;
-      if (close.getAttribute("data-state") !== "idle" && !hudConfirm[rid]) {
-        hudConfirm[rid] = setTimeout(function () { hudDisarm(rid, agpop); }, HUD_CONFIRM_MS);
-        close.classList.add("is-confirming");
-        return;
-      }
-      hudDisarm(rid, agpop);
-      subagentCloseDirect(rid, close);
+      if (rid && hudCanControl()) subagentClose(rid, close.getAttribute("data-label"), close.getAttribute("data-state"), close);
     });
+    doc.addEventListener("ws:subagent-reopened", function () { agProject(); });
     doc.addEventListener("ws:subagent-closed", function (e) {
       var rid = e.detail && e.detail.replyId;
       q(".hud-close", rootsEl).forEach(function (el) {
         var owner = el.parentNode && el.parentNode.querySelector(".hud-node");
         if (owner && owner.getAttribute("data-reply-id") === rid) el.remove();
       });
-      if (rid) hudDisarm(rid, agpop);
       q(".aclose", agpop).forEach(function (el) { if (el.getAttribute("data-reply-id") === rid) el.remove(); });
     });
     if (window.ResizeObserver && canvas) { hudRO = new ResizeObserver(hudRedrawConnectors); hudRO.observe(canvas); }
@@ -680,9 +660,8 @@
   function hudProject(tree, agcompact, agidle, agpop, agOpenFn) {
     var hud = hudReadData(tree), ownMeta = hudCollectOwnMeta(tree);
     q(".aclose", agpop).forEach(function (el) {
-      var rid = el.getAttribute("data-reply-id"), hide = !hudCanControl() || hudClosed(rid), armed = !hide && !!hudConfirm[rid];
+      var hide = !hudCanControl() || hudClosed(el.getAttribute("data-reply-id"));
       if (el.hidden !== hide) el.hidden = hide;
-      if (el.classList.contains("is-confirming") !== armed) el.classList.toggle("is-confirming", armed);
     });
     hudLead = hud.lead || wsT("js.hud.lead");
     hudEdges = [];
@@ -729,8 +708,6 @@
       hudObservationEnded(compact, compact.querySelector(".hud-canvas"), 0);
     }
     hudObservationEnded(idle, null, 0);
-    Object.keys(hudConfirm).forEach(function (rid) { clearTimeout(hudConfirm[rid]); });
-    hudConfirm = Object.create(null);
     hudRegistry = {}; hudEdges = []; hudHoveredId = ""; hudFoldedHovered = false;
     hudFoldedBtn = null; hudFoldedCount = 0; hudLead = ""; hudDrawn = ""; hudRedraw = true;
     if (hudXk) hudXk.reset();

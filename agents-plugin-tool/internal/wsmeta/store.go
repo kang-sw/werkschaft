@@ -582,6 +582,22 @@ var schema = []string{
 		topup_usd REAL NOT NULL DEFAULT 0,
 		updated_at INTEGER NOT NULL DEFAULT 0
 	)`,
+	// Per-fingerprint OpenRouter 3-hour UTC balance snapshots. T0 additive
+	// table: SchemaVersion stays 1 so older binaries ignore and preserve it;
+	// the legacy singleton openrouter_balance_buckets stays shared-key only.
+	`CREATE TABLE IF NOT EXISTS openrouter_key_balance_buckets (
+		fingerprint TEXT NOT NULL,
+		bucket_start INTEGER NOT NULL,
+		balance_usd REAL NOT NULL DEFAULT 0,
+		total_credits REAL NOT NULL DEFAULT 0,
+		total_usage REAL NOT NULL DEFAULT 0,
+		topup_usd REAL NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(fingerprint, bucket_start)
+	)`,
+	// Cross-key retention prune ranges over bucket_start without a fingerprint
+	// prefix. T0 additive index: schema-1 binaries ignore and preserve it.
+	`CREATE INDEX IF NOT EXISTS openrouter_key_balance_buckets_bucket_start ON openrouter_key_balance_buckets(bucket_start)`,
 
 	// Type 2 per-lead mini selection and identity. T0: older schema-1 writers
 	// never touch this table, including when they update support_state.
@@ -662,6 +678,71 @@ var schema = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(day_start, harness, account_key, model, project_root)
 	)`,
+	// Type 4 cost ledger: 35-day detail plus folded all-time carry rows in
+	// harness_cost_events, durable 180-day admission identities in
+	// harness_cost_seen, and 180-day daily provenance rollups. T0 additive
+	// tables: SchemaVersion stays 1, legacy usage tables stay untouched, and
+	// none belong in keyedTables so reimport preserves them.
+	`CREATE TABLE IF NOT EXISTS harness_cost_events (
+		event_id TEXT PRIMARY KEY,
+		ts_ms INTEGER NOT NULL,
+		root_reply_id TEXT NOT NULL DEFAULT '',
+		reply_id TEXT NOT NULL DEFAULT '',
+		agent_id TEXT NOT NULL DEFAULT '',
+		parent_id TEXT NOT NULL DEFAULT '',
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		event_kind TEXT NOT NULL DEFAULT '',
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		turns INTEGER NOT NULL DEFAULT 0,
+		cost_total_usd REAL,
+		cost_input_usd REAL,
+		cost_output_usd REAL,
+		cost_cache_read_usd REAL,
+		cost_cache_write_usd REAL,
+		total_from_provider INTEGER,
+		provenance TEXT NOT NULL,
+		event_count INTEGER NOT NULL DEFAULT 1
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_expiry ON harness_cost_events (ts_ms) WHERE ` + harnessCostNonCarry,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_reply_ts ON harness_cost_events (reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_root_ts ON harness_cost_events (root_reply_id, ts_ms)`,
+	`CREATE TABLE IF NOT EXISTS harness_cost_seen (
+		event_id TEXT PRIMARY KEY,
+		ts_ms INTEGER NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_seen_expiry ON harness_cost_seen (ts_ms)`,
+	// Opaque carry-stable event_kind discriminator mapping for fingerprinted
+	// cost events. T0 additive table: SchemaVersion stays 1 so older binaries
+	// ignore it while their event_kind carry folding preserves the discriminator.
+	`CREATE TABLE IF NOT EXISTS harness_cost_event_kinds (
+		encoded_kind TEXT PRIMARY KEY,
+		event_kind TEXT NOT NULL DEFAULT '',
+		fingerprint TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE IF NOT EXISTS harness_cost_daily (
+		day_start INTEGER NOT NULL,
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		provenance TEXT NOT NULL,
+		cost_total_usd REAL NOT NULL DEFAULT 0,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		event_count INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(day_start, harness, account_key, provider, model, project_root, provenance)
+	)`,
 	`CREATE TABLE IF NOT EXISTS werk_model_usage_daily (
 		day_start INTEGER NOT NULL,
 		provider TEXT NOT NULL,
@@ -687,6 +768,14 @@ var schema = []string{
 	// Type 2 pricing cache, additive to schema 1. Older writers leave this
 	// independent table untouched.
 	`CREATE TABLE IF NOT EXISTS pricing_catalog (
+		id INTEGER PRIMARY KEY CHECK(id = 1),
+		payload BLOB NOT NULL,
+		etag TEXT NOT NULL,
+		as_of TEXT NOT NULL
+	)`,
+	// Type 2 OpenRouter model pricing cache, additive to schema 1 alongside
+	// pricing_catalog. Older writers ignore and preserve this table.
+	`CREATE TABLE IF NOT EXISTS openrouter_pricing_catalog (
 		id INTEGER PRIMARY KEY CHECK(id = 1),
 		payload BLOB NOT NULL,
 		etag TEXT NOT NULL,

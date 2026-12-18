@@ -419,7 +419,7 @@ func (c *serverConn) run() {
 	if holderKind(e.Kind).isPTY() {
 		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at", FeatureAttachOrphanOnly}
 	} else if holderKind(e.Kind).isShard() {
-		features = append(features, "drain")
+		features = append(features, "drain", FeatureShardSessionStop)
 	}
 	b, _ := encodeFrame(hello{Features: features, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {
@@ -498,7 +498,9 @@ func (c *serverConn) run() {
 				c.queueInputRequest(req, true, true)
 				continue
 			}
-			if req.Op == "stop" && c.queueInputRequest(req, true, false) {
+			// Scoped disposal must reach the session even when earlier stdin is
+			// blocked. Its handler still validates current attachment ownership.
+			if req.Op == "stop" && !req.ShardSession && c.queueInputRequest(req, true, false) {
 				continue
 			}
 			c.workers.Add(1)
@@ -605,7 +607,13 @@ func (c *serverConn) dispatch(r request) {
 		c.send(r.RequestID, struct{}{}, err, nil)
 	case "stop":
 		var err error
-		if r.RequestOnly {
+		if r.ShardSession {
+			if r.RequestOnly {
+				err = bad("shard session stop requires disposal confirmation")
+			} else {
+				err = s.stopShardSession(c, r.ChildID, r.AttachmentEpoch)
+			}
+		} else if r.RequestOnly {
 			err = s.requestStop(c, r.ChildID, r.AttachmentEpoch)
 		} else {
 			err = s.stop(c, r.ChildID, r.AttachmentEpoch)

@@ -473,6 +473,8 @@ var bcItem = bc.add(new El('bcItem'));
 instrumentGeom(bcol, 4000, 500);
 var rboard = bcol.add(new El('r-board'));
 var bItem = rboard.add(new El('bItem'));
+var grid = body.add(new El('grid')); grid.mode = 'live'; grid.classList = { contains: function (c) { return c === 'dgrid' || c === grid.mode; } };
+grid.add(bcol);
 
 var k = viewKit(win);
 // 1) Before wbScrollOwner is set, ownsBody(p) is checked before scrollHeight/clientHeight.
@@ -497,6 +499,22 @@ check('owned bc fast path', snap.scroller(bcItem) === bc, true);
 check('owned bcol fast path', snap.scroller(bItem) === bcol, true);
 check('fast scroll owners perform zero getComputedStyle reads', styleReads, 0);
 check('fast scroll owners perform zero scrollHeight/clientHeight reads', geomReads, 0);
+
+// Board-first pages keep #bcol as an owned anchor, but the document is the
+// actual scroller. The shared cache must follow the live/board transition
+// without probing styles or geometry on either known path.
+grid.mode = 'board';
+styleReads = 0; geomReads = 0;
+snap = k.snapshot();
+check('document-flow board uses document scroller', snap.scroller(bItem) === html, true);
+check('document-flow keep exposes document scroller', k.keep(bItem, { capture: false }).scroller === html, true);
+check('document-flow fast path performs zero getComputedStyle reads', styleReads, 0);
+check('document-flow fast path performs zero scrollHeight/clientHeight reads', geomReads, 0);
+
+grid.mode = 'live';
+styleReads = 0; geomReads = 0;
+check('live transition restores bounded column', k.snapshot().scroller(bItem) === bcol, true);
+check('live transition keeps zero fast-path reads', [styleReads, geomReads], [0, 0]);
 `)
 }
 

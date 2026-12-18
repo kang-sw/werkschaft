@@ -152,7 +152,7 @@ func (q telemetryQuery) project(rows []wsmeta.HarnessTokenUsageBucket, catalog w
 	}
 	for h, agg := range aggs {
 		out.Harnesses[h] = tokenMatrixRollingWindow{
-			StartMs: q.startMs, EndMs: q.endMs, Totals: agg.totals, Models: agg.sortedModels(),
+			StartMs: q.startMs, EndMs: q.endMs, Totals: agg.totals(), Models: agg.sortedModels(),
 		}
 	}
 	return out

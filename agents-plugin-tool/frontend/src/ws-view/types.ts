@@ -1,3 +1,4 @@
+import type { ViewBridge, ViewContinuity } from "./continuity.ts";
 import type { compile as vegaLiteCompile } from "vega-lite";
 import type { parse as vegaParse, View as VegaView } from "vega";
 import type { expressionInterpreter } from "vega-interpreter";
@@ -150,6 +151,7 @@ export interface ChartController {
   destroy(): void;
 }
 export interface ViewInstance {
+  continuity: ViewContinuity;
   el: HTMLElement; state: ViewState; diagrams: DiagramController[]; charts: ChartController[]; ready: Promise<void>;
   sync(): void;
   rerenderMermaid(): Promise<void>;
@@ -175,6 +177,7 @@ export interface WsViewGlobal {
   };
   WsMath?: { render(target: Element): void };
   WsView?: WsViewApi;
+  wbDocViews?: ViewBridge;
   __wbVegaLite?: VegaLiteBridge;
   WbFrameHost?: unknown;
   parent?: WsViewGlobal;
@@ -195,6 +198,7 @@ export interface WsViewGlobal {
 
 /** All createView captures used by buildInteractiveCanvas; shared helpers are imports. */
 export interface CanvasBuildDeps {
+  continuity?: ViewContinuity;
   doc: Document;
   global: WsViewGlobal;
   state: ViewState;

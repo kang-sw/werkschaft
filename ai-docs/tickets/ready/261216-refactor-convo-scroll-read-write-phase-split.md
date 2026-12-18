@@ -1,0 +1,86 @@
+---
+title: "대화 스크롤 컨트롤러 읽기·쓰기 페이즈 분리 및 #convo 래칫 제거 ((4938)=a)"
+blocked-by:
+  - 261213-feat-frontend-composite-accumulation-budget-gate
+related:
+  261213-feat-frontend-composite-accumulation-budget-gate: follow-up-burns-down-convo-scroll-ratchet
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 0dcce8402d57952c
+sage-review-completeness-reviewed: 0dcce8402d57952c
+---
+
+# Split `dashboard-convo-scroll.js` into read/write phases and retire `#convo` ratchet
+
+## Background
+
+During `261213-feat-frontend-composite-accumulation-budget-gate` calibration, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-convo-scroll.js` (`createConvoScroll` `onScroll` + `capture`/`edge`, along with mode/pin transitions `toFollow`, `toReading`, `endJump`, `setMode`, `pin`, and `set`) triggered ~10–14 forced synchronous layouts per trace when synchronous scroll-geometry reads (`maxTop`, `mark`, `gap`, `edge`) ran after native `:hover`/`Animation` pre-frame invalidations or interleaved with DOM/style writes (`data-scroll`, `scrollTop`, and `convoEvictInto` / `overflowAnchor` writes in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conversation.js`).
+
+The synchronous scroll path is also recorded as an allowlist debt row in `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv`:
+
+```tsv
+scroll-listener-read	internal/wsdashboard/assets/dashboard-convo-scroll.js	createConvoScroll.onScroll	debt	Existing synchronous scroll geometry path in createConvoScroll.onScroll	migrate this component to the document scheduler in follow-up work
+```
+
+Under Owner decision `(4938)=a` (2026-12-16), `261213-feat-frontend-composite-accumulation-budget-gate` isolates the `#convo` `dashboard-convo-scroll.js` forced layouts behind a temporary decrease-only ratchet so the gate can land immediately, and assigns splitting `dashboard-convo-scroll.js` into `wsReadPhase`/`wsWritePhase`, clearing the `frontendcontract` allowlist debt row, and burning the `#convo` ratchet back to `0` (while keeping `#convo` `schedulerReadPassFlush <= 1`) to this follow-up refactor ticket.
+
+Verified against develop HEAD `9f87ba991c8a9d0c58a7430a84724533f0e6c81f` (2026-12-18): the prerequisite is in `.done/`; its Decisions record (4938)'s 10–14 layouts per trace. The quoted allowlist row remains at `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv#L258`. `DebtCeiling` is currently 267 (`agents-plugin-tool/internal/frontendcontract/allowlist.go#L11-L12`). The ratchet is `ceilings.convoScrollForced = 14` and the strict cap is `ceilings.schedulerReadPassFlush = 1` (`agents-plugin-tool/internal/wsdashboard/testdata/composite-budget.json#L185-L190`); attribution is registered in `agents-plugin-tool/internal/wsdashboard/testdata/composite-budget.browser.cjs#L88`. Existing read/write helpers and synchronous geometry helpers are at `agents-plugin-tool/internal/wsdashboard/assets/dashboard-convo-scroll.js#L26-L34`, with `setMode` / `set` at lines 60–83, `pin` / `queuePin` / transitions at lines 112–153, `capture` at line 263, `endJump` at line 352, and `onScroll` at line 413. Restoration already nests scheduler reads and writes in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conversation.js#L985-L995`; eviction and overflow-anchor writes are at lines 953–970.
+
+## Decisions
+
+- `(4938)=a` (Owner confirmed): Split `dashboard-convo-scroll.js` (`createConvoScroll` `onScroll` + `capture`/`edge` and transition/pin helpers `toFollow`/`toReading`/`endJump`/`setMode`/`pin`) into `wsReadPhase`/`wsWritePhase`, burn down the `#convo` `dashboard-convo-scroll.js` decrease-only ratchet in `261213-feat-frontend-composite-accumulation-budget-gate` back to `0` while keeping `#convo` `schedulerReadPassFlush <= 1`, and remove the `scroll-listener-read createConvoScroll.onScroll` allowlist debt row.
+  - Rejected alternative: Keeping a permanent `#convo` forced-layout exemption or folding the `dashboard-convo-scroll.js` refactor into `261213-feat-frontend-composite-accumulation-budget-gate` (rejected so the gate lands immediately without delaying Wave-2 drain).
+- Compatibility tier: **T0 transparent** (`ai-docs/manuals/release-compatibility.md`) — frontend asset scheduling refactor, static contract allowlist tightening, and browser test ratchet retirement only; no MCP, daemon wire, or on-disk store changes.
+
+## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+
+- Follow `ai-docs/manuals/frontend-authoring.md`, `ai-docs/manuals/performance.md`, `ai-docs/manuals/dashboard-style.md`, `ai-docs/manuals/live-ui-workflow.md`, `ai-docs/manuals/shipped-surface-boundary.md`, `ai-docs/manuals/release-compatibility.md`, and `ai-docs/manuals/testing.md` (`rule.unified-test-wait-criteria`).
+- Reuse the existing `readPhase`/`writePhase` (`wsReadPhase`/`wsWritePhase`) patterns already present in `dashboard-convo-scroll.js` and `dashboard-conversation.js` (`convoEvictInto` / `overflowAnchor` restoration) so scroll geometry reads and DOM/style writes are cleanly separated without introducing extra read-pass flushes (`#convo` `schedulerReadPassFlush <= 1`).
+- Preserve user-visible conversation scroll semantics: tail-follow pinning, reading-mode preservation, jump-to-end, scroll anchor retention across eviction/restore, and absence of scroll jumps or race regressions.
+- Tighten `DebtCeiling` in `agents-plugin-tool/internal/frontendcontract/allowlist.go` to match the removed allowlist row(s) (`scroll-listener-read createConvoScroll.onScroll`).
+- Keep browser tests host-neutral (no hardcoded machine lock profiles) and compliant with `rule.unified-test-wait-criteria`.
+
+## Prior Decisions
+
+- 261213-feat-frontend-composite-accumulation-budget-gate (2026-12-16, Result): "boardRailForced 26, bcolNonDeferredForced 12, convoScrollForced 14" — bearing: supports
+- 261215-refactor-board-rail-scroll-scheduler-migration (2026-12-17, commit): "preserving the separate #convo decrease-only convoScrollForced (<=14) ratchet, schedulerReadPassFlush (1)" — bearing: constrains
+- 84189d4682cf (2026-12-16, commit): "They only ever decrease." — bearing: constrains
+- 657308561cac (2026-11-29, commit): "Reuse the existing queued pin and observe only disclosure open changes for the equal-size close/reopen case." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names dashboard-convo-scroll.js, dashboard-conversation.js, allowlist.tsv, allowlist.go, composite-budget.json and composite-budget.browser.cjs. |
+| scope.surface | internal | Existing dashboard asset controller and frontendcontract test gate; no new external interface in Phase 1. |
+| scope.new_public_symbol | no | Phase 1 refactors existing createConvoScroll helpers and scheduler calls. |
+| scope.new_type_contract | no | Existing wsReadPhase/wsWritePhase callback contracts reused. |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/composite_budget_browser_test.go; agents-plugin-tool/internal/wsdashboard/conversation_scroll_browser_test.go; agents-plugin-tool/internal/frontendcontract/source_test.go |
+| complexity.reuse_points | confirmed | dashboard-convo-scroll.js#L26-L27; dashboard-conversation.js#L985-L995 reuse scheduler phases. |
+| complexity.side_effect_risk | moderate | Deferring scroll writes changes event ordering, follow transitions and eviction-anchor restoration. |
+| risk.correctness | high | Phase 1 must preserve user scroll intent and anchors while eliminating synchronous layout across interleaved transitions. |
+| risk.fit | moderate | Existing scheduler patterns fit; nested setMode/onFollow and pin mutations require full call-chain separation. |
+| risk.test | high | Composite browser traces require Playwright and fail-closed browser invocation; conversation scroll semantics need targeted coverage. |
+| risk.security_or_contract | moderate | Exact frontendcontract debt ratchet and scheduler read/write rules must remain enforced; confirmed T0 scope. |
+
+## Phases
+
+### Phase 1: Split `dashboard-convo-scroll.js` read/write phases, clear allowlist debt, and retire `#convo` ratchet
+
+1. Audit `agents-plugin-tool/internal/wsdashboard/assets/dashboard-convo-scroll.js` (`createConvoScroll`: `onScroll`, `capture`, `edge`, `set`, `pin`, `queuePin`, `toFollow`, `toReading`, `endJump`, `setMode`, `maxTop`, `mark`, `gap`) and its interaction with `convoEvictInto` / `overflowAnchor` in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conversation.js`.
+2. Refactor the scroll geometry reads and DOM/state mutations into batched `wsReadPhase` / `wsWritePhase` passes so native `:hover`/animation pre-frame invalidations and eviction/anchor writes trigger `0` forced synchronous layouts in `dashboard-convo-scroll.js` while maintaining `#convo` `schedulerReadPassFlush <= 1`.
+3. Remove the `scroll-listener-read` debt row for `internal/wsdashboard/assets/dashboard-convo-scroll.js` (`createConvoScroll.onScroll`) from `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` and tighten `DebtCeiling` in `agents-plugin-tool/internal/frontendcontract/allowlist.go`.
+4. Burn down the `#convo` `dashboard-convo-scroll.js` decrease-only ratchet ceiling in `agents-plugin-tool/internal/wsdashboard/testdata/composite-budget.json` (and corresponding assertions in `composite-budget.browser.cjs`) back to `0`.
+5. Verification:
+   - `npm run --prefix agents-plugin-tool/frontend verify` (including `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`).
+   - From `agents-plugin-tool/`: `go test -count=1 ./internal/frontendcontract/... ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
+   - From `agents-plugin-tool/`: `WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` (`agents-plugin-tool/internal/wsdashboard/composite_budget_browser_test.go#L203-L209`), passing with `0` `#convo` `dashboard-convo-scroll.js` forced layouts and `#convo` `schedulerReadPassFlush <= 1`, plus targeted conversation scroll/follow/jump browser tests.
+   - Independent `code-review-lite` and `code-review-performance`.

@@ -149,3 +149,78 @@
     next.entrySource = base.entrySource;
     return next;
   }
+  // Classic delivery has no projections. Only inspect changed canonical
+  // sections, never hydrated history, placeholders or formatted live DOM.
+  function boardLegacyArrivals(previous, next, change) {
+    var count = 0, latest = null, card = null, cards = 0;
+    var selector = ".wb-entry[data-entry]";
+    if (change) selector += ", .card.policy[id], .arow[id], .ckrow[id]";
+    function entries(section, visit) {
+      if (!section) return;
+      q(selector, section).forEach(function (row) {
+        if (row.getAttribute("data-kind") === "system" || row.classList.contains("historical")) return;
+        var id = row.getAttribute("data-entry");
+        if (id === null) { visit(row.id, row, true); return; }
+        visit(id, row);
+        var reply = row.getAttribute("data-reply-entry");
+        if (reply) visit(reply, row);
+      });
+    }
+    next.order.forEach(function (name) {
+      var before = previous.topics[name], after = next.topics[name];
+      if (before === after || (before && topicSeen(before) === topicSeen(after))) return;
+      var known = new Map();
+      entries(before, function (id, row) { known.set(id, row); });
+      entries(after, function (id, row, item) {
+        var prior = known.get(id);
+        if (!item && !prior) {
+          known.set(id, row);
+          if (++count === 1 && change) boardMotionOffer(change, name, id, id, "entry");
+        } else if (change && !count && prior && prior.id === row.id && id === row.id) {
+          if (item) {
+            cards++;
+            if (cards === 1) card = { name: name, before: prior, after: row };
+          } else if (row.classList.contains("current") && prior.classList.contains("current")) {
+            latest = { name: name, before: prior, after: row };
+          }
+        }
+      });
+    });
+    // Classic HTML has no per-leaf refs. At most compare the current log
+    // and a single unambiguous item, never deep-compare every history row.
+    function edit(pair) {
+      if (pair && !pair.before.isEqualNode(pair.after)) {
+        boardMotionOffer(change, pair.name, pair.after.id, pair.after.id, "modified");
+      }
+    }
+    if (!count && change) {
+      edit(latest);
+      if (cards === 1) edit(card);
+    }
+    return count;
+  }
+  function boardInputPatch(prev, ev) {
+    if (!prev || !ev || typeof ev.hash !== "string" || !Array.isArray(ev.order) || !Array.isArray(ev.topics)) return null;
+    var topics = Object.create(null), changes = Object.create(null);
+    for (var i = 0; i < ev.topics.length; i++) {
+      var t = ev.topics[i];
+      if (!t || typeof t.key !== "string" || typeof t.hash !== "string" || typeof t.html !== "string" || Object.prototype.hasOwnProperty.call(changes, t.key)) return null;
+      var parsed = frag(t.html), n = parsed.firstElementChild;
+      if (!n || parsed.childNodes.length !== 1 || topicKey(n) !== t.key || n.getAttribute("data-th") !== t.hash) return null;
+      changes[t.key] = n;
+    }
+    for (var j = 0; j < ev.order.length; j++) {
+      var key = ev.order[j];
+      if (typeof key !== "string" || Object.prototype.hasOwnProperty.call(topics, key)) return null;
+      var node = changes[key] || prev.topics[key];
+      if (!node) return null;
+      topics[key] = node;
+    }
+    if (Object.keys(changes).some(function (key) { return !Object.prototype.hasOwnProperty.call(topics, key); })) return null;
+    return { topics: topics, order: ev.order.slice(), before: prev.before, after: prev.after };
+  }
+  function boardInputFragment(input) {
+    var f = doc.createDocumentFragment();
+    boardNodes(input).forEach(function (n) { f.appendChild(n); });
+    return f;
+  }

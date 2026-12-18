@@ -379,7 +379,12 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 		evs = p.mapper.mapLine(line, replies)
 	}
 	p.boundaries.observe(evs, replay)
-	for _, ev := range evs {
+	for i, ev := range evs {
+		// Only Pi's explicit marker/trip pair carries this annotation. Equal
+		// user text on any backend remains an ordinary final reply.
+		if isPi && ev.Live != nil && i+1 < len(evs) && evs[i+1].degeneration != nil {
+			ev.degeneration = evs[i+1].degeneration
+		}
 		if ev.Fatal != nil && !replay {
 			p.child.kill()
 		}
@@ -480,12 +485,24 @@ func (c *execChild) stop(exited <-chan struct{}) { stopChild(c.cmd, c.stdin.Clos
 func (p *streamProcess) Events() <-chan Event { return p.events }
 
 func (p *streamProcess) writeLine(v any) error {
+	return p.writeLineContext(context.Background(), v)
+}
+
+func (p *streamProcess) writeLineContext(ctx context.Context, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-p.closing:
+		return errors.New("the process is closing")
+	default:
+	}
 	return p.child.write(append(raw, '\n'))
 }
 
@@ -546,7 +563,7 @@ func (p *streamProcess) requestBodyIDContext(ctx context.Context, id, name strin
 		delete(p.waiters, id)
 		p.ctlMu.Unlock()
 	}()
-	if err := p.writeLine(p.proto.requestLine(id, req)); err != nil {
+	if err := p.writeLineContext(ctx, p.proto.requestLine(id, req)); err != nil {
 		return nil, err
 	}
 	timer := time.NewTimer(timeout)
@@ -568,6 +585,8 @@ func (p *streamProcess) requestBodyIDContext(ctx context.Context, id, name strin
 		return a.body, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-p.closing:
+		return nil, errors.New("the process is closing")
 	case <-p.exited:
 		return nil, errors.New("the process exited")
 	case <-timer.C:

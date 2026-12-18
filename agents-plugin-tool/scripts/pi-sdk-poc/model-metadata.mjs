@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+
 const provider = "openrouter";
 const fields = ["provider", "id", "source", "contextWindow", "maxTokens", "reasoning", "input", "cost"];
 const rates = ["input", "output", "cacheRead", "cacheWrite"];
@@ -7,6 +10,110 @@ const validInput = input => Array.isArray(input) && input[0] === "text" &&
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const modelId = id => typeof id === "string" && id.isWellFormed() && Buffer.byteLength(id) <= 512 &&
   /^[^/\s\p{Cc}]+\/[^/\s\p{Cc}]+$/u.test(id);
+const reportedCost = cost => cost?.totalFromProvider === true && Number.isFinite(cost.total) && cost.total >= 0
+  ? { total: cost.total, totalFromProvider: true } : undefined;
+const usageStamps = new WeakMap();
+const openRouterFingerprints = new WeakMap();
+const requestScopes = new AsyncLocalStorage();
+const compactionScopes = new AsyncLocalStorage();
+const fingerprintPattern = /^[0-9a-f]{64}$/;
+const validFingerprint = value => typeof value === "string" && fingerprintPattern.test(value);
+
+function openRouterFingerprint(key) {
+  if (typeof key !== "string") return "";
+  const trimmed = key.trim();
+  return trimmed ? createHash("sha256").update(trimmed).digest("hex") : "";
+}
+
+function rememberFingerprint(value, fingerprint) {
+  if (!object(value) || !validFingerprint(fingerprint)) return;
+  openRouterFingerprints.set(value, fingerprint);
+  if (object(value.usage)) openRouterFingerprints.set(value.usage, fingerprint);
+}
+
+// Capture the OpenRouter stored API key actually resolved by the SDK for each
+// request. Provider metadata and current auth.json are never consulted at
+// event serialization time, and OAuth or ambient env-only credentials are not
+// attributed. Only the non-reversible SHA-256 fingerprint leaves this module.
+export function installOpenRouterIdentity(modelRuntime, session) {
+  if (!modelRuntime || typeof modelRuntime.getAuth !== "function" || typeof modelRuntime.streamSimple !== "function") {
+    throw Error("Unsupported SDK credential capture");
+  }
+  if (!modelRuntime.wsOpenRouterIdentity) {
+    const getAuth = modelRuntime.getAuth;
+    const streamSimple = modelRuntime.streamSimple;
+    Object.defineProperty(modelRuntime, "wsOpenRouterIdentity", { value: true });
+    modelRuntime.getAuth = async function(providerOrModel, overrides = {}) {
+      const result = await getAuth.call(this, providerOrModel, overrides);
+      const scope = requestScopes.getStore();
+      if (scope && !scope.fingerprint && providerOrModel && typeof providerOrModel === "object" &&
+          providerOrModel.provider === "openrouter" && overrides?.apiKey === undefined &&
+          result?.source === "stored credential" && typeof result.auth?.apiKey === "string") {
+        scope.fingerprint = openRouterFingerprint(result.auth.apiKey);
+      }
+      return result;
+    };
+    modelRuntime.streamSimple = function(model, context, options) {
+      const scope = { fingerprint: "", compaction: compactionScopes.getStore() };
+      const stream = requestScopes.run(scope, () => streamSimple.call(this, model, context, options));
+      if (!stream || typeof stream.result !== "function") return stream;
+      const result = stream.result.bind(stream);
+      let tagged;
+      stream.result = () => (tagged ??= result().then(message => {
+        if (scope.compaction) {
+          scope.compaction.results.add(validFingerprint(scope.fingerprint) ? scope.fingerprint : "");
+        }
+        if (validFingerprint(scope.fingerprint)) rememberFingerprint(message, scope.fingerprint);
+        return message;
+      }));
+      return stream;
+    };
+  }
+  if (session && typeof session._runDefaultCompaction === "function" && !session.wsOpenRouterCompaction) {
+    const runCompaction = session._runDefaultCompaction;
+    Object.defineProperty(session, "wsOpenRouterCompaction", { value: true });
+    session._runDefaultCompaction = function(...args) {
+      const tracker = { results: new Set() };
+      return compactionScopes.run(tracker, async () => {
+        const result = await runCompaction.apply(this, args);
+        // A split-turn compaction combines two requests into a new usage object.
+        // Attribute it only when every request used the same stored credential.
+        if (tracker.results.size === 1) {
+          const [fingerprint] = tracker.results;
+          if (validFingerprint(fingerprint)) rememberFingerprint(result, fingerprint);
+        }
+        return result;
+      });
+    };
+  }
+}
+
+function fingerprintOf(value) {
+  return object(value) ? openRouterFingerprints.get(value) : undefined;
+}
+
+// Stamp usage-bearing events before output buffering without mutating source
+// objects. Weak keys keep repeated emission of one source object stable and
+// avoid retaining session history. Raw session storage never sees these IDs.
+export function stampUsageEvent(event) {
+  let source, usage;
+  if (event?.type === "message_end" && event.message?.role === "assistant") {
+    source = event.message;
+    usage = source.usage;
+  } else if (event?.type === "compaction_end") {
+    source = event.result;
+    usage = source?.usage;
+  } else return event;
+  if (!object(source) || !object(usage)) return event;
+  let stamp = usageStamps.get(source);
+  if (!stamp) {
+    stamp = { wsUsageID: randomUUID(), wsObservedAt: Date.now() };
+    const fingerprint = fingerprintOf(source) ?? fingerprintOf(usage);
+    if (validFingerprint(fingerprint)) stamp.wsOpenRouterFingerprint = fingerprint;
+    usageStamps.set(source, stamp);
+  }
+  return { ...event, ...stamp };
+}
 
 function validate(metadata, id) {
   if (!object(metadata) || metadata.provider !== provider || metadata.id !== id || !modelId(id) ||
@@ -93,8 +200,7 @@ export class SessionModels {
       if (!object(cost)) continue;
       // Stored estimates carry no rate provenance. Even with a billed total
       // the components may have been calculated from a fallback model.
-      const reported = cost.totalFromProvider === true && Number.isFinite(cost.total) && cost.total >= 0;
-      this.recordCost(cost, reported ? { total: cost.total, totalFromProvider: true } : undefined);
+      this.recordCost(cost, reportedCost(cost));
     }
   }
 
@@ -119,7 +225,9 @@ export class SessionModels {
       const usage = item?.usage;
       if (!usage?.cost) return item;
       if (unknown && (!item.model || (item.provider === provider && item.model === this.active.id))) {
-        this.recordCost(usage.cost, undefined);
+        // Keep a finite nonnegative provider total even when rates are unknown;
+        // estimated totals and fallback components remain unverified.
+        this.recordCost(usage.cost, reportedCost(usage.cost));
       }
       if (!this.costProjections?.has(usage.cost)) return item;
       return { ...item, usage: { ...usage, cost: this.costProjections.get(usage.cost) } };

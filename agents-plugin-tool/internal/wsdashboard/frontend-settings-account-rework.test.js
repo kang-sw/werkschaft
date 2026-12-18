@@ -316,6 +316,7 @@ function makeAccountEnv(opts = {}) {
   const win = {
     document: doc,
     localStorage: localStorageStub,
+    getComputedStyle: element => ({ getPropertyValue: name => element.style[name] || "" }),
     setTimeout: opts.fakeTimers ? setTimeoutStub : setTimeout,
     clearTimeout: opts.fakeTimers ? clearTimeoutStub : clearTimeout,
     wsT(key, ...args) {
@@ -347,6 +348,7 @@ function makeAccountEnv(opts = {}) {
     window: win,
     document: doc,
     localStorage: localStorageStub,
+    getComputedStyle: element => win.getComputedStyle(element),
     fetch: fetchImpl,
     URL,
     Date,
@@ -402,17 +404,17 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
     const lines = readAsset(name).split("\n").length;
     assert.ok(lines < 1000, `${name} has ${lines} lines; must remain below 1,000 lines`);
   }
-  const pagesGo = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const sharedIdx = pagesGo.indexOf("dashboard-settings-account-shared.js");
-  const harnessIdx = pagesGo.indexOf("dashboard-settings-account-harness.js");
-  const runtimeIdx = pagesGo.indexOf("dashboard-settings-account-runtime.js");
-  const pirpcIdx = pagesGo.indexOf("dashboard-settings-account-pirpc.js");
-  const voiceIdx = pagesGo.indexOf("dashboard-settings-voice.js");
-  const accountIdx = pagesGo.indexOf("dashboard-settings-account.js");
-  const settingsIdx = pagesGo.indexOf("dashboard-settings.js");
+  const bundlesGo = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  const sharedIdx = bundlesGo.indexOf("dashboard-settings-account-shared.js");
+  const harnessIdx = bundlesGo.indexOf("dashboard-settings-account-harness.js");
+  const runtimeIdx = bundlesGo.indexOf("dashboard-settings-account-runtime.js");
+  const pirpcIdx = bundlesGo.indexOf("dashboard-settings-account-pirpc.js");
+  const voiceIdx = bundlesGo.indexOf("dashboard-settings-voice.js");
+  const accountIdx = bundlesGo.indexOf("dashboard-settings-account.js");
+  const settingsIdx = bundlesGo.indexOf("dashboard-settings.js");
   assert.ok(sharedIdx > 0 && harnessIdx > sharedIdx && runtimeIdx > harnessIdx && pirpcIdx > runtimeIdx && accountIdx > pirpcIdx && settingsIdx > accountIdx,
-    "pages.go must load account shared -> harness -> runtime -> pirpc -> coordinator before dashboard-settings.js");
-  assert.ok(voiceIdx > 0 && voiceIdx < settingsIdx, "pages.go must load dashboard-settings-voice.js before dashboard-settings.js");
+    "script_bundles.go must load account shared -> harness -> runtime -> pirpc -> coordinator before dashboard-settings.js");
+  assert.ok(voiceIdx > 0 && voiceIdx < settingsIdx, "script_bundles.go must load dashboard-settings-voice.js before dashboard-settings.js");
 });
 
 test("dashboard-settings.js registers voice section, groups account+voice under account_auth, hides voice without module, and normalizes legacy ?section=account&provider=voice", () => {
@@ -679,7 +681,7 @@ test("dashboard-settings-account.css uses borderless tonal surfaces, 2px indenta
   assert.match(css, /\.acc-pty-backdrop\b/);
 });
 
-test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime install/progress/uninstall, slot CRUD, choices invalidation, and ephemeral PTY login modal lifecycle", async () => {
+test("Pi (pi-rpc) group filters pi-rpc out of Group 1, handles readiness checks, slot CRUD, choices invalidation, and ephemeral PTY login modal lifecycle", async () => {
   let statusPayload = {
     loopback_peer: true,
     openrouter: { configured: false },
@@ -704,21 +706,23 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
   let completeCalls = 0;
   let cancelCalls = 0;
   let invalidated = 0;
+  let runtimePostError = null;
+  const runtimePosts = [];
   const env = makeAccountEnv({
     fakeTimers: true,
     onFetch: async (url, _opts, body) => {
       if (url === "/api/account/status") {
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload)) };
       }
-      if (url === "/api/account/pi/runtime/install") {
-        statusPayload.pi_runtime = {
-          installed: false, version: "1.5.2", installing: true,
-          progress: { phase: "download", downloaded: 10485760, total: 41943040 }, error: ""
-        };
-        return { ok: true, status: 202, json: async () => JSON.parse(JSON.stringify(statusPayload.pi_runtime)) };
-      }
-      if (url === "/api/account/pi/runtime/uninstall") {
-        statusPayload.pi_runtime = { installed: false, version: "1.5.2", installing: false, error: "" };
+      if (url === "/api/account/pi/runtime/install" || url === "/api/account/pi/runtime/uninstall") {
+        runtimePosts.push(url.slice("/api/account/pi/runtime/".length));
+        if (runtimePostError) {
+          const error = runtimePostError;
+          runtimePostError = null;
+          return { ok: false, status: 503, json: async () => ({ error }) };
+        }
+        // Current daemon contract: both legacy POSTs only report readiness
+        // (same installed state, no progress, no availability change).
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload.pi_runtime)) };
       }
       if (url === "/api/account/slots/switch") {
@@ -829,25 +833,74 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
   const pirpcGrp = controller.panel.querySelector('[data-account-group="pirpc"]');
   assert.equal(pirpcGrp.hidden, false);
 
-  // 3. Install runtime -> progress track renders with --p ratio (0.25) and MB counter; settling invalidates choices.
-  const installBtn = pirpcGrp.querySelector("[data-pi-runtime-install]");
-  installBtn.click();
+  // 3. Unavailable and ready readiness states: the runtime block and both
+  // unchanged legacy POST selectors only report readiness, never install/download/remove.
+  const runtimeRow = () => pirpcGrp.querySelector('[data-account-row="pi-runtime"]');
+  const assertReadinessCopy = (row) => {
+    assert.doesNotMatch(row.textContent, /install|download|uninstall|remove/i, `runtime copy must not promise install/download/remove: ${row.textContent}`);
+    for (const node of row.querySelectorAll("[aria-label], [title]")) {
+      const label = [node.getAttribute("aria-label"), node.getAttribute("title")].filter(Boolean).join(" ");
+      assert.doesNotMatch(label, /install|download|uninstall|remove/i, `runtime accessible copy must not promise install/download/remove: ${label}`);
+    }
+  };
+  function triggerHold(btn) {
+    btn.dispatchEvent({ type: "keydown", key: " " });
+    const holdTimer = env.timers.filter(t => !t.cleared && t.ms === 1500).at(-1);
+    assert.ok(holdTimer, "expected 1500ms hold-confirm timer");
+    holdTimer.fn();
+    assert.equal(btn.getAttribute("data-hold-state"), "ready");
+    env.win.dispatchEvent({ type: "keyup", key: " " });
+  }
+
+  let row = runtimeRow();
+  assert.ok(row, "expected Pi runtime block");
+  assert.match(row.textContent, /Bundled Pi SDK runtime/);
+  assert.match(row.textContent, /Not ready/);
+  assertReadinessCopy(row);
+
+  runtimePostError = "runtime_unavailable";
+  row.querySelector("[data-pi-runtime-install]").click();
   await new Promise(r => setImmediate(r));
-  const progBar = pirpcGrp.querySelector(".acc-pi-prog-bar");
-  assert.ok(progBar, "expected progress bar while installing");
-  assert.equal(progBar.style._props["--p"], "0.2500");
-  assert.match(pirpcGrp.querySelector(".acc-pi-prog-bytes").textContent, /10\.0 \/ 40\.0 MB/);
+  assert.deepEqual(runtimePosts, ["install"]);
+  assert.match(runtimeRow().querySelector(".acc-prov-notice").textContent, /Bundled Pi SDK runtime is unavailable/);
+  assertReadinessCopy(runtimeRow());
+
+  runtimeRow().querySelector("[data-pi-runtime-install]").click();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(runtimePosts, ["install", "install"]);
+  assert.equal(pirpcGrp.querySelector(".acc-pi-prog-bar"), null, "readiness POST renders no legacy progress");
+  assert.equal(statusPayload.pi_runtime.installed, false);
+  assert.equal(invalidated, 0, "unavailable readiness check must not invalidate choices");
+  assertReadinessCopy(runtimeRow());
 
   statusPayload.pi_runtime = { installed: true, version: "1.5.2", installing: false, error: "" };
   await controller.refreshStatus();
-  assert.equal(invalidated, 1, "install settlement must invalidate choices");
-  assert.equal(pirpcGrp.querySelector(".acc-pi-prog-bar"), null, "progress bar disappears after install settles");
+  row = runtimeRow();
+  assert.match(row.textContent, /Bundled Pi SDK runtime/);
+  assert.match(row.textContent, /Ready/);
+  assertReadinessCopy(row);
+
+  row.querySelector("[data-pi-runtime-install]").click();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(runtimePosts, ["install", "install", "install"]);
+  assert.equal(pirpcGrp.querySelector(".acc-pi-prog-bar"), null, "recheck renders no legacy progress");
+  assert.equal(statusPayload.pi_runtime.installed, true);
+  assert.equal(invalidated, 1, "ready recheck invalidates choices");
+  assertReadinessCopy(runtimeRow());
+
+  triggerHold(runtimeRow().querySelector("[data-pi-runtime-uninstall]"));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(runtimePosts, ["install", "install", "install", "uninstall"]);
+  assert.equal(statusPayload.pi_runtime.installed, true, "uninstall POST preserves readiness");
+  assert.equal(invalidated, 2, "readiness refresh invalidates choices");
+  assertReadinessCopy(runtimeRow());
 
   // 4. Switch slot invalidates choices; inline rename preserves draft across SSE refresh and saves.
   const swBtn = pirpcGrp.querySelector('[data-slot-switch="work-pi"]');
   swBtn.click();
   await new Promise(r => setImmediate(r));
-  assert.equal(invalidated, 2, "slot switch must invalidate choices");
+  assert.equal(invalidated, 3, "slot switch must invalidate choices");
 
   const rnBtn = pirpcGrp.querySelector('[data-slot-rename="work-pi"]');
   rnBtn.click();
@@ -896,7 +949,7 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   assert.equal(env.doc.body.querySelector("[data-pi-pty-modal]"), null, "succeeded login closes modal");
-  assert.equal(invalidated, 3, "succeeded login must invalidate choices");
+  assert.equal(invalidated, 4, "succeeded login must invalidate choices");
   assert.equal(termInstances[0].disposed, true);
   assert.equal(wsInstances[0].closed, true);
   assert.equal(roInstances[0].disconnected, true);
@@ -912,27 +965,64 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
   assert.equal(cancelCalls, 1);
   assert.equal(env.doc.body.querySelector("[data-pi-pty-modal]"), null);
 
-  // 7. Hold-confirm Remove slot and Uninstall runtime both invalidate choices.
-  function triggerHold(btn) {
-    btn.dispatchEvent({ type: "keydown", key: " " });
-    const holdTimer = env.timers.filter(t => !t.cleared && t.ms === 1500).at(-1);
-    assert.ok(holdTimer, "expected 1500ms hold-confirm timer");
-    holdTimer.fn();
-    assert.equal(btn.getAttribute("data-hold-state"), "ready");
-    env.win.dispatchEvent({ type: "keyup", key: " " });
-  }
+  // 7. Hold-confirm Remove slot invalidates choices and removes only the slot.
   triggerHold(pirpcGrp.querySelector('[data-slot-remove="new-pi-1"]'));
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  assert.equal(invalidated, 4, "slot remove must invalidate choices");
+  assert.equal(invalidated, 5, "slot remove must invalidate choices");
   assert.equal(statusPayload.slots["pi-rpc"].some(s => s.id === "new-pi-1"), false);
 
-  triggerHold(pirpcGrp.querySelector("[data-pi-runtime-uninstall]"));
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.equal(invalidated, 5, "runtime uninstall must invalidate choices");
-  assert.equal(statusPayload.pi_runtime.installed, false);
+  controller.destroy();
+});
 
+test("legacy Pi runtime progress fixture renders without download copy for older daemon responses", async () => {
+  const statusPayload = {
+    loopback_peer: true,
+    openrouter: { configured: false },
+    openai: null,
+    openai_ready: false,
+    sign_in: { state: "idle" },
+    consent_prompt: 0,
+    local_keys: [],
+    pi_runtime: {
+      installed: false, version: "1.5.2", installing: true,
+      progress: { phase: "download", downloaded: 10485760, total: 41943040 }, error: ""
+    },
+    pi_login: { state: "idle" },
+    slots: { "pi-rpc": [{ id: "default", label: "Default", active: true }] },
+    harness_auth: [],
+    voice_keys: {}
+  };
+  const env = makeAccountEnv({
+    fakeTimers: true,
+    onFetch: async (url) => {
+      if (url === "/api/account/status") {
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload)) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+  });
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el,
+    button: env.button,
+    append: env.append,
+    svgIcon: env.svgIcon,
+    request: async () => ({ entries: [] }),
+    showTiers: () => {},
+    onChange: () => {},
+    endpointSpec: { label: "l", description: "d" }
+  });
+  env.doc.body.append(controller.panel);
+  await controller.refreshStatus();
+
+  const row = controller.panel.querySelector('[data-account-row="pi-runtime"]');
+  assert.ok(row, "expected legacy installing runtime block");
+  const progBar = row.querySelector(".acc-pi-prog-bar");
+  assert.ok(progBar, "expected legacy progress bar for older daemon responses");
+  assert.equal(progBar.style._props["--p"], "0.2500");
+  assert.match(row.querySelector(".acc-pi-prog-bytes").textContent, /10\.0 \/ 40\.0 MB/);
+  assert.match(row.textContent, /Preparing runtime/);
+  assert.doesNotMatch(row.textContent, /install|download|uninstall|remove/i);
   controller.destroy();
 });
 

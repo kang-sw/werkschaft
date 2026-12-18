@@ -10,6 +10,12 @@ const vm = require("node:vm");
 
 const assets = path.join(__dirname, "assets");
 const pages = require("./testdata/pages-source.cjs").pagesSource();
+const { readAssetSource } = require("./testdata/asset-source.cjs");
+
+function bundleSource(name) {
+  if (name.startsWith("wb/")) return readAssetSource("wsdashboard", name);
+  return fs.readFileSync(path.join(assets, name), "utf8");
+}
 
 function bundleFiles(field, ext) {
   const line = pages.split("\n").find((l) => l.includes(field + ":"));
@@ -47,7 +53,7 @@ test("every window.Ws* global a bundled module reads at load is defined by an ea
   const files = bundleFiles("SettingsScript", ".js");
   const defined = new Set(["WsSettingsCatalog"]); // frame_assets.go inlines the catalog before the bundle
   for (const name of files) {
-    const src = fs.readFileSync(path.join(assets, name), "utf8");
+    const src = bundleSource(name);
     // Top-level (two-space indent inside the IIFE, or column 0) aliasing reads.
     for (const m of src.matchAll(/^(?: {0,2})(?:const|var|let)\s+[^=\n]*=\s*window\.(Ws[A-Za-z]+)/gm)) {
       assert.ok(defined.has(m[1]), `${name} reads window.${m[1]} at load before any bundled module defines it`);
@@ -81,7 +87,7 @@ test("the settings bundle modules evaluate in page order without throwing", () =
   win.globalThis = win;
   const ctx = vm.createContext(win);
   for (const name of files) {
-    const src = fs.readFileSync(path.join(assets, name), "utf8");
+    const src = bundleSource(name);
     assert.doesNotThrow(() => vm.runInContext(src + "\n;\n", ctx, { filename: name }), `${name} threw at load`);
   }
   for (const g of ["WsTierModel", "WsTierGraph", "WsTierDrag", "WsTierInspector", "WsNumericInput", "WsCompactionWidget"]) {

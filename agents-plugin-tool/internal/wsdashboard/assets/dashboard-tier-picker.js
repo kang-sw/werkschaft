@@ -1,8 +1,5 @@
   // --- new-session modal controls: combobox, named-tier pill, effort knob ---
-  // nsCombo builds a searchable/editable combobox under root (.ns-cb).
-  // When o.free is provided (Model), typing updates the value live and allows
-  // unlisted entries; without it (Named tier), typing filters only and blur
-  // restores the picked value.
+  // Named-tier text filters the list. Blur restores the picked value.
   function nsCombo(root, o) {
     var inBox = root.appendChild(mk("div", "ns-cb-in"));
     if (o.prefix) inBox.appendChild(mk("span", "ns-tl", o.prefix));
@@ -123,7 +120,6 @@
     input.addEventListener("input", function () {
       filtering = true;
       hi = -1;
-      if (o.free) o.free(input.value);
       show(true);
     });
     input.addEventListener("keydown", function (e) {

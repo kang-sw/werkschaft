@@ -76,6 +76,8 @@ func (c *MiniTierCatalog) Refresh(key, lead string) {
 }
 
 // Resolve implements wsagent.MiniTierResolver using resident snapshots only.
+// explicit is a persisted selector: never re-alias it here. Fresh explicit
+// mini selections canonicalize before SetHarness saves them.
 func (c *MiniTierCatalog) Resolve(ctx context.Context, explicit, lead, key string) (wsagent.MiniResolvedTier, error) {
 	if err := ctx.Err(); err != nil {
 		return wsagent.MiniResolvedTier{}, err

@@ -10,7 +10,7 @@
   const Ops = window.WsTierBundleOps;
   const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness;
   const RETIRED = "pi";
 
   function option(value, text) {
@@ -24,11 +24,11 @@
   }
 
   function harnessBadge(harness) {
-    const h = String(harness || "");
+    const h = String(harness || ""), label = dispHarness(h);
     const hb = el("span", "hb sm");
     hb.dataset.h = h;
-    hb.title = h;
-    hb.setAttribute("aria-label", h);
+    hb.title = label;
+    hb.setAttribute("aria-label", label);
     return hb;
   }
 
@@ -79,7 +79,7 @@
     if (slot.harness === RETIRED && harnesses.indexOf(RETIRED) < 0) harnesses.push(RETIRED);
     else if (slot.harness && harnesses.indexOf(slot.harness) < 0) harnesses.push(slot.harness);
     harnesses.forEach(function (h) {
-      harnessSel.append(option(h, h === RETIRED ? retiredLabel() : h));
+      harnessSel.append(option(h, h === RETIRED ? retiredLabel() : dispHarness(h)));
     });
     harnessSel.value = slot.harness || "";
     slot.harness = harnessSel.value;
@@ -108,38 +108,23 @@
 
     syncChoices(slot.provider || "", slot.effort || "");
 
-    const modelCtl = cb && !readOnly ? cb.attach(modelInput, {
-      popupMinWidth: 380,
-      getOptions: function () {
-        return cb.modelOptions(harnessSel.value).filter(function (opt) {
-          return harnessSel.value !== "werk" || !providerSel.value || cb.modelSelection(opt.id, "").provider === providerSel.value;
-        });
-      }
-    }) : null;
-
     let unsubscribeChoices = null;
-    if (cb && !readOnly) {
-      cb.loadChoices().then(function () {
+    if (!readOnly) {
+      let seenConnected = false;
+      unsubscribeChoices = cb.subscribe(function () {
         if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
+      }, function () {
+        if (harnessSel.isConnected) seenConnected = true;
+        return seenConnected && !harnessSel.isConnected;
       });
-      if (typeof cb.subscribe === "function") {
-        let seenConnected = false;
-        unsubscribeChoices = cb.subscribe(function () {
-          if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
-        }, function () {
-          if (harnessSel.isConnected) seenConnected = true;
-          return seenConnected && !harnessSel.isConnected;
-        });
-      }
+      cb.loadChoices();
     }
 
-    // dispose drops both global registrations (the choices subscription and the
-    // model combobox's refresh hook); the owner calls it when it replaces or
-    // closes these controls. Idempotent.
+    // The modal and inspector both replace their controls during editing.
     function dispose() {
-      if (typeof unsubscribeChoices === "function") unsubscribeChoices();
+      if (unsubscribeChoices) unsubscribeChoices();
       unsubscribeChoices = null;
-      if (modelCtl && typeof modelCtl.dispose === "function") modelCtl.dispose();
+      if (modelCtl) modelCtl.dispose();
     }
 
     function emitChange(needsRebuild, commit) {
@@ -166,6 +151,13 @@
 
     modelInput.addEventListener("input", function () { syncFromModelInput(false); });
     modelInput.addEventListener("change", function () { syncFromModelInput(true); });
+
+    // Parse a typed provider before the picker filters this input event.
+    const modelCtl = !readOnly ? cb.attach(modelInput, {
+      popupMinWidth: opts.popupMinWidth,
+      modelHarness: function () { return harnessSel.value; },
+      modelProvider: function () { return providerSel.value; }
+    }) : null;
 
     effortSel.addEventListener("change", function () {
       slot.effort = effortSel.value;
@@ -885,7 +877,7 @@
           state.pendingModeSwitch.selectedSize = size;
           renderModeConfirmBanner();
         });
-        pill.append(radio, el("span", "", M.sh(size) + ": " + ((s && (s.model || s.harness)) || "")));
+        pill.append(radio, el("span", "", M.sh(size) + ": " + ((s && (s.model || dispHarness(s.harness))) || "")));
         row.append(pill);
       });
 
@@ -946,6 +938,7 @@
         const singleRow = el("div", "bm-grid-row");
         singleRow.dataset.editorRow = "*";
         const ctrls = buildSlotControls(state.single, {
+          popupMinWidth: 380,
           size: "",
           hasWerkCol: hasWerk,
           readOnly: readOnly,
@@ -984,6 +977,7 @@
             row.append(unsetSpan);
           } else {
             const ctrls = buildSlotControls(slot, {
+              popupMinWidth: 380,
               size: size,
               hasWerkCol: hasWerk,
               readOnly: readOnly,

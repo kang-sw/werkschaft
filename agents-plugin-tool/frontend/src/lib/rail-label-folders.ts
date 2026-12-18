@@ -18,15 +18,63 @@ export function parseLabel(label: string): ParsedLabel {
   };
 }
 
-function validPath(path: string): boolean {
+const MAX_LABEL = 64;
+
+export function validPath(path: string): boolean {
   return path === "" || path.split("/").every(part => part !== "" && part.trim() === part);
 }
 
-/** Root strips valid prefixes even for detached children; folder detaches preserve their verbatim label. */
-export function moveLabel(label: string, destinationPath: string, isChild: boolean): string {
+/** Folder moves and root extraction keep the leaf; malformed flat labels stay verbatim. */
+export function moveLabel(label: string, destinationPath: string): string {
   if (!validPath(destinationPath)) throw new Error("Invalid folder path");
-  const leaf = destinationPath && isChild ? label : parseLabel(label).leaf;
+  const leaf = parseLabel(label).leaf;
   return destinationPath ? destinationPath + "/" + leaf : leaf;
+}
+
+/** Strict new-entry grammar; empty clears a stored label, inherited legacy labels are checked by callers. */
+export function labelViolation(label: string, child: boolean, max = MAX_LABEL): LabelViolation | "" {
+  if (Array.from(label).length > max) return "too-long";
+  if (label.includes('"')) return "quote";
+  if (child && label.includes("/")) return "child-slash";
+  if (label === "") return "";
+  for (const part of label.split("/")) {
+    if (part === "") return "empty-segment";
+    if (part.trim() !== part) return "padded-segment";
+  }
+  for (const ch of label) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return "malformed";
+    if (ch.length === 1 && code >= 0xd800 && code <= 0xdfff) return "malformed";
+  }
+  return "";
+}
+
+export function limitedViolation(label: string, max = MAX_LABEL): LabelViolation | "" {
+  if (Array.from(label).length > max) return "too-long";
+  if (label.includes('"')) return "quote";
+  return "";
+}
+
+export function malformedTopLabel(label: string): boolean {
+  if (label === "") return false;
+  return !parseLabel(label).foldered && labelViolation(label, false) !== "";
+}
+
+/** Inherited malformed flat top-level labels stay verbatim when prefixed with a folder. */
+export function candidateViolation(source: LabelSource, destinationPath: string, label: string): LabelViolation | "" {
+  if (source.kind === "restore") return "";
+  if (source.kind === "child") {
+    if (destinationPath !== "") return labelViolation(label, false);
+    return limitedViolation(label);
+  }
+  if (malformedTopLabel(source.label)) return limitedViolation(label);
+  return labelViolation(label, false);
+}
+
+export function sourceOp(source: LabelSource): "move" | "detach" {
+  if (source.kind === "child") return "detach";
+  if (source.kind === "restore") return source.storedChild ? "detach" : "move";
+  return "move";
 }
 
 export interface LabelRow { rid: string; label: string }
@@ -125,11 +173,33 @@ export function labelFolderDisclosure(store: DisclosureStore, groupKey: string) 
   };
 }
 
-export type PlacementTarget =
-  | { kind: "row"; rid: string; after: boolean }
-  | { kind: "folder"; path: string; after: boolean }
-  | { kind: "root"; parentRid?: string; beforeRid?: string };
-export interface PlacementSource extends LabelRow { isChild?: boolean }
+/** Stored ownership is distinct from both the projected order and the visible parent. */
+export type LabelSource = LabelRow & (
+  | { kind: "top" }
+  | { kind: "child"; parentRid: string }
+  | { kind: "restore"; storedChild: boolean }
+);
+
+export type LabelTarget =
+  | { kind: "row"; rid: string; after: boolean; reorderOnly?: boolean }
+  | { kind: "folder"; path: string; after?: boolean; reorderOnly?: boolean }
+  | { kind: "header" | "background" }
+  | { kind: "root"; beforeRid?: string; afterRid?: string };
+
+export type LabelViolation = "empty-segment" | "padded-segment" | "too-long" | "quote" | "child-slash" | "malformed";
+export type PlacementRefusal = "missing-source" | "not-detached" | "root-position-required" |
+  "hidden-target" | "missing-folder" | "missing-reference" | "unrepresentable" | "edge" | "folder-path" | "label";
+
+/** The gesture retains only this effect. Never derive the write from the preview text or the DOM. */
+export interface LabelEffect {
+  source: LabelSource;
+  destination: LabelTarget["kind"];
+  destinationPath: string;
+  /** Exact candidate, including on validation failure. Empty means the stored label is cleared. */
+  label: string;
+  op: LabelLayoutOp | null;
+}
+
 export interface LabelLayoutOp { op: "move" | "detach"; rid: string; before?: string; after?: string }
 export interface PlacementBoundary {
   before: LabelEntry | null;
@@ -137,13 +207,13 @@ export interface PlacementBoundary {
   /** Collapsed destination header when the inserted row itself is hidden. */
   container: FolderEntry | null;
 }
-export interface LabelPlacement {
+export interface LabelPlacement extends LabelEffect {
   allowed: boolean;
   noop: boolean;
-  op: LabelLayoutOp | null;
+  reason: PlacementRefusal | "";
+  violation?: LabelViolation;
   boundary: PlacementBoundary | null;
   rows: LabelRow[];
-  reason: string;
 }
 function entryKey(entry: LabelEntry): string {
   return JSON.stringify(entry.kind === "row" ? ["row", entry.rid] : ["folder", entry.path]);
@@ -151,170 +221,359 @@ function entryKey(entry: LabelEntry): string {
 function within(entry: LabelEntry, path: string): boolean {
   return entry.path === path || entry.path.startsWith(path + "/");
 }
-
-/**
- * Plans a server move without renaming. Folder targets denote whole projected
- * blocks, not row-renames. The caller passes the intended label for detaches.
- * A root header detach requires the old parent's RID; beforeRid is explicit.
- */
-export function planLabelPlacement(
-  rows: readonly LabelRow[], source: PlacementSource, target: PlacementTarget,
-  collapsed: ReadonlySet<string> = new Set(),
-): LabelPlacement {
-  const fail = (reason: string): LabelPlacement => ({ allowed: false, noop: false, op: null, boundary: null, rows: [...rows], reason });
-  const originalIndex = rows.findIndex(row => row.rid === source.rid);
-  if (!source.isChild && originalIndex < 0) return fail("missing-source");
-  if (source.isChild && originalIndex >= 0) return fail("not-detached");
-  // Root prefix stripping for a top-level row must not reorder it.
-  if (target.kind === "root" && !source.isChild) {
-    return { allowed: true, noop: true, op: null, boundary: null, rows: [...rows], reason: "" };
+function plainRow(row: LabelRow): LabelRow {
+  return { rid: row.rid, label: row.label };
+}
+function expectedRow(label: string, rid: string): LabelRowEntry {
+  const parsed = parseLabel(label);
+  return { kind: "row", rid, label, path: parsed.path, name: parsed.leaf, depth: 0, hidden: false };
+}
+interface RowsProjection {
+  all: LabelEntry[];
+  shown: LabelEntry[];
+}
+function projectRows(rows: readonly LabelRow[], collapsed: ReadonlySet<string>): RowsProjection {
+  const all = projectLabelFolders(rows, collapsed);
+  return { all, shown: all.filter(entry => !entry.hidden) };
+}
+function sameEntries(a: readonly LabelEntry[], b: readonly LabelEntry[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entryKey(entry) === entryKey(b[index]!));
+}
+function withoutNewSourceFolders(entries: readonly LabelEntry[], label: string, restVisible: readonly LabelEntry[]): LabelEntry[] {
+  const parsed = parseLabel(label);
+  if (!parsed.foldered) return [...entries];
+  const existing = new Set(restVisible.filter((entry): entry is FolderEntry => entry.kind === "folder").map(entry => entry.path));
+  const added = new Set<string>();
+  const parts = parsed.path.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const path = parts.slice(0, i).join("/");
+    if (!existing.has(path)) added.add(path);
   }
-  const rest = rows.filter(row => row.rid !== source.rid);
-  const projected = projectLabelFolders(rest, collapsed);
-  const visible = projected.filter(entry => !entry.hidden);
-  let ref: string | undefined, after = false, desired = 0;
-  if (target.kind === "root") {
-    ref = target.beforeRid || target.parentRid;
-    after = !target.beforeRid;
-    if (!ref) return fail("root-position-required");
-    const entry = visible.findIndex(e => e.kind === "row" && e.rid === ref);
-    // A hidden parent's unit still has a faithful server position. Its final
-    // visible boundary is computed below, rather than pointing at hidden DOM.
-    desired = entry < 0 ? -1 : entry + (after ? 1 : 0);
-  } else if (target.kind === "row") {
-    ref = target.rid; after = target.after;
-    if (ref === source.rid) return { allowed: true, noop: true, op: null, boundary: null, rows: [...rows], reason: "" };
-    const i = visible.findIndex(entry => entry.kind === "row" && entry.rid === ref);
-    if (i < 0) return fail("hidden-target");
-    desired = i + (after ? 1 : 0);
-  } else {
-    const i = visible.findIndex(entry => entry.kind === "folder" && entry.path === target.path);
-    const folder = visible[i];
-    if (!folder || folder.kind !== "folder") return fail("missing-folder");
-    after = target.after;
-    // The first member anchors the entire projected block, even when later
-    // members are noncontiguous in server order.
-    ref = folder.members[0];
-    desired = i;
-    if (after) {
-      desired++;
-      while (desired < visible.length && within(visible[desired]!, folder.path)) desired++;
-    }
+  if (!added.size) return [...entries];
+  return entries.filter(entry => entry.kind !== "folder" || !added.has(entry.path));
+}
+function targetDestinationPath(rows: readonly LabelRow[], target: LabelTarget): string {
+  if (target.kind === "row") {
+    const row = rows.find(item => item.rid === target.rid);
+    return row ? parseLabel(row.label).path : "";
   }
-  const ri = rest.findIndex(row => row.rid === ref);
-  if (ri < 0) return fail("missing-reference");
-  const next = [...rest];
-  next.splice(ri + (after ? 1 : 0), 0, { rid: source.rid, label: source.label });
-  const result = projectLabelFolders(next, collapsed), shown = result.filter(entry => !entry.hidden);
-  const position = shown.findIndex(entry => entry.kind === "row" && entry.rid === source.rid);
-  const rowEntry = result.find(entry => entry.kind === "row" && entry.rid === source.rid)!;
-  const container = position < 0
-    ? shown.find(entry => entry.kind === "folder" && within(rowEntry, entry.path) && entry.collapsed)
-    : undefined;
-  // Detached root positions may be hidden by an existing collapsed ancestor.
-  // Other row/folder insertion hints must equal the resulting visible order.
-  if (target.kind !== "root") {
-    const expected = [...visible];
-    expected.splice(desired, 0, { kind: "row", ...source, name: parseLabel(source.label).leaf, path: parseLabel(source.label).path, depth: 0, hidden: false });
-    if (expected.map(entryKey).join("\n") !== shown.map(entryKey).join("\n")) return fail("unrepresentable");
-  }
-  const noop = !source.isChild && projectLabelFolders(rows, collapsed).filter(entry => !entry.hidden).map(entryKey).join("\n") === shown.map(entryKey).join("\n");
-  const op: LabelLayoutOp = { op: source.isChild ? "detach" : "move", rid: source.rid };
+  if (target.kind === "folder") return target.path;
+  return "";
+}
+function layoutOp(source: LabelSource, ref: string, after: boolean): LabelLayoutOp {
+  const op: LabelLayoutOp = { op: sourceOp(source), rid: source.rid };
   if (after) op.after = ref; else op.before = ref;
-  const anchor = position >= 0 ? position : shown.indexOf(container!);
+  return op;
+}
+function replaceSourceLabel(rows: readonly LabelRow[], rid: string, label: string): LabelRow[] {
+  return rows.map(row => row.rid === rid ? plainRow({ rid: row.rid, label }) : row);
+}
+function insertRow(rows: readonly LabelRow[], index: number, rid: string, label: string): LabelRow[] {
+  const next = [...rows];
+  next.splice(index, 0, { rid, label });
+  return next;
+}
+function boundaryFromProjection(projected: RowsProjection, rid: string): PlacementBoundary | null {
+  const row = projected.all.find(entry => entry.kind === "row" && entry.rid === rid);
+  if (!row) return null;
+  const index = projected.shown.findIndex(entry => entry.kind === "row" && entry.rid === rid);
+  const container = index < 0
+    ? projected.shown.find(entry => entry.kind === "folder" && entry.collapsed && within(row, entry.path))
+    : undefined;
+  const anchor = index < 0 ? (container ? projected.shown.indexOf(container) : -1) : index;
   return {
-    allowed: true, noop, op: noop ? null : op, rows: noop ? [...rows] : next, reason: "",
-    boundary: {
-      before: anchor > 0 ? shown[anchor - 1]! : null,
-      after: anchor >= 0 ? shown[anchor + 1] || null : null,
-      container: container?.kind === "folder" ? container : null,
-    },
+    before: anchor > 0 ? projected.shown[anchor - 1]! : null,
+    after: anchor >= 0 ? projected.shown[anchor + 1] || null : null,
+    container: container?.kind === "folder" ? container : null,
   };
 }
+function rootInsertionIndex(rest: readonly LabelRow[], shown: readonly LabelEntry[], position: number): number {
+  const serverIndex = new Map(rest.map((row, index) => [row.rid, index]));
+  for (let index = 0; index < shown.length; index++) {
+    const entry = shown[index]!;
+    if (entry.depth !== 0) continue;
+    let first: number | undefined;
+    if (entry.kind === "row") first = serverIndex.get(entry.rid);
+    else {
+      const member = entry.members[0];
+      first = member === undefined ? undefined : serverIndex.get(member);
+    }
+    if (first !== undefined && first >= position) return index;
+  }
+  return shown.length;
+}
+function endOfFolder(shown: readonly LabelEntry[], folderIndex: number, path: string): number {
+  let index = folderIndex + 1;
+  while (index < shown.length && within(shown[index]!, path)) index++;
+  return index;
+}
 
-/** Keyboard steps over a folder block when entering it would change no label. */
+/**
+ * Plans one label and layout effect. Row targets use the target row's exact
+ * folder and visible position; folder headers default to label-only for top
+ * rows and detach children after the last descendant; general root
+ * header/background targets are label-only while explicit root targets require
+ * a truthful beforeRid/afterRid reference.
+ */
+export function planLabelPlacement(
+  rows: readonly LabelRow[], source: LabelSource, target: LabelTarget,
+  collapsed: ReadonlySet<string> = new Set(),
+): LabelPlacement {
+  const destinationPath = targetDestinationPath(rows, target);
+  const fail = (reason: PlacementRefusal, label = source.label, violation?: LabelViolation): LabelPlacement => ({
+    source, destination: target.kind, destinationPath, label, op: null,
+    allowed: false, noop: false, reason,
+    ...(violation ? { violation } : {}),
+    boundary: null, rows: [...rows],
+  });
+  if (!validPath(destinationPath)) return fail("folder-path");
+  if (target.kind === "row" && !rows.some(row => row.rid === target.rid)) return fail("missing-reference");
+  const reorderOnly = (target.kind === "row" || target.kind === "folder") && target.reorderOnly === true;
+  let candidate = source.label;
+  if (!reorderOnly && source.kind !== "restore") {
+    const destIsFolder = destinationPath !== "";
+    const base = destIsFolder ? source.label || source.rid : source.label;
+    try { candidate = moveLabel(base, destinationPath); }
+    catch { return fail("folder-path"); }
+    const violation = candidateViolation(source, destinationPath, candidate);
+    if (violation) return fail("label", candidate, violation);
+  }
+  const sourceInRows = rows.some(row => row.rid === source.rid);
+  if (source.kind === "top" && !sourceInRows) return fail("missing-source", candidate);
+  if (source.kind === "child" && sourceInRows) return fail("not-detached", candidate);
+  if (source.kind === "restore" && sourceInRows) return fail("not-detached", candidate);
+  if (source.kind === "restore" && target.kind !== "root") return fail("root-position-required", candidate);
+
+  let originalProj: RowsProjection | undefined;
+  const currentProjection = (): RowsProjection => originalProj ??= projectRows(rows, collapsed);
+  const result = (
+    finalRows: readonly LabelRow[], finalProj: RowsProjection, op: LabelLayoutOp | null,
+  ): LabelPlacement => {
+    const noop = op === null && candidate === source.label;
+    const projected = noop ? currentProjection() : finalProj;
+    return {
+      source, destination: target.kind, destinationPath, label: candidate, op: noop ? null : op,
+      allowed: true, noop, reason: "",
+      boundary: boundaryFromProjection(projected, source.rid),
+      rows: [...(noop ? rows : finalRows)],
+    };
+  };
+  const labelOnly = (): LabelPlacement => {
+    if (candidate === source.label) return result(rows, currentProjection(), null);
+    const labelRows = replaceSourceLabel(rows, source.rid, candidate);
+    return result(labelRows, projectRows(labelRows, collapsed), null);
+  };
+  const finishPlacement = (
+    next: readonly LabelRow[], nextProj: RowsProjection, op: LabelLayoutOp,
+  ): LabelPlacement => {
+    if (source.kind !== "top") return result(next, nextProj, op);
+    const labelRows = candidate === source.label ? rows : replaceSourceLabel(rows, source.rid, candidate);
+    const labelProj = candidate === source.label ? currentProjection() : projectRows(labelRows, collapsed);
+    return sameEntries(labelProj.shown, nextProj.shown)
+      ? result(labelRows, labelProj, null)
+      : result(next, nextProj, op);
+  };
+  const checkVisible = (
+    restShown: readonly LabelEntry[], nextProj: RowsProjection, desired: number,
+    hiddenMode: "fail" | "container" | "container-same",
+  ): PlacementRefusal | "" => {
+    const sourceEntry = nextProj.all.find(entry => entry.kind === "row" && entry.rid === source.rid);
+    if (!sourceEntry) return "unrepresentable";
+    const shown = nextProj.shown;
+    const sourcePos = shown.findIndex(entry => entry.kind === "row" && entry.rid === source.rid);
+    if (sourcePos < 0) {
+      if (hiddenMode === "fail") return "unrepresentable";
+      const container = shown.find(entry => entry.kind === "folder" && entry.collapsed && within(sourceEntry, entry.path));
+      if (!container) return "unrepresentable";
+      if (hiddenMode === "container-same" && !sameEntries(restShown, shown)) return "unrepresentable";
+      return "";
+    }
+    const expected = [...restShown];
+    expected.splice(desired, 0, expectedRow(candidate, source.rid));
+    return sameEntries(expected, withoutNewSourceFolders(shown, candidate, restShown)) ? "" : "unrepresentable";
+  };
+
+  if (target.kind === "header" || target.kind === "background") {
+    if (source.kind === "top") return labelOnly();
+    if (source.kind === "child") {
+      if (!source.parentRid) return fail("missing-reference", candidate);
+      const rest = [...rows];
+      const restProj = projectRows(rest, collapsed);
+      const ri = rest.findIndex(row => row.rid === source.parentRid);
+      if (ri < 0) return fail("missing-reference", candidate);
+      const position = ri + 1;
+      const next = insertRow(rest, position, source.rid, candidate);
+      const nextProj = projectRows(next, collapsed);
+      const desired = rootInsertionIndex(rest, restProj.shown, position);
+      const invalid = checkVisible(restProj.shown, nextProj, desired, "fail");
+      if (invalid) return fail(invalid, candidate);
+      return finishPlacement(next, nextProj, layoutOp(source, source.parentRid, true));
+    }
+    return fail("root-position-required", candidate);
+  }
+
+  if (target.kind === "root") {
+    const before = target.beforeRid;
+    const ref = before ?? target.afterRid;
+    if (!ref) return fail("root-position-required", candidate);
+    const after = !before;
+    if (source.kind === "top" && ref === source.rid) return labelOnly();
+    const rest = source.kind === "top" ? rows.filter(row => row.rid !== source.rid) : [...rows];
+    const restProj = projectRows(rest, collapsed);
+    const ri = rest.findIndex(row => row.rid === ref);
+    if (ri < 0) return fail("missing-reference", candidate);
+    const position = ri + (after ? 1 : 0);
+    const next = insertRow(rest, position, source.rid, candidate);
+    const nextProj = projectRows(next, collapsed);
+    const parsedCandidate = parseLabel(candidate);
+    if (source.kind === "restore") {
+      const shown = nextProj.shown;
+      const sourceEntry = nextProj.all.find(entry => entry.kind === "row" && entry.rid === source.rid);
+      if (!sourceEntry) return fail("unrepresentable", candidate);
+      const sourcePos = shown.findIndex(entry => entry.kind === "row" && entry.rid === source.rid);
+      if (sourcePos < 0) {
+        const container = shown.find(entry => entry.kind === "folder" && entry.collapsed && within(sourceEntry, entry.path));
+        if (!container) return fail("unrepresentable", candidate);
+      } else {
+        const refVisibleIndex = restProj.shown.findIndex(entry => entry.kind === "row" && entry.rid === ref);
+        if (refVisibleIndex < 0) {
+          if (sourcePos === 0) return fail("hidden-target", candidate);
+        } else if (!parsedCandidate.foldered) {
+          const desired = refVisibleIndex + (after ? 1 : 0);
+          const expected = [...restProj.shown];
+          expected.splice(desired, 0, expectedRow(candidate, source.rid));
+          if (!sameEntries(expected, shown)) return fail("unrepresentable", candidate);
+        }
+      }
+      return finishPlacement(next, nextProj, layoutOp(source, ref, after));
+    }
+    const desired = rootInsertionIndex(rest, restProj.shown, position);
+    const invalid = checkVisible(restProj.shown, nextProj, desired, "fail");
+    if (invalid) return fail(invalid, candidate);
+    return finishPlacement(next, nextProj, layoutOp(source, ref, after));
+  }
+
+  if (target.kind === "row") {
+    const targetRow = rows.find(row => row.rid === target.rid)!;
+    if (source.kind === "top" && target.rid === source.rid) {
+      const rowEntry = currentProjection().all.find(entry => entry.kind === "row" && entry.rid === target.rid);
+      if (!rowEntry || rowEntry.hidden) return fail("hidden-target", candidate);
+      return labelOnly();
+    }
+    const rest = source.kind === "top" ? rows.filter(row => row.rid !== source.rid) : [...rows];
+    const restProj = projectRows(rest, collapsed);
+    const restShown = restProj.shown;
+    const targetIndex = restShown.findIndex(entry => entry.kind === "row" && entry.rid === target.rid);
+    if (targetIndex < 0) return fail("hidden-target", candidate);
+    const ri = rest.findIndex(row => row.rid === targetRow.rid);
+    if (ri < 0) return fail("missing-reference", candidate);
+    const after = target.after;
+    const position = ri + (after ? 1 : 0);
+    const next = insertRow(rest, position, source.rid, candidate);
+    const nextProj = projectRows(next, collapsed);
+    const parsedCandidate = parseLabel(candidate);
+    const desired = parsedCandidate.foldered
+      ? targetIndex + (after ? 1 : 0)
+      : rootInsertionIndex(rest, restShown, position);
+    const invalid = checkVisible(restShown, nextProj, desired, "fail");
+    if (invalid) return fail(invalid, candidate);
+    return finishPlacement(next, nextProj, layoutOp(source, target.rid, after));
+  }
+
+  if (target.kind !== "folder") return fail("missing-folder", candidate);
+  if (source.kind === "restore") return fail("root-position-required", candidate);
+  if (target.after === undefined) {
+    if (source.kind === "top") {
+      const current = currentProjection();
+      const folder = current.all.find(entry => entry.kind === "folder" && entry.path === target.path);
+      if (!folder || folder.kind !== "folder") return fail("missing-folder", candidate);
+      if (folder.hidden) return fail("hidden-target", candidate);
+      return labelOnly();
+    }
+    if (source.kind === "child") {
+      const rest = [...rows];
+      const restProj = projectRows(rest, collapsed);
+      const folder = restProj.all.find(entry => entry.kind === "folder" && entry.path === target.path);
+      if (!folder || folder.kind !== "folder") return fail("missing-folder", candidate);
+      if (folder.hidden) return fail("hidden-target", candidate);
+      const fi = restProj.shown.findIndex(entry => entry.kind === "folder" && entry.path === target.path);
+      if (fi < 0) return fail("missing-folder", candidate);
+      const last = folder.members[folder.members.length - 1];
+      if (!last) return fail("missing-reference", candidate);
+      const ri = rest.findIndex(row => row.rid === last);
+      if (ri < 0) return fail("missing-reference", candidate);
+      const next = insertRow(rest, ri + 1, source.rid, candidate);
+      const nextProj = projectRows(next, collapsed);
+      const desired = endOfFolder(restProj.shown, fi, target.path);
+      const invalid = checkVisible(restProj.shown, nextProj, desired, "container-same");
+      if (invalid) return fail(invalid, candidate);
+      return finishPlacement(next, nextProj, layoutOp(source, last, true));
+    }
+    return fail("root-position-required", candidate);
+  }
+
+  const afterFlag = target.after === true;
+  const rest = source.kind === "top" ? rows.filter(row => row.rid !== source.rid) : [...rows];
+  const restProj = projectRows(rest, collapsed);
+  const restShown = restProj.shown;
+  const folder = restProj.all.find(entry => entry.kind === "folder" && entry.path === target.path);
+  if (!folder || folder.kind !== "folder") return fail("missing-folder", candidate);
+  if (folder.hidden) return fail("hidden-target", candidate);
+  const fi = restShown.findIndex(entry => entry.kind === "folder" && entry.path === target.path);
+  if (fi < 0) return fail("missing-folder", candidate);
+  const firstMember = folder.members[0];
+  if (!firstMember) return fail("missing-reference", candidate);
+  const parsedCandidate = parseLabel(candidate);
+  const candidateInFolder = parsedCandidate.foldered &&
+    (parsedCandidate.path === target.path || parsedCandidate.path.startsWith(target.path + "/"));
+  let ref = firstMember;
+  let refAfter = afterFlag;
+  if (afterFlag && candidateInFolder) {
+    const lastMember = folder.members[folder.members.length - 1];
+    if (!lastMember) return fail("missing-reference", candidate);
+    ref = lastMember;
+    refAfter = true;
+  }
+  const ri = rest.findIndex(row => row.rid === ref);
+  if (ri < 0) return fail("missing-reference", candidate);
+  const next = insertRow(rest, ri + (refAfter ? 1 : 0), source.rid, candidate);
+  const nextProj = projectRows(next, collapsed);
+  const desired = afterFlag
+    ? endOfFolder(restShown, fi, target.path)
+    : fi + (candidateInFolder ? 1 : 0);
+  const invalid = checkVisible(restShown, nextProj, desired, "container-same");
+  if (invalid) return fail(invalid, candidate);
+  return finishPlacement(next, nextProj, layoutOp(source, ref, refAfter));
+}
+
+/** Keyboard reorders retain labels, including folder steps, through the same planner. */
 export function planLabelKeyMove(
   rows: readonly LabelRow[], rid: string, direction: -1 | 1,
   collapsed: ReadonlySet<string> = new Set(),
 ): LabelPlacement {
-  const source = rows.find(row => row.rid === rid);
+  const row = rows.find(item => item.rid === rid);
+  const source: LabelSource = row ? { rid: row.rid, label: row.label, kind: "top" } : { rid, label: "", kind: "top" };
   const shown = projectLabelFolders(rows, collapsed).filter(entry => !entry.hidden);
   const index = shown.findIndex(entry => entry.kind === "row" && entry.rid === rid);
-  const adjacent = shown[index + direction];
-  if (!source || index < 0 || !adjacent) {
-    return { allowed: false, noop: true, op: null, boundary: null, rows: [...rows], reason: "edge" };
+  const adjacent = index >= 0 ? shown[index + direction] : undefined;
+  if (!row || index < 0 || !adjacent) {
+    return {
+      source, destination: "root", destinationPath: "", label: source.label, op: null,
+      allowed: false, noop: true, reason: "edge", boundary: null, rows: [...rows],
+    };
   }
   const path = parseLabel(source.label).path;
-  let target: PlacementTarget;
-  if (adjacent.kind === "folder") target = { kind: "folder", path: adjacent.path, after: direction > 0 };
-  else if (adjacent.path !== path && adjacent.path) {
+  let target: LabelTarget;
+  if (adjacent.kind === "folder") {
+    target = { kind: "folder", path: adjacent.path, after: direction > 0, reorderOnly: true };
+  } else if (adjacent.path !== path && adjacent.path) {
     const parts = adjacent.path.split("/");
     const own = path ? path.split("/") : [];
     let shared = 0;
     while (shared < parts.length && shared < own.length && parts[shared] === own[shared]) shared++;
-    target = { kind: "folder", path: parts.slice(0, shared + 1).join("/"), after: direction > 0 };
-  } else target = { kind: "row", rid: adjacent.rid, after: direction > 0 };
-  return planLabelPlacement(rows, source, target, collapsed);
-}
-
-/**
- * Folder/root rename destinations differ from session-row reorder targets.
- * Computes the intended label and, for a child, the detach reference without
- * claiming the pointer boundary is where the projected row will appear.
- */
-export function planLabelDestination(
-  rows: readonly LabelRow[], source: PlacementSource, destinationPath: string,
-  hint: { parentRid?: string; beforeRid?: string } = {},
-  collapsed: ReadonlySet<string> = new Set(),
-): LabelPlacement & { label: string } {
-  const fail = (reason: string, label = source.label): LabelPlacement & { label: string } => ({
-    allowed: false, noop: false, op: null, boundary: null, rows: [...rows], reason, label,
-  });
-  let label: string;
-  try { label = moveLabel(destinationPath ? source.label || source.rid : source.label, destinationPath, !!source.isChild); }
-  catch { return fail("folder-path"); }
-  if (Array.from(label).length > 64 || label.includes('"')) return fail("label", label);
-  if (!source.isChild) {
-    if (!rows.some(row => row.rid === source.rid)) return fail("missing-source", label);
-    const next = rows.map(row => row.rid === source.rid ? { ...row, label } : row);
-    return {
-      allowed: true, noop: label === source.label, op: null, boundary: destinationBoundary(next, source.rid, collapsed),
-      rows: next, reason: "", label,
-    };
-  }
-  if (rows.some(row => row.rid === source.rid)) return fail("not-detached", label);
-  let ref: string | undefined, after = true;
-  if (destinationPath) {
-    const folder = projectLabelFolders(rows).find(entry => entry.kind === "folder" && entry.path === destinationPath);
-    if (!folder || folder.kind !== "folder") return fail("missing-folder", label);
-    ref = folder.members[folder.members.length - 1];
+    target = { kind: "folder", path: parts.slice(0, shared + 1).join("/"), after: direction > 0, reorderOnly: true };
   } else {
-    ref = hint.beforeRid || hint.parentRid;
-    after = !hint.beforeRid;
+    target = { kind: "row", rid: adjacent.rid, after: direction > 0, reorderOnly: true };
   }
-  const index = rows.findIndex(row => row.rid === ref);
-  if (index < 0) return fail("missing-reference", label);
-  const next = [...rows];
-  next.splice(index + (after ? 1 : 0), 0, { rid: source.rid, label });
-  const op: LabelLayoutOp = { op: "detach", rid: source.rid };
-  if (after) op.after = ref; else op.before = ref;
-  return {
-    allowed: true, noop: false, op, rows: next, reason: "", label,
-    boundary: destinationBoundary(next, source.rid, collapsed),
-  };
-}
-
-function destinationBoundary(rows: readonly LabelRow[], rid: string, collapsed: ReadonlySet<string>): PlacementBoundary {
-  const all = projectLabelFolders(rows, collapsed), shown = all.filter(entry => !entry.hidden);
-  const row = all.find(entry => entry.kind === "row" && entry.rid === rid)!;
-  const index = shown.findIndex(entry => entry.kind === "row" && entry.rid === rid);
-  const container = index < 0
-    ? shown.find(entry => entry.kind === "folder" && entry.collapsed && within(row, entry.path))
-    : undefined;
-  const anchor = index < 0 ? shown.indexOf(container!) : index;
-  return {
-    before: anchor > 0 ? shown[anchor - 1]! : null,
-    after: anchor >= 0 ? shown[anchor + 1] || null : null,
-    container: container?.kind === "folder" ? container : null,
-  };
+  return planLabelPlacement(rows, source, target, collapsed);
 }

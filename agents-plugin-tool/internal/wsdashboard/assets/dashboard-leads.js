@@ -782,7 +782,7 @@
       var name = op.kind === "auto" ? wsT("js.lmenu.choice.auto") : op.kind === "alias" && op.target ? op.value + " → " + op.target : op.value;
       return {
         value: op.value, label: name, sub: op.harness ? companionBindingText(op) : "",
-        harness: String(op.harness || ""), model: String(op.model || ""), effort: String(op.effort || ""),
+        harness: String(op.harness || ""), provider: String(op.provider || ""), model: String(op.model || ""), effort: String(op.effort || ""),
         available: !!op.harness
       };
     });
@@ -934,12 +934,13 @@
       if (!p || (p.harness && p.harness !== sel.harness && g.turnBusy)) return;
       companionPost({ preset: value }, done);
     },
-    apply: function (body) {
+    apply: function (body, choice) {
       if (!companionOn()) { composerBase.apply(body); return; }
       if (!companionGates()) return;
       var sel = composerBase.selection(), harness = sel.harness;
-      var model = Object.prototype.hasOwnProperty.call(body, "model") ? String(body.model || "") : sel.model;
-      var provider = Object.prototype.hasOwnProperty.call(body, "model") ? companionModelProvider(harness, model, sel.provider) : sel.provider;
+      var picked = Object.prototype.hasOwnProperty.call(body, "model");
+      var model = picked ? String(body.model || "") : sel.model;
+      var provider = picked ? (choice && choice.provider) || companionModelProvider(harness, model, sel.provider) : sel.provider;
       var effort = Object.prototype.hasOwnProperty.call(body, "effort") ? String(body.effort || "") : sel.effort;
       // A kept effort under unknown level data goes to the server to validate.
       var levels = companionEffortLevels(harness, model, provider);
@@ -952,10 +953,10 @@
     commit: function (target, model, effort, done, extra) {
       // The target profile's fallback stays the ordinary switch; a picked
       // model (the harness default included) is an exact direct choice.
-      if (!companionOn() || !(extra && extra.explicitModel)) { composerBase.commit(target, model, effort, done); return; }
+      if (!companionOn() || !(extra && extra.explicitModel)) { composerBase.commit(target, model, effort, done, extra); return; }
       var g = companionGates();
       if (!g || g.turnBusy || !composerBase.targets().some(function (h) { return h.harness === target && h.available; })) return;
-      var out = { harness: target, model: String(model || "") }, provider = companionModelProvider(target, out.model, "");
+      var out = { harness: target, model: String(model || "") }, provider = extra.provider || companionModelProvider(target, out.model, "");
       if (provider) out.provider = provider;
       if (effort) out.effort = effort;
       companionPost(out, done);

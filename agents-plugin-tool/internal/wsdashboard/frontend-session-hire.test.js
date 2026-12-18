@@ -210,11 +210,14 @@ async function makeEnv(opts = {}) {
     leadModes: (k) => (k === 'claude' ? ['default', 'auto', 'plan'] : ['default', 'danger-full-access']),
     supHarness: (k) => ({ harness: k, lead: true, available: k !== 'agy' }),
     permHarness: (k) => k,
-    leadModelKey: (m, p) => (p ? p + ':' + m : m),
-    leadModelPick: (v) => { const i = v.indexOf(':'); return i < 0 ? { provider: '', model: v } : { provider: v.slice(0, i), model: v.slice(i + 1) }; },
+    leadModelKey: (m, p) => (p ? p + ' ' + m : m),
+    leadModelPick: (v) => { const i = v.indexOf(' '); return i < 0 ? { provider: '', model: v } : { provider: v.slice(0, i), model: v.slice(i + 1) }; },
     leadRows(box, changed) {
       rowsChanged = changed;
-      const R = { model: { value: '' }, effort: { value: '' }, mode: '', disabled: false };
+      const R = {
+        model: { value: '' }, effort: { value: '' }, mode: '', disabled: false,
+        picker: { close() {}, dispose() {}, refresh() {}, open() {}, owns() { return false; } },
+      };
       R.set = (h, o) => { rowsSets.push({ harness: h, ...o }); R.model.value = o.model; R.effort.value = o.effort; R.mode = o.mode; };
       R.free = () => R.mode;
       R.disable = (on) => { R.disabled = on; };
@@ -414,7 +417,7 @@ test('the modal prefills from the request over the popover defaults', async () =
 test("the owner's edits win in the approve body", async () => {
   const env = await openModal([proposal(), proposal({ id: 'p2', created_at: iso(T0 + min(1)) })]);
   const R = env.hire.modal.rows;
-  R.model.value = 'oai:gpt-5';
+  R.model.value = 'oai gpt-5';
   R.effort.value = 'low';
   env.rowsChanged();
   const label = env.q('.d-hire-label');
@@ -425,7 +428,7 @@ test("the owner's edits win in the approve body", async () => {
 
   // A redraw (choices refresh) keeps the owner's edits.
   env.run('hireModalDraw()');
-  assert.equal(env.hire.modal.rows.model.value, 'oai:gpt-5');
+  assert.equal(env.hire.modal.rows.model.value, 'oai gpt-5');
 
   env.q('.d-hire-approve').click();
   const [post] = env.pending('/session-hire/p1/approve');
@@ -448,6 +451,25 @@ test('picking another harness re-prefills from its defaults', async () => {
   assert.deepEqual(plain(env.rowsSets.at(-1)), { harness: 'claude', model: 'sonnet', effort: 'high', mode: 'plan', provider: '' });
   assert.ok(env.q('.d-hire-req').classList.contains('is-changed'));
   assert.equal(env.q('.d-hire-label').value, 'triage');
+});
+
+test('a held provider-qualified model submits with empty catalog choices', async () => {
+  // The saved werk default carries a provider-qualified model; the harness
+  // advertises no models, so the row must hold the value and submit it split.
+  const storage = {
+    'ws.dashboard.newSession': JSON.stringify({
+      harness: 'werk',
+      harnesses: { werk: { model: 'same', provider: 'openai', effort: 'high', mode: 'default', iso: 'default' } },
+    }),
+  };
+  const env = await openModal([proposal({ harness: 'werk', model: '', effort: '' })], { storage });
+  assert.equal(env.hire.modal.rows.model.value, 'openai same');
+  env.q('.d-hire-approve').click();
+  const [post] = env.pending('/session-hire/p1/approve');
+  assert.deepEqual(plain(post.body), {
+    harness: 'werk', provider: 'openai', model: 'same', effort: 'high', label: 'triage',
+    permission_mode: 'default', plugin_isolation: 'default',
+  });
 });
 
 test('reject sends the trimmed reason, or none', async () => {

@@ -3,6 +3,7 @@
 // Release Notes side card, rail docking, live tour, settings sync, and layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { option, openModel, closedModel } = require('./model-picker-browser-helpers.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [login, shots, wsID] = process.argv.slice(2);
@@ -18,7 +19,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US', serviceWorkers: 'block' });
     await stubRoutes(context);
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     page.on('pageerror', e => problems.push('pageerror: ' + (e.stack || e.message)));
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) problems.push('http ' + r.status() + ' ' + r.url()); });
@@ -104,13 +105,27 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
       await home.locator('[data-onboarding-tier-row]').evaluateAll(n => n.map(r => r.dataset.onboardingTierRow)),
       ['small', 'medium', 'large', 'xlarge']
     );
-    const medModel = home.locator('[data-onboarding-tier-model="medium"]');
+    const medModel = home.locator('button[data-onboarding-tier-model="medium"]');
+    const modelValue = () => medModel.evaluate(el => el.value);
     const medEffort = home.locator('[data-onboarding-tier-effort="medium"]');
-    const initMedModel = await medModel.inputValue();
+    const initMedModel = await modelValue();
     const initMedEffort = await medEffort.inputValue();
     const nextMedModel = initMedModel === 'haiku' ? 'opus' : 'haiku';
     const nextMedEffort = initMedEffort === 'low' ? 'high' : 'low';
-    await medModel.selectOption(nextMedModel);
+    const search = await openModel(home, medModel);
+    assert.equal(await option(home, initMedModel).getAttribute('aria-selected'), 'true');
+    await shot(page, 'onboarding-model.png', home);
+    await search.press('Escape');
+    await closedModel(home, medModel);
+    assert.equal(await modelValue(), initMedModel);
+    await openModel(home, medModel);
+    await search.fill('Claude ' + nextMedModel);
+    const choice = option(home, nextMedModel);
+    assert.equal(await search.getAttribute('aria-activedescendant'), await choice.getAttribute('id'));
+    await search.press('Enter');
+    await closedModel(home, medModel);
+    assert.equal(await modelValue(), nextMedModel);
+    assert.equal(await medModel.textContent(), nextMedModel === 'haiku' ? 'Claude Haiku' : 'Claude Opus');
     await medEffort.selectOption(nextMedEffort);
     assert.equal(await home.locator('[data-onboarding-tier-save]').isEnabled(), true);
     await home.locator('[data-onboarding-tier-save]').click();
@@ -122,11 +137,11 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await home.locator('[data-onboarding-tier-drawer="agy"]').waitFor();
     await home.locator('[data-onboarding-tier-tab="claude"]').click();
     await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
-    assert.equal(await medModel.inputValue(), nextMedModel, 'saved tier model persists across tab switch');
+    assert.equal(await modelValue(), nextMedModel, 'saved tier model persists across tab switch');
     assert.equal(await medEffort.inputValue(), nextMedEffort, 'saved tier effort persists across tab switch');
     await home.locator('[data-onboarding-tier-reset="medium"]').click();
     await home.locator('[data-onboarding-tier-row="medium"] .wob-ht-state[data-tone="default"]').waitFor();
-    assert.equal(await medModel.inputValue(), initMedModel, 'row reset restores default model');
+    assert.equal(await modelValue(), initMedModel, 'row reset restores default model');
     assert.equal(await medEffort.inputValue(), initMedEffort, 'row reset restores default effort');
     await home.locator('[data-onboarding-tier-close]').click();
     assert.equal(await home.locator('[data-onboarding-tier-drawer]').count(), 0);
