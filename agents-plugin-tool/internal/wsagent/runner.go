@@ -680,6 +680,23 @@ type Runner struct {
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}
+	// migrationInputMu serializes source input admission against migration
+	// admission/cancellation so a Move cannot be admitted between an input
+	// check and its inbox commit. Leaf lock: never held across inference.
+	migrationInputMu sync.Mutex
+	// Async migration job manager. migrationJobsMu guards the RAM maps and
+	// recent terminal overlay; job locks are leaf locks and are never held
+	// across inference. Views load active/recent metadata lazily once.
+	migrationJobsMu       sync.Mutex
+	migrationJobs         map[string]*sessionMigrationJob
+	migrationJobsBySource map[string]*sessionMigrationJob
+	migrationLoadedActive map[string]wsdashboard.SessionMigrationView
+	migrationRecent       []wsdashboard.SessionMigrationView
+	migrationViewsLoaded  bool
+	migrationViewsLoadMu  sync.Mutex
+	migrationWake         func()
+	migrationJobsShutdown bool
+	migrationJobWG        sync.WaitGroup
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

@@ -21,6 +21,8 @@ type migrationSeed struct {
 	notice              MigrationNotice
 	label               string
 	holdDuringMigration bool
+	preallocatedKey     string
+	ensureLead          bool
 }
 
 // formatRotationRereads counts worktree text lines for summary paths, filters

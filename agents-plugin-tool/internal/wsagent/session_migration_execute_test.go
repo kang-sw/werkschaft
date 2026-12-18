@@ -865,7 +865,6 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 		{"unclean_dotdot", validTarget + string(os.PathSeparator) + "sub" + string(os.PathSeparator) + ".."},
 		{"missing_dir", missingTarget},
 		{"not_a_dir", fileTarget},
-		{"same_as_source", src.Root},
 	} {
 		_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
 			SourceReplyID: src.ID,
@@ -874,6 +873,15 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 		})
 		assertHTTPStatus(t, "target "+tc.name, err, http.StatusBadRequest)
 	}
+
+	// Same-root Clone is allowed (covered by dedicated Clone tests); Move
+	// refuses a target root equal to the source root.
+	_, sameRootErr := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src.ID,
+		Mode:          wsdashboard.MigrationMove,
+		TargetRoot:    src.Root,
+	})
+	assertHTTPStatus(t, "same_as_source move", sameRootErr, http.StatusBadRequest)
 
 	// Unknown / empty source -> 409 MigrationUnknown.
 	for _, badSrc := range []string{"", "unknownsrc"} {

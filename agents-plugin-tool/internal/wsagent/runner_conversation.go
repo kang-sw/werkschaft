@@ -21,6 +21,7 @@ func (r *Runner) BeginShutdown() {
 	if r.cancelStart != nil {
 		r.cancelStart()
 	}
+	r.cancelSessionMigrationJobsForShutdown()
 }
 
 func (r *Runner) Close() {
@@ -61,6 +62,7 @@ func (r *Runner) Close() {
 			stop()
 		}
 	})
+	r.shutdownSessionMigrationJobs()
 	r.wg.Wait()
 	for _, reg := range r.opts.Backends {
 		if b, ok := reg.Backend.(WerkBackend); ok {

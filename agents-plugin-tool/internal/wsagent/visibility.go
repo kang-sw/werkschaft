@@ -100,6 +100,11 @@ func (c *conv) setHidden(hidden bool) error {
 // message restores a hidden session asynchronously; generic InboxChanged
 // signals and Runner.Send remain passive.
 func (r *Runner) PageInput(id string, write func() bool) error {
+	releaseInput, err := r.enterMigrationInput(id)
+	if err != nil {
+		return err
+	}
+	defer releaseInput()
 	if err := r.migrationAdmissionError(id); err != nil {
 		return err
 	}
