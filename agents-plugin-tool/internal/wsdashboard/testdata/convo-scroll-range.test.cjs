@@ -96,3 +96,33 @@ test("an anchored row evicted into a range that starts earlier is measured at it
   h.frames(3);
   assert.equal(h.top, at, "measured at e0060 inside the range, not at the range's first key");
 });
+
+test("pending anchor compensation survives keyed eviction into a range and restore back to a row", () => {
+  const h = rangeHarness();
+  for (let i = 1; i <= 80; i++) h.addRow(key(i), ROW);
+  h.L.st = h.max; h.settleAll();
+  const at = 59 * ROW; // e0060 at the viewport's top edge
+  readAt(h, at);
+  assert.equal(h.viewportKey(), key(60));
+  const tok = h.cs.captureAnchor();
+  h.cs.restoreAnchor(tok, false); // queue a pending compensation read
+  assert(h.context.wsLayoutInstance.pending().reads > 0, "compensation is queued");
+  // Evict e0051..e0062 into one keyed range spacer; e0060 resolves inside it.
+  for (let i = 51; i <= 62; i++) h.remove(h.rows[key(i)]);
+  const sp = spacer(h, items(51, 62), 50);
+  assert.equal(h.context.entryKeys()[key(60)], sp);
+  // Restore e0060 back to a keyed row between the split range halves.
+  sp.wsRange.items = items(51, 59); sync(sp);
+  h.addRow(key(60), ROW, 51);
+  spacer(h, items(61, 62), 52);
+  assert.equal(h.context.entryKeys()[key(60)], h.rows[key(60)]);
+  // The layout change lands while the compensation read is still pending.
+  for (let i = 0; i < 3; i++) h.addRow("old" + i, 70, i);
+  h.context.wsLayoutFlush();
+  assert.equal(h.top, at + 210, "the pending compensation re-found the restored key and kept it in place");
+  assert.equal(h.topOf("e0060"), 0);
+  h.frames(3);
+  assert.equal(h.top, at + 210, "no late drift after the keyed eviction/restore");
+  assert.equal(h.topOf("e0060"), 0);
+  assert.equal(h.mode, "reading");
+});

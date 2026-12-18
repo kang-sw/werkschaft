@@ -202,10 +202,11 @@
 .turnline > summary.conv-row > .row-content { display: flex; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }
 .turnline > summary.conv-row > .row-time { font: 400 10.5px/1 var(--wb-mono); opacity: .76; }
 details.turnline:not([data-has-audit]) > summary.conv-row { cursor: default; }
-details.turnline:not([data-has-audit]):hover > summary.conv-row { opacity: .58; background: transparent; color: var(--sumi-tool, var(--wb-muted-fg)); }
+/* Keep hover on the visible summary to avoid invalidating the native details slot. */
+details.turnline:not([data-has-audit]) > summary.conv-row:hover { opacity: .58; background: transparent; color: var(--sumi-tool, var(--wb-muted-fg)); }
 details.turnline[data-has-audit] > summary.conv-row { cursor: pointer; }
-details.turnline[data-has-audit]:is(:hover, .d-conv-pop-open) > summary.conv-row,
-details.turnline[data-has-audit] > summary.conv-row:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; background: color-mix(in srgb, var(--wb-fg) 6%, transparent); color: var(--wb-fg); }
+details.turnline[data-has-audit].d-conv-pop-open > summary.conv-row,
+details.turnline[data-has-audit] > summary.conv-row:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; background: color-mix(in srgb, var(--wb-fg) 6%, transparent); color: var(--wb-fg); }
 details.turnline[data-has-audit].d-conv-pop-open > summary.conv-row,
 details.turnline[data-has-audit] > summary.conv-row[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted)); box-shadow: none; }
 .turnline[data-turn-failed] > summary.conv-row,
@@ -231,7 +232,9 @@ details.turnline[data-has-audit] > summary.conv-row[aria-expanded="true"] { back
 .mailline.turn-trigger > .conv-row > .row-content :is(.mpeer, b),
 .mail-notification.turn-trigger > .conv-row > .row-content :is(.mpeer, b) { color: var(--conv-trace-accent); }
 .mailline.fail > .conv-row, .exec-notice.fail > .conv-row, .exec-notice.fail > .conv-row > .row-icon :is(.i, .li), .au-row.au-fail { color: var(--wb-fail); background: none; box-shadow: none; }
-:is(.toolsline, .mailline, .mail-notification, .exec-notice:not(.fail), .turnline):is([open], :hover) > summary.conv-row,
+:is(.toolsline, .mailline, .mail-notification, .exec-notice:not(.fail)):is([open], :hover) > summary.conv-row,
+.turnline[open] > summary.conv-row,
+.turnline > summary.conv-row:hover,
 .mailline:not(.fail):hover > .conv-row,
 .sysline.uiline:hover,
 .conv-row.au-hid:hover,

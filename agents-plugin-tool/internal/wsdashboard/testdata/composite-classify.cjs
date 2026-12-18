@@ -5,16 +5,37 @@
 
 const assert = require('node:assert/strict');
 
-// Reject relaxed budgets before launching Chromium. Only the named #convo
-// sites still have a decrease-only forced-layout allowance.
+// Reject relaxed budgets before launching Chromium. The former #convo
+// decrease-only forced-layout allowance (4938) is retired and hard-frozen at
+// zero; only bcolSchedulerFlush and the Owner5995=a optedOut #convo scheduler
+// read-pass ceiling retain bounded scheduler allowances.
 function assertScrollCeilings(c) {
-  for (const key of ['boardRailForced', 'bcolNonDeferredForced', 'ambientRefitFlush']) {
+  for (const key of ['boardRailForced', 'bcolNonDeferredForced', 'ambientRefitFlush', 'convoScrollForced']) {
     assert.equal(c[key], 0, 'frozen composite ceiling ' + key);
   }
   assert.equal(c.schedulerReadPassFlush, 1, 'frozen composite ceiling schedulerReadPassFlush');
-  for (const [key, max] of Object.entries({ bcolSchedulerFlush: 1, convoScrollForced: 14 })) {
+  for (const [key, max] of Object.entries({ bcolSchedulerFlush: 1, optedOutConvoSchedulerReadPassFlush: 6 })) {
     assert.ok(Number.isSafeInteger(c[key]) && c[key] >= 0 && c[key] <= max, key + ' must be between 0 and ' + max);
   }
+}
+
+// scrollSchedulerFlushCheck selects the scheduler read-pass flush ceiling for
+// one pure-scroll surface. Owner5995=a calibrates only optedOut #convo to
+// optedOutConvoSchedulerReadPassFlush; optedIn #convo and every other surface
+// keep schedulerReadPassFlush, and #bcol keeps bcolSchedulerFlush. When result
+// is supplied it also applies the strict at-most-one-layout-per-flush rule,
+// which no surface is allowed to relax.
+function scrollSchedulerFlushCheck(profile, selector, ceilings, result) {
+  const limit = selector === '#bcol'
+    ? ceilings.bcolSchedulerFlush
+    : selector === '#convo' && profile === 'optedOut'
+      ? ceilings.optedOutConvoSchedulerReadPassFlush
+      : ceilings.schedulerReadPassFlush;
+  if (!result) return { limit };
+  return {
+    limit,
+    ok: result.schedulerFlushes <= limit && result.schedulerMaxPerFlush <= 1,
+  };
 }
 
 // A pure-scroll flush made entirely of shell botOver layouts fails the
@@ -164,4 +185,4 @@ function retentionChecks(first, current) {
   }));
 }
 
-module.exports = { assertScrollCeilings, rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };
+module.exports = { assertScrollCeilings, scrollSchedulerFlushCheck, rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

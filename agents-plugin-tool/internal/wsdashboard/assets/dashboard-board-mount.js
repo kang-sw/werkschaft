@@ -237,7 +237,13 @@
       g.style.setProperty("--gal-height", (bottom - top) + "px");
     }, GAL_JOB);
   }
-  function queueGallery() { if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB); }
+  function queueGallery(ev) {
+    if (ev && ev.target) {
+      var col = $("bcol") || cardBoard;
+      if (ev.target !== doc && ev.target !== window && ev.target !== doc.documentElement && ev.target !== doc.body && ev.target !== col && !(ev.target.contains && ev.target.contains(col))) return;
+    }
+    if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB);
+  }
   function cancelGallery() { galFrame = null; window.wsLayoutScheduler.cancelOwner(GAL_JOB.owner); }
 
   if (cardBoard) {

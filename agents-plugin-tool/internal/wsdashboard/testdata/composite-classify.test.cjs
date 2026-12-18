@@ -7,13 +7,24 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { assertScrollCeilings, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { assertScrollCeilings, scrollSchedulerFlushCheck, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 test('the frozen scroll ceilings keep the visible idle callback separate', () => {
   const { ceilings } = require('./composite-budget.json');
   assertScrollCeilings(ceilings);
   assert.equal(ceilings.idleRaf, 1);
   assert.equal(ceilings.ambientRefitFlush, 0);
+  assert.equal(ceilings.convoScrollForced, 0);
+  assert.equal(ceilings.schedulerReadPassFlush, 1);
+  assert.equal(ceilings.optedOutConvoSchedulerReadPassFlush, 6);
+});
+
+test('the retired #convo forced-layout ratchet rejects even one layout', () => {
+  const { ceilings } = require('./composite-budget.json');
+  for (const invalid of [1, 2, 14, undefined, '0', -1, 0.5]) {
+    assert.throws(() => assertScrollCeilings({ ...ceilings, convoScrollForced: invalid }), /convoScrollForced/);
+  }
+  assertScrollCeilings({ ...ceilings, convoScrollForced: 0 });
 });
 
 test('a relaxed or missing scroll ceiling fails before traces are measured', () => {
@@ -28,6 +39,58 @@ test('a relaxed or missing scroll ceiling fails before traces are measured', () 
     }
   }
   assertScrollCeilings({ ...ceilings, bcolSchedulerFlush: 0, convoScrollForced: 0 });
+});
+
+test('the optedOut #convo scheduler ceiling rejects missing or invalid values', () => {
+  const { ceilings } = require('./composite-budget.json');
+  assertScrollCeilings(ceilings);
+  const missing = { ...ceilings };
+  delete missing.optedOutConvoSchedulerReadPassFlush;
+  const invalid = [
+    ['missing', missing],
+    ['undefined', { ...ceilings, optedOutConvoSchedulerReadPassFlush: undefined }],
+    ['string', { ...ceilings, optedOutConvoSchedulerReadPassFlush: '6' }],
+    ['fraction', { ...ceilings, optedOutConvoSchedulerReadPassFlush: 5.5 }],
+    ['negative', { ...ceilings, optedOutConvoSchedulerReadPassFlush: -1 }],
+    ['over 6', { ...ceilings, optedOutConvoSchedulerReadPassFlush: 7 }],
+  ];
+  for (const [label, candidate] of invalid) {
+    assert.throws(() => assertScrollCeilings(candidate), /optedOutConvoSchedulerReadPassFlush/, label);
+  }
+  assertScrollCeilings({ ...ceilings, optedOutConvoSchedulerReadPassFlush: 0 });
+});
+
+test('scroll scheduler flush check scopes the allowance to optedOut #convo only', () => {
+  const { ceilings } = require('./composite-budget.json');
+  const cases = [
+    { profile: 'optedOut', selector: '#convo', flushes: 6, maxPerFlush: 1, limit: 6, ok: true },
+    { profile: 'optedOut', selector: '#convo', flushes: 7, maxPerFlush: 1, limit: 6, ok: false },
+    { profile: 'optedIn', selector: '#convo', flushes: 1, maxPerFlush: 1, limit: 1, ok: true },
+    { profile: 'optedIn', selector: '#convo', flushes: 2, maxPerFlush: 1, limit: 1, ok: false },
+    { profile: 'optedOut', selector: '#bcol', flushes: 1, maxPerFlush: 1, limit: 1, ok: true },
+    { profile: 'optedOut', selector: '#bcol', flushes: 2, maxPerFlush: 1, limit: 1, ok: false },
+    { profile: 'optedIn', selector: '#bcol', flushes: 1, maxPerFlush: 1, limit: 1, ok: true },
+    { profile: 'optedIn', selector: '#bcol', flushes: 2, maxPerFlush: 1, limit: 1, ok: false },
+    { profile: 'optedOut', selector: '#other', flushes: 1, maxPerFlush: 1, limit: 1, ok: true },
+    { profile: 'optedOut', selector: '#other', flushes: 2, maxPerFlush: 1, limit: 1, ok: false },
+    { profile: 'optedIn', selector: '#other', flushes: 1, maxPerFlush: 1, limit: 1, ok: true },
+    { profile: 'optedIn', selector: '#other', flushes: 2, maxPerFlush: 1, limit: 1, ok: false },
+  ];
+  for (const c of cases) {
+    const verdict = scrollSchedulerFlushCheck(c.profile, c.selector, ceilings, { schedulerFlushes: c.flushes, schedulerMaxPerFlush: c.maxPerFlush });
+    assert.deepEqual(verdict, { limit: c.limit, ok: c.ok }, `${c.profile} ${c.selector} flushes=${c.flushes}`);
+  }
+  assert.equal(scrollSchedulerFlushCheck('optedOut', '#convo', ceilings).limit, 6);
+  assert.equal(scrollSchedulerFlushCheck('optedIn', '#convo', ceilings).limit, 1);
+});
+
+test('the strict one-layout-per-flush rule holds under the optedOut #convo allowance', () => {
+  const { ceilings } = require('./composite-budget.json');
+  const verdict = scrollSchedulerFlushCheck('optedOut', '#convo', ceilings, { schedulerFlushes: 4, schedulerMaxPerFlush: 2 });
+  assert.equal(verdict.limit, 6);
+  assert.equal(verdict.ok, false);
+  const atLimit = scrollSchedulerFlushCheck('optedOut', '#convo', ceilings, { schedulerFlushes: 6, schedulerMaxPerFlush: 1 });
+  assert.equal(atLimit.ok, true);
 });
 
 const RAIL = 'wsdashboard/assets/rail.js';

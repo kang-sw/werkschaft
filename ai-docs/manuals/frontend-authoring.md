@@ -309,8 +309,8 @@ default Go CI and in `frontend`'s `npm run contract` / `npm run verify`:
 When exercising heavy history traversal, bidirectional scrolling, companion
 opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch
 together, gate connected DOM plateau, detached body DOM = 0 after settle,
-pure-scroll forced layouts = 0 on `#bcol` and every non-ratcheted document
-(preserving the separate `#convo` ratchet below), a layout duration
+pure-scroll forced layouts = 0 on `#bcol`, `#convo`, and every measured document
+(outside the bounded scheduler read-pass allowance below), a layout duration
 cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
 a bounded visible opted-in budget, recording fixture sizes, settle interval,
 numeric caps, and observed values so repeated traversal cannot conceal
@@ -360,18 +360,22 @@ The gate measures under these rules:
   its top stack frame. Served bundles are verbatim concatenations of source
   fragments, so the frame's line resolves to exactly one asset file or is
   unattributable. Non-ambient scheduler read-pass flushes may run at most
-  `schedulerReadPassFlush` (`1`) time per trace on `#convo` and at most
-  `bcolSchedulerFlush` (`<= 1`) on `#bcol`. Following the board/rail scheduler
-  migration, the `#bcol` ceilings are frozen at `boardRailForced=0`
+  `optedOutConvoSchedulerReadPassFlush` (`6`) times per trace on `#convo` under
+  the `optedOut` profile (`(5995)=a`), at most `schedulerReadPassFlush` (`1`)
+  time on `optedIn` `#convo` and every other surface, and at most
+  `bcolSchedulerFlush` (`<= 1`) on `#bcol`, with at most one forced layout per
+  flush (`schedulerMaxPerFlush <= 1`) on every surface. Following the board/rail
+  scheduler migration, the `#bcol` ceilings are frozen at `boardRailForced=0`
   (`dashboard-board-gesture.js` including nested `flush`/`frame`,
   `dashboard-board-scroll.js`, and `wswhiteboard/assets/rail.js`),
   `bcolNonDeferredForced=0` (`wswhiteboard/assets/stream-navigation.js` history
   height, `wswhiteboard/assets/stream.js` `readyHeight`, and `about:srcdoc`
   card init), and `ambientRefitFlush=0` (flushes made solely of shell
   `wsdashboard/assets/rail.js` `botOver` refits; mixed flushes count toward the
-  surface flush limit). Only the named `#convo` `dashboard-convo-scroll.js`
-  sites retain a separate decrease-only ratchet (`convoScrollForced`, `<= 14`).
-  Every other forced layout, including unattributable ones, is a hard `0`.
+  surface flush limit). On `#convo`, `convoScrollForced=0` forbids unscheduled
+  forced layouts anywhere in `dashboard-convo-scroll.js`. Every other forced
+  layout, including unattributable ones, is a hard `0`, and `maxLayoutMs` /
+  `scrollLayoutMs` duration caps are unchanged.
 - **DOM counters:** site isolation stays at the browser default and frame
   sandboxing is never weakened. After a full GC, the gate reads
   `Memory.getDOMCounters` from every renderer target (the page plus each
