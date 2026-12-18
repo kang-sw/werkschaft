@@ -518,7 +518,6 @@
       }
     }
     function shSeedOwners() {
-      if (!doc.querySelectorAll) return;
       var found = doc.querySelectorAll(SH_OWNER_SEL);
       for (var i = 0; i < found.length; i++) shRegisterOwner(found[i]);
     }

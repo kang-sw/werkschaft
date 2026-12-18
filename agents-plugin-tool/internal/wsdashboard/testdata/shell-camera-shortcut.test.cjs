@@ -45,6 +45,7 @@ function createReceiverFrame(rid = 'sess1') {
         defaultView: view,
         addEventListener() {},
         querySelector() { return null; },
+        querySelectorAll() { return []; },
         documentElement: docEl,
         getElementById(id) { return id === 'ctext' ? ctext : null; },
       },

@@ -177,6 +177,7 @@ q = function (sel) {
   if (sel === "#sse") return [indicator];
   return [];
 };
+doc.querySelectorAll = q;
 `+mustAsset(t, "shell.js")+dashboardFuncs(t, "docHidden", "syncPageVisibility")+open+connect+show+tick+post+search+frame+`
 connect();
 shFrameInit();

@@ -498,7 +498,7 @@ for (const mode of ['absent', false, true]) {
     var window = { innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0, parent: {},
       WsShell: { alpha: function () { return .5; }, message: function (d) { return d; } },
       addEventListener: function (k, fn) { (winListeners[k] = winListeners[k] || []).push(fn); } };
-    var doc = { body: {}, title: "title", querySelector: function () { return header; }, addEventListener: function () {} };
+    var doc = { body: {}, title: "title", querySelector: function () { return header; }, querySelectorAll: q, addEventListener: function () {} };
     var location = { origin: "http://localhost", hash: "" }, history = {};
     function region() { return header; }
     function $() { return null; }
