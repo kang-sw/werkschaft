@@ -369,11 +369,9 @@ The gate measures under these rules:
   height, `wswhiteboard/assets/stream.js` `readyHeight`, and `about:srcdoc`
   card init), and `ambientRefitFlush=0` (flushes made solely of shell
   `wsdashboard/assets/rail.js` `botOver` refits; mixed flushes count toward the
-  surface flush limit). Following the `#convo` scroll read/write phase split,
-  `convoScrollForced=0` is also frozen at `0` for any unscheduled `#convo`
-  controller (`dashboard-convo-scroll.js`) forced layout, while keeping
-  `schedulerReadPassFlush=1`. Every other forced layout, including
-  unattributable ones, is a hard `0`.
+  surface flush limit). On `#convo`, `convoScrollForced=0` forbids unscheduled
+  forced layouts anywhere in `dashboard-convo-scroll.js`. Every other forced
+  layout, including unattributable ones, is a hard `0`.
 - **DOM counters:** site isolation stays at the browser default and frame
   sandboxing is never weakened. After a full GC, the gate reads
   `Memory.getDOMCounters` from every renderer target (the page plus each

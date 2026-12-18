@@ -1849,8 +1849,8 @@ async function runProfile(browser, name) {
       check(name, 'cache pressure: no conversation manual-load control', P.manualConvo === 0 && P.manualMounted.conversation === 0, { settled: P.manualConvo, mounted: P.manualMounted.conversation }, 0);
     }
 
-    // Pure scroll allows one scheduler read-pass flush per surface and
-    // a separate allowance for the named #convo sites.
+    // Pure scroll allows at most one scheduler read-pass flush per surface.
+    // Both surfaces require zero unscheduled forced layouts.
     // The window keeps a margin at both ends so its down-then-up steps never
     // reach an edge (an edge wheel is a gallery pull, not a scroll).
     for (const sc of [bcol, convo]) {
