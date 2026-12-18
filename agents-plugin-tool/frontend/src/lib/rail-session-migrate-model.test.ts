@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyRefusal,
+  blockersFor,
+  currentSelection,
+  isCurrentSelection,
   migrationDropTarget,
   migrationEligible,
   migrationGate,
@@ -9,10 +12,16 @@ import {
   parsePreview,
   parseRefusal,
   parseResult,
+  readyFor,
+  reselectWorkspace,
   selectTarget,
+  targetDisabledReason,
+  targetFailureReason,
   targetRoot,
+  worktreeLabel,
+  worktreeSelectable,
 } from "./rail-session-migrate-model.ts";
-import type { MigrationPreview, MigrationSourceFacts } from "./rail-session-migrate-model.ts";
+import type { MigrationPreview, MigrationSourceFacts, MigrationTarget } from "./rail-session-migrate-model.ts";
 import {
   clientMigrationKey,
   mergeRowSnapshot,
@@ -405,4 +414,318 @@ test("readPageState reads the placeholder marker and section attributes", () => 
   assert.equal(state.key, "rail.mig.preparing");
   assert.equal(state.destination, "dest-a");
   assert.equal(state.active, true);
+});
+
+function currentTargets(): MigrationTarget[] {
+  return [
+    {
+      workspace: "/w/alpha",
+      name: "alpha",
+      repo: true,
+      worktrees: [
+        { path: "/w/alpha", branch: "main", primary: true, current: true },
+        { path: "/w/alpha-feat", branch: "feat", primary: false, current: false },
+      ],
+      current: true,
+      default: "/w/alpha-feat",
+      disabled: "",
+    },
+    {
+      workspace: "/w/beta",
+      name: "beta",
+      repo: true,
+      worktrees: [
+        { path: "/w/beta", branch: "main", primary: true, current: false },
+        { path: "/w/beta-wt", branch: "wt", primary: false, current: false },
+      ],
+      current: false,
+      default: "/w/beta",
+      disabled: "",
+    },
+    { workspace: "/w/plain", name: "plain", repo: false, worktrees: [], current: true, default: "", disabled: "no_target" },
+    { workspace: "/w/otherplain", name: "otherplain", repo: false, worktrees: [], current: false, default: "/w/otherplain", disabled: "" },
+  ];
+}
+
+test("old preview without current_clone keeps the current worktree and plain root locked", () => {
+  const old = preview();
+  assert.equal(old.currentClone, false);
+  assert.equal(old.jobID, "");
+  assert.equal(old.status, "");
+  assert.equal(old.preparing, false);
+  assert.equal(worktreeSelectable(old.targets[0]!, "/w/alpha", "clone"), false);
+  assert.deepEqual(selectTarget(old.targets, {}, "clone"), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
+  assert.equal(targetRoot(old.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }, "clone"), "");
+  assert.equal(targetFailureReason(old.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }, "clone"), "no_target");
+
+  const oldPlain = preview({ targets: currentTargets() });
+  assert.equal(oldPlain.currentClone, false);
+  assert.equal(oldPlain.targets[2]?.current, true);
+  assert.equal(targetDisabledReason(oldPlain.targets[2]!, "clone", oldPlain.currentClone), "no_target");
+  assert.equal(selectTarget(oldPlain.targets, {}, "clone").workspace, "/w/alpha");
+  assert.equal(selectTarget(oldPlain.targets, {}, "clone").worktree, "/w/alpha-feat");
+  assert.equal(targetRoot(oldPlain.targets, { workspace: "/w/plain", worktree: "" }, "clone"), "");
+  assert.equal(targetFailureReason(oldPlain.targets, { workspace: "/w/plain", worktree: "" }, "clone"), "no_target");
+  assert.deepEqual(migrationGate(oldPlain, "clone", { workspace: "/w/plain", worktree: "" }, false, false), { ok: false, reason: "no_target" });
+});
+
+test("current_clone unlocks the current repo worktree and plain root for Clone only", () => {
+  const targets = currentTargets();
+  const p = preview({ current_clone: true, targets });
+  assert.equal(p.currentClone, true);
+  assert.equal(worktreeSelectable(targets[0]!, "/w/alpha", "clone", true), true);
+  assert.equal(worktreeSelectable(targets[0]!, "/w/alpha", "move", true), false);
+  assert.equal(targetDisabledReason(targets[0]!, "clone", true), "");
+  assert.equal(targetDisabledReason(targets[0]!, "move", true), "");
+  assert.equal(targetDisabledReason(targets[2]!, "clone", true), "");
+  assert.equal(targetDisabledReason(targets[2]!, "move", true), "same_root");
+
+  assert.deepEqual(currentSelection(p.targets), { workspace: "/w/alpha", worktree: "/w/alpha" });
+  assert.equal(isCurrentSelection(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }), true);
+  assert.deepEqual(selectTarget(p.targets, {}, "clone", p.currentClone), { workspace: "/w/alpha", worktree: "/w/alpha" });
+  assert.equal(targetRoot(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }, "clone", true), "/w/alpha");
+  assert.deepEqual(migrationGate(p, "clone", { workspace: "/w/alpha", worktree: "/w/alpha" }, false, false), { ok: true, reason: "" });
+
+  const plainTargets = targets.filter((t) => t.workspace !== "/w/alpha");
+  const plainPreview = preview({ current_clone: true, targets: plainTargets, move_ready: true, move_blockers: [] });
+  assert.deepEqual(currentSelection(plainPreview.targets), { workspace: "/w/plain", worktree: "" });
+  assert.deepEqual(selectTarget(plainPreview.targets, {}, "clone", true), { workspace: "/w/plain", worktree: "" });
+  assert.equal(targetRoot(plainPreview.targets, { workspace: "/w/plain", worktree: "" }, "clone", true), "/w/plain");
+  assert.deepEqual(migrationGate(plainPreview, "clone", { workspace: "/w/plain", worktree: "" }, false, false), { ok: true, reason: "" });
+  assert.deepEqual(selectTarget(plainPreview.targets, {}, "move", true), { workspace: "/w/beta", worktree: "/w/beta" });
+
+  const ready = preview({ current_clone: true, targets, move_ready: true, move_blockers: [] });
+  for (const sel of [
+    { workspace: "/w/alpha", worktree: "/w/alpha" },
+    { workspace: "/w/plain", worktree: "" },
+  ]) {
+    assert.equal(targetRoot(ready.targets, sel, "move", true), "");
+    assert.equal(targetFailureReason(ready.targets, sel, "move", true), "same_root");
+    assert.deepEqual(migrationGate(ready, "move", sel, false, false), { ok: false, reason: "same_root" });
+  }
+  assert.equal(migrationReasonKey("same_root"), "js.rail.mig.same_root");
+  assert.deepEqual(reselectWorkspace(targets, "/w/alpha", "move", true), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
+  assert.deepEqual(reselectWorkspace(targets, "/w/alpha", "clone", true), { workspace: "/w/alpha", worktree: "/w/alpha" });
+  assert.deepEqual(reselectWorkspace(targets, "/w/plain", "move", true), { workspace: "/w/plain", worktree: "" });
+  assert.equal(targetRoot(targets, { workspace: "/w/plain", worktree: "" }, "move", true), "");
+});
+
+test("repo with only the current worktree reports same_root for Move and stays selectable for Clone", () => {
+  const solo: MigrationTarget[] = [
+    {
+      workspace: "/w/solo",
+      name: "solo",
+      repo: true,
+      worktrees: [{ path: "/w/solo", branch: "main", primary: true, current: true }],
+      current: true,
+      default: "",
+      disabled: "no_target",
+    },
+  ];
+  assert.equal(targetDisabledReason(solo[0]!, "clone", true), "");
+  assert.equal(targetDisabledReason(solo[0]!, "move", true), "same_root");
+  assert.equal(worktreeSelectable(solo[0]!, "/w/solo", "clone", true), true);
+  assert.equal(worktreeSelectable(solo[0]!, "/w/solo", "move", true), false);
+  assert.equal(targetRoot(solo, { workspace: "/w/solo", worktree: "/w/solo" }, "clone", true), "/w/solo");
+  const ready = preview({ current_clone: true, targets: solo, move_ready: true, move_blockers: [] });
+  assert.deepEqual(migrationGate(ready, "move", { workspace: "/w/solo", worktree: "/w/solo" }, false, false), { ok: false, reason: "same_root" });
+  assert.equal(blockersFor(ready, "move").length, 0);
+  assert.equal(readyFor(ready, "clone"), true);
+});
+
+test("explicit drop selections override in-place defaults and keep unadmitted targets unresolved", () => {
+  const targets = currentTargets();
+  const p = preview({ current_clone: true, targets, move_ready: true, move_blockers: [] });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/beta", worktree: "/w/beta-wt" }, "clone", true), { workspace: "/w/beta", worktree: "/w/beta-wt" });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/beta", worktree: "" }, "clone", true), { workspace: "/w/beta", worktree: "/w/beta" });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha-feat" }, "clone", true), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }, "clone", true), { workspace: "/w/alpha", worktree: "/w/alpha" });
+  assert.equal(targetRoot(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha-feat" }, "clone", true), "/w/alpha-feat");
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/alpha", worktree: "/w/alpha" }, "move", true), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
+
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/plain" }, "clone", true), { workspace: "/w/plain", worktree: "" });
+  assert.equal(targetRoot(p.targets, { workspace: "/w/plain", worktree: "" }, "clone", true), "/w/plain");
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/plain" }, "move", true), { workspace: "/w/plain", worktree: "" });
+  assert.equal(targetRoot(p.targets, { workspace: "/w/plain", worktree: "" }, "move", true), "");
+  assert.deepEqual(migrationGate(p, "move", { workspace: "/w/plain", worktree: "" }, false, false), { ok: false, reason: "same_root" });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/plain", worktree: "/w/plain/sub" }, "clone", true), { workspace: "", worktree: "" });
+  assert.deepEqual(selectTarget(p.targets, { worktree: "/w/beta-wt" }, "clone", true), { workspace: "", worktree: "" });
+  assert.deepEqual(selectTarget(p.targets, { workspace: "/w/missing" }, "clone", true), { workspace: "", worktree: "" });
+
+  const unadmitted = selectTarget(p.targets, { workspace: "/w/beta", worktree: "/w/beta-unadmitted" }, "clone", true);
+  assert.deepEqual(unadmitted, { workspace: "/w/beta", worktree: "" });
+  assert.equal(targetRoot(p.targets, unadmitted, "clone", true), "");
+  assert.equal(targetFailureReason(p.targets, unadmitted, "clone", true), "no_target");
+
+  assert.deepEqual(migrationDropTarget(src(), { ws: "/w/plain", wt: "" }), { workspace: "/w/plain", worktree: "" });
+  assert.deepEqual(migrationDropTarget(src({ ws: "/w/plain", wt: "" }), { ws: "/w/alpha", wt: "/w/alpha-feat" }), { workspace: "/w/alpha", worktree: "/w/alpha-feat" });
+  assert.equal(migrationDropTarget(src(), { ws: "/w/alpha", wt: "/w/alpha" }), null);
+  assert.equal(worktreeLabel({ path: "/w/beta-wt", branch: "", primary: false, current: false }), "beta-wt");
+});
+
+test("preview and result additive preparing fields stay backward compatible", () => {
+  for (const status of ["preparing", "summarizing", "publishing"]) {
+    const p = preview({ job_id: "job-1", status });
+    assert.equal(p.jobID, "job-1");
+    assert.equal(p.status, status);
+    assert.equal(p.preparing, true);
+  }
+  assert.equal(preview({ job_id: "job-1" }).preparing, true, "job_id alone marks an active preparing job");
+  assert.equal(preview({ job_id: "job-1", status: "completed" }).preparing, false);
+  assert.equal(preview({ job_id: "job-1", status: "failed" }).preparing, false);
+  assert.equal(preview({ job_id: "job-1", status: "canceled" }).preparing, false);
+  assert.equal(preview().preparing, false);
+
+  const asyncResult = parseResult({
+    reply_id: "dest-a",
+    mode: "clone",
+    root: "/w/alpha",
+    source_retired: false,
+    url: "/s/dest-a",
+    job_id: "job-1",
+    status: "preparing",
+  });
+  assert.deepEqual(asyncResult, {
+    replyID: "dest-a",
+    mode: "clone",
+    root: "/w/alpha",
+    sourceRetired: false,
+    url: "/s/dest-a",
+    jobID: "job-1",
+    status: "preparing",
+    preparing: true,
+  });
+  assert.equal(parseResult({ reply_id: "dest-a", mode: "move", url: "/s/dest-a", job_id: "job-1", status: "completed" })?.preparing, false);
+  const legacy = parseResult({ reply_id: "old-dest", mode: "clone", root: "/w/beta", source_retired: false, url: "/s/old-dest" });
+  assert.equal(legacy?.preparing, false);
+  assert.equal(legacy?.jobID, "");
+  assert.equal(legacy?.status, "");
+  assert.equal(legacy?.url, "/s/old-dest");
+
+  const ineligible = parseRefusal({ error: "session is not ready", ineligible: "retired", blockers: [] });
+  assert.deepEqual(ineligible, { error: "session is not ready", ineligible: "retired", blockers: [] });
+  const legacyBlockers = parseRefusal({ error: "blocked", blockers: [{ kind: "children", count: 1, items: ["kid"] }] });
+  assert.ok(legacyBlockers);
+  const moved = applyRefusal(preview({ move_ready: true, move_blockers: [] }), "move", legacyBlockers);
+  assert.equal(moved.moveReady, false);
+  assert.deepEqual(moved.moveBlockers, [{ kind: "children", count: 1, items: ["kid"] }]);
+  assert.equal(moved.cloneReady, true, "a clone-mode preview stays clone-ready after a Move refusal");
+  assert.equal(parseRefusal({}), null);
+  assert.equal(parseRefusal(null), null);
+});
+
+test("terminal notices cover fallback, failure, cancellation and stay quiet when baselined", () => {
+  const preparing = railSnapshot([
+    { "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-mode": "clone", "data-migration-status": "preparing", "data-migration-key": "rail.mig.preparing" },
+  ]);
+  const base = noticeTransitions({}, preparing, true);
+  assert.deepEqual(base.notices, []);
+  assert.deepEqual(base.seen, {}, "only terminal states are recorded");
+
+  const fallbackDone = railSnapshot([
+    { "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-mode": "clone", "data-migration-status": "completed", "data-migration-key": "rail.mig.completed", "data-migration-fallback": "1" },
+  ]);
+  const done = noticeTransitions(base.seen, fallbackDone, false);
+  assert.deepEqual(done.notices.map((n) => ({ status: n.status, fallback: n.fallback, keys: n.keys })), [
+    { status: "completed", fallback: true, keys: ["rail.mig.completed", "rail.mig.fallback"] },
+  ]);
+  assert.deepEqual(noticeTransitions(done.seen, fallbackDone, false).notices, []);
+
+  const failed = railSnapshot([], [
+    { "data-migration-abort": "", "data-migration-job": "job-2", "data-migration-destination": "dest-b", "data-migration-mode": "move", "data-migration-status": "failed", text: "Failed" },
+  ]);
+  const failure = noticeTransitions(done.seen, failed, false);
+  assert.deepEqual(failure.notices.map((n) => n.keys), [["rail.mig.failed"]]);
+  assert.deepEqual(noticeTransitions(failure.seen, failed, false).notices, []);
+
+  const canceled = railSnapshot([], [
+    { "data-migration-abort": "", "data-migration-job": "job-3", "data-migration-destination": "dest-c", "data-migration-mode": "clone", "data-migration-status": "canceled", text: "Canceled" },
+  ]);
+  const cancel = noticeTransitions(failure.seen, canceled, false);
+  assert.deepEqual(cancel.notices.map((n) => n.keys), [["rail.mig.canceled"]]);
+  const baselineTerminal = noticeTransitions({}, fallbackDone, true);
+  assert.deepEqual(baselineTerminal.notices, [], "opening a terminal page does not replay old notices");
+  assert.equal(baselineTerminal.seen["job-1"], "completed|1");
+});
+
+test("viewed Move source plans follow active, moved fallback and aborted states in place", () => {
+  const page = pageState({ forSource: true, mode: "move", destination: "dest-a", source: "lead-a" });
+  const active = planPlaceholder(page, railSnapshot([
+    { "data-rid": "lead-a", "data-migration-job": "job-1", "data-migration-source": "lead-a", "data-migration-destination": "dest-a", "data-migration-mode": "move", "data-migration-status": "summarizing", "data-migration-key": "rail.mig.summarizing", "data-migration-active": "1", "data-migration-for-source": "1" },
+  ]));
+  assert.equal(active.reload, false);
+  assert.equal(active.status, "summarizing");
+  assert.equal(active.key, "rail.mig.summarizing");
+  assert.equal(active.forSource, true);
+  assert.equal(active.showOpen, false);
+  assert.equal(active.url, "");
+
+  const moved = planPlaceholder(page, railSnapshot([
+    { "data-rid": "lead-a", "data-migration-job": "job-1", "data-migration-source": "lead-a", "data-migration-destination": "dest-a", "data-migration-mode": "move", "data-migration-status": "completed", "data-migration-key": "rail.mig.moved", "data-migration-fallback": "1", "data-migration-for-source": "1" },
+  ]));
+  assert.equal(moved.reload, false);
+  assert.equal(moved.status, "completed");
+  assert.equal(moved.key, "rail.mig.moved");
+  assert.equal(moved.fallback, true);
+  assert.equal(moved.showOpen, true);
+  assert.equal(moved.url, "/s/dest-a");
+
+  const viaDestination = planPlaceholder(page, railSnapshot([
+    { "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-source": "lead-a", "data-migration-destination": "dest-a", "data-migration-mode": "move", "data-migration-status": "completed", "data-migration-key": "rail.mig.completed", "data-migration-fallback": "1" },
+  ]));
+  assert.equal(viaDestination.reload, false);
+  assert.equal(viaDestination.key, "rail.mig.moved");
+  assert.equal(viaDestination.fallback, true);
+  assert.equal(viaDestination.showOpen, true);
+  assert.equal(viaDestination.url, "/s/dest-a");
+
+  const failed = planPlaceholder(page, railSnapshot([], [
+    { "data-migration-abort": "", "data-migration-job": "job-1", "data-migration-source": "lead-a", "data-migration-destination": "dest-a", "data-migration-mode": "move", "data-migration-status": "failed", text: "Failed" },
+  ]));
+  assert.equal(failed.reload, false);
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.key, "rail.mig.failed");
+  assert.equal(failed.showOpen, false);
+  assert.equal(failed.forSource, true);
+
+  const canceled = planPlaceholder(page, railSnapshot([], [
+    { "data-migration-abort": "", "data-migration-job": "job-1", "data-migration-source": "lead-a", "data-migration-destination": "dest-a", "data-migration-mode": "move", "data-migration-status": "canceled", text: "Canceled" },
+  ]));
+  assert.equal(canceled.status, "canceled");
+  assert.equal(canceled.key, "rail.mig.canceled");
+  assert.equal(canceled.showOpen, false);
+});
+
+test("readPageState reads source/fallback flags and empty pages, and client keys include moved/fallback", () => {
+  const section = attrEl({
+    "data-migration-status": "completed",
+    "data-migration-key": "rail.mig.moved",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-fallback": "1",
+    "data-migration-for-source": "1",
+  });
+  const doc = {
+    documentElement: attrEl({}),
+    querySelector(selector: string) { return selector === "#migration-state" ? section : null; },
+  } as unknown as Pick<Document, "documentElement" | "querySelector">;
+  const state = readPageState(doc);
+  assert.equal(state.present, true);
+  assert.equal(state.placeholder, false);
+  assert.equal(state.status, "completed");
+  assert.equal(state.fallback, true);
+  assert.equal(state.forSource, true);
+  assert.equal(state.mode, "move");
+  const empty = readPageState({
+    documentElement: attrEl({ "data-migration-placeholder": "1" }),
+    querySelector() { return null; },
+  } as unknown as Pick<Document, "documentElement" | "querySelector">);
+  assert.equal(empty.present, false);
+  assert.equal(empty.placeholder, true);
+  assert.equal(empty.status, "");
+  assert.equal(clientMigrationKey("rail.mig.fallback"), "js.rail.mig.fallback");
+  assert.equal(clientMigrationKey("rail.mig.moved"), "js.rail.mig.moved");
+  assert.equal(clientMigrationKey("rail.mig.completed"), "js.rail.mig.completed");
 });

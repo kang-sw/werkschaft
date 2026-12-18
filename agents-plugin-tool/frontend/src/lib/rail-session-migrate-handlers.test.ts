@@ -99,14 +99,14 @@ function mk(tag: string, className = "", textContent = "") {
 
 type Row = "lead" | "child" | "CLI" | "retired" | "archived" | "deleted" | "remote";
 
-function harness(kind: Row = "lead") {
+function harness(kind: Row = "lead", opts: { plain?: boolean } = {}) {
   const win = mk("window") as Element & { WsLabelFolders?: unknown };
   const body = mk("body");
   const root = body.add("dashboard", { "data-can-control": "1" });
   if (kind !== "remote") root.setAttribute("data-sysopen", "1");
   const railEl = root.add("rail");
   const src = railEl.add("rws", { "data-ws": "/alpha" });
-  const list = src.add("rwt", { "data-g": "/alpha/main" }).add("rsessions");
+  const list = opts.plain ? src.add("rsessions") : src.add("rwt", { "data-g": "/alpha/main" }).add("rsessions");
   const parent = kind === "child" ? list.add("rkids", { "data-parent": "parent" }) : list;
   const row = parent.add("rs", { "data-rid": "lead-a" });
   if (kind === "archived") row.classList.add("archived");
@@ -308,4 +308,44 @@ test("a same-group reorder reaches railLabelDrop through the planner without ope
   assert.equal(drop.request.label, drop.request.source.label);
   assert.equal(drop.request.destination, "row");
   assert.equal(drop.request.destinationPath, "");
+});
+
+
+test("dropping on the source's own workspace or worktree stays on the layout path", () => {
+  const h = harness();
+  h.drag(h.src.add("wsbar"));
+  h.release();
+  assert.deepEqual(h.opens, []);
+  assert.deepEqual(h.requests, []);
+  assert.deepEqual(h.layouts, []);
+
+  const ownGroup = h.src.querySelector(".rwt");
+  assert.ok(ownGroup);
+  h.drag(ownGroup.add("wthd"));
+  h.release();
+  assert.deepEqual(h.opens, []);
+  assert.deepEqual(h.requests, []);
+});
+
+test("a plain-folder source drops onto a repo worktree with its explicit worktree target", () => {
+  const h = harness("lead", { plain: true });
+  const group = h.dest.add("rwt", { "data-g": "/beta/feature", "data-admission": "admitted" });
+  h.drag(group.add("wthd"));
+  h.release();
+  h.checkOpen("move", "/beta", "/beta/feature");
+});
+
+test("a plain-folder source drops onto another plain folder without a worktree", () => {
+  const h = harness("lead", { plain: true });
+  h.drag(h.dest.add("wsbar"));
+  h.release();
+  h.checkOpen("move", "/beta", "");
+});
+
+test("an explicitly admitted worktree takes a drop to its exact path", () => {
+  const h = harness();
+  const group = h.dest.add("rwt", { "data-g": "/beta/admitted", "data-admission": "admitted" });
+  h.drag(group.add("wthd"));
+  h.release();
+  h.checkOpen("move", "/beta", "/beta/admitted");
 });
