@@ -37,6 +37,7 @@ type closedSummary struct {
 	retiredAt                             time.Time
 	queuedCount                           int
 	deadBinding                           bool
+	historical                            bool
 	hostPID                               int
 	retiredNonRecoverable                 bool
 	redirectTo                            string
@@ -59,7 +60,7 @@ func (s closedSummary) record() Record {
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
 		InjectedPromptBytes: st.InjectedPromptBytes,
 		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
-		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo}
+		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo, historicalAssociation: s.historical}
 }
 
 func (r *Runner) closedRecordLocked(id string) (Record, bool) {
@@ -68,6 +69,16 @@ func (r *Runner) closedRecordLocked(id string) (Record, bool) {
 	}
 	s, ok := r.closedIndex[id]
 	return s.record(), ok
+}
+
+// historicalLocked reports whether id is an open historical association kept
+// only in memory until real fresh work wakes it. Caller holds r.mu.
+func (r *Runner) historicalLocked(id string) bool {
+	if rec, ok := r.closed[id]; ok {
+		return rec.historicalAssociation
+	}
+	s, ok := r.closedIndex[id]
+	return ok && s.historical
 }
 
 // closedExecLabelLocked reads only the effective in-memory presentation;
@@ -128,7 +139,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued),
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
-		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo,
+		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation,
 		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
 	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
@@ -152,7 +163,7 @@ func (r *Runner) closedPinnedLocked(id string, s closedSummary) bool {
 	if window <= 0 {
 		window = defaultClosedWarmWindow
 	}
-	return r.parked[id] || (s.state.ClosedAt == "" && s.state.HandedOffAt == "") ||
+	return r.parked[id] || s.historical || (s.state.ClosedAt == "" && s.state.HandedOffAt == "") ||
 		s.deadBinding || r.deadRefusals[id] != nil && s.holderID != "" || s.retiredAt.IsZero() ||
 		r.opts.Now().Sub(s.retiredAt) < window ||
 		r.hasLiveDescendantsLocked(safeStopParent(id, s.state.Lead), nil)

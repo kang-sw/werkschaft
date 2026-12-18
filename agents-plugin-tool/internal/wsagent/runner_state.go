@@ -320,6 +320,9 @@ func closedState(rec Record) State {
 			st.Lifecycle = wsdashboard.SessionStopped
 		}
 	}
+	if rec.historicalAssociation {
+		st.Status = StatusIdle
+	}
 	return st
 }
 

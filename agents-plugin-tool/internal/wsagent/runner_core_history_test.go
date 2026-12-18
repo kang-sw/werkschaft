@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,10 +19,14 @@ import (
 // associations whose record has no closed_at but whose durable registration
 // records a stopped host with a recorded exit and no host PID. Startup must
 // keep them historical instead of reattaching, registering their token, or
-// clearing identity, credentials, or position.
+// clearing identity, credentials, or position: non-Pi conversations stay open
+// and usable in memory, Pi keeps its retired closed semantics, and real later
+// work wakes an open historical conversation under a fresh holder without the
+// stale bearer.
 func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.heartbeat = time.Hour
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
 	const endpoint = "http://127.0.0.1:1"
 	proxyURL := endpoint + wsdashboard.ProxyHTTPPath
 	stamp := "2026-12-01T12:00:00Z"
@@ -141,12 +148,22 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 			t.Fatalf("historical %s has a resident conversation", s.id)
 		}
 		st, err := h.runner.Get(s.id)
-		if err != nil || st.Status != StatusClosed {
-			t.Fatalf("historical %s state = %+v, err=%v, want closed history", s.id, st, err)
+		if err != nil {
+			t.Fatalf("historical %s state err=%v", s.id, err)
+		}
+		if cases[i].backend == BackendPi {
+			if st.Status != StatusClosed {
+				t.Fatalf("retired Pi historical %s state = %+v, want closed history", s.id, st)
+			}
+		} else if st.Status != StatusIdle || st.Process {
+			t.Fatalf("historical %s state = %+v, want open processless history", s.id, st)
 		}
 		rec, ok := h.runner.RecordByReplyID(s.id)
 		if !ok {
 			t.Fatalf("historical %s record missing", s.id)
+		}
+		if got, want := rec.historicalAssociation, cases[i].backend != BackendPi; got != want {
+			t.Fatalf("historical %s marker = %v, want %v", s.id, got, want)
 		}
 		wantHolder := cases[i].holder
 		if rec.HolderID != wantHolder || rec.HolderSeq != cases[i].seq || rec.HostPID != 0 ||
@@ -194,4 +211,68 @@ func TestCoreHistoryHistoricalSettledAssociations(t *testing.T) {
 	if st, err := h.runner.Get(unresolvedID); err != nil || st.Status == StatusClosed {
 		t.Fatalf("unresolved association state = %+v, err=%v, want open recovery", st, err)
 	}
+
+	// Real later work wakes a historical open conversation fresh: no stale
+	// holder attach, no startup launch, a fresh holder ID, and the old bearer
+	// is never activated or passed to the new process.
+	wakeHistorical := func(id string, launchIndex int) {
+		t.Helper()
+		oldToken := "tok-" + id
+		var oldHolder string
+		for i := range cases {
+			if cases[i].id == id {
+				oldHolder = cases[i].holder
+			}
+		}
+		if oldHolder == "" {
+			t.Fatalf("no fixture case %s", id)
+		}
+		if _, err := h.runner.Send(id, "wake historical"); err != nil {
+			t.Fatalf("wake %s: %v", id, err)
+		}
+		var freshHolder string
+		wstestutil.Wait(t, "historical fresh holder", func() (bool, string) {
+			rec, err := h.readRecord(id)
+			if err != nil {
+				return false, err.Error()
+			}
+			freshHolder = rec.HolderID
+			return rec.HolderID != "" && rec.HolderID != oldHolder && rec.HostPID != 0 && h.holders.opCount("launch") == launchIndex,
+				"record=" + rec.HolderID + " pid=" + strconv.Itoa(rec.HostPID) + " ops=" + strings.Join(h.holders.opList(), ",")
+		})
+		if slices.Contains(h.holders.opList(), "stop "+oldHolder) || slices.Contains(h.holders.opList(), "spawn "+oldHolder) {
+			t.Fatalf("historical %s stale holder touched: %v", id, h.holders.opList())
+		}
+		if !slices.Contains(h.holders.opList(), "launch "+freshHolder) {
+			t.Fatalf("historical %s fresh holder not launched: %v", id, h.holders.opList())
+		}
+		h.quiesce(id)
+		wstestutil.Wait(t, "historical fresh turn", func() (bool, string) {
+			got := h.userInputs(freshHolder)
+			return slices.Equal(got, h.envelopes("wake historical")), strings.Join(got, " | ")
+		})
+		rec, ok := h.runner.RecordByReplyID(id)
+		if !ok || rec.HolderID != freshHolder || rec.MCPToken == oldToken {
+			t.Fatalf("historical %s fresh record = %+v, ok=%v", id, rec, ok)
+		}
+		if _, _, ok := h.runner.ResolveMCPToken(oldToken); ok {
+			t.Fatalf("historical %s stale bearer is active", id)
+		}
+		spec := h.holders.spawned(freshHolder)
+		for k, v := range spec.Env {
+			if strings.Contains(k, oldToken) || strings.Contains(v, oldToken) {
+				t.Fatalf("historical %s passed stale bearer in %s=%s", id, k, v)
+			}
+		}
+		for _, arg := range spec.Argv {
+			if strings.Contains(arg, oldToken) {
+				t.Fatalf("historical %s passed stale bearer in %q", id, arg)
+			}
+		}
+		if st := h.state(id); st.Status == StatusClosed || !st.Process {
+			t.Fatalf("historical %s fresh state = %+v", id, st)
+		}
+	}
+	wakeHistorical("histcorelead", 1)
+	wakeHistorical("histsharedlead", 2)
 }

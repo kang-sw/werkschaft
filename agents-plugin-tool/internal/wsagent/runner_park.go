@@ -325,6 +325,69 @@ func (r *Runner) unparkIDs(ids []string) {
 	}
 }
 
+// wakeHistorical rehydrates an open historical association into a real
+// conversation loop for real fresh work. The old holder association and
+// credentials stay in the record until the loop's fresh launch retires the
+// holder and mints new ones; no stale attach or bearer recovery runs here.
+func (r *Runner) wakeHistorical(id string) *conv {
+	for {
+		r.mu.Lock()
+		if c := r.convs[id]; c != nil {
+			r.mu.Unlock()
+			return c
+		}
+		rec, ok := r.closed[id]
+		if !ok || !rec.historicalAssociation || rec.CloneIncomplete {
+			r.mu.Unlock()
+			return nil
+		}
+		if ch := r.unparking[id]; ch != nil {
+			r.mu.Unlock()
+			<-ch
+			continue
+		}
+		if r.closing {
+			r.mu.Unlock()
+			return nil
+		}
+		select {
+		case <-r.quit:
+			r.mu.Unlock()
+			return nil
+		default:
+		}
+		ch := make(chan struct{})
+		if r.unparking == nil {
+			r.unparking = map[string]chan struct{}{}
+		}
+		r.unparking[id] = ch
+		stop := r.parkStop[id]
+		delete(r.parkStop, id)
+		r.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
+		r.clearPendingMCPRecovery(id)
+		if _, repaired := r.reconcileLoadedSlotProvenance(&rec); repaired {
+			_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
+		}
+		_, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
+		c := r.startConvWithCursor(rec, nil, false, nil, nil, harnessCur, true, true)
+		r.mu.Lock()
+		closed := r.closing
+		delete(r.unparking, id)
+		r.mu.Unlock()
+		close(ch)
+		if closed {
+			return nil
+		}
+		if c != nil && c.hasHeldInbox() {
+			c.signalInbox()
+		}
+		return c
+	}
+}
+
 // parkedRecords lists the parked children's records, ordered by reply-id.
 func (r *Runner) parkedRecords() []Record {
 	r.mu.Lock()

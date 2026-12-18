@@ -260,7 +260,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
 	retiredPiHolders := map[string]bool{}
-	for _, rec := range all {
+	for i := range all {
+		rec := all[i]
 		if rec.Backend == BackendPi {
 			recordsPhase.Count("retired_skipped", 1)
 			if rec.HolderID != "" {
@@ -291,10 +292,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			recordsPhase.Count("historical_settled", 1)
 			// A completed holder association left open by an older daemon
 			// (durable stopped registration with recorded exit, no host PID,
-			// and no pending work) is history. Keep the record, its durable
-			// exit row, credentials, session identity, and position untouched
-			// instead of reattaching or clearing them.
-			r.loadClosed(rec)
+			// and no pending work) stays open and usable in memory as a
+			// historical association. Keep the record, its durable exit row,
+			// credentials, session identity, and position untouched instead of
+			// reattaching, activating its bearer, clearing it, or starting a
+			// process; real fresh work wakes it later.
+			all[i].historicalAssociation = true
+			r.loadHistorical(rec)
 		} else {
 			open = append(open, rec)
 			binding := bindingScan.resolveAgentBinding(rec)
@@ -678,6 +682,15 @@ func historicalSettledRegistration(rec Record, reg wsdashboard.Registration) boo
 		return false
 	}
 	return true
+}
+
+// loadHistorical lists open record rec at Start as a historical association:
+// present as open in memory with no loop, no stale attach or bearer recovery,
+// and no disk mutation. Its full record and durable exit registration remain
+// untouched until real fresh work wakes it.
+func (r *Runner) loadHistorical(rec Record) {
+	rec.historicalAssociation = true
+	r.loadClosed(rec)
 }
 
 // loadClosed lists closed (or handed-off) record rec at Start.

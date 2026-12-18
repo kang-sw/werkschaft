@@ -31,6 +31,11 @@ const CompanionRoleMiniAssistant = "mini-assistant"
 // is private to the user (it holds the ws session key).
 type Record struct {
 	silent *silentReport // live only, never written or restored
+	// historicalAssociation is memory-only: an open record whose durable
+	// holder association settled before this daemon started. Startup marks
+	// it so the old holder, bearer, and exit registration stay untouched
+	// until real fresh work wakes the conversation.
+	historicalAssociation bool
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`
