@@ -526,6 +526,364 @@ func TestReadonlyWALRejectsPassiveRecycledTailWithoutWALIndex(t *testing.T) {
 	}
 }
 
+const exclusiveWALRetainedBytesForTest = 16 << 20
+
+func exclusiveWALKeepValue() string { return strings.Repeat("b", 3000) }
+
+func createExclusiveReadonlyWALWriter(t *testing.T, dir string) (*sql.DB, string) {
+	t.Helper()
+	path := filepath.Join(dir, "fixture.sqlite")
+	db, err := sql.Open("sqlite", FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	for _, stmt := range []string{
+		`PRAGMA busy_timeout=100`,
+		`PRAGMA page_size=4096`,
+		`PRAGMA locking_mode=EXCLUSIVE`,
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA wal_autocheckpoint=0`,
+		`PRAGMA synchronous=OFF`,
+		fmt.Sprintf(`PRAGMA journal_size_limit=%d`, exclusiveWALRetainedBytesForTest),
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	// Seed in one transaction so setup dirties each new page once (5 frames:
+	// header, kv/keep table+index roots, keep leaf); later generations of
+	// >=5 frames then fully overwrite the setup generation.
+	tx, err := db.Begin()
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+		`CREATE TABLE keep (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+		`INSERT INTO kv(k, v) VALUES('alpha', 'one'), ('beta', 'two')`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO keep(k, v) VALUES('base', ?)`, exclusiveWALKeepValue()); err != nil {
+		_ = tx.Rollback()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	// Checkpoint the seed into the base file so each timed generation below
+	// starts from a scanned-complete PASSIVE checkpoint (returned as seq 0).
+	exclusiveWALCheckpointPassive(t, db)
+	return db, path
+}
+
+// exclusiveWALCheckpointPassive runs one synchronous PASSIVE checkpoint and
+// fails unless the scan completed: not busy and every logged frame moved.
+func exclusiveWALCheckpointPassive(t *testing.T, db *sql.DB) (logFrames, checkpointed int) {
+	t.Helper()
+	var busy int
+	if err := db.QueryRow(`PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		t.Fatal(err)
+	}
+	if busy != 0 || checkpointed != logFrames {
+		t.Fatalf("PASSIVE checkpoint incomplete: busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
+	return logFrames, checkpointed
+}
+
+// exclusiveWALUpdateAlphaGeneration applies count single-row UPDATE
+// transactions. Each dirties only alpha's leaf page, so each commits exactly
+// one WAL frame; callers verify that through parseExclusiveWALLayout.
+func exclusiveWALUpdateAlphaGeneration(t *testing.T, db *sql.DB, count int, value func(i int) string) {
+	t.Helper()
+	stmt, err := db.Prepare(`UPDATE kv SET v = ? WHERE k = 'alpha'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	for i := 0; i < count; i++ {
+		if _, err := stmt.Exec(value(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type exclusiveWALLayout struct {
+	size          int64
+	pageSize      uint32
+	checkpointSeq uint32
+	framePages    []uint32
+	frameCommits  []uint32
+	frameAges     []uint32 // 0 for current-generation frames
+	currentFrames int
+	staleAges     []uint32 // ages of the full frames after the current prefix
+	trailingBytes int
+	hasPartial    bool
+	partialAge    uint32
+	partialCommit uint32
+}
+
+func parseExclusiveWALLayout(t *testing.T, dbPath string) exclusiveWALLayout {
+	t.Helper()
+	wal, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wal) < walHeaderSize {
+		t.Fatalf("WAL too short: %d bytes", len(wal))
+	}
+	layout := exclusiveWALLayout{size: int64(len(wal))}
+	layout.pageSize = binary.BigEndian.Uint32(wal[8:12])
+	layout.checkpointSeq = binary.BigEndian.Uint32(wal[12:16])
+	salt1 := binary.BigEndian.Uint32(wal[16:20])
+	salt2 := binary.BigEndian.Uint32(wal[20:24])
+	frameSize := walFrameHeaderSize + int(layout.pageSize)
+	full := (len(wal) - walHeaderSize) / frameSize
+	layout.trailingBytes = (len(wal) - walHeaderSize) % frameSize
+	stillCurrent := true
+	for i := 0; i < full; i++ {
+		off := walHeaderSize + i*frameSize
+		hdr := wal[off : off+walFrameHeaderSize]
+		layout.framePages = append(layout.framePages, binary.BigEndian.Uint32(hdr[0:4]))
+		layout.frameCommits = append(layout.frameCommits, binary.BigEndian.Uint32(hdr[4:8]))
+		age := salt1 - binary.BigEndian.Uint32(hdr[8:12])
+		layout.frameAges = append(layout.frameAges, age)
+		if stillCurrent && binary.BigEndian.Uint32(hdr[8:12]) == salt1 && binary.BigEndian.Uint32(hdr[12:16]) == salt2 {
+			layout.currentFrames++
+			continue
+		}
+		stillCurrent = false
+		layout.staleAges = append(layout.staleAges, age)
+	}
+	if layout.trailingBytes > 0 {
+		layout.hasPartial = layout.trailingBytes >= walFrameHeaderSize
+		if layout.hasPartial {
+			off := walHeaderSize + full*frameSize
+			hdr := wal[off : off+walFrameHeaderSize]
+			layout.partialCommit = binary.BigEndian.Uint32(hdr[4:8])
+			layout.partialAge = salt1 - binary.BigEndian.Uint32(hdr[8:12])
+		}
+	}
+	return layout
+}
+
+func (l exclusiveWALLayout) currentCommitPages() uint32 {
+	for i := l.currentFrames - 1; i >= 0; i-- {
+		if l.frameCommits[i] != 0 {
+			return l.frameCommits[i]
+		}
+	}
+	return 0
+}
+
+func exclusiveWALBasePageCount(t *testing.T, dbPath string) uint32 {
+	t.Helper()
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 32 {
+		t.Fatalf("database file too short: %d bytes", len(raw))
+	}
+	return binary.BigEndian.Uint32(raw[28:32])
+}
+
+func assertExclusiveWALNoSHM(t *testing.T, dbPath string) {
+	t.Helper()
+	if _, err := os.Stat(dbPath + "-shm"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("EXCLUSIVE WAL unexpectedly has -shm: %v", err)
+	}
+}
+
+// assertExclusiveReadonlySnapshot first requires strict default rejection of
+// the live recycled tail, then opens the opt-in snapshot over the same live
+// files on the writer's connection, runs check against it, and proves via
+// readonlyWALSnapshotTree that neither open changed any source file.
+func assertExclusiveReadonlySnapshot(t *testing.T, dir, dbPath, strictErrContains string, check func(db *sql.DB)) {
+	t.Helper()
+	assertExclusiveWALNoSHM(t, dbPath)
+	before := readonlyWALSnapshotTree(t, dir)
+	snap, err := OpenReadOnlySnapshot(context.Background(), dbPath)
+	if snap != nil {
+		_ = snap.Close()
+		t.Fatal("strict default opened a recycled-tail snapshot")
+	}
+	if err == nil || !strings.Contains(err.Error(), strictErrContains) {
+		t.Fatalf("strict OpenReadOnlySnapshot = %v, want error containing %q", err, strictErrContains)
+	}
+	if after := readonlyWALSnapshotTree(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("strict rejection changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+	snap, err = OpenReadOnlySnapshot(context.Background(), dbPath, SnapshotOptions{ExclusiveWALRetainedBytes: exclusiveWALRetainedBytesForTest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(snap.DB())
+	if err := snap.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if after := readonlyWALSnapshotTree(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+	assertExclusiveWALNoSHM(t, dbPath)
+}
+
+func exclusiveSnapshotString(t *testing.T, db *sql.DB, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := db.QueryRow(query, args...).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func assertExclusiveSnapshotValues(t *testing.T, db *sql.DB, wantAlpha string, wantPageCount uint32) {
+	t.Helper()
+	if got := exclusiveSnapshotString(t, db, `SELECT v FROM kv WHERE k = 'alpha'`); got != wantAlpha {
+		t.Fatalf("alpha = %q, want %q", got, wantAlpha)
+	}
+	if got := exclusiveSnapshotString(t, db, `SELECT v FROM kv WHERE k = 'beta'`); got != "two" {
+		t.Fatalf("beta = %q, want two", got)
+	}
+	if got := exclusiveSnapshotString(t, db, `SELECT v FROM keep WHERE k = 'base'`); got != exclusiveWALKeepValue() {
+		t.Fatalf("keep length = %d, want untouched base value of %d bytes", len(got), len(exclusiveWALKeepValue()))
+	}
+	var pageCount, pageSize int
+	if err := db.QueryRow(`PRAGMA page_count`).Scan(&pageCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`PRAGMA page_size`).Scan(&pageSize); err != nil {
+		t.Fatal(err)
+	}
+	if pageSize != 4096 || uint32(pageCount) != wantPageCount {
+		t.Fatalf("snapshot page_size/page_count = %d/%d, want 4096/%d", pageSize, pageCount, wantPageCount)
+	}
+}
+
+func TestReadonlyWALExclusiveLivePassiveRecycledTails(t *testing.T) {
+	dir := t.TempDir()
+	db, dbPath := createExclusiveReadonlyWALWriter(t, dir)
+	defer db.Close()
+	// Generation frame lengths 8, 2, 4, 1: after the last PASSIVE checkpoint
+	// and one-frame rewrite the physical tail is age 1 (x3, from the 4-frame
+	// generation) then age 3 (x4, from the 8-frame generation); age 2 is
+	// skipped because the 2-frame generation was fully overwritten.
+	generations := []struct {
+		name          string
+		frames        int
+		staleAges     []uint32
+		checkpointSeq uint32
+		snapshot      bool
+	}{
+		{"g0", 8, nil, 1, false},
+		{"g1", 2, []uint32{1, 1, 1, 1, 1, 1}, 2, true},
+		{"g2", 4, []uint32{2, 2, 2, 2}, 3, false},
+		{"g3", 1, []uint32{1, 1, 1, 3, 3, 3, 3}, 4, true},
+	}
+	for _, gen := range generations {
+		name, frames := gen.name, gen.frames
+		exclusiveWALUpdateAlphaGeneration(t, db, frames, func(i int) string { return fmt.Sprintf("%s-%d", name, i) })
+		assertExclusiveWALNoSHM(t, dbPath)
+		layout := parseExclusiveWALLayout(t, dbPath)
+		if layout.pageSize != 4096 || layout.trailingBytes != 0 || layout.checkpointSeq != gen.checkpointSeq || layout.currentFrames != gen.frames || !reflect.DeepEqual(layout.staleAges, gen.staleAges) {
+			t.Fatalf("%s layout = %+v, want pageSize 4096, trailing 0, seq %d, current %d, stale %v", name, layout, gen.checkpointSeq, gen.frames, gen.staleAges)
+		}
+		commitPages := layout.currentCommitPages()
+		if commitPages == 0 || commitPages != exclusiveWALBasePageCount(t, dbPath) {
+			t.Fatalf("%s current commit pages = %d, base header pages = %d", name, commitPages, exclusiveWALBasePageCount(t, dbPath))
+		}
+		if gen.snapshot {
+			latest := fmt.Sprintf("%s-%d", name, frames-1)
+			assertExclusiveReadonlySnapshot(t, dir, dbPath, "salt mismatch", func(snapDB *sql.DB) {
+				assertExclusiveSnapshotValues(t, snapDB, latest, commitPages)
+			})
+		}
+		if _, checkpointed := exclusiveWALCheckpointPassive(t, db); checkpointed != gen.frames {
+			t.Fatalf("%s PASSIVE checkpointed %d frames, want %d", name, checkpointed, gen.frames)
+		}
+		assertExclusiveWALNoSHM(t, dbPath)
+	}
+}
+
+func TestReadonlyWALExclusiveRetained16MiBTails(t *testing.T) {
+	dir := t.TempDir()
+	db, dbPath := createExclusiveReadonlyWALWriter(t, dir)
+	defer db.Close()
+	const retained = exclusiveWALRetainedBytesForTest
+	frameSize := walFrameHeaderSize + 4096
+	fullAtLimit := (retained - walHeaderSize) / frameSize
+	if fullAtLimit != 4072 || (retained-walHeaderSize)%frameSize != 544 {
+		t.Fatalf("retained-bound arithmetic = %d full frames, %d trailing bytes", fullAtLimit, (retained-walHeaderSize)%frameSize)
+	}
+	// A generation past the retained bound, checkpointed whole, so the first
+	// recycled commit truncates the WAL to exactly the 16 MiB bound.
+	exclusiveWALUpdateAlphaGeneration(t, db, fullAtLimit+1, func(i int) string { return fmt.Sprintf("big-%d", i) })
+	layout := parseExclusiveWALLayout(t, dbPath)
+	if layout.size <= retained || layout.trailingBytes != 0 || layout.currentFrames != fullAtLimit+1 || len(layout.staleAges) != 0 {
+		t.Fatalf("oversized generation layout = size %d current %d stale %v trailing %d", layout.size, layout.currentFrames, layout.staleAges, layout.trailingBytes)
+	}
+	basePages := exclusiveWALBasePageCount(t, dbPath)
+	if _, checkpointed := exclusiveWALCheckpointPassive(t, db); checkpointed != fullAtLimit+1 {
+		t.Fatalf("oversized generation checkpointed %d frames, want %d", checkpointed, fullAtLimit+1)
+	}
+	// Few current frames: two alpha updates plus one growth insert whose
+	// commit size exceeds every stale (pre-growth) commit size.
+	exclusiveWALUpdateAlphaGeneration(t, db, 2, func(i int) string { return fmt.Sprintf("few-%d", i) })
+	if _, err := db.Exec(`INSERT INTO kv(k, v) VALUES('gamma', ?)`, strings.Repeat("G", 8000)); err != nil {
+		t.Fatal(err)
+	}
+	layout = parseExclusiveWALLayout(t, dbPath)
+	if layout.size != retained || layout.trailingBytes != 544 || layout.currentFrames < 3 || !layout.hasPartial || layout.partialAge != 1 {
+		t.Fatalf("few-current layout = size %d current %d trailing %d partial(age=%d,present=%v) seq %d", layout.size, layout.currentFrames, layout.trailingBytes, layout.partialAge, layout.hasPartial, layout.checkpointSeq)
+	}
+	for i, age := range layout.staleAges {
+		if age != 1 {
+			t.Fatalf("few-current stale frame %d age = %d, want 1 for all %d stale frames", layout.currentFrames+i, age, len(layout.staleAges))
+		}
+	}
+	fewCommitPages := layout.currentCommitPages()
+	if fewCommitPages <= basePages || layout.partialCommit != basePages {
+		t.Fatalf("few-current commit pages = %d, partial commit = %d, base pages = %d", fewCommitPages, layout.partialCommit, basePages)
+	}
+	fewFrames := layout.currentFrames
+	assertExclusiveReadonlySnapshot(t, dir, dbPath, "trailing bytes", func(snapDB *sql.DB) {
+		assertExclusiveSnapshotValues(t, snapDB, "few-1", fewCommitPages)
+		if got := exclusiveSnapshotString(t, snapDB, `SELECT length(v) FROM kv WHERE k = 'gamma'`); got != "8000" {
+			t.Fatalf("gamma length = %q, want 8000", got)
+		}
+	})
+	if _, checkpointed := exclusiveWALCheckpointPassive(t, db); checkpointed != fewFrames {
+		t.Fatalf("few-current generation checkpointed %d frames, want %d", checkpointed, fewFrames)
+	}
+	// Exactly fullAtLimit current frames: no full stale frame survives, only
+	// the 544-byte partial remnant of the oversized generation (age 2).
+	exclusiveWALUpdateAlphaGeneration(t, db, fullAtLimit, func(i int) string { return fmt.Sprintf("exact-%d", i) })
+	layout = parseExclusiveWALLayout(t, dbPath)
+	if layout.size != retained || layout.trailingBytes != 544 || layout.currentFrames != fullAtLimit || len(layout.staleAges) != 0 || !layout.hasPartial || layout.partialAge != 2 || layout.checkpointSeq != 3 {
+		t.Fatalf("exact-fit layout = size %d current %d stale %v trailing %d partial(age=%d,present=%v) seq %d", layout.size, layout.currentFrames, layout.staleAges, layout.trailingBytes, layout.partialAge, layout.hasPartial, layout.checkpointSeq)
+	}
+	if layout.partialCommit != basePages || layout.currentCommitPages() != fewCommitPages {
+		t.Fatalf("exact-fit commits: partial = %d, current = %d, want %d/%d", layout.partialCommit, layout.currentCommitPages(), basePages, fewCommitPages)
+	}
+	commitPages := layout.currentCommitPages()
+	assertExclusiveReadonlySnapshot(t, dir, dbPath, "trailing bytes", func(snapDB *sql.DB) {
+		assertExclusiveSnapshotValues(t, snapDB, fmt.Sprintf("exact-%d", fullAtLimit-1), commitPages)
+		if got := exclusiveSnapshotString(t, snapDB, `SELECT length(v) FROM kv WHERE k = 'gamma'`); got != "8000" {
+			t.Fatalf("gamma length = %q, want 8000", got)
+		}
+	})
+}
+
 func TestReadonlyWALBoundsDuplicatePendingFrames(t *testing.T) {
 	_, _, dbBytes, walBytes := writeReadonlyWALFixture(t)
 	t.Run("committed-duplicates", func(t *testing.T) {
