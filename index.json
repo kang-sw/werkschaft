@@ -436,7 +436,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-19T22:20:05Z"
+        "touched_at": "2026-12-19T22:20:37Z",
+        "impl": {
+          "branch": "impl/develop/race-pang-cloak"
+        }
       }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
