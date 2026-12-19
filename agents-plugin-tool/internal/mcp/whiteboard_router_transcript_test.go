@@ -98,9 +98,20 @@ func (f *boardRouteFixture) finishPublic(t *testing.T, w *routedWorker, call *mc
 	t.Helper()
 	w.proc.reply(`{"plan":"noop"}`)
 	text := mcpResearchText(t, call.await(t), false)
-	want := fmt.Sprintf(`{"status":"noop","request_id":%q,"agent_id":"id:%s","results":{"plan":{"status":"noop"}}}`, w.request, w.id)
-	if text != want {
-		t.Fatalf("public result: %s want %s", text, want)
+	// The executor's loose markdown is echoed verbatim in report; the
+	// settlement fields around it stay exact.
+	var got boardExecuteResult
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("public result is not JSON: %s (%v)", text, err)
+	}
+	plan, ok := got.Results["plan"]
+	if got.Status != "noop" || got.RequestID != w.request || got.AgentID != "id:"+w.id ||
+		got.Error != "" || got.BoardIndex != nil || len(got.Results) != 1 || !ok ||
+		plan.Status != "noop" || plan.Error != "" || len(plan.IDs) != 0 || len(plan.Panels) != 0 || len(plan.Entries) != 0 {
+		t.Fatalf("public result: %+v", got)
+	}
+	if got.Report != `{"plan":"noop"}` {
+		t.Fatalf("public report = %q, want echoed loose markdown", got.Report)
 	}
 	f.awaitSettlement(t, w.executeWorker)
 }

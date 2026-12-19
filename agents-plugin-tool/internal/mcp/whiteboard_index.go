@@ -1,20 +1,22 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// The snapshot is the bounded, metadata-only board index carried by a
-// board execution result. Titles are single-line labels; panel and item
-// bodies never appear. Each representation is at most 4096 bytes: topic
-// identities and states are reserved first, then optional titles, then
-// nested panel/item metadata in order, dropping whole tails and counting
-// every omission explicitly.
+// Bounded metadata-only board index (4096 bytes per representation).
+// allocateIdx makes the shared priority decisions for every
+// representation — cap topics, reserve identities and omission
+// markers, fit titles, then whole nested elements — while a codec
+// only measures each piece as it will actually be encoded: JSON via
+// json.Marshal of the wire structs, text via the rendered segment
+// (its EscapeFramingCloseTags expansion for the restore section).
 const (
 	boardIndexMaxTopics = 15
 	boardIndexMaxBytes  = 4096
@@ -25,7 +27,6 @@ type boardIndexSnapshot struct {
 	OtherOpen     []boardIndexTopicSummary `json:"other_open,omitempty"`
 	OmittedTopics int                      `json:"omitted_topics,omitempty"`
 }
-
 type boardIndexTopic struct {
 	Topic            string            `json:"topic"`
 	Title            string            `json:"title,omitempty"`
@@ -35,18 +36,15 @@ type boardIndexTopic struct {
 	OmittedPanels    int               `json:"omitted_panels,omitempty"`
 	OmittedOpenItems int               `json:"omitted_open_items,omitempty"`
 }
-
 type boardIndexPanel struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
 }
-
 type boardIndexItem struct {
 	ID    int    `json:"id"`
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
 }
-
 type boardIndexTopicSummary struct {
 	Topic            string `json:"topic"`
 	Title            string `json:"title,omitempty"`
@@ -54,137 +52,234 @@ type boardIndexTopicSummary struct {
 	OpenItemIDs      []int  `json:"open_item_ids,omitempty"`
 	OmittedOpenItems int    `json:"omitted_open_items,omitempty"`
 }
-
 type idxPanel struct{ id, title string }
-
 type idxItem struct {
 	id          int
 	kind, title string
 }
 
+// idxTopic is the normalized topic both codecs allocate from; omit*
+// are store-carried omissions, budget drops are added per representation.
 type idxTopic struct {
 	stem, title, state string
 	detailed           bool
 	panels             []idxPanel
 	items              []idxItem
-	omittedPanels      int
-	omittedItems       int
+	omitPanels         int
+	omitItems          int
 }
 
-type idxEntry struct {
-	topic                 idxTopic
-	title                 string
-	keptPanels, keptItems int
-}
+func (t idxTopic) totalPanels() int { return len(t.panels) + t.omitPanels }
+func (t idxTopic) totalItems() int  { return len(t.items) + t.omitItems }
 
-func boardIndexLine(s string) string {
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "\uFFFD")
-	}
-	return oneLine(s)
+// idxLine replaces invalid UTF-8 and line breaks (with spaces) only;
+// repeated spaces in a legacy topic key or label stay verbatim so raw
+// identities and touched aliases keep matching.
+func idxLine(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.ToValidUTF8(s, "\uFFFD"))
 }
-
-func boardIndexNormTopics(in []wswhiteboard.IndexTopic) []idxTopic {
+func idxTopics(in []wswhiteboard.IndexTopic) []idxTopic {
 	out := make([]idxTopic, 0, len(in))
 	for _, t := range in {
 		nt := idxTopic{
-			stem: boardIndexLine(t.Topic), title: boardIndexLine(t.Title), state: boardIndexLine(t.State),
-			detailed: true, omittedPanels: max(t.OmittedPanels, 0), omittedItems: max(t.OmittedOpenItems, 0),
+			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State),
+			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
 		}
 		for _, p := range t.Panels {
-			nt.panels = append(nt.panels, idxPanel{boardIndexLine(p.ID), boardIndexLine(p.Title)})
+			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
 		}
 		for _, it := range t.OpenItems {
-			nt.items = append(nt.items, idxItem{it.ID, boardIndexLine(it.Kind), boardIndexLine(it.Title)})
+			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title)})
 		}
 		out = append(out, nt)
 	}
 	return out
 }
 
-func boardIndexDigits(n int) int { return len(strconv.Itoa(n)) }
-
-// boardIndexJSONRuneLen is the byte length of one rune in Go's default
-// JSON encoding (HTML escaping on), for the sanitized strings used here:
-// valid UTF-8 with no control characters.
-func boardIndexJSONRuneLen(r rune) int {
-	switch r {
-	case '"', '\\':
-		return 2
-	case '<', '>', '&', '\u2028', '\u2029':
-		return 6
-	}
-	if r < 0x20 {
-		return 6
-	}
-	return utf8.RuneLen(r)
+// idxPlan is one representation's verdict: surviving topics, fitted
+// titles, and kept panel/item counts (omissions are totals minus kept).
+type idxPlan struct {
+	topics    []idxTopic
+	omitted   int
+	titles    []string
+	keptPanel []int
+	keptItem  []int
 }
 
-// boardIndexJSONLen returns the encoded length of s including quotes. It
-// stops once the value exceeds the byte budget, which is all callers need.
-func boardIndexJSONLen(s string) int {
-	n := 2
-	for _, r := range s {
-		n += boardIndexJSONRuneLen(r)
-		if n > boardIndexMaxBytes {
+// idxCodec measures one representation. overhead is the fixed frame
+// including the omitted-topics marker at its worst-case upper count;
+// markerCost reserves each topic's markers at total counts (actuals
+// only shrink); identity/panel/item costs include their separator byte.
+type idxCodec struct {
+	overhead     func(topics []idxTopic, omittedUpper int) int
+	identityCost func(t idxTopic) int
+	markerCost   func(t idxTopic) int
+	fitTitle     func(t idxTopic, avail int) string
+	titleCost    func(fitted string) int
+	panelCost    func(p idxPanel, first bool) int
+	itemCost     func(it idxItem, first bool, detailed bool) int
+}
+
+// allocateIdx drops over-budget identities wherever they sit, then tail
+// topics while reserved identities/markers overflow, fits titles in
+// order, then whole nested elements in order (stopping each list at its
+// first element that does not fit).
+func allocateIdx(topics []idxTopic, omitted int, c idxCodec) idxPlan {
+	omitted = max(omitted, 0)
+	if len(topics) > boardIndexMaxTopics {
+		omitted += len(topics) - boardIndexMaxTopics
+		topics = topics[:boardIndexMaxTopics]
+	}
+	identity := make([]int, len(topics))
+	marker := make([]int, len(topics))
+	kept := topics[:0]
+	keptIdentity, keptMarker := identity[:0], marker[:0]
+	for i, t := range topics {
+		identity[i], marker[i] = c.identityCost(t), c.markerCost(t)
+		if identity[i] > boardIndexMaxBytes {
+			omitted++
+			continue
+		}
+		kept = append(kept, t)
+		keptIdentity, keptMarker = append(keptIdentity, identity[i]), append(keptMarker, marker[i])
+	}
+	topics, identity, marker = kept, keptIdentity, keptMarker
+	used := func() int {
+		u := c.overhead(topics, omitted+len(topics))
+		for i := range topics {
+			u += identity[i] + marker[i]
+		}
+		return u
+	}
+	for len(topics) > 0 && used() > boardIndexMaxBytes {
+		topics, identity, marker = topics[:len(topics)-1], identity[:len(identity)-1], marker[:len(marker)-1]
+		omitted++
+	}
+	remaining, plan := used(), idxPlan{
+		topics: topics, omitted: omitted, titles: make([]string, len(topics)),
+		keptPanel: make([]int, len(topics)), keptItem: make([]int, len(topics)),
+	}
+	for i, t := range topics {
+		plan.titles[i] = c.fitTitle(t, boardIndexMaxBytes-remaining)
+		remaining += c.titleCost(plan.titles[i])
+	}
+	for i, t := range topics {
+		if t.detailed {
+			for _, p := range t.panels {
+				cost := c.panelCost(p, plan.keptPanel[i] == 0)
+				if remaining+cost > boardIndexMaxBytes {
+					break
+				}
+				remaining, plan.keptPanel[i] = remaining+cost, plan.keptPanel[i]+1
+			}
+		}
+		for _, it := range t.items {
+			cost := c.itemCost(it, plan.keptItem[i] == 0, t.detailed)
+			if remaining+cost > boardIndexMaxBytes {
+				break
+			}
+			remaining, plan.keptItem[i] = remaining+cost, plan.keptItem[i]+1
+		}
+	}
+	return plan
+}
+
+// fitPrefix returns the longest rune-boundary prefix of s satisfying
+// the monotonic fits predicate. Callers cap the search at the byte
+// budget (each rune costs at least one encoded byte), so probes only
+// marshal bounded chunks, never an oversized title whole.
+func fitPrefix(s string, budget int, fits func(string) bool) string {
+	trunc := func(n int) string {
+		p := s[:n]
+		for len(p) > 0 && !utf8.ValidString(p) {
+			p = p[:len(p)-1]
+		}
+		return p
+	}
+	lo, hi := 0, min(len(s), budget)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(trunc(mid)) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return trunc(lo)
+}
+func idxJSONLen(v any) int {
+	raw, _ := json.Marshal(v)
+	return len(raw)
+}
+func jsonIdxCodec() idxCodec {
+	frag := func(format string, n int) int {
+		if n == 0 {
+			return 0
+		}
+		return len(fmt.Sprintf(format, n))
+	}
+	elem := func(v any, frame string, first bool) int {
+		n := idxJSONLen(v) + 1
+		if first {
+			n += len(frame)
+		}
+		return n
+	}
+	return idxCodec{
+		overhead: func(topics []idxTopic, upper int) int {
+			u := len(`{"touched":[]}`)
+			for _, t := range topics {
+				if !t.detailed {
+					u += len(`,"other_open":[]`)
+					break
+				}
+			}
+			return u + frag(`,"omitted_topics":%d`, upper)
+		},
+		identityCost: func(t idxTopic) int {
+			if t.detailed {
+				return elem(boardIndexTopic{Topic: t.stem, State: t.state}, "", false)
+			}
+			return elem(boardIndexTopicSummary{Topic: t.stem, State: t.state}, "", false)
+		},
+		markerCost: func(t idxTopic) int {
+			n := frag(`,"omitted_open_items":%d`, t.totalItems())
+			if t.detailed {
+				n += frag(`,"omitted_panels":%d`, t.totalPanels())
+			}
 			return n
-		}
+		},
+		fitTitle: func(t idxTopic, avail int) string {
+			budget := avail - len(`,"title":`)
+			if t.title == "" || budget < 2 {
+				return ""
+			}
+			return fitPrefix(t.title, budget, func(p string) bool { return idxJSONLen(p) <= budget })
+		},
+		titleCost: func(fitted string) int {
+			if fitted == "" {
+				return 0
+			}
+			return len(`,"title":`) + idxJSONLen(fitted)
+		},
+		panelCost: func(p idxPanel, first bool) int {
+			return elem(boardIndexPanel{ID: p.id, Title: p.title}, `,"panels":[]`, first)
+		},
+		itemCost: func(it idxItem, first bool, detailed bool) int {
+			if detailed {
+				return elem(boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title}, `,"open_items":[]`, first)
+			}
+			return elem(it.id, `,"open_item_ids":[]`, first)
+		},
 	}
-	return n
-}
-
-func boardIndexFitJSON(s string, budget int) string {
-	if budget < 2 {
-		return ""
-	}
-	used, end := 2, len(s)
-	for i, r := range s {
-		c := boardIndexJSONRuneLen(r)
-		if used+c > budget {
-			end = i
-			break
-		}
-		used += c
-	}
-	return s[:end]
-}
-
-func boardIndexPrefix(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	s = s[:maxBytes]
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-// boardIndexFit returns the longest prefix of s whose cost fits budget.
-// The framing cost upper-bounds the expansion of framing close tags
-// (+6 bytes per escaped tag, and every such tag contains "</"), so a
-// rendered restore section stays within budget after the caller escapes
-// it; segment separators never complete a tag spanning segments.
-func boardIndexFit(s string, budget int, framing bool) string {
-	s = boardIndexPrefix(s, budget)
-	if !framing {
-		return s
-	}
-	for len(s) > 0 && len(s)+6*strings.Count(s, "</") > budget {
-		s = boardIndexPrefix(s, len(s)-1)
-	}
-	return s
 }
 
 // executeBoardIndex projects the store index into the wire snapshot:
-// touched topics detailed, the rest as open-item summaries. A touched key
-// matches a canonical stem first, then a topic label (mirroring topic
-// resolution). Touched is always non-nil, even with no writes.
+// touched topics detailed, the rest as open-item summaries. A touched
+// key matches a canonical stem first, then a topic label (mirroring
+// topic resolution). Touched is always non-nil, even with no writes.
 func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *boardIndexSnapshot {
-	topics := boardIndexNormTopics(index.Topics)
+	topics := idxTopics(index.Topics)
 	stems := make(map[string]bool, len(topics))
 	for _, t := range topics {
 		stems[t.stem] = true
@@ -195,181 +290,165 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 		}
 		return t.title != "" && t.title != t.stem && !stems[t.title] && touched[t.title]
 	}
-	ordered := make([]idxTopic, 0, len(topics))
+	var touchedList, otherList []idxTopic
 	for _, t := range topics {
 		if isTouched(t) {
-			ordered = append(ordered, t)
-		}
-	}
-	for _, t := range topics {
-		if !isTouched(t) {
-			t.detailed = false
-			ordered = append(ordered, t)
-		}
-	}
-	omitted := max(index.OmittedTopics, 0)
-	if len(ordered) > boardIndexMaxTopics {
-		omitted += len(ordered) - boardIndexMaxTopics
-		ordered = ordered[:boardIndexMaxTopics]
-	}
-	entries := make([]idxEntry, len(ordered))
-	otherCount := 0
-	for i, t := range ordered {
-		entries[i] = idxEntry{topic: t, title: t.title}
-		if !t.detailed {
-			otherCount++
-		}
-	}
-
-	// Reserve every topic identity and worst-case omission markers
-	// (counts only shrink digits from their totals). A topic whose
-	// identity alone exceeds the budget is omitted whole, wherever it
-	// sits; remaining overflows drop whole topics from the tail.
-	identity := make([]int, len(entries))
-	marker := make([]int, len(entries))
-	for i, e := range entries {
-		identity[i] = len(`{"topic":`) + boardIndexJSONLen(e.topic.stem) +
-			len(`,"state":`) + boardIndexJSONLen(e.topic.state) + len(`}`) + 1
-		if e.topic.detailed {
-			if tot := len(e.topic.panels) + e.topic.omittedPanels; tot > 0 {
-				marker[i] += len(`,"omitted_panels":`) + boardIndexDigits(tot)
-			}
-		}
-		if tot := len(e.topic.items) + e.topic.omittedItems; tot > 0 {
-			marker[i] += len(`,"omitted_open_items":`) + boardIndexDigits(tot)
-		}
-	}
-	keptEntries := entries[:0]
-	keptIdentity := identity[:0]
-	keptMarker := marker[:0]
-	for i := range entries {
-		if identity[i] > boardIndexMaxBytes {
-			omitted++
-			if !entries[i].topic.detailed {
-				otherCount--
-			}
-			continue
-		}
-		keptEntries = append(keptEntries, entries[i])
-		keptIdentity = append(keptIdentity, identity[i])
-		keptMarker = append(keptMarker, marker[i])
-	}
-	entries, identity, marker = keptEntries, keptIdentity, keptMarker
-	used := len(`{"touched":[]}`)
-	if otherCount > 0 {
-		used += len(`,"other_open":[]`)
-	}
-	if upper := omitted + len(entries); upper > 0 {
-		used += len(`,"omitted_topics":`) + boardIndexDigits(upper)
-	}
-	for i := range entries {
-		used += identity[i] + marker[i]
-	}
-	dropLast := func() {
-		last := len(entries) - 1
-		used -= identity[last] + marker[last]
-		if !entries[last].topic.detailed {
-			otherCount--
-			if otherCount == 0 {
-				used -= len(`,"other_open":[]`)
-			}
-		}
-		entries, identity, marker = entries[:last], identity[:last], marker[:last]
-		omitted++
-	}
-	for used > boardIndexMaxBytes && len(entries) > 0 {
-		dropLast()
-	}
-
-	// Optional titles next, truncated to fit; an empty fit omits the field.
-	for i := range entries {
-		if entries[i].title == "" {
-			continue
-		}
-		avail := boardIndexMaxBytes - used - len(`,"title":`)
-		if avail < 2 {
-			entries[i].title = ""
-			continue
-		}
-		entries[i].title = boardIndexFitJSON(entries[i].title, avail)
-		if entries[i].title != "" {
-			used += len(`,"title":`) + boardIndexJSONLen(entries[i].title)
-		}
-	}
-
-	// Nested metadata last, in entry order: whole elements only, tails
-	// dropped and counted against the carried store omissions.
-	for i := range entries {
-		e := &entries[i]
-		if e.topic.detailed {
-			for _, p := range e.topic.panels {
-				elem := len(`{"id":`) + boardIndexJSONLen(p.id) + len(`}`)
-				if p.title != "" {
-					elem += len(`,"title":`) + boardIndexJSONLen(p.title)
-				}
-				cost := elem + 1
-				if e.keptPanels == 0 {
-					cost += len(`,"panels":[]`)
-				}
-				if used+cost > boardIndexMaxBytes {
-					break
-				}
-				used += cost
-				e.keptPanels++
-			}
-		}
-		for _, it := range e.topic.items {
-			cost := 1
-			var elem int
-			if e.topic.detailed {
-				elem = len(`{"id":`) + boardIndexDigits(it.id) + len(`,"kind":`) + boardIndexJSONLen(it.kind) +
-					len(`,"title":`) + boardIndexJSONLen(it.title) + len(`}`)
-				if e.keptItems == 0 {
-					cost += len(`,"open_items":[]`)
-				}
-			} else {
-				elem = boardIndexDigits(it.id)
-				if e.keptItems == 0 {
-					cost += len(`,"open_item_ids":[]`)
-				}
-			}
-			if used+cost+elem > boardIndexMaxBytes {
-				break
-			}
-			used += cost + elem
-			e.keptItems++
-		}
-	}
-
-	snap := &boardIndexSnapshot{Touched: make([]boardIndexTopic, 0, len(entries)), OmittedTopics: omitted}
-	for _, e := range entries {
-		if e.topic.detailed {
-			t := boardIndexTopic{
-				Topic: e.topic.stem, Title: e.title, State: e.topic.state,
-				OmittedPanels:    len(e.topic.panels) + e.topic.omittedPanels - e.keptPanels,
-				OmittedOpenItems: len(e.topic.items) + e.topic.omittedItems - e.keptItems,
-			}
-			for _, p := range e.topic.panels[:e.keptPanels] {
-				t.Panels = append(t.Panels, boardIndexPanel{ID: p.id, Title: p.title})
-			}
-			for _, it := range e.topic.items[:e.keptItems] {
-				t.OpenItems = append(t.OpenItems, boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title})
-			}
-			snap.Touched = append(snap.Touched, t)
+			touchedList = append(touchedList, t)
 		} else {
-			s := boardIndexTopicSummary{
-				Topic: e.topic.stem, Title: e.title, State: e.topic.state,
-				OmittedOpenItems: len(e.topic.items) + e.topic.omittedItems - e.keptItems,
+			t.detailed = false
+			otherList = append(otherList, t)
+		}
+	}
+	ordered := append(touchedList, otherList...)
+	plan := allocateIdx(ordered, index.OmittedTopics, jsonIdxCodec())
+	snap := &boardIndexSnapshot{Touched: make([]boardIndexTopic, 0, len(plan.topics)), OmittedTopics: plan.omitted}
+	for i, t := range plan.topics {
+		if t.detailed {
+			topic := boardIndexTopic{
+				Topic: t.stem, Title: plan.titles[i], State: t.state,
+				OmittedPanels:    t.totalPanels() - plan.keptPanel[i],
+				OmittedOpenItems: t.totalItems() - plan.keptItem[i],
 			}
-			for _, it := range e.topic.items[:e.keptItems] {
-				s.OpenItemIDs = append(s.OpenItemIDs, it.id)
+			for _, p := range t.panels[:plan.keptPanel[i]] {
+				topic.Panels = append(topic.Panels, boardIndexPanel{ID: p.id, Title: p.title})
 			}
-			snap.OtherOpen = append(snap.OtherOpen, s)
+			for _, it := range t.items[:plan.keptItem[i]] {
+				topic.OpenItems = append(topic.OpenItems, boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title})
+			}
+			snap.Touched = append(snap.Touched, topic)
+		} else {
+			summary := boardIndexTopicSummary{
+				Topic: t.stem, Title: plan.titles[i], State: t.state,
+				OmittedOpenItems: t.totalItems() - plan.keptItem[i],
+			}
+			for _, it := range t.items[:plan.keptItem[i]] {
+				summary.OpenItemIDs = append(summary.OpenItemIDs, it.id)
+			}
+			snap.OtherOpen = append(snap.OtherOpen, summary)
 		}
 	}
 	return snap
 }
 
+// renderIdxText renders one line per topic. With framing set, segment
+// costs measure the EscapeFramingCloseTags expansion (segment
+// separators never complete a spanning tag, so segment costs sum to
+// the escaped section). markGroups tags execute-text lines only.
+func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int) string, framing, markGroups bool) string {
+	cost := func(s string) int {
+		if framing {
+			return len(wscompact.EscapeFramingCloseTags(s))
+		}
+		return len(s)
+	}
+	identity := func(t idxTopic) string {
+		s := "- " + t.stem
+		if t.state != "" {
+			s += " [" + t.state + "]"
+		}
+		if markGroups {
+			if t.detailed {
+				s += " (touched)"
+			} else {
+				s += " (other)"
+			}
+		}
+		return s
+	}
+	panelElem := func(p idxPanel) string {
+		if p.title != "" {
+			return p.id + "=" + p.title
+		}
+		return p.id
+	}
+	itemElem := func(it idxItem, detailed bool) string {
+		s := wswhiteboard.FormatID(it.id)
+		if !detailed {
+			return s
+		}
+		s += it.kind
+		if it.title != "" {
+			s += ":" + it.title
+		}
+		return s
+	}
+	seg := func(prefix string, elem string, first bool) int {
+		if first {
+			return cost(prefix + elem)
+		}
+		return cost("," + elem)
+	}
+	codec := idxCodec{
+		overhead: func(_ []idxTopic, upper int) int {
+			u := cost(heading)
+			if upper > 0 {
+				u += cost(tail(upper))
+			}
+			return u
+		},
+		identityCost: func(t idxTopic) int { return cost(identity(t) + "\n") },
+		markerCost: func(t idxTopic) int {
+			n := 0
+			if t.detailed && t.totalPanels() > 0 {
+				n += cost(fmt.Sprintf(" +%d more panels", t.totalPanels()))
+			}
+			if t.totalItems() > 0 {
+				n += cost(fmt.Sprintf(" +%d more open items", t.totalItems()))
+			}
+			return n
+		},
+		fitTitle: func(t idxTopic, avail int) string {
+			if t.title == "" || t.title == t.stem || avail < 1 {
+				return ""
+			}
+			return fitPrefix(t.title, avail, func(p string) bool { return cost(" "+p) <= avail })
+		},
+		titleCost: func(fitted string) int {
+			if fitted == "" {
+				return 0
+			}
+			return cost(" " + fitted)
+		},
+		panelCost: func(p idxPanel, first bool) int { return seg(" panels=", panelElem(p), first) },
+		itemCost: func(it idxItem, first bool, detailed bool) int {
+			return seg(" items=", itemElem(it, detailed), first)
+		},
+	}
+	plan := allocateIdx(topics, omitted, codec)
+	var b strings.Builder
+	b.WriteString(heading)
+	writeList := func(label string, count int, elem func(j int) string) {
+		if count == 0 {
+			return
+		}
+		b.WriteString(label)
+		for j := 0; j < count; j++ {
+			if j > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(elem(j))
+		}
+	}
+	for i, t := range plan.topics {
+		b.WriteString(identity(t))
+		if plan.titles[i] != "" {
+			b.WriteString(" " + plan.titles[i])
+		}
+		writeList(" panels=", plan.keptPanel[i], func(j int) string { return panelElem(t.panels[j]) })
+		writeList(" items=", plan.keptItem[i], func(j int) string { return itemElem(t.items[j], t.detailed) })
+		if t.detailed {
+			if n := t.totalPanels() - plan.keptPanel[i]; n > 0 {
+				fmt.Fprintf(&b, " +%d more panels", n)
+			}
+		}
+		if n := t.totalItems() - plan.keptItem[i]; n > 0 {
+			fmt.Fprintf(&b, " +%d more open items", n)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString(tail(plan.omitted))
+	return b.String()
+}
 func (idx *boardIndexSnapshot) text() string {
 	if idx == nil {
 		return "\nboard_index:\n"
@@ -377,35 +456,34 @@ func (idx *boardIndexSnapshot) text() string {
 	topics := make([]idxTopic, 0, len(idx.Touched)+len(idx.OtherOpen))
 	for _, t := range idx.Touched {
 		nt := idxTopic{
-			stem: boardIndexLine(t.Topic), title: boardIndexLine(t.Title), state: boardIndexLine(t.State),
-			detailed: true, omittedPanels: max(t.OmittedPanels, 0), omittedItems: max(t.OmittedOpenItems, 0),
+			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State),
+			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
 		}
 		for _, p := range t.Panels {
-			nt.panels = append(nt.panels, idxPanel{boardIndexLine(p.ID), boardIndexLine(p.Title)})
+			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
 		}
 		for _, it := range t.OpenItems {
-			nt.items = append(nt.items, idxItem{it.ID, boardIndexLine(it.Kind), boardIndexLine(it.Title)})
+			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title)})
 		}
 		topics = append(topics, nt)
 	}
 	for _, s := range idx.OtherOpen {
 		nt := idxTopic{
-			stem: boardIndexLine(s.Topic), title: boardIndexLine(s.Title), state: boardIndexLine(s.State),
-			omittedItems: max(s.OmittedOpenItems, 0),
+			stem: idxLine(s.Topic), title: idxLine(s.Title), state: idxLine(s.State),
+			omitItems: max(s.OmittedOpenItems, 0),
 		}
 		for _, id := range s.OpenItemIDs {
 			nt.items = append(nt.items, idxItem{id: id})
 		}
 		topics = append(topics, nt)
 	}
-	return boardIndexRender(topics, idx.OmittedTopics, "\nboard_index:\n", func(n int) string {
+	return renderIdxText(topics, idx.OmittedTopics, "\nboard_index:\n", func(n int) string {
 		if n <= 0 {
 			return ""
 		}
 		return fmt.Sprintf("+%d more topics\n", n)
-	}, false)
+	}, false, true)
 }
-
 func boardIndexReadTool(readTool string) string {
 	switch {
 	case readTool == "":
@@ -425,178 +503,10 @@ func renderBoardIndex(index wswhiteboard.BoardIndex, readTool string) string {
 		return ""
 	}
 	tool := boardIndexReadTool(readTool)
-	return boardIndexRender(boardIndexNormTopics(index.Topics), index.OmittedTopics,
-		"\n### Whiteboard topics\n", func(n int) string {
-			if n <= 0 {
-				return ""
-			}
-			return fmt.Sprintf("+%d more open topics — call %s\n", n, tool)
-		}, true)
-}
-
-// boardIndexRender fits one-line-per-topic metadata under the byte budget
-// using the same reservation order as the JSON snapshot. With framing
-// set, costs upper-bound the later framing-escape expansion.
-func boardIndexRender(topics []idxTopic, omitted int, heading string, tail func(int) string, framing bool) string {
-	cost := func(s string) int {
-		if framing {
-			return len(s) + 6*strings.Count(s, "</")
-		}
-		return len(s)
-	}
-	topics = append([]idxTopic(nil), topics...)
-	omitted = max(omitted, 0)
-	if len(topics) > boardIndexMaxTopics {
-		omitted += len(topics) - boardIndexMaxTopics
-		topics = topics[:boardIndexMaxTopics]
-	}
-	stateSeg := func(t idxTopic) string {
-		if t.state == "" {
+	return renderIdxText(idxTopics(index.Topics), index.OmittedTopics, "\n### Whiteboard topics\n", func(n int) string {
+		if n <= 0 {
 			return ""
 		}
-		return " [" + t.state + "]"
-	}
-	identityStr := func(t idxTopic) string { return "- " + t.stem + stateSeg(t) }
-	markerP := func(n int) string { return fmt.Sprintf(" +%d more panels", n) }
-	markerI := func(n int) string { return fmt.Sprintf(" +%d more open items", n) }
-
-	identity := make([]int, len(topics))
-	reserve := make([]int, len(topics))
-	for i, t := range topics {
-		identity[i] = cost(identityStr(t) + "\n")
-		if t.detailed {
-			if tot := len(t.panels) + t.omittedPanels; tot > 0 {
-				reserve[i] += cost(markerP(tot))
-			}
-		}
-		if tot := len(t.items) + t.omittedItems; tot > 0 {
-			reserve[i] += cost(markerI(tot))
-		}
-	}
-	keptTopics := topics[:0]
-	keptIdentity := identity[:0]
-	keptReserve := reserve[:0]
-	for i := range topics {
-		if identity[i] > boardIndexMaxBytes {
-			omitted++
-			continue
-		}
-		keptTopics = append(keptTopics, topics[i])
-		keptIdentity = append(keptIdentity, identity[i])
-		keptReserve = append(keptReserve, reserve[i])
-	}
-	topics, identity, reserve = keptTopics, keptIdentity, keptReserve
-	used := cost(heading)
-	if upper := omitted + len(topics); upper > 0 {
-		used += cost(tail(upper))
-	}
-	for i := range topics {
-		used += identity[i] + reserve[i]
-	}
-	dropLast := func() {
-		last := len(topics) - 1
-		used -= identity[last] + reserve[last]
-		topics, identity, reserve = topics[:last], identity[:last], reserve[:last]
-		omitted++
-	}
-	for used > boardIndexMaxBytes && len(topics) > 0 {
-		dropLast()
-	}
-
-	titleSegs := make([]string, len(topics))
-	for i, t := range topics {
-		if t.title == "" || t.title == t.stem {
-			continue
-		}
-		avail := boardIndexMaxBytes - used
-		if avail <= 1 {
-			continue
-		}
-		fitted := boardIndexFit(t.title, avail-1, framing)
-		if fitted == "" {
-			continue
-		}
-		titleSegs[i] = " " + fitted
-		used += cost(titleSegs[i])
-	}
-
-	panelSegs := make([]string, len(topics))
-	itemSegs := make([]string, len(topics))
-	keptP := make([]int, len(topics))
-	keptI := make([]int, len(topics))
-	for i, t := range topics {
-		if t.detailed {
-			var sb strings.Builder
-			for _, p := range t.panels {
-				elem := p.id
-				if p.title != "" {
-					elem += "=" + p.title
-				}
-				add := cost(elem) + 1
-				if keptP[i] == 0 {
-					add += cost(" panels=") - 1
-				}
-				if used+add > boardIndexMaxBytes {
-					break
-				}
-				if keptP[i] == 0 {
-					sb.WriteString(" panels=")
-				} else {
-					sb.WriteString(",")
-				}
-				sb.WriteString(elem)
-				used += add
-				keptP[i]++
-			}
-			panelSegs[i] = sb.String()
-		}
-		var sb strings.Builder
-		for _, it := range t.items {
-			elem := ""
-			if t.detailed {
-				elem = "(" + strconv.Itoa(it.id) + ")" + it.kind
-				if it.title != "" {
-					elem += ":" + it.title
-				}
-			} else {
-				elem = strconv.Itoa(it.id)
-			}
-			add := cost(elem) + 1
-			if keptI[i] == 0 {
-				add += cost(" items=") - 1
-			}
-			if used+add > boardIndexMaxBytes {
-				break
-			}
-			if keptI[i] == 0 {
-				sb.WriteString(" items=")
-			} else {
-				sb.WriteString(",")
-			}
-			sb.WriteString(elem)
-			used += add
-			keptI[i]++
-		}
-		itemSegs[i] = sb.String()
-	}
-
-	var b strings.Builder
-	b.WriteString(heading)
-	for i, t := range topics {
-		b.WriteString(identityStr(t))
-		b.WriteString(titleSegs[i])
-		b.WriteString(panelSegs[i])
-		b.WriteString(itemSegs[i])
-		if t.detailed {
-			if n := len(t.panels) + t.omittedPanels - keptP[i]; n > 0 {
-				b.WriteString(markerP(n))
-			}
-		}
-		if n := len(t.items) + t.omittedItems - keptI[i]; n > 0 {
-			b.WriteString(markerI(n))
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString(tail(omitted))
-	return b.String()
+		return fmt.Sprintf("+%d more open topics — call %s\n", n, tool)
+	}, true, false)
 }

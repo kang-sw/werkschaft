@@ -459,7 +459,7 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 		t.Fatalf("missing log: %+v", log)
 	}
 	head, report := splitReportSection(t, text)
-	wantHead := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID + "\nboard_index:\n- design [discussing] panels=p1=plan items=(41)check:First,(42)check:Second"
+	wantHead := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID + "\nboard_index:\n- design [discussing] (touched) panels=p1=plan items=(41)check:First,(42)check:Second"
 	if head != wantHead || report != `{"plan":"done"}` {
 		t.Fatalf("head=%q report=%q want head %q", head, report, wantHead)
 	}

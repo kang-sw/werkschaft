@@ -76,14 +76,14 @@ func TestBoardIndexExecuteGroupingTextAndRestore(t *testing.T) {
 		t.Fatalf("other_open = %+v", snap.OtherOpen)
 	}
 	wantText := "\nboard_index:\n" +
-		"- alpha [researching] Alpha Topic panels=p1=First items=(1)policy:Pick one\n" +
-		"- beta [open] Beta items=2\n"
+		"- alpha [researching] (touched) Alpha Topic panels=p1=First items=(01)policy:Pick one\n" +
+		"- beta [open] (other) Beta items=(02)\n"
 	if got := snap.text(); got != wantText {
 		t.Fatalf("text =\n%q\nwant\n%q", got, wantText)
 	}
 	wantRestore := "\n### Whiteboard topics\n" +
-		"- alpha [researching] Alpha Topic panels=p1=First items=(1)policy:Pick one\n" +
-		"- beta [open] Beta panels=p7=Beta panel items=(2)check:Verify it\n"
+		"- alpha [researching] Alpha Topic panels=p1=First items=(01)policy:Pick one\n" +
+		"- beta [open] Beta panels=p7=Beta panel items=(02)check:Verify it\n"
 	if got := renderBoardIndex(biSmallIndex(), "ws/whiteboard.explore"); got != wantRestore {
 		t.Fatalf("restore =\n%q\nwant\n%q", got, wantRestore)
 	}
@@ -148,6 +148,45 @@ func TestBoardIndexGroupingOrderLabelAndClosed(t *testing.T) {
 	snap2 := executeBoardIndex(idx2, map[string]bool{"alpha": true})
 	if len(snap2.Touched) != 1 || snap2.Touched[0].Topic != "alpha" {
 		t.Fatalf("stem-priority grouping = %+v / %+v", snap2.Touched, snap2.OtherOpen)
+	}
+}
+
+func TestBoardIndexRepeatedSpaceKeysAndLabels(t *testing.T) {
+	t.Parallel()
+	idx := wswhiteboard.BoardIndex{Topics: []wswhiteboard.IndexTopic{
+		{Topic: "alpha  beta", Title: "Alpha  Beta", State: "open",
+			OpenItems: []wswhiteboard.IndexItem{{ID: 2, Kind: "check", Title: "Verify"}}},
+		{Topic: "gamma", Title: "Gamma  Label", State: "open"},
+		{Topic: "delta", Title: "Delta\nTitle  X", State: "open"},
+	}}
+	// Raw keys keep their repeated spaces: the double-space stem and the
+	// double-space label alias both count as touched, while the
+	// single-space spelling does not.
+	snap := biAssertBounded(t, idx, map[string]bool{"alpha  beta": true, "Gamma  Label": true}, "ws/whiteboard.explore")
+	if len(snap.Touched) != 2 || snap.Touched[0].Topic != "alpha  beta" || snap.Touched[1].Topic != "gamma" ||
+		len(snap.OtherOpen) != 1 || snap.OtherOpen[0].Topic != "delta" {
+		t.Fatalf("repeated-space grouping = touched=%+v other=%+v", snap.Touched, snap.OtherOpen)
+	}
+	raw := biSnapshotJSON(t, snap)
+	if !strings.Contains(raw, `"topic":"alpha  beta"`) || !strings.Contains(raw, `"title":"Delta Title  X"`) {
+		t.Fatalf("JSON lost raw spacing: %s", raw)
+	}
+	// Execute text: one line per topic, group-tagged, canonical IDs, and
+	// only the newline in delta's title replaced (its double space stays).
+	wantText := "\nboard_index:\n" +
+		"- alpha  beta [open] (touched) Alpha  Beta items=(02)check:Verify\n" +
+		"- gamma [open] (touched) Gamma  Label\n" +
+		"- delta [open] (other) Delta Title  X\n"
+	if got := snap.text(); got != wantText {
+		t.Fatalf("text =\n%q\nwant\n%q", got, wantText)
+	}
+	// Restore text carries no group tags.
+	if restored := renderBoardIndex(idx, "ws/whiteboard.explore"); strings.Contains(restored, "(touched)") || strings.Contains(restored, "(other)") {
+		t.Fatalf("restore leaked execute group tags: %q", restored)
+	}
+	snap2 := executeBoardIndex(idx, map[string]bool{"Gamma Label": true})
+	if len(snap2.Touched) != 0 || len(snap2.OtherOpen) != 3 {
+		t.Fatalf("single-space alias matched gamma: touched=%+v other=%+v", snap2.Touched, snap2.OtherOpen)
 	}
 }
 
