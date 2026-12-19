@@ -733,17 +733,36 @@ func (s *sessionStore) readState(sessionKey string, parts recordPart) (sessionRe
 
 // readStateWithError distinguishes missing keys from unreadable records.
 func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (sessionRecord, error) {
+	return s.readStateWithBoardMode(sessionKey, parts, boardReadFull)
+}
+
+// readStateWithBoardMode is readStateWithError with an explicit board
+// read authority. Touch and compaction-summary semantics are identical;
+// only the board opener differs.
+func (s *sessionStore) readStateWithBoardMode(sessionKey string, parts recordPart, mode boardReadMode) (sessionRecord, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return sessionRecord{}, err
 	}
-	record, err := s.loadRecordWithBoard(d, sessionKey, parts, nil, s.openWhiteboard)
+	record, err := s.loadRecordWithBoard(d, sessionKey, parts, nil, s.openWhiteboardMode(mode))
 	if err != nil {
 		return sessionRecord{}, err
 	}
 	s.touch(d, sessionKey)
 	s.cacheCompactionSummary(d, sessionKey, record, parts, 0)
 	return record, nil
+}
+
+// readStateForRestore reads the parts a restore/manual/state render
+// needs. An opted-in sidecar lead gets the narrow metadata-only board
+// index instead of a full board snapshot; every other caller keeps the
+// full read and its summaries. Errors, legacy import, touch and
+// compaction semantics ride the same loader either way.
+func (s *Server) readStateForRestore(sessionKey string, parts recordPart) (sessionRecord, error) {
+	if parts&partWhiteboard != 0 && s.sidecarLeadPrompt(sessionKey) {
+		return s.sessions.readStateWithBoardMode(sessionKey, parts, boardReadIndex)
+	}
+	return s.sessions.readStateWithError(sessionKey, parts)
 }
 
 // setAgenda upserts an agenda blob under key.

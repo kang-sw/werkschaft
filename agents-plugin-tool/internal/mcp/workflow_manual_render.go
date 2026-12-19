@@ -71,7 +71,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	if includeSessionState {
 		parts = partAgenda | partTodos | partWhiteboard
 	}
-	rec, err := s.sessions.readStateWithError(key, parts)
+	rec, err := s.readStateForRestore(key, parts)
 	if key != freshBootstrapKey && err != nil {
 		if !errors.Is(err, errSessionNotFound) || errors.Is(err, errSessionUnreadable) {
 			return manualRender{}, fmt.Errorf("workflow_manual: %w", err)

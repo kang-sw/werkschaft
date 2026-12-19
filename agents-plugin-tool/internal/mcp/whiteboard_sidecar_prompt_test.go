@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -242,6 +243,9 @@ func TestWhiteboardSidecarPlaybooks(t *testing.T) {
 				if name == trackerPlaybookName || name == workflowManualPlaybookName {
 					checkTracker(name, body)
 				}
+				if name == workflowManualPlaybookName && (!strings.Contains(body, "board_index") || !strings.Contains(body, "executor owns within-topic presentation")) {
+					t.Errorf("rendered manual lost board_index routing or presentation ownership")
+				}
 				if name != trackerPlaybookName && !strings.Contains(body, ns+"/whiteboard.execute") {
 					t.Errorf("%s missing %s execute guidance", name, ns)
 				}
@@ -290,12 +294,15 @@ func TestWhiteboardSidecarPlaybooks(t *testing.T) {
 				}
 				checkState(name, body, wsagent.ReservedMCPServer)
 			}
-			// A user's own summary is data, even when it mentions removed commands.
+			// The opt-in restore is metadata-only: the topic appears in the
+			// board index, but a user's own summary text never does, even
+			// when it mentions removed commands.
 			const quote = "User quoted whiteboard.update and wb:add"
 			seedLeadBoard(t, s, key, `<wb:topic name="a-quote"><wb:log>`+quote+`</wb:log></wb:topic>`)
 			state := mcpResearchText(t, executeRPC(context.Background(), s, "workflow_state", map[string]any{"session_key": key}), false)
-			if !strings.Contains(state, quote) {
-				t.Error("user summary filtered")
+			if strings.Contains(state, quote) || !strings.Contains(state, "- a-quote [discussing]") {
+				at := strings.Index(state, "a-quote")
+				t.Errorf("opt-in state leaked summary text or lost the topic near %q", state[max(0, at-80):min(len(state), at+160)])
 			}
 		})
 	}
@@ -391,5 +398,71 @@ func TestWhiteboardSidecarDetachedToggle(t *testing.T) {
 	set(true)
 	if f.row(t, id).BoardSidecarKey != worker.key {
 		t.Fatal("activation replaced binding")
+	}
+}
+
+// Anti-drift contract for the two shipped sidecar prompts. The executor
+// prompt's Dispatch/End headings and remembered-context sentence are load-
+// bearing for the private router's slicing (whiteboard_router.go); the lead
+// guide's raw citation line is asserted byte-exact by checkSidecarText on
+// every rendered surface above. Wording changes here must be deliberate.
+func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
+	resources, err := wsrsrc.PackageResources("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor, err := fs.ReadFile(resources, "whiteboard-executor/whiteboard-executor.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := fs.ReadFile(resources, "lead-workflow-manual/whiteboard-execute.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Dispatch and updates",
+		"## End of dispatch",
+		"Reuse remembered board context across dispatches, and confirm",
+		"you own presentation",
+		"Use fast `wb:reply` for simple confirmations",
+		"never alter facts, numbers, causal edges, decisions, or quotes",
+		"never move a request across topics",
+		"suspected routing/split mismatches under `## Editorial Notes`",
+		"follow `whiteboard` diagram preferences",
+		"begin_user_inputs",
+		"end_user_inputs",
+		"request the quote under `## Issues`",
+		"self-heal `<ws:view>` render errors",
+		"`## Changes`",
+		"`## Editorial Notes`",
+		"`## Issues`",
+		"max 4096 bytes",
+		"no machine-status JSON",
+	} {
+		if !strings.Contains(string(executor), want) {
+			t.Errorf("shipped executor prompt lost %q", want)
+		}
+	}
+	for _, stale := range []string{"only a plain JSON object", `{"k":"done"`, `"failed: <concise reason>"`} {
+		if strings.Contains(string(executor), stale) {
+			t.Errorf("shipped executor prompt retained strict-report wording %q", stale)
+		}
+	}
+	for _, want := range []string{
+		"bounded `board_index` (restore/execute)",
+		"You own facts, decisions, topic routing/splitting, and presentation hints; the executor owns within-topic presentation.",
+		"Send keyed English `intents` (per topic brief or item/action)",
+		"board inbox inputs attach automatically",
+		`<ws:wref topic="rollout" panel="state"/>`,
+		`<ws:wref p="3">the rollout plan</ws:wref>`,
+	} {
+		if !strings.Contains(string(lead), want) {
+			t.Errorf("shipped lead whiteboard guide lost %q", want)
+		}
+	}
+	for _, stale := range []string{"ai-docs/", "261219", "(6133)", "(6134)"} {
+		if strings.Contains(string(lead), stale) || strings.Contains(string(executor), stale) {
+			t.Errorf("shipped sidecar prompt leaked repo-local reference %q", stale)
+		}
 	}
 }

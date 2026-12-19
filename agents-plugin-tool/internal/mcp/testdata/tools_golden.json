@@ -2906,7 +2906,7 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. Busy requests fail without queuing. Match results by request_id and intent key. Check errors and committed IDs before retrying partial work.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing. Match by request_id and intent key. Optional report (max 4096 B) and board_index (max 15 topics / 4096 B) follow terminal results; check report for issues on noop. Inspect errors and committed IDs before retrying partial work.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -2919,7 +2919,7 @@
           "type": "string"
         },
         "intents": {
-          "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions, one item or action per key. Maximum 24 KiB of encoded JSON.",
+          "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON.",
           "type": "object"
         },
         "session_key": {

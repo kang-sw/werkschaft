@@ -31,15 +31,20 @@ type boardExecution struct {
 	id, boardKey string
 	json         bool
 	route        *boardRouteExecution
-	mu           sync.Mutex
-	childKey     string
-	sealed       bool
-	warning      *wsagent.BoardSidecarWarning
-	inputs       *boardInputSnapshot
-	answerTimes  map[int]int64
-	items        map[string]*boardIntentEvidence
-	project      func(string, []wswhiteboard.Effect)
-	checkpoint   func(board, child, request, report string) error
+	// boards and root are retained for the detached board-index read at
+	// settlement, including async completions after the dispatching
+	// handler has returned.
+	boards      *WhiteboardStores
+	root        string
+	mu          sync.Mutex
+	childKey    string
+	sealed      bool
+	warning     *wsagent.BoardSidecarWarning
+	inputs      *boardInputSnapshot
+	answerTimes map[int]int64
+	items       map[string]*boardIntentEvidence
+	project     func(string, []wswhiteboard.Effect)
+	checkpoint  func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a
@@ -206,10 +211,25 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	// Workers run with the dashboard disabled. Retain the dispatching lead's
 	// projection policy and ring owner through detached completion.
 	p.project = s.recordWhiteboardEffects
+	p.boards, p.root = boards, entry.root
 	if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
 	}
 	s.captureBoardInputs(p)
+	// The request-bound snapshot is fixed at capture; later drains never
+	// refill it. Dispatch order is request_id first, then the optional
+	// user-inputs block (delimiters reuse the same server-generated request
+	// UUID, so untrusted record text cannot forge a request_id by
+	// prepending one), then the literal intent framing boardIntentPrompt
+	// builds. With no attachment the prompt is exactly that framing.
+	if block := boardUserInputsBlock(p.inputs, p.id); block != "" {
+		head, tail, found := strings.Cut(prompt, "\n")
+		if !found || head != "request_id "+p.id {
+			boards.releaseExecution(p)
+			return rejected(errors.New("internal dispatch framing mismatch"))
+		}
+		prompt = head + "\n" + block + "\n" + tail
+	}
 	release := func() { boards.releaseExecution(p) }
 	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))

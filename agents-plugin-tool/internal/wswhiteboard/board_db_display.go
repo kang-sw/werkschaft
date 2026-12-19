@@ -27,17 +27,31 @@ type boardDisplayRead struct {
 
 type boardDisplayStamp struct{ Generation, Format int }
 type topicDisplaySummary struct {
-	TailRows   []timelineShell `json:"-"`
-	Entries    []Entry         `json:"-"`
-	Facts      topicFacts
-	Range      map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
-	IDs        []string
-	References ReferenceLookup
+	TailRows []timelineShell `json:"-"`
+	Entries  []Entry         `json:"-"`
+	Facts    topicFacts
+	Range    map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
+	// indexPanels is BoardIndex's budget-bounded newest-first panel prefix,
+	// derived from the immutable Facts above; indexPanelTotal counts every
+	// distinct panel so omissions stay exact. Warm-only.
+	indexPanels      []IndexPanel `json:"-"`
+	indexPanelTotal  int          `json:"-"`
+	indexPanelsReady bool         `json:"-"`
+	IDs              []string
+	References       ReferenceLookup
 }
 type boardDisplayCache struct {
 	Topics     map[string]*topicDisplaySummary `json:"-"`
 	References ReferenceLookup
 	ImagePaths []string
+	// BoardIndex memos, warm-only and never persisted. Every mutation or
+	// archive replacement publishes a fresh cache, so a memo can never
+	// outlive the generation it was built from: one restore (nil-touched)
+	// projection plus one last touched selection, each holding detached
+	// masters that BoardIndex clones on the way out.
+	indexBase       *BoardIndex `json:"-"`
+	indexTouchedKey []string    `json:"-"`
+	indexTouched    *BoardIndex `json:"-"`
 }
 
 type seqInputOverride struct {

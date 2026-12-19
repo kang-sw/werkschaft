@@ -135,10 +135,13 @@ declare namespace ws {
   namespace whiteboard {
     /**
      * Available to opted-in hosted leads. The same executor handles successive requests on your board. A busy executor fails the request without queuing it.
-     * Use one key per item or action. Include the topic, known IDs and any original user quotes needed to record an answer. For example, {"ask":"Ask which release to ship in topic rollout","log":"Log the build result in rollout"}.
+     * You own facts, decisions and topic routing/splitting; the executor owns within-topic presentation and must not alter facts or move requests across topics.
+     * Use one key per topic for a single prose brief, or one key per item or action when per-ask attribution matters. Include the topic, known IDs, the facts to record and any presentation hint. For example, {"ask":"Ask which release to ship in topic rollout","log":"Log the build result in rollout"}.
+     * Request-bound inbox inputs (chips, comments, mentions, picks) are attached for verbatim quoting, so do not re-quote those; quote any other original user text needed to record an answer in the intent itself. Text missing or omitted from the attachment is unavailable for quotation: include the required quote yourself or supply it on retry.
      * Match replies by request_id. An in_flight reply means the executor is still working. Wait for completion mail instead of resubmitting. Inline results have no duplicate mail.
-     * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no change was needed. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns or invalid reports can retain committed IDs.
-     * @wireDesc Opted-in hosted leads only. Delegate board changes to a persistent executor. Busy requests fail without queuing. Match results by request_id and intent key. Check errors and committed IDs before retrying partial work.
+     * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no committed change for that key: check the optional report for the reason and any issues before retrying. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns can retain committed IDs.
+     * Optional report is the executor's scrubbed Markdown prose, max 4096 bytes (JSON and text). Optional board_index is metadata-only, max 15 topics and 4096 bytes: detailed touched topics (panel IDs/titles, open item IDs/kinds/titles) plus one-line other open topics. Use board_index for topic routing; it carries no panel or entry bodies.
+     * @wireDesc Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing. Match by request_id and intent key. Optional report (max 4096 B) and board_index (max 15 topics / 4096 B) follow terminal results; check report for issues on noop. Inspect errors and committed IDs before retrying partial work.
      * @returnsGo mcp.boardExecuteResult
      * @catalogReturn auto
      * @tier 1
@@ -147,7 +150,7 @@ declare namespace ws {
     function execute(args: {
       /** Your ws session key. */
       session_key: string;
-      /** Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions, one item or action per key. Maximum 24 KiB of encoded JSON. */
+      /** Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON. */
       intents: object;
       /**
        * Default false waits up to 60 seconds. True or timeout returns in_flight with success or failure delivered by mail.

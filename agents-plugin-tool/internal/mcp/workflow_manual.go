@@ -218,11 +218,7 @@ func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) st
 		}
 	}
 
-	if rec.boardUnavailable {
-		sb.WriteString("\nOpen-board summaries require the ws dashboard daemon, which owns the board.\n")
-	} else {
-		sb.WriteString(renderWhiteboardSummariesFor(rec.Whiteboard, opts.boardReadTool))
-	}
+	sb.WriteString(renderWhiteboardTopics(rec, opts.boardReadTool))
 	if opts.whiteboardQuickCard {
 		sb.WriteString(whiteboardXMLQuickCard)
 	}
@@ -566,7 +562,7 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 
 	// 2. Only a missing key gets workflow_manual's no-record notice (including
 	//    the sentinel). Part/board load failures report their real error. NEVER mint.
-	rec, err := s.sessions.readStateWithError(key, partAgenda|partTodos|partWhiteboard)
+	rec, err := s.readStateForRestore(key, partAgenda|partTodos|partWhiteboard)
 	if err != nil && (!errors.Is(err, errSessionNotFound) || errors.Is(err, errSessionUnreadable)) {
 		return toolTextResponse(id, "", fmt.Errorf("workflow_state: %w", err))
 	}

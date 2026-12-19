@@ -232,17 +232,24 @@ func (c *conv) restoreBoardInputs() {
 }
 
 // BoardInputStamp holds the display projection of a drained delivery. ChipTimes
-// parallels ChipIDs for answer attribution and never goes on the board.
+// parallels ChipIDs for answer attribution and never goes on the board. Text
+// likewise never goes on the board: it is the bounded complete delivered
+// text retained only in memory (per delivery, on an executor dispatch
+// capture) so the dispatch prompt can quote it verbatim. It is never
+// marshaled into provenance wire or any on-disk store.
 type BoardInputStamp struct {
 	InboxID   string   `json:"inbox_id"`
 	SentAt    int64    `json:"sent_at"`
 	Excerpt   string   `json:"excerpt"`
 	ChipTimes []int64  `json:"-"`
 	ChipIDs   []string `json:"chip_ids,omitempty"`
+	Text      string   `json:"-"`
 }
 
 // BoardSidecarDelivery follows one ID while it remains in the resident
-// lead's delivered tail. It never retains a record, reader or conversation.
+// lead's delivered tail. It never retains a record or reader; the cached
+// stamp carries only the bounded in-memory Text projection above, never
+// the raw record object.
 type BoardSidecarDelivery struct {
 	id    string
 	mu    sync.Mutex

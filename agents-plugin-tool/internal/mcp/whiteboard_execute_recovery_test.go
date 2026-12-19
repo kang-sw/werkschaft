@@ -307,9 +307,12 @@ func (f *executeRecovery) continued(t *testing.T, w *executeWorker, call *mcpRes
 	w.Server = f.connect(t, w.id, w.spec.WSMCP.Env, false)
 	// A compaction checkpoint can quote an earlier request in its dialog.
 	request := f.bound(t, w).BoardSidecarRequest
-	prompt := expectedIntentPrompt(request, []string{"plan"}, executeArgs()["intents"].(map[string]string))
 	inputs := w.proc.sent()
-	if request == "" || request == w.request || len(inputs) != 1 || !strings.HasSuffix(inputs[0], prompt) {
+	if request == "" || request == w.request || len(inputs) != 1 {
+		t.Fatalf("wrong active dispatch after recovery: %q", inputs)
+	}
+	start := strings.Index(inputs[0], "request_id "+request+"\n")
+	if start < 0 || verifyLiteralIntentPrompt(t, inputs[0][start:], []string{"plan"}, executeArgs()["intents"].(map[string]string)) != request {
 		t.Fatalf("wrong active dispatch after recovery: %q", inputs)
 	}
 	w.request = request

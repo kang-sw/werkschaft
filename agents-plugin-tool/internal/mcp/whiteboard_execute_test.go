@@ -178,9 +178,13 @@ func (f *executeFixture) worker(t *testing.T, call *mcpResearchCall) *executeWor
 func (w *executeWorker) latestRequest(t *testing.T) string {
 	t.Helper()
 	inputs := w.proc.sent()
-	_, tail, ok := strings.Cut(inputs[len(inputs)-1], "request_id ")
-	id, _, lineOK := strings.Cut(tail, "\n")
-	if !ok || !lineOK || id == "" || id == w.request {
+	input := inputs[len(inputs)-1]
+	// The authentic request_id is the first line, before any optional
+	// user-inputs block or intent body, so a fake request_id inside
+	// untrusted record text or a lead body can never win.
+	line, _, ok := strings.Cut(input, "\n")
+	id, hasID := strings.CutPrefix(line, "request_id ")
+	if !ok || !hasID || id == "" || id == w.request {
 		t.Fatalf("missing fresh request ID in %q", inputs)
 	}
 	if _, err := uuid.Parse(id); err != nil {
@@ -254,9 +258,15 @@ func expectedIntentPrompt(id string, keys []string, intents map[string]string) s
 
 // Require the complete parser/worker input to equal the expected literal prompt
 // verbatim, with no runner envelope, escapes, extra frames or trailing bytes.
+// Dispatch order is request_id first; an optional user-inputs reference block
+// may follow it, delimited by that same request UUID, before begin_intent.
+// Everything after the block must still equal the intent framing exactly, and
+// a request_id or begin_user_inputs inside untrusted record text or an intent
+// body is literal body text, never the authentic first line. Input without
+// the block (parser output, the private router) is verified as before.
 func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intents map[string]string) string {
 	t.Helper()
-	line, _, ok := strings.Cut(input, "\n")
+	line, rest, ok := strings.Cut(input, "\n")
 	id, hasID := strings.CutPrefix(line, "request_id ")
 	if !ok || !hasID || id == "" {
 		t.Fatalf("input does not start with a plain request_id line: %q", input)
@@ -265,6 +275,21 @@ func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intent
 		t.Fatalf("invalid request id %q in %q", id, input)
 	}
 	want := expectedIntentPrompt(id, keys, intents)
+	if strings.HasPrefix(rest, "begin_user_inputs ") {
+		markerLine, _, _ := strings.Cut(rest, "\n")
+		if markerLine != "begin_user_inputs "+id {
+			t.Fatalf("user-inputs marker %q is not the request id %q in %q", markerLine, id, input)
+		}
+		_, after, found := strings.Cut(rest, "\nend_user_inputs "+id+"\n")
+		if !found {
+			t.Fatalf("unterminated user-inputs block in %q", input)
+		}
+		wantSuffix := strings.TrimPrefix(want, "request_id "+id+"\n")
+		if wantSuffix == want || after != wantSuffix {
+			t.Fatalf("literal intent framing after user-inputs block mismatch:\n got=%q\nwant=%q", input, "request_id "+id+"\n<user-inputs block>\n"+wantSuffix)
+		}
+		return id
+	}
 	if input != want {
 		t.Fatalf("literal intent framing mismatch:\n got=%q\nwant=%q", input, want)
 	}
@@ -396,12 +421,16 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 	mcpResearchText(t, w.update("next", `<wb:topic name="design"><wb:add class="check"><wb:title>Second</wb:title></wb:add></wb:topic>`), false)
 	w.proc.reply(`{"next":"done","plan":"done"}`)
 	got := executeResult(t, call.await(t), false)
-	want := boardExecuteResult{RequestID: w.request, AgentID: w.spawn.res.Address, Status: "completed", Results: map[string]boardIntentResult{
+	want := boardExecuteResult{RequestID: w.request, AgentID: w.spawn.res.Address, Status: "completed", Report: `{"next":"done","plan":"done"}`, Results: map[string]boardIntentResult{
 		"plan": {Status: "completed", IDs: []int{41}, Panels: []string{"p1"}, Entries: []string{"e3"}},
 		"next": {Status: "completed", IDs: []int{42}},
-	}}
+	}, BoardIndex: &boardIndexSnapshot{Touched: []boardIndexTopic{{
+		Topic: "design", Title: "design", State: "discussing",
+		Panels:    []boardIndexPanel{{ID: "p1", Title: "plan"}},
+		OpenItems: []boardIndexItem{{ID: 41, Kind: "check", Title: "First"}, {ID: 42, Kind: "check", Title: "Second"}},
+	}}}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v want %+v", got, want)
+		t.Fatalf("got %+v index %+v want %+v index %+v", got, got.BoardIndex, want, want.BoardIndex)
 	}
 	f.clock.mu.Lock()
 	stopped := timer.stopped
@@ -428,8 +457,10 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 	if log.ID == "" || log.Text != "Follow-up" {
 		t.Fatalf("missing log: %+v", log)
 	}
-	if want := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID; text != want {
-		t.Fatalf("%q want %q", text, want)
+	head, report := splitReportSection(t, text)
+	wantHead := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID + "\nboard_index:\n- design [discussing] (touched) panels=p1=plan items=(41)check:First,(42)check:Second"
+	if head != wantHead || report != `{"plan":"done"}` {
+		t.Fatalf("head=%q report=%q want head %q", head, report, wantHead)
 	}
 	if len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 2 {
 		t.Fatal("follow-up replaced the process")
@@ -453,7 +484,7 @@ func TestWhiteboardExecutePartial(t *testing.T) {
 				t.Fatal("undeclared key accepted")
 			}
 			mcpResearchText(t, w.update("plan", executeCommands+`<wb:patch id="41" status="invalid"/>`), true)
-			w.proc.reply(`{"plan":"done","skip":"noop"}`)
+			w.proc.reply("Checking the board.\n## Changes\n- Added a check and a panel to the plan.")
 			var got boardExecuteResult
 			if mode == "async" {
 				got = f.mailed(t, w)
@@ -465,8 +496,9 @@ func TestWhiteboardExecutePartial(t *testing.T) {
 			if got.RequestID != w.request || got.Status != "partial" || len(got.Results) != 3 ||
 				item.Status != "partial" || item.Error == "" || !reflect.DeepEqual(item.IDs, []int{41}) ||
 				!reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) ||
-				got.Results["skip"].Status != "noop" || got.Results["missing"].Status != "failed" || !strings.Contains(got.Results["missing"].Error, "missing") {
-				t.Fatalf("accepted prefix or keyed verdicts lost: %+v", got)
+				got.Results["skip"].Status != "noop" || got.Results["missing"].Status != "noop" || got.Results["missing"].Error != "" ||
+				!strings.Contains(got.Report, "Added a check") {
+				t.Fatalf("accepted prefix, observed evidence or report lost: %+v", got)
 			}
 		})
 	}
@@ -515,7 +547,7 @@ func TestWhiteboardExecuteUnresolvedUpdates(t *testing.T) {
 					wantIDs = []int{42}
 				}
 			}
-			turn := p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: `{"plan":"done"}`})
+			turn := p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: "Done.\n## Changes\n- Added both checks."})
 			var got boardExecuteResult
 			if err := json.Unmarshal([]byte(turn.Message), &got); err != nil {
 				t.Fatal(err)
@@ -529,11 +561,15 @@ func TestWhiteboardExecuteUnresolvedUpdates(t *testing.T) {
 }
 
 func TestWhiteboardExecuteInvalidReports(t *testing.T) {
-	for _, tc := range []struct{ name, report, problem string }{
-		{"unknown intent", `{"plan":"noop","other":"done"}`, "invalid executor report"},
-		{"duplicate intent", `{"plan":"noop","plan":"noop"}`, "invalid executor report"},
-		{"invented IDs", `{"plan":{"ids":[100]}}`, "invalid executor verdict"},
-		{"unconfirmed change", `{"plan":"done"}`, "no committed change"},
+	// Executor prose is never parsed: legacy JSON-shaped replies, unknown or
+	// duplicate keys, and invented IDs cannot fail or forge a settlement.
+	// Status derives only from daemon-observed evidence, so a clean turn
+	// with no commits is noop and the prose passes through as the report.
+	for _, tc := range []struct{ name, report string }{
+		{"unknown intent", `{"plan":"noop","other":"done"}`},
+		{"duplicate intent", `{"plan":"noop","plan":"noop"}`},
+		{"invented IDs", `{"plan":{"ids":[100]}}`},
+		{"unconfirmed change", `{"plan":"done"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newExecuteFixture(t)
@@ -542,7 +578,7 @@ func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 			w.proc.reply(tc.report)
 			got := executeResult(t, call.await(t), false)
 			item := got.Results["plan"]
-			if got.Status != "failed" || len(got.Results) != 1 || item.Status != "failed" || len(item.IDs) != 0 || !strings.Contains(item.Error, tc.problem) {
+			if got.Status != "noop" || len(got.Results) != 1 || item.Status != "noop" || len(item.IDs) != 0 || item.Error != "" || got.Report != tc.report {
 				t.Fatalf("report %s: %+v", tc.report, got)
 			}
 			f.checkDelivery(t, w, 0)

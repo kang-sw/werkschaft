@@ -66,6 +66,14 @@ func (s *sessionStore) snapshotWhiteboard(record *sessionRecord, key string, raw
 	return s.readWhiteboardMode(record, key, raw, legacy, activity, boardReadFull)
 }
 
+// openWhiteboardMode returns the board opener for one read mode, for
+// loaders that must name their authority (restore index reads).
+func (s *sessionStore) openWhiteboardMode(mode boardReadMode) func(*sessionRecord, string, io.Writer, legacyBoardReader) error {
+	return func(record *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+		return s.readWhiteboardMode(record, key, raw, legacy, true, mode)
+	}
+}
+
 // Each caller declares the least board authority its output needs.
 type boardReadMode uint8
 
@@ -73,12 +81,17 @@ const (
 	boardReadNone boardReadMode = iota
 	boardReadMetadata
 	boardReadDisplay
+	// boardReadIndex fills only the metadata-only board index; the
+	// record's Whiteboard state stays nil so no summary or body text
+	// can leak through an opt-in restore render.
+	boardReadIndex
 	boardReadFull
 )
 
 func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader, activity bool, mode boardReadMode) error {
 	record.Whiteboard = nil
 	record.boardDisplay = nil
+	record.boardIndex = nil
 	if mode == boardReadNone {
 		return nil
 	}
@@ -103,6 +116,10 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 				}
 			case boardReadMetadata:
 				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.TopicMetadata()
+			case boardReadIndex:
+				index := slot.board.BoardIndex(nil)
+				record.boardIndex = &index
+				record.boardRevision, record.boardHeld = slot.board.Revision(), slot.board.HeldIDs()
 			case boardReadFull:
 				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.SnapshotWithHolds()
 			}

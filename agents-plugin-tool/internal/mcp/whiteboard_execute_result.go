@@ -11,16 +11,23 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
+// maxBoardReportBytes bounds the scrubbed executor prose attached to a
+// public terminal result.
+const maxBoardReportBytes = 4096
+
 type boardExecuteResult struct {
-	Status    string                       `json:"status"`
-	RequestID string                       `json:"request_id"`
-	AgentID   string                       `json:"agent_id,omitempty"`
-	Results   map[string]boardIntentResult `json:"results,omitempty"`
-	Error     string                       `json:"error,omitempty"`
+	Status     string                       `json:"status"`
+	RequestID  string                       `json:"request_id"`
+	AgentID    string                       `json:"agent_id,omitempty"`
+	Results    map[string]boardIntentResult `json:"results,omitempty"`
+	Error      string                       `json:"error,omitempty"`
+	Report     string                       `json:"report,omitempty"`
+	BoardIndex *boardIndexSnapshot          `json:"board_index,omitempty"`
 }
 
 type boardIntentResult struct {
@@ -39,6 +46,10 @@ type boardIntentEvidence struct {
 	changed         bool
 	ids             map[int]bool
 	panels, entries map[string]bool
+	// topics holds canonical stems from committed effects only. An item
+	// topic move reports Topic=destination with Before=source, so both
+	// sides count as touched.
+	topics map[string]bool
 }
 
 func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
@@ -72,6 +83,15 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 	}
 	for _, effect := range out.Effects {
 		addID(effect.ID)
+		if effect.Topic != "" {
+			if e.topics == nil {
+				e.topics = make(map[string]bool)
+			}
+			e.topics[effect.Topic] = true
+			if effect.Kind == "item" && effect.Field == "topic" && effect.Before != "" {
+				e.topics[effect.Before] = true
+			}
+		}
 		if v := effect.PanelID; v != "" && !e.panels[v] {
 			e.Panels = append(e.Panels, v)
 			e.panels[v] = true
@@ -87,7 +107,10 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 }
 
 // Decode the object as a stream because json.Unmarshal silently accepts
-// duplicate identifiers. A report is one object, with no prose or fences.
+// duplicate identifiers. Retained only for duplicate-key validation of the
+// caller's intents input (uniqueBoardIntents); executor responses are never
+// parsed — settlement derives status from daemon-observed evidence and the
+// prose passes through as the loose report.
 func boardIntentObject(raw []byte) (map[string]json.RawMessage, bool) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
@@ -166,27 +189,25 @@ func (p *boardExecution) interruptionLocked() string {
 
 // prepare runs on the runner's child loop. Seal writes before taking
 // the snapshot, but leave the reservation in place until checkpoint/settle.
+// Per-key and overall status derive solely from daemon-observed commits,
+// unrecovered refusals or storage errors, and the terminal turn status;
+// the executor's prose is never parsed. A private direct answer is
+// delivered verbatim by the runner from the original turn text, and
+// private checkpoint reports keep their fixed formatting with no report
+// field; only public terminal results carry the scrubbed loose prose.
+//
+// The board index is read only after p.mu is released: board updates
+// hold the board slot and then take p.mu in admit, so reading the board
+// under p.mu would invert that order. Touched topics are snapshotted
+// from committed effects under the lock; the detached read uses the
+// shared stores retained on the execution.
 func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.sealLocked()
 	r := p.result("noop")
-	// A private direct answer is delivered verbatim by the runner. Derive
-	// its separate settlement record exclusively from observed commits.
 	direct := p.route != nil && p.route.checkpoint == nil
-	var report map[string]json.RawMessage
-	valid := true
-	if direct {
-		if turn.Status == wsagent.TurnDone && strings.TrimSpace(turn.Message) == "" {
-			turn.Status = wsagent.TurnFailed
-		}
-	} else {
-		report, valid = boardIntentObject([]byte(turn.Message))
-		for k := range report {
-			if p.items[k] == nil {
-				valid = false
-			}
-		}
+	if direct && turn.Status == wsagent.TurnDone && strings.TrimSpace(turn.Message) == "" {
+		turn.Status = wsagent.TurnFailed
 	}
 	switch {
 	case turn.Status != wsagent.TurnDone:
@@ -197,8 +218,11 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		if turn.Error != "" {
 			r.Error += " — " + truncateRunes(p.clean(turn.Error), 512)
 		}
-	case !valid:
-		r.Error = "invalid executor report"
+	}
+	if p.route == nil && strings.TrimSpace(turn.Message) != "" {
+		// Scrub known keys and credentials before the UTF-8 byte bound so a
+		// secret straddling the cap cannot leak as a partial fragment.
+		r.Report = wscompact.BoundedText(wscompact.Scrub(p.clean(turn.Message), p.boardKey, p.childKey), maxBoardReportBytes)
 	}
 	r.Results = make(map[string]boardIntentResult, len(p.items))
 	var failed int
@@ -206,33 +230,16 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	for key, e := range p.items {
 		item := e.boardIntentResult
 		anyChange = anyChange || e.changed
-		var verdict string
 		switch {
 		case r.Error != "":
 			item.Error = r.Error
 		case item.Error != "":
 		case e.refusal != "": // An accepted prefix alone cannot satisfy the intent.
 			item.Error = e.refusal
-		case direct && e.changed:
+		case e.changed:
 			item.Status = "completed"
-		case direct:
-			item.Status = "noop"
-		case report[key] == nil:
-			item.Error = "missing executor report for intent"
-		case json.Unmarshal(report[key], &verdict) != nil:
-			item.Error = "invalid executor verdict"
-		case verdict == "done" && e.changed:
-			item.Status = "completed"
-		case verdict == "done":
-			item.Error = "no committed change for done"
-		case verdict == "noop" && !e.changed:
-			item.Status = "noop"
-		case verdict == "noop":
-			item.Error = "noop contradicts a committed change"
-		case strings.HasPrefix(verdict, "failed:") && strings.TrimSpace(verdict[len("failed:"):]) != "":
-			item.Error = strings.TrimSpace(verdict[len("failed:"):])
 		default:
-			item.Error = "invalid executor verdict"
+			item.Status = "noop" // Clean turn, no committed change for this key.
 		}
 		if item.Error != "" {
 			item.Error = truncateRunes(p.clean(item.Error), 512)
@@ -252,8 +259,74 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	case anyChange:
 		r.Status = "completed"
 	}
+	touched := p.touchedTopicsLocked()
+	cleanse := []string{p.boardKey, p.childKey}
+	p.mu.Unlock()
+	if p.route == nil {
+		r.BoardIndex = p.boardIndexSnapshot(touched, cleanse)
+	}
 	turn.Message = p.clean(r.format(p.json))
 	return turn
+}
+
+// touchedTopicsLocked unions the canonical topics recorded from
+// committed effects across every intent key. The caller holds p.mu.
+func (p *boardExecution) touchedTopicsLocked() map[string]bool {
+	var touched map[string]bool
+	for _, e := range p.items {
+		for topic := range e.topics {
+			if touched == nil {
+				touched = make(map[string]bool)
+			}
+			touched[topic] = true
+		}
+	}
+	return touched
+}
+
+// boardIndexSnapshot projects the post-commit board through the shared
+// stores. It runs without p.mu held (see prepare). Untrusted titles are
+// scrubbed of session keys before executeBoardIndex bounds every
+// representation, so the omission counts and byte budget hold after
+// scrubbing; topic stems stay canonical for touched matching. A failed
+// or absent board read omits the field rather than failing settlement,
+// as does a completely empty board: a clean no-op over existing topics
+// still carries them as other_open.
+func (p *boardExecution) boardIndexSnapshot(touched map[string]bool, cleanse []string) *boardIndexSnapshot {
+	if p.boards == nil {
+		return nil
+	}
+	var snap *boardIndexSnapshot
+	_ = p.boards.use(p.root, p.boardKey, nil, false, func(slot *whiteboardSlot) error {
+		index := wswhiteboard.BoardIndex{}
+		if slot.board != nil {
+			index = slot.board.BoardIndex(touched)
+		}
+		for i := range index.Topics {
+			index.Topics[i].Title = cleanseKeys(index.Topics[i].Title, cleanse)
+			for j := range index.Topics[i].Panels {
+				index.Topics[i].Panels[j].Title = cleanseKeys(index.Topics[i].Panels[j].Title, cleanse)
+			}
+			for j := range index.Topics[i].OpenItems {
+				index.Topics[i].OpenItems[j].Title = cleanseKeys(index.Topics[i].OpenItems[j].Title, cleanse)
+			}
+		}
+		snap = executeBoardIndex(index, touched)
+		return nil
+	})
+	if snap != nil && len(snap.Touched) == 0 && len(snap.OtherOpen) == 0 && snap.OmittedTopics == 0 {
+		return nil
+	}
+	return snap
+}
+
+func cleanseKeys(text string, keys []string) string {
+	for _, key := range keys {
+		if key != "" {
+			text = strings.ReplaceAll(text, key, "[redacted]")
+		}
+	}
+	return text
 }
 
 func (r boardExecuteResult) format(asJSON bool) string {
@@ -284,6 +357,14 @@ func (r boardExecuteResult) format(asJSON bool) string {
 		if item.Error != "" && item.Error != r.Error {
 			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(item.Error), " "))
 		}
+	}
+	// The board_index section renders between the per-key lines and the
+	// final report section.
+	if r.BoardIndex != nil {
+		b.WriteString(strings.TrimRight(r.BoardIndex.text(), "\n"))
+	}
+	if r.Report != "" {
+		fmt.Fprintf(&b, "\nreport:\n%s", r.Report)
 	}
 	return b.String()
 }

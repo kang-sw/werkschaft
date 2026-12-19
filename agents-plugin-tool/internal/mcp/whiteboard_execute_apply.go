@@ -12,15 +12,84 @@ import (
 type boardIntentUpdate struct {
 	execution   *boardExecution
 	item        *boardIntentEvidence
+	callerKey   string
+	key         string
 	locked      bool
 	answerTimes map[int]int64
 }
 
+const missingIntentBodyProblem = "start commands with intent <request_id> <key> on its own line"
+
+func intentHeaderFields(commands string) []string {
+	line, _, _ := strings.Cut(commands, "\n")
+	return strings.Fields(line)
+}
+
+// boardIntentCandidate resolves a well-formed intent header to the live
+// execution it unambiguously names for this authenticated caller, or nil
+// when the request, key, caller or (for a routed execution) the direct
+// router pin do not match. The caller charges a refusal through
+// chargeRefusal, whose finish path re-checks sealed/caller/item under
+// p.mu, so a successor or sealed execution can never be charged here.
+func (s *Server) boardIntentCandidate(board *subleadBoard, requestID, key string) *boardIntentUpdate {
+	if board == nil || s == nil || s.sessions == nil || !s.boardSidecarCaller(board.callerKey) {
+		return nil
+	}
+	stores := s.sessions.boards
+	if stores == nil {
+		return nil
+	}
+	stores.mu.Lock()
+	p := stores.executions[board.boardKey]
+	stores.mu.Unlock()
+	if p == nil || p.id != requestID {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sealed || p.childKey != board.callerKey {
+		return nil
+	}
+	item := p.items[key]
+	if item == nil {
+		return nil
+	}
+	if p.route != nil && (p.route.readOnly || s.routerBoard != p || !s.routerExploreActive()) {
+		return nil
+	}
+	return &boardIntentUpdate{execution: p, item: item, callerKey: board.callerKey, key: key}
+}
+
+func (s *Server) boardIntentCandidateForCommands(board *subleadBoard, commands string) *boardIntentUpdate {
+	fields := intentHeaderFields(commands)
+	if len(fields) != 3 || fields[0] != "intent" {
+		return nil
+	}
+	return s.boardIntentCandidate(board, fields[1], fields[2])
+}
+
+// chargeRefusal records a recoverable early refusal (never a sticky
+// storage error) on this key through the shared finish guard.
+func (u *boardIntentUpdate) chargeRefusal(problems []string) {
+	_ = u.finish(wswhiteboard.Outcome{}, false, problems, errWhiteboardRefused)
+}
+
 func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*boardIntentUpdate, string, error) {
-	line, body, ok := strings.Cut(commands, "\n")
+	line, body, hasBodyLine := strings.Cut(commands, "\n")
 	fields := strings.Fields(line)
-	if !ok || len(fields) != 3 || fields[0] != "intent" || strings.TrimSpace(body) == "" {
-		return nil, "", errors.New("start commands with intent <request_id> <key> on its own line")
+	wellFormedHeader := len(fields) == 3 && fields[0] == "intent"
+	if wellFormedHeader && (!hasBodyLine || strings.TrimSpace(body) == "") {
+		// The header unambiguously names a live intent for this caller,
+		// so the refusal is charged to that key instead of settling as a
+		// clean no-op. Malformed headers and unmatched requests/keys
+		// charge nothing and keep the identical generic refusal text.
+		if update := s.boardIntentCandidate(board, fields[1], fields[2]); update != nil {
+			update.chargeRefusal([]string{missingIntentBodyProblem})
+		}
+		return nil, "", errors.New(missingIntentBodyProblem)
+	}
+	if !wellFormedHeader {
+		return nil, "", errors.New(missingIntentBodyProblem)
 	}
 	stores := s.sessions.boards
 	if stores == nil {
@@ -32,7 +101,7 @@ func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*board
 	if p == nil || p.id != fields[1] || p.items[fields[2]] == nil || !s.boardSidecarCaller(board.callerKey) {
 		return nil, "", errors.New("no matching whiteboard intent")
 	}
-	return &boardIntentUpdate{execution: p, item: p.items[fields[2]]}, body, nil
+	return &boardIntentUpdate{execution: p, item: p.items[fields[2]], callerKey: board.callerKey, key: fields[2]}, body, nil
 }
 
 // Called under the board slot lock, immediately before Apply. Holding the
@@ -59,6 +128,10 @@ func (u *boardIntentUpdate) admit(s *Server, board *subleadBoard) error {
 	entry, found, _ := s.sessions.inspect(p.childKey)
 	current, valid := s.boardSidecarFor(p.childKey, entry)
 	if !found || !valid || current.boardKey != p.boardKey {
+		// Keep u.locked and p.mu held on this failure, as before: the
+		// handler always runs finish (and its deferred update.unlock),
+		// so releasing here was unnecessary and would split the
+		// failure observation from the lock that makes it atomic.
 		return errors.New("whiteboard executor binding changed")
 	}
 	return nil
@@ -73,6 +146,23 @@ func (u *boardIntentUpdate) unlock() {
 
 func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, problems []string, err error) error {
 	if !u.locked {
+		// Apply failed before admission took the request lock (store or
+		// record failure ahead of the board slot, or an admit rejection
+		// before u.locked was set), so the outcome was never observed.
+		// Charge the error to this key only while the same caller still
+		// owns the unsealed execution; stale or successor attempts stay
+		// uncharged. No other lock is held at this call site, so taking
+		// p.mu here preserves the board-slot → request-lock order.
+		if err == nil {
+			return err
+		}
+		p := u.execution
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.sealed || p.childKey != u.callerKey || p.items[u.key] != u.item {
+			return err
+		}
+		u.item.observe(out, committed, problems, err)
 		return err
 	}
 	defer u.unlock()
