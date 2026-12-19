@@ -535,6 +535,46 @@ func TestPiRPCEffortRunnerSilentRevokedDuringRestore(t *testing.T) {
 	}
 }
 
+func TestPiRPCEffortRunnerProcessReplacementDuringRestore(t *testing.T) {
+	f := newPiEffortFixture(t, piEffortFixtureOptions{effort: "xhigh", blockRestore: true})
+	f.failAttempt(piEffortRunnerNoList)
+	wstestutil.WaitSignal(t, "restore pending", f.restoreEntered)
+	// Replace the conv's process with a distinct pirpcProcess identity
+	// while the checkpoint restore is in flight (the replacement shares
+	// the underlying stream/mapper so settlement plumbing keeps working;
+	// only the process identity the retry gate compares changes). The
+	// landed restore must veto on process replacement alone: no learn,
+	// no effort change, no re-send, original error surfaces.
+	orig := f.proc
+	var replacement *pirpcProcess
+	f.runner.conv(f.id).do(func() {
+		c := f.runner.conv(f.id)
+		replacement = &pirpcProcess{
+			streamProcess: orig.streamProcess, m: orig.m, backend: orig.backend,
+			epoch: orig.epoch + "-replacement", worker: orig.worker, piHome: orig.piHome,
+		}
+		c.proc = replacement
+	})
+	if replacement == nil || replacement == orig {
+		t.Fatalf("replacement process not installed: %p (orig %p)", replacement, orig)
+	}
+	f.releaseRestore()
+	f.waitFailed(piEffortRunnerNoList)
+	if f.prompts.Load() != 1 || len(f.thinkingRequests()) != 0 {
+		t.Fatalf("replaced-process attempt re-sent: prompts=%d thinking=%v", f.prompts.Load(), f.thinkingRequests())
+	}
+	if got := f.sess.acceptedRestores(); len(got) != 1 {
+		t.Fatalf("accepted restores = %v, want the one in-flight restore", got)
+	}
+	if row, ok := f.cache.lookup(wsmeta.PiEffortKey{Provider: "openrouter", Endpoint: piEffortFxEndpoint, Model: piEffortFxModel}); ok {
+		t.Fatalf("replaced-process attempt learned constraints: %+v", row)
+	}
+	// Hand the original process back so fixture teardown drives the real
+	// process, then prove the conv is quiescent after settlement.
+	f.runner.conv(f.id).do(func() { f.runner.conv(f.id).proc = orig })
+	f.quiesce(f.id)
+}
+
 func TestPiRPCEffortRunnerSilentOffInitialNoRetry(t *testing.T) {
 	f := newPiEffortSilentFixture(t, "off", false)
 	errText := "silent off reasoning.effort unsupported"
