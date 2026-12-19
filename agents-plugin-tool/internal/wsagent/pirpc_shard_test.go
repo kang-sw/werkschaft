@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -157,30 +159,104 @@ func (f *piTestRig) checkFiles(records []Record) {
 	f.t.Helper()
 	db := filepath.Join(f.dir, wsmeta.DBName)
 	for _, root := range []string{f.home, f.dir} {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if path == filepath.Join(f.home, "runtimes") {
-				return filepath.SkipDir
-			}
-			if !d.Type().IsRegular() || path == db || path == db+"-shm" || path == db+"-wal" {
-				return nil
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			for _, r := range records {
-				if bytes.Contains(data, []byte(r.MCPToken)) || bytes.Contains(data, []byte(r.MCPURL)) {
-					f.t.Fatalf("private Pi credentials leaked into %s", path)
-				}
-			}
-			return nil
-		})
-		if err != nil {
+		skipDir := ""
+		if root == f.home {
+			skipDir = filepath.Join(f.home, "runtimes")
+		}
+		if err := piTestCheckPrivateFiles(root, skipDir, db, records, runtime.GOOS); err != nil {
 			f.t.Fatal(err)
 		}
+	}
+}
+
+// Holder owner locks are zero-byte coordination sentinels that the product
+// never reads. On Windows LockFileEx byte-range locks are mandatory, so a
+// read fails while the owner is alive; skip only that validated sentinel.
+func piTestSkipEmptyOwnerLock(goos, path string, size int64) bool {
+	return goos == "windows" && size == 0 && strings.HasSuffix(filepath.Base(path), ".owner.lock")
+}
+
+func piTestCheckPrivateFiles(root, skipDir, db string, records []Record, goos string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if skipDir != "" && path == skipDir {
+			return filepath.SkipDir
+		}
+		if !d.Type().IsRegular() || path == db || path == db+"-shm" || path == db+"-wal" {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if piTestSkipEmptyOwnerLock(goos, path, info.Size()) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, r := range records {
+			if bytes.Contains(data, []byte(r.MCPToken)) || bytes.Contains(data, []byte(r.MCPURL)) {
+				return fmt.Errorf("private Pi credentials leaked into %s", path)
+			}
+		}
+		return nil
+	})
+}
+
+func TestPiRPCShardCheckFilesLockPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		goos string
+		path string
+		size int64
+		want bool
+	}{
+		{"windows empty owner lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 0, true},
+		{"windows nonempty owner lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 1, false},
+		{"windows empty start lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.start.lock"), 0, false},
+		{"windows empty ordinary file", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.json"), 0, false},
+		{"posix empty owner lock", "linux", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := piTestSkipEmptyOwnerLock(tc.goos, tc.path, tc.size); got != tc.want {
+				t.Fatalf("skip(%s, %s, %d) = %t, want %t", tc.goos, tc.path, tc.size, got, tc.want)
+			}
+		})
+	}
+
+	records := []Record{{MCPToken: "private-token", MCPURL: "http://private-url"}}
+	for _, tc := range []struct {
+		name     string
+		goos     string
+		file     string
+		body     string
+		wantLeak bool
+	}{
+		{"ordinary file scanned", "windows", "ordinary.txt", "prefix private-token suffix", true},
+		{"ordinary empty file scanned", "windows", "ordinary-empty.txt", "", false},
+		{"nonempty owner lock scanned", "windows", "core-v1-abc.owner.lock", "http://private-url", true},
+		{"posix empty owner lock scanned", "linux", "core-v1-abc.owner.lock", "", false},
+		{"windows empty owner lock skipped", "windows", "core-v1-abc.owner.lock", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.file)
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := piTestCheckPrivateFiles(dir, "", filepath.Join(dir, "meta.sqlite"), records, tc.goos)
+			if tc.wantLeak {
+				if err == nil || !strings.Contains(err.Error(), path) {
+					t.Fatalf("scan error = %v, want leak for %s", err, path)
+				}
+			} else if err != nil {
+				t.Fatalf("scan error = %v, want nil", err)
+			}
+		})
 	}
 }
 

@@ -210,7 +210,8 @@ fi
 	// forwarding build/test flags. Bare selectors retain the full argument list.
 	for _, selector := range [][]string{
 		{"all"}, {"rest"}, {"rest", "0", "2"}, {"rest", "1", "2"}, {"mcp+wsagent+rest"},
-		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
+		{"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
+		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsagent", "0", "5"}, {"wsdashboard", "1", "2"},
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
 		full := run(args...)
@@ -246,7 +247,7 @@ fi
 		}
 	}
 
-	// 2-way rest shards pin heavy packages to distinct buckets and cover every
+	// Legacy 2-way rest shards keep the old pin contract and cover every
 	// remaining (including future) package with zero gaps and zero duplicates.
 	restSeen := map[string]int{}
 	var restUnion []string
@@ -268,6 +269,31 @@ fi
 	for pkg, n := range restSeen {
 		if n != 1 {
 			t.Fatalf("rest package %q appeared %d times, want 1", pkg, n)
+		}
+	}
+
+	// 3-way rest shards use the measured Windows pin map and cover every
+	// remaining (including future) package with zero gaps and zero duplicates.
+	rest3Seen := map[string]int{}
+	var rest3Union []string
+	for i := 0; i < 3; i++ {
+		got := run("rest", strconv.Itoa(i), "3", "-list", ".")
+		pkgs := got[7:]
+		if len(pkgs) == 0 {
+			t.Fatalf("rest %d 3 selected no packages", i)
+		}
+		for _, pkg := range pkgs {
+			rest3Seen[pkg]++
+			rest3Union = append(rest3Union, pkg)
+		}
+	}
+	sort.Strings(rest3Union)
+	if !reflect.DeepEqual(rest3Union, wantRest) {
+		t.Fatalf("rest 0..2 union = %q, want %q", rest3Union, wantRest)
+	}
+	for pkg, n := range rest3Seen {
+		if n != 1 {
+			t.Fatalf("rest 3-way package %q appeared %d times, want 1", pkg, n)
 		}
 	}
 
@@ -317,6 +343,7 @@ fi
 	if n := strings.Count(string(calls), "go <test "); n != 1 {
 		t.Fatalf("joined selector made %d go test calls: %s", n, calls)
 	}
+	// Legacy 2-way pins stay pinned to their original buckets.
 	for bucket, pins := range [][]string{
 		{"wsauditstore", "wsindex", "wsgit", "wslive"},
 		{"wswhiteboard", "wsremote", "wsreview", "wsholdergo"},
@@ -328,11 +355,37 @@ fi
 			}
 		}
 	}
-	// Formerly pinned wsdoc and wstracker now follow the unpinned round robin.
+	// In the legacy 2-way map, formerly pinned wsdoc and wstracker follow the
+	// unpinned sorted round robin.
 	for bucket, pkg := range []string{"wsdoc", "wstracker"} {
 		pkgs := run("rest", string(rune('0'+bucket)), "2", "-list", ".")[7:]
 		if !strings.Contains(strings.Join(pkgs, "\n"), "example/internal/"+pkg) {
 			t.Errorf("unpinned %s not in bucket %d", pkg, bucket)
+		}
+	}
+	// Measured 3-way pins spread the heaviest packages across all buckets,
+	// including the legacy-unpinned heavies wsdoc and wstracker.
+	for bucket, pins := range [][]string{
+		{"wsholdergo", "wswhiteboard"},
+		{"wsdoc", "wsgit", "wsremote", "wsreview"},
+		{"wsauditstore", "wsindex", "wstracker"},
+	} {
+		pkgs := run("rest", strconv.Itoa(bucket), "3", "-list", ".")[7:]
+		for _, pin := range pins {
+			if !strings.Contains("\n"+strings.Join(pkgs, "\n")+"\n", "\nexample/internal/"+pin+"\n") {
+				t.Errorf("rest 3-way bucket %d missing pin %s", bucket, pin)
+			}
+		}
+	}
+	for _, tt := range []struct {
+		bucket int
+		pkg    string
+	}{
+		{0, "wsfuture"}, {1, "wsledger/child"}, {2, "wslive"},
+	} {
+		pkgs := run("rest", strconv.Itoa(tt.bucket), "3", "-list", ".")[7:]
+		if !strings.Contains(strings.Join(pkgs, "\n"), "example/internal/"+tt.pkg) {
+			t.Errorf("unpinned %s not in 3-way bucket %d", tt.pkg, tt.bucket)
 		}
 	}
 	t.Run("prepared_assets", func(t *testing.T) {
@@ -479,6 +532,14 @@ fi
 	// Self-check verify mode must pass on the synthetic module.
 	if out := run("verify"); len(out) != 2 || !strings.HasPrefix(out[0], "OK: full:") || !strings.HasPrefix(out[1], "OK: lite:") {
 		t.Fatalf("verify output = %q, want full and lite OK summaries", out)
+	} else {
+		for _, line := range out {
+			for _, want := range []string{"rest/3 and legacy rest/2 package partitions", "wsagent/5"} {
+				if !strings.Contains(line, want) {
+					t.Errorf("verify output missing %q: %s", want, line)
+				}
+			}
+		}
 	}
 
 	// Verify ws-mcp-ci.yml defines the expected sharded matrix for both OSes.
@@ -501,7 +562,7 @@ fi
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
 		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
-			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 4", "wsagent 1 4", "wsagent 2 4", "wsagent 3 4", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 2", "rest 1 2"}
+			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 5", "wsagent 1 5", "wsagent 2 5", "wsagent 3 5", "wsagent 4 5", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 3", "rest 1 3", "rest 2 3"}
 		}
 		for _, args := range shards {
 			f := strings.Fields(args)
@@ -514,6 +575,11 @@ fi
 	}
 	if !reflect.DeepEqual(gotMatrix, wantMatrix) {
 		t.Fatalf("ws-mcp-ci.yml full_matrix = %+v, want %+v", gotMatrix, wantMatrix)
+	}
+	for _, option := range []string{"wsagent-4", "rest-2"} {
+		if !strings.Contains(string(workflow), "- \""+option+"\"\n") {
+			t.Errorf("ws-mcp-ci.yml workflow_dispatch windows_shard options missing %q", option)
+		}
 	}
 
 	// Expand whole packages and test-level selections into the same units as all.

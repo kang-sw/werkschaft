@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"encoding/json"
-	"regexp"
 	"testing"
 )
 
@@ -62,20 +61,7 @@ func TestBoardPinnedClosedPagesCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := dashboardTestAsset("assets/dashboard.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(data)
-	var src string
-	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "keepTopicHead", "frameGraft"} {
-		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
-		if f == "" {
-			t.Fatalf("dashboard.js holds no %s", name)
-		}
-		src += f
-	}
-	src += dashboardFuncs(t, "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
+	src := dashboardFuncs(t, "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "keepTopicHead", "frameGraft", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi")
 	lit, err := json.Marshal(string(cards))
 	if err != nil {
 		t.Fatal(err)

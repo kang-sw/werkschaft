@@ -80,7 +80,8 @@ function queueWorld() {
   };
   const s=scheduler(c); Object.assign(c,s.c); // use the scope's context directly below
   const ctx=s.c;
-  for(const n of ["prepareSwap","swap","applyRegions"]) if (source("dashboard-board.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard-board.js",n),ctx);
+  for(const n of ["prepareSwap","swap","applyRegions","topicKey"]) if (source("dashboard-board.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard-board.js",n),ctx);
+  for(const n of ["boardChoiceResets","boardCanonicalItem"]) if (source("dashboard.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard.js",n),ctx);
   const stream=source("dashboard-stream.js");
   const start=stream.indexOf("  var pendingRegions =");
   if(start>=0) vm.runInContext(stream.slice(start,stream.indexOf("  var ASSETS_TRIED",start)),ctx);

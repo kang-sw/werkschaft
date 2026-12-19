@@ -161,6 +161,47 @@ func boardSearchRun(t *testing.T, b *BoardDB, mode, q string) []BoardSearchHit {
 	return hits
 }
 
+func TestBoardSearchMockupFallbackText(t *testing.T) {
+	const token = "mockup-fallback-search-token"
+	dir := createDisplayDB(t, State{
+		EntrySeq: 1, PanelCounter: 1,
+		Topics: []TopicDoc{{
+			Name: "mockup-topic",
+			Entries: []Entry{{
+				ID:        "e1",
+				Kind:      EntryPanel,
+				PanelID:   "p1",
+				PanelName: "mockup-panel",
+				Recap:     "snapshot",
+				Text:      "# Generated mockup\n\n" + token,
+				Mockup:    &MockupMeta{Root: "index.html", SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+			}},
+		}},
+	})
+	b := openTestBoardDB(t, dir, nil, BoardDBOptions{})
+
+	hits := boardSearchRun(t, b, "board", token)
+	found := false
+	for _, hit := range hits {
+		if hit.Kind != "board-entry" {
+			continue
+		}
+		if hit.Topic != "mockup-topic" || hit.Entry != "e1" || hit.Panel != "p1" || hit.EntryKind != EntryPanel {
+			t.Fatalf("unexpected board-entry hit: %+v", hit)
+		}
+		if !strings.Contains(hit.Title, token) {
+			t.Fatalf("fallback token missing from title: %+v", hit)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatalf("mockup fallback board-entry missing from hits: %+v", hits)
+	}
+	if hits := boardSearchRun(t, b, "board", "unrelated-board-search-term"); len(hits) != 0 {
+		t.Fatalf("unrelated query matched: %+v", hits)
+	}
+}
+
 func TestBoardSearchColdFullSparseAndNavigation(t *testing.T) {
 	dir := createDisplayDB(t, boardSearchFixture())
 	var o displayObserver

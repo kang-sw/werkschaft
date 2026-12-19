@@ -2994,7 +2994,9 @@ the default group with `-tags=browser -short`. Bare selectors add
 `-tags=heavy,browser`. The heavy matrix covers the default group once per OS.
 Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` in separate jobs and splits
 `wsdashboard` into three shards. Windows splits `mcp` and `wsdashboard` into six
-shards each, `wsagent` into four, and `ws-mcp` and `rest` into two each.
+shards each, `wsagent` into five, `ws-mcp` into two, and `rest` into three
+(with the heaviest `rest` packages pinned across all three shards and
+`WS_SHARD_DEADLINE_SEC=840` unchanged).
 A joined selector
 (`A+B...` of the whole selectors `mcp`, `wsdashboard`, `ws-mcp`, `wsagent`,
 `rest`) runs their packages in one `go test` invocation. Run `long` separately

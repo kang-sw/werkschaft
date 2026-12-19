@@ -13,16 +13,43 @@ func whiteboardBridgeFunctions(t *testing.T, js string, names ...string) string 
 	t.Helper()
 	js = strings.ReplaceAll(js, "\r\n", "\n")
 	var out strings.Builder
+	deps := map[string][]string{
+		"prepareSwap":       {"topicKey", "boardChoiceResets"},
+		"swap":              {"topicKey", "boardChoiceResets"},
+		"boardChoiceResets": {"boardCanonicalItem"},
+		"loadClosed":        {"closedSettled"},
+		"loadClosedTopic":   {"closedSettled", "topicKey", "decorateClosed"},
+		"boardJump":         {"cancelBoardJump"},
+	}
+	expanded := append([]string{}, names...)
+	seen := make(map[string]bool, len(names))
 	for _, name := range names {
-		if name == "boardJump" {
-			names = append(names, "cancelBoardJump")
-			break
+		seen[name] = true
+	}
+	var addDeps func(string)
+	addDeps = func(name string) {
+		for _, dep := range deps[name] {
+			if seen[dep] {
+				continue
+			}
+			seen[dep] = true
+			expanded = append(expanded, dep)
+			addDeps(dep)
 		}
 	}
 	for _, name := range names {
-		block := regexp.MustCompile(`\n  function ` + name + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)
+		addDeps(name)
+	}
+	for _, name := range expanded {
+		if name == "morphBoard" || name == "prepareSwap" || name == "loadClosed" || name == "loadClosedTopic" {
+			out.WriteString(boardMorphStateSource(t, js))
+			break
+		}
+	}
+	for _, name := range expanded {
+		block := regexp.MustCompile(`\n  function ` + regexp.QuoteMeta(name) + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)
 		if block == "" {
-			block = regexp.MustCompile(`(?s)\n  function ` + name + `\([^)]*\) \{\n.*?\n  \}\n`).FindString(js)
+			block = regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^)]*\) \{\n.*?\n  \}\n`).FindString(js)
 		}
 		if block == "" {
 			t.Fatalf("dashboard.js holds no %s", name)

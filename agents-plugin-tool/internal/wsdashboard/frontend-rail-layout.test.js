@@ -262,7 +262,7 @@ test('railRename hides .ebn, .ubn, and .cbn badges alongside .sbn', () => {
   let captured = null;
   const elems = { '.s1': {}, '.rid': { id: 'rid' }, '.drren': { getAttribute: () => '' }, '.drcopy': {}, '.drtail': {}, '.sbn': { id: 'sbn' }, '.ebn': { id: 'ebn' }, '.ubn': { id: 'ubn' }, '.cbn': { id: 'cbn' }, '.rbt': { id: 'rbt' }, '.ract': { id: 'ract' } };
   const row = { getAttribute: () => 's1', querySelector: sel => elems[sel] || null };
-  const c = { railEditing: () => false, $: () => ({ getAttribute: () => '64' }), labelStart: cfg => { captured = cfg; }, railRelease() {}, region() {}, rid: 's1' };
+  const c = { window: {}, railEditing: () => false, $: () => ({ getAttribute: () => '64' }), labelStart: cfg => { captured = cfg; }, railRelease() {}, region() {}, rid: 's1' };
   vm.createContext(c); vm.runInContext(fn('dashboard-rail.js', 'railRename'), c);
   c.railRename(row);
   assert.ok(captured);

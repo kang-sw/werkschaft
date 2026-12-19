@@ -300,6 +300,7 @@ for (const provider of ["openai", "openrouter", "local"]) {
       cb: {modelSelection: () => ({model: "test-model", provider: modelProvider})}
     };
     const sandbox = vm.createContext(state);
+    state.backend = () => state.inputs[0].value.trim().toLowerCase() || "werk";
     state.getFocusedTierProvider = () => state.focusedTierProvider;
     state.renderContent = () => vm.runInContext(sync, sandbox);
     vm.runInContext(select + "\n" + show + "\n(" + link + ")()", sandbox);

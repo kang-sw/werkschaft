@@ -21,7 +21,7 @@
 #
 # Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
 # `wsdashboard 0..2 3`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
-# `wsagent 0..3 4`, `wsdashboard 0..5 6`, and `rest 0..1 2`.
+# `wsagent 0..4 5`, `wsdashboard 0..5 6`, and `rest 0..2 3`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
 # `go test` (for example -list to preview without running tests). The lane
@@ -116,11 +116,19 @@ is_long_pkg() {
   return 1
 }
 
-# Balance the 2-way Windows rest split using measured heavies: wsauditstore
-# 206-354s, wswhiteboard 284-349s, wsremote 147-269s, wsindex ~200s, wsgit
-# ~100s, wsreview ~90s, wsholdergo ~75s, wslive ~60s. Split the heavy pairs
-# so each bucket carries comparable load; all other packages stay round-robin.
-# cmd/ws-mcp and internal/wsagent have dedicated test-level shard selectors.
+# Balance Windows `rest` shards using measured Windows package elapsed weights
+# (overlapping per-package durations, weights only and never a wall-clock
+# prediction): wsreview 281.8s, wsrationalecache 215.1s, wsindex 199.1s,
+# execjob 180.4s, wsremote 171.6s, wsrsrc 171.1s, wsholdergo 161.0s, wsgit
+# 147.5s, wsauditstore 119.1s, wsmeta 104.7s, wslock 92.1s, wsdoc 71.2s,
+# wsrationale 67.1s, wsremoterelay 65.7s, wslockhistory 58.6s, wsext 58.0s,
+# wsi18n 54.9s, wstracker 53.8s, holderhub 52.8s; wswhiteboard was unfinished
+# after ~5m (historical 284-349s) and is pinned as an unknown ~300-349s weight.
+# The 3-way map pins the 19 heaviest measured packages (>=52.8s) plus
+# wswhiteboard so worst-case weighted sums stay ~1087s per bucket across that
+# range; all other packages stay sorted round-robin. The legacy 2-way map is
+# retained for rest/2 and arbitrary counts. cmd/ws-mcp and internal/wsagent
+# have dedicated test-level shard selectors.
 # Returns 0 and prints the preferred bucket index if pinned; returns 1 otherwise.
 rest_pinned_bucket() {
   local pkg="$1"
@@ -131,6 +139,25 @@ rest_pinned_bucket() {
       ;;
     */internal/wswhiteboard|*/internal/wsremote|*/internal/wsreview|*/internal/wsholdergo)
       echo 1
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+rest_three_way_pinned_bucket() {
+  local pkg="$1"
+  case "$pkg" in
+    */internal/holderhub|*/internal/wsholdergo|*/internal/wsi18n|*/internal/wsmeta|*/internal/wsrationalecache|*/internal/wswhiteboard)
+      echo 0
+      return 0
+      ;;
+    */internal/wsdoc|*/internal/wsgit|*/internal/wslock|*/internal/wslockhistory|*/internal/wsrationale|*/internal/wsremote|*/internal/wsreview)
+      echo 1
+      return 0
+      ;;
+    */internal/execjob|*/internal/wsauditstore|*/internal/wsext|*/internal/wsindex|*/internal/wsremoterelay|*/internal/wsrsrc|*/internal/wstracker)
+      echo 2
       return 0
       ;;
   esac
@@ -152,7 +179,10 @@ select_pkg_list() {
 
   local rest_unpinned=()
   local picked=()
-  local pkg bucket
+  local pkg bucket pinned_bucket_fn=rest_pinned_bucket
+  if (( count == 3 )); then
+    pinned_bucket_fn=rest_three_way_pinned_bucket
+  fi
   while IFS= read -r pkg; do
     [[ -z "$pkg" ]] && continue
     if is_long_pkg "$pkg"; then
@@ -170,7 +200,7 @@ select_pkg_list() {
       picked+=("$pkg")
       continue
     fi
-    if bucket="$(rest_pinned_bucket "$pkg")"; then
+    if bucket="$("$pinned_bucket_fn" "$pkg")"; then
       if (( bucket % count == index )); then
         picked+=("$pkg")
       fi
@@ -994,14 +1024,17 @@ verify_shards() {
   fi
 
   # Resolve the same whole-selector union the runner uses to full module paths.
-  local whole_pkgs rest_whole rest0 rest1 linux_pkgs matrix_pkgs module_prefix
+  local whole_pkgs rest_whole rest0 rest1 rest2 legacy_rest0 legacy_rest1 linux_pkgs matrix_pkgs module_prefix
   # Normalize relative names without go list, which would hide duplicates.
   module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
   whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
   matrix_pkgs="$(printf '%s\n' "$whole_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
   rest_whole="$(select_pkg_list rest 0 1)"
-  rest0="$(select_pkg_list rest 0 2)"
-  rest1="$(select_pkg_list rest 1 2)"
+  rest0="$(select_pkg_list rest 0 3)"
+  rest1="$(select_pkg_list rest 1 3)"
+  rest2="$(select_pkg_list rest 2 3)"
+  legacy_rest0="$(select_pkg_list rest 0 2)"
+  legacy_rest1="$(select_pkg_list rest 1 2)"
   local partition expected label
   # Check Linux's separate whole selectors; dashboard test partitions follow below.
   linux_pkgs=""
@@ -1009,10 +1042,11 @@ verify_shards() {
     linux_pkgs+="$(select_whole_pkg_list "$label")"$'\n'
   done
   linux_pkgs="$(printf '%s' "$linux_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
-  for label in whole rest linux; do
+  for label in whole rest3 rest2 linux; do
     case "$label" in
       whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
-      rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
+      rest3) partition="$(printf '%s\n%s\n%s\n' "$rest0" "$rest1" "$rest2" | LC_ALL=C sort)"; expected="$rest_whole" ;;
+      rest2) partition="$(printf '%s\n%s\n' "$legacy_rest0" "$legacy_rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
       linux) partition="$linux_pkgs"; expected="$default_pkgs" ;;
     esac
     dupes="$(printf '%s\n' "$partition" | uniq -d)"
@@ -1025,7 +1059,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:6" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
+  for spec in "./internal/mcp:6" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:5"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -1046,12 +1080,13 @@ verify_shards() {
     fi
   done
 
-  local total_count default_count r0_count r1_count
+  local total_count default_count r0_count r1_count r2_count
   total_count="$(printf '%s\n' "$all_pkgs" | grep -c .)"
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/3+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
+  r2_count="$(printf '%s\n' "$rest2" | grep -c .)"
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); rest/3 and legacy rest/2 package partitions, mcp/6, wsdashboard/3+6, ws-mcp/2, and wsagent/5 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

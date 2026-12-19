@@ -229,19 +229,23 @@ func TestUsageCostIngestDeferredLookupFaultRetryAndReplay(t *testing.T) {
 	s, meta, clock := usageCostStoreFixture(t, wsmeta.Options{})
 	ctx := context.Background()
 	now, at := clock.Load(), clock.Load()-1000
+	rootX := normalizeUsageProjectRoot("/proj/x")
+	rootA := normalizeUsageProjectRoot("/proj/a")
+	workspaceX := normalizeUsageProjectRoot("/workspace/x")
+	workspaceA := normalizeUsageProjectRoot("/workspace/a")
 	s.resolveUsageWorkspace = func(root string) string {
 		switch root {
-		case "/proj/x":
-			return "/workspace/x"
-		case "/proj/a":
-			return "/workspace/a"
+		case rootX:
+			return workspaceX
+		case rootA:
+			return workspaceA
 		}
 		return ""
 	}
 	x := usageCostPiDelta("evt-x", "root", "message", at, 100, 20, 1.0, true)
-	x.Model, x.ProjectRoot = "gpt-5.4", "/proj/x"
+	x.Model, x.ProjectRoot = "gpt-5.4", rootX
 	a := usageCostPiDelta("evt-a", "root", "message", at, 0, 0, 0, true)
-	a.Model, a.ProjectRoot = "openrouter/cost-only", "/proj/a"
+	a.Model, a.ProjectRoot = "openrouter/cost-only", rootA
 	xWant := tokenMatrixTotals{
 		CostSources: usageCostSources{ProviderActual: usageCostSource{USD: 1, Tokens: 120, Events: 1}},
 		PricedUSD:   1, PricedTokens: 120,
@@ -315,7 +319,7 @@ func TestUsageCostIngestDeferredLookupFaultRetryAndReplay(t *testing.T) {
 	}
 	var costOnlyDaily bool
 	for _, row := range storedDaily {
-		if row.Model == "openrouter/cost-only" && row.ProjectRoot == "/proj/a" && row.Turns == 1 &&
+		if row.Model == "openrouter/cost-only" && row.ProjectRoot == rootA && row.Turns == 1 &&
 			row.InputTokens+row.OutputTokens+row.CacheReadTokens+row.CacheWriteTokens == 0 &&
 			row.Attribution.ProviderActual.Events == 1 && row.Attribution.ProviderActual.USD == 0 {
 			costOnlyDaily = true
@@ -333,7 +337,7 @@ func TestUsageCostIngestDeferredLookupFaultRetryAndReplay(t *testing.T) {
 			t.Fatalf("turn original timestamp lost: %+v", turn)
 		}
 	}
-	wantMappings := map[string]string{"/proj/x": "/workspace/x", "/proj/a": "/workspace/a"}
+	wantMappings := map[string]string{rootX: workspaceX, rootA: workspaceA}
 	ramMappings := s.UsageProjectWorkspaces()
 	if len(ramMappings) != 2 {
 		t.Fatalf("RAM workspace mappings = %+v", ramMappings)
