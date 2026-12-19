@@ -506,26 +506,13 @@
         }
       }
     },
-    "261219-bug-wb-sidecar-agy-quota-admission-and-recovery": {
-      "registered_at": "2026-12-19T07:13:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-19T07:43:50Z",
-        "impl": {
-          "branch": "impl/develop/tubby-pagan-manor"
-        }
-      }
-    },
     "261219-feat-pirpc-dynamic-thinking-map-and-effort-fallback": {
       "registered_at": "2026-12-19T06:25:26Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-19T06:53:53Z",
         "impl": {
           "branch": "impl/develop/spree-debug-omit"
