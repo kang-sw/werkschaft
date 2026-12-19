@@ -231,9 +231,9 @@ func TestIdleNudgeCompactMail(t *testing.T) {
 	}
 }
 
-func TestIdleCompactionNudgeAwakeOnceAndExternalRearm(t *testing.T) {
+func TestIdleCompactionNudgeAwakeOncePerWindow(t *testing.T) {
 	t.Parallel()
-	for _, external := range []string{"user", "mail"} {
+	for _, external := range []string{"user", "system", "mail"} {
 		t.Run(external, func(t *testing.T) {
 			f := newIdleNudgeRig(t)
 			f.end(100_000)
@@ -272,17 +272,38 @@ func TestIdleCompactionNudgeAwakeOnceAndExternalRearm(t *testing.T) {
 				f.c.maybeArmIdleCompactionNudge()
 			})
 			f.assertArmed(false)
-			if external == "user" {
+			rec := waitWindowRecord(t, f.h, f.id, "idle nudge fired marker persisted", func(rec Record) bool {
+				return rec.CompactionEpoch == 0 && rec.IdleNudgeFiredEpoch == 1
+			})
+			if rec.IdleNudgeFiredEpoch != 1 {
+				t.Fatalf("persisted epochs = %+v", rec)
+			}
+			switch external {
+			case "user":
 				f.h.send(f.id, "next real task")
-			} else {
+			case "system":
+				sendSteerEntry(t, f.h.dir, f.id, wsinbox.Entry{Parts: []string{"hourly whiteboard notice"}, SystemNotice: true}, time.Now())
+				f.h.runner.InboxChanged(f.id)
+				eventually(t, "system notice input", func() bool { return len(f.h.userInputs(f.holder)) >= 3 })
+			case "mail":
 				f.h.mail.deliver(f.h.record(f.id).WSKey, "peer report")
 			}
-			eventually(t, "new external turn", func() bool { return f.h.state(f.id).Status == StatusRunning })
+			if external != "system" {
+				eventually(t, "new external turn", func() bool { return f.h.state(f.id).Status == StatusRunning })
+			}
+			// A below-threshold dip clears only the transient latch; the
+			// persisted once-per-window marker keeps suppression.
+			f.c.do(func() {
+				f.c.handle(idleNudgeUsage(40_000))
+				if !f.c.idleNudge.latched {
+					t.Error("below-threshold dip cleared fired-window latch")
+				}
+			})
 			f.end(120_000)
-			f.assertArmed(true)
-			f.fire()
-			if got := len(f.h.userInputs(f.holder)); got != 4 {
-				t.Fatalf("new stretch inputs = %d, want 4", got)
+			f.assertArmed(false)
+			f.c.do(func() { f.c.idleCompactionNudgeTimedOut() })
+			if inputs := f.h.userInputs(f.holder); len(inputs) != 3 || windowSuggestions(inputs) != 1 {
+				t.Fatalf("external turn or dip redispatched idle nudge: %q", inputs)
 			}
 		})
 	}
@@ -420,9 +441,12 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 		NotifyCompactionConfigChanged()
 		f.c.do(func() {
 			f.c.ensureIdleCompactionNudgeConfig()
-			if f.c.idleNudge.latched {
-				t.Error("raised threshold did not reset latch")
+			if !f.c.idleNudge.latched {
+				t.Error("raised threshold cleared fired-window latch")
 			}
+		})
+		waitWindowRecord(t, f.h, f.id, "fired marker survives threshold raise", func(rec Record) bool {
+			return rec.IdleNudgeFiredEpoch == 1
 		})
 	})
 	t.Run("seconds upper bound and overflow fallback", func(t *testing.T) {
@@ -459,7 +483,7 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 	})
 }
 
-func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
+func TestIdleCompactionNudgeCompactEndOpensWindow(t *testing.T) {
 	t.Parallel()
 	for _, post := range []int64{110_000, 40_000} {
 		for _, external := range []string{"user", "mail"} {
@@ -476,19 +500,21 @@ func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
 				}
 				compactBoundary(f.h, f.id, f.holder)
 				f.c.do(func() {
-					if !f.c.idleNudge.latched || f.c.idleNudge.snapshotValid {
-						t.Error("CompactEnd reset latch or retained stale snapshot")
+					if f.c.idleNudge.latched || f.c.idleNudge.snapshotValid {
+						t.Error("CompactEnd kept latch or retained stale snapshot")
 					}
 					if !f.c.idleNudge.continuationTurn {
 						t.Error("compaction continuation not marked")
 					}
 				})
+				waitWindowRecord(t, f.h, f.id, "compact end epoch persisted", func(rec Record) bool {
+					return rec.CompactionEpoch == 1 && rec.IdleNudgeFiredEpoch == 1
+				})
 				f.end(post)
 				f.assertArmed(false) // An internal continuation cannot establish new idle eligibility.
 				f.c.do(func() {
-					want := post >= 100_000
-					if f.c.idleNudge.latched != want {
-						t.Errorf("post %d latch=%v, want %v", post, f.c.idleNudge.latched, want)
+					if f.c.idleNudge.latched {
+						t.Error("continuation relatched in fresh window")
 					}
 					f.c.maybeArmIdleCompactionNudge()
 					f.c.idleCompactionNudgeTimedOut()
@@ -509,6 +535,9 @@ func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
 				if got := len(f.h.userInputs(f.holder)); got != 6 {
 					t.Fatalf("external turn after compaction did not rearm: inputs=%d, want 6", got)
 				}
+				waitWindowRecord(t, f.h, f.id, "second window fired marker persisted", func(rec Record) bool {
+					return rec.CompactionEpoch == 1 && rec.IdleNudgeFiredEpoch == 2
+				})
 			})
 		}
 	}
@@ -652,7 +681,23 @@ func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
 				switch action {
 				case "reset":
 					f.c.idleNudge.latched, f.c.idleNudge.nudgeTurn, f.c.idleNudge.continuationTurn = true, true, true
+					// An unsequenced reset carries no source-assigned
+					// identity: it must not advance the epoch or clear
+					// idle state.
 					f.c.apply(wslive.Event{Kind: wslive.KindReset})
+					if f.c.rec.CompactionEpoch != 0 || f.c.rec.CompactionResetSeq != 0 {
+						t.Error("source-less reset advanced compaction epoch")
+					}
+					if !f.c.idleNudge.latched || !f.c.idleNudge.nudgeTurn || !f.c.idleNudge.continuationTurn || !f.c.idleNudge.snapshotValid || f.c.idleNudge.timerC == nil {
+						t.Error("source-less reset cleared idle nudge state")
+					}
+					// Supply the actual source-assigned sequence minted
+					// for this reset: the genuine boundary clears state
+					// and commits identity with the epoch.
+					if err := f.c.update(func(rec *Record) { rec.CompactionResetPendingSeq = 3 }); err != nil {
+						t.Error(err)
+					}
+					f.c.apply(wslive.Event{Kind: wslive.KindReset, ResetSeq: 3})
 					n := f.c.idleNudge
 					if n.snapshotValid || n.snapshotTokens != 0 || n.snapshotWindow != 0 || n.latched || n.nudgeTurn || n.continuationTurn || n.softAdvised || n.eligibleForIdle {
 						t.Error("reset retained idle nudge state")
@@ -670,6 +715,11 @@ func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
 					t.Error("lifecycle cleanup retained timer")
 				}
 			})
+			if action == "reset" {
+				waitWindowRecord(t, f.h, f.id, "genuine reset persisted", func(rec Record) bool {
+					return rec.CompactionEpoch == 1 && rec.CompactionResetSeq == 3 && rec.CompactionResetPendingSeq == 0
+				})
+			}
 		})
 	}
 }
@@ -946,8 +996,12 @@ func TestIdleNudgeGenuineSteerPromotion(t *testing.T) {
 						// Inspect before kick starts the deferred daemon notice.
 						f.c.onIdleCompactionTurnEnd(true, f.c.compactInternalTurn, false, false)
 						n := f.c.idleNudge
-						if n.lastTurnNonReportable == genuine || n.lastTurnInternal == genuine || n.latched == genuine || n.eligibleForIdle != genuine {
-							failf("turn-end classification genuine=%v: %+v", genuine, n)
+						// The fired window stays latched (and its persisted
+						// marker set) regardless of genuine-steer promotion;
+						// only classification and idle eligibility follow the
+						// promoted turn.
+						if n.lastTurnNonReportable == genuine || n.lastTurnInternal == genuine || !n.latched || f.c.rec.IdleNudgeFiredEpoch != 1 || n.eligibleForIdle != genuine {
+							failf("turn-end classification genuine=%v fired=%d: %+v", genuine, f.c.rec.IdleNudgeFiredEpoch, n)
 						}
 					})
 				}

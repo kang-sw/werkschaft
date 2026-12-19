@@ -437,6 +437,15 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 			t.Fatalf("clear cold restart spec = %+v, want AccountConfigDir=%q", starts[1], slotBDir)
 		}
 		waitSlotRecord(t, runner, id, "slot-b", "record after /clear")
+		// The real /clear source minted seq 1 at cold restart and the live
+		// KindReset delivery committed it with the epoch advance.
+		waitWSCompact(t, "/clear reset identity committed", func() bool {
+			rec := runner.conv(id).record()
+			return rec.CompactionResetSeq == 1 && rec.CompactionResetPendingSeq == 0 && rec.CompactionEpoch == 1
+		})
+		if rec := runner.conv(id).record(); rec.CompactionResetSeq != 1 || rec.CompactionResetPendingSeq != 0 || rec.CompactionEpoch != 1 {
+			t.Fatalf("record after /clear reset = epoch=%d resetSeq=%d resetPending=%d, want 1/1/0", rec.CompactionEpoch, rec.CompactionResetSeq, rec.CompactionResetPendingSeq)
+		}
 	})
 
 	t.Run("mid_turn_native_autocompact_defers_until_turn_end", func(t *testing.T) {
