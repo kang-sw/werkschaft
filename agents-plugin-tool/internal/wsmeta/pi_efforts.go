@@ -142,9 +142,9 @@ func (s *Store) LoadPiEfforts(ctx context.Context, since time.Time, maxRows, max
 	}
 	bound := int64(maxBytes)
 	budget := int64(maxBytes)
-	var totalRaw, totalRetained int64
 	err := s.read(ctx, func(q querier) error {
 		out = nil
+		var totalRaw, totalRetained int64
 		rows, err := q.QueryContext(driverCtx(ctx), `SELECT
 			CASE WHEN length(CAST(provider AS BLOB)) <= ? THEN CAST(provider AS TEXT) END,
 			CASE WHEN length(CAST(endpoint AS BLOB)) <= ? THEN CAST(endpoint AS TEXT) END,
