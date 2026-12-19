@@ -23,6 +23,9 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.degenerationProcessExit() {
 		return
 	}
+	// A dead process owns no retry: veto and drop any in-flight effort
+	// attempt, then let the normal exit settlement below run.
+	c.resetPiEffortForNewTurn()
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {

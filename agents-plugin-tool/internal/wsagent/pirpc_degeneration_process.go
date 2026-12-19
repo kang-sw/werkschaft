@@ -109,6 +109,21 @@ func (p *pirpcProcess) invalidatePrompt() uint64 {
 	return revision
 }
 
+// claimPromptRevision atomically advances the prompt revision only when
+// it is still expected, clearing the receipt for the claimed re-send.
+// A mismatch means newer input (or an invalidation) landed first, so the
+// caller must not dispatch its retry prompt.
+func (p *pirpcProcess) claimPromptRevision(expected uint64) (uint64, bool) {
+	p.promptMu.Lock()
+	defer p.promptMu.Unlock()
+	if p.promptCapture.revision != expected {
+		return 0, false
+	}
+	revision := expected + 1
+	p.promptCapture = piPromptCapture{revision: revision}
+	return revision, true
+}
+
 // Recheck the private binding at the stream's write-lock boundary. A retry
 // queued behind another RPC must not reach the SDK after router revocation.
 type piPromptAdmissionContext struct {

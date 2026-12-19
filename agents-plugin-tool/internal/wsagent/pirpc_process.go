@@ -473,6 +473,31 @@ func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) 
 	return nil
 }
 
+// sendPromptClaimed re-sends an already-normalized prompt for one effort
+// fallback attempt: it claims expectedRevision atomically (a conditional
+// invalidatePrompt) instead of advancing the revision unconditionally,
+// skips pre-prompt normalization, and re-checks owns plus the claimed
+// revision at the stream write lock via the admission context.
+func (p *pirpcProcess) sendPromptClaimed(ctx context.Context, text string, expectedRevision uint64, owns func() bool) error {
+	revision, ok := p.claimPromptRevision(expectedRevision)
+	if !ok {
+		return errPiPromptRevisionStale
+	}
+	if owns != nil {
+		actx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ctx = piPromptAdmissionContext{Context: actx, cancel: cancel, owns: func() bool {
+			return p.promptSnapshot().revision == revision && owns()
+		}}
+	}
+	raw, err := p.callContext(ctx, "prompt", map[string]any{"type": "prompt", "message": text})
+	if err != nil {
+		return err
+	}
+	p.capturePromptResponse(revision, text, raw)
+	return nil
+}
+
 // Reset clears the conversation in-stream with Pi's `new_session` RPC so an
 // ephemeral pool slot can serve the next call warm. Under --no-session Pi keeps
 // the fresh session in memory, so no session file is written. Any failure (a

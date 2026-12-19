@@ -1,0 +1,380 @@
+package wsagent
+
+import (
+	"context"
+	"sync/atomic"
+)
+
+// Transparent pi-rpc effort-fallback retry, owned by the conv actor.
+//
+// When a live pi turn ends with classified unsupported-effort evidence
+// (Event.piEffortFailure, no emitted side effects), the runner intercepts
+// the TurnEnd before endTurn/account-slot recovery can publish the failure
+// or admit queued input onto the rejected level. It then runs, off the
+// actor loop but gen-gated back onto it at every stage:
+//
+//	Restore (pre-prompt checkpoint) -> learn -> setLiveEffort -> re-send
+//
+// keeping the caller's saved effort intent untouched (setLiveEffort never
+// writes it) and the fallback budget private to this state. Every stage
+// re-vetoes on cancellation, process replacement, closing/released
+// worktree, revoked silent ownership, prompt-revision change, or any side
+// effect (including a degeneration trip earlier in the same logical turn),
+// so a stale attempt can never re-send. Exhaustion or ineligibility
+// surfaces the original TurnError; distinct terminal errors (auth, rate,
+// ...) never produce piEffortFailure and keep their own routing.
+
+type piEffortPhase uint8
+
+const (
+	piEffortPhaseIdle piEffortPhase = iota // retry in flight, awaiting its outcome
+	piEffortPhaseRestore
+	piEffortPhaseEffort
+	piEffortPhaseSend
+)
+
+const (
+	piEffortResultRestore uint8 = iota + 1
+	piEffortResultEffort
+	piEffortResultSend
+)
+
+type piEffortResult struct {
+	gen  uint64
+	kind uint8
+	err  error
+}
+
+type convPiEffort struct {
+	backend         string
+	gen             uint64
+	phase           piEffortPhase
+	proc            *pirpcProcess
+	capture         piPromptCapture
+	currentRevision uint64
+	originalErr     string
+	turnMark        uint64
+	failure         *piEffortFailure
+	target          string
+	used            int
+	explicitUsed    bool
+	cancelled       bool
+	sawSideEffects  bool
+	// vetoed is read by the write-lock admission check off the actor; it
+	// is the one field async closures may touch (atomically).
+	vetoed         atomic.Bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	resultC        chan piEffortResult
+	pendingFailure *piEffortFailure
+	pendingSide    bool
+}
+
+// piEffortTeardownActive reports whether a fallback attempt is between the
+// intercepted TurnEnd and its re-send ack. Queued input stays unadmitted
+// for the whole span.
+func (c *conv) piEffortTeardownActive() bool {
+	return c.piEffort != nil && c.piEffort.phase != piEffortPhaseIdle
+}
+
+func (c *conv) piEffortResultChan() chan piEffortResult {
+	if st := c.piEffort; st != nil {
+		return st.resultC
+	}
+	return nil
+}
+
+// At most one result of each kind is outstanding per attempt. Buffered
+// results let retired callbacks finish after this logical turn lost its
+// consumer, so the goroutines never block on a gone actor.
+func (c *conv) piEffortAsync(st *convPiEffort, kind uint8, fn func() error) {
+	ch, gen := st.resultC, st.gen
+	go func() { ch <- piEffortResult{gen: gen, kind: kind, err: fn()} }()
+}
+
+// resetPiEffortForNewTurn drops any in-flight attempt: vetoed first so a
+// write queued behind the process lock fails its admission check, then the
+// stage contexts cancel, then the state goes. Runs at logical turn end and
+// loop/process exit — never at SDK agent_start.
+func (c *conv) resetPiEffortForNewTurn() {
+	st := c.piEffort
+	if st == nil {
+		return
+	}
+	st.vetoed.Store(true)
+	if st.cancel != nil {
+		st.cancel()
+	}
+	c.piEffort = nil
+}
+
+func (c *conv) piEffortInterceptBookkeeping() {
+	c.reply = ""
+	c.disarmModelWait()
+	c.stopCompactWatchdog()
+	c.compactMilestoneDeferred = false
+}
+
+// piEffortRetryAllowed re-checks every veto on the actor. It runs before
+// the Restore dispatch and again after each async stage lands.
+func (c *conv) piEffortRetryAllowed(st *convPiEffort) bool {
+	if c.rec.Backend != st.backend || c.closed || c.hidden || c.quitting || c.replaying ||
+		c.r.stopping.Load() || c.isForeign() || c.migrationHold.Load() || st.cancelled ||
+		c.interruptAsked || !c.turn || c.turnMark != st.turnMark || c.pendingSettlement != nil ||
+		c.boardRoute.Load() != nil || c.released() != "" || st.sawSideEffects {
+		return false
+	}
+	if c.proc != st.proc || st.proc == nil {
+		return false
+	}
+	if !st.capture.valid || st.capture.text == "" || !validPiCheckpoint(st.capture.checkpoint) {
+		return false
+	}
+	if st.proc.promptSnapshot().revision != st.currentRevision || st.proc.m.running() {
+		return false
+	}
+	// A degeneration trip earlier in this logical turn may already have
+	// replayed the prompt once; checkpoint restoration for effort must
+	// never replay again on top of it.
+	if d := c.degeneration; d != nil && (d.retryUsed || d.toolLatched || d.phase != degenerationPhaseIdle) {
+		return false
+	}
+	if s := c.silent; s != nil {
+		return c.proc == st.proc && c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID)
+	}
+	if len(c.steered) != 0 || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 || c.hasGenuineSteerOrMail() {
+		return false
+	}
+	if c.compacting || c.compactCommand || c.compactPending != nil || c.openCutCommand() ||
+		c.compactResume || c.compactCutResume || c.compactCut.issued != nil || c.compactCut.recovered != nil {
+		return false
+	}
+	return true
+}
+
+// beginPiEffortAttempt spends one budget unit and dispatches the Restore
+// stage. The caller has already gate-checked; the result handler gates
+// again before authorizing each following stage.
+func (c *conv) beginPiEffortAttempt(st *convPiEffort, failure *piEffortFailure) bool {
+	_, _, available := st.proc.effortSnapshot()
+	target, ok := piEffortRetryTarget(failure, available, st.used, st.explicitUsed)
+	if !ok {
+		return false
+	}
+	st.used++
+	if failure.supported != nil {
+		st.explicitUsed = true
+	}
+	st.failure, st.target = failure, target
+	st.phase = piEffortPhaseRestore
+	st.gen++
+	st.pendingFailure, st.pendingSide = nil, false
+	if st.cancel != nil {
+		st.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	st.ctx, st.cancel = ctx, cancel
+	checkpoint := clonePiCheckpoint(st.capture.checkpoint)
+	pi := st.proc
+	c.piEffortAsync(st, piEffortResultRestore, func() error { return pi.restoreDegeneration(ctx, checkpoint) })
+	return true
+}
+
+// settlePiEffortOriginal surfaces the first failure's TurnError through
+// the normal settlement for this conv shape (silent receipt / endTurn).
+func (c *conv) settlePiEffortOriginal(st *convPiEffort) {
+	if c.piEffort != st {
+		return
+	}
+	errText, mark := st.originalErr, st.turnMark
+	c.resetPiEffortForNewTurn()
+	if mark != c.turnMark {
+		// A newer logical turn owns the conv now; publishing the stale
+		// failure would end the wrong turn.
+		return
+	}
+	c.reply = ""
+	c.disarmModelWait()
+	c.stopCompactWatchdog()
+	c.compactMilestoneDeferred = false
+	if c.silent != nil {
+		c.settleRouterTurn(TurnResult{ID: c.id, Status: TurnFailed, Error: errText, mark: mark})
+		return
+	}
+	if c.turn {
+		c.endTurn(errText, false)
+	} else {
+		c.settleOrRetry(TurnFailed, errText, mark)
+	}
+}
+
+// interceptPiEffortFailure consumes a live TurnEnd carrying classified
+// effort evidence. True means the failure was suppressed: either a retry
+// attempt is now in flight, or the original error was settled here.
+// False leaves the event to the normal endTurn/account-recovery flow
+// with its own TurnError.
+func (c *conv) interceptPiEffortFailure(ev Event) bool {
+	failure := ev.piEffortFailure
+	if failure == nil || ev.Replay {
+		return false
+	}
+	if st := c.piEffort; st != nil {
+		switch st.phase {
+		case piEffortPhaseSend:
+			// The re-sent prompt settled before its send ack returned:
+			// stash this outcome for the ack handler (rapid settlement).
+			st.pendingFailure, st.pendingSide = failure, ev.piSideEffects
+			return true
+		case piEffortPhaseRestore, piEffortPhaseEffort:
+			// A turn ended before any re-send: this attempt is vetoed
+			// and the newer end owns settlement.
+			c.resetPiEffortForNewTurn()
+			return false
+		}
+		if st.turnMark != c.turnMark {
+			// Stale evidence from a finished logical turn: never reuse.
+			c.resetPiEffortForNewTurn()
+		} else {
+			if ev.piSideEffects || st.sawSideEffects {
+				// The retry attempt emitted output before failing; the
+				// normal endTurn settles this attempt as-is.
+				c.resetPiEffortForNewTurn()
+				return false
+			}
+			if !c.piEffortRetryAllowed(st) {
+				c.resetPiEffortForNewTurn()
+				return false
+			}
+			if c.beginPiEffortAttempt(st, failure) {
+				c.piEffortInterceptBookkeeping()
+				return true
+			}
+			// Budget exhausted: surface the original error, not this
+			// attempt's.
+			c.settlePiEffortOriginal(st)
+			return true
+		}
+	}
+	pi, ok := c.proc.(*pirpcProcess)
+	if !ok || pi == nil {
+		return false
+	}
+	capture := pi.promptSnapshot()
+	st := &convPiEffort{
+		backend:         c.rec.Backend,
+		phase:           piEffortPhaseIdle,
+		proc:            pi,
+		capture:         capture,
+		currentRevision: capture.revision,
+		originalErr:     ev.TurnError,
+		turnMark:        c.turnMark,
+		resultC:         make(chan piEffortResult, 8),
+	}
+	if ev.piSideEffects || !c.piEffortRetryAllowed(st) {
+		return false
+	}
+	if !c.beginPiEffortAttempt(st, failure) {
+		return false
+	}
+	c.piEffort = st
+	c.piEffortInterceptBookkeeping()
+	return true
+}
+
+func (c *conv) piEffortResult(res piEffortResult) {
+	st := c.piEffort
+	if st == nil || res.gen != st.gen {
+		return
+	}
+	switch res.kind {
+	case piEffortResultRestore:
+		if st.phase != piEffortPhaseRestore {
+			return
+		}
+		// An interrupt can be queued alongside this result; drain it
+		// before authorizing the effort change.
+		if c.silent == nil {
+			c.checkInterrupt()
+			c.refreshHeld()
+		}
+		if res.err != nil || !c.piEffortRetryAllowed(st) {
+			c.settlePiEffortOriginal(st)
+			return
+		}
+		if efforts := st.proc.backend.efforts; efforts != nil {
+			efforts.learn(st.failure.key, st.failure.level, st.failure.supported)
+		}
+		st.phase = piEffortPhaseEffort
+		st.gen++
+		ctx, target, pi := st.ctx, st.target, st.proc
+		c.piEffortAsync(st, piEffortResultEffort, func() error { return pi.setLiveEffort(ctx, target) })
+	case piEffortResultEffort:
+		if st.phase != piEffortPhaseEffort {
+			return
+		}
+		if c.silent == nil {
+			c.checkInterrupt()
+			c.refreshHeld()
+		}
+		// setLiveEffort adopts the SDK's clamped level as live; a
+		// clamped result that differs from the chosen target fails
+		// closed rather than re-sending at an unchosen level.
+		_, live, _ := st.proc.effortSnapshot()
+		if res.err != nil || live != st.target || !c.piEffortRetryAllowed(st) {
+			c.settlePiEffortOriginal(st)
+			return
+		}
+		st.phase = piEffortPhaseSend
+		st.gen++
+		if st.cancel != nil {
+			st.cancel()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		st.ctx, st.cancel = ctx, cancel
+		pi, text, expected := st.proc, st.capture.text, st.currentRevision
+		var owns func() bool
+		if s := c.silent; s != nil {
+			key, leadID := c.rec.WSKey, s.leadID
+			owns = func() bool {
+				return !st.vetoed.Load() && c.r.routerExploreOwns(c.id, key, leadID)
+			}
+		} else {
+			owns = func() bool { return !st.vetoed.Load() }
+		}
+		c.piEffortAsync(st, piEffortResultSend, func() (err error) {
+			if checkout := c.admitInput(func() {
+				err = pi.sendPromptClaimed(ctx, text, expected, owns)
+			}); checkout != "" {
+				return &inputReleasedError{checkout: checkout}
+			}
+			return err
+		})
+	case piEffortResultSend:
+		if st.phase != piEffortPhaseSend {
+			return
+		}
+		if res.err == nil {
+			st.currentRevision = st.proc.promptSnapshot().revision
+		}
+		if pending := st.pendingFailure; pending != nil {
+			side := st.pendingSide
+			st.pendingFailure, st.pendingSide = nil, false
+			st.phase = piEffortPhaseIdle
+			if res.err == nil && !side && !st.sawSideEffects && c.piEffortRetryAllowed(st) &&
+				c.beginPiEffortAttempt(st, pending) {
+				c.piEffortInterceptBookkeeping()
+				return
+			}
+			c.settlePiEffortOriginal(st)
+			return
+		}
+		if res.err != nil {
+			c.settlePiEffortOriginal(st)
+			return
+		}
+		st.phase = piEffortPhaseIdle
+		if c.silent == nil && c.turn && !st.cancelled && !c.interruptAsked && c.turnMark == st.turnMark {
+			c.startModelWait(c.r.opts.Now())
+		}
+	}
+}

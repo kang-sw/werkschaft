@@ -275,6 +275,7 @@ func (c *conv) routerLoop() {
 		if d := c.degeneration; d != nil {
 			c.settleDegeneration(d)
 		}
+		c.resetPiEffortForNewTurn()
 		c.mu.Lock()
 		c.closed = true
 		c.rec.ClosedAt = c.r.now().UTC().Format(time.RFC3339)
@@ -315,6 +316,8 @@ func (c *conv) routerLoop() {
 			c.degenerationTimerFired()
 		case res := <-c.degenerationResultChan():
 			c.degenerationResult(res)
+		case res := <-c.piEffortResultChan():
+			c.piEffortResult(res)
 		case <-c.worktreeCloseC:
 			return
 		case <-c.r.quit:
@@ -374,6 +377,7 @@ func (c *conv) startRouterTurn() {
 
 func (c *conv) settleRouterTurn(res TurnResult) {
 	c.resetDegenerationForNewTurn()
+	c.resetPiEffortForNewTurn()
 	s := c.silent
 	if res.Status == TurnDone && !c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID) {
 		res.Status, res.Error, res.Message = TurnInterrupted, "router binding expired", ""
@@ -429,6 +433,18 @@ func (c *conv) routerEvent(ev Event) {
 			return
 		}
 	}
+	if st := c.piEffort; st != nil && ev.toolStarted {
+		st.sawSideEffects = true
+	}
+	if st := c.piEffort; st != nil && (st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort) {
+		if ev.TurnStart {
+			st.cancelled = true
+			st.vetoed.Store(true)
+		}
+		if ev.Live != nil || ev.Fatal != nil || ev.TurnStart {
+			return
+		}
+	}
 	if failed {
 		reason := "router worker failed or requested an unavailable capability"
 		if ev.Fatal != nil {
@@ -446,6 +462,11 @@ func (c *conv) routerEvent(ev Event) {
 	if ev.TurnEnd {
 		if ev.ModelFailure != "" {
 			ev.TurnError = ev.ModelFailure
+		}
+		// Effort fallback intercepts before the router receipt can
+		// publish this failure; exhaustion settles the original error.
+		if c.interceptPiEffortFailure(ev) {
+			return
 		}
 		status, reason := classifyTurnEnd(ev.TurnError, ev.TurnReason)
 		c.settleOrRetry(status, reason, c.turnMark)

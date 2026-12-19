@@ -93,6 +93,23 @@ func (c *conv) handle(ev Event) {
 			}
 		}
 	}
+	if st := c.piEffort; st != nil && !quiet {
+		if ev.toolStarted {
+			st.sawSideEffects = true
+		}
+		if st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort {
+			if ev.TurnStart {
+				st.cancelled = true
+				st.vetoed.Store(true)
+			}
+			// Nothing was re-sent yet, so streamed output or a fatal here
+			// belongs to a turn this attempt does not own. TurnEnd falls
+			// through to the interceptor, which vetoes the attempt.
+			if ev.Live != nil || ev.Fatal != nil || ev.ModelActivity != nil || ev.TurnStart {
+				return
+			}
+		}
+	}
 	if ev.Alert == nil && !ev.LineEnd && !ev.ReplayDone && ev.Fatal == nil && (ev.GenuineActivity || ev.ToolBoundary) {
 		c.clearLoginFailureOnActivity(quiet)
 	}
@@ -308,6 +325,13 @@ func (c *conv) handle(ev Event) {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
 			ev.TurnReason = "error"
 		}
+		// Effort fallback intercepts before endTurn/account recovery can
+		// publish this failure or admit queued input onto the rejected
+		// level. Distinct terminal errors carry no piEffortFailure and
+		// keep their own routing below.
+		if !quiet && !c.replaying && c.interceptPiEffortFailure(ev) {
+			return
+		}
 		// Recover before endTurn can publish a worker failure or drain queued
 		// input onto the rejected process. A Path 2a started by endTurn below
 		// belongs to the next turn and keeps its verification armed.
@@ -342,6 +366,7 @@ func (c *conv) handle(ev Event) {
 		// Clear the completed retry before endTurn can admit its successor.
 		// A pending send acknowledgement belongs only to the old channel.
 		c.resetDegenerationForNewTurn()
+		c.resetPiEffortForNewTurn()
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
 		c.endTurn(ev.TurnError, quiet)
