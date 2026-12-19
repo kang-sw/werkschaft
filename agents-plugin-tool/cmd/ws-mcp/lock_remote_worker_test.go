@@ -164,6 +164,8 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 		mode += "-timeout"
 	}
 	p := &remoteWorkerProcess{cmd: exec.Command(self, mode, "--nonce", nonce.String(), "--lock-root", root, "--profile-file", profile), done: make(chan struct{})}
+	ctx, cancel := wstestutil.WaitContext(t)
+	p.ctx = ctx
 	// Own the pipes rather than StdoutPipe: Cmd.Wait must not close the reader
 	// before Conn consumes the final exit frame.
 	outR, outW, err := os.Pipe()
@@ -193,8 +195,6 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 	// own *os.File, so Wait never closes outR and Conn still consumes any
 	// buffered frames until EOF.
 	go func() { p.err = p.cmd.Wait(); close(p.done) }()
-	ctx, cancel := wstestutil.WaitContext(t)
-	p.ctx = ctx
 	budget := 60 * time.Second
 	if timeout {
 		budget = 2 * time.Second

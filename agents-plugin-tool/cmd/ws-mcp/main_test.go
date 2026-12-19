@@ -107,8 +107,7 @@ func runTestMain(m *testing.M) int {
 	// any direct child it reaps afterwards was leaked by a test fixture
 	// that never waited its own child.
 	waitRemotePruneWorkers()
-	leaked, auditErr := auditDirectChildZombies()
-	return zombieAuditExitCode(code, leaked, auditErr, os.Stderr)
+	return auditDirectChildZombies(code)
 }
 
 // zombieAuditExitCode reports the post-suite direct-child zombie audit and

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,12 +17,11 @@ import (
 // Wait4 racing live test children.
 type directChildWait4Func func(pid int, wstatus *syscall.WaitStatus, options int, rusage *syscall.Rusage) (int, error)
 
-// auditDirectChildZombies reaps any direct children that exited without an
-// owner calling cmd.Wait, returning every leaked PID. It must only run after
-// all expected waiters have been joined (see runTestMain), never concurrently
-// with a legitimate cmd.Wait that could lose its child to this drain.
-func auditDirectChildZombies() ([]int, error) {
-	return drainLeakedDirectChildren(syscall.Wait4)
+// auditDirectChildZombies fails the suite for any unreaped direct children.
+// Join expected waiters first so Wait4 cannot steal their exit status.
+func auditDirectChildZombies(code int) int {
+	leaked, err := drainLeakedDirectChildren(syscall.Wait4)
+	return zombieAuditExitCode(code, leaked, err, os.Stderr)
 }
 
 // drainLeakedDirectChildren loops Wait4(-1, WNOHANG) until no exited child
