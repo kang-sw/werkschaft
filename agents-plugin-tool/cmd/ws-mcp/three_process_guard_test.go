@@ -371,6 +371,50 @@ func threeProcessDirectInput(goos, id, line string) []byte {
 	return []byte(line + "\n")
 }
 
+// threeProcessExpectedHolderPath returns the exact executable path a
+// dashboard-managed Core/PTY holder runs from. On Windows,
+// wsdashboard.PrepareHolderLaunch publishes and launches the canonical
+// <stateDir>/bin/ws-mcp-dashboard.exe staged image (stagedBinDir "bin",
+// canonicalDaemonName "ws-mcp-dashboard.exe"); POSIX launches the original
+// source executable directly.
+func threeProcessExpectedHolderPath(goos, stateDir, sourceExe string) string {
+	if goos == "windows" {
+		return filepath.Join(stateDir, "bin", "ws-mcp-dashboard.exe")
+	}
+	return sourceExe
+}
+
+func TestThreeProcessExpectedHolderPath(t *testing.T) {
+	stateDir := filepath.Join("state", "root")
+	sourceExe := filepath.Join("source", "ws-mcp.exe")
+	wantWindows := filepath.Join(stateDir, "bin", "ws-mcp-dashboard.exe")
+	if got := threeProcessExpectedHolderPath("windows", stateDir, sourceExe); got != wantWindows {
+		t.Fatalf("windows holder path=%q want %q", got, wantWindows)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		if got := threeProcessExpectedHolderPath(goos, stateDir, sourceExe); got != sourceExe {
+			t.Fatalf("%s holder path=%q want source %q", goos, got, sourceExe)
+		}
+	}
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(base, "bin", "ws-mcp-dashboard.exe")
+	unrelated := filepath.Join(base, "bin", "ws-mcp-unrelated.exe")
+	for _, path := range []string{staged, unrelated} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if threeProcessSameImage(staged, unrelated) {
+		t.Fatalf("unrelated executable path %q matched staged path %q", unrelated, staged)
+	}
+	if threeProcessImageMatches(os.Getpid(), unrelated) {
+		t.Fatalf("unrelated executable path %q matched current process", unrelated)
+	}
+}
+
 func TestThreeProcessDirectInputTerminator(t *testing.T) {
 	for _, tc := range []struct {
 		name, goos, id, line, want string
@@ -1433,7 +1477,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 	auditBefore := threeProcessAudit(t, threeProcessAuditOptions{
 		StateDir: s.dir, CacheDir: s.cache, DaemonPID: os.Getpid(),
 		ExpectedHostPIDs: expectedHostPIDs, DirectPayloads: directPayloads,
-		ExePath: s.exe, WsMCPPath: s.identity.Path, RequireLive: true,
+		ExePath: s.exe, WsMCPPath: threeProcessExpectedHolderPath(runtime.GOOS, s.dir, s.identity.Path), RequireLive: true,
 	})
 	threeProcessFailAudit(t, auditBefore)
 	if len(auditBefore.Residents) != 3 {
@@ -1582,7 +1626,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 	auditAfter := threeProcessAudit(t, threeProcessAuditOptions{
 		StateDir: s.dir, CacheDir: s.cache, DaemonPID: os.Getpid(),
 		ExpectedHostPIDs: expectedHostPIDs, DirectPayloads: directPayloads2,
-		ExePath: s.exe, WsMCPPath: s.identity.Path, RequireLive: true,
+		ExePath: s.exe, WsMCPPath: threeProcessExpectedHolderPath(runtime.GOOS, s.dir, s.identity.Path), RequireLive: true,
 	})
 	threeProcessFailAudit(t, auditAfter)
 	if len(auditAfter.Residents) != 3 {
