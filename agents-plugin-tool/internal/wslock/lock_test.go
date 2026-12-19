@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -186,25 +187,136 @@ type supervisor struct {
 	output *bufio.Reader
 }
 
+// waitOwnedDomain joins the single cmd.Wait owner for a supervisor started
+// through StartDomain/StartDomainWithOptions. On Unix the domain owns the
+// waiter (see domain.go): join it through waitSupervisor and never call
+// cmd.Wait (a second Wait fails with ECHILD). On Windows the caller retains
+// cmd.Wait ownership and must call it exactly once, so the join is cmd.Wait.
+// Ordinary children started with cmd.Start keep their caller-owned Wait and
+// must not use this helper.
+func waitOwnedDomain(d Domain, cmd *exec.Cmd) error {
+	if runtime.GOOS != "windows" {
+		if w, ok := d.(interface{ waitSupervisor() error }); ok {
+			return w.waitSupervisor()
+		}
+	}
+	return cmd.Wait()
+}
+
+// wait joins the single cmd.Wait owner for this supervisor fixture. Safe to
+// call more than once on Unix (the join is idempotent); on Windows callers
+// that already waited must not wait again except through a cleanup that
+// discards the error, matching the pre-existing cleanup behavior.
+func (s *supervisor) wait() error { return waitOwnedDomain(s.domain, s.cmd) }
+
+// ownedDomainPipes carries the parent ends of a supervisor's stdio pipes.
+// On Unix the ends are caller-owned os.Pipe files: the domain waiter may
+// call cmd.Wait concurrently with the test, and Wait closes exec-owned
+// StdoutPipe/StdinPipe endpoints, racing reads/writes. On Windows the
+// caller owns cmd.Wait, so exec-owned pipes keep their existing behavior.
+type ownedDomainPipes struct {
+	input  io.WriteCloser
+	output io.ReadCloser
+	// closeChildCopies closes the parent's copies of the child ends after a
+	// successful start, so EOF follows child exit. No-op for exec pipes.
+	closeChildCopies func()
+}
+
+// attachOwnedDomainPipes routes cmd.Stdout (and cmd.Stdin when wantStdin)
+// through pipes per ownedDomainPipes. Call closeChildCopies after a
+// successful StartDomain, and close input/output after the waiter joins.
+func attachOwnedDomainPipes(cmd *exec.Cmd, wantStdin bool) (*ownedDomainPipes, error) {
+	p := &ownedDomainPipes{}
+	if runtime.GOOS != "windows" {
+		var childEnds []*os.File
+		fail := func(err error) (*ownedDomainPipes, error) {
+			for _, f := range childEnds {
+				_ = f.Close()
+			}
+			if p.input != nil {
+				_ = p.input.Close()
+			}
+			if p.output != nil {
+				_ = p.output.Close()
+			}
+			return nil, err
+		}
+		if wantStdin {
+			readEnd, writeEnd, err := os.Pipe()
+			if err != nil {
+				return fail(err)
+			}
+			cmd.Stdin = readEnd
+			p.input = writeEnd
+			childEnds = append(childEnds, readEnd)
+		}
+		readEnd, writeEnd, err := os.Pipe()
+		if err != nil {
+			return fail(err)
+		}
+		cmd.Stdout = writeEnd
+		p.output = readEnd
+		childEnds = append(childEnds, writeEnd)
+		p.closeChildCopies = func() {
+			for _, f := range childEnds {
+				_ = f.Close()
+			}
+			childEnds = nil
+		}
+		return p, nil
+	}
+	p.closeChildCopies = func() {}
+	if wantStdin {
+		input, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		p.input = input
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		if p.input != nil {
+			_ = p.input.Close()
+		}
+		return nil, err
+	}
+	p.output = output
+	return p, nil
+}
+
+func (p *ownedDomainPipes) closeAfterFailedStart() {
+	p.closeChildCopies()
+	if p.input != nil {
+		_ = p.input.Close()
+	}
+	if p.output != nil {
+		_ = p.output.Close()
+	}
+}
+
 func startSupervisor(t *testing.T) *supervisor {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessFixture$")
 	cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=supervisor")
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := cmd.StdoutPipe()
+	pipes, err := attachOwnedDomainPipes(cmd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
 	d, err := startDomain(cmd, uuid.NewString())
 	if err != nil {
+		pipes.closeAfterFailedStart()
 		t.Fatal(err)
 	}
-	s := &supervisor{d, cmd, input, bufio.NewReader(output)}
-	t.Cleanup(func() { _ = d.Fence(testContext(t)); _ = input.Close(); _ = cmd.Wait(); _ = d.Close() })
+	pipes.closeChildCopies()
+	s := &supervisor{domain: d, cmd: cmd, input: pipes.input, output: bufio.NewReader(pipes.output)}
+	t.Cleanup(func() {
+		_ = d.Fence(testContext(t))
+		_ = pipes.input.Close()
+		_ = waitOwnedDomain(d, cmd)
+		_ = pipes.output.Close()
+		_ = d.Close()
+	})
 	if line := s.line(t); line != "READY" {
 		t.Fatal(line)
 	}
@@ -298,7 +410,7 @@ func TestProcessFixture(t *testing.T) {
 			t.Fatal("missing release")
 		}
 		s.send(t, "RELEASE")
-		if err := s.cmd.Wait(); err != nil {
+		if err := s.wait(); err != nil {
 			t.Fatal(err)
 		}
 		// Reap descendants and await job accounting rundown before dropping
@@ -428,7 +540,7 @@ func TestAliveSuspectedHolderRequiresManualFence(t *testing.T) {
 	if err := observer.Fence(testContext(t), a.entry.id); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.cmd.Wait()
+	_ = s.wait()
 	if err := a.Release(); err != nil {
 		t.Fatal(err)
 	}

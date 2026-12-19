@@ -103,7 +103,7 @@ func TestReapIfDeadLoadsRealUnseenPeer(t *testing.T) {
 	if err = s.domain.Fence(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.cmd.Wait()
+	_ = s.wait()
 	// A fresh observer must load the identity from disk, rather than relying on
 	// the live observer's cache, before it can authorize dead-peer cleanup.
 	fresh := testLock(t, holder.dir, Options{})
@@ -158,7 +158,7 @@ func TestReapIfDeadDiscardsMissingPeerHandle(t *testing.T) {
 		observer.peersMu.Unlock()
 
 		s.send(t, "EXIT")
-		_ = s.cmd.Wait()
+		_ = s.wait()
 		wstestutil.Wait(t, "supervisor domain empty", func() (bool, string) {
 			empty, err := s.domain.Empty()
 			return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)

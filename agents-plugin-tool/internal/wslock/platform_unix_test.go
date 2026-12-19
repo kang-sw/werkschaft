@@ -199,34 +199,38 @@ func TestUnixStartTimeMismatchFailsClosed(t *testing.T) {
 func TestUnixZombieSupervisorCountsAsDeadAndEmpty(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessFixture$")
 	cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=supervisor")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := cmd.StdoutPipe()
+	pipes, err := attachOwnedDomainPipes(cmd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
 	d, err := startDomain(cmd, uuid.NewString())
 	if err != nil {
+		pipes.closeAfterFailedStart()
 		t.Fatal(err)
 	}
-	reaped := false
+	pipes.closeChildCopies()
+	// The owned domain's waiter reaps the supervisor as soon as it exits, so
+	// this test cannot hold an unreaped zombie through the owned domain.
+	// The zombie/exited evidence therefore comes from an unowned peer domain
+	// (openDomain, no waiter): it must report Dead and Empty for the exited
+	// supervisor whether it observes the transient zombie or the already
+	// reaped pid. Cleanup joins the single waiter (idempotent on Unix).
 	t.Cleanup(func() {
 		_ = d.Fence(context.Background())
-		_ = in.Close()
-		if !reaped {
-			_ = cmd.Wait()
-		}
+		_ = pipes.input.Close()
+		_ = waitOwnedDomain(d, cmd)
+		_ = pipes.output.Close()
 		_ = d.Close()
 	})
 
-	line, err := bufio.NewReader(out).ReadString('\n')
+	line, err := bufio.NewReader(pipes.output).ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != "READY" {
 		t.Fatalf("supervisor READY failed: %q %v", line, err)
 	}
 
+	// Open the peer while the supervisor is live so its exit watch (kqueue
+	// on Darwin, pidfd on Linux) is registered before the kill.
 	peer, err := openDomain(d.Identity())
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +240,6 @@ func TestUnixZombieSupervisorCountsAsDeadAndEmpty(t *testing.T) {
 		t.Fatalf("peer Probe() = %v, want Alive", peer.Probe())
 	}
 
-	// Kill supervisor WITHOUT calling cmd.Wait() yet so it remains an unreaped zombie.
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -252,9 +255,10 @@ func TestUnixZombieSupervisorCountsAsDeadAndEmpty(t *testing.T) {
 		t.Fatalf("Fence on zombie supervisor failed: %v", err)
 	}
 
-	// Now reap and confirm openDomain on a gone PID also proves Dead and Empty.
-	_ = cmd.Wait()
-	reaped = true
+	// Join the domain waiter first; only now is the pid certainly reaped
+	// (not a zombie). A fresh unowned peer on the gone pid must also prove
+	// Dead and Empty.
+	_ = waitOwnedDomain(d, cmd)
 	afterReap, err := openDomain(d.Identity())
 	if err != nil {
 		t.Fatal(err)

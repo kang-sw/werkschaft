@@ -59,7 +59,9 @@ func TestGatePayloadFixture(t *testing.T) {
 func waitGatedCommand(t *testing.T, cmd *exec.Cmd, d Domain) error {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	// waitOwnedDomain joins the domain waiter on Unix (the caller must not
+	// cmd.Wait) and retains the caller's single cmd.Wait on Windows.
+	go func() { done <- waitOwnedDomain(d, cmd) }()
 	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
 	defer timer.Stop()
 	select {
@@ -80,7 +82,7 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestProcessFixture$")
 			cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=gate-supervisor", "WSLOCK_PAYLOAD_MARKER="+marker, "WSLOCK_PAYLOAD_EXIT=17", startChannelEnv+"=stale")
 			cmd.Stdin = strings.NewReader("untouched payload stdin\n")
-			stdout, err := cmd.StdoutPipe()
+			pipes, err := attachOwnedDomainPipes(cmd, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,20 +94,23 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 			t.Cleanup(func() { _ = gate.Abort() })
 			d, err := StartDomain(cmd, uuid.NewString())
 			if err != nil {
+				pipes.closeAfterFailedStart()
 				t.Fatal(err)
 			}
+			pipes.closeChildCopies()
 			waited := false
 			t.Cleanup(func() {
 				_ = d.Fence(testContext(t))
 				if !waited {
-					_ = cmd.Wait()
+					_ = waitOwnedDomain(d, cmd)
 				}
+				_ = pipes.output.Close()
 				_ = d.Close()
 			})
 			if err = gate.Started(); err != nil {
 				t.Fatal(err)
 			}
-			s := &supervisor{domain: d, cmd: cmd, output: bufio.NewReader(stdout)}
+			s := &supervisor{domain: d, cmd: cmd, output: bufio.NewReader(pipes.output)}
 			if line := s.line(t); line != "GATE_READY" {
 				t.Fatal(line)
 			}

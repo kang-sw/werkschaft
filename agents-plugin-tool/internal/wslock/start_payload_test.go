@@ -48,7 +48,7 @@ func TestWave2aStartGateEnvironmentAndAbort(t *testing.T) {
 			cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=gate-supervisor", "WSLOCK_PAYLOAD_MARKER="+marker,
 				"WS_LOCK_SLOT=stale", "WSLOCK_EXPECTED_SLOT=2")
 			cmd.Stdin = strings.NewReader("input preserved\n")
-			out, err := cmd.StdoutPipe()
+			pipes, err := attachOwnedDomainPipes(cmd, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,20 +60,23 @@ func TestWave2aStartGateEnvironmentAndAbort(t *testing.T) {
 			defer gate.Abort()
 			d, err := StartDomain(cmd, uuid.NewString())
 			if err != nil {
+				pipes.closeAfterFailedStart()
 				t.Fatal(err)
 			}
+			pipes.closeChildCopies()
 			waited := false
 			t.Cleanup(func() {
 				_ = d.Fence(context.Background())
 				if !waited {
-					_ = cmd.Wait()
+					_ = waitOwnedDomain(d, cmd)
 				}
+				_ = pipes.output.Close()
 				_ = d.Close()
 			})
 			if err = gate.Started(); err != nil {
 				t.Fatal(err)
 			}
-			s := &supervisor{domain: d, cmd: cmd, output: bufio.NewReader(out)}
+			s := &supervisor{domain: d, cmd: cmd, output: bufio.NewReader(pipes.output)}
 			if got := s.line(t); got != "GATE_READY" {
 				t.Fatal(got)
 			}
