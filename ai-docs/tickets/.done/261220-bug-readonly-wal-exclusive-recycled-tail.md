@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 1d8b6be597a2d79b
 sage-review-design-reviewed: 1d8b6be597a2d79b
+completed: 2026-12-20
 ---
 
 # Fix 0.56 Read-Only WAL Preflight False Refusal on Recycled EXCLUSIVE Metadata WALs
@@ -134,3 +135,16 @@ Implement the caller-scoped recycled-tail witness in `internal/wssqlite` and wir
 - Run `go test -race` across `./internal/wssqlite/...`, `./internal/wsmeta/...`, `./internal/execjob/...`, and `./internal/wsdashboard/...` (via `ws/exec.locked` per repo policy).
 - Confirm zero changes to `wsmeta/store.go` writer semantics or `execjob/hosted_preflight.go` paired-SHM enforcement.
 - After landing on `develop` and review clearance, re-stage `0.56.0-dev` on Home Mac and complete the forward-only `0.55.13-dev -> 0.56.0-dev` cutover cleanly.
+
+### Result (5335343394) - 2026-12-20
+
+Only `wsmeta/holder_preflight_sql.go:216-218` opts into recycled EXCLUSIVE tails through `SnapshotOptions.ExclusiveWALRetainedBytes`. The reader uses the last accepted age and salt2 to validate each remaining header in constant extra space. It reads one extra page to reject salt-only damage on the first mismatched full frame. A partial frame requires the exact configured length and a complete older-generation header. The overlay ends at the last current commit. Without SHM, coordinated corruption of multiple fields could mimic this layout.
+
+T0 within the existing 0.56 boundary. The 0.55.13-dev writer at `wsmeta/store.go:53-54,162-168,1098-1110` is unchanged. The 0.56 reader at `wssqlite/readonly_wal.go:83,321,464-680` leaves the same bytes available on reopen. The strict call at `execjob/hosted_preflight.go:73` and both dashboard cutover gates are unchanged.
+
+- Live PASSIVE tests verified skipped generations, both 16 MiB layouts including 4,072 current frames and only a 544-byte old fragment, committed size, unchanged files, and visible current cursor, delta and durable open turn. Corruption, partial-header, SHM and sidecar changes failed closed.
+- Darwin arm64 Go 1.26.2 `go test -race -count=1` passed in wssqlite (59), wsmeta (407), execjob (1,068), and wsdashboard (8,470 with `-timeout 40m`). Counts include subtests. Zero warnings. Five execjob skips covered unavailable commands and a shell-only pipeline. The 29 dashboard skips required newer Python, fixture inputs or opt-in runs. None covered the ticket regressions. The dashboard ran against the final production code at `cf64096745`. Only wssqlite and wsmeta tests changed afterwards.
+- `go vet ./internal/wssqlite ./internal/wsmeta`, both test wait and Windows parity guards, formatting and diff checks passed.
+- Full independent review of `ec7f63451cbe7d1b531363c384fd65fcaf0c9d24..533534339498c6789b74a3ee027f57cd56f27aeb` returned four clean read-only receipts covering correctness, fit, tests and performance.
+
+Home Mac re-staging and the live forward-only cutover remain post-merge operations for the lead. No live daemon or multiplexer settings changed.
