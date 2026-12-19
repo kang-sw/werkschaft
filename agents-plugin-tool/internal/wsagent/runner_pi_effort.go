@@ -311,13 +311,15 @@ func (c *conv) piEffortFenceSDKTurnEnded() {
 // process is retired first (stopProcess settles through processEnded,
 // exactly as the synchronous interrupt failure path does) and no
 // successor is admitted onto it; the abort already finished, so it
-// cannot land on a successor either. Any other outcome surfaces the
+// cannot land on a successor either. The same retirement applies when
+// no SDK TurnEnd was observed: buffered start/end events could still
+// reach a successor on this process. Any other outcome surfaces the
 // original TurnError through the normal settlement.
 func (c *conv) settlePiEffortCancelledSend(st *convPiEffort) {
 	if c.piEffort != st {
 		return
 	}
-	if st.abortErr != nil && st.proc != nil && c.proc == st.proc {
+	if (st.abortErr != nil || !st.sdkTurnEndSeen) && st.proc != nil && c.proc == st.proc {
 		c.resetPiEffortForNewTurn()
 		c.stopProcess("")
 		return

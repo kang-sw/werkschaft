@@ -779,6 +779,30 @@ func TestPiRPCEffortRunnerCancelSendLateStartAfterCancel(t *testing.T) {
 	}
 }
 
+// assertPiEffortRetiredFenceSettled pins the shared post-retirement
+// settlement: the exact process is gone, the fence is dropped, the
+// logical turn settles without success, and nothing re-sends.
+func assertPiEffortRetiredFenceSettled(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	f.waitCancelSnapshot("retired process", func(s piEffortCancelSnapshot) bool {
+		return s.procNil
+	})
+	wstestutil.Wait(t, "retired-process turn settles", func() (bool, string) {
+		r := f.record(f.id)
+		return r.LastTurn != nil && !r.TurnOpen, fmt.Sprintf("last=%+v", r.LastTurn)
+	})
+	f.quiesce(f.id)
+	if r := f.record(f.id); r.LastTurn.Result.Status == TurnDone {
+		t.Fatalf("retired-process attempt reported success: %+v", r.LastTurn.Result)
+	}
+	if f.prompts.Load() != 2 || f.aborts.Load() != 1 {
+		t.Fatalf("prompts=%d aborts=%d, want no re-send and exactly one abort", f.prompts.Load(), f.aborts.Load())
+	}
+	if snap := f.cancelSnapshot(); !snap.procNil || snap.hasEffort {
+		t.Fatalf("snapshot after retirement = %+v, want proc retired and fence dropped", snap)
+	}
+}
+
 func TestPiRPCEffortRunnerCancelSendFailedAbortRetiresProcess(t *testing.T) {
 	f, _ := startPiEffortCancelledResend(t, piEffortFixtureOptions{
 		effort: "xhigh", blockAbort: true, failAbort: true,
@@ -786,21 +810,19 @@ func TestPiRPCEffortRunnerCancelSendFailedAbortRetiresProcess(t *testing.T) {
 	interruptPiEffortCancelledResend(t, f)
 	waitPiEffortSendLeg(t, f)
 	f.releaseAbort()
-	f.waitCancelSnapshot("failed abort retires process", func(s piEffortCancelSnapshot) bool {
-		return s.procNil
+	assertPiEffortRetiredFenceSettled(t, f)
+}
+
+func TestPiRPCEffortRunnerCancelSendAbortBeforeAnyStartRetiresProcess(t *testing.T) {
+	f, _ := startPiEffortCancelledResend(t, piEffortFixtureOptions{
+		effort: "xhigh", blockAbort: true, deferSecondAgentStart: true,
 	})
-	wstestutil.Wait(t, "failed-abort turn settles", func() (bool, string) {
-		r := f.record(f.id)
-		return r.LastTurn != nil && !r.TurnOpen, fmt.Sprintf("last=%+v", r.LastTurn)
-	})
-	f.quiesce(f.id)
-	if r := f.record(f.id); r.LastTurn.Result.Status == TurnDone {
-		t.Fatalf("failed-abort attempt reported success: %+v", r.LastTurn.Result)
+	interruptPiEffortCancelledResend(t, f)
+	waitPiEffortSendLeg(t, f)
+	if snap := f.cancelSnapshot(); !snap.hasEffort || snap.sdkStarted || snap.sdkTurnEndSeen || snap.abortDone {
+		t.Fatalf("pre-abort snapshot = %+v, want fence with no SDK start or end observed and abort still pending", snap)
 	}
-	if f.prompts.Load() != 2 || f.aborts.Load() != 1 {
-		t.Fatalf("prompts=%d aborts=%d, want no re-send and exactly one abort", f.prompts.Load(), f.aborts.Load())
-	}
-	if snap := f.cancelSnapshot(); !snap.procNil || snap.hasEffort {
-		t.Fatalf("snapshot after failed abort = %+v, want proc retired and fence dropped", snap)
-	}
+	assertPiEffortCancelNotAdmitted(t, f)
+	f.releaseAbort()
+	assertPiEffortRetiredFenceSettled(t, f)
 }
