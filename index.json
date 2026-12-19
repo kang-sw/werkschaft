@@ -457,6 +457,9 @@
           "branch": "impl/develop/afar-civil-olive"
         }
       }
+    },
+    "261220-feat-session-rail-tree-stop-hold": {
+      "registered_at": "2026-12-19T23:14:15Z"
     }
   }
 }
