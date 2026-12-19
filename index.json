@@ -493,6 +493,9 @@
         }
       }
     },
+    "261219-bug-track-056-full-suite-debt-and-zombie-reaping": {
+      "registered_at": "2026-12-19T07:03:50Z"
+    },
     "261219-feat-pirpc-dynamic-thinking-map-and-effort-fallback": {
       "registered_at": "2026-12-19T06:25:26Z",
       "lease": {
