@@ -437,19 +437,6 @@
     },
     "261219-feat-whiteboard-sidecar-curator-and-board-index": {
       "registered_at": "2026-12-19T07:36:32Z"
-    },
-    "261220-bug-readonly-wal-exclusive-recycled-tail": {
-      "registered_at": "2026-12-19T17:42:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-19T17:58:13Z",
-        "impl": {
-          "branch": "impl/develop/zoom-canal-lion"
-        }
-      }
     }
   }
 }
