@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPhase3HarnessAuthRoutesAccessControlAndNoStore(t *testing.T) {
@@ -302,19 +303,18 @@ exit 1
 
 	// Poll status: should stay "waiting" with AuthorizeURL, StdinReady=true, BrowserError=true (D18).
 	var st harnessAuthSignInStatus
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+	wstestutil.Wait(t, "agy sign-in status ready", func() (bool, string) {
 		sw := requestAccount(t, d, http.MethodGet, "harness-auth/status", "")
 		var payload struct {
 			Providers []harnessAuthSnapshot   `json:"providers"`
 			SignIn    harnessAuthSignInStatus `json:"sign_in"`
 		}
-		_ = json.Unmarshal(sw.Body.Bytes(), &payload)
-		st = payload.SignIn
-		if st.AuthorizeURL != "" && st.BrowserError && st.StdinReady {
-			break
+		if err := json.Unmarshal(sw.Body.Bytes(), &payload); err != nil {
+			return false, fmt.Sprintf("status decode: %v", err)
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		st = payload.SignIn
+		return st.AuthorizeURL != "" && st.BrowserError && st.StdinReady, fmt.Sprintf("%+v", st)
+	})
 	if st.State != "waiting" || !strings.HasPrefix(st.AuthorizeURL, "https://accounts.google.com/o/oauth2/v2/auth?") || !st.BrowserError || !st.StdinReady {
 		t.Fatalf("expected waiting with URL + browser_error + stdin_ready, got %+v", st)
 	}
@@ -347,23 +347,24 @@ exit 1
 	}
 
 	// Wait for sign-in completion and subsequent automatic re-verify probe.
-	for deadline := time.Now().Add(4 * time.Second); ; {
+	var completed harnessAuthSignInStatus
+	var completedProviders []harnessAuthSnapshot
+	wstestutil.Wait(t, "agy auth completion and reverify", func() (bool, string) {
 		sw := requestAccount(t, d, http.MethodGet, "harness-auth/status", "")
 		var payload struct {
 			Providers []harnessAuthSnapshot   `json:"providers"`
 			SignIn    harnessAuthSignInStatus `json:"sign_in"`
 		}
-		_ = json.Unmarshal(sw.Body.Bytes(), &payload)
-		if payload.SignIn.State == "succeeded" && len(payload.Providers) == 1 && !payload.Providers[0].AuthRequired && !payload.Providers[0].Probing {
-			if payload.SignIn.AuthorizeURL != "" {
-				t.Fatalf("AuthorizeURL not cleared after completion: %+v", payload.SignIn)
-			}
-			break
+		if err := json.Unmarshal(sw.Body.Bytes(), &payload); err != nil {
+			return false, fmt.Sprintf("status decode: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("agy auth flow / reverify did not finish: %s", sw.Body.String())
-		}
-		time.Sleep(20 * time.Millisecond)
+		completed = payload.SignIn
+		completedProviders = payload.Providers
+		ready := completed.State == "succeeded" && len(completedProviders) == 1 && !completedProviders[0].AuthRequired && !completedProviders[0].Probing
+		return ready, fmt.Sprintf("sign_in=%+v providers=%+v", completed, completedProviders)
+	})
+	if completed.AuthorizeURL != "" {
+		t.Fatalf("AuthorizeURL not cleared after completion: %+v", completed)
 	}
 	s.probes.Wait()
 
