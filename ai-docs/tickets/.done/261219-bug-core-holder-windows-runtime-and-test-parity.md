@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6354604982473a25
 sage-review-completeness-reviewed: 6354604982473a25
+completed: 2026-12-19
 ---
 
 # Core Holder Native Windows Runtime and Test Parity Fixes
@@ -369,3 +370,140 @@ print("WORKSPACE_ABSENT=" + str(not root.exists()))
 Repeat the census and require `POST_CLEANUP_OWNED_PROCESSES=0`, `WORKSPACE_ABSENT=True`, and `POST_GO_WSMCP_PROCESSES=0`. Delete the local exported `source.tar` and record `LOCAL_TARBALL_ABSENT=True`. Preserve result logs outside deleted workspaces. All seven check exits must be 0, every package must finish successfully with no failing test events, all eight baseline failures must execute and pass, and skips must remain explicitly accounted for above. Require the relevant production regression tests to pass too; if a new test name falls outside Checks 4–6 regexes, run it additionally without changing or narrowing the seven checks.
 
 The separately attempted baseline `python scripts/test-holder-cutover.py` exited 1 at `git rev-parse HEAD` because the Windows export had no `.git`. This is outside Checks 0–6: the script also pins Go 1.23.12 and uses POSIX launcher fixtures. Keep the existing macOS cutover evidence and the ticket's porting exclusion; this known baseline limitation neither counts as a fixed Windows check nor waives native acceptance.
+
+### Result (39013da575aa) - 2026-12-19
+
+Implemented and verified the eight native Windows failure fixes. The exact
+verified and reviewed code head is
+`39013da575aa8d77e18873f42ab4d80297f5d19b`, based on
+`e70b086c91e48a60f96e65918ecd4dcd5f1e99de`. This Result and closure add
+ticket documentation only.
+
+- Discovery distinguishes a missing namespace from non-directory path components
+  without suppressing discovery uncertainty.
+- Startup rollback closes the companion messenger ring and foreign schedule and
+  cancels/joins pricing work before closing metadata.
+- Tenant panic fixtures use supported platform signals, and cleanup joins
+  terminal child state before acknowledgement.
+- Windows history fixtures allow only the known zero-byte regular SQLite
+  journal; Pi coordination fixtures verify live lock sentinels without reading
+  Windows-locked handles.
+- Both initial and successor PTY probes use the Windows input terminator.
+  Both dashboard-managed holder audits independently expect the exact Windows
+  staged image; the standalone negative audit and strict identity/census
+  checks remain intact.
+
+These are T0 changes within the existing 0.56 T3 track. Durable 0.56 minor-floor
+ordering, holder protocol v1, four-pillar isolation, and the maximum of three
+physical resident processes are preserved.
+
+#### Native Windows acceptance
+
+Lead-managed Run 2 on the exact code head above **passed with zero failures and
+zero leaks**. Host: ThinkPad `ki608@192.168.33.6`, Windows 11 Pro
+`10.0.26300` Build `26300`, 64-bit, AMD Ryzen 7 PRO 5850U,
+`go1.26.2 windows/amd64`. Serialized execution
+`exec_radio-sagging-rare` exited 0 after `12m49.4s`.
+
+- Checks 0–6: **556 top-level passed / 0 failed / 7 expected skips**;
+  1190 pass / 0 fail / 9 skip events.
+- Checks 0–6 plus Extra-A/B: **558 top-level passed / 0 failed / 7 expected
+  skips**; **1192 pass / 0 fail / 9 skip events**.
+- **8 of 8** baseline `875ff655a3dd` failures resolved, including
+  `TestThreeProcessLiveGuard` initial and successor audits.
+- **8 of 8** new regression tests passed, including
+  `TestThreeProcessExpectedHolderPath`.
+- **0** leaked processes or temporary/workspace files. The owned process
+  census stayed zero, the isolated workspace was removed, and pre/post
+  temporary-file counts matched.
+- The seven top-level skips are the baseline-approved Windows creation-time
+  guard skip and six POSIX pipe-fixture skips; two additional skipped subtests
+  account for nine skip events.
+- Evidence: `/private/tmp/ws-win-39013da575-coreholder/EVIDENCE.md`.
+
+Run 1 at `4bb8d7be356a`
+(`/private/tmp/ws-win-4bb8d7be35-coreholder/EVIDENCE.md`) resolved 7 of 8
+baseline failures with zero leaks. It identified the remaining Check 4
+`TestThreeProcessLiveGuard` mismatch at then-line 1438: Windows spawn-stable
+launches `ws-mcp-dashboard.exe`, while the audit expected source
+`ws-mcp.exe`. Commit `39013da575aa` changes only
+`cmd/ws-mcp/three_process_guard_test.go` to fix both managed-holder audits
+and add regression coverage.
+
+#### Review and local verification
+
+Completed **full**, four-lens **:large** review over
+`e70b086c91e48a60f96e65918ecd4dcd5f1e99de..39013da575aa8d77e18873f42ab4d80297f5d19b`.
+Round 1 covered the original implementation; fresh Round 2 reviewers checked
+closure and repair regressions. Verdict: **CLEAR, 0 Critical / 0 Important**,
+with one carried optional Test Minor: foreign-schedule subscription coverage
+at `daemon_start_cleanup_test.go:62`. All four final authenticated,
+same-daemon, read-only clean receipts cover the exact final code range.
+All findings artifacts were inspected; no escalation signal was emitted.
+
+Final findings artifacts under
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f5a06e21/review-paths/`:
+
+- Correctness: `670ed017-01-findings.md`.
+- Fit: `817dcd03-01-findings.md`.
+- Test: `1aa9328d-01-findings.md`.
+- Performance: `eb7c02fe-01-findings.md`.
+
+Final unchanged-input local verification passed: command-package test
+compilation; focused command-package race selection
+`^(TestThreeProcess.*|TestTenantHistory.*)$` (six top-level tests and
+14 history fixture leaf cases); `TestTestwaitRatchet` and
+`TestWindowsTestStaticGuards`; Windows amd64 CGO-disabled command-package
+test cross-compilation; and `git diff --check`. These checks emitted zero
+warnings. The temporary Windows executable was removed. Evidence:
+`/tmp/ws-three-process-test.log` and
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/chemoupstairsicypreachy/three-process-verify-39013da575.txt`.
+
+Earlier integrated macOS `-race -count=1` runs covered all five affected
+packages in split locked executions: wsholdergo/holderhub had 414 top-level
+passes and no failures; cmd/ws-mcp had 761 passes, 2 failures, 9 skips;
+wsagent had 3188 passes, 4 failures, 8 skips; wsdashboard had 3759 passes,
+18 failures, 25 skips. Windows amd64 CGO-disabled test cross-compilation
+passed for all five packages, with outputs removed. The macOS runs were
+**not full-suite green**. Compiler warning count was zero; wsagent emitted
+33 existing compaction-test warning diagnostics.
+
+#### Verification limits and remaining base debt
+
+The ThinkPad lacks `gcc`, so native Windows acceptance used
+`CGO_ENABLED=0` and did not run Windows `-race`. macOS race checks cover
+the local focused/package runs; they do not substitute for a native Windows
+race run.
+
+The following track/0.56 full-suite debt remains outside this eight-failure
+ticket:
+
+- wsdashboard's 18 failures reproduce at exact base `e70b086c91`: 17 stale
+  seeded holder-association preflight cases and one `running_executable`
+  empty `Version` versus the `0.50` floor.
+- wsagent's deterministic `TestLeadRowTakenWhileNoDaemonRan` and
+  `TestCommonCodeHasNoHarnessNameBranch` failures reproduce at that base.
+  The broad-run close-slot Git SIGSEGV and ephemeral reset-timeout did not
+  recur in isolated race repeats; their broad-run causes remain unproved.
+- cmd/ws-mcp's broad-run process guards observed 14 `<defunct>` direct
+  children. Their creator remains unproved: a narrow base subset passes,
+  and the candidate diff makes no process start/kill/reap change. Final
+  focused guards pass; this is not a claim that the broad failure was
+  reproduced on base.
+
+Base comparison and integrated logs are retained in
+`/tmp/ws-windows-parity-{cmd,agent,dashboard}-base.jsonl` and
+`/tmp/ws-windows-parity-{core,cmd,agent,dashboard}-race.jsonl`.
+Native zero-failure/zero-leak acceptance satisfies this ticket's closure
+gate without relabelling unrelated full-suite debt as passing.
+
+#### Workflow observations
+
+Large JSON log reads exceeded the ws/do inner payload ceiling; cursor chunks
+were used. Full event arrays exceeded session-state storage limits; compact
+summaries were retained. Read-only shell restrictions required filesystem reads
+and JavaScript aggregation. Sibling/parent execution IDs were unavailable to a
+reviewer's `exec.tail`; retained filesystem artifacts supplied verification
+evidence. Faulted shutdown can return nil error with nonempty `Remaining`;
+the cleanup regression checks `Remaining` explicitly. These observations were
+reported to the lead.

@@ -16,6 +16,10 @@ type holderCutoverStartHooks struct {
 	preflight   func(context.Context, string) error
 	updateFloor func(dir, candidateVersion string, floor MinorVersion, hasFloor bool, belowFloor bool) error
 	readFloor   func(dir string) (MinorVersion, bool, error)
+	// afterStartupResources is an optional package-local seam invoked once the
+	// pre-publish resources (companion messenger ring, plan usage, foreign
+	// schedule) are open, before archive-layout restoration can fail.
+	afterStartupResources func(*Daemon)
 }
 
 func defaultHolderCutoverStartHooks() holderCutoverStartHooks {

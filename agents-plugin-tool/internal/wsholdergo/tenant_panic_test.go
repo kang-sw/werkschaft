@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,7 +317,13 @@ func TestTenantPanicServiceBoundaries(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "signal":
-					err := f.c.Signal(ctx, id, st.AttachmentEpoch, "TERM")
+					sig := "TERM"
+					if runtime.GOOS == "windows" {
+						// Windows pipe children admit KILL only; TERM is refused before
+						// the injected adapter panic path is reached.
+						sig = routedSignal()
+					}
+					err := f.c.Signal(ctx, id, st.AttachmentEpoch, sig)
 					assertWireErrorCode(t, err, "tenant_quarantined", false)
 				case "stdout_close", "stderr_close", "finish_output", "process_close", "cleanup_ready":
 					raw.process(t).finishWith(ExitStatus{Code: 0})
