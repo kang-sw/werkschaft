@@ -36,6 +36,7 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
+	firstChild := trackStartedChild(t, first)
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
 	if ep.PID != first.Process.Pid {
 		t.Fatalf("endpoint pid %d, daemon pid %d", ep.PID, first.Process.Pid)
@@ -55,7 +56,7 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, first, 10*time.Second); err != nil {
+	if err := firstChild.waitExit(t); err != nil {
 		t.Fatalf("daemon exit: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "endpoint.json")); !os.IsNotExist(err) {
@@ -95,6 +96,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
+	daemonChild := trackStartedChild(t, daemon)
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
 	wstestutil.Wait(t, "daemon takes tracker poll lock", func() (bool, string) {
 		return host.PollerRunning(), "tracker poll lock not yet held"
@@ -140,7 +142,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, daemon, 10*time.Second); err != nil {
+	if err := daemonChild.waitExit(t); err != nil {
 		t.Fatalf("daemon exit: %v", err)
 	}
 	if host.PollerRunning() {
@@ -171,6 +173,7 @@ func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
+	oldChild := trackStartedChild(t, old)
 	oldEp := waitForEndpoint(t, dir, "0.0.1", 0)
 
 	ctx, cancel := wstestutil.WaitContext(t)
@@ -201,7 +204,7 @@ func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 	if newEp.Token == oldEp.Token || newEp.PID == oldEp.PID {
 		t.Fatalf("endpoint not replaced: %+v", newEp)
 	}
-	if err := waitExit(t, old, 0); err != nil {
+	if err := oldChild.waitExit(t); err != nil {
 		t.Fatalf("older daemon exit: %v", err)
 	}
 	if !strings.Contains(diagnostics.String(), "preflight admitted; requesting shutdown of daemon 0.0.1") {
@@ -238,6 +241,7 @@ func TestDaemonStartReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
+	oldChild := trackStartedChild(t, old)
 	oldEp := waitForEndpoint(t, dir, version, 0)
 	oldInfo, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp)
 	if err != nil || oldInfo.BuildTime != hourAgo.UnixMilli() {
@@ -282,7 +286,7 @@ func TestDaemonStartReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 		newEp = ep
 		return true, ""
 	})
-	if err := waitExit(t, old, 0); err != nil {
+	if err := oldChild.waitExit(t); err != nil {
 		t.Fatalf("older same-version daemon exit: %v", err)
 	}
 	info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp)
@@ -374,9 +378,10 @@ func TestServeRejectsWithoutADaemon(t *testing.T) {
 				_ = pr.Close()
 				t.Fatal(err)
 			}
+			serveChild := trackStartedChild(t, serve)
 			_ = pr.Close()
 
-			waitErr := serve.Wait()
+			waitErr := serveChild.wait()
 			if waitErr == nil {
 				t.Fatalf("serve --stdio unexpectedly succeeded; stdout=%q stderr=%q", stdout.String(), stderr.String())
 			}
@@ -443,6 +448,7 @@ func TestDaemonStartKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
+	oldChild := trackStartedChild(t, old)
 	oldEp := waitForEndpoint(t, dir, version, 0)
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp); err != nil || info.ContentHash != wsdashboard.ExecutableContentHash(newBin) {
 		t.Fatalf("old daemon health = %+v, %v; want the content hash of %s", info, err, newBin)
@@ -476,5 +482,5 @@ func TestDaemonStartKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 		t.Fatalf("old daemon after daemon-start = %+v, %v", info, err)
 	}
 	_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, oldEp, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual})
-	_ = waitExit(t, old, 0)
+	_ = oldChild.waitExit(t)
 }
