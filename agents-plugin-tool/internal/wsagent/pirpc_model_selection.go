@@ -23,6 +23,13 @@ type piSelectedModel struct {
 	ContextWindow int64           `json:"contextWindow"`
 	Bundled       bool            `json:"wsBundled"`
 	Metadata      json.RawMessage `json:"wsMetadata"`
+	// Private host projections: the model's sanitized own endpoint and
+	// raw SDK thinking levels (present on get_state/set_model), plus the
+	// live level after clamping (set_model only). Absent on legacy hosts,
+	// which leaves the effort identity unresolved and unfiltered.
+	BaseURL          string   `json:"baseUrl"`
+	WsThinkingLevels []string `json:"wsThinkingLevels"`
+	WsThinkingLevel  string   `json:"wsThinkingLevel"`
 }
 
 func piModelTarget(provider, model string) string {
@@ -65,6 +72,10 @@ func (m *pirpcMapper) startSelection(spec StartSpec, metadata *piModelMetadata, 
 	if metadata == nil {
 		metadata = piProvisionalMetadata(id)
 	}
+	// Seed the effort identity unresolved: no endpoint or raw levels are
+	// known until the host's get_state projection arrives (open() issues
+	// it before the first prompt; reattach probes it the same way).
+	m.notePiEffortIdentity("openrouter", id, "", nil, false)
 	m.commitModel("openrouter", id, metadata, 0)
 }
 
@@ -182,6 +193,7 @@ func (m *pirpcMapper) selectModel(s piSelectedModel, request *piModelRequest) (b
 			return false, errPiModelRejected
 		}
 		m.legacySelection = false
+		m.notePiEffortIdentity(provider, id, s.BaseURL, s.WsThinkingLevels, s.WsThinkingLevels != nil)
 		return m.commitModel(provider, id, nil, s.ContextWindow), nil
 	}
 	if !validOpenRouterID(id) {
@@ -191,6 +203,7 @@ func (m *pirpcMapper) selectModel(s piSelectedModel, request *piModelRequest) (b
 	if len(s.Metadata) != 0 && metadata == nil && request != nil {
 		return false, errPiModelRejected
 	}
+	m.notePiEffortIdentity(provider, id, s.BaseURL, s.WsThinkingLevels, s.WsThinkingLevels != nil)
 	m.legacySelection = !s.Bundled && len(s.Metadata) == 0
 	if s.Bundled && len(s.Metadata) == 0 {
 		window := s.ContextWindow
@@ -204,6 +217,8 @@ func (m *pirpcMapper) selectModel(s piSelectedModel, request *piModelRequest) (b
 		// inventory or exact Go-side metadata, never the SDK clone.
 		if choice, ok := bundledPiRPCModel(m.piHome, "openrouter/"+id); ok && choice.contextWindow > 0 && choice.contextWindow <= piMaxTokens {
 			m.legacySelection = false
+			endpoint, _ := piChoiceEffortEndpoint(choice)
+			m.notePiEffortIdentity(provider, id, endpoint, choice.rawEfforts, choice.rawEffortsKnown)
 			return m.commitModel(provider, id, nil, choice.contextWindow), nil
 		}
 		metadata = fallback

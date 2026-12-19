@@ -284,6 +284,9 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		piHome:        piHome,
 		promptBytes:   promptBytes,
 	}
+	if effort := strings.TrimSpace(spec.Effort); effort != "" {
+		p.noteRequestedEffort(effort)
+	}
 
 	holder, pid, _ := stream.HolderInfo()
 	if pid == 0 && cmd.Process != nil {
@@ -358,10 +361,17 @@ type pirpcProcess struct {
 	piHome       string
 	promptBytes  int
 
-	promptMu         sync.Mutex
-	promptCapture    piPromptCapture
-	degenerationHold atomic.Bool
-	sessionFile      string
+	promptMu      sync.Mutex
+	promptCapture piPromptCapture
+	// Saved requested effort intent, distinct from the live SDK level:
+	// seeded from an explicit StartSpec.Effort, updated only by a
+	// positively acknowledged user SetEffort, and never overwritten by
+	// live clamping or learned-constraint normalization.
+	effortMu           sync.Mutex
+	requestedEffort    string
+	hasRequestedEffort bool
+	degenerationHold   atomic.Bool
+	sessionFile        string
 }
 
 func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -444,6 +454,13 @@ func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) 
 	cmdType := "prompt"
 	if !retry && p.m.running() {
 		cmdType = "follow_up"
+	}
+	if cmdType == "prompt" {
+		// Fresh prompts only: follow_up queues onto the running turn and
+		// degeneration retries re-send an already-normalized prompt.
+		if err := p.normalizeEffortBeforePrompt(ctx); err != nil {
+			return err
+		}
 	}
 	raw, err := p.callContext(ctx, cmdType, map[string]any{"type": cmdType, "message": text})
 	if err != nil {
@@ -562,16 +579,18 @@ func parsePiRPCModelSpec(model string) (provider, modelID string, ok bool) {
 	return strings.TrimSpace(provider), strings.TrimSpace(modelID), true
 }
 
+// SetEffort records the user's requested intent only on a positive
+// acknowledgement: the live level follows the SDK's clamped result,
+// while the intent stays exactly what the user asked for.
 func (p *pirpcProcess) SetEffort(effort string) error {
-	effort = strings.TrimSpace(effort)
-	if effort == "" {
+	if strings.TrimSpace(effort) == "" {
 		return ErrUnsupported
 	}
-	_, err := p.call("setThinking", map[string]any{
-		"type":  "set_thinking_level",
-		"level": effort,
-	})
-	return err
+	if err := p.setLiveEffort(context.Background(), effort); err != nil {
+		return err
+	}
+	p.noteRequestedEffort(effort)
+	return nil
 }
 
 func (p *pirpcProcess) RunCommand(cmd wsinbox.Command) error {
@@ -682,21 +701,31 @@ func (p *pirpcProcess) SessionStats(ctx context.Context) (json.RawMessage, error
 }
 
 // AvailableModels queries Pi's `get_available_models` RPC directly.
+// Returned choices are fresh copies projected through the learned
+// constraints for their own endpoints; the raw levels they carry stay
+// immutable for later re-derivation.
 func (p *pirpcProcess) AvailableModels(ctx context.Context) ([]ModelChoice, error) {
 	raw, err := p.callContext(ctx, "models", map[string]any{"type": "get_available_models"})
 	if err != nil {
 		return nil, err
 	}
-	return parsePiRPCModels(raw), nil
+	models, providerDefault := parsePiRPCModelsEx(raw)
+	stampPiOpenRouterDefault(models, providerDefault)
+	return p.backend.refreshModelEfforts(models), nil
 }
 
 // AvailableThinkingLevels queries Pi's `get_available_thinking_levels` RPC directly.
+// Only the returned live list is filtered by the selected model's
+// learned constraints; the raw SDK levels recorded for the inventory
+// cache by the mapper stay unfiltered.
 func (p *pirpcProcess) AvailableThinkingLevels(ctx context.Context) ([]string, error) {
 	raw, err := p.callContext(ctx, "thinking", map[string]any{"type": "get_available_thinking_levels"})
 	if err != nil {
 		return nil, err
 	}
-	return parsePiRPCThinkingLevels(raw), nil
+	levels := parsePiRPCThinkingLevels(raw)
+	key, _, _ := p.effortSnapshot()
+	return p.backend.efforts.filter(key, levels), nil
 }
 
 func checkPiResumeFile(path string) error {

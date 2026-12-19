@@ -174,6 +174,20 @@ type pirpcMapper struct {
 	pendingModel     *piModelRequest
 	legacySelection  bool
 	mixedStats       bool
+
+	// Live effort-selection identity for the selected model, guarded by
+	// effortMu (the reader owns identity/live updates; process
+	// goroutines read only the published atomic snapshot). The endpoint
+	// is stored canonicalized or empty when unresolvable, so an
+	// unresolved key simply never filters or normalizes.
+	effort         atomic.Pointer[piEffortLiveState]
+	effortMu       sync.Mutex
+	effortProvider string
+	effortModel    string
+	effortEndpoint string
+	effortRaw      []string
+	effortRawKnown bool
+	liveThinking   string
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)
@@ -458,6 +472,9 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 					out = append(out, Event{piSelectionChanged: true})
 				}
 			}
+			if live := canonicalPiEffortLevel(st.ThinkingLevel); live != "" {
+				m.notePiLiveThinking(live)
+			}
 			m.launchModel = ""
 			if kind == "reattachState" && m.legacySelection {
 				replies.send(map[string]any{"type": "get_available_models", "id": "wspi/models/reattach"})
@@ -488,12 +505,16 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 				m.mixedStats = false
 			}
 		case "get_available_models":
-			if models := parsePiRPCModels(ev.Data); len(models) > 0 {
+			models, providerDefault := parsePiRPCModelsEx(ev.Data)
+			stampPiOpenRouterDefault(models, providerDefault)
+			if len(models) > 0 {
 				recordPiRPCChoices(m.piHome, models, nil)
 				if m.legacySelection {
 					for _, choice := range models {
 						if choice.ID == "openrouter/"+m.model && choice.contextWindow > 0 && choice.contextWindow <= piMaxTokens {
 							m.legacySelection = false
+							endpoint, _ := piChoiceEffortEndpoint(choice)
+							m.notePiEffortIdentity(m.provider, m.model, endpoint, choice.rawEfforts, choice.rawEffortsKnown)
 							if m.commitModel(m.provider, m.model, nil, choice.contextWindow) {
 								out = append(out, Event{piSelectionChanged: true})
 							}
@@ -505,6 +526,7 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		case "get_available_thinking_levels":
 			if levels := parsePiRPCThinkingLevels(ev.Data); len(levels) > 0 {
 				recordPiRPCChoices(m.piHome, nil, levels)
+				m.notePiAvailableLevels(levels)
 			}
 		case "set_model":
 			// A timed-out or superseded request must not overwrite a newer
@@ -522,10 +544,15 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 			selectionErr = err
 			if err == nil {
 				m.mixedStats = true
+				m.notePiLiveThinking(selected.WsThinkingLevel)
 			}
 			if changed {
 				out = append(out, Event{piSelectionChanged: true})
 			}
+		case "set_thinking_level":
+			// The host reports the SDK's clamped level; adopt it as live
+			// (the caller's requested intent is tracked process-side).
+			m.notePiLiveThinking(parsePiThinkingLevelResponse(ev.Data))
 		case "compact":
 			out = append(out, Event{compactCommandDone: true})
 		}
@@ -1138,19 +1165,30 @@ func extractPiRPCToolResultText(raw json.RawMessage) string {
 	return ""
 }
 
-func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
+// parsePiRPCModelsEx parses a get_available_models payload into
+// choices carrying their raw SDK thinking levels (wsThinkingLevels, kept
+// immutable in rawEfforts with Efforts as its initial projection), their
+// own projected endpoint (baseUrl), and the dedicated OpenRouter
+// provider default (wsOpenRouterBaseUrl) from the same payload. The
+// public Efforts projection is re-derived later by refreshModelEfforts;
+// this parser never applies learned constraints, so recorded inventory
+// stays raw.
+func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 	var wrapper struct {
 		Models []struct {
-			ID            string          `json:"id"`
-			Provider      string          `json:"provider"`
-			Name          string          `json:"name"`
-			Metadata      json.RawMessage `json:"wsMetadata"`
-			Reasoning     *bool           `json:"reasoning"`
-			ContextWindow int64           `json:"contextWindow"`
+			ID               string          `json:"id"`
+			Provider         string          `json:"provider"`
+			Name             string          `json:"name"`
+			Metadata         json.RawMessage `json:"wsMetadata"`
+			Reasoning        *bool           `json:"reasoning"`
+			ContextWindow    int64           `json:"contextWindow"`
+			WsThinkingLevels *[]string       `json:"wsThinkingLevels"`
+			BaseUrl          string          `json:"baseUrl"`
 		} `json:"models"`
+		WsOpenRouterBaseUrl string `json:"wsOpenRouterBaseUrl"`
 	}
 	if json.Unmarshal(raw, &wrapper) != nil {
-		return nil
+		return nil, ""
 	}
 	out := make([]ModelChoice, 0, len(wrapper.Models))
 	seen := map[string]bool{}
@@ -1170,9 +1208,15 @@ func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 		}
 		seen[fullID] = true
 		choice := ModelChoice{
-			ID:            fullID,
-			DisplayName:   strings.TrimSpace(m.Name),
-			contextWindow: m.ContextWindow,
+			ID:             fullID,
+			DisplayName:    strings.TrimSpace(m.Name),
+			contextWindow:  m.ContextWindow,
+			effortEndpoint: strings.TrimSpace(m.BaseUrl),
+		}
+		if m.WsThinkingLevels != nil {
+			choice.rawEfforts = canonicalPiEfforts(*m.WsThinkingLevels)
+			choice.rawEffortsKnown = true
+			choice.Efforts = clonePiEffortSlice(choice.rawEfforts)
 		}
 		if m.Reasoning != nil {
 			v := *m.Reasoning
@@ -1180,7 +1224,12 @@ func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 		}
 		out = append(out, choice)
 	}
-	return out
+	return out, strings.TrimSpace(wrapper.WsOpenRouterBaseUrl)
+}
+
+func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
+	models, _ := parsePiRPCModelsEx(raw)
+	return models
 }
 
 func parsePiRPCThinkingLevels(raw json.RawMessage) []string {

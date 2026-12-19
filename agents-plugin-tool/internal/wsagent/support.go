@@ -60,6 +60,23 @@ type ModelChoice struct {
 	// when the harness does not say.
 	Thinking      *bool `json:"thinking,omitempty"`
 	contextWindow int64
+	// rawEfforts is the immutable per-model level list exactly as the
+	// harness reported it (pi-rpc: the SDK's wsThinkingLevels for that
+	// model). Efforts is the learned-constraint projection of it;
+	// refreshModelEfforts always re-derives Efforts from rawEfforts so
+	// an expired learned entry re-widens a cached listing on read.
+	rawEfforts []string
+	// rawEffortsKnown distinguishes "harness reported no levels" from
+	// "reported an empty list"; unknown raw levels are never filtered.
+	rawEffortsKnown bool
+	// effortEndpoint is the model's own projected endpoint (pi-rpc:
+	// the sanitized baseUrl). It stays unexported and never serializes.
+	effortEndpoint string
+	// effortProviderDefault is the dedicated provider-default endpoint
+	// from the private probe (pi-rpc: wsOpenRouterBaseUrl), consulted
+	// only for dynamically discovered OpenRouter models that carry no
+	// endpoint of their own.
+	effortProviderDefault string
 }
 
 // ChoiceLister is a Backend that can tell what it offers: the executable
