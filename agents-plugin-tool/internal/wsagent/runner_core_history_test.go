@@ -377,6 +377,9 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 		Root: h.root, Cwd: h.root, SessionID: "session-" + childID,
 		WSKey: "key-" + childID, Capability: "cap-" + childID,
 		HolderID: holderID, HostPID: pid, HolderSeq: 7, Lead: false,
+		// The report belongs to the prior turn. Keep the next send in flight
+		// so replay cannot put a finished, idle child to sleep.
+		TurnOpen: true, Sends: 1,
 		Parent:    &ParentRef{Kind: ParentConversation, ReplyID: parentID},
 		CreatedAt: stamp, Label: childID, Listed: true,
 		unknown: map[string]json.RawMessage{
@@ -424,6 +427,7 @@ func TestCoreHistoryHistoricalParentProtectsHeldChildOrphansAtStart(t *testing.T
 	if string(childNow.unknown["custom_keep"]) != `"child-keep"` {
 		t.Fatalf("held child unknown key = %s", childNow.unknown["custom_keep"])
 	}
+	h.quiesce(childID)
 	if slices.Contains(h.holders.opList(), "stop "+holderID) || slices.Contains(h.holders.opList(), "spawn "+holderID) {
 		t.Fatalf("held child's holder touched: %v", h.holders.opList())
 	}

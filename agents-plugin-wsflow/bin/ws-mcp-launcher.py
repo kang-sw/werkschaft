@@ -1073,7 +1073,8 @@ def stage_daemon_binary(binary: Path, bin_dir: Path) -> Path:
     except OSError:
         current = False
     if not current:
-        tmp = bin_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        # Keep the temporary name short under deep Windows cache paths.
+        tmp = unique_runtime_temp_path(bin_dir, "stage")
         try:
             shutil.copyfile(binary, tmp)
             os.chmod(tmp, 0o755)

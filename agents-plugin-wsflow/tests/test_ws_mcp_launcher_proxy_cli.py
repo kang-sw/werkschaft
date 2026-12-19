@@ -266,7 +266,12 @@ class LauncherProxyCliTest(LauncherProxyBase):
         bin_dir = self.daemon_dir / "bin"
         bin_dir.mkdir(parents=True)
         (bin_dir / "ws-mcp-dashboard-running").write_text("old", encoding="utf-8")
-        staged = self.launcher.stage_daemon_binary(self.binary, bin_dir)
+        with mock.patch.object(self.launcher.shutil, "copyfile", wraps=self.launcher.shutil.copyfile) as copy:
+            staged = self.launcher.stage_daemon_binary(self.binary, bin_dir)
+        temp = Path(copy.call_args.args[1])
+        self.assertEqual(temp.parent, bin_dir)
+        # Staging must fit wherever the short Windows metadata temp fits.
+        self.assertLessEqual(len(temp.name), len(self.launcher.unique_runtime_temp_path(bin_dir, "metadata").name))
         self.assertEqual(staged.read_bytes(), self.binary.read_bytes())
         self.assertTrue(os.access(staged, os.X_OK))
         self.assertEqual(sorted(p.name for p in bin_dir.iterdir()), sorted([staged.name, staged.name + ".metadata.json", "ws-mcp-dashboard-running"]))
