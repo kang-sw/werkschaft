@@ -754,6 +754,12 @@ type conv struct {
 
 	pendingSettlement *settlementRetry // loop-owned, never persisted
 
+	// releasePending marks a foreign-row release (release) whose holder
+	// retirement is incomplete: the session is not finalized (no
+	// HandedOffAt, not closed) and the loop retries at scan completion
+	// and on each heartbeat. Loop-owned, never persisted.
+	releasePending bool
+
 	// wmu orders the record writes of update.
 	wmu sync.Mutex
 	// recordDirty is guarded by wmu. Only Send's coverage/activity stamp waits;
@@ -934,7 +940,7 @@ func (c *conv) loop() {
 	}
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.
-	c.publishAwake(c.wantAwake())
+	c.publishAwake(c.wantAwake() && !c.releasePending)
 	c.restoreQuotaContinuation()
 	if c.refreshHolding() {
 		c.watched()
@@ -985,7 +991,27 @@ func (c *conv) loop() {
 		if c.pendingSettlement != nil {
 			inboxC, events = nil, nil
 		}
+		// A deferred foreign release takes no new work while it waits:
+		// inbox, mail and holder events stay queued (mail claiming is
+		// also row-lock-fenced, but the loop does not resume the
+		// session here). Requests, heartbeat and quit stay live, so
+		// c.do barriers and a prompt stop keep working.
+		var scannedC <-chan struct{}
+		if c.releasePending {
+			inboxC, mailC, events, mailDebounceC = nil, nil, nil, nil
+			// Wake once when the first scan completes; settle after
+			// this step retries the release. Once scanned closes
+			// scanDone is true and this case drops out, so a closed
+			// channel cannot spin the loop; a still-incomplete
+			// inventory retries on the heartbeat instead.
+			if !c.r.scanDone() {
+				scannedC = c.r.scanned
+			}
+		}
 		select {
+		case <-scannedC:
+			// The first holder scan completed: settle below retries a
+			// deferred release.
 		case <-policyWake:
 			// Recheck the generation before the next select.
 		case <-policyTimer:

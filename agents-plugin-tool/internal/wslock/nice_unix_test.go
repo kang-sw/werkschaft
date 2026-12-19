@@ -149,11 +149,7 @@ func TestNiceInheritanceAndDomainFence(t *testing.T) {
 		"WSLOCK_NICE_HELPER=supervisor",
 		"WSLOCK_NICE_TARGET="+strconv.Itoa(target),
 	)
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
+	pipes, err := attachOwnedDomainPipes(cmd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,24 +157,25 @@ func TestNiceInheritanceAndDomainFence(t *testing.T) {
 
 	d, notice, err := StartDomainWithOptions(cmd, uuid.NewString(), StartDomainOptions{})
 	if err != nil {
+		pipes.closeAfterFailedStart()
 		t.Fatalf("StartDomainWithOptions failed: %v", err)
 	}
+	pipes.closeChildCopies()
 	if notice != "" {
 		t.Fatalf("unexpected Unix StartDomainWithOptions notice: %q", notice)
 	}
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
 	t.Cleanup(func() {
-		_ = stdinPipe.Close()
+		_ = pipes.input.Close()
 		_ = d.Fence(testContext(t))
-		<-waited
+		_ = waitOwnedDomain(d, cmd)
+		_ = pipes.output.Close()
 		_ = d.Close()
 	})
 
 	lineCh := make(chan string, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		line, readErr := bufio.NewReader(stdoutPipe).ReadString('\n')
+		line, readErr := bufio.NewReader(pipes.output).ReadString('\n')
 		if readErr != nil {
 			errCh <- readErr
 			return

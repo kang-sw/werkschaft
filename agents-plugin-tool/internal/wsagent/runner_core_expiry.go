@@ -135,7 +135,7 @@ func (h *historicalExpiryRetryHeap) Pop() any {
 // historical worker expiry. Runtime owners (resident, parked, transitioning)
 // and descendant protection are checked separately while holding r.mu.
 func historicalExpiryEligibleSummary(s closedSummary) bool {
-	return s.historical && !s.retiredHistory && s.state.Backend != BackendPi &&
+	return s.historical && !s.retiredHistory && !retainedPiBackend(s.state.Backend) &&
 		s.state.ClosedAt == "" && s.state.HandedOffAt == "" && !s.state.Lead &&
 		s.state.Parent != nil && !s.historicalMailPending && !s.awaitingReport &&
 		s.queuedCount == 0 && !s.archiveFacts.TurnOpen && s.archiveFacts.UnreadMail == 0
@@ -426,7 +426,7 @@ func (r *Runner) retireDueHistorical(candidate historicalExpiryCandidate, now ti
 	r.mu.Lock()
 	current, still := r.closedIndex[candidate.id]
 	blocked := r.closing || !still || !current.historical || current.retiredHistory ||
-		current.state.Backend == BackendPi || current.state.ClosedAt != "" ||
+		retainedPiBackend(current.state.Backend) || current.state.ClosedAt != "" ||
 		current.state.HandedOffAt != "" || current.historicalMailPending ||
 		r.convs[candidate.id] != nil || r.parked[candidate.id] ||
 		r.unparking[candidate.id] != nil || r.expiring[candidate.id] != nil ||

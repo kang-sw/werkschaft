@@ -1,19 +1,16 @@
 package wslockview
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type fakeObserver struct {
@@ -209,37 +206,7 @@ func TestDomainFixture(t *testing.T) {
 	os.Exit(0)
 }
 func TestActivePeerCachingAndDeadReap(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDomainFixture$")
-	cmd.Env = append(os.Environ(), "WSLOCKVIEW_FIXTURE=1")
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := wslock.StartDomain(cmd, uuid.NewString())
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined := false
-	t.Cleanup(func() {
-		_ = d.Fence(context.Background())
-		_ = input.Close()
-		if !joined {
-			_ = cmd.Wait()
-		}
-		_ = d.Close()
-	})
-	ready := make(chan struct{})
-	var line string
-	var readErr error
-	go func() { line, readErr = bufio.NewReader(output).ReadString('\n'); close(ready) }()
-	wstestutil.WaitSignal(t, "supervisor ready", ready)
-	if readErr != nil || line != "ready\n" {
-		t.Fatal(line, readErr)
-	}
+	d := realViewDomain(t)
 	root := t.TempDir()
 	controller, err := wslock.New(filepath.Join(root, "build"), wslock.Options{})
 	if err != nil {
@@ -277,8 +244,13 @@ func TestActivePeerCachingAndDeadReap(t *testing.T) {
 	if err = d.Fence(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait()
-	joined = true
+	// Observe exit through the public lifecycle instead of cmd.Wait: on
+	// Unix the domain waiter reaps, on Windows Probe reports the exited
+	// handle and the helper cleanup performs the sole caller-owned Wait.
+	wstestutil.Wait(t, "supervisor dead", func() (bool, string) {
+		liveness := d.Probe()
+		return liveness == wslock.Dead, fmt.Sprint(liveness)
+	})
 	p.Untrack(id)
 	s, err := p.State()
 	if err != nil || len(s.Lanes) != 0 {

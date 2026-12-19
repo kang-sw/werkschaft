@@ -238,6 +238,14 @@ func startBootstrapFixtureAt(t *testing.T, top, state string, extra ...func(*Dae
 			}
 			return GitBadge{State: b.state, Root: root, TopLevel: top, Repo: wslive.Repo{Branch: "main"}}
 		}
+		// This fixture's hosted lead carries only stub registration metadata
+		// (no wsmeta record), so seed the committed 0.56 floor through the
+		// production floor writer: the daemon then starts as a post-cutover
+		// compatible restart instead of a first-crossing candidate that the
+		// fail-closed holder-cutover preflight would refuse.
+		if err := updateMinorFloor(o.Dir, "0.56.0", MinorVersion{}, false, false); err != nil {
+			t.Fatal(err)
+		}
 		writeTestReg(t, o.Dir, Registration{
 			ReplyID: "leadsession", Project: b.top, Harness: "codex", Hosted: true,
 			RegisteredAt: time.Now().UTC().Format(time.RFC3339), HeartbeatAt: time.Now().UTC().Format(time.RFC3339),

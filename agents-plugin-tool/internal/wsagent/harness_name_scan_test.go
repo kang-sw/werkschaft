@@ -142,7 +142,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsagent/retired_pi_tiers.go", "BackendPi", 3, classPersisted, "stored Pi tier alias to werk and direct pi.<tier> refusal", "TestRetiredPiTierRedirectsToWerk"),
 		site("internal/wsagent/retired_pi_tiers.go", "BackendWerk", 4, classPersisted, "stored Pi tier alias to werk", "TestRetiredPiTierRedirectsToWerk"),
 		site("internal/wsagent/runner_create.go", "BackendPi", 2, classPersisted, "legacy profile and record backend", "TestRetiredPiProfileRemainsReadable"),
-		site("internal/wsagent/runner_startup.go", "BackendPi", 2, classPersisted, "retained holder descriptors", "TestRetiredPiRealHolderSurvivesStartup"),
+		site("internal/wsagent/runner_startup.go", "BackendPi", 1, classPersisted, "retained Pi history backend at the persisted boundary", "TestRetiredPiRealHolderSurvivesStartup"),
 		site("internal/wsagent/runner_state.go", "BackendPi", 1, classPersisted, "ended state of retained Pi records", "TestRetiredPiHoldersKeepRunning"),
 		site("internal/wsagent/support.go", "BackendPi", 2, classPersisted, "old support selection and response notice", "TestRetiredPiSupportSelectionFallsBackWithoutRewriting"),
 		site("internal/wsagent/support.go", "json:\"retired_pi,omitempty\"", 1, classPersisted, "old support selection and response notice", "TestRetiredPiSupportSelectionFallsBackWithoutRewriting"),

@@ -175,7 +175,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	}
 	r.closedIndex[rec.ReplyID] = s
 	r.updateHistoricalExpiryLocked(rec.ReplyID, s)
-	if !s.historical || s.retiredHistory || s.state.ClosedAt != "" || s.state.HandedOffAt != "" || s.state.Backend == BackendPi {
+	if !s.historical || s.retiredHistory || s.state.ClosedAt != "" || s.state.HandedOffAt != "" || retainedPiBackend(s.state.Backend) {
 		delete(r.historicalWatchRetry, rec.ReplyID)
 	}
 	if rec.Parent != nil {

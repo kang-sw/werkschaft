@@ -134,11 +134,7 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = output.Close()
-		_ = stderr.Close()
-	})
+	child := trackStartedChild(t, cmd, output, stderr)
 	var result daemonCutoverServeResult
 	if err := wsexecidentity.ReadLine(output, hash); err != nil {
 		t.Fatal(err)
@@ -177,7 +173,7 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 		t.Fatalf("in-process failure published endpoint: %v", statErr)
 	}
 	var exitErr *exec.ExitError
-	if err := waitExit(t, cmd, time.Minute); !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+	if err := child.waitExit(t); !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		t.Fatalf("in-process failure exit = %v, want exit status 1", err)
 	}
 }
