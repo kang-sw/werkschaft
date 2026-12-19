@@ -55,9 +55,11 @@ type State struct {
 	// projection kept separate from Process, which stays c.proc != nil for
 	// the stop, PID, interrupt and approval paths.
 	LiveExec bool `json:"-"`
-	// SafeStop reports whether stopping the live process right now is safe
-	// (holder-backed, idle, no active descendants or native subagents).
+	// SafeStop covers the process itself, including native subagents.
 	SafeStop bool `json:"safe_stop,omitempty"`
+	// HasLiveTree covers descendant processes, pending spawns and agent
+	// jobs owned by this conversation or its ParentRef descendants.
+	HasLiveTree bool `json:"has_live_tree,omitempty"`
 	// Holding reports whether a finished turn is held pending other work.
 	Holding bool `json:"holding,omitempty"`
 	// HoldingShell is the live projection hint when only shell work holds it.

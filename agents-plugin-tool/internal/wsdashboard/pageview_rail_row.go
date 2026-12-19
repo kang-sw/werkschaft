@@ -118,12 +118,14 @@ type RailRow struct {
 	User    bool
 	// Hosted marks a lead session the daemon spawned and feeds
 	// (Registration.Hosted). HasProcess reports a live backend process on a
-	// hosted row; SafeStop reports whether stopping it now is safe (idle,
-	// holder-backed, no active descendants or native subagents).
+	// hosted row. SafeStop is self-only and includes native subagents.
 	Hosted     bool
 	HasProcess bool
 	SafeStop   bool
-	Exit       *HostExit
+	// TreeStop requires a hold even on a self-safe process.
+	TreeStop     bool
+	RailSafeStop bool
+	Exit         *HostExit
 	// Approval is the tool approval a live hosted session waits on, which
 	// the dashboard answers; nil when it waits on none.
 	Approval *ApprovalWait
