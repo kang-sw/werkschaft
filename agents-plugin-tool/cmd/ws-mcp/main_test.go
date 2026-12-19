@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,7 +99,40 @@ func runTestMain(m *testing.M) int {
 			_ = os.Setenv(key, value)
 		}
 	}
-	return m.Run()
+	code := m.Run()
+	// Every test has finished, so no startRemotePrune launcher can run
+	// concurrently with this join (no competing WaitGroup Add). Join the
+	// expected prune waiters first so the post-suite Wait4 audit below
+	// cannot steal a prune child from its owning cmd.Wait goroutine;
+	// any direct child it reaps afterwards was leaked by a test fixture
+	// that never waited its own child.
+	waitRemotePruneWorkers()
+	leaked, auditErr := auditDirectChildZombies()
+	return zombieAuditExitCode(code, leaked, auditErr, os.Stderr)
+}
+
+// zombieAuditExitCode reports the post-suite direct-child zombie audit and
+// folds it into the m.Run exit status: a clean audit explicitly reports
+// zero leaked children (evidence for the suite log), while any leaked PID
+// or unexpected audit error fails the suite without masking an earlier
+// m.Run failure code.
+func zombieAuditExitCode(runCode int, leaked []int, err error, out io.Writer) int {
+	if err != nil {
+		fmt.Fprintf(out, "post-suite zombie audit: unexpected direct-child Wait4 error: %v; leaked direct-child PIDs reaped: %v\n", err, leaked)
+		if runCode != 0 {
+			return runCode
+		}
+		return 1
+	}
+	if len(leaked) > 0 {
+		fmt.Fprintf(out, "post-suite zombie audit: %d leaked direct child(ren) reaped unowned; PIDs: %v\n", len(leaked), leaked)
+		if runCode != 0 {
+			return runCode
+		}
+		return 1
+	}
+	fmt.Fprintf(out, "post-suite zombie audit: 0 leaked direct children\n")
+	return runCode
 }
 
 // testHomeOverrides replaces user state paths and removes inherited harness
