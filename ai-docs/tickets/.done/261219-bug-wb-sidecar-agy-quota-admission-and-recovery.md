@@ -8,6 +8,7 @@ related:
   261216-feat-whiteboard-sidecar-agent: Preserve persistent executor ownership and replacement lifecycle.
 sage-review-design-reviewed: 63449dd3facb0f83
 sage-review-completeness-reviewed: 63449dd3facb0f83
+completed: 2026-12-19
 ---
 
 # Fix Whiteboard Sidecar agy >=90% Pre-emptive Admission Block and Recovery Locks
@@ -142,3 +143,36 @@ Root-cause investigation traced two interacting issues plus two companion state-
   - Runtime quota failure with `ResetsAt == 0` applies finite cooldown rather than permanent lock (tested with fake clock, zero `time.Sleep`); verify immediate clear on a qualifying fresh same-slot/model healthy probe or successful dispatch. Older, other-slot/group, partial/malformed, failed, and exhausted probe results, or a zero reset lookup alone, must not clear it.
   - `quota_hop` does not treat 94% cached usage as exhausted.
 - Existing guards pass: `TestCommonCodeHasNoHarnessNameBranch`, `TestTestwaitRatchet`, and focused `go test -race` across `./internal/wsagent/...` and `./internal/wsdashboard/...`.
+
+### Result (fe14666395) - 2026-12-19
+
+- Landed the strict in-memory `QuotaAdmissionForSlot` snapshot and producer-owned, generation-valid same-slot/model-group probe evidence. Cached 94% usage permits admission while the independent post-429 lookup retains its >=90% reset backfill; confirmed 100%/disabled windows reject with cause, observed percentage, and known reset details.
+- Exhausted sidecars can be replaced after manual global active-slot rotation to a healthy account on the same backend. Candidate quota and existing authenticated creation checks remain; routing never switches accounts. Normal children retain global `ActiveSlotState` selection.
+- Unknown-reset sidecar quarantine expires five minutes after the committed settlement anchor, or clears on a qualifying newer healthy probe or successful dispatch/settlement. The existing `LastActiveAt` string carries the precise anchor; known reset enforcement and quota-hop runtime unknown-reset semantics remain unchanged.
+- Explicit reverify synchronizes the active slot and clears only its billed latch, allowing a fresh serialized usage probe. Other slots' latches remain intact.
+- Pre-review repairs reject empty/malformed-window duplicate groups as health evidence while preserving permissive display parsing, and migrate the renamed auth-flow test to shared waits while deleting its four obsolete baseline exceptions.
+
+Verification (all listed final checks passed; 0 warnings):
+
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 15m ./internal/wsagent/... ./internal/wsdashboard/... -run 'TestBoardSidecar|TestQuota|TestCommonCodeHasNoHarnessNameBranch|TestPlanUsage.*(Quota|Admission)|Test.*Agy.*(Reverify|Auth|Probe|Billed)|TestPhase3AgyAuthFlow'`: PASS (wsagent 20.931s, wsdashboard 15.540s).
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 15m ./internal/mcp -run '^(TestWhiteboardExecuteQuotaStrictAdmission94Versus100|TestWhiteboardExecuteQuotaUnknownResetFreshProbeClears|TestWhiteboardExecuteQuotaUnknownResetFiniteCooldownExpires|TestWhiteboardExecuteQuotaManualSlotRotation|TestWhiteboardExecuteRecoveryQuota)$'`: PASS (7.676s). Each integration test also passed independently without race instrumentation.
+- `go test ./cmd/ws-mcp -run '^TestDaemonSessionRecords' -count=1`: PASS; changed package tests compile.
+- The renamed `TestPhase3AgyAuthFlowClearsHoldWithoutDaemonRestartAndClearsActiveBilledLatch` passed independently and under `-race` after its wait migration (2.400s / 3.872s).
+- `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`: PASS after migrating the renamed test's four legacy wait sites and removing only their stale baseline rows. The original integrated ratchet failure was diagnosed and repaired in `fe14666395`.
+- Changed-package `go vet`, formatting, and `git diff --check`: PASS. Verification evidence is reused only for unchanged covered production/test inputs; the wait migration received its own focused race/guard checks.
+
+Review and compatibility:
+
+- Completed lead-selected **full** review with four independent `:large` read-only correctness, fit, test, and performance reviewers over `a4d61cbd37009b21d72877e09d6d2a865e853e67..fe146663950b1ecbd561616cdaeb58368773973c`, including all implementation, integration, parser-repair, and wait-migration commits. All four recorded clean same-daemon receipts; no Critical or Important findings and no escalation signals.
+- T0 remains transparent: `internal/wslive/quota_admission.go:3` is explicitly memory-only; `internal/wsagent/record.go:110` and `:287` retain existing quota/reset/activity fields; `internal/wsdashboard/plan_usage_agy.go:205` and `:371` retain schema-1 cache load/save. No MCP schema, hello, tracker, wire, or on-disk format changes. Old and new binaries read/write the same records; fractional RFC3339 timestamps remain accepted by existing readers.
+- Admission still performs only in-memory reads (`plan_usage_entries.go:139`); evidence is bounded to known groups in the current slot generation. Source review confirmed the production late-bound callback chain.
+
+Remaining nonblocking limitations:
+
+- Minor correctness: `plan_usage_agy.go:786` skips a recognized duplicate group if its `buckets` field has the wrong JSON type before counting it; a clean companion group can retain health evidence and permit an avoidable early retry. No demonstrated data loss or permanent recovery failure; recorded without expanding the review cycle for malformed duplicate input.
+- Minor test: `plan_usage_admission_test.go:296` checks malformed-result invalidation after an exhausted probe has already cleared health; it does not independently detect stale-evidence retention on the non-OK branch. Production invalidation was inspected.
+- The MCP fake backend cannot implement the runner's private strict-auth interface, so its wired auth preflight hook is not exercised; existing in-package strict create/auth tests and the unchanged shared creation admission were inspected. Nonempty production callback wiring is source-verified rather than executed by a composition test.
+
+Omitted: unfiltered full-package/backend/browser/repository suites beyond the affected contracts; no deployment, live multiplexer activation, or merge performed.
+
+Dogfood surprise: a fit reviewer could not cache the entire operational manual with `ws.local.set` (`state JSON exceeds byte limit`); paged reads/topic searches worked. Reported immediately to the lead; no repository workaround or scope change.
