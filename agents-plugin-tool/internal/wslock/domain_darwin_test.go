@@ -183,6 +183,30 @@ func darwinWaitSupervisor(t *testing.T, d Domain) error {
 	return waiter.waitSupervisor()
 }
 
+// ordinaryChildIdentity builds the Identity of an ordinary Darwin child
+// started directly with prepareSessionCmd+Start (no domain waiter): boot
+// identity from bootIdentity and start time from queryDarwinProc.
+func ordinaryChildIdentity(pid int, domainID string) (Identity, error) {
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return Identity{}, err
+	}
+	kp, err := queryDarwinProc(pid)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{PID: pid, Start: darwinStartTime(kp.Proc.P_starttime), Boot: boot, Namespace: ns, Domain: domainID}, nil
+}
+
+// ordinaryChildIsZombie reports whether pid is an actual unreaped zombie.
+func ordinaryChildIsZombie(pid int) (bool, string) {
+	kp, err := queryDarwinProc(pid)
+	if err != nil {
+		return false, fmt.Sprintf("queryDarwinProc(%d): %v", pid, err)
+	}
+	return kp.Proc.P_stat == darwinSZOMB, fmt.Sprintf("p_stat=%d want SZOMB=%d", kp.Proc.P_stat, darwinSZOMB)
+}
+
 // TestDarwinProbeWaitFirstStableDead covers the wait-first ordering: join
 // the single waiter before the first post-kill Probe, so Dead is latched
 // from waiter completion, and stays stable across repeated probes.

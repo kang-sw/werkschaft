@@ -55,6 +55,7 @@ func TestWave2aStartGateEnvironmentAndAbort(t *testing.T) {
 			cmd.Stderr = os.Stderr
 			gate, err := NewStartGate(cmd)
 			if err != nil {
+				pipes.closeAfterFailedStart()
 				t.Fatal(err)
 			}
 			defer gate.Abort()
@@ -64,12 +65,10 @@ func TestWave2aStartGateEnvironmentAndAbort(t *testing.T) {
 				t.Fatal(err)
 			}
 			pipes.closeChildCopies()
-			waited := false
+			waiter := newOwnedWaiter(d, cmd)
 			t.Cleanup(func() {
 				_ = d.Fence(context.Background())
-				if !waited {
-					_ = waitOwnedDomain(d, cmd)
-				}
+				_ = waiter.wait()
 				_ = pipes.output.Close()
 				_ = d.Close()
 			})
@@ -105,8 +104,7 @@ func TestWave2aStartGateEnvironmentAndAbort(t *testing.T) {
 					t.Fatal(got)
 				}
 			}
-			err = waitGatedCommand(t, cmd, d)
-			waited = true
+			err = waitGatedCommand(t, waiter)
 			if mode == "env" {
 				if err != nil {
 					t.Fatal(err)

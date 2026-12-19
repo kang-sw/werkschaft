@@ -56,19 +56,21 @@ func TestGatePayloadFixture(t *testing.T) {
 	os.Exit(code)
 }
 
-func waitGatedCommand(t *testing.T, cmd *exec.Cmd, d Domain) error {
+// waitGatedCommand joins the shared ownedWaiter for a gated supervisor.
+// The waiter runs the underlying join exactly once (domain waiter on Unix,
+// caller cmd.Wait on Windows), so the timeout path draining done and any
+// later cleanup join through the same waiter never double-Waits.
+func waitGatedCommand(t *testing.T, waiter *ownedWaiter) error {
 	t.Helper()
 	done := make(chan error, 1)
-	// waitOwnedDomain joins the domain waiter on Unix (the caller must not
-	// cmd.Wait) and retains the caller's single cmd.Wait on Windows.
-	go func() { done <- waitOwnedDomain(d, cmd) }()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	go func() { done <- waiter.wait() }()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err
 	case <-timer.C:
-		_ = d.Fence(testContext(t))
+		_ = waiter.domain.Fence(testContext(t))
 		err := <-done
 		t.Fatalf("supervisor wait timed out: %v", err)
 		return err
@@ -89,6 +91,7 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 			cmd.Stderr = os.Stderr
 			gate, err := NewStartGate(cmd)
 			if err != nil {
+				pipes.closeAfterFailedStart()
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = gate.Abort() })
@@ -98,12 +101,10 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 				t.Fatal(err)
 			}
 			pipes.closeChildCopies()
-			waited := false
+			waiter := newOwnedWaiter(d, cmd)
 			t.Cleanup(func() {
 				_ = d.Fence(testContext(t))
-				if !waited {
-					_ = waitOwnedDomain(d, cmd)
-				}
+				_ = waiter.wait()
 				_ = pipes.output.Close()
 				_ = d.Close()
 			})
@@ -120,8 +121,7 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 				if err = gate.Abort(); err != nil {
 					t.Fatal(err)
 				}
-				err = waitGatedCommand(t, cmd, d)
-				waited = true
+				err = waitGatedCommand(t, waiter)
 				var exited *exec.ExitError
 				if !errors.As(err, &exited) || exited.ExitCode() != supervisorAbortExit {
 					t.Fatal("abort exit", err)
@@ -139,8 +139,7 @@ func TestStartGateSeparateFromPayloadStdin(t *testing.T) {
 				if line := s.line(t); line != "untouched payload stdin" {
 					t.Fatal("stdin consumed by gate", line)
 				}
-				err = waitGatedCommand(t, cmd, d)
-				waited = true
+				err = waitGatedCommand(t, waiter)
 				var exited *exec.ExitError
 				if !errors.As(err, &exited) || exited.ExitCode() != 17 {
 					t.Fatal("payload exit", err)

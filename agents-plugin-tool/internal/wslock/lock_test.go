@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -185,29 +186,57 @@ type supervisor struct {
 	cmd    *exec.Cmd
 	input  io.WriteCloser
 	output *bufio.Reader
+	waiter *ownedWaiter
 }
 
 // waitOwnedDomain joins the single cmd.Wait owner for a supervisor started
 // through StartDomain/StartDomainWithOptions. On Unix the domain owns the
-// waiter (see domain.go): join it through waitSupervisor and never call
-// cmd.Wait (a second Wait fails with ECHILD). On Windows the caller retains
-// cmd.Wait ownership and must call it exactly once, so the join is cmd.Wait.
-// Ordinary children started with cmd.Start keep their caller-owned Wait and
-// must not use this helper.
+// waiter (see domain.go): join it through the waitSupervisor accessor
+// asserted directly here, and never fall back to cmd.Wait (a second Wait
+// fails with ECHILD). On Windows the caller retains cmd.Wait ownership and
+// must call it exactly once, so the join is cmd.Wait. Ordinary children
+// started with cmd.Start keep their caller-owned Wait and must not use this
+// helper.
 func waitOwnedDomain(d Domain, cmd *exec.Cmd) error {
 	if runtime.GOOS != "windows" {
-		if w, ok := d.(interface{ waitSupervisor() error }); ok {
-			return w.waitSupervisor()
+		w, ok := d.(interface{ waitSupervisor() error })
+		if !ok {
+			return fmt.Errorf("wslock: Unix owned domain %T lacks the waitSupervisor accessor; refusing caller cmd.Wait fallback", d)
 		}
+		return w.waitSupervisor()
 	}
 	return cmd.Wait()
 }
 
-// wait joins the single cmd.Wait owner for this supervisor fixture. Safe to
-// call more than once on Unix (the join is idempotent); on Windows callers
-// that already waited must not wait again except through a cleanup that
-// discards the error, matching the pre-existing cleanup behavior.
-func (s *supervisor) wait() error { return waitOwnedDomain(s.domain, s.cmd) }
+// ownedWaiter is the single shared join for one owned-domain command:
+// success, failure, and cleanup paths all call wait, and the underlying
+// join runs exactly once, so Windows never double-Waits and Unix joins are
+// idempotent through the domain waiter.
+type ownedWaiter struct {
+	domain Domain
+	cmd    *exec.Cmd
+	once   sync.Once
+	err    error
+}
+
+func newOwnedWaiter(d Domain, cmd *exec.Cmd) *ownedWaiter {
+	return &ownedWaiter{domain: d, cmd: cmd}
+}
+
+func (w *ownedWaiter) wait() error {
+	w.once.Do(func() { w.err = waitOwnedDomain(w.domain, w.cmd) })
+	return w.err
+}
+
+// wait joins the single cmd.Wait owner for this supervisor fixture through
+// the shared ownedWaiter, so a test that already waited and the cleanup
+// that follows join the same once-only wait.
+func (s *supervisor) wait() error {
+	if s.waiter == nil {
+		s.waiter = newOwnedWaiter(s.domain, s.cmd)
+	}
+	return s.waiter.wait()
+}
 
 // ownedDomainPipes carries the parent ends of a supervisor's stdio pipes.
 // On Unix the ends are caller-owned os.Pipe files: the domain waiter may
@@ -313,7 +342,7 @@ func startSupervisor(t *testing.T) *supervisor {
 	t.Cleanup(func() {
 		_ = d.Fence(testContext(t))
 		_ = pipes.input.Close()
-		_ = waitOwnedDomain(d, cmd)
+		_ = s.wait()
 		_ = pipes.output.Close()
 		_ = d.Close()
 	})
