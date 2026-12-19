@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strconv"
+	"io"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // PiEffortKey scopes a learned pi effort constraint to one resolved endpoint.
@@ -49,11 +48,17 @@ const piEffortsSchema = `CREATE TABLE IF NOT EXISTS pi_model_efforts (
 // expiry delete indexed, deterministic timestamp scans.
 const piEffortsUpdatedIndex = `CREATE INDEX IF NOT EXISTS pi_model_efforts_updated_at_idx ON pi_model_efforts(updated_at DESC, provider ASC, endpoint ASC, model ASC)`
 
+// maxPiEffortLevels bounds a stored learned set to the full pi effort scale
+// (off, minimal, low, medium, high, xhigh, max). A longer stored array is
+// corrupt for this table and is rejected without decoding it whole.
+const maxPiEffortLevels = 7
+
 // SizeBytes accounts one row's key plus its two serialized JSON arrays. A nil
 // slice is stored as SQL NULL and accounts 0 bytes; a non-nil empty slice is
-// stored as "[]" and accounts 2 bytes. The length of each string's JSON
-// encoding (including encoding/json HTML escaping) is computed arithmetically,
-// so accounting a row never serializes it, let alone the whole cache.
+// stored as "[]" and accounts 2 bytes. The length is the exact length of
+// encoding/json's marshaling of this single row's array, so accounting stays
+// exact for every string escape without a hand-rolled encoder, and it never
+// serializes more than this one small row.
 func (row PiEfforts) SizeBytes() int {
 	return len(row.Key.Provider) + len(row.Key.Endpoint) + len(row.Key.Model) +
 		piEffortsJSONArrayLen(row.Supported) + piEffortsJSONArrayLen(row.Unsupported)
@@ -63,47 +68,11 @@ func piEffortsJSONArrayLen(efforts []string) int {
 	if efforts == nil {
 		return 0
 	}
-	n := 2 // "[" and "]"
-	for i, effort := range efforts {
-		if i > 0 {
-			n++ // comma
-		}
-		n += piEffortsJSONStringLen(effort)
+	body, err := json.Marshal(efforts)
+	if err != nil {
+		return 0 // unreachable for []string: invalid bytes are replaced, not errors
 	}
-	return n
-}
-
-// piEffortsJSONStringLen returns len(json.Marshal(s)) without marshaling,
-// mirroring encoding/json's HTML-escaping string encoder.
-func piEffortsJSONStringLen(s string) int {
-	n := 2 // quotes
-	for i := 0; i < len(s); {
-		c := s[i]
-		if c < utf8.RuneSelf {
-			switch {
-			case c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t':
-				n += 2
-			case c == '<' || c == '>' || c == '&' || c < 0x20:
-				n += 6 // <, >, & and control bytes become \u00XX
-			default:
-				n++
-			}
-			i++
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError && size == 1 {
-			n += 6 // invalid byte becomes �
-			i++
-		} else if r == 0x2028 || r == 0x2029 {
-			n += 6 // encoding/json escapes U+2028/U+2029
-			i += size
-		} else {
-			n += size
-			i += size
-		}
-	}
-	return n
+	return len(body)
 }
 
 func piEffortsJSONColumn(efforts []string) (any, error) {
@@ -144,27 +113,26 @@ func (s *Store) PutPiEfforts(ctx context.Context, row PiEfforts) error {
 	})
 }
 
-// piEffortsColumnBound caps how many characters of any single column value
-// a load reads from SQLite at one more than the caller's byte budget. A row
-// whose stored text is longer than that can never fit the budget, so it is
-// skipped without materializing an oversized (possibly corrupt) blob.
-func piEffortsColumnBound(maxBytes int) int64 {
-	if maxBytes >= 1<<60 {
-		return 1 << 60
-	}
-	if bound := int64(maxBytes) + 1; bound > 0 {
-		return bound
-	}
-	return 1
-}
-
 // LoadPiEfforts returns rows updated at or after since (inclusive), newest
 // first with a deterministic provider/endpoint/model tie-break, holding at
-// most maxRows rows and maxBytes of summed PiEfforts.SizeBytes. Non-positive
-// caps yield no rows. Corrupt rows (bad JSON, unparseable timestamps,
-// oversized values) are skipped without consuming the caps, so one bad row
-// cannot hide valid older rows or abort startup. This is startup-only: hot
-// paths read the caller's in-memory cache, never this table.
+// most maxRows rows and maxBytes. Non-positive caps yield no rows.
+//
+// Startup work is bounded in SQL, not by scanning history in Go: the query
+// is the indexed newest-first ORDER BY with LIMIT maxRows, so at most
+// maxRows rows are ever visited, corrupt or not. The projection guards every
+// text column with a byte-length CASE (length(CAST(... AS BLOB)) <= maxBytes)
+// so an oversized corrupt blob reaches Go as NULL (plus its length, which
+// distinguishes it from a real SQL NULL) instead of being materialized, and
+// it only returns updated_at as an integer (typeof = 'integer'); this table
+// is new with an INTEGER column, so there is no legacy string/float/RFC3339
+// timestamp form to parse. In Go, each visited row's raw input bytes (blob
+// lengths of the stored columns) count against maxBytes, corrupt rows
+// included, and the retained rows' summed SizeBytes must also fit maxBytes;
+// exceeding either budget stops the load instead of skipping on to older
+// rows. Corrupt rows inside the budgets (bad JSON, a non-integer timestamp,
+// more than maxPiEffortLevels levels, a JSON null element) are skipped
+// without aborting startup. This is startup-only: hot paths read the
+// caller's in-memory cache, never this table.
 func (s *Store) LoadPiEfforts(ctx context.Context, since time.Time, maxRows, maxBytes int) ([]PiEfforts, error) {
 	var out []PiEfforts
 	if maxRows <= 0 || maxBytes <= 0 {
@@ -172,29 +140,84 @@ func (s *Store) LoadPiEfforts(ctx context.Context, since time.Time, maxRows, max
 		err := s.read(ctx, func(q querier) error { return nil })
 		return nil, err
 	}
-	bound := piEffortsColumnBound(maxBytes)
+	bound := int64(maxBytes)
+	budget := int64(maxBytes)
+	var totalRaw, totalRetained int64
 	err := s.read(ctx, func(q querier) error {
 		out = nil
-		rows, err := q.QueryContext(driverCtx(ctx), `SELECT substr(CAST(provider AS TEXT), 1, ?), substr(CAST(endpoint AS TEXT), 1, ?), substr(CAST(model AS TEXT), 1, ?), LENGTH(provider), LENGTH(endpoint), LENGTH(model), substr(CAST(supported_efforts_json AS TEXT), 1, ?), LENGTH(supported_efforts_json), supported_efforts_json IS NOT NULL, substr(CAST(unsupported_efforts_json AS TEXT), 1, ?), LENGTH(unsupported_efforts_json), unsupported_efforts_json IS NOT NULL, updated_at FROM pi_model_efforts WHERE updated_at >= ? ORDER BY updated_at DESC, provider ASC, endpoint ASC, model ASC`,
-			bound, bound, bound, bound, bound, since.UnixNano())
+		rows, err := q.QueryContext(driverCtx(ctx), `SELECT
+			CASE WHEN length(CAST(provider AS BLOB)) <= ? THEN CAST(provider AS TEXT) END,
+			CASE WHEN length(CAST(endpoint AS BLOB)) <= ? THEN CAST(endpoint AS TEXT) END,
+			CASE WHEN length(CAST(model AS BLOB)) <= ? THEN CAST(model AS TEXT) END,
+			CASE WHEN length(CAST(supported_efforts_json AS BLOB)) <= ? THEN CAST(supported_efforts_json AS TEXT) END,
+			length(CAST(supported_efforts_json AS BLOB)),
+			CASE WHEN length(CAST(unsupported_efforts_json AS BLOB)) <= ? THEN CAST(unsupported_efforts_json AS TEXT) END,
+			length(CAST(unsupported_efforts_json AS BLOB)),
+			CASE WHEN typeof(updated_at) = 'integer' THEN updated_at END
+			FROM pi_model_efforts
+			WHERE updated_at >= ?
+			ORDER BY updated_at DESC, provider ASC, endpoint ASC, model ASC
+			LIMIT ?`, bound, bound, bound, bound, bound, since.UnixNano(), maxRows)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		total := 0
-		for len(out) < maxRows && rows.Next() {
-			row, ok, err := scanPiEffortsRow(rows, bound)
-			if err != nil {
+		for rows.Next() {
+			var provider, endpoint, model sql.NullString
+			var supported, unsupported sql.NullString
+			var supportedLen, unsupportedLen sql.NullInt64
+			var updatedAt sql.NullInt64
+			if err := rows.Scan(&provider, &endpoint, &model,
+				&supported, &supportedLen, &unsupported, &unsupportedLen,
+				&updatedAt); err != nil {
 				return err
 			}
+			// Oversize guard: keys are NOT NULL in the schema, so a NULL
+			// key here is the CASE rejecting an over-bound column, and an
+			// over-bound (or missing-but-present) JSON value is likewise a
+			// guarded NULL rather than a real SQL NULL. A single column
+			// alone already exceeds the whole budget, so stop the load.
+			if !provider.Valid || !endpoint.Valid || !model.Valid ||
+				(supportedLen.Valid && (supportedLen.Int64 > bound || !supported.Valid)) ||
+				(unsupportedLen.Valid && (unsupportedLen.Int64 > bound || !unsupported.Valid)) {
+				break
+			}
+			raw := int64(len(provider.String)) + int64(len(endpoint.String)) + int64(len(model.String))
+			if supportedLen.Valid {
+				raw += supportedLen.Int64
+			}
+			if unsupportedLen.Valid {
+				raw += unsupportedLen.Int64
+			}
+			if raw > budget-totalRaw {
+				break
+			}
+			if !updatedAt.Valid {
+				totalRaw += raw
+				continue
+			}
+			supportedEfforts, ok := decodePiEffortsJSON(supported, supportedLen.Valid)
 			if !ok {
+				totalRaw += raw
 				continue
 			}
-			size := row.SizeBytes()
-			if size > maxBytes-total {
+			unsupportedEfforts, ok := decodePiEffortsJSON(unsupported, unsupportedLen.Valid)
+			if !ok {
+				totalRaw += raw
 				continue
 			}
-			total += size
+			row := PiEfforts{
+				Key:         PiEffortKey{Provider: provider.String, Endpoint: endpoint.String, Model: model.String},
+				Supported:   supportedEfforts,
+				Unsupported: unsupportedEfforts,
+				UpdatedAt:   time.Unix(0, updatedAt.Int64).UTC(),
+			}
+			size := int64(row.SizeBytes())
+			if size > budget-totalRetained {
+				break
+			}
+			totalRaw += raw
+			totalRetained += size
 			out = append(out, row)
 		}
 		return rows.Err()
@@ -205,54 +228,12 @@ func (s *Store) LoadPiEfforts(ctx context.Context, since time.Time, maxRows, max
 	return out, nil
 }
 
-func scanPiEffortsRow(row scanner, bound int64) (PiEfforts, bool, error) {
-	var out PiEfforts
-	var providerLen, endpointLen, modelLen int64
-	var supported sql.NullString
-	var supportedLen sql.NullInt64
-	var supportedPresent int64
-	var unsupported sql.NullString
-	var unsupportedLen sql.NullInt64
-	var unsupportedPresent int64
-	var updatedAt any
-	if err := row.Scan(&out.Key.Provider, &out.Key.Endpoint, &out.Key.Model,
-		&providerLen, &endpointLen, &modelLen,
-		&supported, &supportedLen, &supportedPresent,
-		&unsupported, &unsupportedLen, &unsupportedPresent,
-		&updatedAt); err != nil {
-		return PiEfforts{}, false, err
-	}
-	// A truncated key or JSON value exceeds any budget this load could hold.
-	if providerLen > bound || endpointLen > bound || modelLen > bound {
-		return PiEfforts{}, false, nil
-	}
-	if supportedPresent != 0 && supportedLen.Valid && supportedLen.Int64 > bound {
-		return PiEfforts{}, false, nil
-	}
-	if unsupportedPresent != 0 && unsupportedLen.Valid && unsupportedLen.Int64 > bound {
-		return PiEfforts{}, false, nil
-	}
-	at, ok := parsePiEffortsTime(updatedAt)
-	if !ok {
-		return PiEfforts{}, false, nil
-	}
-	out.UpdatedAt = at
-	supportedEfforts, ok := decodePiEffortsJSON(supported, supportedPresent != 0)
-	if !ok {
-		return PiEfforts{}, false, nil
-	}
-	unsupportedEfforts, ok := decodePiEffortsJSON(unsupported, unsupportedPresent != 0)
-	if !ok {
-		return PiEfforts{}, false, nil
-	}
-	out.Supported = supportedEfforts
-	out.Unsupported = unsupportedEfforts
-	return out, true, nil
-}
-
 // decodePiEffortsJSON distinguishes SQL NULL (unknown, nil) from "[]"
 // (explicitly empty, non-nil). A stored JSON null is tolerated as unknown;
-// any other non-string-array shape is corrupt.
+// any other non-string-array shape is corrupt. Decoding streams element by
+// element and rejects as soon as a (maxPiEffortLevels+1)-th element appears,
+// so an oversized corrupt array never allocates a slice of millions of
+// strings.
 func decodePiEffortsJSON(body sql.NullString, present bool) ([]string, bool) {
 	if !present || !body.Valid {
 		return nil, true
@@ -261,49 +242,44 @@ func decodePiEffortsJSON(body sql.NullString, present bool) ([]string, bool) {
 	if text == "null" {
 		return nil, true
 	}
-	var elems []*string
-	if err := json.Unmarshal([]byte(text), &elems); err != nil {
+	dec := json.NewDecoder(strings.NewReader(text))
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, false
 	}
-	out := make([]string, 0, len(elems))
-	for _, elem := range elems {
-		if elem == nil {
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return nil, false
+	}
+	out := make([]string, 0, maxPiEffortLevels)
+	for dec.More() {
+		if len(out) >= maxPiEffortLevels {
+			return nil, false
+		}
+		var elem *string
+		if err := dec.Decode(&elem); err != nil || elem == nil {
 			return nil, false
 		}
 		out = append(out, *elem)
 	}
+	tok, err = dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != ']' {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false // trailing data after the array
+	}
 	return out, true
-}
-
-func parsePiEffortsTime(value any) (time.Time, bool) {
-	switch v := value.(type) {
-	case int64:
-		return time.Unix(0, v).UTC(), true
-	case float64:
-		return time.Unix(0, int64(v)).UTC(), true
-	case []byte:
-		return parsePiEffortsTimeString(string(v))
-	case string:
-		return parsePiEffortsTimeString(v)
-	default:
-		return time.Time{}, false
-	}
-}
-
-func parsePiEffortsTimeString(text string) (time.Time, bool) {
-	text = strings.TrimSpace(text)
-	if nanos, err := strconv.ParseInt(text, 10, 64); err == nil {
-		return time.Unix(0, nanos).UTC(), true
-	}
-	if at, err := time.Parse(time.RFC3339Nano, text); err == nil {
-		return at.UTC(), true
-	}
-	return time.Time{}, false
 }
 
 // DeleteExpiredPiEfforts deletes up to limit rows strictly older than before,
 // oldest first, and reports how many rows were deleted. A non-positive limit
-// deletes nothing: cleanup callers always pass a bounded batch size.
+// deletes nothing: cleanup callers always pass a bounded batch size. The
+// candidate order is the exact reverse of piEffortsUpdatedIndex
+// (updated_at ASC, then provider/endpoint/model DESC), so the bounded
+// subquery is a direct reverse index walk with LIMIT, narrowed by rowid.
 func (s *Store) DeleteExpiredPiEfforts(ctx context.Context, before time.Time, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -311,9 +287,9 @@ func (s *Store) DeleteExpiredPiEfforts(ctx context.Context, before time.Time, li
 	var deleted int64
 	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		deleted = 0
-		res, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM pi_model_efforts WHERE (provider, endpoint, model) IN (
-			SELECT provider, endpoint, model FROM pi_model_efforts
-			WHERE updated_at < ? ORDER BY updated_at ASC, provider ASC, endpoint ASC, model ASC LIMIT ?)`,
+		res, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM pi_model_efforts WHERE rowid IN (
+			SELECT rowid FROM pi_model_efforts
+			WHERE updated_at < ? ORDER BY updated_at ASC, provider DESC, endpoint DESC, model DESC LIMIT ?)`,
 			before.UnixNano(), limit)
 		if err != nil {
 			return err
