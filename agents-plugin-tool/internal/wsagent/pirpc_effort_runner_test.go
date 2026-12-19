@@ -584,3 +584,223 @@ func TestPiRPCEffortRunnerSilentOffInitialNoRetry(t *testing.T) {
 		t.Fatalf("off silent attempt retried: prompts=%d restores=%d thinking=%v", f.prompts.Load(), f.restores.Load(), f.thinkingRequests())
 	}
 }
+
+// --- Cancellation fence for a claimed re-send (phase Send) ---
+//
+// Regression coverage for the Round-1 finding: cancelling after the
+// fallback prompt is dispatched but before its ack returns must keep
+// the attempt (and its teardown admission gate) alive until the
+// prompt Send result, the async abort result, and any started SDK
+// turn's TurnEnd have all landed. The fixture holds the second
+// prompt's ack asynchronously and delays/fails the abort ack so
+// each ordering leg is staged causally.
+
+func startPiEffortCancelledResend(t *testing.T, o piEffortFixtureOptions) (*piEffortFixture, string) {
+	t.Helper()
+	o.holdSecondPromptAck = true
+	if o.effort == "" {
+		o.effort = "xhigh"
+	}
+	f := newPiEffortFixture(t, o)
+	original := piEffortRunnerNoListErr("cancel-original")
+	f.failAttempt(original)
+	wstestutil.WaitSignal(t, "second prompt dispatched with ack held", f.secondPromptEntered)
+	if o.deferSecondAgentStart {
+		f.quiesce(f.id)
+		if s := f.cancelSnapshot(); !s.hasEffort || s.phase != piEffortPhaseSend || s.sdkStarted {
+			t.Fatalf("deferred-start resend snapshot = %+v, want phase Send without sdkStarted", s)
+		}
+	} else {
+		f.waitCancelSnapshot("resend sdk start latched", func(s piEffortCancelSnapshot) bool {
+			return s.hasEffort && s.phase == piEffortPhaseSend && s.sdkStarted && !s.abortPending
+		})
+	}
+	if f.prompts.Load() != 2 {
+		t.Fatalf("prompts = %d, want the held re-send", f.prompts.Load())
+	}
+	if got := f.thinkingRequests(); !piEffortFxEqual(got, []string{"high"}) {
+		t.Fatalf("thinking = %v, want the step-down [high] before re-send", got)
+	}
+	if got := f.sess.acceptedRestores(); len(got) != 1 {
+		t.Fatalf("accepted restores = %v, want the one pre-retry restore", got)
+	}
+	sent := f.sentPrompts()
+	if len(sent) != 2 || sent[1] != sent[0] {
+		t.Fatalf("re-send was not the identical prompt: %q", sent)
+	}
+	return f, original
+}
+
+func interruptPiEffortCancelledResend(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	for i := 0; i < 2; i++ {
+		if _, _, err := f.runner.Interrupt(f.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wstestutil.WaitSignal(t, "abort line dispatched", f.abortEntered)
+	f.quiesce(f.id)
+	if f.aborts.Load() != 1 {
+		t.Fatalf("repeated cancellation dispatched %d aborts, want exactly 1", f.aborts.Load())
+	}
+	f.waitCancelSnapshot("cancellation fence latched", func(s piEffortCancelSnapshot) bool {
+		return s.hasEffort && s.phase == piEffortPhaseSend && s.cancelled && s.abortPending
+	})
+}
+
+func assertPiEffortCancelNotAdmitted(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	f.quiesce(f.id)
+	if f.prompts.Load() != 2 {
+		t.Fatalf("successor admitted before the fence settled: prompts=%d", f.prompts.Load())
+	}
+	if got := f.holders.inputs(f.holderID, "prompt"); len(got) != 2 {
+		t.Fatalf("successor reached the process before settlement: %q", got)
+	}
+	if len(f.mail.list()) != 0 {
+		t.Fatalf("failure published before the fence settled: %d mail", len(f.mail.list()))
+	}
+	snap := f.cancelSnapshot()
+	if !snap.hasEffort || snap.phase != piEffortPhaseSend || !snap.turn || !snap.procSame {
+		t.Fatalf("fence dropped before abort settlement: %+v", snap)
+	}
+	if r := f.record(f.id); !r.TurnOpen {
+		t.Fatalf("logical turn closed before the fence settled: %+v", r.LastTurn)
+	}
+}
+
+func queuePiEffortSuccessor(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	if _, err := f.runner.Send(f.id, "queued successor"); err != nil {
+		t.Fatal(err)
+	}
+	assertPiEffortCancelNotAdmitted(t, f)
+}
+
+func waitPiEffortSendLeg(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	f.waitCancelSnapshot("cancelled send leg landed", func(s piEffortCancelSnapshot) bool {
+		return s.sendDone && s.abortPending && !s.abortDone
+	})
+	assertPiEffortCancelNotAdmitted(t, f)
+	f.releaseSecondPromptAck()
+	f.quiesce(f.id)
+	assertPiEffortCancelNotAdmitted(t, f)
+}
+
+func waitPiEffortOriginalMail(t *testing.T, f *piEffortFixture, original string) {
+	t.Helper()
+	wstestutil.Wait(t, "original failure published", func() (bool, string) {
+		mail := f.mail.list()
+		return len(mail) == 1 && strings.Contains(mail[0].env.Content, original), fmt.Sprintf("mail=%d", len(mail))
+	})
+}
+
+func completePiEffortSuccessor(t *testing.T, f *piEffortFixture) {
+	t.Helper()
+	f.waitPrompts(3)
+	sent := f.sentPrompts()
+	if len(sent) != 3 || !strings.Contains(sent[2], "queued successor") {
+		t.Fatalf("queued successor not admitted after settlement: %q", sent)
+	}
+	if f.aborts.Load() != 1 {
+		t.Fatalf("aborts = %d, want exactly 1", f.aborts.Load())
+	}
+	f.complete("successor-done")
+	wstestutil.Wait(t, "successor logical turn mail", func() (bool, string) {
+		return len(f.mail.list()) == 2, fmt.Sprintf("mail=%d", len(f.mail.list()))
+	})
+}
+
+func TestPiRPCEffortRunnerCancelSendEarlyTurnEndBeforeAbort(t *testing.T) {
+	f, original := startPiEffortCancelledResend(t, piEffortFixtureOptions{effort: "xhigh", blockAbort: true})
+	interruptPiEffortCancelledResend(t, f)
+	queuePiEffortSuccessor(t, f)
+	waitPiEffortSendLeg(t, f)
+	f.emitAbortedSettled()
+	f.waitCancelSnapshot("early SDK turn end latched", func(s piEffortCancelSnapshot) bool {
+		return s.sdkTurnEndSeen && !s.abortDone && s.hasEffort
+	})
+	assertPiEffortCancelNotAdmitted(t, f)
+	f.releaseAbort()
+	waitPiEffortOriginalMail(t, f, original)
+	if snap := f.cancelSnapshot(); snap.hasEffort || !snap.procSame {
+		t.Fatalf("snapshot after abort settlement = %+v, want fence dropped and process retained", snap)
+	}
+	completePiEffortSuccessor(t, f)
+}
+
+func TestPiRPCEffortRunnerCancelSendAbortBeforeTurnEnd(t *testing.T) {
+	f, original := startPiEffortCancelledResend(t, piEffortFixtureOptions{effort: "xhigh", blockAbort: true})
+	interruptPiEffortCancelledResend(t, f)
+	queuePiEffortSuccessor(t, f)
+	waitPiEffortSendLeg(t, f)
+	f.releaseAbort()
+	f.waitCancelSnapshot("abort landed before SDK turn end", func(s piEffortCancelSnapshot) bool {
+		return s.abortDone && s.sdkStarted && !s.sdkTurnEndSeen && s.hasEffort
+	})
+	assertPiEffortCancelNotAdmitted(t, f)
+	f.emitAbortedSettled()
+	waitPiEffortOriginalMail(t, f, original)
+	if snap := f.cancelSnapshot(); snap.hasEffort || !snap.procSame {
+		t.Fatalf("snapshot after turn-end settlement = %+v, want fence dropped and process retained", snap)
+	}
+	completePiEffortSuccessor(t, f)
+}
+
+func TestPiRPCEffortRunnerCancelSendLateStartAfterCancel(t *testing.T) {
+	f, original := startPiEffortCancelledResend(t, piEffortFixtureOptions{
+		effort: "xhigh", blockAbort: true, deferSecondAgentStart: true,
+	})
+	interruptPiEffortCancelledResend(t, f)
+	f.waitCancelSnapshot("send leg landed before late start", func(s piEffortCancelSnapshot) bool {
+		return s.sendDone && s.abortPending && !s.sdkStarted
+	})
+	f.releaseSecondPromptAck()
+	f.quiesce(f.id)
+	f.emitSecondAgentStart()
+	f.waitCancelSnapshot("late SDK start latched", func(s piEffortCancelSnapshot) bool {
+		return s.sdkStarted && s.abortPending && !s.abortDone && s.hasEffort
+	})
+	f.releaseAbort()
+	f.waitCancelSnapshot("abort landed after late start", func(s piEffortCancelSnapshot) bool {
+		return s.abortDone && s.sdkStarted && !s.sdkTurnEndSeen && s.hasEffort
+	})
+	if f.prompts.Load() != 2 || len(f.mail.list()) != 0 {
+		t.Fatalf("settled on abortDone despite the late-started turn: prompts=%d mail=%d", f.prompts.Load(), len(f.mail.list()))
+	}
+	f.emitAbortedSettled()
+	f.waitFailed(original)
+	if snap := f.cancelSnapshot(); snap.hasEffort || !snap.procSame {
+		t.Fatalf("snapshot after late-start settlement = %+v, want fence dropped and process retained", snap)
+	}
+	if f.aborts.Load() != 1 {
+		t.Fatalf("aborts = %d, want exactly 1", f.aborts.Load())
+	}
+}
+
+func TestPiRPCEffortRunnerCancelSendFailedAbortRetiresProcess(t *testing.T) {
+	f, _ := startPiEffortCancelledResend(t, piEffortFixtureOptions{
+		effort: "xhigh", blockAbort: true, failAbort: true,
+	})
+	interruptPiEffortCancelledResend(t, f)
+	waitPiEffortSendLeg(t, f)
+	f.releaseAbort()
+	f.waitCancelSnapshot("failed abort retires process", func(s piEffortCancelSnapshot) bool {
+		return s.procNil
+	})
+	wstestutil.Wait(t, "failed-abort turn settles", func() (bool, string) {
+		r := f.record(f.id)
+		return r.LastTurn != nil && !r.TurnOpen, fmt.Sprintf("last=%+v", r.LastTurn)
+	})
+	f.quiesce(f.id)
+	if r := f.record(f.id); r.LastTurn.Result.Status == TurnDone {
+		t.Fatalf("failed-abort attempt reported success: %+v", r.LastTurn.Result)
+	}
+	if f.prompts.Load() != 2 || f.aborts.Load() != 1 {
+		t.Fatalf("prompts=%d aborts=%d, want no re-send and exactly one abort", f.prompts.Load(), f.aborts.Load())
+	}
+	if snap := f.cancelSnapshot(); !snap.procNil || snap.hasEffort {
+		t.Fatalf("snapshot after failed abort = %+v, want proc retired and fence dropped", snap)
+	}
+}

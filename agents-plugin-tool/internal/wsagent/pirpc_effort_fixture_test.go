@@ -223,6 +223,15 @@ type piEffortFixtureOptions struct {
 	clampThinking     map[string]string
 	rapidFailSecond   bool // second prompt fails before its ack returns
 	secondFailure     string
+	// Cancellation-fence gates (phase Send): holdSecondPromptAck keeps
+	// the re-send's ack back asynchronously (agent_start still emits
+	// first unless deferSecondAgentStart) so the serial onInput loop
+	// stays free to carry the abort line; blockAbort/failAbort delay
+	// or fail the abort ack the same way.
+	holdSecondPromptAck   bool
+	deferSecondAgentStart bool
+	blockAbort            bool
+	failAbort             bool
 }
 
 type piEffortFixture struct {
@@ -249,6 +258,9 @@ type piEffortFixture struct {
 	releaseRestore, releaseThinking           func()
 	releaseRapid                              func()
 	failSeq                                   atomic.Int64
+	secondPromptEntered, abortEntered         chan struct{}
+	promptAckGate, abortGate                  <-chan struct{}
+	releaseSecondPromptAck, releaseAbort      func()
 }
 
 func (f *piEffortFixture) liveLevel() string {
@@ -287,6 +299,7 @@ func newPiEffortFixture(t *testing.T, o piEffortFixtureOptions) *piEffortFixture
 		cache: cache, clock: clock, opts: o, live: o.effort,
 		restoreEntered: make(chan struct{}, 16), thinkingEntered: make(chan struct{}, 16),
 		abortCh: make(chan struct{}, 16), rapidEmitted: make(chan struct{}, 16),
+		secondPromptEntered: make(chan struct{}, 16), abortEntered: make(chan struct{}, 16),
 	}
 	reg := h.opts.Backends[BackendPiRPC]
 	reg.Backend = PiRPCBackend{Command: fakeHarness("pi"), efforts: cache}
@@ -294,9 +307,13 @@ func newPiEffortFixture(t *testing.T, o piEffortFixtureOptions) *piEffortFixture
 	restoreGate, releaseRestore := piDegenerationGate(t)
 	thinkingGate, releaseThinking := piDegenerationGate(t)
 	rapidGate, releaseRapid := piDegenerationGate(t)
+	promptAckGate, releaseSecondPromptAck := piDegenerationGate(t)
+	abortGate, releaseAbort := piDegenerationGate(t)
 	f.releaseRestore, f.releaseThinking, f.releaseRapid = releaseRestore, releaseThinking, releaseRapid
+	f.releaseSecondPromptAck, f.releaseAbort = releaseSecondPromptAck, releaseAbort
 	f.restoreGate, f.thinkingGate, f.rapidGate = restoreGate, thinkingGate, rapidGate
-	t.Cleanup(func() { releaseRestore(); releaseThinking(); releaseRapid() })
+	f.promptAckGate, f.abortGate = promptAckGate, abortGate
+	t.Cleanup(func() { releaseRestore(); releaseThinking(); releaseRapid(); releaseSecondPromptAck(); releaseAbort() })
 	_ = fakePiDegenerationTimer(t)
 	h.holders.onInput = f.onInput
 	h.opts.ChildMail = h.recordChildMail(f.mail)
@@ -368,6 +385,22 @@ func (f *piEffortFixture) onInput(holder string, raw []byte, eof bool) {
 		} else {
 			f.sess.prompt(req.Message)
 		}
+		if f.opts.holdSecondPromptAck && n == 2 {
+			// Hold only the ack, asynchronously: agent_start goes out
+			// first (unless the test defers it past cancellation), then
+			// onInput returns so the serial fixture loop can carry the
+			// abort line while this ack stays outstanding.
+			if !f.opts.deferSecondAgentStart {
+				f.holders.out(holder, `{"type":"agent_start"}`, `{"type":"turn_start"}`)
+			}
+			f.secondPromptEntered <- struct{}{}
+			gate := f.promptAckGate
+			go func() {
+				<-gate
+				respond(true, "")
+			}()
+			return
+		}
 		if f.opts.rapidFailSecond && n == 2 {
 			// The whole retry attempt settles before the prompt ack is
 			// written; the actor must stash it until the ack lands.
@@ -386,7 +419,25 @@ func (f *piEffortFixture) onInput(holder string, raw []byte, eof bool) {
 		f.holders.out(holder, `{"type":"agent_start"}`, `{"type":"turn_start"}`)
 	case "abort":
 		f.aborts.Add(1)
+		f.abortEntered <- struct{}{}
 		f.abortCh <- struct{}{}
+		if f.opts.blockAbort {
+			gate := f.abortGate
+			fail := f.opts.failAbort
+			go func() {
+				<-gate
+				if fail {
+					respond(false, "fixture abort refused")
+				} else {
+					respond(true, "")
+				}
+			}()
+			return
+		}
+		if f.opts.failAbort {
+			respond(false, "fixture abort refused")
+			return
+		}
 		respond(true, "")
 	case "ws_restore_checkpoint":
 		f.restores.Add(1)
@@ -471,6 +522,72 @@ func (f *piEffortFixture) settleAbort() {
 	f.t.Helper()
 	f.holders.out(f.holderID, `{"type":"turn_end"}`, `{"type":"agent_end","messages":[]}`, `{"type":"agent_settled","aborted":true}`)
 	f.quiesce(f.id)
+}
+
+// emitSecondAgentStart delivers the held re-send's agent_start (used
+// when the start itself is deferred past cancellation).
+func (f *piEffortFixture) emitSecondAgentStart() {
+	f.t.Helper()
+	f.holders.out(f.holderID, `{"type":"agent_start"}`, `{"type":"turn_start"}`)
+}
+
+// emitAbortedSettled delivers the re-sent SDK turn's aborted TurnEnd
+// sequence and quiesces the actor behind it.
+func (f *piEffortFixture) emitAbortedSettled() {
+	f.t.Helper()
+	f.settleAbort()
+}
+
+// piEffortCancelSnapshot is one actor-side read of the cancellation
+// fence for a claimed re-send, taken through conv.do so assertions
+// observe real actor transitions instead of racing them.
+type piEffortCancelSnapshot struct {
+	hasEffort      bool
+	phase          piEffortPhase
+	cancelled      bool
+	abortPending   bool
+	abortDone      bool
+	sendDone       bool
+	sdkStarted     bool
+	sdkTurnEndSeen bool
+	turn           bool
+	procNil        bool
+	procSame       bool
+}
+
+func (f *piEffortFixture) cancelSnapshot() piEffortCancelSnapshot {
+	var snap piEffortCancelSnapshot
+	c := f.runner.conv(f.id)
+	if c == nil {
+		snap.procNil = true
+		return snap
+	}
+	c.do(func() {
+		snap.turn = c.turn
+		snap.procNil = c.proc == nil
+		snap.procSame = c.proc != nil && f.proc != nil && c.proc == any(f.proc)
+		if st := c.piEffort; st != nil {
+			snap.hasEffort = true
+			snap.phase = st.phase
+			snap.cancelled = st.cancelled
+			snap.abortPending = st.abortPending
+			snap.abortDone = st.abortDone
+			snap.sendDone = st.sendDone
+			snap.sdkStarted = st.sdkStarted
+			snap.sdkTurnEndSeen = st.sdkTurnEndSeen
+		}
+	})
+	return snap
+}
+
+func (f *piEffortFixture) waitCancelSnapshot(desc string, pred func(piEffortCancelSnapshot) bool) piEffortCancelSnapshot {
+	f.t.Helper()
+	var last piEffortCancelSnapshot
+	wstestutil.Wait(f.t, desc, func() (bool, string) {
+		last = f.cancelSnapshot()
+		return pred(last), fmt.Sprintf("snap=%+v prompts=%d aborts=%d", last, f.prompts.Load(), f.aborts.Load())
+	})
+	return last
 }
 
 func (f *piEffortFixture) waitPrompts(n int32) {
