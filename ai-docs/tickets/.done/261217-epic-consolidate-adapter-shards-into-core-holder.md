@@ -4,6 +4,7 @@ sage-review-design: completed
 related:
   261217-chore-codify-three-process-budget-and-exceptions: prerequisite budget and transitional shard note
 sage-review-design-reviewed: 462a7363ae1adf41
+completed: 2026-12-19
 ---
 
 # Consolidate adapter shards in Core behind a 0.56 T3 boundary
@@ -72,3 +73,48 @@ Retain the verified namespace history: released shard records exist only under `
 - Implement isolated service and stage its0.56.0 T3 evidence row, then complete routing version identities, pure preflight, authoritative locked recheck and early durable0.56 floor, then guards/cleanup after the budget chore. Routing owns the explicit floor-ordering prerequisite within its Phase1; no unnamed external migration owner is assumed.
 - Done: all3 children land on track/0.56 and become .done; eligible adapters share one Core discovery/ownership view; no committed production standalone fallback; history from both audited baselines reopens unchanged; AGY false/true and Core/PTY preflight, racing unacked result recovery, T3 floor/crash-forward-restart and frozen old-launcher/Electron refusal tests pass; updated0.56 callers work and old0.55.x sessions are told to update/restart; four-pillar isolation and static/runtime process guards pass; obsolete selection and transitional docs are cleaned; the single T3 row contains verified service and routing evidence.
 - Full verification and explicit Owner approval are required before integrating track/0.56 and advancing develop to the new minor. This ticket promotion itself does not authorize branch integration or release.
+
+## Closure (2026-12-19)
+
+### Owner Approvals and Promotion Refs
+
+- **Owner approvals:** `(6140)=a` (promote `track/0.56 -> develop` T3 minor bump now and close Epic `261217`), `(6141)=b` (Home Mac canary ONLY may cut over forward-only to `0.56` post-land; Office PC canary stays held on `0.55.x` until Owner returns to the office), and `(6145)=a` (accepted Review Finding R1 at `ai-docs/manuals/ws-mcp.md:4186-4194` — Codex Plugins UI upstream limitation for first installation / stale plugin-managed MCP refresh accepted as documented under the 5-part standalone CLI recovery runbook).
+- **Pre-`0.56` `develop` baseline SHA:** `ff79ace4ab55b52b8d7a8bcd2e1ecddba1ed6b33`
+- **`track/0.56` source SHA:** `66c8ae536ed53d8fc33071fc4919ca9a8ef89e6c`
+- **Common merge base SHA:** `0048bc62780b0c01ed8557dd693be21fb1e636df`
+- **Integrated candidate tip:** `90248378a3d461b91fd3fb80f6019f86b0c04908` (`77ccbd095a86` -> `d2015de3b429` -> `7c768bbd60ba` -> `46472a1c258c` -> `90248378a3d4`)
+- **Landed `develop` merge commit SHA:** `375036e76043ee243d7395c763cd1e30eed86a35`
+
+### Completed Child and Companion Tickets
+
+All child and stabilization tickets are `.done/` on `develop`:
+- `261217-feat-core-holder-multitenant-shard-service` (`.done`)
+- `261217-feat-adapter-shard-routing-core-holder-cutover` (`.done`)
+- `261217-feat-three-process-guards-and-standalone-shard-cleanup` (`.done`)
+- `261217-chore-codify-three-process-budget-and-exceptions` (`.done`)
+- `261219-bug-core-holder-windows-runtime-and-test-parity` (`.done`)
+- `261219-bug-track-056-full-suite-debt-and-zombie-reaping` (`.done`)
+
+### T3 `0.55 -> 0.56` Migration / Compatibility Boundary
+
+- Bumps `wsflow`, runtime manifest, and daemon version floor to `0.56.0` / `0.56.0-dev` (`>=0.56.0-dev <0.57.0`), retires standalone `ws-mcp serve`, and enforces the durable `daemon-minor-floor=0.56` boundary before writable-store open, recovery, admission, or cleanup.
+- Strictly forward-only daemon cutover with no rollback once SQLite/schema migration runs; `0.55.x` plugin sessions are refused with update/restart guidance.
+- `codex.app_server_multiplexer` and `agy.acp_multiplexer` remain `default=false` (never piloted without live Owner supervision).
+- Standalone 5-part host-neutral CLI recovery runbook added in `ai-docs/manuals/ws-mcp.md` (`d2015de3b429`) and `ai-docs/manuals/release-compatibility.md` rows 62/63 refreshed.
+
+### Conflict Resolutions, Semantic Overlaps, and Windows Fixes
+
+- Resolved all 12 textual conflicts (`AGENTS.md`, `cmd/ws-mcp/main.go`, `session_migration_clone_test.go`, regenerated `tools_generated.go` & `testdata/return-shapes/baseline.json`, `pishard/host.go`, `wsagent/pirpc_shard_test.go`, `wsholdergo/protocol.go`, `wsholdergo/server_transport.go`, both `plugin.json`, `runtime.json`) and 44 semantic overlaps.
+- Enforced strict gated Core-tenant virtual Pi `StopShardSession` contract (Core hello advertises `FeatureMultiTenantShards` + `FeatureShardSessionStop` iff `ShardAdapters != nil`; fail-closed client/hub/tenant-dispatch rejecting native Core children, reservations, missing `ShardSessionStopper`, and unsupported peers with zero legacy `Stop` fallback; single-Core endpoint preserved).
+- Included native Windows stabilization fixes: `7c768bbd60ba` (`unique_runtime_temp_path` launcher staging fixing 260-char `MAX_PATH`, `pre_router_route_test.go` floor seed, `runner_core_history_test.go` unsettled held-child + `h.quiesce`), `46472a1c258c` (`lead_handoff_test.go` `+2` `h.quiesce(id)` for Windows status-vs-persist test race), and `90248378a3d4` (`ws-mcp-launcher.py` single-owner `_winapi.PeekNamedPipe` / nonblocking `FileIO` fixing genuine Windows `pipe.close()` vs `read_stderr` `ReadFile()` production deadlock + `[0, budget]` remaining timeout clamp fixing IEEE-754 ULP overshoot; launcher SHA-256 `7f1fc45a50a0984b4a0e60284b1da09d4d593c0b50505a37195cede01b167013`).
+
+### Verification Summary and Honest Disclosures
+
+- **Darwin (arm64, Go 1.23.12, Homebrew Python 3.15.2):** full `-race` `26,581P/0F/39S` across all packages (1 pre-existing `FileIOCounters` flake retry passed 5/5 + full group), `TestLeadRowTaken -race -count=10` `40/40`, `wsflow` Python `266P/0F/5S` (`-W error::ResourceWarning` `39/0/2`; macOS default system Python 3.9.6 lacks `Path.write_text(newline=)` in `test_bump_ws_version.py:58`), `TestLauncher -race` `5/5`, static guards `4/4`, frozen cutover `18/18` (`5/5` embedded Go, `0` skips/warnings), `GOOS=windows` cross-compile `8/8`, assets + 93 FE bundles + `tsc` 7.0.2.
+- **ThinkPad Windows 11 (`go1.26.2`, `CGO_ENABLED=0` so no native `-race`, Git `2.38.1`):** Run 1 (`d2015de3b4`) `6/9` (`Check 8` `git_worktree` environmental Git `<2.41` `GIT_ATTR_SYSTEM` failure on untouched `git_merge_plan_scratch.go:85` disclosed), Run 2 (`7c768bbd60ba`) 3/3 targeted fixes PASS, Run 3 (`90248378a3d4`, launcher SHA-256 matched, 0 leaks) `Check 0` `4/0/0`, `Check 6t` `TestLeadRowTaken -count=20` `80/0/0`, `Check 5t` `TestLauncher` `3/0/2` (39-char scratch prefix), `Check 9` full `wsflow` Python suite `267P/0F/3S` + 1 cold-cache `go run` 60s timeout error (`test_runtime_contract_matches_agentless_capabilities`), 0 assertion failures, 0 hangs.
+- **Independent 4-lens `:large` reviews:** `30326161-01-findings.md` (`ff79ace4..7c768bbd`) + `9bec9b53-01-findings.md` (`7c768bbd..90248378`) clean across Fit (395 paths), Test, Performance, and all runtime Correctness; sole Important R1 accepted by Owner `(6145)=a`. Immediate range sweep `61d94cbab909..375036e76043` claimed at `6ef23971b170` and dispatched in parallel.
+
+
+## Resolution (2026-12-19)
+
+All child and companion tickets landed on track/0.56 (66c8ae536ed5) and promoted into develop (375036e76043ee243d7395c763cd1e30eed86a35; pre-0.56 baseline ff79ace4ab55) under Owner (6140)=a, (6141)=b, and (6145)=a.
