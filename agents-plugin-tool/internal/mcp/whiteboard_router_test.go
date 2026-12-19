@@ -202,6 +202,30 @@ func (f *boardRouteFixture) route(t *testing.T, e wsinbox.Entry) (*routedWorker,
 	if !ok || !strings.Contains(instructions, "## Request scope") {
 		t.Fatal("missing private request frame")
 	}
+	// The private prompt is sliced from the shipped executor prompt at its
+	// Dispatch/End headings; lost anchors silently change the slice.
+	for _, want := range []string{
+		"## Dispatch and updates",
+		"## End of dispatch",
+		"Confirm mutable status or uncertain wording",
+		"you own presentation",
+		"never alter facts",
+		"self-heal `<ws:view>` render errors",
+		"begin_user_inputs",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Fatalf("private prompt lost shipped executor text %q", want)
+		}
+	}
+	if strings.Contains(instructions, "Reuse remembered board context across dispatches, and confirm") {
+		t.Fatal("private prompt retained persistent-executor lifetime wording")
+	}
+	if strings.Contains(instructions, "only a plain JSON object") {
+		t.Fatal("private prompt retained strict-report wording")
+	}
+	if got := w.Server.preferDiagramKey(w.key); got != f.key {
+		t.Fatalf("private executor diagram key = %q, want boardKey %q", got, f.key)
+	}
 	w.request = verifyLiteralIntentPrompt(t, "request_id "+frame, []string{"board"}, map[string]string{"board": m.Entry().Text()})
 	return w, wsinbox.Record{Name: id + ".json", Entry: m.Entry()}
 }
@@ -240,6 +264,18 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			f := newBoardRouteFixture(t, "sidecar-pre")
 			const question = "Record the design decision."
 			w, original := f.route(t, wsinbox.Entry{Parts: []string{question}, WhiteboardFirst: true, Chips: []wsinbox.Chip{{ID: "1", Answer: "a"}}})
+			// Checkpoint routes retain the shipped loose-Markdown return.
+			prompt := w.proc.sent()[0]
+			for _, want := range []string{
+				"`## Changes` — brief summary",
+				"`## Editorial Notes` — optional",
+				"`## Issues` — optional",
+				"Record only explicit answers and requested mechanical board updates.",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Fatalf("checkpoint prompt lost %q", want)
+				}
+			}
 			if !sidecarListed(t, w.Server)["whiteboard.update"] {
 				t.Fatal("executor lacks update")
 			}
@@ -353,6 +389,25 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 				query = "Clean up board formatting only."
 			}
 			w, rec := f.route(t, wsinbox.Entry{Parts: []string{query}})
+			// Direct routes cut at End of dispatch: verbatim direct answer, no
+			// dispatched-turn report template, and the mode's request scope.
+			prompt := w.proc.sent()[0]
+			wantScope := "This request is read-only. Never call whiteboard.update."
+			if writable {
+				wantScope = "Make only the requested formatting changes. Never decide, answer or close an item."
+			}
+			for _, want := range []string{
+				"Give the user a direct answer with citations to the evidence.",
+				"Omit JSON and status-only replies such as noop.",
+				wantScope,
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Fatalf("direct prompt lost %q", want)
+				}
+			}
+			if strings.Contains(prompt, "`## Changes` — brief summary") {
+				t.Fatal("direct prompt retained dispatched-turn report template")
+			}
 			names := sidecarListed(t, w.Server)
 			if !names["whiteboard.query"] || !names["playbook.read"] || names["whiteboard.update"] != writable || names[whiteboardExploreTool] || names["mailbox.send"] {
 				t.Fatalf("tools: %v", names)

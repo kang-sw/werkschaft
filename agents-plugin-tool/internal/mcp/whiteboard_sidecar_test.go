@@ -157,6 +157,73 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 	f.checkDelivery(t, w, 0)
 }
 
+// The authenticated live executor inherits only workflow.prefer_diagram
+// from its parent lead (boardKey). Its own log-emoji setting still governs
+// wb:log lines, and a connection that merely names the child key inherits
+// nothing.
+func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	views, err := wsdoc.ReadConvention("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setSession := func(key, item, value string) {
+		t.Helper()
+		res := f.server.sessionResolver(key, builtinConfigDefaults())
+		if err := res.Set(item, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeSession, SessionKey: key}); err != nil {
+			t.Fatalf("set %s for %q: %v", item, key, err)
+		}
+	}
+	read := func() string {
+		t.Helper()
+		return mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": "whiteboard"}), false)
+	}
+	// Divergent settings: parent diagram on / child off, child emoji on /
+	// parent off. Session overrides win over any inherited fixture values.
+	setSession(f.key, wsconfig.ItemWorkflowPreferDiagram, "on")
+	setSession(w.key, wsconfig.ItemWorkflowPreferDiagram, "off")
+	setSession(f.key, wsconfig.ItemWorkflowWhiteboardLogEmoji, "off")
+	setSession(w.key, wsconfig.ItemWorkflowWhiteboardLogEmoji, "on")
+	if got := w.Server.preferDiagramKey(w.key); got != f.key {
+		t.Fatalf("authenticated executor diagram key = %q, want parent %q", got, f.key)
+	}
+	if got := f.server.preferDiagramKey(f.key); got != f.key {
+		t.Fatalf("lead diagram key = %q, want own key", got)
+	}
+	if got := f.server.preferDiagramKey(w.key); got != w.key {
+		t.Fatalf("unauthenticated naming of child key inherited %q, want caller key %q", got, w.key)
+	}
+	body := read()
+	if !strings.Contains(body, preferDiagramRule) {
+		t.Fatal("parent prefer_diagram=on did not reach the executor's whiteboard read")
+	}
+	if !strings.Contains(body, whiteboardLogEmojiRule) {
+		t.Fatal("caller log-emoji=on lost when diagram inherited from parent")
+	}
+	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+		t.Fatal("authenticated board reference lost grammar")
+	}
+	// Flip only the diagram pair: the child's own on must not leak through,
+	// and the caller's emoji setting stays in force.
+	setSession(f.key, wsconfig.ItemWorkflowPreferDiagram, "off")
+	setSession(w.key, wsconfig.ItemWorkflowPreferDiagram, "on")
+	body = read()
+	if strings.Contains(body, preferDiagramRule) {
+		t.Fatal("child prefer_diagram=on leaked despite parent off")
+	}
+	if !strings.Contains(body, whiteboardLogEmojiRule) {
+		t.Fatal("caller log-emoji changed with the parent diagram setting")
+	}
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	w.proc.reply(`{"plan":"done"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
+		t.Fatal(got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
 func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
 	f := newExecuteRecovery(t)
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendWerk]

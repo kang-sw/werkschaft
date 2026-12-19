@@ -114,6 +114,28 @@ func trackerCommandSyntax(section string) string {
 	).Replace(section)
 }
 
+// preferDiagramKey selects the session whose workflow.prefer_diagram
+// setting governs a whiteboard playbook read. Only an authenticated live
+// board sidecar (the owning lead's executor, public or private-router)
+// inherits its parent boardKey; every other caller keeps its own key.
+// There is deliberately no fallback to the entry parent, the hosted lead,
+// or any other key when the live binding proof fails. The caller log-emoji
+// setting is not affected: it always resolves against the caller key.
+func (s *Server) preferDiagramKey(key string) string {
+	if s == nil || key == "" || !s.boardSidecarCaller(key) {
+		return key
+	}
+	entry, found := s.lookupSession(key)
+	if !found {
+		return key
+	}
+	board, ok := s.boardSidecarFor(key, entry)
+	if !ok || board == nil || board.boardKey == "" {
+		return key
+	}
+	return board.boardKey
+}
+
 // applyKnobVariants applies the knob-on variants of the command-language
 // tools for one playbook. The workflow manual gets the shared command syntax
 // section once (commandSyntaxEnabled), then the whiteboard section, then the
@@ -129,7 +151,11 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 	if name == whiteboardPlaybookName || (name == workflowManualPlaybookName && whiteboardOn) {
 		adapter := sessionConfigAdapter{s: s.sessions}
 		resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
-		rv, err := resolver.Get(key, wsconfig.ItemWorkflowPreferDiagram)
+		diagramKey := key
+		if name == whiteboardPlaybookName {
+			diagramKey = s.preferDiagramKey(key)
+		}
+		rv, err := resolver.Get(diagramKey, wsconfig.ItemWorkflowPreferDiagram)
 		if err != nil {
 			return "", err
 		}
