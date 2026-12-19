@@ -90,6 +90,8 @@ threading.Event().wait()  # Deliberately alive until fixture cleanup kills this 
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout), json.loads(payload))
         self.assertIsNone(child.poll())
+        self.assertTrue(child.stdout.closed)
+        self.assertTrue(child.stderr.closed)
         self.assertTrue(released)
 
     def test_unavailable_outcome_with_zero_exit_still_fails(self):
@@ -142,6 +144,8 @@ threading.Event().wait()  # Deliberately alive until fixture cleanup kills this 
                 self.run_child("import time\ntime.sleep(600)  # fixture blocked until timeout kills it", lambda: released.append(True), .15)
         self.assertTrue(released)
         self.assertIsNotNone(children[0].poll())
+        self.assertTrue(children[0].stdout.closed)
+        self.assertTrue(children[0].stderr.closed)
 
     def test_exit_before_identity_releases_lock(self):
         released = []
@@ -231,10 +235,28 @@ threading.Event().wait()  # Deliberately alive until fixture cleanup kills this 
                     else:
                         self.assertEqual(Path(argv[0]), twin)
 
+    def pipe_reader(self, data=b""):
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, write_fd)
+        reader = os.fdopen(read_fd, "rb", buffering=0)
+        self.addCleanup(reader.close)
+        if data:
+            os.write(write_fd, data)
+        return reader
+
+    def test_exited_starter_with_inherited_writers_does_not_need_eof(self):
+        # Keep both writers open as a descendant would, including a partial line.
+        child = mock.Mock(stdout=self.pipe_reader(b"last line"), stderr=self.pipe_reader(b"failure"),
+                          poll=lambda: 7, returncode=7)
+        with mock.patch.object(self.m.subprocess, "Popen", return_value=child):
+            result, _ = self.m.run_daemon_starter(["fixture"], {}, 10, "linux")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (7, "last line", "failure"))
+        self.assertTrue(child.stdout.closed)
+        self.assertTrue(child.stderr.closed)
+
     def test_windows_breakaway_retry_and_posix_new_session_flags(self):
-        import io
         for platform in ("windows", "linux"):
-            child = mock.Mock(stdout=io.BytesIO(b""), stderr=io.BytesIO(b""), poll=lambda: 0, wait=lambda **kwargs: 0)
+            child = mock.Mock(stdout=self.pipe_reader(), stderr=self.pipe_reader(), poll=lambda: 0, returncode=0)
             calls = []
             def spawn(argv, **kwargs):
                 calls.append(kwargs.copy())
