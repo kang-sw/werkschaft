@@ -44,7 +44,7 @@ func TestCompactionUsesTheKeysConfigRoot(t *testing.T) {
 func TestCompactionIsNotIdleTimeoutEligible(t *testing.T) {
 	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {NativeCompaction: fixtureCompaction()}}})
-	c := &conv{r: r, rec: Record{Backend: BackendClaude}, proc: &fakeProc{}, idleAfter: time.Hour}
+	c := &conv{r: r, dir: t.TempDir(), rec: Record{Backend: BackendClaude}, proc: &fakeProc{}, idleAfter: time.Hour}
 	c.armIdle()
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 	if c.idle != nil || c.idleNow() {
@@ -630,7 +630,7 @@ func TestCompactionUnsupportedAdvisoryIsConsumedWithOrdinaryInput(t *testing.T) 
 func TestCompactionMidTurnAutoPreservesPendingResume(t *testing.T) {
 	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {Catalog: ClaudeCatalog()}}})
-	c := &conv{r: r, rec: Record{Backend: BackendClaude, Lead: true, WSKey: "k"}, turn: true}
+	c := &conv{r: r, dir: t.TempDir(), rec: Record{Backend: BackendClaude, Lead: true, WSKey: "k"}, turn: true}
 	c.compactPending = &compactRequest{resume: true}
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: wslive.TriggerAuto})
 	if c.compactResume || c.compactPending == nil || !c.compactPending.resume {
@@ -1223,6 +1223,7 @@ func TestCompactionWorkerRestoreUsesSystemPromptNotLeadManual(t *testing.T) {
 	})
 	c := &conv{
 		r:            r,
+		dir:          t.TempDir(),
 		rec:          Record{Backend: BackendClaude, Lead: false, WSKey: "worker-key"},
 		systemPrompt: "WORKER SYSTEM PROMPT",
 		compacting:   true,
@@ -1759,7 +1760,7 @@ func TestCompactionMilestonesAndUsageContext(t *testing.T) {
 		Keys:     compactionRootKeys{root: root},
 		Backends: map[string]BackendRegistration{BackendClaude: {Catalog: ClaudeCatalog()}},
 	})
-	c := &conv{r: r, rec: Record{Root: root, WSKey: "key", Backend: BackendClaude, Lead: true}}
+	c := &conv{r: r, dir: t.TempDir(), rec: Record{Root: root, WSKey: "key", Backend: BackendClaude, Lead: true}}
 	c.loadCompaction()
 
 	// UsageCompaction reports soft=110k, hard=180k, m1=133333, m2=156667.

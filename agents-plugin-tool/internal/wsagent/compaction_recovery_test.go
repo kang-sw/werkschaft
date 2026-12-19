@@ -16,7 +16,7 @@ import (
 func TestReplayCompactionOnlyRestoresCrossingFrontier(t *testing.T) {
 	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {NativeCompaction: fixtureCompaction()}}})
-	c := &conv{r: r, rec: Record{Backend: BackendClaude, WSKey: "key"}}
+	c := &conv{r: r, dir: t.TempDir(), rec: Record{Backend: BackendClaude, WSKey: "key"}}
 	start := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}
 	end := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}
 	c.replayCompaction(start)
