@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: de2845379ab7ac54
 sage-review-completeness-reviewed: de2845379ab7ac54
+completed: 2026-12-20
 ---
 
 # Whiteboard Sidecar Presentation Authoring, Mechanical Board Index, and Loose Markdown Return
@@ -237,3 +238,12 @@ Implement settled `(04)=b`, `(05)=a`, `(06)=a`, `(07)=a`, `(08)=a`, announced T0
   - duplicate-key request validation for direct and enveloped calls after report-parser retirement; private checkpoint routes accepting loose Markdown without invalid-report failures, preserving fixed-board attribution and durable result formatting, plus unchanged direct-answer verbatim delivery;
   - T0 compatibility fixture checks (`toolsot` schema regeneration, brief/wire byte caps, old-client ignore of additive `report`/`board_index` fields);
   - bundled resource/prompt drift tests (`whiteboard_sidecar_prompt_test.go`, `wsflow` manifest/mirroring checks) and fresh-reader audit of updated `whiteboard-executor.md` and `whiteboard-execute.md`.
+
+### Result (2c6f66d146) - 2026-12-20
+
+- The daemon settles each keyed intent from observed commits, unrecovered refusals, storage errors and turn outcome. The public result keeps `noop` and adds an optional scrubbed 4096-byte Markdown report. Private checkpoints retain fixed attribution and direct answers remain verbatim.
+- Execute and opted-in session restore project up to 15 topics and 4096 bytes of metadata through the same generation-cached BoardDB accessor. Touched topics come first, then other open topics. Counts disclose omissions. Opt-out summaries remain unchanged.
+- A request UUID frames the optional 8192-byte read-only inbox attachment. The stamp cache retains complete bounded text in memory only. The executor uses the lead’s diagram preference and keeps its own log emoji setting. Both prompts received independent fresh-reader audits and revisions.
+- T0 compatibility is preserved. The result at `32022c7f6a:agents-plugin-tool/internal/mcp/whiteboard_execute_result.go:18–32` remains readable by the current client. The current fields at `whiteboard_execute_result.go:23–39` add only optional `report` and `board_index`. `whiteboard_execute_compat_test.go:38–96` exercises old payloads and a legacy decoder ignoring both additions. No arguments or persisted schema changed. The brief is 66/80 bytes and the largest wire description is 1117/1450 bytes.
+- Integrated verification passed with zero warnings. Race checks covered the board store (1068 passed), agent sidecar and router (49), MCP board, restore and catalog (428), resources, package and test guards (181). Both optional TypeScript checks passed separately using the worktree compiler. Fifteen other Go skips were opt-in fixtures, measurements or regeneration checks. Plugin discovery ran 271 tests with five platform or fixture skips. Vet, asset checks and inventory, and `git diff --check` passed.
+- Full review covered `32022c7f6a..417c9f3327` and the repair `417c9f3327..2c6f66d146` across correctness, fit, tests and performance. The repair records early refusals against the authenticated current key, keeps committed IDs and checks that neither a no-op nor another key’s commit clears the refusal. The affected MCP race rerun passed 105 tests with one opt-in measurement skipped. Both static guards passed again. Zero warnings. All four reviewers cleared the repaired candidate.
