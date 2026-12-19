@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -194,6 +195,11 @@ func (s *planUsageStore) pruneAgySlotsLocked(validSlots map[string]map[string]bo
 			delete(s.agyBilledLatch, id)
 		}
 	}
+	for key := range s.agyHealthyProbes {
+		if key.slotID != wscred.DefaultAccountSlotID && !known[key.slotID] {
+			delete(s.agyHealthyProbes, key)
+		}
+	}
 }
 
 func (s *planUsageStore) loadAgyLocked() {
@@ -270,6 +276,9 @@ func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
 		s.setAgySlotGroupsLocked(prevID, s.agyGroups)
 	}
 	s.agyGen++
+	// A slot/home change starts a new account generation: health evidence
+	// from the outgoing generation can never prove the incoming slot.
+	s.agyHealthyProbes = nil
 	if cancel := s.agyProbeCancel; cancel != nil {
 		cancel()
 		s.agyProbeCancel = nil
@@ -291,6 +300,48 @@ func (s *planUsageStore) agySlotKeyLocked() string {
 }
 
 func (s *planUsageStore) agyBilledLocked() bool { return s.agyBilledLatch[s.agySlotKeyLocked()] }
+
+// agyHealthyProbeKey scopes live-probe health evidence to one normalized
+// account slot and one model quota group.
+type agyHealthyProbeKey struct {
+	slotID string
+	group  string
+}
+
+// agyHealthyProbeEvidence is stamped only by a successfully completed,
+// generation-valid live probe. Persisted cache loads (AsOf) and probe
+// attempt timestamps never create evidence.
+type agyHealthyProbeEvidence struct {
+	at  int64
+	gen uint64
+}
+
+func (s *planUsageStore) clearAgyHealthyProbesLocked(slotID string) {
+	for key := range s.agyHealthyProbes {
+		if key.slotID == slotID {
+			delete(s.agyHealthyProbes, key)
+		}
+	}
+}
+
+// publishAgyProbeHealthLocked replaces one slot's health evidence with the
+// outcome of a completed current-generation probe: every group that the
+// probe did not prove healthy loses any older evidence, and only groups
+// the strict parser marked healthy gain the probe completion time.
+func (s *planUsageStore) publishAgyProbeHealthLocked(slotID string, gen uint64, at int64, healthy map[string]bool) {
+	s.clearAgyHealthyProbesLocked(slotID)
+	if at <= 0 || len(healthy) == 0 {
+		return
+	}
+	if s.agyHealthyProbes == nil {
+		s.agyHealthyProbes = map[agyHealthyProbeKey]agyHealthyProbeEvidence{}
+	}
+	for group, ok := range healthy {
+		if ok {
+			s.agyHealthyProbes[agyHealthyProbeKey{slotID: slotID, group: group}] = agyHealthyProbeEvidence{at: at, gen: gen}
+		}
+	}
+}
 
 // agyStampSlotLocked is the history SlotID stamp: "" for the default account
 // (byte-identical to pre-slot samples), the slot id otherwise.
@@ -442,6 +493,13 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	prog, pre, err := resolve()
 	if err != nil || strings.TrimSpace(prog) == "" {
 		// Binary absent: skip silently with no entry and no debounce penalty.
+		// A failed probe attempt still cannot prove health, so any older
+		// evidence for the current generation is dropped.
+		s.mu.Lock()
+		if !s.closed && s.agyGen == gen {
+			s.clearAgyHealthyProbesLocked(s.agySlotKeyLocked())
+		}
+		s.mu.Unlock()
 		return
 	}
 	// The debounce window starts when the probe is spawned, regardless of outcome.
@@ -465,6 +523,7 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 		if !s.closed && parentCtx.Err() == nil && s.agyGen == gen {
 			s.agyProbeCancel = nil
 			s.agyProbed = true
+			s.clearAgyHealthyProbesLocked(s.agySlotKeyLocked())
 			s.agyAuthHold = true
 			s.agyStatus = agyStatusSignInRequired
 		}
@@ -481,7 +540,7 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 		return
 	}
 	at := s.nowTime().UnixMilli()
-	outcome, groups := parseAgyUsageOutput(stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr, at)
+	outcome, groups, healthyGroups := parseAgyUsageOutputWithHealth(stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr, at)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -490,6 +549,15 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	}
 	s.agyProbeCancel = nil
 	s.agyProbed = true
+	// This completed current-generation result replaces the slot's health
+	// evidence wholesale: failed, partial, malformed or exhausted results
+	// clear older health instead of letting it linger, and only groups the
+	// strict parser proved healthy gain this completion time.
+	if outcome == agyOutcomeOK {
+		s.publishAgyProbeHealthLocked(s.agySlotKeyLocked(), gen, at, healthyGroups)
+	} else {
+		s.clearAgyHealthyProbesLocked(s.agySlotKeyLocked())
+	}
 	switch outcome {
 	case agyOutcomeOK:
 		s.agyGroups = groups
@@ -540,24 +608,35 @@ func (s *planUsageStore) agyAuthState() harnessAuthSnapshot {
 }
 
 // clearAgyAuthHoldAndReverify clears the daemon-lifetime agyAuthHold latch
-// without requiring a daemon restart (D17, superseding 261119 D13 in part),
-// preserves agyBilledLatch, and triggers one serialized, timeout-bounded
-// re-verify probe.
+// without requiring a daemon restart (D17, superseding 261119 D13 in part)
+// and clears the ACTIVE slot's agyBilledLatch so the explicit reverify can
+// run a fresh /usage probe; other slots' latches are preserved. The active
+// slot is synchronized before clearing so a stale tracked slot can never
+// receive (or retain) the active slot's latch state. The probe itself stays
+// serialized through refreshAgy/probeAgy.
 func (s *planUsageStore) clearAgyAuthHoldAndReverify() bool {
 	if s == nil {
 		return false
 	}
+	// Resolve the active slot without mu held (registry has its own lock),
+	// then sync under mu before touching any latch.
+	slotID, slotDir := s.agyActiveSlot()
 	s.mu.Lock()
 	if s.closed || s.resolveAgy == nil {
 		s.mu.Unlock()
 		return false
 	}
+	if !s.closed {
+		s.syncAgySlotLocked(slotID, slotDir)
+	}
 	s.agyAuthHold = false
 	if s.agyStatus == agyStatusSignInRequired {
 		s.agyStatus = ""
 	}
-	// Reset debounce only for this explicit user-initiated re-verify;
-	// agyBilledLatch is intentionally preserved.
+	if s.agyBilledLatch != nil {
+		delete(s.agyBilledLatch, s.agySlotKeyLocked())
+	}
+	// Reset debounce only for this explicit user-initiated re-verify.
 	s.agyLastProbe = time.Time{}
 	s.mu.Unlock()
 	s.refreshAgy()
@@ -665,47 +744,78 @@ func agyUsageAuthRequired(stderr []byte) bool {
 }
 
 func parseAgyUsageOutput(stdout, stderr []byte, stdoutOverflow, stderrOverflow bool, cmdErr error, at int64) (agyProbeOutcome, []planUsageEntry) {
+	outcome, groups, _ := parseAgyUsageOutputWithHealth(stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr, at)
+	return outcome, groups
+}
+
+// parseAgyUsageOutputWithHealth additionally reports, per model group,
+// whether the raw result proves health under the strict admission rules:
+// exactly the five-hour and seven-day windows, each present once, parsed
+// from an in-range remaining fraction (display clamping of out-of-range
+// values does not qualify), non-disabled, valid and below 100%, with a
+// future reset. Any malformed, duplicate, disabled or exhausted bucket in
+// the group disqualifies it. Display groups stay permissive as before.
+func parseAgyUsageOutputWithHealth(stdout, stderr []byte, stdoutOverflow, stderrOverflow bool, cmdErr error, at int64) (agyProbeOutcome, []planUsageEntry, map[string]bool) {
 	if agyUsageAuthRequired(stderr) {
-		return agyOutcomeAuthHold, nil
+		return agyOutcomeAuthHold, nil, nil
 	}
 	if stdoutOverflow {
 		// Truncated stdout cannot prove the turn was unbilled; latch conservatively.
-		return agyOutcomeBilledLatch, nil
+		return agyOutcomeBilledLatch, nil, nil
 	}
 	var env agyUsageEnvelope
 	parsed := len(bytes.TrimSpace(stdout)) > 0 && json.Unmarshal(stdout, &env) == nil
 	if parsed && (env.NumTurns > 0 || strings.TrimSpace(env.ConversationID) != "") {
-		return agyOutcomeBilledLatch, nil
+		return agyOutcomeBilledLatch, nil, nil
 	}
 	if stderrOverflow || cmdErr != nil || !parsed {
-		return agyOutcomeUnavailable, nil
+		return agyOutcomeUnavailable, nil, nil
 	}
 	if env.Status != "" && env.Status != "SUCCESS" {
-		return agyOutcomeUnavailable, nil
+		return agyOutcomeUnavailable, nil, nil
 	}
 	if env.Command == nil || env.Command.Name != "usage" || env.Command.Data == nil || len(env.Command.Data.Groups) == 0 {
-		return agyOutcomeUnavailable, nil
+		return agyOutcomeUnavailable, nil, nil
 	}
 	groups := make([]planUsageEntry, 0, len(env.Command.Data.Groups))
 	seenGroup := map[string]bool{}
+	healthyGroups := map[string]bool{}
 	for _, rawGroup := range env.Command.Data.Groups {
 		var g agyUsageGroup
 		if json.Unmarshal(rawGroup, &g) != nil {
 			continue
 		}
 		spec, ok := agyKnownGroups[strings.ToLower(strings.TrimSpace(g.Name))]
-		if !ok || seenGroup[spec.key] {
+		if !ok {
+			continue
+		}
+		if seenGroup[spec.key] {
+			// A repeated group makes coverage ambiguous: it cannot prove health.
+			healthyGroups[spec.key] = false
 			continue
 		}
 		windows := make([]planUsageWindow, 0, len(g.Buckets))
+		groupHealthy := true
+		kinds := map[string]int{}
 		for _, rawBucket := range g.Buckets {
-			if w, ok := parseAgyBucket(rawBucket, at); ok {
-				windows = append(windows, w)
+			w, displayOK, rawValid := parseAgyBucketRaw(rawBucket, at)
+			if !displayOK {
+				groupHealthy = false
+				continue
+			}
+			windows = append(windows, w)
+			kinds[w.Kind]++
+			if !rawValid || w.Disabled || !validUsage(w.Percent) || w.Percent >= 100 || w.ResetsAt <= at {
+				groupHealthy = false
 			}
 		}
 		if len(windows) == 0 {
 			continue
 		}
+		if kinds["five_hour"] != 1 || kinds["seven_day"] != 1 {
+			groupHealthy = false
+		}
+		healthyGroups[spec.key] = groupHealthy
 		seenGroup[spec.key] = true
 		sortAgyWindows(windows)
 		groups = append(groups, planUsageEntry{
@@ -718,20 +828,29 @@ func parseAgyUsageOutput(stdout, stderr []byte, stdoutOverflow, stderrOverflow b
 		})
 	}
 	if len(groups) == 0 {
-		return agyOutcomeUnavailable, nil
+		return agyOutcomeUnavailable, nil, nil
 	}
 	sortAgyGroups(groups)
-	return agyOutcomeOK, groups
+	return agyOutcomeOK, groups, healthyGroups
 }
 
 func parseAgyBucket(raw json.RawMessage, at int64) (planUsageWindow, bool) {
+	w, ok, _ := parseAgyBucketRaw(raw, at)
+	return w, ok
+}
+
+// parseAgyBucketRaw additionally reports whether the raw remaining fraction
+// was in range. Display parsing clamps out-of-range fractions into
+// [0,100] percent (permissive); health proof must not: a clamped reading
+// is not a valid raw value.
+func parseAgyBucketRaw(raw json.RawMessage, at int64) (planUsageWindow, bool, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	var window string
 	if json.Unmarshal(fields["window"], &window) != nil {
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	var kind string
 	switch window {
@@ -740,15 +859,15 @@ func parseAgyBucket(raw json.RawMessage, at int64) (planUsageWindow, bool) {
 	case "weekly":
 		kind = "seven_day"
 	default:
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	rawFrac, ok := fields["remaining_fraction"]
 	if !ok || string(bytes.TrimSpace(rawFrac)) == "null" {
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	var frac float64
 	if json.Unmarshal(rawFrac, &frac) != nil || math.IsNaN(frac) || math.IsInf(frac, 0) {
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	pct := (1 - frac) * 100
 	if pct < 0 {
@@ -759,21 +878,22 @@ func parseAgyBucket(raw json.RawMessage, at int64) (planUsageWindow, bool) {
 	pct = math.Round(pct*1e6) / 1e6
 	resetsAt, ok := parseAgyResetTime(fields["reset_time"])
 	if !ok {
-		return planUsageWindow{}, false
+		return planUsageWindow{}, false, false
 	}
 	var disabled bool
 	if rawDisabled, has := fields["disabled"]; has && string(bytes.TrimSpace(rawDisabled)) != "null" {
 		if json.Unmarshal(rawDisabled, &disabled) != nil {
-			return planUsageWindow{}, false
+			return planUsageWindow{}, false, false
 		}
 	}
+	rawValid := frac >= 0 && frac <= 1
 	return planUsageWindow{
 		Kind:     kind,
 		Percent:  pct,
 		ResetsAt: resetsAt,
 		AsOf:     at,
 		Disabled: disabled,
-	}, true
+	}, true, rawValid
 }
 
 func parseAgyResetTime(raw json.RawMessage) (int64, bool) {
@@ -980,6 +1100,40 @@ func (s *planUsageStore) agyHistoryView(entries []planUsageEntry, now int64) jso
 		}
 	}
 	return s.historyFileView(&s.agyHist, agyHistorySpec, filtered, now)
+}
+
+// agyQuotaAdmissionForSlotLocked is the strict admission snapshot for the
+// active or a named agy slot's model group. It shares the cached groups
+// with the post-429 reset lookup but never the >=90% backfill: only a live
+// >=100% or disabled window exhausts. HealthyProbeAt comes solely from
+// generation-valid live-probe evidence for the same slot and group.
+func (s *planUsageStore) agyQuotaAdmissionForSlotLocked(backend, slotID, model string, now int64) (wslive.QuotaAdmission, bool) {
+	if backend != "agy" {
+		return wslive.QuotaAdmission{}, false
+	}
+	active := s.agySlotKeyLocked()
+	slot := slotID
+	if slot == "" {
+		slot = active
+	}
+	var groups []planUsageEntry
+	if slot == active {
+		groups = s.agyGroups
+	} else {
+		groups = s.agySlotGroups[slot]
+	}
+	group := agyModelGroupKey(model)
+	for _, g := range groups {
+		if g.Group != group {
+			continue
+		}
+		adm := strictAdmissionDiagnostics(g.Windows, now)
+		if ev, ok := s.agyHealthyProbes[agyHealthyProbeKey{slotID: slot, group: group}]; ok && ev.gen == s.agyGen {
+			adm.HealthyProbeAt = ev.at
+		}
+		return adm, true
+	}
+	return wslive.QuotaAdmission{}, true
 }
 
 func (s *planUsageStore) agyQuotaResetAtForSlotLocked(backend, slotID, model string, now int64) (int64, bool) {

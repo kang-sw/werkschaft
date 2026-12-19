@@ -219,7 +219,7 @@ exit 1
 	}
 }
 
-func TestPhase3AgyAuthFlowClearsHoldWithoutDaemonRestartAndPreservesBilledLatch(t *testing.T) {
+func TestPhase3AgyAuthFlowClearsHoldWithoutDaemonRestartAndClearsActiveBilledLatch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
@@ -384,7 +384,8 @@ exit 1
 		t.Fatalf("after reverify without restart: holdCleared=%v groupCount=%d", holdCleared, groupCount)
 	}
 
-	// Step 4: D17 — agyBilledLatch is NEVER cleared by explicit reverify.
+	// Step 4: explicit reverify clears the ACTIVE slot's billed latch so a
+	// fresh /usage probe runs (superseding the earlier latch-preserving rule).
 	s.mu.Lock()
 	s.agyBilledLatch = map[string]bool{s.agySlotKeyLocked(): true}
 	s.agyAuthHold = true
@@ -398,11 +399,11 @@ exit 1
 	s.probes.Wait()
 	var revSnap harnessAuthSnapshot
 	_ = json.Unmarshal(wRev.Body.Bytes(), &revSnap)
-	if !revSnap.BilledLatch || revSnap.AuthRequired {
-		t.Fatalf("reverify must clear AuthRequired while preserving BilledLatch: %+v", revSnap)
+	if revSnap.BilledLatch || revSnap.AuthRequired {
+		t.Fatalf("reverify must clear AuthRequired and the active BilledLatch: %+v", revSnap)
 	}
-	if got := fakeAgyCallCount(countFile); got != beforeCount {
-		t.Fatalf("reverify spawned probe despite agyBilledLatch: before=%d after=%d", beforeCount, got)
+	if got := fakeAgyCallCount(countFile); got != beforeCount+1 {
+		t.Fatalf("reverify did not spawn a fresh probe after clearing billed latch: before=%d after=%d", beforeCount, got)
 	}
 }
 

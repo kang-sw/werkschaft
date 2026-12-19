@@ -116,19 +116,24 @@ type planUsageStore struct {
 	// track the active slot; agyGen bumps on every slot change so an in-flight
 	// probe for the previous slot is ignored. All guarded by mu.
 	agyBilledLatch map[string]bool
-	agySlotID      string
-	agySlotDir     string
-	agySlotInit    bool
-	agyGen         uint64
-	agyProbeCancel context.CancelFunc
-	agySlotGroups  map[string][]planUsageEntry // per-slot in-memory cached AgY groups (key: normalized slot id)
-	agyHist        planUsageHistoryMemo
-	agyDebounce    time.Duration
-	agyTimeout     time.Duration
-	agyEnv         []string
-	agyProbeMu     sync.Mutex
-	onAgyChange    func()
-	now            func() time.Time
+	// agyHealthyProbes holds producer-owned live-probe health evidence per
+	// (slot, model group), stamped with the completion time and the account
+	// generation that produced it. Cache loads and attempt timestamps never
+	// populate it. Guarded by mu.
+	agyHealthyProbes map[agyHealthyProbeKey]agyHealthyProbeEvidence
+	agySlotID        string
+	agySlotDir       string
+	agySlotInit      bool
+	agyGen           uint64
+	agyProbeCancel   context.CancelFunc
+	agySlotGroups    map[string][]planUsageEntry // per-slot in-memory cached AgY groups (key: normalized slot id)
+	agyHist          planUsageHistoryMemo
+	agyDebounce      time.Duration
+	agyTimeout       time.Duration
+	agyEnv           []string
+	agyProbeMu       sync.Mutex
+	onAgyChange      func()
+	now              func() time.Time
 	// Request dependencies are private test seams, not configuration knobs.
 	// Production always uses the fixed HTTPS origin below.
 	usageURL             string

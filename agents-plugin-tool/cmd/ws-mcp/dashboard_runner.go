@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -43,6 +44,9 @@ type companionRunnerHooks struct {
 	// transcript late-binds the daemon's transcript host for hosted renders;
 	// nil (or a nil result before the daemon is bound) lists no transcript.*.
 	transcript func() mcp.TranscriptHost
+	// quotaAdmissionForSlot late-binds the daemon's strict quota admission
+	// snapshot; nil reports no evidence.
+	quotaAdmissionForSlot func(backend, slotID, model string) wslive.QuotaAdmission
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
@@ -217,6 +221,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		AgyActivity:             agyActivity,
 		QuotaResetAt:            quotaResetAt,
 		QuotaResetAtForSlot:     quotaResetAtForSlot,
+		QuotaAdmissionForSlot:   companion.quotaAdmissionForSlot,
 		WhiteboardRevision:      boards.Revision,
 		OnHired:                 onHired,
 		OnTokenUsage:            onTokenUsage,

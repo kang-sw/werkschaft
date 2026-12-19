@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -153,6 +154,13 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			return (*fn)(backend, slotID, model)
 		}
 		return 0
+	}
+	var quotaAdmissionForSlot atomic.Pointer[func(backend, slotID, model string) wslive.QuotaAdmission]
+	callQuotaAdmissionForSlot := func(backend, slotID, model string) wslive.QuotaAdmission {
+		if fn := quotaAdmissionForSlot.Load(); fn != nil && *fn != nil {
+			return (*fn)(backend, slotID, model)
+		}
+		return wslive.QuotaAdmission{}
 	}
 	var onHired atomic.Pointer[func(replyID, requestID, label string)]
 	callOnHired := func(replyID, requestID, label string) {
@@ -289,6 +297,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	companionHooks.nativeAutoOptions = func(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		return host.mcpOptions(hello)
 	}
+	companionHooks.quotaAdmissionForSlot = callQuotaAdmissionForSlot
 	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, nil, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
@@ -626,6 +635,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	quotaResetAt.Store(&quotaFn)
 	quotaSlotFn := daemon.QuotaResetAtForSlot
 	quotaResetAtForSlot.Store(&quotaSlotFn)
+	quotaAdmissionFn := daemon.QuotaAdmissionForSlot
+	quotaAdmissionForSlot.Store(&quotaAdmissionFn)
 	harnessTokenUsageFn := daemon.RecordHarnessTokenUsage
 	harnessTokenUsage.Store(&harnessTokenUsageFn)
 	readers.bind(host, daemon)
