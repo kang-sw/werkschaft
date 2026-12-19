@@ -442,7 +442,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-19T22:19:21Z"
+        "touched_at": "2026-12-19T22:19:56Z",
+        "impl": {
+          "branch": "impl/develop/afar-civil-olive"
+        }
       }
     }
   }
