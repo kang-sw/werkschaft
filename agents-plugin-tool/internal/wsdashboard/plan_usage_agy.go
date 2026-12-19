@@ -779,6 +779,7 @@ func parseAgyUsageOutputWithHealth(stdout, stderr []byte, stdoutOverflow, stderr
 	}
 	groups := make([]planUsageEntry, 0, len(env.Command.Data.Groups))
 	seenGroup := map[string]bool{}
+	healthGroupCount := map[string]int{}
 	healthyGroups := map[string]bool{}
 	for _, rawGroup := range env.Command.Data.Groups {
 		var g agyUsageGroup
@@ -789,6 +790,8 @@ func parseAgyUsageOutputWithHealth(stdout, stderr []byte, stdoutOverflow, stderr
 		if !ok {
 			continue
 		}
+		healthGroupCount[spec.key]++
+		duplicateGroup := healthGroupCount[spec.key] > 1
 		if seenGroup[spec.key] {
 			// A repeated group makes coverage ambiguous: it cannot prove health.
 			healthyGroups[spec.key] = false
@@ -811,6 +814,11 @@ func parseAgyUsageOutputWithHealth(stdout, stderr []byte, stdoutOverflow, stderr
 		}
 		if len(windows) == 0 {
 			continue
+		}
+		if duplicateGroup {
+			// Count known groups independently from display acceptance: an empty
+			// or malformed first group must still disqualify a clean duplicate.
+			groupHealthy = false
 		}
 		if kinds["five_hour"] != 1 || kinds["seven_day"] != 1 {
 			groupHealthy = false

@@ -180,6 +180,18 @@ func TestPlanUsageQuotaAdmissionHealthyParseStrictness(t *testing.T) {
 		{"duplicate group", []string{
 			agyAdmissionGroup(gemini, clean...),
 			agyAdmissionGroup(gemini, clean...)}, true, false},
+		{"empty first duplicate group", []string{
+			agyAdmissionGroup(gemini),
+			agyAdmissionGroup(gemini, clean...)}, true, false},
+		{"malformed first duplicate group", []string{
+			agyAdmissionGroup(gemini, `{}`),
+			agyAdmissionGroup(gemini, clean...)}, true, false},
+		{"empty duplicate group", []string{
+			agyAdmissionGroup(gemini, clean...),
+			agyAdmissionGroup(gemini)}, true, false},
+		{"malformed duplicate group", []string{
+			agyAdmissionGroup(gemini, clean...),
+			agyAdmissionGroup(gemini, `{}`)}, true, false},
 		{"only other group", []string{agyAdmissionGroup("Claude and GPT models", clean...)}, true, false},
 	}
 	for _, tc := range cases {
@@ -187,6 +199,9 @@ func TestPlanUsageQuotaAdmissionHealthyParseStrictness(t *testing.T) {
 			outcome, groups, healthy := parseAgyUsageOutputWithHealth([]byte(agyAdmissionPayload(tc.groups...)), nil, false, false, nil, at)
 			if tc.wantOK && outcome != agyOutcomeOK {
 				t.Fatalf("outcome = %v, want OK (display groups = %+v)", outcome, groups)
+			}
+			if strings.Contains(tc.name, "duplicate group") && len(groups) != 1 {
+				t.Fatalf("display groups = %d, want 1 (groups = %+v)", len(groups), groups)
 			}
 			if got := healthy["gemini"]; got != tc.wantHealth {
 				t.Fatalf("gemini healthy = %v, want %v (groups = %+v)", got, tc.wantHealth, groups)

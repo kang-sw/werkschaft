@@ -104,10 +104,11 @@ func maxPlanReset(windows []planUsageWindow, now int64, minPercent float64) int6
 }
 
 // strictAdmissionDiagnostics derives the strict pre-dispatch snapshot for
-// one window set: confirmed exhaustion is a live valid >=100% or disabled
-// window, independent of whether its reset time is known. Expired windows
-// (a past ResetsAt) are stale and never block. Percent reports the highest
-// live valid reading; ResetsAt reports the latest future reset among
+// one window set: confirmed exhaustion is a live >=100% or disabled window,
+// independent of whether its reset time is known. Out-of-range persisted
+// values fail safe as exhausted but are excluded from PercentKnown. Expired
+// windows (a past ResetsAt) are stale and never block. Percent reports the
+// highest live valid reading; ResetsAt reports the latest future reset among
 // exhausted windows (0 when none is known). Zero I/O.
 func strictAdmissionDiagnostics(windows []planUsageWindow, now int64) wslive.QuotaAdmission {
 	var adm wslive.QuotaAdmission
