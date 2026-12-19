@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -30,9 +31,31 @@ func remoteWorkspaceAdmission(s wslockremote.Control) (*flock.Flock, error) {
 	return gate, nil
 }
 
+// remotePruneWaiters tracks the single asynchronous cmd.Wait goroutine for
+// each prune child launched by startRemotePrune. Production callers never
+// block on it; it exists so a long-lived parent (notably the test binary,
+// whose TestMain joins after m.Run when no launcher can run concurrently)
+// can prove every expected prune child was reaped before the post-suite
+// direct-child zombie audit runs an unscoped Wait4.
+var remotePruneWaiters sync.WaitGroup
+
+// waitRemotePruneWorkers blocks until every prune child launched so far has
+// been reaped by its waiter goroutine. Callers must guarantee no startRemotePrune
+// launch can race this call (sync.WaitGroup forbids a concurrent Add once the
+// counter reaches zero); the test TestMain satisfies this by calling it only
+// after m.Run returns.
+func waitRemotePruneWorkers() {
+	remotePruneWaiters.Wait()
+}
+
 // This is a separate process because the SSH worker exits after its request.
 // Nil stdio maps to the null device: prune can never retain the SSH pipes.
 // Launch errors are notices and are deliberately independent of the job result.
+// The child is reaped by one asynchronous cmd.Wait waiter instead of
+// Process.Release, which would leave a zombie direct child for as long as
+// this parent lives; the waiter is tracked in remotePruneWaiters (Add before
+// the goroutine launches) so test shutdown can join it without production
+// ever blocking on prune completion.
 func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Writer) {
 	if info, err := os.Lstat(filepath.Join(s.RemoteRoot, ".ws-prune-last")); err == nil && time.Since(info.ModTime()) < time.Hour {
 		return
@@ -42,7 +65,12 @@ func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Wri
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		return cmd.Process.Release()
+		remotePruneWaiters.Add(1)
+		go func() {
+			defer remotePruneWaiters.Done()
+			_ = cmd.Wait()
+		}()
+		return nil
 	})
 }
 

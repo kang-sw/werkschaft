@@ -241,12 +241,15 @@ func (d *Daemon) handleMetaPrune(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metaPruneResponse{Pruned: pruned})
 }
 
-// PruneRegistrationsFor prunes expired session directories for stateDir when
-// this daemon owns it, consulting daemon-owned in-memory agent metadata instead
-// of reading agent.json from disk.
+// PruneRegistrationsFor handles startup prune hints for an owned stateDir.
+// With session GC enabled, scheduled maintenance coalesces these hints without
+// scanning on the caller. Legacy daemons prune using in-memory agent metadata.
 func (d *Daemon) PruneRegistrationsFor(stateDir string, now time.Time, retention time.Duration) (int, bool) {
 	if d == nil || filepath.Clean(stateDir) != filepath.Clean(d.dir) {
 		return 0, false
+	}
+	if d.onSessionGC != nil {
+		return 0, true
 	}
 	if !d.enterMeta() {
 		// Daemon is draining; treat as handled so callers do not fall back to
@@ -268,6 +271,11 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		snap, ok := d.agentRecord(replyID)
 		if !ok {
 			return agentRecordEnd{}, false
+		}
+		if d.onSessionGC != nil && !snap.Lead {
+			// Background child GC owns proof checks and removal. An unretired
+			// sentinel skips this child before any registration file reads.
+			return agentRecordEnd{}, true
 		}
 		end := agentRecordEnd{
 			Lead:        snap.Lead,

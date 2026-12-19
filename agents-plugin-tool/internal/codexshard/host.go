@@ -44,6 +44,7 @@ func New(native wsholdergo.Starter, neutralDir string, diagnostics io.Writer, ve
 }
 
 type host struct {
+	tenantPanic tenantPanicBoundary
 	native      wsholdergo.Starter
 	dir         string
 	diagnostics io.Writer
@@ -120,23 +121,28 @@ func launchSpec(s wsholdergo.SpawnSpec, dir string) (wsholdergo.SpawnSpec, error
 	}, nil
 }
 
-func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (process wsholdergo.Process, err error) {
+	var ownedStart chan struct{}
+	defer func() { h.finishStart(ownedStart) }()
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+
 	spec, err := launchSpec(s, h.dir)
 	if err != nil || h.native == nil {
 		return nil, errLaunch
 	}
 	// Neither list admits NUL or empty entries. Retain only the fingerprint.
 	id := sha256.Sum256([]byte(strings.Join(spec.Argv, "\x00") + "\x00\x00" + strings.Join(spec.Env, "\x00")))
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	lock.Lock()
 	for h.starting != nil && !h.stopped {
 		ready := h.starting
-		h.mu.Unlock()
+		lock.Unlock()
 		select {
 		case <-ready:
 		case <-ctx.Done():
 		}
-		h.mu.Lock()
+		lock.Lock()
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -148,24 +154,31 @@ func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Pr
 		return nil, io.ErrClosedPipe
 	}
 	if h.proc == nil {
-		h.starting = make(chan struct{})
-		h.mu.Unlock()
+		ownedStart = make(chan struct{})
+		h.starting = ownedStart
+		lock.Unlock()
 		proc, err := h.native.Start(ctx, spec)
-		h.mu.Lock()
-		defer close(h.starting)
-		h.starting = nil
+		lock.Lock()
 		if err != nil {
 			return nil, err
 		}
 		// Even if CloseHost raced Start it must join this exact process.
-		h.proc, h.pid, h.identity = proc, proc.PID(), id
+		h.proc, h.identity = proc, id
 		h.stdoutDone = make(chan struct{})
 		h.reported = make(chan struct{})
 		h.pumps.Add(4)
-		go h.writeInput(proc)
-		go h.readOutput(proc)
-		go h.readDiagnostics(proc)
-		go h.wait(proc)
+		pumpsStarted := false
+		defer func() {
+			if !pumpsStarted {
+				h.startPumps(proc)
+			}
+		}()
+		lock.Unlock()
+		pid := proc.PID()
+		lock.Lock()
+		h.pid = pid
+		h.startPumps(proc)
+		pumpsStarted = true
 		if h.stopped {
 			return nil, io.ErrClosedPipe
 		}
@@ -216,26 +229,29 @@ func (h *host) dispatchLocked(routes []route) {
 func (h *host) writeInput(proc wsholdergo.Process) {
 	defer h.pumps.Done()
 	defer close(h.written)
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	in := proc.Stdin()
-	defer in.Close()
+	defer func() { lock.release(); _ = in.Close() }()
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		for len(h.input.lines) == 0 && !h.stopped {
 			h.inputReady.Wait()
 		}
 		if len(h.input.lines) == 0 {
-			h.mu.Unlock()
+			lock.Unlock()
 			return
 		}
 		line := h.input.pop()
 		h.space.Broadcast()
-		h.mu.Unlock()
+		lock.Unlock()
 		for len(line) != 0 {
 			n, err := in.Write(line)
 			if err != nil || n <= 0 {
-				h.mu.Lock()
+				lock.Lock()
 				h.failLocked("host_stdin_failed", -1)
-				h.mu.Unlock()
+				lock.Unlock()
 				return
 			}
 			line = line[n:]
@@ -269,6 +285,9 @@ func readHostLine(r *bufio.Reader, limit int) ([]byte, bool) {
 func (h *host) readOutput(proc wsholdergo.Process) {
 	defer h.pumps.Done()
 	defer close(h.stdoutDone)
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
 	src := &io.LimitedReader{R: proc.Stdout()}
 	reader := bufio.NewReaderSize(src, 64<<10)
 	for {
@@ -282,36 +301,44 @@ func (h *host) readOutput(proc wsholdergo.Process) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		h.mu.Lock()
+		lock.Lock()
 		// A failed host rejects input immediately, but its router remains
 		// available for buffered replies until finishLocked publishes exits.
 		if h.router == nil {
-			h.mu.Unlock()
+			lock.Unlock()
 			return
 		}
 		routes, err := h.router.fromHost(line)
 		if err != nil {
 			h.failLocked("host_protocol_error", -1)
-			h.mu.Unlock()
+			lock.Unlock()
 			return
 		}
 		h.dispatchLocked(routes)
-		h.mu.Unlock()
+		lock.Unlock()
 	}
 	// EOF without Wait is also fatal. A live root with no output pipe
 	// can never finish any outstanding request.
-	h.mu.Lock()
+	lock.Lock()
 	h.failLocked("host_stdout_closed", -1)
-	h.mu.Unlock()
+	lock.Unlock()
 }
 
 func (h *host) readDiagnostics(proc wsholdergo.Process) {
 	defer close(h.reported)
+	released := false
+	defer func() {
+		if !released {
+			h.pumps.Done()
+		}
+	}()
+	defer h.recoverTenant()
 	// Even an unterminated fragment can contain a token. Drain raw bytes
 	// without retaining them and emit at most one metadata line per host.
 	n, _ := io.Copy(io.Discard, proc.Stderr())
 	// A blocked diagnostics sink must never keep ownership handles open.
 	h.pumps.Done()
+	released = true
 	if n > 0 && h.diagnostics != nil {
 		_, _ = io.WriteString(h.diagnostics, "codexshard: shared app-server stderr suppressed\n")
 	}
@@ -319,10 +346,17 @@ func (h *host) readDiagnostics(proc wsholdergo.Process) {
 
 func (h *host) wait(proc wsholdergo.Process) {
 	defer h.pumps.Done()
-	exit := proc.Wait()
-	h.mu.Lock()
+	defer h.recoverTenant()
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+	var exit wsholdergo.ExitStatus
+	if !h.tenantCall(func() { exit = proc.Wait() }) {
+		h.tenantPanic.waitFailed.Store(true)
+		return
+	}
+	lock.Lock()
 	h.failLocked("host_exited", exit.Code)
-	h.mu.Unlock()
+	lock.Unlock()
 }
 
 func (h *host) stopLocked() {
@@ -346,14 +380,20 @@ func (h *host) failLocked(reason string, code int) {
 	drain := h.drain
 	go func() {
 		defer close(h.failing)
+		defer func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.finishLocked(reason, code)
+		}()
+		defer h.recoverTenant()
 		if drain != nil {
-			drain()
+			h.tenantCall(drain)
 		}
 		// Wait and a broken stdin can both precede the last stdout read.
 		// Signal descendants now, but keep the reader open for buffered
 		// frames. Bound inherited pipes as in the dedicated holder. Neither
 		// a blocked stdin write nor diagnostics participates in this wait.
-		err := h.killTree()
+		err := h.tenantError(h.killTree)
 		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-h.stdoutDone:
@@ -364,7 +404,7 @@ func (h *host) failLocked(reason string, code int) {
 		h.finishLocked(reason, code)
 		h.mu.Unlock()
 		if err == nil {
-			h.closePipes()
+			_ = h.tenantError(h.closePipes)
 		}
 	}()
 }
@@ -386,22 +426,29 @@ func (h *host) killTree() error {
 	return nil
 }
 
-func (h *host) closePipes() {
+func (h *host) closePipes() error {
 	h.mu.Lock()
 	h.input = frames{}
 	h.mu.Unlock()
-	_ = h.proc.Stdin().Close()
-	_ = h.proc.Stdout().Close()
-	_ = h.proc.Stderr().Close()
+	ok := h.tenantCall(func() { _ = h.proc.Stdin().Close() })
+	ok = h.tenantCall(func() { _ = h.proc.Stdout().Close() }) && ok
+	ok = h.tenantCall(func() { _ = h.proc.Stderr().Close() }) && ok
+	if !ok {
+		return errTenantPanic
+	}
+	return nil
 }
 
-func (h *host) CloseHost() error {
-	h.mu.Lock()
+func (h *host) CloseHost() (err error) {
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+	lock.Lock()
 	for h.cleaning != nil {
 		done := h.cleaning
-		h.mu.Unlock()
+		lock.Unlock()
 		<-done
-		h.mu.Lock()
+		lock.Lock()
 	}
 	h.cleaning = make(chan struct{})
 	h.stopLocked()
@@ -409,12 +456,12 @@ func (h *host) CloseHost() error {
 	if failing == nil {
 		h.finishLocked("host_closed", -1)
 	}
-	h.mu.Unlock()
+	lock.Unlock()
 	defer func() {
-		h.mu.Lock()
+		lock.Lock()
 		close(h.cleaning)
 		h.cleaning = nil
-		h.mu.Unlock()
+		lock.Unlock()
 	}()
 
 	if starting != nil {
@@ -450,13 +497,22 @@ func (h *host) closeProcess(flush bool) error {
 		}
 		timer.Stop()
 	}
+	closePipes := !h.killed || h.tenantPanic.failed.Load()
 	if !h.killed {
 		if err := h.killTree(); err != nil {
 			return err
 		}
-		h.closePipes()
+	}
+	if closePipes {
+		if err := h.closePipes(); err != nil {
+			return err
+		}
 	}
 	h.pumps.Wait()
+	if h.tenantPanic.waitFailed.Load() {
+		_ = h.proc.Wait()
+		h.tenantPanic.waitFailed.Store(false)
+	}
 	if err := h.proc.Close(); err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ package wslock
 import (
 	"context"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
@@ -12,6 +13,30 @@ import (
 	"testing"
 	"time"
 )
+
+// ordinaryChildIdentity builds the Identity of an ordinary Linux child
+// started directly with prepareSessionCmd+Start (no domain waiter): boot
+// identity from bootIdentity and start time from linuxReadProcStat.
+func ordinaryChildIdentity(pid int, domainID string) (Identity, error) {
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return Identity{}, err
+	}
+	st, err := linuxReadProcStat(pid)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{PID: pid, Start: st.start, Boot: boot, Namespace: ns, Domain: domainID}, nil
+}
+
+// ordinaryChildIsZombie reports whether pid is an actual unreaped zombie.
+func ordinaryChildIsZombie(pid int) (bool, string) {
+	st, err := linuxReadProcStat(pid)
+	if err != nil {
+		return false, fmt.Sprintf("linuxReadProcStat(%d): %v", pid, err)
+	}
+	return st.state == 'Z' || st.state == 'X' || st.state == 'x', fmt.Sprintf("state=%c threads=%d", st.state, st.threads)
+}
 
 func TestLinuxGateScansIsOne(t *testing.T) {
 	if got := gateScans(); got != 1 {

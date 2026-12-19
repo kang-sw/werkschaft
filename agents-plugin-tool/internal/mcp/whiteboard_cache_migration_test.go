@@ -724,18 +724,12 @@ func TestWhiteboardCacheMigrationRetiredLegacyEmptyCensusCannotResurrect(t *test
 	legacyDir := legacyWhiteboardBoardDir(f.root, retiredID)
 	before := cacheMigrationTree(t, legacyDir)
 	stores := f.s.sessions.boards
-	// Retire the last remaining session key while keeping the empty sessions/
-	// store directory intact: GC still treats empty liveness as unknown, while
-	// legacy migration must refuse to resurrect the retired board.
-	sessionsDir := filepath.Join(stores.cacheRoot(), sessionsDirName)
-	entries, err := os.ReadDir(sessionsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(sessionsDir, entry.Name())); err != nil {
-			t.Fatal(err)
-		}
+	// Retire the last remaining session key from sessions.db while keeping the
+	// completed database intact: GC still treats empty liveness as unknown,
+	// while legacy migration must refuse to resurrect the retired board.
+	sessionTestDelete(t, f.s.sessions, f.key)
+	if exists(filepath.Join(stores.cacheRoot(), sessionsDirName)) {
+		t.Fatal("retiring DB session unexpectedly created legacy sessions/ directory")
 	}
 	if live, known := liveReplyIDsInCache(stores.cacheRoot()); known || live != nil {
 		t.Fatalf("empty census must stay unknown for GC: %v known=%v", live, known)

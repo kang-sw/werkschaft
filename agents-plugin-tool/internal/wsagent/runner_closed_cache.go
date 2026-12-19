@@ -37,6 +37,10 @@ type closedSummary struct {
 	retiredAt                             time.Time
 	queuedCount                           int
 	deadBinding                           bool
+	historical                            bool
+	historicalMailPending                 bool
+	holderStopped                         bool
+	retiredHistory                        bool
 	hostPID                               int
 	retiredNonRecoverable                 bool
 	redirectTo                            string
@@ -59,7 +63,7 @@ func (s closedSummary) record() Record {
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
 		InjectedPromptBytes: st.InjectedPromptBytes,
 		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
-		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo}
+		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo, historicalAssociation: s.historical, retiredHistory: s.retiredHistory}
 }
 
 func (r *Runner) closedRecordLocked(id string) (Record, bool) {
@@ -68,6 +72,23 @@ func (r *Runner) closedRecordLocked(id string) (Record, bool) {
 	}
 	s, ok := r.closedIndex[id]
 	return s.record(), ok
+}
+
+// historicalLocked reports whether id is an open historical association kept
+// only in memory until real fresh work wakes it. Caller holds r.mu.
+func (r *Runner) historicalLocked(id string) bool {
+	if s, ok := r.closedIndex[id]; ok {
+		return s.historical
+	}
+	rec, ok := r.closed[id]
+	return ok && rec.historicalAssociation
+}
+
+// applyClosedMemoryMarkers carries summary-only lifecycle markers back onto a
+// record hydrated lazily from durable storage, which never persists them.
+func applyClosedMemoryMarkers(rec *Record, s closedSummary) {
+	rec.historicalAssociation = s.historical
+	rec.retiredHistory = s.retiredHistory
 }
 
 // closedExecLabelLocked reads only the effective in-memory presentation;
@@ -124,18 +145,50 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{archiveFacts: recordArchiveFacts(rec), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
+	holderStopped := hadPrev && prev.holderStopped && rec.ClosedAt != "" && rec.HolderID != "" &&
+		prev.openGen == rec.OpenGen && prev.state.ClosedAt == rec.ClosedAt && prev.holderID == rec.HolderID
+	historicalMailPending := hadPrev && prev.historicalMailPending && rec.historicalAssociation &&
+		prev.openGen == rec.OpenGen && prev.state.ClosedAt == rec.ClosedAt
+	if rec.historicalAssociation && rec.ClosedAt == "" {
+		historicalMailPending = historicalLegacyMailPending(rec)
+	}
+	// A lifecycle transition (including historical open -> expired closed)
+	// invalidates any cached closed presentation; the next read hydrates the
+	// current record instead of serving the previous incarnation's state.
+	hydrated := prev.hydrated
+	if !hadPrev || prev.openGen != rec.OpenGen || prev.state.ClosedAt != rec.ClosedAt ||
+		prev.state.HandedOffAt != rec.HandedOffAt || prev.historical != rec.historicalAssociation ||
+		prev.retiredHistory != rec.retiredHistory {
+		hydrated = false
+		// The mode is durable, but its revision belongs to the live loop
+		// that published the previous incarnation.
+		if hadPrev {
+			st.UserMessagePreRouterRev = 0
+		}
+		delete(r.closedRows, rec.ReplyID)
+	}
+	s := closedSummary{archiveFacts: recordArchiveFactsWithProof(rec, holderStopped), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued),
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
-		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo,
-		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
+		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation, historicalMailPending: historicalMailPending, holderStopped: holderStopped, retiredHistory: rec.retiredHistory,
+		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
 	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""
 	}
 	r.closedIndex[rec.ReplyID] = s
+	r.updateHistoricalExpiryLocked(rec.ReplyID, s)
+	if !s.historical || s.retiredHistory || s.state.ClosedAt != "" || s.state.HandedOffAt != "" || retainedPiBackend(s.state.Backend) {
+		delete(r.historicalWatchRetry, rec.ReplyID)
+	}
+	if rec.Parent != nil {
+		r.wakeHistoricalExpiryAncestorsLocked(rec.Parent)
+	}
+	// Bump childGCRev on every closed-index write (covering open->closed/parked
+	// transitions, including storeHydratedClosedLocked).
+	r.childGCRev++
 	// Cold summaries are the effective tree label once the resident record
 	// cools. A replacement may alter every descendant path without an edge
 	// change; wake the exec projection independently of descendantRev.
@@ -149,10 +202,18 @@ func (r *Runner) closedPinnedLocked(id string, s closedSummary) bool {
 	if window <= 0 {
 		window = defaultClosedWarmWindow
 	}
-	return r.parked[id] || (s.state.ClosedAt == "" && s.state.HandedOffAt == "") ||
-		s.deadBinding || r.deadRefusals[id] != nil && s.holderID != "" || s.retiredAt.IsZero() ||
-		r.opts.Now().Sub(s.retiredAt) < window ||
-		r.hasLiveDescendantsLocked(safeStopParent(id, s.state.Lead), nil)
+	if r.parked[id] || s.deadBinding || r.deadRefusals[id] != nil && s.holderID != "" ||
+		r.hasLiveDescendantsLocked(safeStopParent(id, s.state.Lead), nil) {
+		return true
+	}
+	if s.historical || s.retiredHistory {
+		// Historical rows have no closure timestamp by construction; their
+		// full bodies stay eligible for the bounded cold LRU and hydrate
+		// only on explicit access or wake.
+		return false
+	}
+	return (s.state.ClosedAt == "" && s.state.HandedOffAt == "") ||
+		s.retiredAt.IsZero() || r.opts.Now().Sub(s.retiredAt) < window
 }
 
 func (r *Runner) removeClosedLRULocked(id string) {
@@ -247,7 +308,7 @@ func (r *Runner) storeClosedLocked(rec Record, st State) {
 		if r.closedRows == nil {
 			r.closedRows = map[string]State{}
 		}
-		r.closedRows[rec.ReplyID] = cloneClosedState(st)
+		r.closedRows[rec.ReplyID] = cloneClosedState(r.closedIndex[rec.ReplyID].state)
 	}
 	r.touchClosedLocked(rec.ReplyID)
 	r.evictClosedColdLocked()
@@ -272,7 +333,7 @@ func (r *Runner) storeHydratedClosedLocked(rec Record, st State) {
 	s := r.closedIndex[rec.ReplyID]
 	s.hydrated = true
 	r.closedIndex[rec.ReplyID] = s
-	r.storeClosedLocked(rec, st)
+	r.storeClosedLocked(rec, s.state)
 }
 
 // mergeHydratedClosedLocked publishes snapshot-derived hydration fields onto the
@@ -317,16 +378,29 @@ func (r *Runner) mergeHydratedClosedLocked(id string, current closedSummary, hyd
 }
 
 // removeClosedLocked is a lifecycle removal; cache eviction keeps both indexes.
+// Bumping childGCRev unconditionally here (alongside indexClosedLocked,
+// pendingSpawns acquire/release, and edge-only descendantRev) catches
+// parked->open, new live publication, and reopening with an unchanged edge
+// identity because startConvWithCursor calls removeClosedLocked unconditionally;
+// unparking itself is already protected via r.parked or r.convs.
 func (r *Runner) removeClosedLocked(id string) {
+	var parent *ParentRef
 	if rec, ok := r.closedRecordLocked(id); ok {
+		parent = rec.Parent
 		r.unindexChildLocked(rec)
 	}
 	delete(r.scratchRoots, id)
 	delete(r.closed, id)
 	delete(r.closedRows, id)
 	delete(r.closedIndex, id)
+	r.removeHistoricalExpiryEntryLocked(id)
+	delete(r.historicalWatchRetry, id)
+	if parent != nil {
+		r.wakeHistoricalExpiryAncestorsLocked(parent)
+	}
 	r.removeClosedLRULocked(id)
 	r.queueClosedBasePruneLocked(id)
+	r.childGCRev++
 }
 
 // loadClosedRecord performs recovery only for an explicit single-record read.
@@ -393,7 +467,8 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 		}
 		r.mu.Lock()
 		current, still := r.closedIndex[id]
-		if !still || current.openGen != s.openGen || current.state.ClosedAt != s.state.ClosedAt || current.state.HandedOffAt != s.state.HandedOffAt {
+		if !still || current.openGen != s.openGen || current.state.ClosedAt != s.state.ClosedAt || current.state.HandedOffAt != s.state.HandedOffAt ||
+			current.historical != s.historical || current.retiredHistory != s.retiredHistory {
 			r.mu.Unlock()
 			return Record{}, 0, false
 		}
@@ -414,6 +489,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 			r.mu.Unlock()
 			continue
 		}
+		applyClosedMemoryMarkers(&rec, current)
 		r.storeClosedLocked(rec, current.state)
 		rev := r.closedIndex[id].rev
 		r.mu.Unlock()

@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,8 +14,6 @@ import (
 )
 
 func TestPokedIdentityCollisionSuppressesBothTargets(t *testing.T) {
-	t.Parallel()
-
 	known := map[string]nudgeKeyIdentity{
 		"old": {Scope: string(roleLead)},
 		"new": {Scope: string(roleLead)},
@@ -40,24 +37,23 @@ func TestPokedIdentityCollisionSuppressesBothTargets(t *testing.T) {
 }
 
 func TestWhiteboardPokedDiscoveryIsConstantIO(t *testing.T) {
-	f := newNudgeFixture(t)
-	for i := 0; i < 200; i++ {
-		nudgeWriteJSON(t, f.n.dirs().partPath(fmt.Sprintf("unrelated-%d", i), partKey), f.record)
+	f, caches := newNudgeDBFixture(t)
+	const unrelatedCount = 200
+	for i := range unrelatedCount {
+		mustClaimSessionDBKey(t, caches.sessionDB, fmt.Sprintf("unrelated-%d", i), f.record, "", nudgeNow)
 	}
-	path := f.n.dirs().partPath(f.target.key, partKey)
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
+	discovered := f.n.discover()
+	if len(discovered) != unrelatedCount+1 {
+		t.Fatalf("discovered %d targets, want %d", len(discovered), unrelatedCount+1)
 	}
-	f.n.discover()
+	if _, ok := discovered[f.target]; !ok {
+		t.Fatalf("discovered targets missing %v", f.target)
+	}
 	before := wsstate.FileIOCounters()
 	if !f.n.discoverTarget(f.target) {
 		t.Fatal("poked board missing")
 	}
 	after := wsstate.FileIOCounters()
-	if got := after["file_io_read_file"] - before["file_io_read_file"]; got != 1 {
-		t.Fatalf("poked discovery used %d file reads, want standalone identity read only", got)
-	}
 	if got := after["file_io_stat"] - before["file_io_stat"]; got != 0 {
 		t.Fatalf("poked discovery used %d stats, want 0", got)
 	}

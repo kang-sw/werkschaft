@@ -55,7 +55,7 @@ func (src *DashboardSessionSource) ReadBoardSearch(ctx context.Context, reg wsda
 				return nil, err
 			}
 			for _, candidate := range keys {
-				record, _, err := loadRecordWith(d, candidate, partKey, nil, src.readRecordFile)
+				record, err := src.store.loadRecordWithBoard(d, candidate, partKey, nil, nil)
 				if err != nil {
 					continue
 				}
@@ -69,7 +69,7 @@ func (src *DashboardSessionSource) ReadBoardSearch(ctx context.Context, reg wsda
 		if key == "" {
 			return nil, os.ErrNotExist
 		}
-		_, _, err = loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, src.readRecordFile, func(_ *sessionRecord, _ string, _ io.Writer, legacy legacyBoardReader) error {
+		_, err = src.store.loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, func(_ *sessionRecord, _ string, _ io.Writer, legacy legacyBoardReader) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}

@@ -102,7 +102,7 @@ func TestRunningExecutableFailureDoesNotPublishEndpoint(t *testing.T) {
 		}
 	}
 	// Failure released the singleton.
-	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, LockWait: 20 * time.Millisecond})
+	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, LockWait: 20 * time.Millisecond, Version: "0.50.7"})
 	if err != nil {
 		t.Fatal(err)
 	}

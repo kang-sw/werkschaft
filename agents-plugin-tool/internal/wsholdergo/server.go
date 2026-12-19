@@ -1,6 +1,7 @@
 package wsholdergo
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 // opens the listener, then Serve runs until cleanup completes. Release the
 // external owner lock only after Serve returns. Mutable state is memory-only.
 type Service struct {
-	mu              sync.Mutex
+	mu              *sync.Mutex
 	opts            Options
 	endpoint        Endpoint
 	state           string
@@ -53,10 +54,33 @@ type Service struct {
 	shutdownDone    chan struct{}
 	shutdownResult  ShutdownResult
 	shutdownRunning bool
+	shutdownFence   bool // blocks reserved Spawn during explicit shutdown
 	shutdownErr     error
+	tenants         map[string]*tenantEntry
+	tenantBoots     map[string]*tenantBoot
+	tenantBuckets   map[tenantBucketKey]*tenantBucket
+	tenantLRU       list.List
+	tenantBuilding  list.List
+	tenantPins      int
+	logicalTenant   bool
+
+	tenantConnections       *tenantConnectionDomain
+	tenantLaunchConnections map[tenantBucketKey]*tenantConnectionDomain
+
+	tenantPanic            *tenantPanicGuard
+	tenantCooldowns        map[ShardKey]*tenantCooldown
+	tenantCooldownOverflow time.Time
+	tenantDiagnosticMu     sync.Mutex // serializes only sanitized sink writes, never adapter work
+
+	reservationHeadroom int
 }
 
 func NewService(o Options) (*Service, error) {
+	return newService(o, nil)
+}
+
+func newService(o Options, parent *sync.Mutex) (*Service, error) {
+	logicalTenant := parent != nil
 	if err := o.Endpoint.validate(false); err != nil {
 		return nil, err
 	}
@@ -84,7 +108,11 @@ func NewService(o Options) (*Service, error) {
 	if o.Starter == nil {
 		o.Starter = nativeStarter{}
 	}
-	s := &Service{terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}
+	if parent == nil {
+		parent = &sync.Mutex{}
+	}
+	s := &Service{mu: parent, terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", running: logicalTenant, children: make(map[string]*child), connections: make(map[*serverConn]bool), tenants: make(map[string]*tenantEntry), tenantBoots: make(map[string]*tenantBoot), tenantBuckets: make(map[tenantBucketKey]*tenantBucket), done: make(chan struct{})}
+	s.logicalTenant = logicalTenant
 	s.bindShardStarter()
 	return s, nil
 }
@@ -121,7 +149,7 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	if s.opts.Hooks.Ready != nil {
 		if err := s.opts.Hooks.Ready(ctx, e); err != nil {
 			s.mu.Lock()
-			s.state = "draining"
+			s.fenceShutdownLocked()
 			s.maybeCloseLocked()
 			attempt := s.closeAttempt
 			s.mu.Unlock()
@@ -156,6 +184,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 					}
 					continue
 				}
+				s.mu.Lock()
+				s.fenceShutdownLocked()
+				s.mu.Unlock()
 				go s.Shutdown(context.Background(), ShutdownOptions{})
 				return
 			}
@@ -179,6 +210,7 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	case <-ctx.Done():
 		s.mu.Lock()
 		s.forcedShutdown = true
+		s.fenceShutdownLocked()
 		s.mu.Unlock()
 		s.Shutdown(context.Background(), ShutdownOptions{})
 	case <-s.done:
@@ -205,7 +237,7 @@ func (s *Service) resetIdleLocked() {
 	if s.state == "accepting" {
 		s.cleanupRetry = 0
 	}
-	if s.active == 0 && s.pending == 0 && s.state == "accepting" {
+	if s.active == 0 && s.pending == 0 && s.tenantPins == 0 && (s.state == "accepting" || s.logicalTenant && s.state == "draining" && s.unconsumed > 0) {
 		grace := s.opts.IdleGrace
 		if s.unconsumed > 0 {
 			grace = s.opts.UnconsumedGrace
@@ -218,7 +250,7 @@ func (s *Service) resetIdleLocked() {
 func (s *Service) scheduleLocked() {
 	// A final Ack can still arrive during retirement. It must not invalidate
 	// the cleanup retry sharing this timer after admission has been fenced.
-	if s.state != "accepting" {
+	if s.state != "accepting" && (!s.logicalTenant || s.state != "draining" || s.closing || s.retired || s.cleanupRetry != 0) {
 		return
 	}
 	if s.drainExhaustedShardLocked() {
@@ -254,7 +286,7 @@ func (s *Service) onTimer(gen uint64) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != s.timerGeneration || s.state != "accepting" {
+	if gen != s.timerGeneration || (s.state != "accepting" && (!s.logicalTenant || s.state != "draining")) {
 		return
 	}
 	now := s.opts.Clock.Now()
@@ -269,7 +301,12 @@ func (s *Service) onTimer(gen uint64) {
 	if expired && s.active == 0 && s.pending == 0 {
 		s.resetIdleLocked()
 	}
-	if s.active == 0 && s.pending == 0 && !s.idleAt.IsZero() && !now.Before(s.idleAt) {
+	if s.state == "draining" {
+		s.maybeCloseLocked()
+		s.scheduleLocked()
+		return
+	}
+	if s.active == 0 && s.pending == 0 && s.tenantPins == 0 && !s.idleAt.IsZero() && !now.Before(s.idleAt) {
 		s.state = "draining"
 		s.idleRetirement = true
 		s.maybeCloseLocked()
@@ -278,7 +315,7 @@ func (s *Service) onTimer(gen uint64) {
 	s.scheduleLocked()
 }
 func (s *Service) maybeCloseLocked() {
-	if s.state != "draining" || s.active != 0 || s.pending != 0 || s.closing {
+	if s.state != "draining" || s.active != 0 || s.pending != 0 || s.closing || s.tenantPins != 0 || s.tenantRetentionPendingLocked() {
 		return
 	}
 	if s.retired {
@@ -286,6 +323,11 @@ func (s *Service) maybeCloseLocked() {
 		return
 	}
 	s.closing = true
+	s.timerGeneration++
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
 	s.closeAttempt = make(chan struct{})
 	attempt := s.closeAttempt
 	hostClosed := s.hostClosed
@@ -360,6 +402,20 @@ func (s *Service) closeTransportLocked() {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	if s.logicalTenant {
+		// Tenant subscriptions live on shared Core connections. Release only
+		// this tenant's references; closing a connection would kill siblings.
+		for _, ch := range s.children {
+			s.detachLocked(ch, "retired")
+		}
+		s.children = nil
+		s.outputVictims = childHeap{}
+		s.terminalVictims = childHeap{terminal: true}
+		s.metadata, s.outputBytes = 0, 0
+		s.opts.Starter = nil
+		close(s.done)
+		return
+	}
 	ln := s.listener
 	conns := make([]*serverConn, 0, len(s.connections))
 	for c := range s.connections {
@@ -387,6 +443,10 @@ func (s *Service) releaseCloseHold() {
 func (s *Service) reserve() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reserveLocked()
+}
+
+func (s *Service) reserveLocked() (string, error) {
 	if s.state != "accepting" {
 		return "", refusal("draining", "holder is draining")
 	}
@@ -452,22 +512,41 @@ func (s *Service) list(o ListOptions) (Inventory, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]string, 0, len(s.children))
-	for id := range s.children {
+	type listedChild struct {
+		id    string
+		owner *Service
+		child *child
+	}
+	entries := make([]listedChild, 0, len(s.children))
+	for id, child := range s.children {
 		if id > o.After {
-			ids = append(ids, id)
+			entries = append(entries, listedChild{id: id, owner: s, child: child})
 		}
 	}
-	sort.Strings(ids)
+	if holderKind(s.endpoint.Kind) == holderCore {
+		for _, tenant := range s.tenants {
+			if tenant == nil || tenant.service == nil {
+				continue
+			}
+			for id, child := range tenant.service.children {
+				if id > o.After {
+					entries = append(entries, listedChild{id: id, owner: tenant.service, child: child})
+				}
+			}
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
 	r := Inventory{Children: []Status{}, State: s.state}
 	bytes := 0
-	for i, id := range ids {
-		cost := len(s.children[id].session) + 1024
+	for i, entry := range entries {
+		cost := len(entry.child.session) + 1024
 		if i >= o.Limit || bytes+cost > MaxFrameBytes/2 {
-			r.Next = ids[i-1]
+			if i > 0 {
+				r.Next = entries[i-1].id
+			}
 			break
 		}
-		r.Children = append(r.Children, s.statusLocked(s.children[id]))
+		r.Children = append(r.Children, entry.owner.statusLocked(entry.child))
 		bytes += cost
 	}
 	return r, nil
@@ -489,6 +568,9 @@ func (s *Service) ack(id string) error {
 		if s.unconsumed == 0 {
 			s.resetIdleLocked()
 			s.scheduleLocked()
+			if s.logicalTenant {
+				s.maybeCloseLocked()
+			}
 		}
 	}
 	return nil
@@ -519,8 +601,13 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 	}
 	s.mu.Lock()
 	if s.state == "closed" {
+		r := ShutdownResult{ShuttingDown: s.retired, Stopped: []string{}, Remaining: []Remaining{}}
+		var err error
+		if !s.retired {
+			err = &Error{Code: "cleanup_failed", Message: "holder retirement failed"}
+		}
 		s.mu.Unlock()
-		return ShutdownResult{ShuttingDown: true, Stopped: []string{}, Remaining: []Remaining{}}, nil
+		return r, err
 	}
 	if s.shutdownRunning {
 		done := s.shutdownDone
@@ -536,55 +623,84 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 		s.mu.Unlock()
 		return r, err
 	}
-	s.state = "draining"
-	// Preserve automatic retries when Shutdown joins an idle retirement.
-	// Serve may invoke Shutdown only once after cancellation or Accept failure.
-	s.cleanupRetry = 0
-	s.timerGeneration++
-	if s.timer != nil {
-		s.timer.Stop()
-	}
-	for _, c := range s.children {
-		if c.state == "reserved" {
-			s.removeChildLocked(c)
-			s.pending--
+	s.fenceShutdownLocked()
+	if s.logicalTenant {
+		// An explicit retry may retry real host cleanup immediately, but must
+		// not reset the unconsumed deadline or cancel its expiry timer.
+		if s.cleanupErr != nil && !s.closing {
+			s.cleanupRetry = 0
+			s.maybeCloseLocked()
 		}
+	} else {
+		s.cleanupRetry = 0
+		s.timerGeneration++
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+		s.invalidateReservationsLocked()
+	}
+	tenants := make([]*tenantEntry, 0, len(s.tenants))
+	for _, entry := range s.tenants {
+		tenants = append(tenants, entry)
 	}
 	s.shutdownRunning = true
 	s.shutdownDone = make(chan struct{})
 	done := s.shutdownDone
 	children := make([]*child, 0, s.active+s.pending)
 	for _, c := range s.children {
-		if c.state != "exited" {
+		if c.state != "exited" && c.state != "reserved" {
 			children = append(children, c)
 		}
 	}
 	s.mu.Unlock()
 	go func() {
 		type outcome struct {
-			id  string
-			err error
+			id     string
+			err    error
+			entry  *tenantEntry
+			result ShutdownResult
 		}
-		results := make(chan outcome, len(children))
+		results := make(chan outcome, len(children)+len(tenants))
 		for _, c := range children {
-			go func(c *child) { results <- outcome{c.id, s.stopChild(context.Background(), c, grace)} }(c)
+			go func(c *child) { results <- outcome{id: c.id, err: s.stopChild(context.Background(), c, grace)} }(c)
+		}
+		for _, entry := range tenants {
+			go func(entry *tenantEntry) {
+				r, err := entry.service.Shutdown(context.Background(), o)
+				if r.ShuttingDown && err == nil {
+					<-entry.service.Done()
+					s.mu.Lock()
+					s.forgetTenantLocked(entry)
+					s.mu.Unlock()
+				}
+				results <- outcome{entry: entry, result: r, err: err}
+			}(entry)
 		}
 		r := ShutdownResult{Stopped: []string{}, Remaining: []Remaining{}}
-		for range children {
+		descendantFailure := false
+		for i := 0; i < len(children)+len(tenants); i++ {
 			v := <-results
-			if v.err != nil {
+			if v.entry != nil {
+				r.Stopped = append(r.Stopped, v.result.Stopped...)
+				r.Remaining = append(r.Remaining, v.result.Remaining...)
+				descendantFailure = descendantFailure || v.err != nil
+			} else if v.err != nil {
 				r.Remaining = append(r.Remaining, Remaining{v.id, wireError(v.err).Error()})
 			} else {
 				r.Stopped = append(r.Stopped, v.id)
 			}
 		}
-		sort.Strings(r.Stopped)
-		sort.Slice(r.Remaining, func(i, j int) bool { return r.Remaining[i].ChildID < r.Remaining[j].ChildID })
 		s.mu.Lock()
-		empty := s.active == 0 && s.pending == 0
+		empty := s.active == 0 && s.pending == 0 && s.tenantPins == 0 && !s.tenantRetentionPendingLocked()
 		// A child can finish between the stop deadline and this snapshot.
 		if empty {
 			r.Remaining = []Remaining{}
+		} else if s.logicalTenant {
+			for _, c := range s.children {
+				if c.state == "reserved" || c.state == "exited" && !c.acked {
+					r.Remaining = append(r.Remaining, Remaining{c.id, "awaiting reservation expiry or result acknowledgement"})
+				}
+			}
 		}
 		s.maybeCloseLocked()
 		attempt := s.closeAttempt
@@ -595,9 +711,11 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 		s.mu.Lock()
 		r.ShuttingDown = empty && s.retired
 		s.shutdownErr = nil
-		if empty && !s.retired {
+		if empty && !s.retired || descendantFailure {
 			s.shutdownErr = &Error{Code: "cleanup_failed", Message: "holder retirement failed; retry shutdown"}
 		}
+		sort.Strings(r.Stopped)
+		sort.Slice(r.Remaining, func(i, j int) bool { return r.Remaining[i].ChildID < r.Remaining[j].ChildID })
 		s.shutdownResult = r
 		s.shutdownRunning = false
 		close(done)

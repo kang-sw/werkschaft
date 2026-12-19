@@ -579,7 +579,7 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if d.log != nil && scratch.Entries > 0 {
 		fmt.Fprintf(d.log, "dashboard: cache gc removed %d scratch entries (%d bytes)\n", scratch.Entries, scratch.Bytes)
 	}
-	if d.onCacheGC == nil || stopped() {
+	if (d.onCacheGC == nil && d.onSessionGC == nil) || stopped() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -593,10 +593,24 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 		case <-watchStop:
 		}
 	}()
-	d.onCacheGC(ctx)
-	cancel()
-	close(watchStop)
-	<-watchDone
+	defer func() {
+		cancel()
+		close(watchStop)
+		<-watchDone
+	}()
+	if d.onCacheGC != nil {
+		d.onCacheGC(ctx)
+	}
+	if d.onSessionGC != nil && !stopped() {
+		// Session GC consumes the full registry census and its uncertainty;
+		// load it once here when the clean scratch path skipped it.
+		loadRegistered()
+		if !registeredUncertain {
+			if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+			}
+		}
+	}
 }
 
 // cacheGCLoop runs one pass shortly after startup and then every cfg.Interval.
@@ -620,10 +634,13 @@ func (d *Daemon) cacheGCLoop(cfg CacheGCConfig) {
 	}
 }
 
-// pruneSessionsTick is the hourly registration prune of a long-running daemon,
-// the same one a ws-mcp startup requests. PruneRegistrationsFor refuses while
-// the daemon drains.
+// pruneSessionsTick keeps hourly CLI and lead registration retention separate
+// from coalesced startup hints. Child cleanup belongs to background session GC.
+// The metadata gate prevents pruning while the daemon drains.
 func (d *Daemon) pruneSessionsTick(now time.Time) int {
-	pruned, _ := d.PruneRegistrationsFor(d.dir, now, d.sessionRetention())
-	return pruned
+	if !d.enterMeta() {
+		return 0
+	}
+	defer d.leaveMeta()
+	return d.pruneRegistrationsInMeta(now, d.sessionRetention())
 }

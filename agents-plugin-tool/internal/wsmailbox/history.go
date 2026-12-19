@@ -23,9 +23,8 @@ import (
 const (
 	// HistoryCap is each session's window, received and sent together.
 	HistoryCap = 100
-	// HistoryRetention drops the window of a session idle past it when a
-	// rotation carries live state forward. It equals the session key
-	// retention, so stored bodies do not outlive the keys that reach them.
+	// HistoryRetention limits idle windows during rotation and legacy import.
+	// Session GC protects exported history directories independently.
 	HistoryRetention = 30 * 24 * time.Hour
 	// HistoryDirName is the legacy history root under the cache root.
 	HistoryDirName = "mailbox-history"

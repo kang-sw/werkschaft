@@ -64,7 +64,7 @@ func TestUnixEscapeFixture(t *testing.T) {
 func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestUnixEscapeFixture$")
 	cmd.Env = append(os.Environ(), "WSLOCK_ESCAPE=supervisor")
-	input, err := cmd.StdinPipe()
+	pipes, err := attachOwnedDomainPipes(cmd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,17 +76,21 @@ func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
 	defer childInput.Close()
 	defer childHold.Close()
 	cmd.ExtraFiles = []*os.File{childInput}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
 	cmd.Stderr = os.Stderr
 	d, err := startDomain(cmd, uuid.NewString())
 	if err != nil {
+		pipes.closeAfterFailedStart()
 		t.Fatal(err)
 	}
-	s := &supervisor{domain: d, cmd: cmd, input: input, output: bufio.NewReader(output)}
-	t.Cleanup(func() { _ = d.Fence(context.Background()); _ = input.Close(); _ = cmd.Wait(); _ = d.Close() })
+	pipes.closeChildCopies()
+	s := &supervisor{domain: d, cmd: cmd, input: pipes.input, output: bufio.NewReader(pipes.output)}
+	t.Cleanup(func() {
+		_ = d.Fence(context.Background())
+		_ = pipes.input.Close()
+		_ = waitOwnedDomain(d, cmd)
+		_ = pipes.output.Close()
+		_ = d.Close()
+	})
 	if line := s.line(t); line != "READY" {
 		t.Fatal(line)
 	}
@@ -109,7 +113,7 @@ func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
 	if err = cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait()
+	_ = waitOwnedDomain(d, cmd)
 	wstestutil.Wait(t, "supervisor exit notification", func() (bool, string) { state := d.Probe(); return state == Dead, fmt.Sprint(state) })
 	empty, err := d.Empty()
 	if err != nil {

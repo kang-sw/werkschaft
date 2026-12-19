@@ -205,6 +205,8 @@ func (a *sessionArchive) start(ctx context.Context) error {
 	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
+	// A completed migration can predate this boot and its outstanding intents.
+	a.reconciled.Store(true)
 	a.initArchiveState(ctx)
 	if a.expiryReady == nil {
 		a.expiryReady = make(chan struct{})
@@ -315,6 +317,12 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	retention := RegistryRetention
 	if a.daemon != nil {
 		retention = a.daemon.sessionRetention()
+	}
+	// Child and lead-group expiry evidence is released only by the coordinated
+	// child proof path after key GC proves absence and durable/support/record
+	// vetoes are resolved. Startup must never CatalogDelete it.
+	if r.ExpiryClass == "closed_subagent" || r.ExpiryClass == "retired_lead" {
+		return nil
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
 		err := a.meta.CatalogDelete(ctx, []string{id})

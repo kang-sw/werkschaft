@@ -11,7 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -809,11 +811,20 @@ func writeSessionRecordForTest(t *testing.T, store *sessionStore, key, root stri
 	if err != nil {
 		t.Fatalf("marshal session record: %v", err)
 	}
-	path := splitKeyPath(t, store, key)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("create session dir %q: %v", key, err)
+	now := store.clock()
+	if now.IsZero() {
+		now = time.Now()
 	}
-	if err := os.WriteFile(path, payload, 0o644); err != nil {
-		t.Fatalf("write session record %q: %v", key, err)
-	}
+	sessionTestExec(t, store, key, `
+INSERT INTO sessions (
+    key, reply_id, parent, policy_parent, scope, root, last_touched_at, identity
+) VALUES (?, ?, ?, '', ?, ?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    reply_id = excluded.reply_id,
+    parent = excluded.parent,
+    scope = excluded.scope,
+    root = excluded.root,
+    last_touched_at = excluded.last_touched_at,
+    identity = excluded.identity
+`, key, wsmailbox.ReplyID(key), parent, string(scope), root, now.UnixNano(), payload)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -156,7 +157,6 @@ func TestBoardAgentTopicRelationsResidentOnly(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	boards := f.s.sessions.boards
 	src := dashboardPageSource(t, nil, boards)
-	src.listKeys = func(sessionDirs) ([]string, error) { t.Fatal("session-key lookup"); return nil, nil }
 	f.update(t, `<wb:topic name="alpha"><wb:body>work</wb:body></wb:topic>`)
 	if err := boards.use(f.root, f.key, nil, true, func(slot *whiteboardSlot) error {
 		return slot.board.Update(func(state *wswhiteboard.State) error {
@@ -177,7 +177,20 @@ func TestBoardAgentTopicRelationsResidentOnly(t *testing.T) {
 	slot := boards.slots[boards.boardDirForReplyID(f.replyID())]
 	due := slot.due
 	boards.mu.Unlock()
-	before := wsstate.FileIOCounters()["file_io_total"]
+	// Bind and close src's shared sessions.db handle so any session-key/DB
+	// lookup fails, proving BoardTopicAgents reads only resident board state
+	// with zero I/O.
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(os.Getenv("WS_CACHE_HOME")); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	src.ShareSessionRecords(caches)
+	if err := caches.Close(); err != nil {
+		t.Fatalf("caches.Close: %v", err)
+	}
+	drainMCPBackground(t)
+	before := wsstate.FileIOCounters()
 	got := src.BoardTopicAgents(f.replyID())
 	want := map[string][]wswhiteboard.TopicAgentLink{"alpha": {{ReplyID: "child", Role: "review"}}}
 	if !reflect.DeepEqual(got, want) {
@@ -186,8 +199,16 @@ func TestBoardAgentTopicRelationsResidentOnly(t *testing.T) {
 	if got := src.BoardTopicAgents("unheld"); len(got) != 0 {
 		t.Fatalf("unheld=%v", got)
 	}
-	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
-		t.Fatalf("file operations=%d", delta)
+	after := wsstate.FileIOCounters()
+	var fileIODelta int64
+	for site, n := range after {
+		if !strings.HasPrefix(site, "file_io_site:") || strings.Contains(site, "wsdirwatch/") {
+			continue
+		}
+		fileIODelta += n - before[site]
+	}
+	if fileIODelta != 0 {
+		t.Fatalf("file operations=%d", fileIODelta)
 	}
 	if stamp != src.BoardAgentStamp(f.replyID(), []string{"child"}) {
 		t.Fatal("badge stamp changed")

@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,6 +43,18 @@ func nudgeWriteJSON(t *testing.T, path string, v any) {
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// nudgeImportSessions explicitly imports seeded legacy keys into sessions.db
+// before discovery; once import_complete=1 is committed, subsequent calls do
+// not rescan legacy directories.
+func nudgeImportSessions(t *testing.T, n *WhiteboardNudges) {
+	t.Helper()
+	if err := n.records.withSessionDB(n.dirs(), func(db *sessionDB) error {
+		return db.importSessions(context.Background())
+	}); err != nil {
+		t.Fatalf("nudgeImportSessions: %v", err)
 	}
 }
 
@@ -126,12 +140,20 @@ func TestWhiteboardNudgeDiscoveryBothLayoutsWithoutTouchOrResurrection(t *testin
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.Stat(path)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	legacy := nudgeTarget{"legacy-nudge-lead", f.target.root}
 	nudgeWriteJSON(t, f.n.dirs().legacyPath(legacy.key), sessionKeyRecord{Root: f.target.root, Scope: string(roleLead)})
 	if err := whiteboardFolder(legacy.root, legacy.key).Update(nil, func(*wswhiteboard.State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	// An invalid split identity cannot fall back to a stale valid legacy record.
+	shadowed := nudgeTarget{"shadowed-split-lead", f.target.root}
+	nudgeWriteJSON(t, f.n.dirs().legacyPath(shadowed.key), sessionKeyRecord{Root: f.target.root, Scope: string(roleLead)})
+	nudgeWriteJSON(t, f.n.dirs().partPath(shadowed.key, partKey), sessionKeyRecord{SchemaVersion: 999, Root: f.target.root, Scope: string(roleLead)})
+
 	for _, key := range []string{"child-nudge", "delegate-nudge", "missing-board-nudge"} {
 		r := f.record
 		if key == "child-nudge" {
@@ -142,33 +164,55 @@ func TestWhiteboardNudgeDiscoveryBothLayoutsWithoutTouchOrResurrection(t *testin
 		}
 		nudgeWriteJSON(t, f.n.dirs().partPath(key, partKey), r)
 	}
+	nudgeImportSessions(t, f.n)
+
 	want := map[nudgeTarget]time.Time{f.target: {}, legacy: {}, {"missing-board-nudge", f.target.root}: {}}
 	if got := f.n.discover(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("discovered: %+v", got)
 	}
-	after, _ := os.Stat(path)
-	if !after.ModTime().Equal(before.ModTime()) {
-		t.Fatal("discovery refreshed expired key")
-	}
-	// An invalid split identity cannot fall back to a stale valid legacy record.
-	nudgeWriteJSON(t, f.n.dirs().partPath(legacy.key, partKey), sessionKeyRecord{SchemaVersion: 999, Root: f.target.root, Scope: string(roleLead)})
-	if len(f.n.discover()) != 2 {
-		t.Fatal("unsupported split key fell back to legacy")
-	}
-	if err := os.Remove(path); err != nil {
+	after, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("import or discovery touched legacy key mtime")
+	}
+
+	// After import_complete=1, newly appearing legacy files are never scanned or imported.
+	late := nudgeTarget{"late-unimported-lead", f.target.root}
+	nudgeWriteJSON(t, f.n.dirs().legacyPath(late.key), sessionKeyRecord{Root: f.target.root, Scope: string(roleLead)})
+	nudgeImportSessions(t, f.n)
+	beforeIO := wsstate.FileIOCounters()
+	if got := f.n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("post-complete discovery scanned unimported legacy: %+v", got)
+	}
+	if f.n.discoverTarget(late) {
+		t.Fatal("post-complete discoverTarget imported late legacy key")
+	}
+	for _, op := range []string{"read_dir", "read_file", "lstat"} {
+		if delta := recordIODelta(beforeIO, op); delta != 0 {
+			t.Fatalf("post-complete discovery performed %s delta=%d, want 0", op, delta)
+		}
+	}
+
+	// Deleting a key from sessions.db leaves legacy disk untouched without resurrecting it.
+	store := &sessionStore{cacheHome: f.n.cache, records: f.n.records}
+	sessionTestDelete(t, store, f.target.key)
 	f.n.process(f.target, nudgeNow.Add(8*time.Hour))
 	if len(f.queue(t)) != 0 {
-		t.Fatal("missing key enqueued")
+		t.Fatal("deleted session enqueued")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("expired key resurrected")
+	if f.n.discoverTarget(f.target) {
+		t.Fatal("deleted session resurrected from legacy disk")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("legacy rollback file unexpectedly mutated: %v", err)
 	}
 	if _, err := os.Stat(whiteboardFolder(f.target.root, "missing-board-nudge").Dir); !os.IsNotExist(err) {
 		t.Fatal("discovery created absent board")
 	}
 	empty := NewWhiteboardNudges(filepath.Join(t.TempDir(), "missing", "dashboard"), nil, io.Discard)
+	defer empty.Close()
 	if len(empty.discover()) != 0 {
 		t.Fatal("empty discovery")
 	}
@@ -196,7 +240,6 @@ func TestWhiteboardNudgeAbsentBoardDoesNotBlockCreation(t *testing.T) {
 }
 
 func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*nudgeFixture)
@@ -215,7 +258,7 @@ func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
 		{"unknown-harness", func(f *nudgeFixture) { f.record.Harness = "" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newParallelNudgeFixture(t)
+			f := newNudgeFixture(t)
 			tc.change(f)
 			f.save(t)
 			if got := f.n.deliveryGate(f.target)(); got != tc.want {
@@ -223,7 +266,7 @@ func TestWhiteboardNudgeTerminalPositiveProcessGate(t *testing.T) {
 			}
 		})
 	}
-	f := newParallelNudgeFixture(t)
+	f := newNudgeFixture(t)
 	if err := os.Remove(wsdashboard.RegistrationPath(f.n.dir, f.row.ReplyID)); err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +326,7 @@ func TestWhiteboardNudgeHostedOpenOwningRunnerAndRow(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRevalidatesImmediatelyBeforeEnqueue(t *testing.T) {
-	t.Parallel()
-	f := newParallelNudgeFixture(t)
+	f := newNudgeFixture(t)
 	_, _ = f.hosted(t)
 	gate := f.n.deliveryGate(f.target)
 	f.row.HostStopped = true
@@ -424,7 +466,8 @@ func TestWhiteboardNudgeActualMailboxWatchDrainAndManualRecv(t *testing.T) {
 }
 
 func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
-	f := newParallelNudgeFixture(t)
+	f := newNudgeFixture(t)
+	nudgeImportSessions(t, f.n)
 	// Deadline is about 200ms away; the recovery scan is deliberately an hour.
 	start := time.Now().Add(-time.Minute + 200*time.Millisecond)
 	// A new run gives the precise timer an independently controlled start.
@@ -434,7 +477,7 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 	defer sub.Close()
 	f.n.Start()
 	defer f.n.Close()
-	wstestutil.WaitSignal(t, "precise deadline wakes mailbox before recovery scan", sub.Hard())
+	wstestutil.WaitSignal(t, "precise deadline wake", sub.Hard())
 	if len(f.queue(t)) != 1 {
 		t.Fatal("timer wake without message")
 	}
@@ -454,15 +497,15 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 	}
 	t.Logf("poke cache at construction %s; current canonical path %s", f.n.cache, resolvedCache)
 	f.n.Poke(f.n.cache, f.target.root, f.target.key)
-	wstestutil.WaitSignal(t, "poke invalidates the timer and wakes mailbox", sub.Hard())
+	wstestutil.WaitSignal(t, "poke deadline wake", sub.Hard())
 	if len(f.queue(t)) != 2 {
 		t.Fatal("new run poke inherited debounce")
 	}
 }
 
 func TestWhiteboardNudgeSuccessfulUpdatePokesWithoutDashboard(t *testing.T) {
-	t.Parallel()
-	f := newParallelWhiteboardFixture(t)
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
 	var called int
 	f.s.sessions.boards.SetChanged(func(root, key string) {
 		called++
@@ -482,8 +525,6 @@ func TestWhiteboardNudgeSuccessfulUpdatePokesWithoutDashboard(t *testing.T) {
 }
 
 func TestWhiteboardNudgePokeResolvesCreatedCacheParents(t *testing.T) {
-	t.Parallel()
-
 	parent := t.TempDir()
 	real := filepath.Join(parent, "real")
 	if err := os.Mkdir(real, 0700); err != nil {
@@ -507,8 +548,7 @@ func TestWhiteboardNudgePokeResolvesCreatedCacheParents(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSchedulerCloseBeforeStart(t *testing.T) {
-	t.Parallel()
-	f := newParallelNudgeFixture(t)
+	f := newNudgeFixture(t)
 	f.n.Close()
 	f.n.Start()
 	f.n.Close()
@@ -522,4 +562,109 @@ func TestWhiteboardNudgeSchedulerCloseBeforeStart(t *testing.T) {
 	if checks.Load() != 0 {
 		t.Fatal("closed scheduler processed")
 	}
+}
+
+func TestWhiteboardNudgeRefreshSessionsAfterImport(t *testing.T) {
+	f := newNudgeFixture(t)
+	records := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, records.Close)
+	if err := records.BindSessions(f.n.cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	f.n.ShareSessionRecords(records)
+
+	if got := sessionDBMetaValue(t, records.sessionDB.db, sessionMetaImportComplete); got != "0" {
+		t.Fatalf("initial import_complete = %q, want 0", got)
+	}
+
+	fixedNow := nudgeNow.Add(2 * time.Hour)
+	var calls atomic.Int64
+	f.n.now = func() time.Time {
+		calls.Add(1)
+		return fixedNow
+	}
+	f.n.interval = time.Hour
+
+	sub := wswake.Mailbox.Subscribe()
+	defer sub.Close()
+	beforeIO := wsstate.FileIOCounters()
+	f.n.Start()
+	defer f.n.Close()
+
+	wstestutil.Wait(t, "initial discovery turn settled", func() (bool, string) {
+		n := calls.Load()
+		return n >= 3, fmt.Sprintf("calls=%d", n)
+	})
+	if delta := recordIODelta(beforeIO, "read_dir"); delta != 0 {
+		t.Fatalf("pre-import discovery scanned %d dirs, want 0", delta)
+	}
+	if len(f.queue(t)) != 0 {
+		t.Fatal("pre-import discovery enqueued unimported legacy key")
+	}
+
+	if err := records.ImportSessions(context.Background()); err != nil {
+		t.Fatalf("ImportSessions: %v", err)
+	}
+	if len(f.queue(t)) != 0 {
+		t.Fatal("ImportSessions enqueued without RefreshSessions")
+	}
+
+	f.n.RefreshSessions()
+	wstestutil.WaitSignal(t, "post-import RefreshSessions nudge", sub.Hard())
+	wstestutil.Wait(t, "post-refresh turn settled", func() (bool, string) {
+		n := calls.Load()
+		return n >= 5, fmt.Sprintf("calls=%d", n)
+	})
+	if len(f.queue(t)) != 1 {
+		t.Fatalf("queued after RefreshSessions = %d, want 1", len(f.queue(t)))
+	}
+
+	// RefreshSessions is one-shot: a second overdue session added directly to
+	// sessions.db is ignored by a plain wake before the recovery interval.
+	second := nudgeTarget{"refresh-second-lead", f.target.root}
+	secondRow := f.row
+	secondRow.ReplyID = wsmailbox.ReplyID(second.key)
+	if err := wsdashboard.WriteRegistration(f.n.dir, secondRow); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.n.stores.use(second.root, second.key, &wswhiteboard.State{}, true, func(slot *whiteboardSlot) error {
+		return slot.board.Update(func(s *wswhiteboard.State) error {
+			_, p := wswhiteboard.Apply(s, `<wb:topic name="Work"><wb:log>summary</wb:log><wb:state value="implementing" owner="executor" eta_minutes="1"/></wb:topic>`, wswhiteboard.Env{Now: nudgeNow})
+			if len(p) > 0 {
+				return errors.New(strings.Join(p, "; "))
+			}
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustClaimSessionDBKey(t, records.sessionDB, second.key, f.record, "", nudgeNow)
+
+	f.n.changed <- struct{}{}
+	wstestutil.Wait(t, "plain wake turn settled", func() (bool, string) {
+		n := calls.Load()
+		return n >= 7, fmt.Sprintf("calls=%d", n)
+	})
+	q, err := (wsmailbox.Paths{}).Store().LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Queues[secondRow.ReplyID]) != 0 {
+		t.Fatalf("plain wake triggered discovery: %d queued", len(q.Queues[secondRow.ReplyID]))
+	}
+
+	// A second explicit RefreshSessions picks up the new DB session immediately.
+	f.n.RefreshSessions()
+	wstestutil.WaitSignal(t, "second RefreshSessions nudge", sub.Hard())
+	q, err = (wsmailbox.Paths{}).Store().LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Queues[secondRow.ReplyID]) != 1 {
+		t.Fatalf("second RefreshSessions queued = %d, want 1", len(q.Queues[secondRow.ReplyID]))
+	}
+
+	f.n.Close()
+	f.n.RefreshSessions()
+	(*WhiteboardNudges)(nil).RefreshSessions()
 }

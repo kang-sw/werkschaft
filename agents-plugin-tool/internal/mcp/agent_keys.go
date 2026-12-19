@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -14,7 +17,8 @@ import (
 // have delegate scope. Inline playbook children may carry a role and parent.
 // Both remain subject to process authority and the worker's tool allowlist.
 type AgentKeyStore struct {
-	store *sessionStore
+	store                  *sessionStore
+	compactionSnapshotRoot atomic.Value
 }
 
 // NewAgentKeyStore returns a store over this machine's key directory. The
@@ -79,9 +83,7 @@ func (a *AgentKeyStore) MintBoardSidecarChild(root, parentKey string) (string, w
 	if !ok || !parent.isTopLevelLead() || parent.companionRole != "" {
 		return "", wsagent.PlaybookCredential{}, fmt.Errorf("whiteboard executor requires a top-level lead")
 	}
-	key, err := a.store.mintSession(root, roleLead, parentKey, parentKey, "", func(key string) error {
-		return a.store.writeBoardSidecarMarker(key, parentKey)
-	})
+	key, err := a.store.mintSession(root, roleLead, parentKey, parentKey, "", parentKey)
 	if err != nil {
 		return "", wsagent.PlaybookCredential{}, fmt.Errorf("could not mint private whiteboard executor")
 	}
@@ -115,10 +117,10 @@ func (a *AgentKeyStore) MintLead(root string) (string, error) {
 	return a.store.mint(canonical, roleLead, "")
 }
 
-// Ensure keeps key usable for root: an existing record (either layout) rooted
-// at root is touched (key records are pruned by age), a missing one is
-// written again with the same key in the split layout, and a record rooted
-// elsewhere or of another scope is an error.
+// Ensure keeps key usable for root: an existing record (in sessions.db, or
+// imported on demand from legacy layouts while migration is incomplete) rooted
+// at root is touched, a missing one is inserted into sessions.db, and a record
+// rooted elsewhere or of another scope is an error.
 func (a *AgentKeyStore) Ensure(root, key string) error {
 	return a.ensure(root, key, roleDelegate, "", nil)
 }
@@ -168,14 +170,17 @@ func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
 
 // LeadSession finds the parent-less lead key rooted at root whose reply-id
 // is replyID, with the harness conversation its last login recorded
-// (recordHarnessSession). It scans the key store's names, as the
-// dashboard's session source does: no file maps a reply-id to its key.
+// (recordHarnessSession). It queries sessions.db's indexed reply_id column
+// (with legacy read-through on miss while import is incomplete).
 func (a *AgentKeyStore) LeadSession(root, replyID string) (wsagent.LeadSession, bool) {
+	if a == nil || a.store == nil || strings.TrimSpace(replyID) == "" {
+		return wsagent.LeadSession{}, false
+	}
 	d, err := a.store.dirs()
 	if err != nil {
 		return wsagent.LeadSession{}, false
 	}
-	keys, err := a.store.listKeys(d)
+	keys, err := a.store.keysForReply(d, replyID)
 	if err != nil {
 		return wsagent.LeadSession{}, false
 	}
@@ -192,7 +197,53 @@ func (a *AgentKeyStore) LeadSession(root, replyID string) (wsagent.LeadSession, 
 	return wsagent.LeadSession{}, false
 }
 
+// CopyAgenda copies the agenda part from sourceKey to targetKey through
+// sessions.db, preserving targetKey's identity and other parts and updating
+// any primed compaction summary snapshot before releasing targetKey's lock.
+func (a *AgentKeyStore) CopyAgenda(sourceKey, targetKey string) error {
+	if a == nil || a.store == nil {
+		return errors.New("agent key store is nil")
+	}
+	if !sessionKeyFilenamePattern.MatchString(sourceKey) {
+		return fmt.Errorf("session key not found: %s", sourceKey)
+	}
+	if !sessionKeyFilenamePattern.MatchString(targetKey) {
+		return fmt.Errorf("session key not found: %s", targetKey)
+	}
+	d, err := a.store.dirs()
+	if err != nil {
+		return err
+	}
+	src, err := a.readAgendaForCopy(d, sourceKey)
+	if err != nil {
+		return err
+	}
+	if sourceKey == targetKey {
+		return nil
+	}
+	var cloned map[string]json.RawMessage
+	if len(src.Agenda) > 0 {
+		cloned = make(map[string]json.RawMessage, len(src.Agenda))
+		for name, value := range src.Agenda {
+			cloned[name] = append(json.RawMessage(nil), value...)
+		}
+	}
+	return a.store.mutateRecord(targetKey, partAgenda, func(r *sessionRecord) error {
+		r.Agenda = cloned
+		return nil
+	})
+}
+
+func (a *AgentKeyStore) readAgendaForCopy(d sessionDirs, sourceKey string) (sessionRecord, error) {
+	unlock := a.store.lockSessionKey(d, sourceKey)
+	defer unlock()
+	return a.store.loadRecordWithBoard(d, sourceKey, partAgenda, nil, nil)
+}
+
 func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole string, credential *wsagent.PlaybookCredential) error {
+	if a == nil || a.store == nil {
+		return errors.New("agent key store is nil")
+	}
 	if !sessionKeyFilenamePattern.MatchString(key) {
 		return fmt.Errorf("malformed session key")
 	}
@@ -207,18 +258,14 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 			parent = policyParent
 		}
 	}
-	if record, ok := a.store.readRecord(d, key, partKey); ok {
-		matches := record.Scope == string(scope) && record.Parent == parent
-		if matches && policyParent != "" {
-			policy, ok := a.store.policyParentOf(d, key)
-			matches = ok && policy == policyParent
-		}
-		if record.Root != root || !matches || record.CompanionRole != companionRole {
-			return fmt.Errorf("session key record is not this conversation's (root %s, scope %s)", record.Root, record.Scope)
-		}
-		a.store.touch(d, key)
-		a.store.rememberCompanionRole(key, companionRole)
-		return nil
+	// Use exact equality because sessionUnreadableError.Is matches
+	// errSessionNotFound; unreadable or storage errors must never trigger claim.
+	record, err := a.store.loadRecordWithBoard(d, key, partKey, nil, nil)
+	if err == nil {
+		return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole)
+	}
+	if err != errSessionNotFound {
+		return err
 	}
 	payload, err := json.Marshal(sessionKeyRecord{
 		SchemaVersion: sessionRecordSchemaVersion,
@@ -235,8 +282,37 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 		return err
 	}
 	if !claimed {
+		// A concurrent ensure may have claimed the same key after our miss.
+		record, rerr := a.store.loadRecordWithBoard(d, key, partKey, nil, nil)
+		if rerr == nil {
+			return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole)
+		}
+		if rerr != errSessionNotFound {
+			return fmt.Errorf("session key record exists but is unreadable: %w", rerr)
+		}
 		return fmt.Errorf("session key record exists but is unreadable")
 	}
+	a.store.rememberCompanionRole(key, companionRole)
+	return nil
+}
+
+func (a *AgentKeyStore) verifyAndTouchEnsured(
+	d sessionDirs,
+	key string,
+	record sessionRecord,
+	root string,
+	scope toolRole,
+	parent, policyParent, companionRole string,
+) error {
+	matches := record.Scope == string(scope) && record.Parent == parent
+	if matches && policyParent != "" {
+		policy, ok := a.store.policyParentOf(d, key)
+		matches = ok && policy == policyParent
+	}
+	if record.Root != root || !matches || record.CompanionRole != companionRole {
+		return fmt.Errorf("session key record is not this conversation's (root %s, scope %s)", record.Root, record.Scope)
+	}
+	a.store.touch(d, key)
 	a.store.rememberCompanionRole(key, companionRole)
 	return nil
 }

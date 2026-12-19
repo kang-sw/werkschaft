@@ -178,6 +178,11 @@ func TestDisabledHarnessSupportImplicit503Explicit409PreservationAndRestore(t *t
 
 	setDisabledHarnessPolicy(t, cfg, BackendClaude+","+BackendCodex)
 
+	// A disabled harness still protects its existing mapping from archive
+	// expiry. The reference must not grant permission to open it below.
+	if refs, known := sh.support.ArchiveSupportMembership([]string{conv.ID}); !known || !refs[conv.ID] {
+		t.Fatalf("disabled support mapping lost GC protection: %v known=%v", refs, known)
+	}
 	r = d.do(http.MethodGet, "/support/choices", "", "", nil)
 	var choices ChoicesAnswer
 	if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), &choices) != nil ||

@@ -54,11 +54,23 @@ func TestInlinePlaybookRoleKeyMatrix(t *testing.T) {
 					t.Fatal("inline child lost policy lineage")
 				}
 
-				// A waiting conversation can outlive its pruned key directory.
-				if err := os.RemoveAll(dirs.keyDir(key)); err != nil {
+				// A waiting conversation can outlive its pruned key record.
+				sessionTestDelete(t, reopened.store, key)
+				cold := NewAgentKeyStore()
+				if err := cold.store.withSessionDB(dirs, func(db *sessionDB) error {
+					db.mu.Lock()
+					defer db.mu.Unlock()
+					assertSessionRowMissing(t, db.db, key)
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
-				cold := NewAgentKeyStore()
+				if _, ok := cold.store.lookup(key); ok {
+					t.Fatal("deleted key still resolved before EnsurePlaybookChild")
+				}
+				if policy, ok := cold.store.policyParentOf(dirs, key); ok || policy != "" {
+					t.Fatalf("deleted key kept policy lineage %q before EnsurePlaybookChild", policy)
+				}
 				if err := cold.EnsurePlaybookChild(destination, key, credential); err != nil {
 					t.Fatalf("recover pruned key: %v", err)
 				}

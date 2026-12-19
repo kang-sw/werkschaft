@@ -111,7 +111,8 @@ func (f *boardRouteFixture) connectWorker(t *testing.T, h wsdashboard.ProxyHello
 	s := NewServerWithOptions(ServerOptions{Root: f.root, Version: "test", BoardOwner: true, Boards: f.boards,
 		Harness: h.Harness, Env: append(os.Environ(), EnvFromMap(h.Env)...), Conversation: h.Conversation,
 		RouterExplore: h.RouterExplore, ExecCutover: h.ExecCutover, NativeReadsRemoved: h.NativeReadsRemoved,
-		CallerBinding: f.host.Runner, RecordReader: f.host.Runner, Live: f.daemon})
+		CallerBinding: f.host.Runner, RecordReader: f.host.Runner, Live: f.daemon,
+		SessionRecords: f.boards.sessionRecords()})
 	t.Cleanup(s.Close)
 	return s
 }
@@ -411,4 +412,98 @@ func (w *routedWorker) refuseLiveApply(t *testing.T, owner, request, command, re
 	if text := mcpResearchText(t, res, true); !strings.Contains(text, reason) {
 		t.Fatalf("unexpected refusal: %s", text)
 	}
+}
+
+// A real bound EXCLUSIVE sessions.db is shared by the router boards, lead
+// server and runner key store. Transcript authority must follow fresh SQL
+// marker/policy evidence and the live binding, including after revocation,
+// failed transfer and restoration.
+func TestWhiteboardSidecarRouterTranscriptBinding(t *testing.T) {
+	f := newBoardRouteWithHistory(t, "sidecar-direct", true)
+	records := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, records.Close)
+	if err := records.BindSessions(os.Getenv("WS_CACHE_HOME")); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	f.boards.ShareSessionRecords(records)
+	f.server.sessions.records = records
+	if keys, ok := f.opts.Keys.(*AgentKeyStore); ok {
+		keys.ShareSessionRecords(records)
+	}
+	if keys, ok := f.opts.LeadKeys.(*AgentKeyStore); ok {
+		keys.ShareSessionRecords(records)
+	}
+
+	w, call := f.startPublic(t)
+	if !f.boards.BoundBoardSidecar(f.key, w.key) {
+		t.Fatal("bound public executor has no SQL proof")
+	}
+	if names := sidecarListed(t, w.Server); !names[transcriptReadTool] || !names[transcriptSearchTool] {
+		t.Fatalf("missing transcript discovery: %v", names)
+	}
+	checkBoardTranscriptCatalog(t, w.Server, true)
+	f.history(t, w)
+	search := map[string]any{"target": "id:" + f.lead, "sources": []string{"audit"}, "query": "boardproof current", "format": "json"}
+	raw := mcpResearchText(t, executeRPC(f.ctx, w.Server, transcriptSearchTool, search), false)
+	var hits wsdashboard.TranscriptSearchResponse
+	if err := json.Unmarshal([]byte(raw), &hits); err != nil || len(hits.Hits) != 1 {
+		t.Fatalf("bound transcript search = %s (%v)", raw, err)
+	}
+
+	policy, marker, markerNull := sidecarSQLState(t, f.server.sessions, w.key)
+	if policy != f.key || markerNull {
+		t.Fatalf("bound sidecar SQL state policy=%q marker=%s null=%v", policy, marker, markerNull)
+	}
+
+	// Revoking the SQL policy denies transcript access and the cached catalog.
+	sessionTestExec(t, f.server.sessions, w.key, `UPDATE sessions SET policy_parent = '' WHERE key = ?`, w.key)
+	if f.boards.BoundBoardSidecar(f.key, w.key) {
+		t.Fatal("revoked policy still bound")
+	}
+	checkBoardTranscriptsDenied(t, w.Server, f.lead)
+	checkBoardTranscriptCatalog(t, w.Server, false)
+
+	// Restoring the SQL policy restores bound transcript authority.
+	sessionTestExec(t, f.server.sessions, w.key, `UPDATE sessions SET policy_parent = ? WHERE key = ?`, policy, w.key)
+	if !f.boards.BoundBoardSidecar(f.key, w.key) {
+		t.Fatal("restored policy not bound")
+	}
+	if !sidecarListed(t, w.Server)[transcriptReadTool] {
+		t.Fatal("restored policy ignored by discovery")
+	}
+	checkBoardTranscriptCatalog(t, w.Server, true)
+
+	// A malformed marker revokes proof and denies binding transfer authority.
+	sessionTestExec(t, f.server.sessions, w.key, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, []byte(`{malformed`), w.key)
+	if f.boards.BoundBoardSidecar(f.key, w.key) {
+		t.Fatal("malformed marker still bound")
+	}
+	checkBoardTranscriptsDenied(t, w.Server, f.lead)
+	checkBoardTranscriptCatalog(t, w.Server, false)
+	if err := f.host.BindBoardSidecar(f.key, w.key, "replacement-child-key"); err != nil {
+		t.Fatal(err)
+	}
+	checkBoardTranscriptsDenied(t, w.Server, f.lead)
+	checkBoardTranscriptCatalog(t, w.Server, false)
+	if err := f.host.BindBoardSidecar(f.key, "replacement-child-key", w.key); err != nil {
+		t.Fatal(err)
+	}
+	checkBoardTranscriptsDenied(t, w.Server, f.lead)
+	checkBoardTranscriptCatalog(t, w.Server, false)
+
+	// Restoring the immutable SQL marker restores transcript authority.
+	sessionTestExec(t, f.server.sessions, w.key, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, marker, w.key)
+	if !f.boards.BoundBoardSidecar(f.key, w.key) {
+		t.Fatal("restored marker not bound")
+	}
+	if !sidecarListed(t, w.Server)[transcriptReadTool] || !sidecarListed(t, w.Server)[transcriptSearchTool] {
+		t.Fatal("restored marker ignored by discovery")
+	}
+	checkBoardTranscriptCatalog(t, w.Server, true)
+	raw = mcpResearchText(t, executeRPC(f.ctx, w.Server, transcriptSearchTool, search), false)
+	hits = wsdashboard.TranscriptSearchResponse{}
+	if err := json.Unmarshal([]byte(raw), &hits); err != nil || len(hits.Hits) != 1 {
+		t.Fatalf("restored transcript search = %s (%v)", raw, err)
+	}
+	f.finishPublic(t, w, call)
 }

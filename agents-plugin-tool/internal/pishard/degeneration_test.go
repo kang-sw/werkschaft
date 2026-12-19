@@ -229,3 +229,42 @@ func TestDegenerationShardDisposalBypassesBlockedStdin(t *testing.T) {
 	f.expect(t, "b", "open", "open")
 	assertDegenerationSibling(t, f, b, "still-live")
 }
+
+func TestTenantDrainPanicDuringShardSessionExpiry(t *testing.T) {
+	fault := newTenantFault("drain")
+	h, n, reports, diag := tenantFixture(t, fault)
+	clock := &degenerationClock{}
+	h.CloseAfterFunc = clock.after
+	p := tenantStart(t, h, "a").(*virtualProcess)
+	tenantStart(t, h, "b") // Keep native shutdown from racing the drain callback.
+	writeMux(t, p.Stdin(), "open\n")
+	wstestutil.Wait(t, "virtual open sent", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return p.sent, "open pending"
+	})
+	done := make(chan struct{})
+	var err error
+	go func() { err = p.StopShardSession(); close(done) }()
+	wstestutil.Wait(t, "virtual close timer armed", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return p.closing != nil, "close pending"
+	})
+	clock.advance(time.Second)
+	wstestutil.WaitSignal(t, "expiry releases stop despite drain panic", done)
+	wstestutil.WaitSignal(t, "panic quarantine published", h.drained)
+	p.closeExpired() // A late callback must not publish expiry twice.
+	tenantClose(t, h.CloseHost)
+	wstestutil.WaitSignal(t, "native workers joined", h.joined)
+	if !errors.Is(err, wsholder.ErrShardCloseExpired) || !errors.Is(p.StopShardSession(), wsholder.ErrShardCloseExpired) {
+		t.Fatalf("disposal lost expiry after panic: %v", err)
+	}
+	reports.check(t, fault, diag)
+	reports.mu.Lock()
+	defer reports.mu.Unlock()
+	if len(reports.stacks) != 1 {
+		t.Fatalf("panic reports = %d, want only drain", len(reports.stacks))
+	}
+	tenantJoined(t, n)
+}

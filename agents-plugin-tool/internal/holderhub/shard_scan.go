@@ -24,10 +24,11 @@ func (h *Hub) ScanForExec() {
 func (h *Hub) ScanShardsForStartup() <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || h.shardDiscovery == nil {
+	if h.closed || (!h.opts.RequireCoreShards && h.shardDiscovery == nil) {
 		return nil
 	}
-	if h.shardScanning || (h.shardScan != 0 && !h.shardIncomplete) {
+	if h.shardScanning || (h.shardScan != 0 && !h.shardIncomplete &&
+		(!h.coreShards || !h.coreInventoryIncompleteLocked())) {
 		return h.shardScanDone
 	}
 	done := h.beginShardScanLocked()
@@ -63,8 +64,15 @@ func (h *Hub) scanShardsLocked() {
 	}
 	h.shardIncomplete = false
 	closed := h.closed
+	requireCore := h.opts.RequireCoreShards
+	coreShards := h.coreShards || requireCore
 	h.mu.Unlock()
-	if !closed {
+	if !closed && coreShards {
+		// gs- recovery shares Core discovery. The pass channel must cover
+		// its correlation too, including retries after an uncertain census.
+		h.scanNonShards(true)
+	}
+	if !closed && !requireCore {
 		ctx, cancel := h.scanContext(30 * time.Second)
 		h.scanManager(ctx, h.shardDiscovery, nil, "shard")
 		cancel()
@@ -82,12 +90,24 @@ func (h *Hub) markIncompleteLocked(kind string) {
 		h.shardIncomplete = true
 	} else {
 		h.incomplete = true
+		if kind == "" || kind == "core" {
+			h.coreUncertain = true
+			h.coreUncertainFailure++
+		}
 	}
+}
+
+// Caller holds Hub.mu. Core completeness is independent of PTY uncertainty so
+// an unrelated PTY failure cannot make missing gs- children look incomplete.
+func (h *Hub) coreInventoryIncompleteLocked() bool {
+	return !h.initialScanned || h.coreUncertain || h.coreInventoryInFlight > 0 ||
+		h.coreShardInventoryErrorLocked() != nil
 }
 
 func (h *Hub) incompleteForLocked(id string) bool {
 	if IsShardID(id) {
-		return h.shardScanning || h.shardIncomplete || (h.shardDiscovery != nil && h.shardScan == 0)
+		return h.shardScanning || h.shardIncomplete || (h.shardDiscovery != nil && h.shardScan == 0) ||
+			(h.coreShards && h.coreInventoryIncompleteLocked())
 	}
 	return h.incomplete
 }

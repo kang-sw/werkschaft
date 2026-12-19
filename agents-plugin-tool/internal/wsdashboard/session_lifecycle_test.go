@@ -171,6 +171,14 @@ func closedLifecycleFixture(t *testing.T) (*pageFixture, []Session) {
 	var sessions []Session
 	host := &closedLifecycleHost{&stubAgentMetaHost{records: map[string]AgentRecordSnapshot{}}}
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		// These sessions intentionally seed stale disk registrations with
+		// in-memory stub records only (no wsmeta record). Seed the committed
+		// 0.56 floor through the production floor writer so the daemon starts
+		// as a post-cutover compatible restart instead of a first-crossing
+		// candidate that the fail-closed holder-cutover preflight would refuse.
+		if err := updateMinorFloor(o.Dir, "0.56.0", MinorVersion{}, false, false); err != nil {
+			t.Fatal(err)
+		}
 		now := time.Now()
 		reg, err := ReadRegistration(o.Dir, "livesession")
 		if err != nil {

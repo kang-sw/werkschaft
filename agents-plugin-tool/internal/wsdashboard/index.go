@@ -1317,8 +1317,8 @@ func (x *Index) membershipCount() int {
 	return len(x.sessions)
 }
 
-// memberIDs returns the sorted member reply-ids without projecting sessions;
-// only the one-shot archive hot-catalog backfill snapshots it.
+// memberIDs returns the sorted member reply-ids without projecting sessions,
+// for callers such as archive backfill and lead nudge roster discovery.
 func (x *Index) memberIDs() []string {
 	x.mu.Lock()
 	ids := make([]string, 0, len(x.sessions))

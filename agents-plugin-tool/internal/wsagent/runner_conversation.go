@@ -103,6 +103,7 @@ func (r *Runner) InboxChanged(replyID string) {
 		r.mu.Lock()
 		c := r.convs[replyID]
 		parked := r.parked[replyID]
+		historical := c == nil && !parked && r.historicalLocked(replyID)
 		if c != nil {
 			// Signal while holding r.mu so a concurrent maybePark either sees
 			// len(c.inboxC) != 0 under r.mu+c.mu and aborts parking, or has
@@ -112,12 +113,19 @@ func (r *Runner) InboxChanged(replyID string) {
 			return
 		}
 		r.mu.Unlock()
-		if !parked {
-			return
+		if parked {
+			if r.unpark(replyID) == nil {
+				return
+			}
+			continue
 		}
-		if r.unpark(replyID) == nil {
-			return
+		if historical {
+			if r.wakeHistorical(replyID) == nil {
+				return
+			}
+			continue
 		}
+		return
 	}
 }
 
@@ -477,7 +485,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		c.reserveUnansweredClaims(originalJournal)
 		foreign = c.startRegistration(stalePendingCompaction || recoveredInputs)
 	}
-	if rec.HolderID != "" && !foreign {
+	if rec.HolderID != "" && !foreign && !rec.historicalAssociation {
 		c.compactInternalTurn = c.r.internalPrompt(rec)
 		// A frozen task remains open for its parent. The old prompt
 		// already ended. A running command has its own watchdog.
@@ -489,6 +497,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// mail, a message from the page) would otherwise start a second
 		// process, and end this one to do it.
 		c.reattach()
+	}
+	if rec.historicalAssociation {
+		// Real fresh work owns this open conversation now: its loop may
+		// retire the old holder and mint a new bearer/process normally.
+		rec.historicalAssociation = false
+		c.mu.Lock()
+		c.rec.historicalAssociation = false
+		c.mu.Unlock()
 	}
 	// Mirror initial awake/closed state before exposing c in r.convs or liveOwners.
 	c.syncStateLocked()

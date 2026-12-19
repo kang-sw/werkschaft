@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -165,29 +166,53 @@ func dashboardLockDomain(t *testing.T) wslock.Domain {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLockDashboardDomainFixture$")
 	cmd.Env = append(os.Environ(), "WSLOCK_DASHBOARD_FIXTURE=1")
-	input, err := cmd.StdinPipe()
+	// Caller-owned pipes: the Unix domain waiter may reap concurrently, so
+	// exec-owned StdoutPipe/StdinPipe ends would race Wait's pipe closing.
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		t.Fatal(err)
 	}
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
 	d, err := wslock.StartDomain(cmd, uuid.NewString())
+	// The start attempt duplicated the child ends into the supervisor;
+	// drop the parent copies on every path so EOF is driven only by the
+	// held parent ends (stdinW/stdoutR).
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
 	if err != nil {
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = d.Fence(context.Background())
-		_ = input.Close()
-		_ = cmd.Wait()
-		_ = d.Close()
-	})
 	done := make(chan struct{})
 	var line string
 	var readErr error
-	go func() { line, readErr = bufio.NewReader(output).ReadString('\n'); close(done) }()
+	joined := false
+	t.Cleanup(func() {
+		_ = d.Fence(context.Background())
+		_ = stdinW.Close()
+		if runtime.GOOS == "windows" {
+			// Windows retains caller-owned Wait (exactly once); on Unix the
+			// domain waiter is the sole reaper and must not be raced.
+			_ = cmd.Wait()
+		}
+		_ = stdoutR.Close()
+		if !joined {
+			<-done
+			joined = true
+		}
+		_ = d.Close()
+	})
+	go func() { line, readErr = bufio.NewReader(stdoutR).ReadString('\n'); close(done) }()
 	wstestutil.WaitSignal(t, "dashboard domain ready", done)
+	joined = true
 	if line != "ready\n" || readErr != nil {
 		t.Fatal(line, readErr)
 	}

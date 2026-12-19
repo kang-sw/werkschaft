@@ -18,23 +18,27 @@ type hello struct {
 	BinaryHash      string   `json:"binary_hash"`
 }
 type request struct {
-	Rows            int        `json:"rows,omitempty"`
-	Cols            int        `json:"cols,omitempty"`
-	RequestOnly     bool       `json:"request_only,omitempty"`
-	ShardSession    bool       `json:"shard_session,omitempty"` // opt-in disposal/expiry evidence; feature-gated
-	Text            string     `json:"text,omitempty"`
-	Op              string     `json:"op"`
-	RequestID       uint64     `json:"request_id"`
-	Authorization   string     `json:"authorization,omitempty"`
-	ProtocolVersion int        `json:"protocol_version,omitempty"`
-	ChildID         string     `json:"child_id,omitempty"`
-	AttachmentEpoch uint64     `json:"attachment_epoch,omitempty"`
-	FromSeq         uint64     `json:"from_seq,omitempty"`
-	Data            []byte     `json:"data,omitempty"`
-	EOF             bool       `json:"eof,omitempty"`
-	Signal          string     `json:"signal,omitempty"`
-	OrphanOnly      bool       `json:"orphan_only,omitempty"` // attach only an unattached child; see Client.AttachOrphan
-	Spec            *SpawnSpec `json:"-"`
+	Rows            int                    `json:"rows,omitempty"`
+	Cols            int                    `json:"cols,omitempty"`
+	RequestOnly     bool                   `json:"request_only,omitempty"`
+	ShardSession    bool                   `json:"shard_session,omitempty"` // opt-in disposal/expiry evidence; feature-gated
+	Text            string                 `json:"text,omitempty"`
+	Op              string                 `json:"op"`
+	RequestID       uint64                 `json:"request_id"`
+	Authorization   string                 `json:"authorization,omitempty"`
+	ProtocolVersion int                    `json:"protocol_version,omitempty"`
+	ChildID         string                 `json:"child_id,omitempty"`
+	AttachmentEpoch uint64                 `json:"attachment_epoch,omitempty"`
+	FromSeq         uint64                 `json:"from_seq,omitempty"`
+	Data            []byte                 `json:"data,omitempty"`
+	EOF             bool                   `json:"eof,omitempty"`
+	Signal          string                 `json:"signal,omitempty"`
+	OrphanOnly      bool                   `json:"orphan_only,omitempty"` // attach only an unattached child; see Client.AttachOrphan
+	Spec            *SpawnSpec             `json:"-"`
+	ShardLaunch     *ShardLaunchOptions    `json:"-"`
+	ShardDrain      *ShardDrainOptions     `json:"-"`
+	ShardInventory  *ShardInventoryOptions `json:"-"`
+	shardErr        error
 	ListOptions
 	ShutdownOptions
 }
@@ -52,21 +56,32 @@ func (r request) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if r.Spec != nil {
-		b, err = json.Marshal(r.Spec)
-		if err != nil {
+		if err = mergeFlatJSON(m, r.Spec); err != nil {
 			return nil, err
 		}
-		var spec map[string]json.RawMessage
-		if err = json.Unmarshal(b, &spec); err != nil {
+	}
+	if r.ShardLaunch != nil {
+		if err = mergeFlatJSON(m, r.ShardLaunch); err != nil {
 			return nil, err
 		}
-		for k, v := range spec {
-			m[k] = v
+	}
+	if r.ShardDrain != nil {
+		if err = mergeFlatJSON(m, r.ShardDrain); err != nil {
+			return nil, err
+		}
+	}
+	if r.ShardInventory != nil {
+		if err = mergeFlatJSON(m, r.ShardInventory); err != nil {
+			return nil, err
 		}
 	}
 	return json.Marshal(m)
 }
 func (r *request) UnmarshalJSON(b []byte) error {
+	r.ShardLaunch = nil
+	r.ShardDrain = nil
+	r.ShardInventory = nil
+	r.shardErr = nil
 	type plain request
 	if err := json.Unmarshal(b, (*plain)(r)); err != nil {
 		return err
@@ -78,7 +93,7 @@ func (r *request) UnmarshalJSON(b []byte) error {
 		}
 		r.ChildID = r.Spec.ChildID
 	}
-	return nil
+	return decodeShardRequest(r, b)
 }
 
 type reply struct {

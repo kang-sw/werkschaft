@@ -83,7 +83,13 @@ path when matching; on Linux, its own launch image—and with
 `WS_MCP_DAEMON_START_SERVE=1`, a winning `daemon-start` already running from
 that target image serves as the daemon in-process instead of spawning a second
 process. There are no executable version/capability probes or direct server/CLI
-fallbacks.
+fallbacks: direct `ws-mcp` session/MCP commands (`serve --stdio`, `smoke`,
+`tools`, `call`) are retired and rejected without a running daemon, while
+non-session process CLI subcommands (`version`, `runtime info|capabilities|fetch`,
+`doctor`, `daemon-start`, `dashboard`, `holder`, `lock*`, `mailbox wait`,
+`mailbox codex-stop-hook`, `credential`) remain directly callable without a
+daemon. Use `python3 <plugin>/bin/ws-mcp-launcher.py` via the daemon `/mcp`
+endpoint for all session and tool calls.
 
 `doctor` is a host-independent smoke check. It verifies the repository root,
 `ai-docs/`, and `AGENTS.md`; downstream projects should rely on MCP tools for
@@ -108,20 +114,133 @@ The per-scope `mailbox.json` files, `mailbox-replyids.json`, and the
 uses. The store imports them at open (then clears their queues, so nothing
 is delivered twice) and writes them back at a graceful daemon shutdown, so a
 downgrade keeps its mail; the old version's changes are imported at the next
-open. `mailbox-listening/` is no longer read or written.
+open. `mailbox-listening/` is no longer read or written. Inside the memory store and restore ring (`internal/wsmailbox/history.go`,
+`legacy.go`, `history_reap.go`), each session's `mailbox.history` window holds
+at most `HistoryCap = 100` entries. That in-memory window is governed
+independently by `HistoryRetention = 30 d` (which reaps idle windows on ring
+rotation and skips `<cache root>/mailbox-history/<key>/` directories older than
+`30 d` during startup `reconcileHistory` import) and by the global `8 MiB`
+`historyByteCap` (which, once active-session data is ready, drops inactive
+windows oldest-first and then trims active windows down to `10` protected
+entries and finally `1`). Keeping an on-disk
+`<cache root>/mailbox-history/<key>/` directory past `30 d` under session
+retention GC preserves the legacy directory on disk without guaranteeing that
+archived bodies remain or reappear in `mailbox.history`.
 
-The daemon holds the ring's lock. A directly run ws-mcp binary may still
-read the ring (lock-free: every committed call is already in it), but its
-mailbox writes fail while the daemon runs: direct mailbox calls are
-unsupported, like direct `serve --stdio`.
+The daemon holds the ring's lock. The non-session process CLI subcommands
+(`ws-mcp mailbox wait` and `ws-mcp mailbox codex-stop-hook`) still read the
+ring lock-free, while direct `ws-mcp` session/MCP execution (`serve --stdio`,
+`smoke`, `tools`, `call`) is retired and rejected without a running daemon;
+run session and tool calls through the Python launcher
+(`bin/ws-mcp-launcher.py`) via the daemon `/mcp` endpoint.
 
 ### Session key store
 
-Each session key is a directory, `<cache root>/sessions/<key>/`, holding
-`key.json` (the identity - root, scope, parent - plus the session-scope
-config overrides, the child note, and the once-only flags), `agenda.json`,
-and `todos.json`. A pre-0.50 `whiteboard.json` remains an immutable rollback
-snapshot. Active whiteboards live in the daemon cache at
+Session keys, identities, parts, and playbook/board markers live in one SQLite
+database per cache root, `<cache root>/sessions.db` (`internal/mcp/session_db*.go`,
+schema version `1` in `session_meta`, `PRAGMA auto_vacuum=INCREMENTAL` set
+before table creation, `PRAGMA locking_mode=EXCLUSIVE`, `PRAGMA journal_mode=WAL`,
+`PRAGMA synchronous=NORMAL`, `PRAGMA journal_size_limit=64 MiB`).
+`cmd/ws-mcp/dashboard_session_records.go` creates an unbound `SessionRecordCaches`
+(`newDaemonReaders`) without opening `sessions.db` before locking. Under
+`dashboard.lock`, `wsdashboard.StartDaemon` opens and binds the daemon's single
+persistent `EXCLUSIVE` handle via `SessionRecordCaches.BindSessions`, shares it
+across daemon consumers (`DashboardSessionSource`, `WhiteboardStores`,
+`WhiteboardNudges`, `AgentKeyStore`, `LeadMailbox`, `SessionMigrationStores` in
+`cmd/ws-mcp/dashboard_runner.go`, `proxyHost`), starts background legacy
+import post-`Serve` (`servingListener.first`), and `BeforeUnlock` joins import
+and calls `SessionRecordCaches.Close()` before releasing `dashboard.lock`.
+Unbound callers (`SessionRecordCaches == nil` or unbound, such as in-process
+unit tests) serialize per canonical cache root across 64 mutex shards
+(`unboundSessionDBMu`), open `sessions.db` per operation in non-exclusive WAL
+mode (`PRAGMA busy_timeout=5000`) without the in-memory identity cache, and
+close before returning (standalone `sessionStore` instances retain a per-store
+`boardSidecarCache`).
+
+- **Ownership and lock boundaries:** `SessionRecordCaches.BindSessions` and
+  `Close` serialize on `sessionMu` and drain `activeDBOps`. Inside `sessionDB`,
+  `db.mu` serializes SQLite statements with the in-memory identity cache
+  (`db.identity`). Across `sessionStore` instances in-process, `lockSessionKey`
+  (64 mutex shards keyed by canonical cache root and key) serializes
+  read-modify-write sequences (`claimSession`, `claimKeyWithPolicyParent`,
+  `mutateRecordPartsObserved`, `writePlaybookColumnMarker`, `writePolicyParent`,
+  `writeBoardExplorerMarker`, `CopyAgenda`, `PublishCloneStores`, `discardAgenda`)
+  outside `withSessionDB`/`db.mu`, and board callbacks (`openWhiteboard` /
+  `mutateWhiteboard`) run only after `db.mu` and SQLite handles are released.
+  `invalidateSidecar` / `invalidateBoardSidecar` bump `sidecarGeneration(key)`
+  and evict `boardSidecarCache` without holding cache locks across SQL or
+  filesystem work.
+- **Schema, indexes, and caches:** `sessions` stores `key`
+  (`PRIMARY KEY`), `reply_id`, `parent`, `policy_parent`, `scope`, `root`,
+  `last_touched_at`, `identity` (`sessionKeyRecord` JSON at `schema_version: 2`
+  holding root, scope, parent, overrides, child note, once-only flags, harness
+  resume metadata, and `companion_role`), plus optional blobs `agenda`, `todos`,
+  `whiteboard` (legacy snapshot), `sublead`, `playbook`, `board_explorer`, and
+  `board_sidecar`. Opening an existing version-1 database runs
+  `upgradeSessionSidecarColumn` -> `ensureSessionSidecarColumn` in one
+  idempotent transaction (`PRAGMA table_info(sessions)` +
+  `ALTER TABLE sessions ADD COLUMN board_sidecar BLOB` when absent), leaving
+  `schema_version = 1`, `import_cursor`, and `import_complete` untouched so v1
+  openers remain compatible. Secondary indexes cover `sessions_reply(reply_id, key)`,
+  `sessions_parent(parent, key)`, `sessions_policy(policy_parent, key)`,
+  `sessions_scope(scope)`, `sessions_root(root)`, and
+  `sessions_activity(last_touched_at, key)`. On the daemon's bound `EXCLUSIVE`
+  handle, `db.identity` caches up to 2048 entries / 4 MiB of raw `identity`
+  blobs under `db.mu` (updated on reads, claims, and `partKey` writes;
+  invalidated on missing rows or errors). `boardSidecarCache` (on
+  `SessionRecordCaches.sidecar` or standalone `sessionStore.boardSidecar`)
+  caches up to `256` definitive sidecar classifications (`<= 1024` key+owner
+  bytes) fenced by a `4096`-slot atomic `sidecarGeneration(key)` counter and
+  invalidated on `claimSession`, `writeParts`, `writeMarker`, `ensureKey`,
+  `importSessions`, `gcDelete`, and `Close` (missing publication and transient
+  read errors are never cached). `intakeCache` (used only by
+  `dashboard.intake` and the live snapshot writer's activity check) holds
+  `{root, scope, parent, companionRole}` in memory and re-queries
+  `last_touched_at` in `sessions.db` at most every 10 s (`intakeRecheck`), while
+  every other keyed call reads through `sessionDB` so revocation takes effect at
+  once. Keyed calls refresh `last_touched_at` at most hourly
+  (`touchGuardWindow = 1 h`) through a per-root in-memory `lastTouched` map capped
+  at `4096` entries (`touchGuardMaxEntries = 4096`, `internal/mcp/session_layout.go`).
+  Before inserting a new key at capacity, `trimLastTouchedLocked` sweeps expired
+  entries (`>= 1 h`, plus future-skewed entries during `touch`) first and, if
+  still at or above `4096`, trims entries down to `3584` (`4096 - 512`,
+  `touchGuardEvictChunk = 512`). `pruneSessionRows` removes deleted keys from
+  `lastTouched`, and `inspect` and `recordMtime` do not touch.
+- **Independent part and marker authority, plus sidecar live proof:**
+  `readParts` and `writeParts` selectively read and atomically update only the
+  requested `recordPart` columns (`partKey` -> `identity` +
+  `parent`/`scope`/`root`, `partAgenda` -> `agenda`, `partTodos` -> `todos`,
+  `partWhiteboard` -> `whiteboard`) plus `last_touched_at`; an absent `agenda`
+  or `todos` is empty (`NULL`). The four mutable marker columns
+  (`policy_parent`, `sublead`, `playbook`, `board_explorer`) sit outside
+  `recordParts` (`writeParts` never modifies them) and are read/written
+  independently via `readMarker` / `writeMarker` without modifying `identity` or
+  `last_touched_at`. `board_sidecar` likewise sits outside `recordParts` and is
+  immutable/write-once: `AgentKeyStore.MintBoardSidecarChild` issues the
+  executor key via `claimSession`, which atomically inserts the row (`roleLead`,
+  `parent == policy_parent == sidecarOwner`, empty `companion_role`) and writes
+  `boardSidecarMarker{ChildKey, BoardKey}` into `board_sidecar` in one SQLite
+  transaction before publication. `readBoardSidecarColumn` (`SELECT
+  board_sidecar, board_sidecar IS NULL`) and `lookupBoardSidecar` /
+  `lookupBoardSidecarDB` treat `NULL` as unmarked while treating both valid and
+  malformed bytes (plus read errors and listing-time vanished rows) as
+  `marked=true` without caching absence, hiding executor subtrees in
+  `session.children` and `boardDiscoveryFor`. Admission (`boundBoardSidecar`,
+  `boardSidecarFor`) and recovery (`recoverBoardExecutorKey`,
+  `validBoardExecutorParent`) never rely on caches alone: `boardSidecarProof` /
+  `boardSidecarProofIn` reads fresh `identity`, `policy_parent`, and
+  `board_sidecar` (`IS NULL`) for both child and board from `sessions.db`
+  (returning `boardSidecarProofMissing`, `boardSidecarProofInvalid`, or
+  `boardSidecarProofValid`), and callers pair that SQL proof outside `db.mu`
+  with independent live proof via `boardSidecarLead` (live open, non-child,
+  non-retired, non-incomplete-clone lead record with `BoardSidecarEnabled`),
+  `validBoardExecutorLive` (`lead.BoardSidecarKey == child`, matching `Root`,
+  parent `ReplyID`), `boardSidecarFor`, and `boardSidecarCaller` (open child
+  record and authenticated read-only worker MCP connection). Missing durable
+  credentials return `wsagent.ErrBoardSidecarUnavailable` so replacement runs
+  only through the unavailable-child path without restoring missing keys.
+
+Active whiteboards live in the daemon cache at
 `<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite` (SQLite-only
 active storage holding board state and snapshotted `mockup_bundles`; authoring
 mockup files remain under `ai-docs/assets/mockups/`). Opening or mutating a
@@ -139,73 +258,403 @@ the cache board exists; leftover legacy copies cannot resurrect retired
 sessions.
 
 The daemon's first board open schedules one cache-root artifact sweep of
-`<cache root>/dashboard/whiteboards/` (liveness comes from the daemon's own
-cache root; aged backups, retired boards, and stale migration staging
-directories) and one per-project legacy retirement sweep on existing
-`<root>/ai-docs/whiteboards/` directories (retired index/stamp/Mermaid/embed
-files and aged retired legacy boards). It uses no recovery marker. The first
-board open (queries and dashboard reads included) converts the pre-0.50 snapshot
-only when neither cache nor legacy board exists. New writes never update the old
-snapshot, and key expiry does not delete active board databases. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
-the lookup every keyed call makes reads `key.json` alone, except
-`dashboard.intake`'s: intake and the live snapshot writer's activity check
-keep each key's identity (root, scope, parent, written only at mint) in
-memory and stat `key.json` at most every 10 s, so a removed key stops intake
-within 10 s while every other tool's gate sees it at once. Every content write,
-mint's claim included, holds the key's record lock (`key.json.lock` in its
-directory) across its read-modify-write, so ws processes serving one key do
-not lose each other's updates; a lock not acquired within 2 s fails the tool
-call. Readers take no lock, so a write of two parts (a mode switch's agenda
-and todos) can be seen half-applied from another process. `key.json` is also
-the key's claim (mint creates the directory exclusively) and its activity
-mark: keyed calls refresh its mtime at most hourly, and the prune that
-`ws.ferrule` runs at most daily deletes a key directory whose `key.json` is
-older than 30 days.
+`<cache root>/dashboard/whiteboards/` (liveness comes from `sessions.db` via
+`listLiveReplyIDsInCache` / `liveReplyIDsInCache`, failing closed `(nil, false)`
+while legacy import is incomplete; aged backups, retired boards, and stale
+migration staging directories) and one per-project legacy retirement sweep on
+existing `<root>/ai-docs/whiteboards/` directories (retired
+index/stamp/Mermaid/embed files and aged retired legacy boards). It uses no
+recovery marker. The first board open (queries and dashboard reads included)
+converts an imported pre-0.50 `sessions.whiteboard` snapshot only when neither
+cache nor legacy board exists; new writes never update `sessions.whiteboard`,
+and key expiry does not delete active board databases.
 
-The older layout, one `<cache root>/keys/<key>.json` per key, is still read:
-a key with no `key.json` is served whole from its legacy file, and the
-session's first write moves its session metadata into `sessions/<key>/`.
-A board-bearing legacy file is retained byte-for-byte, and its original board
-is copied into split `whiteboard.json` for rollback; boardless legacy files
-are deleted. Reads never migrate session metadata, and no pass moves the rest;
-an unwritten legacy file ages out through the same prune.
-
-Restart every ws process after updating ws, as an install update already
-expects: the session MCP servers (a host restart or MCP reconnect) and the
-dashboard daemon (a newer numeric core replaces it; an equal-core build
-requires explicit `daemon-start --replace`, or `POST /shutdown` then startup).
-An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the older one reports that key unknown. Downgrading loses
-sight of moved sessions the same way; session keys are cache state, so a
-fresh key is the recovery.
-
-`session.children` and `WhiteboardNudges` share an in-RAM identity index
-(`scope`, `root`, and `parent`) per key-store root instead of listing the store
-and reading every `key.json` on each pass. `WhiteboardNudges` projects eligible
-leads (parentless `lead` keys with an absolute `root`) from this index during
-discovery. Membership is revalidated against the `sessions/` and `keys/` root
-stamps, so unchanged stamps with no due pending retries skip listing, reads,
-and database access, while only newly listed keys, keys whose layout
-transitioned between `keys/` and `sessions/`, and due pending retries have
-`key.json` (or legacy fallback) read. Bulk discovery reads bypass the shared
-`sessionRecordCache` LRU so cold scans never evict hot sessions, while
-`WhiteboardNudges` delivery still performs an uncached `key.json` read and
-`ReadRegistrationFresh` check immediately before sending. Across processes,
-`<cache root>/session-lineage.db` (placed at the cache root as a sibling of
-`sessions/` and `keys/`, never inside either, so its writes and `-wal`/`-shm`
-churn never move a root stamp) serves as a self-healing, best-effort v2 cache of
-`edges` rows (`key`, `parent`, `scope`, `root`, and `legacy`) while `key.json`
-remains authoritative. Any database failure silently degrades to listing plus
-`key.json` reads. Pre-lineage binaries never open `session-lineage.db`. An
-older v1 reader encountering v2 leaves the file untouched without writing v2 and
-falls back to listing plus `key.json` reads, while an already-open v1 handle
-attempting a v1 insert fails the `NOT NULL` constraint on `scope` and `root`.
-A newer binary encountering a v1 or foreign schema rebuilds v2 in place from
-`key.json`, a corrupt file is removed with its `-wal`/`-shm` sidecars and
-recreated, and deleting the file is always safe because it is rebuilt from
-`key.json`. The daemon keeps one handle open per root and compacts it
-(incremental vacuum plus WAL truncate checkpoint) when free pages cross the
-threshold ratio or after about 30 days, whereas standalone processes open it
-only during a refresh and never compact.
+- **Pre-`Serve` no scan and cursored post-`Serve` legacy import:**
+  `openSessionDB` inspects `sqlite_master` read-only first (refusing newer
+  `schema_version > 1` without modifying the file). On initial DB creation,
+  `legacyDirsExist` only `Stat`s `<cache root>/sessions` and
+  `<cache root>/keys` (zero directory scans before `/health`/`Serve`),
+  committing `import_complete = 1` immediately when neither exists and
+  `import_complete = 0` otherwise. Post-`Serve`, `sessionKeyLifecycle` runs
+  resumable `ImportSessions` (`importMu`): lists path-safe keys from
+  `<cache root>/sessions/` and `<cache root>/keys/` in sorted lexicographic
+  order, skips keys `<= import_cursor`, loads legacy files outside SQL
+  transactions in `64`-key batches (`sessionImportBatchSize = 64`) using
+  split-over-legacy precedence (`sessions/<key>/key.json` + split parts and
+  markers including optional `board-sidecar.json`, falling back to
+  `keys/<key>.json`'s `whiteboard` field when split `whiteboard.json` is
+  absent, else `keys/<key>.json`; `last_touched_at` from `key.json` mtime, else
+  `keyDir` mtime, else `<key>.json` mtime), inserts via `INSERT OR IGNORE`
+  (importing `board_sidecar` only when inserting a new row and calling
+  `invalidateSidecar` on insert, never overlaying legacy markers onto existing
+  `sessions.db` rows), advances `import_cursor` per batch transaction with
+  `runtime.Gosched()` yield and context-cancel stop/resume (exponential backoff
+  100 ms..30 s on transient error), and commits `import_complete = 1` on the
+  final batch before calling `WhiteboardNudges.RefreshSessions()`. Batch import
+  skips invalid or future-schema legacy identities so migration finishes without
+  granting authority, whereas on-demand lookups surface unreadable/future-schema
+  records.
+- **Incomplete-import fallback and authority after completion.** While
+  `!import_complete`, on-demand per-key read-through (`ensureKey` on DB miss
+  before reads, writes, markers, `readBoardSidecarColumn`, `boardSidecarProofIn`,
+  or `touch`) imports that key through `INSERT OR IGNORE` (again importing
+  `board-sidecar.json` only with a newly inserted row) so legacy files never
+  overwrite `0.56+` rows. `claimKey` and `claimSession` check `legacyKeyExists`
+  (`Lstat`) to avoid colliding with unimported legacy keys, `listKeys` unions
+  `sessions.db` with `legacyKeys`, `keysForReply` (`DashboardSessionSource.keysFor`,
+  `AgentKeyStore.LeadSession`) queries indexed `reply_id` first and falls back to
+  `legacyKeys` + `ensureKey` on miss, and `session.children` merges
+  `sessions.db` (`childrenOf`) with `legacyChildren`. While import is
+  incomplete, `listLiveReplyIDsInCache` and `liveReplyIDsInCache` report unknown
+  (`(nil, false)`), and `SessionRecordCaches.PruneSessions` skips the entire
+  retention cleanup. `WhiteboardNudges` (`internal/mcp/whiteboard_nudges.go`,
+  `whiteboard_nudges_records.go`) binds `SetSessionRoster(d.InitialRefreshDone(),
+  d.index.memberIDs)` in `wsdashboard.StartDaemon`, waits asynchronously for
+  `InitialRefreshDone()` before its first discovery scan, queries `sessions
+  INDEXED BY sessions_reply` in batches of `128` registered plus pending-poke
+  reply IDs (`nudgeRosterReplyBatchSize = 128`) with strict retained `identity`
+  JSON validation (`parseLeadNudgeIdentity` / `parseSessionIdentity`, caching
+  validated identities in `n.known`) and duplicate-`reply_id` suppression, and
+  triggers a one-shot refresh once `import_complete = 1` commits. Once
+  `import_complete = 1` commits, `ensureKey` returns immediately and
+  `sessions.db` is the sole authority with zero legacy filesystem reads or scans.
+- **Preserved legacy files and direct SQLite lineage.** No operation ever
+  writes, mutates, or deletes `<cache root>/sessions/<key>/*` or
+  `<cache root>/keys/<key>.json`, keeping legacy files untouched on disk.
+  `session.children`, `isAncestor`, and `walkLineage` query `sessions.db`
+  directly.
+- **SQL Move/Clone staging and rollback (`internal/mcp/session_migration_stores.go`,
+  `session_migration_clone.go`, `internal/wsagent/session_migration_clone.go`).**
+  `cmd/ws-mcp/dashboard_runner.go` wires `SessionMigrationStores` with the
+  daemon's shared `SessionRecordCaches`, `WhiteboardStores`, and `LeadMailbox`.
+  For Move, `CopyAgenda` reads `srcKey`'s `partAgenda` from `sessions.db` under
+  `lockSessionKey(d, srcKey)` via `loadRecordWithBoard` (missing source keys and
+  empty agendas are no-ops; `todos`, `identity`, and `whiteboard` are never
+  copied) and updates `dstKey`'s `agenda` via `mutateRecord`, keeping
+  `SessionRecordCaches` and primed compaction summaries coherent. For Clone,
+  when `wsagent.CloneStageFromContext(ctx)` is active, `CopyAgenda`,
+  `CopyWhiteboard`, and `CopyAttachments` write private staged blobs
+  (`"agenda"`, `"board"`, `"attachment/<name>"`) into `CloneStage` without
+  mutating destination SQL or final paths. `PublishCloneStores` checks directory
+  preconditions and absent `inbox`/`board` paths (`requireAbsentClonePath`),
+  holds `lockSessionKey(d, dst.WSKey)` across a cache-bypassed SQL read
+  (`loadCloneDestinationLocked` -> `removeIdentityLocked` + `readParts(key,
+  partKey|partAgenda, nil)`), validates fresh ownership (`Root == dst.Root`,
+  `roleLead`, empty `Parent` and `CompanionRole`, empty `Agenda`), and runs
+  `stage.Install` under that key lock—writing staged `agenda` via
+  `writeAgendaLocked` (`writeParts` + `cacheCompactionSummary`, without
+  re-entering `lockSessionKey`), loading staged `board` via
+  `wswhiteboard.LoadNewBoardDB`, and hard-linking attachments. On Move rollback,
+  `DiscardDestination` evicts/removes `dst`'s board directory, removes `dst`'s
+  attachments directory, and clears only `dst`'s SQL `agenda` (`discardAgenda`
+  -> `writeAgendaLocked(..., nil)` when non-empty), preserving source state and
+  destination identity/`todos`. On Clone abort (`wsagent.Runner.abortClone`),
+  `s.discard()` discards the private stage only before `s.markPublishing()`;
+  once publication begins (`s.publishing`), `PublishCloneStores` leaves final
+  paths intact on error and `abortClone` defers recovery
+  (`deferMigrationRecovery`) instead of running Move's destructive rollback.
+- **Session retention GC (`sessions.db`, local `do-state.db`, `mailbox-history/`).**
+  Retention cleanup runs asynchronously inside `cacheGCLoop`
+  (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `session_child_gc.go`,
+  `session_child_policy.go`, `session_child_reap.go`, `session_archive_expiry.go`,
+  `session_archive_child_expiry.go`, `agent_sessions.go`, `meta_routes.go`,
+  `session_archive_recovery.go`, `session_archive_hot.go`,
+  `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
+  `internal/wsdostate/session_gc.go`, `session_gc_stat_other.go`,
+  `session_gc_stat_windows.go`, `internal/wsmeta/session_gc.go`,
+  `session_archive_expiry.go`, `internal/wsinbox/inbox_empty.go`,
+  `internal/wsagent/support.go`, `runner_child_gc.go`, `runner_closed_cache.go`,
+  `agent_admission.go`, `runner.go`, `cmd/ws-mcp/dashboard.go`,
+  `cmd/ws-mcp/dashboard_archive.go`), starting after `45 s`
+  (`cacheGCStartDelay`) and repeating every `6 h` (`cacheGCInterval`, or
+  `WS_CACHE_GC_INTERVAL` floored at `1 m`, disabled when `WS_CACHE_GC=off`).
+  When `onSessionGC` is set, `PruneRegistrationsFor` coalesces startup prune
+  hints and returns without scanning so the first owned `dashboardTouch`
+  triggers no cohort scan. Launcher reconnection through `dashboardReconnect`
+  remains independent existing behavior. Hourly `pruneSessionsTick` skips
+  non-lead hosted workers in `pruneRegistrationsInMeta` before reading
+  registration files, leaving child proof checks and directory cleanup to
+  `cacheGCLoop`.
+  - **Fail-closed startup, hydration, and uncertainty gates.** Both
+    `wsdashboard.runSessionGC` and `mcp.PruneSessions` skip all deletions until
+    `d.InitialRefreshDone()` closes, `d.index` is loaded with zero `readErrors`
+    and certain registration reads (`!registeredUncertain`), `d.meta != nil`,
+    `d.archive` is enabled with `d.archive.rt != nil`,
+    `ArchiveMigrationState.Complete` is persisted, the current boot's archive
+    intent recovery and hot-listing reconciliation have completed
+    (`d.archive.reconciled`, distinct from persisted migration because
+    `InitialRefreshDone()` closes before `archive.start`),
+    `WaitArchiveReady` has completed (`Runner.WaitStartupLoaded` and
+    `cronHost.waitReady`), and `sessions.db` has committed
+    `import_complete = 1`. Readiness is re-checked at the start and end of each
+    `SessionGCCheck` policy batch. Under one `d.index.mu` lock, `runSessionGC`
+    snapshots `readErrors` together with each candidate's `entry.session` and
+    `entry.pendingHydration` (`pending[id]`), vetoing entries still awaiting
+    deferred hydration so unhydrated registration-only entries cannot pass with
+    zero ask/ack counts. Registered lookup uses `sort.Search` over the
+    `ReadDir`-ordered `registered` slice (no pass-wide census map), and
+    support membership uses candidate-scoped `ArchiveSupportMembership` backed by
+    incremental `supportRefs` (failing closed if unknown). Definite vetoes
+    short-circuit before `wsmeta.Store.SessionGCRecords`, which reads up to
+    `64` survivor IDs from `agent_records`, `agent_record_deltas` (without
+    `agent_holder_cursors`), and `durable_agent_records` in three queries under
+    one shared metadata lock (`Store.read`), then decodes and merges after
+    releasing the lock. Durable and common-record vetoes run before probing
+    `ReadRegistrationFresh` on disk. Any candidate with unread mail
+    (`UnreadMail > 0`), `Alive`, `Holding`, open asks/acks, pending reports,
+    active runner/exec/cron state, `HostPID != 0` or `HolderID != ""`,
+    unparseable non-empty timestamps in registration, runtime, or merged common
+    records, unknown harnesses, or `conflict`/`missing` catalog status is
+    preserved. `runSessionGC` also checks `childKVGroupBlocked` and
+    `ExpiryMarked` (`childKVGroupMarkedAllowed`) so no `sessions.db` key in a
+    closed lead group is deleted unless the whole group satisfies the shared
+    child proof (or post-quarantine proof under a surviving claim, leaving
+    catalog/marks for coordinated expiry release).
+  - **Retention classes, clock parity, and closed-worker proof (`dashboard.session_retention_days`, `180 d` default).**
+    Candidates selected by `last_touched_at < now - retention` expire only when
+    every valid timestamp (`last_touched_at`, catalog `ExpiryBasisAt`/`PromotedAt`,
+    runtime `EndedAt`/`LastActiveAt`/`CreatedAt`, registration timestamps/`LastSeen`,
+    record `CreatedAt`/`LastActiveAt`/`ClosedAt`/`HandedOffAt`) precedes
+    `now - retention` (equivalent to `max(...) < cutoff`). Permanently retained
+    records include active, parked, stopped, and non-deleted archived hosted
+    leads, `durable_agent_records`, support owners
+    (`wsagent.Support.ArchiveSupportMembership`), `CompanionRole != ""` /
+    `MiniOwnerReplyID` / `MiniReplyID` sessions, `retainsPiHistory(harness)`
+    sessions, duplicate `reply_id` rows, and every ancestor (`parent` or
+    `policy_parent`) of any retained or live descendant. Only three classes
+    expire, namely `retired_lead` (explicitly deleted hosted lead), `ended_cli`
+    (ended standalone CLI session, including catalog/registry/runtime-absent
+    parentless lead keys when all sources are healthy), and `closed_subagent`
+    (closed non-lead worker or subagent). Startup `reconcileOne` always
+    preserves verified hot `closed_subagent` catalog rows with zero
+    `sessions.db` lookups under `a.mu`, deferring expiry checks and proof
+    release to `pruneClosedChildren` in `runSessionGC`. `pruneClosedChildren`
+    advances an ephemeral `childGC` cursor over `64` hot catalog rows per
+    serialized `cacheGCLoop` pass (`wsmeta.Store.SessionGCChildPage`), setting
+    a `12 h` backoff (`childGC.retryAt`) only after a complete cycle
+    (`next == 0`) with zero removals. It applies in-memory vetoes first
+    (`ArchiveFacts`, `ArchiveSupportMembership`, `childGCSession` using raw
+    registration clocks and failing closed on `readErrors` or
+    `pendingHydration`, `recentAdmission`, runtime and clock protection, and
+    `Live`), then calls `CatalogGet` and batched
+    `SessionRecordCaches.AbsentSessionKeys` (up to `64` IDs against
+    `sessions_reply`) outside archive locks. For expired candidates with a
+    known runtime entry, `wsinbox.ProbeHeldEmpty` checks inbox emptiness
+    outside `a.mu` and `a.lane` before `wsmeta.Store.SessionGCRecords` runs. A
+    verified missing inbox returns a recheck predicate for continued absence
+    and matching revision, while an existing inbox requires a directory
+    `ModTime` older than `namesTrustAge` (`3 s` trusted mtime) and checks at
+    most `32` directory entries (`heldEmptyNames`) and `64 KiB` aggregate
+    payload bytes (`heldEmptyBytes`), failing closed on uncertainty, symlinks,
+    non-regular files, unparseable or noninterrupt entries, or budget
+    exhaustion and returning a `fresh()` predicate. After skipping durable
+    members from the `SessionGCRecords` batch, candidates with
+    `runtime[id].Known` prepare outside `a.mu` and `a.lane`. Before preparing,
+    `pruneClosedChildren` checks `closedLeadStatus`, `childMarkGroup`, and
+    `ExpiryMarked` (and rechecks under `a.mu` and `a.lane`): closed lead groups,
+    multi-member groups (`len(group) != 1`), `ExpiryMarked` rows, and ambiguous
+    discovery defer to `sessionArchive`'s coordinated expiry path
+    (`expireChildGroup` / `retryChildExpiryMark`) so no member detaches
+    independently. For standalone hot children, `pruneClosedChildren` calls
+    `ChildGCGroupPlanner.PrepareChildGCGroup` (falling back to
+    `ChildGCPlanner.PrepareChildGC`) and skips the candidate if the planner is
+    absent or returns `nil`. Under `r.mu`, `PrepareChildGC` /
+    `PrepareChildGCGroup` snapshots the edge-only `descendantRev` and the
+    liveness and pending-spawn `childGCRev`, which increments on
+    `indexClosedLocked`,
+    `removeClosedLocked`, `reserveParentSlot`, and `releasePendingSpawnLocked`.
+    It reads only in-memory `closed` and `closedIndex` summaries via
+    `childGCRecordLocked` without hydrating cold records, requiring
+    `!r.closing`, no live, parked, unparking, or expiring conversation, `!Lead`,
+    a closed or handed-off timestamp, and zero `pendingSpawns`. It traverses
+    `childrenIndex` by bounded constant-depth DFS up to depth `32`, yielding
+    `r.mu` every `64` edges and failing closed on cancellation, `r.closing`,
+    depth `> 32`, or any revision change without resuming a suspended map
+    iterator. Next, `prepareChildDetach` ensures `<daemon dir>/.session-reap`
+    is a private `0700` non-symlink directory and creates a unique `child-*`
+    wrapper path there. `pruneClosedChildren` then acquires `a.mu` and `a.lane`
+    and runs one of two paths. For gone workers absent from runtime, index,
+    agent records, common records, and `sessions.db` whose session directory is
+    missing on `Lstat`, `ReleaseChildExpiry` deletes the hot `closed_subagent`
+    row and archive side rows (including `session_archive_expiry`) while
+    `agent_records`, `durable_agent_records`, and `session_archive_intents`
+    remain absent. For closed workers still backed by agent, runtime, and inbox
+    proof, `ReadRegistrationFresh` and
+    `childExpiryBasis` validate merged common records, rejecting malformed or
+    active records and malformed non-empty stamps, along with raw
+    registration, record, and runtime clocks before cutoff and `closed_subagent`
+    status, using `projectStatRemoved` when unindexed. `ConfirmChildExpiry`
+    persists `MAX(expiry_basis_at)` while `agent_records` exists and
+    `durable_agent_records` and `session_archive_intents` remain absent. Then
+    `fresh()` revalidates the inbox, `wslive.DropRing` drops the live ring, and
+    the one-use `ChildGCCommit` closure takes `r.mu`, rechecks `ctx.Err()`,
+    `!r.closing`, `descendantRev`, `childGCRev`, and `childGCRecordLocked`,
+    runs a single atomic `a.rename` into `.session-reap`, and removes the
+    worker in `O(1)` via `removeClosedLocked`, `deadRefusals`, and
+    `dropParkedLocked`. On veto or rename failure, `commit` leaves the runner
+    untouched and `pruneClosedChildren` deletes the empty `child-*` wrapper
+    after unlock. On commit success, `notifyRegistration`, the returned
+    `finish` closure (`pruneClosedBase`, plus `cronGone`,
+    `removeWebResearchScratchOnPurge`, `deleteDurableRecord`, and
+    `deleteMetaSession` when `!CronKnown`), `deleteSessionMeta`,
+    `deleteConvIndexSession`, and `scheduleRegistrationRead` run outside
+    `a.mu` and `a.lane`, logging `deleteSessionMeta` errors when `d.log != nil`
+    without aborting the loop. Because `<daemon dir>/.session-reap` sits
+    outside `sessions/`, detached trees never reappear in registration scans. A
+    `defer` registered at entry to `pruneClosedChildren` before readiness,
+    `childGC.retryAt` backoff, and metadata gates runs `reapDetachedChildren`
+    with the caller's GC clock `now` at the end of every ready `runSessionGC`
+    pass. That includes the first ready pass after startup or restart and
+    passes skipped by the `12 h` `childGC.retryAt` backoff.
+    `reapDetachedChildren` removes `.session-reap` contents as opaque Storage
+    Type 5 blobs in serial passes bounded to `childReapBudget = 256` returned
+    names via `Readdirnames(1)`, `256` removal attempts (failures spend budget),
+    and `childReapDepth = 64`. No background workers, open handles, or
+    traversal cursors survive a pass. It relies on private `0700` single-owner
+    serial GC ownership under `<daemon dir>` to exclude concurrent
+    ancestor-swap races. Top-level unowned non-`child-[0-9]+` entries skip
+    silently. Initial top-level wrapper `os.Lstat` errors and non-directory,
+    symlink, or irregular wrappers also skip silently. By contrast, a real
+    top-level directory whose `os.Open` fails records an error and can trigger
+    wrapper cooldown. Nested directory symlinks and irregular entries inside a
+    wrapper are removed directly as leaves without traversal. Each visited real
+    directory is `Lstat`-checked before `os.Open`, verified with `os.SameFile` on
+    the opened handle afterward, closed before removal, and rechecked with
+    `os.Lstat` plus `os.SameFile` before `remove`. Missing targets
+    (`os.IsNotExist`) count as gone, and successful deletions expose remaining
+    entries on later passes. Each owned wrapper tracks an independent
+    daemon-local `12 h` cooldown (`childReapRetryCooldown` in
+    `childGC.reapRetry`, capped at `256` entries and cleared on daemon restart).
+    Only a wrapper whose non-cancelled walk fails with zero successful removals
+    sets a retry deadline. Partial progress, `256`-budget exhaustion alone, and
+    cancellation leave the wrapper eligible on the next pass. Cooling wrappers
+    skip walking without extending their deadlines so healthy siblings keep
+    draining. When the root listing completes (`io.EOF` or missing root),
+    vanished or expired wrapper rows are pruned. On an incomplete listing,
+    active unseen retries survive within available slots up to the `256` cap,
+    with encountered names taking priority. Invalid, symlink, or irregular
+    roots, depth `>= 64`, `Readdirnames`/`Lstat`/`Close`/`os.Open` errors,
+    permission failures, and open-handle removal errors are joined and logged
+    when `d.log != nil` and `ctx.Err() == nil` without failing `runSessionGC`.
+    Sufficient blocked or cooling wrappers at root can still consume the
+    `256`-name budget before reaching later entries.
+    When `!Runtime.Known`, hot upkeep (`session_archive_hot.go`) preserves that
+    prior hot `closed_subagent` proof only for an inactive, still-indexed
+    non-lead agent (`f.Session.Agent`) without index uncertainty, support
+    ownership, companion role, or Pi-history retention.
+    For gradual archive expiry (`session_archive_expiry.go`,
+    `session_archive_child_expiry.go`), `expireCandidate` routes
+    `closed_subagent` seeds and non-lead child records through
+    `childExpiryGroup` (climbing non-lead ancestors up to a closed lead or
+    stopping below an open lead, then expanding `ArchiveRelatedIDs`) and
+    `expireChildGroup`. When all group directories are already absent
+    (`childGroupDirsAbsent`), `expireChildGroup` jumps straight to
+    `releaseQuarantinedChildGroup`; otherwise `proveChildGroup` collects
+    `CatalogGet`, `ArchiveFacts`, `wsinbox.ProbeHeldEmpty` (hot and archived),
+    `SessionGCRecords`, `ArchiveSupportMembership`, and batched
+    `childKeyAbsence` (`AbsentSessionKeys`) outside `archive.mu` and `a.lane`,
+    binds all hot children with `ChildGCGroupPlanner.PrepareChildGCGroup` (or
+    `ChildGCPlanner.PrepareChildGC`), checks `CanForgetClosed`, revalidates
+    non-key evidence under `a.mu` and `a.lane` (`revalidateChildGroupLocked`),
+    runs `ConfirmChildExpiry` and `MarkExpiry(pending)`, and atomically moves
+    every member into `sessions-expiring/` inside `commit(detach)` (rolling back
+    renames and clearing safe marks on failure). After `runnerFinish`,
+    `reconcileExpiredOwner`, and `removeTrash` (rotating partial marks via
+    `rotateExpiryPartial` on error), `releaseQuarantinedChildGroup` re-collects
+    `childKeyAbsence` outside locks and atomically deletes all `closed_subagent`
+    and `retired_lead` catalog rows plus `session_layout_shadow`,
+    `session_archive_intents`, `session_index_acks`, `session_index`,
+    `session_archive_hot_due`, and `session_archive_expiry` via
+    `wsmeta.Store.ReleaseChildExpiryGroup` (refusing release unless every key is
+    absent, records/durable/support/intents/inboxes are clear, and all session
+    and quarantine directories are gone). Interrupted or restarted marks route
+    via `retryExpiryMark` -> `childMarkGroup` -> `retryChildExpiryMark` (never
+    falling back to unconditional `ExpireCommit`), clearing `ExpiryPending` when
+    original directories survive without trash, rotating partial marks when both
+    original and trash exist or `childGroupRetryFreshLocked` fails, and
+    releasing only through `childGroupReleaseVeto` and `releaseChildGroupCore`.
+  - **Bounded pagination, `12 h` backoff, maintenance debt, and orphan safety.**
+    Each pass inspects at most `512` `sessions.db` rows (`8` × `64`-row SQL
+    pages via `(last_touched_at, key)` keyset cursor on `sessions_activity` so
+    retained `>180 d` leads never starve newer expired keys), at most `32`
+    project entries and `512` local `do-state.db` scopes (`<cache root>/proj/*/do-state.db`,
+    `64`-scope SQL pages via `LocalSessionPage`), and at most `512`
+    `<cache root>/mailbox-history/<key>/` entries (`ReadDir(512)`). Each tree
+    (`sessions.db`, `gcProjects`, `gcHistory`) keeps an independent resumable
+    cursor without discarding other cursors. When a full cycle makes zero
+    deletions, that tree sets a `12 h` backoff (`sessionGCNoProgressRetry = 12 h`,
+    skipping one standard `6 h` pass), while any row deletion in
+    `pruneSessionRows` lets `gcProjects` and `gcHistory` bypass backoff on that
+    pass. `pruneSessionRows` runs `gcMaintain` outside `db.mu` on the first
+    pass, after `24 h` (`sessionGCMaintenanceAge = 24 h`), or after `64`
+    deletions (`sessionGCMaintenanceDeletes = 64`), draining
+    `PRAGMA incremental_vacuum(128)` via `QueryContext` through `SQLITE_DONE`
+    before checking `PRAGMA wal_checkpoint(TRUNCATE)` (`busy == 0 && log == 0 &&
+    checkpointed == 0`). It sets `gcMaintenanceAt = now` and resets `gcDeleted`
+    to `0` only on full success so incomplete vacuum or checkpoint debt retries.
+    `gcDelete` re-checks `last_touched_at`, `identity`,
+    `parent`/`policy_parent`/`scope`/`root`, and `NOT EXISTS` child, policy, and
+    duplicate-`reply_id` rows inside SQLite so newer touches or children protect
+    rows. Side-store cleanup (`gcSideData`) requires `key` (and its `reply_id`,
+    `parent`, `policy_parent`) to be absent from `sessions.db` plus
+    `SessionGCCheck` (`Missing: true`) approval. `approve` clears `decisions` on
+    entry and on any policy failure, so permissions apply only to the current
+    `64`-scope local page or `64`-key history group and never cross batches or
+    run inside local delete transactions. `PruneLocalSessions` bounds *deleted*
+    rows (not row-read caps) to `32` deleted rows per transaction
+    (`pruneLocalSessionChunk`) and `256` deleted rows per sampled `64`-scope
+    local page. It releases `writeMu`, the connection, and the maintenance store
+    reservation and checks cancellation between chunks so oversize scopes prune
+    partially and are revisited on wrap. `LocalSessionPage` captures (and
+    `pruneLocalSessions` carries across chunks, or captures once for explicit
+    keyed approvals) an immutable `localSessionIdentity` over the root, project,
+    and `do-state.db` file (`filepath.Dir(dir)`, `dir`, `do-state.db`, verified
+    via `localGCStat` without following symlinks or Windows reparse points), and
+    each `32`-row `pruneLocalSessionChunk` re-verifies `identity.matches` before
+    opening, after `writeMu.TryLock()`, and before `COMMIT` so a directory or
+    database swapped across released chunks stops the page cleanly. Each chunk
+    temporarily sets `100 ms` `PRAGMA busy_timeout` (`CommitProvenanceBusyTimeout`,
+    restoring the prior timeout in `defer`), re-verifies `schema_version`, and
+    rechecks `MAX(updated_at) == age.UpdatedMS` atomically inside `DELETE`
+    (preserving the newest timestamp until the scope's final chunk). Local
+    `do-state.db` scopes whose keys were deleted in the current pass may be
+    removed despite a recent local update if `gcSideAbsent`, `SessionGCCheck`,
+    `sameSideRoot`, `identity.matches`, and the `MAX(updated_at)` transaction
+    check all pass. Other orphan local scopes require `MAX(updated_at) < cutoff`,
+    and projects deferred when the per-pass cap (`32` projects or `512` scopes)
+    is hit are handled as orphans on later passes. `gcHistorySideRemove` filters
+    by `permitted(key)` before `os.Lstat` (`ModTime < cutoff`) and
+    `gcSideAbsent`. Isolated `os.RemoveAll` failures are collected while
+    continuing across the `512`-entry page, preserving page progress and the
+    open `c.dir` stream so failed entries retry on wrap without starving later
+    directories. Directory read, policy (`approve`), cancellation,
+    root-replacement, and cycle-completion (`io.EOF` / `< 512` entries) paths
+    can still reset this cursor. Preserving a
+    `<cache root>/mailbox-history/<key>/` directory keeps legacy downgrade files
+    on disk without governing `mailbox.history` retention (see Mailbox store).
+  - **Offline SQLite recovery and lack of automatic recovery on re-upgrade.**
+    Legacy `<cache root>/sessions/<key>/*`, `<cache root>/keys/<key>.json`, and
+    unpruned `<cache root>/mailbox-history/<key>/` files remain on disk during
+    normal operation. To inspect or repair `<cache root>/sessions.db` offline,
+    stop the dashboard daemon first so `Daemon.Close` waits for `cacheGCLoop`
+    (`gcDone`) and `BeforeUnlock` joins import and calls
+    `SessionRecordCaches.Close()` to close the `PRAGMA locking_mode=EXCLUSIVE`
+    handle and release `dashboard.lock`, back up `sessions.db` (and `-wal` if
+    present), inspect or repair with an offline SQLite client, and restart. On a
+    `--below-floor` downgrade to `0.55.x`, that binary never opens `sessions.db`
+    and cannot see post-cutover keys or mutations. On re-upgrade to `0.56+`,
+    once `import_complete = 1` has committed, `sessions.db` never re-scans or
+    re-imports `<cache root>/sessions/` or `<cache root>/keys/`, and even
+    while import is incomplete `INSERT OR IGNORE` never overwrites existing
+    rows, so `0.55.x` downgrade writes have no automatic recovery into
+    `sessions.db`. Rows, local `do-state.db` scopes, and
+    `<cache root>/mailbox-history/<key>/` directories already deleted by
+    retention GC are unrecoverable.
+- **Cross-minor visibility (`0.56.0` T3):** `0.56.0` enforces a T3 minor
+  boundary (`daemon-minor-floor`, `/mcp` hello `SameMinor`, launcher
+  `DaemonNewerMinor`). `0.55.x` binaries only access `<cache root>/sessions/`
+  and `<cache root>/keys/`, never open `sessions.db`, and do not see
+  post-cutover writes (see `ai-docs/manuals/release-compatibility.md` Row 62).
 
 ### Provider credential store
 
@@ -455,14 +904,15 @@ under `<cache root>/dashboard/`:
     committed, SQLite is authoritative, the surviving legacy files remain as
     the frozen cutover snapshot, and the daemon makes zero further bundled-file
     publications.
-  - **Direct Go callers (`/meta/*`):** Raw `ws-mcp call` and `serve --stdio`
-    never open `metadata.sqlite` directly; they query daemon-owned state over
-    authenticated loopback routes (`/meta/agent-record`,
-    `/meta/hosted-descendant`, `/meta/unregister-check`, `/meta/prune`). When
-    no daemon is running, an affected `ws-mcp call` fails immediately with an
-    error naming `ws-mcp daemon-start` for the same cache/config root, while
-    `serve --stdio` ensures the daemon once under dashboard policy and
-    otherwise returns a recoverable unavailable error.
+  - **Session and `/meta/*` access:** Production sessions and tool calls run
+    inside the daemon via the Python launcher (`bin/ws-mcp-launcher.py` over
+    `/mcp`), so handlers read daemon-owned state in-process and never open
+    `metadata.sqlite` from an external process. Raw `ws-mcp call`, `tools`,
+    `smoke`, and `serve --stdio` are retired and fail without a running daemon
+    instead of opening `metadata.sqlite` or ensuring the daemon directly; the
+    authenticated loopback `/meta/*` routes (`/meta/agent-record`,
+    `/meta/hosted-descendant`, `/meta/unregister-check`, `/meta/prune`) remain
+    for `mcp.Server` callers configured with a daemon `Endpoint`.
   - **Offline SQLite recovery (schema/error protection):** Legacy files that
     failed import as invalid JSON or a newer schema version are recorded in
     `legacy_captures` (`import_status` of `invalid` or `future`) and surfaced
@@ -2056,7 +2506,7 @@ refused).
 Swap checks run in this order: local viewer (404), POST (405), same origin
 (403), the gate (403 with the reason), then the body (400). The gate allows a
 dev build, meaning a version whose SemVer prerelease is exactly `dev` (for
-example `0.55.4-dev`; `dev.1`, `canary.N`, and a plain `0.55.4` are release
+example `0.56.0-dev`; `dev.1`, `canary.N`, and a plain `0.56.0` are release
 builds). A release build needs the global-only setting
 `dashboard.dev_source_swap_enabled`, read on each call, so toggling it needs no
 restart. A missing config counts as off. Revert and `/dev/ems` are never gated.
@@ -2318,24 +2768,48 @@ downgrade) has the following disclosed residuals:
 
 Minor floor (`<daemon dir>/daemon-minor-floor`): a plain text file beside
 `dashboard.lock` and `last-port` holding one numeric `major.minor` (storage
-type 5 in `performance.md`, read raw by the Python launchers). The lock-owning
-daemon advances it atomically only to a higher minor, after startup
-initialization and before writing `endpoint.json` (no write when equal). An
+type 5 in `performance.md`, read raw by the Python launchers and Electron LKG).
+Under `dashboard.lock`, after `checkMinorFloorForIntent` and (on the first
+`0.56` crossing) the read-only `preflightHolderCutover` locked recheck
+(`daemon_start.go:104-116`, paired with `Ensure`'s preliminary preflight before
+predecessor replacement at `ensure.go:238-244`), `StartDaemon` advances and
+verifies `daemon-minor-floor` atomically (`updateMinorFloor` /
+`verifyDurableMinorFloor`, `daemon_start.go:117-124`) **before**
+`SessionKeys.BindSessions`, `wsmeta.Open`, `Cutover`, `startAgents`, or
+`writeEndpoint` (`daemon_start.go:129,143,160,580,620`; no write when equal). An
 absent file is legacy state and admits any candidate; an unreadable or
-malformed existing file is a startup error, never an admit. Cold starts and
-replacements enforce it at three points, each refusing a lower minor with the
-"update this plugin" error shape: Go `Ensure` (before requesting any drain, so
-a refused successor never stops a running daemon, passing its `--start-intent`
+malformed existing file is a startup error, never an admit. Production commands
+reject unparseable versions (`ValidateCommandVersion`). Cold starts and
+replacements enforce the floor at four points, each refusing a lower minor with
+the "update this plugin" error shape: Go `Ensure` (before requesting any drain,
+so a refused successor never stops a running daemon, passing its `--start-intent`
 of `absence`, `upgrade`, or `replace` to the child), Go `StartDaemon` (under
-the singleton lock, before side effects, using that same intent), and the
-Python launchers (after candidate selection and before staging, including the
-hosted launcher's `last-running-executable.json` restart, which on Windows
-publishes verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the
-twin directly). Live newer daemons
-are still protected by `keepRunning`. The floor also applies when no healthy
-daemon answers.
+the singleton lock, before side effects, using that same intent), the Python
+launchers (after candidate selection and before staging, including the hosted
+launcher's `last-running-executable.json` restart, which on Windows publishes
+verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the twin
+directly), and Electron LKG (`desktop/electron/daemon-connect.cjs`, `lkg.cjs`).
+Live newer daemons are still protected by `keepRunning`. The floor also applies
+when no healthy daemon answers; on a pre-commit `0.56` cutover wait/preflight
+failure while the floor stays below `0.56`, no automatic old-version start or
+acknowledgement runs, and the original owner must be restarted to complete
+durable consumption before retrying the upgrade.
 
-To roll back from 0.52 to a matched v0.51.2 plugin and daemon:
+For `0.56.0` (Owner `(5792)=a`, **T3** boundary in `release-compatibility.md`
+Rows 62–63), post-commit recovery is **forward-only** once
+`daemon-minor-floor=0.56` is written: there is no supported rollback to `0.55.x`
+(later startup failures keep the `0.56` fence and recover forward with a
+`0.56`-compatible runtime). Ordinary `0.55.x` launchers, Electron LKG, and
+direct `StartDaemon` refuse before opening metadata/recovery, and cross-minor
+`/mcp` hellos are rejected (`"update this plugin and restart this session"`). Do
+**not** run `daemon-start --below-floor`, delete `daemon-minor-floor`, or open
+stores/holders directly with an older binary after `0.56` cutover: those forced
+bypasses are unsupported and carry no T2 recovery promise (`0.55.x` never opens
+`sessions.db` and loses post-cutover writes on re-upgrade, while `wsagent`
+missing-holder recovery can settle unseen `gs-` Core tenants as lost and clear
+`Capability`/credentials).
+
+Historical pre-floor example (`0.52` to matched `v0.51.2` plugin and daemon):
 
 1. End sessions that use the 0.52 plugin so their launchers stop reconnecting,
    and stop the newer daemon. The desktop app's Full Quit also closes hosted
@@ -2345,59 +2819,119 @@ To roll back from 0.52 to a matched v0.51.2 plugin and daemon:
    cold-starts its own verified v0.51.2 binary.
 3. Verify the daemon reports v0.51.2 at `/health` before resuming work.
 
-The v0.51.2 pair predates the floor. It leaves the floor file in place and
-starts with its normal arguments. For a floor-aware rollback candidate, use
-that candidate's `daemon-start --below-floor` after stopping the newer
-daemon. Its launcher admits and forwards the flag, and `StartDaemon` lowers
-the floor under the singleton lock before publishing the endpoint.
+The v0.51.2 pair predates the floor, leaves the floor file in place, and starts
+with its normal arguments. While `StartDaemon` still accepts `--below-floor` to
+lower `daemon-minor-floor` mechanically for non-forward-only floor-aware
+candidates, it is explicitly unsupported after the `0.56.0` T3 cutover.
 
-Session holders: the steady-state resident `ws-mcp` process budget is **max 3
-per owner/cache root** in same-version steady state: the daemon, one **Core
-holder** (`kind=core`, pipe children, child IDs `gc-`, discovery records under
+#### Session holders
+
+The steady-state resident `ws-mcp` process budget is **max 3 per owner/cache
+root** in same-version steady state — the daemon, one **Core holder**
+(`kind=core`, pipe children `gc-` plus Core-hosted adapter shard tenants `gs-`
+via `holderhub.CoreShardHost` and
+`shard_launch`/`shard_drain`/`shard_inventory` under `wsholdergo`
+`ProtocolVersion = 1` with `multi_tenant_shards`, records under
 `<dashboard dir>/live/holders-go/`), and one **PTY holder** (`kind=pty`,
-PTY/ConPTY children for `terminal` and `pi-login`, child IDs `gp-`, discovery
-records under `<dashboard dir>/live/holders-go/pty/`). No additional shard
-holder processes are part of the budget.
-Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
-`internal/holderhub`) so live sessions survive while their holder and child stay
-alive (Windows holders marked not restart-safe have no such guarantee).
-The `live/` namespace keeps production holders disjoint from
-`<dashboard dir>/holders-go[/pty]`, which v0.55.6 and earlier daemons used and
-which pre-`64e1cf37` test binaries resolved by default (`wsholdergo` now refuses
-an empty `CacheDir` instead of defaulting). After an upgrade, drain-only
-managers (`holderhub.Options.LegacyCore`/`LegacyPTY`, `EnsureOptions.DrainOnly`)
-still discover, adopt, stop and retire generations left in
-`<dashboard dir>/holders-go[/pty]`; they never start a generation there, and a
-missing directory is an empty census. Rollback effects are listed under owner
-exception `(3794)=b` in `release-compatibility.md`.
+PTY/ConPTY children `gp-` for `terminal` and `pi-login`, records under
+`<dashboard dir>/live/holders-go/pty/`). Under the `0.56.0` **T3** clean Core
+cutover on `track/0.56` (Owner `(5792)=a`), eligible adapter shards run inside
+the Core holder with zero per-tenant listeners or standalone `kind=shard`
+processes. Released `v0.55.11` (`d5135aba`) workloads cover Core/PTY and
+default-`false` opt-in `agy` (`agy.acp_multiplexer=false`), whereas `codex`
+(`codex.app_server_multiplexer=false` default) and `framed` Pi SDK shards are
+post-tag development (`48e01392`) workloads. Both rollout defaults and
+custom-env/unset-ACP bypasses stay preserved.
 
-- **Closed conditional exception list:** Beyond the three steady-state
-  residents, only these processes are permitted, and any change requires owner
-  approval under `performance.md` Rule 8:
-  - **Remote host lock workers** (`lock-remote-*`): subcommand dispatch at
-    `cmd/ws-mcp/main.go:32-39`, with remote spawn sites such as
-    `lock_remote_tunnel.go:411-418`, `lock_remote_telemetry_stream.go:91-92`,
-    `lock_remote_prune_worker.go:61`, and `lock_remote_worker.go:257`. These run
-    on remote hosts, not as local steady-state residents.
+Both Go holder kinds outlive daemon restarts and replacements
+(`internal/wsholdergo`, `internal/holderhub`) so live sessions survive while
+their holder and child remain alive (Windows holders without restart-safe
+status lack this guarantee). The `live/` namespace separates production holders
+from `<dashboard dir>/holders-go[/pty]`, used by `v0.55.6` and earlier daemons
+and pre-`64e1cf37` default test binaries (`wsholdergo` refuses an empty
+`CacheDir`). Drain-only managers (`holderhub.Options.LegacyCore`/`LegacyPTY`,
+`EnsureOptions.DrainOnly`) still discover, adopt, stop, and retire generations
+left in `<dashboard dir>/holders-go[/pty]`, start zero generations there, and
+treat a missing directory as empty. Rollback effects stay under owner
+exception `(3794)=b` in
+[`release-compatibility.md`](release-compatibility.md#release-rules).
+
+- **Closed conditional exception list.** Beyond the three steady-state
+  residents, only three conditional exceptions apply, and any change requires
+  owner approval under [performance.md](performance.md) Rule 8.
+  - **Remote host lock workers (`lock-remote-*`)** — subcommands at
+    `cmd/ws-mcp/main.go:29-38` and remote spawn sites in
+    `cmd/ws-mcp/lock_remote_tunnel.go:417`,
+    `cmd/ws-mcp/lock_remote_telemetry_stream.go:91-92`,
+    `cmd/ws-mcp/lock_remote_prune_worker.go:61`, and
+    `cmd/ws-mcp/lock_remote_worker.go:257`, running on remote hosts outside
+    local steady state.
   - **Hash-mismatch or non-pipe native lock fallback**
-    (`cmd/ws-mcp/holder_lock.go:109-119`): `holderLockStarter` uses
-    `wsholdergo.NativeStarter()` only when the lock child spec is non-pipe, is
-    not a `lock` argv, or the executable hash mismatches the Core holder.
-  - **Direct CLI `serve --stdio` bridge** (`cmd/ws-mcp/main.go:54-55`;
-    Process Model launcher flow above).
-- **Scope and non-resident helpers:** the cap covers same-version steady state;
-  the other-hash holder generation drain above is documented transience, not a
-  steady-state spawn exception. One-shot non-resident utilities such as
-  `wssplash` (`startup-splash`, `cmd/ws-mcp/main.go:52-53`,
-  `dashboard.go:380-383`, `internal/wssplash/launcher.go:55-63`) do not count.
-  Legacy Python holders (`internal/wsholder/manager_launch.go:37-49`) are
-  drain-only and never newly launched; `lock-supervisor`
-  (`cmd/ws-mcp/main.go:44-49`) is dispatch-only compatibility with no
-  non-test production spawn caller. Current standalone `kind=shard` holders
-  (`holder.go:148-155`, `holderhub/shards.go:420-431`,
-  `wsholdergo/discovery.go:193-211`) are transitional pending
-  `261217-epic-consolidate-adapter-shards-into-core-holder`, which retires them
-  and adds static and runtime guard tests for the <=3 steady-state budget.
+    (`cmd/ws-mcp/holder_lock.go:109-119`) — `holderLockStarter` delegates to
+    `wsholdergo.NativeStarter()` when the child spec uses a non-pipe mode, a
+    non-`lock` argv, or a binary hash differing from Core.
+  - **Direct CLI `serve --stdio` bridge** (`cmd/ws-mcp/agent_mcp.go:35`,
+    `cmd/ws-mcp/hosted_cli.go:209-231` via `hostedCLI.run` at
+    `cmd/ws-mcp/main.go:78-83`, and the Process Model launcher flow above).
+- **Scope and non-resident helpers.** The cap governs same-version steady
+  state, while same-supported-minor other-hash holder generation drain counts as
+  documented transience. One-shot non-resident utilities such as `wssplash`
+  (`startup-splash` at `cmd/ws-mcp/main.go:49-50`,
+  `cmd/ws-mcp/dashboard.go:395`, `internal/wssplash/launcher.go:53-63`) sit
+  outside the resident cap. Legacy Python holders
+  (`internal/wsholder/manager_launch.go:37-49`) remain drain-only with zero new
+  launches, and `lock-supervisor` (`cmd/ws-mcp/main.go:41-46`) remains
+  dispatch-only compatibility with zero non-test production spawn callers.
+- **Clean Core selection and default/CI guards.** Production shard admission,
+  discovery, and retirement route solely through
+  [`CoreShardHost`](../../agents-plugin-tool/internal/holderhub/core_shards.go).
+  Only [`dashboard.go`](../../agents-plugin-tool/cmd/ws-mcp/dashboard.go#L1089)
+  sets `RequireCoreShards: true` in production, while
+  [`hub.go`](../../agents-plugin-tool/internal/holderhub/hub.go) consumes that
+  flag and [`holder.go`](../../agents-plugin-tool/internal/wsagent/holder.go)
+  calls `wsholder.ShardHost`. The obsolete production fallback
+  `Hub.launchStandaloneShard` (which called `Manager.ShardManagerFor`) was
+  removed. On a
+  misconfigured `Hub` with `RequireCoreShards` false, `Hub.LaunchShard`
+  refuses launches with `errCoreShardsRequired` while `Hub.DrainShards` and
+  `Hub.DrainShardProfile` ignore drains
+  ([`shards.go`](../../agents-plugin-tool/internal/holderhub/shards.go#L87-L112)).
+  Preserved public `kind=shard` holder serve parsing
+  (`cmd/ws-mcp/holder.go:122-128,173-174`) and `Manager.ShardManagerFor`
+  (`wsholdergo/ensure.go:402`, used in
+  [`standalone_shard_test.go`](../../agents-plugin-tool/internal/holderhub/standalone_shard_test.go))
+  stay separate from raw read-only cutover preflight discovery
+  (`holderhub/preflight.go:52` via `wsholdergo.Discover` and
+  `wsholdergo/discovery.go:192-212,249-288`). Both guards run immediately in
+  default and CI suites — AST classification in
+  [`self_spawn_guard_test.go`](../../agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go)
+  (`TestSelfSpawnGuard`, `TestSelfSpawnDetectionFixtures`,
+  `TestSelfSpawnRoleFixtures`) checking recognized self-spawn, carrier, role,
+  exception, and transient patterns across non-test `cmd/ws-mcp` and `internal`
+  sources, plus runtime census in
+  [`three_process_guard_test.go`](../../agents-plugin-tool/cmd/ws-mcp/three_process_guard_test.go)
+  (`TestThreeProcessLiveGuard`, `TestThreeProcessStandaloneSelectionRejected`)
+  verifying physical Core association, zero standalone shard processes, at most
+  3 resident `ws-mcp` PIDs across initial run and same-minor restart, and
+  standalone-selection rejection.
+- **`0.56.0` T3 compatibility boundary (`(5792)=a`).** See
+  [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63
+  for full source-backed evidence. Under `dashboard.lock`, `StartDaemon`
+  completes read-only preflight and minor-floor checks before atomically
+  persisting `daemon-minor-floor=0.56`, ahead of writable metadata open, cutover,
+  agent startup, and endpoint publication. Pre-floor failure leaves original
+  data intact for original-owner recovery, while post-write failure retains
+  `0.56` for forward-compatible recovery. Once durable, `0.56` blocks direct
+  `0.55.11` `StartDaemon`, launcher fallback/reconnect, and Electron fallback
+  before metadata open or recovery. `0.55.11` callers receive cross-minor
+  proxy refusal or `"update this plugin and restart this session"` from the
+  launcher, while updated `0.56.0` callers connect normally and same-minor
+  restarts recover existing tenants directly. New readers reopen retained `v0.55.11`
+  (`d5135aba`) and dev (`48e01392`) histories free of T4 loss, keeping old
+  associations cold and wakeable after original-owner completion. Explicit
+  `--below-floor`, manual floor deletion, empty-version hellos, and direct
+  authenticated holder or store access bypass these cooperative guards, stay
+  unsupported, and carry zero T2 recovery guarantee.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash
@@ -2603,8 +3137,8 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    Plain `daemon-start` leaves `launcher-start.lock` to its caller, including
    same-minor launchers that predate `WS_MCP_LAUNCHER_START_LOCK_HELD=1`. When
    supplied, the Go starter consumes the marker before spawning a child.
-   Direct `ws-mcp serve` and daemon-initiated LAN changes acquire the lock in
-   Go. Electron cannot take the byte-range `launcher-start.lock`; its Go child
+   Daemon-initiated LAN changes acquire the lock in Go (direct `ws-mcp serve`
+   is retired). Electron cannot take the byte-range `launcher-start.lock`; its Go child
    joins it (`JoinStarterLock`) when `--desktop-start` or
    `--require-independent-lifetime` is set and `WS_MCP_LAUNCHER_START_LOCK_HELD=1`
    is absent. Electron invokes `daemon-start --desktop-start` through its native
@@ -2626,10 +3160,22 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    cap each; deleted `project@worktree` directories after 14 d with no
    session naming them); anything under 24 h is skipped.
    The same gated pass also discards native transcripts (closed children at
-   0 grace, closed leads after 24 h) and cleans orphan native artifacts after
-   a 24 h mtime grace, limited to managed `<cache>/dashboard/slots/` only;
-   both use the shared `WS_CACHE_GC=off` gate and retry Windows-locked items
-   on the next pass.
+   0 grace and closed leads after 24 h), cleans orphan native artifacts after
+   a 24 h mtime grace within managed `<cache>/dashboard/slots/`, and
+   runs deferred background child-proof retention and release (`64` hot catalog
+   rows per serialized pass with `12 h` no-progress-cycle backoff, bounded
+   `32`-entry and `64 KiB` inbox checks, and removed-project fallback) alongside
+   session retention GC across `sessions.db`, `proj/` local `do-state.db`
+   scopes (`32` rows per chunk, re-verifying root, project, and database
+   identity across released chunks), and `mailbox-history/` once startup refresh,
+   current-boot archive reconciliation, and legacy import complete (see Session
+   key store). These steps use the shared `WS_CACHE_GC=off` gate, coalesce
+   first owned startup registration hints (`PruneRegistrationsFor`) without
+   scanning, and keep startup archive reconciliation free of `sessions.db`
+   lookups while still walking the catalog. Failed native transcript or staged
+   artifact removals retry when rescanned, while bounded local `do-state.db` and
+   `mailbox-history/` cursors continue past failures or contention and retry
+   affected items on wrap.
    The launcher then waits up to
    `DefaultStartWait` + 5 s (Windows
    + 10 s) for a healthy daemon and applies the replace rule to the one
@@ -2855,7 +3401,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.12`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.56.0`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2870,7 +3416,7 @@ Current launcher inputs:
 | `WS_HOSTED_SESSION` | `1`/`true`/`yes`/`on` marks a session the dashboard daemon hosts; the daemon sets it, with `WS_HOSTED_SESSION_KEY` and `WS_HOSTED_SESSION_ROW`, on the harness it spawns. Every process below that harness inherits the three, so each reader (this ws-mcp and the Claude mod) honours them only when the row names its own harness process (see `WS_HOSTED_SESSION_ROW`), resolves that once, and never becomes hosted later. Hosted, this ws-mcp neither registers, heartbeats, nor prunes (the daemon writes the session's registration) but still nudges the daemon and names the daemon's page in `whiteboard.update`; `ferrule` returns the hosted key for a parent-less lead bootstrap and refuses a re-login with any other key; every tool call that omits `session_key` runs with the hosted key, and one that passes a key other than the hosted key or a descendant session's (Key rule above) is refused, `workflow_manual` included; child mints are unchanged. Set without a key, it changes nothing here. Unset is off. |
 | `WS_HOSTED_SESSION_KEY` | The parent-less lead key the daemon minted for the session it hosts, read only while `WS_HOSTED_SESSION` is on; the session's key stays fixed to it. |
 | `WS_HOSTED_SESSION_ROW` | Absolute path of the hosted session's `registration.json`. Its `host_pid` is the one harness process the flag holds for: equal to the reader's harness PID, hosted; another nonzero PID, an ordinary session, silently (a nested harness, a CLI call from the session's shell); 0, absent, or unreadable, read again about every 100 ms for about 3 s, then an ordinary session with one warning. Unset (an older daemon, a stray flag) is not hosted. The harness PID is `WS_MCP_HARNESS_PID` for ws-mcp (with a Windows `cmd.exe` wrapper skipped, see that row), the mod's own process for Claude (read as the parent of a host command; on Windows, when that parent is the `cmd.exe` shell the host command ran through, that shell's parent, by the same one-level rule). |
-| `WS_MCP_HARNESS_PID` | Set by the launcher on every start to its own parent PID, over any inherited value: the harness that started this ws-mcp. The runtime reads it as that harness's PID, except on Windows when that process is a `cmd.exe` (the wrapper a harness commonly starts a stdio server through): then its parent. Exactly one level is skipped, so a harness nested under another still tells itself from the outer one, and a failed process lookup keeps the PID as set. It reaches the runtime on both paths (the direct child's environment, and the hello's `env` for a daemon-hosted connection, so it is per caller). A ws-mcp started without the launcher has none and is never hosted; `ws-mcp dashboard` drops it, with the three `WS_HOSTED_SESSION*` variables, from its own environment at start, so the conversations it spawns inherit no session's. |
+| `WS_MCP_HARNESS_PID` | Set by the launcher on every start to its own parent PID, over any inherited value: the harness that started this ws-mcp. The runtime reads it as that harness's PID, except on Windows when that process is a `cmd.exe` (the wrapper a harness commonly starts a stdio server through): then its parent. Exactly one level is skipped, so a harness nested under another still tells itself from the outer one, and a failed process lookup keeps the PID as set. It reaches the runtime via the `/mcp` hello's `env` for a daemon-hosted connection, so it is per caller. A ws-mcp started without the launcher has none and is never hosted; `ws-mcp dashboard` drops it, with the three `WS_HOSTED_SESSION*` variables, from its own environment at start, so the conversations it spawns inherit no session's. |
 | `WS_MCP_ALLOWED_TOOLS` | Comma list of ws tool names; when set, `tools/list` advertises and `tools/call` accepts only these. A hosted lead whose descriptor opts into `CallFallback` also gets `call`; naming `call` in an allowlist alone never enables it. Its inner tool still obeys this allowlist and the normal dispatch gates. Fallback discovery applies permission and role gates using its optional `session_key` (implicit on hosted connections); without a known key it hides role-gated tools. The agent runner sets the allowlist to a profile's ws tools. `tracker.show`, `tracker.ui`, and `git.search` are listed and callable only when it names them. |
 | `WS_MCP_PI_TOKEN` | Per-process worker-delegation capability for the daemon's `POST /agents/by-token/<op>` route. With `WS_MCP_PI_ENDPOINT` and no local runner, ws-mcp forwards `agent.*` and authorized legacy Pi history calls to that route. The variable keeps its historical name for installed readers. |
 | `WS_MCP_PI_ENDPOINT` | Set beside `WS_MCP_PI_TOKEN`: the dashboard daemon's loopback base URL. `WS_MCP_PI_TOKEN`, `WS_MCP_PI_ENDPOINT`, and `WS_MCP_AGENT_SESSION_KEY` are scrubbed from child process environments. |
@@ -2914,7 +3460,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.55.13-dev` satisfy the
+documentation references. Development binaries such as `0.56.0-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -3419,7 +3965,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.55.13-dev
+scripts/build-release-assets.sh 0.56.0-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS
@@ -3467,7 +4013,7 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
   the plugin so Codex rematerializes the MCP entry.
 - Routing or implementation context lost after context compaction: expected — the
   transcript is summarized, but session state persists in
-  `<cache-root>/sessions/<session-key>/` (see Session key store). Recover by calling
+  `<cache root>/sessions.db` (see Session key store). Recover by calling
   `ws.workflow_manual(session_key: <key preserved in the compaction summary>)`,
   which reloads the manual primitives and restores the agenda/todo Session State.
   Do not call `ws.ferrule` to "re-enter" — it is non-idempotent and mints a new key,

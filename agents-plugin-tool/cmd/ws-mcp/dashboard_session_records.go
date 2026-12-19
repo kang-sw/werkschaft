@@ -7,10 +7,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// One registry spans caller cache roots while each server retains its own
-// environment, board owner and do-state bindings.
+// newDaemonSessionRecords creates the daemon's shared session registry and
+// binds it to boards and the dashboard session source without opening
+// sessions.db before StartDaemon acquires the singleton lock. Each server
+// still retains its own environment, board owner, and do-state bindings.
 func newDaemonSessionRecords(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCaches, *mcp.DashboardSessionSource) {
 	records := mcp.NewSessionRecordCaches()
+	boards.ShareSessionRecords(records)
 	src := mcp.NewDashboardSessionSource(boards)
 	src.ShareSessionRecords(records)
 	return records, src

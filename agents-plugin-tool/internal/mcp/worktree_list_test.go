@@ -71,11 +71,6 @@ func listEntryByPath(t *testing.T, res worktreeListResult, path string) worktree
 	return worktreeListEntry{}
 }
 
-func keyRecordPath(t *testing.T, s *Server, key string) string {
-	t.Helper()
-	return splitKeyPath(t, s.sessions, key)
-}
-
 // TestWorktreeListDispatch covers the per-entry facts over a mixed pool: a held
 // clean worktree, a held dirty one, a released (detached, lease-less) one, and
 // one from before worktree leases existed; the primary root and a foreign
@@ -232,11 +227,11 @@ func TestWorktreeListDoesNotTouchKeyRecords(t *testing.T) {
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	// Age both reported records past the touch guard; otherwise a touch would
 	// be throttled and the assertion would pass trivially.
-	workerPath := keyRecordPath(t, s, acq.WorkerKey)
-	parentPath := keyRecordPath(t, s, leadKey)
-	backdateMtime(t, workerPath, touchGuardWindow+time.Hour)
-	backdateMtime(t, parentPath, touchGuardWindow+time.Hour)
-	workerBefore, parentBefore := mtimeOf(t, workerPath), mtimeOf(t, parentPath)
+	aged := time.Now().Add(-(touchGuardWindow + time.Hour)).Truncate(time.Second)
+	sessionTestSetTouched(t, s.sessions, acq.WorkerKey, aged)
+	sessionTestSetTouched(t, s.sessions, leadKey, aged)
+	workerBefore := sessionTestTouched(t, s.sessions, acq.WorkerKey)
+	parentBefore := sessionTestTouched(t, s.sessions, leadKey)
 
 	// A second lead key calls list: its own auth lookup legitimately touches
 	// the caller's record, but not the records the list reports.
@@ -249,8 +244,8 @@ func TestWorktreeListDoesNotTouchKeyRecords(t *testing.T) {
 	if e.WorktreeLease == nil || e.WorktreeLease.WorkerKeyRecordMtime == nil || *e.WorktreeLease.WorkerKeyRecordMtime != formatFactTime(workerBefore) {
 		t.Fatalf("reported worker key mtime must be the aged record's: %+v", e.WorktreeLease)
 	}
-	if !mtimeOf(t, workerPath).Equal(workerBefore) || !mtimeOf(t, parentPath).Equal(parentBefore) {
-		t.Fatal("worktree.list must not refresh the mtime of the key records it reports")
+	if !sessionTestTouched(t, s.sessions, acq.WorkerKey).Equal(workerBefore) || !sessionTestTouched(t, s.sessions, leadKey).Equal(parentBefore) {
+		t.Fatal("worktree.list must not refresh the activity mark of the key records it reports")
 	}
 }
 
@@ -259,9 +254,7 @@ func TestWorktreeListReportsPrunedKeyRecordMissing(t *testing.T) {
 
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
-	if err := os.Remove(keyRecordPath(t, s, acq.WorkerKey)); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestDelete(t, s.sessions, acq.WorkerKey)
 	otherLead, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)

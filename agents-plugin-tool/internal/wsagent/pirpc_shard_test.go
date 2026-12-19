@@ -153,6 +153,25 @@ func TestPiRPCShardSharedAndDedicatedIsolation(t *testing.T) {
 	f.checkPrivacy(w, b, c, d, fresh)
 }
 
+// isPiCoordinationLock identifies live holder coordination sentinel files
+// whose mandatory Windows locks make them unreadable via os.ReadFile.
+func isPiCoordinationLock(path string) bool {
+	return strings.HasSuffix(path, ".owner.lock") || strings.HasSuffix(path, ".start.lock")
+}
+
+// verifyPiCoordinationLockSentinel checks that a coordination lock file is a
+// zero-byte regular sentinel; an empty file cannot carry credentials.
+func verifyPiCoordinationLockSentinel(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 {
+		return fmt.Errorf("coordination lock %s is not a zero-byte regular file (mode=%v size=%d)", path, info.Mode(), info.Size())
+	}
+	return nil
+}
+
 // Check the files after the dashboard has flushed. The private SQLite
 // fields are checked separately through Store.Record above.
 func (f *piTestRig) checkFiles(records []Record) {
@@ -169,11 +188,11 @@ func (f *piTestRig) checkFiles(records []Record) {
 	}
 }
 
-// Holder owner locks are zero-byte coordination sentinels that the product
+// Holder owner and start locks are zero-byte coordination sentinels that the product
 // never reads. On Windows LockFileEx byte-range locks are mandatory, so a
 // read fails while the owner is alive; skip only that validated sentinel.
 func piTestSkipEmptyOwnerLock(goos, path string, size int64) bool {
-	return goos == "windows" && size == 0 && strings.HasSuffix(filepath.Base(path), ".owner.lock")
+	return goos == "windows" && size == 0 && isPiCoordinationLock(path)
 }
 
 func piTestCheckPrivateFiles(root, skipDir, db string, records []Record, goos string) error {
@@ -192,7 +211,7 @@ func piTestCheckPrivateFiles(root, skipDir, db string, records []Record, goos st
 			return err
 		}
 		if piTestSkipEmptyOwnerLock(goos, path, info.Size()) {
-			return nil
+			return verifyPiCoordinationLockSentinel(path)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -217,7 +236,7 @@ func TestPiRPCShardCheckFilesLockPolicy(t *testing.T) {
 	}{
 		{"windows empty owner lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 0, true},
 		{"windows nonempty owner lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 1, false},
-		{"windows empty start lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.start.lock"), 0, false},
+		{"windows empty start lock", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.start.lock"), 0, true},
 		{"windows empty ordinary file", "windows", filepath.Join("holders-go", "shards", "core-v1-abc.json"), 0, false},
 		{"posix empty owner lock", "linux", filepath.Join("holders-go", "shards", "core-v1-abc.owner.lock"), 0, false},
 	} {
@@ -240,6 +259,8 @@ func TestPiRPCShardCheckFilesLockPolicy(t *testing.T) {
 		{"ordinary empty file scanned", "windows", "ordinary-empty.txt", "", false},
 		{"nonempty owner lock scanned", "windows", "core-v1-abc.owner.lock", "http://private-url", true},
 		{"posix empty owner lock scanned", "linux", "core-v1-abc.owner.lock", "", false},
+		{"windows empty start lock skipped", "windows", "core-v1-abc.start.lock", "", false},
+		{"nonempty start lock scanned", "windows", "core-v1-abc.start.lock", "private-token", true},
 		{"windows empty owner lock skipped", "windows", "core-v1-abc.owner.lock", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,6 +278,44 @@ func TestPiRPCShardCheckFilesLockPolicy(t *testing.T) {
 				t.Fatalf("scan error = %v, want nil", err)
 			}
 		})
+	}
+}
+
+func TestPiCoordinationLockSentinelVerification(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"core-v1.owner.lock", "core-v1.start.lock"} {
+		if !isPiCoordinationLock(name) {
+			t.Fatalf("%s not recognized as a coordination lock", name)
+		}
+	}
+	for _, name := range []string{"metadata.sqlite", "owner.lock", "core-v1.json", "core-v1.owner.lock.bak"} {
+		if isPiCoordinationLock(name) {
+			t.Fatalf("%s unexpectedly recognized as a coordination lock", name)
+		}
+	}
+	empty := filepath.Join(dir, "core-v1.owner.lock")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPiCoordinationLockSentinel(empty); err != nil {
+		t.Fatalf("empty sentinel rejected: %v", err)
+	}
+	nonEmpty := filepath.Join(dir, "core-v1.start.lock")
+	if err := os.WriteFile(nonEmpty, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPiCoordinationLockSentinel(nonEmpty); err == nil {
+		t.Fatal("non-empty sentinel accepted")
+	}
+	subdir := filepath.Join(dir, "dir.owner.lock")
+	if err := os.Mkdir(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPiCoordinationLockSentinel(subdir); err == nil {
+		t.Fatal("directory sentinel accepted")
+	}
+	if err := verifyPiCoordinationLockSentinel(filepath.Join(dir, "missing.owner.lock")); err == nil {
+		t.Fatal("missing sentinel accepted")
 	}
 }
 

@@ -1,20 +1,17 @@
 package mcp
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -50,7 +47,8 @@ type sessionChild struct {
 	note   string
 }
 
-// sessionKeyRecord is key.json's shape (session_layout.go): the session's
+// sessionKeyRecord is the identity payload stored in sessions.db's identity
+// column (and legacy key.json; layout: session_layout.go): the session's
 // identity and its small fields. It is versioned so the format can grow
 // (render lineage, permission/capability metadata) without a migration;
 // unknown future fields are simply ignored by older readers.
@@ -107,10 +105,10 @@ type sessionKeyRecord struct {
 	CompanionRole string `json:"companion_role,omitempty"`
 }
 
-// sessionRecord is a session's whole record in memory: key.json plus its
-// part files (session_layout.go). A reader fills only the parts it asked
-// for. The embedded sessionKeyRecord's fields flatten into one JSON object,
-// which is exactly the legacy one-file record, so a legacy file still
+// sessionRecord is a session's whole record in memory: the identity payload
+// plus its part columns (session_layout.go). A reader fills only the parts it
+// asked for. The embedded sessionKeyRecord's fields flatten into one JSON
+// object, which is exactly the legacy one-file record, so a legacy file still
 // decodes into sessionRecord unchanged.
 type sessionRecord struct {
 	sessionKeyRecord
@@ -135,105 +133,61 @@ type sessionRecord struct {
 	pendingMockupBundles []wswhiteboard.MockupBundle
 }
 
-// sessionRecordSchemaVersion is key.json's schema version. Version 1 was the
-// legacy one-file record; version 2 is the split layout's key.json.
+// sessionRecordSchemaVersion is the identity payload's schema version.
+// Version 1 was the legacy one-file record; version 2 is the split/SQLite
+// identity layout.
 const sessionRecordSchemaVersion = 2
 
 // touchGuardWindow throttles touch() so a burst of keyed calls against the same
-// session only issues one Chtimes per window, not one per call.
-//
-// pruneScanCadence bounds how often maybePrune() actually walks the key
-// store: a scan is skipped if the prune marker was refreshed less than this
-// long ago.
-//
-// keyRetentionAge is the mtime age past which a key record is pruned.
-// Touch keeps active sessions' mtimes fresh, so retention only bites records
-// that have gone genuinely idle for this long.
-const (
-	touchGuardWindow = time.Hour
-	pruneScanCadence = 24 * time.Hour
-	keyRetentionAge  = 30 * 24 * time.Hour
-)
+// session only issues one last_touched_at update per window, not one per call.
+const touchGuardWindow = time.Hour
 
-// pruneMarkerName is a bookkeeping file (not a session key) placed directly in
-// sessions/ to record when the last prune scan ran. It is a file, not a
-// directory, and its leading dot is outside sessionKeyFilenamePattern, so
-// listKeys and mint's key namespace both ignore it automatically.
-const pruneMarkerName = ".prune-marker"
-
-// sessionKeyFilenamePattern bounds which key strings may become a file path. It
-// is deliberately a path-safety guard (no separators, no dots, lowercase alnum +
-// hyphen only), not an exact word-chain format check, so the store tolerates
-// future key-format evolution while still rejecting traversal attempts like
-// "../../etc/passwd" handed to lookup by an untrusted caller.
+// sessionKeyFilenamePattern bounds valid session key strings (and legacy file
+// paths). It is deliberately a safety guard (no separators, no dots, lowercase
+// alnum + hyphen only), not an exact word-chain format check, so the store
+// tolerates future key-format evolution while still rejecting traversal attempts
+// like "../../etc/passwd" handed to lookup by an untrusted caller.
 var sessionKeyFilenamePattern = regexp.MustCompile(`^[a-z0-9-]{1,128}$`)
 
-// sessionStore maps ephemeral session keys to session entries using one
-// directory per key in the ws cache root (layout: session_layout.go). The
-// files are the source of truth, not the process: a fresh MCP server instance
-// (or a lead that restarted mid-delegation) resolves a key by reading its
-// key.json, so session continuity no longer depends on a shared in-memory
-// registry. There is no logout, but records do age out: every successful
-// keyed resolution touches a record's activity mark (see touch, guarded to at
-// most once per touchGuardWindow), and maybePrune deletes records whose mark
-// is older than keyRetentionAge, scanned at most once per pruneScanCadence.
-// Deleting the record remains the only immediate/manual removal path.
+// sessionStore maps ephemeral session keys to session entries in
+// <cacheRoot>/sessions.db (layout: session_layout.go, schema: session_db.go),
+// with on-demand read-through import from legacy directories while migration
+// is incomplete. SQLite is the source of truth, not process memory: an unbound
+// store or restarted server resolves a key from sessions.db, so session
+// continuity does not depend on an in-memory registry. Every successful keyed
+// resolution refreshes the row's last_touched_at activity mark (see touch,
+// throttled to at most once per touchGuardWindow).
 //
-// The flat per-key layout is required by the access pattern: a caller
-// presents only the opaque key, never its root, so the record path must be
-// derivable from the key plus the globally-deterministic cache root.
+// The flat key-indexed table is required by the access pattern: a caller
+// presents only the opaque key, never its root, so the store resolves from
+// the key plus the globally-deterministic cache root.
 type sessionStore struct {
-	doStates        func() *wsdostate.DoStateStores
-	statFile        func(string) (os.FileInfo, error)
 	boards          *WhiteboardStores
 	boardRetirement *whiteboardRetirement
 
-	// mu serializes same-process read-modify-write and the mint claim loop.
-	// Cross-process safety rests on filesystem primitives: an exclusive
-	// directory create for the unique mint claim, the key directory's record
-	// lock (lockRecord) around every content write, and an atomic temp+replace
-	// per part file.
+	// mu serializes multi-step override/lineage reads (getOverride,
+	// lineageKeys, listOverrideKeys, and DashboardSessionSource) with callers
+	// that inspect store state; per-key mutations and marker writes serialize
+	// via lockSessionKey and sessionDB.mu.
 	mu sync.Mutex
 
-	// lockTimeout bounds the wait for a key's record lock; zero means
-	// recordLockTimeout. replace swaps a part file's temp file into place;
-	// nil means wsstate.AtomicReplaceFile. Both are test seams.
-	lockTimeout time.Duration
-	replace     func(tmp, path string) error
 	// cacheHome is the caller process's WS_CACHE_HOME; empty means this
 	// process's.
 	cacheHome string
 
 	// intake is the dashboard intake path's in-memory copy of each key's
-	// identity (intakeEntry). now is its clock and readFile reads each
-	// record file; nil means time.Now and readRecordFile. Both are test
-	// seams.
-	intake   intakeCache
-	now      func() time.Time
-	readFile recordFileReader
-
-	// sessionsMade is the split root dirs last created (a string), so a
-	// keyed call does not stat it again.
-	sessionsMade atomic.Value
-
-	// sublead memoizes each key's sub-lead marker read (key ->
-	// subleadCacheEntry); see subleadPlaybook.
-	sublead       sync.Map
-	boardExplorer boardExplorerCache
-	boardSidecar  boardExplorerCache
-	// playbookMarker memoizes immutable render provenance, including absent markers.
-	playbookMarker sync.Map
-	// policyParent memoizes each key's policy-parent marker read (key ->
-	// policyParentEntry); see policyParentOf.
-	policyParent sync.Map
+	// identity (intakeCacheEntry). now is the store's clock (nil means
+	// time.Now), a test seam.
+	intake intakeCache
+	now    func() time.Time
 
 	// touchMu guards lastTouched independently of s.mu because touch() is
 	// called both with and without s.mu held.
 	sessionTouchGuard
 	records *SessionRecordCaches
-	// ownLineage is this store's lineage index when it shares no records
-	// (session_lineage.go lineage); the daemon's lives in records.
-	ownLineage atomic.Pointer[sessionLineage]
+	// boardSidecar caches immutable marker classification for standalone
+	// stores; shared stores use records.sidecar instead.
+	boardSidecar boardSidecarCache
 }
 
 // knownCompanionReplyIDs caches reply-ids known to belong to companion-body or
@@ -264,13 +218,12 @@ func newSessionStore() *sessionStore {
 	return &sessionStore{}
 }
 
-// mint generates a unique session key and writes its key.json.
+// mint generates a unique session key and stores its identity in sessions.db.
 //
-// Uniqueness is claimed at the filesystem level (claimKey): creating the key's
-// directory is atomic, so two processes (or goroutines) generating the same
-// candidate cannot both succeed — the loser retries with a fresh candidate. A
-// candidate a legacy record file already holds is taken too. Only the split
-// layout is ever minted into.
+// Uniqueness is claimed atomically in sessions.db (claimKey), checking any
+// unimported legacy record paths while migration is incomplete so two callers
+// generating the same candidate cannot both succeed — the loser retries with a
+// fresh candidate. No legacy files are ever written.
 func (s *sessionStore) mint(root string, scope toolRole, parent string) (string, error) {
 	return s.mintWithPolicyParent(root, scope, parent, "")
 }
@@ -284,17 +237,13 @@ func (s *sessionStore) mintWithPolicyParent(root string, scope toolRole, parent,
 // mintWithCompanionRole mints a key carrying an optional companion capability
 // marker ("companion-body" or "companion-work").
 func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent, policyParent, companionRole string) (string, error) {
-	return s.mintSession(root, scope, parent, policyParent, companionRole, nil)
+	return s.mintSession(root, scope, parent, policyParent, companionRole, "")
 }
 
-func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole string, beforeClaim func(string) error) (string, error) {
+func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner string) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
-	}
-	// dirs creates the split root once per store; the claim needs it now.
-	if err := os.MkdirAll(d.sessions, 0o755); err != nil {
-		return "", fmt.Errorf("create session keys dir: %w", err)
 	}
 	payload, err := json.Marshal(sessionKeyRecord{
 		SchemaVersion: sessionRecordSchemaVersion,
@@ -307,15 +256,13 @@ func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyPa
 		return "", err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	const maxAttempts = 64
 	for i := 0; i < maxAttempts; i++ {
 		candidate, err := wskey.Generate()
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimSession(d, candidate, payload, policyParent, beforeClaim)
+		claimed, err := s.claimSession(d, candidate, payload, policyParent, sidecarOwner)
 		if err != nil {
 			return "", err
 		}
@@ -334,7 +281,7 @@ func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyPa
 // A malformed key (path-unsafe, or simply unknown) returns (zero, false), which
 // callers translate into the unknown_session re-login contract.
 //
-// It reads key.json alone (a legacy record file whole), never a part file.
+// It reads only the identity column (partKey), never the other part columns.
 func (s *sessionStore) lookup(key string) (sessionEntry, bool) {
 	d, err := s.dirs()
 	if err != nil {
@@ -365,7 +312,7 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 	if err != nil {
 		return sessionEntry{}, false, true
 	}
-	record, _, err := loadRecordWith(d, key, partKey, nil, s.readOnlyReader(d))
+	record, err := s.loadRecordWithBoard(d, key, partKey, nil, nil)
 	if errors.Is(err, errSessionUnreadable) {
 		return sessionEntry{}, false, true
 	}
@@ -379,18 +326,18 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 }
 
 // intakeRecheck is how long the intake cache trusts that a key still
-// exists before it stats the key's record again: a removed key stops intake
+// exists before it re-queries sessions.db: a removed key stops intake
 // and its live session within this window.
 const intakeRecheck = 10 * time.Second
 
 // intakeCache holds, per key, the identity fields the dashboard intake path
 // reads: root, scope, and parent, which only mint writes. The adapter's
 // intake calls (about ten a second while a reply streams) and the live
-// writer's activity check are served from it, so they read no key.json; a
-// key's existence is re-checked by a stat at most once per intakeRecheck.
-// Only those two callers use it: every other keyed call's lookup gates a
-// capability profile and keeps reading key.json, so revocation is never
-// delayed there. Its zero value is ready.
+// writer's activity check are served from it, so they skip full record
+// reads; a key's existence is re-checked in sessions.db at most once per
+// intakeRecheck. Only those two callers use it: every other keyed call's
+// lookup reads through sessionDB directly, so revocation is never delayed
+// there. Its zero value is ready.
 type intakeCache struct {
 	mu      sync.Mutex
 	entries map[string]*intakeCacheEntry
@@ -400,8 +347,8 @@ type intakeCacheEntry struct {
 	entry sessionEntry
 	// checkedAt is when the key was last seen to exist (the store's clock).
 	checkedAt time.Time
-	// markAt is the activity mark's mtime as last known: from the last
-	// recheck's stat, or when this cache last touched it. Zero is unknown,
+	// markAt is the row's last_touched_at as last known: from the last
+	// recheck query, or when this cache last touched it. Zero is unknown,
 	// which the next touching read treats as due.
 	markAt time.Time
 }
@@ -416,9 +363,9 @@ func (s *sessionStore) clock() time.Time {
 // intakeLookup is lookup served from the intake cache, for dashboard.intake
 // alone: its handler and its pass through the keyed gate. It keeps the
 // record's activity mark fresh as lookup does, at most once per
-// touchGuardWindow, deciding from the cached mtime so a warm call stats
-// nothing: an active session fed only by intake must not age out of the
-// prune.
+// touchGuardWindow, deciding from the cached markAt so a warm call hits no
+// SQLite update: an active session fed only by intake must not age out of
+// retention.
 func (s *sessionStore) intakeLookup(key string) (sessionEntry, bool) {
 	entry, found, _ := s.intakeEntry(key, true)
 	return entry, found
@@ -434,9 +381,9 @@ func (s *sessionStore) intakeInspect(key string) (entry sessionEntry, found, tra
 // intakeEntry resolves key through the intake cache. A key not cached is
 // read from its record (inspect's answer) and cached when found; a cached
 // key is served as is until intakeRecheck passed since it was last seen,
-// and then its activity mark is stat-ed: gone drops it (not found), present
-// renews it, and a failed stat (a transient read) keeps serving it and
-// retries on the next call. touch marks the call as activity.
+// and then its activity mark is checked in sessions.db: gone drops it (not
+// found), present renews it, and a failed read (a transient error) keeps
+// serving it and retries on the next call. touch marks the call as activity.
 func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, found, transient bool) {
 	now := s.clock()
 	c := &s.intake
@@ -459,7 +406,7 @@ func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, 
 		if err != nil {
 			return cached.entry, true, false
 		}
-		mtime, present, ok := statActivityMark(d, key)
+		mtime, present, ok := s.readActivityMark(d, key, false)
 		if !ok {
 			return cached.entry, true, false
 		}
@@ -478,74 +425,198 @@ func (s *sessionStore) intakeEntry(key string, touch bool) (entry sessionEntry, 
 	return cached.entry, true, false
 }
 
-// statActivityMark stats key's activity mark (key.json, or a legacy record
-// file): its mtime when one exists, present false when neither does, and ok
-// false when a stat failed otherwise, which is neither present nor gone.
-func statActivityMark(d sessionDirs, key string) (mtime time.Time, present, ok bool) {
-	info, err := os.Stat(d.partPath(key, partKey))
-	if errors.Is(err, fs.ErrNotExist) {
-		info, err = os.Stat(d.legacyPath(key))
-	}
-	switch {
-	case err == nil:
-		return info.ModTime(), true, true
-	case errors.Is(err, fs.ErrNotExist):
+// readActivityMark reads key's last_touched_at from sessions.db (with
+// read-through import when incomplete). When validateIdentity is true it also
+// checks that identity parses, reusing any cached identity blob when present.
+func (s *sessionStore) readActivityMark(d sessionDirs, key string, validateIdentity bool) (mtime time.Time, present, ok bool) {
+	if !sessionKeyFilenamePattern.MatchString(key) {
 		return time.Time{}, false, true
 	}
-	return time.Time{}, false, false
+	var lastTouchedNS int64
+	err := s.withSessionDB(d, func(db *sessionDB) error {
+		if db == nil || db.db == nil {
+			return errSessionDBClosed
+		}
+		if err := db.ensureKey(key); err != nil {
+			return err
+		}
+		ctx := context.Background()
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		if validateIdentity {
+			var cachedID []byte
+			if db.identity != nil {
+				cachedID, _ = db.getIdentityLocked(key)
+			}
+			if cachedID != nil {
+				if _, err := parseSessionIdentity(cachedID); err != nil {
+					return err
+				}
+				err := db.db.QueryRowContext(ctx, `SELECT last_touched_at FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS)
+				if errors.Is(err, sql.ErrNoRows) {
+					db.invalidateLocked(key)
+					return errSessionNotFound
+				}
+				return err
+			}
+			var idBlob []byte
+			err := db.db.QueryRowContext(ctx, `SELECT last_touched_at, identity FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS, &idBlob)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errSessionNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := parseSessionIdentity(idBlob); err != nil {
+				return err
+			}
+			db.putIdentityLocked(key, idBlob)
+			return nil
+		}
+
+		err := db.db.QueryRowContext(ctx, `SELECT last_touched_at FROM sessions WHERE key = ?`, key).Scan(&lastTouchedNS)
+		if errors.Is(err, sql.ErrNoRows) {
+			db.invalidateLocked(key)
+			return errSessionNotFound
+		}
+		return err
+	})
+	switch {
+	case err == nil:
+		return time.Unix(0, lastTouchedNS), true, true
+	case err == errSessionNotFound:
+		return time.Time{}, false, true
+	case isFutureSessionRecordVersionError(err) || errors.Is(err, errSessionDBNewerSchema):
+		return time.Time{}, false, true
+	default:
+		return time.Time{}, false, false
+	}
 }
 
-// recordMtime returns the mtime of key's activity mark (key.json, or a legacy
-// record file) and whether the record exists and parses. Unlike lookup it
-// never touches the record: an inspection read (such as worktree.list
-// reporting a lease holder) must not fabricate activity on the keys it
-// reports.
+// recordMtime returns key's last_touched_at from sessions.db and whether the
+// record exists and parses. Unlike lookup it never touches the record: an
+// inspection read (such as worktree.list reporting a lease holder) must not
+// fabricate activity on the keys it reports.
 func (s *sessionStore) recordMtime(key string) (time.Time, bool) {
 	d, err := s.dirs()
 	if err != nil {
 		return time.Time{}, false
 	}
-	if _, ok := s.readRecord(d, key, partKey); !ok {
+	mtime, present, ok := s.readActivityMark(d, key, true)
+	if !ok || !present {
 		return time.Time{}, false
 	}
-	_, info, ok := activityMark(d, key)
-	if !ok {
-		return time.Time{}, false
-	}
-	return info.ModTime(), true
+	return mtime, true
 }
 
-// children returns the descendants of parentKey from the key store (both
-// layouts; key.json alone per split record), ordered deterministically
-// (depth, then key). maxDepth bounds the walk: maxDepth >= 1 returns that
-// many levels; maxDepth <= 0 returns the full subtree. The queried key itself
-// is not included. A cycle guard prevents infinite loops on malformed parent
-// edges.
+// children returns the descendants of parentKey from sessions.db (merging
+// unimported legacy identities once per traversal while import is incomplete),
+// ordered deterministically (depth, then key). maxDepth bounds the walk:
+// maxDepth >= 1 returns that many levels; maxDepth <= 0 returns the full
+// subtree. The queried key itself is not included. A cycle guard prevents
+// infinite loops on malformed parent edges.
 //
-// The walk follows the lineage index (session_lineage.go) and reads only the
-// visited subtree's records, takes no s.mu, and stats each distinct child
-// root once. parentKey's own record is read first, so an unknown or
-// unreadable key answers empty without building the index. A child whose
-// record no longer names the edge's parent is skipped and its edge repaired
-// for the next call.
+// parentKey's own record is checked first, so an unknown key answers empty
+// without scanning legacy directories. Only parentKey is touched (outside
+// withSessionDB), and each distinct child root is statted once.
 func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := s.readRecord(d, parentKey, partKey); !ok {
+	if !sessionKeyFilenamePattern.MatchString(parentKey) {
 		return []sessionChild{}, nil
 	}
-	lineage := s.lineage(d)
-	if err := lineage.validate(s); err != nil {
+
+	var parentFound bool
+	children := []sessionChild{}
+	err = s.withSessionDB(d, func(db *sessionDB) error {
+		if db == nil || db.db == nil {
+			return errSessionDBClosed
+		}
+		if _, err := db.readParts(parentKey, partKey, nil); err != nil {
+			if err == errSessionNotFound {
+				return nil
+			}
+			return err
+		}
+		parentFound = true
+
+		legacyMap, err := db.legacyChildren()
+		if err != nil {
+			return err
+		}
+
+		type queued struct {
+			key   string
+			depth int
+		}
+		queue := []queued{{key: parentKey, depth: 0}}
+		visited := map[string]bool{parentKey: true}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if maxDepth >= 1 && current.depth == maxDepth {
+				continue
+			}
+			dbKids, err := db.childrenOf(current.key)
+			if err != nil {
+				return err
+			}
+			candidates := dbKids
+			if legacyKids := legacyMap[current.key]; len(legacyKids) > 0 {
+				candidates = make([]string, 0, len(dbKids)+len(legacyKids))
+				candidates = append(candidates, dbKids...)
+				for _, k := range legacyKids {
+					if !slices.Contains(dbKids, k) {
+						candidates = append(candidates, k)
+					}
+				}
+			}
+			for _, childKey := range candidates {
+				if visited[childKey] {
+					continue
+				}
+				record, err := db.readParts(childKey, partKey, nil)
+				if err != nil {
+					if err == errSessionNotFound {
+						continue
+					}
+					return err
+				}
+				if record.Parent != current.key {
+					continue
+				}
+				visited[childKey] = true
+				// Omit the private executor subtree, including predecessors after
+				// a rebind. A malformed marker also stays hidden.
+				if toolRole(record.Scope) == roleLead {
+					if _, marked := s.lookupBoardSidecarDB(d, db, childKey, true); marked {
+						continue
+					}
+				}
+				childDepth := current.depth + 1
+				children = append(children, sessionChild{
+					key:    childKey,
+					root:   record.Root,
+					scope:  toolRole(record.Scope),
+					parent: record.Parent,
+					depth:  childDepth,
+					note:   record.Note,
+				})
+				queue = append(queue, queued{key: childKey, depth: childDepth})
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	// A different process can prune and re-claim a name without passing
-	// through this process's marker invalidation. Reuse the membership
-	// stamp already checked by validate, with no extra filesystem work.
-	lineage.mu.Lock()
-	stamp := lineage.stamp
-	lineage.mu.Unlock()
+	if !parentFound {
+		return []sessionChild{}, nil
+	}
+
 	// Touch only parentKey's own record: this is a read of parentKey's activity,
 	// not of every other session visited while walking its subtree.
 	s.touch(d, parentKey)
@@ -559,53 +630,8 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 		rootLive[root] = err == nil
 		return err == nil
 	}
-
-	type queued struct {
-		key   string
-		depth int
-	}
-	queue := []queued{{key: parentKey, depth: 0}}
-	visited := map[string]bool{parentKey: true}
-	children := []sessionChild{}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if maxDepth >= 1 && current.depth == maxDepth {
-			continue
-		}
-		for _, childKey := range lineage.childrenOf(current.key) {
-			if visited[childKey] {
-				continue
-			}
-			record, ok := s.readRecord(d, childKey, partKey)
-			if !ok {
-				continue
-			}
-			if record.Parent != current.key {
-				lineage.repairEdge(childKey, record.Parent, record.Scope, record.Root)
-				continue
-			}
-			visited[childKey] = true
-			// session.children returns both key and parent. Omit the private
-			// executor subtree, including predecessors after a rebind.
-			if toolRole(record.Scope) == roleLead {
-				if _, marked := s.lookupBoardSidecar(d, childKey, &stamp); marked {
-					continue
-				}
-			}
-			childDepth := current.depth + 1
-			child := sessionChild{
-				key:    childKey,
-				root:   record.Root,
-				scope:  toolRole(record.Scope),
-				parent: record.Parent,
-				depth:  childDepth,
-				live:   live(record.Root),
-				note:   record.Note,
-			}
-			children = append(children, child)
-			queue = append(queue, queued{key: childKey, depth: childDepth})
-		}
+	for i := range children {
+		children[i].live = live(children[i].root)
 	}
 
 	sort.Slice(children, func(i, j int) bool {
@@ -618,10 +644,9 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 }
 
 // setReviewTrackNudgeShown marks the review-track config nudge as already
-// fired for targetKey's own session record, via the same atomic
-// read-modify-write primitive (mutateRecord) on key.json. Called by the
-// workflow_manual wiring sites (review_track_alarm.go) immediately after a
-// non-empty nudge is injected, so a later same-session call does not repeat
+// fired for targetKey's own session record via mutateRecord on partKey. Called
+// by the workflow_manual wiring sites (review_track_alarm.go) immediately after
+// a non-empty nudge is injected, so a later same-session call does not repeat
 // it.
 func (s *sessionStore) setReviewTrackNudgeShown(targetKey string) error {
 	return s.mutateRecord(targetKey, partKey, func(r *sessionRecord) error {
@@ -639,14 +664,12 @@ func (s *sessionStore) setReviewTrackNudgeShown(targetKey string) error {
 // holds the item.
 //
 // Only sessionKey's own record is touched: ancestors are read without
-// refreshing their mtime, because touching every ancestor on each child read
-// would keep an idle lead record looking live to the pruner. The walk stops at
-// the first unreadable link (pruned, malformed, or path-unsafe parent) and at a
+// refreshing their last_touched_at, because touching every ancestor on each
+// child read would keep an idle lead record looking live to retention. The walk
+// stops at the first unreadable link (missing or malformed parent) and at a
 // revisited key, so a corrupt parent cycle terminates.
 //
-// s.mu is held for the duration of the read to match the mutex discipline of
-// setOverride, preventing a data race when another goroutine is concurrently
-// writing to the same session record.
+// s.mu is held for the duration of the read.
 func (s *sessionStore) getOverride(sessionKey, itemKey string) (string, bool) {
 	d, err := s.dirs()
 	if err != nil {
@@ -788,9 +811,8 @@ func (s *sessionStore) listOverrideKeys(sessionKey string) []string {
 }
 
 // setOverride writes an Overrides entry for the given item key/value into the
-// session record identified by sessionKey via atomic read-modify-write of
-// key.json. Returns an error if the session key is not found or the write
-// fails.
+// session record identified by sessionKey via mutateRecord on partKey. Returns
+// an error if the session key is not found or the write fails.
 func (s *sessionStore) setOverride(sessionKey, itemKey, value string) error {
 	return s.mutateRecord(sessionKey, partKey, func(r *sessionRecord) error {
 		if r.Overrides == nil {
@@ -802,10 +824,9 @@ func (s *sessionStore) setOverride(sessionKey, itemKey, value string) error {
 }
 
 // deleteOverride removes an Overrides entry for the given item key from the
-// session record identified by sessionKey via atomic read-modify-write of
-// key.json. Returns an error if the session key is not found. Removing an
-// absent item key (or a session with no Overrides map) is a no-op, not an
-// error, and writes nothing.
+// session record identified by sessionKey via mutateRecord on partKey. Returns
+// an error if the session key is not found. Removing an absent item key (or a
+// session with no Overrides map) is a no-op, not an error, and writes nothing.
 func (s *sessionStore) deleteOverride(sessionKey, itemKey string) error {
 	return s.mutateRecord(sessionKey, partKey, func(r *sessionRecord) error {
 		if _, present := r.Overrides[itemKey]; !present {

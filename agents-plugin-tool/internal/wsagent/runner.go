@@ -606,6 +606,7 @@ type Runner struct {
 	nativeDiscardStartup []Record      // mu; protects not-yet-loaded startup references
 	closedIndex          map[string]closedSummary
 	closedRev            uint64
+	childGCRev           uint64 // mu; liveness and spawn reservations complement edge-only descendantRev
 	closedCold           list.List
 	closedLRU            map[string]*list.Element
 	closedBasePrune      map[string]bool
@@ -681,6 +682,19 @@ type Runner struct {
 	parkStop        map[string]func()
 	unparking       map[string]chan struct{}
 	expiring        map[string]chan struct{}
+	// historicalExpiry schedules only historical workers that satisfy the
+	// summary eligibility rules (runner_core_expiry.go). Entries live in a
+	// deadline-ready heap or a bounded retry heap under mu, independent of the
+	// bounded retained closed-record bodies, so blocked overdue ancestors are
+	// deferred without hydrating them or scanning closedIndex.
+	historicalExpiry      map[string]*historicalExpiryEntry
+	historicalExpiryReady historicalExpiryReadyHeap
+	historicalExpiryRetry historicalExpiryRetryHeap
+	// historicalWatchRetry holds historical associations whose one-shot mail
+	// watcher fired while its cold body was not yet readable (or another
+	// transition owned the id). The heartbeat sweep re-arms them with a
+	// bounded, generation-checked attempt budget. All under mu.
+	historicalWatchRetry map[string]historicalWatchRetryEntry
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}

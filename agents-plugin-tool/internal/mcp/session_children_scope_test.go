@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -408,38 +407,42 @@ func TestGetOverrideWalksParentChain(t *testing.T) {
 }
 
 // TestGetOverrideParentWalkDoesNotTouchAncestors guards session liveness: a
-// child read refreshes only the child's own record, never an ancestor's.
+// child read refreshes only the child's own last_touched_at in sessions.db,
+// never an ancestor's.
 func TestGetOverrideParentWalkDoesNotTouchAncestors(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	store := newSessionStore()
+	store.now = func() time.Time { return now }
 	writeSessionRecordForTest(t, store, "idle-lead-00", "/work", roleLead, "")
 	writeSessionRecordForTest(t, store, "busy-child-00", "/work", roleLead, "idle-lead-00")
 	if err := store.setOverride("idle-lead-00", "review_phase", "full"); err != nil {
 		t.Fatalf("setOverride: %v", err)
 	}
-	old := time.Now().Add(-2 * touchGuardWindow).Truncate(time.Second)
+	old := now.Add(-2 * touchGuardWindow)
 	for _, key := range []string{"idle-lead-00", "busy-child-00"} {
-		if err := os.Chtimes(splitKeyPath(t, store, key), old, old); err != nil {
-			t.Fatalf("chtimes %s: %v", key, err)
-		}
+		sessionTestSetTouched(t, store, key, old)
 	}
 	if v, ok := store.getOverride("busy-child-00", "review_phase"); !ok || v != "full" {
 		t.Fatalf("getOverride(child) = (%q, %v), want inherited", v, ok)
 	}
-	_ = store.listOverrideKeys("busy-child-00")
-	parentInfo, err := os.Stat(splitKeyPath(t, store, "idle-lead-00"))
-	if err != nil {
-		t.Fatalf("stat parent: %v", err)
+	// Causal barrier: verify the child's touch committed before checking ancestor.
+	if got := sessionTestTouched(t, store, "busy-child-00"); !got.Equal(now) {
+		t.Fatalf("child last_touched_at = %v after getOverride, want %v", got, now)
 	}
-	if !parentInfo.ModTime().Equal(old) {
-		t.Fatalf("ancestor mtime moved to %v, want untouched %v", parentInfo.ModTime(), old)
+	if got := sessionTestTouched(t, store, "idle-lead-00"); !got.Equal(old) {
+		t.Fatalf("ancestor last_touched_at moved to %v after getOverride, want untouched %v", got, old)
 	}
-	childInfo, err := os.Stat(splitKeyPath(t, store, "busy-child-00"))
-	if err != nil {
-		t.Fatalf("stat child: %v", err)
+
+	now = now.Add(touchGuardWindow + time.Minute)
+	if keys := store.listOverrideKeys("busy-child-00"); len(keys) != 1 || keys[0] != "review_phase" {
+		t.Fatalf("listOverrideKeys(child) = %v, want [review_phase]", keys)
 	}
-	if childInfo.ModTime().Equal(old) {
-		t.Fatalf("child record was not touched by its own read")
+	if got := sessionTestTouched(t, store, "busy-child-00"); !got.Equal(now) {
+		t.Fatalf("child last_touched_at = %v after listOverrideKeys, want %v", got, now)
+	}
+	if got := sessionTestTouched(t, store, "idle-lead-00"); !got.Equal(old) {
+		t.Fatalf("ancestor last_touched_at moved to %v after listOverrideKeys, want untouched %v", got, old)
 	}
 }
 

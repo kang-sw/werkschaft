@@ -53,7 +53,18 @@ type tool struct {
 
 // GenerateDir reads sorted .d.ts files and returns formatted Go source for package
 // mcp. Each generated function constructs isolated maps/slices on every call.
-func GenerateDir(dir string) (out []byte, err error) {
+func GenerateDir(dir string) ([]byte, error) {
+	return generateDir(dir, false)
+}
+
+// CheckReturnJSONTags checks the JSON fields selected by @returnsGo bindings
+// in dir. Ordinary generation still supports Go's implicit field names.
+func CheckReturnJSONTags(dir string) error {
+	_, err := generateDir(dir, true)
+	return err
+}
+
+func generateDir(dir string, checkTagsOnly bool) (out []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("toolgen: %v", r)
@@ -93,6 +104,7 @@ func GenerateDir(dir string) (out []byte, err error) {
 			if e != nil {
 				return nil, fmt.Errorf("%s: %w", t.origin, e)
 			}
+			shapes.requireJSONTags = checkTagsOnly
 		}
 		var shallow string
 		t.returnShape, shallow, e = shapes.extractShapes(t.returnsGo, t.catalogReturnAuto)
@@ -102,6 +114,10 @@ func GenerateDir(dir string) (out []byte, err error) {
 		if t.catalogReturnAuto {
 			t.catalogReturn = shallow
 		}
+	}
+
+	if checkTagsOnly {
+		return nil, nil
 	}
 
 	seen := map[string]bool{}

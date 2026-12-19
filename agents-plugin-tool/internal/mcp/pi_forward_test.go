@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type fakeTokenCall struct {
@@ -107,19 +108,18 @@ func (b *routeBackend) Start(_ context.Context, spec wsagent.StartSpec) (wsagent
 // waitStart waits for the i-th process start.
 func (b *routeBackend) waitStart(t *testing.T, i int) (wsagent.StartSpec, *routeProc) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	var spec wsagent.StartSpec
+	var p *routeProc
+	wstestutil.Wait(t, fmt.Sprintf("process %d start", i), func() (bool, string) {
 		b.mu.Lock()
+		defer b.mu.Unlock()
 		if len(b.starts) > i {
-			spec, p := b.starts[i], b.procs[i]
-			b.mu.Unlock()
-			return spec, p
+			spec, p = b.starts[i], b.procs[i]
+			return true, ""
 		}
-		b.mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("process %d did not start", i)
-	return wsagent.StartSpec{}, nil
+		return false, fmt.Sprintf("started=%d", len(b.starts))
+	})
+	return spec, p
 }
 
 type routeProc struct {
@@ -146,13 +146,16 @@ func (p *routeProc) reply(text string) {
 
 func (p *routeProc) nextSent(t *testing.T) string {
 	t.Helper()
-	select {
-	case s := <-p.sent:
-		return s
-	case <-time.After(5 * time.Second):
-		t.Fatalf("no turn was sent")
-		return ""
-	}
+	var s string
+	wstestutil.Wait(t, "turn sent to route process", func() (bool, string) {
+		select {
+		case s = <-p.sent:
+			return true, ""
+		default:
+			return false, "no turn sent yet"
+		}
+	})
+	return s
 }
 
 type routeKeys struct {

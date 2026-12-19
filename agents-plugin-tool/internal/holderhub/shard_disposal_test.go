@@ -133,7 +133,7 @@ func TestShardDisposalHubRealPiEvidence(t *testing.T) {
 			t.Cleanup(func() { native.finish(); native.input.Close(); native.stdin.Close() })
 			var ids, raw []string
 			for i := 0; i < 2; i++ {
-				id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
+				id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -200,7 +200,7 @@ func TestShardDisposalHubRealPiEvidence(t *testing.T) {
 				if !errors.Is(stopErr, wsholder.ErrShardCloseExpired) {
 					t.Fatalf("stop=%v", stopErr)
 				}
-				h.DrainShards(key.Harness, key.Slot, 0)
+				h.drainStandaloneShards(key.Harness, key.Slot, 0)
 				if _, err := client.Reserve(ctx); err == nil {
 					t.Fatal("expiry released or reused uncertain capacity")
 				}
@@ -248,7 +248,7 @@ func TestShardDisposalHubRealPiEvidence(t *testing.T) {
 				// for retry; neither may turn into success after late disposal.
 				err := client.StopShardSession(ctx, raw[0], epoch)
 				var protocol *core.Error
-				if !errors.As(err, &protocol) || (protocol.Code != "shard_close_expired" && protocol.Code != "not_found") {
+				if !errors.As(err, &protocol) || (protocol.Code != "shard_close_expired" && protocol.Code != "not_found" && protocol.Code != "unsupported_operation") {
 					t.Fatalf("late stop=%v", err)
 				}
 				if _, err = client.Reserve(ctx); err == nil {
@@ -260,6 +260,123 @@ func TestShardDisposalHubRealPiEvidence(t *testing.T) {
 			}
 			native.output(t, raw[1], "exit", "")
 			wstestutil.Wait(t, "sibling completes", func() (bool, string) { _, ok := sink.hasExit(ids[1]); return ok, "awaiting sibling exit" })
+		})
+	}
+}
+
+func TestShardDisposalRejectsUnownedCoreWithoutRetiringTenant(t *testing.T) {
+	f := newCoreShardFixture(t)
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := f.h.StopShardSession(mapped(f.c.Endpoint().ID + ":1")); err == nil {
+		t.Fatal("accepted a native Core child")
+	}
+	check := func(state string, stops int) {
+		t.Helper()
+		err := f.h.StopShardSession(id)
+		if err == nil || f.wire.count("stop") != stops {
+			t.Fatalf("scoped stop on %s Core tenant: %v, wire stops=%d", state, err, f.wire.count("stop"))
+		}
+		if stops != 0 {
+			var protocol *core.Error
+			if !errors.As(err, &protocol) || protocol.Code != "unsupported_operation" {
+				t.Fatalf("unexpected missing-stopper result: %v", err)
+			}
+		}
+		st, err := f.c.Status(ctx, entryOf(f.h, id).raw)
+		if err != nil || st.State != state {
+			t.Fatalf("Core tenant changed: %+v %v, want %s", st, err, state)
+		}
+	}
+	check("reserved", 0)
+	if err := f.h.finalGenerationInventory(ctx, f.g, f.g.clients[harnessRole]); !errors.Is(err, errInventoryReserved) {
+		t.Fatalf("reservation no longer pins Core: %v", err)
+	}
+	proc := coreShardSpawn(t, f, f.h, id)
+	defer proc.finish()
+	check("running", 1)
+}
+
+func TestShardDisposalCorePiEvidence(t *testing.T) {
+	for _, expire := range []bool{false, true} {
+		t.Run(fmt.Sprintf("expire=%v", expire), func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			native := &disposalNative{process: newProcess()}
+			native.stdin, native.input = net.Pipe()
+			if err := native.input.SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
+				t.Fatal(err)
+			}
+			native.frames = json.NewDecoder(native.input)
+			clock := &disposalClock{}
+			host := pishard.New(core.StartFunc(func(context.Context, core.SpawnSpec) (core.Process, error) { return native, nil }), root, io.Discard).(*pishard.Host)
+			host.CloseAfterFunc = clock.after
+			f := newCoreShardFixture(t, func(o *core.Options) {
+				o.ShardAdapters = func(name, _ string, _ io.Writer) (core.ShardStarter, error) {
+					if name != core.ShardAdapterFramed {
+						return nil, fmt.Errorf("unexpected adapter: %s", name)
+					}
+					return host, nil
+				}
+			})
+			t.Cleanup(func() { native.finish(); native.input.Close(); native.stdin.Close() })
+			h := f.h.CoreShardHost()
+			sink := newShardRecorderSink()
+			h.AddSink(sink)
+			key := wsholder.ShardKey{Harness: "pi-rpc", Slot: "offline", Profile: "default", CredGen: 1}
+			var ids, raw [2]string
+			for i := range ids {
+				id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids[i], raw[i] = id, entryOf(f.h, id).raw
+				if _, err := h.Spawn(id, wsholder.SpawnSpec{Cwd: root, Argv: []string{"offline-sdk"}, Env: map[string]string{"PI_CODING_AGENT_DIR": filepath.Join(root, "slot")}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.Input(id, []byte("open\n"), false); err != nil {
+					t.Fatal(err)
+				}
+				native.expect(t, raw[i], "open")
+			}
+			if inv := coreShardInventory(t, f.c); len(inv.Tenants) != 1 || len(inv.Tenants[0].Children) != 2 {
+				t.Fatalf("expected one shared tenant: %+v", inv)
+			}
+			done := make(chan struct{})
+			var stopErr error
+			go func() { stopErr = h.StopShardSession(ids[0]); close(done) }()
+			native.expect(t, raw[0], "close")
+			if expire {
+				clock.advance(time.Second)
+			} else {
+				native.output(t, raw[0], "exit", "")
+			}
+			wstestutil.WaitSignal(t, "scoped Core disposal", done)
+			if expire {
+				if !errors.Is(stopErr, wsholder.ErrShardCloseExpired) {
+					t.Fatalf("missing close expiry: %v", stopErr)
+				}
+				h.DrainShards(key.Harness, key.Slot, 0)
+				if _, ok := sink.hasExit(ids[0]); ok {
+					t.Fatal("expiry fabricated an exit")
+				}
+				native.output(t, raw[0], "exit", "")
+			} else if _, ok := sink.hasExit(ids[0]); !ok || stopErr != nil {
+				t.Fatalf("disposal lacks exit proof: %v", stopErr)
+			}
+			if err := h.Input(ids[1], []byte("healthy\n"), false); err != nil {
+				t.Fatal(err)
+			}
+			native.expect(t, raw[1], "stdin")
+			native.output(t, raw[1], "stdout", "healthy")
+			sink.waitOutput(t, f.h, ids[1], "healthy")
+			if native.kills.Load() != 0 || f.wire.count("stop") != 1 || coreShardInventory(t, f.c).State != "accepting" {
+				t.Fatal("scoped disposal disturbed the shared host or repeated stop")
+			}
+			native.output(t, raw[1], "exit", "")
+			wstestutil.Wait(t, "both exits delivered", func() (bool, string) {
+				return coreShardExitCount(sink, ids[0]) == 1 && coreShardExitCount(sink, ids[1]) == 1, "awaiting both exits"
+			})
 		})
 	}
 }

@@ -20,6 +20,11 @@ type ClientOptions struct {
 	OnEvent func(Event)
 }
 
+type clientReply struct {
+	reply
+	raw json.RawMessage
+}
+
 // Client is the frozen v1 adapter. Calls may run concurrently. Without OnEvent
 // (or SetEventHandler), events never invoke a callback on the reply reader and
 // overflowing the bounded 32-frame Events queue closes the connection and
@@ -30,7 +35,7 @@ type Client struct {
 	endpoint    Endpoint
 	conn        net.Conn
 	mu          sync.Mutex
-	pending     map[uint64]chan reply
+	pending     map[uint64]chan clientReply
 	next        uint64
 	err         error
 	write       chan struct{}
@@ -107,7 +112,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, ctx.Err()
 	}
 	conn.SetDeadline(time.Time{})
-	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), onEvent: o.OnEvent, done: make(chan struct{}), readerDone: make(chan struct{})}
+	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan clientReply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), onEvent: o.OnEvent, done: make(chan struct{}), readerDone: make(chan struct{})}
 	ok = true
 	go c.read(r)
 	return c, nil
@@ -182,7 +187,7 @@ func (c *Client) read(r *bufio.Reader) {
 			delete(c.pending, rep.RequestID)
 			c.mu.Unlock()
 			if ch != nil {
-				ch <- rep
+				ch <- clientReply{reply: rep, raw: raw}
 			}
 			continue
 		}
@@ -236,7 +241,7 @@ func (c *Client) callWithOrder(ctx context.Context, req request, result any, mut
 	}
 	c.next++
 	req.RequestID = c.next
-	ch := make(chan reply, 1)
+	ch := make(chan clientReply, 1)
 	c.pending[req.RequestID] = ch
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, req.RequestID); c.mu.Unlock() }()
@@ -258,6 +263,9 @@ func (c *Client) callWithOrder(ctx context.Context, req request, result any, mut
 	}
 	select {
 	case rep := <-ch:
+		if isShardControl(req.Op) {
+			return c.shardReply(req, rep, result, mutation)
+		}
 		if !rep.OK {
 			if rep.Error == nil {
 				return 0, refusal("malformed", "missing reply error")
@@ -280,6 +288,9 @@ func (c *Client) callWithOrder(ctx context.Context, req request, result any, mut
 		// already-buffered reply over the connection's close notification.
 		select {
 		case rep := <-ch:
+			if isShardControl(req.Op) {
+				return c.shardReply(req, rep, result, mutation)
+			}
 			if rep.OK {
 				if result != nil {
 					if err := json.Unmarshal(rep.Result, result); err != nil {
@@ -406,8 +417,13 @@ const FeatureShardSessionStop = "shard_session_stop"
 // peers receive no request: ignoring the optional field could otherwise turn
 // legacy stop acceptance into false disposal evidence.
 func (c *Client) StopShardSession(ctx context.Context, id string, epoch uint64) error {
-	if !holderKind(c.endpoint.Kind).isShard() || !c.Supports(FeatureShardSessionStop) {
+	kind := holderKind(c.endpoint.Kind)
+	tenant := kind == holderCore && c.Supports(FeatureMultiTenantShards)
+	if !c.Supports(FeatureShardSessionStop) || (!kind.isShard() && !tenant) {
 		return refusal("unsupported_feature", "holder does not support "+FeatureShardSessionStop)
+	}
+	if tenant && (!validShardChildID(id) || parseQualifiedShardChild(c.endpoint.ID, id)) {
+		return refusal("unsupported_operation", "expected a qualified virtual shard child")
 	}
 	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch, ShardSession: true}, nil, true)
 }

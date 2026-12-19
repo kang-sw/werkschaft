@@ -144,6 +144,8 @@ type remoteWorkerProcess struct {
 	stderr         bytes.Buffer
 	ctx            context.Context
 	stdout, errors <-chan []byte
+	stdoutJoined   chan struct{}
+	stderrJoined   chan struct{}
 	lines          <-chan string
 }
 
@@ -162,6 +164,8 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 		mode += "-timeout"
 	}
 	p := &remoteWorkerProcess{cmd: exec.Command(self, mode, "--nonce", nonce.String(), "--lock-root", root, "--profile-file", profile), done: make(chan struct{})}
+	ctx, cancel := wstestutil.WaitContext(t)
+	p.ctx = ctx
 	// Own the pipes rather than StdoutPipe: Cmd.Wait must not close the reader
 	// before Conn consumes the final exit frame.
 	outR, outW, err := os.Pipe()
@@ -170,52 +174,50 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 	}
 	inR, inW, err := os.Pipe()
 	if err != nil {
+		_ = outR.Close()
+		_ = outW.Close()
 		t.Fatal(err)
 	}
 	p.stdin = &remoteDropWriter{WriteCloser: inW}
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr = inR, outW, &p.stderr
 	p.cmd.Env = lockTestEnv(t, os.Environ())
 	if err = p.cmd.Start(); err != nil {
+		_ = inR.Close()
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = outW.Close()
 		t.Fatal(err)
 	}
 	_ = inR.Close()
 	_ = outW.Close()
-	ctx, cancel := wstestutil.WaitContext(t)
-	p.ctx = ctx
+	// Single waiter registered immediately on successful Start, before the
+	// fallible Conn.Start. Wait cannot truncate final frames: Stdout is our
+	// own *os.File, so Wait never closes outR and Conn still consumes any
+	// buffered frames until EOF.
+	go func() { p.err = p.cmd.Wait(); close(p.done) }()
 	budget := 60 * time.Second
 	if timeout {
 		budget = 2 * time.Second
 	}
-	p.c = wslockremote.NewConn(outR, p.stdin, nonce, wslockremote.ConnOptions{Keepalive: budget})
-	if err = p.c.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	lines := make(chan string, 64)
-	p.lines = lines
-	capture := func(id uint32) <-chan []byte {
-		result := make(chan []byte, 1)
-		go func() {
-			var body []byte
-			reader := bufio.NewReader(p.c.Channel(id))
-			for {
-				line, err := reader.ReadString('\n')
-				body = append(body, line...)
-				if id == wslockremote.ChanStdout && line != "" {
-					lines <- line
-				}
-				if err != nil {
-					break
-				}
-			}
-			result <- body
-		}()
-		return result
-	}
-	p.stdout, p.errors = capture(wslockremote.ChanStdout), capture(wslockremote.ChanStderr)
-	go func() { p.err = p.cmd.Wait(); close(p.done) }()
+	linesDone := make(chan struct{})
 	t.Cleanup(func() {
 		cancel()
-		_ = p.c.Close()
+		// Unblock a capture goroutine blocked sending to a full lines
+		// channel before joining it.
+		close(linesDone)
+		if p.c != nil {
+			_ = p.c.Close()
+		}
+		_ = outR.Close()
+		_ = p.stdin.Close()
+		// Join captures on their joined signals, not the result channels:
+		// a test may already have received the single capture result.
+		if p.stdoutJoined != nil {
+			wstestutil.WaitSignal(t, "remote stdout capture joined", p.stdoutJoined)
+		}
+		if p.stderrJoined != nil {
+			wstestutil.WaitSignal(t, "remote stderr capture joined", p.stderrJoined)
+		}
 		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		select {
@@ -226,6 +228,40 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 			t.Error("worker did not stop")
 		}
 	})
+	p.c = wslockremote.NewConn(outR, p.stdin, nonce, wslockremote.ConnOptions{Keepalive: budget})
+	if err = p.c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 64)
+	p.lines = lines
+	capture := func(id uint32) (<-chan []byte, chan struct{}) {
+		result := make(chan []byte, 1)
+		joined := make(chan struct{})
+		go func() {
+			defer close(joined)
+			var body []byte
+			reader := bufio.NewReader(p.c.Channel(id))
+		loop:
+			for {
+				line, err := reader.ReadString('\n')
+				body = append(body, line...)
+				if id == wslockremote.ChanStdout && line != "" {
+					select {
+					case lines <- line:
+					case <-linesDone:
+						break loop
+					}
+				}
+				if err != nil {
+					break
+				}
+			}
+			result <- body
+		}()
+		return result, joined
+	}
+	p.stdout, p.stdoutJoined = capture(wslockremote.ChanStdout)
+	p.errors, p.stderrJoined = capture(wslockremote.ChanStderr)
 	hello := p.control(t, wslockremote.ControlHello)
 	if hello.Version != 1 || hello.Release != version || hello.OS == "" || hello.Arch == "" || !slices.Contains(hello.Features, "wave2a_options") {
 		t.Fatalf("hello=%+v", hello)

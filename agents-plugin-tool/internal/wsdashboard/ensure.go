@@ -171,6 +171,11 @@ func replaceIntent(info HealthInfo, opts EnsureOptions) StartIntent {
 // When a concurrently started older daemon wins the lock, Ensure replaces it
 // once more; it starts at most maxSpawns daemons.
 func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
+	return ensureWithHooks(ctx, opts, defaultHolderCutoverStartHooks())
+}
+
+func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutoverStartHooks) (Outcome, error) {
+	hooks = hooks.normalize()
 	if opts.Spawn == nil {
 		return OutcomeUnavailable, errors.New("dashboard: no spawner")
 	}
@@ -226,8 +231,16 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 				return OutcomeStarted, nil
 			case err == nil:
 				intent = replaceIntent(info, opts)
-				if _, _, err := checkMinorFloorForIntent(opts.Dir, opts.Version, intent, opts.BelowFloor); err != nil {
+				floor, hasFloor, err := checkMinorFloorForIntent(opts.Dir, opts.Version, intent, opts.BelowFloor)
+				if err != nil {
 					return OutcomeUnavailable, err
+				}
+				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) {
+					if err := hooks.preflight(ctx, opts.Dir); err != nil {
+						guided := holderCutoverPreliminaryError(err)
+						fmt.Fprintf(logw, "dashboard: %v\n", guided)
+						return OutcomeUnavailable, guided
+					}
 				}
 				if opts.SpawnBeforeShutdown {
 					if err := replaceWithPreparedSuccessor(ctx, client, opts, previous, info, intent, logw); err != nil {
@@ -237,7 +250,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 						return OutcomeUnavailable, err
 					}
 					if !waitForSuccessor(ctx, client, opts, previous.Token, true, logw, true) {
-						return OutcomeUnavailable, nil
+						return ensureWaitUnavailable(opts, hooks, logw)
 					}
 					return OutcomeReplaced, nil
 				}
@@ -275,12 +288,20 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 			return OutcomeUnavailable, fmt.Errorf("dashboard: start daemon: %w", err)
 		}
 		if !waitForSuccessor(ctx, client, opts, previous.Token, false, logw, drainToken != "") {
-			return OutcomeUnavailable, nil
+			return ensureWaitUnavailable(opts, hooks, logw)
 		}
 		if opts.DesktopStart {
 			return OutcomeStarted, nil
 		}
 	}
+}
+
+func ensureWaitUnavailable(opts EnsureOptions, hooks holderCutoverStartHooks, logw io.Writer) (Outcome, error) {
+	if err := hooks.ensurePrecommitWaitGuidance(opts.Dir, opts.Version); err != nil {
+		fmt.Fprintf(logw, "dashboard: %v\n", err)
+		return OutcomeUnavailable, err
+	}
+	return OutcomeUnavailable, nil
 }
 
 func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts EnsureOptions, previous Endpoint, previousHealth HealthInfo, intent StartIntent, logw io.Writer) error {

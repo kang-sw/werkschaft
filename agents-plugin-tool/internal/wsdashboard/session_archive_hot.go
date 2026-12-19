@@ -628,6 +628,17 @@ func archiveHotRow(f archiveFacts, now time.Time) (wsmeta.CatalogRow, bool) {
 			row.ExpiryBasisAt = at.UnixMilli()
 		}
 	}
+	// Prune retains the maximum verified clock before forgetting the runner.
+	// Keep that proof while its closed child is still in the hot index, but
+	// let a real reopening or a non-expiring classification clear it.
+	if prev.Location == wsmeta.ArchiveHot && row.Location == wsmeta.ArchiveHot && prev.ExpiryClass == "closed_subagent" && prev.ExpiryBasisAt > 0 {
+		if row.ExpiryClass == "closed_subagent" {
+			row.ExpiryBasisAt = max(row.ExpiryBasisAt, prev.ExpiryBasisAt)
+		} else if !f.Runtime.Known && f.Session.Agent && !f.Session.Live && !f.Session.Registration.Live(now) &&
+			!f.Uncertain && !f.Support && f.Runtime.CompanionRole == "" && !retainsPiHistory(f.Session.Harness) {
+			row.ExpiryClass, row.ExpiryBasisAt = prev.ExpiryClass, prev.ExpiryBasisAt
+		}
+	}
 	changed := prev.ReplyID == "" || row.Tier != prev.Tier || row.ArchiveActivity != prev.ArchiveActivity || row.BucketDate != prev.BucketDate ||
 		row.DateSource != prev.DateSource || row.ExpiryClass != prev.ExpiryClass || row.ExpiryBasisAt != prev.ExpiryBasisAt
 	return row, changed

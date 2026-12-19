@@ -98,7 +98,9 @@ func (s *Store) CatalogPutHot(ctx context.Context, rows []CatalogRow, dues []Hot
 			}
 			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO session_archive_catalog(reply_id, location, bucket_date, archive_activity, date_source, expiry_class, expiry_basis_at, tier, promoted_at, updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(reply_id) DO UPDATE SET bucket_date=excluded.bucket_date, archive_activity=excluded.archive_activity,
- date_source=excluded.date_source, expiry_class=excluded.expiry_class, expiry_basis_at=excluded.expiry_basis_at, tier=excluded.tier, updated_at=excluded.updated_at
+ date_source=excluded.date_source, expiry_class=excluded.expiry_class, expiry_basis_at=CASE WHEN session_archive_catalog.location='hot' AND excluded.location='hot'
+ AND session_archive_catalog.expiry_class='closed_subagent' AND excluded.expiry_class='closed_subagent'
+ THEN MAX(session_archive_catalog.expiry_basis_at, excluded.expiry_basis_at) ELSE excluded.expiry_basis_at END, tier=excluded.tier, updated_at=excluded.updated_at
  WHERE session_archive_catalog.location IN ('hot','pending-hot') AND session_archive_catalog.promoted_at=excluded.promoted_at`,
 				r.ReplyID, loc, r.BucketDate, r.ArchiveActivity, r.DateSource, r.ExpiryClass, r.ExpiryBasisAt, r.Tier, r.PromotedAt, now); err != nil {
 				return err

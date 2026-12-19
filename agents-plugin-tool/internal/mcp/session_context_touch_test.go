@@ -1,17 +1,31 @@
 package mcp
 
 import (
-	"os"
+	"context"
+	"hash/fnv"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func sessionKeyShardMu(t *testing.T, d sessionDirs, key string) *sync.Mutex {
+	t.Helper()
+	root, err := canonicalSessionDirsRoot(d)
+	if err != nil {
+		t.Fatalf("canonicalSessionDirsRoot: %v", err)
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(root))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(key))
+	return &sessionKeyMu[h.Sum32()%sessionKeyLockShards]
+}
+
 // TestTouchConcurrentExpiredEntryStatsOnce pins that concurrent unlocked
-// callers hitting one expired entry run a single stat + Chtimes: the first
+// callers hitting one expired entry run a single SQLite touch: the first
 // claims the window under touchMu, the rest see it warm.
 func TestTouchConcurrentExpiredEntryStatsOnce(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
@@ -26,17 +40,20 @@ func TestTouchConcurrentExpiredEntryStatsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyPath := d.partPath(key, partKey)
 	old := now.Add(-3 * touchGuardWindow)
-	if err := os.Chtimes(keyPath, old, old); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestSetTouched(t, s, key, old)
+	sessionTestExec(t, s, key, `
+		CREATE TABLE test_touch_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, touched_at INTEGER);
+		CREATE TRIGGER test_touch_counter AFTER UPDATE OF last_touched_at ON sessions
+		BEGIN
+			INSERT INTO test_touch_events (touched_at) VALUES (NEW.last_touched_at);
+		END;`)
+
 	const callers = 16
 	var ready, done sync.WaitGroup
 	start := make(chan struct{})
 	ready.Add(callers)
 	done.Add(callers)
-	before := wsstate.FileIOCounters()
 	for range callers {
 		go func() {
 			defer done.Done()
@@ -48,15 +65,22 @@ func TestTouchConcurrentExpiredEntryStatsOnce(t *testing.T) {
 	ready.Wait()
 	close(start)
 	done.Wait()
-	after := wsstate.FileIOCounters()
-	if got := siteDelta(before, after, "mcp/session_layout.go:"); got != 1 {
-		t.Fatalf("%d concurrent touches of one expired entry ran %d stats, want 1", callers, got)
+
+	var updates int
+	if err := s.withSessionDB(d, func(db *sessionDB) error {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		return db.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM test_touch_events`).Scan(&updates)
+	}); err != nil {
+		t.Fatalf("count touch updates: %v", err)
 	}
-	if got := mtimeOf(t, keyPath); !got.Equal(now) {
-		t.Fatalf("activity mark mtime = %v, want %v", got, now)
+	if updates != 1 {
+		t.Fatalf("%d concurrent touches of one expired entry ran %d SQLite updates, want 1", callers, updates)
 	}
-	// A failed touch (no activity mark) must not leave a claim that
-	// suppresses the retry.
+	if got := sessionTestTouched(t, s, key); !got.Equal(now) {
+		t.Fatalf("last_touched_at = %v, want %v", got, now)
+	}
+	// A failed touch (missing row) must not leave a claim that suppresses retry.
 	s.clearLastTouched(key)
 	missing := "missing-key-00"
 	s.touch(d, missing)
@@ -64,7 +88,7 @@ func TestTouchConcurrentExpiredEntryStatsOnce(t *testing.T) {
 	_, claimed := s.lastTouched[missing]
 	s.touchMu.Unlock()
 	if claimed {
-		t.Fatal("a touch that found no activity mark left its claim behind")
+		t.Fatal("a touch that found no session row left its claim behind")
 	}
 }
 
@@ -75,37 +99,80 @@ func TestResolveSessionLookupSerializesReadAndTouch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dirs, err := s.sessions.dirs()
+	d, err := s.sessions.dirs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dirs.keyDir(key), "key.json")
-	old := time.Now().Add(-2 * touchGuardWindow)
+	now := time.Now().Truncate(time.Second)
+	old := now.Add(-2 * touchGuardWindow)
+	sessionTestSetTouched(t, s.sessions, key, old)
+
+	shardMu := sessionKeyShardMu(t, d, key)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
 	reads := 0
-	s.sessions.readFile = func(path string, newValue func() any) ([]byte, any, error) {
+	s.sessions.now = func() time.Time {
 		reads++
 		if reads == 1 {
-			if s.sessions.mu.TryLock() {
-				s.sessions.mu.Unlock()
-				t.Fatal("identity read was not serialized")
+			if shardMu.TryLock() {
+				shardMu.Unlock()
+				t.Fatal("identity read and touch did not hold per-key mutex")
 			}
-			// Backdate the activity mark at the serialized read boundary.
-			// The same operation must own the activity touch.
-			if err := os.Chtimes(path, old, old); err != nil {
-				t.Fatal(err)
-			}
+			close(entered)
+			<-release
+			return now
 		}
-		return readRecordFile(path, newValue)
+		return now.Add(time.Minute)
 	}
-	got, err := s.resolveSession(sessionAccess{mode: sessionAccessLookup, key: key})
-	if err != nil || !got.found || reads != 1 {
-		t.Fatalf("lookup = %+v, %v; reads %d, want 1", got, err, reads)
+
+	type lookupResult struct {
+		ctx sessionContext
+		err error
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
+	lookupDone := make(chan lookupResult, 1)
+	go func() {
+		ctx, err := s.resolveSession(sessionAccess{mode: sessionAccessLookup, key: key})
+		lookupDone <- lookupResult{ctx: ctx, err: err}
+	}()
+	wstestutil.WaitSignal(t, "lookup entered serialized touch", entered)
+
+	mutatedDone := make(chan error, 1)
+	go func() {
+		mutatedDone <- s.sessions.mutateRecord(key, partKey, func(r *sessionRecord) error {
+			r.Root = "/mutated"
+			return nil
+		})
+	}()
+
+	unblock()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	var got lookupResult
+	select {
+	case got = <-lookupDone:
+	case <-timer.C:
+		t.Fatal("timed out waiting for resolveSession")
 	}
-	if !info.ModTime().After(old) {
-		t.Fatalf("serialized read left activity mark at %v", info.ModTime())
+	var mutErr error
+	select {
+	case mutErr = <-mutatedDone:
+	case <-timer.C:
+		t.Fatal("timed out waiting for mutateRecord")
+	}
+	if mutErr != nil {
+		t.Fatalf("mutateRecord: %v", mutErr)
+	}
+	if got.err != nil || !got.ctx.found || got.ctx.root != root {
+		t.Fatalf("lookup = %+v, %v; want found root %q", got.ctx, got.err, root)
+	}
+	if row := sessionTestRow(t, s.sessions, key); row.root != "/mutated" {
+		t.Fatalf("post-lookup mutation root = %q, want /mutated", row.root)
+	}
+	if touched := sessionTestTouched(t, s.sessions, key); touched.Before(now) {
+		t.Fatalf("serialized read left last_touched_at at %v, want >= %v", touched, now)
 	}
 }

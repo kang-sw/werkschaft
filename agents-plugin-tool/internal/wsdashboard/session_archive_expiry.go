@@ -289,6 +289,22 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 	if !ValidReplyID(id) {
 		return false, nil
 	}
+	rows, err := a.meta.CatalogGet(ctx, []string{id})
+	if err != nil {
+		return false, err
+	}
+	if row, has := rows[id]; has {
+		groupIDs, leadID, isChild, classified := a.childMarkGroup(ctx, id, row)
+		if !classified {
+			// Ambiguous SQL/discovery evidence never falls back to the generic
+			// ExpireCommit path.
+			return false, nil
+		}
+		standaloneLead := standaloneRetiredLeadMarkGroup(row, id, leadID, groupIDs, isChild, classified)
+		if isChild || standaloneLead {
+			return a.retryChildExpiryMark(ctx, mark, row, leadID, groupIDs, a.now(), a.retention())
+		}
+	}
 	trash := a.expiringDir(id)
 	loc := wsmeta.ArchiveLocation(mark.Location)
 	a.mu.Lock()
@@ -576,15 +592,28 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 	var isChild bool
 	if row.Location == wsmeta.ArchiveArchived {
 		if !validArchiveBucket(row.BucketDate) {
-			return nil, "", nil
+			return nil, "", errors.New("archived expiry bucket invalid")
 		}
-		if !rt.Known {
-			if rec, hasRec, uncertain := a.lookupExpiryRecord(ctx, id); hasRec && !uncertain {
+		if rec, hasRec, uncertain := a.lookupExpiryRecord(ctx, id); uncertain {
+			return nil, "", errors.New("expiry group metadata unavailable")
+		} else if hasRec {
+			if rt.Known && rt.Parent != "" && rec.Parent != nil && rec.Parent.ReplyID != "" && rt.Parent != rec.Parent.ReplyID {
+				return nil, "", errors.New("expiry group parent conflict")
+			}
+			if !rt.Known {
 				rt.Known = true
 				rt.Lead = rec.Lead
 				rt.MiniOwnerReplyID = rec.MiniOwnerReplyID
 				if rec.Parent != nil {
 					rt.Parent = rec.Parent.ReplyID
+				}
+			} else {
+				rt.Lead = rt.Lead || rec.Lead
+				if rt.Parent == "" && rec.Parent != nil {
+					rt.Parent = rec.Parent.ReplyID
+				}
+				if rt.MiniOwnerReplyID == "" {
+					rt.MiniOwnerReplyID = rec.MiniOwnerReplyID
 				}
 			}
 		}
@@ -610,10 +639,10 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 			// A mini-assistant never expires independently of its owner.
 			if _, ok := a.idx.PeekSession(miniOwner); ok {
 				add(miniOwner)
-			} else if rows, err := a.meta.CatalogGet(ctx, []string{miniOwner}); err == nil {
-				if _, ok := rows[miniOwner]; ok {
-					add(miniOwner)
-				}
+			} else if rows, err := a.meta.CatalogGet(ctx, []string{miniOwner}); err != nil {
+				return nil, "", err
+			} else if _, ok := rows[miniOwner]; ok {
+				add(miniOwner)
 			}
 		}
 	}
@@ -650,6 +679,7 @@ type expiryMemberPlan struct {
 	src           string
 	trash         string
 	hosted        bool
+	runnerHandled bool
 	forgotAlready bool
 }
 
@@ -671,7 +701,37 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 		tried[cand.ReplyID] = true
 		return 0, false, nil
 	}
-	groupIDs, parentLink, err := a.discoverExpiryGroup(ctx, cand, row)
+	var rawSeed json.RawMessage
+	if recs, _, err := a.meta.SessionGCRecords(ctx, []string{cand.ReplyID}); err == nil {
+		rawSeed = recs[cand.ReplyID]
+	} else {
+		return 0, false, err
+	}
+	rtSeed := ArchiveRuntimeFacts{}
+	if a.rt != nil {
+		rtSeed = a.rt.ArchiveFacts([]string{cand.ReplyID})[cand.ReplyID]
+	}
+	childSeed := row.ExpiryClass == "closed_subagent"
+	if !childSeed && rtSeed.Known && rtSeed.Parent != "" && !rtSeed.Lead {
+		childSeed = true
+	}
+	if !childSeed && len(rawSeed) > 0 {
+		rec, _, ok := parseRawRecordClock(rawSeed)
+		if !ok {
+			tried[cand.ReplyID] = true
+			return 0, false, nil
+		}
+		if rec.Parent != nil && !rec.Lead {
+			childSeed = true
+		}
+	}
+	var groupIDs []string
+	var parentLink string
+	if childSeed {
+		groupIDs, parentLink, err = a.childExpiryGroup(ctx, cand.ReplyID, row, rawSeed, rtSeed)
+	} else {
+		groupIDs, parentLink, err = a.discoverExpiryGroup(ctx, cand, row)
+	}
 	if err != nil {
 		return 0, false, err
 	}
@@ -692,6 +752,44 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 	}
 	for _, id := range groupIDs {
 		tried[id] = true
+	}
+	groupRows, err := a.meta.CatalogGet(ctx, groupIDs)
+	if err != nil {
+		return 0, false, err
+	}
+	hasChildGroup := false
+	leadID := ""
+	for _, id := range groupIDs {
+		gr, ok := groupRows[id]
+		if !ok {
+			return 0, false, nil
+		}
+		if gr.ExpiryClass == "closed_subagent" {
+			hasChildGroup = true
+		}
+		if gr.ExpiryClass == "retired_lead" {
+			leadID = id
+		}
+	}
+	if hasChildGroup {
+		deleted, deferred, err := a.expireChildGroup(ctx, groupIDs, leadID, now, retention)
+		return deleted, deferred, err
+	}
+	if singletonRetiredLeadGroup(row, cand.ReplyID, leadID, groupIDs) &&
+		(row.Location == wsmeta.ArchiveHot || row.Location == wsmeta.ArchivePendingHot) {
+		hot := SessionDir(a.dir, cand.ReplyID)
+		a.expiryDirsTouched.Add(1)
+		st, statErr := os.Lstat(hot)
+		switch {
+		case statErr == nil && st.IsDir():
+			// Normal hot flow handles present directories.
+		case statErr == nil:
+			return 0, false, nil
+		case errors.Is(statErr, os.ErrNotExist):
+			return a.expireAbsentHotRetiredLead(ctx, cand.ReplyID, now, retention)
+		default:
+			return 0, false, nil
+		}
 	}
 	var checker AgentForgetChecker
 	var forgetter AgentForgetter

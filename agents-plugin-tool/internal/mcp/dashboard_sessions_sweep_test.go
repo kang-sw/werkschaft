@@ -23,9 +23,17 @@ func readDirDelta(before, after map[string]int64, site string) int64 {
 	return total
 }
 
-func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
+func TestDashboardSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
 	f := newWhiteboardFixture(t)
+	caches, src := bindDashboardSourceFixture(t, f)
+	now := time.Now().UTC()
+	src.now = func() time.Time { return now }
+	stateDir, err := src.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, status := range []string{"ready", "todo"} {
 		dir := filepath.Join(f.root, "ai-docs", "tickets", status)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -36,11 +44,6 @@ func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 		}
 	}
 	f.update(t, `<wb:topic name="Plan"><wb:body>lead 0</wb:body></wb:topic>`)
-
-	stateDir := t.TempDir()
-	now := time.Now().UTC()
-	src := dashboardPageSource(t, &now, f.s.sessions.boards)
-	src.stateDir = func() (string, error) { return stateDir, nil }
 
 	regs := []wsdashboard.Registration{{
 		ReplyID:      f.replyID(),
@@ -82,15 +85,27 @@ func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 	// Warm up, then advance past the 5s FileCache TTL so every live session's
 	// ReadSessionSweep runs fully during the next safety sweep.
 	now = now.Add(6 * time.Second)
+	beforeCounts := map[string]int64{}
+	caches.identityCounters(beforeCounts)
 	before := wsstate.FileIOCounters()
 	idx.Refresh()
 	after := wsstate.FileIOCounters()
+	afterCounts := map[string]int64{}
+	caches.identityCounters(afterCounts)
 
 	// ticketBoardPrint scans 2 directories ("ready" and "todo") per distinct
 	// project root: 2 total for 1 root across 5 sessions, not 5 * 2 = 10.
-	got := readDirDelta(before, after, "dashboard_sessions_sweep.go")
-	if got != 2 {
+	if got := readDirDelta(before, after, "dashboard_sessions_sweep.go"); got != 2 {
 		t.Fatalf("sweep ticketBoardPrint read_dir = %d across 5 sessions on 1 project root, want 2", got)
+	}
+	if delta := legacySessionIODelta(before); delta != 0 {
+		t.Fatalf("sweep touched legacy session files: delta=%d", delta)
+	}
+	wantHits := int64(2 * len(regs))
+	if hits := afterCounts["record_cache_hits"] - beforeCounts["record_cache_hits"]; hits != wantHits ||
+		afterCounts["record_cache_misses"] != beforeCounts["record_cache_misses"] ||
+		afterCounts["record_cache_entries"] != int64(len(regs)) {
+		t.Fatalf("sweep bound identity counters: before=%+v after=%+v, want hits+=%d", beforeCounts, afterCounts, wantHits)
 	}
 
 	// Sweep and explicit ReadSession must produce identical fingerprints.
@@ -141,20 +156,21 @@ func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 	}
 }
 
-func TestSweepSharedRecordsExpireWhileNudgesDelete(t *testing.T) {
-	caches, src, idx, regs, now := sharedRecordSweepFixture(t)
+func TestDashboardSweepIdentityCacheCoherenceAndRefresh(t *testing.T) {
+	caches, src, idx, regs, keys, now := boundRecordSweepFixture(t)
+	reg := regs[0]
+	key := keys[0]
+
 	d, err := src.store.dirs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := caches.cache(d)
-	reg := regs[0]
-	keys := c.keysForReply(reg.ReplyID)
-	if len(keys) != 1 {
-		t.Fatalf("keys=%v", keys)
+	for _, legacyDir := range []string{d.sessions, d.legacy} {
+		if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+			t.Fatalf("expected absent legacy dir %s, stat err=%v", legacyDir, err)
+		}
 	}
-	path := d.partPath(keys[0], partKey)
-	// A real page read warms the cache immediately before an unnudged write.
+
 	if _, ok, err := src.ReadPage(reg); err != nil || !ok {
 		t.Fatalf("page ok=%v err=%v", ok, err)
 	}
@@ -168,70 +184,115 @@ func TestSweepSharedRecordsExpireWhileNudgesDelete(t *testing.T) {
 	if !ok {
 		t.Fatal("missing session")
 	}
-	rewrite := func(note string) {
-		t.Helper()
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var rec sessionKeyRecord
-		if err := json.Unmarshal(data, &rec); err != nil {
-			t.Fatal(err)
-		}
-		rec.Note = note
-		data, err = json.Marshal(rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := src.store.writeFileAtomic(path, data); err != nil {
-			t.Fatal(err)
-		}
+
+	// Write-through identity mutations propagate coherently to the next sweep
+	// without invalidating or missing the bound identity cache.
+	*now = now.Add(time.Second)
+	if err := src.store.mutateRecordParts(key, partKey, partKey, func(r *sessionRecord) error {
+		r.Note = "write-through-sweep"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	*now = now.Add(time.Second) // still within the record cache's TTL
-	rewrite("unnudged-external")
-	before := wsstate.FileIOCounters()
+	beforeCounts := map[string]int64{}
+	caches.identityCounters(beforeCounts)
+	beforeIO := wsstate.FileIOCounters()
 	idx.Refresh()
-	if got := sessionRecordSiteDelta(before, "read_file"); got != 1 {
-		t.Fatalf("changed sweep reads=%d want=1", got)
+	afterCounts := map[string]int64{}
+	caches.identityCounters(afterCounts)
+
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("write-through sweep touched legacy session files: delta=%d", delta)
 	}
-	if got := sessionRecordSiteDelta(before, "stat"); got != 16 {
-		t.Fatalf("changed sweep stats=%d want=16 (15 paths + changed post-stat)", got)
+	wantHits := int64(2 * len(regs))
+	if hits := afterCounts["record_cache_hits"] - beforeCounts["record_cache_hits"]; hits != wantHits ||
+		afterCounts["record_cache_misses"] != beforeCounts["record_cache_misses"] ||
+		afterCounts["record_cache_invalidations"] != beforeCounts["record_cache_invalidations"] {
+		t.Fatalf("write-through sweep counters: before=%+v after=%+v, want hits+=%d misses+0 inv+0", beforeCounts, afterCounts, wantHits)
 	}
 	afterSession, ok := idx.Session(reg.ReplyID)
 	afterPrint := fingerprint()
 	if !ok || afterSession.Rev <= beforeSession.Rev || afterPrint == beforePrint {
-		t.Fatal("sweep missed the write inside TTL")
+		t.Fatalf("sweep missed write-through update: ok=%v rev %d->%d print %q->%q", ok, beforeSession.Rev, afterSession.Rev, beforePrint, afterPrint)
 	}
-	if got := recordCacheRead(t, c, path).Note; got != "unnudged-external" {
-		t.Fatal(got)
+	rec, err := src.store.readStateWithError(key, partKey)
+	if err != nil || rec.Note != "write-through-sweep" {
+		t.Fatalf("readStateWithError after write-through = (%+v, %v)", rec, err)
 	}
 
-	// Let the changed entry age past its racy read, then read once to establish
-	// stable metadata. A subsequent sweep must validate every path with stat only.
-	*now = now.Add(c.ttl)
-	recordCacheRead(t, c, path)
-	before = wsstate.FileIOCounters()
+	// An unchanged subsequent sweep hits every resident identity without DB misses or legacy I/O.
+	*now = now.Add(6 * time.Second)
+	beforeCounts = map[string]int64{}
+	caches.identityCounters(beforeCounts)
+	beforeIO = wsstate.FileIOCounters()
 	idx.Refresh()
-	if reads, stats := sessionRecordSiteDelta(before, "read_file"), sessionRecordSiteDelta(before, "stat"); reads != 0 || stats != 15 {
-		t.Fatalf("unchanged sweep read/stat=%d/%d want=0/15", reads, stats)
+	afterCounts = map[string]int64{}
+	caches.identityCounters(afterCounts)
+
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("unchanged sweep touched legacy session files: delta=%d", delta)
+	}
+	if hits := afterCounts["record_cache_hits"] - beforeCounts["record_cache_hits"]; hits != wantHits ||
+		afterCounts["record_cache_misses"] != beforeCounts["record_cache_misses"] ||
+		afterCounts["record_cache_entries"] != int64(len(regs)) {
+		t.Fatalf("unchanged sweep counters: before=%+v after=%+v, want hits+=%d", beforeCounts, afterCounts, wantHits)
+	}
+	unchangedSession, ok := idx.Session(reg.ReplyID)
+	if !ok || unchangedSession.Rev != afterSession.Rev || fingerprint() != afterPrint {
+		t.Fatalf("unchanged sweep bumped session: rev %d->%d", afterSession.Rev, unchangedSession.Rev)
 	}
 
-	// Explicit ReadSession is the nudge path. It must delete all three resident
-	// records and reload immediately, even with their TTLs freshly renewed.
-	rewrite("nudge-external")
-	prior := c.stats()
-	before = wsstate.FileIOCounters()
+	// Invalidating a row in sessions.db drops its cached identity and explicit
+	// ReadSession (the nudge path) reloads it immediately from SQLite.
+	rec.Note = "nudge-sql-update"
+	payload, err := json.Marshal(&rec.sessionKeyRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeExec := map[string]int64{}
+	caches.identityCounters(beforeExec)
+	sessionTestExec(t, src.store, key, `UPDATE sessions SET identity = ? WHERE key = ?`, payload, key)
+	afterExec := map[string]int64{}
+	caches.identityCounters(afterExec)
+	if afterExec["record_cache_invalidations"]-beforeExec["record_cache_invalidations"] != 1 ||
+		afterExec["record_cache_entries"] != int64(len(regs)-1) {
+		t.Fatalf("sessionTestExec did not invalidate bound identity: before=%+v after=%+v", beforeExec, afterExec)
+	}
+
+	beforeIO = wsstate.FileIOCounters()
 	data, ok, err := src.ReadSession(reg)
 	if err != nil || !ok || data.Fingerprint == afterPrint {
-		t.Fatalf("nudge ok=%v err=%v", ok, err)
+		t.Fatalf("nudge ReadSession = (ok=%v, err=%v, fp=%q prev=%q)", ok, err, data.Fingerprint, afterPrint)
 	}
-	if got := sessionRecordSiteDelta(before, "read_file"); got != 3 {
-		t.Fatalf("nudge reads=%d want=3", got)
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("nudge ReadSession touched legacy session files: delta=%d", delta)
 	}
-	if got := c.stats().invalidations - prior.invalidations; got != 3 {
-		t.Fatalf("nudge invalidations=%d want=3", got)
+	afterNudge := map[string]int64{}
+	caches.identityCounters(afterNudge)
+	if afterNudge["record_cache_misses"]-afterExec["record_cache_misses"] != 1 ||
+		afterNudge["record_cache_hits"]-afterExec["record_cache_hits"] != 1 ||
+		afterNudge["record_cache_entries"] != int64(len(regs)) {
+		t.Fatalf("nudge reload counters: before=%+v after=%+v", afterExec, afterNudge)
 	}
-	if got := recordCacheRead(t, c, path).Note; got != "nudge-external" {
-		t.Fatal(got)
+	reloaded, err := src.store.readStateWithError(key, partKey)
+	if err != nil || reloaded.Note != "nudge-sql-update" {
+		t.Fatalf("post-nudge note = (%q, %v), want nudge-sql-update", reloaded.Note, err)
+	}
+
+	// Deleting a session row invalidates its identity entry and removes it on the next sweep.
+	sessionTestDelete(t, src.store, key)
+	afterDelete := map[string]int64{}
+	caches.identityCounters(afterDelete)
+	if afterDelete["record_cache_invalidations"]-afterNudge["record_cache_invalidations"] != 1 ||
+		afterDelete["record_cache_entries"] != int64(len(regs)-1) {
+		t.Fatalf("sessionTestDelete did not invalidate bound identity: before=%+v after=%+v", afterNudge, afterDelete)
+	}
+	beforeIO = wsstate.FileIOCounters()
+	idx.Refresh()
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("post-delete sweep touched legacy session files: delta=%d", delta)
+	}
+	if _, ok := idx.Session(reg.ReplyID); ok {
+		t.Fatal("deleted session remained in index after sweep")
 	}
 }

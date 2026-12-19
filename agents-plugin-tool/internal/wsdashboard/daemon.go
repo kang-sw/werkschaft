@@ -53,9 +53,35 @@ const (
 	healthService = "ws-dashboard"
 )
 
+// SessionGCCandidate carries the key store's classification evidence. Missing
+// keys are considered only for stale mailbox and local do-state cleanup.
+type SessionGCCandidate struct {
+	ReplyID        string
+	Harness        string
+	ParentlessLead bool
+	Missing        bool
+}
+
+// SessionGCCheck returns permission by reply ID for this batch only. An
+// absent decision or any error preserves the candidate and its side data.
+type SessionGCCheck func(context.Context, []SessionGCCandidate) (map[string]bool, error)
+
+// SessionGC runs on the cache maintenance loop after registration discovery.
+// The time and configured retention are shared by all three stores.
+type SessionGC func(context.Context, time.Time, time.Duration, SessionGCCheck) error
+
 // DaemonOptions configures StartDaemon.
 type DaemonOptions struct {
 	ArchiveRuntime SessionArchiveRuntime
+
+	// SessionKeys owns the session database for this daemon. StartDaemon
+	// binds it under the singleton lock, starts legacy import only after
+	// Serve begins accepting, and closes it before releasing the lock.
+	SessionKeys interface {
+		BindSessions(cacheRoot string) error
+		ImportSessions(context.Context) error
+		Close() error
+	}
 
 	// Dir is the state directory (Dir's result); it is created when absent.
 	Dir string
@@ -347,6 +373,8 @@ type DaemonOptions struct {
 	// OnCacheGC runs after the dashboard cache pass with cancellation tied to
 	// daemon shutdown. Nil leaves caller-owned cache maintenance disabled.
 	OnCacheGC func(context.Context)
+	// OnSessionGC is optional and requires a reliable session census.
+	OnSessionGC SessionGC
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -743,15 +771,27 @@ type Daemon struct {
 	// executable is DaemonOptions.Executable, the build the cache GC pins.
 	// gcDone is closed when cacheGCLoop returns; nil when the loop is off.
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
-	executable string
-	gcDone     chan struct{}
+	executable        string
+	gcDone            chan struct{}
+	onCacheGC         func(context.Context)
+	onSessionGC       SessionGC
+	sessionPruneEvery time.Duration
+	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
+	childGC struct {
+		after     int64
+		progress  bool
+		retryAt   time.Time
+		reapRetry map[string]time.Time // detached wrapper cooldowns, independent of discovery
+		// A nil result vetoes the batch, including on incomplete import.
+		absent func(context.Context, []string) map[string]bool
+		probe  func(string) func() bool // tests can hold the inbox inspection before lane acquisition
+		remove func(string) error       // tests can pause detached cleanup outside archive locks
+	}
 	// rationaleCache is the owned rationale cache (nil without one); the
 	// warm-up's cancel and done channel exist before Serve, like gcDone.
 	rationaleCache      rationaleWarmer
 	rationaleWarmCancel context.CancelFunc
 	rationaleWarmDone   chan struct{}
-	onCacheGC           func(context.Context)
-	sessionPruneEvery   time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on

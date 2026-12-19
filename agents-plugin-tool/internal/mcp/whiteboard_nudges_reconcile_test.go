@@ -11,57 +11,84 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
-	t.Parallel()
-
-	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
-	defer n.Close()
-	target := nudgeTarget{"absent-memory-lead", t.TempDir()}
-	nudgeWriteJSON(t, n.dirs().partPath(target.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-	if err := wsdashboard.WriteRegistration(n.dir, wsdashboard.Registration{SchemaVersion: 1, ReplyID: wsmailbox.ReplyID(target.key), Project: target.root, HarnessPID: os.Getpid()}); err != nil {
+	setupMailboxTestEnv(t)
+	dir, err := wsdashboard.Dir("")
+	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	var clock, calls atomic.Int64
+	target := nudgeTarget{"absent-memory-lead", wstestutil.CanonicalTempDir(t)}
+	n := NewWhiteboardNudges(dir, nil, io.Discard)
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		n.Close()
+		return caches.Close()
+	})
+	if err := caches.BindSessions(n.cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	n.ShareSessionRecords(caches)
+
+	mustClaimSessionDBKey(t, caches.sessionDB, target.key, sessionKeyRecord{
+		SchemaVersion: sessionRecordSchemaVersion,
+		Scope:         string(roleLead),
+		Root:          target.root,
+	}, "", nudgeNow)
+	if err := wsdashboard.WriteRegistration(n.dir, wsdashboard.Registration{
+		SchemaVersion: 1,
+		ReplyID:       wsmailbox.ReplyID(target.key),
+		Project:       target.root,
+		HarnessPID:    os.Getpid(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	start := nudgeNow.Add(2 * time.Hour)
+	var clock, calls, probes atomic.Int64
 	clock.Store(start.UnixNano())
-	n.now = func() time.Time { calls.Add(1); return time.Unix(0, clock.Load()) }
-	processed := make(chan struct{}, 8)
-	n.tickets = func(string) wswhiteboard.TicketResolver { processed <- struct{}{}; return nil }
-	waitTurn := func(want int64) {
-		t.Helper()
-		wstestutil.Wait(t, fmt.Sprintf("scheduler turn calls >= %d", want), func() (bool, string) {
-			got := calls.Load()
-			return got >= want, fmt.Sprintf("calls=%d want=%d", got, want)
-		})
+	n.now = func() time.Time {
+		calls.Add(1)
+		return time.Unix(0, clock.Load())
 	}
+	n.tickets = func(string) wswhiteboard.TicketResolver {
+		probes.Add(1)
+		return nil
+	}
+
 	n.Start()
-	waitTurn(3)
-	select {
-	case <-processed:
-	default:
-		t.Fatal("cold identity was not probed")
+	wstestutil.Wait(t, "cold identity probe turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 3, fmt.Sprintf("calls=%d", c)
+	})
+	if probes.Load() != 1 {
+		t.Fatalf("cold identity probes = %d, want 1", probes.Load())
 	}
+
 	if _, err := (wswhiteboard.FolderStore{Dir: n.stores.boardDirForKey(target.key)}).Open(&wswhiteboard.State{}); err != nil {
 		t.Fatal(err)
 	}
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())
 	n.changed <- struct{}{}
-	waitTurn(5)
-	select {
-	case <-processed:
-		t.Fatal("recovery reprobed known absent board")
-	default:
+	wstestutil.Wait(t, "recovery scan turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 5, fmt.Sprintf("calls=%d", c)
+	})
+	if probes.Load() != 1 {
+		t.Fatalf("recovery reprobed known absent board: probes=%d", probes.Load())
 	}
+
 	n.Poke(n.cache, target.root, target.key)
-	waitTurn(7)
-	select {
-	case <-processed:
-	default:
-		t.Fatal("poke did not reprobe absent board")
+	wstestutil.Wait(t, "poke reprobe turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 7, fmt.Sprintf("calls=%d", c)
+	})
+	if probes.Load() != 2 {
+		t.Fatalf("poke did not reprobe absent board: probes=%d", probes.Load())
 	}
 	if err := n.stores.use(target.root, target.key, nil, false, func(slot *whiteboardSlot) error {
 		if slot.board == nil {
@@ -74,8 +101,6 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 }
 
 func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
-	t.Parallel()
-
 	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
 	defer n.Close()
 	if err := n.stores.Close(); err != nil {
@@ -89,13 +114,8 @@ func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
-	t.Parallel()
-	f := newParallelNudgeFixture(t)
-	caches := NewSessionRecordCaches()
-	t.Cleanup(func() { _ = caches.Close() })
-	f.n.ShareSessionRecords(caches)
-	cache := caches.cache(f.n.dirs())
-	start := time.Now()
+	f, caches := newNudgeDBFixture(t)
+	start := nudgeNow
 	var clock, calls atomic.Int64
 	clock.Store(start.UnixNano())
 	f.n.now = func() time.Time {
@@ -103,64 +123,69 @@ func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
 		return time.Unix(0, clock.Load())
 	}
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="executor" eta_minutes="10"/></wb:topic>`, start)
-	var reads atomic.Int64
-	f.n.read = func(path string, newValue func() any) ([]byte, any, error) {
-		reads.Add(1)
-		return readRecordFile(path, newValue)
+
+	missed := nudgeTarget{"missed-discovery-lead", wstestutil.CanonicalTempDir(t)}
+	var targetVisits, missedVisits atomic.Int64
+	f.n.tickets = func(root string) wswhiteboard.TicketResolver {
+		switch root {
+		case f.target.root:
+			targetVisits.Add(1)
+		case missed.root:
+			missedVisits.Add(1)
+		}
+		return nil
 	}
-	processed := make(chan struct{}, 8)
-	f.n.tickets = func(string) wswhiteboard.TicketResolver { processed <- struct{}{}; return nil }
-	waitCalls := func(want int64) {
-		t.Helper()
-		wstestutil.Wait(t, fmt.Sprintf("scheduler turn calls >= %d", want), func() (bool, string) {
-			got := calls.Load()
-			return got >= want, fmt.Sprintf("calls=%d want=%d", got, want)
-		})
-	}
+
 	f.n.Start()
-	defer f.n.Close()
-	wstestutil.WaitSignal(t, "startup board processed", processed)
-	waitCalls(3)
-	beforeReads := reads.Load()
-	if beforeReads == 0 {
-		t.Fatal("startup did not read key identity")
+	wstestutil.Wait(t, "startup discovery turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 3, fmt.Sprintf("calls=%d", c)
+	})
+	if targetVisits.Load() != 1 {
+		t.Fatalf("startup target visits = %d, want 1", targetVisits.Load())
 	}
-	beforeValidations := cache.lineageIndex().stats().validations
-	if beforeValidations == 0 {
-		t.Fatal("startup did not validate lineage index")
-	}
-	// No scheduled deadline is due yet. Merely waking the scheduler at the
-	// former 30-second cadence must not rediscover every key or board.
+
+	// Claim an unpoked lead in sessions.db; a 30-second wake with no due
+	// deadlines must not rediscover sessions.db or touch the filesystem.
+	mustClaimSessionDBKey(t, caches.sessionDB, missed.key, sessionKeyRecord{
+		SchemaVersion: sessionRecordSchemaVersion,
+		Scope:         string(roleLead),
+		Root:          missed.root,
+	}, "", start)
+	beforeIO := wsstate.FileIOCounters()
 	clock.Store(start.Add(30 * time.Second).UnixNano())
 	f.n.changed <- struct{}{}
-	waitCalls(5)
-	select {
-	case <-processed:
-		t.Fatal("idle board processed at 30 seconds")
-	default:
+	wstestutil.Wait(t, "30-second idle wake turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 5, fmt.Sprintf("calls=%d", c)
+	})
+	if targetVisits.Load() != 1 || missedVisits.Load() != 0 {
+		t.Fatalf("idle 30s wake ran discovery/processing: target=%d missed=%d", targetVisits.Load(), missedVisits.Load())
 	}
-	if reads.Load() != beforeReads {
-		t.Fatal("idle wake reread key files")
+	if delta := recordIODelta(beforeIO, "read_dir") + recordIODelta(beforeIO, "stat") + recordIODelta(beforeIO, "lstat"); delta != 0 {
+		t.Fatalf("idle wake touched filesystem: delta=%d", delta)
 	}
-	if cache.lineageIndex().stats().validations != beforeValidations {
-		t.Fatal("idle wake rediscovered the key store")
-	}
+
 	// An external transaction whose poke was lost is still recovered by the
 	// five-minute safety scan, even though its old deadline was ten minutes.
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="replacement" eta_minutes="1"/></wb:topic>`, start)
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())
 	f.n.changed <- struct{}{}
-	wstestutil.WaitSignal(t, "safety scan recovered missed poke board", processed)
-	waitCalls(7)
-	if cache.lineageIndex().stats().validations <= beforeValidations {
-		t.Fatal("safety scan did not rediscover boards")
+	wstestutil.Wait(t, "five-minute safety scan turn", func() (bool, string) {
+		c := calls.Load()
+		return c >= 7, fmt.Sprintf("calls=%d", c)
+	})
+	if targetVisits.Load() != 2 || missedVisits.Load() != 1 {
+		t.Fatalf("safety scan missed updates: target=%d missed=%d", targetVisits.Load(), missedVisits.Load())
+	}
+	if len(f.queue(t)) != 1 {
+		t.Fatalf("safety scan delivered %d nudges, want 1", len(f.queue(t)))
 	}
 	t.Log("idle discovery cadence: 10 scans / 5 minutes -> 1; exact deadlines and explicit pokes remain separate")
 }
 
 func TestWhiteboardNudgeRefreshUsesLiveBoard(t *testing.T) {
-	t.Parallel()
-	f := newParallelNudgeFixture(t)
+	f, _ := newNudgeDBFixture(t)
 	start := time.Now().Truncate(time.Second)
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="first" eta_minutes="10"/></wb:topic>`, start)
 	first := f.n.process(f.target, start)

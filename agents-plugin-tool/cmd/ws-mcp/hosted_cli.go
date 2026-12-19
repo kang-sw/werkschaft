@@ -75,54 +75,49 @@ func (c *hostedCLI) runner() wsgit.ExecRunner {
 	return wsgit.ExecRunner{Environ: func() []string { return c.env }}
 }
 func (c *hostedCLI) server(root string) *mcp.Server {
+	if c.host == nil {
+		panic("ws-mcp: hostedCLI.server requires dashboard daemon host")
+	}
 	opts := mcp.ServerOptions{Root: root, Version: version, SourceCommit: sourceCommit,
 		Env: c.env, OwnerPID: c.hello.OwnerPID, Harness: c.hello.Harness, Diag: c.stderr}
-	if c.host != nil {
-		opts.UserAlerts = c.host
-		opts.BoardOwner = true
-		opts.Boards = c.host.boards
-		opts.SessionRecords = c.host.sessionRecords
-		opts.WebResearchMemo = true
-		opts.Endpoint = c.host.endpoint
-		opts.RegistrationLookup = c.host.registration
-		opts.DoStates = c.host.doStates
-		// The daemon's shared cache: without it this daemon-process server
-		// (no Live) would own a lazy cache ahead of the post-boot warm-up.
-		opts.RationaleCache = c.host.rationaleCache
-		opts.WhiteboardSeen = c.host.whiteboardSeen
-		opts.LeadDelegationGate = c.host.leadDelegationGate
-		opts.Notes = c.host.notes
-		opts.MailLabels = c.host.mailLabels
-		if c.host.remote != nil {
-			opts.RemotePeers, opts.RemoteClaims = c.host.remote, c.host.remote
+	opts.UserAlerts = c.host
+	opts.BoardOwner = true
+	opts.Boards = c.host.boards
+	opts.SessionRecords = c.host.sessionRecords
+	opts.WebResearchMemo = true
+	opts.Endpoint = c.host.endpoint
+	opts.RegistrationLookup = c.host.registration
+	opts.DoStates = c.host.doStates
+	opts.RationaleCache = c.host.rationaleCache
+	opts.WhiteboardSeen = c.host.whiteboardSeen
+	opts.LeadDelegationGate = c.host.leadDelegationGate
+	opts.Notes = c.host.notes
+	opts.MailLabels = c.host.mailLabels
+	if c.host.remote != nil {
+		opts.RemotePeers, opts.RemoteClaims = c.host.remote, c.host.remote
+	}
+	if c.host.agents != nil {
+		if source, ok := c.host.agents.(mcp.AgentBackendRegistry); ok {
+			opts.AgentBackends = source
 		}
-		if c.host.agents != nil {
-			if source, ok := c.host.agents.(mcp.AgentBackendRegistry); ok {
-				opts.AgentBackends = source
-			}
-			if reader, ok := c.host.agents.(mcp.WorktreeChildrenReader); ok {
-				opts.WorktreeChildren = reader
-			}
-			if binding, ok := c.host.agents.(mcp.CallerBindingReader); ok {
-				opts.CallerBinding = binding
-			}
-			if reader, ok := c.host.agents.(mcp.AgentRecordReader); ok {
-				opts.RecordReader = reader
-			}
-			if strings.TrimSpace(c.getenv(wsagent.EnvPiToken)) == "" {
-				opts.Agents = c.host.agents
-			}
+		if reader, ok := c.host.agents.(mcp.WorktreeChildrenReader); ok {
+			opts.WorktreeChildren = reader
 		}
-		if d := c.host.live.Load(); d != nil {
-			if store := d.Meta(); store != nil {
-				opts.GeneratedPathTokens = store
-			}
-			opts.Live = d
+		if binding, ok := c.host.agents.(mcp.CallerBindingReader); ok {
+			opts.CallerBinding = binding
 		}
-	} else {
-		// A manually invoked CLI retains executable-relative resource lookup.
-		opts.Env = nil
-		opts.DirectCall = true
+		if reader, ok := c.host.agents.(mcp.AgentRecordReader); ok {
+			opts.RecordReader = reader
+		}
+		if strings.TrimSpace(c.getenv(wsagent.EnvPiToken)) == "" {
+			opts.Agents = c.host.agents
+		}
+	}
+	if d := c.host.live.Load(); d != nil {
+		opts.Live = d
+		if store := d.Meta(); store != nil {
+			opts.GeneratedPathTokens = store
+		}
 	}
 	server := mcp.NewServerWithOptions(opts)
 	if c.serverReady != nil {
@@ -133,6 +128,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 func (c *hostedCLI) failed(command string, err error) int {
 	fmt.Fprintf(c.stderr, "ws-mcp %s: %v\n", command, err)
 	return 1
+}
+func (c *hostedCLI) requireDaemonHost(command string) int {
+	return c.failed(command, fmt.Errorf("direct execution without the dashboard daemon is no longer supported; run via the plugin launcher (bin/ws-mcp-launcher.py) so requests connect to the dashboard daemon /mcp endpoint"))
 }
 func (c *hostedCLI) output(command, format string, value any, text string, err error) int {
 	if err != nil {
@@ -209,6 +207,9 @@ func (c *hostedCLI) run() int {
 			return c.output("runtime capabilities", "json", runtimeCapabilitiesPayload{Version: version, SourceCommit: sourceCommit, MCPProtocol: mcp.ProtocolVersion, Tools: mcp.LeadToolNamesFromEnv(c.env, version), Commands: runtimeCapabilityCommandNames()}, "", nil)
 		}
 	case "doctor", "smoke", "serve":
+		if args[0] != "doctor" && c.host == nil {
+			return c.requireDaemonHost(args[0])
+		}
 		fs := c.flags(args[0])
 		root := fs.String("root", ".", "repository root")
 		var stdio bool
@@ -582,6 +583,9 @@ func (c *hostedCLI) mcpLine(server *mcp.Server, method string, params any) (mcpL
 }
 
 func (c *hostedCLI) mcpCommand(command string, args []string) int {
+	if c.host == nil {
+		return c.requireDaemonHost(command)
+	}
 	if (command == "call" && len(args) != 2) || (command == "tools" && len(args) > 1) {
 		return c.usage()
 	}

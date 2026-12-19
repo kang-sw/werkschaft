@@ -36,6 +36,7 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
+	firstChild := trackStartedChild(t, first)
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
 	if ep.PID != first.Process.Pid {
 		t.Fatalf("endpoint pid %d, daemon pid %d", ep.PID, first.Process.Pid)
@@ -55,7 +56,7 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, first, 10*time.Second); err != nil {
+	if err := firstChild.waitExit(t); err != nil {
 		t.Fatalf("daemon exit: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "endpoint.json")); !os.IsNotExist(err) {
@@ -95,6 +96,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
+	daemonChild := trackStartedChild(t, daemon)
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
 	wstestutil.Wait(t, "daemon takes tracker poll lock", func() (bool, string) {
 		return host.PollerRunning(), "tracker poll lock not yet held"
@@ -140,7 +142,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, daemon, 10*time.Second); err != nil {
+	if err := daemonChild.waitExit(t); err != nil {
 		t.Fatalf("daemon exit: %v", err)
 	}
 	if host.PollerRunning() {
@@ -148,11 +150,12 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	}
 }
 
-// TestServeReplacesAnOlderDaemonThatThenOutlivesServe: the handoff end to end
-// with real processes. An older daemon runs; a newer ws-mcp serve answers its
-// tools at once, asks the older daemon to stop, and starts a detached daemon
-// that writes its endpoint file and keeps serving after the serve exits.
-func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
+// TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter: the handoff end
+// to end with real processes. An older daemon runs; a newer ws-mcp daemon-start
+// asks the older daemon to stop, starts a detached daemon that writes its
+// endpoint file, reports the replacement outcome, and keeps serving after the
+// starter exits.
+func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
 		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
@@ -170,36 +173,53 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
-	oldEp := waitForEndpoint(t, dir, "0.0.1", 10*time.Second)
+	oldChild := trackStartedChild(t, old)
+	oldEp := waitForEndpoint(t, dir, "0.0.1", 0)
 
-	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
-	var diagnostics bytes.Buffer
-	serve, stdin := startServe(t, newBin, serveEnv, &diagnostics)
-	newEp := waitForEndpoint(t, dir, version, 20*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	startEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
+	var stdout, diagnostics bytes.Buffer
+	starter := exec.CommandContext(ctx, newBin, "daemon-start")
+	starter.Env = startEnv
+	starter.Stdout = &stdout
+	starter.Stderr = &diagnostics
+	if err := starter.Run(); err != nil {
+		t.Fatalf("daemon-start failed: %v\nstdout=%s\nstderr=%s", err, stdout.String(), diagnostics.String())
+	}
+	var outcome struct {
+		Outcome wsdashboard.Outcome `json:"outcome"`
+		Port    int                 `json:"port"`
+		PID     int                 `json:"pid"`
+		Version string              `json:"version"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &outcome); err != nil {
+		t.Fatalf("decode daemon-start output %q: %v", stdout.String(), err)
+	}
+	if outcome.Outcome != wsdashboard.OutcomeReplaced || outcome.Version != version {
+		t.Fatalf("daemon-start outcome = %+v, want outcome %q version %q", outcome, wsdashboard.OutcomeReplaced, version)
+	}
+
+	newEp := waitForEndpoint(t, dir, version, 0)
 	if newEp.Token == oldEp.Token || newEp.PID == oldEp.PID {
 		t.Fatalf("endpoint not replaced: %+v", newEp)
 	}
-	if err := waitExit(t, old, 10*time.Second); err != nil {
+	if err := oldChild.waitExit(t); err != nil {
 		t.Fatalf("older daemon exit: %v", err)
 	}
-
-	_ = stdin.Close()
-	if err := waitExit(t, serve, 10*time.Second); err != nil {
-		t.Fatalf("serve exit: %v", err)
-	}
 	if !strings.Contains(diagnostics.String(), "preflight admitted; requesting shutdown of daemon 0.0.1") {
-		t.Fatal("direct serve did not report successor readiness before requesting drain")
+		t.Fatal("daemon-start did not report successor readiness before requesting drain")
 	}
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.Version != version {
-		t.Fatalf("daemon after serve exited: %+v, %v", info, err)
+		t.Fatalf("daemon after daemon-start exited: %+v, %v", info, err)
 	}
 }
 
-// TestServeReplacesOlderSameVersionBuildWithoutPingPong: ordinary serve
-// replaces an equal-version daemon whose positive build time is strictly older,
-// and an older or equal-mtime binary with a different hash keeps the newer
-// build running without ping-pong.
-func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
+// TestDaemonStartReplacesOlderSameVersionBuildWithoutPingPong: ordinary
+// daemon-start replaces an equal-version daemon whose positive build time is
+// strictly older, and an older or equal-mtime binary with a different hash
+// keeps the newer build running without ping-pong.
+func TestDaemonStartReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
 		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
@@ -221,36 +241,53 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
-	oldEp := waitForEndpoint(t, dir, version, 10*time.Second)
+	oldChild := trackStartedChild(t, old)
+	oldEp := waitForEndpoint(t, dir, version, 0)
 	oldInfo, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp)
 	if err != nil || oldInfo.BuildTime != hourAgo.UnixMilli() {
 		t.Fatalf("old daemon health = %+v, %v; want build time %d from its executable", oldInfo, err, hourAgo.UnixMilli())
 	}
 	newBuildTime := wsdashboard.ExecutableBuildTime(newBin)
 	if newBuildTime <= oldInfo.BuildTime || wsdashboard.ExecutableContentHash(newBin) == oldInfo.ContentHash {
-		t.Fatal("precondition: serve must use a newer build of different content")
+		t.Fatal("precondition: daemon-start must use a newer build of different content")
 	}
 
-	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
-	serve, stdin := startServe(t, newBin, serveEnv, nil)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	startEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
+	var newStdout, newStderr bytes.Buffer
+	starter := exec.CommandContext(ctx, newBin, "daemon-start")
+	starter.Env = startEnv
+	starter.Stdout = &newStdout
+	starter.Stderr = &newStderr
+	if err := starter.Run(); err != nil {
+		t.Fatalf("daemon-start newer build failed: %v\nstdout=%s\nstderr=%s", err, newStdout.String(), newStderr.String())
+	}
+	var newResult struct {
+		Outcome wsdashboard.Outcome `json:"outcome"`
+		PID     int                 `json:"pid"`
+	}
+	if err := json.Unmarshal(newStdout.Bytes(), &newResult); err != nil {
+		t.Fatalf("decode daemon-start output %q: %v", newStdout.String(), err)
+	}
+	if newResult.Outcome != wsdashboard.OutcomeReplaced {
+		t.Fatalf("newer build outcome = %+v, want %q", newResult, wsdashboard.OutcomeReplaced)
+	}
+
 	var newEp wsdashboard.Endpoint
-	wstestutil.Wait(t, "strictly newer same-version build replaces older daemon", func() (bool, string) {
+	wstestutil.Wait(t, "replacement endpoint with new PID and token", func() (bool, string) {
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err != nil {
-			return false, fmt.Sprintf("ReadEndpoint err=%v (old %+v)", err, oldEp)
+			return false, err.Error()
 		}
-		if ep.PID != oldEp.PID && ep.Token != oldEp.Token {
-			newEp = ep
-			return true, ""
+		if ep.PID == oldEp.PID || ep.Token == oldEp.Token {
+			return false, "endpoint still belongs to old daemon"
 		}
-		return false, fmt.Sprintf("still old endpoint %+v", ep)
+		newEp = ep
+		return true, ""
 	})
-	if err := waitExit(t, old, 10*time.Second); err != nil {
+	if err := oldChild.waitExit(t); err != nil {
 		t.Fatalf("older same-version daemon exit: %v", err)
-	}
-	_ = stdin.Close()
-	if err := waitExit(t, serve, 10*time.Second); err != nil {
-		t.Fatalf("serve exit: %v", err)
 	}
 	info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp)
 	if err != nil || info.BuildTime != newBuildTime {
@@ -262,10 +299,23 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 
 	// Running the older binary (different content hash, older mtime) must NOT
 	// replace the newer daemon back (no ping-pong).
-	oldServe, oldStdin := startServe(t, oldBin, serveEnv, nil)
-	_ = oldStdin.Close()
-	if err := waitExit(t, oldServe, 10*time.Second); err != nil {
-		t.Fatalf("old serve exit: %v", err)
+	var oldStdout, oldStderr bytes.Buffer
+	oldStarter := exec.CommandContext(ctx, oldBin, "daemon-start")
+	oldStarter.Env = startEnv
+	oldStarter.Stdout = &oldStdout
+	oldStarter.Stderr = &oldStderr
+	if err := oldStarter.Run(); err != nil {
+		t.Fatalf("old daemon-start failed: %v\nstdout=%s\nstderr=%s", err, oldStdout.String(), oldStderr.String())
+	}
+	var oldResult struct {
+		Outcome wsdashboard.Outcome `json:"outcome"`
+		PID     int                 `json:"pid"`
+	}
+	if err := json.Unmarshal(oldStdout.Bytes(), &oldResult); err != nil {
+		t.Fatalf("decode old daemon-start output %q: %v", oldStdout.String(), err)
+	}
+	if oldResult.Outcome != wsdashboard.OutcomeRunning || oldResult.PID != newEp.PID {
+		t.Fatalf("older same-version binary outcome = %+v, want running pid %d", oldResult, newEp.PID)
 	}
 	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != newEp.PID || ep.Token != newEp.Token {
 		t.Fatalf("older same-version binary replaced newer daemon (ping-pong): %+v, %v", ep, err)
@@ -275,9 +325,10 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	}
 }
 
-// TestServeAnswersToolsWithoutADaemon: serve's MCP tools answer normally when
-// the dashboard is off, its manifest is missing, or the daemon cannot start.
-func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
+// TestServeRejectsWithoutADaemon: raw serve --stdio rejects immediately without
+// a daemon when the dashboard is off, its manifest is missing, or the daemon
+// cannot start, and daemon-start also fails when the daemon cannot start.
+func TestServeRejectsWithoutADaemon(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -292,13 +343,14 @@ func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name      string
-		manifests string
-		cache     string // overrides the isolated cache home
+		name            string
+		manifests       string
+		cache           string // overrides the isolated cache home
+		daemonStartFail bool
 	}{
-		{"key off", writeDashboardTestManifest(t, false), ""},
-		{"manifest missing", claudeManifest + ";" + filepath.Join(t.TempDir(), "absent.json"), ""},
-		{"daemon cannot start", writeDashboardTestManifest(t, true), notADir},
+		{"key off", writeDashboardTestManifest(t, false), "", false},
+		{"manifest missing", claudeManifest + ";" + filepath.Join(t.TempDir(), "absent.json"), "", false},
+		{"daemon cannot start", writeDashboardTestManifest(t, true), notADir, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir := dashboardTestEnv(t)
@@ -306,26 +358,72 @@ func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
 			if tc.cache != "" {
 				env = append(env, "WS_CACHE_HOME="+tc.cache)
 			}
-			serve, stdin := startServe(t, bin, env, nil)
-			_ = stdin.Close()
-			if err := waitExit(t, serve, 10*time.Second); err != nil {
-				t.Fatalf("serve exit: %v", err)
+
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pw.Close()
+
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+
+			serve := exec.CommandContext(ctx, bin, "serve", "--stdio", "--root", t.TempDir())
+			serve.Env = env
+			var stdout, stderr bytes.Buffer
+			serve.Stdin = pr
+			serve.Stdout = &stdout
+			serve.Stderr = &stderr
+			if err := serve.Start(); err != nil {
+				_ = pr.Close()
+				t.Fatal(err)
+			}
+			serveChild := trackStartedChild(t, serve)
+			_ = pr.Close()
+
+			waitErr := serveChild.wait()
+			if waitErr == nil {
+				t.Fatalf("serve --stdio unexpectedly succeeded; stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() != 1 {
+				t.Fatalf("serve --stdio err = %v, want exit code 1 (stderr=%q)", waitErr, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("serve --stdio wrote to stdout on refusal: %q", stdout.String())
+			}
+			diag := stderr.String()
+			for _, want := range []string{
+				"ws-mcp serve:",
+				"direct execution without the dashboard daemon is no longer supported",
+			} {
+				if !strings.Contains(diag, want) {
+					t.Fatalf("serve --stdio stderr = %q, want %q", diag, want)
+				}
 			}
 			if tc.cache == "" {
 				if _, err := os.Stat(dir); !os.IsNotExist(err) {
-					t.Fatalf("dashboard directory exists with the dashboard off: %v", err)
+					t.Fatalf("dashboard directory exists after serve refusal: %v", err)
+				}
+			}
+			if tc.daemonStartFail {
+				start := exec.CommandContext(ctx, bin, "daemon-start")
+				start.Env = env
+				out, startErr := start.CombinedOutput()
+				if startErr == nil {
+					t.Fatalf("daemon-start unexpectedly succeeded with file cache home:\n%s", out)
 				}
 			}
 		})
 	}
 }
 
-// TestServeKeepsASameContentDaemonOfAnOlderBuild: a daemon running the same
-// bytes as the serve's executable is kept whatever its build time. Claude,
-// Codex, and Pi each install their own copy of one release, and the copies'
-// mtimes differ; replacing on mtime alone drained every session each time
-// another harness started.
-func TestServeKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
+// TestDaemonStartKeepsASameContentDaemonOfAnOlderBuild: a daemon running the
+// same bytes as the daemon-start executable is kept whatever its build time.
+// Claude, Codex, and Pi each install their own copy of one release, and the
+// copies' mtimes differ; replacing on mtime alone drained every session each
+// time another harness started.
+func TestDaemonStartKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -350,30 +448,39 @@ func TestServeKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
 	}
-	oldEp := waitForEndpoint(t, dir, version, 10*time.Second)
+	oldChild := trackStartedChild(t, old)
+	oldEp := waitForEndpoint(t, dir, version, 0)
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp); err != nil || info.ContentHash != wsdashboard.ExecutableContentHash(newBin) {
 		t.Fatalf("old daemon health = %+v, %v; want the content hash of %s", info, err, newBin)
 	}
 
-	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
-	serve, stdin := startServe(t, newBin, serveEnv, nil)
-	// startServe returned once the serve answered tools/list, after its
-	// Ensure ran; the daemon it found is the one it keeps.
-	for i := 0; i < 20; i++ {
-		ep, err := wsdashboard.ReadEndpoint(dir)
-		if err != nil || ep.PID != oldEp.PID || ep.Token != oldEp.Token {
-			t.Fatalf("the same-content daemon was replaced: %+v, %v", ep, err)
-		}
-		// testwait:allow-negative negative survival window confirming same-content daemon is not replaced asynchronously
-		time.Sleep(100 * time.Millisecond)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	startEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
+	var stdout, stderr bytes.Buffer
+	starter := exec.CommandContext(ctx, newBin, "daemon-start")
+	starter.Env = startEnv
+	starter.Stdout = &stdout
+	starter.Stderr = &stderr
+	if err := starter.Run(); err != nil {
+		t.Fatalf("daemon-start failed: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	var result struct {
+		Outcome wsdashboard.Outcome `json:"outcome"`
+		PID     int                 `json:"pid"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode daemon-start output %q: %v", stdout.String(), err)
+	}
+	if result.Outcome != wsdashboard.OutcomeRunning || result.PID != oldEp.PID {
+		t.Fatalf("daemon-start outcome = %+v, want running pid %d", result, oldEp.PID)
+	}
+	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != oldEp.PID || ep.Token != oldEp.Token {
+		t.Fatalf("the same-content daemon was replaced: %+v, %v", ep, err)
 	}
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp); err != nil || info.PID != oldEp.PID || info.BuildTime != hourAgo.UnixMilli() {
-		t.Fatalf("old daemon after serve = %+v, %v", info, err)
-	}
-	_ = stdin.Close()
-	if err := waitExit(t, serve, 10*time.Second); err != nil {
-		t.Fatalf("serve exit: %v", err)
+		t.Fatalf("old daemon after daemon-start = %+v, %v", info, err)
 	}
 	_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, oldEp, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual})
-	_ = waitExit(t, old, 10*time.Second)
+	_ = oldChild.waitExit(t)
 }

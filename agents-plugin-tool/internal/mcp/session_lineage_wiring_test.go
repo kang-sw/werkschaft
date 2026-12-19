@@ -1,31 +1,20 @@
 package mcp
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// session_lineage_wiring_test.go proves the lineage index's wiring into
-// children, claim, prune and the shared records' Close. The index's own
-// regression coverage lives in session_lineage_test.go.
-
-// lineageWiringStore returns a standalone store on a fresh cache root and its
-// lineage, whose clock runs an hour ahead so fresh root mtimes never make the
-// stamp racy (the racy-window rule is covered elsewhere).
-func lineageWiringStore(t *testing.T) (*sessionStore, sessionDirs, *sessionLineage) {
-	t.Helper()
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	d, err := s.dirs()
-	if err != nil {
-		t.Fatalf("dirs: %v", err)
-	}
-	l := s.lineage(d)
-	l.now = func() time.Time { return time.Now().Add(time.Hour) }
-	return s, d, l
-}
+// session_lineage_wiring_test.go covers sessions.db lineage wiring into mint,
+// children, deletion/reclaim, unknown-parent short-circuiting, unbound/bound
+// interoperability, and SessionRecordCaches.BindSessions / Close.
 
 func childKeys(children []sessionChild) []string {
 	keys := make([]string, 0, len(children))
@@ -35,131 +24,13 @@ func childKeys(children []sessionChild) []string {
 	return keys
 }
 
-func TestLineageWiringMintWritesThroughAndSteadyStateSkipsListing(t *testing.T) {
-	s, d, l := lineageWiringStore(t)
+func TestLineageWiringMintVisibleWithoutListing(t *testing.T) {
+	cacheRoot, d := lineageCacheHome(t)
 	root := t.TempDir()
-	lead, err := s.mint(root, roleLead, "")
-	if err != nil {
-		t.Fatalf("mint lead: %v", err)
-	}
-	child, err := s.mint(root, roleDelegate, lead)
-	if err != nil {
-		t.Fatalf("mint child: %v", err)
-	}
-	if _, err := os.Stat(lineageDBPath(d)); !os.IsNotExist(err) {
-		t.Fatalf("mint created the index (stat err %v); want none before a refresh", err)
-	}
-
-	before := l.stats()
-	got, err := s.children(lead, 0)
-	if err != nil {
-		t.Fatalf("children: %v", err)
-	}
-	if keys := childKeys(got); len(keys) != 1 || keys[0] != child {
-		t.Fatalf("children = %v, want [%s]", keys, child)
-	}
-	first := l.stats()
-	if first.listings-before.listings != 1 || first.discoverReads != before.discoverReads {
-		t.Fatalf("cold call: listings +%d, discoverReads +%d; want one listing and no reads of minted keys",
-			first.listings-before.listings, first.discoverReads-before.discoverReads)
-	}
-	if first.dbWrites-before.dbWrites != 1 {
-		t.Fatalf("cold call committed %d index writes, want 1 (the minted edges)", first.dbWrites-before.dbWrites)
-	}
-
-	if _, err := s.children(lead, 0); err != nil {
-		t.Fatalf("children again: %v", err)
-	}
-	second := l.stats()
-	if second.listings != first.listings || second.discoverReads != first.discoverReads || second.dbOpens != first.dbOpens {
-		t.Fatalf("steady call listed/read/opened: before %+v after %+v", first, second)
-	}
-}
-
-func TestLineageWiringOutOfBandChildIsDiscovered(t *testing.T) {
-	s, d, l := lineageWiringStore(t)
-	root := t.TempDir()
-	writeSessionRecordForTest(t, s, "oob-lead-00", root, roleLead, "")
-	// Backdate sessions/ before warming so the out-of-band mkdir below always
-	// advances its mtime past coarse filesystem ticks.
-	backdateMtime(t, d.sessions, time.Minute)
-	if got, err := s.children("oob-lead-00", 1); err != nil || len(got) != 0 {
-		t.Fatalf("children before = %v, %v; want empty", got, err)
-	}
-	writeSessionRecordForTest(t, s, "oob-child-00", root, roleDelegate, "oob-lead-00")
-	before := l.stats()
-	got, err := s.children("oob-lead-00", 1)
-	if err != nil {
-		t.Fatalf("children: %v", err)
-	}
-	if keys := childKeys(got); len(keys) != 1 || keys[0] != "oob-child-00" {
-		t.Fatalf("children = %v, want [oob-child-00]", keys)
-	}
-	if reads := l.stats().discoverReads - before.discoverReads; reads != 1 {
-		t.Fatalf("discovery read %d records, want only the new key", reads)
-	}
-}
-
-func TestLineageWiringUnknownParentBuildsNothing(t *testing.T) {
-	s, d, l := lineageWiringStore(t)
-	got, err := s.children("missing-key-00", 0)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("children(unknown) = %v, %v; want empty", got, err)
-	}
-	if st := l.stats(); st.validations != 0 || st.listings != 0 {
-		t.Fatalf("unknown parent validated the index: %+v", st)
-	}
-	if _, err := os.Stat(lineageDBPath(d)); !os.IsNotExist(err) {
-		t.Fatalf("unknown parent created the index (stat err %v)", err)
-	}
-}
-
-func TestLineageWiringPruneInvalidates(t *testing.T) {
-	s, d, l := lineageWiringStore(t)
-	root := t.TempDir()
-	lead, err := s.mint(root, roleLead, "")
-	if err != nil {
-		t.Fatalf("mint lead: %v", err)
-	}
-	stale, err := s.mint(root, roleDelegate, lead)
-	if err != nil {
-		t.Fatalf("mint child: %v", err)
-	}
-	if got, err := s.children(lead, 0); err != nil || len(got) != 1 {
-		t.Fatalf("children before prune = %v, %v; want one child", got, err)
-	}
-	backdateMtime(t, d.partPath(stale, partKey), keyRetentionAge+time.Hour)
-	s.maybePrune()
-	l.mu.Lock()
-	dirty := l.dirty
-	l.mu.Unlock()
-	if !dirty {
-		t.Fatalf("maybePrune removed %s but left the lineage clean", stale)
-	}
-	got, err := s.children(lead, 0)
-	if err != nil {
-		t.Fatalf("children after prune: %v", err)
-	}
-	if len(got) != 0 {
-		t.Fatalf("children after prune = %v, want empty", childKeys(got))
-	}
-}
-
-func TestLineageWiringSharedRecordsPersistAndClose(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	records := NewSessionRecordCaches()
-	t.Cleanup(func() { _ = records.Close() })
+	records := boundLineageRecords(t, cacheRoot)
 	s := newSessionStore()
 	s.records = records
-	d, err := s.dirs()
-	if err != nil {
-		t.Fatalf("dirs: %v", err)
-	}
-	l := s.lineage(d)
-	if !l.persistent || l != records.cache(d).lineageIndex() {
-		t.Fatalf("shared store's lineage is not the records' persistent one")
-	}
-	root := t.TempDir()
+
 	lead, err := s.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatalf("mint lead: %v", err)
@@ -168,36 +39,215 @@ func TestLineageWiringSharedRecordsPersistAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint child: %v", err)
 	}
-	got, err := s.children(lead, 1)
+	if _, err := os.Stat(filepath.Join(d.cacheRoot(), "session-lineage.db")); !os.IsNotExist(err) {
+		t.Fatalf("mint created legacy session-lineage.db (stat err %v)", err)
+	}
+
+	beforeIO := wsstate.FileIOCounters()
+	assertChildKeys(t, mustChildren(t, s, lead, 0), child)
+	assertChildKeys(t, mustChildren(t, s, lead, 0), child)
+	for _, op := range []string{"read_dir", "read_file"} {
+		if delta := recordIODelta(beforeIO, op); delta != 0 {
+			t.Fatalf("children after mint %s delta = %d, want 0", op, delta)
+		}
+	}
+}
+
+func TestLineageWiringUnboundAndBoundInterop(t *testing.T) {
+	cacheRoot, _ := lineageCacheHome(t)
+	root := t.TempDir()
+	a := newSessionStore()
+	b := newSessionStore()
+
+	lead, err := a.mint(root, roleLead, "")
 	if err != nil {
-		t.Fatalf("children: %v", err)
+		t.Fatalf("mint lead: %v", err)
 	}
-	if keys := childKeys(got); len(keys) != 1 || keys[0] != child {
-		t.Fatalf("children = %v, want [%s]", keys, child)
+	c1, err := a.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatalf("mint c1: %v", err)
 	}
-	l.mu.Lock()
-	open := l.db != nil
-	l.mu.Unlock()
-	if !open {
-		t.Fatalf("persistent lineage closed its handle after a refresh")
+	assertChildKeys(t, mustChildren(t, a, lead, 0), c1)
+	assertChildKeys(t, mustChildren(t, b, lead, 0), c1)
+
+	c2, err := b.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatalf("mint c2 in b: %v", err)
 	}
+	both := []string{c1, c2}
+	sort.Strings(both)
+	assertChildKeys(t, mustChildren(t, a, lead, 0), both...)
+	assertChildKeys(t, mustChildren(t, b, lead, 0), both...)
+
+	// Bind a shared daemon cache over the unbound-populated sessions.db, add a
+	// third child, close the bound cache, and verify an unbound store sees all.
+	records := boundLineageRecords(t, cacheRoot)
+	bound := newSessionStore()
+	bound.records = records
+	assertChildKeys(t, mustChildren(t, bound, lead, 0), both...)
+
+	c3, err := bound.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatalf("mint c3 in bound: %v", err)
+	}
+	all := []string{c1, c2, c3}
+	sort.Strings(all)
+	assertChildKeys(t, mustChildren(t, bound, lead, 0), all...)
+
 	if err := records.Close(); err != nil {
 		t.Fatalf("records.Close: %v", err)
 	}
-	l.mu.Lock()
-	open = l.db != nil
-	l.mu.Unlock()
-	if open {
-		t.Fatalf("records.Close left the lineage handle open")
+	assertChildKeys(t, mustChildren(t, a, lead, 0), all...)
+}
+
+func TestLineageWiringUnknownParentDoesNothingAndScansNothing(t *testing.T) {
+	cacheRoot, d := lineageCacheHome(t)
+	// Seed a legacy directory so migration starts incomplete (!complete).
+	writeSplitFixtureFile(t, d, "existing-legacy-00", "key.json", []byte(`{"schema_version":2,"root":"/w","scope":"lead"}`), time.Time{})
+	records := boundLineageRecords(t, cacheRoot)
+	s := newSessionStore()
+	s.records = records
+
+	beforeIO := wsstate.FileIOCounters()
+	for _, unknown := range []string{"missing-key-00", "../bad"} {
+		got, err := s.children(unknown, 0)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("children(%q) = (%v, %v), want empty", unknown, got, err)
+		}
+	}
+	if delta := recordIODelta(beforeIO, "read_dir"); delta != 0 {
+		t.Fatalf("unknown parent listed %d directories, want 0", delta)
+	}
+	if _, err := os.Stat(filepath.Join(d.cacheRoot(), "session-lineage.db")); !os.IsNotExist(err) {
+		t.Fatalf("unknown parent created legacy session-lineage.db (stat err %v)", err)
 	}
 
-	// A fresh process reads the persisted edges instead of the key files.
-	fresh := newSessionStore()
-	fl := fresh.lineage(d)
-	if _, err := fresh.children(lead, 1); err != nil {
-		t.Fatalf("fresh children: %v", err)
+	records.sessionDB.mu.Lock()
+	defer records.sessionDB.mu.Unlock()
+	assertSessionRowMissing(t, records.sessionDB.db, "missing-key-00")
+	assertSessionRowMissing(t, records.sessionDB.db, "existing-legacy-00")
+}
+
+func TestLineageWiringDeletionAndReclaim(t *testing.T) {
+	for _, bound := range []bool{false, true} {
+		name := "unbound"
+		if bound {
+			name = "bound"
+		}
+		t.Run(name, func(t *testing.T) {
+			cacheRoot, d := lineageCacheHome(t)
+			root := t.TempDir()
+			s := newSessionStore()
+			if bound {
+				s.records = boundLineageRecords(t, cacheRoot)
+			}
+
+			lead, err := s.mint(root, roleLead, "")
+			if err != nil {
+				t.Fatalf("mint lead: %v", err)
+			}
+			kid1, err := s.mint(root, roleDelegate, lead)
+			if err != nil {
+				t.Fatalf("mint kid1: %v", err)
+			}
+			kid2, err := s.mint(root, roleDelegate, lead)
+			if err != nil {
+				t.Fatalf("mint kid2: %v", err)
+			}
+			grand, err := s.mint(root, roleLeaf, kid1)
+			if err != nil {
+				t.Fatalf("mint grand: %v", err)
+			}
+			first := []string{kid1, kid2}
+			sort.Strings(first)
+			assertChildKeys(t, mustChildren(t, s, lead, 0), append(first, grand)...)
+
+			payload, err := json.Marshal(sessionKeyRecord{
+				SchemaVersion: sessionRecordSchemaVersion,
+				Root:          root,
+				Scope:         string(roleDelegate),
+				Parent:        lead,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.claimKeyWithPolicyParent(d, kid1, payload, "")
+			if err != nil || claimed {
+				t.Fatalf("claimKeyWithPolicyParent(%s) while live = (%v, %v), want (false, nil)", kid1, claimed, err)
+			}
+
+			sessionTestDelete(t, s, kid1)
+			assertChildKeys(t, mustChildren(t, s, lead, 0), kid2)
+
+			reclaimedPayload, err := json.Marshal(sessionKeyRecord{
+				SchemaVersion: sessionRecordSchemaVersion,
+				Root:          root,
+				Scope:         string(roleLead),
+				Parent:        lead,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reclaimed, err := s.claimKeyWithPolicyParent(d, kid1, reclaimedPayload, "")
+			if err != nil || !reclaimed {
+				t.Fatalf("reclaim claimKeyWithPolicyParent(%s) after delete = (%v, %v), want (true, nil)", kid1, reclaimed, err)
+			}
+
+			got := mustChildren(t, s, lead, 0)
+			assertChildKeys(t, got, append(first, grand)...)
+			if scope := childrenByKey(got)[kid1].scope; scope != roleLead {
+				t.Fatalf("reclaimed %s scope = %q, want %q", kid1, scope, roleLead)
+			}
+		})
 	}
-	if st := fl.stats(); st.dbRowsRead != 2 || st.discoverReads != 0 {
-		t.Fatalf("fresh store: rows read %d, discovery reads %d; want 2 and 0", st.dbRowsRead, st.discoverReads)
+}
+
+func TestLineageWiringSharedRecordsBindCloseAndPersist(t *testing.T) {
+	cacheRoot, _ := lineageCacheHome(t)
+	root := t.TempDir()
+	records := boundLineageRecords(t, cacheRoot)
+	s := newSessionStore()
+	s.records = records
+
+	lead, err := s.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatalf("mint lead: %v", err)
+	}
+	child, err := s.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatalf("mint child: %v", err)
+	}
+	assertChildKeys(t, mustChildren(t, s, lead, 1), child)
+
+	records.mu.Lock()
+	openBefore := records.sessionBound && records.sessionDB != nil
+	records.mu.Unlock()
+	if !openBefore {
+		t.Fatal("BindSessions did not hold sessionDB open")
+	}
+
+	if err := records.Close(); err != nil {
+		t.Fatalf("records.Close: %v", err)
+	}
+	records.mu.Lock()
+	closedAfter := records.sessionClosed && records.sessionDB == nil
+	records.mu.Unlock()
+	if !closedAfter {
+		t.Fatal("records.Close left sessionDB open")
+	}
+
+	if _, err := s.children(lead, 1); !errors.Is(err, errSessionDBClosed) {
+		t.Fatalf("children after records.Close err = %v, want errSessionDBClosed", err)
+	}
+
+	// A fresh unbound store reads the persisted edges with zero directory scans
+	// or legacy file reads.
+	fresh := newSessionStore()
+	beforeIO := wsstate.FileIOCounters()
+	assertChildKeys(t, mustChildren(t, fresh, lead, 1), child)
+	for _, op := range []string{"read_dir", "read_file"} {
+		if delta := recordIODelta(beforeIO, op); delta != 0 {
+			t.Fatalf("fresh unbound children %s delta = %d, want 0", op, delta)
+		}
 	}
 }

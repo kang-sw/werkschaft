@@ -3,17 +3,22 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+// pruneMarkerName is the legacy prune bookkeeping filename used by import fixtures.
+const pruneMarkerName = ".prune-marker"
 
 // --- Touch: mtime refresh on successful keyed resolution -------------------
 
@@ -38,36 +43,38 @@ func mtimeOf(t *testing.T, path string) time.Time {
 }
 
 // TestLookupTouchesStaleRecordAndGuardsRepeat covers the touch-guard
-// requirement: lookup() on a stale record (mtime older than touchGuardWindow)
-// refreshes the mtime, but an immediate second lookup does not advance it
-// again (throttled within the guard window).
+// requirement: lookup() on a stale record (last_touched_at older than
+// touchGuardWindow) refreshes SQLite last_touched_at, while a repeat lookup
+// within touchGuardWindow is throttled and does not advance it again.
 func TestLookupTouchesStaleRecordAndGuardsRepeat(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 
 	if _, ok := s.lookup(key); !ok {
 		t.Fatalf("lookup(%q) failed", key)
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("lookup on stale record did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	refreshed := sessionTestTouched(t, s, key)
+	if !refreshed.Equal(now) {
+		t.Fatalf("lookup on stale record did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 
-	// Immediate second lookup: within touchGuardWindow of the first touch, so
-	// the mtime must not advance again.
+	// Subsequent lookup within touchGuardWindow: throttled, so last_touched_at
+	// must not advance to the newer clock value.
+	now = now.Add(time.Minute)
 	if _, ok := s.lookup(key); !ok {
 		t.Fatalf("second lookup(%q) failed", key)
 	}
-	again := mtimeOf(t, path)
+	again := sessionTestTouched(t, s, key)
 	if !again.Equal(refreshed) {
-		t.Fatalf("lookup within touch guard window advanced mtime again: first=%v second=%v", refreshed, again)
+		t.Fatalf("lookup within touch guard window advanced last_touched_at again: first=%v second=%v", refreshed, again)
 	}
 }
 
@@ -76,41 +83,37 @@ func TestLookupTouchesStaleRecordAndGuardsRepeat(t *testing.T) {
 // must get its own touch call.
 func TestReadStateTouchesRecord(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 
 	if _, ok := s.readState(key, partAll); !ok {
 		t.Fatalf("readState(%q) failed", key)
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("readState did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("readState did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 }
 
 // Note: an MCP-surface variant of the readState touch test (driving it via
 // ws.todo.list) was deliberately not added here. server.go's pre-dispatch
-// keyed-capability gate (server.go:512-518) calls s.sessions.lookup(keyStr)
-// for every keyed call, and lookup() itself touches — so a record's mtime is
-// already refreshed by the gate before readState's own touch call in the
-// dispatched tool handler runs. That would make such a test pass even if
-// readState's own s.touch line were deleted, i.e. false confidence in
-// exactly the line it claims to cover. TestReadStateTouchesRecord above
-// calls readState directly, independent of the gate, and is the correct
-// place to pin this seam's behavior.
+// keyed-capability gate calls s.sessions.lookup(keyStr) for every keyed call,
+// and lookup() itself touches — so last_touched_at is already refreshed by the
+// gate before readState's own touch call in the dispatched tool handler runs.
+// TestReadStateTouchesRecord above calls readState directly, independent of the
+// gate, and is the correct place to pin this seam's behavior.
 
 // TestGetOverrideAndListOverrideKeysTouchRecord covers the two override-read
-// seams (session_config_adapter's wsconfig.SessionReader path) named
-// explicitly by the ticket as bypass seams.
+// seams (session_config_adapter's wsconfig.SessionReader path).
 func TestGetOverrideAndListOverrideKeysTouchRecord(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	now := time.Now()
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
 	s.now = func() time.Time { return now }
 	key, err := s.mint("/some/root", roleLead, "")
@@ -120,38 +123,35 @@ func TestGetOverrideAndListOverrideKeysTouchRecord(t *testing.T) {
 	if err := s.setOverride(key, "some.item", "value"); err != nil {
 		t.Fatalf("setOverride: %v", err)
 	}
-	path := splitKeyPath(t, s, key)
 
 	// getOverride
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime := mtimeOf(t, path)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, key, stale)
 	if _, ok := s.getOverride(key, "some.item"); !ok {
 		t.Fatalf("getOverride did not find the item")
 	}
-	refreshed := mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("getOverride did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("getOverride did not refresh last_touched_at: got=%v want=%v (stale=%v)", refreshed, now, stale)
 	}
 
 	// listOverrideKeys (after touchGuardWindow elapses)
 	now = now.Add(touchGuardWindow + time.Minute)
-	backdateMtime(t, path, touchGuardWindow+time.Minute)
-	staleMtime = mtimeOf(t, path)
 	if keys := s.listOverrideKeys(key); len(keys) != 1 {
 		t.Fatalf("listOverrideKeys = %v, want 1 entry", keys)
 	}
-	refreshed = mtimeOf(t, path)
-	if !refreshed.After(staleMtime) {
-		t.Fatalf("listOverrideKeys did not refresh mtime: before=%v after=%v", staleMtime, refreshed)
+	if refreshed := sessionTestTouched(t, s, key); !refreshed.Equal(now) {
+		t.Fatalf("listOverrideKeys did not refresh last_touched_at: got=%v want=%v", refreshed, now)
 	}
 }
 
 // TestChildrenTouchesOnlyParentKey confirms children() touches parentKey's own
-// record but does not touch every record visited while walking the directory
-// to build the adjacency map.
+// record in sessions.db but does not touch descendant records visited during
+// the walk.
 func TestChildrenTouchesOnlyParentKey(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	now := time.Now().Truncate(time.Second)
 	s := newSessionStore()
+	s.now = func() time.Time { return now }
 	parentKey, err := s.mint("/parent/root", roleLead, "")
 	if err != nil {
 		t.Fatalf("mint parent: %v", err)
@@ -160,314 +160,395 @@ func TestChildrenTouchesOnlyParentKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint child: %v", err)
 	}
-	parentPath := splitKeyPath(t, s, parentKey)
-	childPath := splitKeyPath(t, s, childKey)
+	stale := now.Add(-(touchGuardWindow + time.Minute))
+	sessionTestSetTouched(t, s, parentKey, stale)
+	sessionTestSetTouched(t, s, childKey, stale)
 
-	backdateMtime(t, parentPath, touchGuardWindow+time.Minute)
-	backdateMtime(t, childPath, touchGuardWindow+time.Minute)
-	staleParent := mtimeOf(t, parentPath)
-	staleChild := mtimeOf(t, childPath)
-
-	if _, err := s.children(parentKey, 0); err != nil {
+	children, err := s.children(parentKey, 0)
+	if err != nil {
 		t.Fatalf("children: %v", err)
 	}
-
-	if refreshed := mtimeOf(t, parentPath); !refreshed.After(staleParent) {
-		t.Fatalf("children did not touch parentKey's own record: before=%v after=%v", staleParent, refreshed)
+	if len(children) != 1 || children[0].key != childKey {
+		t.Fatalf("children = %#v, want [%s]", children, childKey)
 	}
-	if still := mtimeOf(t, childPath); !still.Equal(staleChild) {
-		t.Fatalf("children must not touch scanned child records: before=%v after=%v", staleChild, still)
+
+	// Causal barrier: parentKey's touch committed before asserting childKey stayed untouched.
+	if refreshed := sessionTestTouched(t, s, parentKey); !refreshed.Equal(now) {
+		t.Fatalf("children did not touch parentKey's own record: got=%v want=%v (stale=%v)", refreshed, now, stale)
+	}
+	if still := sessionTestTouched(t, s, childKey); !still.Equal(stale) {
+		t.Fatalf("children must not touch scanned child records: got=%v want=%v", still, stale)
 	}
 }
 
-// --- Prune: cadence, stale deletion, retention, malformed resilience -------
+// --- Prune: retired legacy prune, DB liveCheck, fail-closed, cascade -------
 
-// TestFerruleDoesNotDoubleScanWithinCadence calls ws.ferrule twice in quick
-// succession and asserts the prune marker's mtime only advances once (the
-// second call is inside pruneScanCadence and must skip the scan).
-func TestFerruleDoesNotDoubleScanWithinCadence(t *testing.T) {
+// TestSessionPruneFerruleProtectsLegacyAndSkipsMarker verifies completed ferrule calls preserve rollback artifacts and stale SQL rows.
+func TestSessionPruneFerruleProtectsLegacyAndSkipsMarker(t *testing.T) {
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	cache := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cache)
 	root := t.TempDir()
 	initGit(t, root)
 	server := NewServer(root, "test")
 
-	resp1 := callLogin(t, server, 1, root, nil)
-	if toolIsError(t, resp1) {
-		t.Fatalf("first ws.ferrule returned isError: %s", resp1)
+	d, err := server.sessions.dirs()
+	if err != nil {
+		t.Fatalf("dirs: %v", err)
 	}
-	d, _ := server.sessions.dirs()
+	staleAt := time.Now().Add(-(wsdashboard.RegistryRetention + time.Hour)).Truncate(time.Second)
+
+	// Genuine legacy import/rollback fixtures seeded on disk before opening sessions.db.
+	staleSplit := writeSplitFixtureFile(t, d, "stale-split-00", partKey.fileName(), []byte(`{"schema_version":2,"root":"/stale","scope":"lead"}`), staleAt)
+	staleLegacy := writeSingleLegacyFixtureFile(t, d, "stale-legacy-00", []byte(`{"schema_version":1,"root":"/stale","scope":"lead"}`), staleAt)
+	malformedLegacy := writeSingleLegacyFixtureFile(t, d, "not-valid-json", []byte("{not valid json"), staleAt)
+
+	staleHistory := filepath.Join(cache, wsmailbox.HistoryDirName, "stale-history")
+	if err := os.MkdirAll(staleHistory, 0o755); err != nil {
+		t.Fatalf("mkdir history: %v", err)
+	}
+	backdateMtime(t, staleHistory, wsdashboard.RegistryRetention+time.Hour)
+
+	staleDBKey, err := server.sessions.mint("/stale/db", roleLead, "")
+	if err != nil {
+		t.Fatalf("mint stale: %v", err)
+	}
+	sessionTestSetTouched(t, server.sessions, staleDBKey, staleAt)
+
+	for i := 1; i <= 2; i++ {
+		resp := callLogin(t, server, i, root, nil)
+		if toolIsError(t, resp) {
+			t.Fatalf("ws.ferrule(%d) returned isError: %s", i, resp)
+		}
+	}
+
 	markerPath := filepath.Join(d.sessions, pruneMarkerName)
-	firstMarker := mtimeOf(t, markerPath)
-
-	resp2 := callLogin(t, server, 2, root, nil)
-	if toolIsError(t, resp2) {
-		t.Fatalf("second ws.ferrule returned isError: %s", resp2)
+	if _, err := os.Stat(markerPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".prune-marker must not be written: stat err = %v", err)
 	}
-	secondMarker := mtimeOf(t, markerPath)
-	if !secondMarker.Equal(firstMarker) {
-		t.Fatalf("second ferrule within cadence re-scanned: first=%v second=%v", firstMarker, secondMarker)
+	for _, keep := range []string{staleSplit, staleLegacy, malformedLegacy, staleHistory} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("legacy artifact %q was deleted by ferrule: %v", keep, err)
+		}
 	}
-
-	// Backdate the marker beyond cadence and confirm the next ferrule call
-	// scans again (marker mtime advances).
-	backdateMtime(t, markerPath, pruneScanCadence+time.Minute)
-	staleMarker := mtimeOf(t, markerPath)
-	resp3 := callLogin(t, server, 3, root, nil)
-	if toolIsError(t, resp3) {
-		t.Fatalf("third ws.ferrule returned isError: %s", resp3)
-	}
-	thirdMarker := mtimeOf(t, markerPath)
-	if !thirdMarker.After(staleMarker) {
-		t.Fatalf("ferrule did not re-scan after marker aged past cadence: before=%v after=%v", staleMarker, thirdMarker)
+	if got := sessionTestTouched(t, server.sessions, staleDBKey); !got.Equal(staleAt) {
+		t.Fatalf("stale DB row altered by ferrule: got %v, want %v", got, staleAt)
 	}
 }
 
-// TestMaybePruneDeletesStaleKeyRecords covers stale-key deletion: a record
-// whose mtime exceeds keyRetentionAge is removed by a forced prune scan.
-func TestMaybePruneDeletesStaleKeyRecords(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	staleKey, err := s.mint("/stale/root", roleLead, "")
+func seedDoStatePruneFixture(t *testing.T, cache string, now time.Time, keys map[string]bool, recent []string) (*wsdostate.DoStateStores, *wsdostate.Store, string, string) {
+	t.Helper()
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cache})
 	if err != nil {
-		t.Fatalf("mint stale: %v", err)
+		t.Fatal(err)
 	}
-	stalePath := splitKeyPath(t, s, staleKey)
-	backdateMtime(t, stalePath, keyRetentionAge+time.Hour)
-
-	s.maybePrune()
-
-	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
-		t.Fatalf("stale key record was not pruned: stat err = %v", err)
+	projectDir := filepath.Join(cacheRoot, "proj", "with-state")
+	emptyDir := filepath.Join(cacheRoot, "proj", "without-state")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-}
+	if err := os.WriteFile(filepath.Join(cacheRoot, "proj", "ignore-file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-// TestMaybePruneRetainsRecentlyTouchedRecords covers retention of recently
-// touched records: a record freshly touched must survive a forced prune scan
-// purely because mtime governs, even if it would otherwise look old by some
-// other measure.
-func TestMaybePruneRetainsRecentlyTouchedRecords(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	freshKey, err := s.mint("/fresh/root", roleLead, "")
+	staleTime := now.Add(-wsdashboard.RegistryRetention - time.Hour)
+	registry := wsdostate.NewDoStateStores(wsdostate.Options{Now: func() time.Time { return staleTime }})
+	wstestutil.CloseBeforeTempDir(t, registry.Close)
+	store, err := registry.GetOrOpen(projectDir)
 	if err != nil {
-		t.Fatalf("mint fresh: %v", err)
+		t.Fatal(err)
 	}
-	freshPath := splitKeyPath(t, s, freshKey)
-	// Freshly minted: mtime is "now", well within retention.
-
-	s.maybePrune()
-
-	if _, err := os.Stat(freshPath); err != nil {
-		t.Fatalf("freshly touched key record was pruned: %v", err)
+	for key := range keys {
+		if _, err := store.Set(context.Background(), "local", key, "k", "1", nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-}
-
-// TestMaybePruneToleratesMalformedFiles drops a non-JSON-parseable .json file
-// into the legacy keys/ and confirms a forced prune scan neither crashes nor
-// special-cases it: it is pruned/kept purely by mtime like any other file,
-// since the scan never parses record contents.
-func TestMaybePruneToleratesMalformedFiles(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	malformedPath := writeRawLegacyRecordForTest(t, s, "not-valid-json", "{not valid json")
-	backdateMtime(t, malformedPath, keyRetentionAge+time.Hour)
-
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("maybePrune panicked on malformed file: %v", r)
+	if len(recent) > 0 {
+		freshHandle, err := wsdostate.Open(projectDir, wsdostate.Options{Now: func() time.Time { return now }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range recent {
+			if _, err := freshHandle.Set(context.Background(), "local", key, "k", "2", nil); err != nil {
+				t.Fatal(err)
 			}
-		}()
-		s.maybePrune()
-	}()
+		}
+		if err := freshHandle.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Set(context.Background(), "global", "global", "k", "3", nil); err != nil {
+		t.Fatal(err)
+	}
+	return registry, store, projectDir, emptyDir
+}
 
-	if _, err := os.Stat(malformedPath); !os.IsNotExist(err) {
-		t.Fatalf("stale malformed file was not pruned: stat err = %v", err)
+func assertDoStateKeys(t *testing.T, store *wsdostate.Store, want map[string]bool) {
+	t.Helper()
+	for key, expected := range want {
+		_, _, found, err := store.Get(context.Background(), "local", key, "k")
+		if err != nil || found != expected {
+			t.Errorf("local %s: found=%t want=%t err=%v", key, found, expected, err)
+		}
+	}
+	if value, _, found, err := store.Get(context.Background(), "global", "global", "k"); err != nil || !found || value != "3" {
+		t.Fatalf("global pruned: %s %t %v", value, found, err)
 	}
 }
 
-// TestMaybePruneSkipsWithinCadence directly exercises maybePrune's cadence
-// guard: a fresh marker (created by a prior call) prevents a second call from
-// deleting a record it would otherwise remove.
-func TestMaybePruneSkipsWithinCadence(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newSessionStore()
-	staleKey, err := s.mint("/stale/root", roleLead, "")
-	if err != nil {
-		t.Fatalf("mint stale: %v", err)
+func cascadeRecords(t *testing.T, cache string) *SessionRecordCaches {
+	t.Helper()
+	r := NewSessionRecordCaches()
+	if err := r.BindSessions(cache); err != nil {
+		t.Fatal(err)
 	}
-	stalePath := splitKeyPath(t, s, staleKey)
-
-	// First call claims the marker without anything to prune yet.
-	s.maybePrune()
-
-	// Now backdate the key record past retention, but the marker is fresh, so
-	// a second call within cadence must skip the scan and leave it in place.
-	backdateMtime(t, stalePath, keyRetentionAge+time.Hour)
-	s.maybePrune()
-
-	if _, err := os.Stat(stalePath); err != nil {
-		t.Fatalf("record pruned despite being inside scan cadence: %v", err)
-	}
+	wstestutil.CloseBeforeTempDir(t, r.Close)
+	return r
 }
 
-func TestMaybePruneDoStates(t *testing.T) {
-	t.Parallel()
+func cascadeAllow(_ context.Context, candidates []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+	allowed := make(map[string]bool)
+	for _, c := range candidates {
+		allowed[c.ReplyID] = true
+	}
+	return allowed, nil
+}
 
-	for _, openRegistry := range []bool{false, true} {
-		t.Run(fmt.Sprint(openRegistry), func(t *testing.T) {
-			cache := t.TempDir()
-			s := newSessionStore()
-			s.cacheHome = cache
+func TestSessionPruneDoStates(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		t.Run(strconv.FormatBool(open), func(t *testing.T) {
+			cache := wstestutil.CanonicalTempDir(t)
 			now := time.Now()
-			s.now = func() time.Time { return now }
-			d, err := s.dirs()
+			r := cascadeRecords(t, cache)
+			s := newSessionStore()
+			s.cacheHome, s.records = cache, r
+			active, err := s.mint("/active", roleLead, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cache})
+			deleted, err := s.mint("/deleted", roleLead, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			oldKey, err := s.mint("/old", roleLead, "")
+			sessionTestSetTouched(t, s, deleted, now.Add(-wsdashboard.RegistryRetention-time.Hour))
+			locals := map[string]bool{active: true, deleted: false, "orphan-stale": false, "orphan-protected": true, "orphan-recent": true, "orphan-45days": true, "../invalid": true}
+			registry, store, project, empty := seedDoStatePruneFixture(t, cache, now, locals, []string{deleted, "orphan-recent"})
+			middle, err := wsdostate.Open(project, wsdostate.Options{Now: func() time.Time { return now.Add(-45 * 24 * time.Hour) }})
 			if err != nil {
 				t.Fatal(err)
 			}
-			activeKey, err := s.mint("/active", roleLead, "")
-			if err != nil {
+			if _, err := middle.Set(context.Background(), "local", "orphan-45days", "k", "1", nil); err != nil {
 				t.Fatal(err)
 			}
-			backdateMtime(t, d.partPath(oldKey, partKey), keyRetentionAge+time.Hour)
-			// Cover legacy deletion as well as a legacy key that is still live.
-			if err := os.MkdirAll(d.legacy, 0755); err != nil {
+			if err := middle.Close(); err != nil {
 				t.Fatal(err)
 			}
-			for _, key := range []string{"legacy-expired", "legacy-active"} {
-				if err := os.WriteFile(d.legacyPath(key), []byte("{}"), 0600); err != nil {
-					t.Fatal(err)
+			var stores *wsdostate.DoStateStores
+			if open {
+				stores = registry
+			} else if err := registry.Close(); err != nil {
+				t.Fatal(err)
+			}
+			missingDeleted := false
+			check := func(_ context.Context, cs []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+				out := make(map[string]bool)
+				for _, c := range cs {
+					if c.ReplyID == wsmailbox.ReplyID(active) || c.ReplyID == wsmailbox.ReplyID("../invalid") {
+						t.Fatalf("ineligible side identity reached protection check: %+v", c)
+					}
+					if c.ReplyID == wsmailbox.ReplyID(deleted) && c.Missing {
+						missingDeleted = true
+					}
+					out[c.ReplyID] = c.ReplyID != wsmailbox.ReplyID("orphan-protected")
 				}
+				return out, nil
 			}
-			backdateMtime(t, d.legacyPath("legacy-expired"), keyRetentionAge+time.Hour)
-			// A split claim directory without key.json is live until it ages out.
-			if err := os.MkdirAll(d.keyDir("split-claim"), 0755); err != nil {
+			if err := r.PruneSessions(context.Background(), now, wsdashboard.RegistryRetention, check, stores); err != nil {
 				t.Fatal(err)
 			}
-			projectDir := filepath.Join(cacheRoot, "proj", "with-state")
-			emptyDir := filepath.Join(cacheRoot, "proj", "without-state")
-			if err := os.MkdirAll(emptyDir, 0755); err != nil {
-				t.Fatal(err)
+			if !missingDeleted {
+				t.Fatal("deleted row side data was not rechecked with Missing")
 			}
-			if err := os.WriteFile(filepath.Join(cacheRoot, "proj", "ignore-file"), nil, 0600); err != nil {
-				t.Fatal(err)
+			if _, err := os.Stat(filepath.Join(empty, wsdostate.DBName)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("cold DB created: %v", err)
 			}
-			staleTime := now.Add(-keyRetentionAge - time.Hour)
-			registry := wsdostate.NewDoStateStores(wsdostate.Options{Now: func() time.Time { return staleTime }})
-			defer registry.Close()
-			store, err := registry.GetOrOpen(projectDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			locals := map[string]bool{
-				oldKey: false, activeKey: true,
-				"legacy-expired": false, "legacy-active": true,
-				"orphan-stale": false, "split-claim": true,
-				"permission-split": true, "permission-dir": true, "permission-legacy": true,
-				"../invalid": true,
-			}
-			for key := range locals {
-				if _, err := store.Set(context.Background(), "local", key, "k", "1", nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// Explicitly deleted keys are removed even if their rows are recent.
-			freshHandle, err := wsdostate.Open(projectDir, wsdostate.Options{Now: func() time.Time { return now }})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, key := range []string{oldKey, "legacy-expired", "orphan-recent"} {
-				if _, err := freshHandle.Set(context.Background(), "local", key, "k", "2", nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			locals["orphan-recent"] = true
-			if err := freshHandle.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.Set(context.Background(), "global", "global", "k", "3", nil); err != nil {
-				t.Fatal(err)
-			}
-			if openRegistry {
-				s.doStates = func() *wsdostate.DoStateStores { return registry }
-			} else {
-				if err := registry.Close(); err != nil {
-					t.Fatal(err)
-				}
-				// A configured provider may return nil; pruning must not allocate it.
-				s.doStates = func() *wsdostate.DoStateStores { return nil }
-			}
-			stats, liveChecks := 0, 0
-			s.statFile = func(path string) (os.FileInfo, error) {
-				if !s.mu.TryLock() {
-					t.Fatal("SQLite pruning holds sessionStore.mu")
-				}
-				s.mu.Unlock()
-				stats++
-				if !strings.HasSuffix(path, wsdostate.DBName) {
-					liveChecks++
-				}
-				switch path {
-				case d.partPath("permission-split", partKey), d.keyDir("permission-dir"), d.legacyPath("permission-legacy"):
-					return nil, fs.ErrPermission
-				}
-				return os.Stat(path)
-			}
-			s.maybePrune()
-			if stats == 0 || liveChecks == 0 {
-				t.Fatalf("pruning not exercised: stats=%d live=%d", stats, liveChecks)
-			}
-			for _, path := range []string{d.keyDir(oldKey), d.legacyPath("legacy-expired")} {
-				if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-					t.Fatalf("session not deleted: %s %v", path, err)
-				}
-			}
-			if _, err := os.Stat(filepath.Join(emptyDir, wsdostate.DBName)); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("missing DB created: %v", err)
-			}
-			if !openRegistry {
-				store, err = wsdostate.Open(projectDir, wsdostate.Options{})
+			if !open {
+				store, err = wsdostate.Open(project, wsdostate.Options{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer store.Close()
-			} else if registry.Existing(projectDir) != store {
-				t.Fatal("open handle replaced or closed")
+				wstestutil.CloseBeforeTempDir(t, store.Close)
+			} else if registry.Existing(project) != store {
+				t.Fatal("open handle replaced")
 			}
-			for key, want := range locals {
-				_, _, found, err := store.Get(context.Background(), "local", key, "k")
-				if err != nil || found != want {
-					t.Errorf("local %s: found=%t want=%t err=%v", key, found, want, err)
+			assertDoStateKeys(t, store, locals)
+		})
+	}
+}
+
+func TestSessionPruneDoStatesFailClosed(t *testing.T) {
+	for _, mode := range []string{"unbound", "unbound-empty", "closed", "incomplete", "check-error", "side-check-error", "sql-error"} {
+		t.Run(mode, func(t *testing.T) {
+			cache := wstestutil.CanonicalTempDir(t)
+			now := time.Now()
+			candidates := map[string]bool{"unimported-key": true, "orphan-stale": true}
+			registry, store, _, _ := seedDoStatePruneFixture(t, cache, now, candidates, nil)
+			if mode == "incomplete" {
+				d := sessionDirs{sessions: filepath.Join(cache, sessionsDirName), legacy: filepath.Join(cache, legacyKeysDirName)}
+				writeSingleLegacyFixtureFile(t, d, "unimported-key", []byte(`{"schema_version":1,"root":"/w","scope":"lead"}`), now.Add(-wsdashboard.RegistryRetention-time.Hour))
+			}
+			history := filepath.Join(cache, wsmailbox.HistoryDirName, "orphan-stale")
+			if err := os.MkdirAll(history, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			backdateMtime(t, history, wsdashboard.RegistryRetention+time.Hour)
+			s := newSessionStore()
+			s.cacheHome = cache
+			var staleKey string
+			stale := now.Add(-wsdashboard.RegistryRetention - time.Hour)
+			if mode != "unbound-empty" {
+				var err error
+				staleKey, err = s.mint("/stale", roleLead, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				sessionTestSetTouched(t, s, staleKey, stale)
+			}
+			r := NewSessionRecordCaches()
+			wstestutil.CloseBeforeTempDir(t, r.Close)
+			if mode != "unbound" && mode != "unbound-empty" {
+				if err := r.BindSessions(cache); err != nil {
+					t.Fatal(err)
 				}
 			}
-			if value, _, found, err := store.Get(context.Background(), "global", "global", "k"); err != nil || !found || value != "3" {
-				t.Fatalf("global pruned: %s %t %v", value, found, err)
+			if mode == "closed" {
+				if err := r.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
-			firstStats := stats
-			s.maybePrune()
-			if stats != firstStats {
-				t.Fatal("state pruning ignored cadence")
+			if mode == "sql-error" {
+				if err := r.sessionDB.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			called := false
+			check := func(ctx context.Context, cs []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+				called = true
+				if mode == "check-error" {
+					return nil, errors.New("protection unavailable")
+				}
+				if mode == "side-check-error" {
+					for _, c := range cs {
+						if c.Missing {
+							return nil, errors.New("side protection unavailable")
+						}
+					}
+					return nil, nil
+				}
+				return cascadeAllow(ctx, cs)
+			}
+			err := r.PruneSessions(context.Background(), now, wsdashboard.RegistryRetention, check, registry)
+			if (mode == "check-error" || mode == "side-check-error" || mode == "sql-error") != (err != nil) {
+				t.Fatalf("GC error=%v mode=%s", err, mode)
+			}
+			if mode != "check-error" && mode != "side-check-error" && called {
+				t.Fatal("unsafe handle reached protection check")
+			}
+			assertDoStateKeys(t, store, candidates)
+			if _, err := os.Stat(history); err != nil {
+				t.Fatalf("fail-closed history removed: %v", err)
+			}
+			if staleKey != "" {
+				if mode == "incomplete" || mode == "check-error" || mode == "side-check-error" {
+					s.records = r
+				}
+				if got := sessionTestTouched(t, s, staleKey); !got.Equal(stale) {
+					t.Fatalf("stale row touched: %v want %v", got, stale)
+				}
+			}
+			if mode == "incomplete" {
+				legacy := filepath.Join(cache, legacyKeysDirName, "unimported-key.json")
+				if _, err := os.Stat(legacy); err != nil {
+					t.Fatalf("legacy fixture removed: %v", err)
+				}
+			}
+			if mode == "unbound-empty" {
+				if _, err := os.Stat(filepath.Join(cache, sessionDBName)); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("unbound GC created sessions DB: %v", err)
+				}
 			}
 		})
 	}
 }
 
-func TestMaybePruneDoesNotAllocateDoStateRegistry(t *testing.T) {
-	t.Parallel()
-	s, _ := newParallelDoTestServer(t)
+func TestSessionPruneRejectsUnreadableDatabase(t *testing.T) {
+	for _, mode := range []string{"corrupt", "newer-schema"} {
+		t.Run(mode, func(t *testing.T) {
+			cache := wstestutil.CanonicalTempDir(t)
+			now := time.Now()
+			candidates := map[string]bool{"orphan-stale": true}
+			registry, store, _, _ := seedDoStatePruneFixture(t, cache, now, candidates, nil)
+			dbPath := filepath.Join(cache, sessionDBName)
+			if mode == "corrupt" {
+				if err := os.WriteFile(dbPath, []byte("not-a-sqlite-db"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				d := sessionDirs{sessions: filepath.Join(cache, sessionsDirName), legacy: filepath.Join(cache, legacyKeysDirName)}
+				db, err := openSessionDB(d, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.db.Exec("UPDATE session_meta SET value = ? WHERE key = ?", strconv.Itoa(sessionDBSchemaVersion+1), sessionMetaSchemaVersion)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := NewSessionRecordCaches()
+			wstestutil.CloseBeforeTempDir(t, r.Close)
+			if err := r.BindSessions(cache); err == nil {
+				t.Fatal("unsafe DB accepted")
+			}
+			called := false
+			check := func(ctx context.Context, cs []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+				called = true
+				return cascadeAllow(ctx, cs)
+			}
+			if err := r.PruneSessions(context.Background(), now, wsdashboard.RegistryRetention, check, registry); err != nil {
+				t.Fatal(err)
+			}
+			if called {
+				t.Fatal("failed binding reached GC checks")
+			}
+			assertDoStateKeys(t, store, candidates)
+			after, err := os.ReadFile(dbPath)
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("unsafe DB modified: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionPruneDoesNotAllocateDoStateRegistry(t *testing.T) {
+	s, _ := doTestServer(t)
 	dir := doStateProjectDir(t, s, s.root)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.sessions.maybePrune()
+	d, err := s.sessions.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cascadeRecords(t, d.cacheRoot())
+	if err := r.PruneSessions(context.Background(), time.Now(), wsdashboard.RegistryRetention, cascadeAllow, nil); err != nil {
+		t.Fatal(err)
+	}
 	assertNoDoStateDB(t, s)
 }

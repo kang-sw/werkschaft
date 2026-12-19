@@ -177,10 +177,6 @@ type Server struct {
 	recordReader       AgentRecordReader
 	registrationLookup registrationLookup
 	endpoint           wsdashboard.EndpointProvider
-	directCall         bool
-	directStdio        bool
-	ensureDaemon       func()
-	ensureMetaOnce     sync.Once
 	metaHTTPMu         sync.Mutex
 	metaTransport      *http.Transport
 	metaClient         *http.Client

@@ -182,8 +182,8 @@ func (r *Runner) postParentNotice(parent ParentRef, text string) error {
 // flushParentChildMail requests a nonblocking, coalesced child-mail debounce
 // flush on a resident parent conversation's loop. Sets mailDebounce.flush and
 // signals mailC under r.mu so a concurrent maybePark observes len(mailC) != 0
-// and aborts parking. External leads and parked conversations are woken by their
-// existing mailbox watches; parked flush requests survive until registration.
+// and aborts parking. Parked and open historical associations are woken by
+// their mailbox watches; their flush requests survive until registration.
 func (r *Runner) flushParentChildMail(id string) {
 	if r == nil || id == "" {
 		return
@@ -192,7 +192,7 @@ func (r *Runner) flushParentChildMail(id string) {
 	if c := r.convs[id]; c != nil {
 		c.mailDebounce.flush.Store(true)
 		c.signalMail()
-	} else if r.parked[id] {
+	} else if r.parked[id] || r.historicalLocked(id) {
 		if r.parkedMailFlush == nil {
 			r.parkedMailFlush = make(map[string]bool)
 		}

@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -214,46 +212,46 @@ func TestDashboardTestEnvIsolatesChildHome(t *testing.T) {
 }
 
 // waitForEndpoint polls dir until a healthy daemon of the wanted version (any
-// version when empty) answers, failing the test when the unified wait budget expires.
+// version when empty) answers, failing the test after the global test wait budget.
 func waitForEndpoint(t *testing.T, dir, wantVersion string, _ time.Duration) wsdashboard.Endpoint {
 	t.Helper()
-	cond := "healthy daemon"
+	condition := "healthy daemon"
 	if wantVersion != "" {
-		cond = "healthy daemon of version " + wantVersion
+		condition += " of version " + wantVersion
 	}
-	var found wsdashboard.Endpoint
-	wstestutil.Wait(t, cond, func() (bool, string) {
-		ep, err := wsdashboard.ReadEndpoint(dir)
+	var ep wsdashboard.Endpoint
+	wstestutil.Wait(t, condition, func() (bool, string) {
+		got, err := wsdashboard.ReadEndpoint(dir)
 		if err != nil {
-			return false, "ReadEndpoint: " + err.Error()
+			return false, err.Error()
 		}
-		info, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep)
+		info, err := wsdashboard.Health(context.Background(), dashboardTestClient, got)
 		if err != nil {
-			return false, "Health: " + err.Error()
+			return false, err.Error()
 		}
 		if wantVersion != "" && info.Version != wantVersion {
-			return false, "version=" + info.Version + " want=" + wantVersion
+			return false, "version " + info.Version
 		}
-		trackDashboardTestDaemon(t, dir, ep)
-		found = ep
+		ep = got
 		return true, ""
 	})
-	return found
+	trackDashboardTestDaemon(t, dir, ep)
+	return ep
 }
 
 func waitExit(t *testing.T, cmd *exec.Cmd, _ time.Duration) error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	waitCtx, stopWait := wstestutil.WaitContext(t)
+	defer stopWait()
 	select {
 	case err := <-done:
 		return err
-	case <-timer.C:
+	case <-waitCtx.Done():
 		_ = cmd.Process.Kill()
 		<-done
-		t.Fatalf("%s did not exit before wait deadline", cmd.Path)
+		t.Fatalf("%s did not exit before test wait deadline", cmd.Path)
 		return nil
 	}
 }
@@ -274,85 +272,4 @@ func writeDashboardTestManifest(t *testing.T, enabled bool) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-// startServe starts `ws-mcp serve --stdio`, sends initialize and tools/list,
-// and returns once tools/list has answered. Closing the returned stdin ends
-// the serve.
-func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec.Cmd, io.WriteCloser) {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	serve := exec.Command(bin, "serve", "--stdio", "--root", t.TempDir())
-	serve.Env = env
-	serve.Stderr = stderr
-	stdin, err := serve.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := serve.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := serve.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = serve.Process.Kill()
-		_ = stdout.Close()
-		_ = serve.Wait()
-	})
-	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`+"\n"+`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`+"\n")
-	answered := make(chan string, 1)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 1<<20), 16<<20)
-		for scanner.Scan() {
-			if line := scanner.Text(); strings.Contains(line, `"id":2`) {
-				answered <- line
-				break
-			}
-		}
-		_, _ = io.Copy(io.Discard, stdout)
-	}()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
-	select {
-	case line := <-answered:
-		var answer struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      int             `json:"id"`
-			Error   json.RawMessage `json:"error"`
-			Result  struct {
-				Tools []struct {
-					Name        string `json:"name"`
-					InputSchema struct {
-						Type string `json:"type"`
-					} `json:"inputSchema"`
-				} `json:"tools"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(line), &answer); err != nil {
-			t.Fatalf("decode tools/list: %v: %.300s", err, line)
-		}
-		if answer.JSONRPC != "2.0" || answer.ID != 2 || len(answer.Error) != 0 || len(answer.Result.Tools) == 0 {
-			t.Fatalf("invalid tools/list response: %.300s", line)
-		}
-		foundDoc := false
-		for _, tool := range answer.Result.Tools {
-			if tool.Name == "" || tool.InputSchema.Type != "object" {
-				t.Fatalf("invalid tools/list entry: %+v", tool)
-			}
-			foundDoc = foundDoc || tool.Name == "doc"
-		}
-		if !foundDoc {
-			t.Fatalf("tools/list lacks doc: %.300s", line)
-		}
-	case <-timer.C:
-		t.Fatal("serve did not answer tools/list")
-	}
-	return serve, stdin
 }

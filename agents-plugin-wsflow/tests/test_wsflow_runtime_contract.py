@@ -1,13 +1,27 @@
 import json
 import os
+import re
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from launcher_test_support import load_launcher
 
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PLUGIN_DIR.parent
 TOOL_DIR = REPO_ROOT / "agents-plugin-tool"
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+CONTRACT_RANGE_RE = re.compile(
+    r"^>=(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev <(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.0$"
+)
 
 HIDDEN_TOOLS = {
     "api.ask",
@@ -97,6 +111,75 @@ class WsflowRuntimeContractTest(unittest.TestCase):
         self.assertIn("config.tune", contract["tools"])
         self.assertNotIn("prompt.render", contract["tools"])
         self.assertNotIn("prompt.render", payload["tools"])
+
+    def test_runtime_contract_ranges_and_launcher_floor_cohere_with_plugin_version(self):
+        contract = self.load_contract()
+        plugin_version = contract["plugin_version"]
+        match = SEMVER_RE.fullmatch(plugin_version)
+        self.assertIsNotNone(match, f"invalid plugin_version {plugin_version!r}")
+        major, minor, patch = (int(part) for part in match.groups())
+
+        self.assertEqual(contract["release_tag"], f"v{plugin_version}")
+
+        range_entries = [("required_mcp", contract["required_mcp"])]
+        for section in ("tools", "commands"):
+            entries = contract[section]
+            self.assertIsInstance(entries, dict)
+            self.assertTrue(entries, f"{section} must not be empty")
+            range_entries.extend((f"{section}.{name}", value) for name, value in entries.items())
+
+        for key, spec in range_entries:
+            range_match = CONTRACT_RANGE_RE.fullmatch(spec)
+            self.assertIsNotNone(range_match, f"{key} has invalid range {spec!r}")
+            low_maj, low_min, _low_patch, up_maj, up_min = (
+                int(part) for part in range_match.groups()
+            )
+            self.assertEqual(
+                (low_maj, low_min),
+                (major, minor),
+                f"{key} lower minor {low_maj}.{low_min} != plugin minor {major}.{minor}",
+            )
+            self.assertEqual(
+                (up_maj, up_min),
+                (major, minor + 1),
+                f"{key} upper bound {up_maj}.{up_min}.0 != next minor {major}.{minor + 1}.0",
+            )
+
+        launcher = load_launcher()
+        self.assertEqual(launcher.version_tuple(plugin_version), (major, minor, patch))
+        self.assertTrue(launcher.version_compatible(plugin_version, contract))
+        self.assertTrue(launcher.version_compatible(f"{plugin_version}-dev", contract))
+        self.assertTrue(
+            launcher.version_compatible(
+                f"{major}.{minor}.{patch + 1}-dev", contract, allow_same_minor=True
+            )
+        )
+        self.assertFalse(
+            launcher.version_compatible(
+                f"{major}.{minor + 1}.0", contract, allow_same_minor=True
+            )
+        )
+        if minor > 0:
+            self.assertFalse(
+                launcher.version_compatible(
+                    f"{major}.{minor - 1}.0", contract, allow_same_minor=True
+                )
+            )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            daemon_dir = Path(tmp_dir)
+            (daemon_dir / launcher.DAEMON_MINOR_FLOOR_FILE).write_text(
+                f"{major}.{minor}\n", encoding="utf-8"
+            )
+            self.assertEqual(launcher.read_daemon_minor_floor(daemon_dir), (major, minor))
+            launcher.check_daemon_minor_floor(daemon_dir, plugin_version)
+            launcher.check_daemon_minor_floor(daemon_dir, f"{major}.{minor}.{patch + 1}-dev")
+            if minor > 0:
+                with self.assertRaises(launcher.DaemonNewerMinor):
+                    launcher.check_daemon_minor_floor(daemon_dir, f"{major}.{minor - 1}.99")
+            elif major > 0:
+                with self.assertRaises(launcher.DaemonNewerMinor):
+                    launcher.check_daemon_minor_floor(daemon_dir, f"{major - 1}.0.0")
 
 
 if __name__ == "__main__":

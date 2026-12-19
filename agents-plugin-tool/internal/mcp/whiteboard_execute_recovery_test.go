@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -705,6 +706,15 @@ func TestWhiteboardExecuteRecoveryQuota(t *testing.T) {
 	}
 }
 
+func cachedBoardSidecar(t *testing.T, s *sessionStore, key string) (boardSidecarCacheEntry, bool) {
+	t.Helper()
+	d, err := s.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.sidecarCacheFor(d).load(sidecarCacheKey(d.cacheRoot(), key), sidecarGeneration(key).Load())
+}
+
 func (f *executeRecovery) committed(t *testing.T) *executeWorker {
 	t.Helper()
 	call := f.execute(t, context.Background(), executeArgs())
@@ -714,7 +724,7 @@ func (f *executeRecovery) committed(t *testing.T) *executeWorker {
 	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
 		t.Fatal(got)
 	}
-	if _, ok := w.sessions.boardSidecar.Load(w.key); !ok {
+	if _, ok := cachedBoardSidecar(t, w.sessions, w.key); !ok {
 		t.Fatal("worker marker is not warm")
 	}
 	return w
@@ -744,7 +754,7 @@ func TestWhiteboardExecuteRecoveryTransfer(t *testing.T) {
 		t.Run(fmt.Sprintf("committed=%v", commit), func(t *testing.T) {
 			f := newExecuteRecovery(t)
 			w := f.committed(t)
-			candidate, _, err := NewAgentKeyStore().MintBoardSidecarChild(f.root, f.key)
+			candidate, _, err := NewAgentKeyStore().MintBoardSidecarChild(canonicalRootForTest(t, f.root), f.key)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -763,7 +773,7 @@ func TestWhiteboardExecuteRecoveryTransfer(t *testing.T) {
 				if _, active := w.boardSidecarFor(candidate, entry); active {
 					t.Fatal("unpublished candidate gained authority")
 				}
-				if cached, ok := w.sessions.boardSidecar.Load(w.key); !ok || cached.boardKey != f.key {
+				if cached, ok := cachedBoardSidecar(t, w.sessions, w.key); !ok || cached.boardKey != f.key {
 					t.Fatal("old marker was not cached")
 				}
 				if f.row(t, w.id).ClosedAt != "" {
@@ -816,49 +826,35 @@ func TestWhiteboardExecuteRecoveryPrunedKey(t *testing.T) {
 			if owner, ok := sessions.boardSidecarBoardKey(w.key); !ok || owner != f.key {
 				t.Fatal("missing cached identity")
 			}
-			dirs, err := sessions.dirs()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(dirs.partPath(w.key, partKey)); err != nil {
-				t.Fatal(err)
-			}
-			if !marked {
-				if err := os.Remove(filepath.Join(dirs.keyDir(w.key), boardSidecarMarkerName)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, found, transient := sessions.inspect(w.key); found || transient {
-				t.Fatal("key still present")
-			}
-			call := f.execute(t, context.Background(), executeArgs())
 			if marked {
-				ctx, cancel := wstestutil.WaitContext(t)
-				defer cancel()
-				select {
-				case <-w.proc.inputSent:
-				case <-call.done:
-					t.Fatalf("rejected marked credential: %+v", call.result)
-				case <-ctx.Done():
-					t.Fatal("waiting for restored child")
-				}
-				w.request = w.latestRequest(t)
+				// A durable row plus live binding continues the same child after
+				// a cold process start; nothing is replayed from the old turn.
+				f.restart(t)
+				call := f.execute(t, context.Background(), executeArgs())
+				f.continued(t, w, call)
 				entry, found, _ := newSessionStore().inspect(w.key)
-				if !found || entry.parent != f.key || entry.scope != roleLead || len(f.backend.snapshot()) != 1 {
-					t.Fatal("marked credential was not restored in place")
+				if !found || entry.parent != f.key || entry.scope != roleLead || len(f.backend.snapshot()) != 2 {
+					t.Fatal("marked credential was not continued in place")
 				}
 				f.bound(t, w)
 				checkRecoveryAuthority(t, w, true)
 				completeRecoveryCall(t, w, call)
-			} else {
-				next := f.worker(t, call)
-				if _, found, _ := newSessionStore().inspect(w.key); found || next.key == w.key {
-					t.Fatal("warm marker restored an unmarked identity")
-				}
-				f.bound(t, next)
-				checkRecoveryAuthority(t, next, true)
-				completeRecoveryCall(t, next, call)
+				return
 			}
+			// Lost durable proof: the old row is gone and must not be restored
+			// from a stale cache; the ordinary unavailable-child path replaces it.
+			sessionTestDelete(t, sessions, w.key)
+			if _, found, transient := sessions.inspect(w.key); found || transient {
+				t.Fatal("key still present")
+			}
+			call := f.execute(t, context.Background(), executeArgs())
+			next := f.worker(t, call)
+			if _, found, _ := newSessionStore().inspect(w.key); found || next.key == w.key {
+				t.Fatal("warm marker restored an unmarked identity")
+			}
+			f.bound(t, next)
+			checkRecoveryAuthority(t, next, true)
+			completeRecoveryCall(t, next, call)
 		})
 	}
 }
@@ -909,17 +905,8 @@ func TestWhiteboardExecuteRecoveryClosure(t *testing.T) {
 func TestWhiteboardExecuteRecoveryWrongParent(t *testing.T) {
 	f := newExecuteRecovery(t)
 	w := f.committed(t)
-	dirs, err := w.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := dirs.partPath(w.key, partKey)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var key sessionKeyRecord
-	if err := json.Unmarshal(raw, &key); err != nil {
+	if err := json.Unmarshal(sessionTestRow(t, w.sessions, w.key).identity, &key); err != nil {
 		t.Fatal(err)
 	}
 	key.Parent = "other-board-owner"
@@ -927,27 +914,29 @@ func TestWhiteboardExecuteRecoveryWrongParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.sessions.writeFileAtomic(path, changed); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestExec(t, w.sessions, w.key, `UPDATE sessions SET identity = ? WHERE key = ?`, changed, w.key)
 	checkRecoveryAuthority(t, w, false)
 	resp := executeResult(t, f.execute(t, context.Background(), executeArgs()).await(t), true)
 	if resp.Status != "failed" || !strings.Contains(resp.Error, "binding unavailable") {
 		t.Fatal(resp)
 	}
-	after, err := os.ReadFile(path)
-	if err != nil || string(after) != string(changed) || len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 1 || len(f.host.spawned) != 0 {
+	after := sessionTestRow(t, w.sessions, w.key).identity
+	if string(after) != string(changed) || len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 1 || len(f.host.spawned) != 0 {
 		t.Fatal("conflicting identity was repaired or replaced")
 	}
 	f.bound(t, w)
 }
 
 func TestWhiteboardExecuteRecoveryPrunedKeyGuards(t *testing.T) {
-	for _, mode := range []string{"stale cache", "warm key", "wrong policy", "wrong marker", "symlink", "legacy", "scope", "root", "revoked"} {
+	for _, mode := range []string{"stale cache", "warm key", "wrong policy", "wrong marker", "malformed marker", "legacy", "scope", "root", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
-			lineageCacheHome(t)
+			cacheRoot, _ := lineageCacheHome(t)
+			records := boundLineageRecords(t, cacheRoot)
 			root := t.TempDir()
 			keys := NewAgentKeyStore()
+			keys.ShareSessionRecords(records)
+			store := newSessionStore()
+			store.records = records
 			board, err := keys.store.mint(root, roleLead, "")
 			if err != nil {
 				t.Fatal(err)
@@ -961,47 +950,60 @@ func TestWhiteboardExecuteRecoveryPrunedKeyGuards(t *testing.T) {
 			rec := wsagent.Record{WSKey: child, ReplyID: wsmailbox.ReplyID(child), Root: root,
 				Parent:   &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: lead.ReplyID},
 				Playbook: whiteboardExecutorPlaybook, PlaybookCredential: &credential}
-			store, d, lineage := lineageStore(t, sharedLineageRecords(t), 0)
+			d, err := store.dirs()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if owner, ok := store.boardSidecarBoardKey(child); !ok || owner != board {
 				t.Fatal("missing sidecar marker")
 			}
 			if owner, ok := store.policyParentOf(d, child); !ok || owner != board {
 				t.Fatal("missing policy marker")
 			}
-			path := d.partPath(child, partKey)
 			if mode == "warm key" {
 				if _, found, _ := store.inspect(child); !found {
 					t.Fatal("missing original key")
 				}
 			}
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if mode != "warm key" {
+			originalIdentity := sessionTestRow(t, store, child).identity
+			switch mode {
+			case "stale cache", "warm key":
+				sessionTestDelete(t, store, child)
 				if _, found, transient := store.inspect(child); found || transient {
 					t.Fatal("expected missing credential")
 				}
-			}
-			marker := filepath.Join(d.keyDir(child), boardSidecarMarkerName)
-			switch mode {
-			case "stale cache":
-				store.policyParent.Store(child, policyParentEntry{})
+				s := &Server{sessions: store, recordReader: newTestRecordReader(lead, rec)}
+				if err := s.recoverBoardExecutorKey(board, child, rec); !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+					t.Fatalf("missing proof = %v, want ErrBoardSidecarUnavailable", err)
+				}
+				if _, found, _ := newSessionStore().inspect(child); found {
+					t.Fatal("cache masked a missing credential")
+				}
+				if owner, marked := store.boardSidecarBoardKey(child); marked && owner == board {
+					t.Fatal("stale marker cache survived deletion")
+				}
+				return
 			case "wrong policy":
-				err = os.WriteFile(filepath.Join(d.keyDir(child), policyParentName), []byte(`{"key":"other"}`), 0600)
+				sessionTestExec(t, store, child, `UPDATE sessions SET policy_parent = 'other' WHERE key = ?`, child)
 			case "wrong marker":
-				err = os.WriteFile(marker, []byte(`{"child_key":"other"}`), 0600)
-			case "symlink":
-				if err := os.Rename(marker, marker+".original"); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(marker+".original", marker); err != nil {
-					t.Skipf("symlinks unavailable: %v", err)
-				}
+				sessionTestExec(t, store, child, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, []byte(`{"child_key":"other","board_key":"other"}`), child)
+			case "malformed marker":
+				sessionTestExec(t, store, child, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, []byte(`{`), child)
 			case "legacy":
-				if err := os.MkdirAll(d.legacy, 0700); err != nil {
+				sessionTestDelete(t, store, child)
+				if err := os.MkdirAll(d.legacy, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				err = os.WriteFile(d.legacyPath(child), []byte(`{"scope":"delegate"}`), 0600)
+				if err := os.WriteFile(d.legacyPath(child), []byte(`{"schema_version":1,"root":"`+root+`","scope":"delegate"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				sessionTestExec(t, store, child, `UPDATE session_meta SET value = '0' WHERE key = ?`, sessionMetaImportComplete)
+				if err := store.withSessionDB(d, func(db *sessionDB) error {
+					db.complete.Store(false)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
 			case "scope":
 				credential.Scope = string(roleDelegate)
 			case "root":
@@ -1009,30 +1011,69 @@ func TestWhiteboardExecuteRecoveryPrunedKeyGuards(t *testing.T) {
 			case "revoked":
 				lead.BoardSidecarKey = "replacement"
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
 			s := &Server{sessions: store, recordReader: newTestRecordReader(lead, rec)}
 			err = s.recoverBoardExecutorKey(board, child, rec)
-			if mode == "stale cache" || mode == "warm key" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, found, _ := newSessionStore().inspect(child); !found {
-					t.Fatal("cache masked a missing credential")
-				}
-				entry, found, _ := store.inspect(child)
-				policy, ok := store.policyParentOf(d, child)
-				if !found || entry.parent != board || !ok || policy != board || !slices.Contains(lineage.childrenOf(board), child) {
-					t.Fatal("restoration left a stale record, policy or lineage cache")
-				}
-				return
-			}
 			if err != errBoardExecutorBinding {
 				t.Fatalf("expected binding refusal, got %v", err)
 			}
-			if _, err := os.Lstat(path); !os.IsNotExist(err) {
-				t.Fatal("restored a conflicting key")
+			if mode == "legacy" {
+				if owner, marked := store.boardSidecarBoardKey(child); marked && owner == board {
+					t.Fatal("conflicting legacy identity granted sidecar proof")
+				}
+				return
+			}
+			if after := sessionTestRow(t, store, child).identity; string(after) != string(originalIdentity) {
+				t.Fatal("conflicting identity was repaired")
+			}
+		})
+	}
+}
+
+func TestWhiteboardExecuteRecoveryMissingRunner(t *testing.T) {
+	for _, mode := range []string{"valid proof", "lost proof", "malformed marker", "wrong policy"} {
+		t.Run(mode, func(t *testing.T) {
+			cacheRoot, _ := lineageCacheHome(t)
+			records := boundLineageRecords(t, cacheRoot)
+			root := t.TempDir()
+			keys := NewAgentKeyStore()
+			keys.ShareSessionRecords(records)
+			store := newSessionStore()
+			store.records = records
+			board, err := keys.store.mint(root, roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, _, err := keys.MintBoardSidecarChild(root, board)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lead := wsagent.Record{WSKey: board, ReplyID: wsmailbox.ReplyID(board), Root: root, Lead: true,
+				BoardSidecarEnabled: true, BoardSidecarKey: child}
+			switch mode {
+			case "lost proof":
+				sessionTestDelete(t, store, child)
+			case "malformed marker":
+				sessionTestExec(t, store, child, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, []byte(`{`), child)
+			case "wrong policy":
+				sessionTestExec(t, store, child, `UPDATE sessions SET policy_parent = 'other-board' WHERE key = ?`, child)
+			}
+			// The runner has no record for the child; only the durable SQL
+			// credential and live lead binding may authorize replacement.
+			s := &Server{sessions: store, recordReader: newTestRecordReader(lead)}
+			err = s.recoverBoardExecutorKey(board, child, wsagent.Record{})
+			switch mode {
+			case "valid proof":
+				if err != nil {
+					t.Fatalf("missing runner with valid proof = %v, want nil replacement path", err)
+				}
+			case "lost proof":
+				if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+					t.Fatalf("lost proof = %v, want ErrBoardSidecarUnavailable", err)
+				}
+			default:
+				if err != errBoardExecutorBinding {
+					t.Fatalf("conflicting evidence = %v, want errBoardExecutorBinding", err)
+				}
 			}
 		})
 	}

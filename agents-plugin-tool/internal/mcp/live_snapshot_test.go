@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // liveFixture is two lead sessions on one root whose launcher loaded a
@@ -817,10 +818,10 @@ func gitCmd(t *testing.T, dir string, args ...string) {
 }
 
 // TestLiveSessionSurvivesAnUnreadableRecord pins the activity check behind
-// the snapshot timer: a session record that exists but cannot be read for
-// a moment (on Windows, a reader meeting the record's replace in flight)
-// does not stop the live session, so the tool row still flushes ahead of
-// the next mail line; a record that is gone does stop it.
+// the snapshot timer: a session store that cannot be read for a moment
+// (e.g. a transient SQLite open/read failure) does not stop the live session,
+// so the tool row still flushes ahead of the next mail line; a record deleted
+// from sessions.db does stop it.
 func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 	f := newLiveFixture(t, true)
 	// Arm the timer explicitly after the unreadable fixture and baseline
@@ -831,7 +832,7 @@ func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := d.partPath(f.keyA, partKey)
+	dbPath := filepath.Join(d.cacheRoot(), sessionDBName)
 	var writes atomic.Int32
 	previous := setLiveSeams(func(s *liveSeams) {
 		inner := s.writeSnapshot
@@ -842,27 +843,29 @@ func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 	})
 	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = previous }) })
 
-	// The record is unreadable (a directory in its place) while the timer
-	// fires. The rename and removal retry: on Windows a reader of the
-	// moment (the timer's own activity check) holds the file against them.
+	// Make sessions.db transiently unreadable (a directory in its place) while
+	// the timer fires, then restore it cleanly.
 	intake(t, f.server, f.keyA, map[string]any{"kind": "agent", "batches": []any{map[string]any{"epoch": "e", "seq": 1, "toolNames": []any{"Bash"}, "callCount": 3, "failed": 0, "startedAt": 1100, "endedAt": 1200}}})
-	retryFS(t, func() error { return os.Rename(record, record+".aside") })
-	if err := os.Mkdir(record, 0o755); err != nil {
+	retryFS(t, func() error { return os.Rename(dbPath, dbPath+".aside") })
+	if err := os.Mkdir(dbPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, transient := f.server.sessions.inspect(f.keyA); found || !transient {
 		t.Fatalf("inspect of an unreadable record = found %v, transient %v", found, transient)
 	}
-	// At least one timer tick fires against the unreadable record and
-	// still writes the snapshot.
+	// At least one timer tick fires against the unreadable store and still
+	// writes the snapshot.
 	before := writes.Load()
 	ls := f.server.live.existing(f.keyA)
 	ls.mu.Lock()
 	ls.scheduleLocked(time.Millisecond)
 	ls.mu.Unlock()
-	waitFor(t, "a snapshot write while the record is unreadable", func() bool { return writes.Load() > before })
-	retryFS(t, func() error { return os.Remove(record) })
-	retryFS(t, func() error { return os.Rename(record+".aside", record) })
+	wstestutil.Wait(t, "snapshot write while sessions.db is unreadable", func() (bool, string) {
+		n := writes.Load()
+		return n > before, "writes unchanged"
+	})
+	retryFS(t, func() error { return os.Remove(dbPath) })
+	retryFS(t, func() error { return os.Rename(dbPath+".aside", dbPath) })
 	if ls := f.server.live.existing(f.keyA); ls == nil || ls.isStopped() {
 		t.Fatal("an unreadable record stopped the live session")
 	}
@@ -872,9 +875,9 @@ func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 		t.Fatalf("ring = %+v", ring)
 	}
 
-	// A record that is gone ends the session at the next timer once the
-	// intake cache's recheck is due.
-	retryFS(t, func() error { return os.Remove(record) })
+	// A record that is deleted from sessions.db ends the session at the next
+	// timer once the intake cache's recheck is due.
+	sessionTestDelete(t, f.server.sessions, f.keyA)
 	advance(intakeRecheck)
 	if _, found, transient := f.server.sessions.inspect(f.keyA); found || transient {
 		t.Fatalf("inspect of a removed record = found %v, transient %v", found, transient)
@@ -887,9 +890,9 @@ func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 		ls.scheduleLocked(time.Millisecond)
 		ls.mu.Unlock()
 	}
-	waitFor(t, "the live session to stop", func() bool {
+	wstestutil.Wait(t, "live session to stop after key deletion", func() (bool, string) {
 		ls := f.server.live.existing(f.keyA)
-		return ls == nil || ls.isStopped()
+		return ls == nil || ls.isStopped(), "still active"
 	})
 }
 
@@ -902,51 +905,53 @@ func intakeClock(s *Server) func(time.Duration) {
 	return func(d time.Duration) { offset.Add(int64(d)) }
 }
 
-// countKeyReads counts reads of key's key.json through the store's record
-// reader. Install it before the server's first intake call.
-func countKeyReads(t *testing.T, s *Server, key string) *atomic.Int32 {
-	t.Helper()
-	d, err := s.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := d.partPath(key, partKey)
-	var reads atomic.Int32
-	s.sessions.readFile = func(p string, newValue func() any) ([]byte, any, error) {
-		if p == path {
-			reads.Add(1)
-		}
-		return readRecordFile(p, newValue)
-	}
-	return &reads
-}
-
 // TestIntakeWarmCacheReadsNoKeyRecord pins the intake cache's point: once
 // warm, a burst of intake calls, through the keyed gate, the handler, and
-// the live writer's activity check behind it, reads the session's key.json
-// not once.
+// the live writer's activity check behind it, does not query sessions.db
+// inside intakeRecheck.
 func TestIntakeWarmCacheReadsNoKeyRecord(t *testing.T) {
 	f := newLiveFixture(t, true)
 	fastLive(t, 5*time.Millisecond)
-	reads := countKeyReads(t, f.server, f.keyA)
+	fixedNow := time.Now()
+	f.server.sessions.now = func() time.Time { return fixedNow }
+	var writes atomic.Int32
+	orig := currentLiveSeams().writeSnapshot
+	setLiveSeams(func(s *liveSeams) {
+		s.writeSnapshot = func(path string, data []byte) error {
+			writes.Add(1)
+			return orig(path, data)
+		}
+	})
+
 	status := map[string]any{"kind": "status", "context": map[string]any{"tokens": 1000, "window": 200000}}
 	if out := intake(t, f.server, f.keyA, status); !strings.Contains(out, "ok: 1 of 1 events applied") {
 		t.Fatalf("warm-up intake = %q", out)
 	}
 	path := wslive.SnapshotPath(f.sessionDir(f.replyA))
-	waitFor(t, "the first snapshot", func() bool { _, err := os.Stat(path); return err == nil })
-	reads.Store(0)
+	wstestutil.Wait(t, "first snapshot write", func() (bool, string) {
+		_, err := os.Stat(path)
+		return err == nil && writes.Load() >= 1, "waiting for initial snapshot"
+	})
+
+	// Delete the row from sessions.db while keeping the warm intake cache
+	// within intakeRecheck: any DB read by the gate, handler, or live writer
+	// would reject or stop the session.
+	sessionTestDelete(t, f.server.sessions, f.keyA)
+	beforeWrites := writes.Load()
 	for i := 0; i < 20; i++ {
 		status["context"] = map[string]any{"tokens": 1000 + i, "window": 200000}
 		if out := intake(t, f.server, f.keyA, status); !strings.Contains(out, "ok: 1 of 1 events applied") {
-			t.Fatalf("intake %d = %q", i, out)
+			t.Fatalf("warm intake %d = %q", i, out)
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
-	// Let the debounced writes (and their activity checks) run.
-	time.Sleep(50 * time.Millisecond)
-	if n := reads.Load(); n != 0 {
-		t.Fatalf("a warm intake burst read key.json %d times, want 0", n)
+	wstestutil.Wait(t, "debounced snapshot write after warm intake burst", func() (bool, string) {
+		return writes.Load() > beforeWrites, "waiting for debounced snapshot"
+	})
+	if ls := f.server.live.existing(f.keyA); ls == nil || ls.isStopped() {
+		t.Fatal("warm live session stopped inside intakeRecheck")
+	}
+	if _, found := f.server.lookupSession(f.keyA); found {
+		t.Fatal("deleted key unexpectedly resolved via lookupSession")
 	}
 }
 
@@ -961,11 +966,7 @@ func TestIntakeStopsWithinRecheckOfARemovedKey(t *testing.T) {
 	if out := intake(t, f.server, f.keyA); strings.Contains(out, "unknown_session") {
 		t.Fatalf("intake before removal = %q", out)
 	}
-	d, err := f.server.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	retryFS(t, func() error { return os.RemoveAll(d.keyDir(f.keyA)) })
+	sessionTestDelete(t, f.server.sessions, f.keyA)
 
 	advance(intakeRecheck - time.Second)
 	if out := intake(t, f.server, f.keyA); strings.Contains(out, "unknown_session") {
@@ -981,28 +982,51 @@ func TestIntakeStopsWithinRecheckOfARemovedKey(t *testing.T) {
 }
 
 // TestKeyedGateReadsKeyRecordForOtherTools pins the intake cache's limit:
-// every other tool's pass through the keyed gate reads key.json on every
-// call, so revocation is immediate for every capability gate. The handler's
-// own reads are measured apart, so the difference is the gate's.
+// every other tool's pass through the keyed gate reads sessions.db on every
+// call, so revocation and role changes are immediate for every capability gate.
 func TestKeyedGateReadsKeyRecordForOtherTools(t *testing.T) {
 	t.Parallel()
 	f := newParallelLiveFixture(t, true)
-	reads := countKeyReads(t, f.server, f.keyA)
-	args := func() map[string]any { return map[string]any{"session_key": f.keyA} }
-	// Warm the per-minute dashboard and mailbox state the gate keeps.
-	callToolWithKey(t, f.server, 1, f.keyA, dashboardInboxDrainTool, nil)
+	fixedNow := time.Now()
+	f.server.sessions.now = func() time.Time { return fixedNow }
 
-	reads.Store(0)
-	f.server.handleDashboardInboxDrain(json.RawMessage(`1`), args())
-	handler := reads.Load()
-
-	const calls = 5
-	reads.Store(0)
-	for i := 0; i < calls; i++ {
-		callToolWithKey(t, f.server, 2+i, f.keyA, dashboardInboxDrainTool, nil)
+	// Warm the intake cache for keyA and verify gated tools pass before mutation.
+	if out := intake(t, f.server, f.keyA); strings.Contains(out, "unknown_session") {
+		t.Fatalf("warm-up intake = %q", out)
 	}
-	if got, want := reads.Load(), int32(calls)*(handler+1); got != want {
-		t.Fatalf("%d gated calls read key.json %d times, want %d (handler %d + gate 1 each)", calls, got, want, handler)
+	if out := callToolWithKey(t, f.server, 1, f.keyA, dashboardInboxDrainTool, nil); strings.Contains(out, "unknown_session") {
+		t.Fatalf("initial drain = %q", out)
+	}
+	if before := dashCall(t, f.server, whiteboardLoadTool, map[string]any{"session_key": f.keyA}); strings.Contains(before, `"code":-32601`) {
+		t.Fatalf("initial gated whiteboard.load refused = %s", before)
+	}
+
+	// Demote keyA in sessions.db: intake still sees the warm cache, while the
+	// keyed gate sees the updated scope immediately and refuses whiteboard.load.
+	delegateID, err := json.Marshal(sessionKeyRecord{
+		SchemaVersion: sessionRecordSchemaVersion,
+		Root:          f.root,
+		Scope:         string(roleDelegate),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionTestExec(t, f.server.sessions, f.keyA,
+		`UPDATE sessions SET scope = ?, identity = ? WHERE key = ?`,
+		string(roleDelegate), delegateID, f.keyA,
+	)
+	if out := intake(t, f.server, f.keyA); strings.Contains(out, "unknown_session") {
+		t.Fatalf("warm intake after DB scope update = %q", out)
+	}
+	demoted := dashCall(t, f.server, whiteboardLoadTool, map[string]any{"session_key": f.keyA})
+	if !strings.Contains(demoted, `"code":-32601`) {
+		t.Fatalf("gated whiteboard.load after DB scope demotion = %s, want -32601 capability refusal", demoted)
+	}
+
+	// Delete keyA in sessions.db: handler lookupSession immediately rejects it.
+	sessionTestDelete(t, f.server.sessions, f.keyA)
+	if out := callToolWithKey(t, f.server, 2, f.keyA, dashboardInboxDrainTool, nil); !strings.Contains(out, "unknown_session") {
+		t.Fatalf("gated drain after DB deletion = %q, want unknown_session", out)
 	}
 }
 

@@ -257,8 +257,10 @@ func (r *Runner) awakeChildrenLocked(parent ParentRef) int {
 }
 
 // releasePendingSpawnLocked drops one in-flight spawn slot for parent.
-// Caller holds r.mu.
+// Caller holds r.mu. Bumps childGCRev on every release (decrement, delete,
+// or claim) so child-GC proofs see pending-reservation changes.
 func (r *Runner) releasePendingSpawnLocked(parent ParentRef) {
+	r.childGCRev++
 	if r.pendingSpawns[parent] <= 1 {
 		delete(r.pendingSpawns, parent)
 		return
@@ -310,6 +312,7 @@ func (r *Runner) reserveParentSlot(parent ParentRef, checkWidth bool) (claimLock
 			r.pendingSpawns = map[ParentRef]int{}
 		}
 		r.pendingSpawns[parent]++
+		r.childGCRev++
 		r.mu.Unlock()
 		break
 	}

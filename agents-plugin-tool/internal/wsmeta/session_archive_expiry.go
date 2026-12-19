@@ -3,6 +3,7 @@ package wsmeta
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -171,6 +172,10 @@ func (s *Store) ExpiryMarked(ctx context.Context, ids []string) (map[string]Expi
 	return out, err
 }
 
+// ErrChildExpiryProtected marks a child-expiry catalog proof that ExpireCommit
+// must not remove. ReleaseChildExpiry owns that evidence once its conditions hold.
+var ErrChildExpiryProtected = errors.New("wsmeta: child expiry evidence requires child release")
+
 // ExpireCommit atomically removes an expired session's catalog, shadow,
 // derived index, hot-due, and expiry-mark rows in one durable transaction.
 // If an archive or promote intent is pending for id, it returns ErrIntentPending
@@ -186,6 +191,14 @@ func (s *Store) ExpireCommit(ctx context.Context, id string) error {
 		}
 		if n > 0 {
 			return fmt.Errorf("%w: %s", ErrIntentPending, id)
+		}
+		var class string
+		err := tx.QueryRowContext(driverCtx(ctx), "SELECT expiry_class FROM session_archive_catalog WHERE reply_id = ?", id).Scan(&class)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && class == "closed_subagent" {
+			return fmt.Errorf("%w: %s", ErrChildExpiryProtected, id)
 		}
 		return deleteArchiveIDsTx(ctx, tx, []string{id},
 			"session_archive_catalog",

@@ -594,54 +594,103 @@ func responseIsError(resp response) bool {
 	return isError
 }
 
-// liveReplyIDs returns the reply id of every session key on disk, in either
-// layout. ok is false when the key store cannot be read, does not exist, or
-// lists no key: none of those shows that a session is gone. It never creates
-// the registry.
+// liveReplyIDs returns the reply id of every session key in sessions.db. ok is
+// false when the store cannot be read, does not exist, has not finished legacy
+// import, or lists no key: none of those shows that a session is gone. It never
+// creates the store.
 func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
-	// Resolve the roots without dirs(), which creates sessions/: a registry that
-	// does not exist, or lists no session at all, is no evidence that a board's
-	// session is gone, so it reports unknown and creates nothing.
-	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
+	// Resolve the root without creating cache directories or sessions.db: an
+	// absent, importing, or empty store is no evidence that a board's session
+	// is gone, so it reports unknown and creates nothing.
+	var cacheHome string
+	var records *SessionRecordCaches
+	if s != nil {
+		cacheHome = s.cacheHome
+		records = s.records
+	}
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cacheHome})
 	if err != nil {
 		return nil, false
 	}
-	return liveReplyIDsInCache(cacheRoot)
+	return liveReplyIDsInCache(cacheRoot, records)
 }
 
-// listLiveReplyIDsInCache enumerates the session key store in cacheRoot without
-// creating it. ok is true whenever at least one key-store directory exists and
-// listing succeeds, including when the store is legitimately empty. Callers
-// that delete retired boards use liveReplyIDsInCache, which additionally
-// requires at least one key so an empty registry never authorizes deletion.
-func listLiveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
-	if cacheRoot == "" {
-		return nil, false
-	}
-	d := sessionDirs{
-		sessions: filepath.Join(cacheRoot, sessionsDirName),
-		legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
-	}
-	_, sessionsErr := wsstate.Stat(d.sessions)
-	_, legacyErr := wsstate.Stat(d.legacy)
-	if sessionsErr != nil && legacyErr != nil {
-		return nil, false
-	}
-	// listKeys reads directory names only, including in-progress claims.
-	// The background sweep must not hold up a session response on s.mu.
-	keys, err := (&sessionStore{}).listKeys(d)
+// listLiveReplyIDsInCache enumerates reply IDs from <cacheRoot>/sessions.db via
+// the optional shared SessionRecordCaches (or an unshared handle when nil or
+// unbound) without creating the store or scanning legacy directories. ok is
+// true only when sessions.db exists, legacy import is complete, and the SQL
+// query succeeds, including when sessions is legitimately empty. Callers that
+// delete retired boards use liveReplyIDsInCache, which additionally requires at
+// least one row so an empty store never authorizes deletion.
+func listLiveReplyIDsInCache(cacheRoot string, shared ...*SessionRecordCaches) (map[string]bool, bool) {
+	root, err := canonicalSessionCacheRoot(cacheRoot)
 	if err != nil {
 		return nil, false
 	}
-	live := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		live[wsmailbox.ReplyID(key)] = true
+	var records *SessionRecordCaches
+	if len(shared) > 0 {
+		records = shared[0]
+	}
+	var boundOrClosing bool
+	if records != nil {
+		records.mu.Lock()
+		boundOrClosing = records.sessionBound || records.sessionClosed || records.bindCh != nil
+		records.mu.Unlock()
+	}
+	if !boundOrClosing {
+		info, err := wsstate.Stat(filepath.Join(root, sessionDBName))
+		if err != nil || info.IsDir() {
+			return nil, false
+		}
+	}
+	d := sessionDirs{
+		sessions: filepath.Join(root, sessionsDirName),
+		legacy:   filepath.Join(root, legacyKeysDirName),
+	}
+	var (
+		live   map[string]bool
+		listed bool
+	)
+	err = records.withSessionDB(d, func(db *sessionDB) error {
+		if db == nil || db.db == nil {
+			return errSessionDBClosed
+		}
+		if !db.complete.Load() {
+			return nil
+		}
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		rows, err := db.db.QueryContext(context.Background(), `SELECT reply_id FROM sessions`)
+		if err != nil {
+			return err
+		}
+		out := map[string]bool{}
+		for rows.Next() {
+			var replyID string
+			if err := rows.Scan(&replyID); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if replyID != "" {
+				out[replyID] = true
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		live = out
+		listed = true
+		return nil
+	})
+	if err != nil || !listed {
+		return nil, false
 	}
 	return live, true
 }
 
-func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
-	live, ok := listLiveReplyIDsInCache(cacheRoot)
+func liveReplyIDsInCache(cacheRoot string, shared ...*SessionRecordCaches) (map[string]bool, bool) {
+	live, ok := listLiveReplyIDsInCache(cacheRoot, shared...)
 	if !ok || len(live) == 0 {
 		return nil, false
 	}
