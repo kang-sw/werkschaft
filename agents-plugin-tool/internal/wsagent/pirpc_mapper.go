@@ -41,6 +41,8 @@ type pirpcEnvelope struct {
 	Aborted   bool              `json:"aborted"`
 	// SDK usage stamps applied before output buffering/replay. They keep
 	// identity and original observation time stable across replay.
+	WsHttpStatus            int    `json:"wsHttpStatus"`
+	WsBaseUrl               string `json:"wsBaseUrl"`
 	WsUsageID               string `json:"wsUsageID"`
 	WsObservedAt            int64  `json:"wsObservedAt"`
 	WsOpenRouterFingerprint string `json:"wsOpenRouterFingerprint"`
@@ -95,15 +97,16 @@ type pirpcSessionStatsData struct {
 }
 
 type pirpcMessage struct {
-	Role         string          `json:"role"`
-	ResponseID   string          `json:"responseId"`
-	Provider     string          `json:"provider"`
-	Model        string          `json:"model"`
-	Content      json.RawMessage `json:"content"`
-	Timestamp    int64           `json:"timestamp"`
-	StopReason   string          `json:"stopReason"`
-	ErrorMessage string          `json:"errorMessage"`
-	Usage        *pirpcUsage     `json:"usage"`
+	Role          string          `json:"role"`
+	ResponseID    string          `json:"responseId"`
+	Provider      string          `json:"provider"`
+	Model         string          `json:"model"`
+	Content       json.RawMessage `json:"content"`
+	Timestamp     int64           `json:"timestamp"`
+	StopReason    string          `json:"stopReason"`
+	ErrorMessage  string          `json:"errorMessage"`
+	ThinkingLevel string          `json:"thinkingLevel"`
+	Usage         *pirpcUsage     `json:"usage"`
 }
 
 // A completed retry supersedes the failed attempt even when a later
@@ -188,6 +191,13 @@ type pirpcMapper struct {
 	effortRaw      []string
 	effortRawKnown bool
 	liveThinking   string
+
+	// Terminal effort evidence for the current logical agent run,
+	// guarded by m.mu like the other mapper diagnostics (see
+	// pirpc_effort_evidence.go).
+	effortFailure     *piEffortFailure
+	effortTerminal    string
+	effortSideEffects bool
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)
@@ -353,6 +363,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		m.turnSeq++
 		m.replyBuf.Reset()
 		m.clearDiagnostics()
+		m.resetPiEffortEvidenceLocked()
 		clear(m.abortIDs)
 		m.resetDegenerationForAgentStartLocked()
 		// A queued tool call belongs to an agent that already started.
@@ -386,6 +397,9 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "agent_settled":
 		return m.handleAgentSettled(ev, replies, now, evidence)
 	case "compaction_start":
+		// Compaction evidence never carries effort attribution; a new
+		// compaction attempt supersedes any pending terminal candidate.
+		m.clearPiEffortCandidateLocked()
 		trigger := pirpcCompactionTrigger(ev.Reason)
 		return []Event{{Live: &wslive.Event{
 			Kind:    wslive.KindCompact,
@@ -395,6 +409,10 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "compaction_end":
 		return m.handleCompactionEnd(ev, replies, replaying)
 	case "auto_retry_start":
+		// A new SDK attempt supersedes the failed attempt's terminal
+		// evidence; only its own message_end stamp may install a
+		// candidate. The side-effect latch spans the retry.
+		m.clearPiEffortCandidateLocked()
 		if m.degeneration != nil {
 			return nil
 		}
@@ -409,6 +427,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		}
 		if ev.Success {
 			m.clearDiagnostics()
+			m.clearPiEffortCandidateLocked()
 		}
 		return []Event{{RetryEnd: true}}
 	case "extension_ui_request":
@@ -661,6 +680,7 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 		if delta.Delta == "" {
 			return nil
 		}
+		m.notePiEffortSideEffectLocked()
 		m.replyBuf.WriteString(delta.Delta)
 		return []Event{
 			{
@@ -671,13 +691,16 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 			},
 		}
 	case "text_end":
+		m.notePiEffortSideEffectLocked()
 		if text != "" {
 			m.replyBuf.WriteString(text)
 		}
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_delta":
+		m.notePiEffortSideEffectLocked()
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_end":
+		m.notePiEffortSideEffectLocked()
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "error":
 		// Pi's reason can be just the stop category. Prefer the detailed
@@ -699,6 +722,10 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 	// non-assistant message, matching the independent audit adapter.
 	m.resetDegenerationSegmentsLocked()
 	tripped := m.degeneration != nil
+	if tripped {
+		// A degeneration trip vetoes effort evidence for this run.
+		m.clearPiEffortCandidateLocked()
+	}
 	var msg pirpcMessage
 	if tripped {
 		var meta struct {
@@ -741,10 +768,21 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 		}
 	}
 	if !tripped {
+		// This message's own emitted text or content blocks count as
+		// side effects before its terminal evidence is judged below.
+		if strings.TrimSpace(text) != "" || piEffortMessageHasBlocks(msg.Content) {
+			m.notePiEffortSideEffectLocked()
+		}
 		if msg.successfulStep() {
 			m.clearDiagnostics()
+		} else if msg.StopReason == "error" {
+			// Newest terminal wins for attribution and auth recovery;
+			// delta/agent_end diagnostics keep first-error semantics.
+			m.notePiTerminalDiagnosticLocked(msg.ErrorMessage, msg.Timestamp, evidence)
+		} else {
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
 		}
-		m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+		m.notePiEffortTerminalLocked(env, msg, replaying, evidence)
 		if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
 			m.deltaReason = "assistant turn ended with error"
 		}
@@ -814,6 +852,7 @@ func (m *pirpcMapper) handleToolStart(ev pirpcEnvelope, now int64) []Event {
 	// late start after the trip (before teardown) and an invalid start with no
 	// call id. The latch clears only at the next real agent_start.
 	m.degenerationTool.Store(true)
+	m.notePiEffortSideEffectLocked()
 	m.resetDegenerationSegmentsLocked()
 	if ev.ToolCallID == "" {
 		return nil
@@ -824,6 +863,7 @@ func (m *pirpcMapper) handleToolStart(ev pirpcEnvelope, now int64) []Event {
 }
 
 func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
+	m.notePiEffortSideEffectLocked()
 	if ev.ToolCallID == "" {
 		return nil
 	}
@@ -844,6 +884,9 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 }
 
 func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
+	// A different last terminal here supersedes the stamped message_end;
+	// the repeat of that same terminal keeps its candidate.
+	m.notePiEffortAgentEndLocked(ev)
 	if m.degeneration != nil || m.turnErr != "" {
 		return nil
 	}
@@ -894,11 +937,19 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 	if aborted {
 		turnEnd.TurnReason = wslive.TurnAborted
 	}
+	// The candidate survives settlement only when nothing vetoed it on
+	// the way: no degeneration trip, no abort, no replay evidence, and
+	// no emitted output/thinking/tool activity at any point in the run.
+	if m.effortFailure != nil && !tripped && !aborted && m.turnAbort == "" && !evidence.replay && !m.effortSideEffects && !m.degenerationTool.Load() {
+		turnEnd.piEffortFailure = m.effortFailure
+	}
+	turnEnd.piSideEffects = m.effortSideEffects || tripped || m.degenerationTool.Load()
 	if evidence.replay {
 		m.cutSettled = true
 	}
 	clear(m.abortIDs)
 	m.clearDiagnostics()
+	m.resetPiEffortEvidenceLocked()
 	out = append(out, turnEnd)
 
 	if !tripped {
@@ -908,6 +959,8 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 }
 
 func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies, replaying bool) []Event {
+	// Compaction outcomes never carry effort attribution.
+	m.clearPiEffortCandidateLocked()
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
 	var text string
@@ -1071,7 +1124,13 @@ func (m *pirpcMapper) handleExtensionUIRequest(ev pirpcEnvelope, replies lineRep
 	return nil
 }
 
+// Only 429/529 provider_response notices surface as events. Every other
+// status (400/401/403/5xx) is dropped here: its authoritative attribution
+// is the message_end wsHttpStatus stamp, never this extension notice.
 func mapPiRPCProviderResponse(pr pirpcProviderResponseEvent) []Event {
+	if pr.Status != 429 && pr.Status != 529 {
+		return nil
+	}
 	var parts []string
 	parts = append(parts, fmt.Sprintf("provider HTTP %d", pr.Status))
 	if pr.Provider != "" {
