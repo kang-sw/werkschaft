@@ -459,7 +459,14 @@
       }
     },
     "261220-feat-session-rail-tree-stop-hold": {
-      "registered_at": "2026-12-19T23:14:15Z"
+      "registered_at": "2026-12-19T23:14:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-19T23:41:29Z"
+      }
     }
   }
 }
