@@ -37,6 +37,7 @@ const (
 	piEffortResultRestore uint8 = iota + 1
 	piEffortResultEffort
 	piEffortResultSend
+	piEffortResultAbort
 )
 
 type piEffortResult struct {
@@ -60,6 +61,11 @@ type convPiEffort struct {
 	explicitUsed    bool
 	cancelled       bool
 	sawSideEffects  bool
+	// captureDead latches when a re-send's prompt receipt could not be
+	// adopted (invalid, a newer unrelated revision, or different text):
+	// no later attempt may restore from it, so the next classified
+	// failure settles the original error instead of retrying.
+	captureDead bool
 	// vetoed is read by the write-lock admission check off the actor; it
 	// is the one field async closures may touch (atomically).
 	vetoed         atomic.Bool
@@ -90,6 +96,36 @@ func (c *conv) piEffortResultChan() chan piEffortResult {
 func (c *conv) piEffortAsync(st *convPiEffort, kind uint8, fn func() error) {
 	ch, gen := st.resultC, st.gen
 	go func() { ch <- piEffortResult{gen: gen, kind: kind, err: fn()} }()
+}
+
+// piEffortOwnsAt builds the write-lock admission predicate for one stage:
+// the attempt must not be vetoed, the process prompt revision must still
+// be the stage's revision, the daemon must not be stopping, the worktree
+// must not be released, and a silent attempt must still own its router
+// binding. It reads only atomics, mutex-guarded state and locals captured
+// on the actor, so the stream write lock may consult it off the actor.
+func (c *conv) piEffortOwnsAt(st *convPiEffort, revision uint64) func() bool {
+	pi := st.proc
+	if s := c.silent; s != nil {
+		key, leadID := c.rec.WSKey, s.leadID
+		return func() bool {
+			return !st.vetoed.Load() && pi != nil && pi.promptSnapshot().revision == revision &&
+				!c.r.stopping.Load() && c.released() == "" && c.r.routerExploreOwns(c.id, key, leadID)
+		}
+	}
+	return func() bool {
+		return !st.vetoed.Load() && pi != nil && pi.promptSnapshot().revision == revision &&
+			!c.r.stopping.Load() && c.released() == ""
+	}
+}
+
+// piEffortAdmissionContext derives the stage context whose Err re-checks
+// admission at the stream write lock, exactly like the claimed prompt
+// send: a Restore or effort change queued behind another RPC must not
+// reach the SDK after cancellation, revocation, release or shutdown.
+func piEffortAdmissionContext(ctx context.Context, owns func() bool) (context.Context, context.CancelFunc) {
+	actx, cancel := context.WithCancel(ctx)
+	return piPromptAdmissionContext{Context: actx, cancel: cancel, owns: owns}, cancel
 }
 
 // resetPiEffortForNewTurn drops any in-flight attempt: vetoed first so a
@@ -176,7 +212,12 @@ func (c *conv) beginPiEffortAttempt(st *convPiEffort, failure *piEffortFailure) 
 	st.ctx, st.cancel = ctx, cancel
 	checkpoint := clonePiCheckpoint(st.capture.checkpoint)
 	pi := st.proc
-	c.piEffortAsync(st, piEffortResultRestore, func() error { return pi.restoreDegeneration(ctx, checkpoint) })
+	owns := c.piEffortOwnsAt(st, st.currentRevision)
+	c.piEffortAsync(st, piEffortResultRestore, func() error {
+		actx, cancel := piEffortAdmissionContext(ctx, owns)
+		defer cancel()
+		return pi.restoreDegeneration(actx, checkpoint)
+	})
 	return true
 }
 
@@ -197,6 +238,12 @@ func (c *conv) settlePiEffortOriginal(st *convPiEffort) {
 	c.disarmModelWait()
 	c.stopCompactWatchdog()
 	c.compactMilestoneDeferred = false
+	// The logical turn ends here: lift the interrupt evidence exactly as
+	// the TurnEnd path does once no retry is in flight (a wrapped cut
+	// keeps its evidence for its attributor).
+	if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
+		c.interruptAsked = false
+	}
 	if c.silent != nil {
 		c.settleRouterTurn(TurnResult{ID: c.id, Status: TurnFailed, Error: errText, mark: mark})
 		return
@@ -241,6 +288,13 @@ func (c *conv) interceptPiEffortFailure(ev Event) bool {
 				c.resetPiEffortForNewTurn()
 				return false
 			}
+			if st.captureDead && !st.cancelled && !c.interruptAsked {
+				// The last re-send's receipt was never adoptable, so no
+				// further retry exists: surface the first error.
+				// Cancellation keeps the normal interrupted routing.
+				c.settlePiEffortOriginal(st)
+				return true
+			}
 			if !c.piEffortRetryAllowed(st) {
 				c.resetPiEffortForNewTurn()
 				return false
@@ -281,6 +335,29 @@ func (c *conv) interceptPiEffortFailure(ev Event) bool {
 	return true
 }
 
+// adoptPiEffortResendCapture replaces the attempt's capture with the
+// receipt of the re-send just acknowledged. Each prompt advances the
+// host checkpoint candidate, so the next attempt must restore from the
+// NEW verified capture — never the first prompt's. Adoption is strict:
+// the snapshot must be a valid receipt at exactly the claimed revision
+// (expected+1) carrying the identical prompt text. Anything else — an
+// invalid receipt, a newer unrelated revision, or different text — is
+// never adopted; the capture dies so no later attempt can restore from
+// it, and the next classified failure settles the original error.
+func (c *conv) adoptPiEffortResendCapture(st *convPiEffort) bool {
+	snap := st.proc.promptSnapshot()
+	if snap.valid && snap.revision == st.currentRevision+1 && snap.text == st.capture.text &&
+		snap.text != "" && validPiCheckpoint(snap.checkpoint) {
+		st.capture = snap
+		st.currentRevision = snap.revision
+		return true
+	}
+	st.capture = piPromptCapture{revision: snap.revision}
+	st.currentRevision = snap.revision
+	st.captureDead = true
+	return false
+}
+
 func (c *conv) piEffortResult(res piEffortResult) {
 	st := c.piEffort
 	if st == nil || res.gen != st.gen {
@@ -297,6 +374,9 @@ func (c *conv) piEffortResult(res piEffortResult) {
 			c.checkInterrupt()
 			c.refreshHeld()
 		}
+		if c.piEffort != st {
+			return
+		}
 		if res.err != nil || !c.piEffortRetryAllowed(st) {
 			c.settlePiEffortOriginal(st)
 			return
@@ -307,7 +387,12 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		st.phase = piEffortPhaseEffort
 		st.gen++
 		ctx, target, pi := st.ctx, st.target, st.proc
-		c.piEffortAsync(st, piEffortResultEffort, func() error { return pi.setLiveEffort(ctx, target) })
+		owns := c.piEffortOwnsAt(st, st.currentRevision)
+		c.piEffortAsync(st, piEffortResultEffort, func() error {
+			actx, cancel := piEffortAdmissionContext(ctx, owns)
+			defer cancel()
+			return pi.setLiveEffort(actx, target)
+		})
 	case piEffortResultEffort:
 		if st.phase != piEffortPhaseEffort {
 			return
@@ -315,6 +400,9 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		if c.silent == nil {
 			c.checkInterrupt()
 			c.refreshHeld()
+		}
+		if c.piEffort != st {
+			return
 		}
 		// setLiveEffort adopts the SDK's clamped level as live; a
 		// clamped result that differs from the chosen target fails
@@ -332,15 +420,7 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		ctx, cancel := context.WithCancel(context.Background())
 		st.ctx, st.cancel = ctx, cancel
 		pi, text, expected := st.proc, st.capture.text, st.currentRevision
-		var owns func() bool
-		if s := c.silent; s != nil {
-			key, leadID := c.rec.WSKey, s.leadID
-			owns = func() bool {
-				return !st.vetoed.Load() && c.r.routerExploreOwns(c.id, key, leadID)
-			}
-		} else {
-			owns = func() bool { return !st.vetoed.Load() }
-		}
+		owns := c.piEffortOwnsAt(st, expected+1)
 		c.piEffortAsync(st, piEffortResultSend, func() (err error) {
 			if checkout := c.admitInput(func() {
 				err = pi.sendPromptClaimed(ctx, text, expected, owns)
@@ -354,7 +434,11 @@ func (c *conv) piEffortResult(res piEffortResult) {
 			return
 		}
 		if res.err == nil {
-			st.currentRevision = st.proc.promptSnapshot().revision
+			// Adopt only the verified receipt of this re-send (revision
+			// expected+1, identical text) as the next attempt's capture;
+			// any other snapshot kills the capture instead of being
+			// adopted — including on the rapid-settlement path below.
+			c.adoptPiEffortResendCapture(st)
 		}
 		if pending := st.pendingFailure; pending != nil {
 			side := st.pendingSide
@@ -375,6 +459,14 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		st.phase = piEffortPhaseIdle
 		if c.silent == nil && c.turn && !st.cancelled && !c.interruptAsked && c.turnMark == st.turnMark {
 			c.startModelWait(c.r.opts.Now())
+		}
+	case piEffortResultAbort:
+		// The async abort dispatched by cancelTurn for a claimed send:
+		// a failed abort leaves a wedged turn, so stop the process the
+		// way the synchronous interrupt path does. A settled attempt
+		// (st no longer current) keeps its own settlement.
+		if res.err != nil && c.piEffort == st && st.phase == piEffortPhaseSend {
+			c.stopProcess("")
 		}
 	}
 }

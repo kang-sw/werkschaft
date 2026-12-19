@@ -995,11 +995,10 @@ func (c *conv) loop() {
 		inboxC, mailC, events := c.inboxC, c.mailC, c.events
 		degTimerC, degResultC := c.degenerationTimerChan(), c.degenerationResultChan()
 		effResultC := c.piEffortResultChan()
-		if c.piEffortTeardownActive() {
-			// No queued input is admitted mid-retry; requests, cancellation
-			// and mail stay live so the attempt can still be vetoed.
-			inboxC = nil
-		}
+		// During an effort teardown the inbox signal stays live so an
+		// interrupt can cancel a write queued behind the stream lock;
+		// inboxChanged/kick guard input dispatch until the logical
+		// turn settles (see runner_conv_input.go).
 		if c.degenerationTeardownActive() {
 			compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC = nil, nil, nil, nil, nil
 			leverC, idleC, idleNudgeC = nil, nil, nil

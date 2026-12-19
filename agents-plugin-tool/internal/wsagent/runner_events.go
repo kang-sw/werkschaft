@@ -99,13 +99,15 @@ func (c *conv) handle(ev Event) {
 		}
 		if st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort {
 			if ev.TurnStart {
-				st.cancelled = true
-				st.vetoed.Store(true)
-			}
-			// Nothing was re-sent yet, so streamed output or a fatal here
-			// belongs to a turn this attempt does not own. TurnEnd falls
-			// through to the interceptor, which vetoes the attempt.
-			if ev.Live != nil || ev.Fatal != nil || ev.ModelActivity != nil || ev.TurnStart {
+				// A replacement turn started while the attempt was between
+				// stages: drop the attempt (its async stages fail their
+				// identity/gen checks) and let the replacement's events
+				// flow normally instead of suppressing its output.
+				c.resetPiEffortForNewTurn()
+			} else if ev.Live != nil || ev.ModelActivity != nil {
+				// Nothing was re-sent yet, so streamed output here belongs
+				// to a turn this attempt does not own. A Fatal is never
+				// suppressed: the crash path below owns it.
 				return
 			}
 		}
@@ -305,6 +307,12 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
+		// Lifted after the effort interceptor below (see its definition).
+		clearInterruptAsked := func() {
+			if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
+				c.interruptAsked = false
+			}
+		}
 		if !quiet {
 			if c.interceptModelWaitTurnEnd(ev) {
 				return
@@ -316,10 +324,10 @@ func (c *conv) handle(ev Event) {
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
 			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
 			// A wrapped worker may settle from saved messages. Keep explicit
-			// cancellation evidence until the idle probe consumes it.
-			if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
-				c.interruptAsked = false
-			}
+			// cancellation evidence until the idle probe consumes it. The
+			// lift itself is deferred until after the effort interceptor
+			// has judged this turn end: clearing it here would hide a
+			// previous cancellation from the retry gate (lifted above).
 		}
 		if ev.ModelFailure != "" {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
@@ -330,7 +338,13 @@ func (c *conv) handle(ev Event) {
 		// level. Distinct terminal errors carry no piEffortFailure and
 		// keep their own routing below.
 		if !quiet && !c.replaying && c.interceptPiEffortFailure(ev) {
+			if !quiet {
+				clearInterruptAsked()
+			}
 			return
+		}
+		if !quiet {
+			clearInterruptAsked()
 		}
 		// Recover before endTurn can publish a worker failure or drain queued
 		// input onto the rejected process. A Path 2a started by endTurn below

@@ -19,9 +19,12 @@ const piEffortMaxRetries = 3
 // piEffortRetryTarget picks the fallback level for one classified effort
 // rejection from failure.level. With an explicit supported list (non-nil)
 // it takes piFallbackEffort's nearest permitted level, but only once per
-// logical turn. Without a list it steps one level down, bounded by the
-// total retry budget. A level that does not differ from the rejected one
-// (including off) never retries. available may be nil (unknown SDK levels).
+// logical turn: once that jump is spent, every later rejection — with or
+// without a list — stops the retry. Without a list it steps one level
+// down, bounded by the total retry budget. A level that does not differ
+// from the rejected one (including off) never retries; a classified off
+// failure still rides the event so the runner can surface the first
+// error. available may be nil (unknown SDK levels).
 func piEffortRetryTarget(failure *piEffortFailure, available []string, used int, explicitUsed bool) (string, bool) {
 	if failure == nil || used < 0 || used >= piEffortMaxRetries {
 		return "", false
@@ -30,7 +33,7 @@ func piEffortRetryTarget(failure *piEffortFailure, available []string, used int,
 	if piEffortRank(level) < 0 || level == "off" {
 		return "", false
 	}
-	if failure.supported != nil && explicitUsed {
+	if explicitUsed {
 		return "", false
 	}
 	target, changed := piFallbackEffort(level, failure.supported, available)

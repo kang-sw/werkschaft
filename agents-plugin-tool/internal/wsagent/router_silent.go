@@ -331,7 +331,7 @@ func (c *conv) routerLoop() {
 // slash commands, steers, delegation and restart journals never own this turn.
 func (c *conv) startRouterTurn() {
 	s := c.silent
-	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() {
+	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
@@ -438,10 +438,12 @@ func (c *conv) routerEvent(ev Event) {
 	}
 	if st := c.piEffort; st != nil && (st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort) {
 		if ev.TurnStart {
-			st.cancelled = true
-			st.vetoed.Store(true)
-		}
-		if ev.Live != nil || ev.Fatal != nil || ev.TurnStart {
+			// A replacement turn owns the process now: drop the attempt
+			// and let its events flow instead of suppressing output.
+			c.resetPiEffortForNewTurn()
+		} else if ev.Live != nil {
+			// A Fatal is never suppressed: the failure routing below
+			// owns it.
 			return
 		}
 	}

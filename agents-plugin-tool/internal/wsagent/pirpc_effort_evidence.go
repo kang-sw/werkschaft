@@ -239,7 +239,11 @@ func (m *pirpcMapper) resolvePiEffortFailureLocked(env pirpcEnvelope, msg pirpcM
 	if level == "" {
 		level = selLive
 	}
-	if level == "" || level == "off" || piEffortRank(level) < 0 {
+	// A classified off rejection still surfaces as evidence: the pure
+	// retry selector never retries off, but the runner needs the event
+	// to report the logical turn's first error once step-down retries
+	// exhaust at off instead of this attempt's error.
+	if level == "" || piEffortRank(level) < 0 {
 		return nil, false
 	}
 	return &piEffortFailure{key: key, level: level, supported: clonePiEffortSlice(supported)}, true

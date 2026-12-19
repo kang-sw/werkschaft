@@ -774,6 +774,38 @@ func (c *conv) cancelTurn() (bool, error) {
 			return true, nil // L1/L2 already own abort; restore cannot replay
 		}
 	}
+	if st := c.piEffort; st != nil && st.phase != piEffortPhaseIdle {
+		// An effort-fallback attempt owns the logical turn between
+		// stages: veto it synchronously so no write queued behind the
+		// stream lock can still dispatch, and cancel its stage context
+		// so an in-flight Restore/effort RPC fails into its result
+		// handler, which settles the original error. The actor never
+		// blocks on a synchronous abort/restore RPC behind the write
+		// lock; a claimed send that may already be dispatched gets its
+		// abort asynchronously instead.
+		st.cancelled = true
+		st.vetoed.Store(true)
+		c.interruptAsked = true
+		c.disarmModelWait()
+		if st.cancel != nil {
+			st.cancel()
+		}
+		if st.phase == piEffortPhaseSend && st.proc != nil {
+			pi := st.proc
+			c.piEffortAsync(st, piEffortResultAbort, pi.Interrupt)
+		}
+		return true, nil
+	}
+	if st := c.piEffort; st != nil {
+		// A re-send is running under this attempt: veto any later retry
+		// now, then fall through so the running turn is interrupted by
+		// the normal abort below.
+		st.cancelled = true
+		st.vetoed.Store(true)
+		if st.cancel != nil {
+			st.cancel()
+		}
+	}
 	if c.modelWaitBackoffC != nil {
 		c.cancelModelWaitBackoff()
 		return true, nil
