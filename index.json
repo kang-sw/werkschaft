@@ -500,7 +500,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-19T07:24:56Z"
+        "touched_at": "2026-12-19T07:25:49Z",
+        "impl": {
+          "branch": "impl/track/0.56/stew-bolt-blush"
+        }
       }
     },
     "261219-bug-wb-sidecar-agy-quota-admission-and-recovery": {
