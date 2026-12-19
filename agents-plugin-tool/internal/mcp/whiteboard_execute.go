@@ -216,6 +216,12 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		return rejected(err)
 	}
 	s.captureBoardInputs(p)
+	// The request-bound snapshot is fixed at capture; later drains never
+	// refill it. The reference block rides before the literal intent
+	// framing, which boardIntentPrompt and the private router keep intact.
+	if block := boardUserInputsBlock(p.inputs); block != "" {
+		prompt = block + "\n" + prompt
+	}
 	release := func() { boards.releaseExecution(p) }
 	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))

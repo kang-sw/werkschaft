@@ -18,9 +18,13 @@ type boardInputStamp = wsagent.BoardInputStamp
 
 // boardInputSnapshot retains only bounded display evidence. The floor
 // includes the names of unreadable deliveries, just as for direct updates.
+// unavailable lists request-bound deliveries whose read failed at capture;
+// it stays empty on direct-update snapshots, which never retain literal
+// text or pay to render it.
 type boardInputSnapshot struct {
-	floor  string
-	inputs []boardInputStamp
+	floor       string
+	inputs      []boardInputStamp
+	unavailable []string
 }
 
 // Real hosted leads publish the exact deliveries for the turn and steers.
@@ -48,7 +52,7 @@ func (s *Server) captureBoardInputs(p *boardExecution) {
 	if err != nil || len(names) == 0 {
 		return
 	}
-	p.inputs = readBoardInputs(dir, names[max(0, len(names)-wsinbox.DrainedCap):], true, nil, "")
+	p.inputs = readBoardInputsLiteral(dir, names[max(0, len(names)-wsinbox.DrainedCap):], true, nil, "")
 }
 
 func readResidentBoardInputs(deliveries []*wsagent.BoardSidecarDelivery, read func(string) (wsinbox.Record, error)) *boardInputSnapshot {
@@ -66,16 +70,32 @@ func readResidentBoardInputs(deliveries []*wsagent.BoardSidecarDelivery, read fu
 			if err != nil {
 				return boardInputStamp{}, err
 			}
-			return boardInputForEntry(id, r.Entry), nil
+			return boardInputForEntryLiteral(id, r.Entry), nil
 		})
-		if err == nil && input.InboxID != "" {
+		if err != nil {
+			snapshot.unavailable = append(snapshot.unavailable, id)
+			continue
+		}
+		if input.InboxID != "" {
 			snapshot.inputs = append(snapshot.inputs, input)
 		}
 	}
 	return snapshot
 }
 
+// readBoardInputs is the direct-update read: stamps only, with no literal
+// text retention and no unavailable bookkeeping. Executor dispatch capture
+// uses readBoardInputsLiteral instead; both share the same single read per
+// delivery and never refill from a later drain.
 func readBoardInputs(dir string, names []string, active bool, used map[string]bool, floor string) *boardInputSnapshot {
+	return readBoardInputsMode(dir, names, active, used, floor, false)
+}
+
+func readBoardInputsLiteral(dir string, names []string, active bool, used map[string]bool, floor string) *boardInputSnapshot {
+	return readBoardInputsMode(dir, names, active, used, floor, true)
+}
+
+func readBoardInputsMode(dir string, names []string, active bool, used map[string]bool, floor string, literal bool) *boardInputSnapshot {
 	snapshot := &boardInputSnapshot{floor: floor}
 	for _, name := range names {
 		id := (wsinbox.Record{Name: name}).ID()
@@ -85,9 +105,18 @@ func readBoardInputs(dir string, names []string, active bool, used map[string]bo
 		}
 		r, err := wsinbox.ReadDrained(dir, name)
 		if err != nil {
+			if literal {
+				snapshot.unavailable = append(snapshot.unavailable, id)
+			}
 			continue
 		}
-		if input := boardInputForEntry(id, r.Entry); input.InboxID != "" {
+		var input boardInputStamp
+		if literal {
+			input = boardInputForEntryLiteral(id, r.Entry)
+		} else {
+			input = boardInputForEntry(id, r.Entry)
+		}
+		if input.InboxID != "" {
 			snapshot.inputs = append(snapshot.inputs, input)
 		}
 	}

@@ -178,7 +178,16 @@ func (f *executeFixture) worker(t *testing.T, call *mcpResearchCall) *executeWor
 func (w *executeWorker) latestRequest(t *testing.T) string {
 	t.Helper()
 	inputs := w.proc.sent()
-	_, tail, ok := strings.Cut(inputs[len(inputs)-1], "request_id ")
+	input := inputs[len(inputs)-1]
+	// A dispatch may carry a user-inputs reference block before the intent
+	// framing; the request ID lives after its end delimiter.
+	if rest, ok := strings.CutPrefix(input, "begin_user_inputs "); ok {
+		marker, _, _ := strings.Cut(rest, "\n")
+		if _, after, found := strings.Cut(input, "\nend_user_inputs "+marker+"\n"); found {
+			input = after
+		}
+	}
+	_, tail, ok := strings.Cut(input, "request_id ")
 	id, _, lineOK := strings.Cut(tail, "\n")
 	if !ok || !lineOK || id == "" || id == w.request {
 		t.Fatalf("missing fresh request ID in %q", inputs)
@@ -254,8 +263,25 @@ func expectedIntentPrompt(id string, keys []string, intents map[string]string) s
 
 // Require the complete parser/worker input to equal the expected literal prompt
 // verbatim, with no runner envelope, escapes, extra frames or trailing bytes.
+// A dispatch may prepend one bounded user-inputs reference block; everything
+// after its end delimiter must still equal the intent framing exactly. Input
+// without the block (parser output, the private router) is verified as before.
 func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intents map[string]string) string {
 	t.Helper()
+	if rest, ok := strings.CutPrefix(input, "begin_user_inputs "); ok {
+		marker, _, _ := strings.Cut(rest, "\n")
+		if _, err := uuid.Parse(marker); err != nil {
+			t.Fatalf("invalid user-inputs marker %q in %q", marker, input)
+		}
+		_, after, found := strings.Cut(input, "\nend_user_inputs "+marker+"\n")
+		if !found {
+			t.Fatalf("unterminated user-inputs block in %q", input)
+		}
+		if len(after) == 0 || len(after) > len(input) {
+			t.Fatalf("empty intent framing after user-inputs block: %q", input)
+		}
+		input = after
+	}
 	line, _, ok := strings.Cut(input, "\n")
 	id, hasID := strings.CutPrefix(line, "request_id ")
 	if !ok || !hasID || id == "" {

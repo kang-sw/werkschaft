@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -556,6 +557,79 @@ func TestWhiteboardExecuteResidentInputReads(t *testing.T) {
 	after.credit(true, map[string]bool{first: true}, "", &entry)
 	if stamps := stampList(t, entry); len(stamps) != 1 || stamps[0].InboxID != second {
 		t.Fatalf("credit after steer: %+v", stamps)
+	}
+	f.finish(t, "OK.")
+}
+
+// The cached resident stamp carries the bounded literal text alongside the
+// unchanged provenance fields, with the same read counts as the stamp-only
+// capture: one failed read, one successful read, then no reads at all.
+func TestWhiteboardExecuteResidentUserInputCache(t *testing.T) {
+	f := newExecuteInputLead(t)
+	dir, err := f.server.sessionInboxDir(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const note = "resident chip note must stay off provenance wire"
+	first, _ := f.send(t, wsinbox.Entry{
+		SentAt: 1234, Parts: []string{"First resident answer"},
+		Chips: []wsinbox.Chip{{ID: "1", Answer: "a", Note: note}},
+	})
+	name, ok := wsinbox.NameForID(first)
+	if !ok {
+		t.Fatalf("bad delivery ID %q", first)
+	}
+	record, err := wsinbox.ReadDrained(dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText := boardLiteralText(record.Entry)
+
+	var reads []string
+	capture := func(unavailable bool, want ...string) *boardInputSnapshot {
+		t.Helper()
+		deliveries, _, resident := f.host.BoardSidecarDeliveries(f.key)
+		if !resident {
+			t.Fatal("expected resident lead")
+		}
+		reads = nil
+		got := readResidentBoardInputs(deliveries, func(name string) (wsinbox.Record, error) {
+			reads = append(reads, (wsinbox.Record{Name: name}).ID())
+			if unavailable {
+				return wsinbox.Record{}, errors.New("not yet drained")
+			}
+			return wsinbox.ReadDrained(dir, name)
+		})
+		if !slices.Equal(reads, want) {
+			t.Fatalf("drained reads %v, want %v", reads, want)
+		}
+		return got
+	}
+	if got := capture(true, first); got.floor != first || len(got.inputs) != 0 || !slices.Equal(got.unavailable, []string{first}) {
+		t.Fatalf("unavailable delivery: %+v", got)
+	}
+	before := capture(false, first)
+	if len(before.inputs) != 1 || before.inputs[0].Text != wantText || !strings.Contains(before.inputs[0].Text, note) {
+		t.Fatalf("literal cache miss: %+v want text %q", before.inputs, wantText)
+	}
+	raw, err := json.Marshal(before.inputs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), note) {
+		t.Fatalf("complete literal text reached provenance wire: %s", raw)
+	}
+	again := capture(false)
+	if len(again.inputs) != 1 || again.inputs[0].Text != wantText || !slices.Equal(again.inputs[0].ChipIDs, []string{"1"}) {
+		t.Fatalf("cached literal lost: %+v", again.inputs)
+	}
+	again.inputs[0].ChipIDs[0] = "9"
+	again.inputs[0].ChipTimes[0] = 0
+	if later := capture(false); len(later.inputs) != 1 || later.inputs[0].ChipIDs[0] != "1" || later.inputs[0].ChipTimes[0] != 1234 || later.inputs[0].Text != wantText {
+		t.Fatalf("caller mutation reached the cache: %+v", later.inputs)
+	}
+	if got := boardInputForEntry(first, record.Entry).Text; got != "" {
+		t.Fatalf("direct stamp retained literal text %q", got)
 	}
 	f.finish(t, "OK.")
 }
