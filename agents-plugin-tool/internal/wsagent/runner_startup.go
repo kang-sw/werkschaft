@@ -146,7 +146,6 @@ func (r *Runner) StartForPublication(notify func(replyID, project string), servi
 	}()
 }
 
-// Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
 func (r *Runner) startWithServing(notify func(replyID, project string), serving <-chan struct{}) {
 	r.reloadProviderConfig()
 	r.started.Store(true)
@@ -262,7 +261,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	retiredPiHolders := map[string]bool{}
 	for i := range all {
 		rec := all[i]
-		if rec.Backend == BackendPi {
+		if retainedPiBackend(rec.Backend) {
 			recordsPhase.Count("retired_skipped", 1)
 			if rec.HolderID != "" {
 				retiredPiHolders[rec.HolderID] = true
@@ -735,7 +734,7 @@ func (r *Runner) loadClosed(rec Record) {
 	stoppedProof := false
 	// Only closed workers can lose a retained holder to child finalization.
 	// Retired Pi ownership is independent and its closed history stays cold.
-	if !rec.Lead && rec.Backend != BackendPi && !dead && rec.ClosedAt != "" && rec.HolderID != "" && r.opts.Dir != "" {
+	if !rec.Lead && !retainedPiBackend(rec.Backend) && !dead && rec.ClosedAt != "" && rec.HolderID != "" && r.opts.Dir != "" {
 		if reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, rec.ReplyID); err == nil {
 			stoppedProof = historicalStoppedRegistrationProof(rec, reg)
 		}
@@ -854,7 +853,6 @@ func (r *Runner) markScanned() {
 // gone), and a lead holder no conversation runs under is ended, so no
 // second process of a session stays behind a crash between a spawn and its
 // record.
-// Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
 func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]bool {
 	return r.reconcileHolders(retiredPiHolders, r.opts.Holders.List(), allStartup)
 }
@@ -1010,9 +1008,13 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 	return stillRecovering
 }
 
-// Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
+// Retained name check: retained Pi history backend at the persisted boundary (TestRetiredPiRealHolderSurvivesStartup).
+func retainedPiBackend(backend string) bool {
+	return backend == BackendPi
+}
+
 func (meta holderSession) retiredPi() bool {
-	return meta.Kind == holderKindPiWorker || meta.Backend == BackendPi
+	return meta.Kind == holderKindPiWorker || retainedPiBackend(meta.Backend)
 }
 
 // scanDone reports completion of the initial non-shard scan. Shard

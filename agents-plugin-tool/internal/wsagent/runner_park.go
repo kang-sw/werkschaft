@@ -255,7 +255,7 @@ func (r *Runner) finishHistoricalWatchWake(target historicalWatchTarget, gen uin
 		delete(r.historicalWatchRetry, target.id)
 	case historicalWakeResultRetry:
 		s, known := r.closedIndex[target.id]
-		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
+		if !known || !s.historical || s.retiredHistory || retainedPiBackend(s.state.Backend) ||
 			s.state.ClosedAt != "" || s.state.HandedOffAt != "" ||
 			r.convs[target.id] != nil || r.parked[target.id] || r.convGen[target.id] != gen {
 			if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
@@ -268,7 +268,7 @@ func (r *Runner) finishHistoricalWatchWake(target historicalWatchTarget, gen uin
 		if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
 			delete(r.historicalWatchRetry, target.id)
 		}
-		if s, known := r.closedIndex[target.id]; !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi {
+		if s, known := r.closedIndex[target.id]; !known || !s.historical || s.retiredHistory || retainedPiBackend(s.state.Backend) {
 			delete(r.historicalWatchRetry, target.id)
 		}
 	}
@@ -288,7 +288,7 @@ func (r *Runner) watchHistoricalAssociations() {
 	r.mu.Lock()
 	targets := make([]historicalWatchTarget, 0)
 	for id, summary := range r.closedIndex {
-		if !summary.historical || summary.retiredHistory || summary.state.ClosedAt != "" || summary.state.HandedOffAt != "" || summary.state.Backend == BackendPi || summary.wsKey == "" ||
+		if !summary.historical || summary.retiredHistory || summary.state.ClosedAt != "" || summary.state.HandedOffAt != "" || retainedPiBackend(summary.state.Backend) || summary.wsKey == "" ||
 			r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil {
 			continue
 		}
@@ -348,7 +348,7 @@ func (r *Runner) installHistoricalWatch(target historicalWatchTarget, recovery b
 		return
 	}
 	s, known := r.closedIndex[id]
-	if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
+	if !known || !s.historical || s.retiredHistory || retainedPiBackend(s.state.Backend) ||
 		s.state.ClosedAt != "" || s.state.HandedOffAt != "" || s.wsKey == "" {
 		delete(r.historicalWatchRetry, id)
 		r.mu.Unlock()
@@ -615,7 +615,7 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 			return c, historicalWakeResultWoken
 		}
 		s, known := r.closedIndex[id]
-		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi {
+		if !known || !s.historical || s.retiredHistory || retainedPiBackend(s.state.Backend) {
 			delete(r.historicalWatchRetry, id)
 			r.mu.Unlock()
 			return nil, historicalWakeResultStale
@@ -669,7 +669,7 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 			r.mu.Lock()
 			current, still := r.closedIndex[id]
 			valid := ok && still && current.historical && !current.retiredHistory &&
-				current.state.Backend != BackendPi &&
+				!retainedPiBackend(current.state.Backend) &&
 				current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
 				current.state.HandedOffAt == s.state.HandedOffAt && current.rev == rev &&
 				loaded.historicalAssociation && !loaded.CloneIncomplete &&
@@ -678,7 +678,7 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 			if !valid {
 				delete(r.unparking, id)
 				retry := ok && still && current.historical && !current.retiredHistory &&
-					current.state.Backend != BackendPi &&
+					!retainedPiBackend(current.state.Backend) &&
 					current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
 					current.state.HandedOffAt == s.state.HandedOffAt &&
 					loaded.historicalAssociation && !loaded.CloneIncomplete &&
@@ -686,7 +686,7 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 					(!checkGen || (r.convGen[id] == gen && !r.parked[id]))
 				result := historicalWakeResultStale
 				if !ok && still && current.historical && !current.retiredHistory &&
-					current.state.Backend != BackendPi &&
+					!retainedPiBackend(current.state.Backend) &&
 					current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
 					current.state.HandedOffAt == s.state.HandedOffAt &&
 					r.convs[id] == nil && !r.closing &&
