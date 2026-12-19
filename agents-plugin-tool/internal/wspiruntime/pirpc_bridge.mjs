@@ -77,11 +77,21 @@ export function createBridge(agentDir, { url, token }) {
     });
     pi.on("after_provider_response", (event, ctx) => {
       const status = Number(event.status);
+      if (!Number.isInteger(status) || status < 400 || status > 599) return;
+      // Status-only private notice for every provider error. Rate-limit
+      // notices keep their exact warning shape with retry headers; other
+      // errors carry no headers and no body. This notice never authorizes
+      // effort fallback: only the exact message_end wsHttpStatus stamp does.
       if (status === 429 || status === 529) {
         ctx.ui.notify(JSON.stringify({
           ws_pi_event: "provider_response", status, retry_after: retryAfter(event.headers),
           provider: ctx.model?.provider ?? "", model: ctx.model?.id ?? "",
         }), "warning");
+      } else {
+        ctx.ui.notify(JSON.stringify({
+          ws_pi_event: "provider_response", status,
+          provider: ctx.model?.provider ?? "", model: ctx.model?.id ?? "",
+        }), "info");
       }
     });
   }];
@@ -114,17 +124,21 @@ function recordStatus(scope, status) {
   else if (scope.status !== valid) scope.ambiguousStatus = true;
 }
 
-// Endpoint identity without credentials or sensitive query material: keep
-// only scheme, host and path. Template placeholders never resolve.
+// Endpoint identity without credentials or sensitive query material.
+// Credentialed, query/fragment-bearing or template URLs never resolve:
+// stripping those parts could merge distinct endpoints into one cache key.
+// Distinct paths stay distinct; only URL canonicalization and a single
+// standard trailing slash are normalized away.
 export function sanitizeBaseUrl(value) {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (!trimmed || /[\s\u0000-\u001f{}]/.test(trimmed)) return undefined;
+  if (!trimmed || /[\s\u0000-\u001f{}?#]/.test(trimmed)) return undefined;
   let url;
   try { url = new URL(trimmed); } catch { return undefined; }
   if (!["http:", "https:"].includes(url.protocol)) return undefined;
-  url.username = ""; url.password = ""; url.search = ""; url.hash = "";
-  return url.toString().replace(/\/+$/, "");
+  if (url.username || url.password || url.search || url.hash) return undefined;
+  if (/%7b|%7d/i.test(url.pathname)) return undefined;
+  return url.toString().replace(/\/$/, "");
 }
 
 function recordEndpoint(scope, value) {

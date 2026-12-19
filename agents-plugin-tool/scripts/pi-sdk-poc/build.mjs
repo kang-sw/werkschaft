@@ -150,10 +150,13 @@ function adaptSdk() {
   // The Google adapters reduce a terminal HTTP failure to errorMessage and
   // never invoke onResponse, although simple-options propagates it. Observe
   // only the structured terminal status there; bodies stay in the adapter.
+  // Conflicting structured status fields fail closed (no observation):
+  // normalizeProviderError picks the first numeric hit, so a divergent
+  // later field would otherwise mint an authoritative-looking stamp.
   for (const file of ["google-generative-ai.js", "google-vertex.js"]) {
     adaptModule("@earendil-works/pi-ai/dist/api/" + file, [[
       "output.errorMessage = formatProviderError(normalizeProviderError(error));",
-      `{ const wsNorm = normalizeProviderError(error); const wsStatus = wsNorm.status; if (Number.isInteger(wsStatus) && wsStatus >= 100 && wsStatus <= 599) { try { await options?.onResponse?.({ status: wsStatus, headers: {} }, model); } catch { /* Observation must not replace the provider error. */ } } output.errorMessage = formatProviderError(wsNorm); }`,
+      `{ const wsNorm = normalizeProviderError(error); const wsCandidates = [error?.statusCode, error?.status, error?.$metadata?.httpStatusCode, error?.$response?.statusCode].filter(v => typeof v === "number" && Number.isFinite(v)); const wsDistinct = [...new Set(wsCandidates)]; const wsStatus = wsDistinct.length <= 1 ? wsNorm.status : undefined; if (Number.isInteger(wsStatus) && wsStatus >= 100 && wsStatus <= 599 && (wsDistinct.length === 0 || wsDistinct[0] === wsStatus)) { try { await options?.onResponse?.({ status: wsStatus, headers: {} }, model); } catch { /* Observation must not replace the provider error. */ } } output.errorMessage = formatProviderError(wsNorm); }`,
     ]]);
   }
   // A session overlay consists of fully composed models. Reapplying JSON

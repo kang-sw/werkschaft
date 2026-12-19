@@ -8,7 +8,9 @@ const validThinkingLevelMap = value => object(value) && Object.entries(value).ev
   thinkingLevels.includes(level) && (mapped === null || thinkingLevels.includes(mapped)));
 // A version-stripped bundled base (meta/muse-ember-1.1 -> meta/muse-ember)
 // contributes its thinkingLevelMap to the registered model only; the
-// validated DTO echoed as wsMetadata never changes.
+// validated DTO echoed as wsMetadata never changes. Inheritance and any
+// explicit map apply only to reasoning models: provisional entries carry
+// no reasoning flag, and non-reasoning models get no map at all.
 function inheritedThinkingLevelMap(originals, id) {
   let candidate = id;
   while (/-[0-9]+(?:\.[0-9]+)*$/.test(candidate)) {
@@ -168,8 +170,10 @@ export class SessionModels {
     if (metadata) {
       const { id, contextWindow, input, reasoning, maxTokens, cost, thinkingLevelMap } = metadata;
       const settings = this.runtime.config.getProvider(provider);
-      const registeredMap = inheritedThinkingLevelMap(this.originals, id) ??
-        (thinkingLevelMap ? { ...thinkingLevelMap } : undefined);
+      const registeredMap = reasoning === true
+        ? inheritedThinkingLevelMap(this.originals, id) ??
+          (thinkingLevelMap ? { ...thinkingLevelMap } : undefined)
+        : undefined;
       models.push({
         type: "chat", provider, id, name: id,
         api: settings?.api ?? "openai-completions", baseUrl: this.runtime.getProvider(provider).baseUrl,

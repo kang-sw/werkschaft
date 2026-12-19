@@ -115,10 +115,20 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
         return;
       }
       if (googleText.includes("GOOGLE_EFFORT400")) {
-        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
-          error: { message: "thinking_config.thinkingLevel is unsupported GOOGLE_BODY_SECRET", status: "INVALID_ARGUMENT" },
-        }));
-        return;
+        // Reject only while a thinking effort is actually sent: the same
+        // prompt must succeed once the session effort is changed to off
+        // (thinkingBudget 0 / no thinking level).
+        const thinkingConfig = body.generationConfig?.thinkingConfig ?? body.thinkingConfig ?? {};
+        // The fixture model uses token budgets: a supported level sends a
+        // nonzero budget (-1 means dynamic), off sends thinkingBudget 0.
+        const effortSent = (typeof thinkingConfig.thinkingBudget === "number" && thinkingConfig.thinkingBudget !== 0) ||
+          (typeof thinkingConfig.thinkingLevel === "string" && thinkingConfig.thinkingLevel !== "OFF");
+        if (effortSent) {
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            error: { message: "thinking_config.thinkingLevel is unsupported GOOGLE_BODY_SECRET", status: "INVALID_ARGUMENT" },
+          }));
+          return;
+        }
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end("data: " + JSON.stringify({
@@ -239,7 +249,12 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     assert.equal(model.maxTokens, dto.maxTokens ?? 8192);
     assert.equal(model.reasoning, dto.reasoning ?? false);
     assert.deepEqual(model.input, dto.input ?? ["text"]);
-    if (dto.id === "meta/muse-ember-1.1") {
+    if (!model.reasoning) {
+      // Non-reasoning registrations never carry a thinkingLevelMap, even
+      // for a version variant of a bundled reasoning base or with an
+      // explicit DTO map.
+      assert.equal(model.thinkingLevelMap, undefined);
+    } else if (dto.id === "meta/muse-ember-1.1") {
       // Bundled base inheritance reaches the registered model only; the
       // echoed DTO above stays exactly as sent.
       assert.equal(model.thinkingLevelMap.off, null);
@@ -440,6 +455,18 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   assert.equal((await host.rpc(managed, "set_thinking_level", { level: "off" })).thinkingLevel, "minimal",
     "off is null-mapped by the bundled base, so the session clamps upward");
   await select(managed, { ...second, id: "fixture/plain", reasoning: false });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
+  // The versioned sibling of a bundled reasoning base inherits nothing
+  // when the DTO is non-reasoning, even with an explicit map.
+  await select(managed, {
+    ...catalog, id: "meta/muse-ember-1.1", reasoning: false,
+    thinkingLevelMap: { minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+  });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
+  // Provisional entries carry no reasoning flag and inherit nothing either.
+  await select(managed, {
+    provider, id: "meta/muse-ember-1.1", source: "provisional", contextWindow: 128000, maxTokens: 8192,
+  });
   assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
   await select(managed, { ...second, source: "stale" });
   await host.rpc(managed, "new_session");
@@ -651,9 +678,11 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
 
   // Terminal structured HTTP status over real bundled HTTP: Google reaches
   // the stamp through the adapter splice, OpenRouter through the fetch
-  // wrapper. Bodies never relay through provider_response notices, the
-  // native message never carries the stamp, and a checkpoint restore
-  // removes the failed turn before a clean retry.
+  // wrapper. Every provider error raises a status-only provider_response
+  // info notice (never a body, never fallback authority: only the exact
+  // message_end wsHttpStatus stamp authorizes fallback), the native
+  // message never carries the stamp, and a checkpoint restore plus a
+  // changed effort lets the SAME prompt succeed with no leaked error.
   fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
     openrouter: { type: "api_key", key }, google: { type: "api_key", key: googleKey },
   }));
@@ -665,7 +694,21 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const googleState = await statusHost.rpc(googleSlot, "get_state");
   assert.equal(googleState.model.baseUrl, baseUrl);
   assert.deepEqual(googleState.model.wsThinkingLevels, ["off", "minimal", "low", "medium", "high"]);
+  // get_state, set_model and inventory projections carry the same
+  // sanitized endpoint that message_end stamps as wsBaseUrl below.
+  const googleInventory = (await statusHost.rpc(googleSlot, "get_available_models")).models
+    .find(m => m.provider === "google" && m.id === "fixture-google");
+  assert.equal(googleInventory.baseUrl, baseUrl);
+  assert.equal(googleInventory.baseUrl, googleState.model.baseUrl);
+  const reselected = await statusHost.rpc(googleSlot, "set_model", { provider: "google", modelId: "fixture-google" });
+  assert.equal(reselected.baseUrl, baseUrl);
+  assert.equal(reselected.baseUrl, googleState.model.baseUrl);
   const notices = events => events.filter(e => e.type === "extension_ui_request");
+  function providerNotices(events) {
+    return events.filter(e => e.type === "extension_ui_request" && e.method === "notify" &&
+      String(e.message).includes("\"provider_response\""))
+      .map(e => ({ type: e.notifyType, payload: JSON.parse(e.message) }));
+  }
   function failedEnd(events) {
     const end = events.find(e => e.type === "message_end" && e.message?.role === "assistant");
     assert.ok(end, "missing terminal message_end");
@@ -681,25 +724,59 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   assert.match(failedEndEvent.message.errorMessage, /thinking_config/);
   assert.match(failedEndEvent.message.errorMessage, /unsupported/);
   assert.ok(JSON.stringify(googleRequests.at(-1)).includes("thinkingConfig"), "fixture sent a thinking config");
+  const firstThinking = googleRequests.at(-1).generationConfig?.thinkingConfig ??
+    googleRequests.at(-1).thinkingConfig ?? {};
+  assert.ok((typeof firstThinking.thinkingBudget === "number" && firstThinking.thinkingBudget !== 0) ||
+    firstThinking.thinkingLevel, "first request must carry the rejected effort");
+  assert.deepEqual(providerNotices(failedTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 400, provider: "google", model: "fixture-google" },
+  }], "400 must raise a status-only provider_response info notice");
   for (const notice of notices(failedTurn)) {
     assert.ok(!String(notice.message).includes("GOOGLE_BODY_SECRET"), "provider body relayed in a notice");
-    assert.ok(!String(notice.message).includes("provider_response"), "non-retry status raised a provider notice");
   }
   const checkpoint = failedTurn.find(e => e.type === "response" && e.command === "prompt")?.data?.wsCheckpoint;
   assert.ok(checkpoint, "failed prompt must provide a checkpoint");
   assert.deepEqual(await statusHost.rpc(googleSlot, "ws_restore_checkpoint", { checkpoint }), { restored: true });
   assert.deepEqual(await statusHost.rpc(googleSlot, "get_messages"), baseline);
-  const retryTurn = await statusHost.turn(googleSlot, "GOOGLE_OK");
+  // Retry the SAME prompt at a changed effort: the fixture rejects the
+  // marker only while a thinking effort is sent, so acceptance proves
+  // the restored session re-sent the original prompt at the new level.
+  assert.deepEqual(await statusHost.rpc(googleSlot, "set_thinking_level", { level: "off" }),
+    { thinkingLevel: "off" });
+  const retryTurn = await statusHost.turn(googleSlot, "GOOGLE_EFFORT400");
   const retryEnd = retryTurn.find(e => e.type === "message_end" && e.message?.role === "assistant");
   assert.equal(retryEnd.message.stopReason, "stop", retryEnd.message.errorMessage);
   assert.ok(!("wsHttpStatus" in retryEnd));
   assert.equal(retryEnd.wsBaseUrl, baseUrl);
+  assert.equal(retryEnd.wsBaseUrl, googleState.model.baseUrl);
   assert.ok(retryTurn.some(e => e.message?.content?.some?.(b => b.text === "google-ok")) ||
     JSON.stringify(retryTurn).includes("google-ok"));
-  assert.ok(!JSON.stringify(googleRequests.at(-1)).includes("GOOGLE_BODY_SECRET"),
+  const retryRequest = googleRequests.at(-1);
+  assert.ok(JSON.stringify(retryRequest).includes("GOOGLE_EFFORT400"),
+    "retry must resend the same prompt, not a different one");
+  const retryThinking = retryRequest.generationConfig?.thinkingConfig ?? retryRequest.thinkingConfig ?? {};
+  assert.ok(!retryThinking.thinkingBudget &&
+    (!retryThinking.thinkingLevel || retryThinking.thinkingLevel === "OFF"),
+    "retry must carry the changed effort (off)");
+  assert.ok(!JSON.stringify(retryRequest).includes("GOOGLE_BODY_SECRET"),
     "retried request carried the failed turn");
+  const afterRetry = await statusHost.rpc(googleSlot, "get_messages");
+  const retryAssistants = afterRetry.messages.filter(m => m.role === "assistant");
+  assert.equal(retryAssistants.length, 1, "only the successful retry may remain in session");
+  assert.equal(retryAssistants[0].stopReason, "stop", retryAssistants[0].errorMessage);
+  assert.equal(afterRetry.messages.filter(m => m.role === "user" &&
+    JSON.stringify(m.content).includes("GOOGLE_EFFORT400")).length, 1);
+  assert.ok(!JSON.stringify(afterRetry).includes("GOOGLE_BODY_SECRET"),
+    "failed provider body leaked into the session");
+  assert.ok(!JSON.stringify(afterRetry).includes("thinking_config"),
+    "failed error message leaked into the session");
   const authTurn = await statusHost.turn(googleSlot, "GOOGLE_AUTH401");
   assert.equal(failedEnd(authTurn).wsHttpStatus, 401);
+  assert.deepEqual(providerNotices(authTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 401, provider: "google", model: "fixture-google" },
+  }], "401 must raise a status-only provider_response info notice");
   for (const notice of notices(authTurn)) {
     assert.ok(!String(notice.message).includes("GOOGLE_BODY_SECRET"), "401 body relayed in a notice");
   }
@@ -707,6 +784,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const networkEnd = failedEnd(networkTurn);
   assert.ok(!("wsHttpStatus" in networkEnd), "missing status must fail closed without a stamp");
   assert.equal(networkEnd.wsBaseUrl, baseUrl);
+  assert.deepEqual(providerNotices(networkTurn), [], "a response-less failure raises no provider notice");
   await statusHost.close(googleSlot);
 
   // Non-Google (OpenAI completions through OpenRouter) accounts a 400
@@ -718,10 +796,16 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const effortEnd = failedEnd(effortTurn);
   assert.equal(effortEnd.wsHttpStatus, 400);
   assert.equal(effortEnd.wsBaseUrl, baseUrl);
+  const effortState = await statusHost.rpc(managed, "get_state");
+  assert.equal(effortState.model.baseUrl, baseUrl);
+  assert.equal(effortState.model.baseUrl, effortEnd.wsBaseUrl);
   assert.match(effortEnd.message.errorMessage, /reasoning\.effort/);
+  assert.deepEqual(providerNotices(effortTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 400, provider: "openrouter", model: catalog.id },
+  }], "OpenRouter 400 must raise a status-only provider_response info notice");
   for (const notice of notices(effortTurn)) {
     assert.ok(!String(notice.message).includes("EFFORT_BODY_SECRET"), "provider body relayed in a notice");
-    assert.ok(!String(notice.message).includes("provider_response"), "400 raised a provider notice");
   }
   await statusHost.close(managed);
   await statusHost.stop();

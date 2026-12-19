@@ -29,6 +29,24 @@ function withThinkingLevels(model) {
   }
 }
 
+// Projection endpoint identity uses the same sanitization as the
+// message_end wsBaseUrl stamp. Unresolvable endpoints (credentials, query,
+// fragment or templates) become absent instead of a merged guess. For
+// github-copilot the effective endpoint is derived from the OAuth token
+// only during request preparation, so the static catalog baseUrl would
+// key caches against the wrong endpoint: leave it absent in projections
+// (the actual request endpoint is still stamped via prepareRequest).
+// Active selections for every other provider keep their sanitized
+// endpoint when unambiguous.
+function withBaseUrl(model) {
+  if (!model || typeof model !== "object") return model;
+  const copy = { ...model };
+  const clean = model.provider === "github-copilot" ? undefined : sanitizeBaseUrl(model.baseUrl);
+  if (clean === undefined) delete copy.baseUrl;
+  else copy.baseUrl = clean;
+  return copy;
+}
+
 async function history(parsed, cwd, sessionDir) {
   if (parsed.noSession) return SessionManager.inMemory(cwd);
   if (!parsed.session) return SessionManager.create(cwd, sessionDir);
@@ -202,9 +220,9 @@ export async function bindSession(runtime, channel, control) {
         const { data } = response;
         if (type === "get_state") {
           data.wsManagedCompaction = policy.managed;
-          data.model = withThinkingLevels(models.project(data.model));
+          data.model = withThinkingLevels(withBaseUrl(models.project(data.model)));
         } else if (type === "get_available_models") {
-          data.models = models.inventory(data.models).map(withThinkingLevels);
+          data.models = models.inventory(data.models).map(m => withThinkingLevels(withBaseUrl(m)));
           try {
             const openRouterBaseUrl = sanitizeBaseUrl(models.runtime?.getProvider?.("openrouter")?.baseUrl);
             if (openRouterBaseUrl) data.wsOpenRouterBaseUrl = openRouterBaseUrl;
@@ -234,7 +252,7 @@ async function setModel(session, control, command, handle) {
     models.prepare(provider === "openrouter" ? modelId : undefined, modelMetadata);
     const response = await handle(command);
     if (!response.success) return response;
-    response.data = withThinkingLevels(models.project(response.data));
+    response.data = withThinkingLevels(withBaseUrl(models.project(response.data)));
     if (response.data && typeof response.data === "object") {
       response.data.wsThinkingLevel = session.thinkingLevel;
     }

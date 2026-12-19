@@ -22,8 +22,8 @@ type piModelMetadata struct {
 	Input         []string     `json:"input,omitempty"`
 	Cost          *piModelCost `json:"cost,omitempty"`
 	// ThinkingLevelMap mirrors Pi's per-level provider effort names. A nil
-	// value maps that level to provider-default omission; nil map means the
-	// SDK default (xhigh/max unsupported).
+	// value disables that level; nil map means the SDK default (xhigh/max
+	// unsupported).
 	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
 }
 
