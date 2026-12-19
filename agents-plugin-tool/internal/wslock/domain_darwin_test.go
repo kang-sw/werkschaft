@@ -259,7 +259,13 @@ func TestDarwinProbeKqueueFirstStableDead(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
+	// A failed identity capture synchronously waits before startDomain
+	// returns. Bound that path too, before cleanup can release the copier.
+	ctx, cancel := wstestutil.WaitContext(t)
+	stop := context.AfterFunc(ctx, func() { _ = pipeWriter.Close() })
 	d, err := startDomain(cmd, uuid.NewString())
+	stop()
+	cancel()
 	if err != nil {
 		_ = pipeReader.Close()
 		_ = pipeWriter.Close()
