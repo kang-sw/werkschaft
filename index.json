@@ -493,6 +493,9 @@
         }
       }
     },
+    "261219-bug-idle-compaction-nudge-once-per-window": {
+      "registered_at": "2026-12-19T12:58:02Z"
+    },
     "261219-bug-track-056-full-suite-debt-and-zombie-reaping": {
       "registered_at": "2026-12-19T07:03:50Z",
       "lease": {
@@ -503,19 +506,6 @@
         "touched_at": "2026-12-19T07:25:49Z",
         "impl": {
           "branch": "impl/track/0.56/stew-bolt-blush"
-        }
-      }
-    },
-    "261219-feat-pirpc-dynamic-thinking-map-and-effort-fallback": {
-      "registered_at": "2026-12-19T06:25:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-19T06:53:53Z",
-        "impl": {
-          "branch": "impl/develop/spree-debug-omit"
         }
       }
     },
