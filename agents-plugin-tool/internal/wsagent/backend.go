@@ -512,8 +512,20 @@ type Event struct {
 	degeneration *degenerationTrip
 	// piSelectionChanged invalidates the live session projection only.
 	piSelectionChanged bool
-	piPolicyReply      *pirpcEnvelope
-	PermissionDenial   *wslive.PermissionDenial
+	// piEffortFailure rides only on a TurnEnd whose newest terminal
+	// assistant message_end carried authoritative HTTP 400 effort-rejection
+	// evidence (see pirpc_effort_evidence.go). Runner interceptors must
+	// consume it before publishing the failure; it is never set for replay,
+	// degeneration, abort, or any turn with emitted output/tool activity.
+	piEffortFailure *piEffortFailure
+	// piSideEffects reports whether the logical pi agent run behind a
+	// TurnEnd emitted any output, thinking, tool call, or other activity
+	// (including across SDK auto-retries). It stays true even when
+	// piEffortFailure is nil, so fallback interception can veto checkpoint
+	// restoration after externally visible effects.
+	piSideEffects    bool
+	piPolicyReply    *pirpcEnvelope
+	PermissionDenial *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool

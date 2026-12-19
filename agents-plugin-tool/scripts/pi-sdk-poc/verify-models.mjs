@@ -98,8 +98,46 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   let expectedKey = key;
   const fingerprint1 = fingerprintOf(key);
   const requests = [];
+  const googleRequests = [];
+  const googleKey = randomUUID();
+  secrets.push(googleKey);
   let expectSummary = false, held;
   const baseUrl = await listen((req, res, body) => {
+    if (req.url.includes(":streamGenerateContent") || req.url.includes(":generateContent")) {
+      assert.equal(req.headers["x-goog-api-key"], googleKey);
+      googleRequests.push(body);
+      const googleText = JSON.stringify(body);
+      if (googleText.includes("GOOGLE_NETWORK")) { req.socket.destroy(); return; }
+      if (googleText.includes("GOOGLE_AUTH401")) {
+        res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({
+          error: { message: "invalid api key GOOGLE_BODY_SECRET", status: "UNAUTHENTICATED" },
+        }));
+        return;
+      }
+      if (googleText.includes("GOOGLE_EFFORT400")) {
+        // Reject only while a thinking effort is actually sent: the same
+        // prompt must succeed once the session effort is changed to off
+        // (thinkingBudget 0 / no thinking level).
+        const thinkingConfig = body.generationConfig?.thinkingConfig ?? body.thinkingConfig ?? {};
+        // The fixture model uses token budgets: a supported level sends a
+        // nonzero budget (-1 means dynamic), off sends thinkingBudget 0.
+        const effortSent = (typeof thinkingConfig.thinkingBudget === "number" && thinkingConfig.thinkingBudget !== 0) ||
+          (typeof thinkingConfig.thinkingLevel === "string" && thinkingConfig.thinkingLevel !== "OFF");
+        if (effortSent) {
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            error: { message: "thinking_config.thinkingLevel is unsupported GOOGLE_BODY_SECRET", status: "INVALID_ARGUMENT" },
+          }));
+          return;
+        }
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end("data: " + JSON.stringify({
+        responseId: "google-fixture",
+        candidates: [{ content: { role: "model", parts: [{ text: "google-ok" }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
+      }) + "\n\n");
+      return;
+    }
     assert.equal(req.url, "/chat/completions");
     assert.ok(req.headers.authorization === "Bearer " + expectedKey);
     assert.equal(req.headers["x-fixture"], "provider");
@@ -107,6 +145,12 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     assert.equal(body.stream, true);
     requests.push(body.model);
     const text = JSON.stringify(body.messages.at(-1).content);
+    if (text.includes("EFFORT400")) {
+      res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+        error: { message: "reasoning.effort is unsupported EFFORT_BODY_SECRET", code: "invalid_request" },
+      }));
+      return;
+    }
     if (text.includes("HOLD_SUMMARY") || text.includes("<conversation>")) {
       assert.ok(expectSummary && !held, "Unexpected or competing summaries");
       held = () => completion(res, body.model, 100, "fixture summary");
@@ -119,12 +163,20 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     }
   });
   const modelsFile = join(agentDir, "models.json");
-  const modelsJSON = JSON.stringify({ providers: { openrouter: {
-    baseUrl, headers: { "X-Fixture": "provider" },
-    modelOverrides: { [kimi]: { headers: { "X-Original": "kimi" } } },
-  } } });
+  const modelsJSON = JSON.stringify({ providers: {
+    openrouter: {
+      baseUrl, headers: { "X-Fixture": "provider" },
+      modelOverrides: { [kimi]: { headers: { "X-Original": "kimi" } } },
+    },
+    google: {
+      baseUrl, api: "google-generative-ai",
+      models: [{ id: "fixture-google", reasoning: true, input: ["text"], contextWindow: 1000000, maxTokens: 8192 }],
+    },
+  } });
   fs.writeFileSync(modelsFile, modelsJSON);
-  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+    openrouter: { type: "api_key", key }, google: { type: "api_key", key: googleKey },
+  }));
   const settingsFile = join(agentDir, "settings.json");
   const preferences = {
     steeringMode: "all", cacheWarming: "off", retry: { enabled: false, provider: { maxRetries: 0 } },
@@ -179,6 +231,12 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const bundled = await inventory(native);
   assert.ok(bundled.some(m => m.provider === provider && m.id === kimi));
   assert.ok(!bundled.some(m => m.provider === provider && m.id === catalog.id));
+  const inventoryInfo = await host.rpc(native, "get_available_models");
+  assert.equal(inventoryInfo.wsOpenRouterBaseUrl, baseUrl);
+  const kimiInfo = bundled.find(m => m.provider === provider && m.id === kimi);
+  assert.equal(kimiInfo.baseUrl, baseUrl);
+  assert.ok(Array.isArray(kimiInfo.wsThinkingLevels));
+  assert.ok(bundled.every(m => Array.isArray(m.wsThinkingLevels)), "inventory models carry thinking levels");
 
   function injected(model, dto) {
     assert.deepEqual(model.wsMetadata, dto);
@@ -191,7 +249,33 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     assert.equal(model.maxTokens, dto.maxTokens ?? 8192);
     assert.equal(model.reasoning, dto.reasoning ?? false);
     assert.deepEqual(model.input, dto.input ?? ["text"]);
-    assert.equal(model.thinkingLevelMap, undefined);
+    if (!model.reasoning) {
+      // Non-reasoning registrations never carry a thinkingLevelMap, even
+      // for a version variant of a bundled reasoning base or with an
+      // explicit DTO map.
+      assert.equal(model.thinkingLevelMap, undefined);
+    } else if (dto.id === "meta/muse-ember-1.1") {
+      // Bundled base inheritance reaches the registered model only; the
+      // echoed DTO above stays exactly as sent.
+      assert.equal(model.thinkingLevelMap.off, null);
+      assert.equal(model.thinkingLevelMap.xhigh, "xhigh");
+      assert.equal(model.thinkingLevelMap.max, "max");
+    } else if (dto.id === "deepseek/deepseek-v4.1-flash-1214") {
+      // The bundled deepseek-v4.1-flash base (date suffix stripped) is the
+      // inheritance source here as well.
+      assert.deepEqual(model.thinkingLevelMap, {
+        off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max",
+      });
+    } else if (dto.thinkingLevelMap) {
+      assert.deepEqual(model.thinkingLevelMap, dto.thinkingLevelMap);
+    } else {
+      assert.equal(model.thinkingLevelMap, undefined);
+    }
+    const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+      .filter(level => !model.reasoning ? level === "off"
+        : model.thinkingLevelMap?.[level] !== null &&
+          (!["xhigh", "max"].includes(level) || model.thinkingLevelMap?.[level] !== undefined));
+    assert.deepEqual(model.wsThinkingLevels, levels);
     assert.equal(model.compat, undefined);
     if (dto.cost) assert.deepEqual(model.cost, dto.cost);
     else assert.ok(!("cost" in model));
@@ -199,7 +283,10 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   async function select(s, dto) {
     const selected = await host.rpc(s, "set_model", { provider, modelId: dto.id, modelMetadata: dto });
     injected(selected, dto);
-    assert.deepEqual((await host.rpc(s, "get_state")).model, selected);
+    const info = await host.rpc(s, "get_state");
+    assert.equal(selected.wsThinkingLevel, info.thinkingLevel);
+    const { wsThinkingLevel, ...selectedModel } = selected;
+    assert.deepEqual(info.model, selectedModel);
     assert.equal((await host.rpc(s, "get_session_stats")).contextUsage.contextWindow, dto.contextWindow);
   }
   open(managed, catalog.id, { modelMetadata: catalog, wsManagedCompaction: true });
@@ -328,6 +415,10 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     { ...neutral, cost: catalog.cost }, { ...neutral, reasoning: false }, { ...neutral, input: ["text", "image"] },
     { ...neutral, id: "single" }, { ...neutral, id: "x/y/z" }, { ...neutral, id: "x/a b" },
     { ...neutral, id: "x/" + "é".repeat(255) + "a" },
+    { ...second, thinkingLevelMap: null }, { ...second, thinkingLevelMap: { bogus: "high" } },
+    { ...second, thinkingLevelMap: { high: "bogus" } }, { ...second, thinkingLevelMap: { high: "" } },
+    { ...second, thinkingLevelMap: { high: 1 } },
+    { ...neutral, thinkingLevelMap: { high: "high" } },
   ];
   for (const modelMetadata of invalid) {
     await refused(managed, "set_model", { provider, modelId: modelMetadata?.id ?? second.id, modelMetadata },
@@ -345,6 +436,39 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   await select(managed, { ...neutral, id: "x/" + "é".repeat(255) });
   await select(managed, second);
   await select(managed, { ...second, source: "stale" });
+  // An explicit DTO map reaches the registered model verbatim; a missing
+  // map on a version variant inherits the bundled base model's map.
+  const mapped = {
+    ...catalog, id: "fixture/mapped",
+    thinkingLevelMap: { minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+  };
+  await select(managed, mapped);
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels,
+    ["off", "minimal", "low", "medium", "high", "xhigh"]);
+  assert.equal((await host.rpc(managed, "set_thinking_level", { level: "xhigh" })).thinkingLevel, "xhigh");
+  assert.equal((await host.rpc(managed, "set_thinking_level", { level: "max" })).thinkingLevel, "xhigh",
+    "set_thinking_level must report the session's clamped level");
+  await select(managed, { ...catalog, id: "meta/muse-ember-1.1" });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels,
+    ["minimal", "low", "medium", "high", "xhigh", "max"]);
+  assert.equal((await host.rpc(managed, "set_thinking_level", { level: "max" })).thinkingLevel, "max");
+  assert.equal((await host.rpc(managed, "set_thinking_level", { level: "off" })).thinkingLevel, "minimal",
+    "off is null-mapped by the bundled base, so the session clamps upward");
+  await select(managed, { ...second, id: "fixture/plain", reasoning: false });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
+  // The versioned sibling of a bundled reasoning base inherits nothing
+  // when the DTO is non-reasoning, even with an explicit map.
+  await select(managed, {
+    ...catalog, id: "meta/muse-ember-1.1", reasoning: false,
+    thinkingLevelMap: { minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+  });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
+  // Provisional entries carry no reasoning flag and inherit nothing either.
+  await select(managed, {
+    provider, id: "meta/muse-ember-1.1", source: "provisional", contextWindow: 128000, maxTokens: 8192,
+  });
+  assert.deepEqual((await host.rpc(managed, "get_available_thinking_levels")).levels, ["off"]);
+  await select(managed, { ...second, source: "stale" });
   await host.rpc(managed, "new_session");
   const successor = await state(managed, true, false);
   assert.notEqual(successor.sessionId, initial.sessionId);
@@ -354,7 +478,9 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const selected = await host.rpc(managed, "set_model", {
     provider, modelId: kimi, modelMetadata: { ...second, id: kimi },
   });
-  assert.deepEqual(selected, original);
+  const { wsThinkingLevel: selectedLevel, ...selectedModel } = selected;
+  assert.equal(selectedLevel, (await state(managed, true, false)).thinkingLevel);
+  assert.deepEqual(selectedModel, original);
   assert.deepEqual((await state(managed, true, false)).model, original);
   const kimiUsage = checkUsage(await host.turn(managed, "original"), original, 100, fingerprint1);
   assert.equal(requests.at(-1), kimi);
@@ -549,4 +675,140 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   checkDisk();
   console.log("PASS credential-at-consumption fingerprint rotation, stable stamps, OAuth and environment exclusion");
   console.log("PASS cold provisional ID, absent unknown costs and same-ID catalog recovery");
+
+  // Terminal structured HTTP status over real bundled HTTP: Google reaches
+  // the stamp through the adapter splice, OpenRouter through the fetch
+  // wrapper. Every provider error raises a status-only provider_response
+  // info notice (never a body, never fallback authority: only the exact
+  // message_end wsHttpStatus stamp authorizes fallback), the native
+  // message never carries the stamp, and a checkpoint restore plus a
+  // changed effort lets the SAME prompt succeed with no leaked error.
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+    openrouter: { type: "api_key", key }, google: { type: "api_key", key: googleKey },
+  }));
+  const statusHost = start("--mux", [], {
+    PI_CODING_AGENT_DIR: agentDir, HTTPS_PROXY: baseUrl, HTTP_PROXY: baseUrl,
+  });
+  const googleSlot = { ...native, id: "google-fixture", provider: "google", tag: "google", modelId: "fixture-google" };
+  statusHost.send(googleSlot, "open", openLine(googleSlot, ["-nbt"]));
+  const googleState = await statusHost.rpc(googleSlot, "get_state");
+  assert.equal(googleState.model.baseUrl, baseUrl);
+  assert.deepEqual(googleState.model.wsThinkingLevels, ["off", "minimal", "low", "medium", "high"]);
+  // get_state, set_model and inventory projections carry the same
+  // sanitized endpoint that message_end stamps as wsBaseUrl below.
+  const googleInventory = (await statusHost.rpc(googleSlot, "get_available_models")).models
+    .find(m => m.provider === "google" && m.id === "fixture-google");
+  assert.equal(googleInventory.baseUrl, baseUrl);
+  assert.equal(googleInventory.baseUrl, googleState.model.baseUrl);
+  const reselected = await statusHost.rpc(googleSlot, "set_model", { provider: "google", modelId: "fixture-google" });
+  assert.equal(reselected.baseUrl, baseUrl);
+  assert.equal(reselected.baseUrl, googleState.model.baseUrl);
+  const notices = events => events.filter(e => e.type === "extension_ui_request");
+  function providerNotices(events) {
+    return events.filter(e => e.type === "extension_ui_request" && e.method === "notify" &&
+      String(e.message).includes("\"provider_response\""))
+      .map(e => ({ type: e.notifyType, payload: JSON.parse(e.message) }));
+  }
+  function failedEnd(events) {
+    const end = events.find(e => e.type === "message_end" && e.message?.role === "assistant");
+    assert.ok(end, "missing terminal message_end");
+    assert.equal(end.message.stopReason, "error", end.message.errorMessage);
+    assert.ok(!("wsHttpStatus" in end.message) && !("wsBaseUrl" in end.message), "stamp leaked into native message");
+    return end;
+  }
+  const baseline = await statusHost.rpc(googleSlot, "get_messages");
+  const failedTurn = await statusHost.turn(googleSlot, "GOOGLE_EFFORT400");
+  const failedEndEvent = failedEnd(failedTurn);
+  assert.equal(failedEndEvent.wsHttpStatus, 400);
+  assert.equal(failedEndEvent.wsBaseUrl, baseUrl);
+  assert.match(failedEndEvent.message.errorMessage, /thinking_config/);
+  assert.match(failedEndEvent.message.errorMessage, /unsupported/);
+  assert.ok(JSON.stringify(googleRequests.at(-1)).includes("thinkingConfig"), "fixture sent a thinking config");
+  const firstThinking = googleRequests.at(-1).generationConfig?.thinkingConfig ??
+    googleRequests.at(-1).thinkingConfig ?? {};
+  assert.ok((typeof firstThinking.thinkingBudget === "number" && firstThinking.thinkingBudget !== 0) ||
+    firstThinking.thinkingLevel, "first request must carry the rejected effort");
+  assert.deepEqual(providerNotices(failedTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 400, provider: "google", model: "fixture-google" },
+  }], "400 must raise a status-only provider_response info notice");
+  for (const notice of notices(failedTurn)) {
+    assert.ok(!String(notice.message).includes("GOOGLE_BODY_SECRET"), "provider body relayed in a notice");
+  }
+  const checkpoint = failedTurn.find(e => e.type === "response" && e.command === "prompt")?.data?.wsCheckpoint;
+  assert.ok(checkpoint, "failed prompt must provide a checkpoint");
+  assert.deepEqual(await statusHost.rpc(googleSlot, "ws_restore_checkpoint", { checkpoint }), { restored: true });
+  assert.deepEqual(await statusHost.rpc(googleSlot, "get_messages"), baseline);
+  // Retry the SAME prompt at a changed effort: the fixture rejects the
+  // marker only while a thinking effort is sent, so acceptance proves
+  // the restored session re-sent the original prompt at the new level.
+  assert.deepEqual(await statusHost.rpc(googleSlot, "set_thinking_level", { level: "off" }),
+    { thinkingLevel: "off" });
+  const retryTurn = await statusHost.turn(googleSlot, "GOOGLE_EFFORT400");
+  const retryEnd = retryTurn.find(e => e.type === "message_end" && e.message?.role === "assistant");
+  assert.equal(retryEnd.message.stopReason, "stop", retryEnd.message.errorMessage);
+  assert.ok(!("wsHttpStatus" in retryEnd));
+  assert.equal(retryEnd.wsBaseUrl, baseUrl);
+  assert.equal(retryEnd.wsBaseUrl, googleState.model.baseUrl);
+  assert.ok(retryTurn.some(e => e.message?.content?.some?.(b => b.text === "google-ok")) ||
+    JSON.stringify(retryTurn).includes("google-ok"));
+  const retryRequest = googleRequests.at(-1);
+  assert.ok(JSON.stringify(retryRequest).includes("GOOGLE_EFFORT400"),
+    "retry must resend the same prompt, not a different one");
+  const retryThinking = retryRequest.generationConfig?.thinkingConfig ?? retryRequest.thinkingConfig ?? {};
+  assert.ok(!retryThinking.thinkingBudget &&
+    (!retryThinking.thinkingLevel || retryThinking.thinkingLevel === "OFF"),
+    "retry must carry the changed effort (off)");
+  assert.ok(!JSON.stringify(retryRequest).includes("GOOGLE_BODY_SECRET"),
+    "retried request carried the failed turn");
+  const afterRetry = await statusHost.rpc(googleSlot, "get_messages");
+  const retryAssistants = afterRetry.messages.filter(m => m.role === "assistant");
+  assert.equal(retryAssistants.length, 1, "only the successful retry may remain in session");
+  assert.equal(retryAssistants[0].stopReason, "stop", retryAssistants[0].errorMessage);
+  assert.equal(afterRetry.messages.filter(m => m.role === "user" &&
+    JSON.stringify(m.content).includes("GOOGLE_EFFORT400")).length, 1);
+  assert.ok(!JSON.stringify(afterRetry).includes("GOOGLE_BODY_SECRET"),
+    "failed provider body leaked into the session");
+  assert.ok(!JSON.stringify(afterRetry).includes("thinking_config"),
+    "failed error message leaked into the session");
+  const authTurn = await statusHost.turn(googleSlot, "GOOGLE_AUTH401");
+  assert.equal(failedEnd(authTurn).wsHttpStatus, 401);
+  assert.deepEqual(providerNotices(authTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 401, provider: "google", model: "fixture-google" },
+  }], "401 must raise a status-only provider_response info notice");
+  for (const notice of notices(authTurn)) {
+    assert.ok(!String(notice.message).includes("GOOGLE_BODY_SECRET"), "401 body relayed in a notice");
+  }
+  const networkTurn = await statusHost.turn(googleSlot, "GOOGLE_NETWORK");
+  const networkEnd = failedEnd(networkTurn);
+  assert.ok(!("wsHttpStatus" in networkEnd), "missing status must fail closed without a stamp");
+  assert.equal(networkEnd.wsBaseUrl, baseUrl);
+  assert.deepEqual(providerNotices(networkTurn), [], "a response-less failure raises no provider notice");
+  await statusHost.close(googleSlot);
+
+  // Non-Google (OpenAI completions through OpenRouter) accounts a 400
+  // before the adapter throws, with the same top-level-only stamp.
+  statusHost.send(managed, "open", openLine({ ...managed, modelId: catalog.id }, ["-nbt"], false,
+    { modelMetadata: catalog, wsManagedCompaction: true }));
+  await statusHost.rpc(managed, "get_state");
+  const effortTurn = await statusHost.turn(managed, "EFFORT400");
+  const effortEnd = failedEnd(effortTurn);
+  assert.equal(effortEnd.wsHttpStatus, 400);
+  assert.equal(effortEnd.wsBaseUrl, baseUrl);
+  const effortState = await statusHost.rpc(managed, "get_state");
+  assert.equal(effortState.model.baseUrl, baseUrl);
+  assert.equal(effortState.model.baseUrl, effortEnd.wsBaseUrl);
+  assert.match(effortEnd.message.errorMessage, /reasoning\.effort/);
+  assert.deepEqual(providerNotices(effortTurn), [{
+    type: "info",
+    payload: { ws_pi_event: "provider_response", status: 400, provider: "openrouter", model: catalog.id },
+  }], "OpenRouter 400 must raise a status-only provider_response info notice");
+  for (const notice of notices(effortTurn)) {
+    assert.ok(!String(notice.message).includes("EFFORT_BODY_SECRET"), "provider body relayed in a notice");
+  }
+  await statusHost.close(managed);
+  await statusHost.stop();
+  console.log("PASS terminal HTTP status stamps (Google splice and non-Google fetch), " +
+    "no body relay, checkpoint restore and clean retry");
 }

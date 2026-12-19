@@ -39,6 +39,7 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 		return
 	}
 	r.bindWerkEfforts(store, snap)
+	r.bindPiEfforts(store)
 	r.meta = store
 	r.metaSnap = snap
 	r.durableRecords = store

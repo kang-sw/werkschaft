@@ -2,7 +2,24 @@ import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const provider = "openrouter";
-const fields = ["provider", "id", "source", "contextWindow", "maxTokens", "reasoning", "input", "cost"];
+const fields = ["provider", "id", "source", "contextWindow", "maxTokens", "reasoning", "input", "cost", "thinkingLevelMap"];
+const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const validThinkingLevelMap = value => object(value) && Object.entries(value).every(([level, mapped]) =>
+  thinkingLevels.includes(level) && (mapped === null || thinkingLevels.includes(mapped)));
+// A version-stripped bundled base (meta/muse-ember-1.1 -> meta/muse-ember)
+// contributes its thinkingLevelMap to the registered model only; the
+// validated DTO echoed as wsMetadata never changes. Inheritance and any
+// explicit map apply only to reasoning models: provisional entries carry
+// no reasoning flag, and non-reasoning models get no map at all.
+function inheritedThinkingLevelMap(originals, id) {
+  let candidate = id;
+  while (/-[0-9]+(?:\.[0-9]+)*$/.test(candidate)) {
+    candidate = candidate.replace(/-[0-9]+(?:\.[0-9]+)*$/, "");
+    const base = originals.find(m => m.id === candidate);
+    if (base && object(base.thinkingLevelMap)) return { ...base.thinkingLevelMap };
+  }
+  return undefined;
+}
 const rates = ["input", "output", "cacheRead", "cacheWrite"];
 const tokens = n => Number.isInteger(n) && n > 0 && n <= 100_000_000;
 const validInput = input => Array.isArray(input) && input[0] === "text" &&
@@ -124,8 +141,9 @@ function validate(metadata, id) {
       ("input" in metadata && !validInput(metadata.input)) ||
       ("cost" in metadata && !(object(metadata.cost) && Object.keys(metadata.cost).length === rates.length &&
         rates.every(key => Number.isFinite(metadata.cost[key]) && metadata.cost[key] >= 0))) ||
+      ("thinkingLevelMap" in metadata && !validThinkingLevelMap(metadata.thinkingLevelMap)) ||
       (metadata.source === "provisional" && (metadata.contextWindow !== 128000 || metadata.maxTokens !== 8192 ||
-        "cost" in metadata || "reasoning" in metadata || metadata.input?.includes("image"))) ||
+        "cost" in metadata || "reasoning" in metadata || "thinkingLevelMap" in metadata || metadata.input?.includes("image"))) ||
       Buffer.byteLength(JSON.stringify(metadata)) > 4096) {
     throw Error("Invalid model metadata");
   }
@@ -150,13 +168,18 @@ export class SessionModels {
   register(metadata) {
     const models = this.originals.slice();
     if (metadata) {
-      const { id, contextWindow, input, reasoning, maxTokens, cost } = metadata;
+      const { id, contextWindow, input, reasoning, maxTokens, cost, thinkingLevelMap } = metadata;
       const settings = this.runtime.config.getProvider(provider);
+      const registeredMap = reasoning === true
+        ? inheritedThinkingLevelMap(this.originals, id) ??
+          (thinkingLevelMap ? { ...thinkingLevelMap } : undefined)
+        : undefined;
       models.push({
         type: "chat", provider, id, name: id,
         api: settings?.api ?? "openai-completions", baseUrl: this.runtime.getProvider(provider).baseUrl,
         compat: settings?.compat, contextWindow, maxTokens: maxTokens ?? Math.min(contextWindow, 8192),
         input: input ?? ["text"], reasoning: reasoning ?? false,
+        ...(registeredMap ? { thinkingLevelMap: registeredMap } : {}),
         // Pi's accounting requires numeric rates. The RPC projection omits the
         // placeholder from both model prices and assistant usage.
         cost: cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

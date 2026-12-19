@@ -275,6 +275,7 @@ func (c *conv) routerLoop() {
 		if d := c.degeneration; d != nil {
 			c.settleDegeneration(d)
 		}
+		c.resetPiEffortForNewTurn()
 		c.mu.Lock()
 		c.closed = true
 		c.rec.ClosedAt = c.r.now().UTC().Format(time.RFC3339)
@@ -315,6 +316,8 @@ func (c *conv) routerLoop() {
 			c.degenerationTimerFired()
 		case res := <-c.degenerationResultChan():
 			c.degenerationResult(res)
+		case res := <-c.piEffortResultChan():
+			c.piEffortResult(res)
 		case <-c.worktreeCloseC:
 			return
 		case <-c.r.quit:
@@ -328,7 +331,7 @@ func (c *conv) routerLoop() {
 // slash commands, steers, delegation and restart journals never own this turn.
 func (c *conv) startRouterTurn() {
 	s := c.silent
-	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() {
+	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
@@ -374,6 +377,7 @@ func (c *conv) startRouterTurn() {
 
 func (c *conv) settleRouterTurn(res TurnResult) {
 	c.resetDegenerationForNewTurn()
+	c.resetPiEffortForNewTurn()
 	s := c.silent
 	if res.Status == TurnDone && !c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID) {
 		res.Status, res.Error, res.Message = TurnInterrupted, "router binding expired", ""
@@ -425,7 +429,27 @@ func (c *conv) routerEvent(ev Event) {
 			}
 			if ev.TurnEnd {
 				c.degenerationConsumeTurnEnd(ev)
+				c.piEffortFenceSDKTurnEnded()
 			}
+			return
+		}
+	}
+	if st := c.piEffort; st != nil && ev.toolStarted {
+		st.sawSideEffects = true
+	}
+	if st := c.piEffort; st != nil && st.phase == piEffortPhaseSend && ev.TurnStart {
+		// Latch the re-sent SDK turn's start for the cancellation
+		// fence (see handle in runner_events.go).
+		st.sdkStarted = true
+	}
+	if st := c.piEffort; st != nil && (st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort) {
+		if ev.TurnStart {
+			// A replacement turn owns the process now: drop the attempt
+			// and let its events flow instead of suppressing output.
+			c.resetPiEffortForNewTurn()
+		} else if ev.Live != nil {
+			// A Fatal is never suppressed: the failure routing below
+			// owns it.
 			return
 		}
 	}
@@ -446,6 +470,11 @@ func (c *conv) routerEvent(ev Event) {
 	if ev.TurnEnd {
 		if ev.ModelFailure != "" {
 			ev.TurnError = ev.ModelFailure
+		}
+		// Effort fallback intercepts before the router receipt can
+		// publish this failure; exhaustion settles the original error.
+		if c.interceptPiEffortFailure(ev) {
+			return
 		}
 		status, reason := classifyTurnEnd(ev.TurnError, ev.TurnReason)
 		c.settleOrRetry(status, reason, c.turnMark)

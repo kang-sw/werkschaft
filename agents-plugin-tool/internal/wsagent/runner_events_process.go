@@ -23,6 +23,9 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.degenerationProcessExit() {
 		return
 	}
+	// A dead process owns no retry: veto and drop any in-flight effort
+	// attempt, then let the normal exit settlement below run.
+	c.resetPiEffortForNewTurn()
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
@@ -769,6 +772,50 @@ func (c *conv) cancelTurn() (bool, error) {
 				c.startDegenerationL2(d)
 			}
 			return true, nil // L1/L2 already own abort; restore cannot replay
+		}
+	}
+	if st := c.piEffort; st != nil && st.phase != piEffortPhaseIdle {
+		// An effort-fallback attempt owns the logical turn between
+		// stages: veto it synchronously so no write queued behind the
+		// stream lock can still dispatch, and cancel its stage context
+		// so an in-flight Restore/effort RPC fails into its result
+		// handler, which settles the original error. The actor never
+		// blocks on a synchronous abort/restore RPC behind the write
+		// lock; a claimed send that may already be dispatched gets its
+		// abort asynchronously instead.
+		//
+		// A claimed send is fenced, not just vetoed: abortPending
+		// latches the one async abort (repeated cancellation re-enters
+		// here and must not dispatch another), and the attempt stays
+		// in piEffortPhaseSend — keeping teardown admission closed —
+		// until the abort result, the prompt Send result, and any
+		// started SDK turn's TurnEnd have all landed (see
+		// settlePiEffortCancelledSend). The cancelled Send result
+		// returns as soon as the stream waiter sees ctx cancel, well
+		// before that abort lands, so settling on it alone would drop
+		// the abort failure and let a delayed abort hit a successor.
+		st.cancelled = true
+		st.vetoed.Store(true)
+		c.interruptAsked = true
+		c.disarmModelWait()
+		if st.cancel != nil {
+			st.cancel()
+		}
+		if st.phase == piEffortPhaseSend && st.proc != nil && !st.abortPending {
+			st.abortPending = true
+			pi := st.proc
+			c.piEffortAsync(st, piEffortResultAbort, pi.Interrupt)
+		}
+		return true, nil
+	}
+	if st := c.piEffort; st != nil {
+		// A re-send is running under this attempt: veto any later retry
+		// now, then fall through so the running turn is interrupted by
+		// the normal abort below.
+		st.cancelled = true
+		st.vetoed.Store(true)
+		if st.cancel != nil {
+			st.cancel()
 		}
 	}
 	if c.modelWaitBackoffC != nil {

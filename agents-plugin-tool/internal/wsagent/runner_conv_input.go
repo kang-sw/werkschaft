@@ -215,7 +215,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // one and reported, does not grade steer unsupported. The transport
 // selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
-	if c.degenerationTeardownActive() || c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -277,7 +277,7 @@ func (c *conv) inboxChanged() {
 		c.cancelQuotaContinuation(false)
 	}
 	c.checkInterrupt()
-	if c.degenerationTeardownActive() {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return // incoming input remains held until this recovery settles
 	}
 	if c.r.checkStoredHarness(c.record().Backend) == nil {
@@ -314,7 +314,7 @@ func (c *conv) inboxMutated(n int) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
-	if c.degenerationTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
 	if c.r.checkStoredHarness(c.record().Backend) != nil {
@@ -377,7 +377,7 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
-	if c.degenerationTeardownActive() {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
 	if c.pendingSettlement != nil {

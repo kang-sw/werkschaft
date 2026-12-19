@@ -41,6 +41,8 @@ type pirpcEnvelope struct {
 	Aborted   bool              `json:"aborted"`
 	// SDK usage stamps applied before output buffering/replay. They keep
 	// identity and original observation time stable across replay.
+	WsHttpStatus            int    `json:"wsHttpStatus"`
+	WsBaseUrl               string `json:"wsBaseUrl"`
 	WsUsageID               string `json:"wsUsageID"`
 	WsObservedAt            int64  `json:"wsObservedAt"`
 	WsOpenRouterFingerprint string `json:"wsOpenRouterFingerprint"`
@@ -95,15 +97,16 @@ type pirpcSessionStatsData struct {
 }
 
 type pirpcMessage struct {
-	Role         string          `json:"role"`
-	ResponseID   string          `json:"responseId"`
-	Provider     string          `json:"provider"`
-	Model        string          `json:"model"`
-	Content      json.RawMessage `json:"content"`
-	Timestamp    int64           `json:"timestamp"`
-	StopReason   string          `json:"stopReason"`
-	ErrorMessage string          `json:"errorMessage"`
-	Usage        *pirpcUsage     `json:"usage"`
+	Role          string          `json:"role"`
+	ResponseID    string          `json:"responseId"`
+	Provider      string          `json:"provider"`
+	Model         string          `json:"model"`
+	Content       json.RawMessage `json:"content"`
+	Timestamp     int64           `json:"timestamp"`
+	StopReason    string          `json:"stopReason"`
+	ErrorMessage  string          `json:"errorMessage"`
+	ThinkingLevel string          `json:"thinkingLevel"`
+	Usage         *pirpcUsage     `json:"usage"`
 }
 
 // A completed retry supersedes the failed attempt even when a later
@@ -174,6 +177,27 @@ type pirpcMapper struct {
 	pendingModel     *piModelRequest
 	legacySelection  bool
 	mixedStats       bool
+
+	// Live effort-selection identity for the selected model, guarded by
+	// effortMu (the reader owns identity/live updates; process
+	// goroutines read only the published atomic snapshot). The endpoint
+	// is stored canonicalized or empty when unresolvable, so an
+	// unresolved key simply never filters or normalizes.
+	effort         atomic.Pointer[piEffortLiveState]
+	effortMu       sync.Mutex
+	effortProvider string
+	effortModel    string
+	effortEndpoint string
+	effortRaw      []string
+	effortRawKnown bool
+	liveThinking   string
+
+	// Terminal effort evidence for the current logical agent run,
+	// guarded by m.mu like the other mapper diagnostics (see
+	// pirpc_effort_evidence.go).
+	effortFailure     *piEffortFailure
+	effortTerminal    string
+	effortSideEffects bool
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)
@@ -339,6 +363,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		m.turnSeq++
 		m.replyBuf.Reset()
 		m.clearDiagnostics()
+		m.resetPiEffortEvidenceLocked()
 		clear(m.abortIDs)
 		m.resetDegenerationForAgentStartLocked()
 		// A queued tool call belongs to an agent that already started.
@@ -361,6 +386,12 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
 		return m.handleToolEnd(ev, now)
+	case "tool_execution_update":
+		// A partial tool result is tool side-effect activity for this
+		// run even when no start was mapped; it vetoes effort evidence
+		// just like tool execution itself. Its payload is not surfaced.
+		m.notePiEffortSideEffectLocked()
+		return nil
 	case "turn_end":
 		m.resetDegenerationSegmentsLocked()
 		if batchEv := m.batches.finish(now, false); batchEv != nil {
@@ -372,6 +403,9 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "agent_settled":
 		return m.handleAgentSettled(ev, replies, now, evidence)
 	case "compaction_start":
+		// Compaction evidence never carries effort attribution; a new
+		// compaction attempt supersedes any pending terminal candidate.
+		m.clearPiEffortCandidateLocked()
 		trigger := pirpcCompactionTrigger(ev.Reason)
 		return []Event{{Live: &wslive.Event{
 			Kind:    wslive.KindCompact,
@@ -381,6 +415,10 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "compaction_end":
 		return m.handleCompactionEnd(ev, replies, replaying)
 	case "auto_retry_start":
+		// A new SDK attempt supersedes the failed attempt's terminal
+		// evidence; only its own message_end stamp may install a
+		// candidate. The side-effect latch spans the retry.
+		m.clearPiEffortCandidateLocked()
 		if m.degeneration != nil {
 			return nil
 		}
@@ -395,6 +433,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		}
 		if ev.Success {
 			m.clearDiagnostics()
+			m.clearPiEffortCandidateLocked()
 		}
 		return []Event{{RetryEnd: true}}
 	case "extension_ui_request":
@@ -458,6 +497,9 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 					out = append(out, Event{piSelectionChanged: true})
 				}
 			}
+			if live := canonicalPiEffortLevel(st.ThinkingLevel); live != "" {
+				m.notePiLiveThinking(live)
+			}
 			m.launchModel = ""
 			if kind == "reattachState" && m.legacySelection {
 				replies.send(map[string]any{"type": "get_available_models", "id": "wspi/models/reattach"})
@@ -488,12 +530,16 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 				m.mixedStats = false
 			}
 		case "get_available_models":
-			if models := parsePiRPCModels(ev.Data); len(models) > 0 {
+			models, providerDefault := parsePiRPCModelsEx(ev.Data)
+			stampPiOpenRouterDefault(models, providerDefault)
+			if len(models) > 0 {
 				recordPiRPCChoices(m.piHome, models, nil)
 				if m.legacySelection {
 					for _, choice := range models {
 						if choice.ID == "openrouter/"+m.model && choice.contextWindow > 0 && choice.contextWindow <= piMaxTokens {
 							m.legacySelection = false
+							endpoint, _ := piChoiceEffortEndpoint(choice)
+							m.notePiEffortIdentity(m.provider, m.model, endpoint, choice.rawEfforts, choice.rawEffortsKnown)
 							if m.commitModel(m.provider, m.model, nil, choice.contextWindow) {
 								out = append(out, Event{piSelectionChanged: true})
 							}
@@ -505,6 +551,7 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		case "get_available_thinking_levels":
 			if levels := parsePiRPCThinkingLevels(ev.Data); len(levels) > 0 {
 				recordPiRPCChoices(m.piHome, nil, levels)
+				m.notePiAvailableLevels(levels)
 			}
 		case "set_model":
 			// A timed-out or superseded request must not overwrite a newer
@@ -522,10 +569,15 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 			selectionErr = err
 			if err == nil {
 				m.mixedStats = true
+				m.notePiLiveThinking(selected.WsThinkingLevel)
 			}
 			if changed {
 				out = append(out, Event{piSelectionChanged: true})
 			}
+		case "set_thinking_level":
+			// The host reports the SDK's clamped level; adopt it as live
+			// (the caller's requested intent is tracked process-side).
+			m.notePiLiveThinking(parsePiThinkingLevelResponse(ev.Data))
 		case "compact":
 			out = append(out, Event{compactCommandDone: true})
 		}
@@ -634,6 +686,7 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 		if delta.Delta == "" {
 			return nil
 		}
+		m.notePiEffortSideEffectLocked()
 		m.replyBuf.WriteString(delta.Delta)
 		return []Event{
 			{
@@ -644,14 +697,24 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 			},
 		}
 	case "text_end":
+		m.notePiEffortSideEffectLocked()
 		if text != "" {
 			m.replyBuf.WriteString(text)
 		}
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_delta":
+		m.notePiEffortSideEffectLocked()
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_end":
+		m.notePiEffortSideEffectLocked()
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
+	case "toolcall_start", "toolcall_delta", "toolcall_end":
+		// The assistant emitted a tool call, so the run has side
+		// effects and can never authorize effort fallback. The args
+		// payload is not degeneration output (segments.feed ignores
+		// these types) and is not surfaced as reply text.
+		m.notePiEffortSideEffectLocked()
+		return nil
 	case "error":
 		// Pi's reason can be just the stop category. Prefer the detailed
 		// diagnostic from the delta or the subsequent assistant message.
@@ -672,6 +735,10 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 	// non-assistant message, matching the independent audit adapter.
 	m.resetDegenerationSegmentsLocked()
 	tripped := m.degeneration != nil
+	if tripped {
+		// A degeneration trip vetoes effort evidence for this run.
+		m.clearPiEffortCandidateLocked()
+	}
 	var msg pirpcMessage
 	if tripped {
 		var meta struct {
@@ -714,10 +781,23 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 		}
 	}
 	if !tripped {
+		// This message's own emitted text or content blocks count as
+		// side effects before its terminal evidence is judged below.
+		if strings.TrimSpace(text) != "" || piEffortMessageHasBlocks(msg.Content) {
+			m.notePiEffortSideEffectLocked()
+		}
 		if msg.successfulStep() {
 			m.clearDiagnostics()
+		} else if msg.StopReason == "error" {
+			// Newest terminal wins for attribution and auth recovery;
+			// delta diagnostics keep first-error semantics (a
+			// superseding agent_end terminal is the exception; see
+			// handleAgentEnd).
+			m.notePiTerminalDiagnosticLocked(msg.ErrorMessage, msg.Timestamp, evidence)
+		} else {
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
 		}
-		m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
+		m.notePiEffortTerminalLocked(env, msg, replaying, evidence)
 		if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
 			m.deltaReason = "assistant turn ended with error"
 		}
@@ -787,6 +867,7 @@ func (m *pirpcMapper) handleToolStart(ev pirpcEnvelope, now int64) []Event {
 	// late start after the trip (before teardown) and an invalid start with no
 	// call id. The latch clears only at the next real agent_start.
 	m.degenerationTool.Store(true)
+	m.notePiEffortSideEffectLocked()
 	m.resetDegenerationSegmentsLocked()
 	if ev.ToolCallID == "" {
 		return nil
@@ -797,6 +878,7 @@ func (m *pirpcMapper) handleToolStart(ev pirpcEnvelope, now int64) []Event {
 }
 
 func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
+	m.notePiEffortSideEffectLocked()
 	if ev.ToolCallID == "" {
 		return nil
 	}
@@ -817,16 +899,30 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 }
 
 func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
-	if m.degeneration != nil || m.turnErr != "" {
+	// A different last terminal here supersedes the stamped message_end;
+	// the repeat of that same terminal keeps its candidate.
+	last, superseded, found := m.notePiEffortAgentEndLocked(ev)
+	if m.degeneration != nil {
 		return nil
 	}
-	for i := len(ev.Messages) - 1; i >= 0; i-- {
-		var msg pirpcMessage
-		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
-			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
-			break
+	if superseded {
+		// The superseding terminal is the newest terminal: preserve
+		// its diagnostic for auth/abort classification even when the
+		// stamped attempt already recorded turnErr (for example a
+		// newer 401 after a stamped 400), using the same newest-wins
+		// terminal rules as message_end. Evidence was already dropped
+		// by notePiEffortAgentEndLocked and can never be recreated here.
+		if last.successfulStep() {
+			m.clearDiagnostics()
+			return nil
 		}
+		m.notePiTerminalDiagnosticLocked(last.ErrorMessage, last.Timestamp, evidence)
+		return nil
 	}
+	if m.turnErr != "" || !found {
+		return nil
+	}
+	m.noteDiagnostic(last.ErrorMessage, last.Timestamp, evidence)
 	return nil
 }
 
@@ -867,11 +963,21 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 	if aborted {
 		turnEnd.TurnReason = wslive.TurnAborted
 	}
+	// The candidate survives settlement only when nothing vetoed it on
+	// the way: no degeneration trip, no abort (the envelope flag or
+	// abort evidence veto even when a recorded turn error made the
+	// computed aborted flag false), no replay evidence, and no emitted
+	// output/thinking/tool activity at any point in the run.
+	if m.effortFailure != nil && !tripped && !aborted && !ev.Aborted && !evidence.observed && m.turnAbort == "" && !evidence.replay && !m.effortSideEffects && !m.degenerationTool.Load() {
+		turnEnd.piEffortFailure = m.effortFailure
+	}
+	turnEnd.piSideEffects = m.effortSideEffects || tripped || m.degenerationTool.Load()
 	if evidence.replay {
 		m.cutSettled = true
 	}
 	clear(m.abortIDs)
 	m.clearDiagnostics()
+	m.resetPiEffortEvidenceLocked()
 	out = append(out, turnEnd)
 
 	if !tripped {
@@ -881,6 +987,8 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 }
 
 func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies, replaying bool) []Event {
+	// Compaction outcomes never carry effort attribution.
+	m.clearPiEffortCandidateLocked()
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
 	var text string
@@ -1044,7 +1152,13 @@ func (m *pirpcMapper) handleExtensionUIRequest(ev pirpcEnvelope, replies lineRep
 	return nil
 }
 
+// Only 429/529 provider_response notices surface as events. Every other
+// status (400/401/403/5xx) is dropped here: its authoritative attribution
+// is the message_end wsHttpStatus stamp, never this extension notice.
 func mapPiRPCProviderResponse(pr pirpcProviderResponseEvent) []Event {
+	if pr.Status != 429 && pr.Status != 529 {
+		return nil
+	}
 	var parts []string
 	parts = append(parts, fmt.Sprintf("provider HTTP %d", pr.Status))
 	if pr.Provider != "" {
@@ -1138,22 +1252,37 @@ func extractPiRPCToolResultText(raw json.RawMessage) string {
 	return ""
 }
 
-func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
+// parsePiRPCModelsEx parses a get_available_models payload into
+// choices carrying their raw SDK thinking levels (wsThinkingLevels, kept
+// immutable in rawEfforts with Efforts as its initial projection), their
+// own projected endpoint (baseUrl), and the dedicated OpenRouter
+// provider default (wsOpenRouterBaseUrl) from the same payload. The
+// public Efforts projection is re-derived later by refreshModelEfforts;
+// this parser never applies learned constraints, so recorded inventory
+// stays raw.
+func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 	var wrapper struct {
 		Models []struct {
-			ID            string          `json:"id"`
-			Provider      string          `json:"provider"`
-			Name          string          `json:"name"`
-			Metadata      json.RawMessage `json:"wsMetadata"`
-			Reasoning     *bool           `json:"reasoning"`
-			ContextWindow int64           `json:"contextWindow"`
+			ID               string          `json:"id"`
+			Provider         string          `json:"provider"`
+			Name             string          `json:"name"`
+			Metadata         json.RawMessage `json:"wsMetadata"`
+			Reasoning        *bool           `json:"reasoning"`
+			ContextWindow    int64           `json:"contextWindow"`
+			WsThinkingLevels *[]string       `json:"wsThinkingLevels"`
+			// ThinkingLevelMap is captured only for presence: the host
+			// inventory spreads the SDK model object, so the key is
+			// present exactly when the model carries a map.
+			ThinkingLevelMap json.RawMessage `json:"thinkingLevelMap"`
+			BaseUrl          string          `json:"baseUrl"`
 		} `json:"models"`
+		WsOpenRouterBaseUrl string `json:"wsOpenRouterBaseUrl"`
 	}
 	if json.Unmarshal(raw, &wrapper) != nil {
-		return nil
+		return nil, ""
 	}
 	out := make([]ModelChoice, 0, len(wrapper.Models))
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, m := range wrapper.Models {
 		id := strings.TrimSpace(m.ID)
 		if id == "" || len(m.Metadata) > 0 {
@@ -1165,22 +1294,39 @@ func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 		} else if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
 			fullID = provider + "/" + id
 		}
-		if seen[fullID] {
-			continue
-		}
-		seen[fullID] = true
 		choice := ModelChoice{
-			ID:            fullID,
-			DisplayName:   strings.TrimSpace(m.Name),
-			contextWindow: m.ContextWindow,
+			ID:             fullID,
+			DisplayName:    strings.TrimSpace(m.Name),
+			contextWindow:  m.ContextWindow,
+			effortEndpoint: strings.TrimSpace(m.BaseUrl),
+		}
+		if m.WsThinkingLevels != nil {
+			choice.rawEfforts = canonicalPiEfforts(*m.WsThinkingLevels)
+			choice.rawEffortsKnown = true
+			choice.Efforts = clonePiEffortSlice(choice.rawEfforts)
 		}
 		if m.Reasoning != nil {
 			v := *m.Reasoning
 			choice.Thinking = &v
 		}
+		if raw := bytes.TrimSpace(m.ThinkingLevelMap); len(raw) > 0 && string(raw) != "null" && raw[0] == '{' {
+			choice.effortThinkingLevelMapPresent = true
+		}
+		if idx, dup := seen[fullID]; dup {
+			if piChoiceDuplicateConflict(out[idx], choice) {
+				out[idx].effortDuplicateConflict = true
+			}
+			continue
+		}
+		seen[fullID] = len(out)
 		out = append(out, choice)
 	}
-	return out
+	return out, strings.TrimSpace(wrapper.WsOpenRouterBaseUrl)
+}
+
+func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
+	models, _ := parsePiRPCModelsEx(raw)
+	return models
 }
 
 func parsePiRPCThinkingLevels(raw json.RawMessage) []string {

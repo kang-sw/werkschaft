@@ -653,6 +653,9 @@ type conv struct {
 	degeneration               *convDegeneration
 	degenerationMailDiagnostic string
 	degenerationFenced         bool
+	// piEffort is the pi-rpc effort-fallback retry state. Loop-owned; the
+	// budget survives only within one logical turn and resets at its end.
+	piEffort *convPiEffort
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.
@@ -899,6 +902,7 @@ func (c *conv) loop() {
 		c.stopBgGrace()
 		c.stopMailWatch()
 		c.stopMailDebounce()
+		c.resetPiEffortForNewTurn()
 	}()
 	// Before the first scan, Stop can report an existing holder unknown.
 	// Keep its rejoined transport and persisted identity until holdersScanned
@@ -990,6 +994,11 @@ func (c *conv) loop() {
 		// Requests, cancellation, mail and the retry heartbeat stay live.
 		inboxC, mailC, events := c.inboxC, c.mailC, c.events
 		degTimerC, degResultC := c.degenerationTimerChan(), c.degenerationResultChan()
+		effResultC := c.piEffortResultChan()
+		// During an effort teardown the inbox signal stays live so an
+		// interrupt can cancel a write queued behind the stream lock;
+		// inboxChanged/kick guard input dispatch until the logical
+		// turn settles (see runner_conv_input.go).
 		if c.degenerationTeardownActive() {
 			compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC = nil, nil, nil, nil, nil
 			leverC, idleC, idleNudgeC = nil, nil, nil
@@ -1068,6 +1077,8 @@ func (c *conv) loop() {
 			c.degenerationTimerFired()
 		case res := <-degResultC:
 			c.degenerationResult(res)
+		case res := <-effResultC:
+			c.piEffortResult(res)
 		case <-idleNudgeC:
 			c.idleCompactionNudgeTimedOut()
 		case <-idleC:

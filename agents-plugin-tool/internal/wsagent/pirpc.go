@@ -62,6 +62,11 @@ type PiRPCBackend struct {
 	ResolveHome func() string
 	// Tests can inject an isolated catalog. Command stand-ins stay offline by default.
 	catalog *openRouterCatalog
+	// efforts holds learned per-endpoint thinking-level constraints. It is
+	// created by registration (and preserved by every backend copy, including
+	// WithPiRuntime) and bound to the metadata store by Runner.SetMeta. A nil
+	// cache (a directly constructed backend) makes every effort read a no-op.
+	efforts *piEffortCache
 }
 
 func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
@@ -94,6 +99,9 @@ func (b PiRPCBackend) withPiRuntime(mgr *wspiruntime.Manager) Backend {
 		return b
 	}
 	b.Runtime = mgr
+	if b.efforts == nil {
+		b.efforts = newPiEffortCache()
+	}
 	return b
 }
 
@@ -133,6 +141,9 @@ func (b PiRPCBackend) resolveRuntime() (wspiruntime.RuntimeStatus, error) {
 }
 
 func (b PiRPCBackend) registration() (string, BackendRegistration) {
+	if b.efforts == nil {
+		b.efforts = newPiEffortCache()
+	}
 	return BackendPiRPC, BackendRegistration{
 		Backend:           b,
 		ProcessKind:       ProcessExternal,
@@ -316,7 +327,12 @@ func recordPiRPCChoicesContext(ctx context.Context, generation uint64, home stri
 	}
 	entry := pirpcChoices.byHome[key]
 	if len(models) > 0 {
-		entry.models = slices.Clone(models)
+		// Deep copies only: the home/slot cache holds the raw inventory,
+		// and no handed-out projection may rewrite its levels.
+		entry.models = make([]ModelChoice, len(models))
+		for i, m := range models {
+			entry.models[i] = clonePiModelChoice(m)
+		}
 	}
 	if len(efforts) > 0 {
 		entry.efforts = slices.Clone(efforts)
@@ -336,7 +352,11 @@ func cachedPiRPCChoices(home string) ([]ModelChoice, []string, bool) {
 	if len(entry.models) == 0 {
 		return nil, nil, false
 	}
-	return slices.Clone(entry.models), slices.Clone(entry.efforts), true
+	models := make([]ModelChoice, len(entry.models))
+	for i, m := range entry.models {
+		models[i] = clonePiModelChoice(m)
+	}
+	return models, slices.Clone(entry.efforts), true
 }
 
 // Only get_available_models populates this inventory. Injected entries live
@@ -404,7 +424,7 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 		if catalog != nil {
 			snap, _ = catalog.load(ctx)
 		}
-		return mergePiRPCOpenRouterChoices(models, snap), efforts, nil
+		return b.refreshModelEfforts(mergePiRPCOpenRouterChoices(models, snap)), efforts, nil
 	}
 	type probeResult struct {
 		models  []ModelChoice
@@ -437,9 +457,9 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	}
 	merged := mergePiRPCOpenRouterChoices(probe.models, snap)
 	if probe.err != nil {
-		return merged, probe.efforts, probe.err
+		return b.refreshModelEfforts(merged), probe.efforts, probe.err
 	}
-	return merged, probe.efforts, nil
+	return b.refreshModelEfforts(merged), probe.efforts, nil
 }
 
 // mergePiRPCOpenRouterChoices returns a fresh listing with the bundled entries
@@ -447,32 +467,49 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 // explicit tool support is admitted for Pi; Werk keeps its permissive list.
 func mergePiRPCOpenRouterChoices(bundled []ModelChoice, snap openRouterSnapshot) []ModelChoice {
 	out := make([]ModelChoice, 0, len(bundled)+len(snap.piChoices))
-	seen := make(map[string]bool, len(bundled)+len(snap.piChoices))
-	clone := func(c ModelChoice) ModelChoice {
-		if c.Thinking != nil {
-			thinking := *c.Thinking
-			c.Thinking = &thinking
-		}
-		if c.Efforts != nil {
-			c.Efforts = slices.Clone(c.Efforts)
-		}
-		return c
-	}
+	seen := make(map[string]int, len(bundled)+len(snap.piChoices))
+	// One base index and one provider-default derivation per merge;
+	// dynamic entries consume both, bundled entries never fall back.
+	baseIndex := piBundledBaseIndex(bundled)
+	providerDefault := piOpenRouterDefaultFrom(bundled)
 	for _, model := range bundled {
-		if seen[model.ID] {
+		model = clonePiModelChoice(model)
+		if idx, dup := seen[model.ID]; dup {
+			if piChoiceDuplicateConflict(out[idx], model) {
+				out[idx].effortDuplicateConflict = true
+			}
 			continue
 		}
-		seen[model.ID] = true
-		out = append(out, clone(model))
+		seen[model.ID] = len(out)
+		out = append(out, model)
 	}
 	for _, model := range snap.piChoices {
 		id := "openrouter/" + model.ID
-		if seen[id] {
+		model = clonePiModelChoice(model)
+		model.ID = id
+		model.effortDynamicOpenRouter = true
+		if providerDefault != "" {
+			model.effortProviderDefault = providerDefault
+		}
+		// Dynamic entries carry no endpoint of their own; their raw
+		// levels inherit from a bundled base or default like the host.
+		applyDynamicPiEffortsIndexed(&model, baseIndex)
+		if idx, dup := seen[id]; dup {
+			// Bundled precedence is intentional for catalog rediscovery
+			// of a bundled model: the catalog entry carries no host
+			// endpoint assertion, so only an explicit endpoint on the
+			// dynamic side can conflict. Duplicates within the dynamic
+			// list conflict on derived raw levels or endpoint state.
+			if out[idx].effortDynamicOpenRouter {
+				if piChoiceDuplicateConflict(out[idx], model) {
+					out[idx].effortDuplicateConflict = true
+				}
+			} else if strings.TrimSpace(model.effortEndpoint) != "" && piChoiceDuplicateConflict(out[idx], model) {
+				out[idx].effortDuplicateConflict = true
+			}
 			continue
 		}
-		seen[id] = true
-		model = clone(model)
-		model.ID = id
+		seen[id] = len(out)
 		out = append(out, model)
 	}
 	return out
@@ -554,7 +591,9 @@ func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home s
 		case "probe-models":
 			gotModels = true
 			if resp.Success {
-				models = parsePiRPCModels(resp.Data)
+				var providerDefault string
+				models, providerDefault = parsePiRPCModelsEx(resp.Data)
+				stampPiOpenRouterDefault(models, providerDefault)
 			} else {
 				modelsErr = strings.TrimSpace(resp.Error)
 				if modelsErr == "" {

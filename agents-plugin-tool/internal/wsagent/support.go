@@ -60,6 +60,42 @@ type ModelChoice struct {
 	// when the harness does not say.
 	Thinking      *bool `json:"thinking,omitempty"`
 	contextWindow int64
+	// rawEfforts is the immutable per-model level list exactly as the
+	// harness reported it (pi-rpc: the SDK's wsThinkingLevels for that
+	// model). Efforts is the learned-constraint projection of it;
+	// refreshModelEfforts always re-derives Efforts from rawEfforts so
+	// an expired learned entry re-widens a cached listing on read.
+	rawEfforts []string
+	// rawEffortsKnown distinguishes "harness reported no levels" from
+	// "reported an empty list"; unknown raw levels are never filtered.
+	rawEffortsKnown bool
+	// effortEndpoint is the model's own projected endpoint (pi-rpc:
+	// the sanitized baseUrl). It stays unexported and never serializes.
+	effortEndpoint string
+	// effortProviderDefault is the dedicated provider-default endpoint
+	// from the private probe (pi-rpc: wsOpenRouterBaseUrl), consulted
+	// only for dynamically discovered OpenRouter models that carry no
+	// endpoint of their own.
+	effortProviderDefault string
+	// effortDuplicateConflict records that a duplicate entry for the same
+	// model conflicted on raw levels or endpoint (missing vs present
+	// counts) at a dedup point that dropped the duplicate. It is set once
+	// when the conflict is observed and never cleared, so a later
+	// single-choice refresh cannot forget the ambiguity; conflicting
+	// choices always retain their raw unfiltered levels.
+	effortDuplicateConflict bool
+	// effortDynamicOpenRouter marks a choice discovered dynamically from
+	// the OpenRouter catalog rather than the host's bundled inventory.
+	// Only dynamic choices may fall back to effortProviderDefault when
+	// they carry no endpoint of their own; a bundled choice whose host
+	// projection omitted the endpoint (credentialed/ambiguous) never does.
+	effortDynamicOpenRouter bool
+	// effortThinkingLevelMapPresent records that the host's
+	// get_available_models projection actually carried a
+	// thinkingLevelMap object for this model. Bundled-base inheritance
+	// for dynamic models requires it, mirroring the host, which inherits
+	// only from a base that has a map.
+	effortThinkingLevelMapPresent bool
 }
 
 // ChoiceLister is a Backend that can tell what it offers: the executable

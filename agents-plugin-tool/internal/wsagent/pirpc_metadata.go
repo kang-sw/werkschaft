@@ -21,6 +21,10 @@ type piModelMetadata struct {
 	Reasoning     *bool        `json:"reasoning,omitempty"`
 	Input         []string     `json:"input,omitempty"`
 	Cost          *piModelCost `json:"cost,omitempty"`
+	// ThinkingLevelMap mirrors Pi's per-level provider effort names. A nil
+	// value disables that level; nil map means the SDK default (xhigh/max
+	// unsupported).
+	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
 }
 
 // All four rates are USD per million tokens. A nil Cost means unknown.
@@ -36,6 +40,56 @@ const (
 	piProvisionalWindow = 128_000
 	piProvisionalOutput = 8_192
 )
+
+var piThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+func validPiThinkingLevel(level string) bool {
+	return slices.Contains(piThinkingLevels, level)
+}
+
+func validPiThinkingLevelMap(m map[string]*string) bool {
+	if m == nil {
+		return false
+	}
+	for level, mapped := range m {
+		if !validPiThinkingLevel(level) {
+			return false
+		}
+		if mapped != nil && !validPiThinkingLevel(*mapped) {
+			return false
+		}
+	}
+	return true
+}
+
+func clonePiThinkingLevelMap(m map[string]*string) map[string]*string {
+	if m == nil {
+		return nil
+	}
+	cloned := make(map[string]*string, len(m))
+	for level, mapped := range m {
+		if mapped == nil {
+			cloned[level] = nil
+			continue
+		}
+		value := *mapped
+		cloned[level] = &value
+	}
+	return cloned
+}
+
+// defaultOpenRouterThinkingLevelMap is the synthesized map for a newly
+// discovered OpenRouter reasoning family with no bundled Pi base model:
+// the standard OpenRouter reasoning.effort range up to xhigh. The host may
+// override it on the registered model with a bundled base model's map.
+func defaultOpenRouterThinkingLevelMap() map[string]*string {
+	m := make(map[string]*string, 5)
+	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
+		value := level
+		m[level] = &value
+	}
+	return m
+}
 
 func validOpenRouterID(id string) bool {
 	if len(id) > 512 || !utf8.ValidString(id) || strings.Count(id, "/") != 1 ||
@@ -75,6 +129,9 @@ func validPiModelMetadata(m *piModelMetadata) bool {
 		m.ContextWindow <= 0 || m.ContextWindow > piMaxTokens || m.MaxTokens < 0 || m.MaxTokens > piMaxTokens {
 		return false
 	}
+	if m.ThinkingLevelMap != nil && !validPiThinkingLevelMap(m.ThinkingLevelMap) {
+		return false
+	}
 	if m.Input != nil && !slices.Equal(m.Input, []string{"text"}) && !slices.Equal(m.Input, []string{"text", "image"}) {
 		return false
 	}
@@ -82,7 +139,7 @@ func validPiModelMetadata(m *piModelMetadata) bool {
 	case "catalog", "stale":
 	case "provisional":
 		if m.ContextWindow != piProvisionalWindow || m.MaxTokens != piProvisionalOutput ||
-			m.Reasoning != nil || m.Cost != nil || len(m.Input) > 1 {
+			m.Reasoning != nil || m.Cost != nil || m.ThinkingLevelMap != nil || len(m.Input) > 1 {
 			return false
 		}
 	default:
@@ -137,6 +194,7 @@ func (b PiRPCBackend) resolveOpenRouterModel(ctx context.Context, home, id strin
 				reasoning := *m.Reasoning
 				m.Reasoning = &reasoning
 			}
+			m.ThinkingLevelMap = clonePiThinkingLevelMap(m.ThinkingLevelMap)
 			return &m, m.ContextWindow
 		}
 	}
