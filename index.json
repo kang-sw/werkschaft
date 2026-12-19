@@ -445,19 +445,6 @@
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
     },
-    "261219-feat-whiteboard-sidecar-curator-and-board-index": {
-      "registered_at": "2026-12-19T07:36:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-19T22:19:56Z",
-        "impl": {
-          "branch": "impl/develop/afar-civil-olive"
-        }
-      }
-    },
     "261220-feat-session-rail-tree-stop-hold": {
       "registered_at": "2026-12-19T23:14:15Z",
       "lease": {
