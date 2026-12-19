@@ -9,13 +9,25 @@ import { buildSessionOptions } from "./node_modules/@earendil-works/pi-coding-ag
 import { applyHttpProxySettings, configureHttpDispatcher } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js";
 import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/model-resolver.js";
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
-import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
+import { getSupportedThinkingLevels } from "./node_modules/@earendil-works/pi-ai/dist/models.js";
+import { createBridge, observeProviderErrors, sanitizeBaseUrl, stampProviderResponse } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
 import { SessionModels, installOpenRouterIdentity, openRouterTarget, stampUsageEvent } from "./model-metadata.mjs";
 import { CompactionPolicy } from "./compaction-policy.mjs";
 import { SessionCheckpoint, RESTORE_COMMAND } from "./session-checkpoint.mjs";
 
 export class SessionNotFound extends Error {}
+
+// Private RPC projections only: the SDK level list for the exact registered
+// or inventoried model object. Native session models stay untouched.
+function withThinkingLevels(model) {
+  if (!model || typeof model !== "object") return model;
+  try {
+    return { ...model, wsThinkingLevels: getSupportedThinkingLevels(model) };
+  } catch {
+    return model;
+  }
+}
 
 async function history(parsed, cwd, sessionDir) {
   if (parsed.noSession) return SessionManager.inMemory(cwd);
@@ -151,7 +163,7 @@ export async function bindSession(runtime, channel, control) {
   const { handleInputLine, busy } = await runRpcMode(runtime, {
     dialogs: channel.dialogs, close: channel.close,
     send: event => {
-      const observed = checkpoint.observe(stampUsageEvent(event));
+      const observed = checkpoint.observe(stampProviderResponse(stampUsageEvent(event)));
       return channel.send(control ? control.models.filterUsage(observed) : observed);
     },
   });
@@ -190,9 +202,15 @@ export async function bindSession(runtime, channel, control) {
         const { data } = response;
         if (type === "get_state") {
           data.wsManagedCompaction = policy.managed;
-          data.model = models.project(data.model);
+          data.model = withThinkingLevels(models.project(data.model));
         } else if (type === "get_available_models") {
-          data.models = models.inventory(data.models);
+          data.models = models.inventory(data.models).map(withThinkingLevels);
+          try {
+            const openRouterBaseUrl = sanitizeBaseUrl(models.runtime?.getProvider?.("openrouter")?.baseUrl);
+            if (openRouterBaseUrl) data.wsOpenRouterBaseUrl = openRouterBaseUrl;
+          } catch { /* Unresolved provider default stays absent. */ }
+        } else if (type === "set_thinking_level") {
+          response.data = { thinkingLevel: runtime.session.thinkingLevel };
         } else if (type === "get_session_stats" && models.unknownCost) {
           delete data.cost;
         }
@@ -216,7 +234,10 @@ async function setModel(session, control, command, handle) {
     models.prepare(provider === "openrouter" ? modelId : undefined, modelMetadata);
     const response = await handle(command);
     if (!response.success) return response;
-    response.data = models.project(response.data);
+    response.data = withThinkingLevels(models.project(response.data));
+    if (response.data && typeof response.data === "object") {
+      response.data.wsThinkingLevel = session.thinkingLevel;
+    }
     models.active = response.data.wsMetadata;
     committed = true;
     return response;

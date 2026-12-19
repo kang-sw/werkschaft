@@ -81,6 +81,15 @@ func (s piSelectedModel) injection(id string) *piModelMetadata {
 	if d.Decode(&metadata) != nil || !validPiModelMetadata(&metadata) || metadata.ID != id {
 		return nil
 	}
+	// An explicit null thinkingLevelMap is indistinguishable from an absent
+	// one after decoding; the host contract only permits a present object.
+	var rawFields map[string]json.RawMessage
+	if json.Unmarshal(s.Metadata, &rawFields) != nil {
+		return nil
+	}
+	if raw, ok := rawFields["thinkingLevelMap"]; ok && string(raw) == "null" {
+		return nil
+	}
 	if metadata.Cost != nil {
 		var fields struct {
 			Cost map[string]*float64 `json:"cost"`

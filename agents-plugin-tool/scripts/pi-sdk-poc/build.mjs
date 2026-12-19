@@ -147,6 +147,15 @@ function adaptSdk() {
     if (${loopback}.test(stripBrackets(hostname))) return false;`],
   ]);
   adapt("main.js", [["function buildSessionOptions(", "export function buildSessionOptions("]]);
+  // The Google adapters reduce a terminal HTTP failure to errorMessage and
+  // never invoke onResponse, although simple-options propagates it. Observe
+  // only the structured terminal status there; bodies stay in the adapter.
+  for (const file of ["google-generative-ai.js", "google-vertex.js"]) {
+    adaptModule("@earendil-works/pi-ai/dist/api/" + file, [[
+      "output.errorMessage = formatProviderError(normalizeProviderError(error));",
+      `{ const wsNorm = normalizeProviderError(error); const wsStatus = wsNorm.status; if (Number.isInteger(wsStatus) && wsStatus >= 100 && wsStatus <= 599) { try { await options?.onResponse?.({ status: wsStatus, headers: {} }, model); } catch { /* Observation must not replace the provider error. */ } } output.errorMessage = formatProviderError(wsNorm); }`,
+    ]]);
+  }
   // A session overlay consists of fully composed models. Reapplying JSON
   // overrides could replace a verified limit, and rebuilding definitions would
   // lose model headers. Leave auth, routing and provider methods to Pi.

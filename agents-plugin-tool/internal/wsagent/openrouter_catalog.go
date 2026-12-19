@@ -241,6 +241,9 @@ func parseOpenRouterCatalog(raw []byte) (openRouterSnapshot, error) {
 				ID: id, Provider: "openrouter", Source: "catalog", ContextWindow: m.ContextWindow,
 				MaxTokens: m.TopProvider.MaxTokens, Reasoning: choice.Thinking, Cost: openRouterCost(m.Pricing),
 			}
+			if choice.Thinking != nil && *choice.Thinking {
+				meta.ThinkingLevelMap = defaultOpenRouterThinkingLevelMap()
+			}
 			if slices.Contains(m.Architecture.Input, "text") {
 				meta.Input = []string{"text"}
 				if slices.Contains(m.Architecture.Input, "image") {
