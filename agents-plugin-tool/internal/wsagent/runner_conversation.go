@@ -69,6 +69,9 @@ func (r *Runner) Close() {
 			b.efforts.close()
 			b.localWindows.close()
 		}
+		if b, ok := reg.Backend.(PiRPCBackend); ok {
+			b.efforts.close()
+		}
 	}
 	r.mu.Lock()
 	r.metaSnap = nil

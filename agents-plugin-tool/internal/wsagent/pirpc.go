@@ -62,6 +62,11 @@ type PiRPCBackend struct {
 	ResolveHome func() string
 	// Tests can inject an isolated catalog. Command stand-ins stay offline by default.
 	catalog *openRouterCatalog
+	// efforts holds learned per-endpoint thinking-level constraints. It is
+	// created by registration (and preserved by every backend copy, including
+	// WithPiRuntime) and bound to the metadata store by Runner.SetMeta. A nil
+	// cache (a directly constructed backend) makes every effort read a no-op.
+	efforts *piEffortCache
 }
 
 func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
@@ -94,6 +99,9 @@ func (b PiRPCBackend) withPiRuntime(mgr *wspiruntime.Manager) Backend {
 		return b
 	}
 	b.Runtime = mgr
+	if b.efforts == nil {
+		b.efforts = newPiEffortCache()
+	}
 	return b
 }
 
@@ -133,6 +141,9 @@ func (b PiRPCBackend) resolveRuntime() (wspiruntime.RuntimeStatus, error) {
 }
 
 func (b PiRPCBackend) registration() (string, BackendRegistration) {
+	if b.efforts == nil {
+		b.efforts = newPiEffortCache()
+	}
 	return BackendPiRPC, BackendRegistration{
 		Backend:           b,
 		ProcessKind:       ProcessExternal,
