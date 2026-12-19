@@ -11,9 +11,14 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
+
+// maxBoardReportBytes bounds the scrubbed executor prose attached to a
+// public terminal result (ticket decision (6133)).
+const maxBoardReportBytes = 4096
 
 type boardExecuteResult struct {
 	Status    string                       `json:"status"`
@@ -21,6 +26,7 @@ type boardExecuteResult struct {
 	AgentID   string                       `json:"agent_id,omitempty"`
 	Results   map[string]boardIntentResult `json:"results,omitempty"`
 	Error     string                       `json:"error,omitempty"`
+	Report    string                       `json:"report,omitempty"`
 }
 
 type boardIntentResult struct {
@@ -87,7 +93,10 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 }
 
 // Decode the object as a stream because json.Unmarshal silently accepts
-// duplicate identifiers. A report is one object, with no prose or fences.
+// duplicate identifiers. Retained only for duplicate-key validation of the
+// caller's intents input (uniqueBoardIntents); executor responses are never
+// parsed — settlement derives status from daemon-observed evidence and the
+// prose passes through as the loose report.
 func boardIntentObject(raw []byte) (map[string]json.RawMessage, bool) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
@@ -166,27 +175,20 @@ func (p *boardExecution) interruptionLocked() string {
 
 // prepare runs on the runner's child loop. Seal writes before taking
 // the snapshot, but leave the reservation in place until checkpoint/settle.
+// Per-key and overall status derive solely from daemon-observed commits,
+// unrecovered refusals or storage errors, and the terminal turn status;
+// the executor's prose is never parsed. A private direct answer is
+// delivered verbatim by the runner from the original turn text, and
+// private checkpoint reports keep their fixed formatting with no report
+// field; only public terminal results carry the scrubbed loose prose.
 func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sealLocked()
 	r := p.result("noop")
-	// A private direct answer is delivered verbatim by the runner. Derive
-	// its separate settlement record exclusively from observed commits.
 	direct := p.route != nil && p.route.checkpoint == nil
-	var report map[string]json.RawMessage
-	valid := true
-	if direct {
-		if turn.Status == wsagent.TurnDone && strings.TrimSpace(turn.Message) == "" {
-			turn.Status = wsagent.TurnFailed
-		}
-	} else {
-		report, valid = boardIntentObject([]byte(turn.Message))
-		for k := range report {
-			if p.items[k] == nil {
-				valid = false
-			}
-		}
+	if direct && turn.Status == wsagent.TurnDone && strings.TrimSpace(turn.Message) == "" {
+		turn.Status = wsagent.TurnFailed
 	}
 	switch {
 	case turn.Status != wsagent.TurnDone:
@@ -197,8 +199,11 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		if turn.Error != "" {
 			r.Error += " — " + truncateRunes(p.clean(turn.Error), 512)
 		}
-	case !valid:
-		r.Error = "invalid executor report"
+	}
+	if p.route == nil && strings.TrimSpace(turn.Message) != "" {
+		// Scrub known keys and credentials before the UTF-8 byte bound so a
+		// secret straddling the cap cannot leak as a partial fragment.
+		r.Report = wscompact.BoundedText(wscompact.Scrub(p.clean(turn.Message), p.boardKey, p.childKey), maxBoardReportBytes)
 	}
 	r.Results = make(map[string]boardIntentResult, len(p.items))
 	var failed int
@@ -206,33 +211,16 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	for key, e := range p.items {
 		item := e.boardIntentResult
 		anyChange = anyChange || e.changed
-		var verdict string
 		switch {
 		case r.Error != "":
 			item.Error = r.Error
 		case item.Error != "":
 		case e.refusal != "": // An accepted prefix alone cannot satisfy the intent.
 			item.Error = e.refusal
-		case direct && e.changed:
+		case e.changed:
 			item.Status = "completed"
-		case direct:
-			item.Status = "noop"
-		case report[key] == nil:
-			item.Error = "missing executor report for intent"
-		case json.Unmarshal(report[key], &verdict) != nil:
-			item.Error = "invalid executor verdict"
-		case verdict == "done" && e.changed:
-			item.Status = "completed"
-		case verdict == "done":
-			item.Error = "no committed change for done"
-		case verdict == "noop" && !e.changed:
-			item.Status = "noop"
-		case verdict == "noop":
-			item.Error = "noop contradicts a committed change"
-		case strings.HasPrefix(verdict, "failed:") && strings.TrimSpace(verdict[len("failed:"):]) != "":
-			item.Error = strings.TrimSpace(verdict[len("failed:"):])
 		default:
-			item.Error = "invalid executor verdict"
+			item.Status = "noop" // Clean turn, no committed change for this key.
 		}
 		if item.Error != "" {
 			item.Error = truncateRunes(p.clean(item.Error), 512)
@@ -284,6 +272,11 @@ func (r boardExecuteResult) format(asJSON bool) string {
 		if item.Error != "" && item.Error != r.Error {
 			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(item.Error), " "))
 		}
+	}
+	// The report section is final. A future board_index section renders
+	// immediately before it, after the per-key lines.
+	if r.Report != "" {
+		fmt.Fprintf(&b, "\nreport:\n%s", r.Report)
 	}
 	return b.String()
 }

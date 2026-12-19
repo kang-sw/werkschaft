@@ -167,9 +167,12 @@ func TestWhiteboardExecuteInterrupted(t *testing.T) {
 				f.detach(t, call, w, mode == "timeout")
 			}
 			if mode == "async failure" {
+				// The reply is loose prose now: with no commits and no tool
+				// error the clean turn settles noop and preserves the text.
 				w.proc.reply(`{"plan":"failed: missing context"}`)
 				got := f.mailed(t, w)
-				if got.Status != "failed" || got.Results["plan"].Error != "missing context" {
+				if got.Status != "noop" || got.Results["plan"].Status != "noop" || got.Results["plan"].Error != "" ||
+					got.Report != `{"plan":"failed: missing context"}` {
 					t.Fatal(got)
 				}
 				return

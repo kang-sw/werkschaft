@@ -12,6 +12,8 @@ import (
 type boardIntentUpdate struct {
 	execution   *boardExecution
 	item        *boardIntentEvidence
+	callerKey   string
+	key         string
 	locked      bool
 	answerTimes map[int]int64
 }
@@ -32,7 +34,7 @@ func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*board
 	if p == nil || p.id != fields[1] || p.items[fields[2]] == nil || !s.boardSidecarCaller(board.callerKey) {
 		return nil, "", errors.New("no matching whiteboard intent")
 	}
-	return &boardIntentUpdate{execution: p, item: p.items[fields[2]]}, body, nil
+	return &boardIntentUpdate{execution: p, item: p.items[fields[2]], callerKey: board.callerKey, key: fields[2]}, body, nil
 }
 
 // Called under the board slot lock, immediately before Apply. Holding the
@@ -59,6 +61,8 @@ func (u *boardIntentUpdate) admit(s *Server, board *subleadBoard) error {
 	entry, found, _ := s.sessions.inspect(p.childKey)
 	current, valid := s.boardSidecarFor(p.childKey, entry)
 	if !found || !valid || current.boardKey != p.boardKey {
+		u.locked = false
+		p.mu.Unlock()
 		return errors.New("whiteboard executor binding changed")
 	}
 	return nil
@@ -73,6 +77,23 @@ func (u *boardIntentUpdate) unlock() {
 
 func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, problems []string, err error) error {
 	if !u.locked {
+		// Apply failed before admission took the request lock (store or
+		// record failure ahead of the board slot, or an admit rejection
+		// that already released it), so the outcome was never observed.
+		// Charge the error to this key only while the same caller still
+		// owns the unsealed execution; stale or successor attempts stay
+		// uncharged. No other lock is held at this call site, so taking
+		// p.mu here preserves the board-slot → request-lock order.
+		if err == nil {
+			return err
+		}
+		p := u.execution
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.sealed || p.childKey != u.callerKey || p.items[u.key] != u.item {
+			return err
+		}
+		u.item.observe(out, committed, problems, err)
 		return err
 	}
 	defer u.unlock()

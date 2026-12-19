@@ -307,11 +307,14 @@ func TestWhiteboardRouterPre(t *testing.T) {
 				wantStatus = "partial"
 				w.interrupt()
 			default:
-				w.proc.reply(`{"board":"done"}`)
+				// Loose Markdown settles the private checkpoint from observed
+				// commits; the prose itself never enters the durable record.
+				w.proc.reply("Recorded.\n## Changes\n- Recorded the design decision.")
 			}
 			card := f.settledCard(t, w)
 			if !strings.Contains(card.Answer, "status: "+wantStatus+"\nrequest_id: "+original.ID()) ||
 				!strings.Contains(card.Answer, "board: "+wantStatus) || strings.Contains(card.Answer, w.request) ||
+				strings.Contains(card.Answer, "report:") || strings.Contains(card.Answer, "## Changes") ||
 				status != "failed" && !strings.Contains(card.Answer, "(01)") ||
 				status == "interrupted" && !strings.Contains(card.Answer, "executor turn interrupted") {
 				t.Fatalf("T2: %+v", card)
