@@ -433,7 +433,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string };"
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}
@@ -943,10 +943,13 @@ func TestWhiteboardExecutorCatalog(t *testing.T) {
 		t.Logf("execute brief %d B, largest wire %d B (%s)", len(detail.Brief), wire, surface)
 		assertReturnShapeValue(t, detail.Name, boardExecuteResult{Status: "in_flight", RequestID: "req"})
 		assertReturnShapeValue(t, detail.Name, populatedReturnShapeValue(boardExecuteResult{}))
-		for _, field := range []string{"[A-Za-z0-9_-]{1,48}", "24 KiB", "60 seconds", "in_flight", "partial", "request_id: string", "ids?: number[]", "panels?: string[]", "entries?: string[]"} {
+		for _, field := range []string{"[A-Za-z0-9_-]{1,48}", "24 KiB", "60 seconds", "in_flight", "partial", "request_id: string", "ids?: number[]", "panels?: string[]", "entries?: string[]", "report?: string", "board_index?: boardIndexSnapshot", "one topic brief or one item/action per key", "one key per topic", "per item or action when per-ask attribution matters", "You own facts, decisions and topic routing/splitting", "Request-bound inbox inputs", "unavailable for quotation", "Noop means no committed change", "check the optional report", "max 4096 bytes", "max 15 topics and 4096 bytes", "no panel or entry bodies"} {
 			if !strings.Contains(doc, field) {
 				t.Errorf("execute doc missing %q", field)
 			}
+		}
+		if strings.Contains(doc, "invalid reports") {
+			t.Errorf("execute doc still mentions invalid reports:\n%s", doc)
 		}
 	}
 }
