@@ -76,8 +76,10 @@ func (c *conv) quotaView() quotaView {
 
 // quotaExhausted reports whether a hosted ancestor's quota is out at nowMs:
 // a usage-limit failure whose reset has not passed, a quota continuation not
-// yet proven (exhausted, in flight, or scheduled for later), or a cached
-// reset time still ahead for its backend, account slot, and model.
+// yet proven (exhausted, in flight, or scheduled for later), or strict
+// cached confirmed exhaustion (>=100% or disabled) for its backend, account
+// slot, and model. The legacy quotaResetAt backfill (>=90% near-saturation)
+// is post-429-only and must never mark an ancestor exhausted here.
 func (r *Runner) quotaExhausted(v quotaView, nowMs int64) bool {
 	if f := v.failure; f != nil && f.Kind == wslive.NoticeUsageLimit && (f.ResetsAt <= 0 || nowMs < f.ResetsAt) {
 		return true
@@ -92,7 +94,7 @@ func (r *Runner) quotaExhausted(v quotaView, nowMs int64) bool {
 			}
 		}
 	}
-	if r.quotaResetAt(v.backend, v.accountSlotID, v.model) > nowMs {
+	if r.quotaAdmission(v.backend, v.accountSlotID, v.model).Exhausted {
 		return true
 	}
 	return false

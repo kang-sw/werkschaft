@@ -101,10 +101,7 @@ func (c *conv) continueBoardSidecar(caller AgentCaller, rec Record, prompt strin
 		return err
 	}
 	if p.exhausted != nil {
-		if target == nil || target.backend == rec.Backend && target.provider == rec.Provider && target.model == rec.Model {
-			return conflict("whiteboard executor usage limit reached")
-		}
-		return ErrBoardSidecarUnavailable
+		return c.r.boardSidecarExhaustedAction(rec, target)
 	}
 	if target != nil {
 		err = c.rotateBoardSidecar(rec, target)

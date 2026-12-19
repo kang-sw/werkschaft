@@ -226,9 +226,12 @@ func TestBoardSidecarQuotaAccountBoundary(t *testing.T) {
 		backend, model, slot string
 		allow                bool
 	}{
+		// Unchanged exhausted backend+slot+provider+model stays rejected.
 		{BackendClaude, "spent", "original", false},
-		{BackendClaude, "spent", "another", false},
-		{BackendClaude, "distinct", "another", false},
+		// Manual same-backend rotation to a different healthy slot is allowed
+		// even for the same model; routing never mutates the active slot.
+		{BackendClaude, "spent", "another", true},
+		{BackendClaude, "distinct", "another", true},
 		{BackendClaude, "distinct", "original", true},
 		{BackendCodex, "distinct", "different-backend", true},
 	} {
