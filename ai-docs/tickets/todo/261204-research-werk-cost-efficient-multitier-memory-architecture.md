@@ -1,8 +1,9 @@
 ---
-title: "Werk 고비용 API 효율화를 위한 다계층 메모리 아키텍처 리서치 (단기기억 스프린트 · 장기기억 · 캐시 계측)"
+title: "공통 wsagent 인터페이스 상위 다계층(L1/L2) 메모리 아키텍처 리서치 (암시적 ambient 주입 · Werk 특화 철회)"
 related:
-  261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks: Phase 1 base wiring providing SummarizeCompaction, TransformInput, and AfterTurn hooks
+  261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks: Phase 1 base wiring (done; SummarizeCompaction wired in wsagent, TransformInput/AfterTurn unwired in production)
   261122-feat-ws-builtin-agent-harness: origin of internal/werk append-only JSONL store and loop
+  261214-epic-pi-sdk-multiplexer-bundle-and-pirpc-replacement: separated general coding onto Pi SDK while leaving Werk as a standalone track (now frozen under (6146)=a)
 ---
 
 # Werk cost-efficient multi-tier memory architecture research (STM sprint, LTM, and prefix-cache telemetry)
@@ -42,11 +43,33 @@ This research ticket defines the architectural design space, storage reuse/gaps,
 
 ### Confirmed Owner Directives
 
-- **(2216)=a:** Werk-native differentiation first (do not alter external harnesses).
-- **(2217)=a:** Adaptive sprint trigger + async lightweight summary direction (avoid per-turn prefix-cache thrashing).
-- **(2218)=a:** Split deep memory architecture research/design from Phase 1 `EphemeralPool` base wiring.
-- **(2219)=b + owner note:** Expand research/design scope beyond short-term memory sprint to cover **cost-efficient multi-tier memory including Long-Term Memory (LTM)** for handling complex tasks with expensive API models, while laying down clean base wiring first.
-- **(2221)=a:** Create both Ticket 1 (Track A `ready/` base wiring) and Ticket 2 (this `todo/` deep multi-tier memory research/design ticket) now.
+- **(6146)=a (2026-12-19, supersedes `(2216)=a`):** Withdraw the `werk`-specialized harness track and L0 in-place `TransformInput` projection. Pivot this research to a **harness-agnostic L1/L2 multi-tier memory layer built above the common `internal/wsagent/` interface** (including compaction-threshold and rotation-cost evaluation), and **freeze `internal/werk/` as-is** (keep as pure-Go zero-dependency built-in/fallback harness without deletion or new feature investment).
+- **(6146) Owner research sketch direction (2026-12-19):** Explore **"context-driven implicit memory injection"** — a lightweight agent searches memory dynamically per context and injects only the relevant memories via `ambient`, without depending on explicit lead recall tool calls (sketch-level hypothesis to investigate alongside L1/L2 architecture).
+- **(2217)=a:** Adaptive trigger + async lightweight summary direction (avoid per-turn prefix-cache thrashing).
+- **(2218)=a:** Split deep memory architecture research/design from Phase 1 `EphemeralPool` base wiring (Phase 1 shipped in `.done/261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks`).
+- **(2219)=b + owner note:** Expand research/design scope beyond short-term memory sprint to cover **cost-efficient multi-tier memory including Long-Term Memory (LTM)** for handling complex tasks with expensive API models.
+- **(2221)=a:** Create both Ticket 1 (Phase 1 base wiring, now `.done/`) and Ticket 2 (this `todo/` deep multi-tier memory research/design ticket).
+- *(Superseded)* **(2216)=a:** Werk-native differentiation first (do not alter external harnesses) — withdrawn on 2026-12-19 by `(6146)=a` in favor of building L1/L2 memory above the common `wsagent` harness interface.
+
+## 2026-12-19 Pivot: Memory Layer Above the Common Harness Interface
+
+A 2026-12-19 codebase audit confirmed that the Phase 1 `TransformInput`/`AfterTurn` hooks on `internal/werk` (`agents-plugin-tool/internal/werk/agent.go:132-144`) were never wired in production (`agents-plugin-tool/internal/wsagent/werk_loop.go:258-272`), whereas nearly all L1/L2 building blocks already live in the common harness-agnostic `internal/wsagent/` layer:
+
+- **Harness-neutral compaction thresholds:** `wsconfig/compaction.go:33-45` and `wsagent/compaction.go:886-918` govern all harnesses (`claude`, `codex`, `agy`, `pi-rpc`, `werk`) via one shared policy table.
+- **Daemon-wide async summarization pool:** `EphemeralPool` (`cmd/ws-mcp/dashboard.go:312-322`, `wsagent/ephemeral_pool.go:25-32`) runs off-loop and can be triggered on runner turn-end events (`wsagent/backend.go:244`).
+- **Common text-level injection & recall:** `wsagent/ambient.go:84-131` (per-turn ambient block), `wsagent/compaction.go:2265-2299` (`compactInput` / `RestoreBundle` handoff), and harness-neutral MCP recall (`mcp/transcript_tools.go:19-27`, `wsnote`, `agenda`, `wiki`).
+
+### Scope Boundary After Pivot
+
+- **In scope (above the common `wsagent` interface):**
+  1. Lowering / tuning compaction thresholds across harnesses and measuring the cost trade-off between `ws-managed` rotation (full control + `RestoreBundle` injection, but holder retire + respawn + cold prompt cache per cut; throttled at 3 rotations/turn in `compaction_hardcap.go:80-87`) vs native `/compact` (cheap in-process, but uncustomizable summary/hint dropped at `compaction.go:571-574`).
+  2. External L1/L2 memory distillation and provenance-tracked storage (via `EphemeralPool`) shared across all harnesses.
+  3. **Context-driven implicit memory injection (Owner sketch, 2026-12-19):** Rather than relying on the lead/main agent to remember to invoke explicit recall tools, investigate a lightweight background/sidecar agent that inspects current conversation context on the fly, retrieves only high-relevance memory slices, and injects them through the existing `ambient` channel (`ambient.go:84-131`) — while measuring token/latency/cache-stability trade-offs (especially prefix-cache impact vs trailing ambient placement).
+- **Out of scope (withdrawn by `(6146)=a`):**
+  - L0 in-place message-array projection (`werk.Config.TransformInput`) and harness-internal middle-turn tool-output stubbing (not expressible on `wsagent.Process` in `backend.go:241-260`; `pi-rpc` is also an external pinned subprocess in `pirpc.go:212-213`).
+  - Further feature investment in `internal/werk/` (~9,268 LOC across core + adapter; frozen as-is for zero-dependency pure-Go built-in/fallback usage).
+
+*(Note: The sections below — Mission, L0/L1/L2 diagram, and Werk-specific storage notes — preserve the original 2026-12-04 research baseline for reference; L0 and Werk-only assumptions are superseded by this pivot and the updated `## Outcome Ledger` below.)*
 
 ## Mission & Economic Model
 
@@ -189,75 +212,42 @@ Verified against current `develop` packages and `ai-docs/manuals/performance.md`
 - `agents-plugin-tool/internal/wsnote/store.go#L148-L165`: `wsnote` performs whole-file JSON lock + rewrite + rename per write across `machine`/`worktree`/`clone` layers, making it unsuitable for per-turn memory writes under Windows V3 (`ai-docs/manuals/performance.md` Rules 2 & 4).
 - `agents-plugin-tool/internal/wscompact/checkpoint.go:13-100,177-282`: `wscompact` already provides stateless checkpoint framing, `Scrub`, `BoundedText`, `EscapeFramingCloseTags`, and `MailProjection`.
 - `agents-plugin-tool/internal/werk/agent.go:819-825`: `werk.LineUsage` already emits `InputTokens`, `OutputTokens`, `CachedTokens`, `CacheWriteTokens`, `ReasoningTokens`, and `CostUSD` per model response, providing the telemetry substrate needed to measure prefix-cache economics.
+- `agents-plugin-tool/internal/wsagent/werk_loop.go:258-272`, `agents-plugin-tool/internal/werk/memory_hooks_test.go:326,371` (2026-12-19 audit): Phase 1 `TransformInput` and `AfterTurn` hooks are defined in `internal/werk` but never wired in production (test-only); only `SummarizeCompaction` is wired via the common `wsagent` adapter (`werk_compaction_summary.go:58-87`).
+- `agents-plugin-tool/internal/wsagent/backend.go:241-260`, `ambient.go:84-131`, `compaction.go:886-918,1692-1744,2265-2299`, `wsconfig/compaction.go:33-45`, `pirpc.go:206-213` (2026-12-19 audit): Common `wsagent` already owns harness-neutral compaction thresholds, `EphemeralPool` async summarization, `ambient` / `RestoreBundle` text injection, and MCP recall (`transcript.*`, `note.*`, `agenda.*`, `wiki.*`). Common `Process` has no message-array rewrite verb (and `pi-rpc` runs as an external pinned subprocess), so L0 in-place projection cannot sit above the interface; high-frequency `ws-managed` compaction pays holder retire + respawn + cold-cache overhead per cut while native `/compact` runs in-process without custom hints (`compaction.go:571-574`).
 
 ### Confirmed Decisions
 
-- **(2216)=a:** Werk-native differentiation first (do not alter external harnesses).
-- **(2217)=a:** Adaptive sprint trigger + async lightweight summary direction (avoid per-turn prefix-cache thrashing).
-- **(2218)=a:** Split deep memory architecture research/design from Phase 1 `EphemeralPool` base wiring (`261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks`).
-- **(2219)=b + owner note:** Expand research/design scope beyond short-term memory sprint to cover cost-efficient multi-tier memory including Long-Term Memory (LTM) for handling complex tasks with expensive API models, while laying down clean base wiring first.
-- **(2221)=a:** Create both Ticket 1 (`ready/` base wiring) and Ticket 2 (`todo/` deep multi-tier memory research/design) now.
+- **(6146)=a (2026-12-19):** Withdraw the `werk`-specialized harness track and L0 in-place projection; pivot this research to a **harness-agnostic L1/L2 multi-tier memory layer above the common `wsagent` interface** (including compaction-threshold and rotation-cost analysis); **freeze `internal/werk/` as-is** (keep as zero-dependency pure-Go built-in/fallback harness, stop new feature investment). Supersedes `(2216)=a`.
+- **(6146) Owner research direction (2026-12-19):** Include **"context-driven implicit memory injection"** (a lightweight agent dynamically searches memory and injects only needed memories into `ambient` without relying on lead recall tool calls) as a primary exploratory research direction.
+- **(2217)=a:** Adaptive trigger + async lightweight summary direction (avoid per-turn prefix-cache thrashing).
+- **(2218)=a:** Split deep memory architecture research/design from Phase 1 `EphemeralPool` base wiring (`261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks`, completed).
+- **(2219)=b + owner note:** Expand research/design scope beyond short-term memory sprint to cover cost-efficient multi-tier memory including Long-Term Memory (LTM) for handling complex tasks with expensive API models.
+- **(2221)=a:** Create both Ticket 1 (`ready/` base wiring, now `.done/`) and Ticket 2 (`todo/` deep multi-tier memory research/design).
 
 ### Proposals
 
-- **3-tier L0 / L1 / L2 hierarchy** built on `TransformInput` (L0 non-destructive projection), `AfterTurn` + `EphemeralPool` (L1 adaptive banded STM sprint + lossless `werk/<session>.jsonl` offset recall), and provenance-backed L2 LTM (episodic/semantic/procedural).
-- **Prefix-stable banded projection** (append-only tail up to band size `B`, monotonic frozen L1 bands) to preserve frontier API prompt-cache hit rates.
-- **4-stage experiment/validation pipeline** (offline JSONL replay cost simulator -> shadow-mode L1 telemetry -> controlled L0+L1 A/B benchmark -> L2 cross-session evaluation).
+- **Context-driven implicit `ambient` memory injection (Owner sketch, 2026-12-19):** A lightweight background/sidecar agent observes conversation context, searches L1/L2 memory stores autonomously, and injects only high-relevance memory snippets through the existing `ambient` tail channel (`wsagent/ambient.go:84-131`) — removing dependence on explicit recall tool calls by the lead agent while preserving prompt prefix stability (since `ambient` is appended last).
+- **Harness-agnostic L1/L2 architecture above `internal/wsagent/`:** Pair tuned `wsconfig/compaction.go` thresholds (evaluating `ws-managed` rotation cost vs native `/compact` per harness) with off-loop `EphemeralPool` L1/L2 distillation and a provenance-backed L2 LTM store shared across all harnesses (`claude`, `codex`, `agy`, `pi-rpc`, `werk`).
+- *(Historical / superseded baseline)* **3-tier L0 / L1 / L2 hierarchy** built on `werk.Config.TransformInput` (L0 non-destructive projection) — L0 withdrawn by `(6146)=a`; L1/L2 distillation, provenance, and Windows V3 storage constraints carry forward above the common interface.
 
 ### Open Questions
 
-- Tracked formally in `## Open Decision Queue` below as items `(2235)`–`(2239)` (L1 offset index storage, L2 persistence backend & compatibility tier, L1/L2 recall invocation model, L2 scope/sharing boundary, and default optimization objective / telemetry exposure).
+- **Implicit `ambient` injection mechanics (from `(6146)` sketch):** How should the lightweight memory-retriever agent be triggered (per-turn async pre-fetch vs topic/intent-shift trigger vs compaction-boundary refresh), bounded in token/latency budget, scoped across harnesses, and evaluated against false-positive context noise?
+- **Compaction frequency vs rotation cost per harness:** Where is the net-USD / latency sweet spot for lowering `wsconfig/compaction.go` thresholds across `ws-managed` rotation (retire + respawn + cold cache) vs native `/compact`?
+- **(2236) L2 Long-Term Memory (LTM) persistence backend and compatibility tier:** Dedicated held SQLite WAL+FTS5 (`memory.sqlite`, T0 additive, recommended) vs additive tables in `conv-index.sqlite` vs `metadata.sqlite`.
+- **(2237) L1/L2 recall invocation model:** Re-evaluate in light of `(6146)`'s implicit `ambient` injection sketch (implicit lightweight-agent `ambient` injection only vs hybrid with explicit on-demand recall tool fallback).
+- **(2238) L2 LTM default scope and sharing boundary:** Clone-scoped daemon store + explicit promotion to Git-tracked `ai-docs/ws-notes/` (`repo` layer) vs worktree-scoped vs clone-only.
+- **(2239) Default optimization objective and telemetry visibility:** Provider-aware policy + cache-hit / offload / injection-relevance telemetry in dashboard usage views.
+- *(Withdrawn)* **(2235) `werk/<session>.jsonl` L1 raw offset index storage** — superseded by `(6146)=a` withdrawing the Werk-specific L0/L1 track.
 
 ### Rejected Alternatives
 
-- **Altering external harnesses (`claude`, `codex`, `agy`)** — rejected by `(2216)=a`; focus differentiation on `werk` where Werkschaft owns the full loop and store.
+- **Specializing `werk` as a dedicated multi-tier memory harness with L0 `TransformInput` projection** — withdrawn by `(6146)=a` (2026-12-19); L1/L2 and compaction thresholds belong above the common `wsagent` interface for all harnesses, and `werk` is frozen as-is.
+- **Immediate retirement/deletion of `internal/werk/`** — rejected by `(6146)=a` for now; freeze as-is to retain zero-dependency pure-Go built-in/fallback capability without migration/T3 churn.
 - **Per-turn sliding-window summarization/trimming** — rejected by `(2217)=a`; invalidates provider prompt-cache prefixes every turn and can raise net API spend.
-- **Bundling deep L1/L2 memory architecture into Phase 1 base wiring** — rejected by `(2218)=a`; ship T0 hook/pool wiring cleanly first.
+- **Bundling deep L1/L2 memory architecture into Phase 1 base wiring** — rejected by `(2218)=a`; Phase 1 shipped cleanly as T0 hook/pool wiring.
 - **Using `wsnote` JSON RMW for per-turn L1/L2 writes** — rejected under `ai-docs/manuals/performance.md` Rules 2 & 4 (unacceptable Windows V3 file-touch overhead).
-- **Reusing `wslive` / `wsconvidx` alone for lossless L1 tool recall** — insufficient because `wslive` evicts at `RingHistoryCap` and `wsconvidx` clips at 64 KiB while omitting raw tool payloads (`wsconvidx/store.go:47,859-870`).
-
-## Open Decision Queue
-
-2239
-
-- (2235) [open] [policy] L1 raw JSONL recall index storage strategy
-  - Context: `werk/<session>.jsonl` holds tool calls and truncated model-visible outputs (`agents-plugin-tool/internal/werk/agent.go#L1167-L1170`), but currently supports only sequential full-file reads. Fast recall of elided tool outputs by `call_id` or turn needs a `(call_id / turn) -> (byte_offset, byte_len)` index that respects Windows V3 file-touch budgets (`ai-docs/manuals/performance.md`).
-  - Alternatives:
-    - (a) In-memory index populated on `Store` open/append + optional single held append-only sidecar index file per session (zero SQLite coupling, O(1) `ReadAt`, minimal V3 cost).
-    - (b) Additive SQLite table in a dedicated held memory database (unifies L1 index + L2 LTM queries in one WAL handle, adds SQLite write on tool-heavy turns).
-    - (c) Pure in-memory index rebuilt from `werk/<session>.jsonl` on session resume (zero extra files on disk, pays one linear scan only on cold resume).
-  - Recommendation: (c) initially for Stage 1–2 L1 experiments (zero new on-disk format, T0, zero V3 writes), upgrading to (a) only if cold-resume scan latency exceeds budget on large JSONL logs.
-
-- (2236) [open] [policy] L2 Long-Term Memory (LTM) persistence backend and compatibility tier
-  - Context: L2 LTM requires structured field queries (scope, provenance, staleness/paths, memory class) plus full-text search (FTS5/BM25) over distilled memories without incurring per-turn V3 file rewrites or contending with `metadata.sqlite` interactive writes.
-  - Alternatives:
-    - (a) New dedicated held SQLite WAL+FTS5 store (`memory.sqlite` under daemon state dir, `locking_mode=EXCLUSIVE`, mirroring `wsconvidx` — T0 additive store, zero contention with `metadata.sqlite` or `conv-index.sqlite`).
-    - (b) Additive tables inside `conv-index.sqlite` (`internal/wsconvidx`, reusing its existing FTS5 SQLite handle — requires verifying `SchemaVersion` / T0 additive-table safety against older daemons).
-    - (c) Additive tables inside `metadata.sqlite` (`internal/wsmeta` — no FTS5 today, couples LTM churn with core session metadata).
-  - Recommendation: (a) dedicated held `memory.sqlite` (clean T0 additive boundary, isolated WAL checkpointing and FTS5 schema, easy opt-out/reset without risking core session metadata).
-
-- (2237) [open] [policy] L1/L2 recall invocation model (explicit tool vs proactive pre-retrieval vs hybrid)
-  - Context: Recalling elided L1 raw tool outputs and relevant L2 LTM entries trades off frontier round-trip latency against prompt token overhead and irrelevant-context noise.
-  - Alternatives:
-    - (a) Hybrid: bounded proactive L2 injection at session start / band boundaries (cheap/local or FTS5-ranked) + explicit on-demand `werk` recall tool for lossless L1 raw JSONL slices and targeted L2 lookup.
-    - (b) Explicit tool-only recall for both L1 and L2 (zero automatic prompt bloat, but relies on the model knowing when to ask and pays a frontier round-trip per recall).
-    - (c) Fully automatic proactive pre-retrieval on every turn via `TransformInput` (no extra tool round-trips, but risks prefix-cache invalidation and irrelevant context injection).
-  - Recommendation: (a) Hybrid — keeps the prefix stable across turns while giving the frontier model deterministic lossless fallback when it needs exact elided tool output.
-
-- (2238) [open] [policy] L2 LTM default scope and sharing boundary
-  - Context: Cross-session LTM can accumulate facts scoped to one session, one worktree, one clone (shared across all worktrees of a repo), or exported to Git-tracked repo files. Wider scopes boost reuse across parallel workers/worktrees but raise staleness and cross-branch pollution risk.
-  - Alternatives:
-    - (a) Clone-scoped by default (keyed by project/clone with branch/path provenance tags so worktrees share stable repo knowledge while branch-specific facts stay tagged and invalidatable), plus session-scoped working memories.
-    - (b) Worktree-scoped only (strict isolation per branch/worktree, lower reuse across short-lived pooled worktrees).
-    - (c) Clone-scoped daemon store + explicit user/lead-triggered promotion into Git-tracked `ai-docs/ws-notes/` (`repo` layer) for team-shared invariants.
-  - Recommendation: (c) Clone-scoped daemon store for automatic L2 memories with explicit human/lead promotion to `repo` notes when a finding becomes a durable project rule (never silently dirtying Git working trees).
-
-- (2239) [open] [policy] Default optimization objective and dashboard cache/memory telemetry visibility
-  - Context: Expensive frontier API models (with prompt caching) and zero-cost local models (with small context windows and KV-cache constraints) have different optimal band sizes and elision aggressiveness; operators also need visibility to trust that memory offloading is saving money rather than thrashing cache.
-  - Alternatives:
-    - (a) Provider-aware default policy: optimize net USD cost via prefix-stable banding for metered frontier APIs (`openai`, `openrouter`), and optimize context headroom for `local/*` endpoints; surface cache-hit ratio and offload savings in dashboard usage telemetry.
-    - (b) Single uniform band policy across all `werk` providers, keeping telemetry log-only until validated.
-  - Recommendation: (a) Provider-aware policy + compact cache-hit / offload telemetry once Stage 0–1 offline replay confirms the exact metrics worth displaying.
+- **Reusing `wslive` / `wsconvidx` alone for lossless raw tool recall** — insufficient because `wslive` evicts at `RingHistoryCap` and `wsconvidx` clips at 64 KiB while omitting raw tool payloads (`wsconvidx/store.go:47,859-870`).
 
 ## Constraints
 
