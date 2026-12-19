@@ -381,16 +381,20 @@ func TestMigrationSnapshotControlledFoldRouteAndLimits(t *testing.T) {
 	if !reflect.DeepEqual(c.readRingRecords(), beforeRingRecords) {
 		t.Fatal("source ring mutated by snapshot/fold")
 	}
+	rotationLiveStateMutated := false
 	if !c.do(func() {
 		if c.summaryPending != beforeSummaryPending || c.compactCommand != beforeCompactCommand ||
 			c.cmpCount != beforeCmpCount || c.cmpGeneration != beforeCmpGeneration ||
 			c.turnGen.Load() != beforeTurnGen || c.sends != beforeSends || c.pageInputs != beforePageInputs ||
 			!reflect.DeepEqual(c.r.compactionState(c.rec.ReplyID)(time.Time{}), beforeCompState) ||
 			c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Phase != beforeLivePhase {
-			t.Fatalf("source rotation/live state mutated")
+			rotationLiveStateMutated = true
 		}
 	}) {
 		t.Fatal("source loop closed after fold")
+	}
+	if rotationLiveStateMutated {
+		t.Fatalf("source rotation/live state mutated")
 	}
 	if h.holder(id) != holder {
 		t.Fatalf("source holder changed from %q to %q", holder, h.holder(id))
