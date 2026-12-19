@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,12 +239,52 @@ func TestDarwinProbeWaitFirstStableDead(t *testing.T) {
 	}
 }
 
-// TestDarwinProbeKqueueFirstStableDead covers the kqueue-first ordering: an
-// unowned peer (nil waiter) can only learn of the exit through its
-// EVFILT_PROC NOTE_EXIT watch, so its Dead verdict is kqueue evidence; the
-// owned domain must agree before and after its waiter is joined.
+// TestDarwinProbeKqueueFirstStableDead covers the kqueue-first ordering on
+// the owned domain: holding the stdin copier open keeps the real cmd.Wait
+// (and therefore the domain waiter) from completing after the supervisor is
+// killed, so the owned domain's Dead verdict can only come from its kqueue
+// NOTE_EXIT watch. The nil-waiter peer independently proves the same arm.
 func TestDarwinProbeKqueueFirstStableDead(t *testing.T) {
-	d, cmd, _ := startDarwinProbeSupervisor(t)
+	// Unlike startDarwinProbeSupervisor (direct os.Pipe stdin), route stdin
+	// through an io.Pipe so exec's stdin copier blocks cmd.Wait until the
+	// writer is closed, even after the child exits.
+	pipeReader, pipeWriter := io.Pipe()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessFixture$")
+	cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=supervisor")
+	cmd.Stdin = pipeReader
+	pipes, err := attachOwnedDomainPipes(cmd, false)
+	if err != nil {
+		_ = pipeReader.Close()
+		_ = pipeWriter.Close()
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	d, err := startDomain(cmd, uuid.NewString())
+	if err != nil {
+		_ = pipeReader.Close()
+		_ = pipeWriter.Close()
+		pipes.closeAfterFailedStart()
+		t.Fatal(err)
+	}
+	pipes.closeChildCopies()
+	// Release the held stdin copier before every cleanup join of the waiter,
+	// so cleanup can never block on cmd.Wait left open by this test.
+	t.Cleanup(func() {
+		_ = pipeWriter.Close()
+		_ = pipeReader.Close()
+		_ = d.Fence(context.Background())
+		_ = waitOwnedDomain(d, cmd)
+		_ = pipes.output.Close()
+		_ = d.Close()
+	})
+	dd, ok := d.(*darwinDomain)
+	if !ok {
+		t.Fatalf("owned domain type %T, want *darwinDomain", d)
+	}
+	s := &supervisor{domain: d, cmd: cmd, input: pipeWriter, output: bufio.NewReader(pipes.output)}
+	if line := s.line(t); line != "READY" {
+		t.Fatal(line)
+	}
 	peer, err := openDomain(d.Identity())
 	if err != nil {
 		t.Fatal(err)
@@ -259,10 +300,15 @@ func TestDarwinProbeKqueueFirstStableDead(t *testing.T) {
 	if got := peer.Probe(); got != Alive {
 		t.Fatalf("live peer Probe() = %v, want Alive", got)
 	}
+	if got := d.Probe(); got != Alive {
+		t.Fatalf("live owned Probe() = %v, want Alive", got)
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	// No waiter join on this path: Dead must arrive via kqueue alone.
+	// No waiter join on this path: Dead must arrive via kqueue alone. The
+	// held stdin copier keeps cmd.Wait open, so the owned waiter cannot have
+	// completed when its Probe reports Dead.
 	wstestutil.Wait(t, "peer kqueue reports dead", func() (bool, string) {
 		st := peer.Probe()
 		return st == Dead, fmt.Sprint(st)
@@ -272,6 +318,21 @@ func TestDarwinProbeKqueueFirstStableDead(t *testing.T) {
 			t.Fatalf("kqueue-first peer Probe() #%d = %v, want stable Dead", i, got)
 		}
 	}
+	wstestutil.Wait(t, "owned kqueue reports dead before waiter completes", func() (bool, string) {
+		st := d.Probe()
+		done := dd.supervisorDone()
+		return st == Dead && !done, fmt.Sprintf("probe=%v supervisorDone=%v", st, done)
+	})
+	for i := 0; i < 5; i++ {
+		if got := d.Probe(); got != Dead {
+			t.Fatalf("kqueue-first owned Probe() #%d = %v, want stable Dead", i, got)
+		}
+		if dd.supervisorDone() {
+			t.Fatalf("kqueue-first owned Probe() #%d: waiter completed before stdin copier was released", i)
+		}
+	}
+	// Only now release the held copier so the real cmd.Wait can complete.
+	_ = pipeWriter.Close()
 	if err := darwinWaitSupervisor(t, d); err == nil {
 		t.Fatal("waitSupervisor after Kill returned nil error")
 	}
@@ -323,6 +384,11 @@ func TestDarwinProbeLiveCloseNonblocking(t *testing.T) {
 	}
 	if err := darwinWaitSupervisor(t, d); err == nil {
 		t.Fatal("waitSupervisor after Kill returned nil error")
+	}
+	// Close already closed the kqueue while the supervisor was alive, so
+	// this Dead verdict can only come from the waiter-completion arm.
+	if got := d.Probe(); got != Dead {
+		t.Fatalf("waiter-only Probe() after Close, Kill, and waiter join = %v, want Dead", got)
 	}
 }
 
