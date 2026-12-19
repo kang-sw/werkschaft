@@ -213,7 +213,9 @@ func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(strin
 	if err := rejectHolderUnsafeState(dir, before); err != nil {
 		return err
 	}
-	snapshot, err := wssqlite.OpenReadOnlySnapshot(ctx, dbPath)
+	snapshot, err := wssqlite.OpenReadOnlySnapshot(ctx, dbPath, wssqlite.SnapshotOptions{
+		ExclusiveWALRetainedBytes: JournalSizeLimit,
+	})
 	if err != nil {
 		if errors.Is(err, wssqlite.ErrSourceChanged) {
 			return fmt.Errorf("wsmeta: holder records in %s are unstable: %w", dir, err)

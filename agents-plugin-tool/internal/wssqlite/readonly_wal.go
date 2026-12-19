@@ -62,12 +62,22 @@ type ReadOnlySnapshot struct {
 // DB returns the read-only SQLite connection.
 func (s *ReadOnlySnapshot) DB() *sql.DB { return s.db }
 
+// SnapshotOptions configures a read-only snapshot. The zero value is strict.
+type SnapshotOptions struct {
+	// ExclusiveWALRetainedBytes opts into checking for recycled frames in
+	// an EXCLUSIVE WAL without a shared index. Set it to the writer's positive
+	// journal_size_limit in bytes. Only a WAL of exactly that size may end
+	// in a partial frame from an older generation.
+	ExclusiveWALRetainedBytes int64
+}
+
 // OpenReadOnlySnapshot opens dbPath without locking it, creating sidecars,
 // loading the database into memory or copying credentials into temporary
 // files. Committed WAL pages are overlaid on the database in a synthetic
 // read-only file so an EXCLUSIVE WAL with no -shm can be read safely. A
-// malformed, corrupt or incomplete WAL fails closed.
-func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot, error) {
+// malformed, corrupt or incomplete WAL fails closed. Supply at most one
+// options value. Without one, unindexed WALs must be entirely current.
+func OpenReadOnlySnapshot(ctx context.Context, dbPath string, options ...SnapshotOptions) (*ReadOnlySnapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -76,6 +86,13 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 	}
 	if dbPath == "" {
 		return nil, errors.New("wssqlite: empty read-only database path")
+	}
+	var opts SnapshotOptions
+	if len(options) > 1 {
+		return nil, errors.New("wssqlite: multiple snapshot options")
+	}
+	if len(options) == 1 {
+		opts = options[0]
 	}
 	abs, err := filepath.Abs(dbPath)
 	if err != nil {
@@ -135,7 +152,7 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		shmIndex = index
 		snap.shmHeader = header
 	}
-	overlay, err := buildReadOnlyOverlay(ctx, dbSrc, walSrc, shmIndex)
+	overlay, err := buildReadOnlyOverlay(ctx, dbSrc, walSrc, shmIndex, opts)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -441,7 +458,7 @@ type readonlyOverlay struct {
 	size     int64
 }
 
-func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, shmIndex *readonlyWALIndex) (*readonlyOverlay, error) {
+func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, shmIndex *readonlyWALIndex, opts SnapshotOptions) (*readonlyOverlay, error) {
 	overlay := &readonlyOverlay{
 		pages: map[uint32]int64{},
 		size:  dbSrc.handle.Size,
