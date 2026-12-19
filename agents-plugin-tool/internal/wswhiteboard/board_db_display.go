@@ -27,12 +27,15 @@ type boardDisplayRead struct {
 
 type boardDisplayStamp struct{ Generation, Format int }
 type topicDisplaySummary struct {
-	TailRows   []timelineShell `json:"-"`
-	Entries    []Entry         `json:"-"`
-	Facts      topicFacts
-	Range      map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
-	IDs        []string
-	References ReferenceLookup
+	TailRows []timelineShell `json:"-"`
+	Entries  []Entry         `json:"-"`
+	Facts    topicFacts
+	Range    map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
+	// indexPanels is BoardIndex's lazily sorted panel list, derived from the
+	// immutable Facts above and shared by warm repeats. Warm-only.
+	indexPanels []IndexPanel `json:"-"`
+	IDs         []string
+	References  ReferenceLookup
 }
 type boardDisplayCache struct {
 	Topics     map[string]*topicDisplaySummary `json:"-"`
