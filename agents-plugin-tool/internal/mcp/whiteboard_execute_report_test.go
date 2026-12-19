@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -213,6 +214,170 @@ func TestWhiteboardExecuteRefusedApplyBeforeAdmitCharging(t *testing.T) {
 	}
 	if p.items["plan"].Error != "" {
 		t.Fatalf("sealed execution charged: %+v", p.items["plan"])
+	}
+}
+
+func TestWhiteboardExecuteRefusedEarlyHeaderOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args func(w *executeWorker) map[string]any
+		want string
+	}{
+		{"missing LF", func(w *executeWorker) map[string]any {
+			return map[string]any{"commands": "intent " + w.request + " plan"}
+		}, "start commands with intent"},
+		{"whitespace body", func(w *executeWorker) map[string]any {
+			return map[string]any{"commands": "intent " + w.request + " plan\n  \n\t"}
+		}, "start commands with intent"},
+		{"payload with valid commands", func(w *executeWorker) map[string]any {
+			return map[string]any{"payload": map[string]any{"add": []any{}}, "commands": "intent " + w.request + " plan\n" + executeCommands}
+		}, "payload: no longer accepted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			call := f.execute(t, context.Background(), executeArgs())
+			w := f.worker(t, call)
+			text := mcpResearchText(t, w.rpc("whiteboard.update", tc.args(w)), true)
+			if !strings.Contains(text, tc.want) {
+				t.Fatalf("early refusal text changed: %q", text)
+			}
+			w.proc.reply("## Changes\nTried the update.")
+			got := executeResult(t, call.await(t), false)
+			item := got.Results["plan"]
+			if got.Status != "failed" || item.Status != "failed" || !strings.Contains(item.Error, tc.want) ||
+				len(item.IDs) != 0 || len(item.Panels) != 0 || len(item.Entries) != 0 {
+				t.Fatalf("early refusal bypassed settlement as clean: %+v", got)
+			}
+			f.checkDelivery(t, w, 0)
+		})
+	}
+}
+
+func TestWhiteboardExecuteRefusedEarlyPartialAndCorrection(t *testing.T) {
+	// A committing correction for the same key clears an early refusal.
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	text := mcpResearchText(t, w.rpc("whiteboard.update", map[string]any{"commands": "intent " + w.request + " plan\n  "}), true)
+	if !strings.Contains(text, "start commands with intent") {
+		t.Fatalf("early refusal text changed: %q", text)
+	}
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	w.proc.reply(`{"plan":"done"}`)
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "completed" || got.Results["plan"].Status != "completed" || got.Results["plan"].Error != "" ||
+		len(got.Results["plan"].IDs) != 1 || got.Results["plan"].IDs[0] != 41 {
+		t.Fatalf("same-key correction did not clear early refusal: %+v", got)
+	}
+	f.checkDelivery(t, w, 0)
+
+	// A refusal after a prior commit for the same key settles partial and
+	// keeps the committed evidence.
+	f = newExecuteFixture(t)
+	call = f.execute(t, context.Background(), executeArgs())
+	w = f.worker(t, call)
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	text = mcpResearchText(t, w.rpc("whiteboard.update", map[string]any{"commands": "intent " + w.request + " plan"}), true)
+	if !strings.Contains(text, "start commands with intent") {
+		t.Fatalf("early refusal text changed: %q", text)
+	}
+	w.proc.reply("## Changes\nAdded the check.")
+	got = executeResult(t, call.await(t), false)
+	item := got.Results["plan"]
+	if got.Status != "partial" || item.Status != "partial" || !strings.Contains(item.Error, "start commands with intent") ||
+		len(item.IDs) != 1 || item.IDs[0] != 41 || len(item.Panels) != 1 || item.Panels[0] != "p1" {
+		t.Fatalf("early refusal after commit lost evidence: %+v", got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardExecuteRefusedEarlyHeaderIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands func(w *executeWorker) []string
+	}{
+		{"wrong request", func(w *executeWorker) []string {
+			return []string{"intent 00000000-0000-0000-0000-000000000000 plan"}
+		}},
+		{"unknown key", func(w *executeWorker) []string {
+			return []string{"intent " + w.request + " unknown\n  "}
+		}},
+		{"malformed headers", func(w *executeWorker) []string {
+			return []string{"intent " + w.request, "intent " + w.request + " plan extra\n" + executeCommands}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			call := f.execute(t, context.Background(), executeArgs())
+			w := f.worker(t, call)
+			for _, commands := range tc.commands(w) {
+				text := mcpResearchText(t, w.rpc("whiteboard.update", map[string]any{"commands": commands}), true)
+				if !strings.Contains(text, "start commands with intent") {
+					t.Fatalf("generic refusal text changed: %q", text)
+				}
+			}
+			w.proc.reply("## Changes\nNothing applied.")
+			got := executeResult(t, call.await(t), false)
+			item := got.Results["plan"]
+			if got.Status != "noop" || item.Status != "noop" || item.Error != "" || len(item.IDs) != 0 {
+				t.Fatalf("unmatched header charged the live intent: %+v", got)
+			}
+			f.checkDelivery(t, w, 0)
+		})
+	}
+}
+
+// A refused key is cleared only by a committing correction for that same
+// key: a successful no-op for the key and a commit for another key leave
+// the refusal in place (6135).
+func TestWhiteboardExecuteRefusedNoopAndOtherKeyDoNotClear(t *testing.T) {
+	newExec := func() *boardExecution {
+		p, _, _, err := parseBoardExecution("board-key", map[string]any{
+			"intents": map[string]any{"plan": "Add a check.", "next": "Add another check."}, "format": "json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.childKey = "child-x"
+		return p
+	}
+	charge := func(p *boardExecution, key, caller string) {
+		u := &boardIntentUpdate{execution: p, item: p.items[key], callerKey: caller, key: key}
+		u.chargeRefusal([]string{"start commands with intent <request_id> <key> on its own line"})
+	}
+	settle := func(p *boardExecution) boardExecuteResult {
+		turn := p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: "Done."})
+		var got boardExecuteResult
+		if err := json.Unmarshal([]byte(turn.Message), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	p := newExec()
+	charge(p, "plan", "child-x")
+	p.items["plan"].observe(wswhiteboard.Outcome{}, true, nil, nil)
+	p.items["next"].observe(wswhiteboard.Outcome{IDs: []int{42}}, true, nil, nil)
+	got := settle(p)
+	if got.Status != "partial" || got.Results["plan"].Status != "failed" ||
+		!strings.Contains(got.Results["plan"].Error, "start commands with intent") ||
+		got.Results["next"].Status != "completed" || len(got.Results["next"].IDs) != 1 {
+		t.Fatalf("no-op/other-key cleared refusal: %+v", got)
+	}
+
+	p = newExec()
+	charge(p, "plan", "child-x")
+	p.items["plan"].observe(wswhiteboard.Outcome{IDs: []int{41}}, true, nil, nil)
+	got = settle(p)
+	if got.Status != "completed" || got.Results["plan"].Status != "completed" || got.Results["plan"].Error != "" {
+		t.Fatalf("committing correction did not clear refusal: %+v", got)
+	}
+
+	// A stale caller replaced by a successor is never charged.
+	p = newExec()
+	charge(p, "plan", "child-stale")
+	got = settle(p)
+	if got.Status != "noop" || got.Results["plan"].Status != "noop" || got.Results["plan"].Error != "" {
+		t.Fatalf("stale caller charged the live intent: %+v", got)
 	}
 }
 

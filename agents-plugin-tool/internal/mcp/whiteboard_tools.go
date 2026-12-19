@@ -185,9 +185,19 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	// precheck defers a call carrying it here (handlerOwnedArguments), so the
 	// refusal names the replacement instead of a generic unknown argument.
 	if _, present := args["payload"]; present {
-		return toolErrorTextResponse(id, refusal([]string{
+		problems := []string{
 			"payload: no longer accepted; whiteboard.update takes commands, one string of wb: commands",
-		}))
+		}
+		if sidecar && sublead.boardKey == key {
+			if raw, present := args["commands"]; present {
+				if commandText, ok := raw.(string); ok {
+					if update := s.boardIntentCandidateForCommands(sublead, commandText); update != nil {
+						update.chargeRefusal(problems)
+					}
+				}
+			}
+		}
+		return toolErrorTextResponse(id, refusal(problems))
 	}
 	commands := ""
 	if raw, present := args["commands"]; present {
