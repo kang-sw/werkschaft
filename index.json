@@ -430,7 +430,14 @@
       "registered_at": "2026-12-17T22:13:30Z"
     },
     "261219-bug-idle-compaction-nudge-once-per-window": {
-      "registered_at": "2026-12-19T12:58:02Z"
+      "registered_at": "2026-12-19T12:58:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-19T22:20:05Z"
+      }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
