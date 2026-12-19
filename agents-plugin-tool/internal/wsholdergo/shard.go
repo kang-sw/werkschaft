@@ -14,7 +14,7 @@ import (
 type ShardSessionStopper interface{ StopShardSession() error }
 
 func (s *Service) stopShardSession(conn *serverConn, id string, epoch uint64) error {
-	if !s.isShard() {
+	if !s.isShard() || (s.logicalTenant && (!validShardChildID(id) || !parseQualifiedShardChild(s.endpoint.ID, id))) {
 		return refusal("unsupported_operation", "holder does not support shard session stop")
 	}
 	s.mu.Lock()
@@ -25,8 +25,9 @@ func (s *Service) stopShardSession(conn *serverConn, id string, epoch uint64) er
 	}
 	stopper, ok := c.proc.(ShardSessionStopper)
 	done := c.done
+	running := c.state == "running"
 	s.mu.Unlock()
-	if !ok {
+	if !ok || !running || done == nil {
 		// Includes reserved/pending/failed launches with no owned process.
 		return refusal("unsupported_operation", "child cannot confirm shard session disposal")
 	}
@@ -38,8 +39,12 @@ func (s *Service) stopShardSession(conn *serverConn, id string, epoch uint64) er
 	}
 	// Process disposal precedes holder output drain, cleanup and exit delivery.
 	// No second deadline competes with the virtual process's close timer.
-	<-done
-	return nil
+	select {
+	case <-done:
+		return nil
+	case <-conn.stop:
+		return uncertain("outcome_unknown", "connection closed before disposal confirmation", id)
+	}
 }
 
 func (s *Service) isShard() bool {
@@ -80,15 +85,19 @@ func (s *Service) closeShardHost(alreadyClosed bool) error {
 		return nil
 	}
 	if ss, ok := s.opts.Starter.(ShardStarter); ok {
-		return ss.CloseHost()
+		err := ss.CloseHost()
+		if err == nil && s.logicalTenant {
+			ss.SetDrain(nil)
+		}
+		return err
 	}
 	return nil
 }
 
 // EnterDrain gracefully transitions a shard holder to draining without stopping
-// pending launches or active virtual children. Unspawned reservations are
-// invalidated, and retirement starts immediately once active and pending reach
-// zero (including when a shared host failure drains active children to exit).
+// pending launches or active virtual children. Standalone shard reservations
+// are invalidated. Logical tenants retain reservations and unacknowledged
+// results until their ordinary expiry or consumption.
 func (s *Service) EnterDrain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,19 +111,26 @@ func (s *Service) enterDrainLocked() {
 	s.state = "draining"
 	s.idleRetirement = true
 	s.cleanupRetry = 0
-	s.idleAt = time.Time{}
 	s.timerGeneration++
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
 	}
+	if !s.logicalTenant {
+		s.idleAt = time.Time{}
+		s.invalidateReservationsLocked()
+	}
+	s.scheduleLocked()
+	s.maybeCloseLocked()
+}
+
+func (s *Service) invalidateReservationsLocked() {
 	for _, c := range s.children {
 		if c.state == "reserved" {
 			s.removeChildLocked(c)
 			s.pending--
 		}
 	}
-	s.maybeCloseLocked()
 }
 
 func (s *Service) lifetimeExhaustedLocked() bool {

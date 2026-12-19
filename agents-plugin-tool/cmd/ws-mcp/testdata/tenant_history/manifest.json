@@ -1,0 +1,1080 @@
+{
+  "format_version": 1,
+  "producer": {
+    "source": "writer.go",
+    "sha256": "eb5ffe4b3bab52d4812417eb27990fd9733a2b4ae9e766dfc03198b83c9a3aa7",
+    "go_module": "github.com/kang-sw/devenv",
+    "build_package": "./cmd/tenant-history-producer",
+    "language_compatibility": "Go 1.23",
+    "execution": "One standalone data producer per pinned archived module; no daemon, adapter, holder listener, opt-in activation, or production routing executed."
+  },
+  "reproduction": {
+    "variables": {
+      "scratch": "Private mktemp directory; never a checkout or worktree.",
+      "fixture": "Absolute directory containing this manifest and writer.go.",
+      "go": "Installed Go 1.23.12 executable; the absolute host-specific compiler path is intentionally not recorded."
+    },
+    "steps": [
+      "Create separate $scratch/release and $scratch/development directories.",
+      "For each fixture, pipe each recorded source_archives command through tar -xf - -C \"$scratch/<baseline>\".",
+      "Create \"$scratch/<baseline>/agents-plugin-tool/cmd/tenant-history-producer\" and copy \"$fixture/writer.go\" there as writer.go.",
+      "Run each build_command with its build_environment under exec.locked. The pinned go.mod and go.sum remain unchanged.",
+      "Run each run_command separately; stdout is the generated per-fixture provenance and expectations.",
+      "Remove only the private scratch directory and its extracted sources, binaries, and producer output."
+    ],
+    "source_scope": "Only pinned module go.mod, go.sum, internal/ (including versioned embeds) and deploy/ (same-module wsremote dependency) are extracted with git archive.",
+    "independent_builds": true,
+    "byte_identical_regeneration_verified": true
+  },
+  "reader_contract": {
+    "runtime_dependencies": [],
+    "extraction": "Extract each archive independently into a fresh test temporary dashboard root. Members are regular files with slash-separated relative paths; reject absolute paths, traversal, links and duplicates.",
+    "metadata": "wsmeta.Open(root, Options{CheckpointIdle:-1}); defer Close. Record(ctx, case.reply_id) must exist; decode AgentRecord.JSON as wsagent.Record and also as map[string]json.RawMessage. Authoritative records are only in metadata.sqlite, not sessions/*/agent.json. AgentRecord.SessionGen must be fixture-session-generation; session_gen is wrapper metadata, not a member of the record JSON.",
+    "record_fields": {
+      "schema_version": 1,
+      "root": "/fixture/project",
+      "cwd": "/fixture/project",
+      "profile": "fixture",
+      "holder_id": "case.holder_id",
+      "holder_seq": "case.holder_seq",
+      "backend_session_id": "case.backend_session_id",
+      "backend": "case.backend",
+      "lead": "case.lead",
+      "turn_open": "case.stopped_at == empty string",
+      "ws_session_key": "case.credential_marker",
+      "capability_secret": "case.credential_marker",
+      "mcp_token_secret": "case.credential_marker",
+      "mcp_holder_id": "case.holder_id",
+      "fixture_future_member": "case.unknown_member; compare JSON values",
+      "closed_at": "absent for every conversation; a process exit does not close a conversation"
+    },
+    "snapshots": "wslive.ReadSnapshot(root/case.snapshot_path): replyId=case.reply_id, adapter=case.backend, holderId=case.holder_id and non-nil holderSeq equal case.holder_seq; updatedAt=1796126400000. unresolved lead.phase=thinking, caption=unresolved: no durable exit; other lead.phase=idle, caption=case.reply_text.",
+    "snapshot_production_boundary": "No public snapshot file writer exists. The producer serializes the pinned production State.Snapshot(...).ForDisk() projection, adds explicit historical HolderID/HolderSeq coverage and writes the JSON file. It does not invoke a current-schema encoder or claim execution of the runner snapshot flush.",
+    "transcripts": "wslive.ReadRing(root/sessions/case.reply_id/ring) yields exactly two entries: user/case.user_text then reply/case.reply_text, with case.ring_names in that order. Segmented cases use the historical PinRing+SeedRing writers and release the pin; PTY uses historical unpinned SeedRing entry files. Holder sequence coverage is distinct from ring file-name order.",
+    "durable_exits": "wsdashboard.ReadRegistration(root, case.reply_id) must preserve host_exit_code=case.exit_code and host_exit_signal=case.exit_signal (JSON null expectations mean absent/nil), host_exit_reason=case.exit_reason and host_stopped_at=case.stopped_at. host_stopped is true iff stopped_at is nonempty. hosted=case.lead, agent=!case.lead. Lead rows provide durable lead exit evidence.",
+    "no_exit_control": "The unresolved case has no durable exit code, signal, reason or stopped_at, turn_open=true, no closed_at, and a thinking snapshot. Neither old timestamps nor retained reply text justify inferred completion, Ack or a new association.",
+    "identity": "gc-/gp-/gs- IDs are the historical holderhub external mapping of case.raw_child_id. Shards use deterministic 32-hex instance IDs and decimal allocations. No discovery or new tenant association is manufactured. Reply IDs are derived by the pinned wslive.NewState(nonsecret fixture key).ReplyID(), matching the historical snapshot identity.",
+    "preservation": "On fresh copies compare transcript/snapshot/registration bytes against members[].sha256 before and after opening/reading twice; compare record JSON and unknown/credential markers semantically across both opens. SQLite WAL/checkpoint/header bookkeeping may change database bytes; compare logical records, not a post-open database file hash. Ring names and count must stay unchanged, proving no duplicate retained-history entries.",
+    "assertion_boundary": "Frozen serialized historical data only. Consumer forward-readability, replay delivery, history migration, floor/refusal/cutover recovery and live holder RAM-ring preservation require separate tests; these fixtures do not establish them.",
+    "suggested_test_selectors": [
+      "go test -count=1 -short ./cmd/ws-mcp -run '^TestTenantHistoryFrozenFixtures$'",
+      "go test -count=1 -short ./cmd/ws-mcp -run '^TestTenantHistoryFrozenFixtures/(release|development)/unresolved$'"
+    ],
+    "selectors_status": "Implemented and passed TestTenantHistoryFrozenFixtures: 6 release and 8 development cases, each also passed independently, plus both suggested selectors; 0 warnings and 0 skips. Current production metadata, transcript, snapshot, registration and conversation-index history readers exercised across two opens without activating holders or routing."
+  },
+  "fixtures": [
+    {
+      "baseline": "release",
+      "source_commit": "d5135abab00c747c5afaf47ad0e8e805f72bb402",
+      "producer_binary_sha256": "cb15ac4cb62c1899c9f42d7752030b31346eb1626407e9eb83be0cd5a8a4a6ee",
+      "go_version": "go1.23.12",
+      "compiler": "gc",
+      "goos": "darwin",
+      "goarch": "arm64",
+      "archive_sha256": "dc18cf8ef443692fa1df2813b4c428410501a7dc94bf9d76215acf517ec61ee9",
+      "cases": [
+        {
+          "name": "corelead",
+          "reply_id": "sendmagazineprecutboneless",
+          "backend": "pi",
+          "backend_session_id": "05511000-0000-4000-8000-000000000001",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:1",
+          "holder_seq": 11,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 0,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "release/corelead: user payload α",
+          "reply_text": "release/corelead: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000010.json",
+            "20261201T120001.000000000Z-00000011.json"
+          ],
+          "snapshot_path": "sessions/sendmagazineprecutboneless/snapshot.json",
+          "registration_path": "sessions/sendmagazineprecutboneless/registration.json",
+          "credential_marker": "fixture-nonsecret-release-corelead",
+          "unknown_member": {
+            "marker": "retain-release-corelead",
+            "ordinal": 1
+          }
+        },
+        {
+          "name": "coreworker",
+          "reply_id": "cricketscaleconsultardently",
+          "backend": "claude",
+          "backend_session_id": "05511000-0000-4000-8000-000000000002",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-2",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:2",
+          "holder_seq": 21,
+          "lead": false,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 7,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "release/coreworker: user payload α",
+          "reply_text": "release/coreworker: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000020.json",
+            "20261201T120001.000000000Z-00000021.json"
+          ],
+          "snapshot_path": "sessions/cricketscaleconsultardently/snapshot.json",
+          "registration_path": "sessions/cricketscaleconsultardently/registration.json",
+          "credential_marker": "fixture-nonsecret-release-coreworker",
+          "unknown_member": {
+            "marker": "retain-release-coreworker",
+            "ordinal": 2
+          }
+        },
+        {
+          "name": "ptyterminal",
+          "reply_id": "wrongdoerlanguagearmfulrepose",
+          "backend": "terminal",
+          "backend_session_id": "05511000-0000-4000-8000-000000000003",
+          "holder_id": "gp-102030405060708090a0b0c0d0e0f002-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f002:1",
+          "holder_seq": 31,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "legacy-entry",
+          "exit_code": null,
+          "exit_signal": 15,
+          "exit_reason": "signal",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "release/ptyterminal: user payload α",
+          "reply_text": "release/ptyterminal: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000030.json",
+            "20261201T120001.000000000Z-00000031.json"
+          ],
+          "snapshot_path": "sessions/wrongdoerlanguagearmfulrepose/snapshot.json",
+          "registration_path": "sessions/wrongdoerlanguagearmfulrepose/registration.json",
+          "credential_marker": "fixture-nonsecret-release-ptyterminal",
+          "unknown_member": {
+            "marker": "retain-release-ptyterminal",
+            "ordinal": 3
+          }
+        },
+        {
+          "name": "agydisabled",
+          "reply_id": "deviationunethicaltrimesterfavorable",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000004",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-3",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:3",
+          "holder_seq": 41,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 0,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "release/agydisabled: user payload α",
+          "reply_text": "release/agydisabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000040.json",
+            "20261201T120001.000000000Z-00000041.json"
+          ],
+          "snapshot_path": "sessions/deviationunethicaltrimesterfavorable/snapshot.json",
+          "registration_path": "sessions/deviationunethicaltrimesterfavorable/registration.json",
+          "credential_marker": "fixture-nonsecret-release-agydisabled",
+          "unknown_member": {
+            "marker": "retain-release-agydisabled",
+            "ordinal": 4
+          }
+        },
+        {
+          "name": "agyenabled",
+          "reply_id": "elknegotiatemotivatethespian",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000005",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f003-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f003:1",
+          "holder_seq": 51,
+          "lead": true,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": 9,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "release/agyenabled: user payload α",
+          "reply_text": "release/agyenabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000050.json",
+            "20261201T120001.000000000Z-00000051.json"
+          ],
+          "snapshot_path": "sessions/elknegotiatemotivatethespian/snapshot.json",
+          "registration_path": "sessions/elknegotiatemotivatethespian/registration.json",
+          "credential_marker": "fixture-nonsecret-release-agyenabled",
+          "unknown_member": {
+            "marker": "retain-release-agyenabled",
+            "ordinal": 5
+          }
+        },
+        {
+          "name": "unresolved",
+          "reply_id": "emotefondnesstanneryheat",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000006",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f003-2",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f003:2",
+          "holder_seq": 61,
+          "lead": false,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": null,
+          "exit_signal": null,
+          "exit_reason": "",
+          "stopped_at": "",
+          "user_text": "release/unresolved: user payload α",
+          "reply_text": "release/unresolved: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000060.json",
+            "20261201T120001.000000000Z-00000061.json"
+          ],
+          "snapshot_path": "sessions/emotefondnesstanneryheat/snapshot.json",
+          "registration_path": "sessions/emotefondnesstanneryheat/registration.json",
+          "credential_marker": "fixture-nonsecret-release-unresolved",
+          "unknown_member": {
+            "marker": "retain-release-unresolved",
+            "ordinal": 6
+          }
+        }
+      ],
+      "members": [
+        {
+          "path": "metadata.sqlite",
+          "bytes": 602112,
+          "sha256": "f23b8094fb75ad2cb86d505c0117d7d22a93b3961ac41a283afccb4288f2da9f"
+        },
+        {
+          "path": "sessions/cricketscaleconsultardently/registration.json",
+          "bytes": 351,
+          "sha256": "12d88f659cc7412c24eeade345e624ea7037d9f3a4c75a38355ee641223b1d2b"
+        },
+        {
+          "path": "sessions/cricketscaleconsultardently/ring/seg-0000000000000001.jsonl",
+          "bytes": 245,
+          "sha256": "e6fb38289e6b5e4d4716fb241b37f3343d3847aff0d5694f66c91f0fb14fd2dc"
+        },
+        {
+          "path": "sessions/cricketscaleconsultardently/snapshot.json",
+          "bytes": 265,
+          "sha256": "0ab48444e86abf8b0672fdb8e869d1ef095543bf85fbfab676011409534eaea2"
+        },
+        {
+          "path": "sessions/deviationunethicaltrimesterfavorable/registration.json",
+          "bytes": 358,
+          "sha256": "cec616f9a63fed7f86f77d62b57b3f4bfe352b2c905c60220cd3a137e7ee1375"
+        },
+        {
+          "path": "sessions/deviationunethicaltrimesterfavorable/ring/seg-0000000000000001.jsonl",
+          "bytes": 247,
+          "sha256": "1d461b24b8b1106be3b218644ed1af73fe1887814f2928b44175c8ad700d6330"
+        },
+        {
+          "path": "sessions/deviationunethicaltrimesterfavorable/snapshot.json",
+          "bytes": 272,
+          "sha256": "ad06c938f3b0039280f0c93d79243322b16bcd3d670dd11214ab4a671f6744cb"
+        },
+        {
+          "path": "sessions/elknegotiatemotivatethespian/registration.json",
+          "bytes": 350,
+          "sha256": "43f5c000e3e9fa3b670fc45ab654b92e5799a4ac54370a1b80f0995de9bdfb97"
+        },
+        {
+          "path": "sessions/elknegotiatemotivatethespian/ring/seg-0000000000000001.jsonl",
+          "bytes": 245,
+          "sha256": "7cc81b7965f1de6e7e72df36c51de799bfaec0456f1868e66c217135334f2c95"
+        },
+        {
+          "path": "sessions/elknegotiatemotivatethespian/snapshot.json",
+          "bytes": 263,
+          "sha256": "a8842204d51a77d7ac7983fce405b12514735653961af8ecea025275ee6298e7"
+        },
+        {
+          "path": "sessions/emotefondnesstanneryheat/registration.json",
+          "bytes": 223,
+          "sha256": "22b762e2a975e8d4d6ec9dab32ca3b682dabb32c0212f2ae51b0a6269f06f7dc"
+        },
+        {
+          "path": "sessions/emotefondnesstanneryheat/ring/seg-0000000000000001.jsonl",
+          "bytes": 245,
+          "sha256": "07d091433659362e459f4e41d022bf1c576e399e6dc6f534e1106ce1ae6579d4"
+        },
+        {
+          "path": "sessions/emotefondnesstanneryheat/snapshot.json",
+          "bytes": 253,
+          "sha256": "173428e35772f9d34bd1d1542a6a879f63750d304ae906cc79b08c29658ae54d"
+        },
+        {
+          "path": "sessions/sendmagazineprecutboneless/registration.json",
+          "bytes": 347,
+          "sha256": "879101bf67f0198c254c6597b6e521ea713d41ea96996275e4beca2f2ac8c4ae"
+        },
+        {
+          "path": "sessions/sendmagazineprecutboneless/ring/seg-0000000000000001.jsonl",
+          "bytes": 241,
+          "sha256": "1770512aeadd7f5c23be514980a69ea8159ed5baa54a8d8138ad86596b42aa5e"
+        },
+        {
+          "path": "sessions/sendmagazineprecutboneless/snapshot.json",
+          "bytes": 258,
+          "sha256": "8adee91e23c88d30bf0540119d17877a0d8990434d53eff0c881fa06bd995eb0"
+        },
+        {
+          "path": "sessions/wrongdoerlanguagearmfulrepose/registration.json",
+          "bytes": 361,
+          "sha256": "b8b73cc6987e8c365bb24ba1759965ae1f89756f07a76802aaf23a6110177414"
+        },
+        {
+          "path": "sessions/wrongdoerlanguagearmfulrepose/ring/20261201T120000.000000000Z-00000030.json",
+          "bytes": 61,
+          "sha256": "6bbcb9c174bb28126c11915a691fae29e7c2cabe53d2b9b09f1486c4ff832434"
+        },
+        {
+          "path": "sessions/wrongdoerlanguagearmfulrepose/ring/20261201T120001.000000000Z-00000031.json",
+          "bytes": 64,
+          "sha256": "5a043a74d82a702107eefb85f5367862f0269d3bb55f28d08b6315aabc546608"
+        },
+        {
+          "path": "sessions/wrongdoerlanguagearmfulrepose/snapshot.json",
+          "bytes": 270,
+          "sha256": "83e2f219f9f137d1fc779d3b447fa00d84990eef2ab96fddb448d75a2a14fa7e"
+        }
+      ],
+      "archive": "release_05511.tar.gz",
+      "source_label": "v0.55.11",
+      "archive_bytes": 14834,
+      "source_archives": [
+        {
+          "command": "git archive d5135abab00c747c5afaf47ad0e8e805f72bb402 agents-plugin-tool/go.mod agents-plugin-tool/go.sum agents-plugin-tool/internal",
+          "sha256": "c8e982053780ae050cab493f98f2625218e8b278c02a74a748b7aa6324a979a3"
+        },
+        {
+          "command": "git archive d5135abab00c747c5afaf47ad0e8e805f72bb402 agents-plugin-tool/deploy",
+          "sha256": "2f21934345f5833e7847b5a0c505a86f3079c3dd7572681c3407f0a31a4474fc"
+        }
+      ],
+      "build_environment": {
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off",
+        "CGO_ENABLED": "0",
+        "go_executable_version": "go1.23.12",
+        "os_kernel": "25.6.0",
+        "os_name": "Darwin"
+      },
+      "build_command": "go -C \"$scratch/release/agents-plugin-tool\" build -trimpath -buildvcs=false -o ../producer ./cmd/tenant-history-producer",
+      "run_command": "env -i PATH=\"$PATH\" HOME=\"$scratch/release\" TMPDIR=\"$scratch/release\" \"$scratch/release/producer\" -baseline release -out \"$fixture/release_05511.tar.gz\"",
+      "producer_copy_path": "cmd/tenant-history-producer/writer.go",
+      "source_evidence": [
+        {
+          "path": "internal/wsmeta/store.go",
+          "line": 111,
+          "text": "func Open(dir string, opts Options) (*Store, error) {"
+        },
+        {
+          "path": "internal/wsmeta/store.go",
+          "line": 1026,
+          "text": "func (s *Store) Close() error {"
+        },
+        {
+          "path": "internal/wsmeta/records.go",
+          "line": 75,
+          "text": "func (s *Store) PutRecord(ctx context.Context, replyID, sessionGen string, record []byte) error {"
+        },
+        {
+          "path": "internal/wsmeta/records.go",
+          "line": 270,
+          "text": "func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, error) {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 32,
+          "text": "type Record struct {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 169,
+          "text": "HolderID string `json:\"holder_id,omitempty\"`"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 174,
+          "text": "HolderSeq uint64 `json:\"holder_seq,omitempty\"`"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 357,
+          "text": "func (rec *Record) UnmarshalJSON(data []byte) error {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 406,
+          "text": "func (rec Record) MarshalJSON() ([]byte, error) {"
+        },
+        {
+          "path": "internal/wslive/ring_seed.go",
+          "line": 30,
+          "text": "func SeedRing(dir string, records []RingRecord) (int, error) {"
+        },
+        {
+          "path": "internal/wslive/ring_store.go",
+          "line": 202,
+          "text": "func PinRing(dir string) func() error {"
+        },
+        {
+          "path": "internal/wslive/state_projection.go",
+          "line": 560,
+          "text": "func (st *State) Snapshot(now int64) Snapshot {"
+        },
+        {
+          "path": "internal/wslive/snapshot_disk.go",
+          "line": 8,
+          "text": "func (s Snapshot) ForDisk() Snapshot {"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 204,
+          "text": "HolderID  string  `json:\"holderId,omitempty\"`"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 205,
+          "text": "HolderSeq *uint64 `json:\"holderSeq,omitempty\"`"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 568,
+          "text": "func ReadSnapshot(path string) (Snapshot, error) {"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 130,
+          "text": "HostExitCode   *int   `json:\"host_exit_code,omitempty\"`"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 133,
+          "text": "HostStoppedAt  string `json:\"host_stopped_at,omitempty\"`"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 493,
+          "text": "func WriteRegistration(dir string, reg Registration) error {"
+        },
+        {
+          "path": "internal/holderhub/hub.go",
+          "line": 213,
+          "text": "func mapped(raw string) string { return \"gc-\" + strings.ReplaceAll(raw, \":\", \"-\") }"
+        },
+        {
+          "path": "internal/holderhub/hub.go",
+          "line": 218,
+          "text": "func mappedKind(kind, raw string) string {"
+        },
+        {
+          "path": "internal/holderhub/shards.go",
+          "line": 76,
+          "text": "func (h *Hub) newShardInstanceIDLocked() (string, error) {"
+        }
+      ],
+      "binary_build_info": [
+        "path\tgithub.com/kang-sw/devenv/cmd/tenant-history-producer",
+        "mod\tgithub.com/kang-sw/devenv\t(devel)",
+        "dep\tgithub.com/alecthomas/chroma/v2\tv2.24.1\th1:m5ffpfZbIb++k8AqFEKy9uVgY12xIQtBsQlc6DfZJQM=",
+        "dep\tgithub.com/dlclark/regexp2\tv1.12.0\th1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=",
+        "dep\tgithub.com/dustin/go-humanize\tv1.0.1\th1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=",
+        "dep\tgithub.com/gofrs/flock\tv0.12.1\th1:MTLVXXHf8ekldpJk3AKicLij9MdwOWkZ+a/jHHZby9E=",
+        "dep\tgithub.com/golang-jwt/jwt/v5\tv5.3.1\th1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=",
+        "dep\tgithub.com/google/uuid\tv1.6.0\th1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=",
+        "dep\tgithub.com/klauspost/compress\tv1.18.4\th1:RPhnKRAQ4Fh8zU2FY/6ZFDwTVTxgJ/EMydqSTzE9a2c=",
+        "dep\tgithub.com/mattn/go-isatty\tv0.0.20\th1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=",
+        "dep\tgithub.com/ncruces/go-strftime\tv0.1.9\th1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdhx/f4=",
+        "dep\tgithub.com/remyoudompheng/bigfft\tv0.0.0-20230129092748-24d4a6f8daec\th1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=",
+        "dep\tgithub.com/yuin/goldmark\tv1.8.7\th1:XT/tNqCIbabh0ln675w4x3dv04kQBKi8NwYqi9IJaxI=",
+        "dep\tgolang.org/x/crypto\tv0.35.0\th1:b15kiHdrGCHrP6LvwaQ3c03kgNhhiMgvlhxHQhmg2Xs=",
+        "dep\tgolang.org/x/net\tv0.35.0\th1:T5GQRQb2y08kTAByq9L4/bz8cipCdA8FbRTXewonqY8=",
+        "dep\tgolang.org/x/sys\tv0.30.0\th1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=",
+        "dep\tgolang.org/x/text\tv0.22.0\th1:bofq7m3/HAFvbF51jz3Q9wLg3jkvSPuiZu/pD1XwgtM=",
+        "dep\tmodernc.org/libc\tv1.52.1\th1:uau0VoiT5hnR+SpoWekCKbLqm7v6dhRL3hI+NQhgN3M=",
+        "dep\tmodernc.org/mathutil\tv1.6.0\th1:fRe9+AmYlaej+64JsEEhoWuAYBkOtQiMEU7n/XgfYi4=",
+        "dep\tmodernc.org/memory\tv1.8.0\th1:IqGTL6eFMaDZZhEWwcREgeMXYwmW83LYW8cROZYkg+E=",
+        "dep\tmodernc.org/sqlite\tv1.30.2\th1:IPVVkhLu5mMVnS1dQgh3h0SAACRWcVk7aoLP9Us3UCk=",
+        "build\t-buildmode=exe",
+        "build\t-compiler=gc",
+        "build\t-trimpath=true",
+        "build\tCGO_ENABLED=0",
+        "build\tGOARCH=arm64",
+        "build\tGOOS=darwin",
+        "build\tGOARM64=v8.0"
+      ]
+    },
+    {
+      "baseline": "development",
+      "source_commit": "48e01392ad8160a6be1d502cbc17e05dd9a1a68a",
+      "producer_binary_sha256": "d35f33cf4ce92074febfe3a8cd54d0bc30907ed9b653a0e7f6910bbb59b37a75",
+      "go_version": "go1.23.12",
+      "compiler": "gc",
+      "goos": "darwin",
+      "goarch": "arm64",
+      "archive_sha256": "a6e758b45892e797b024a534afeaf9dc551c9cd0bd298232e47fb784a7ab5a84",
+      "cases": [
+        {
+          "name": "corelead",
+          "reply_id": "riverboatcavalryqualifiedcrabmeat",
+          "backend": "pi",
+          "backend_session_id": "05511000-0000-4000-8000-000000000001",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:1",
+          "holder_seq": 11,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 0,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/corelead: user payload α",
+          "reply_text": "development/corelead: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000010.json",
+            "20261201T120001.000000000Z-00000011.json"
+          ],
+          "snapshot_path": "sessions/riverboatcavalryqualifiedcrabmeat/snapshot.json",
+          "registration_path": "sessions/riverboatcavalryqualifiedcrabmeat/registration.json",
+          "credential_marker": "fixture-nonsecret-development-corelead",
+          "unknown_member": {
+            "marker": "retain-development-corelead",
+            "ordinal": 1
+          }
+        },
+        {
+          "name": "coreworker",
+          "reply_id": "contendhazilygainingcrayon",
+          "backend": "claude",
+          "backend_session_id": "05511000-0000-4000-8000-000000000002",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-2",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:2",
+          "holder_seq": 21,
+          "lead": false,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 7,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/coreworker: user payload α",
+          "reply_text": "development/coreworker: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000020.json",
+            "20261201T120001.000000000Z-00000021.json"
+          ],
+          "snapshot_path": "sessions/contendhazilygainingcrayon/snapshot.json",
+          "registration_path": "sessions/contendhazilygainingcrayon/registration.json",
+          "credential_marker": "fixture-nonsecret-development-coreworker",
+          "unknown_member": {
+            "marker": "retain-development-coreworker",
+            "ordinal": 2
+          }
+        },
+        {
+          "name": "ptyterminal",
+          "reply_id": "crinklecoronercommencepassport",
+          "backend": "terminal",
+          "backend_session_id": "05511000-0000-4000-8000-000000000003",
+          "holder_id": "gp-102030405060708090a0b0c0d0e0f002-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f002:1",
+          "holder_seq": 31,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "legacy-entry",
+          "exit_code": null,
+          "exit_signal": 15,
+          "exit_reason": "signal",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/ptyterminal: user payload α",
+          "reply_text": "development/ptyterminal: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000030.json",
+            "20261201T120001.000000000Z-00000031.json"
+          ],
+          "snapshot_path": "sessions/crinklecoronercommencepassport/snapshot.json",
+          "registration_path": "sessions/crinklecoronercommencepassport/registration.json",
+          "credential_marker": "fixture-nonsecret-development-ptyterminal",
+          "unknown_member": {
+            "marker": "retain-development-ptyterminal",
+            "ordinal": 3
+          }
+        },
+        {
+          "name": "agydisabled",
+          "reply_id": "visiblelumpinessplayoffcrested",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000004",
+          "holder_id": "gc-102030405060708090a0b0c0d0e0f001-3",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f001:3",
+          "holder_seq": 41,
+          "lead": true,
+          "simulated_multiplexer_enabled": false,
+          "ring_format": "segmented",
+          "exit_code": 0,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/agydisabled: user payload α",
+          "reply_text": "development/agydisabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000040.json",
+            "20261201T120001.000000000Z-00000041.json"
+          ],
+          "snapshot_path": "sessions/visiblelumpinessplayoffcrested/snapshot.json",
+          "registration_path": "sessions/visiblelumpinessplayoffcrested/registration.json",
+          "credential_marker": "fixture-nonsecret-development-agydisabled",
+          "unknown_member": {
+            "marker": "retain-development-agydisabled",
+            "ordinal": 4
+          }
+        },
+        {
+          "name": "agyenabled",
+          "reply_id": "reaffirmdolphinovertlyultra",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000005",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f003-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f003:1",
+          "holder_seq": 51,
+          "lead": true,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": 9,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/agyenabled: user payload α",
+          "reply_text": "development/agyenabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000050.json",
+            "20261201T120001.000000000Z-00000051.json"
+          ],
+          "snapshot_path": "sessions/reaffirmdolphinovertlyultra/snapshot.json",
+          "registration_path": "sessions/reaffirmdolphinovertlyultra/registration.json",
+          "credential_marker": "fixture-nonsecret-development-agyenabled",
+          "unknown_member": {
+            "marker": "retain-development-agyenabled",
+            "ordinal": 5
+          }
+        },
+        {
+          "name": "unresolved",
+          "reply_id": "superjetcarnivorehypnoticaspirin",
+          "backend": "agy",
+          "backend_session_id": "05511000-0000-4000-8000-000000000006",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f003-2",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f003:2",
+          "holder_seq": 61,
+          "lead": false,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": null,
+          "exit_signal": null,
+          "exit_reason": "",
+          "stopped_at": "",
+          "user_text": "development/unresolved: user payload α",
+          "reply_text": "development/unresolved: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000060.json",
+            "20261201T120001.000000000Z-00000061.json"
+          ],
+          "snapshot_path": "sessions/superjetcarnivorehypnoticaspirin/snapshot.json",
+          "registration_path": "sessions/superjetcarnivorehypnoticaspirin/registration.json",
+          "credential_marker": "fixture-nonsecret-development-unresolved",
+          "unknown_member": {
+            "marker": "retain-development-unresolved",
+            "ordinal": 6
+          }
+        },
+        {
+          "name": "codexenabled",
+          "reply_id": "shrankhalveseducationliberty",
+          "backend": "codex",
+          "backend_session_id": "05511000-0000-4000-8000-000000000007",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f004-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f004:1",
+          "holder_seq": 71,
+          "lead": true,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": 3,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/codexenabled: user payload α",
+          "reply_text": "development/codexenabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000070.json",
+            "20261201T120001.000000000Z-00000071.json"
+          ],
+          "snapshot_path": "sessions/shrankhalveseducationliberty/snapshot.json",
+          "registration_path": "sessions/shrankhalveseducationliberty/registration.json",
+          "credential_marker": "fixture-nonsecret-development-codexenabled",
+          "unknown_member": {
+            "marker": "retain-development-codexenabled",
+            "ordinal": 7
+          }
+        },
+        {
+          "name": "framedenabled",
+          "reply_id": "decoratorkleenexequivocalgiant",
+          "backend": "pi",
+          "backend_session_id": "05511000-0000-4000-8000-000000000008",
+          "holder_id": "gs-102030405060708090a0b0c0d0e0f005-1",
+          "raw_child_id": "102030405060708090a0b0c0d0e0f005:1",
+          "holder_seq": 81,
+          "lead": true,
+          "simulated_multiplexer_enabled": true,
+          "ring_format": "segmented",
+          "exit_code": 0,
+          "exit_signal": null,
+          "exit_reason": "exit",
+          "stopped_at": "2026-12-01T12:01:00Z",
+          "user_text": "development/framedenabled: user payload α",
+          "reply_text": "development/framedenabled: retained reply β",
+          "ring_names": [
+            "20261201T120000.000000000Z-00000080.json",
+            "20261201T120001.000000000Z-00000081.json"
+          ],
+          "snapshot_path": "sessions/decoratorkleenexequivocalgiant/snapshot.json",
+          "registration_path": "sessions/decoratorkleenexequivocalgiant/registration.json",
+          "credential_marker": "fixture-nonsecret-development-framedenabled",
+          "unknown_member": {
+            "marker": "retain-development-framedenabled",
+            "ordinal": 8
+          }
+        }
+      ],
+      "members": [
+        {
+          "path": "metadata.sqlite",
+          "bytes": 602112,
+          "sha256": "d3cbaa74d46c91cef63712cd2d806187d14cba1a20c15b95c2d0bb104956c730"
+        },
+        {
+          "path": "sessions/contendhazilygainingcrayon/registration.json",
+          "bytes": 350,
+          "sha256": "8d9a25f0493c1be8bdf8e597d823849ad1ea9ffa105887ec54ef69fba3062128"
+        },
+        {
+          "path": "sessions/contendhazilygainingcrayon/ring/seg-0000000000000001.jsonl",
+          "bytes": 253,
+          "sha256": "703ece3ab81fe3c48be7b05ca9ecca28a458766a649b8fd2eb2b29b8da347e2e"
+        },
+        {
+          "path": "sessions/contendhazilygainingcrayon/snapshot.json",
+          "bytes": 268,
+          "sha256": "e2c9f0479ba14c1cbab30ee1235aa06b3dca4d0c972a300d428c9090f5371bd3"
+        },
+        {
+          "path": "sessions/crinklecoronercommencepassport/registration.json",
+          "bytes": 362,
+          "sha256": "0bd817b747bfbdb3b99b298ad30117b2e6073f4bb16d117fcbb881844423a514"
+        },
+        {
+          "path": "sessions/crinklecoronercommencepassport/ring/20261201T120000.000000000Z-00000030.json",
+          "bytes": 65,
+          "sha256": "79af4defb1fc49e44ee656ca37891420da34bfce123e4a8049e7eb86126529df"
+        },
+        {
+          "path": "sessions/crinklecoronercommencepassport/ring/20261201T120001.000000000Z-00000031.json",
+          "bytes": 68,
+          "sha256": "0a64d70ec5ec2cc6cd512c4dfb50684f974d20a56455f18341a33f5889832686"
+        },
+        {
+          "path": "sessions/crinklecoronercommencepassport/snapshot.json",
+          "bytes": 275,
+          "sha256": "42ff7c551ec53ef223735ed2972470d6aaf942581b22656065d856ee6f9afc71"
+        },
+        {
+          "path": "sessions/decoratorkleenexequivocalgiant/registration.json",
+          "bytes": 351,
+          "sha256": "3d9bd028187925b921c56b13aaacb1826936d6eda928b069d1a7ad07659a8649"
+        },
+        {
+          "path": "sessions/decoratorkleenexequivocalgiant/ring/seg-0000000000000001.jsonl",
+          "bytes": 259,
+          "sha256": "0c108a27bebf22f3f195399cf5317aff1b01a670c5e20ba78eda4dd21fd58dc4"
+        },
+        {
+          "path": "sessions/decoratorkleenexequivocalgiant/snapshot.json",
+          "bytes": 271,
+          "sha256": "508af8098c2cbf3388d65168e38ba7d5b1b35b37379d6075fbb8d08b2dc58e80"
+        },
+        {
+          "path": "sessions/reaffirmdolphinovertlyultra/registration.json",
+          "bytes": 349,
+          "sha256": "42ac65555891429b826802c165d5c9a4bc308f41b2af836bf70f2b7bb6e33f36"
+        },
+        {
+          "path": "sessions/reaffirmdolphinovertlyultra/ring/seg-0000000000000001.jsonl",
+          "bytes": 253,
+          "sha256": "2b6a6fdeb817157551ed32408f9f7ff15d2f18576a8f6f7688aff01c04e8030c"
+        },
+        {
+          "path": "sessions/reaffirmdolphinovertlyultra/snapshot.json",
+          "bytes": 266,
+          "sha256": "a635f467ddb93ca2d6e998229b58aba96544d794baf13e941621640ec7a87814"
+        },
+        {
+          "path": "sessions/riverboatcavalryqualifiedcrabmeat/registration.json",
+          "bytes": 354,
+          "sha256": "24dd4d743ec05a0e5728ce3a8577530df9ddffc1ea2d0c1b8e48b20fc8c4d6f6"
+        },
+        {
+          "path": "sessions/riverboatcavalryqualifiedcrabmeat/ring/seg-0000000000000001.jsonl",
+          "bytes": 249,
+          "sha256": "ced973889d6c3b040b63dc3af53bc78c6d44132f2ed593e6f25fb5a138ae9b27"
+        },
+        {
+          "path": "sessions/riverboatcavalryqualifiedcrabmeat/snapshot.json",
+          "bytes": 269,
+          "sha256": "08b477784c5df2f33301fe7f042bfbe7ccfb789302d06d7b01ab869c662031d5"
+        },
+        {
+          "path": "sessions/shrankhalveseducationliberty/registration.json",
+          "bytes": 352,
+          "sha256": "3c7e0c4961172e48a558987830c052bcd035842912f8ec5fc68b2311f4f3b090"
+        },
+        {
+          "path": "sessions/shrankhalveseducationliberty/ring/seg-0000000000000001.jsonl",
+          "bytes": 257,
+          "sha256": "6c9cfc7331457857902a25f8460693d67a74e3370650e88a886f32ad9644fa8c"
+        },
+        {
+          "path": "sessions/shrankhalveseducationliberty/snapshot.json",
+          "bytes": 271,
+          "sha256": "6ba9d95bd81b7c5113cd196fc5a215f1a49ed3bf1291902db4945f72d9c7d189"
+        },
+        {
+          "path": "sessions/superjetcarnivorehypnoticaspirin/registration.json",
+          "bytes": 231,
+          "sha256": "921a83e121e7104443381cfbc07f215a10bb69b07420277d7e03619971a718b4"
+        },
+        {
+          "path": "sessions/superjetcarnivorehypnoticaspirin/ring/seg-0000000000000001.jsonl",
+          "bytes": 253,
+          "sha256": "6156bef5d2589407c47f853073347d18a1dd7c9592d34f748c256322fb58a6dc"
+        },
+        {
+          "path": "sessions/superjetcarnivorehypnoticaspirin/snapshot.json",
+          "bytes": 261,
+          "sha256": "9cfe99695fece5395d9d4ecad835a774485439e0fb77a2e1044e68c8fb240b94"
+        },
+        {
+          "path": "sessions/visiblelumpinessplayoffcrested/registration.json",
+          "bytes": 352,
+          "sha256": "c5c7c2bd59b6226bc9d81589dc4ae6dd56a7b5af6a8fd28883f54d7142b9ac04"
+        },
+        {
+          "path": "sessions/visiblelumpinessplayoffcrested/ring/seg-0000000000000001.jsonl",
+          "bytes": 255,
+          "sha256": "df47054f832a4afb2f638bf666e57570eff5a2eec84b328c5fa9c7095f8c4940"
+        },
+        {
+          "path": "sessions/visiblelumpinessplayoffcrested/snapshot.json",
+          "bytes": 270,
+          "sha256": "881045914534a9815195fff6b78c1bd700e55a74090d57de891804444e9373f7"
+        }
+      ],
+      "archive": "development_48e01392.tar.gz",
+      "source_label": "post-tag development baseline",
+      "archive_bytes": 15338,
+      "source_archives": [
+        {
+          "command": "git archive 48e01392ad8160a6be1d502cbc17e05dd9a1a68a agents-plugin-tool/go.mod agents-plugin-tool/go.sum agents-plugin-tool/internal",
+          "sha256": "2a655c267799a68f2769f3e56d5f59ddac9f40cac0afed59136dab080ab92bd0"
+        },
+        {
+          "command": "git archive 48e01392ad8160a6be1d502cbc17e05dd9a1a68a agents-plugin-tool/deploy",
+          "sha256": "29d83e49f1f1f77b844ed33d006b637e11e55a8b435a4e44410340371a10d49c"
+        }
+      ],
+      "build_environment": {
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off",
+        "CGO_ENABLED": "0",
+        "go_executable_version": "go1.23.12",
+        "os_kernel": "25.6.0",
+        "os_name": "Darwin"
+      },
+      "build_command": "go -C \"$scratch/development/agents-plugin-tool\" build -trimpath -buildvcs=false -o ../producer ./cmd/tenant-history-producer",
+      "run_command": "env -i PATH=\"$PATH\" HOME=\"$scratch/development\" TMPDIR=\"$scratch/development\" \"$scratch/development/producer\" -baseline development -out \"$fixture/development_48e01392.tar.gz\"",
+      "producer_copy_path": "cmd/tenant-history-producer/writer.go",
+      "source_evidence": [
+        {
+          "path": "internal/wsmeta/store.go",
+          "line": 111,
+          "text": "func Open(dir string, opts Options) (*Store, error) {"
+        },
+        {
+          "path": "internal/wsmeta/store.go",
+          "line": 1026,
+          "text": "func (s *Store) Close() error {"
+        },
+        {
+          "path": "internal/wsmeta/records.go",
+          "line": 75,
+          "text": "func (s *Store) PutRecord(ctx context.Context, replyID, sessionGen string, record []byte) error {"
+        },
+        {
+          "path": "internal/wsmeta/records.go",
+          "line": 270,
+          "text": "func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, error) {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 32,
+          "text": "type Record struct {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 187,
+          "text": "HolderID string `json:\"holder_id,omitempty\"`"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 192,
+          "text": "HolderSeq uint64 `json:\"holder_seq,omitempty\"`"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 380,
+          "text": "func (rec *Record) UnmarshalJSON(data []byte) error {"
+        },
+        {
+          "path": "internal/wsagent/record.go",
+          "line": 431,
+          "text": "func (rec Record) MarshalJSON() ([]byte, error) {"
+        },
+        {
+          "path": "internal/wslive/ring_seed.go",
+          "line": 30,
+          "text": "func SeedRing(dir string, records []RingRecord) (int, error) {"
+        },
+        {
+          "path": "internal/wslive/ring_store.go",
+          "line": 202,
+          "text": "func PinRing(dir string) func() error {"
+        },
+        {
+          "path": "internal/wslive/state_projection.go",
+          "line": 560,
+          "text": "func (st *State) Snapshot(now int64) Snapshot {"
+        },
+        {
+          "path": "internal/wslive/snapshot_disk.go",
+          "line": 8,
+          "text": "func (s Snapshot) ForDisk() Snapshot {"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 204,
+          "text": "HolderID  string  `json:\"holderId,omitempty\"`"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 205,
+          "text": "HolderSeq *uint64 `json:\"holderSeq,omitempty\"`"
+        },
+        {
+          "path": "internal/wslive/snapshot.go",
+          "line": 568,
+          "text": "func ReadSnapshot(path string) (Snapshot, error) {"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 131,
+          "text": "HostExitCode   *int   `json:\"host_exit_code,omitempty\"`"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 134,
+          "text": "HostStoppedAt  string `json:\"host_stopped_at,omitempty\"`"
+        },
+        {
+          "path": "internal/wsdashboard/registry.go",
+          "line": 499,
+          "text": "func WriteRegistration(dir string, reg Registration) error {"
+        },
+        {
+          "path": "internal/holderhub/hub.go",
+          "line": 220,
+          "text": "func mapped(raw string) string { return \"gc-\" + strings.ReplaceAll(raw, \":\", \"-\") }"
+        },
+        {
+          "path": "internal/holderhub/hub.go",
+          "line": 225,
+          "text": "func mappedKind(kind, raw string) string {"
+        },
+        {
+          "path": "internal/holderhub/shards.go",
+          "line": 76,
+          "text": "func (h *Hub) newShardInstanceIDLocked() (string, error) {"
+        }
+      ],
+      "binary_build_info": [
+        "path\tgithub.com/kang-sw/devenv/cmd/tenant-history-producer",
+        "mod\tgithub.com/kang-sw/devenv\t(devel)",
+        "dep\tgithub.com/alecthomas/chroma/v2\tv2.24.1\th1:m5ffpfZbIb++k8AqFEKy9uVgY12xIQtBsQlc6DfZJQM=",
+        "dep\tgithub.com/dlclark/regexp2\tv1.12.0\th1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=",
+        "dep\tgithub.com/dustin/go-humanize\tv1.0.1\th1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=",
+        "dep\tgithub.com/gofrs/flock\tv0.12.1\th1:MTLVXXHf8ekldpJk3AKicLij9MdwOWkZ+a/jHHZby9E=",
+        "dep\tgithub.com/golang-jwt/jwt/v5\tv5.3.1\th1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=",
+        "dep\tgithub.com/google/uuid\tv1.6.0\th1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=",
+        "dep\tgithub.com/klauspost/compress\tv1.18.4\th1:RPhnKRAQ4Fh8zU2FY/6ZFDwTVTxgJ/EMydqSTzE9a2c=",
+        "dep\tgithub.com/mattn/go-isatty\tv0.0.20\th1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=",
+        "dep\tgithub.com/ncruces/go-strftime\tv0.1.9\th1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdhx/f4=",
+        "dep\tgithub.com/remyoudompheng/bigfft\tv0.0.0-20230129092748-24d4a6f8daec\th1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=",
+        "dep\tgithub.com/yuin/goldmark\tv1.8.7\th1:XT/tNqCIbabh0ln675w4x3dv04kQBKi8NwYqi9IJaxI=",
+        "dep\tgolang.org/x/crypto\tv0.35.0\th1:b15kiHdrGCHrP6LvwaQ3c03kgNhhiMgvlhxHQhmg2Xs=",
+        "dep\tgolang.org/x/net\tv0.35.0\th1:T5GQRQb2y08kTAByq9L4/bz8cipCdA8FbRTXewonqY8=",
+        "dep\tgolang.org/x/sys\tv0.30.0\th1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=",
+        "dep\tgolang.org/x/text\tv0.22.0\th1:bofq7m3/HAFvbF51jz3Q9wLg3jkvSPuiZu/pD1XwgtM=",
+        "dep\tmodernc.org/libc\tv1.52.1\th1:uau0VoiT5hnR+SpoWekCKbLqm7v6dhRL3hI+NQhgN3M=",
+        "dep\tmodernc.org/mathutil\tv1.6.0\th1:fRe9+AmYlaej+64JsEEhoWuAYBkOtQiMEU7n/XgfYi4=",
+        "dep\tmodernc.org/memory\tv1.8.0\th1:IqGTL6eFMaDZZhEWwcREgeMXYwmW83LYW8cROZYkg+E=",
+        "dep\tmodernc.org/sqlite\tv1.30.2\th1:IPVVkhLu5mMVnS1dQgh3h0SAACRWcVk7aoLP9Us3UCk=",
+        "build\t-buildmode=exe",
+        "build\t-compiler=gc",
+        "build\t-trimpath=true",
+        "build\tCGO_ENABLED=0",
+        "build\tGOARCH=arm64",
+        "build\tGOOS=darwin",
+        "build\tGOARM64=v8.0"
+      ]
+    }
+  ],
+  "verification": {
+    "historical_case_self_checks": 14,
+    "archive_members_verified": 46,
+    "archive_regenerations_byte_identical": 2,
+    "sqlite_integrity_checks_passed": 2,
+    "focused_go_tests": {
+      "command": "go -C agents-plugin-tool test -json -count=1 -short ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'",
+      "passed": 2,
+      "skipped": 0,
+      "warnings": 0
+    },
+    "warnings": 0,
+    "skips": 0,
+    "consumer_forward_readability": "Deferred to separate reader-test leaf."
+  }
+}

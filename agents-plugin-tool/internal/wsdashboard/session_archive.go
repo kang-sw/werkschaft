@@ -45,7 +45,7 @@ type SessionArchiveExpirer interface {
 
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
-	Lead                                                 bool
+	Lead, UserMessagePreRouter                           bool
 	Parent, CompanionRole, MiniOwnerReplyID, MiniReplyID string
 	LastActiveAt, CreatedAt, EndedAt                     time.Time
 	UnreadMail, ExecLive                                 int
@@ -115,6 +115,7 @@ type sessionArchive struct {
 	listedSorted                              bool
 	listedCaptured                            bool
 	listedConsumed                            bool
+	reconciled                                atomic.Bool // this boot recovered intents and reconciled the hot listing
 	workerDone                                chan struct{}
 	repairReadDir                             func(string) ([]os.DirEntry, error)
 	repairBuckets                             []os.DirEntry

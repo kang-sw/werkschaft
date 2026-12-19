@@ -20,8 +20,9 @@ var goBindingPattern = regexp.MustCompile(`^([A-Za-z_][A-Za-z_0-9]*)\.([A-Za-z_]
 // All caches belong to one GenerateDir invocation: a subsequent generation must
 // observe source edits, and source discovery never invokes a compiler or importer.
 type shapeLoader struct {
-	root, module string
-	packages     map[string]*shapePackage
+	root, module    string
+	packages        map[string]*shapePackage
+	requireJSONTags bool
 }
 
 type shapePackage struct {
@@ -77,7 +78,7 @@ func newShapeLoader(dir string) (*shapeLoader, error) {
 				f := strings.Fields(line)
 				if len(f) >= 2 && f[0] == "module" {
 					module := strings.Trim(f[1], `"`)
-					return &shapeLoader{root, module, map[string]*shapePackage{}}, nil
+					return &shapeLoader{root: root, module: module, packages: map[string]*shapePackage{}}, nil
 				}
 			}
 			return nil, fmt.Errorf("go.mod has no module directive")

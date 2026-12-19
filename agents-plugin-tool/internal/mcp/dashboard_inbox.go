@@ -21,14 +21,24 @@ import (
 
 const dashboardInboxDrainTool = "dashboard.inbox_drain"
 
+// dashboardInboxDrainChip is one chip in a drained message's JSON output.
+// The disk struct keeps its sentAt field; the MCP surface renames the chip
+// timestamp to sent_at.
+type dashboardInboxDrainChip struct {
+	ID     string `json:"id"`
+	Answer string `json:"answer,omitempty"`
+	Note   string `json:"note,omitempty"`
+	SentAt int64  `json:"sent_at,omitempty"`
+}
+
 // dashboardInboxMessage is one drained message in the JSON output.
 type dashboardInboxMessage struct {
-	ID     string              `json:"id"`
-	SentAt int64               `json:"sent_at"`
-	Text   string              `json:"text"`
-	Parts  []string            `json:"parts"`
-	Chips  []wsinbox.Chip      `json:"chips"`
-	Topics []wsinbox.TopicNote `json:"topics"`
+	ID     string                    `json:"id"`
+	SentAt int64                     `json:"sent_at"`
+	Text   string                    `json:"text"`
+	Parts  []string                  `json:"parts"`
+	Chips  []dashboardInboxDrainChip `json:"chips"`
+	Topics []wsinbox.TopicNote       `json:"topics"`
 	// Mentions are the board text the user pointed at, which Text carries
 	// after the answer block.
 	Mentions []wsinbox.Mention `json:"mentions"`
@@ -93,12 +103,13 @@ func (s *Server) handleDashboardInboxDrain(id json.RawMessage, args map[string]a
 		messages := make([]dashboardInboxMessage, 0, len(records))
 		for _, r := range records {
 			e := r.Entry
-			parts, chips, topics, mentions, picks, consoles := e.Parts, e.Chips, e.Topics, e.Mentions, e.Picks, e.Consoles
+			parts, topics, mentions, picks, consoles := e.Parts, e.Topics, e.Mentions, e.Picks, e.Consoles
+			chips := make([]dashboardInboxDrainChip, len(e.Chips))
+			for i, c := range e.Chips {
+				chips[i] = dashboardInboxDrainChip{ID: c.ID, Answer: c.Answer, Note: c.Note, SentAt: c.SentAt}
+			}
 			if parts == nil {
 				parts = []string{}
-			}
-			if chips == nil {
-				chips = []wsinbox.Chip{}
 			}
 			if topics == nil {
 				topics = []wsinbox.TopicNote{}

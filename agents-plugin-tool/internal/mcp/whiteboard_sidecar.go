@@ -1,18 +1,16 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/maphash"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -24,38 +22,6 @@ const (
 type boardSidecarMarker struct {
 	ChildKey string `json:"child_key"`
 	BoardKey string `json:"board_key"`
-}
-
-// The immutable type-5 marker lives outside recordParts. Serialize issuance
-// on the child alone and never replace an existing identity, even on retry.
-func (s *sessionStore) writeBoardSidecarMarker(key, boardKey string) error {
-	if !sessionKeyFilenamePattern.MatchString(key) || !sessionKeyFilenamePattern.MatchString(boardKey) || key == boardKey {
-		return errSessionNotFound
-	}
-	d, err := s.dirs()
-	if err != nil {
-		return err
-	}
-	unlock, err := s.lockRecord(d, key)
-	if err != nil {
-		return errors.New("cannot lock whiteboard executor identity")
-	}
-	defer unlock()
-	path := filepath.Join(d.keyDir(key), boardSidecarMarkerName)
-	if _, err := wsstate.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		return errors.New("whiteboard executor identity already exists or is inaccessible")
-	}
-	data, err := json.Marshal(boardSidecarMarker{ChildKey: key, BoardKey: boardKey})
-	if err != nil {
-		return err
-	}
-	if err := s.writeFileAtomic(path, data); err != nil {
-		// File errors may contain the newly minted credential.
-		return errors.New("cannot write whiteboard executor identity")
-	}
-	// An in-process host may issue the marker after publishing key.json.
-	s.invalidateBoardSidecar(key)
-	return nil
 }
 
 // Issuers can be on other connections, including standalone stores with
@@ -70,103 +36,203 @@ func sidecarGeneration(key string) *atomic.Uint64 {
 	return &sidecarGenerations[maphash.String(sidecarSeed, key)%uint64(len(sidecarGenerations))]
 }
 
+func (s *sessionStore) sidecarCacheFor(d sessionDirs) *boardSidecarCache {
+	if s == nil {
+		return nil
+	}
+	if s.records != nil {
+		return &s.records.sidecar
+	}
+	return &s.boardSidecar
+}
+
 func (s *sessionStore) invalidateBoardSidecar(key string) {
 	sidecarGeneration(key).Add(1)
-	s.boardSidecar.Delete(key)
+	if s == nil {
+		return
+	}
+	d, err := s.dirs()
+	if err != nil {
+		s.boardSidecar.clear()
+		if s.records != nil {
+			s.records.sidecar.clear()
+		}
+		return
+	}
+	cacheKey := sidecarCacheKey(d.cacheRoot(), key)
+	s.boardSidecar.delete(cacheKey)
+	if s.records != nil {
+		s.records.sidecar.delete(cacheKey)
+	}
 }
 
 // A malformed or unreadable marker restricts the child but grants nothing.
 // Only immutable identity is cached. The current binding is always read live.
 func (s *sessionStore) boardSidecarBoardKey(key string) (string, bool) {
-	return s.readBoardSidecarMarker(key, true)
-}
-
-// Admission and recovery require fresh evidence even if the key was pruned.
-// Other callers can probe an unpublished claim, so a marker miss alone is
-// never sufficient to cache absence.
-func (s *sessionStore) readBoardSidecarMarker(key string, useCache bool) (string, bool) {
 	d, err := s.dirs()
 	if err != nil || !sessionKeyFilenamePattern.MatchString(key) {
 		return "", true
 	}
-	if useCache {
-		return s.lookupBoardSidecar(d, key, nil)
-	}
-	entry, _ := readSidecarIdentity(d, key)
-	return entry.boardKey, entry.ok
+	return s.lookupBoardSidecar(d, key, false)
 }
 
-// The listing has already read the child record. Standalone authorization
-// probes without that evidence must confirm publication before a cold read.
-func (s *sessionStore) lookupBoardSidecar(d sessionDirs, key string, listing *lineageStamp) (string, bool) {
-	gen := sidecarGeneration(key).Load()
-	current := func(hit boardExplorerCacheEntry) bool {
-		return hit.generation == gen && (listing == nil || hit.listing != nil && hit.listing.mods == listing.mods)
+type boardSidecarProof struct {
+	root string
+}
+
+type boardSidecarProofResult int
+
+const (
+	boardSidecarProofInvalid boardSidecarProofResult = iota
+	boardSidecarProofMissing
+	boardSidecarProofValid
+)
+
+// boardSidecarProof validates fresh SQL evidence for an admitted executor:
+// the previously claimed immutable marker, matching policy parent, and both
+// child and board identities rooted together. Runner records and live binding
+// are checked by callers outside the SQL lock.
+func (s *sessionStore) boardSidecarProof(boardKey, childKey string) (boardSidecarProof, boardSidecarProofResult) {
+	d, err := s.dirs()
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
 	}
-	published := listing != nil
-	c := s.recordCache(d)
-	var record *sessionRecordEntry
-	if c != nil {
-		c.mu.Lock()
-		record = c.entries[d.partPath(key, partKey)]
-		split := record != nil && !record.missing
-		if record != nil && record.missing {
-			record = c.entries[d.legacyPath(key)]
-		}
-		if record != nil && !record.missing {
-			if hit := record.sidecar; hit != nil && current(*hit) {
-				c.mu.Unlock()
-				return hit.boardKey, hit.ok
-			}
-		} else {
-			record = nil
-		}
-		// A warm key can outlive external pruning. If the directory
-		// changed since we saw the key, verify publication before probing
-		// the marker. An in-progress replacement must stay private.
-		recheck := split && listing != nil && (!record.loadedAt.After(listing.mods[0]) ||
-			record.sidecar != nil && record.sidecar.listing != nil && record.sidecar.listing.mods != listing.mods)
-		c.mu.Unlock()
-		if recheck {
-			if info, err := wsstate.Stat(d.partPath(key, partKey)); err != nil || !info.Mode().IsRegular() {
-				return "", true
-			}
-		}
-	} else {
-		if hit, ok := s.boardSidecar.Load(key); ok && current(hit) {
-			return hit.boardKey, hit.ok
-		}
-		if !published {
-			_, published = s.readRecord(d, key, partKey)
-		}
+	return s.boardSidecarProofIn(d, boardKey, childKey)
+}
+
+func (s *sessionStore) boardSidecarProofIn(d sessionDirs, boardKey, childKey string) (boardSidecarProof, boardSidecarProofResult) {
+	if boardKey == "" || childKey == "" || boardKey == childKey ||
+		!sessionKeyFilenamePattern.MatchString(boardKey) || !sessionKeyFilenamePattern.MatchString(childKey) {
+		return boardSidecarProof{}, boardSidecarProofInvalid
 	}
-	entry, valid := readSidecarIdentity(d, key)
-	if !valid {
+	var (
+		childIdentity, parentIdentity []byte
+		childPolicy                   string
+		marker                        []byte
+		markerIsNull                  bool
+		childExists, parentExists     bool
+	)
+	err := s.withSessionDB(d, func(db *sessionDB) error {
+		if err := db.ensureKey(childKey); err != nil {
+			return err
+		}
+		if err := db.ensureKey(boardKey); err != nil {
+			return err
+		}
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		rows, err := db.db.QueryContext(context.Background(),
+			`SELECT key, identity, policy_parent, board_sidecar, board_sidecar IS NULL FROM sessions WHERE key IN (?, ?)`,
+			childKey, boardKey)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key, policy string
+			var identity, raw []byte
+			var isNull bool
+			if err := rows.Scan(&key, &identity, &policy, &raw, &isNull); err != nil {
+				return err
+			}
+			switch key {
+			case childKey:
+				childExists = true
+				childIdentity = append([]byte(nil), identity...)
+				childPolicy = policy
+				markerIsNull = isNull
+				if !isNull {
+					marker = append([]byte(nil), raw...)
+				}
+			case boardKey:
+				parentExists = true
+				parentIdentity = append([]byte(nil), identity...)
+			}
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if !childExists {
+		return boardSidecarProof{}, boardSidecarProofMissing
+	}
+	if !parentExists {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	child, err := parseSessionIdentity(childIdentity)
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	parent, err := parseSessionIdentity(parentIdentity)
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if child.Root == "" || child.Root != parent.Root ||
+		child.Scope != string(roleLead) || child.Parent != boardKey || child.CompanionRole != "" ||
+		parent.Scope != string(roleLead) || parent.Parent != "" || parent.CompanionRole != "" {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if strings.TrimSpace(childPolicy) != boardKey {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	owner, marked := decodeBoardSidecarMarker(childKey, marker)
+	if markerIsNull || !marked || owner != boardKey {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	return boardSidecarProof{root: child.Root}, boardSidecarProofValid
+}
+
+// decodeBoardSidecarMarker returns marked=true for both a valid and a
+// malformed stored marker, and false only for SQL NULL (absence).
+func decodeBoardSidecarMarker(key string, data []byte) (string, bool) {
+	var m boardSidecarMarker
+	if json.Unmarshal(data, &m) != nil || m.ChildKey != key ||
+		!sessionKeyFilenamePattern.MatchString(m.BoardKey) || m.BoardKey == key {
 		return "", true
 	}
-	entry.generation, entry.listing = gen, listing
-	if record != nil {
-		// Publish only on the original entry. Replacement detaches this
-		// pointer, so a slow read cannot populate a re-claimed key.
-		c.mu.Lock()
-		record.sidecar = &entry
-		c.mu.Unlock()
-	} else if c == nil && published {
-		s.boardSidecar.Store(key, entry)
-	}
-	return entry.boardKey, entry.ok
+	return m.BoardKey, true
 }
 
-func readSidecarIdentity(d sessionDirs, key string) (boardExplorerCacheEntry, bool) {
-	data, err := wsstate.ReadFileOnce(filepath.Join(d.keyDir(key), boardSidecarMarkerName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return boardExplorerCacheEntry{}, true
+// lookupBoardSidecar uses the bounded generation-safe classification cache.
+// The listing already read the child record; a row that vanished during that
+// walk stays private (marked=true) rather than caching absence.
+func (s *sessionStore) lookupBoardSidecar(d sessionDirs, key string, listing bool) (string, bool) {
+	var boardKey string
+	var marked bool
+	err := s.withSessionDB(d, func(db *sessionDB) error {
+		boardKey, marked = s.lookupBoardSidecarDB(d, db, key, listing)
+		return nil
+	})
+	if err != nil {
+		return "", true
 	}
-	var m boardSidecarMarker
-	if err != nil || json.Unmarshal(data, &m) != nil || m.ChildKey != key || !sessionKeyFilenamePattern.MatchString(m.BoardKey) {
-		return boardExplorerCacheEntry{ok: true}, false
+	return boardKey, marked
+}
+
+func (s *sessionStore) lookupBoardSidecarDB(d sessionDirs, db *sessionDB, key string, listing bool) (string, bool) {
+	gen := sidecarGeneration(key).Load()
+	cache := s.sidecarCacheFor(d)
+	cacheKey := sidecarCacheKey(d.cacheRoot(), key)
+	if hit, ok := cache.load(cacheKey, gen); ok {
+		return hit.boardKey, hit.marked
 	}
-	return boardExplorerCacheEntry{boardKey: m.BoardKey, ok: true}, true
+	raw, exists, isNull, err := db.readBoardSidecarColumn(key, true)
+	if err != nil {
+		return "", true
+	}
+	if !exists {
+		if listing {
+			return "", true
+		}
+		return "", false
+	}
+	entry := boardSidecarCacheEntry{generation: gen}
+	if !isNull {
+		entry.boardKey, entry.marked = decodeBoardSidecarMarker(key, raw)
+	}
+	cache.store(cacheKey, entry)
+	return entry.boardKey, entry.marked
 }
 
 func (s *Server) boardSidecarLead(key string) (wsagent.Record, bool) {
@@ -221,12 +287,9 @@ func (s *Server) boundBoardSidecar(key string, entry sessionEntry) (*subleadBoar
 	if key == "" || entry.scope != roleLead || entry.parent == "" || entry.companionRole != "" || key == entry.parent {
 		return nil, false
 	}
-	boardKey, marked := s.sessions.boardSidecarBoardKey(key)
-	if !marked || boardKey != entry.parent {
-		return nil, false
-	}
-	parent, live, _ := s.sessions.inspect(boardKey)
-	if !live || !parent.isTopLevelLead() || parent.companionRole != "" {
+	boardKey := entry.parent
+	proof, result := s.sessions.boardSidecarProof(boardKey, key)
+	if result != boardSidecarProofValid || entry.root != proof.root {
 		return nil, false
 	}
 	lead, ok := s.boardSidecarLead(boardKey)

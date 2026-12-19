@@ -37,6 +37,25 @@ func requireAbsentClonePath(path string) error {
 	return nil
 }
 
+// loadCloneDestinationLocked reads the destination identity and agenda
+// directly from sessions.db, bypassing the in-memory identity cache. The
+// caller holds the destination key lock.
+func (s *SessionMigrationStores) loadCloneDestinationLocked(d sessionDirs, key string) (sessionRecord, error) {
+	var rec sessionRecord
+	err := s.sessions.withSessionDB(d, func(db *sessionDB) error {
+		db.mu.Lock()
+		db.removeIdentityLocked(key)
+		db.mu.Unlock()
+		var readErr error
+		rec, readErr = db.readParts(key, partKey|partAgenda, nil)
+		return readErr
+	})
+	if err != nil {
+		return sessionRecord{}, wrapSessionDBLoadError(err)
+	}
+	return rec, nil
+}
+
 // PublishCloneStores installs only into a newly reserved identity. The
 // runner has already retired the creation journal. On any error it leaves
 // final paths intact because a later process may have used them.
@@ -55,7 +74,7 @@ func (s *SessionMigrationStores) PublishCloneStores(ctx context.Context, dst wsa
 	session := wsdashboard.SessionDir(s.dashboardDir, dst.ReplyID)
 	inbox := wsinbox.Dir(session)
 	board := s.boards.boardDirForReplyID(dst.ReplyID)
-	for _, dir := range []string{filepath.Dir(session), session, d.sessions, d.keyDir(dst.WSKey)} {
+	for _, dir := range []string{filepath.Dir(session), session} {
 		if err := cloneStoreDirectory(dir); err != nil {
 			return err
 		}
@@ -63,24 +82,32 @@ func (s *SessionMigrationStores) PublishCloneStores(ctx context.Context, dst wsa
 	if err := cloneStoreDirectory(filepath.Dir(board)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	agenda := d.partPath(dst.WSKey, partAgenda)
-	for _, path := range []string{inbox, board, agenda} {
+	for _, path := range []string{inbox, board} {
 		if err := requireAbsentClonePath(path); err != nil {
 			return err
 		}
 	}
-	keyPath := d.partPath(dst.WSKey, partKey)
-	if st, err := os.Lstat(keyPath); err != nil || !st.Mode().IsRegular() {
-		return errors.New("invalid clone session key file")
+
+	// Serialize the fresh SQL identity/agenda check and stage installation
+	// with every other mutation of the destination key. stage.Install still
+	// runs even when the stage has no blobs.
+	unlock := s.sessions.lockSessionKey(d, dst.WSKey)
+	defer unlock()
+
+	rec, err := s.loadCloneDestinationLocked(d, dst.WSKey)
+	if errors.Is(err, errSessionNotFound) {
+		return errors.New("invalid clone session identity")
 	}
-	_, v, err := readRecordFile(keyPath, func() any { return new(sessionKeyRecord) })
 	if err != nil {
 		return err
 	}
-	key := v.(*sessionKeyRecord)
-	if key.Root != dst.Root || key.Scope != string(roleLead) || key.Parent != "" || key.CompanionRole != "" {
+	if rec.Root != dst.Root || rec.Scope != string(roleLead) || rec.Parent != "" || rec.CompanionRole != "" {
 		return errors.New("clone session key ownership changed")
 	}
+	if len(rec.Agenda) != 0 {
+		return errors.New("clone agenda ownership changed")
+	}
+
 	attachments := wsinbox.AttachmentsDir(inbox)
 	created := false
 	return stage.Install(dst, func(name, path string) error {
@@ -89,20 +116,18 @@ func (s *SessionMigrationStores) PublishCloneStores(ctx context.Context, dst wsa
 		}
 		switch name {
 		case "agenda":
-			_, v, err := readRecordFile(path, func() any { return new(map[string]json.RawMessage) })
+			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			return s.sessions.mutateRecord(dst.WSKey, partAgenda, func(rec *sessionRecord) error {
-				if len(rec.Agenda) != 0 || rec.Root != dst.Root {
-					return errors.New("clone agenda ownership changed")
-				}
-				if err := requireAbsentClonePath(agenda); err != nil {
-					return err
-				}
-				rec.Agenda = *v.(*map[string]json.RawMessage)
-				return nil
-			})
+			var agenda map[string]json.RawMessage
+			if err := json.Unmarshal(data, &agenda); err != nil {
+				return err
+			}
+			if len(rec.Agenda) != 0 || rec.Root != dst.Root {
+				return errors.New("clone agenda ownership changed")
+			}
+			return s.writeAgendaLocked(d, dst.WSKey, &rec, agenda)
 		case "board":
 			if err := os.Mkdir(filepath.Dir(board), 0755); err != nil && !errors.Is(err, os.ErrExist) {
 				return err

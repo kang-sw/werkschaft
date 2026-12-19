@@ -37,6 +37,7 @@ type WhiteboardStores struct {
 	options       wswhiteboard.BoardDBOptions
 	changed       func(root, key string)
 	onLoadArchive func(dir string)
+	records       *SessionRecordCaches
 }
 
 type whiteboardSlot struct {
@@ -114,6 +115,27 @@ func (s *WhiteboardStores) trySweepDir(dir string, fn func() error) (bool, error
 		slot.mu.Unlock()
 	}()
 	return true, fn()
+}
+
+// ShareSessionRecords binds the daemon's session record cache before boards are
+// opened or retired.
+func (s *WhiteboardStores) ShareSessionRecords(c *SessionRecordCaches) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.records = c
+	s.mu.Unlock()
+}
+
+func (s *WhiteboardStores) sessionRecords() *SessionRecordCaches {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	c := s.records
+	s.mu.Unlock()
+	return c
 }
 
 // SetChanged installs the daemon's in-process notification before it starts
@@ -405,7 +427,7 @@ func (s *WhiteboardStores) ensureMigratedFromLegacy(dir, root string) error {
 		return nil
 	}
 	replyID := filepath.Base(filepath.Clean(dir))
-	if live, listed := listLiveReplyIDsInCache(s.cacheRoot()); listed && !live[replyID] {
+	if live, listed := listLiveReplyIDsInCache(s.cacheRoot(), s.sessionRecords()); listed && !live[replyID] {
 		return nil
 	}
 	legacyDir := legacyWhiteboardBoardDir(root, replyID)

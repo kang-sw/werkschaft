@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 var inheritedWSEnvExemptions = []string{
@@ -95,7 +99,39 @@ func runTestMain(m *testing.M) int {
 			_ = os.Setenv(key, value)
 		}
 	}
-	return m.Run()
+	code := m.Run()
+	// Every test has finished, so no startRemotePrune launcher can run
+	// concurrently with this join (no competing WaitGroup Add). Join the
+	// expected prune waiters first so the post-suite Wait4 audit below
+	// cannot steal a prune child from its owning cmd.Wait goroutine;
+	// any direct child it reaps afterwards was leaked by a test fixture
+	// that never waited its own child.
+	waitRemotePruneWorkers()
+	return auditDirectChildZombies(code)
+}
+
+// zombieAuditExitCode reports the post-suite direct-child zombie audit and
+// folds it into the m.Run exit status: a clean audit explicitly reports
+// zero leaked children (evidence for the suite log), while any leaked PID
+// or unexpected audit error fails the suite without masking an earlier
+// m.Run failure code.
+func zombieAuditExitCode(runCode int, leaked []int, err error, out io.Writer) int {
+	if err != nil {
+		fmt.Fprintf(out, "post-suite zombie audit: unexpected direct-child Wait4 error: %v; leaked direct-child PIDs reaped: %v\n", err, leaked)
+		if runCode != 0 {
+			return runCode
+		}
+		return 1
+	}
+	if len(leaked) > 0 {
+		fmt.Fprintf(out, "post-suite zombie audit: %d leaked direct child(ren) reaped unowned; PIDs: %v\n", len(leaked), leaked)
+		if runCode != 0 {
+			return runCode
+		}
+		return 1
+	}
+	fmt.Fprintf(out, "post-suite zombie audit: 0 leaked direct children\n")
+	return runCode
 }
 
 // testHomeOverrides replaces user state paths and removes inherited harness
@@ -476,25 +512,185 @@ func TestNoAgentCLIConfigTuneSucceeds(t *testing.T) {
 }
 
 func TestSmokeCommandRunsExecutableChecksInOneProcess(t *testing.T) {
+	hello := cliHello(t)
+	out, diag, code := hostedCLIResult(t, hello, "smoke", "--root", hello.Cwd)
+	if code != 0 {
+		t.Fatalf("ws-mcp smoke failed: code=%d diag=%q\n%s", code, diag, out)
+	}
+	for _, want := range []string{"version:", "ok repo root:", "ok stdio smoke:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("smoke output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDirectSessionCommandsRefuseWithoutDaemon(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
 	bin := sharedWsMCPTestBin(t)
-
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
+	root := t.TempDir()
+	mustWriteCLITest(t, filepath.Join(root, "AGENTS.md"), "# Project\n")
+	if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", "idea"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "smoke", "--root", root)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp smoke failed: %v\n%s", err, string(out))
+	runGit(t, root, "init")
+
+	for _, tc := range []struct {
+		name    string
+		command string
+		args    []string
+	}{
+		{name: "serve --stdio", command: "serve", args: []string{"serve", "--stdio"}},
+		{name: "tools", command: "tools", args: []string{"tools"}},
+		{name: "call", command: "call", args: []string{"call", "ferrule", fmt.Sprintf(`{"root":%q}`, root)}},
+		{name: "smoke", command: "smoke", args: []string{"smoke", "--root", root}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), "cache")
+			config := filepath.Join(t.TempDir(), "config")
+			home := t.TempDir()
+
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pw.Close()
+
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+
+			cmd := exec.CommandContext(ctx, bin, tc.args...)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(),
+				"HOME="+home,
+				"USERPROFILE="+home,
+				"WS_CACHE_HOME="+cache,
+				"WS_CONFIG_HOME="+config,
+				"WS_MCP_PROJECT_ROOT="+root,
+			)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdin = pr
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				_ = pr.Close()
+				t.Fatal(err)
+			}
+			_ = pr.Close()
+
+			waitErr := cmd.Wait()
+			if waitErr == nil {
+				t.Fatalf("%s unexpectedly succeeded; stdout=%q stderr=%q", tc.name, stdout.String(), stderr.String())
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() != 1 {
+				t.Fatalf("%s err = %v, want exit code 1 (stderr=%q)", tc.name, waitErr, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("%s wrote to stdout on refusal: %q", tc.name, stdout.String())
+			}
+			diag := stderr.String()
+			for _, want := range []string{
+				"ws-mcp " + tc.command + ":",
+				"direct execution without the dashboard daemon is no longer supported",
+				"bin/ws-mcp-launcher.py",
+			} {
+				if !strings.Contains(diag, want) {
+					t.Fatalf("%s stderr %q missing %q", tc.name, diag, want)
+				}
+			}
+			for _, rel := range []string{"sessions", "sessions.db", "keys"} {
+				if _, statErr := os.Stat(filepath.Join(cache, rel)); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("%s unexpectedly created %s: %v", tc.name, rel, statErr)
+				}
+			}
+		})
 	}
-	text := string(out)
-	for _, want := range []string{"version:", "ok repo root:", "ok stdio smoke:"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("smoke output missing %q:\n%s", want, text)
+}
+
+func TestDaemonlessSubcommandsSucceedWithoutDaemon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	bin := sharedWsMCPTestBin(t)
+	root := t.TempDir()
+	mustWriteCLITest(t, filepath.Join(root, "AGENTS.md"), "# Project\n")
+	if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", "idea"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(t.TempDir(), "cache")
+	config := filepath.Join(t.TempDir(), "config")
+	home := t.TempDir()
+	env := append(os.Environ(),
+		"HOME="+home,
+		"USERPROFILE="+home,
+		"WS_CACHE_HOME="+cache,
+		"WS_CONFIG_HOME="+config,
+		"WS_MCP_PROJECT_ROOT="+root,
+	)
+
+	t.Run("version", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(bin, "version")
+		cmd.Env = env
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("ws-mcp version failed: %v\n%s", err, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("ws-mcp version wrote stderr: %q", stderr.String())
+		}
+		if got := strings.TrimSpace(stdout.String()); got != version {
+			t.Fatalf("ws-mcp version = %q, want %q", got, version)
+		}
+	})
+
+	t.Run("doctor", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(bin, "doctor", "--root", root)
+		cmd.Env = env
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("ws-mcp doctor failed: %v\n%s", err, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("ws-mcp doctor wrote stderr: %q", stderr.String())
+		}
+		text := stdout.String()
+		for _, want := range []string{"ok repo root:", "ok ai-docs:", "ok root context:"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("ws-mcp doctor output missing %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("runtime capabilities", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(bin, "runtime", "capabilities")
+		cmd.Env = env
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("ws-mcp runtime capabilities failed: %v\n%s", err, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("ws-mcp runtime capabilities wrote stderr: %q", stderr.String())
+		}
+		var got runtimeCapabilitiesPayload
+		mustUnmarshalCLIJSON(t, stdout.Bytes(), &got)
+		if got.Version != version || got.SourceCommit == "" || got.MCPProtocol == "" || len(got.Tools) == 0 || len(got.Commands) == 0 {
+			t.Fatalf("runtime capabilities payload unexpected: %#v", got)
+		}
+	})
+
+	for _, rel := range []string{"sessions", "sessions.db", "keys"} {
+		if _, statErr := os.Stat(filepath.Join(cache, rel)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("daemonless subcommands unexpectedly created %s: %v", rel, statErr)
 		}
 	}
 }
@@ -1082,12 +1278,18 @@ func stringsTrim(out []byte) string {
 // --- tools / call passthrough (Phase 1) ---
 
 // inProcessToolsList drives a bare tools/list request directly through
-// mcp.NewServer(...).ServeStdio, mirroring the CLI's own runMCPLine helper,
-// so tests can assert the CLI's `tools` output against the same profile
+// mcp.NewServerWithOptions(...).ServeStdio with the caller's isolated root and
+// env, so tests can assert the CLI's `tools` output against the same profile
 // filtering (filteredTools) without duplicating it.
-func inProcessToolsList(t *testing.T) []map[string]any {
+func inProcessToolsList(t *testing.T, hello wsdashboard.ProxyHello) []map[string]any {
 	t.Helper()
-	server := mcp.NewServer(".", "test", "test")
+	server := mcp.NewServerWithOptions(mcp.ServerOptions{
+		Root:         hello.Cwd,
+		Version:      version,
+		SourceCommit: sourceCommit,
+		Env:          mcp.EnvFromMap(hello.Env),
+	})
+	defer server.Close()
 	var buf bytes.Buffer
 	line := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n"
 	if err := server.ServeStdio(context.Background(), strings.NewReader(line), &buf); err != nil {
@@ -1118,13 +1320,6 @@ func parseSessionKeyLine(t *testing.T, text string) string {
 }
 
 func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
-	ordinaryCLIInventory(t, os.Getenv("WS_CONFIG_HOME"))
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	bin := sharedWsMCPTestBin(t)
-
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
@@ -1133,11 +1328,13 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 		{name: "agentless", env: map[string]string{"WS_MCP_NO_AGENT": "1", "WS_MCP_NAMESPACE": "wsflow"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			hello := cliHello(t)
 			for key, value := range tc.env {
-				t.Setenv(key, value)
+				hello.Env[key] = value
 			}
+			ordinaryCLIInventory(t, hello.Env["WS_CONFIG_HOME"])
 
-			wantTools := inProcessToolsList(t)
+			wantTools := inProcessToolsList(t, hello)
 			wantNames := make([]string, 0, len(wantTools))
 			for _, tool := range wantTools {
 				name, _ := tool["name"].(string)
@@ -1145,13 +1342,10 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 			}
 			slices.Sort(wantNames)
 
-			cmd := exec.Command(bin, "tools")
-			cmd.Env = os.Environ()
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("ws-mcp tools failed: %v\n%s", err, string(out))
+			text, diag, code := hostedCLIResult(t, hello, "tools")
+			if code != 0 {
+				t.Fatalf("ws-mcp tools failed: code=%d diag=%q\n%s", code, diag, text)
 			}
-			text := string(out)
 			if !strings.Contains(text, toolsMappingRule) {
 				t.Fatalf("tools output missing mapping rule: %q", text)
 			}
@@ -1188,14 +1382,10 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 }
 
 func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
-	ordinaryCLIInventory(t, os.Getenv("WS_CONFIG_HOME"))
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+	hello := cliHello(t)
+	ordinaryCLIInventory(t, hello.Env["WS_CONFIG_HOME"])
 
-	bin := sharedWsMCPTestBin(t)
-
-	wantTools := inProcessToolsList(t)
+	wantTools := inProcessToolsList(t, hello)
 	var wantSchema map[string]any
 	for _, tool := range wantTools {
 		if name, _ := tool["name"].(string); name == "runtime.read" {
@@ -1207,14 +1397,13 @@ func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
 		t.Fatal("runtime.read missing inputSchema in in-process tools/list")
 	}
 
-	cmd := exec.Command(bin, "tools", "runtime.read")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp tools runtime.read failed: %v\n%s", err, string(out))
+	out, diag, code := hostedCLIResult(t, hello, "tools", "runtime.read")
+	if code != 0 {
+		t.Fatalf("ws-mcp tools runtime.read failed: code=%d diag=%q\n%s", code, diag, out)
 	}
 	var gotSchema map[string]any
-	if err := json.Unmarshal(out, &gotSchema); err != nil {
-		t.Fatalf("invalid schema JSON: %v\n%s", err, string(out))
+	if err := json.Unmarshal([]byte(out), &gotSchema); err != nil {
+		t.Fatalf("invalid schema JSON: %v\n%s", err, out)
 	}
 	wantJSON, _ := json.Marshal(wantSchema)
 	gotJSON, _ := json.Marshal(gotSchema)
@@ -1224,19 +1413,14 @@ func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
 }
 
 func TestToolsCommandShowUnknownToolExitsNonZero(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+	hello := cliHello(t)
 
-	bin := sharedWsMCPTestBin(t)
-
-	cmd := exec.Command(bin, "tools", "nonexistent-tool")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
+	out, diag, code := hostedCLIResult(t, hello, "tools", "nonexistent-tool")
+	if code == 0 {
 		t.Fatalf("expected non-zero exit for unknown tool, got success: %s", out)
 	}
-	if !strings.Contains(string(out), "tool not found") {
-		t.Fatalf("unexpected message: %s", out)
+	if !strings.Contains(diag, "tool not found") {
+		t.Fatalf("unexpected message: out=%q diag=%q", out, diag)
 	}
 }
 
@@ -1296,70 +1480,52 @@ func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
 }
 
 func TestCallCommandMalformedJSONExitsNonZero(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+	hello := cliHello(t)
 
-	bin := sharedWsMCPTestBin(t)
-
-	cmd := exec.Command(bin, "call", "runtime.read", "not-json")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
+	out, diag, code := hostedCLIResult(t, hello, "call", "runtime.read", "not-json")
+	if code == 0 {
 		t.Fatalf("expected non-zero exit for malformed JSON, got success: %s", out)
 	}
-	if !strings.Contains(string(out), "malformed JSON") {
-		t.Fatalf("unexpected message: %s", out)
+	if !strings.Contains(diag, "malformed JSON") {
+		t.Fatalf("unexpected message: out=%q diag=%q", out, diag)
 	}
 }
 
 func TestCallCommandUnknownToolExitsNonZero(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+	hello := cliHello(t)
 
-	bin := sharedWsMCPTestBin(t)
-
-	cmd := exec.Command(bin, "call", "nonexistent-tool", "{}")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
+	out, diag, code := hostedCLIResult(t, hello, "call", "nonexistent-tool", "{}")
+	if code == 0 {
 		t.Fatalf("expected non-zero exit for unknown tool, got success: %s", out)
 	}
-	if !strings.Contains(string(out), "unknown tool") {
-		t.Fatalf("unexpected message: %s", out)
+	if !strings.Contains(diag, "unknown tool") {
+		t.Fatalf("unexpected message: out=%q diag=%q", out, diag)
 	}
 }
 
 func TestCallCommandCrossProcessSessionKeyRoundTrip(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	hello := cliHello(t)
+
+	mintOut, mintDiag, code := hostedCLIResult(t, hello, "call", "ferrule", fmt.Sprintf(`{"root":%q}`, hello.Cwd))
+	if code != 0 {
+		t.Fatalf("ws-mcp call ferrule failed: code=%d diag=%q\n%s", code, mintDiag, mintOut)
+	}
+	key := parseSessionKeyLine(t, mintOut)
+
+	// Fresh hosted CLI invocation sharing WS_CACHE_HOME: the minted key must resolve here too.
+	gotOut, gotDiag, code := hostedCLIResult(t, hello, "call", "git.status", fmt.Sprintf(`{"session_key":%q}`, key))
+	if code != 0 {
+		t.Fatalf("ws-mcp call git.status failed: code=%d diag=%q\n%s", code, gotDiag, gotOut)
 	}
 
-	bin := sharedWsMCPTestBin(t)
-
-	root := t.TempDir()
-	runGit(t, root, "init")
-	cache := filepath.Join(t.TempDir(), "cache")
-	env := append(os.Environ(), "WS_CACHE_HOME="+cache)
-
-	mint := exec.Command(bin, "call", "ferrule", fmt.Sprintf(`{"root":%q}`, root))
-	mint.Env = env
-	mintOut, err := mint.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp call ferrule failed: %v\n%s", err, string(mintOut))
-	}
-	key := parseSessionKeyLine(t, string(mintOut))
-
-	// Fresh process, same WS_CACHE_HOME: the minted key must resolve here too.
-	callCmd := exec.Command(bin, "call", "git.status", fmt.Sprintf(`{"session_key":%q}`, key))
-	callCmd.Env = env
-	gotOut, err := callCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp call git.status failed: %v\n%s", err, string(gotOut))
-	}
-
-	// In-process equivalent for the same key, sharing WS_CACHE_HOME via t.Setenv.
-	t.Setenv("WS_CACHE_HOME", cache)
-	server := mcp.NewServer(".", "test", "test")
+	// In-process equivalent for the same key, sharing WS_CACHE_HOME via hello.Env.
+	server := mcp.NewServerWithOptions(mcp.ServerOptions{
+		Root:         hello.Cwd,
+		Version:      version,
+		SourceCommit: sourceCommit,
+		Env:          mcp.EnvFromMap(hello.Env),
+	})
+	defer server.Close()
 	var buf bytes.Buffer
 	line := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"git.status","arguments":{"session_key":%q}}}`, key) + "\n"
 	if err := server.ServeStdio(context.Background(), strings.NewReader(line), &buf); err != nil {
@@ -1379,72 +1545,48 @@ func TestCallCommandCrossProcessSessionKeyRoundTrip(t *testing.T) {
 	if len(resp.Result.Content) > 0 {
 		wantText = resp.Result.Content[0].Text
 	}
-	if string(gotOut) != wantText {
+	if gotOut != wantText {
 		t.Fatalf("ws-mcp call git.status = %q, want %q (in-process equivalent)", gotOut, wantText)
 	}
 }
 
 func TestCallCommandRejectsLeadOnlyToolForNonLeadSessionKey(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	bin := sharedWsMCPTestBin(t)
-
-	root := t.TempDir()
-	runGit(t, root, "init")
-	cache := filepath.Join(t.TempDir(), "cache")
-	env := append(os.Environ(), "WS_CACHE_HOME="+cache)
+	hello := cliHello(t)
 
 	// Keyless mint requesting a non-lead ("delegate") capability succeeds —
 	// only the keyed gate inside callTool rejects a non-lead key from
 	// reaching a lead-only tool, not the mint call itself.
-	mint := exec.Command(bin, "call", "ferrule", fmt.Sprintf(`{"root":%q,"capability":"delegate"}`, root))
-	mint.Env = env
-	mintOut, err := mint.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp call ferrule (delegate mint) failed: %v\n%s", err, string(mintOut))
+	mintOut, mintDiag, code := hostedCLIResult(t, hello, "call", "ferrule", fmt.Sprintf(`{"root":%q,"capability":"delegate"}`, hello.Cwd))
+	if code != 0 {
+		t.Fatalf("ws-mcp call ferrule (delegate mint) failed: code=%d diag=%q\n%s", code, mintDiag, mintOut)
 	}
-	delegateKey := parseSessionKeyLine(t, string(mintOut))
+	delegateKey := parseSessionKeyLine(t, mintOut)
 
 	for _, tool := range []string{"ferrule", "workflow_manual"} {
 		t.Run(tool, func(t *testing.T) {
-			args := fmt.Sprintf(`{"session_key":%q,"root":%q}`, delegateKey, root)
-			callCmd := exec.Command(bin, "call", tool, args)
-			callCmd.Env = env
-			out, err := callCmd.CombinedOutput()
-			if err == nil {
+			args := fmt.Sprintf(`{"session_key":%q,"root":%q}`, delegateKey, hello.Cwd)
+			out, diag, code := hostedCLIResult(t, hello, "call", tool, args)
+			if code == 0 {
 				t.Fatalf("expected non-zero exit for lead-only tool %s via non-lead session_key, got success: %s", tool, out)
 			}
-			if !strings.Contains(string(out), "not available") {
-				t.Fatalf("unexpected rejection message for %s: %s", tool, out)
+			if !strings.Contains(diag, "not available") {
+				t.Fatalf("unexpected rejection message for %s: out=%q diag=%q", tool, out, diag)
 			}
 		})
 	}
 }
 
 func TestCallCommandColdStartWorkflowManualMintsLeadKey(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+	hello := cliHello(t)
 
-	bin := sharedWsMCPTestBin(t)
-
-	root := t.TempDir()
-	runGit(t, root, "init")
-	cache := filepath.Join(t.TempDir(), "cache")
-
-	cmd := exec.Command(bin, "call", "workflow_manual", fmt.Sprintf(`{"session_key":"obsidian-latch","root":%q}`, root))
-	cmd.Env = append(os.Environ(), "WS_CACHE_HOME="+cache, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ws-mcp call workflow_manual (cold start) failed: %v\n%s", err, string(out))
+	out, diag, code := hostedCLIResult(t, hello, "call", "workflow_manual", fmt.Sprintf(`{"session_key":"obsidian-latch","root":%q}`, hello.Cwd))
+	if code != 0 {
+		t.Fatalf("ws-mcp call workflow_manual (cold start) failed: code=%d diag=%q\n%s", code, diag, out)
 	}
-	text := string(out)
-	if !strings.Contains(text, "## Session Key") {
-		t.Fatalf("cold-start workflow_manual output missing session key section: %q", text)
+	if !strings.Contains(out, "## Session Key") {
+		t.Fatalf("cold-start workflow_manual output missing session key section: %q", out)
 	}
-	if strings.Contains(text, "obsidian-latch") {
-		t.Fatalf("cold-start workflow_manual echoed the freshBootstrapKey sentinel instead of minting a fresh key: %q", text)
+	if strings.Contains(out, "obsidian-latch") {
+		t.Fatalf("cold-start workflow_manual echoed the freshBootstrapKey sentinel instead of minting a fresh key: %q", out)
 	}
 }

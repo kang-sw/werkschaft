@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -274,27 +273,31 @@ func TestHostedSessionKeyCachesOnlyProvenRecordLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dirs.sessions, key, "key.json")
-	record, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
+	row := sessionTestRow(t, s.sessions, key)
+	sessionTestDelete(t, s.sessions, key)
+	if err := s.sessions.withSessionDB(dirs, func(db *sessionDB) error {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		assertSessionRowMissing(t, db.db, key)
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{"session_key": key}
 	if refusal := s.hostedSessionKeyRule("todo.list", args); refusal == "" {
 		t.Fatal("missing key should be refused")
 	}
-	if err := os.WriteFile(path, record, 0600); err != nil {
+	claimed, err := s.sessions.claimKeyWithPolicyParent(dirs, key, row.identity, row.policyParent)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !claimed {
+		t.Fatal("deleted key could not be reclaimed")
 	}
 	if refusal := s.hostedSessionKeyRule("todo.list", args); refusal != "" {
 		t.Fatalf("restored key refused: %s", refusal)
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestDelete(t, s.sessions, key)
 	if refusal := s.hostedSessionKeyRule("todo.list", args); refusal != "" {
 		t.Fatalf("proven key was read again: %s", refusal)
 	}

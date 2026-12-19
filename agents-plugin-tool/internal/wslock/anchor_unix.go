@@ -85,14 +85,23 @@ func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, s
 	ready := make(chan started, 1)
 	go func() {
 		// Linux Pdeathsig belongs to the creating OS thread, not the Go process.
-		// Keep that thread alive through Wait; Darwin uses the same harmless path.
+		// Keep that thread alive through the domain waiter's join below;
+		// unlocking earlier could let the creating thread exit and SIGKILL a
+		// still-running supervisor. Darwin uses the same harmless path.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		d, notice, err := startDomainWithOptions(cmd, id, opts)
 		_ = r.Close()
 		ready <- started{d, notice, err}
-		if cmd.Process != nil {
-			a.waitErr = cmd.Wait()
+		if err != nil {
+			// Failed starts own no waiter: the domain start paths already
+			// reaped any process they started before returning the error.
+			// Never Wait here (a second Wait would fail).
+			close(a.done)
+			return
+		}
+		if waiter, ok := d.(interface{ waitSupervisor() error }); ok {
+			a.waitErr = waiter.waitSupervisor()
 		}
 		close(a.done)
 	}()

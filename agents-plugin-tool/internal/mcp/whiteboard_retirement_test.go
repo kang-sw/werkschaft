@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -140,8 +142,8 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 	}
 }
 
-// A missing or empty session registry is no evidence that a board's session is
-// gone: liveness reads unknown, and reading it creates nothing.
+// A missing, empty, or closed session store is no evidence that a board's
+// session is gone: liveness reads unknown, and reading it creates nothing.
 func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
 	t.Parallel()
 	f := newParallelWhiteboardFixture(t)
@@ -150,32 +152,55 @@ func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dbPath := filepath.Join(cacheRoot, sessionDBName)
 	sessions := filepath.Join(cacheRoot, sessionsDirName)
 	if err := os.RemoveAll(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
-	store.sessionsMade.Store("")
 	if ids, known := store.liveReplyIDs(); known || ids != nil {
-		t.Fatalf("missing registry reads as known: %v %v", ids, known)
+		t.Fatalf("missing store reads as known: %v %v", ids, known)
+	}
+	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
+		t.Fatalf("liveReplyIDs created sessions.db: %v", err)
 	}
 	if _, err := os.Stat(sessions); !os.IsNotExist(err) {
-		t.Fatalf("liveReplyIDs created the registry: %v", err)
+		t.Fatalf("liveReplyIDs created the legacy registry: %v", err)
 	}
-	if err := os.MkdirAll(sessions, 0o755); err != nil {
+
+	records := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, records.Close)
+	if err := records.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	store.records = records
+	if ids, known := store.liveReplyIDs(); known || ids != nil {
+		t.Fatalf("empty sessions.db reads as known: %v %v", ids, known)
+	}
+
+	d := sessionDirs{
+		sessions: sessions,
+		legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
+	}
+	payload, err := json.Marshal(sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: f.root})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if claimed, err := store.claimKey(d, f.key, payload); err != nil || !claimed {
+		t.Fatalf("claimKey(%s): claimed=%v err=%v", f.key, claimed, err)
+	}
+	if ids, known := store.liveReplyIDs(); !known || len(ids) != 1 || !ids[f.replyID()] {
+		t.Fatalf("sessions.db with a key reads %v %v", ids, known)
+	}
+
+	if err := records.Close(); err != nil {
+		t.Fatalf("records.Close: %v", err)
 	}
 	if ids, known := store.liveReplyIDs(); known || ids != nil {
-		t.Fatalf("empty registry reads as known: %v %v", ids, known)
-	}
-	if err := os.MkdirAll(filepath.Join(sessions, f.key), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if ids, known := store.liveReplyIDs(); !known || len(ids) != 1 {
-		t.Fatalf("registry with a key reads %v %v", ids, known)
+		t.Fatalf("closed sessions.db reads as known: %v %v", ids, known)
 	}
 }
 
-// A board folder is retired only on proof: with the registry gone the sweep
+// A board folder is retired only on proof: with sessions.db gone the sweep
 // removes nothing, however old the board.
 func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) {
 	t.Parallel()
@@ -186,10 +211,11 @@ func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(cacheRoot, sessionsDirName)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{sessionDBName, sessionDBName + "-wal", sessionDBName + "-shm", sessionsDirName} {
+		if err := os.RemoveAll(filepath.Join(cacheRoot, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.s.sessions.sessionsMade.Store("")
 	res := sweepWhiteboardArtifacts(f.dir(), f.s.sessions.liveReplyIDs, whiteboardSweepGuard{}, nil, t.Logf)
 	if res.RetiredBoards != 0 {
 		t.Fatalf("removed %d boards without a session registry", res.RetiredBoards)
@@ -580,4 +606,171 @@ func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
 	if n := r.wait(ctx); n != 0 || calls.Load() != 1 {
 		t.Fatalf("dedup: pending=%d calls=%d", n, calls.Load())
 	}
+}
+
+func TestWhiteboardRetirementSharedSessionDBImportGateAndCloseFailClosed(t *testing.T) {
+	t.Run("no_sweep_before_import_and_shared_handle_after_completion", func(t *testing.T) {
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		root := wstestutil.CanonicalTempDir(t)
+		d := sessionDirs{
+			sessions: filepath.Join(cacheRoot, sessionsDirName),
+			legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
+		}
+		const liveKey = "shared-live-session"
+		liveReplyID := wsmailbox.ReplyID(liveKey)
+		identity, err := json.Marshal(sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSplitFixtureFile(t, d, liveKey, "key.json", identity, time.Now())
+
+		boards := NewWhiteboardStores(filepath.Join(cacheRoot, "dashboard"), nil)
+		wstestutil.CloseBeforeTempDir(t, boards.Close)
+		records := NewSessionRecordCaches()
+		wstestutil.CloseBeforeTempDir(t, records.Close)
+		if err := records.BindSessions(cacheRoot); err != nil {
+			t.Fatalf("BindSessions: %v", err)
+		}
+		boards.ShareSessionRecords(records)
+
+		const old = 90 * 24 * time.Hour
+		agedBoard := func(name string) string {
+			board := filepath.Join(boards.boardsRoot(), name)
+			mustWrite(t, board, ".board.sqlite", "db")
+			mustWrite(t, board, "pending.json", `{"schema_version":3}`)
+			ageTreeForTest(t, board, old)
+			return board
+		}
+		retiredCache := agedBoard("retiredcache")
+		liveCache := agedBoard(liveReplyID)
+		legacyDir := filepath.Dir(legacyWhiteboardBoardDir(root, liveReplyID))
+		retiredEmbed := filepath.Join(legacyDir, "retiredembed-0123abcd.html")
+		liveEmbed := filepath.Join(legacyDir, liveReplyID+"-0123abcd.html")
+		mustWrite(t, legacyDir, filepath.Base(retiredEmbed), "retired")
+		mustWrite(t, legacyDir, filepath.Base(liveEmbed), "live")
+
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+
+		// While legacy import is incomplete, sweeps fail closed and delete nothing.
+		if ids, known := liveReplyIDsInCache(boards.cacheRoot(), boards.sessionRecords()); known || ids != nil {
+			t.Fatalf("liveReplyIDsInCache before import = (%v, %v), want (nil, false)", ids, known)
+		}
+		rBefore := &whiteboardRetirement{logf: t.Logf}
+		connBefore := &sessionStore{boards: boards, cacheHome: t.TempDir(), boardRetirement: rBefore}
+		connBefore.retireWhiteboardPages(root)
+		if pending := rBefore.wait(ctx); pending != 0 {
+			t.Fatalf("pending before import = %d", pending)
+		}
+		for _, keep := range []string{retiredCache, liveCache, retiredEmbed, liveEmbed} {
+			if _, err := os.Stat(keep); err != nil {
+				t.Fatalf("before import removed %s: %v", keep, err)
+			}
+		}
+
+		// Once import completes, the daemon's shared EXCLUSIVE handle serves liveness
+		// without opening a competing DB connection, and retired artifacts are swept.
+		if err := records.ImportSessions(ctx); err != nil {
+			t.Fatalf("ImportSessions: %v", err)
+		}
+		if ids, known := liveReplyIDsInCache(boards.cacheRoot(), boards.sessionRecords()); !known || !ids[liveReplyID] {
+			t.Fatalf("liveReplyIDsInCache after import = (%v, %v), want %q", ids, known, liveReplyID)
+		}
+		rAfter := &whiteboardRetirement{logf: t.Logf}
+		connAfter := &sessionStore{boards: boards, cacheHome: t.TempDir(), boardRetirement: rAfter}
+		connAfter.retireWhiteboardPages(root)
+		if pending := rAfter.wait(ctx); pending != 0 {
+			t.Fatalf("pending after import = %d", pending)
+		}
+		for _, gone := range []string{retiredCache, retiredEmbed} {
+			if _, err := os.Stat(gone); !os.IsNotExist(err) {
+				t.Fatalf("after import retained retired %s: %v", gone, err)
+			}
+		}
+		for _, keep := range []string{liveCache, liveEmbed} {
+			if _, err := os.Stat(keep); err != nil {
+				t.Fatalf("after import removed live %s: %v", keep, err)
+			}
+		}
+	})
+
+	t.Run("late_sweeps_after_close_fail_closed", func(t *testing.T) {
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		root := wstestutil.CanonicalTempDir(t)
+		d := sessionDirs{
+			sessions: filepath.Join(cacheRoot, sessionsDirName),
+			legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
+		}
+		const liveKey = "closed-fail-session"
+		liveReplyID := wsmailbox.ReplyID(liveKey)
+		identity, err := json.Marshal(sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		boards := NewWhiteboardStores(filepath.Join(cacheRoot, "dashboard"), nil)
+		wstestutil.CloseBeforeTempDir(t, boards.Close)
+		records := NewSessionRecordCaches()
+		wstestutil.CloseBeforeTempDir(t, records.Close)
+		if err := records.BindSessions(cacheRoot); err != nil {
+			t.Fatalf("BindSessions: %v", err)
+		}
+		boards.ShareSessionRecords(records)
+
+		store := &sessionStore{boards: boards, cacheHome: cacheRoot, records: records}
+		if claimed, err := store.claimKey(d, liveKey, identity); err != nil || !claimed {
+			t.Fatalf("claimKey(%s): claimed=%v err=%v", liveKey, claimed, err)
+		}
+
+		const old = 90 * 24 * time.Hour
+		retiredCache := retiredBoardForTest(t, boards.boardsRoot(), "retiredafterclose", old)
+		legacyDir := filepath.Dir(legacyWhiteboardBoardDir(root, liveReplyID))
+		retiredLegacy := retiredBoardForTest(t, legacyDir, "retiredlegacy", old)
+		retiredEmbed := filepath.Join(legacyDir, "retiredembed-0123abcd.html")
+		mustWrite(t, legacyDir, filepath.Base(retiredEmbed), "retired")
+
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+
+		// An in-flight sweep launched before Close must still fail closed if Close
+		// completes before its liveness check executes.
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		defer releaseOnce.Do(func() { close(release) })
+		var inflightKnown atomic.Bool
+		var inflightNonNil atomic.Bool
+		rInflight := &whiteboardRetirement{sweep: func(_ string, live func() (map[string]bool, bool)) {
+			close(entered)
+			<-release
+			ids, known := live()
+			inflightKnown.Store(known)
+			inflightNonNil.Store(ids != nil)
+		}}
+		(&sessionStore{boards: boards, cacheHome: cacheRoot, boardRetirement: rInflight}).retireWhiteboardPages("")
+		wstestutil.WaitSignal(t, "inflight sweep entered", entered)
+
+		if err := records.Close(); err != nil {
+			t.Fatalf("records.Close: %v", err)
+		}
+		releaseOnce.Do(func() { close(release) })
+		if pending := rInflight.wait(ctx); pending != 0 {
+			t.Fatalf("inflight pending = %d", pending)
+		}
+		if inflightKnown.Load() || inflightNonNil.Load() {
+			t.Fatalf("inflight sweep after Close read known=%v nonNil=%v, want false/false", inflightKnown.Load(), inflightNonNil.Load())
+		}
+
+		// A fresh sweep scheduled after Close must also fail closed rather than
+		// falling back to an unbound connection against sessions.db on disk.
+		rLate := &whiteboardRetirement{logf: t.Logf}
+		(&sessionStore{boards: boards, cacheHome: cacheRoot, boardRetirement: rLate}).retireWhiteboardPages(root)
+		if pending := rLate.wait(ctx); pending != 0 {
+			t.Fatalf("late pending = %d", pending)
+		}
+		for _, keep := range []string{retiredCache, retiredLegacy, retiredEmbed} {
+			if _, err := os.Stat(keep); err != nil {
+				t.Fatalf("late sweep after Close removed %s: %v", keep, err)
+			}
+		}
+	})
 }

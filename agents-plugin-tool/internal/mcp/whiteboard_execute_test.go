@@ -75,7 +75,7 @@ func newExecuteFixture(t *testing.T) *executeFixture {
 		}
 	})
 	id := wsmailbox.ReplyID(f.key)
-	f.owner = &executeHost{exploreTestHost: f.host, lead: wsagent.Record{Lead: true, WSKey: f.key, ReplyID: id, Root: f.root, Backend: wsagent.BackendClaude, BoardSidecarEnabled: true}}
+	f.owner = &executeHost{exploreTestHost: f.host, lead: wsagent.Record{Lead: true, WSKey: f.key, ReplyID: id, Root: canonicalRootForTest(t, f.root), Backend: wsagent.BackendClaude, BoardSidecarEnabled: true}}
 	f.server = f.connect(t, id, map[string]string{envHostedSession: "1", envHostedSessionKey: f.key}, true)
 	f.server.whiteboardExecuteTimer = f.clock.timer
 	if f.server.hostedSessionKey() != f.key {

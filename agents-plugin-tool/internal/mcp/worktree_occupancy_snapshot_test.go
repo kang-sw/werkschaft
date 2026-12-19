@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type worktreeSnapshotReaderProbe struct {
@@ -53,8 +54,25 @@ func TestWorktreeListOccupancyUsesDiagnosticReader(t *testing.T) {
 }
 
 func TestWorktreeListSnapshotKeepsRealParkedMetadataAndAddsNoIO(t *testing.T) {
-	s, root, base, key := worktreeListServer(t)
+	wsconfig.CloseWatchers()
+	t.Cleanup(wsconfig.CloseWatchers)
+	root, base := worktreeFixture(t)
+	cacheRoot := filepath.Join(t.TempDir(), "cache")
+	t.Setenv("WS_CACHE_HOME", cacheRoot)
+	// Bind a daemon-like shared sessions.db cache so recordMtime reads over the
+	// persistent EXCLUSIVE handle instead of opening/closing WAL sidecars inside
+	// cacheRoot while wsconfig's directory watch is armed on its nearest ancestor.
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", SessionRecords: caches})
 	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wt := acquireForTest(t, s, 1, key, base, "impl/test/parked-occupant")
 	dir := t.TempDir()
 	now := time.Now().UTC()

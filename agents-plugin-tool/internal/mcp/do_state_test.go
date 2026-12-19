@@ -22,7 +22,43 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+// newBoundDoStateCallServer builds a server whose sessions.db is exclusively
+// bound under env's state roots (nil: the process environment). Parallel tests
+// pass an existing server's environ() so the restarted server resolves the
+// same isolated cache root and connection environment.
+func newBoundDoStateCallServer(t *testing.T, root string, env []string) *Server {
+	t.Helper()
+	stateOpts := wsstate.Options{Env: env}
+	if env != nil {
+		stateOpts.CacheHome = newProcEnv(env).get(wsstate.EnvCacheHome)
+	}
+	cacheRoot, err := wsstate.CacheRoot(stateOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env, SessionRecords: caches})
+	s.descriptor = connectionDescriptor{callFallback: true}
+	s.descriptorResolved = true
+	t.Cleanup(s.Close)
+	return s
+}
+
+func boundDoTestServer(t *testing.T) *Server {
+	t.Helper()
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	initGit(t, root)
+	return newBoundDoStateCallServer(t, root, nil)
+}
 
 func doStateProjectDir(t *testing.T, s *Server, root string) string {
 	t.Helper()
@@ -234,7 +270,7 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 		{name: "unknown-scope", scope: "future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _ := doTestServer(t)
+			s := boundDoTestServer(t)
 			if tc.readOnly {
 				t.Setenv(wsagent.EnvPermissionLevel, "read-only")
 			}
@@ -595,9 +631,9 @@ func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
 			}
 			seedSrv.Close()
 
-			// Fresh server with no open registry simulates post-restart / standalone read.
-			fresh := newCallTestServerWithEnv(seedSrv.root, seedSrv.environ())
-			defer fresh.Close()
+			// Fresh server with no open do-state registry simulates post-restart read
+			// while the daemon keeps sessions.db bound under its EXCLUSIVE handle.
+			fresh := newBoundDoStateCallServer(t, seedSrv.root, seedSrv.environ())
 			if phone {
 				host := &testCompanionHost{}
 				if _, _, err := host.store.PhonePickup(bodyKey); err != nil {

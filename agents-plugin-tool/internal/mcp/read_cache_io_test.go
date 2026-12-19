@@ -6,49 +6,52 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// readCacheFileReads counts the file reads wsstate.ReadFileCached made: the
-// key.json reads of read-only session lookups and every config file read.
-func readCacheFileReads() int64 {
+// configSnapshotFileReads counts the config file reads performed by wsconfig's
+// snapshot cache (wsconfig/ram_snapshot.go) and wsstate.ReadFileCached.
+func configSnapshotFileReads() int64 {
 	var n int64
 	for site, count := range wsstate.FileIOCounters() {
-		if strings.HasPrefix(site, "file_io_site:wsstate/read_cache.go:") && strings.HasSuffix(site, ":read_file") {
+		if strings.HasSuffix(site, ":read_file") &&
+			(strings.HasPrefix(site, "file_io_site:wsconfig/ram_snapshot.go:") ||
+				strings.HasPrefix(site, "file_io_site:wsstate/read_cache.go:")) {
 			n += count
 		}
 	}
 	return n
 }
 
-// TestKeyedCallReadsKeyAndConfigAtMostOnce: the keyed gate, the handler's
-// root resolution, the config session overlay, and the mailbox piggyback all
-// resolve key.json, and config.get reads the config files; an unchanged file
-// is served from RAM. Config publication reloads before returning; the next
-// keyed call performs zero config reads. Session-key validation retains its stat.
+// TestKeyedCallReadsKeyAndConfigAtMostOnce: with sessions.db bound, the keyed
+// gate, the handler's root resolution, and the config session overlay share
+// one sessions.db identity load on a cold/invalidated entry and hit the bound
+// identity cache on warm and write-through calls with zero legacy file I/O.
+// Config publication reloads before returning; warm config.get calls perform
+// zero config file reads.
 func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
+	wsconfig.CloseWatchers()
+	t.Cleanup(wsconfig.CloseWatchers)
+
 	server, _, key := manifestServer(t)
-	dirs, err := server.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := dirs.partPath(key, partKey)
+	t.Cleanup(server.Close)
 	configPath, err := wsconfig.Path(server.sessionConfigOptions(key))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Older than the read cache's racy window, younger than the touch guard,
-	// so no call rewrites the activity mark.
-	settle := func(path string) {
-		t.Helper()
-		old := time.Now().Add(-10 * time.Second)
-		if err := os.Chtimes(path, old, old); err != nil {
-			t.Fatal(err)
-		}
+	dirs, err := server.sessions.dirs()
+	if err != nil {
+		t.Fatal(err)
 	}
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(dirs.cacheRoot()); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	server.sessions.records = caches
 	writeConfig := func(value string) {
 		t.Helper()
 		tmp := configPath + ".test.tmp"
@@ -63,13 +66,29 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		}
 		wsconfig.InvalidatePath(configPath) // same contract as wsconfig writers
 	}
+
+	type callObs struct {
+		value        any
+		configReads  int64
+		legacyIO     int64
+		hitsDelta    int64
+		missesDelta  int64
+		invalidDelta int64
+		entriesAfter int64
+	}
 	id := 961000
-	get := func() (any, int64) {
+	get := func() callObs {
 		t.Helper()
 		id++
-		before := readCacheFileReads()
+		beforeReads := configSnapshotFileReads()
+		beforeLegacy := wsstate.FileIOCounters()
+		beforeCounts := map[string]int64{}
+		caches.identityCounters(beforeCounts)
+
 		resp := keyedCall(t, server, id, key, "config.get", map[string]any{"key": "acme.limit", "format": "json"})
-		reads := readCacheFileReads() - before
+
+		afterCounts := map[string]int64{}
+		caches.identityCounters(afterCounts)
 		if toolIsError(t, resp) {
 			t.Fatalf("config.get failed: %s", resp)
 		}
@@ -77,41 +96,70 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(toolText(t, resp)), &result); err != nil {
 			t.Fatal(err)
 		}
-		return result.Value, reads
+		return callObs{
+			value:        result.Value,
+			configReads:  configSnapshotFileReads() - beforeReads,
+			legacyIO:     legacySessionIODelta(beforeLegacy),
+			hitsDelta:    afterCounts["record_cache_hits"] - beforeCounts["record_cache_hits"],
+			missesDelta:  afterCounts["record_cache_misses"] - beforeCounts["record_cache_misses"],
+			invalidDelta: afterCounts["record_cache_invalidations"] - beforeCounts["record_cache_invalidations"],
+			entriesAfter: afterCounts["record_cache_entries"],
+		}
 	}
 
 	writeConfig("7")
-	settle(configPath)
-	settle(keyPath)
-	get() // warm
-	if value, reads := get(); value != float64(7) || reads != 0 {
-		t.Fatalf("warm keyed call = %v with %d file reads, want 7 and none", value, reads)
+	cold := get()
+	if cold.value != float64(7) || cold.entriesAfter != 1 || cold.missesDelta != 1 || cold.hitsDelta != 2 || cold.legacyIO != 0 {
+		t.Fatalf("cold keyed call = %+v, want value=7 entries=1 misses=1 hits=2 legacyIO=0", cold)
+	}
+	warm := get()
+	if warm.value != float64(7) || warm.configReads != 0 || warm.missesDelta != 0 || warm.hitsDelta != 3 || warm.invalidDelta != 0 || warm.legacyIO != 0 {
+		t.Fatalf("warm keyed call = %+v, want value=7 configReads=0 misses=0 hits=3 invalidations=0 legacyIO=0", warm)
 	}
 
 	// An in-process config writer invalidates after replacement.
 	writeConfig("9")
-	if value, _ := get(); value != float64(9) {
-		t.Fatalf("call after a config change = %v, want 9", value)
+	if afterCfg := get(); afterCfg.value != float64(9) || afterCfg.missesDelta != 0 || afterCfg.hitsDelta != 3 || afterCfg.legacyIO != 0 {
+		t.Fatalf("call after config change = %+v, want value=9 misses=0 hits=3 legacyIO=0", afterCfg)
 	}
-	settle(configPath)
 	wsconfig.InvalidatePath(configPath)
-	if value, reads := get(); value != float64(9) || reads != 0 {
-		t.Fatalf("call after a settled config change = %v with %d file reads, want 9 and none", value, reads)
+	if settledCfg := get(); settledCfg.value != float64(9) || settledCfg.configReads != 0 || settledCfg.missesDelta != 0 || settledCfg.hitsDelta != 3 || settledCfg.legacyIO != 0 {
+		t.Fatalf("warm call after config change = %+v, want value=9 configReads=0 misses=0 hits=3 legacyIO=0", settledCfg)
 	}
 
-	// key.json gains a session override: the next call sees it, and the
-	// gate, root resolution, overlay and piggyback share one read.
+	// Write-through session override updates sessions.db and the bound identity
+	// cache in place: the next call sees it with zero SQLite misses and zero
+	// config reads.
 	if err := server.sessions.setOverride(key, "acme.limit", "5"); err != nil {
 		t.Fatal(err)
 	}
-	if value, _ := get(); value != float64(5) {
-		t.Fatalf("call after a key.json change = %v, want 5", value)
+	afterOverride := get()
+	if afterOverride.value != float64(5) || afterOverride.configReads != 0 || afterOverride.missesDelta != 0 || afterOverride.hitsDelta != 3 || afterOverride.invalidDelta != 0 || afterOverride.legacyIO != 0 {
+		t.Fatalf("call after write-through override = %+v, want value=5 configReads=0 misses=0 hits=3 invalidations=0 legacyIO=0", afterOverride)
 	}
-	settle(keyPath)
-	if value, reads := get(); value != float64(5) || reads != 1 {
-		t.Fatalf("call after a settled key.json change = %v with %d file reads, want 5 and one", value, reads)
+
+	// An invalidated identity entry re-reads sessions.db once across the gate,
+	// root resolution, and overlay, and subsequent warm calls hit RAM only.
+	row := sessionTestRow(t, server.sessions, key)
+	var rec sessionKeyRecord
+	if err := json.Unmarshal(row.identity, &rec); err != nil {
+		t.Fatal(err)
 	}
-	if value, reads := get(); value != float64(5) || reads != 0 {
-		t.Fatalf("warm call = %v with %d file reads, want 5 and none", value, reads)
+	if rec.Overrides == nil {
+		rec.Overrides = map[string]string{}
+	}
+	rec.Overrides["acme.limit"] = "3"
+	updatedIdentity, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionTestExec(t, server.sessions, key, `UPDATE sessions SET identity = ? WHERE key = ?`, updatedIdentity, key)
+	coldReload := get()
+	if coldReload.value != float64(3) || coldReload.configReads != 0 || coldReload.missesDelta != 1 || coldReload.hitsDelta != 2 || coldReload.legacyIO != 0 {
+		t.Fatalf("call after identity invalidation = %+v, want value=3 configReads=0 misses=1 hits=2 legacyIO=0", coldReload)
+	}
+	warmReload := get()
+	if warmReload.value != float64(3) || warmReload.configReads != 0 || warmReload.missesDelta != 0 || warmReload.hitsDelta != 3 || warmReload.invalidDelta != 0 || warmReload.legacyIO != 0 {
+		t.Fatalf("warm call after reload = %+v, want value=3 configReads=0 misses=0 hits=3 invalidations=0 legacyIO=0", warmReload)
 	}
 }

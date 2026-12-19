@@ -3,21 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
-	"sync"
 
-	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-var version = "0.55.13-dev"
+var version = "0.56.0-dev"
 var sourceCommit = "dev"
 
 func main() {
@@ -51,9 +48,6 @@ func main() {
 			os.Exit(holderMain(os.Args[2:], os.Stderr))
 		case wssplash.SubcommandName:
 			os.Exit(wssplash.Main(os.Stdin))
-		case "serve":
-			serve(os.Args[2:])
-			return
 		case "dashboard":
 			dashboardCommand(os.Args[2:])
 			return
@@ -87,49 +81,6 @@ func main() {
 		stdin: os.Stdin,
 	}
 	os.Exit(command.run())
-}
-
-func serve(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	stdio := fs.Bool("stdio", false, "serve MCP over stdin/stdout")
-	root := fs.String("root", ".", "repository root")
-	_ = fs.Parse(args)
-	if !*stdio {
-		fmt.Fprintln(os.Stderr, "ws-mcp serve: only --stdio is supported")
-		os.Exit(2)
-	}
-	var ensureOnce sync.Once
-	ensureDone := make(chan struct{})
-	var server *mcp.Server
-	ensureDaemon := func() {
-		ensureOnce.Do(func() {
-			defer close(ensureDone)
-			if server != nil {
-				serveDashboard(server)
-			}
-		})
-		<-ensureDone
-	}
-	server = mcp.NewServerWithOptions(mcp.ServerOptions{
-		Root:         defaultRoot(*root),
-		Version:      version,
-		SourceCommit: sourceCommit,
-		DirectStdio:  true,
-		EnsureDaemon: ensureDaemon,
-	})
-	defer server.Close()
-	startParentDeathWatch(func(ppid int) {
-		mcp.RecordLifecycleEvent("process.parent_exited", map[string]any{"ppid": ppid, "action": "self_terminate"})
-		server.DashboardEnd()
-		server.Close()
-		os.Exit(0)
-	})
-	go ensureDaemon()
-	if err := server.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "ws-mcp serve: %v\n", err)
-		server.Close()
-		os.Exit(1)
-	}
 }
 
 type runtimeCapabilitiesPayload struct {

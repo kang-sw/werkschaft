@@ -16,6 +16,51 @@ var (
 	errDomainUnknown    = errors.New("wslock: supervisor liveness is unknown")
 )
 
+// unixSupervisorWaiter is the single owner of cmd.Wait for a supervisor
+// started through startDomainWithOptions on Unix. The waiter goroutine is
+// launched only after the supervisor's complete identity has been captured
+// (Darwin exit watch plus start time, Linux pidfd plus /proc start time), so
+// an immediate exit cannot race identity capture; it then publishes waitErr
+// by closing waitDone. Callers join through waitSupervisor, never by calling
+// cmd.Wait themselves (a second Wait fails). Peer domains built by
+// openDomain leave the embedded waiter nil: supervisorDone is false and
+// waitSupervisor returns nil without blocking.
+type unixSupervisorWaiter struct {
+	waitDone chan struct{}
+	waitErr  error
+}
+
+func newUnixSupervisorWaiter(cmd *exec.Cmd) *unixSupervisorWaiter {
+	w := &unixSupervisorWaiter{waitDone: make(chan struct{})}
+	go func() {
+		w.waitErr = cmd.Wait()
+		close(w.waitDone)
+	}()
+	return w
+}
+
+func (w *unixSupervisorWaiter) waitSupervisor() error {
+	if w == nil || w.waitDone == nil {
+		return nil
+	}
+	<-w.waitDone
+	return w.waitErr
+}
+
+// supervisorDone reports whether the waiter has already reaped the
+// supervisor, without blocking. It is safe on a nil peer waiter.
+func (w *unixSupervisorWaiter) supervisorDone() bool {
+	if w == nil || w.waitDone == nil {
+		return false
+	}
+	select {
+	case <-w.waitDone:
+		return true
+	default:
+		return false
+	}
+}
+
 type unixProcMember struct {
 	pid       int
 	pgid      int

@@ -14,7 +14,7 @@ import (
 // before waiting for shard discovery, including on the first explicit scan.
 func (h *Hub) Scan() {
 	h.scanNonShards(false)
-	if h.shardDiscovery != nil {
+	if h.shardDiscovery != nil || h.opts.RequireCoreShards {
 		h.shardScanMu.Lock()
 		defer h.shardScanMu.Unlock()
 		h.scanShardsLocked()
@@ -58,8 +58,21 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	defer cancel()
 	h.mu.Lock()
 	h.incomplete = false
+	// Keep Core selection closed while discovery and censuses are incomplete;
+	// only a complete core scan below clears this uncertainty.
+	h.coreUncertain = true
+	failureVersion := h.coreUncertainFailure
 	h.mu.Unlock()
-	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
+	func() {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+		h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
+		h.mu.Lock()
+		if ctx.Err() == nil {
+			h.maybeClearCoreUncertaintyLocked(failureVersion)
+		}
+		h.mu.Unlock()
+	}()
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
 }
 
@@ -120,7 +133,12 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
 	defer h.requestRetirement()
+	if kind == "core" {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+	}
 	completeDiscovery := err == nil
+	completeCensus := true
 	if err != nil {
 		h.mu.Lock()
 		h.markIncompleteLocked(kind)
@@ -133,6 +151,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		if ctx.Err() != nil {
 			h.mu.Lock()
 			h.markIncompleteLocked(kind)
+			completeCensus = false
 			h.mu.Unlock()
 			completeDiscovery = false
 			break
@@ -165,8 +184,9 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = &generation{record: record}
 				h.generations[id] = g
 			}
-			g.err = d.Err
+			h.setGenerationErrorLocked(g, d.Err)
 			h.markIncompleteLocked(kind)
+			completeCensus = false
 			h.mu.Unlock()
 			continue
 		}
@@ -185,6 +205,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				c, err = h.attachRecord(ctx, d.Record)
 				if err != nil {
 					h.mu.Lock()
+					completeCensus = false
 					h.markIncompleteLocked(kind)
 					h.mu.Unlock()
 					return
@@ -192,6 +213,12 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
+			h.mu.Lock()
+			if h.generations[g.record.ID] != g || g.clients[harnessRole] != c || g.err != nil ||
+				(kind == "core" && !h.coreGenerationVerifiedLocked(g)) {
+				completeCensus = false
+			}
+			h.mu.Unlock()
 			if kind == "shard" {
 				h.drainScannedShard(ctx, g, c)
 			}
@@ -201,14 +228,16 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 
 	// Complete discovery plus an absent record and dead connection proves that
 	// the generation retired. End reconnect rather than leaving a ghost census.
-	if completeDiscovery {
+	if completeDiscovery && ctx.Err() == nil {
 		h.mu.Lock()
-		for id, g := range h.generations {
-			if g.record.Kind != kind {
-				continue
-			}
-			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
-				h.forgetGenerationLocked(id, g)
+		if completeCensus {
+			for id, g := range h.generations {
+				if g.record.Kind != kind {
+					continue
+				}
+				if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
+					h.forgetGenerationLocked(id, g)
+				}
 			}
 		}
 		h.mu.Unlock()
@@ -222,30 +251,100 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 // A role-only retry leaves discovery uncertainty unchanged: needsReattach and
 // the dead slot make that role's rows incomplete until recovery succeeds.
 func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, only *connectionRole) {
+	full := only == nil
+	fullCore := full && (g.record.Kind == "" || g.record.Kind == "core")
+	if fullCore {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+	}
 	h.mu.Lock()
-	if only == nil {
-		g.err = nil
+	if h.generations[g.record.ID] != g || (full && g.clients[harnessRole] != c) {
+		h.mu.Unlock()
+		return
+	}
+	if g.coreShardCapable && !tenantCapable(c) {
+		if fullCore {
+			h.clearCoreGenerationVerifiedLocked(g)
+		}
+		h.setGenerationErrorLocked(g, errCoreShardInventory)
+		h.markIncompleteLocked(g.record.Kind)
+		h.mu.Unlock()
+		return
+	}
+	errVersion := g.errVersion
+	if fullCore {
+		h.clearCoreGenerationVerifiedLocked(g)
 	}
 	h.mu.Unlock()
+	complete, uncertain := false, false
+	if full {
+		defer func() {
+			h.mu.Lock()
+			if complete && h.generations[g.record.ID] == g && g.clients[harnessRole] == c &&
+				g.errVersion == errVersion {
+				h.setGenerationErrorLocked(g, nil)
+				if fullCore {
+					h.markCoreGenerationVerifiedLocked(g, c)
+				}
+			}
+			h.mu.Unlock()
+		}()
+	}
+	var collected *core.Inventory
+	var members map[string]bool
+	if tenantCapable(c) {
+		h.mu.Lock()
+		h.coreShards = true
+		h.mu.Unlock()
+		inv, membership, err := correlatedCoreInventory(ctx, c)
+		if err == nil {
+			err = h.correlateCoreShardEntries(g, c, inv, membership)
+		}
+		if err != nil {
+			h.mu.Lock()
+			h.setGenerationErrorLocked(g, coreShardInventoryError(err))
+			h.markIncompleteLocked(g.record.Kind)
+			h.mu.Unlock()
+			return
+		}
+		collected, members = &inv, membership
+	}
 	for after := ""; ; {
-		inv, err := c.List(ctx, core.ListOptions{After: after})
+		var inv core.Inventory
+		var err error
+		if collected != nil {
+			inv = *collected
+		} else {
+			inv, err = c.List(ctx, core.ListOptions{After: after})
+		}
 		if err != nil {
 			h.mu.Lock()
 			if only == nil {
-				g.err = err
+				h.setGenerationErrorLocked(g, err)
 				h.markIncompleteLocked(g.record.Kind)
+				uncertain = true
 			}
 			h.mu.Unlock()
 			return
 		}
 		for _, st := range inv.Children {
+			if collected == nil && (g.record.Kind == "" || g.record.Kind == "core") && !allocatedChild(c.Endpoint().ID, st.ChildID) {
+				h.mu.Lock()
+				h.setGenerationErrorLocked(g, errCoreShardInventory)
+				h.markIncompleteLocked(g.record.Kind)
+				if full {
+					uncertain = true
+				}
+				h.mu.Unlock()
+				return
+			}
 			if st.State == "reserved" {
 				continue
 			}
 			if st.Acked {
 				h.mu.Lock()
 				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen &&
-					(only == nil || e.role == *only) && (g.record.Kind == "shard" || e.needsReattach) {
+					(only == nil || e.role == *only) && (g.record.Kind == "shard" || (e.coreShard && e.shardDurable) || (!e.coreShard && e.needsReattach)) {
 					e.status.Acked = true
 					h.retireEntryLocked(e)
 				}
@@ -268,23 +367,35 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				owner, err := h.roleClient(ctx, g, role)
 				if err != nil {
 					h.mu.Lock()
-					e = h.newEntryLocked(g, st)
+					e = h.censusEntryLocked(g, st, members)
+					if e == nil {
+						if full {
+							uncertain = true
+						}
+						h.mu.Unlock()
+						return
+					}
 					e.needsReattach = true
 					if only == nil {
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
 				}
 				current, err := owner.Status(ctx, st.ChildID)
+				if err == nil && collected != nil && current.ChildID != st.ChildID {
+					err = errCoreShardInventory
+				}
 				if err == nil {
 					st = current
 				}
 				if err != nil {
 					h.mu.Lock()
 					if only == nil {
-						g.err = err
+						h.setGenerationErrorLocked(g, err)
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
@@ -293,7 +404,15 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					continue
 				}
 				h.mu.Lock()
-				e = h.newEntryLocked(g, st)
+				e = h.censusEntryLocked(g, st, members)
+			}
+			if e == nil || e.generation != g || h.generations[g.record.ID] != g {
+				h.markIncompleteLocked(g.record.Kind)
+				if full {
+					uncertain = true
+				}
+				h.mu.Unlock()
+				return
 			}
 			h.mu.Unlock()
 			roleC, roleErr := h.roleClient(ctx, g, e.role)
@@ -302,6 +421,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				e.needsReattach = true
 				if only == nil {
 					h.markIncompleteLocked(g.record.Kind)
+					uncertain = true
 				}
 				h.mu.Unlock()
 				continue
@@ -335,6 +455,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					e.needsReattach = true
 					if only == nil {
 						h.markIncompleteLocked(g.record.Kind)
+						uncertain = true
 					}
 					h.mu.Unlock()
 					continue
@@ -351,6 +472,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			break
 		}
 		after = inv.Next
+	}
+	if full && !uncertain {
+		complete = true
 	}
 }
 
@@ -450,7 +574,7 @@ func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
 		if ev.Op == "detached" && ev.AttachmentEpoch > e.detachedEpoch {
 			e.detachedEpoch = ev.AttachmentEpoch
 		}
-		if e.enqueueLocked(delivery{event: ev, client: c}) && ev.Op == "exit" && g.record.Kind == "shard" {
+		if e.enqueueLocked(delivery{event: ev, client: c}) && ev.Op == "exit" && (g.record.Kind == "shard" || e.coreShard) {
 			e.shardExitClient = c
 		}
 	}
@@ -587,7 +711,7 @@ func (h *Hub) deliver(id string, e *entry) {
 		case <-h.done:
 			return
 		case <-e.done:
-			if e.generation == nil || e.generation.record.Kind != "shard" {
+			if e.generation == nil || (e.generation.record.Kind != "shard" && !e.coreShard) {
 				return
 			}
 			for {
@@ -826,10 +950,17 @@ func fallbackShardStartedAt(genStartedAt, stoppedAt string) string {
 	return ""
 }
 
-func (h *Hub) persistExit(e *entry) error {
+func (h *Hub) persistExit(e *entry) (persistErr error) {
 	e.persistMu.Lock()
 	defer e.persistMu.Unlock()
 	h.mu.Lock()
+	if e.coreShard && h.entries[e.id] != e {
+		// A retry may already be waiting on persistMu when another attempt
+		// retires the entry. Keep its terminal outcome without another Ack.
+		err := e.persistErr
+		h.mu.Unlock()
+		return err
+	}
 	if e.status.Acked {
 		h.mu.Unlock()
 		return nil
@@ -837,6 +968,23 @@ func (h *Hub) persistExit(e *entry) error {
 	if !e.exitSeen || e.status.Exit == nil {
 		h.mu.Unlock()
 		return errors.New("child exit has not been delivered")
+	}
+	if e.coreShard {
+		if e.generation.retiring {
+			h.retryCoreShardExitLocked(e)
+			h.mu.Unlock()
+			return wsholder.ErrStopping
+		}
+		e.generation.inflight++
+		defer h.endAdmission(e.generation)
+		defer func() {
+			h.mu.Lock()
+			e.persistErr = persistErr
+			if persistErr != nil {
+				h.retryCoreShardExitLocked(e)
+			}
+			h.mu.Unlock()
+		}()
 	}
 	st := e.status
 	c := e.clientLocked()
@@ -852,7 +1000,7 @@ func (h *Hub) persistExit(e *entry) error {
 		h.mu.Unlock()
 		return wsholder.ErrDetached
 	}
-	if st.StartedAt == "" {
+	if st.StartedAt == "" && !persisted {
 		var current core.Status
 		var err error
 		if c.Err() == nil {
@@ -867,7 +1015,7 @@ func (h *Hub) persistExit(e *entry) error {
 			e.updateStatusLocked(current)
 			st = e.status
 			h.mu.Unlock()
-		} else if e.generation.record.Kind != "shard" || c.Err() == nil {
+		} else if (e.generation.record.Kind != "shard" && !e.coreShard) || c.Err() == nil {
 			return err
 		} else {
 			st.StartedAt = fallbackShardStartedAt(e.generation.record.StartedAt, exit.StoppedAt)
@@ -887,7 +1035,7 @@ func (h *Hub) persistExit(e *entry) error {
 	var err error
 	if !persisted && e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
-		if err != nil && e.generation.record.Kind == "shard" {
+		if err != nil && (e.generation.record.Kind == "shard" || e.coreShard) {
 			err = onExitPersistError{err: err}
 		}
 	}
@@ -901,7 +1049,17 @@ func (h *Hub) persistExit(e *entry) error {
 		cancel()
 	}
 	h.mu.Lock()
-	if persisted && e.generation.record.Kind == "shard" {
+	if persisted && e.coreShard {
+		e.shardDurable = true
+		if h.generations[e.generation.record.ID] == nil {
+			// The physical generation is gone, not merely its bounded result.
+			// Release a durable local exit without manufacturing an Ack.
+			h.retireEntryLocked(e)
+			h.mu.Unlock()
+			h.requestRetirement()
+			return nil
+		}
+	} else if persisted && e.generation.record.Kind == "shard" {
 		e.shardDurable = true
 		// Retirement may have raced the failed Ack and its disk probe.
 		if h.generations[e.generation.record.ID] != e.generation {
@@ -909,6 +1067,11 @@ func (h *Hub) persistExit(e *entry) error {
 		}
 	}
 	e.persistErr = err
+	if h.expireCoreShardExitLocked(e, c, err) {
+		h.mu.Unlock()
+		h.requestRetirement()
+		return err
+	}
 	if err == nil {
 		e.status.Acked = true
 		h.retireEntryLocked(e)

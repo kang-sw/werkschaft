@@ -3,7 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +15,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -180,20 +182,14 @@ func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 	seedLeadBoard(t, f.s, f.key, `<wb:topic name="work"><wb:body>parent board</wb:body><wb:add class="policy"><wb:title>unseen ask</wb:title></wb:add></wb:topic>`)
 	explorer := mintBoardExplorer(t, f)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
-	d, _ := f.s.sessions.dirs()
-	mark := d.partPath(f.key, partKey)
-	before, err := os.ReadFile(mark)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Unix(100000, 0)
-	if err := os.Chtimes(mark, old, old); err != nil {
-		t.Fatal(err)
-	}
-	// Force any accidental touch past its hourly guard without relying on time.
-	f.s.sessions.touchMu.Lock()
-	delete(f.s.sessions.lastTouched, f.key)
-	f.s.sessions.touchMu.Unlock()
+
+	now := time.Now().Truncate(time.Second)
+	f.s.sessions.now = func() time.Time { return now }
+	old := now.Add(-2 * touchGuardWindow)
+	sessionTestSetTouched(t, f.s.sessions, f.key, old)
+	sessionTestSetTouched(t, f.s.sessions, explorer, old)
+	beforeRow := sessionTestRow(t, f.s.sessions, f.key)
+
 	stores := f.s.sessions.boards
 	stores.mu.Lock()
 	due := stores.slots[stores.boardDirForKey(f.key)].due
@@ -205,16 +201,13 @@ func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 			t.Fatal(resp)
 		}
 	}
-	after, err := os.ReadFile(mark)
-	if err != nil {
-		t.Fatal(err)
+	// Causal barrier: explorer's own touch committed while lead stayed untouched.
+	if got := sessionTestTouched(t, f.s.sessions, explorer); !got.Equal(now) {
+		t.Fatalf("explorer last_touched_at = %v, want %v", got, now)
 	}
-	info, err := os.Stat(mark)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) || !info.ModTime().Equal(old) {
-		t.Fatal("lead key/knob/activity changed")
+	afterRow := sessionTestRow(t, f.s.sessions, f.key)
+	if !reflect.DeepEqual(beforeRow, afterRow) {
+		t.Fatalf("lead session row changed: %+v => %+v", beforeRow, afterRow)
 	}
 	stores.mu.Lock()
 	afterDue := stores.slots[stores.boardDirForKey(f.key)].due
@@ -225,39 +218,101 @@ func TestWhiteboardExplorerQueryDoesNotTouchLead(t *testing.T) {
 	if len(f.s.whiteboardSeen.sessions) != 0 {
 		t.Fatal("explorer observed seen markers")
 	}
+	assertNoLegacySessionDirs(t, f.s.sessions)
 }
 
-func TestWhiteboardExplorerMarkerMemo(t *testing.T) {
-	t.Parallel()
-	f := newParallelWhiteboardFixture(t)
-	key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := f.s.sessions.boardExplorerBoardKey(key); ok {
-		t.Fatal("unmarked")
-	}
-	d, _ := f.s.sessions.dirs()
-	path := filepath.Join(d.keyDir(key), boardExplorerMarkerName)
-	raw, _ := json.Marshal(boardExplorerMarker{BoardKey: f.key})
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := f.s.sessions.boardExplorerBoardKey(key); ok {
-		t.Fatal("negative not memoized")
-	}
-	f.s.sessions.boardExplorer.Delete(key)
-	got, ok := f.s.sessions.boardExplorerBoardKey(key)
-	if !ok || got != f.key {
-		t.Fatal(got, ok)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	again, _ := f.s.sessions.boardExplorerBoardKey(key)
-	if !reflect.DeepEqual(got, again) {
-		t.Fatal("positive not memoized")
-	}
+func TestWhiteboardExplorerMarkerPersistenceAndFailures(t *testing.T) {
+	t.Run("sql_persistence_and_fail_closed", func(t *testing.T) {
+		f := newWhiteboardFixture(t)
+		defer f.s.Close()
+		key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := f.s.sessions.boardExplorerBoardKey(key); ok {
+			t.Fatal("unmarked key authorized")
+		}
+		if err := f.s.sessions.writeBoardExplorerMarker(key, f.key); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
+			t.Fatalf("boardExplorerBoardKey = (%q, %v), want (%q, true)", got, ok, f.key)
+		}
+		if row := sessionTestRow(t, f.s.sessions, key); !row.boardExplorer.Valid || !strings.Contains(row.boardExplorer.String, f.key) {
+			t.Fatalf("persisted board_explorer column = %+v", row.boardExplorer)
+		}
+
+		for _, raw := range []any{nil, []byte(`{bad-json`), []byte(`{"board_key":"  "}`)} {
+			sessionTestExec(t, f.s.sessions, key, `UPDATE sessions SET board_explorer = ? WHERE key = ?`, raw, key)
+			if _, ok := f.s.sessions.boardExplorerBoardKey(key); ok {
+				t.Fatalf("malformed/blank board_explorer %v authorized key", raw)
+			}
+		}
+		repairedPayload, err := json.Marshal(boardExplorerMarker{BoardKey: f.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionTestExec(t, f.s.sessions, key, `UPDATE sessions SET board_explorer = ? WHERE key = ?`, repairedPayload, key)
+		if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
+			t.Fatalf("retry after direct SQL repair = (%q, %v), want (%q, true)", got, ok, f.key)
+		}
+		sessionTestExec(t, f.s.sessions, key, `UPDATE sessions SET board_explorer = NULL WHERE key = ?`, key)
+		if err := f.s.sessions.writeBoardExplorerMarker(key, f.key); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
+			t.Fatalf("repaired boardExplorerBoardKey = (%q, %v), want (%q, true)", got, ok, f.key)
+		}
+
+		if _, ok := f.s.sessions.boardExplorerBoardKey("../bad"); ok {
+			t.Fatal("path-unsafe key authorized")
+		}
+		if _, ok := f.s.sessions.boardExplorerBoardKey("missing-explorer-00"); ok {
+			t.Fatal("missing key authorized")
+		}
+		if err := f.s.sessions.writeBoardExplorerMarker("missing-explorer-00", f.key); !errors.Is(err, errSessionNotFound) {
+			t.Fatalf("writeBoardExplorerMarker(missing) = %v, want errSessionNotFound", err)
+		}
+
+		cacheRoot := wstestutil.CanonicalTempDir(t)
+		caches := NewSessionRecordCaches()
+		wstestutil.CloseBeforeTempDir(t, caches.Close)
+		if err := caches.BindSessions(cacheRoot); err != nil {
+			t.Fatalf("BindSessions: %v", err)
+		}
+		sShared := &sessionStore{records: caches}
+		if err := caches.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := sShared.boardExplorerBoardKey(key); ok {
+			t.Fatal("closed registry authorized key")
+		}
+		if err := sShared.writeBoardExplorerMarker(key, f.key); !errors.Is(err, errSessionDBClosed) {
+			t.Fatalf("closed writeBoardExplorerMarker = %v, want errSessionDBClosed", err)
+		}
+		assertNoLegacySessionDirs(t, f.s.sessions)
+	})
+
+	t.Run("legacy_read_through", func(t *testing.T) {
+		// Genuine legacy import fixture seeded on disk before opening sessions.db.
+		_, d := newSessionDBTestDirs(t)
+		t.Setenv("WS_CACHE_HOME", d.cacheRoot())
+		legacyKey := "legacy-explorer-00"
+		writeSplitFixtureFile(t, d, legacyKey, partKey.fileName(), []byte(`{"schema_version":2,"root":"/w","scope":"leaf","parent":"legacy-lead-00"}`), time.Now())
+		markerBody := `{"board_key":"legacy-lead-00"}`
+		markerPath := writeSplitFixtureFile(t, d, legacyKey, boardExplorerMarkerName, []byte(markerBody), time.Now())
+
+		s := newSessionStore()
+		if got, ok := s.boardExplorerBoardKey(legacyKey); !ok || got != "legacy-lead-00" {
+			t.Fatalf("legacy read-through = (%q, %v), want (legacy-lead-00, true)", got, ok)
+		}
+		if row := sessionTestRow(t, s, legacyKey); !row.boardExplorer.Valid || row.boardExplorer.String != markerBody {
+			t.Fatalf("imported board_explorer column = %+v", row.boardExplorer)
+		}
+		if raw, err := os.ReadFile(markerPath); err != nil || string(raw) != markerBody {
+			t.Fatalf("legacy board-explorer.json modified or removed: (%q, %v)", raw, err)
+		}
+	})
 }
 
 func TestWhiteboardExplorerRawToolsList(t *testing.T) {
@@ -309,24 +364,91 @@ func TestWhiteboardExplorerRawToolsList(t *testing.T) {
 	}
 }
 
-func TestWhiteboardExplorerCacheBoundAndRetirement(t *testing.T) {
-	t.Parallel()
-	f := newParallelWhiteboardFixture(t)
-	key := mintBoardExplorer(t, f)
-	cache := &f.s.sessions.boardExplorer
-	for i := 0; i < boardExplorerCacheLimit*2; i++ {
-		cache.Store(fmt.Sprint(i), boardExplorerCacheEntry{})
-	}
-	if len(cache.entries) != boardExplorerCacheLimit {
-		t.Fatal(len(cache.entries))
-	}
-	cache.Delete(key)
-	if got, ok := f.s.sessions.boardExplorerBoardKey(key); !ok || got != f.key {
-		t.Fatalf("reload = %q, %v", got, ok)
-	}
-	cache.Delete(key)
-	if _, ok := cache.Load(key); ok {
-		t.Fatal("retired cache entry retained")
+func TestWhiteboardExplorerDirectDBVisibilityAndReclaim(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		mode := "unshared"
+		if shared {
+			mode = "shared"
+		}
+		t.Run(mode, func(t *testing.T) {
+			cacheRoot := wstestutil.CanonicalTempDir(t)
+			t.Setenv("WS_CACHE_HOME", cacheRoot)
+
+			var caches *SessionRecordCaches
+			if shared {
+				caches = NewSessionRecordCaches()
+				wstestutil.CloseBeforeTempDir(t, caches.Close)
+				if err := caches.BindSessions(cacheRoot); err != nil {
+					t.Fatalf("BindSessions: %v", err)
+				}
+			}
+			s := &sessionStore{records: caches}
+			peer := &sessionStore{records: caches}
+			d, err := s.dirs()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			lead := "explorer-lead-00"
+			if claimed, err := s.claimKey(d, lead, []byte(`{"schema_version":2,"root":"/w","scope":"lead"}`)); err != nil || !claimed {
+				t.Fatalf("claim lead = (%v, %v)", claimed, err)
+			}
+			key := "reclaimed-explorer-00"
+			childPayload := []byte(`{"schema_version":2,"root":"/w","scope":"leaf","parent":"explorer-lead-00"}`)
+			if claimed, err := s.claimKey(d, key, childPayload); err != nil || !claimed {
+				t.Fatalf("claim child = (%v, %v)", claimed, err)
+			}
+			if err := s.writeBoardExplorerMarker(key, lead); err != nil {
+				t.Fatal(err)
+			}
+
+			beforeIO := wsstate.FileIOCounters()
+			if got, ok := peer.boardExplorerBoardKey(key); !ok || got != lead {
+				t.Fatalf("peer boardExplorerBoardKey = (%q, %v), want (%q, true)", got, ok, lead)
+			}
+			if shared {
+				if delta := recordIODelta(beforeIO, ""); delta != 0 {
+					t.Fatalf("shared boardExplorerBoardKey touched filesystem: I/O=%d", delta)
+				}
+			}
+
+			// Clearing the SQL column is immediately visible to peers without stale cache hits.
+			sessionTestExec(t, s, key, `UPDATE sessions SET board_explorer = NULL WHERE key = ?`, key)
+			if got, ok := s.boardExplorerBoardKey(key); ok || got != "" {
+				t.Fatalf("owner cleared boardExplorerBoardKey = (%q, %v), want empty/false", got, ok)
+			}
+			if got, ok := peer.boardExplorerBoardKey(key); ok || got != "" {
+				t.Fatalf("cleared boardExplorerBoardKey = (%q, %v), want empty/false", got, ok)
+			}
+
+			// Reclaiming a deleted key must not inherit the prior key's marker.
+			if err := s.writeBoardExplorerMarker(key, lead); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := s.boardExplorerBoardKey(key); !ok {
+				t.Fatal("marker not visible on owner before reclaim")
+			}
+			if _, ok := peer.boardExplorerBoardKey(key); !ok {
+				t.Fatal("marker not visible before reclaim")
+			}
+			sessionTestDelete(t, s, key)
+			if _, ok := s.boardExplorerBoardKey(key); ok {
+				t.Fatal("deleted key retained explorer authority on owner")
+			}
+			if _, ok := peer.boardExplorerBoardKey(key); ok {
+				t.Fatal("deleted key retained explorer authority on peer")
+			}
+			if claimed, err := s.claimKey(d, key, childPayload); err != nil || !claimed {
+				t.Fatalf("reclaim = (%v, %v)", claimed, err)
+			}
+			if _, ok := s.boardExplorerBoardKey(key); ok {
+				t.Fatal("reclaimed key inherited explorer authority")
+			}
+			if _, ok := peer.boardExplorerBoardKey(key); ok {
+				t.Fatal("reclaimed key inherited explorer authority on peer")
+			}
+			assertNoLegacySessionDirs(t, s)
+		})
 	}
 }
 

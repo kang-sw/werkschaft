@@ -38,7 +38,7 @@ func TestSupervisorSignalExitCode(t *testing.T) {
 	if err = gate.Open(); err != nil {
 		t.Fatal(err)
 	}
-	err = waitGatedCommand(t, cmd, d)
+	err = waitGatedCommand(t, newOwnedWaiter(d, cmd))
 	var exited *exec.ExitError
 	if !errors.As(err, &exited) || exited.ExitCode() != 128+int(syscall.SIGTERM) {
 		t.Fatal("signal exit", err)

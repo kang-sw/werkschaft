@@ -42,15 +42,16 @@ func (b *batchTestBackend) Start(ctx context.Context, spec wsagent.StartSpec) (w
 
 func (b *batchTestBackend) next(t *testing.T) batchTestProcess {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
-	select {
-	case p := <-b.procs:
-		return p
-	case <-timer.C:
-		t.Fatal("no process started")
-		return batchTestProcess{}
-	}
+	var p batchTestProcess
+	wstestutil.Wait(t, "batch process start", func() (bool, string) {
+		select {
+		case p = <-b.procs:
+			return true, ""
+		default:
+			return false, "no process started"
+		}
+	})
+	return p
 }
 
 func (b *batchTestBackend) finish(p *lifecycleProcess, text string) {

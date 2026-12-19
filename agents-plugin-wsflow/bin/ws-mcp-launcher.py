@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import platform as platform_module
-import queue
 import re
 import shlex
 import shutil
@@ -1073,7 +1072,8 @@ def stage_daemon_binary(binary: Path, bin_dir: Path) -> Path:
     except OSError:
         current = False
     if not current:
-        tmp = bin_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        # Keep the temporary name short under deep Windows cache paths.
+        tmp = unique_runtime_temp_path(bin_dir, "stage")
         try:
             shutil.copyfile(binary, tmp)
             os.chmod(tmp, 0o755)
@@ -1167,6 +1167,65 @@ def select_canonical_binary(source: Path, bin_dir: Path, digest: str, live: bool
     return canonical
 
 
+def _read_starter_pipe(pipe):
+    """Read one available chunk, returning None while the writer is idle."""
+    size = 65536
+    if os.name == "nt":
+        import _winapi
+        import msvcrt
+        # Anonymous pipes are synchronous on Windows. This is the only reader,
+        # so the bytes reported by PeekNamedPipe remain ours until the read.
+        try:
+            available, _ = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(pipe.fileno()))
+        except BrokenPipeError:
+            return b""
+        if not available:
+            return None
+        size = min(size, available)
+    return pipe.read(size)
+
+
+def _starter_lines(proc, stderr, deadline, budget):
+    # Keep both unbuffered reads and closes on the caller thread. Closing a
+    # Windows CRT descriptor can block behind a reader, and CancelIoEx can
+    # miss a read that starts just after cancellation.
+    if os.name != "nt":
+        for pipe in (proc.stdout, proc.stderr):
+            os.set_blocking(pipe.fileno(), False)
+    pending = b""
+    total = 0
+    while True:
+        remaining = min(budget, deadline - time.monotonic())
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, budget)
+        # Poll before draining so the last writes of an exited starter are
+        # visible even when a descendant keeps the pipe handles open.
+        exited = proc.poll() is not None
+        errors = _read_starter_pipe(proc.stderr)
+        if errors:
+            stderr.extend(errors)
+            del stderr[:-65536]
+        chunk = _read_starter_pipe(proc.stdout)
+        if chunk:
+            lines = (pending + chunk).split(b"\n")
+            pending = lines.pop()
+            for line in lines:
+                total += len(line) + 1
+                if total > 65536:
+                    raise OSError("daemon-start protocol line too long")
+                yield line + b"\n"
+            if total + len(pending) > 65536:
+                raise OSError("daemon-start protocol line too long")
+        elif exited or chunk == b"":
+            if pending:
+                yield pending
+                pending = b""
+            if exited:
+                return
+        if not chunk and not errors:
+            time.sleep(min(0.01, remaining))
+
+
 def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: None):
     """Read startup lines without waiting for a serving daemon to exit."""
     deadline = time.monotonic() + budget
@@ -1177,41 +1236,7 @@ def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: Non
     else:
         options["start_new_session"] = True
     proc = None
-    threads = []
-    events = queue.Queue()
     stderr = bytearray()
-
-    def read_stdout():
-        total = 0
-        try:
-            while True:
-                line = proc.stdout.readline(65537)
-                total += len(line)
-                if total > 65536:
-                    events.put(b"x" * 65537)
-                    return
-                events.put(line)
-                if not line or len(line) > 65536:
-                    return
-                try:
-                    payload = json.loads(line)
-                except ValueError:
-                    payload = None
-                if isinstance(payload, dict) and all(k in payload for k in ("outcome", "port", "pid", "version")):
-                    return
-        except (OSError, ValueError):
-            events.put(b"")
-
-    def read_stderr():
-        try:
-            while True:
-                chunk = proc.stderr.read(4096)
-                if not chunk:
-                    return
-                stderr.extend(chunk)
-                del stderr[:-65536]
-        except (OSError, ValueError):
-            pass
 
     try:
         try:
@@ -1221,21 +1246,8 @@ def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: Non
                 raise
             options["creationflags"] &= ~0x01000000
             proc = subprocess.Popen(argv, **options)
-        for target in (read_stdout, read_stderr):
-            thread = threading.Thread(target=target, daemon=True)
-            thread.start()
-            threads.append(thread)
         output = []
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(argv, budget)
-            try:
-                line = events.get(timeout=remaining)
-            except queue.Empty:
-                raise subprocess.TimeoutExpired(argv, budget)
-            if len(line) > 65536:
-                raise OSError("daemon-start protocol line too long")
+        for line in _starter_lines(proc, stderr, deadline, budget):
             text = line.decode("utf-8", errors="replace").replace("\r\n", "\n")
             if text.startswith("WS_EXECUTABLE_IDENTITY "):
                 if text.strip() != "WS_EXECUTABLE_IDENTITY " + env.get("WS_DASHBOARD_EXPECTED_HASH", ""):
@@ -1250,28 +1262,31 @@ def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: Non
             if isinstance(outcome, dict) and all(k in outcome for k in ("outcome", "port", "pid", "version")):
                 release_publisher()
                 code = proc.poll()
-                return subprocess.CompletedProcess(argv, 0 if code is None else code,
+                if outcome.get("outcome") == "unavailable":
+                    # The in-process starter reports failures as a terminal
+                    # outcome and exits 1. Do not mistake a not-yet-exited
+                    # process for a serving daemon or wait for an endpoint.
+                    code = code if code not in (None, 0) else 1
+                else:
+                    code = 0 if code is None else code
+                return subprocess.CompletedProcess(argv, code,
                                                    "".join(output), stderr.decode("utf-8", errors="replace")), proc
-            if not line:
-                code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
-                for thread in threads:
-                    thread.join(timeout=max(0, deadline - time.monotonic()))
-                return subprocess.CompletedProcess(argv, code, "".join(output),
-                                                   stderr.decode("utf-8", errors="replace")), proc
+        return subprocess.CompletedProcess(argv, proc.returncode, "".join(output),
+                                           stderr.decode("utf-8", errors="replace")), proc
     except BaseException:
         if proc is not None and proc.poll() is None:
             proc.kill()
             proc.wait()
         raise
     finally:
-        release_publisher()
-        if proc is not None:
-            for pipe in (proc.stdout, proc.stderr):
-                pipe.close()
-            for thread in threads:
-                # Readiness ends caller ownership; never wait on a serving
-                # child or on a pipe inherited by one of its descendants.
-                thread.join(timeout=0)
+        try:
+            release_publisher()
+        finally:
+            if proc is not None:
+                try:
+                    proc.stdout.close()
+                finally:
+                    proc.stderr.close()
 
 
 def read_running_executable(daemon_dir: Path) -> dict:
@@ -1983,7 +1998,9 @@ class DaemonLink:
                 except OSError:
                     pass
             env["WS_DASHBOARD_EXPECTED_HASH"] = digest
-            proc, child = run_daemon_starter(argv, env, max(0, launch_deadline - time.monotonic()),
+            # Subtracting a large monotonic timestamp can round up past budget.
+            remaining = min(budget, max(0.0, launch_deadline - time.monotonic()))
+            proc, child = run_daemon_starter(argv, env, remaining,
                                              self.os_name, publisher.close if publisher else lambda: None)
             # Serving children outlive their DaemonLink; retain their Popen
             # objects until exit to avoid destructor ResourceWarnings.
@@ -1997,11 +2014,26 @@ class DaemonLink:
             if publisher is not None:
                 publisher.close()
         self.start_output = proc.stdout
-        self.start_returncode = proc.returncode
+        code = proc.returncode
+        outcome = None
+        for line in reversed(proc.stdout.splitlines()):
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and all(k in payload for k in ("outcome", "port", "pid", "version")):
+                outcome = payload
+                break
+        if outcome is not None and outcome.get("outcome") == "unavailable" and code == 0:
+            code = 1
+        self.start_returncode = code
         for line in proc.stderr.splitlines():
             note(f"daemon-start: {line}")
-        if proc.returncode != 0:
-            self.start_error = f"daemon-start exited {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}"
+        if code != 0:
+            detail = proc.stderr.strip()
+            if outcome is not None and isinstance(outcome.get("error"), str) and outcome["error"].strip():
+                detail = outcome["error"].strip()
+            self.start_error = f"daemon-start exited {code}: {detail or proc.stdout.strip()}"
             if "a newer minor than this plugin" in self.start_error:
                 self.start_error_newer_minor = True
             note(self.start_error)

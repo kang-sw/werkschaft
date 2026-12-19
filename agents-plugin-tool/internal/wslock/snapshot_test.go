@@ -295,7 +295,7 @@ func TestSnapshotNormalReleaseClosesObservedHandles(t *testing.T) {
 		}
 
 		s.send(t, "EXIT")
-		_ = s.cmd.Wait()
+		_ = s.wait()
 		wstestutil.Wait(t, "supervisor domain empty", func() (bool, string) {
 			empty, err := s.domain.Empty()
 			return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)

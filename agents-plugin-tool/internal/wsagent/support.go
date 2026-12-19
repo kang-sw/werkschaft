@@ -181,9 +181,11 @@ type Support struct {
 	storeLocks map[string]*sync.Mutex
 
 	// mu guards state, meta, and saves; it is never held across a runner call.
-	mu    sync.Mutex
-	meta  *wsmeta.Store
-	state supportState
+	mu           sync.Mutex
+	meta         *wsmeta.Store
+	state        supportState
+	supportRefs  map[string]int // conversation ownership counts, guarded by mu
+	supportKnown bool           // false until a complete, readable load
 
 	// choicesMu guards cached results and per-harness listing flights. It is
 	// never held while a lister performs I/O or waits for a subprocess.
@@ -262,6 +264,8 @@ func (s *Support) loadLegacyLocked() {
 		fmt.Fprintf(s.opts.Runner.opts.Log, "support: ignore %s: %v\n", s.path(), err)
 		s.state = supportState{}
 	}
+	s.supportKnown = err == nil || errors.Is(err, os.ErrNotExist)
+	s.rebuildSupportRefsLocked()
 	if s.state.Stores == nil {
 		s.state.Stores = map[string]string{}
 	}
@@ -282,6 +286,8 @@ func (s *Support) LoadFromMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.meta = store
+	s.supportKnown = store != nil && snap != nil
+	defer s.rebuildSupportRefsLocked()
 	s.state = supportState{Stores: map[string]string{}}
 	if snap == nil {
 		return
@@ -299,17 +305,65 @@ func (s *Support) LoadFromMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	}
 }
 
+// ArchiveSupportMembership checks only requested candidates. An unknown result
+// requires callers to veto GC until a complete readable load.
+func (s *Support) ArchiveSupportMembership(ids []string) (map[string]bool, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.supportKnown {
+		return nil, false
+	}
+	out := make(map[string]bool)
+	for _, id := range ids {
+		if s.supportRefs[id] > 0 {
+			out[id] = true
+		}
+	}
+	return out, true
+}
+
+func (s *Support) rebuildSupportRefsLocked() {
+	s.supportRefs = make(map[string]int)
+	for _, id := range s.state.Stores {
+		if id != "" {
+			s.supportRefs[id]++
+		}
+	}
+}
+
+func (s *Support) replaceSupportMappingLocked(store, id string) {
+	if old := s.state.Stores[store]; old != "" {
+		s.supportRefs[old]--
+		if s.supportRefs[old] == 0 {
+			delete(s.supportRefs, old)
+		}
+	}
+	if id == "" {
+		delete(s.state.Stores, store)
+		return
+	}
+	if s.supportRefs == nil {
+		s.supportRefs = make(map[string]int)
+	}
+	s.state.Stores[store] = id
+	s.supportRefs[id]++
+}
+
 func (s *Support) setStoreMapping(store, convID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.meta != nil {
 		if err := s.meta.SetSupportMapping(context.Background(), store, convID); err != nil {
+			s.supportKnown = false
 			return err
 		}
-		s.state.Stores[store] = convID
+		s.replaceSupportMappingLocked(store, convID)
 		return nil
 	}
-	s.state.Stores[store] = convID
+	s.replaceSupportMappingLocked(store, convID)
 	return s.save()
 }
 
@@ -318,12 +372,13 @@ func (s *Support) deleteStoreMapping(store string) error {
 	defer s.mu.Unlock()
 	if s.meta != nil {
 		if err := s.meta.DeleteSupportMapping(context.Background(), store); err != nil {
+			s.supportKnown = false
 			return err
 		}
-		delete(s.state.Stores, store)
+		s.replaceSupportMappingLocked(store, "")
 		return nil
 	}
-	delete(s.state.Stores, store)
+	s.replaceSupportMappingLocked(store, "")
 	return s.save()
 }
 
@@ -367,6 +422,7 @@ func (s *Support) update(fn func(st *supportState)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(&s.state)
+	s.rebuildSupportRefsLocked()
 	return s.save()
 }
 
@@ -377,7 +433,11 @@ func (s *Support) save() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.path(), append(raw, '\n'), 0o600)
+	err = writeFileAtomic(s.path(), append(raw, '\n'), 0o600)
+	if err != nil {
+		s.supportKnown = false
+	}
+	return err
 }
 
 // SupportHarness is one support harness: a support profile's resolved

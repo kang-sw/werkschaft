@@ -87,14 +87,14 @@ func TestDaemonServeRedirect(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill() })
+	child := trackStartedChild(t, cmd, reader, stderr)
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	if err != nil || line != "outcome\n" {
 		t.Fatalf("outcome %q %v", line, err)
 	}
 	reader.Close()
 	stderr.Close()
-	if err := waitExit(t, cmd, time.Minute); err != nil {
+	if err := child.waitExit(t); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "dashboard.stderr.log"))
@@ -141,7 +141,7 @@ func readDaemonServeResult(t *testing.T, reader io.Reader, hash string) daemonSe
 	}
 }
 
-func startDaemonServeFixture(t *testing.T, bin string, env []string, args []string, identity bool) (*exec.Cmd, daemonServeResult) {
+func startDaemonServeFixture(t *testing.T, bin string, env []string, args []string, identity bool) (*ownedChildCmd, daemonServeResult) {
 	t.Helper()
 	cmd := exec.Command(bin, append([]string{"daemon-start"}, args...)...)
 	cmd.Env = env
@@ -166,12 +166,12 @@ func startDaemonServeFixture(t *testing.T, bin string, env []string, args []stri
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); output.Close(); stderr.Close() })
+	child := trackStartedChild(t, cmd, output, stderr)
 	result := readDaemonServeResult(t, output, hash)
 	// The caller closes both readers as soon as it gets the outcome.
 	output.Close()
 	stderr.Close()
-	return cmd, result
+	return child, result
 }
 
 func TestDaemonServeLifecycle(t *testing.T) {
@@ -191,11 +191,11 @@ func TestDaemonServeLifecycle(t *testing.T) {
 			if result.Outcome != wsdashboard.OutcomeStarted {
 				t.Fatalf("cold result %+v", result)
 			}
-			if (cmd.Process.Pid == result.PID) != optin {
-				t.Fatalf("starter %d, daemon %+v", cmd.Process.Pid, result)
+			if (cmd.cmd.Process.Pid == result.PID) != optin {
+				t.Fatalf("starter %d, daemon %+v", cmd.cmd.Process.Pid, result)
 			}
 			if !optin {
-				if err := waitExit(t, cmd, time.Minute); err != nil {
+				if err := cmd.waitExit(t); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -217,19 +217,19 @@ func TestDaemonServeLifecycle(t *testing.T) {
 			if again.Outcome != wsdashboard.OutcomeRunning || again.PID != result.PID || again.Port != result.Port || again.Version != result.Version {
 				t.Fatalf("attach %+v, cold %+v", again, result)
 			}
-			if err := waitExit(t, attached, time.Minute); err != nil {
+			if err := attached.waitExit(t); err != nil {
 				t.Fatal(err)
 			}
 			replacement, next := startDaemonServeFixture(t, image, env, []string{"--replace"}, true)
-			if next.Outcome != wsdashboard.OutcomeReplaced || next.PID == result.PID || ((next.PID == replacement.Process.Pid) != optin) {
-				t.Fatalf("replacement %+v, starter %d", next, replacement.Process.Pid)
+			if next.Outcome != wsdashboard.OutcomeReplaced || next.PID == result.PID || ((next.PID == replacement.cmd.Process.Pid) != optin) {
+				t.Fatalf("replacement %+v, starter %d", next, replacement.cmd.Process.Pid)
 			}
 			if optin {
-				if err := waitExit(t, cmd, time.Minute); err != nil {
+				if err := cmd.waitExit(t); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				if err := waitExit(t, replacement, time.Minute); err != nil {
+				if err := replacement.waitExit(t); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -250,7 +250,7 @@ func TestDaemonServeLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if optin {
-				if err := waitExit(t, replacement, time.Minute); err != nil {
+				if err := replacement.waitExit(t); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -312,8 +312,8 @@ func TestDaemonServeInheritedStarterLock(t *testing.T) {
 	env = append(env, daemonStartServeEnvironment+"=1", "WS_MCP_LAUNCHER_START_LOCK_HELD=1", "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))
 	image := daemonServeTestImage(t, bin, dir)
 	cmd, result := startDaemonServeFixture(t, image, env, nil, true)
-	if result.PID != cmd.Process.Pid {
-		t.Fatalf("starter %d, daemon %+v", cmd.Process.Pid, result)
+	if result.PID != cmd.cmd.Process.Pid {
+		t.Fatalf("starter %d, daemon %+v", cmd.cmd.Process.Pid, result)
 	}
 	// Release caller ownership only after the handoff outcome, as L5b must.
 	if err := inherited.Close(); err != nil {
@@ -334,7 +334,7 @@ func TestDaemonServeInheritedStarterLock(t *testing.T) {
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, cmd, time.Minute); err != nil {
+	if err := cmd.waitExit(t); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -424,10 +424,10 @@ func TestDaemonServeImageFallback(t *testing.T) {
 	env, dir := dashboardTestEnv(t)
 	env = append(env, daemonStartServeEnvironment+"=1", "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))
 	cmd, result := startDaemonServeFixture(t, bin, env, nil, true)
-	if result.PID == cmd.Process.Pid || result.Outcome != wsdashboard.OutcomeStarted {
+	if result.PID == cmd.cmd.Process.Pid || result.Outcome != wsdashboard.OutcomeStarted {
 		t.Fatalf("runtime image did not use legacy canonical launch: %+v", result)
 	}
-	if err := waitExit(t, cmd, time.Minute); err != nil {
+	if err := cmd.waitExit(t); err != nil {
 		t.Fatal(err)
 	}
 	ep, err := wsdashboard.ReadEndpoint(dir)
@@ -525,16 +525,87 @@ func readDaemonServeProgressStream(t *testing.T, reader io.Reader, hash string) 
 	return events, result
 }
 
-func waitDaemonCmdExit(t *testing.T, cmd *exec.Cmd) error {
+// ownedChildCmd is the single Wait owner for one ordinary child started
+// with Start. The waiter goroutine is not launched at registration: callers
+// read StdoutPipe output first, and Wait closes those pipes once the child
+// exits, so starting Wait early could race in-flight reads. The first
+// explicit wait (success path) or the registered cleanup (early-failure
+// path) launches the one waiter; sync.Once keeps cmd.Wait exactly-once and
+// every caller joins through the same done channel.
+type ownedChildCmd struct {
+	cmd       *exec.Cmd
+	pipes     []io.Closer
+	startOnce sync.Once
+	done      chan struct{}
+	err       error
+}
+
+// trackStartedChild registers cleanup for a child whose Start already
+// succeeded. Cleanup kills any still-running child, closes the pipe read
+// ends to release blocked readers, and joins the single waiter so no direct
+// child is left as a zombie on early-failure paths.
+func trackStartedChild(t *testing.T, cmd *exec.Cmd, pipes ...io.Closer) *ownedChildCmd {
 	t.Helper()
-	done := make(chan struct{})
-	var err error
-	go func() {
-		err = cmd.Wait()
-		close(done)
-	}()
-	wstestutil.WaitSignal(t, "daemon process exited", done)
-	return err
+	child := &ownedChildCmd{cmd: cmd, pipes: pipes, done: make(chan struct{})}
+	t.Cleanup(child.cleanup)
+	return child
+}
+
+func (c *ownedChildCmd) startWaiter() {
+	c.startOnce.Do(func() {
+		go func() {
+			c.err = c.cmd.Wait()
+			close(c.done)
+		}()
+	})
+}
+
+func (c *ownedChildCmd) kill() {
+	if c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+}
+
+func (c *ownedChildCmd) cleanup() {
+	c.kill()
+	for _, pipe := range c.pipes {
+		_ = pipe.Close()
+	}
+	_ = c.wait()
+}
+
+// wait joins the single waiter, launching it on first use. Callers invoke it
+// only after their pipe reads are done (or the pipes are closed).
+func (c *ownedChildCmd) wait() error {
+	c.startWaiter()
+	<-c.done
+	return c.err
+}
+
+// waitExit mirrors the shared waitExit helper semantics for other files:
+// join the child under the unified test-wait budget, then kill and join
+// before failing on timeout.
+func (c *ownedChildCmd) waitExit(t *testing.T) error {
+	t.Helper()
+	c.startWaiter()
+	waitCtx, stopWait := wstestutil.WaitContext(t)
+	defer stopWait()
+	select {
+	case <-c.done:
+		return c.err
+	case <-waitCtx.Done():
+		c.kill()
+		<-c.done
+		t.Fatalf("%s did not exit before test wait deadline", c.cmd.Path)
+		return nil
+	}
+}
+
+func waitDaemonCmdExit(t *testing.T, child *ownedChildCmd) error {
+	t.Helper()
+	child.startWaiter()
+	wstestutil.WaitSignal(t, "daemon process exited", child.done)
+	return child.err
 }
 
 type blockingServeOutput struct {
@@ -1020,11 +1091,7 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = cmd.Process.Kill()
-			_ = output.Close()
-			_ = stderr.Close()
-		})
+		child := trackStartedChild(t, cmd, output, stderr)
 
 		events, result := readDaemonServeProgressStream(t, output, hash)
 		_ = output.Close()
@@ -1068,7 +1135,7 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := waitDaemonCmdExit(t, cmd); err != nil {
+		if err := waitDaemonCmdExit(t, child); err != nil {
 			t.Fatal(err)
 		}
 		waitDaemonServeEndpointRemoval(t, dir)
@@ -1102,11 +1169,7 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = cmd.Process.Kill()
-			_ = output.Close()
-			_ = stderr.Close()
-		})
+		child := trackStartedChild(t, cmd, output, stderr)
 
 		events, result := readDaemonServeProgressStream(t, output, hash)
 		_ = output.Close()
@@ -1118,7 +1181,7 @@ func TestDaemonServeProgressSubprocess(t *testing.T) {
 		if len(events) != 0 {
 			t.Fatalf("detached fallback emitted %d progress events (%+v), want 0", len(events), events)
 		}
-		if err := waitDaemonCmdExit(t, cmd); err != nil {
+		if err := waitDaemonCmdExit(t, child); err != nil {
 			t.Fatal(err)
 		}
 		ep, err := wsdashboard.ReadEndpoint(dir)

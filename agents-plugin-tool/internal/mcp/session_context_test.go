@@ -113,15 +113,28 @@ func TestResolveSessionHistoricalRecordsStayReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type historicalFixture struct {
+		name   string
+		path   string
+		legacy bool
+		raw    []byte
+	}
+	fixtures := make([]historicalFixture, 0, 2)
 	for _, legacy := range []bool{false, true} {
-		name, path, version := "split-history", "", 2
+		name, path, version := "split-history", dirs.partPath("split-history", partKey), 2
 		if legacy {
 			name, version = "legacy-history", 1
 			path = dirs.legacyPath(name)
-		} else {
-			path = filepath.Join(dirs.keyDir(name), "key.json")
 		}
-		raw, err := json.Marshal(map[string]any{"schema_version": version, "root": canonical, "scope": "lead", "parent": "historical-parent", "harness": "claude", "harness_session": "old-native-session", "harness_cwd": root})
+		raw, err := json.Marshal(map[string]any{
+			"schema_version":  version,
+			"root":            canonical,
+			"scope":           "lead",
+			"parent":          "historical-parent",
+			"harness":         "claude",
+			"harness_session": "old-native-session",
+			"harness_cwd":     root,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,22 +144,36 @@ func TestResolveSessionHistoricalRecordsStayReadable(t *testing.T) {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.resolveSession(sessionAccess{mode: sessionAccessLookup, key: name})
-		if err != nil || !got.found || got.key != name || got.scope != roleLead || got.parent != "historical-parent" || got.root != canonical {
-			t.Fatalf("%s = %+v, %v", name, got, err)
+		fixtures = append(fixtures, historicalFixture{name: name, path: path, legacy: legacy, raw: raw})
+	}
+	for _, fx := range fixtures {
+		got, err := s.resolveSession(sessionAccess{mode: sessionAccessLookup, key: fx.name})
+		if err != nil || !got.found || got.key != fx.name || got.scope != roleLead || got.parent != "historical-parent" || got.root != canonical {
+			t.Fatalf("%s = %+v, %v", fx.name, got, err)
 		}
-		after, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(raw, after) {
+		after, err := os.ReadFile(fx.path)
+		if err != nil || !bytes.Equal(fx.raw, after) {
 			t.Fatalf("lookup rewrote historical record: %s, %v", after, err)
 		}
-		rec, err := s.sessions.readStateWithError(name, partKey)
+		rec, err := s.sessions.readStateWithError(fx.name, partKey)
 		if err != nil || rec.Harness != "claude" || rec.HarnessSession != "old-native-session" || rec.HarnessCwd != root {
 			t.Fatalf("historical harness metadata = %+v, %v", rec, err)
 		}
-		if legacy {
-			if _, err := os.Stat(dirs.keyDir(name)); !os.IsNotExist(err) {
+		row := sessionTestRow(t, s.sessions, fx.name)
+		var persisted sessionKeyRecord
+		if err := json.Unmarshal(row.identity, &persisted); err != nil {
+			t.Fatalf("unmarshal SQL identity for %s: %v", fx.name, err)
+		}
+		if row.root != canonical || row.scope != string(roleLead) || row.parent != "historical-parent" ||
+			persisted.Harness != "claude" || persisted.HarnessSession != "old-native-session" || persisted.HarnessCwd != root {
+			t.Fatalf("SQL persisted row for %s = (%+v, %+v)", fx.name, row, persisted)
+		}
+		if fx.legacy {
+			if _, err := os.Stat(dirs.keyDir(fx.name)); !os.IsNotExist(err) {
 				t.Fatalf("read migrated legacy record: %v", err)
 			}
+		} else if _, err := os.Stat(dirs.legacyPath(fx.name)); !os.IsNotExist(err) {
+			t.Fatalf("split read wrote legacy record: %v", err)
 		}
 	}
 }

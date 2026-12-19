@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -12,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
 func returnShapeStructFixtures() map[string]any {
@@ -147,4 +149,98 @@ func TestReturnShapeMailboxRecvEmptyAndPopulated(t *testing.T) {
 	if got, ok := receive(4).([]any); !ok || len(got) != 0 {
 		t.Fatalf("drained mailbox.recv = %#v, want empty array", got)
 	}
+}
+
+func TestReturnShapeWireKeys(t *testing.T) {
+	marshalObject := func(name string, v any) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("%s marshal: %v", name, err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s unmarshal: %v", name, err)
+		}
+		return out
+	}
+	assertKeys := func(label string, obj any, want ...string) {
+		t.Helper()
+		m, ok := obj.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: got %T, want JSON object", label, obj)
+		}
+		got := make([]string, 0, len(m))
+		for k := range m {
+			got = append(got, k)
+		}
+		slices.Sort(got)
+		exp := slices.Clone(want)
+		slices.Sort(exp)
+		if !slices.Equal(got, exp) {
+			t.Fatalf("%s keys = %v, want %v", label, got, exp)
+		}
+	}
+	firstElem := func(label string, v any) any {
+		t.Helper()
+		arr, ok := v.([]any)
+		if !ok || len(arr) == 0 {
+			t.Fatalf("%s: got %#v, want non-empty JSON array", label, v)
+		}
+		return arr[0]
+	}
+
+	verify := marshalObject("tickets.verify", wsdoc.VerifyResult{
+		OK: true,
+		Findings: []wsdoc.VerifyFinding{{
+			Path:      "ai-docs/tickets/ready/example.md",
+			Guardrail: "frontmatter",
+			Message:   "ok",
+		}},
+		Warnings: []wsdoc.VerifyFinding{{
+			Path:      "ai-docs/tickets/ready/example.md",
+			Guardrail: "warning",
+			Message:   "check",
+		}},
+		Advisories: []wsdoc.VerifyAdvisory{{
+			Kind: wsdoc.AdvisoryKindCheck,
+			Text: "advisory",
+		}},
+	})
+	assertKeys("tickets.verify", verify, "ok", "findings", "warnings", "advisories")
+	assertKeys("tickets.verify.findings[0]", firstElem("tickets.verify.findings", verify["findings"]), "path", "guardrail", "message")
+	assertKeys("tickets.verify.warnings[0]", firstElem("tickets.verify.warnings", verify["warnings"]), "path", "guardrail", "message")
+	assertKeys("tickets.verify.advisories[0]", firstElem("tickets.verify.advisories", verify["advisories"]), "kind", "text")
+
+	merge := marshalObject("git.merge", implMergeResult{
+		Strategy: "ff",
+		Branch:   "impl/main/example",
+		Target:   "main",
+		Status:   "merged",
+		Review: &implMergeReviewEvidence{
+			Frontier: &wsreview.Entry{
+				Base:    "abc",
+				Head:    "def",
+				Verdict: wsreview.VerdictPass,
+				Ref:     "",
+			},
+			Note: "clear",
+		},
+	})
+	reviewObj, ok := merge["review"].(map[string]any)
+	if !ok {
+		t.Fatalf("git.merge.review: got %T, want JSON object", merge["review"])
+	}
+	assertKeys("git.merge.review.frontier", reviewObj["frontier"], "base", "head", "verdict", "ref")
+
+	recall := marshalObject("companion.recall_memory", wsdashboard.CompanionRecallResult{
+		Scope: "soul",
+		Snippets: []wsdashboard.CompanionRecallSnippet{{
+			Source:    "soul",
+			Timestamp: "2026-12-15T00:00:00Z",
+			Content:   "memory",
+			Tags:      nil,
+		}},
+	})
+	assertKeys("companion.recall_memory.snippets[0]", firstElem("companion.recall_memory.snippets", recall["snippets"]), "source", "timestamp", "content", "tags")
 }

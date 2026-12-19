@@ -87,18 +87,44 @@ func assertWhiteboardTreeForTest(t *testing.T, dir string, want map[string]strin
 	}
 }
 
-// installLegacyWhiteboardForTest installs an actual old board representation,
-// returning the board-bearing file and, for inline records, its exact bytes.
+func resetLegacyInstallInSessionDB(t *testing.T, s *sessionStore, key string) {
+	t.Helper()
+	sessionTestDelete(t, s, key)
+	sessionTestExec(t, s, key,
+		`INSERT INTO session_meta (key, value) VALUES (?, '0') ON CONFLICT(key) DO UPDATE SET value = '0'`,
+		sessionMetaImportComplete,
+	)
+	d, err := s.dirs()
+	if err != nil {
+		t.Fatalf("dirs: %v", err)
+	}
+	if err := s.withSessionDB(d, func(db *sessionDB) error {
+		if db != nil {
+			db.complete.Store(false)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("reset import complete: %v", err)
+	}
+}
+
+// installLegacyWhiteboardForTest installs an actual old board representation
+// with f.key removed from sessions.db and import_complete=0 so readers/writers
+// perform read-through import while preserving the legacy file bytes.
 func installLegacyWhiteboardForTest(t *testing.T, f *whiteboardFixture, layout, board string) (string, []byte) {
 	t.Helper()
-	d, _ := f.s.sessions.dirs()
+	d, err := f.s.sessions.dirs()
+	if err != nil {
+		t.Fatalf("dirs: %v", err)
+	}
 	if layout == "split" {
-		path := d.partPath(f.key, partWhiteboard)
-		if err := os.WriteFile(path, []byte(board), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		row := sessionTestRow(t, f.s.sessions, f.key)
+		resetLegacyInstallInSessionDB(t, f.s.sessions, f.key)
+		writeSplitFixtureFile(t, d, f.key, partKey.fileName(), row.identity, time.Time{})
+		path := writeSplitFixtureFile(t, d, f.key, partWhiteboard.fileName(), []byte(board), time.Time{})
 		return path, []byte(board)
 	}
+	resetLegacyInstallInSessionDB(t, f.s.sessions, f.key)
 	if err := os.RemoveAll(d.keyDir(f.key)); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +229,6 @@ func TestWhiteboardLegacyConversionThroughReadersAndRestart(t *testing.T) {
 					t.Fatal("metadata update changed the old board-bearing file")
 				}
 				d, _ := f.s.sessions.dirs()
-				rollbackPath := d.partPath(f.key, partWhiteboard)
 				var expected []byte
 				if layout == "inline" {
 					var old map[string]json.RawMessage
@@ -211,18 +236,26 @@ func TestWhiteboardLegacyConversionThroughReadersAndRestart(t *testing.T) {
 						t.Fatal(err)
 					}
 					expected = old["whiteboard"]
+					if exists(d.keyDir(f.key)) {
+						t.Fatal("metadata update created a split key directory")
+					}
 				} else {
 					expected = original
 				}
-				if got := readFileForTest(t, rollbackPath); !bytes.Equal(got, expected) {
-					t.Fatal("split rollback board is not the original JSON bytes")
+				row := sessionTestRow(t, f.s.sessions, f.key)
+				if !row.whiteboard.Valid || !bytes.Equal(bytes.TrimSpace([]byte(row.whiteboard.String)), bytes.TrimSpace(expected)) {
+					t.Fatalf("sessions.db rollback board changed: got %q, want %s", row.whiteboard.String, expected)
 				}
 				f.update(t, `<wb:topic name="stemless / CON: .."><wb:log>post-conversion only</wb:log><wb:panel recap="new panel">new payload</wb:panel></wb:topic>`)
 				if got := readFileForTest(t, legacyPath); !bytes.Equal(got, original) {
 					t.Fatal("new-format update dual-wrote the old representation")
 				}
-				if got := readFileForTest(t, rollbackPath); !bytes.Equal(got, expected) {
-					t.Fatal("new-format update dual-wrote the rollback board")
+				if layout == "inline" && exists(d.keyDir(f.key)) {
+					t.Fatal("new-format update created a split key directory")
+				}
+				row = sessionTestRow(t, f.s.sessions, f.key)
+				if !row.whiteboard.Valid || !bytes.Equal(bytes.TrimSpace([]byte(row.whiteboard.String)), bytes.TrimSpace(expected)) {
+					t.Fatalf("new-format update dual-wrote sessions.db rollback board: got %q, want %s", row.whiteboard.String, expected)
 				}
 
 				// An old reader knows only the pre-entry board shape. It sees the
@@ -239,7 +272,7 @@ func TestWhiteboardLegacyConversionThroughReadersAndRestart(t *testing.T) {
 						AnswerQuote string `json:"answer_quote"`
 					} `json:"items"`
 				}
-				if err := json.Unmarshal(readFileForTest(t, rollbackPath), &rollback); err != nil {
+				if err := json.Unmarshal([]byte(row.whiteboard.String), &rollback); err != nil {
 					t.Fatal(err)
 				}
 				if rollback.Seq != 9 || rollback.Counter != 42 || len(rollback.Topics) != 3 || rollback.Topics[0].Recap != "imported decision" || rollback.Topics[0].Body != "original content\n" || rollback.Items[0].ID != 42 || rollback.Items[0].AnswerQuote != item.AnswerQuote {
@@ -298,23 +331,40 @@ func TestWhiteboardNewerSchemaRefusesReadersAndWriters(t *testing.T) {
 }
 
 func TestSessionRecordNewerSchemaPreservesLegacyBoard(t *testing.T) {
-	t.Parallel()
-	for _, layout := range []string{"inline", "split"} {
+	for _, layout := range []string{"inline", "split", "db"} {
 		t.Run(layout, func(t *testing.T) {
-			f := newParallelWhiteboardFixture(t)
-			boardPath, boardBefore := installLegacyWhiteboardForTest(t, f, layout, legacyWhiteboardJSON)
-			path := splitKeyPath(t, f.s.sessions, f.key)
-			if layout == "inline" {
-				path = boardPath
-			}
-			var record map[string]json.RawMessage
-			if err := json.Unmarshal(readFileForTest(t, path), &record); err != nil {
-				t.Fatal(err)
-			}
-			record["schema_version"] = json.RawMessage(fmt.Sprint(sessionRecordSchemaVersion + 1))
-			newer, _ := json.Marshal(record)
-			if err := os.WriteFile(path, newer, 0o600); err != nil {
-				t.Fatal(err)
+			f := newWhiteboardFixture(t)
+			var boardPath string
+			var boardBefore []byte
+			var path string
+			var newer []byte
+			if layout == "db" {
+				row := sessionTestRow(t, f.s.sessions, f.key)
+				var record map[string]json.RawMessage
+				if err := json.Unmarshal(row.identity, &record); err != nil {
+					t.Fatal(err)
+				}
+				record["schema_version"] = json.RawMessage(fmt.Sprint(sessionRecordSchemaVersion + 1))
+				newer, _ = json.Marshal(record)
+				sessionTestExec(t, f.s.sessions, f.key,
+					`UPDATE sessions SET identity = ?, whiteboard = ? WHERE key = ?`,
+					newer, []byte(legacyWhiteboardJSON), f.key,
+				)
+			} else {
+				boardPath, boardBefore = installLegacyWhiteboardForTest(t, f, layout, legacyWhiteboardJSON)
+				path = splitKeyPath(t, f.s.sessions, f.key)
+				if layout == "inline" {
+					path = boardPath
+				}
+				var record map[string]json.RawMessage
+				if err := json.Unmarshal(readFileForTest(t, path), &record); err != nil {
+					t.Fatal(err)
+				}
+				record["schema_version"] = json.RawMessage(fmt.Sprint(sessionRecordSchemaVersion + 1))
+				newer, _ = json.Marshal(record)
+				if err := os.WriteFile(path, newer, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			_, openErr := f.s.sessions.readWhiteboard(f.key)
 			for _, err := range []error{
@@ -325,8 +375,25 @@ func TestSessionRecordNewerSchemaPreservesLegacyBoard(t *testing.T) {
 					t.Fatalf("newer session schema was not explicitly refused: %v", err)
 				}
 			}
-			if !bytes.Equal(readFileForTest(t, path), newer) || exists(filepath.Join(f.pageDir(), "meta.json")) {
-				t.Fatal("newer session schema was rewritten or converted")
+			if exists(filepath.Join(f.pageDir(), "meta.json")) {
+				t.Fatal("newer session schema was converted")
+			}
+			if layout == "db" {
+				row := sessionTestRow(t, f.s.sessions, f.key)
+				if !bytes.Equal(row.identity, newer) || row.whiteboard.String != legacyWhiteboardJSON {
+					t.Fatal("newer session schema mutated DB row")
+				}
+				return
+			}
+			if !bytes.Equal(readFileForTest(t, path), newer) {
+				t.Fatal("newer session schema was rewritten")
+			}
+			d, _ := f.s.sessions.dirs()
+			if err := f.s.sessions.withSessionDB(d, func(db *sessionDB) error {
+				assertSessionRowMissing(t, db.db, f.key)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
 			if layout == "split" && !bytes.Equal(readFileForTest(t, boardPath), boardBefore) {
 				t.Fatal("newer session refusal changed the split rollback board")
@@ -417,6 +484,9 @@ func TestWhiteboardGenericMutationKeepsEntryLocatorsAfterRestart(t *testing.T) {
 	d, _ := restarted.sessions.dirs()
 	if exists(d.partPath(f.key, partWhiteboard)) {
 		t.Fatal("generic board mutations created an obsolete cache authority")
+	}
+	if row := sessionTestRow(t, restarted.sessions, f.key); row.whiteboard.Valid {
+		t.Fatalf("generic board mutations wrote obsolete whiteboard column: %q", row.whiteboard.String)
 	}
 }
 

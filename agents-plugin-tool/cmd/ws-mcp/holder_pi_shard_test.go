@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kang-sw/devenv/internal/holderhub"
-	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -116,7 +114,14 @@ func runHolderMuxFixture() int {
 				dispose(closing)
 				closing = ""
 			default:
-				return 18
+				var probe struct {
+					Type   string `json:"type"`
+					Marker string `json:"marker"`
+				}
+				if json.Unmarshal([]byte(frame.Line), &probe) != nil || probe.Type != "get_state" || probe.Marker == "" {
+					return 18
+				}
+				emit(id, "state-"+sessions[id]+"-"+probe.Marker)
 			}
 		case "close":
 			if id == peer {
@@ -149,29 +154,33 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := holderhub.New(holderhub.Options{Core: manager, Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(root, "holders")})})
+	const fixedValidInstanceID = "0123456789abcdef0123456789abcdef"
+	shardManager, err := manager.ShardManagerFor(fixedValidInstanceID, wsholdergo.ShardAdapterFramed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	discovery := wsholdergo.DiscoveryOptions{CacheDir: root, Kind: "shard"}
 	wstestutil.CloseBeforeTempDir(t, func() error {
-		hub.Close()
+		closeErr := errors.Join(shardManager.Close(), manager.Close())
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		entries, err := wsholdergo.Discover(ctx, discovery)
 		if err != nil {
-			return err
+			return errors.Join(closeErr, err)
 		}
 		for _, e := range entries {
 			c, err := wsholdergo.Attach(ctx, e.Record)
 			if err != nil {
-				return err
+				return errors.Join(closeErr, err)
 			}
 			zero := int64(0)
 			_, err = c.Shutdown(ctx, wsholdergo.ShutdownOptions{GraceMS: &zero})
 			c.Close()
 			if err != nil {
-				return err
+				closeErr = errors.Join(closeErr, err)
 			}
 		}
-		return nil
+		return closeErr
 	})
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
@@ -179,7 +188,10 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 	if err := os.Mkdir(slot, 0700); err != nil {
 		t.Fatal(err)
 	}
-	key := wsholder.ShardKey{Harness: "pi-rpc", Slot: "slot", Profile: "shared", CredGen: 1}
+	launchClient, err := shardManager.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	names := []string{"first", "stalled", "peer"}
 	var pid int
 	for _, name := range names {
@@ -188,16 +200,17 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 			t.Fatal(err)
 		}
 		session := json.RawMessage(fmt.Sprintf(`{"kind":"lead","name":%q}`, name))
-		id, err := hub.LaunchShard(wsholder.LaunchSpec{Session: session}, key)
+		id, err := launchClient.Reserve(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := hub.Spawn(id, wsholder.SpawnSpec{
+		st, err := launchClient.Spawn(ctx, wsholdergo.SpawnSpec{
+			ChildID: id, Kind: "lead", Session: session,
 			Cwd: cwd, Mode: "pipe", Argv: []string{exe, filepath.Join(root, "pi-mux-host.mjs"), "--mux"},
-			Env: map[string]string{
-				"SYSTEMROOT": os.Getenv("SYSTEMROOT"), "HOLDER_MUX_FIXTURE": "1",
-				"PI_CODING_AGENT_DIR": slot, "WS_MCP_TOKEN": "inherited-" + name,
-				"WS_HOSTED_SESSION": name, "WS_HOSTED_SESSION_ROW": name, "PI_OFFLINE": "1",
+			Env: []string{
+				"SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "HOLDER_MUX_FIXTURE=1",
+				"PI_CODING_AGENT_DIR=" + slot, "WS_MCP_TOKEN=inherited-" + name,
+				"WS_HOSTED_SESSION=" + name, "WS_HOSTED_SESSION_ROW=" + name, "PI_OFFLINE=1",
 			},
 		})
 		if err != nil || st.PID <= 0 || pid != 0 && pid != st.PID {
@@ -211,7 +224,7 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := hub.Input(id, append(open, []byte("\n{\"type\":\"get_state\"}\n")...), false); err != nil {
+		if _, err := launchClient.Stdin(ctx, id, st.AttachmentEpoch, append(open, []byte("\n{\"type\":\"get_state\"}\n")...), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -244,7 +257,9 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 		}
 		return len(ids) == len(names), fmt.Sprintf("ready=%d", len(ids))
 	})
-	hub.Close()
+	if err := shardManager.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	next := func(name, op, line string) wsholdergo.Event {
 		t.Helper()

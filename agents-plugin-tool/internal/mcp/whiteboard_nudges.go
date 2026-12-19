@@ -34,6 +34,8 @@ type nudgeTarget struct{ key, root string }
 type WhiteboardNudges struct {
 	records            *SessionRecordCaches
 	registrationLookup func(string) (wsdashboard.Registration, bool)
+	rosterReady        <-chan struct{}
+	rosterMemberIDs    func() []string
 	registrationReader func(string) (wsdashboard.Registration, error)
 	cache, dir         string
 	agents             WhiteboardNudgeAgents
@@ -47,10 +49,9 @@ type WhiteboardNudges struct {
 	changed            chan struct{}
 	mu                 sync.Mutex
 	pending            map[nudgeTarget]bool
+	refresh            bool
 	// Discovery is serialized by run; deliveryGate deliberately never uses it.
-	known       map[string]nudgeKeyIdentity // eligible lead collision evidence retained between recovery scans
-	sessions    *sessionStore               // scheduler-owned persistent-in-RAM store for lineage discovery
-	read        recordFileReader
+	known       map[string]nudgeKeyIdentity // collision evidence retained between recovery scans
 	stores      *WhiteboardStores
 	ownStores   bool
 	storesClose sync.Once
@@ -70,7 +71,7 @@ func NewWhiteboardNudges(dir string, agents WhiteboardNudgeAgents, log io.Writer
 	if log == nil {
 		log = io.Discard
 	}
-	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}, sessions: &sessionStore{}}
+	n := &WhiteboardNudges{cache: filepath.Dir(dir), dir: dir, agents: agents, log: log, now: time.Now, alive: wsstate.ProcessAlive, tickets: func(root string) wswhiteboard.TicketResolver { return &whiteboardTickets{root: root} }, interval: whiteboardReconcileInterval, stop: make(chan struct{}), exited: make(chan struct{}), changed: make(chan struct{}, 1), pending: map[nudgeTarget]bool{}}
 	if len(stores) > 0 && stores[0] != nil {
 		n.stores = stores[0]
 	} else {
@@ -103,6 +104,26 @@ func (n *WhiteboardNudges) Poke(cacheHome, root, key string) {
 	}
 }
 
+// RefreshSessions asynchronously signals the nudge scheduler to run a
+// sessions.db discovery pass after background legacy import completes.
+func (n *WhiteboardNudges) RefreshSessions() {
+	if n == nil {
+		return
+	}
+	select {
+	case <-n.stop:
+		return
+	default:
+	}
+	n.mu.Lock()
+	n.refresh = true
+	n.mu.Unlock()
+	select {
+	case n.changed <- struct{}{}:
+	default:
+	}
+}
+
 func (n *WhiteboardNudges) Start() { n.start.Do(func() { go n.run() }) }
 func (n *WhiteboardNudges) Close() {
 	n.close.Do(func() { close(n.stop) })
@@ -118,41 +139,29 @@ func (n *WhiteboardNudges) dirs() sessionDirs {
 }
 
 func (n *WhiteboardNudges) identity(t nudgeTarget) (sessionRecord, bool) {
-	r, _, err := loadRecordWith(n.dirs(), t.key, partKey, nil, readRecordFile)
-	return r, err == nil && r.Scope == string(roleLead) && r.Parent == "" && r.Root == t.root && filepath.IsAbs(r.Root)
+	r, err := n.readIdentityRecord(t.key)
+	return r, err == nil && isLeadNudgeIdentity(r, t.root)
 }
 
-// Unlike sessionStore.dirs/listKeys this tolerates either root being absent
-// without creating it. Discovery schedules identities, not evidence that a
-// board exists; process resolves that through the registry without creation.
+// SetSessionRoster binds the daemon's initial-refresh barrier and current
+// registration reply-ID roster before Start. When set, recovery scans only
+// those reply IDs (plus pending pokes) instead of scanning historical leads.
+func (n *WhiteboardNudges) SetSessionRoster(ready <-chan struct{}, memberIDs func() []string) {
+	if n == nil {
+		return
+	}
+	n.rosterReady = ready
+	n.rosterMemberIDs = memberIDs
+}
+
+// discover queries sessions.db via the shared SessionRecordCaches handle
+// without scanning legacy directories or creating missing cache roots.
 func (n *WhiteboardNudges) discover() map[nudgeTarget]time.Time {
-	d := n.dirs()
-	s := n.sessions
-	if s == nil {
-		s = &sessionStore{}
-		n.sessions = s
-	}
-	s.records = n.records
-	s.readFile = n.read
-	leads, err := s.lineage(d).nudgeLeads(s)
-	if err != nil {
-		fmt.Fprintf(n.log, "whiteboard nudges: discovery: %v\n", err)
-		n.known = map[string]nudgeKeyIdentity{}
-		return map[nudgeTarget]time.Time{}
-	}
-	n.known = leads
-	out := make(map[nudgeTarget]time.Time, len(leads))
-	associations := make(map[string]int, len(leads))
-	for key, r := range leads {
-		if r.Scope != string(roleLead) || r.Parent != "" || !filepath.IsAbs(r.Root) {
-			delete(n.known, key)
-			continue
-		}
-		associations[wsmailbox.ReplyID(key)]++
-		out[nudgeTarget{key, r.Root}] = time.Time{}
-	}
-	nudgeSuppressCollisions(out, associations)
-	return out
+	return n.discoverSessionRecords(nil)
+}
+
+func (n *WhiteboardNudges) discoverForPending(pending map[nudgeTarget]bool) map[nudgeTarget]time.Time {
+	return n.discoverSessionRecords(pending)
 }
 
 // ReplyID is intentionally readable, not collision-free. Conflicting key
@@ -166,10 +175,11 @@ func nudgeSuppressCollisions(out map[nudgeTarget]time.Time, associations map[str
 }
 
 // discoverTarget checks only a poked identity. Collision checks use
-// the in-memory discovery evidence, never an enumeration of unrelated keys.
+// the in-memory discovery evidence plus a targeted reply-ID index lookup,
+// never an enumeration of unrelated keys.
 func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 	r, ok := n.pokedRecord(t)
-	if !ok || r.Scope != string(roleLead) || r.Parent != "" || !filepath.IsAbs(r.Root) {
+	if !ok {
 		delete(n.known, t.key)
 		return false
 	}
@@ -177,7 +187,10 @@ func (n *WhiteboardNudges) discoverTarget(t nudgeTarget) bool {
 		n.known = map[string]nudgeKeyIdentity{}
 	}
 	n.known[t.key] = r
-	if r.Root != t.root {
+	if r.Scope != string(roleLead) || r.Parent != "" || r.Root != t.root || !filepath.IsAbs(r.Root) {
+		return false
+	}
+	if !n.refreshReplyCollisionEvidence(t.key, wsmailbox.ReplyID(t.key)) {
 		return false
 	}
 	if !n.uniqueTarget(t) {
@@ -459,6 +472,23 @@ func (n *WhiteboardNudges) recoverSchedule(found, boards map[nudgeTarget]time.Ti
 
 func (n *WhiteboardNudges) run() {
 	defer close(n.exited)
+	if n.rosterReady != nil {
+		select {
+		case <-n.stop:
+			return
+		default:
+		}
+		select {
+		case <-n.stop:
+			return
+		case <-n.rosterReady:
+		}
+		select {
+		case <-n.stop:
+			return
+		default:
+		}
+	}
 	scan := n.now()
 	boards := map[nudgeTarget]time.Time{}
 	presence := map[nudgeTarget]nudgePresence{}
@@ -482,11 +512,13 @@ func (n *WhiteboardNudges) run() {
 		n.mu.Lock()
 		pending := n.pending
 		n.pending = map[nudgeTarget]bool{}
+		refreshRequested := n.refresh
+		n.refresh = false
 		n.mu.Unlock()
-		recovery := !now.Before(scan)
+		recovery := refreshRequested || !now.Before(scan)
 		var refresh map[nudgeTarget]bool
 		if recovery {
-			found := n.discover()
+			found := n.discoverForPending(pending)
 			refresh = n.recoverSchedule(found, boards, presence, pending)
 			boards = found
 			scan = now.Add(whiteboardNudgeRecoveryInterval)

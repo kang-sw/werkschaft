@@ -16,7 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -406,7 +405,6 @@ func TestWhiteboardExploreLaunchAndMarkerFailures(t *testing.T) {
 	for _, mode := range []string{"refused", "tier", "marker"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newExploreTestFixture(t)
-			var markerChildKey string
 			switch mode {
 			case "refused":
 				f.host.refuse = errors.New("spawn refused")
@@ -416,13 +414,8 @@ func TestWhiteboardExploreLaunchAndMarkerFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "marker":
-				f.server.sessions.replace = func(from, to string) error {
-					if filepath.Base(to) == boardExplorerMarkerName {
-						markerChildKey = filepath.Base(filepath.Dir(to))
-						return errors.New("marker write refused")
-					}
-					return wsstate.AtomicReplaceFile(from, to)
-				}
+				sessionTestExec(t, f.server.sessions, f.key, `CREATE TRIGGER test_fail_board_explorer BEFORE UPDATE OF board_explorer ON sessions WHEN NEW.board_explorer IS NOT NULL BEGIN SELECT RAISE(ABORT, 'marker write refused'); END`)
+				defer sessionTestExec(t, f.server.sessions, f.key, `DROP TRIGGER IF EXISTS test_fail_board_explorer`)
 			}
 			text := mcpResearchText(t, f.call(context.Background(), map[string]any{"async": true}), true)
 			spawn := receiveMCPResearch(t, "explorer spawn returned", f.host.spawned)
@@ -430,7 +423,19 @@ func TestWhiteboardExploreLaunchAndMarkerFailures(t *testing.T) {
 				if !strings.Contains(text, "marker write refused") {
 					t.Fatal(text)
 				}
-				spawn.res.Address = "id:" + wsmailbox.ReplyID(markerChildKey)
+				if spawn.res.Address == "" {
+					t.Fatal("missing child address after marker failure")
+				}
+				children, err := f.server.sessions.children(f.key, 1)
+				if err != nil || len(children) != 1 {
+					t.Fatalf("children = %v, %v; want 1 minted child", children, err)
+				}
+				if row := sessionTestRow(t, f.server.sessions, children[0].key); row.boardExplorer.Valid {
+					t.Fatalf("failed marker write persisted %+v", row.boardExplorer)
+				}
+				if _, ok := f.server.sessions.boardExplorerBoardKey(children[0].key); ok {
+					t.Fatal("failed marker write still granted board explorer authority")
+				}
 				f.closed(t, spawn, 0)
 			} else if spawn.res.Address != "" {
 				t.Fatal("failed admission left child")

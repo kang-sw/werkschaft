@@ -253,6 +253,9 @@ type linuxDomain struct {
 	closed       bool
 	emptyProven  bool
 	scan         func(context.Context, *unixProofWindow) ([]unixProcMember, error)
+	// unixSupervisorWaiter is non-nil only for domains started here (the
+	// single cmd.Wait owner); peer domains from openDomain leave it nil.
+	*unixSupervisorWaiter
 }
 
 func linuxRawPriorityToNice(raw int) int {
@@ -296,12 +299,14 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 	pidfd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, "", fmt.Errorf("wslock: pidfd_open(%d): %w", pid, err)
 	}
 	st, err := linuxReadProcStat(pid)
 	if err != nil {
 		_ = unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
 		_ = unix.Close(pidfd)
+		_ = cmd.Wait()
 		return nil, "", fmt.Errorf("wslock: read /proc/%d/stat: %w", pid, err)
 	}
 	d := &linuxDomain{
@@ -312,7 +317,8 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 			Namespace: ns,
 			Domain:    id,
 		},
-		pidfd: pidfd,
+		pidfd:                pidfd,
+		unixSupervisorWaiter: newUnixSupervisorWaiter(cmd),
 	}
 	if st.isDead() {
 		_ = d.Probe()
@@ -394,6 +400,10 @@ func (d *linuxDomain) Probe() Liveness {
 	if d.dead {
 		return Dead
 	}
+	if d.supervisorDone() {
+		d.markDeadLocked()
+		return Dead
+	}
 	if d.closed || d.pidfd < 0 {
 		return Unknown
 	}
@@ -410,9 +420,7 @@ func (d *linuxDomain) Probe() Liveness {
 			return Alive
 		}
 		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0 {
-			_ = unix.Close(d.pidfd)
-			d.pidfd = -1
-			d.dead = true
+			d.markDeadLocked()
 			return Dead
 		}
 		if fds[0].Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
@@ -569,6 +577,9 @@ func linuxKillVerifiedMember(targetSID int, m unixProcMember) error {
 func (d *linuxDomain) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !d.uncertain && d.supervisorDone() {
+		d.markDeadLocked()
+	}
 	d.closed = true
 	if d.pidfd >= 0 {
 		err := unix.Close(d.pidfd)
@@ -578,14 +589,23 @@ func (d *linuxDomain) Close() error {
 	return nil
 }
 
-func (d *linuxDomain) markDead() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// markDeadLocked is the idempotent death latch shared by the pidfd poll and
+// the waiter paths. d.mu must be held.
+func (d *linuxDomain) markDeadLocked() {
+	if d.dead {
+		return
+	}
 	d.dead = true
 	if d.pidfd >= 0 {
 		_ = unix.Close(d.pidfd)
 		d.pidfd = -1
 	}
+}
+
+func (d *linuxDomain) markDead() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.markDeadLocked()
 }
 
 func (d *linuxDomain) markUncertain(err error) {

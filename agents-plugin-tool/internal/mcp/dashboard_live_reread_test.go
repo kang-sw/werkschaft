@@ -6,12 +6,17 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>question</wb:title></wb:add></wb:topic>`)
-	dir := t.TempDir()
+	caches, src := bindDashboardSourceFixture(t, f)
+	dir, err := src.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root,
 		RegisteredAt: now.Format(time.RFC3339Nano), HeartbeatAt: now.Format(time.RFC3339Nano)}
@@ -19,14 +24,18 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 		t.Fatal(err)
 	}
 	counts := map[string]int{}
-	src := &DashboardSessionSource{store: f.s.sessions, stateDir: func() (string, error) { return dir, nil },
-		nonLiveRead: func(part string) { counts[part]++ }}
+	src.nonLiveRead = func(part string) { counts[part]++ }
 	src.SetLiveSnapshot(dir, reg.ReplyID, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
 	idx := wsdashboard.NewIndex(wsdashboard.IndexOptions{Dir: dir, Source: src})
 	idx.Refresh()
 	before, ok := idx.Session(reg.ReplyID)
 	if !ok {
 		t.Fatal("missing initial session")
+	}
+	initialCounts := map[string]int64{}
+	caches.identityCounters(initialCounts)
+	if initialCounts["record_cache_entries"] != 1 || initialCounts["record_cache_misses"] == 0 {
+		t.Fatalf("initial bound identity counters = %+v, want entries=1 misses>0", initialCounts)
 	}
 	assertCounts := func(want int) {
 		t.Helper()
@@ -47,12 +56,21 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 	}
 	src.SetLiveSnapshot(dir, reg.ReplyID, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
 		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "runner output"}}})
-	_, misses := src.records.Counts()
+	beforeLive := map[string]int64{}
+	caches.identityCounters(beforeLive)
+	beforeIO := wsstate.FileIOCounters()
 	idx.RereadLive(reg.ReplyID)
 	idx.Settle()
 	assertCounts(0)
-	if _, after := src.records.Counts(); after != misses {
-		t.Fatalf("live write reopened %d record files", after-misses)
+	afterLive := map[string]int64{}
+	caches.identityCounters(afterLive)
+	if afterLive["record_cache_hits"] != beforeLive["record_cache_hits"] ||
+		afterLive["record_cache_misses"] != beforeLive["record_cache_misses"] ||
+		afterLive["record_cache_invalidations"] != beforeLive["record_cache_invalidations"] {
+		t.Fatalf("live write touched bound identity cache: before=%+v after=%+v", beforeLive, afterLive)
+	}
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("live write touched legacy session files: delta=%d", delta)
 	}
 	live, _ := idx.Session(reg.ReplyID)
 	if live.Rev != before.Rev+1 || live.CountPolicy != before.CountPolicy {
@@ -63,6 +81,12 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 	}
 	idx.Settle()
 	assertCounts(1)
+	afterNudge := map[string]int64{}
+	caches.identityCounters(afterNudge)
+	if afterNudge["record_cache_misses"] != afterLive["record_cache_misses"] ||
+		afterNudge["record_cache_hits"] <= afterLive["record_cache_hits"] {
+		t.Fatalf("nudge bound identity counters = %+v, before=%+v", afterNudge, afterLive)
+	}
 	full, _ := idx.Session(reg.ReplyID)
 	if full.Rev != live.Rev+1 || full.CountPolicy != before.CountPolicy+1 {
 		t.Fatalf("nudge did not apply pending board change: %+v", full)
@@ -72,5 +96,8 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 	assertCounts(2)
 	idx.Refresh()
 	assertCounts(3)
+	if delta := legacySessionIODelta(beforeIO); delta != 0 {
+		t.Fatalf("nudge/refresh touched legacy session files: delta=%d", delta)
+	}
 	t.Log("per warm runner read: record/board/ticket/history refresh groups 1/1/1/1 -> 0/0/0/0; Nudge, board poke and Refresh retain 1/1/1/1")
 }

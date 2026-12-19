@@ -73,6 +73,9 @@ func (x *shapeExtractor) fields(s *ast.StructType, file *shapeFile) []shapeField
 	})
 	var fields []shapeField
 	for _, c := range selected {
+		if x.loader.requireJSONTags && !c.tagged {
+			panic(fmt.Errorf("field %q has no explicit JSON tag", c.name))
+		}
 		t := x.typ(c.expr, c.file)
 		if c.stringOption {
 			// encoding/json applies ,string only to primitive bool, number and

@@ -327,6 +327,7 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	}
 	r.mu.Lock()
 	_, open := r.convs[id]
+	historical := !open && r.historicalLocked(id)
 	r.mu.Unlock()
 	rec, closed := r.loadClosedRecord(id)
 	if closed {
@@ -337,7 +338,7 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 		return State{}, err
 	}
 	switch {
-	case open:
+	case open || historical:
 		return State{}, conflict("the session is open")
 	case !closed:
 		return State{}, errUnknown

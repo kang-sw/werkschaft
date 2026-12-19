@@ -97,6 +97,14 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 		},
 	}
 
+	// These registrations carry only stub metadata (no wsmeta record), so
+	// seed the committed 0.56 floor through the production floor writer:
+	// the daemon then starts as a post-cutover compatible restart instead
+	// of a first-crossing candidate that the fail-closed holder-cutover
+	// preflight would refuse.
+	if err := updateMinorFloor(dir, "0.56.0", MinorVersion{}, false, false); err != nil {
+		t.Fatal(err)
+	}
 	pages := newPageFake()
 	pages.setPage("leadwb", PageContent{})
 	writeSnapshot(t, dir, "leadwb", liveSnap(now, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

@@ -103,7 +103,9 @@ class LauncherStartContractTest(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         self.spawns["run"].side_effect = run
-        with mock.patch.object(self.link, "probe", side_effect=lambda timeout:
+        # At this uptime (now + 555.2) - now rounds to 555.2000000000116.
+        with patch_thread_clock(self.m.time, monotonic_fn=lambda: 262144.0), \
+             mock.patch.object(self.link, "probe", side_effect=lambda timeout:
                                (self.endpoint, self.health) if state[0] else (None, None)):
             self.assertEqual(self.link.ensure_healthy(), (self.endpoint, self.health))
         self.spawns["run"].assert_called_once()

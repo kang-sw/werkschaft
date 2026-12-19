@@ -132,6 +132,9 @@ type darwinDomain struct {
 	emptyProven  bool
 	nonmembers   map[int]uint64 // exact identities for this session, guarded by mu
 	scan         func(context.Context, *unixProofWindow) ([]unixProcMember, error)
+	// unixSupervisorWaiter is non-nil only for domains started here (the
+	// single cmd.Wait owner); peer domains from openDomain leave it nil.
+	*unixSupervisorWaiter
 
 	// tracked records exact raw (pid -> P_starttime) pairs observed in the
 	// supervisor's descendant tree via periodic syscall-only kern.proc.all
@@ -178,18 +181,21 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 	kq, err := registerDarwinExitWatch(pid)
 	if err != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, "", fmt.Errorf("wslock: watch supervisor pid %d: %w", pid, err)
 	}
 	kp, err := queryDarwinProc(pid)
 	if err != nil {
 		_ = unix.Close(kq)
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, "", fmt.Errorf("wslock: inspect supervisor pid %d: %w", pid, err)
 	}
 	start := darwinStartTime(kp.Proc.P_starttime)
 	if start == 0 {
 		_ = unix.Close(kq)
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, "", fmt.Errorf("wslock: zero start time for supervisor pid %d", pid)
 	}
 	d := &darwinDomain{
@@ -200,13 +206,14 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 			Namespace: ns,
 			Domain:    id,
 		},
-		kq:      kq,
-		tracked: make(map[int]uint64),
+		kq:                   kq,
+		tracked:              make(map[int]uint64),
+		unixSupervisorWaiter: newUnixSupervisorWaiter(cmd),
 	}
 	if kp.Proc.P_stat == darwinSZOMB {
-		_ = unix.Close(d.kq)
-		d.kq = -1
-		d.dead = true
+		d.mu.Lock()
+		d.markDeadLocked()
+		d.mu.Unlock()
 	} else {
 		d.startDescendantWatcher()
 	}
@@ -494,6 +501,11 @@ func (d *darwinDomain) Probe() Liveness {
 	if d.dead {
 		return Dead
 	}
+	if d.supervisorDone() {
+		d.markDeadLocked()
+		d.stopWatcherAsync()
+		return Dead
+	}
 	if d.closed || d.kq < 0 {
 		return Unknown
 	}
@@ -514,9 +526,7 @@ func (d *darwinDomain) Probe() Liveness {
 			return Unknown
 		}
 		if ev[0].Filter == unix.EVFILT_PROC && ev[0].Fflags&unix.NOTE_EXIT != 0 {
-			_ = unix.Close(d.kq)
-			d.kq = -1
-			d.dead = true
+			d.markDeadLocked()
 			d.stopWatcherAsync()
 			return Dead
 		}
@@ -698,6 +708,9 @@ func (d *darwinDomain) Close() error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !d.uncertain && d.supervisorDone() {
+		d.markDeadLocked()
+	}
 	d.closed = true
 	if d.kq >= 0 {
 		err := unix.Close(d.kq)
@@ -707,13 +720,25 @@ func (d *darwinDomain) Close() error {
 	return nil
 }
 
-func (d *darwinDomain) markDead() {
-	d.mu.Lock()
+// markDeadLocked is the single idempotent death latch shared by the kqueue
+// NOTE_EXIT path, the waiter-done path in Probe, and Close's non-blocking
+// drain. d.mu must be held. An uncertain domain keeps reporting Unknown
+// (Probe checks uncertain first), so this latch never overrides fail-closed
+// uncertainty.
+func (d *darwinDomain) markDeadLocked() {
+	if d.dead {
+		return
+	}
 	d.dead = true
 	if d.kq >= 0 {
 		_ = unix.Close(d.kq)
 		d.kq = -1
 	}
+}
+
+func (d *darwinDomain) markDead() {
+	d.mu.Lock()
+	d.markDeadLocked()
 	d.mu.Unlock()
 	d.stopWatcherAsync()
 }

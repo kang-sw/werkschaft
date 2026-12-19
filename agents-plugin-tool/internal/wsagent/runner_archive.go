@@ -36,14 +36,43 @@ func (r *Runner) promoteUnknown(id string) (bool, error) {
 	return fn(context.Background(), id)
 }
 
-func recordArchiveFacts(rec Record) wsdashboard.ArchiveRuntimeFacts {
+// historicalStoppedRegistrationProof reports positive durable evidence that a
+// retained holder association ended: the registration names the same session,
+// records HostPID 0 with HostStopped and a parseable stop time and exit result,
+// and preserves the lead/shared versus agent ownership shape. Closed-record
+// holder-busy exemptions require this proof rather than ClosedAt alone.
+func historicalStoppedRegistrationProof(rec Record, reg wsdashboard.Registration) bool {
+	if reg.ReplyID != rec.ReplyID || reg.Project != rec.Root || reg.Harness != rec.Backend ||
+		reg.HostPID != 0 || !reg.HostStopped || reg.HostStoppedAt == "" ||
+		(reg.HostExitReason == "" && reg.HostExitCode == nil && reg.HostExitSignal == nil) {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, reg.HostStoppedAt); err != nil {
+		return false
+	}
+	if rec.Lead {
+		if !reg.Hosted || reg.Agent {
+			return false
+		}
+		if shared := rec.SharedHolderID(); reg.SharedHolderID != "" && reg.SharedHolderID != shared {
+			return false
+		}
+	} else if !reg.Agent || reg.Hosted || reg.SharedHolderID != "" {
+		return false
+	}
+	return true
+}
+
+func recordArchiveFactsWithProof(rec Record, holderStopped bool) wsdashboard.ArchiveRuntimeFacts {
 	parse := func(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t }
 	f := wsdashboard.ArchiveRuntimeFacts{
 		Known: true, Closed: rec.ClosedAt != "", Retired: rec.ClosedAt != "" || rec.handedOff(),
 		Lead: rec.Lead, CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
-		LastActiveAt: parse(rec.LastActiveAt), CreatedAt: parse(rec.CreatedAt), EndedAt: parse(rec.ClosedAt),
+		UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter,
+		LastActiveAt:         parse(rec.LastActiveAt), CreatedAt: parse(rec.CreatedAt), EndedAt: parse(rec.ClosedAt),
 		UnreadMail: len(rec.Mail), TurnOpen: rec.TurnOpen,
-		Busy: rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil || rec.HolderID != "",
+		Busy: rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil ||
+			(rec.HolderID != "" && !holderStopped),
 	}
 	if f.EndedAt.IsZero() && rec.handedOff() {
 		f.EndedAt = parse(rec.HandedOffAt)
@@ -52,6 +81,10 @@ func recordArchiveFacts(rec Record) wsdashboard.ArchiveRuntimeFacts {
 		f.Parent = rec.Parent.ReplyID
 	}
 	return f
+}
+
+func recordArchiveFacts(rec Record) wsdashboard.ArchiveRuntimeFacts {
+	return recordArchiveFactsWithProof(rec, false)
 }
 
 // ArchiveFacts is bounded by ids and reads only the runner's resident metadata.

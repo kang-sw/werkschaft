@@ -267,7 +267,7 @@ not stage it unless explicitly requested.
 - Skill/agent authoring: `ai-docs/manuals/skill-authoring.md`
 - Codex behavior notes: `ai-docs/manuals/codex-integration.md`
 - MCP operational runbook: `ai-docs/manuals/ws-mcp.md`
-- Steady-state process budget & exceptions: `ai-docs/manuals/performance.md` Rule 6 and `ai-docs/manuals/ws-mcp.md` Session holders
+- Steady-state process budget & exceptions: [`performance.md`](ai-docs/manuals/performance.md) Rule 6, [`ws-mcp.md`](ai-docs/manuals/ws-mcp.md#session-holders) Session holders, [`release-compatibility.md`](ai-docs/manuals/release-compatibility.md) Row 63 (max 3 resident `ws-mcp` processes, `0.56.0` T3 `(5792)=a` clean Core), and default/CI guards [`TestSelfSpawnGuard`](agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go) / [`TestThreeProcessLiveGuard`](agents-plugin-tool/cmd/ws-mcp/three_process_guard_test.go).
 - Release compatibility tiers: `ai-docs/manuals/release-compatibility.md`
 - Frontend authoring & runtime contract: `ai-docs/manuals/frontend-authoring.md`
 - Dashboard & mockup visual style guide: `ai-docs/manuals/dashboard-style.md`
@@ -319,7 +319,7 @@ ai-docs/tickets/.dropped/
   agents, plugin packaging, helper commands, MCP tooling, and dev-environment
   templates. Tickets and manuals here describe the workflow system itself;
   downstream application material belongs in downstream projects. Sole distributed
-  package: `agents-plugin-wsflow/` (`wsflow@0.55.12`), with conservative defaults
+  package: `agents-plugin-wsflow/` (`wsflow@0.56.0`), with conservative defaults
   and an agentless standalone environment. Hosted Werkschaft explicitly enables
   agent and exec capabilities. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:

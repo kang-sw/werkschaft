@@ -35,6 +35,13 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 // startDaemonWithPricing lets fixtures omit external refreshes or supply a local
 // pricing service, without changing production startup or the public options.
 func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStore)) (*Daemon, error) {
+	return startDaemonWithHooks(opts, startPricing, defaultHolderCutoverStartHooks())
+}
+
+// startDaemonWithHooks adds package-local deterministic cutover fault seams for
+// tests without mutating global state or widening the public options.
+func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore), hooks holderCutoverStartHooks) (*Daemon, error) {
+	hooks = hooks.normalize()
 	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
@@ -69,12 +76,27 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		endLog = opts.LogUnderLock()
 	}
 	var (
-		metaStore *wsmeta.Store
-		metaSnap  *wsmeta.Snapshot
+		metaStore   *wsmeta.Store
+		metaSnap    *wsmeta.Snapshot
+		sessionKeys *sessionKeyLifecycle
+		d           *Daemon
 	)
 	started := false
 	defer func() {
 		if !started {
+			if d != nil {
+				// Roll back resources opened before pre-publish failure. These
+				// closes are idempotent with cleanupBeforePublish and pricing must
+				// join before the metadata store closes.
+				if d.planUsage != nil {
+					d.planUsage.close(context.Background())
+				}
+				d.closeCompanionMessengerRing()
+				d.foreign.close()
+			}
+			if sessionKeys != nil {
+				sessionKeys.closeKeys()
+			}
 			if metaStore != nil {
 				_ = metaStore.Close()
 			}
@@ -94,6 +116,35 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
+	}
+	crossing := firstHolderCutoverCrossing(opts.Version, floor, hasFloor)
+	if crossing {
+		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
+			guided := holderCutoverLockedRecheckError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+	}
+	if err := hooks.updateFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
+		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
+		return nil, fmt.Errorf("write minor floor: %w", err)
+	}
+	if err := verifyDurableMinorFloor(hooks.readFloor, opts.Dir, opts.Version); err != nil {
+		fmt.Fprintf(logw, "dashboard: verify minor floor: %v\n", err)
+		return nil, fmt.Errorf("verify minor floor: %w", err)
+	}
+	var nudgeAdapter *sessionNudgeAdapter
+	var leadNudges leadNudgesLifecycle = opts.LeadNudges
+	if opts.SessionKeys != nil {
+		bindPhase := wsstate.BeginStartupPhase()
+		bindErr := opts.SessionKeys.BindSessions(filepath.Dir(filepath.Clean(opts.Dir)))
+		bindPhase.Log(logw, "dashboard", "SessionKeys.BindSessions")
+		if bindErr != nil {
+			fmt.Fprintf(logw, "dashboard: bind session store: %v\n", bindErr)
+			return nil, fmt.Errorf("bind session store: %w", bindErr)
+		}
+		leadNudges, nudgeAdapter = wrapSessionNudgeAdapter(opts.LeadNudges)
+		sessionKeys = newSessionKeyLifecycle(opts.SessionKeys, logw, nudgeAdapter)
 	}
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
@@ -181,8 +232,19 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	// Under the lock, before the store's first use: a credential file a
 	// pre-release build left beside this directory moves into it.
 	migrateCredentials(credentials, logw)
+	beforeUnlock := opts.BeforeUnlock
+	if sessionKeys != nil {
+		origBeforeUnlock := opts.BeforeUnlock
+		beforeUnlock = func() {
+			sessionKeys.joinImport()
+			if origBeforeUnlock != nil {
+				origBeforeUnlock()
+			}
+			sessionKeys.closeKeys()
+		}
+	}
 	stats := &streamStats{}
-	d := &Daemon{
+	d = &Daemon{
 		bootID:             newDaemonBootID(),
 		initialRefreshDone: make(chan struct{}),
 
@@ -217,8 +279,8 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		hostedAgentExecJobs:        opts.HostedAgentExecJobs,
 		hostedUserExecJobs:         opts.HostedUserExecJobs,
 		forgotten:                  opts.SessionForgotten,
-		leadNudges:                 opts.LeadNudges,
-		beforeUnlock:               opts.BeforeUnlock,
+		leadNudges:                 leadNudges,
+		beforeUnlock:               beforeUnlock,
 		mailWake:                   opts.MailWake,
 		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
@@ -236,6 +298,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		contentHash:                opts.ContentHash,
 		executable:                 opts.Executable,
 		onCacheGC:                  opts.OnCacheGC,
+		onSessionGC:                opts.OnSessionGC,
 		sessionPruneEvery:          opts.sessionPruneEvery,
 		proxy:                      opts.Proxy,
 		openSystem:                 opts.openSystem,
@@ -349,6 +412,9 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
+	if hooks.afterStartupResources != nil {
+		hooks.afterStartupResources(d)
+	}
 	d.web = newWebRegistry(d.endpoint.Port, d.endpoint.Token, logw)
 	if d.refreshInterval <= 0 {
 		d.refreshInterval = sseRefreshInterval
@@ -489,6 +555,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
+	if keys, ok := opts.SessionKeys.(interface {
+		AbsentSessionKeys(context.Context, []string) map[string]bool
+	}); ok {
+		d.childGC.absent = keys.AbsentSessionKeys
+	}
 	d.archive = newSessionArchive(d)
 	if d.archive != nil && d.index != nil {
 		d.index.opts.OnListed = d.archive.captureListed
@@ -569,11 +640,6 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.closeConfigWatchers()
 		_ = listener.Close()
 	}
-	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
-		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
-		cleanupBeforePublish()
-		return nil, fmt.Errorf("write minor floor: %w", err)
-	}
 	d.registerConfigNotify()
 	reportProgress("server")
 	endpointPhase := wsstate.BeginStartupPhase()
@@ -590,6 +656,13 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	// could not notify, and this serialized read still observes its value.
 	d.reloadAgentGlobalConfig()
 	if d.leadNudges != nil {
+		if d.index != nil {
+			if roster, ok := opts.LeadNudges.(interface {
+				SetSessionRoster(<-chan struct{}, func() []string)
+			}); ok {
+				roster.SetSessionRoster(d.InitialRefreshDone(), d.index.memberIDs)
+			}
+		}
 		d.leadNudges.Start()
 	}
 	// Read them once more as Serve starts accepting: a writer's notification
@@ -598,6 +671,9 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	serving := &servingListener{Listener: listener, first: func() {
 		close(accepting)
 		go d.reloadAgentGlobalConfig()
+		if sessionKeys != nil {
+			sessionKeys.startImport(d.stop)
+		}
 	}}
 	// Decide the cache GC loop and create its done channel before Serve
 	// starts: a Serve failure calls Close from its own goroutine, and Close

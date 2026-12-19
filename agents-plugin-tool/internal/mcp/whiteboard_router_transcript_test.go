@@ -193,19 +193,14 @@ func TestWhiteboardRouterTranscripts(t *testing.T) {
 				w.proc.reply("Board checked.")
 				f.settledCard(t, w)
 			} else {
-				dirs, err := w.sessions.dirs()
-				if err != nil {
-					t.Fatal(err)
+				policy, marker, markerNull := sidecarSQLState(t, w.sessions, w.key)
+				if policy != f.key || markerNull || len(marker) == 0 {
+					t.Fatalf("precondition sidecar marker policy=%q marker=%s null=%v", policy, marker, markerNull)
 				}
-				path := filepath.Join(dirs.keyDir(w.key), boardSidecarMarkerName)
-				if err := os.Rename(path, path+".revoked"); err != nil {
-					t.Fatal(err)
-				}
+				sessionTestExec(t, w.sessions, w.key, `UPDATE sessions SET board_sidecar = NULL WHERE key = ?`, w.key)
 				checkBoardTranscriptsDenied(t, w.Server, f.lead)
 				checkBoardTranscriptCatalog(t, w.Server, false)
-				if err := os.Rename(path+".revoked", path); err != nil {
-					t.Fatal(err)
-				}
+				sessionTestExec(t, w.sessions, w.key, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, marker, w.key)
 				if !sidecarListed(t, w.Server)[transcriptReadTool] {
 					t.Fatal("restored marker ignored")
 				}

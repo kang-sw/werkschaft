@@ -152,16 +152,24 @@ func startTelemetryCommand(t *testing.T, root string, profiles ...string) *telem
 	}
 	_ = inR.Close()
 	_ = outW.Close()
+	// Single waiter and cleanup registered immediately on successful Start,
+	// before the fallible Conn.Start. Wait cannot truncate final frames:
+	// Stdout is our own pipe whose read end outR stays open here, so Conn
+	// still consumes every buffered frame until EOF.
+	go func() { p.err = p.cmd.Wait(); close(p.done) }()
+	t.Cleanup(func() {
+		cancel()
+		if p.c != nil {
+			_ = p.c.Close()
+		}
+		_ = outR.Close()
+		_ = p.input.Close()
+		wstestutil.WaitSignal(t, "telemetry command reaped", p.done)
+	})
 	p.c = wslockremote.NewConn(outR, inW, nonce, wslockremote.ConnOptions{})
 	if err := p.c.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	go func() { p.err = p.cmd.Wait(); close(p.done) }()
-	t.Cleanup(func() {
-		cancel()
-		_ = p.c.Close()
-		wstestutil.WaitSignal(t, "telemetry command reaped", p.done)
-	})
 	return p
 }
 
@@ -269,6 +277,12 @@ func TestLockRemoteTelemetryCommandIntervalsAndWatchdog(t *testing.T) {
 			if err := c.Start(context.Background()); err != nil {
 				t.Fatal(err)
 			}
+			// Registered first so it runs after the join cleanup below:
+			// close the goroutine's pipe ends once it has been joined.
+			t.Cleanup(func() {
+				_ = inR.Close()
+				_ = outW.Close()
+			})
 			t.Cleanup(func() {
 				_ = c.Close()
 				wstestutil.WaitSignal(t, "injected telemetry command joined", done)

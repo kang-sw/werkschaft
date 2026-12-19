@@ -2,14 +2,12 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,7 +51,7 @@ func (r *testRecordReader) RecordByReplyID(replyID string) (wsagent.Record, bool
 	return rec, ok
 }
 
-func TestMetaClientDirectCallFailsWhenDaemonUnavailable(t *testing.T) {
+func TestMetaClientFailsWhenDaemonUnavailable(t *testing.T) {
 	cache := t.TempDir()
 	cfg := t.TempDir()
 	root := t.TempDir()
@@ -61,12 +59,9 @@ func TestMetaClientDirectCallFailsWhenDaemonUnavailable(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", cfg)
 	initGit(t, root)
 
-	var ensureCalls atomic.Int32
 	s := NewServerWithOptions(ServerOptions{
-		Root:         root,
-		Version:      "test",
-		DirectCall:   true,
-		EnsureDaemon: func() { ensureCalls.Add(1) },
+		Root:    root,
+		Version: "test",
 	})
 	defer s.Close()
 
@@ -76,122 +71,133 @@ func TestMetaClientDirectCallFailsWhenDaemonUnavailable(t *testing.T) {
 	}
 	_, _, err = s.lookupAgentRecord(key)
 	if err == nil {
-		t.Fatal("expected daemon-unavailable error for raw DirectCall")
+		t.Fatal("expected daemon-unavailable error")
 	}
-	if ensureCalls.Load() != 0 {
-		t.Fatalf("raw DirectCall must never auto-start daemon; ensureCalls=%d", ensureCalls.Load())
+	if !errors.Is(err, wsdashboard.ErrDaemonUnavailable) {
+		t.Fatalf("expected ErrDaemonUnavailable, got %v", err)
 	}
 	msg := err.Error()
 	wantCache := wstestutil.CanonicalPath(cache)
-	for _, want := range []string{"ws-mcp daemon-start", wantCache, cfg} {
+	for _, want := range []string{"dashboard daemon is unavailable", "ws-mcp daemon-start", wantCache, cfg} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("DirectCall unavailable error %q missing %q", msg, want)
+			t.Errorf("unavailable error %q missing %q", msg, want)
 		}
+	}
+	if strings.Contains(msg, "recoverable") {
+		t.Errorf("unavailable error %q should not carry legacy directStdio wording", msg)
 	}
 }
 
-func TestMetaClientDirectStdioEnsuresOnceThenRecoversOrFailsRecoverably(t *testing.T) {
-	t.Run("recovers after EnsureDaemon starts daemon", func(t *testing.T) {
-		dir := dashboardSessionEnv(t)
-		root := dashboardGitRoot(t)
-		key, err := NewAgentKeyStore().Mint(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rec := wsagent.Record{
-			ReplyID:   wsmailbox.ReplyID(key),
-			WSKey:     key,
-			Profile:   wsagent.SupportProfileClaude,
-			Backend:   wsagent.BackendClaude,
-			Root:      root,
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		}
-		if err := wsagent.WriteRecordForTest(dir, rec); err != nil {
-			t.Fatal(err)
-		}
+func TestMetaClientRecoversAfterExternalDaemonStarts(t *testing.T) {
+	dir := dashboardSessionEnv(t)
+	root := dashboardGitRoot(t)
+	key, err := NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := wsagent.Record{
+		ReplyID:   wsmailbox.ReplyID(key),
+		WSKey:     key,
+		Profile:   wsagent.SupportProfileClaude,
+		Backend:   wsagent.BackendClaude,
+		Root:      root,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := wsagent.WriteRecordForTest(dir, rec); err != nil {
+		t.Fatal(err)
+	}
 
-		var daemon *wsdashboard.Daemon
-		var runner *wsagent.Runner
-		var ensureCalls atomic.Int32
-		s := NewServerWithOptions(ServerOptions{
-			Root:        root,
-			Version:     "test",
-			DirectStdio: true,
-			EnsureDaemon: func() {
-				ensureCalls.Add(1)
-				runner = wsagent.NewRunner(wsagent.Options{Dir: dir, Log: io.Discard})
-				var err error
-				daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-					Dir:    dir,
-					Home:   root,
-					Agents: runner,
-				})
-				if err != nil {
-					t.Errorf("StartDaemon: %v", err)
-				}
-			},
+	s := NewServerWithOptions(ServerOptions{
+		Root:    root,
+		Version: "test",
+	})
+	var daemon *wsdashboard.Daemon
+	var runner *wsagent.Runner
+	defer func() {
+		s.Close()
+		if daemon != nil {
+			daemon.Close()
+		}
+		if runner != nil {
+			runner.Close()
+		}
+	}()
+
+	_, _, err = s.lookupAgentRecord(key)
+	if err == nil {
+		t.Fatal("expected daemon-unavailable error before external daemon starts")
+	}
+	if !errors.Is(err, wsdashboard.ErrDaemonUnavailable) {
+		t.Fatalf("expected ErrDaemonUnavailable before start, got %v", err)
+	}
+
+	runner = wsagent.NewRunner(wsagent.Options{Dir: dir, Log: io.Discard})
+	daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir:    dir,
+		Home:   root,
+		Agents: runner,
+	})
+	if err != nil {
+		t.Fatalf("StartDaemon: %v", err)
+	}
+
+	got, ok, err := s.lookupAgentRecord(key)
+	if err != nil || !ok {
+		t.Fatalf("lookupAgentRecord after daemon start = %+v, %v, %v", got, ok, err)
+	}
+	if got.Profile != rec.Profile || got.Backend != rec.Backend || got.WSKey != key {
+		t.Fatalf("got record = %+v, want profile=%s backend=%s", got, rec.Profile, rec.Backend)
+	}
+}
+
+func TestMetaClientWithDaemonMetaErrors(t *testing.T) {
+	t.Parallel()
+	cache := wstestutil.CanonicalTempDir(t)
+	cfg := wstestutil.CanonicalTempDir(t)
+	root := t.TempDir()
+	initGit(t, root)
+
+	s := NewServerWithOptions(ServerOptions{
+		Root:    root,
+		Env:     []string{"WS_CACHE_HOME=" + cache, "WS_CONFIG_HOME=" + cfg},
+		Version: "test",
+	})
+	defer s.Close()
+
+	dir, err := wsdashboard.Dir(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("preserves non-unavailable errors", func(t *testing.T) {
+		sentinel := errors.New("daemon metadata /meta/agent-record: status 500")
+		got := s.withDaemonMeta(dir, func() error {
+			return sentinel
 		})
-		defer func() {
-			s.Close()
-			if daemon != nil {
-				daemon.Close()
-			}
-			if runner != nil {
-				runner.Close()
-			}
-		}()
-
-		got, ok, err := s.lookupAgentRecord(key)
-		if err != nil || !ok {
-			t.Fatalf("lookupAgentRecord after EnsureDaemon = %+v, %v, %v", got, ok, err)
+		if !errors.Is(got, sentinel) {
+			t.Fatalf("got %v, want %v", got, sentinel)
 		}
-		if ensureCalls.Load() != 1 {
-			t.Fatalf("ensureCalls = %d, want 1", ensureCalls.Load())
+		if errors.Is(got, wsdashboard.ErrDaemonUnavailable) {
+			t.Fatalf("non-unavailable error %v unexpectedly matched ErrDaemonUnavailable", got)
 		}
-		if got.Profile != rec.Profile || got.Backend != rec.Backend || got.WSKey != key {
-			t.Fatalf("got record = %+v, want profile=%s backend=%s", got, rec.Profile, rec.Backend)
+		if strings.Contains(got.Error(), "ws-mcp daemon-start") {
+			t.Fatalf("non-unavailable error %q should not be wrapped as unavailable", got.Error())
 		}
 	})
 
-	t.Run("returns recoverable error and ensures only once when daemon stays unavailable", func(t *testing.T) {
-		cache := t.TempDir()
-		cfg := t.TempDir()
-		root := t.TempDir()
-		t.Setenv("WS_CACHE_HOME", cache)
-		t.Setenv("WS_CONFIG_HOME", cfg)
-		initGit(t, root)
-
-		var ensureCalls atomic.Int32
-		s := NewServerWithOptions(ServerOptions{
-			Root:        root,
-			Version:     "test",
-			DirectStdio: true,
-			EnsureDaemon: func() {
-				ensureCalls.Add(1)
-			},
+	t.Run("formats ErrDaemonUnavailable with roots and cause", func(t *testing.T) {
+		cause := fmt.Errorf("%w: missing endpoint", wsdashboard.ErrDaemonUnavailable)
+		got := s.withDaemonMeta(dir, func() error {
+			return cause
 		})
-		defer s.Close()
-
-		key, err := NewAgentKeyStore().Mint(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _, err1 := s.lookupAgentRecord(key)
-		if err1 == nil {
-			t.Fatal("expected recoverable daemon-unavailable error")
+		if !errors.Is(got, wsdashboard.ErrDaemonUnavailable) {
+			t.Fatalf("expected ErrDaemonUnavailable, got %v", got)
 		}
 		wantCache := wstestutil.CanonicalPath(cache)
-		for _, want := range []string{"recoverable", "ws-mcp daemon-start", wantCache, cfg} {
-			if !strings.Contains(err1.Error(), want) {
-				t.Errorf("DirectStdio error %q missing %q", err1.Error(), want)
+		for _, want := range []string{"dashboard daemon is unavailable", "ws-mcp daemon-start", wantCache, cfg, "missing endpoint"} {
+			if !strings.Contains(got.Error(), want) {
+				t.Errorf("unavailable error %q missing %q", got.Error(), want)
 			}
-		}
-		_, _, err2 := s.lookupAgentRecord(key)
-		if err2 == nil {
-			t.Fatal("expected second call to also fail")
-		}
-		if ensureCalls.Load() != 1 {
-			t.Fatalf("EnsureDaemon should run at most once per server; got %d", ensureCalls.Load())
 		}
 	})
 }
@@ -339,33 +345,4 @@ func TestServerMetaHTTPClientReusesTransportAndClosesIdle(t *testing.T) {
 		}
 	}
 	s.Close()
-}
-
-// An external starter cannot invalidate this process's cached missing endpoint.
-// Ensure's retry must observe the newly published endpoint on every platform.
-func TestMetaEnsureRetryRefreshesCachedEndpoint(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	ensures, reads := 0, 0
-	s := &Server{directStdio: true, ensureDaemon: func() {
-		ensures++
-		if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), []byte(`{"port":12345}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}}
-	err := s.withDaemonMeta(dir, func() error {
-		reads++
-		ep, err := wsdashboard.ReadEndpoint(dir)
-		if err != nil {
-			return fmt.Errorf("%w: %v", wsdashboard.ErrDaemonUnavailable, err)
-		}
-		if ep.Port != 12345 {
-			t.Fatalf("endpoint port = %d", ep.Port)
-		}
-		return nil
-	})
-	if err != nil || ensures != 1 || reads != 2 {
-		t.Fatalf("retry = %v, ensures=%d reads=%d; want success after one ensure and two reads", err, ensures, reads)
-	}
 }

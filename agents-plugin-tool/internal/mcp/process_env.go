@@ -169,17 +169,6 @@ type ServerOptions struct {
 	// implements the check, or to the authenticated daemon /meta/* client on
 	// out-of-daemon processes.
 	RecordReader AgentRecordReader
-	// DirectCall marks an out-of-daemon one-shot CLI invocation: daemon
-	// metadata queries never auto-start a daemon and fail immediately naming
-	// `ws-mcp daemon-start` when none is reachable.
-	DirectCall bool
-	// DirectStdio marks an out-of-daemon `ws-mcp serve --stdio` server: when
-	// daemon metadata is needed and unreachable, it runs EnsureDaemon once
-	// before returning a recoverable unavailable error.
-	DirectStdio bool
-	// EnsureDaemon triggers (or awaits) the single daemon-ensure attempt for
-	// DirectStdio servers.
-	EnsureDaemon func()
 	// WorktreeChildren exposes the daemon's read-only bound-child query for
 	// worktree.release without granting the lead runner handle (Agents).
 	WorktreeChildren WorktreeChildrenReader
@@ -326,7 +315,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.generatedPathTokens = opts.GeneratedPathTokens
-	s.sessions.doStates = s.existingDoStateStores
 	s.rationaleCache = opts.RationaleCache
 	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
@@ -437,9 +425,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		// but only a token-resolved hello can authenticate the private caller.
 		s.conversation = ""
 	}
-	s.directCall = opts.DirectCall
-	s.directStdio = opts.DirectStdio
-	s.ensureDaemon = opts.EnsureDaemon
 	s.worktreeChildren = opts.WorktreeChildren
 	if s.worktreeChildren == nil && opts.Agents != nil {
 		if reader, ok := opts.Agents.(WorktreeChildrenReader); ok {

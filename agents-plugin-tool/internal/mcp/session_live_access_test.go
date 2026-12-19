@@ -1,9 +1,10 @@
 package mcp
 
 import (
-	"os"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestSessionAccessCachedReadsKeepTouchAndRevocationBounds(t *testing.T) {
@@ -13,40 +14,34 @@ func TestSessionAccessCachedReadsKeepTouchAndRevocationBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := d.partPath(key, partKey)
-	old := time.Now().Add(-2 * touchGuardWindow)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
+	old := time.Now().Add(-2 * touchGuardWindow).Truncate(time.Second)
+	sessionTestSetTouched(t, s.sessions, key, old)
 	advance := intakeClock(s)
-	reads := countKeyReads(t, s, key)
+
 	if entry, found, transient := s.activeSession(key); !found || transient || entry.root != root {
 		t.Fatalf("cold timer inspection = %+v, %v, %v", entry, found, transient)
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.ModTime().Equal(old) {
-		t.Fatalf("timer inspection touched activity: %+v, %v", info, err)
+	if got := sessionTestTouched(t, s.sessions, key); !got.Equal(old) {
+		t.Fatalf("timer inspection touched activity: got %v, want %v", got, old)
 	}
 	if entry, found := s.intakeSession(key); !found || entry.root != root {
 		t.Fatalf("warm intake = %+v, %v", entry, found)
 	}
-	info, err = os.Stat(path)
-	if err != nil || !info.ModTime().After(old) {
-		t.Fatalf("intake did not touch old activity: %+v, %v", info, err)
+	if got := sessionTestTouched(t, s.sessions, key); !got.After(old) {
+		t.Fatalf("intake did not touch old activity: got %v, want after %v", got, old)
 	}
+
+	// Delete the SQL row while the intake cache is warm within intakeRecheck:
+	// warm cache reads must keep serving without querying sessions.db, while
+	// lookupSession observes revocation immediately.
+	sessionTestDelete(t, s.sessions, key)
 	for i := 0; i < 5; i++ {
-		s.activeSession(key)
-		s.intakeSession(key)
-	}
-	if got := reads.Load(); got != 1 {
-		t.Fatalf("warm cache re-read key.json: %d reads, want cold read only", got)
-	}
-	if err := os.RemoveAll(d.keyDir(key)); err != nil {
-		t.Fatal(err)
+		if _, found, transient := s.activeSession(key); !found || transient {
+			t.Fatalf("warm activeSession %d hit sessions.db inside intakeRecheck: found=%v transient=%v", i, found, transient)
+		}
+		if _, found := s.intakeSession(key); !found {
+			t.Fatalf("warm intakeSession %d hit sessions.db inside intakeRecheck", i)
+		}
 	}
 	if _, found := s.lookupSession(key); found {
 		t.Fatal("ordinary keyed access delayed revocation")
@@ -65,12 +60,27 @@ func TestSessionAccessCachedReadsKeepTouchAndRevocationBounds(t *testing.T) {
 
 func TestSessionAccessTimerRetainsTransientReadDistinction(t *testing.T) {
 	root, s := hostedLoginEnv(t)
+	d, err := s.sessions.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot := d.cacheRoot()
+	r := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, r.Close)
+	if err := r.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	s.sessions.records = r
+
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.sessions.readFile = func(string, func() any) ([]byte, any, error) {
-		return nil, nil, os.ErrPermission
+
+	// Closing the bound sessions.db surfaces errSessionDBClosed -> sessionUnreadableError,
+	// so cold activeSession reports transient=true while cold intakeSession refuses.
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 	if _, found, transient := s.activeSession(key); found || !transient {
 		t.Fatalf("unreadable timer inspection = found %v, transient %v", found, transient)
@@ -78,7 +88,13 @@ func TestSessionAccessTimerRetainsTransientReadDistinction(t *testing.T) {
 	if _, found := s.intakeSession(key); found {
 		t.Fatal("cold intake treated an unreadable identity as present")
 	}
-	s.sessions.readFile = nil
+
+	r2 := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, r2.Close)
+	if err := r2.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("rebind BindSessions: %v", err)
+	}
+	s.sessions.records = r2
 	if _, found, transient := s.activeSession(key); !found || transient {
 		t.Fatalf("recovered timer inspection = found %v, transient %v", found, transient)
 	}

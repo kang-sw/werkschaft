@@ -618,12 +618,12 @@ func withPendingStatus(items []todoItem) []todoItem {
 
 // --- store-bound read-modify-write wrappers ----------------------------------
 
-// mutateRecord runs fn against the session record for sessionKey under s.mu and
-// the key's cross-process record lock, and persists the parts in write
-// atomically, reading key.json and those parts first. It is the shared
-// read-modify-write primitive for every session record mutation, so fn must
-// change only fields of the parts it names: a change to any other part is not
-// written. A record lock not acquired within its timeout is an error.
+// mutateRecord runs fn against the session record for sessionKey under the
+// key's process-wide per-key lock, and persists the parts in write atomically,
+// reading key identity and those parts from sessions.db first. It is the
+// shared read-modify-write primitive for every session record mutation, so fn
+// must change only fields of the parts it names: a change to any other part is
+// not written.
 func (s *sessionStore) mutateRecord(sessionKey string, write recordPart, fn func(*sessionRecord) error) error {
 	return s.mutateRecordParts(sessionKey, write, write, fn)
 }
@@ -631,10 +631,8 @@ func (s *sessionStore) mutateRecord(sessionKey string, write recordPart, fn func
 // mutateRecordParts is mutateRecord for an fn that also reads parts it does
 // not write: read and write are both loaded, only write is persisted.
 //
-// A legacy record's first mutation migrates its session metadata, preserving
-// its original board-bearing representations. Whiteboard writes go to the
-// board DB and leave the legacy cache part as a recovery snapshot. fn returning
-// errRecordUnchanged writes nothing, migration included.
+// Whiteboard writes go to the board DB. fn returning errRecordUnchanged writes
+// nothing.
 func (s *sessionStore) mutateRecordParts(sessionKey string, read, write recordPart, fn func(*sessionRecord) error) error {
 	return s.mutateRecordPartsObserved(sessionKey, read, write, fn, nil)
 }
@@ -646,8 +644,8 @@ type boardMutationObservation struct {
 }
 
 // mutateRecordPartsObserved observes a successfully applied board mutation
-// independently of any session migration error. Project to other stores
-// after returning, outside the session and board locks.
+// independently of any session state error. Project to other stores after
+// returning, outside the session and board locks.
 func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, observation *boardMutationObservation) error {
 	var writeBoard boardWriter
 	if write&partWhiteboard != 0 {
@@ -684,19 +682,14 @@ type boardWriter func(record *sessionRecord, key string, legacy legacyBoardReade
 // supplied: writeBoard runs for a write naming partWhiteboard (fn then runs
 // only through writeBoard), and fn runs directly otherwise.
 func (s *sessionStore) mutateRecordPartsWith(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, writeBoard boardWriter, observation *boardMutationObservation) error {
+	if !sessionKeyFilenamePattern.MatchString(sessionKey) {
+		return fmt.Errorf("session key not found: %s", sessionKey)
+	}
 	d, err := s.dirs()
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock, err := s.lockExistingRecord(d, sessionKey)
-	if errors.Is(err, errSessionNotFound) {
-		return fmt.Errorf("session key not found: %s", sessionKey)
-	}
-	if err != nil {
-		return err
-	}
+	unlock := s.lockSessionKey(d, sessionKey)
 	defer unlock()
 	openBoard := s.openWhiteboard
 	if write&partWhiteboard != 0 {
@@ -708,11 +701,7 @@ func (s *sessionStore) mutateRecordPartsWith(sessionKey string, read, write reco
 			return err
 		}
 	}
-	readFile := s.readFile
-	if readFile == nil {
-		readFile = readRecordFile
-	}
-	record, legacy, err := loadRecordWithBoard(d, sessionKey, read|write, nil, readFile, openBoard)
+	record, err := s.loadRecordWithBoard(d, sessionKey, read|write, nil, openBoard)
 	if errors.Is(err, errSessionNotFound) {
 		return fmt.Errorf("session key not found: %s", sessionKey)
 	}
@@ -725,25 +714,18 @@ func (s *sessionStore) mutateRecordPartsWith(sessionKey string, read, write reco
 		}
 		return err
 	}
-	if legacy {
-		if err := s.migrateRecord(d, sessionKey, &record); err != nil {
+	if write&^partWhiteboard != 0 {
+		if err := s.writeParts(d, sessionKey, &record, write&^partWhiteboard); err != nil {
 			return err
 		}
-		s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
-		return nil
 	}
-	if err := s.writeParts(d, sessionKey, &record, write&^partWhiteboard); err != nil {
-		return err
-	}
-	s.removeLegacyRecord(d, sessionKey)
 	s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
 	return nil
 }
 
-// readState returns a snapshot of the session record's key.json and the parts
-// in parts for read-only callers (e.g. ws.todo.list); a legacy record comes
-// whole. It holds s.mu to avoid racing a concurrent write, touches the
-// record, and never migrates it.
+// readState returns a snapshot of the session record's identity and the parts
+// in parts for read-only callers (e.g. ws.todo.list), touches the record, and
+// updates compaction summary state.
 func (s *sessionStore) readState(sessionKey string, parts recordPart) (sessionRecord, bool) {
 	record, err := s.readStateWithError(sessionKey, parts)
 	return record, err == nil
@@ -755,9 +737,7 @@ func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (
 	if err != nil {
 		return sessionRecord{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	record, _, err := loadRecordWithBoard(d, sessionKey, parts, nil, s.readOnlyReader(d), s.openWhiteboard)
+	record, err := s.loadRecordWithBoard(d, sessionKey, parts, nil, s.openWhiteboard)
 	if err != nil {
 		return sessionRecord{}, err
 	}

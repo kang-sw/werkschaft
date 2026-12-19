@@ -333,18 +333,16 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			entry, ok, _ := s.sessions.inspect(child)
-			if !ok || entry.scope != roleLead || entry.parent != p.boardKey || entry.companionRole != "" || child == p.boardKey {
+			// The daemon key store commits the marker and policy parent with
+			// the key claim before publication. Never synthesize them here or
+			// promote an ordinary key.
+			proof, result := s.sessions.boardSidecarProof(p.boardKey, child)
+			if result != boardSidecarProofValid {
 				return errors.New("invalid whiteboard executor identity")
 			}
-			// The daemon key store installs this before publishing the child.
-			// A private in-process host may supply an unpublished key instead.
-			if owner, marked := s.sessions.readBoardSidecarMarker(child, false); !marked {
-				if err := s.sessions.writeBoardSidecarMarker(child, p.boardKey); err != nil {
-					return err
-				}
-			} else if owner != p.boardKey {
-				return errors.New("invalid whiteboard executor marker")
+			current, ok := s.boardSidecarLead(p.boardKey)
+			if !ok || current.BoardSidecarKey != lead.BoardSidecarKey {
+				return errors.New("whiteboard executor binding changed")
 			}
 			p.mu.Lock()
 			p.childKey = child
@@ -353,6 +351,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 				return err
 			}
 			admitted = child
+			entry := sessionEntry{root: proof.root, scope: roleLead, parent: p.boardKey}
 			if _, ok := s.boundBoardSidecar(child, entry); !ok {
 				return errors.New("whiteboard executor binding not confirmed")
 			}

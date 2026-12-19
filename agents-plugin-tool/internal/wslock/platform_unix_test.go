@@ -4,7 +4,6 @@ package wslock
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,35 +199,62 @@ func TestUnixStartTimeMismatchFailsClosed(t *testing.T) {
 func TestUnixZombieSupervisorCountsAsDeadAndEmpty(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessFixture$")
 	cmd.Env = append(os.Environ(), "WSLOCK_FIXTURE=supervisor")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := cmd.StdoutPipe()
+	pipes, err := attachOwnedDomainPipes(cmd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
-	d, err := startDomain(cmd, uuid.NewString())
+	// Ordinary child, not an owned domain: prepareSessionCmd+Start leaves the
+	// sole cmd.Wait with this caller, deliberately deferred until after the
+	// zombie assertions, so the killed child stays an unreaped zombie.
+	prepareSessionCmd(cmd, nil)
+	if err := cmd.Start(); err != nil {
+		pipes.closeAfterFailedStart()
+		t.Fatal(err)
+	}
+	pipes.closeChildCopies()
+	var waitOnce sync.Once
+	var waitErr error
+	joinWait := func() error {
+		waitOnce.Do(func() { waitErr = cmd.Wait() })
+		return waitErr
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = joinWait()
+		_ = pipes.input.Close()
+		_ = pipes.output.Close()
+	})
+	pid := cmd.Process.Pid
+	identity, err := ordinaryChildIdentity(pid, uuid.NewString())
 	if err != nil {
 		t.Fatal(err)
 	}
-	reaped := false
-	t.Cleanup(func() {
-		_ = d.Fence(context.Background())
-		_ = in.Close()
-		if !reaped {
-			_ = cmd.Wait()
-		}
-		_ = d.Close()
-	})
 
-	line, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil || strings.TrimSpace(line) != "READY" {
-		t.Fatalf("supervisor READY failed: %q %v", line, err)
+	type readyResult struct {
+		line string
+		err  error
+	}
+	readyCh := make(chan readyResult, 1)
+	reader := bufio.NewReader(pipes.output)
+	go func() {
+		line, err := reader.ReadString('\n')
+		readyCh <- readyResult{strings.TrimSpace(line), err}
+	}()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case r := <-readyCh:
+		if r.err != nil || r.line != "READY" {
+			t.Fatalf("supervisor READY failed: %q %v", r.line, r.err)
+		}
+	case <-timer.C:
+		t.Fatal("supervisor READY timeout")
 	}
 
-	peer, err := openDomain(d.Identity())
+	// Open the peer while the child is live so its exit watch (kqueue on
+	// Darwin, pidfd on Linux) is registered before the kill.
+	peer, err := openDomain(identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,26 +263,39 @@ func TestUnixZombieSupervisorCountsAsDeadAndEmpty(t *testing.T) {
 		t.Fatalf("peer Probe() = %v, want Alive", peer.Probe())
 	}
 
-	// Kill supervisor WITHOUT calling cmd.Wait() yet so it remains an unreaped zombie.
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "zombie supervisor detected dead", func() (bool, string) {
+	// Deterministic zombie proof: no waiter has run, so the child must be
+	// an actual zombie (SZOMB / Z state) before any peer verdict or Wait.
+	wstestutil.Wait(t, "ordinary child is actual zombie before waitpid", func() (bool, string) {
+		return ordinaryChildIsZombie(pid)
+	})
+	if zombie, state := ordinaryChildIsZombie(pid); !zombie {
+		t.Fatalf("child not zombie before sole caller Wait: %s", state)
+	}
+	wstestutil.Wait(t, "zombie child peer detected dead", func() (bool, string) {
 		st := peer.Probe()
 		return st == Dead, fmt.Sprint(st)
 	})
-	wstestutil.Wait(t, "zombie supervisor domain empty before waitpid", func() (bool, string) {
+	wstestutil.Wait(t, "zombie child peer domain empty before waitpid", func() (bool, string) {
 		empty, err := peer.Empty()
 		return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)
 	})
 	if err := peer.Fence(testContext(t)); err != nil {
-		t.Fatalf("Fence on zombie supervisor failed: %v", err)
+		t.Fatalf("Fence on zombie child failed: %v", err)
+	}
+	if zombie, state := ordinaryChildIsZombie(pid); !zombie {
+		t.Fatalf("child not zombie after peer Fence, before sole caller Wait: %s", state)
 	}
 
-	// Now reap and confirm openDomain on a gone PID also proves Dead and Empty.
-	_ = cmd.Wait()
-	reaped = true
-	afterReap, err := openDomain(d.Identity())
+	// Sole caller Wait, exactly once (shared with cleanup via joinWait).
+	if err := joinWait(); err == nil {
+		t.Fatal("sole caller Wait after Kill returned nil error")
+	}
+	// After reap, a fresh unowned peer on the gone pid must also prove
+	// Dead and Empty.
+	afterReap, err := openDomain(identity)
 	if err != nil {
 		t.Fatal(err)
 	}

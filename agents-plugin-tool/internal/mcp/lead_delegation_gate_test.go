@@ -445,43 +445,73 @@ func TestLeadDelegationIneligibleConnections(t *testing.T) {
 }
 
 func TestLeadDelegationIdentitySnapshotAndTransientMiss(t *testing.T) {
-	t.Parallel()
+	// FileIOCounters are process-wide; serialize legacy-site and total assertions.
 	f, _ := newLeadGateFixture(t)
-	read := f.s.sessions.readOnlyReader(mustLeadGateDirs(t, f.s))
-	var reads atomic.Int64
-	found := false
-	f.s.sessions.readFile = func(path string, newValue func() any) ([]byte, any, error) {
-		reads.Add(1)
-		if !found {
-			return nil, nil, os.ErrNotExist
-		}
-		return read(path, newValue)
+	caches := bindLeadGateSessions(t, f.s)
+	if err := caches.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 	if f.s.leadGateEligible() || f.s.leadGateIdentity.known {
-		t.Fatal("transient miss cached")
+		t.Fatal("transient closed-db miss cached")
 	}
-	found = true
+
+	caches2 := bindLeadGateSessions(t, f.s)
+	origIdentity := sessionTestRow(t, f.s.sessions, f.key).identity
+	sessionTestExec(t, f.s.sessions, f.key, `UPDATE sessions SET identity = ? WHERE key = ?`, []byte("{"), f.key)
+	if f.s.leadGateEligible() || f.s.leadGateIdentity.known {
+		t.Fatal("transient corrupt-identity miss cached")
+	}
+
+	sessionTestExec(t, f.s.sessions, f.key, `UPDATE sessions SET identity = ? WHERE key = ?`, origIdentity, f.key)
+	beforeRecoveryIO := wsstate.FileIOCounters()
 	if !f.s.leadGateEligible() {
 		t.Fatal("identity did not recover")
 	}
-	before := reads.Load()
+	if delta := legacySessionIODelta(beforeRecoveryIO); delta != 0 {
+		t.Fatalf("recovery read touched legacy session files: %d", delta)
+	}
+
+	beforeCounts := map[string]int64{}
+	caches2.identityCounters(beforeCounts)
+	if beforeCounts["record_cache_entries"] != 1 {
+		t.Fatalf("record_cache_entries = %d, want 1", beforeCounts["record_cache_entries"])
+	}
+	beforeIO := wsstate.FileIOCounters()["file_io_total"]
 	for range 10 {
 		if !f.s.leadGateEligible() {
 			t.Fatal("snapshot lost")
 		}
 	}
-	if reads.Load() != before {
-		t.Fatal("successful identity read repeated")
+	afterCounts := map[string]int64{}
+	caches2.identityCounters(afterCounts)
+	if afterCounts["record_cache_hits"] != beforeCounts["record_cache_hits"] ||
+		afterCounts["record_cache_misses"] != beforeCounts["record_cache_misses"] {
+		t.Fatalf("successful identity read repeated: before=%+v after=%+v", beforeCounts, afterCounts)
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - beforeIO; delta != 0 {
+		t.Fatalf("snapshot check file ops: %d", delta)
+	}
+	if err := caches2.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !f.s.leadGateEligible() {
+		t.Fatal("snapshot read depended on open sessions.db")
 	}
 }
 
-func mustLeadGateDirs(t *testing.T, s *Server) sessionDirs {
+func bindLeadGateSessions(t *testing.T, s *Server) *SessionRecordCaches {
 	t.Helper()
 	dirs, err := s.sessions.dirs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dirs
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(dirs.cacheRoot()); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+	s.sessions.records = caches
+	return caches
 }
 
 func TestLeadDelegationDoInnerCalls(t *testing.T) {
@@ -573,6 +603,7 @@ func TestLeadDelegationEpochAtomicityBoundsAndZeroIO(t *testing.T) {
 
 func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 	f, _ := newLeadGateFixture(t)
+	caches := bindLeadGateSessions(t, f.s)
 	// Join watchers holding fixture-write events; arm fresh watches after all writes.
 	wsconfig.CloseWatchers()
 	t.Cleanup(wsconfig.CloseWatchers)
@@ -598,17 +629,23 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 		t.Fatalf("preference: %d file ops", delta)
 	}
 	assertLeadNudge(t, f)
-	// A consumed window must return before config/root/anchor resolution.
-	f.s.sessions.readFile = func(string, func() any) ([]byte, any, error) {
-		t.Fatal("hot path read session")
-		return nil, nil, os.ErrNotExist
-	}
+	// A consumed window must return before config/root/anchor resolution or sessions.db lookup.
+	beforeCounts := map[string]int64{}
+	caches.identityCounters(beforeCounts)
 	sites = wsstate.FileIOCounters()
 	before = wsstate.FileIOCounters()["file_io_total"]
 	for range 1000 {
 		if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "src/foo.go"), nil); text != "" {
 			t.Fatal(text)
 		}
+	}
+	afterCounts := map[string]int64{}
+	caches.identityCounters(afterCounts)
+	if afterCounts["record_cache_hits"] != beforeCounts["record_cache_hits"] ||
+		afterCounts["record_cache_misses"] != beforeCounts["record_cache_misses"] ||
+		afterCounts["record_cache_invalidations"] != beforeCounts["record_cache_invalidations"] ||
+		afterCounts["record_cache_evictions"] != beforeCounts["record_cache_evictions"] {
+		t.Fatalf("consumed hot path read sessions.db identity: before=%+v after=%+v", beforeCounts, afterCounts)
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		after := wsstate.FileIOCounters()

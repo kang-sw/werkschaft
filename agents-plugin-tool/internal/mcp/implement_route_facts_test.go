@@ -446,13 +446,13 @@ func TestDaemonWorkerKeyInheritsReviewPolicyFromItsSpawner(t *testing.T) {
 	}
 }
 
-// TestPolicyParentSurvivesAnOlderWritersKeyRewrite pins the mixed-version
-// guarantee of the policy-parent link: an older daemon (whose sessionKeyRecord
-// has no policy field) re-marshals key.json on an ordinary mutation (the
-// first mailbox.send on a key, an override write) and atomically replaces the
-// file. The link lives in its own file in the key directory, outside
-// recordParts, so that rewrite cannot drop it. A cold reader (a restarted
-// process: no memoized read) still resolves the lead's session policy.
+// TestPolicyParentSurvivesAnOlderWritersKeyRewrite pins the durability of the
+// policy-parent link in sessions.db: under the T3 boundary no older daemon
+// writes sessions.db, and policy_parent lives in its own indexed column
+// outside the identity JSON column (sessionKeyRecord carries no policy field).
+// Rewriting the identity JSON blob in SQL and running a partKey mutation never
+// drop policy_parent, so a cold reader (a restarted server with no memoized
+// read) still resolves the lead's session policy.
 func TestPolicyParentSurvivesAnOlderWritersKeyRewrite(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()
@@ -460,6 +460,7 @@ func TestPolicyParentSurvivesAnOlderWritersKeyRewrite(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	leadKey, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	if tune := callToolWithKey(t, server, 2, leadKey, "config.tune", map[string]any{"key": "review_phase", "value": "off", "scope": "session"}); !strings.Contains(tune, "review_phase: off [scope:session]") {
 		t.Fatalf("session tune response = %s", tune)
@@ -468,44 +469,43 @@ func TestPolicyParentSurvivesAnOlderWritersKeyRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MintChild: %v", err)
 	}
-	d, err := server.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
+	before := sessionTestRow(t, server.sessions, inherited)
+	if before.policyParent != leadKey {
+		t.Fatalf("sessions.db policy_parent = %q, want %q", before.policyParent, leadKey)
 	}
-	keyFile := d.partPath(inherited, partKey)
-	before, err := os.ReadFile(keyFile)
-	if err != nil {
-		t.Fatal(err)
+	if strings.Contains(string(before.identity), leadKey) {
+		t.Fatalf("sessions.db identity JSON names the policy parent: %s", before.identity)
 	}
-	if strings.Contains(string(before), leadKey) {
-		t.Fatalf("key.json names the policy parent, so an older writer's rewrite would drop it: %s", before)
-	}
-	// The older writer: decode key.json into the record shape it knows and
-	// marshal it back over the file, the whole-file replace of its mutation
-	// path (the current sessionKeyRecord carries no policy field).
+	// Simulate a whole-blob SQL identity rewrite using only sessionKeyRecord
+	// (which carries no policy_parent field) and verify policy_parent survives.
 	var old sessionKeyRecord
-	if err := json.Unmarshal(before, &old); err != nil {
+	if err := json.Unmarshal(before.identity, &old); err != nil {
 		t.Fatal(err)
 	}
 	rewritten, err := json.Marshal(old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keyFile, rewritten, 0o644); err != nil {
-		t.Fatal(err)
+	sessionTestExec(t, server.sessions, inherited, `UPDATE sessions SET identity = ? WHERE key = ?`, rewritten, inherited)
+	if row := sessionTestRow(t, server.sessions, inherited); row.policyParent != leadKey {
+		t.Fatalf("sessions.db policy_parent after SQL identity rewrite = %q, want %q", row.policyParent, leadKey)
 	}
-	// A real record mutation on top of it, as the first mailbox.send does.
+	// A real partKey record mutation on top of it, as the first mailbox.send does.
 	if err := server.sessions.setReviewTrackNudgeShown(inherited); err != nil {
 		t.Fatalf("mutation: %v", err)
 	}
+	if row := sessionTestRow(t, server.sessions, inherited); row.policyParent != leadKey {
+		t.Fatalf("sessions.db policy_parent after partKey mutation = %q, want %q", row.policyParent, leadKey)
+	}
 	// A restarted reader has no memoized marker read.
 	cold := NewServer(root, "test")
+	t.Cleanup(cold.Close)
 	var result implementResult
 	if err := json.Unmarshal([]byte(callToolWithKey(t, cold, 5, inherited, "route.resolve_implement", implementSkipDocsArgs("json"))), &result); err != nil {
 		t.Fatalf("json verdict did not parse: %v", err)
 	}
 	if result.Verdict.ReviewAlloc != "none" {
-		t.Fatalf("review after an older writer's key rewrite = %q, want the lead's none", result.Verdict.ReviewAlloc)
+		t.Fatalf("review after SQL identity rewrite = %q, want the lead's none", result.Verdict.ReviewAlloc)
 	}
 }
 

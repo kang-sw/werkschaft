@@ -21,15 +21,21 @@ import (
 )
 
 type expiryTestRuntime struct {
-	mu         sync.Mutex
-	facts      map[string]ArchiveRuntimeFacts
-	children   map[string][]string
-	expiredIDs []string
-	expireErr  map[string]error
-	canForget  map[string]bool
-	forgotIDs  []string
-	records    map[string]AgentRecordSnapshot
-	supportIDs []string
+	mu               sync.Mutex
+	facts            map[string]ArchiveRuntimeFacts
+	children         map[string][]string
+	expiredIDs       []string
+	expireErr        map[string]error
+	canForget        map[string]bool
+	forgotIDs        []string
+	records          map[string]AgentRecordSnapshot
+	supportIDs       []string
+	supportUnknown   bool
+	meta             *wsmeta.Store
+	childGCGen       uint64
+	childPrepareHook func()
+	childCommitHook  func()
+	plannedGroups    [][]string
 }
 
 func newExpiryTestRuntime() *expiryTestRuntime {
@@ -55,6 +61,129 @@ func (r *expiryTestRuntime) ArchiveSupportIDs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.supportIDs...)
+}
+
+func (r *expiryTestRuntime) ArchiveSupportMembership(ids []string) (map[string]bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.supportUnknown {
+		return nil, false
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		for _, owned := range r.supportIDs {
+			if id == owned {
+				out[id] = true
+				break
+			}
+		}
+	}
+	return out, true
+}
+
+// childOnlyClosedLocked mirrors the real runner's rejection of lead IDs: only
+// closed/retired non-lead children with a closed common record are valid group
+// members. A lead is detached by the archive owner, not the runner planner.
+func (r *expiryTestRuntime) childOnlyClosedLocked(ids []string) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !ValidReplyID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+		f, ok := r.facts[id]
+		if !ok || !f.Known || f.Lead || (!f.Closed && !f.Retired) {
+			return false
+		}
+		rec, ok := r.records[id]
+		if !ok || rec.Lead || rec.Parent == nil || rec.Parent.ReplyID == "" || (rec.ClosedAt == "" && rec.HandedOffAt == "") {
+			return false
+		}
+	}
+	return true
+}
+
+// PrepareChildGCGroup models the runner's one-use generation-bound group proof.
+// It rejects lead IDs so the archive must pass only child IDs to the planner.
+func (r *expiryTestRuntime) PrepareChildGCGroup(ctx context.Context, ids []string) ChildGCCommit {
+	if ctx == nil || ctx.Err() != nil {
+		return nil
+	}
+	r.mu.Lock()
+	r.plannedGroups = append(r.plannedGroups, append([]string(nil), ids...))
+	gen := r.childGCGen
+	valid := r.childOnlyClosedLocked(ids)
+	prepareHook := r.childPrepareHook
+	r.mu.Unlock()
+	if !valid {
+		return nil
+	}
+	if prepareHook != nil {
+		prepareHook()
+	}
+	used := false
+	return func(detach func() bool) func() {
+		r.mu.Lock()
+		if used {
+			r.mu.Unlock()
+			return nil
+		}
+		used = true
+		valid := ctx.Err() == nil && r.childGCGen == gen && r.childOnlyClosedLocked(ids)
+		commitHook := r.childCommitHook
+		r.mu.Unlock()
+		if !valid {
+			return nil
+		}
+		if commitHook != nil {
+			commitHook()
+		}
+		r.mu.Lock()
+		valid = ctx.Err() == nil && r.childGCGen == gen && r.childOnlyClosedLocked(ids)
+		r.mu.Unlock()
+		if !valid || detach == nil || !detach() {
+			return nil
+		}
+		r.mu.Lock()
+		if r.childGCGen != gen || ctx.Err() != nil {
+			r.mu.Unlock()
+			return nil
+		}
+		for _, id := range ids {
+			rec, ok := r.records[id]
+			if ok && rec.Parent != nil {
+				pid := rec.Parent.ReplyID
+				kids := r.children[pid]
+				kept := kids[:0]
+				for _, k := range kids {
+					if k != id {
+						kept = append(kept, k)
+					}
+				}
+				if len(kept) == 0 {
+					delete(r.children, pid)
+				} else {
+					r.children[pid] = kept
+				}
+			}
+			delete(r.facts, id)
+			delete(r.records, id)
+		}
+		finishIDs := append([]string(nil), ids...)
+		meta := r.meta
+		r.mu.Unlock()
+		return func() {
+			if meta == nil {
+				return
+			}
+			for _, id := range finishIDs {
+				_ = meta.DeleteSession(context.Background(), id)
+			}
+		}
+	}
 }
 
 func (r *expiryTestRuntime) AgentRecord(id string) (AgentRecordSnapshot, bool) {
@@ -162,6 +291,33 @@ func (r *expiryTestRuntime) hasForgotClosed(id string) bool {
 	return false
 }
 
+func (r *expiryTestRuntime) hasKnownFact(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f, ok := r.facts[id]
+	return ok && f.Known
+}
+
+func (r *expiryTestRuntime) hasRecordSnapshot(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.records[id]
+	return ok
+}
+
+func (r *expiryTestRuntime) plannedContains(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, group := range r.plannedGroups {
+		for _, got := range group {
+			if got == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type expiryFixture struct {
 	t      *testing.T
 	dir    string
@@ -191,6 +347,7 @@ func newExpiryFixture(t *testing.T, base time.Time, retention time.Duration) *ex
 		defer f.mu.Unlock()
 		return f.clock
 	}
+	rt.meta = meta
 	idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: meta, Now: nowFn})
 	idx.listenRegistrations()
 	t.Cleanup(idx.Close)
@@ -204,11 +361,19 @@ func newExpiryFixture(t *testing.T, base time.Time, retention time.Duration) *ex
 		archiveRuntime:    rt,
 		support:           rt,
 		registryRetention: retention,
+		harnesses:         HarnessTraitSet{"claude": {}, "codex": {}},
 		log:               io.Discard,
 		labels:            map[string]string{},
 		ackChecks:         map[string]ackCheckRecord{},
 		hiring:            map[string]HiringMetadata{},
 		stop:              make(chan struct{}),
+	}
+	d.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+		out := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			out[id] = true
+		}
+		return out
 	}
 	a := newSessionArchive(d)
 	a.now = nowFn
@@ -354,14 +519,16 @@ func TestArchiveExpiryClassesHotAndArchiveBoundary(t *testing.T) {
 				}
 			}
 
-			// Exactly at basis + retention: all 6 expire.
+			// Exactly at basis + retention: the four non-child classes expire.
+			// Closed subagents require the strict cutoff (all supplied clocks
+			// must precede now-retention), so children wait one millisecond.
 			f.setNow(base.Add(tc.retention))
 			del, err = f.arch.expiryPass(ctx)
 			shadowOK(t, err)
-			if del != len(allIDs) {
-				t.Fatalf("at boundary deleted=%d, want %d", del, len(allIDs))
+			if del != 4 {
+				t.Fatalf("at boundary deleted=%d, want 4 non-child sessions", del)
 			}
-			for _, id := range []string{"clihot001", "leadhot01", "subhot001"} {
+			for _, id := range []string{"clihot001", "leadhot01"} {
 				if archiveExists(SessionDir(f.dir, id)) {
 					t.Fatalf("hot %s survived past boundary", id)
 				}
@@ -369,9 +536,52 @@ func TestArchiveExpiryClassesHotAndArchiveBoundary(t *testing.T) {
 					t.Fatalf("hot %s still present in Index", id)
 				}
 			}
-			for _, id := range []string{"cliarc001", "leadarc01", "subarc001"} {
+			for _, id := range []string{"cliarc001", "leadarc01"} {
 				if archiveExists(ArchivedSessionDir(f.dir, bucket, id)) {
 					t.Fatalf("archive %s survived past boundary", id)
+				}
+			}
+			for _, id := range []string{"subhot001", "subarc001"} {
+				if !archiveExists(SessionDir(f.dir, id)) && id == "subhot001" {
+					t.Fatalf("hot child %s expired at strict cutoff boundary", id)
+				}
+				if !archiveExists(ArchivedSessionDir(f.dir, bucket, id)) && id == "subarc001" {
+					t.Fatalf("archived child %s expired at strict cutoff boundary", id)
+				}
+			}
+			rows, err := f.meta.CatalogGet(ctx, allIDs)
+			shadowOK(t, err)
+			if len(rows) != 2 || rows["subhot001"].ReplyID == "" || rows["subarc001"].ReplyID == "" {
+				t.Fatalf("child catalog rows at boundary = %+v, want both children", rows)
+			}
+			if !f.rt.hasForgotClosed("leadhot01") {
+				t.Fatalf("lead owner cleanup not invoked for retired hot lead: %v", f.rt.forgotIDs)
+			}
+			if !f.rt.hasExpiredArchived("leadarc01") {
+				t.Fatalf("ExpireArchived not invoked for archived retired lead: %v", f.rt.expiredIDs)
+			}
+			if f.daemon.sessionLabel("leadhot01") != "" {
+				t.Fatal("hot lead label survived expiry")
+			}
+
+			// One millisecond past the strict cutoff, the two children expire.
+			f.setNow(base.Add(tc.retention).Add(time.Millisecond))
+			del, err = f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 2 {
+				t.Fatalf("past strict cutoff deleted=%d, want 2 closed subagents", del)
+			}
+			for _, id := range []string{"clihot001", "leadhot01", "subhot001"} {
+				if archiveExists(SessionDir(f.dir, id)) {
+					t.Fatalf("hot %s survived past strict cutoff", id)
+				}
+				if _, ok := f.idx.PeekSession(id); ok {
+					t.Fatalf("hot %s still present in Index", id)
+				}
+			}
+			for _, id := range []string{"cliarc001", "leadarc01", "subarc001"} {
+				if archiveExists(ArchivedSessionDir(f.dir, bucket, id)) {
+					t.Fatalf("archive %s survived past strict cutoff", id)
 				}
 			}
 			for _, id := range allIDs {
@@ -379,7 +589,7 @@ func TestArchiveExpiryClassesHotAndArchiveBoundary(t *testing.T) {
 					t.Fatalf("trash dir for %s remained", id)
 				}
 			}
-			rows, err := f.meta.CatalogGet(ctx, allIDs)
+			rows, err = f.meta.CatalogGet(ctx, allIDs)
 			shadowOK(t, err)
 			if len(rows) != 0 {
 				t.Fatalf("catalog rows survived expiry: %+v", rows)
@@ -389,14 +599,14 @@ func TestArchiveExpiryClassesHotAndArchiveBoundary(t *testing.T) {
 			if len(marks) != 0 {
 				t.Fatalf("expiry marks survived ExpireCommit: %+v", marks)
 			}
-			if !f.rt.hasForgotClosed("leadhot01") || !f.rt.hasForgotClosed("subhot001") {
-				t.Fatalf("ForgetClosed not invoked for hot hosted sessions: %v", f.rt.forgotIDs)
+			if !f.rt.hasExpiredArchived("subarc001") {
+				t.Fatalf("ExpireArchived not invoked for archived child: %v", f.rt.expiredIDs)
 			}
-			if !f.rt.hasExpiredArchived("leadarc01") || !f.rt.hasExpiredArchived("subarc001") {
-				t.Fatalf("ExpireArchived not invoked for archived hosted sessions: %v", f.rt.expiredIDs)
+			if f.rt.hasKnownFact("subhot001") || f.rt.hasRecordSnapshot("subhot001") {
+				t.Fatal("hot child runtime proof survived successful planner cleanup")
 			}
-			if f.daemon.sessionLabel("leadhot01") != "" {
-				t.Fatal("hot lead label survived expiry")
+			if _, found, err := f.meta.Record(ctx, "subhot001"); err != nil || found {
+				t.Fatalf("SQLite record for hot child survived: found=%v err=%v", found, err)
 			}
 			for _, id := range []string{"leadhot01", "leadarc01", "subhot001", "subarc001"} {
 				if _, found, err := f.meta.Record(ctx, id); err != nil || found {
@@ -989,6 +1199,8 @@ func TestArchiveExpiryGroupConsistency(t *testing.T) {
 	f.rt.facts["gachld001"] = ArchiveRuntimeFacts{Known: true, Parent: "galead001", Closed: true, Retired: true, EndedAt: old.Add(time.Minute)}
 	f.rt.records["gachld001"] = AgentRecordSnapshot{ReplyID: "gachld001", Backend: "claude", ClosedAt: old.Add(time.Minute).Format(time.RFC3339), Parent: &AgentRecordParent{Kind: "lead", ReplyID: "galead001"}}
 	f.rt.children["galead001"] = []string{"gachld001"}
+	f.putSQLiteRecord("galead001", proj, map[string]any{"reply_id": "galead001", "lead": true, "backend": "claude", "closed_at": oldStr})
+	f.putSQLiteRecord("gachld001", proj, map[string]any{"reply_id": "gachld001", "backend": "claude", "closed_at": old.Add(time.Minute).Format(time.RFC3339), "parent": map[string]any{"kind": "lead", "reply_id": "galead001"}})
 	f.seedHot(Registration{ReplyID: "galead001", Project: proj, Hosted: true, EndedAt: oldStr}, "retired_lead", old)
 	f.seedHot(Registration{ReplyID: "gachld001", Project: proj, Agent: true, EndedAt: old.Add(time.Minute).Format(time.RFC3339)}, "closed_subagent", old.Add(time.Minute))
 
@@ -996,8 +1208,10 @@ func TestArchiveExpiryGroupConsistency(t *testing.T) {
 	f.rt.facts["gblead001"] = ArchiveRuntimeFacts{Known: true, Lead: true, Closed: true, Retired: true, EndedAt: old}
 	f.rt.records["gblead001"] = AgentRecordSnapshot{ReplyID: "gblead001", Lead: true, Backend: "claude", ClosedAt: oldStr}
 	f.rt.facts["gbchld001"] = ArchiveRuntimeFacts{Known: true, Parent: "gblead001", Resident: true}
-	f.rt.records["gbchld001"] = AgentRecordSnapshot{ReplyID: "gbchld001", Backend: "claude", Parent: &AgentRecordParent{Kind: "lead", ReplyID: "gblead001"}}
+	f.rt.records["gbchld001"] = AgentRecordSnapshot{ReplyID: "gbchld001", Backend: "claude", ClosedAt: oldStr, Parent: &AgentRecordParent{Kind: "lead", ReplyID: "gblead001"}}
 	f.rt.children["gblead001"] = []string{"gbchld001"}
+	f.putSQLiteRecord("gblead001", proj, map[string]any{"reply_id": "gblead001", "lead": true, "backend": "claude", "closed_at": oldStr})
+	f.putSQLiteRecord("gbchld001", proj, map[string]any{"reply_id": "gbchld001", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": "gblead001"}})
 	f.seedHot(Registration{ReplyID: "gblead001", Project: proj, Hosted: true, EndedAt: oldStr}, "retired_lead", old)
 	f.seedHot(Registration{ReplyID: "gbchld001", Project: proj, Agent: true, HeartbeatAt: now.Format(time.RFC3339)}, "", now)
 
@@ -1009,6 +1223,8 @@ func TestArchiveExpiryGroupConsistency(t *testing.T) {
 	f.rt.children["gclead001"] = []string{"gcchld001"}
 	// Even if a runtime returns parent as a relation, child expiry must not pull in or abort on parentLink.
 	f.rt.children["gcchld001"] = []string{"gclead001"}
+	f.putSQLiteRecord("gclead001", proj, map[string]any{"reply_id": "gclead001", "lead": true, "backend": "claude"})
+	f.putSQLiteRecord("gcchld001", proj, map[string]any{"reply_id": "gcchld001", "backend": "claude", "closed_at": oldStr, "parent": map[string]any{"kind": "lead", "reply_id": "gclead001"}})
 	f.seedHot(Registration{ReplyID: "gclead001", Project: proj, Hosted: true, HeartbeatAt: now.Format(time.RFC3339)}, "", now)
 	f.seedHot(Registration{ReplyID: "gcchld001", Project: proj, Agent: true, EndedAt: oldStr}, "closed_subagent", old)
 
@@ -1025,6 +1241,39 @@ func TestArchiveExpiryGroupConsistency(t *testing.T) {
 	for _, kept := range []string{"gblead001", "gbchld001", "gclead001"} {
 		if !archiveExists(SessionDir(f.dir, kept)) {
 			t.Fatalf("%s should have survived", kept)
+		}
+	}
+	// Planner sees child IDs only; the archive owner still forgets the hot lead.
+	for _, lead := range []string{"galead001", "gblead001", "gclead001"} {
+		if f.rt.plannedContains(lead) {
+			t.Fatalf("child GC planner received lead ID %s", lead)
+		}
+	}
+	if !f.rt.hasForgotClosed("galead001") {
+		t.Fatalf("closed lead owner cleanup missing: %v", f.rt.forgotIDs)
+	}
+	if f.rt.hasKnownFact("galead001") || f.rt.hasRecordSnapshot("galead001") {
+		t.Fatal("forgotten lead retained runtime state")
+	}
+	if f.rt.hasKnownFact("gachld001") || f.rt.hasKnownFact("gcchld001") {
+		t.Fatal("expired child retained runtime facts after planner cleanup")
+	}
+	if f.rt.hasForgotClosed("gclead001") || !f.rt.hasKnownFact("gclead001") {
+		t.Fatal("live parent lead lost or was cleaned by child expiry")
+	}
+	catalog, err := f.meta.CatalogGet(ctx, []string{"galead001", "gachld001", "gblead001", "gbchld001", "gclead001", "gcchld001"})
+	shadowOK(t, err)
+	for _, gone := range []string{"galead001", "gachld001", "gcchld001"} {
+		if _, ok := catalog[gone]; ok {
+			t.Fatalf("expired %s lost catalog release", gone)
+		}
+		if _, found, err := f.meta.Record(ctx, gone); err != nil || found {
+			t.Fatalf("expired %s retained SQLite record: found=%v err=%v", gone, found, err)
+		}
+	}
+	for _, kept := range []string{"gblead001", "gbchld001", "gclead001"} {
+		if _, ok := catalog[kept]; !ok {
+			t.Fatalf("surviving %s lost catalog proof", kept)
 		}
 	}
 }
@@ -1090,6 +1339,17 @@ func TestArchiveExpiryArchivedDeepDescendants(t *testing.T) {
 	for _, gone := range []string{"arcsub002", "arcchld02"} {
 		if archiveExists(ArchivedSessionDir(f.dir, bucket, gone)) {
 			t.Fatalf("archived %s should have expired", gone)
+		}
+		if !f.rt.hasExpiredArchived(gone) {
+			t.Fatalf("archived child %s was not released through owner cleanup", gone)
+		}
+		if _, found, err := f.meta.Record(ctx, gone); err != nil || found {
+			t.Fatalf("expired archived %s retained SQLite record: found=%v err=%v", gone, found, err)
+		}
+	}
+	for _, kept := range []string{"arclead01", "arcchld01", "arcsub001"} {
+		if f.rt.hasExpiredArchived(kept) {
+			t.Fatalf("surviving archived %s was expired", kept)
 		}
 	}
 }
