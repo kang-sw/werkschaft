@@ -550,11 +550,37 @@ type rowStamp struct {
 // the record becomes a handed-off one, which no daemon start serves again.
 // The row is the terminal's: nothing here writes it. The loop ends after
 // (settle), which stops the mail watch.
+//
+// Finalization is deferred while the holder the record names is not yet
+// retired: before the first holder scan completes, or when the scan's
+// inventory is still incomplete (retireHolder then refuses with
+// ErrUnknownHolderIncomplete, possibly wrapped). Publishing HandedOffAt
+// with HolderID still set would strand the holder identity the next
+// daemon must clear, so the loop keeps the session unfinalized
+// (releasePending) and retries on scan completion and each heartbeat;
+// settle sees it neither closed nor handed off and the loop lives on.
+// The deferral never blocks: a startup loop that waited here for the
+// scan would stall the c.do barriers that precede the scan's launch.
 func (c *conv) release() {
 	c.requestStop("")
+	if c.rec.HolderID != "" && !c.r.scanDone() {
+		c.releasePending = true
+		return
+	}
 	if err := c.retireHolder(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+		if c.rec.HolderID != "" {
+			// Incomplete retirement: ErrUnknownHolderIncomplete
+			// (bare, or wrapped by the holder stop path) when the
+			// scan has not run or its inventory is still incomplete,
+			// or a holder that could not be ended. HandedOffAt is
+			// published only once HolderID is cleared; the loop
+			// retries on scan completion and each heartbeat.
+			c.releasePending = true
+			return
+		}
 	}
+	c.releasePending = false
 	mail := c.rec.Mail
 	if len(mail) > 0 && c.r.opts.Mail != nil {
 		if err := c.r.opts.Mail.Return(c.rec.Root, c.rec.WSKey, mail); err != nil {

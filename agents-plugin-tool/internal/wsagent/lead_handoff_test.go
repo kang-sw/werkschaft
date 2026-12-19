@@ -222,6 +222,83 @@ func TestLeadRowTakenWhileNoDaemonRan(t *testing.T) {
 	}
 }
 
+// TestLeadRowTakenWhileScanPending: the same foreign row as
+// TestLeadRowTakenWhileNoDaemonRan, but the next daemon's first holder
+// scan is gated: the startup loop reaches the foreign row before the
+// scan runs, so retireHolder cannot yet prove the named holder gone.
+// The release must defer instead of finalizing: no HandedOffAt while
+// HolderID is still set, no row rewrite, no mail claim, no holder
+// touch — and once the scan completes the release finalizes with the
+// holder cleared.
+func TestLeadRowTakenWhileScanPending(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t).start()
+	id, holder := h.runLead("one")
+	key := h.record(id).WSKey
+	h.holders.out(holder, turnLines("s1", "u1", "done")...)
+	h.idle(id)
+	h.runner.Close()
+	h.holders.restart()
+	h.holders.vanish(holder)
+	unlock, err := wsdashboard.LockRegistration(h.dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := h.row(id)
+	if taken.HostPID == 0 || taken.HostMayRun(func(int) bool { return false }) {
+		unlock()
+		t.Fatalf("precondition: the row names a process that is gone: %+v", taken)
+	}
+	taken.Hosted, taken.HostPID, taken.HarnessPID = false, 0, 9001
+	if err := wsdashboard.WriteRegistration(h.dir, taken); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	stops, drains := h.mail.stopped(), h.mail.drainCount()
+	ops := h.holders.opList()
+
+	h.mail.deliver(key, "From a@x: ping")
+	entered, releaseScan := h.gateScan()
+	defer releaseScan()
+	h.start()
+	wait(t, "the gated holder scan", entered)
+	// Causal barrier: the loop passed its initial settle (quiesce's
+	// request ran in the loop) while the scan is still gated, so a
+	// premature HandedOffAt would already be durable.
+	h.quiesce(id)
+	if rec := h.record(id); rec.HandedOffAt != "" || rec.HolderID != holder {
+		t.Fatalf("the release finalized before the holder retirement completed: %+v", rec)
+	}
+	if st := h.state(id); st.Status == StatusHandedOff {
+		t.Fatalf("the session was handed off before the scan completed: %+v", st)
+	}
+	if got := h.row(id); got != taken {
+		t.Fatalf("the terminal's row was rewritten while the release waited:\n got %+v\nwant %+v", got, taken)
+	}
+	if h.mail.watched(key) || h.mail.drainCount() != drains || h.mail.stopped() != stops {
+		t.Fatalf("the mailbox was touched while the release waited (watched %v, claims %d, want %d)", h.mail.watched(key), h.mail.drainCount(), drains)
+	}
+	if got := h.holders.opList(); !slices.Equal(got, ops) {
+		t.Fatalf("a holder was touched while the release waited: %v, before %v", got, ops)
+	}
+
+	releaseScan()
+	eventually(t, "the session to be let go", func() bool { return h.state(id).Status == StatusHandedOff })
+	if rec := h.record(id); rec.HandedOffAt == "" || rec.HolderID != "" {
+		t.Fatalf("the record after the scan completed: %+v", rec)
+	}
+	if got := h.row(id); got != taken {
+		t.Fatalf("the terminal's row was rewritten:\n got %+v\nwant %+v", got, taken)
+	}
+	if h.mail.watched(key) || h.mail.drainCount() != drains {
+		t.Fatalf("the mailbox was claimed for a session the terminal holds (watched %v, claims %d, want %d)", h.mail.watched(key), h.mail.drainCount(), drains)
+	}
+	if got := h.holders.opList(); !slices.Equal(got, ops) {
+		t.Fatalf("the next daemon touched the session's holder: %v, before %v", got, ops)
+	}
+}
+
 // TestLeadRowOfAnEarlierDaemonIsNotATerminals: a daemon of an earlier
 // release knows no hosted lead; while it ran it served the session as an
 // agent conversation and rewrote its row as one (Agent, no Hosted). The
