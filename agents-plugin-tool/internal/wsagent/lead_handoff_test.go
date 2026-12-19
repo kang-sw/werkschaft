@@ -209,6 +209,7 @@ func TestLeadRowTakenWhileNoDaemonRan(t *testing.T) {
 	h.mail.deliver(key, "From a@x: ping")
 	h.start()
 	eventually(t, "the session to be let go", func() bool { return h.state(id).Status == StatusHandedOff })
+	h.quiesce(id)
 	if got := h.row(id); got != taken {
 		t.Fatalf("the terminal's row was rewritten:\n got %+v\nwant %+v", got, taken)
 	}
@@ -312,6 +313,7 @@ func testLeadRowTakenWhileScanPending(t *testing.T, teardown bool) {
 	wstestutil.Wait(t, "the session to be let go", func() (bool, string) {
 		return h.state(id).Status == StatusHandedOff, "handoff pending"
 	})
+	h.quiesce(id)
 	if rec := h.record(id); rec.HandedOffAt == "" || rec.HolderID != "" {
 		t.Fatalf("the record after the scan completed: %+v", rec)
 	}
