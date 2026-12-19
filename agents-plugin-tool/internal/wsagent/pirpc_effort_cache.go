@@ -27,10 +27,6 @@ const (
 	piEffortExpiryBatch   = 128
 )
 
-// piEffortsTTL is an alias kept for readability at call sites that think
-// in table rows rather than cache entries.
-const piEffortsTTL = piEffortTTL
-
 type piEffortEntry struct {
 	row  wsmeta.PiEfforts
 	size int
@@ -226,8 +222,9 @@ func (c *piEffortCache) addPendingLocked(row wsmeta.PiEfforts) {
 		}
 		key := front.Value.(wsmeta.PiEffortKey)
 		c.removePendingLocked(key)
-		c.logDropLocked("pi efforts: dropped oldest pending learned effort update for %s/%s/%s under cache pressure",
-			key.Provider, key.Endpoint, key.Model)
+		// Pressure diagnostics carry no key strings: endpoints and model
+		// names are unbounded and must not reach logs from a hot path.
+		c.logDropLocked("pi efforts: dropped oldest pending learned effort update under cache pressure")
 	}
 }
 
@@ -261,7 +258,7 @@ func (c *piEffortCache) learn(keyArg wsmeta.PiEffortKey, rejected string, suppor
 	if !ok {
 		return
 	}
-	rejectedLevel := canonicalPiEffortLevel(rejected)
+	rejectedLevel := piEffortProviderLevel(rejected)
 	rejectedRank := piEffortRank(rejectedLevel)
 	now := c.currentTime()
 	c.mu.Lock()
@@ -306,8 +303,7 @@ func (c *piEffortCache) learn(keyArg wsmeta.PiEffortKey, rejected string, suppor
 	}
 	row.UpdatedAt = now
 	if size := row.SizeBytes(); size > piEffortCacheMaxBytes {
-		c.logDropLocked("pi efforts: dropped learned effort update for %s/%s/%s: row exceeds cache byte cap",
-			key.Provider, key.Endpoint, key.Model)
+		c.logDropLocked("pi efforts: dropped learned effort update: row exceeds cache byte cap")
 		return
 	}
 	if haveBase && equalPiEffortSets(base.Supported, row.Supported) && equalPiEffortSets(base.Unsupported, row.Unsupported) {
@@ -344,7 +340,10 @@ func (c *piEffortCache) lookup(keyArg wsmeta.PiEffortKey) (wsmeta.PiEfforts, boo
 
 // filter returns a fresh slice holding only the levels the learned
 // constraint for key permits. The input slice is never mutated, and an
-// unknown or unresolved key returns an unchanged clone.
+// unknown or unresolved key returns an unchanged clone. An explicitly
+// empty supported set is the off-only constraint: it yields "off" when
+// the raw levels allow it (so pickers do not fall back to global
+// defaults for an empty result), and nothing otherwise.
 func (c *piEffortCache) filter(keyArg wsmeta.PiEffortKey, levels []string) []string {
 	if levels == nil {
 		return nil
@@ -366,8 +365,16 @@ func (c *piEffortCache) filter(keyArg wsmeta.PiEffortKey, levels []string) []str
 	supportedSet, _ := piEffortLevelSet(entry.row.Supported)
 	unsupportedSet, _ := piEffortLevelSet(entry.row.Unsupported)
 	out := make([]string, 0, len(levels))
+	if entry.row.Supported != nil && len(supportedSet) == 0 {
+		for _, level := range levels {
+			if piEffortProviderLevel(level) == "off" {
+				out = append(out, level)
+			}
+		}
+		return out
+	}
 	for _, level := range levels {
-		canonical := canonicalPiEffortLevel(level)
+		canonical := piEffortProviderLevel(level)
 		if entry.row.Supported != nil {
 			if supportedSet[canonical] {
 				out = append(out, level)
@@ -395,7 +402,7 @@ func (c *piEffortCache) normalize(keyArg wsmeta.PiEffortKey, requested string, a
 	if !ok {
 		return requested
 	}
-	canonical := canonicalPiEffortLevel(requested)
+	canonical := piEffortProviderLevel(requested)
 	rank := piEffortRank(canonical)
 	if rank < 0 {
 		return requested
@@ -533,6 +540,13 @@ func (c *piEffortCache) bind(store *wsmeta.Store, logf func(string, ...any)) {
 			continue
 		}
 		row.Key = key
+		// Skip corrupt rows outright: canonicalizing a list of unknown
+		// tokens would degrade it to the empty off-only set and poison
+		// the model's capability for the TTL window. A skipped row stays
+		// unknown (no entry) instead.
+		if !validPiStoredEfforts(row.Supported) || !validPiStoredEfforts(row.Unsupported) {
+			continue
+		}
 		row.Supported = canonicalPiEfforts(row.Supported)
 		row.Unsupported = canonicalPiEfforts(row.Unsupported)
 		if row.Supported == nil && row.Unsupported == nil {
