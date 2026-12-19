@@ -159,7 +159,8 @@ type Event struct {
 	// ResetSeq is a daemon-internal live KindReset boundary sequence,
 	// assigned once at the /clear source and propagated unchanged on every
 	// delivery or retry of that boundary. Zero means the producer assigned
-	// none (legacy/external). Never accepted from the wire.
+	// none (legacy/external): such unsequenced resets never advance the
+	// idle-nudge compaction epoch. Never accepted from the wire.
 	ResetSeq uint64 `json:"-"`
 	// Context, Limits, and Cost are a status event's figures. They are not
 	// under a "status" key, which is an agent's status above.

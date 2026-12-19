@@ -65,22 +65,22 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	if mail {
 		mails = slices.Clone(c.record().Mail)
 	}
-	return c.admitDurableInput(continuationInput{text: text, mail: mails}, rest, mark, startedAt, reports, interactive)
+	return c.admitDurableInput(continuationInput{text: text, mail: mails}, rest, mark, startedAt, reports, interactive, false)
 }
 
 // admitDurableTurnIdleNudge admits an idle compaction nudge so its fired
-// marker (firedEpoch, the current effective window) commits in the same
-// Record transaction as the DurableTurn. A committed input consumes the
-// window even when submission fails; retries resubmit the same input.
-func (c *conv) admitDurableTurnIdleNudge(text string, rest []QueuedInput, mark uint64, startedAt int64, firedEpoch int64) (bool, error) {
-	c.idleNudge.admitFiredEpoch = firedEpoch
-	defer func() { c.idleNudge.admitFiredEpoch = 0 }()
-	return c.admitDurableTurn(text, rest, mark, startedAt, false, false, false, false)
+// marker commits in the same Record transaction as the DurableTurn: the
+// explicit idle admission never commits without the accompanying fired
+// epoch (the current effective window at stage time). A committed input
+// consumes the window even when submission fails; retries resubmit the
+// same input.
+func (c *conv) admitDurableTurnIdleNudge(text string, rest []QueuedInput, mark uint64, startedAt int64) (bool, error) {
+	return c.admitDurableInput(continuationInput{text: text}, rest, mark, startedAt, false, false, true)
 }
 
 // Admit the rendered input and retire exactly its captured owners in one
 // transaction. A cut already has a stable request ID before the first attempt.
-func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput, mark uint64, startedAt int64, reports, interactive bool) (bool, error) {
+func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput, mark uint64, startedAt int64, reports, interactive, idleNudge bool) (bool, error) {
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
 		return false, err
 	}
@@ -106,8 +106,8 @@ func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput,
 		}
 	}
 	stage := func(rec *Record) {
-		if fired := c.idleNudge.admitFiredEpoch; fired == rec.CompactionEpoch+1 {
-			rec.IdleNudgeFiredEpoch = fired
+		if idleNudge {
+			rec.IdleNudgeFiredEpoch = rec.CompactionEpoch + 1
 		}
 		rec.DurableTurn, rec.DurableInboxClaims = input, nil
 		if c.owned.isPersistent() {
@@ -177,7 +177,7 @@ func (c *conv) compactDurableContinue() bool {
 	}()
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
-		committed, err = c.admitDurableInput(input, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false)
+		committed, err = c.admitDurableInput(input, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false, false)
 		return err
 	})
 	if checkout, ok := releasedInput(err); ok {

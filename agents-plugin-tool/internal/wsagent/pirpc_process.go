@@ -450,11 +450,9 @@ func (p *pirpcProcess) Send(text string) error {
 }
 
 func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) error {
-	select {
-	case <-p.closing:
-		return fmt.Errorf("%w: the process is closing", errSendNotAccepted)
-	default:
-	}
+	// No closing pre-check here: the embedded streamProcess write path
+	// (writeLineContext, reached via callContext) already proves
+	// non-acceptance before any write when closing.
 	revision := p.invalidatePrompt()
 	cmdType := "prompt"
 	if !retry && p.m.running() {
@@ -465,7 +463,10 @@ func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) 
 		// degeneration retries re-send an already-normalized prompt, so
 		// neither re-normalizes here.
 		if err := p.normalizeEffortBeforePrompt(ctx); err != nil {
-			return err
+			// Normalization runs before the prompt RPC is issued, so its
+			// failure proves this prompt was not accepted; the wrapper
+			// preserves the original error's message and Is/As chain.
+			return sendNotAccepted(err)
 		}
 	}
 	raw, err := p.callContext(ctx, cmdType, map[string]any{"type": cmdType, "message": text})
