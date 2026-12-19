@@ -2530,9 +2530,9 @@ daemon's own (the pprof route refuses any `Origin`):
 
 ```sh
 curl -s -X POST -H "Cookie: ws_dashboard_localhost=$COOKIE" \
-  -H "Origin: http://127.0.0.1:$PORT" -H "Content-Type: application/json" \
+  -H "Origin: http://localhost:$PORT" -H "Content-Type: application/json" \
   -d '{"path":"<worktree or repo root>"}' \
-  "http://127.0.0.1:$PORT/api/dev/live-source/swap"
+  "http://localhost:$PORT/api/dev/live-source/swap"
 ```
 
 While a source is active, a local viewer's full shell pages (not `?frame=1`)
@@ -2598,7 +2598,7 @@ restart (dev assets need none; they swap at runtime): `POST /shutdown`, then
 `WS_MCP_DASHBOARD_PPROF=1 ws-mcp dashboard --port 29417`.
 The pprof routes sit behind the default localhost cookie gate
 (`localhost_auth.go`), so a bare `curl` or
-`go tool pprof http://127.0.0.1:29417/...` gets
+`go tool pprof http://localhost:29417/...` gets
 `401 {"error":"login_required"}`. Get the cookie from `POST /auth/cookie`.
 Send the bearer token from `<cache root>/dashboard/endpoint.json` and no
 `Origin` header; the route refuses any request that has one. Download the
@@ -2608,12 +2608,12 @@ profile with that cookie, then read the file:
 EP=<cache root>/dashboard/endpoint.json
 PORT=$(jq -r .port "$EP"); TOKEN=$(jq -r .token "$EP")
 COOKIE=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:$PORT/auth/cookie" | jq -r .value)
+  "http://localhost:$PORT/auth/cookie" | jq -r .value)
 curl -s -H "Cookie: ws_dashboard_localhost=$COOKIE" -o cpu.pb.gz \
-  "http://127.0.0.1:$PORT/debug/pprof/profile?seconds=30"
+  "http://localhost:$PORT/debug/pprof/profile?seconds=30"
 go tool pprof -top cpu.pb.gz
 curl -s -H "Cookie: ws_dashboard_localhost=$COOKIE" \
-  "http://127.0.0.1:$PORT/debug/pprof/streams"
+  "http://localhost:$PORT/debug/pprof/streams"
 ```
 
 The same cookie works for `heap`, `allocs`, `goroutine` and the other
@@ -2771,12 +2771,12 @@ Minor floor (`<daemon dir>/daemon-minor-floor`): a plain text file beside
 type 5 in `performance.md`, read raw by the Python launchers and Electron LKG).
 Under `dashboard.lock`, after `checkMinorFloorForIntent` and (on the first
 `0.56` crossing) the read-only `preflightHolderCutover` locked recheck
-(`daemon_start.go:104-116`, paired with `Ensure`'s preliminary preflight before
+(`daemon_start.go:115-127`, paired with `Ensure`'s preliminary preflight before
 predecessor replacement at `ensure.go:238-244`), `StartDaemon` advances and
 verifies `daemon-minor-floor` atomically (`updateMinorFloor` /
-`verifyDurableMinorFloor`, `daemon_start.go:117-124`) **before**
+`verifyDurableMinorFloor`, `daemon_start.go:128-135`) **before**
 `SessionKeys.BindSessions`, `wsmeta.Open`, `Cutover`, `startAgents`, or
-`writeEndpoint` (`daemon_start.go:129,143,160,580,620`; no write when equal). An
+`writeEndpoint` (`daemon_start.go:140,154,171,601,646`; no write when equal). An
 absent file is legacy state and admits any candidate; an unreadable or
 malformed existing file is a startup error, never an admit. Production commands
 reject unparseable versions (`ValidateCommandVersion`). Cold starts and
@@ -3604,8 +3604,8 @@ The contract format is:
 ```json
 {
   "schema_version": 1,
-  "source_root": "/Users/kang-sw/devenv",
-  "tool_dir": "/Users/kang-sw/devenv/agents-plugin-tool",
+  "source_root": "/absolute/path/to/checkout",
+  "tool_dir": "/absolute/path/to/checkout/agents-plugin-tool",
   "go": "/opt/homebrew/bin/go"
 }
 ```
@@ -3819,7 +3819,7 @@ In addition to base SSH/sync/prune/probe settings (and the Go-cache, storage-wat
 
 **Transport, Windows dual-shell bootstrap, and SFTP path normalization:**
 
-- **Loopback control tunnel vs. telemetry channels:** When `control_transport` is `"tunnel"`, the controller launches `ws-mcp lock-remote-worker --listen-loopback` via `ssh -n`, forwards `ssh -n -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:<lport>:127.0.0.1:<rport>`, authenticates with a single-use random token (`WS-LOCK-TUNNEL-V1 <token>\n`, verified with `ConstantTimeCompare`, single-accept listener with bounded TTL), and runs the `wslockremote.NewConn` mux over that `net.Conn`. Active-job `ControlTelemetry` frames piggyback over the established `wslockremote.Conn` mux (`stdio` or loopback tunnel) with zero extra listening ports, whereas dedicated `#lk-modal` `lock-remote-telemetry` streams remain strictly outbound `stdio`-only (no extra listening ports; skip/degrade cleanly on tunnel-only Windows profiles).
+- **Loopback control tunnel vs. telemetry channels:** When `control_transport` is `"tunnel"`, the controller launches `ws-mcp lock-remote-worker --listen-loopback` via `ssh -n`, forwards `ssh -n -N -T -o ExitOnForwardFailure=yes -L <loopback>:<lport>:<loopback>:<rport>`, authenticates with a single-use random token (`WS-LOCK-TUNNEL-V1 <token>\n`, verified with `ConstantTimeCompare`, single-accept listener with bounded TTL), and runs the `wslockremote.NewConn` mux over that `net.Conn`. Active-job `ControlTelemetry` frames piggyback over the established `wslockremote.Conn` mux (`stdio` or loopback tunnel) with zero extra listening ports, whereas dedicated `#lk-modal` `lock-remote-telemetry` streams remain strictly outbound `stdio`-only (no extra listening ports; skip/degrade cleanly on tunnel-only Windows profiles).
 - **Dual `cmd.exe` / PowerShell bootstrap and SFTP upload:** Windows remote bootstrap runs shell-agnostic `powershell -NoProfile -NonInteractive -EncodedCommand ...` commands so probe, `%LOCALAPPDATA%` absolute path resolution/caching, and setup work identically whether Windows `sshd` uses `cmd.exe` or PowerShell as `DefaultShell`, and uploads `ws-mcp.exe` via SFTP rather than `scp -O` / SSH `exec` stdin.
 - **SFTP `/X:/...` path normalization:** Windows OpenSSH SFTP commands (`put`, `mkdir`, `rm`, staging paths) normalize `X:\...` / `X:/...` drive-letter paths to `/X:/...` for `sftp-server.exe` while leaving POSIX paths unchanged.
 - **Capability gating and Windows-only `FeatureMaxCPU`:** `ControlHello.Features` advertises additive tokens (`FeatureRemoteLinks`, `FeatureMaxCPU`, `FeatureGuard`, `FeatureGuardWildcards`, `FeatureFetchFilter`), keeping `ProtocolVersion = 1`. The controller fails closed with an actionable `upgrade remote_bin_path` (or unsupported-platform) error whenever the profile uses a capability missing from `ControlHello.Features` (or if an older worker rejects `--listen-loopback` with exit `2`). `FeatureMaxCPU` (`"max_cpu_count"`) is advertised **only** by Windows workers; Linux/macOS workers omit it so configuring `max_cpu_count` against non-Windows targets fails closed rather than silently ignoring the cap. `FeatureGuardWildcards` (`"guard_wildcards"`) is advertised on Windows, Linux, and macOS. Literal-only `guard_processes` requests (including literals containing `*`, `?`, or `[`) require only `FeatureGuard`. Any nonempty `guard_process_globs` list (even without metacharacters) requires both `FeatureGuard` and `FeatureGuardWildcards` pre-start (`checkWave2dRemoteFeatures` in `cmd/ws-mcp/lock_remote_wave2d.go`).
@@ -3931,14 +3931,14 @@ PY
 ```
 
 Run targeted `CI=1` 3-OS preflight on changed/touched packages and OS-sensitive
-seams across Mac, ThinkPad Windows, and OrbStack Linux before triggering release
+seams across macOS, Windows, and Linux before triggering release
 CI (`pref.local-and-thinkpad-verify-before-ci`), rather than duplicating the
 entire full 3-OS CI matrix locally; GHA CI remains the authoritative full 3-OS
 matrix (see [ws ship](../ship/ws.md#pre-flight) and
 [Pre-Final-Gate CI](../ship/ws.md#pre-final-gate-ci)).
 GitHub Actions Windows runners may supply NTFS 8.3 paths in `TEMP`, `TMP`
-or `USERPROFILE`, such as `C:\Users\RUNNER~1\AppData\Local\Temp`.
-On ThinkPad Windows, exercise short-path `TEMP` when pre-verifying or changing
+or `USERPROFILE`, such as `C:\Users\<short-name>\AppData\Local\Temp`.
+On native Windows, exercise short-path `TEMP` when pre-verifying or changing
 path normalization/validation, or explicitly guard canonical symlink/short-path
 equivalence. Compare resolved identities rather than rejecting equivalent
 short and long spellings; retain confinement checks.
@@ -3979,7 +3979,7 @@ after cache refresh is available. Then run:
 ```bash
 codex mcp get wsflow
 codex exec --dangerously-bypass-approvals-and-sandbox --json \
-  'There is an enabled MCP server named wsflow. Use its tool named project_tree with arguments {"root":"/Users/kang-sw/devenv"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
+  'There is an enabled MCP server named wsflow. Use its tool named project_tree with arguments {"root":"/absolute/path/to/checkout"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
   < /dev/null
 ```
 
@@ -3996,6 +3996,267 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
 
 - **Run the cross-surface parity tests:** Always run `TestDoAutoInjectJSONFormatParity` and `TestDocVisibleTransformations` alongside `TestToolCatalogTiersAndBudget`, `TestToolsGoldenParity`, and `TestDocReturnShape*`, because schema or metadata edits can silently regress Code Mode return-shape auto-injection or transformed `ws/doc` views.
 - **Check pinned tool counts after fixture regeneration:** `WS_REGEN_TOOLS_GOLDEN=1` and `WS_REGEN_RETURN_SHAPE_BASELINE=1` rewrite `testdata/tools_golden.json` and `testdata/return-shapes/*` and return early without updating hardcoded tool/binding counts. When adding or removing tools, inspect the fixture diff and update the pinned counts manually in `agents-plugin-tool/internal/mcp/tool_golden_test.go`, `agents-plugin-tool/internal/mcp/doc_return_shape_test.go`, and `agents-plugin-tool/internal/mcp/tool_catalog_test.go`, then rerun without the `WS_REGEN_*` flags.
+
+## Standalone CLI-Only Recovery Runbook
+
+These steps are for the operator at a terminal, outside a hosted agent.
+Use the affected OS account and start from the repository root.
+Go source paths below are relative to `agents-plugin-tool/`.
+Keep the same `WS_CACHE_HOME` and `WS_CONFIG_HOME` as the failed owner. Pause
+automatic restarters and close clients that could launch another daemon. Keep
+both multiplexers disabled. Do not launch a successor under `exec.locked` or
+`lock-supervisor`. On macOS, descendant cleanup can kill it even after
+detachment with `setsid`.
+
+**If an upgrade failed, read step 5 before terminating processes or starting
+any binary.** The floor on disk decides which owner can safely run. No part of
+this procedure requires a working MCP session or dashboard UI.
+
+### 1. Identify the owner and stop only confirmed orphans
+
+`WS_CACHE_HOME` overrides the entire cache root. Otherwise both Go and the
+launcher use `~/.cache/ws@kang-sw-devenv` (a fixed product directory name)
+under the account's home, including on native Windows. Call its `dashboard` subdirectory D. Desktop installation
+paths do not establish which cache is active.
+
+Run this inventory from the checkout with Python 3. On Windows
+use `python` in place of `python3` if appropriate. It prints only selected
+fields because endpoint and holder records contain credentials. On
+PowerShell, if quoting interferes, paste the Python code between
+the single quotes into the Python interpreter started from this directory.
+Leave a blank line after indented blocks in interactive mode.
+The singleton probe may create a missing lock file.
+
+```sh
+python3 -c '
+import json, os
+from scripts.dev import load_launcher
+launcher = load_launcher()
+d = launcher.proxy_daemon_dir(os.environ)
+print("D", d)
+for p in [d/"endpoint.json", d/"last-running-executable.json",
+          *sorted((d/"live"/"holders-go").rglob("*.json")),
+          *sorted((d/"holders-go").rglob("*.json"))]:
+    if p.is_file():
+        r = json.loads(p.read_text(encoding="utf-8"))
+        print(p, {k:r[k] for k in ("kind","id","pid","port","started_at","start_ticks","binary_hash","version","executable","binary_sha256") if k in r})
+print("singleton free", launcher.daemon_absence_proven(d))
+'
+```
+
+Set `D` to the exact printed directory with `D='/absolute/path/to/dashboard'`
+or `$D = Read-Host 'Dashboard directory'` in PowerShell.
+The launcher probes `D/dashboard.lock` briefly. Only a successful probe
+establishes absence at that instant. A stale
+`endpoint.json` or a persistent lock filename alone proves nothing. Stop on
+unreadable evidence. Cross-check endpoint PID, start time, executable and
+command line against the OS. Match `D/live/holders-go/core-v1-<binary_hash>.json`
+to `holder serve`, `--kind=core` and `--cache-dir` pointing to `D/live`.
+Also check the legacy `D/holders-go` under cache dir D, `pty/` and old
+`shards/`. The generation's `.owner.lock` and `.start.lock` are coordination
+files. Leave them in place. Compare the executable digest with the recorded
+hash when the file still identifies the running binary. PID reuse or a changed
+path requires fresh evidence.
+
+```sh
+# macOS or Linux. Supply one positive PID from the inventory.
+read -r target
+case "$target" in ''|0*|*[!0-9]*) echo "Invalid PID" >&2; exit 1 ;; esac
+if [ "$target" -le 1 ]; then exit 1; fi
+ps -p "$target" -o user=,pid=,ppid=,lstart=,command=
+ps -ax -o pid=,ppid=,command= | awk -v p="$target" '$2 == p'
+```
+
+```powershell
+$target = [int](Read-Host 'Verified PID')
+if ($target -le 1) { throw 'Invalid PID' }
+$owner = Get-CimInstance Win32_Process -Filter "ProcessId=$target"
+$owner | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine
+Get-CimInstance Win32_Process -Filter "ParentProcessId=$target" |
+    Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine
+```
+
+A Core holder can outlive a healthy daemon replacement and serve several
+tenants. Check descendants recursively. Preserve every holder with live,
+unacknowledged or uncertain work and recover its compatible owner. Prefer a
+normal shutdown when available. Only for a confirmed stranded process, verify
+the same PID, creation time and command again immediately before acting.
+For a verified decimal PID greater than 1, use `kill -TERM "$target"` on POSIX. Reinspect
+before considering `kill -KILL "$target"` as a last resort. On Windows,
+`Stop-Process -Id $target -Confirm` terminates the process forcibly.
+Never kill by image name or process group. Recheck the OS inventory and
+singleton lock before starting a replacement. Preserve records and logs.
+
+Sources include `internal/wsstate/paths.go`, `internal/wsdashboard/endpoint.go`,
+`cmd/ws-mcp/dashboard.go`, `internal/wsholdergo/{discovery,ensure}.go` and
+`agents-plugin-wsflow/bin/ws-mcp-launcher.py`.
+
+### 2. Build and start from a shell
+
+Direct `ws-mcp serve --stdio` is retired in 0.56.0. The plugin launcher still
+proxies stdio to the daemon. Use `dashboard` for a foreground cold start.
+For a local build, set the resource roots in that shell with
+`export WS_RSRC_ROOT="$PWD/agents-plugin-wsflow/rsrc" WS_SKILLS_ROOT="$PWD/agents-plugin-wsflow/skills"`
+or use `$env:WS_RSRC_ROOT = (Resolve-Path agents-plugin-wsflow/rsrc).Path`
+and `$env:WS_SKILLS_ROOT = (Resolve-Path agents-plugin-wsflow/skills).Path`.
+The restart script sets both for you. Embedded package resources take
+precedence. Clear any separate `WS_RSRC_DEV_CHECKOUT` override for a clean
+embedded start.
+
+With Go, Python 3, Node and the frontend dependencies installed, build into a
+fresh private directory you can retain. Stop on any command failure. The
+following POSIX example uses the checkout's source version, `0.56.0-dev`.
+
+```sh
+stage=$(mktemp -d)
+bin="$stage/ws-mcp"
+python3 agents-plugin-tool/scripts/generate-package-assets.py
+node agents-plugin-tool/frontend/build.mjs
+(cd agents-plugin-tool && go build -trimpath -o "$bin" ./cmd/ws-mcp)
+python3 agents-plugin-tool/scripts/write-runtime-metadata.py "$bin"
+shasum -a 256 "$bin"  # Linux may use sha256sum "$bin"
+```
+
+```powershell
+$stage = New-Item -ItemType Directory -Path (Join-Path $HOME ([guid]::NewGuid().ToString()))
+$bin = Join-Path $stage.FullName 'ws-mcp.exe'
+python agents-plugin-tool/scripts/generate-package-assets.py
+node agents-plugin-tool/frontend/build.mjs
+Push-Location agents-plugin-tool
+try { go build -trimpath -o $bin ./cmd/ws-mcp } finally { Pop-Location }
+python agents-plugin-tool/scripts/write-runtime-metadata.py $bin
+Get-FileHash -Algorithm SHA256 $bin
+```
+
+Choose one start method after step 4. Keep the binary and hash-bound
+`.metadata.json` sidecar together. Any signing must precede metadata creation.
+
+- For foreground diagnostics with a free singleton, run `"$bin" dashboard`
+  or `& $bin dashboard` in PowerShell. Leave the terminal open. Check stderr
+  as well as `D/dashboard.log`.
+- For a detached restart, run
+  `python3 scripts/dev.py rerun daemon --staged "$bin" --embedded --no-seed --health-window 0`.
+  PowerShell can use `python scripts/dev.py rerun daemon --staged $bin --embedded --no-seed --health-window 0`.
+  This reuses the specified file in place and requires valid runtime metadata.
+  Alternatively use `python3 scripts/dev.py rerun daemon --local --embedded --no-seed --health-window 0`
+  for local build and staging, including configured macOS signing.
+  The script runs `daemon-start --replace` under the starter gate and checks
+  the replacement via REST. A zero monitoring window disables the five-minute
+  watch and automatic rollback. `--no-seed` leaves package runtimes alone.
+  If the old HTTP listener hangs, resolve its ownership in step 1 first.
+
+Read the **new** endpoint and compare the returned `pid`, `port`, `version`
+and `content_hash` with its identity and the SHA-256 above. The following
+uses the launcher's loopback `GET /health` and sends no token. Adjust the
+expected version when checking a different build.
+
+```sh
+python3 -c '
+import os
+from scripts.dev import load_launcher
+l = load_launcher()
+e = l.read_daemon_endpoint(l.proxy_daemon_dir(os.environ))
+if not e: raise SystemExit("missing endpoint")
+h = l.daemon_health(e["port"], 3)
+if not h or any(h[k] != e[k] for k in ("pid","port","version")): raise SystemExit("owner mismatch")
+print({k:h[k] for k in ("pid","port","version","content_hash")})
+if h["version"] != "0.56.0-dev": raise SystemExit("unexpected source version")
+if h["content_hash"].lower() != input("Expected binary SHA-256: ").strip().lower(): raise SystemExit("binary hash mismatch")
+'
+```
+
+See `scripts/dev.py` (`build_local`, `check_built`, `restart_daemon`),
+`cmd/ws-mcp/{main,hosted_cli,dashboard}.go` and `internal/wsdashboard/daemon_http.go`.
+
+### 3. Refresh plugin snapshots
+
+Back up local configuration first. From the intended checkout run
+`bash scripts/install-claude-plugin.sh` on macOS/Linux or
+`.\scripts\install-claude-plugin.ps1` in PowerShell. The installers stage
+`agents-plugin-wsflow` into `~/.claude/plugins/ws-plugin/wsflow`, update managed
+marketplace and plugin registrations, and preserve an existing
+`.local-devenv-runtime` from `wsflow` or legacy `ws`. PowerShell creates the
+marker if missing. Check the preserved `source_root`, `tool_dir` and `go`
+paths before relying on source repair. Review the changes to the managed
+entries in `~/.claude/settings.json` and `~/.claude/plugins/known_marketplaces.json`.
+The shell installer also updates `~/.claude.json` and attempts
+`claude plugin install wsflow@kang-sw-devenv` when Claude is on PATH.
+Keep unrelated local settings and restart Claude.
+
+Codex has no verified standalone local snapshot installer or updater in this
+checkout. Inspect `~/.codex/config.toml` for the local marketplace and
+`~/.codex/plugins/cache/kang-sw-devenv/wsflow/<version>/.codex-plugin/plugin.json`
+for the installed version (older pins can use `ws`). Register a missing source
+with `codex plugin marketplace add "$PWD"` from the checkout. Registration
+alone does not install it. Start a fresh Codex session after editing a registered
+local source. For first install or stale plugin-managed MCP configuration,
+use the Codex Plugins UI to install or uninstall/reinstall and start a new
+session. Local marketplaces cannot use the Git marketplace upgrade command.
+Avoid hand-editing the cache. See [Codex integration](codex-integration.md#plugin-operations)
+and [Local Devenv Repair](#local-devenv-repair).
+
+### 4. Revert live source with no HTTP service
+
+Unset `WS_MCP_DASHBOARD_DEV_SOURCE` in the starting shell and remove it from
+any launch environment that would restore it. Use
+`unset WS_MCP_DASHBOARD_DEV_SOURCE` or
+`Remove-Item Env:WS_MCP_DASHBOARD_DEV_SOURCE -ErrorAction SilentlyContinue`.
+The swap lives in a process-local atomic snapshot initialized to embedded
+assets. There is **no persisted mount file** to remove. The global
+`dashboard.dev_source_swap_enabled` setting gates swaps and does not select a
+root. Restart with step 2's foreground command or `--embedded`, which skips
+`dev.py`'s attempt to restore the previous live root. Its `run_daemon_start`
+also removes the environment override. The CLI `live-source revert`
+also needs HTTP. After recovery run `python3 scripts/dev.py live-source status`
+and check that the mount is inactive. See `internal/wsdevassets/devassets.go`,
+`internal/wsdashboard/devassets.go` and [Live UI workflow](live-ui-workflow.md).
+
+### 5. Recover a failed 0.55 → 0.56 T3 boot
+
+Inspect `D/daemon-minor-floor` and the failed start's log lines before any
+restart. With D set to the dashboard directory from step 1, use
+`cat "$D/daemon-minor-floor"` and `tail -n 150 "$D/dashboard.log"`, or
+`Get-Content (Join-Path $D 'daemon-minor-floor')` and
+`Get-Content (Join-Path $D 'dashboard.log') -Tail 150`. Also check starter
+stderr. A missing endpoint does not identify the commit point.
+
+- **Before commit** the old floor still reads `0.55` or the root is confirmed
+  legacy with no prior floor. Look for `holder cutover preflight before predecessor replacement failed`
+  or `holder cutover recheck under dashboard.lock failed before minor floor advancement`.
+  `preflightHolderCutover` checks legacy holders, live and legacy Go holder
+  generations, durable records and hosted exec. Active or reserved children,
+  unacknowledged exits, incomplete discovery, unresolved turns, missing stopped
+  evidence and unreadable state can block the crossing. Leave the original
+  owner running or, if absent, restart its verified original 0.55 binary with
+  `dashboard` in the same environment. Let it finish and durably consume work
+  normally, then retry 0.56. Never fabricate acknowledgements.
+- **After commit** the file contains `0.56` followed by a newline. Recovery is
+  forward-only from this write, even when no listener ever appeared. The
+  singleton owner writes and verifies the floor before `SessionKeys.BindSessions`,
+  `wsmeta.Open`, migration and endpoint publication. Check `bind session store`
+  and `open metadata store` errors. Repair the cause, rebuild the compatible
+  0.56 owner and repeat step 2. Never delete or lower the floor, invoke
+  `--below-floor`, or open changed stores with 0.55.
+- **Uncertain state** includes `minor floor refused start`, `write minor floor`
+  or `verify minor floor` errors until the durable value is independently
+  verified. Stop if the floor is unexpectedly missing, malformed, unreadable or
+  newer than the proposed owner. Preserve the complete cache and logs for
+  recovery. Never infer downgrade safety from a failed boot.
+
+For an offline integrity check, first ensure the owner has exited and the
+singleton is free. Back up the stores with their WAL and SHM companions.
+Run these read-only checks on a consistent offline copy with D set to its
+dashboard directory. Require `ok` from each existing database. Investigate
+missing expected databases or errors before starting the compatible owner.
+Do not create empty replacement files. Finish with step 2's health check.
+
+```sh
+sqlite3 -readonly "$D/../sessions.db" 'PRAGMA quick_check;'
+sqlite3 -readonly "$D/metadata.sqlite" 'PRAGMA quick_check;'
+```
+
+See `internal/wsdashboard/{ensure,daemon_start,minor_floor,holder_cutover,holder_cutover_start}.go`
+and [Release compatibility, row 63](release-compatibility.md#scenario-sheet).
 
 ## Troubleshooting
 
@@ -4021,7 +4282,7 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
 
 ### Debugging Live Dashboard APIs with an Owner-Provided Login URL
 
-Daemon state and cache directories (`<cache-root>/dashboard/`, `<cache-root>/sessions/`, etc.) are intentionally protected from `ws/agent.grant` and direct subagent file reads. When the owner explicitly shares a localhost dashboard `?login=<token>` URL during live debugging (for example, `http://127.0.0.1:<port>/s/<reply-id>?login=<token>`), inspect live daemon state through the authenticated dashboard HTTP API instead of attempting cache grants:
+Daemon state and cache directories (`<cache-root>/dashboard/`, `<cache-root>/sessions/`, etc.) are intentionally protected from `ws/agent.grant` and direct subagent file reads. When the owner explicitly shares a localhost dashboard `?login=<token>` URL during live debugging (for example, `http://<same-loopback-host>:<port>/s/<reply-id>?login=<token>`), inspect live daemon state through the authenticated dashboard HTTP API instead of attempting cache grants:
 
 1. **Delegate via `ops-runner:small`** (`authority: "workdir-write"`).
 2. **Authenticate with a temporary cookie jar and remove it in the same command:**
@@ -4029,7 +4290,7 @@ Daemon state and cache directories (`<cache-root>/dashboard/`, `<cache-root>/ses
    ck=$(mktemp /tmp/ws-dash-ck.XXXXXX)
    trap 'rm -f "$ck"' EXIT
    curl -sS -c "$ck" -L -o /dev/null '<owner-provided-login-url>'
-   curl -sS -b "$ck" 'http://127.0.0.1:<port>/api/ephemeral/calls'
+   curl -sS -b "$ck" 'http://<same-loopback-host>:<port>/api/ephemeral/calls'
    ```
    (Common read-only debug endpoints include `/api/ephemeral/calls`, `/api/ephemeral/calls/<id>`, `/health`, and other dashboard JSON routes defined under `agents-plugin-tool/internal/wsdashboard/`.)
 3. **Strict token hygiene:** Never echo, log, commit, or paste the `?login=<token>` query value or session cookie bytes into chat, whiteboard entries, tickets, or repository files. Always clean up the cookie jar via `trap` in the same shell invocation.
