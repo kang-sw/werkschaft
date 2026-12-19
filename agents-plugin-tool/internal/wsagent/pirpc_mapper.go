@@ -386,6 +386,12 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
 		return m.handleToolEnd(ev, now)
+	case "tool_execution_update":
+		// A partial tool result is tool side-effect activity for this
+		// run even when no start was mapped; it vetoes effort evidence
+		// just like tool execution itself. Its payload is not surfaced.
+		m.notePiEffortSideEffectLocked()
+		return nil
 	case "turn_end":
 		m.resetDegenerationSegmentsLocked()
 		if batchEv := m.batches.finish(now, false); batchEv != nil {
@@ -702,6 +708,13 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 	case "thinking_end":
 		m.notePiEffortSideEffectLocked()
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
+	case "toolcall_start", "toolcall_delta", "toolcall_end":
+		// The assistant emitted a tool call, so the run has side
+		// effects and can never authorize effort fallback. The args
+		// payload is not degeneration output (segments.feed ignores
+		// these types) and is not surfaced as reply text.
+		m.notePiEffortSideEffectLocked()
+		return nil
 	case "error":
 		// Pi's reason can be just the stop category. Prefer the detailed
 		// diagnostic from the delta or the subsequent assistant message.
@@ -777,7 +790,9 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 			m.clearDiagnostics()
 		} else if msg.StopReason == "error" {
 			// Newest terminal wins for attribution and auth recovery;
-			// delta/agent_end diagnostics keep first-error semantics.
+			// delta diagnostics keep first-error semantics (a
+			// superseding agent_end terminal is the exception; see
+			// handleAgentEnd).
 			m.notePiTerminalDiagnosticLocked(msg.ErrorMessage, msg.Timestamp, evidence)
 		} else {
 			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
@@ -886,17 +901,28 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
 	// A different last terminal here supersedes the stamped message_end;
 	// the repeat of that same terminal keeps its candidate.
-	m.notePiEffortAgentEndLocked(ev)
-	if m.degeneration != nil || m.turnErr != "" {
+	last, superseded, found := m.notePiEffortAgentEndLocked(ev)
+	if m.degeneration != nil {
 		return nil
 	}
-	for i := len(ev.Messages) - 1; i >= 0; i-- {
-		var msg pirpcMessage
-		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
-			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
-			break
+	if superseded {
+		// The superseding terminal is the newest terminal: preserve
+		// its diagnostic for auth/abort classification even when the
+		// stamped attempt already recorded turnErr (for example a
+		// newer 401 after a stamped 400), using the same newest-wins
+		// terminal rules as message_end. Evidence was already dropped
+		// by notePiEffortAgentEndLocked and can never be recreated here.
+		if last.successfulStep() {
+			m.clearDiagnostics()
+			return nil
 		}
+		m.notePiTerminalDiagnosticLocked(last.ErrorMessage, last.Timestamp, evidence)
+		return nil
 	}
+	if m.turnErr != "" || !found {
+		return nil
+	}
+	m.noteDiagnostic(last.ErrorMessage, last.Timestamp, evidence)
 	return nil
 }
 
@@ -938,9 +964,11 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 		turnEnd.TurnReason = wslive.TurnAborted
 	}
 	// The candidate survives settlement only when nothing vetoed it on
-	// the way: no degeneration trip, no abort, no replay evidence, and
-	// no emitted output/thinking/tool activity at any point in the run.
-	if m.effortFailure != nil && !tripped && !aborted && m.turnAbort == "" && !evidence.replay && !m.effortSideEffects && !m.degenerationTool.Load() {
+	// the way: no degeneration trip, no abort (the envelope flag or
+	// abort evidence veto even when a recorded turn error made the
+	// computed aborted flag false), no replay evidence, and no emitted
+	// output/thinking/tool activity at any point in the run.
+	if m.effortFailure != nil && !tripped && !aborted && !ev.Aborted && !evidence.observed && m.turnAbort == "" && !evidence.replay && !m.effortSideEffects && !m.degenerationTool.Load() {
 		turnEnd.piEffortFailure = m.effortFailure
 	}
 	turnEnd.piSideEffects = m.effortSideEffects || tripped || m.degenerationTool.Load()

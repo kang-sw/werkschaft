@@ -21,7 +21,12 @@ import (
 // terminal message supersedes an earlier candidate — newest terminal wins,
 // never first-error — so an earlier 400 followed by a terminal 401/403/5xx
 // (or a success, or an auto-retry attempt) can neither teach the cache nor
-// bypass the normal auth-recovery path.
+// bypass the normal auth-recovery path. A superseding terminal repeated
+// only in agent_end still preserves its diagnostic for auth recovery
+// (even over an already-recorded turn error) while never creating
+// evidence; the wsBaseUrl stamp is required and must match the selected
+// endpoint strictly, because the host omits it on ambiguous,
+// auth-overridden, or unsafe endpoints.
 //
 // Evidence is also ineligible once the logical run emitted anything —
 // text, thinking, content blocks, tool calls, or other activity — including
@@ -64,12 +69,18 @@ func (m *pirpcMapper) resetPiEffortEvidenceLocked() {
 
 // piEffortTerminalID identifies one assistant terminal message across its
 // message_end and the agent_end diagnostics repeat, so a genuinely newer
-// terminal in agent_end can supersede the stamped message_end.
+// terminal in agent_end can supersede the stamped message_end. The
+// identity is deliberately stronger than responseId alone: a repeat that
+// reuses the responseId but carries a different timestamp, stop reason,
+// diagnostic, provider, model, or thinking level is a different terminal
+// and must supersede (and drop) any candidate stamped for the earlier
+// one. Every field used here is present on the message itself, so the
+// agent_end repeat of the same message still matches.
 func piEffortTerminalID(msg pirpcMessage) string {
-	if id := strings.TrimSpace(msg.ResponseID); id != "" {
-		return "resp:" + id
-	}
-	return fmt.Sprintf("ts:%d:%s:%s", msg.Timestamp, msg.StopReason, msg.ErrorMessage)
+	return fmt.Sprintf("resp:%q|ts:%d|stop:%q|err:%q|prov:%q|model:%q|think:%q",
+		strings.TrimSpace(msg.ResponseID), msg.Timestamp, strings.TrimSpace(msg.StopReason),
+		msg.ErrorMessage, strings.TrimSpace(msg.Provider), strings.TrimSpace(msg.Model),
+		strings.TrimSpace(msg.ThinkingLevel))
 }
 
 // notePiTerminalDiagnosticLocked records a terminal assistant message_end
@@ -116,20 +127,27 @@ func (m *pirpcMapper) notePiEffortTerminalLocked(env pirpcEnvelope, msg pirpcMes
 // or silently carrying stale evidence: when agent_end's last assistant
 // message is a different terminal than the stamped message_end, the newer
 // terminal supersedes and the candidate is dropped (it carries no stamp of
-// its own, so it can never create evidence). m.mu must be held.
-func (m *pirpcMapper) notePiEffortAgentEndLocked(ev pirpcEnvelope) {
-	if m.effortTerminal == "" {
-		return
-	}
+// its own, so it can never create evidence). It returns that last
+// assistant message, whether it superseded the tracked terminal, and
+// whether any assistant message was found; the caller preserves the
+// superseding terminal's diagnostic (newest terminal wins, even over an
+// already-recorded turn error) while every non-superseding path keeps its
+// prior first-error diagnostic rules. m.mu must be held.
+func (m *pirpcMapper) notePiEffortAgentEndLocked(ev pirpcEnvelope) (pirpcMessage, bool, bool) {
 	for i := len(ev.Messages) - 1; i >= 0; i-- {
 		var msg pirpcMessage
 		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
+			if m.effortTerminal == "" {
+				return msg, false, true
+			}
 			if piEffortTerminalID(msg) != m.effortTerminal {
 				m.clearPiEffortCandidateLocked()
+				return msg, true, true
 			}
-			return
+			return msg, false, true
 		}
 	}
+	return pirpcMessage{}, false, false
 }
 
 // piEffortSelectionLocked returns the mapper's selected cache key and live
@@ -151,10 +169,19 @@ func (m *pirpcMapper) piEffortSelectionLocked() (wsmeta.PiEffortKey, string) {
 
 // resolvePiEffortFailureLocked correlates the stamped terminal message
 // with the live selection and builds the failure. Any conflict — message
-// provider/model against the selection, a present but unusable or
-// conflicting wsBaseUrl endpoint, or a message thinkingLevel against the
-// live level — fails closed with no candidate. The stamped endpoint is
-// authoritative for the cache key; the selection fills only absent parts.
+// provider/model against the selection, a missing, unusable, or
+// conflicting wsBaseUrl endpoint stamp, or a message thinkingLevel
+// against the live level — fails closed with no candidate. The host
+// omits wsBaseUrl precisely when the request endpoint was ambiguous,
+// auth-overridden, or otherwise unsafe to name, so an unstamped terminal
+// never falls back to the selected endpoint: the stamp is required and
+// must match the selection's endpoint strictly (after the shared
+// canonicalization both sides already use). Provider-named model
+// prefixes are preserved: a message model that still carries the
+// provider prefix the selected model itself carries (for example
+// openrouter/openrouter/auto against selection model openrouter/auto)
+// matches either verbatim or with exactly that one provider prefix
+// stripped, and any other shape fails closed.
 func (m *pirpcMapper) resolvePiEffortFailureLocked(env pirpcEnvelope, msg pirpcMessage, supported []string) (*piEffortFailure, bool) {
 	selKey, selLive := m.piEffortSelectionLocked()
 
@@ -163,24 +190,34 @@ func (m *pirpcMapper) resolvePiEffortFailureLocked(env pirpcEnvelope, msg pirpcM
 		return nil, false
 	}
 	model := strings.TrimSpace(msg.Model)
-	if selKey.Provider != "" {
+	if selKey.Model != "" && model != "" {
+		trimmed := model
+		if selKey.Provider != "" {
+			trimmed = strings.TrimPrefix(model, selKey.Provider+"/")
+		}
+		if !strings.EqualFold(model, selKey.Model) && !strings.EqualFold(trimmed, selKey.Model) {
+			return nil, false
+		}
+		// Correlated: key the candidate by the selection's own model
+		// spelling, whichever wire shape matched.
+		model = selKey.Model
+	} else if selKey.Provider != "" {
 		model = strings.TrimPrefix(model, selKey.Provider+"/")
 	}
-	if selKey.Model != "" && model != "" && !strings.EqualFold(model, selKey.Model) {
+
+	stamped := strings.TrimSpace(env.WsBaseUrl)
+	if stamped == "" {
 		return nil, false
 	}
-
-	endpoint := selKey.Endpoint
-	if stamped := strings.TrimSpace(env.WsBaseUrl); stamped != "" {
-		canonical, ok := canonicalPiEffortEndpoint(stamped)
-		if !ok {
-			return nil, false
-		}
-		if endpoint != "" && endpoint != canonical {
-			return nil, false
-		}
-		endpoint = canonical
+	canonical, ok := canonicalPiEffortEndpoint(stamped)
+	if !ok {
+		return nil, false
 	}
+	selEndpoint, selOK := canonicalPiEffortEndpoint(selKey.Endpoint)
+	if !selOK || selEndpoint != canonical {
+		return nil, false
+	}
+	endpoint := canonical
 	if provider == "" {
 		provider = selKey.Provider
 	}
