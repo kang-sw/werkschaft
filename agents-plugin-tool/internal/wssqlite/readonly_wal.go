@@ -502,16 +502,11 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 	frameSize := int64(walFrameHeaderSize) + int64(pageSize)
 	remaining := walSize - walHeaderSize
 	trailingBytes := remaining % frameSize
-	// Recycled-tail acceptance is caller-scoped opt-in and never applies
-	// when a validated SHM index exists: SHM-paired WALs keep the strict
-	// scan below, and an invalid SHM fails earlier instead of falling back.
+	// Opt-in only, never with SHM (an invalid SHM already failed above).
 	recycledTail := opts.ExclusiveWALRetainedBytes > 0 && shmIndex == nil
 	partialTail := false
 	if trailingBytes != 0 {
-		// A partial final frame is admissible only at exactly the caller's
-		// retained-size bound, with a readable 24-byte frame header. Its
-		// older-generation witness is checked after the full frames below;
-		// every other unaligned size stays an unconditional error.
+		// Only at the retained bound with a full header; witness checked below.
 		if recycledTail && walSize == opts.ExclusiveWALRetainedBytes && trailingBytes >= walFrameHeaderSize {
 			partialTail = true
 		} else {
@@ -533,34 +528,25 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 			return nil, fmt.Errorf("wssqlite: WAL index is malformed: committed frame %d exceeds WAL frame count %d", shmIndex.mxFrame, frameCount)
 		}
 	}
-	// Without a validated WAL index every frame must belong to the current
-	// generation, unless the caller opted into the recycled-tail witness
-	// below. With an index, only the committed prefix is parsed strictly;
-	// bytes past mxFrame are an older WAL generation left in place by SQLite
-	// PASSIVE checkpoint recycling. A current-generation frame in that tail is
-	// an uncommitted or corrupt frame and fails closed instead of being ignored.
+	// Without SHM every frame must be current unless recycledTail admits a
+	// verified older-generation suffix (never applied). With SHM only the
+	// committed prefix is parsed; a current-salt tail frame fails below.
 	//
-	// Recycled-tail witness (unindexed EXCLUSIVE WALs only): SQLite restarts
-	// the WAL after a checkpoint by incrementing checkpointSeq and salt1
-	// together and randomizing salt2, so frames left behind by an older
-	// generation carry salt1 = headerSalt1-age for some age in
-	// [1, checkpointSeq], ages never decrease along the file, and salt2 is
-	// constant within a generation. Non-decreasing age makes same-age frames
-	// contiguous, so remembering only the last (age, salt2) pair enforces
-	// the per-age salt2 rule in O(1) state. Residual ambiguity: without an
-	// -shm index no reader can cryptographically prove provenance against
-	// arbitrary coordinated multi-field corruption; these age/salt2 rules
-	// plus the first-mismatch checksum guard are conservative fail-closed
-	// witnesses grounded in that writer behaviour, not a proof.
+	// Why the witness works: WAL restart increments checkpointSeq+salt1 and
+	// randomizes salt2, so leftover frames have salt1-age (age in
+	// [1,checkpointSeq]), non-decreasing age, per-age constant salt2.
+	// Non-decreasing age makes generations contiguous, so last (age,salt2)
+	// suffices. Residual ambiguity: without -shm, provenance cannot be
+	// proved against coordinated multi-field corruption; these rules plus
+	// the first-mismatch checksum guard are fail-closed witnesses, not proof.
 	limit := frameCount
 	if shmIndex != nil {
 		limit = int64(shmIndex.mxFrame)
 	}
 	pending := make(map[uint32]int64)
 	var pendingFrames int64
-	var lastCommitPages uint32
-	committedCurrent := false
-	staleTail := false
+	var lastCommitPages uint32 // != 0 once a current frame has committed
+	// staleAge == 0 until the first stale frame; valid ages are >= 1.
 	var staleAge, staleSalt2 uint32
 	checkStaleSalt := func(frameNo int64, frameSalt1, frameSalt2 uint32) error {
 		if frameSalt1 == salt1 && frameSalt2 == salt2 {
@@ -570,19 +556,28 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 		if checkpointSeq == 0 || age == 0 || age > checkpointSeq {
 			return fmt.Errorf("frame %d salt mismatch: stale salt age %d outside [1, %d]", frameNo, age, checkpointSeq)
 		}
-		if staleTail && age < staleAge {
+		if staleAge != 0 && age < staleAge {
 			return fmt.Errorf("frame %d salt mismatch: stale salt age %d decreases after %d", frameNo, age, staleAge)
 		}
-		if staleTail && age == staleAge && frameSalt2 != staleSalt2 {
+		if age == staleAge && frameSalt2 != staleSalt2 {
 			return fmt.Errorf("frame %d salt mismatch: inconsistent salt2 for stale salt age %d", frameNo, age)
 		}
 		staleAge = age
 		staleSalt2 = frameSalt2
-		staleTail = true
 		return nil
 	}
 	frameHeader := make([]byte, walFrameHeaderSize)
 	pageBuf := make([]byte, pageSize)
+	// frameChecksum reads the payload and continues the rolling chain from
+	// s0,s1 without updating them; callers assign or only compare.
+	frameChecksum := func(offset int64) (uint32, uint32, error) {
+		if err := readReadonlyAt(ctx, walSrc.file, offset+walFrameHeaderSize, pageBuf); err != nil {
+			return 0, 0, fmt.Errorf("wssqlite: read WAL frame page: %w", err)
+		}
+		c0, c1 := walChecksum(frameHeader[:8], bigEndianChecksum, s0, s1)
+		c0, c1 = walChecksum(pageBuf, bigEndianChecksum, c0, c1)
+		return c0, c1, nil
+	}
 	for frame := int64(0); frame < limit; frame++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -595,32 +590,26 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 		dbPages := binary.BigEndian.Uint32(frameHeader[4:8])
 		frameSalt1 := binary.BigEndian.Uint32(frameHeader[8:12])
 		frameSalt2 := binary.BigEndian.Uint32(frameHeader[12:16])
-		if staleTail {
-			// Header-only scan: suffix pages and commit sizes are never
-			// applied to the snapshot.
-			if err := checkStaleSalt(frame+1, frameSalt1, frameSalt2); err != nil {
-				return nil, fmt.Errorf("wssqlite: WAL is malformed: %w", err)
+		mismatch := frameSalt1 != salt1 || frameSalt2 != salt2
+		if staleAge == 0 && mismatch {
+			if recycledTail && pendingFrames != 0 {
+				break // common pending check below: no commit record
 			}
-			continue
-		}
-		if frameSalt1 != salt1 || frameSalt2 != salt2 {
-			if !recycledTail || !committedCurrent || pendingFrames != 0 {
+			if !recycledTail || lastCommitPages == 0 {
 				return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d salt mismatch", frame+1)
 			}
-			// First mismatched full frame: WAL checksums cover only the
-			// first 8 frame-header bytes plus the payload and exclude the
-			// salts, so a still-matching rolling checksum means salt-only
-			// corruption of a current frame, not a recycled older frame.
-			// Read this one payload (once) as a continuation of the current
-			// chain; later suffix frames stay header-only.
-			if err := readReadonlyAt(ctx, walSrc.file, offset+walFrameHeaderSize, pageBuf); err != nil {
-				return nil, fmt.Errorf("wssqlite: read WAL frame page: %w", err)
+			// Checksums exclude salts: a matching continuation means
+			// salt-only corruption, not a recycled frame.
+			c0, c1, err := frameChecksum(offset)
+			if err != nil {
+				return nil, err
 			}
-			guardS0, guardS1 := walChecksum(frameHeader[:8], bigEndianChecksum, s0, s1)
-			guardS0, guardS1 = walChecksum(pageBuf, bigEndianChecksum, guardS0, guardS1)
-			if guardS0 == binary.BigEndian.Uint32(frameHeader[16:20]) && guardS1 == binary.BigEndian.Uint32(frameHeader[20:24]) {
+			if c0 == binary.BigEndian.Uint32(frameHeader[16:20]) && c1 == binary.BigEndian.Uint32(frameHeader[20:24]) {
 				return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d salt mismatch with matching checksum (suspected salt-only corruption)", frame+1)
 			}
+		}
+		if staleAge != 0 || mismatch {
+			// Header-only scan: suffix pages/commit sizes never applied.
 			if err := checkStaleSalt(frame+1, frameSalt1, frameSalt2); err != nil {
 				return nil, fmt.Errorf("wssqlite: WAL is malformed: %w", err)
 			}
@@ -629,11 +618,11 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 		if pageNo == 0 {
 			return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d has zero page number", frame+1)
 		}
-		if err := readReadonlyAt(ctx, walSrc.file, offset+walFrameHeaderSize, pageBuf); err != nil {
-			return nil, fmt.Errorf("wssqlite: read WAL frame page: %w", err)
+		c0, c1, err := frameChecksum(offset)
+		if err != nil {
+			return nil, err
 		}
-		s0, s1 = walChecksum(frameHeader[:8], bigEndianChecksum, s0, s1)
-		s0, s1 = walChecksum(pageBuf, bigEndianChecksum, s0, s1)
+		s0, s1 = c0, c1
 		if s0 != binary.BigEndian.Uint32(frameHeader[16:20]) || s1 != binary.BigEndian.Uint32(frameHeader[20:24]) {
 			return nil, fmt.Errorf("wssqlite: WAL is malformed: frame %d checksum mismatch", frame+1)
 		}
@@ -661,17 +650,14 @@ func buildReadOnlyOverlay(ctx context.Context, dbSrc, walSrc *readonlySource, sh
 		clear(pending)
 		pendingFrames = 0
 		lastCommitPages = dbPages
-		committedCurrent = true
 	}
 	if len(pending) != 0 {
 		return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing frames have no commit record", pendingFrames)
 	}
 	if partialTail {
-		// The retained-size fragment carries a full 24-byte header but no
-		// complete payload, so only the same older-generation age/salt2
-		// witness can admit it, and only after a committed current prefix
-		// with zero pending frames.
-		if !committedCurrent || pendingFrames != 0 {
+		// Full header, no payload: same stale witness, after a commit
+		// (pending already rejected by the common check above).
+		if lastCommitPages == 0 {
 			return nil, fmt.Errorf("wssqlite: WAL is incomplete: %d trailing bytes do not form a frame", trailingBytes)
 		}
 		if err := ctx.Err(); err != nil {
