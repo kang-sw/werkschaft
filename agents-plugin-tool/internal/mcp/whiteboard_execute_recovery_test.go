@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -29,11 +30,124 @@ type executeRecovery struct {
 	*executeFixture
 	db          *wsmeta.Store
 	opts        wsagent.Options
+	quota       *executeQuotaControl
 	closeStores func()
+}
+
+// executeQuotaControl is the mutable strict-admission / legacy-backfill /
+// clock / slot-auth evidence behind the runner hooks. The strict
+// QuotaAdmissionForSlot evidence and the legacy QuotaResetAtForSlot backfill
+// are independent: a reset-only callback never populates Exhausted. Tests
+// configure entries keyed by (backend, normalized slot, model); a zero now
+// keeps the real clock so unrelated recovery tests are unaffected.
+type executeQuotaControl struct {
+	mu          sync.Mutex
+	now         time.Time
+	admission   map[string]wslive.QuotaAdmission
+	legacyReset map[string]int64
+	slots       *wscred.AccountSlotRegistry
+	authDirs    map[string]bool
+	authCalls   []string
+}
+
+func executeQuotaKey(backend, slotID, model string) string {
+	return backend + "|" + wscred.NormalizeAccountSlotID(slotID) + "|" + model
+}
+
+func newExecuteQuotaControl() *executeQuotaControl {
+	c := &executeQuotaControl{
+		admission:   map[string]wslive.QuotaAdmission{},
+		legacyReset: map[string]int64{},
+	}
+	// Preserved fixture behavior for TestWhiteboardExecuteRecoveryQuota: the
+	// spent model is confirmed-exhausted through the strict hook, while the
+	// legacy post-429 backfill independently returns the same future reset.
+	spentReset := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	c.legacyReset[executeQuotaKey(wsagent.BackendClaude, "", "spent-model")] = spentReset
+	c.legacyReset[executeQuotaKey(wsagent.BackendCodex, "", "spent-model")] = spentReset
+	c.admission[executeQuotaKey(wsagent.BackendClaude, "", "spent-model")] = wslive.QuotaAdmission{Exhausted: true, Percent: 100, PercentKnown: true, ResetsAt: spentReset}
+	c.admission[executeQuotaKey(wsagent.BackendCodex, "", "spent-model")] = wslive.QuotaAdmission{Exhausted: true, Percent: 100, PercentKnown: true, ResetsAt: spentReset}
+	return c
+}
+
+func (c *executeQuotaControl) nowFn() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.now.IsZero() {
+		return time.Now()
+	}
+	return c.now
+}
+
+func (c *executeQuotaControl) setNow(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+func (c *executeQuotaControl) admissionFor(backend, slotID, model string) wslive.QuotaAdmission {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.admission[executeQuotaKey(backend, slotID, model)]
+}
+
+func (c *executeQuotaControl) setAdmission(backend, slotID, model string, adm wslive.QuotaAdmission) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.admission[executeQuotaKey(backend, slotID, model)] = adm
+}
+
+func (c *executeQuotaControl) deleteAdmission(backend, slotID, model string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.admission, executeQuotaKey(backend, slotID, model))
+}
+
+func (c *executeQuotaControl) legacyResetFor(backend, slotID, model string) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.legacyReset[executeQuotaKey(backend, slotID, model)]
+}
+
+func (c *executeQuotaControl) setLegacyReset(backend, slotID, model string, resetMs int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.legacyReset[executeQuotaKey(backend, slotID, model)] = resetMs
+}
+
+// slotAuthPreflight is the known-logged-in fixture: with no configured dirs
+// it preserves the permissive default; once authDirs is set it approves only
+// registered slot config dirs and records every call.
+func (c *executeQuotaControl) slotAuthPreflight(backend, configDir string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.authDirs == nil {
+		return nil
+	}
+	c.authCalls = append(c.authCalls, backend+"|"+configDir)
+	if c.authDirs[configDir] {
+		return nil
+	}
+	return fmt.Errorf("fixture_slot_unauthenticated")
+}
+
+func (c *executeQuotaControl) authCallSnapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.authCalls...)
 }
 
 func newExecuteRecovery(t *testing.T) *executeRecovery {
 	t.Helper()
+	return newExecuteRecoveryWithControl(t, nil)
+}
+
+func newExecuteRecoveryWithControl(t *testing.T, configure func(*executeQuotaControl)) *executeRecovery {
+	t.Helper()
+	quota := newExecuteQuotaControl()
+	if configure != nil {
+		configure(quota)
+	}
 	base := &exploreTestFixture{piFixture: agentLeadFixture(t, wsManifests(), nil),
 		backend: &mcpResearchBackend{started: make(chan mcpResearchStart, 8)}, clock: &mcpResearchClock{registered: make(chan *mcpResearchTimer, 8)}}
 	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
@@ -41,7 +155,7 @@ func newExecuteRecovery(t *testing.T) *executeRecovery {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &executeRecovery{executeFixture: &executeFixture{exploreTestFixture: base, dir: dir}}
+	f := &executeRecovery{executeFixture: &executeFixture{exploreTestFixture: base, dir: dir}, quota: quota}
 	resources, err := f.server.rsrcRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -54,17 +168,17 @@ func newExecuteRecovery(t *testing.T) *executeRecovery {
 		regs[name] = reg
 	}
 	f.opts = wsagent.Options{Dir: dir, ExplicitHome: t.TempDir(), Backends: regs,
-		Config: wsconfig.Options{RepoRoot: f.root}, ParkIdleChildren: true,
+		Now:          quota.nowFn,
+		AccountSlots: quota.slots,
+		Config:       wsconfig.Options{RepoRoot: f.root}, ParkIdleChildren: true,
 		TierRoles:         func() ([]wsconfig.TierRole, error) { return packagedTierRoles(resources) },
-		SlotAuthPreflight: func(string, string) error { return nil },
+		SlotAuthPreflight: quota.slotAuthPreflight,
 		WSMCP:             func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
-		QuotaResetAtForSlot: func(_, _, model string) int64 {
-			if model == "spent-model" {
-				return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-			}
-			return 0
-		},
-		ChildMailStore: func() wsmailbox.Store { return wsmailbox.Paths{}.Store() },
+		// Strict cached admission is independent of the legacy post-429
+		// reset backfill: neither hook reads the other's evidence.
+		QuotaAdmissionForSlot: quota.admissionFor,
+		QuotaResetAtForSlot:   quota.legacyResetFor,
+		ChildMailStore:        func() wsmailbox.Store { return wsmailbox.Paths{}.Store() },
 	}
 	f.start(t, true)
 	return f
