@@ -783,6 +783,17 @@ func (c *conv) cancelTurn() (bool, error) {
 		// blocks on a synchronous abort/restore RPC behind the write
 		// lock; a claimed send that may already be dispatched gets its
 		// abort asynchronously instead.
+		//
+		// A claimed send is fenced, not just vetoed: abortPending
+		// latches the one async abort (repeated cancellation re-enters
+		// here and must not dispatch another), and the attempt stays
+		// in piEffortPhaseSend — keeping teardown admission closed —
+		// until the abort result, the prompt Send result, and any
+		// started SDK turn's TurnEnd have all landed (see
+		// settlePiEffortCancelledSend). The cancelled Send result
+		// returns as soon as the stream waiter sees ctx cancel, well
+		// before that abort lands, so settling on it alone would drop
+		// the abort failure and let a delayed abort hit a successor.
 		st.cancelled = true
 		st.vetoed.Store(true)
 		c.interruptAsked = true
@@ -790,7 +801,8 @@ func (c *conv) cancelTurn() (bool, error) {
 		if st.cancel != nil {
 			st.cancel()
 		}
-		if st.phase == piEffortPhaseSend && st.proc != nil {
+		if st.phase == piEffortPhaseSend && st.proc != nil && !st.abortPending {
+			st.abortPending = true
 			pi := st.proc
 			c.piEffortAsync(st, piEffortResultAbort, pi.Interrupt)
 		}

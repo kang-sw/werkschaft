@@ -429,12 +429,18 @@ func (c *conv) routerEvent(ev Event) {
 			}
 			if ev.TurnEnd {
 				c.degenerationConsumeTurnEnd(ev)
+				c.piEffortFenceSDKTurnEnded()
 			}
 			return
 		}
 	}
 	if st := c.piEffort; st != nil && ev.toolStarted {
 		st.sawSideEffects = true
+	}
+	if st := c.piEffort; st != nil && st.phase == piEffortPhaseSend && ev.TurnStart {
+		// Latch the re-sent SDK turn's start for the cancellation
+		// fence (see handle in runner_events.go).
+		st.sdkStarted = true
 	}
 	if st := c.piEffort; st != nil && (st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort) {
 		if ev.TurnStart {

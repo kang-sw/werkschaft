@@ -66,6 +66,27 @@ type convPiEffort struct {
 	// no later attempt may restore from it, so the next classified
 	// failure settles the original error instead of retrying.
 	captureDead bool
+	// Cancellation fence for a claimed re-send (piEffortPhaseSend):
+	// cancelTurn vetoes the attempt and dispatches the abort
+	// asynchronously, but neither the cancelled prompt's Send result
+	// (stream.go returns on ctx cancel before the abort lands) nor an
+	// early SDK TurnEnd may settle the logical turn until the abort
+	// result is back. abortPending latches the single abort dispatch
+	// (repeated cancellation must not launch a second one); sendDone /
+	// abortDone record each result as the actor consumes it;
+	// sdkStarted / sdkTurnEndSeen latch the re-sent turn's own
+	// agent_start / TurnEnd when the actor observes them, so an abort
+	// acknowledged around the start cannot complete the fence while
+	// that SDK turn is still unsettled. Process exit, replacement and
+	// loop shutdown release the fence through their existing
+	// resetPiEffortForNewTurn paths (the abort targets only the exact
+	// st.proc stream, so it can never hit a successor process).
+	abortPending   bool
+	abortDone      bool
+	abortErr       error
+	sendDone       bool
+	sdkStarted     bool
+	sdkTurnEndSeen bool
 	// vetoed is read by the write-lock admission check off the actor; it
 	// is the one field async closures may touch (atomically).
 	vetoed         atomic.Bool
@@ -203,6 +224,8 @@ func (c *conv) beginPiEffortAttempt(st *convPiEffort, failure *piEffortFailure) 
 	}
 	st.failure, st.target = failure, target
 	st.phase = piEffortPhaseRestore
+	st.abortPending, st.abortDone, st.abortErr = false, false, nil
+	st.sendDone, st.sdkStarted, st.sdkTurnEndSeen = false, false, false
 	st.gen++
 	st.pendingFailure, st.pendingSide = nil, false
 	if st.cancel != nil {
@@ -255,6 +278,59 @@ func (c *conv) settlePiEffortOriginal(st *convPiEffort) {
 	}
 }
 
+// piEffortAbortFenceComplete reports whether a cancelled claimed
+// re-send is fully settled on the SDK side: the prompt Send result and
+// the async abort result have both landed, and any SDK turn the actor
+// observed starting has also ended. A failed abort completes the fence
+// immediately — its settlement retires the exact process instead.
+func (st *convPiEffort) piEffortAbortFenceComplete() bool {
+	if !st.abortPending || !st.sendDone || !st.abortDone {
+		return false
+	}
+	return st.abortErr != nil || !st.sdkStarted || st.sdkTurnEndSeen
+}
+
+// piEffortFenceSDKTurnEnded latches the SDK-settlement leg of the
+// cancellation fence for TurnEnds consumed by the degeneration path
+// (which returns before the effort interceptor runs). Settlement
+// still goes through settlePiEffortCancelledSend, whose already-
+// settled guard keeps the degeneration settlement single.
+func (c *conv) piEffortFenceSDKTurnEnded() {
+	st := c.piEffort
+	if st == nil || st.phase != piEffortPhaseSend || !st.abortPending {
+		return
+	}
+	st.sdkTurnEndSeen = true
+	if st.piEffortAbortFenceComplete() {
+		c.settlePiEffortCancelledSend(st)
+	}
+}
+
+// settlePiEffortCancelledSend releases a completed cancellation fence.
+// A failed abort leaves the SDK turn's state uncertain, so the exact
+// process is retired first (stopProcess settles through processEnded,
+// exactly as the synchronous interrupt failure path does) and no
+// successor is admitted onto it; the abort already finished, so it
+// cannot land on a successor either. Any other outcome surfaces the
+// original TurnError through the normal settlement.
+func (c *conv) settlePiEffortCancelledSend(st *convPiEffort) {
+	if c.piEffort != st {
+		return
+	}
+	if st.abortErr != nil && st.proc != nil && c.proc == st.proc {
+		c.resetPiEffortForNewTurn()
+		c.stopProcess("")
+		return
+	}
+	if !c.turn && !c.record().TurnOpen {
+		// A Fatal/process-exit path already settled this turn through
+		// processEnded; dropping the state is all that remains.
+		c.resetPiEffortForNewTurn()
+		return
+	}
+	c.settlePiEffortOriginal(st)
+}
+
 // interceptPiEffortFailure consumes a live TurnEnd carrying classified
 // effort evidence. True means the failure was suppressed: either a retry
 // attempt is now in flight, or the original error was settled here.
@@ -262,16 +338,34 @@ func (c *conv) settlePiEffortOriginal(st *convPiEffort) {
 // with its own TurnError.
 func (c *conv) interceptPiEffortFailure(ev Event) bool {
 	failure := ev.piEffortFailure
-	if failure == nil || ev.Replay {
+	if ev.Replay {
+		return false
+	}
+	if st := c.piEffort; st != nil && st.phase == piEffortPhaseSend && st.turnMark == c.turnMark {
+		// The re-sent prompt settled (perhaps before its send ack
+		// returned): latch the SDK settlement and stash any classified
+		// outcome for the ack handler (rapid settlement). A cancelled
+		// re-send is fenced: every TurnEnd — classified or not — is
+		// consumed here so the normal endTurn path cannot drop the
+		// attempt and admit a successor before the async abort lands;
+		// the fence settles once send+abort results are both in.
+		st.sdkTurnEndSeen = true
+		if failure != nil {
+			st.pendingFailure, st.pendingSide = failure, ev.piSideEffects
+		}
+		if st.abortPending {
+			if st.piEffortAbortFenceComplete() {
+				c.settlePiEffortCancelledSend(st)
+			}
+			return true
+		}
+		return failure != nil
+	}
+	if failure == nil {
 		return false
 	}
 	if st := c.piEffort; st != nil {
 		switch st.phase {
-		case piEffortPhaseSend:
-			// The re-sent prompt settled before its send ack returned:
-			// stash this outcome for the ack handler (rapid settlement).
-			st.pendingFailure, st.pendingSide = failure, ev.piSideEffects
-			return true
 		case piEffortPhaseRestore, piEffortPhaseEffort:
 			// A turn ended before any re-send: this attempt is vetoed
 			// and the newer end owns settlement.
@@ -414,6 +508,8 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		}
 		st.phase = piEffortPhaseSend
 		st.gen++
+		st.abortPending, st.abortDone, st.abortErr = false, false, nil
+		st.sendDone, st.sdkStarted, st.sdkTurnEndSeen = false, false, false
 		if st.cancel != nil {
 			st.cancel()
 		}
@@ -431,6 +527,18 @@ func (c *conv) piEffortResult(res piEffortResult) {
 		})
 	case piEffortResultSend:
 		if st.phase != piEffortPhaseSend {
+			return
+		}
+		if st.abortPending {
+			// Cancelled claimed re-send: the ack (or its ctx-cancel
+			// error) settles only this leg of the fence. Settlement
+			// waits for the async abort result (and any started SDK
+			// turn's TurnEnd); a late ack must not adopt a capture or
+			// go Idle on a turn the user already cancelled.
+			st.sendDone = true
+			if st.piEffortAbortFenceComplete() {
+				c.settlePiEffortCancelledSend(st)
+			}
 			return
 		}
 		if res.err == nil {
@@ -461,12 +569,21 @@ func (c *conv) piEffortResult(res piEffortResult) {
 			c.startModelWait(c.r.opts.Now())
 		}
 	case piEffortResultAbort:
-		// The async abort dispatched by cancelTurn for a claimed send:
-		// a failed abort leaves a wedged turn, so stop the process the
-		// way the synchronous interrupt path does. A settled attempt
-		// (st no longer current) keeps its own settlement.
-		if res.err != nil && c.piEffort == st && st.phase == piEffortPhaseSend {
-			c.stopProcess("")
+		// The async abort dispatched by cancelTurn for a claimed send.
+		// It completes only the abort leg of the cancellation fence:
+		// settlement (or, on abort failure, retiring the exact
+		// process) waits until the prompt Send result has also landed
+		// and any started SDK turn has ended, so the abort can neither
+		// be dropped nor hit a successor. Results for attempts that
+		// are no longer current keep their own settlement (gen/
+		// identity checked above); a duplicate dispatch never happens
+		// (abortPending latches in cancelTurn).
+		if st.phase != piEffortPhaseSend || !st.abortPending || st.abortDone {
+			return
+		}
+		st.abortDone, st.abortErr = true, res.err
+		if st.piEffortAbortFenceComplete() {
+			c.settlePiEffortCancelledSend(st)
 		}
 	}
 }

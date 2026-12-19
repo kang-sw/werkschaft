@@ -97,6 +97,12 @@ func (c *conv) handle(ev Event) {
 		if ev.toolStarted {
 			st.sawSideEffects = true
 		}
+		if st.phase == piEffortPhaseSend && ev.TurnStart {
+			// Latch the re-sent SDK turn's start for the cancellation
+			// fence: an abort acknowledged around this start must not
+			// complete settlement before this turn's TurnEnd.
+			st.sdkStarted = true
+		}
 		if st.phase == piEffortPhaseRestore || st.phase == piEffortPhaseEffort {
 			if ev.TurnStart {
 				// A replacement turn started while the attempt was between
@@ -304,6 +310,7 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 		if !quiet && c.degenerationConsumeTurnEnd(ev) {
+			c.piEffortFenceSDKTurnEnded()
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
