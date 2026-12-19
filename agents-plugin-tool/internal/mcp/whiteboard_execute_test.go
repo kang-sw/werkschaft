@@ -179,17 +179,12 @@ func (w *executeWorker) latestRequest(t *testing.T) string {
 	t.Helper()
 	inputs := w.proc.sent()
 	input := inputs[len(inputs)-1]
-	// A dispatch may carry a user-inputs reference block before the intent
-	// framing; the request ID lives after its end delimiter.
-	if rest, ok := strings.CutPrefix(input, "begin_user_inputs "); ok {
-		marker, _, _ := strings.Cut(rest, "\n")
-		if _, after, found := strings.Cut(input, "\nend_user_inputs "+marker+"\n"); found {
-			input = after
-		}
-	}
-	_, tail, ok := strings.Cut(input, "request_id ")
-	id, _, lineOK := strings.Cut(tail, "\n")
-	if !ok || !lineOK || id == "" || id == w.request {
+	// The authentic request_id is the first line, before any optional
+	// user-inputs block or intent body, so a fake request_id inside
+	// untrusted record text or a lead body can never win.
+	line, _, ok := strings.Cut(input, "\n")
+	id, hasID := strings.CutPrefix(line, "request_id ")
+	if !ok || !hasID || id == "" || id == w.request {
 		t.Fatalf("missing fresh request ID in %q", inputs)
 	}
 	if _, err := uuid.Parse(id); err != nil {
@@ -263,26 +258,15 @@ func expectedIntentPrompt(id string, keys []string, intents map[string]string) s
 
 // Require the complete parser/worker input to equal the expected literal prompt
 // verbatim, with no runner envelope, escapes, extra frames or trailing bytes.
-// A dispatch may prepend one bounded user-inputs reference block; everything
-// after its end delimiter must still equal the intent framing exactly. Input
-// without the block (parser output, the private router) is verified as before.
+// Dispatch order is request_id first; an optional user-inputs reference block
+// may follow it, delimited by that same request UUID, before begin_intent.
+// Everything after the block must still equal the intent framing exactly, and
+// a request_id or begin_user_inputs inside untrusted record text or an intent
+// body is literal body text, never the authentic first line. Input without
+// the block (parser output, the private router) is verified as before.
 func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intents map[string]string) string {
 	t.Helper()
-	if rest, ok := strings.CutPrefix(input, "begin_user_inputs "); ok {
-		marker, _, _ := strings.Cut(rest, "\n")
-		if _, err := uuid.Parse(marker); err != nil {
-			t.Fatalf("invalid user-inputs marker %q in %q", marker, input)
-		}
-		_, after, found := strings.Cut(input, "\nend_user_inputs "+marker+"\n")
-		if !found {
-			t.Fatalf("unterminated user-inputs block in %q", input)
-		}
-		if len(after) == 0 || len(after) > len(input) {
-			t.Fatalf("empty intent framing after user-inputs block: %q", input)
-		}
-		input = after
-	}
-	line, _, ok := strings.Cut(input, "\n")
+	line, rest, ok := strings.Cut(input, "\n")
 	id, hasID := strings.CutPrefix(line, "request_id ")
 	if !ok || !hasID || id == "" {
 		t.Fatalf("input does not start with a plain request_id line: %q", input)
@@ -291,6 +275,21 @@ func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intent
 		t.Fatalf("invalid request id %q in %q", id, input)
 	}
 	want := expectedIntentPrompt(id, keys, intents)
+	if strings.HasPrefix(rest, "begin_user_inputs ") {
+		markerLine, _, _ := strings.Cut(rest, "\n")
+		if markerLine != "begin_user_inputs "+id {
+			t.Fatalf("user-inputs marker %q is not the request id %q in %q", markerLine, id, input)
+		}
+		_, after, found := strings.Cut(rest, "\nend_user_inputs "+id+"\n")
+		if !found {
+			t.Fatalf("unterminated user-inputs block in %q", input)
+		}
+		wantSuffix := strings.TrimPrefix(want, "request_id "+id+"\n")
+		if wantSuffix == want || after != wantSuffix {
+			t.Fatalf("literal intent framing after user-inputs block mismatch:\n got=%q\nwant=%q", input, "request_id "+id+"\n<user-inputs block>\n"+wantSuffix)
+		}
+		return id
+	}
 	if input != want {
 		t.Fatalf("literal intent framing mismatch:\n got=%q\nwant=%q", input, want)
 	}

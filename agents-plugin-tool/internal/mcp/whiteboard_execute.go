@@ -217,10 +217,18 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	}
 	s.captureBoardInputs(p)
 	// The request-bound snapshot is fixed at capture; later drains never
-	// refill it. The reference block rides before the literal intent
-	// framing, which boardIntentPrompt and the private router keep intact.
-	if block := boardUserInputsBlock(p.inputs); block != "" {
-		prompt = block + "\n" + prompt
+	// refill it. Dispatch order is request_id first, then the optional
+	// user-inputs block (delimiters reuse the same server-generated request
+	// UUID, so untrusted record text cannot forge a request_id by
+	// prepending one), then the literal intent framing boardIntentPrompt
+	// builds. With no attachment the prompt is exactly that framing.
+	if block := boardUserInputsBlock(p.inputs, p.id); block != "" {
+		head, tail, found := strings.Cut(prompt, "\n")
+		if !found || head != "request_id "+p.id {
+			boards.releaseExecution(p)
+			return rejected(errors.New("internal dispatch framing mismatch"))
+		}
+		prompt = head + "\n" + block + "\n" + tail
 	}
 	release := func() { boards.releaseExecution(p) }
 	turn := wsagent.NewPersistentTurn(async, p.prepare, release)

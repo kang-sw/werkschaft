@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -36,54 +35,29 @@ func boardInputForEntryLiteral(id string, e wsinbox.Entry) boardInputStamp {
 // wsinbox.Entry.Text() the lead received, covering chip answers, topic
 // notes, serialized selections, mentions, picks, consoles and free text.
 // The only removal is the trailing attachment paragraph (Image #n: path
-// lines), whose file paths are not quotable user input. Excluded system,
-// event and command records never reach here: boardInputForEntry already
-// returned no stamp for them. An entry whose body is only attachments has
-// no literal text and yields "".
+// lines), whose file paths are not quotable user input. Entry is passed by
+// value, so clearing Images before Text() drops exactly that paragraph:
+// bodyText appends image lines last, so Text() on the copy is the delivered
+// text with no attachment lines and no re-parsing of the escaped envelope.
+// Excluded system, event and command records never reach here:
+// boardInputForEntry already returned no stamp for them. An entry whose
+// body is only attachments has no literal text and yields "".
 func boardLiteralText(e wsinbox.Entry) string {
-	text := e.Text()
-	if len(e.Images) == 0 || text == "" {
-		return text
-	}
-	nums := e.Nums()
-	lines := make([]string, len(e.Images))
-	for i, path := range e.Images {
-		lines[i] = wsinbox.ImageLine(nums[i], path)
-	}
-	suffix := strings.Join(lines, "\n")
-	stripped := false
-	for _, sep := range []string{"\n\n", "\n"} {
-		tail := sep + suffix + "\n</ws:user>"
-		if !strings.HasSuffix(text, tail) {
-			continue
-		}
-		text = strings.TrimSuffix(text, tail) + "\n</ws:user>"
-		stripped = true
-		break
-	}
-	if stripped {
-		const close = "\n</ws:user>"
-		if strings.HasSuffix(text, close) {
-			end := len(text) - len(close)
-			body := ""
-			if i := strings.Index(text, "\n"); i >= 0 && i < end {
-				body = text[i+1 : end]
-			}
-			if strings.TrimSpace(body) == "" {
-				return ""
-			}
-		}
-	}
-	return text
+	e.Images = nil
+	return e.Text()
 }
 
 // boardUserInputsBlock renders the request-bound snapshot as untrusted
-// reference framing for the executor dispatch prompt. The marker is a
-// fresh UUID minted here, after capture, so no user text can predict the
-// delimiters. It returns "" when the snapshot holds no delivery at all, in
-// which case the dispatch prompt is exactly the intent framing.
-func boardUserInputsBlock(snapshot *boardInputSnapshot) string {
-	return renderBoardUserInputs(snapshot, uuid.NewString())
+// reference framing for the executor dispatch prompt. The marker is the
+// server-generated request UUID (p.id), reused rather than a second fresh
+// UUID: the authentic request_id line precedes this block and every
+// delimiter carries that same server-minted value, so untrusted record
+// text captured before dispatch cannot predict a marker or forge a
+// request_id by prepending one in its body. It returns "" when the
+// snapshot holds no delivery at all, in which case the dispatch prompt is
+// exactly the intent framing.
+func boardUserInputsBlock(snapshot *boardInputSnapshot, marker string) string {
+	return renderBoardUserInputs(snapshot, marker)
 }
 
 func boardUserInputsTail(omitted int) string {
