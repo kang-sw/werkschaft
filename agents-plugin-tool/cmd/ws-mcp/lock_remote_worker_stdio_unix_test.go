@@ -219,11 +219,22 @@ func startBlockedStdioWorker(t *testing.T, locks, state string, s wslockremote.C
 	_ = ticks.Close()
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
+	// Single waiter and unconditional cleanup registered immediately on
+	// successful Start, before the fallible peer send. The passing path
+	// already exited with stdout undrained, so cleanup returns without
+	// draining (the blocked-stdio proof is preserved and no early drain
+	// starts); only a worker still running at test end is drained so its
+	// blocked write can be interrupted, fenced and reaped. Parent pipe
+	// ends are closed by the pipe() cleanups after this one.
 	t.Cleanup(func() {
-		if !t.Failed() {
+		select {
+		case <-done:
 			return
+		default:
 		}
-		t.Logf("worker %d before cleanup:\n%s", cmd.Process.Pid, log.String())
+		if t.Failed() {
+			t.Logf("worker %d before cleanup:\n%s", cmd.Process.Pid, log.String())
+		}
 		// On regression release the kernel write so the real
 		// controller can still fence and reap its anchor.
 		_ = stdin.Close()
