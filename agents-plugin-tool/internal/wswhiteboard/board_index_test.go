@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// boardIndexFixture builds a board whose topics exercise every (6134)
+// boardIndexFixture builds a board whose topics exercise every
 // selection source: active states, latest-change sources (item ChangedAt,
 // doc ChangedAt/RecapAt, cached entry UpdatedAt), summaryless and item-only
 // topics, label-only topics, and closed topics both touched and untouched.
@@ -235,17 +235,19 @@ func TestBoardIndexTopicCapAndNestedTails(t *testing.T) {
 	if len(idx.Topics) != 15 || idx.OmittedTopics != 6 {
 		t.Fatalf("topics = %d omitted = %d, want 15/6", len(idx.Topics), idx.OmittedTopics)
 	}
+	// Short names fit the byte budget whole: all 70 panels and items are
+	// kept, newest-first for panels and ID-ascending for items.
 	top := indexTopic(t, idx, "big")
-	if len(top.Panels) != boardIndexMaxPanelsPerTopic || top.OmittedPanels != 70-boardIndexMaxPanelsPerTopic {
-		t.Fatalf("big panels kept %d omitted %d", len(top.Panels), top.OmittedPanels)
+	if len(top.Panels) != 70 || top.OmittedPanels != 0 {
+		t.Fatalf("big panels kept %d omitted %d, want 70/0", len(top.Panels), top.OmittedPanels)
 	}
-	if top.Panels[0].ID != "p90" || top.Panels[len(top.Panels)-1].ID != "p43" {
-		t.Fatalf("big panel tail = %s..%s, want newest-first p90..p43", top.Panels[0].ID, top.Panels[len(top.Panels)-1].ID)
+	if top.Panels[0].ID != "p90" || top.Panels[len(top.Panels)-1].ID != "p21" {
+		t.Fatalf("big panel tail = %s..%s, want newest-first p90..p21", top.Panels[0].ID, top.Panels[len(top.Panels)-1].ID)
 	}
-	if len(top.OpenItems) != boardIndexMaxOpenItemsPerTopic || top.OmittedOpenItems != 70-boardIndexMaxOpenItemsPerTopic {
-		t.Fatalf("big items kept %d omitted %d", len(top.OpenItems), top.OmittedOpenItems)
+	if len(top.OpenItems) != 70 || top.OmittedOpenItems != 0 {
+		t.Fatalf("big items kept %d omitted %d, want 70/0", len(top.OpenItems), top.OmittedOpenItems)
 	}
-	if top.OpenItems[0].ID != 1 || top.OpenItems[len(top.OpenItems)-1].ID != boardIndexMaxOpenItemsPerTopic {
+	if top.OpenItems[0].ID != 1 || top.OpenItems[len(top.OpenItems)-1].ID != 70 {
 		t.Fatalf("big items = %d..%d, want ID-ascending head", top.OpenItems[0].ID, top.OpenItems[len(top.OpenItems)-1].ID)
 	}
 	// Untouched remainder is latest-first: topic-19 down to topic-06 fill the
@@ -356,5 +358,225 @@ func TestBoardIndexColdWarmParityMutationFreshnessAndAliases(t *testing.T) {
 				t.Fatal("item title mutation leaked into board")
 			}
 		}
+	}
+}
+
+// boardIndexCostEstimate restates the documented compact cost model
+// (field lengths plus separators) independently of the implementation.
+func boardIndexCostEstimate(idx BoardIndex) int {
+	cost := 0
+	for _, topic := range idx.Topics {
+		cost += len(topic.Topic) + len(topic.Title) + len(topic.State) + 3
+		for _, panel := range topic.Panels {
+			cost += len(panel.ID) + len(panel.Title) + 2
+		}
+		for _, item := range topic.OpenItems {
+			cost += len(fmt.Sprint(item.ID)) + len(item.Kind) + len(item.Title) + 3
+		}
+	}
+	return cost
+}
+
+func TestBoardIndexByteBudgetCountsOversizeTails(t *testing.T) {
+	at := func(min int) string { return stateNow.Add(time.Duration(min) * time.Minute).Format(time.RFC3339Nano) }
+	s := State{Seq: 1000, Counter: 80, PanelCounter: 80, LoadedAt: "2026-11-15T00:00:00.000Z"}
+	big := TopicDoc{Name: "big"}
+	for p := 1; p <= 80; p++ {
+		s.EntrySeq++
+		big.Entries = append(big.Entries, Entry{
+			ID: fmt.Sprintf("e%d", s.EntrySeq), Kind: EntryPanel, PanelID: fmt.Sprintf("p%d", p),
+			PanelName: strings.Repeat("x", 60), Text: "body", Recap: "r", At: at(p),
+		})
+	}
+	s.Topics = []TopicDoc{big}
+	for id := 1; id <= 80; id++ {
+		s.Items = append(s.Items, Item{
+			ID: id, Topic: "big", Class: ClassCheck, Status: StatusOpen,
+			Title: strings.Repeat("y", 60), Changed: id, ChangedAt: at(100 + id),
+		})
+	}
+	b := openTestBoardDB(t, createDisplayDB(t, s), nil, BoardDBOptions{})
+
+	idx := b.BoardIndex(nil)
+	top := indexTopic(t, idx, "big")
+	kept := len(top.Panels)
+	if kept == 0 || kept >= 80 {
+		t.Fatalf("panels kept = %d, want a proper newest-first prefix of 80", kept)
+	}
+	if top.OmittedPanels != 80-kept {
+		t.Fatalf("omitted panels = %d, want %d", top.OmittedPanels, 80-kept)
+	}
+	for i, panel := range top.Panels {
+		if want := fmt.Sprintf("p%d", 80-i); panel.ID != want {
+			t.Fatalf("panels[%d] = %s, want %s (contiguous newest-first prefix)", i, panel.ID, want)
+		}
+	}
+	// Panels spend the budget before items, so every long-titled item is
+	// omitted and counted.
+	if len(top.OpenItems) != 0 || top.OmittedOpenItems != 80 {
+		t.Fatalf("items kept %d omitted %d, want 0/80", len(top.OpenItems), top.OmittedOpenItems)
+	}
+	cost := boardIndexCostEstimate(idx)
+	if cost > 4096 {
+		t.Fatalf("compact cost = %d, want <= 4096", cost)
+	}
+	nextID := fmt.Sprintf("p%d", 80-kept)
+	if cost+len(nextID)+60+2 <= 4096 {
+		t.Fatalf("cost %d left room for next panel %s; kept prefix is not maximal", cost, nextID)
+	}
+
+	// The summary caches only a bounded prefix (never all 80 panels) plus
+	// the exact total, and repeats share it without re-sorting.
+	capturePrefix := func() (*IndexPanel, int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		summary := b.display.Topics["big"]
+		if summary == nil || !summary.indexPanelsReady {
+			t.Fatal("panel prefix not cached on summary")
+		}
+		if summary.indexPanelTotal != 80 {
+			t.Fatalf("cached panel total = %d, want 80", summary.indexPanelTotal)
+		}
+		return &summary.indexPanels[0], len(summary.indexPanels)
+	}
+	firstElem, prefixLen := capturePrefix()
+	if prefixLen < kept || prefixLen >= 80 {
+		t.Fatalf("cached prefix len = %d (kept %d), want kept <= prefix < 80", prefixLen, kept)
+	}
+	if again := b.BoardIndex(nil); !reflect.DeepEqual(again, idx) {
+		t.Fatal("oversize repeat differs")
+	}
+	if elem, _ := capturePrefix(); elem != firstElem {
+		t.Fatal("warm repeat rebuilt the cached panel prefix")
+	}
+}
+
+func TestBoardIndexMemoRepeatAndMutationInvalidation(t *testing.T) {
+	capture := func(db *BoardDB) (*boardDisplayCache, *BoardIndex, *BoardIndex, []string) {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		return db.display, db.display.indexBase, db.display.indexTouched, slices.Clone(db.display.indexTouchedKey)
+	}
+
+	dir := createDisplayDB(t, boardIndexFixture())
+	var obs displayObserver
+	b := openTestBoardDB(t, dir, nil, obs.options())
+	first := b.BoardIndex(nil)
+	displayPtr, baseMaster, _, _ := capture(b)
+	if baseMaster == nil {
+		t.Fatal("restore memo not stored on the display cache")
+	}
+	rows, fullLoads := obs.readRows(), obs.count("entries-full-load")
+
+	// Unchanged repeats are served from the memo: same master, no entry
+	// rows read, no history load.
+	second := b.BoardIndex(nil)
+	if !reflect.DeepEqual(second, first) {
+		t.Fatal("memoized repeat differs from first read")
+	}
+	if displayNow, baseNow, _, _ := capture(b); displayNow != displayPtr || baseNow != baseMaster {
+		t.Fatal("unchanged repeat rebuilt the restore memo")
+	}
+	if obs.readRows() != rows || obs.count("entries-full-load") != fullLoads {
+		t.Fatal("unchanged repeat read entry rows or loaded history")
+	}
+	// An empty touched set is the restore view and shares the base memo.
+	if got := b.BoardIndex(map[string]bool{}); !reflect.DeepEqual(got, first) {
+		t.Fatal("empty touched differs from restore memo")
+	}
+	if _, baseNow, _, _ := capture(b); baseNow != baseMaster {
+		t.Fatal("empty touched rebuilt instead of sharing the restore memo")
+	}
+
+	// Returned values are detached from the memo master.
+	second.Topics[0].Title = "CORRUPT"
+	if len(second.Topics[0].Panels) > 0 {
+		second.Topics[0].Panels[0].Title = "CORRUPT"
+	}
+	third := b.BoardIndex(nil)
+	for _, topic := range third.Topics {
+		if topic.Title == "CORRUPT" {
+			t.Fatal("caller mutation reached the memo master")
+		}
+		for _, panel := range topic.Panels {
+			if panel.Title == "CORRUPT" {
+				t.Fatal("caller panel mutation reached the memo master")
+			}
+		}
+	}
+	if _, baseNow, _, _ := capture(b); baseNow != baseMaster {
+		t.Fatal("detached repeat rebuilt the restore memo")
+	}
+
+	// One touched slot: canonical repeats hit it (label and stem alike),
+	// a different touched set replaces it.
+	touched1 := b.BoardIndex(map[string]bool{"Alpha Topic": true})
+	_, _, touchedMaster, touchedKey := capture(b)
+	if touchedMaster == nil || !slices.Equal(touchedKey, []string{"alpha"}) {
+		t.Fatalf("touched memo key = %v, want [alpha]", touchedKey)
+	}
+	touched2 := b.BoardIndex(map[string]bool{"alpha": true})
+	if !reflect.DeepEqual(touched2, touched1) {
+		t.Fatal("canonical touched repeat differs")
+	}
+	if _, _, touchedMaster2, _ := capture(b); touchedMaster2 != touchedMaster {
+		t.Fatal("canonical touched repeat rebuilt the touched memo")
+	}
+	touched3 := b.BoardIndex(map[string]bool{"gamma": true})
+	if got := indexTopicKeys(touched3); len(got) == 0 || got[0] != "gamma" {
+		t.Fatalf("gamma touched order = %v, want gamma first", got)
+	}
+	_, _, touchedMaster3, touchedKey3 := capture(b)
+	if touchedMaster3 == touchedMaster || !slices.Equal(touchedKey3, []string{"gamma"}) {
+		t.Fatalf("touched memo not replaced by single gamma slot (key %v)", touchedKey3)
+	}
+	if obs.readRows() != rows || obs.count("entries-full-load") != fullLoads || b.full {
+		t.Fatal("touched repeats read entry rows or loaded history")
+	}
+
+	// A real mutation publishes a fresh display cache, which invalidates
+	// both memos: the next read rebuilds and shows the new panel name.
+	fixture := boardIndexFixture()
+	warm, err := CreateBoardDB(t.TempDir(), &fixture, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = warm.Close() })
+	_ = warm.BoardIndex(map[string]bool{"alpha": true})
+	warmDisplay, _, warmTouched, _ := capture(warm)
+	if warmTouched == nil {
+		t.Fatal("warm touched memo not stored")
+	}
+	alphaAt := stateNow.Add(3 * time.Hour)
+	if err := warm.Update(func(work *State) error {
+		work.Seq++
+		work.appendEntry("alpha", Entry{Kind: EntryPanel, PanelID: "p1", PanelName: "renamed-again", Text: "new body", Recap: "v9"}, alphaAt)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after := warm.BoardIndex(map[string]bool{"alpha": true})
+	found := false
+	for _, panel := range indexTopic(t, after, "alpha").Panels {
+		if panel.ID == "p1" && panel.Title == "renamed-again" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("mutation not fresh after memo invalidation: %+v", indexTopic(t, after, "alpha").Panels)
+	}
+	warmDisplayAfter, _, warmTouchedAfter, _ := capture(warm)
+	if warmDisplayAfter == warmDisplay {
+		t.Fatal("mutation kept the previous display cache (memo would be stale)")
+	}
+	if warmTouchedAfter == nil || warmTouchedAfter == warmTouched {
+		t.Fatal("mutation did not rebuild the touched memo on the new cache")
+	}
+	// The rebuilt memo is itself stable across unchanged repeats.
+	if again := warm.BoardIndex(map[string]bool{"alpha": true}); !reflect.DeepEqual(again, after) {
+		t.Fatal("post-mutation repeat differs")
+	}
+	if _, _, stable, _ := capture(warm); stable != warmTouchedAfter {
+		t.Fatal("post-mutation repeat rebuilt the touched memo")
 	}
 }
