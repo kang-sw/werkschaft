@@ -361,6 +361,12 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 		}
 		c.held++
 		c.rec.Sends = c.sends
+		if !systemNotice {
+			// A fresh admitted message is the wake a tree stop waits
+			// for: it clears the wake latch before signaling below.
+			// System notices never wake a latched conversation.
+			c.treeWakeLatched.Store(false)
+		}
 		c.syncStateLocked()
 		c.cancelModelWaitBackoffForInput()
 		c.cancelQuotaContinuationForInput()
@@ -692,6 +698,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		Compacting:              compacting,
 		HasProcess:              hasProcess,
 		SafeStop:                selfSafe,
+		HasLiveTree:             r.hasLiveTree(replyID),
 		WhiteboardOnly:          wbCapable && rec.WhiteboardOnly,
 		WhiteboardOnlyRev:       wbOnlyRev,
 		UserMessagePreRouter:    preRouterCapable && rec.UserMessagePreRouter,

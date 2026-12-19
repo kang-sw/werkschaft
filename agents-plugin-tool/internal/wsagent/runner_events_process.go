@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -412,9 +413,20 @@ func compactStopProcessText(reason string) string {
 // (an error path or cleanup dropping a process that does not exist now) leaves
 // the summary, its result and its resume ownership intact; only requestStop
 // and checkInterrupt cut it short.
+// stopProcess ends the process, if any, ignoring whether the end
+// could be evidenced; tree stop uses stopProcessEvidence instead.
 func (c *conv) stopProcess(reason string) {
+	_ = c.stopProcessEvidence(reason)
+}
+
+// stopProcessEvidence is stopProcess with honest retirement evidence
+// for tree stop: a retained retired-holder summary, a still-retiring
+// holder, a failed process Close or a failed holder StopError returns
+// an error instead of claiming the process ended. stopProcess above
+// preserves every existing consumer's behavior by ignoring it.
+func (c *conv) stopProcessEvidence(reason string) error {
 	if c.retiredSummaryPending() {
-		return
+		return errTreeRetainedSummary
 	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
@@ -452,21 +464,26 @@ func (c *conv) stopProcess(reason string) {
 		// a holder that still runs. Only the holder's own stop ends it; a
 		// failure keeps the holder, the error, and the heartbeat retry.
 		// Retained input stays held for the next send.
-		if hp, ok := c.proc.(holderProcess); ok {
-			c.retryRetirement(hp, false)
+		hp, ok := c.proc.(holderProcess)
+		if !ok {
+			return errors.New("retiring process is not holder-backed")
 		}
-		return
+		c.retryRetirement(hp, false)
+		if c.retiringHolder() {
+			return fmt.Errorf("retiring holder of %s still retained: %s", c.rec.ReplyID, c.lastErr)
+		}
+		return nil
 	}
 	if c.proc == nil {
 		if !c.closed && !c.quitting && c.refreshHolding() {
 			c.watched()
 		}
-		return
+		return nil
 	}
 	proc := c.proc
 	c.events = nil
 	c.rememberDeadACP(proc)
-	_ = proc.Close()
+	closeErr := proc.Close()
 	c.setStatus(func() {
 		c.proc = nil
 		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
@@ -497,6 +514,12 @@ func (c *conv) stopProcess(reason string) {
 		c.watched()
 	}
 	c.r.signalMigrationReplaySettled(c)
+	if hp, ok := proc.(holderProcess); ok {
+		if err := hp.StopError(); err != nil {
+			return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, err)
+		}
+	}
+	return closeErr
 }
 
 // letGo is the daemon's shutdown: a held process (a lead's, or a spawned

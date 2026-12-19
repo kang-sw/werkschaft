@@ -109,6 +109,7 @@ func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
+	replyID := c.rec.ReplyID
 	isChild := c.r.isChildRecord(c.rec)
 	st := closedState(c.rec)
 	if c.rec.Lead && c.rec.CompanionRole == "" {
@@ -138,6 +139,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	// Keep the lock-free tree projection honest for callers that set
+	// proc under mu without a setStatus sync.
+	c.procMirror.Store(c.proc != nil && !c.closed)
 	st.CredentialStale = c.credentialStaleLocked()
 	st.AuthRefreshQueued = !c.closed && c.proc != nil && c.authRefreshQueued && c.r.credSlotEligible(c.rec.Backend)
 	st.LiveExec = !c.closed && c.r.observedExecLive(c.rec.ReplyID) > 0
@@ -262,6 +266,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.ApprovalStrategyEffective = ApprovalStrategyNativeAuto
 	}
 	st.SafeStop = selfSafe
+	// Memory-only tree projection, computed after c.mu is released:
+	// hasLiveTree takes r.mu and per-conversation mirrors only.
+	st.HasLiveTree = c.r.hasLiveTree(replyID)
 	return st
 }
 

@@ -211,6 +211,7 @@ func (c *conv) syncStateLocked() {
 	c.closedMirror.Store(c.closed)
 	c.closedOrParked.Store(c.closed || c.parkedOut)
 	c.awakeMirror.Store(c.awakeNoExecLocked())
+	c.procMirror.Store(c.proc != nil && !c.closed)
 }
 
 // isAwake reports awakeLocked without acquiring c.mu.
@@ -258,14 +259,17 @@ func (r *Runner) awakeChildrenLocked(parent ParentRef) int {
 
 // releasePendingSpawnLocked drops one in-flight spawn slot for parent.
 // Caller holds r.mu. Bumps childGCRev on every release (decrement, delete,
-// or claim) so child-GC proofs see pending-reservation changes.
+// or claim) so child-GC proofs see pending-reservation changes, and
+// broadcasts so tree-stop settlement rechecks without holding r.mu.
 func (r *Runner) releasePendingSpawnLocked(parent ParentRef) {
 	r.childGCRev++
 	if r.pendingSpawns[parent] <= 1 {
 		delete(r.pendingSpawns, parent)
+		r.broadcastSpawnChangeLocked()
 		return
 	}
 	r.pendingSpawns[parent]--
+	r.broadcastSpawnChangeLocked()
 }
 
 // reserveSpawnWidth checks parent's awake direct children under r.mu and
@@ -295,6 +299,16 @@ func (r *Runner) reserveParentSlot(parent ParentRef, checkWidth bool) (claimLock
 			waited = true
 			continue
 		}
+		// A reversible tree stop fencing this parent delays the
+		// reservation (holding no lock) until its own fence lifts;
+		// the session stays resumable and settles normally after.
+		if r.treeFences[parent.ReplyID] > 0 {
+			wait := r.spawnChangeChanLocked()
+			r.mu.Unlock()
+			<-wait
+			waited = true
+			continue
+		}
 		if parent.Kind == ParentConversation && r.convs[parent.ReplyID] == nil && !r.parked[parent.ReplyID] {
 			_, closed := r.closedIndex[parent.ReplyID]
 			if waited || closed {
@@ -313,6 +327,7 @@ func (r *Runner) reserveParentSlot(parent ParentRef, checkWidth bool) (claimLock
 		}
 		r.pendingSpawns[parent]++
 		r.childGCRev++
+		r.broadcastSpawnChangeLocked()
 		r.mu.Unlock()
 		break
 	}

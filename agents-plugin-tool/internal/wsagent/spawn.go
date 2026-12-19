@@ -270,6 +270,8 @@ func (r *Runner) spawned(c *conv, prompt string, owner *OwnedTurn) (State, error
 	c.spawnPending = false
 	c.syncStateLocked()
 	c.mu.Unlock()
+	// Tree-stop settlement waits for this handoff outside every lock.
+	c.r.broadcastSpawnChange()
 	if err != nil {
 		_, _ = r.CloseConversation(c.rec.ReplyID)
 		return State{}, err

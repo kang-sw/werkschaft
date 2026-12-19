@@ -143,6 +143,13 @@ func (c *conv) mailChanged() {
 		// the page.
 		c.r.notify(rec.ReplyID, rec.Root)
 	}
+	if len(mail) > 0 && c.treeWakeFreshMail() {
+		// Mail signaled after a tree stop latched this conversation is
+		// the fresh wake the stop preserves resumability for; mail
+		// claimed here that signaled before the latch stays held
+		// behind it (kick below then starts nothing).
+		c.treeWakeLatched.Store(false)
+	}
 	if (len(mail) > 0 || len(c.rec.Mail) > 0) && c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
@@ -314,6 +321,12 @@ func (c *conv) inboxMutated(n int) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	// A tree-stopped conversation resumes only on a fresh message or
+	// post-latch mail (both clear the latch before signaling): residual
+	// inbox entries, exec notices and child reports stay held.
+	if c.treeWakeLatched.Load() && c.proc == nil {
+		return false
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
@@ -453,6 +466,11 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 }
 
 func (c *conv) kickInput() {
+	// Direct automatic callers (quota continuation) obey the same tree
+	// wake latch as canKick: held input waits for a fresh message/mail.
+	if c.treeWakeLatched.Load() && c.proc == nil {
+		return
+	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
 		c.setStatus(func() { c.lastErr = err.Error() })
 		return

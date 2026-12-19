@@ -617,6 +617,14 @@ type Runner struct {
 	descendantRev        atomic.Uint64                  // bumped only under mu on childrenIndex edge add/remove
 	descendantCache      map[string][]string            // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
 	pendingSpawns        map[ParentRef]int              // mu; in-flight width-checked spawns until registered
+	// treeFences refcounts reversible tree-stop spawn-admission holds by
+	// parent reply-id, under mu; independent of resumeMu and of each
+	// other, so overlapping stops lift only their own holds.
+	treeFences map[string]int
+	// spawnChangeC is closed and replaced under mu on every pendingSpawns
+	// or treeFences change; tree-stop settlement and fenced spawns wait
+	// on it without holding mu.
+	spawnChangeC chan struct{}
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection

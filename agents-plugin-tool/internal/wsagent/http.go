@@ -388,8 +388,18 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 	case action == "stop":
 		var body struct {
 			SafeOnly bool `json:"safe_only"`
+			Tree     bool `json:"tree"`
 		}
 		if !decode(w, req, &body) {
+			return
+		}
+		if body.Tree {
+			st, res, err := r.StopTree(id, body.SafeOnly)
+			writeAnswer(w, http.StatusOK, stopTreeResponse{
+				State:          view(st),
+				TreeStopped:    err == nil,
+				StopTreeResult: res,
+			}, err)
 			return
 		}
 		st, err := r.stop(id, body.SafeOnly)

@@ -80,6 +80,18 @@ type conv struct {
 	closedMirror          atomic.Bool // a parked loop ended without closing the binding
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
+	// procMirror mirrors c.proc != nil && !c.closed under mu for
+	// lock-free tree projections (hasLiveTree) that must not take c.mu
+	// under r.mu. Kept by syncStateLocked.
+	procMirror atomic.Bool
+	// treeWakeLatched is the reversible tree-stop wake latch: while set
+	// and no process runs, automatic kicks (residual inbox, exec
+	// notices, child reports) start nothing. A fresh admitted message
+	// or post-latch mailbox mail clears it. treeWakeMailSignal is the
+	// mailSignal counter at latch time, distinguishing that fresh mail
+	// from residual undrained mail.
+	treeWakeLatched    atomic.Bool
+	treeWakeMailSignal atomic.Uint64
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
