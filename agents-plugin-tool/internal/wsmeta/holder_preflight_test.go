@@ -3,6 +3,7 @@ package wsmeta
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -731,6 +732,155 @@ func TestVisitHolderRecordsLiveUncheckpointedWAL(t *testing.T) {
 	}
 	if info, err := os.Stat(walPath); err != nil || info.Size() <= 32 {
 		t.Fatalf("live WAL was checkpointed or removed: info=%v err=%v", info, err)
+	}
+}
+
+func TestVisitHolderRecordsRecycledWAL(t *testing.T) {
+	dir := t.TempDir()
+	s := holderPreflightCleanStore(t, dir)
+	ctx := context.Background()
+	rec := []byte(holderPreflightLegacyJSON(t, "alpha", map[string]any{"holder_id": "h-live", "holder_seq": 1}))
+	if err := s.PutRecord(ctx, "alpha", "g", rec); err != nil {
+		t.Fatal(err)
+	}
+	// First generation: enough single-record deltas that the rewound WAL
+	// keeps a physical stale tail after the smaller rewrite below.
+	for i := 0; i < 32; i++ {
+		patch := map[string]json.RawMessage{"label": json.RawMessage(fmt.Sprintf(`"stale-%02d"`, i))}
+		if err := s.PatchRecord(ctx, "alpha", patch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walPath := filepath.Join(dir, DBName+"-wal")
+	// Synchronous PASSIVE checkpoint: unlike Close, PASSIVE does not
+	// truncate the WAL, so the next write rewinds to frame zero and leaves
+	// the older generation's frames after its shorter current prefix.
+	// testOpts disables the background checkpoint timer, so this scan is
+	// the only checkpoint between the two generations.
+	s.mu.Lock()
+	var busy, logFrames, checkpointed int
+	cpErr := s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logFrames, &checkpointed)
+	s.mu.Unlock()
+	if cpErr != nil {
+		t.Fatal(cpErr)
+	}
+	if busy != 0 || checkpointed != logFrames || checkpointed == 0 {
+		t.Fatalf("PASSIVE checkpoint incomplete: busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
+	walInfo, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpointedWALSize := walInfo.Size()
+	if _, err := os.Stat(filepath.Join(dir, DBName+"-shm")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live EXCLUSIVE store unexpectedly has -shm after PASSIVE checkpoint: %v", err)
+	}
+
+	// Smaller rewrite (three transactions against the first generation's
+	// dozens of frames): the latest delta, a new holder cursor, and an
+	// active durable record carrying the fields a cutover must block on.
+	if err := s.PatchRecord(ctx, "alpha", map[string]json.RawMessage{"label": json.RawMessage(`"recycled-latest"`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHolderCursor(ctx, "alpha", "h-live", 11); err != nil {
+		t.Fatal(err)
+	}
+	durable := holderPreflightLegacyJSON(t, "beta", map[string]any{
+		"backend":      "codex",
+		"holder_id":    "h-beta",
+		"turn_open":    true,
+		"durable_turn": map[string]any{"turn_id": "turn-recycled"},
+	})
+	if err := s.PutDurableAgentRecord(ctx, DurableAgentRecord{ReplyID: "beta", Backend: "codex", JSON: json.RawMessage(durable)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Physical layout: a current-salt commit prefix, then stale frames
+	// from the checkpointed generation still occupying the retained WAL.
+	walBytes, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(walBytes)) != checkpointedWALSize {
+		t.Fatalf("smaller rewrite changed WAL size: checkpointed %d bytes, now %d", checkpointedWALSize, len(walBytes))
+	}
+	if len(walBytes) < 32 {
+		t.Fatalf("WAL too short: %d bytes", len(walBytes))
+	}
+	pageSize := binary.BigEndian.Uint32(walBytes[8:12])
+	if pageSize == 0 {
+		t.Fatal("WAL header has zero page size")
+	}
+	frameSize := 24 + int(pageSize)
+	if (len(walBytes)-32)%frameSize != 0 {
+		t.Fatalf("WAL size %d is not a whole number of %d-byte frames", len(walBytes), frameSize)
+	}
+	salt1 := binary.BigEndian.Uint32(walBytes[16:20])
+	salt2 := binary.BigEndian.Uint32(walBytes[20:24])
+	totalFrames := (len(walBytes) - 32) / frameSize
+	currentFrames, staleFrames := 0, 0
+	lastCurrentCommit := false
+	for i := 0; i < totalFrames; i++ {
+		off := 32 + i*frameSize
+		frameSalt1 := binary.BigEndian.Uint32(walBytes[off+8 : off+12])
+		frameSalt2 := binary.BigEndian.Uint32(walBytes[off+12 : off+16])
+		if staleFrames == 0 && frameSalt1 == salt1 && frameSalt2 == salt2 {
+			currentFrames++
+			lastCurrentCommit = binary.BigEndian.Uint32(walBytes[off+4:off+8]) != 0
+			continue
+		}
+		if staleFrames == 0 && !lastCurrentCommit {
+			t.Fatalf("stale frame %d appears before any current commit (current=%d)", i, currentFrames)
+		}
+		staleFrames++
+		if age := salt1 - frameSalt1; age == 0 {
+			t.Fatalf("stale frame %d carries current salt1 with mismatched salt2", i)
+		}
+	}
+	if currentFrames == 0 || !lastCurrentCommit {
+		t.Fatalf("no complete current commit in WAL prefix: current=%d lastCommit=%v", currentFrames, lastCurrentCommit)
+	}
+	if staleFrames == 0 {
+		t.Fatalf("recycled WAL has no stale tail: %d current frames", currentFrames)
+	}
+	if _, err := os.Stat(filepath.Join(dir, DBName+"-shm")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live EXCLUSIVE store unexpectedly has -shm after rewrite: %v", err)
+	}
+
+	before := holderPreflightSnapshot(t, dir)
+	got := holderPreflightCollect(t, dir)
+	if ids := holderPreflightIDs(got); !reflect.DeepEqual(ids, []string{"alpha", "beta"}) {
+		t.Fatalf("ids = %v, want alpha beta", ids)
+	}
+	// VisitHolderRecords only observes records; assert the latest values
+	// and the blocker fields directly (the dashboard owns rejecting a
+	// cutover over them).
+	var alpha map[string]any
+	if err := json.Unmarshal(got["alpha"], &alpha); err != nil {
+		t.Fatal(err)
+	}
+	if alpha["label"] != "recycled-latest" || alpha["holder_id"] != "h-live" || alpha["holder_seq"] != float64(11) {
+		t.Fatalf("recycled assembled record = %v, want label recycled-latest, holder_id h-live, holder_seq 11", alpha)
+	}
+	var beta map[string]any
+	if err := json.Unmarshal(got["beta"], &beta); err != nil {
+		t.Fatal(err)
+	}
+	if beta["backend"] != "codex" || beta["holder_id"] != "h-beta" || beta["turn_open"] != true {
+		t.Fatalf("recycled durable record = %v, want backend codex, holder_id h-beta, turn_open true", beta)
+	}
+	turn, ok := beta["durable_turn"].(map[string]any)
+	if !ok || turn["turn_id"] != "turn-recycled" {
+		t.Fatalf("recycled durable_turn = %v, want nonnull turn object with turn_id turn-recycled", beta["durable_turn"])
+	}
+	if after := holderPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("recycled WAL visit changed tree:\nbefore %v\nafter  %v", before, after)
+	}
+	if _, err := os.Stat(filepath.Join(dir, DBName+"-shm")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("visit created -shm: %v", err)
+	}
+	if info, err := os.Stat(walPath); err != nil || info.Size() != checkpointedWALSize {
+		t.Fatalf("visit changed recycled WAL: info=%v err=%v", info, err)
 	}
 }
 
