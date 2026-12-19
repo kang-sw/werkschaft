@@ -29,26 +29,36 @@ func (h *Hosted) deliver(j *hostedJob) {
 // notice hold. Exit callers already publish runningChanged after saving.
 func (h *Hosted) deliverCompletion(j *hostedJob) bool {
 	h.mu.Lock()
-	if !h.started || h.closed || j.row.Notice != NoticePending || j.delivering || j.publishing {
+	if !h.started || h.closed || j.row.Notice != NoticePending || j.delivering || j.publishing || j.wakeSuppressed {
 		h.mu.Unlock()
 		return false
 	}
 	j.delivering = true
+	j.deliveringC = make(chan struct{})
 	row := h.rowLocked(j)
 	h.mu.Unlock()
 	text := h.noticeText(row, j)
 	out, err := h.opts.Sessions.Notify(row.Owner, row.Gen, "exec:"+row.ID+":exit", text)
 	h.mu.Lock()
-	j.delivering = false
+	h.finishDeliveringLocked(j)
 	released := h.releaseNoticeHoldLocked(j)
 	switch {
 	case err != nil || out == NoticeDeferred:
 		if err != nil {
 			h.logf("completion notice of %s: %v", row.ID, err)
 		}
-		h.scheduleRetryLocked()
-		h.mu.Unlock()
-		return released
+		if j.wakeSuppressed {
+			// A tree stop settled this job while its notice was in
+			// flight and nothing was admitted: suppress the wake
+			// instead of arming the retry that would re-wake the
+			// stopped owner after it unfences. Falls through to the
+			// save below so the suppressed state is the stored one.
+			j.row.Notice = NoticeSuppressed
+		} else {
+			h.scheduleRetryLocked()
+			h.mu.Unlock()
+			return released
+		}
 	case out == NoticeDropped:
 		j.row.Notice = NoticeSuppressed
 	default:

@@ -22,6 +22,7 @@ type exclusiveWaitCandidate struct {
 func (h *Hosted) exclusiveWaitCandidateLocked(j *hostedJob) exclusiveWaitCandidate {
 	r := &j.row
 	if !h.started || h.closed || h.jobs[r.ID] != j || h.ownerFences[r.Owner] ||
+		j.wakeSuppressed || (j.origin != OriginUser && h.agentFencedLocked(r.Owner)) ||
 		j.starting || j.recovering || j.publishing || j.stopping || j.stopAttempt != nil ||
 		r.Terminal() || r.LockDomain == "" || !r.LockExclusive || r.LockPriority == wslock.PriorityUser ||
 		r.PayloadPID != 0 || r.LockOutcome != "" || r.RemoteCleanupState != "" {
@@ -86,6 +87,7 @@ func (h *Hosted) sweepExclusiveWait() time.Duration {
 		h.mu.Lock()
 		if !j.waitInFlight && int(elapsed/exclusiveWaitInterval) > j.waitStep && h.exclusiveWaitCandidateLocked(j) == c {
 			j.waitInFlight = true
+			j.waitC = make(chan struct{})
 			h.background.Add(1)
 			go h.notifyExclusiveWait(c, source)
 		}
@@ -101,6 +103,10 @@ func (h *Hosted) notifyExclusiveWait(c exclusiveWaitCandidate, source LockQueueS
 	defer func() {
 		h.mu.Lock()
 		j.waitInFlight = false
+		if j.waitC != nil {
+			close(j.waitC)
+			j.waitC = nil
+		}
 		if settled > 0 {
 			j.waitStep = settled
 		}

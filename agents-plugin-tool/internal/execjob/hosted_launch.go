@@ -339,7 +339,8 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	unlockAuthority = sync.OnceFunc(unlockAuthority)
 	defer unlockAuthority()
 	h.mu.Lock()
-	if j.row.Terminal() || j.stopping || h.ownerFences[owner.ID] {
+	if j.row.Terminal() || j.stopping || h.ownerFences[owner.ID] ||
+		(j.origin != OriginUser && h.agentFencedLocked(owner.ID)) {
 		// Its owner closed (or the job was stopped) while it waited for
 		// approval: the process never starts. A stop already ended the job
 		// and its holder (stop); a fence alone fails the start here.
@@ -348,9 +349,13 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			unlockAuthority()
 			return h.view(j, OutcomeDone), errClosedBeforeStart
 		}
+		cause := errClosedBeforeStart
+		if j.origin != OriginUser && h.agentFencedLocked(owner.ID) && !h.ownerFences[owner.ID] {
+			cause = errAgentFencedBeforeStart
+		}
 		h.mu.Unlock()
 		unlockAuthority()
-		return h.failStart(j, holder, errClosedBeforeStart)
+		return h.failStart(j, holder, cause)
 	}
 	// From here a stop waits for the hand-over and then ends the process.
 	// release opens that wait once, on every path out (a recovered panic in
@@ -577,6 +582,10 @@ func (h *Hosted) admit(j *hostedJob) error {
 		h.mu.Unlock()
 		return errors.New("exec: the owning session is closing")
 	}
+	if j.origin != OriginUser && h.agentFencedLocked(j.row.Owner) {
+		h.mu.Unlock()
+		return errors.New("exec: the owning session is stopping its agent jobs")
+	}
 	if root, reason := h.fencedRootLocked(j); root != "" {
 		h.mu.Unlock()
 		return fmt.Errorf("exec: the worktree %s is %s", root, reason)
@@ -646,6 +655,11 @@ func (h *Hosted) admit(j *hostedJob) error {
 // errClosedBeforeStart answers a launch whose owner closed (or whose job
 // was stopped) before its process started.
 var errClosedBeforeStart = errors.New("exec: the owning session closed before the job started")
+
+// errAgentFencedBeforeStart answers a launch whose owner took a tree-stop
+// agent fence before its process started: the fence alone, with no stop,
+// fails the start while it stands.
+var errAgentFencedBeforeStart = errors.New("exec: the owning session is stopping its agent jobs before the job started")
 
 // failStart ends j, whose process did not start as asked, and its holder.
 // The holder is stopped first, because a child may run under it (a spawn

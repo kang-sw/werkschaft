@@ -353,11 +353,13 @@ func (h *Hosted) retryStopNotice(j *hostedJob) {
 // deferred again changes nothing the list shows.
 func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	h.mu.Lock()
-	if !j.userStopped || !j.stopOwed || j.stopNotice != from || !h.started || h.closed || j.publishing {
+	if !j.userStopped || !j.stopOwed || j.stopNotice != from || !h.started || h.closed || j.publishing ||
+		(j.origin != OriginUser && j.wakeSuppressed) {
 		h.mu.Unlock()
 		return
 	}
 	j.delivering = true
+	j.deliveringC = make(chan struct{})
 	row, origin := h.rowLocked(j), j.origin
 	h.mu.Unlock()
 	note := h.opts.Sessions.StopNote(row.Owner)
@@ -389,7 +391,16 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 		}
 	}
 	h.mu.Lock()
-	j.delivering = false
+	h.finishDeliveringLocked(j)
+	if j.origin != OriginUser && j.wakeSuppressed &&
+		(outcome == StopNoticePending || outcome == StopNoticeFailed) {
+		// A tree stop settled this job while its notice was in flight
+		// and nothing was admitted: close the notice instead of
+		// leaving the retry that would wake the stopped owner. Mail
+		// an accepted admission already delivered stays sent.
+		outcome = StopNoticeClosed
+		j.stopOwed = false
+	}
 	j.stopNotice = outcome
 	// The first outcome always changes StopNoticeNone, so the existing
 	// HUD wake also publishes the release for either origin.
