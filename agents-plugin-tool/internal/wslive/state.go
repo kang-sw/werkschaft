@@ -156,6 +156,11 @@ type Event struct {
 	// the confirmed send delivered, which the turn's closing line carries
 	// unless a compaction lands first. Non-positive values are ignored.
 	CompactionBytes int64 `json:"compaction_bytes,omitempty"`
+	// ResetSeq is a daemon-internal live KindReset boundary sequence,
+	// assigned once at the /clear source and propagated unchanged on every
+	// delivery or retry of that boundary. Zero means the producer assigned
+	// none (legacy/external). Never accepted from the wire.
+	ResetSeq uint64 `json:"-"`
 	// Context, Limits, and Cost are a status event's figures. They are not
 	// under a "status" key, which is an agent's status above.
 	Context *UsageContext `json:"context,omitempty"`

@@ -740,7 +740,7 @@ const codexWritableRootsSupported = true
 func (p *codexProcess) Send(text string) error {
 	session := p.m.session()
 	if session == "" {
-		return errors.New("the Codex thread is not open")
+		return fmt.Errorf("%w: the Codex thread is not open", errSendNotAccepted)
 	}
 	params := map[string]any{"threadId": session, "input": codexInput(text)}
 	if p.model != "" {

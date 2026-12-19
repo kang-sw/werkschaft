@@ -154,6 +154,11 @@ type Record struct {
 	// CompactionResetSeq is the last source-assigned live reset committed
 	// with CompactionEpoch. Older or repeated deliveries cannot reopen it.
 	CompactionResetSeq uint64 `json:"compaction_reset_seq,omitempty"`
+	// CompactionResetPendingSeq is a source-assigned live reset minted at a
+	// successful /clear whose epoch commit has not landed yet. It survives
+	// restart so the same boundary (never a freshly minted id) can be
+	// retried; committing CompactionResetSeq clears it atomically.
+	CompactionResetPendingSeq uint64 `json:"compaction_reset_pending_seq,omitempty"`
 	// AccountSlotID is the account slot bound to this conversation's process
 	// launches (empty normalizes to the harness's implicit default slot).
 	// Additive top-level member on Record; preserved as unknown by older

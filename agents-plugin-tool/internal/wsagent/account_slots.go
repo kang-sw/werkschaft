@@ -517,6 +517,12 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 		clearPendingAccountSlotIfApplied(rec, pending)
 		rec.SessionID, rec.SessionFile = "", ""
 		rec.advanceAccountSlotStamp(0)
+		if reason == "clear" {
+			// Mint this successful /clear's reset identity once, with the
+			// slot change. The caller propagates it unchanged on KindReset;
+			// observation never mints a new one.
+			rec.CompactionResetPendingSeq = max(rec.CompactionResetSeq, rec.CompactionResetPendingSeq) + 1
+		}
 	})
 	c.changed(false)
 	c.watched()

@@ -287,7 +287,7 @@ func (p *acpProcess) sendPrompt(text, acknowledgedText string, steer bool) error
 	sid := p.m.sessionID
 	if sid == "" {
 		p.m.mu.Unlock()
-		return fmt.Errorf("the %s session is not open", p.m.d.label())
+		return fmt.Errorf("%w: the %s session is not open", errSendNotAccepted, p.m.d.label())
 	}
 	id := p.newID(acpKindPrompt)
 	p.m.promptSentTextLocked(id, acknowledgedText, steer)

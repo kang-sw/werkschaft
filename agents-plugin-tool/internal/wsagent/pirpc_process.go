@@ -450,6 +450,11 @@ func (p *pirpcProcess) Send(text string) error {
 }
 
 func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) error {
+	select {
+	case <-p.closing:
+		return fmt.Errorf("%w: the process is closing", errSendNotAccepted)
+	default:
+	}
 	revision := p.invalidatePrompt()
 	cmdType := "prompt"
 	if !retry && p.m.running() {

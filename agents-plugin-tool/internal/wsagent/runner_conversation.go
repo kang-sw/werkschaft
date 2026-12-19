@@ -293,6 +293,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// A deletion timeout must wake even a loop still handling another request.
 		worktreeCloseC: make(chan string, 1),
 	}
+	c.restoreIdleNudgeEpochs()
 	if rec.topLevelInteractiveLead() {
 		c.boardAdmission = make(chan func())
 		if loaded != nil {
