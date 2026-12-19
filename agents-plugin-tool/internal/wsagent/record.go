@@ -147,6 +147,13 @@ type Record struct {
 	// Additive top-level member on Record; preserved as unknown by older
 	// daemons (T0).
 	PendingCompaction *PendingCompaction `json:"pending_compaction,omitempty"`
+	// The initial compaction window is 1. Zero fired means no advisory
+	// has been admitted. Keep these top-level so older writers retain them.
+	CompactionEpoch     int64 `json:"compaction_epoch,omitempty"`
+	IdleNudgeFiredEpoch int64 `json:"idle_nudge_fired_epoch,omitempty"`
+	// CompactionResetSeq is the last source-assigned live reset committed
+	// with CompactionEpoch. Older or repeated deliveries cannot reopen it.
+	CompactionResetSeq uint64 `json:"compaction_reset_seq,omitempty"`
 	// AccountSlotID is the account slot bound to this conversation's process
 	// launches (empty normalizes to the harness's implicit default slot).
 	// Additive top-level member on Record; preserved as unknown by older
