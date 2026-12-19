@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // Read credential files and call external stores before taking the usage lock.
@@ -100,6 +101,73 @@ func maxPlanReset(windows []planUsageWindow, now int64, minPercent float64) int6
 		}
 	}
 	return best
+}
+
+// strictAdmissionDiagnostics derives the strict pre-dispatch snapshot for
+// one window set: confirmed exhaustion is a live >=100% or disabled window,
+// independent of whether its reset time is known. Out-of-range persisted
+// values fail safe as exhausted but are excluded from PercentKnown. Expired
+// windows (a past ResetsAt) are stale and never block. Percent reports the
+// highest live valid reading; ResetsAt reports the latest future reset among
+// exhausted windows (0 when none is known). Zero I/O.
+func strictAdmissionDiagnostics(windows []planUsageWindow, now int64) wslive.QuotaAdmission {
+	var adm wslive.QuotaAdmission
+	for _, w := range windows {
+		if w.ResetsAt != 0 && w.ResetsAt <= now {
+			continue
+		}
+		if validUsage(w.Percent) && (!adm.PercentKnown || w.Percent > adm.Percent) {
+			adm.Percent = w.Percent
+			adm.PercentKnown = true
+		}
+		if w.Disabled || w.Percent >= 100 {
+			adm.Exhausted = true
+			if w.ResetsAt > adm.ResetsAt {
+				adm.ResetsAt = w.ResetsAt
+			}
+		}
+	}
+	return adm
+}
+
+// quotaAdmissionForSlot returns the strict cached-exhaustion snapshot for
+// (backend, slotID, model) from daemon memory, with usage/reset diagnostics
+// and producer-owned healthy live-probe evidence where available. Unlike
+// quotaResetAtForSlot it never applies the post-429 >=90% backfill: a 94%
+// bucket is allowed here while the reset-time lookup still reports its
+// reset. An empty slotID queries the active slot. Zero disk/network I/O.
+func (s *planUsageStore) quotaAdmissionForSlot(backend, slotID, model string) wslive.QuotaAdmission {
+	if s == nil || backend == "" {
+		return wslive.QuotaAdmission{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowTime().UnixMilli()
+	slot := strings.TrimSpace(slotID)
+	if slot != "" {
+		slot = wscred.NormalizeAccountSlotID(slot)
+	}
+	if adm, ok := s.agyQuotaAdmissionForSlotLocked(backend, slot, model, now); ok {
+		return adm
+	}
+	if slot != "" {
+		active := s.activeSlotForHarnessLocked(backend)
+		if active == "" {
+			active = wscred.DefaultAccountSlotID
+		}
+		if slot != active {
+			if snap, ok := s.slotSnapshots[slotKey{harness: backend, slotID: slot}]; ok {
+				return strictAdmissionDiagnostics(snap.Windows, now)
+			}
+			return wslive.QuotaAdmission{}
+		}
+	}
+	for _, entry := range []planUsageEntry{s.claude, s.gpt} {
+		if entry.Harness == backend {
+			return strictAdmissionDiagnostics(entry.Windows, now)
+		}
+	}
+	return wslive.QuotaAdmission{}
 }
 
 // quotaResetAt returns a cached future quota reset timestamp (epoch ms) from

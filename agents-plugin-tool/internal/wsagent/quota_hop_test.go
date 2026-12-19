@@ -87,6 +87,7 @@ type hopTestEnv struct {
 	now        time.Time
 	timers     *leverTimers
 	reset      func(backend, model string) int64
+	admission  func(backend, slotID, model string) wslive.QuotaAdmission
 }
 
 func newHopTestEnv(t *testing.T, withAlternate bool, cfgOverrides map[string]string) *hopTestEnv {
@@ -123,6 +124,15 @@ func newHopTestEnv(t *testing.T, withAlternate bool, cfgOverrides map[string]str
 			return 0
 		}
 		return fn(backend, model)
+	}
+	h.config.QuotaAdmissionForSlot = func(backend, slotID, model string) wslive.QuotaAdmission {
+		env.nowMu.Lock()
+		fn := env.admission
+		env.nowMu.Unlock()
+		if fn == nil {
+			return wslive.QuotaAdmission{}
+		}
+		return fn(backend, slotID, model)
 	}
 	h.config.Mail = newHeldFakeMail()
 	h.config.ChildMail = env.got.add
@@ -188,6 +198,15 @@ func (e *hopTestEnv) advance(d time.Duration) {
 func (e *hopTestEnv) setQuotaResetAt(fn func(backend, model string) int64) {
 	e.nowMu.Lock()
 	e.reset = fn
+	e.nowMu.Unlock()
+}
+
+// setQuotaAdmission installs the strict cached-exhaustion evidence used by
+// admission-time checks (quota hop, sidecar admission). The legacy
+// setQuotaResetAt backfill remains for post-429 reset enrichment only.
+func (e *hopTestEnv) setQuotaAdmission(fn func(backend, slotID, model string) wslive.QuotaAdmission) {
+	e.nowMu.Lock()
+	e.admission = fn
 	e.nowMu.Unlock()
 }
 
@@ -483,20 +502,20 @@ func TestQuotaHopSkipsExhaustedSubLeadsWithoutWakingOrSticking(t *testing.T) {
 	env := newHopTestEnv(t, true, nil)
 	lead, _ := env.createHostedLead(t)
 
-	// Chain: lead (healthy) <- sub1 (exhausted via QuotaResetAt) <- sub2 (exhausted via failure) <- leaf
+	// Chain: lead (healthy) <- sub1 (exhausted via strict admission) <- sub2 (exhausted via failure) <- leaf
 	sub1, sub1Proc, sub1Tok := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "sub-1", "medium")
 	sub2, sub2Proc, sub2Tok := env.spawnNestedChild(t, sub1Tok, "claude.small", "sub-2", "manage leaf")
 	leaf, leafProc, _ := env.spawnNestedChild(t, sub2Tok, "claude.small", "leaf-worker", "do leaf work")
 
-	// sub1 finishes its initial turn (held waiting for sub2), mark its model exhausted via QuotaResetAt.
+	// sub1 finishes its initial turn (held waiting for sub2), mark its model exhausted via strict admission evidence.
 	env.endTurn(sub1Proc)
 	// sub2 hits usage limit (signal 1) with future reset.
 	resetsAt := env.currentNow().Add(2 * time.Hour).UnixMilli()
-	env.setQuotaResetAt(func(backend, model string) int64 {
+	env.setQuotaAdmission(func(backend, slotID, model string) wslive.QuotaAdmission {
 		if backend == BackendClaude && model == "claude-medium" {
-			return resetsAt
+			return wslive.QuotaAdmission{Exhausted: true, Percent: 100, PercentKnown: true, ResetsAt: resetsAt}
 		}
-		return 0
+		return wslive.QuotaAdmission{}
 	})
 	env.failWithUsageLimit(sub2Proc, "sub2 usage limit", resetsAt)
 	wstestutil.Wait(t, "sub2 exhausted and hopped to lead", func() (bool, string) {
@@ -508,7 +527,7 @@ func TestQuotaHopSkipsExhaustedSubLeadsWithoutWakingOrSticking(t *testing.T) {
 		t.Fatalf("exhausted sub1 received mail for sub2: %+v", mails)
 	}
 
-	// Now leaf hits usage limit: must skip BOTH sub2 (failure) and sub1 (QuotaResetAt) and reach top-lead.
+	// Now leaf hits usage limit: must skip BOTH sub2 (failure) and sub1 (strict admission) and reach top-lead.
 	env.failWithUsageLimit(leafProc, "leaf usage limit", resetsAt)
 	wstestutil.Wait(t, "leaf exhaustion hopped to top-lead", func() (bool, string) {
 		return len(env.mailsForChild(lead.ID, leaf.ID)) == 1, "waiting for leaf hopped mail"

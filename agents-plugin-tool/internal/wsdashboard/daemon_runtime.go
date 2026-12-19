@@ -271,6 +271,18 @@ func (d *Daemon) QuotaResetAtForSlot(backend, slotID, model string) int64 {
 	return d.planUsage.quotaResetAtForSlot(backend, slotID, model)
 }
 
+// QuotaAdmissionForSlot returns the strict cached-exhaustion snapshot
+// (confirmed >=100%/disabled only, never the post-429 >=90% backfill) with
+// usage/reset diagnostics and producer-owned healthy live-probe evidence
+// for (backend, slotID, model). An empty slotID queries the active slot.
+// Zero disk/network I/O; safe for pre-dispatch admission checks.
+func (d *Daemon) QuotaAdmissionForSlot(backend, slotID, model string) wslive.QuotaAdmission {
+	if d == nil || d.planUsage == nil {
+		return wslive.QuotaAdmission{}
+	}
+	return d.planUsage.quotaAdmissionForSlot(backend, slotID, model)
+}
+
 // agyActivity exposes completion of the lock-taking handoff to package tests.
 func (d *Daemon) agyActivity(done chan<- struct{}) {
 	if d.planUsage == nil {

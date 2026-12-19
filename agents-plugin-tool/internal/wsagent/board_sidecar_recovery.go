@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -139,6 +140,32 @@ func (c *conv) checkpointBoardSidecar(next *Record, res TurnResult, interim bool
 		if c.failure != nil && c.failure.Kind == wslive.NoticeUsageLimit {
 			next.BoardSidecarResetAt = c.failure.ResetsAt
 		}
+		if next.BoardSidecarResetAt <= 0 {
+			// Post-429 backfill only (the legacy >=90% helper): enrich the
+			// persisted quarantine when a future reset is known. The
+			// in-memory Notice keeps ResetsAt == 0 untouched.
+			if at := c.r.quotaResetAt(next.Backend, next.AccountSlotID, next.Model); at > c.r.now().UnixMilli() {
+				next.BoardSidecarResetAt = at
+			}
+		}
+		if next.BoardSidecarResetAt <= 0 {
+			// Unknown-reset cooldown anchor: stageTurnSettlement already
+			// stamped LastActiveAt for this checkpoint; restamp it with
+			// subsecond precision so the five-minute bound is exact. A
+			// pre-existing unknown-reset quarantine keeps its original
+			// anchor, so repeated failures/checks cannot slide the expiry.
+			prior := c.record()
+			if _, ok := boardSidecarQuotaAnchorMs(prior); !(prior.BoardSidecarQuota && prior.BoardSidecarResetAt <= 0 && ok) {
+				next.LastActiveAt = c.r.now().UTC().Format(time.RFC3339Nano)
+			} else {
+				next.LastActiveAt = prior.LastActiveAt
+			}
+		}
+	} else if res.Status == TurnDone {
+		// A successful terminal settlement clears any runtime quarantine
+		// in the same staged record; durable settlement writes it before
+		// publishing, so readers never see the clear before the checkpoint.
+		next.BoardSidecarQuota, next.BoardSidecarResetAt = false, 0
 	}
 	if pendingKey != "" {
 		// The deadline can still win during this write. Leave the bounded

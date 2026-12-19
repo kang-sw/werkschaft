@@ -344,6 +344,10 @@ type Options struct {
 	// (backend, slotID, model). Falls back to QuotaResetAt when nil. Must not
 	// perform disk or network I/O.
 	QuotaResetAtForSlot func(backend, slotID, model string) int64
+	// QuotaAdmissionForSlot returns strict cached exhaustion and correlated
+	// live-probe evidence. It must perform zero disk/network I/O. The legacy
+	// reset-only hooks above are exclusively post-failure backfill.
+	QuotaAdmissionForSlot func(backend, slotID, model string) wslive.QuotaAdmission
 	// WhiteboardRevision, when not nil, reads the in-memory revision of the
 	// whiteboard a lead (working root, ws session key) already holds, 0 when
 	// none is held. A whiteboard-only lead's turn that leaves it unchanged yet
