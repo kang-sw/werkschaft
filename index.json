@@ -366,19 +366,6 @@
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
     },
-    "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
-      "registered_at": "2026-12-14T13:43:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-14T14:23:17Z",
-        "impl": {
-          "branch": "impl/track/0.56/grove-afar-swell"
-        }
-      }
-    },
     "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
       "registered_at": "2026-12-14T06:59:10Z"
     },
@@ -400,9 +387,6 @@
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
       "registered_at": "2026-12-15T13:15:42Z"
     },
-    "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
-      "registered_at": "2026-12-14T21:49:20Z"
-    },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
@@ -421,50 +405,8 @@
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
       "registered_at": "2026-12-16T11:09:04Z"
     },
-    "261217-chore-sync-develop-into-track-056": {
-      "registered_at": "2026-12-17T12:53:59Z"
-    },
-    "261217-epic-consolidate-adapter-shards-into-core-holder": {
-      "registered_at": "2026-12-17T02:24:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-19T13:21:56Z"
-      }
-    },
-    "261217-feat-adapter-shard-routing-core-holder-cutover": {
-      "registered_at": "2026-12-17T02:49:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-18T05:54:01Z",
-        "impl": {
-          "branch": "impl/track/0.56/boozy-jolt-femur"
-        }
-      }
-    },
-    "261217-feat-core-holder-multitenant-shard-service": {
-      "registered_at": "2026-12-17T02:49:14Z"
-    },
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
-    },
-    "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
-      "registered_at": "2026-12-17T02:49:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-18T19:03:56Z",
-        "impl": {
-          "branch": "impl/track/0.56/fax-tried-outer"
-        }
-      }
     },
     "261218-epic-workflow-mode-vanilla-and-registry": {
       "registered_at": "2026-12-18T06:30:27Z"
@@ -487,34 +429,8 @@
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
     },
-    "261219-bug-core-holder-windows-runtime-and-test-parity": {
-      "registered_at": "2026-12-18T22:44:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-18T23:10:32Z",
-        "impl": {
-          "branch": "impl/track/0.56/drum-say-map"
-        }
-      }
-    },
     "261219-bug-idle-compaction-nudge-once-per-window": {
       "registered_at": "2026-12-19T12:58:02Z"
-    },
-    "261219-bug-track-056-full-suite-debt-and-zombie-reaping": {
-      "registered_at": "2026-12-19T07:03:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.56",
-        "phase": "closed",
-        "touched_at": "2026-12-19T07:25:49Z",
-        "impl": {
-          "branch": "impl/track/0.56/stew-bolt-blush"
-        }
-      }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
