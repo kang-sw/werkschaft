@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5865996243efb765
 sage-review-completeness-reviewed: 99b7837f6d8074fb
+completed: 2026-12-19
 ---
 
 # CI Test Fixture (Branch A) and Windows Shard Timeout Stabilization
@@ -288,3 +289,63 @@ Final harness verification:
 - `git diff --check`: passed. Reuse unchanged-input evidence for the other 37 tests in `WS_CI_STAB_FINAL_TESTS`, the other three Windows binaries, repeated PiRPC/A7 checks, shard contracts/full+lite verifier, all 46 Python tests, Bash syntax and YAML/manual inventory checks. The final accepted test coverage remains the exact 39-test (35+4) selector above, with the two A8 tests refreshed after the flush.
 
 The single closure-only review will clear the final cumulative candidate range. Native ThinkPad Windows 11 acceptance remains the lead's next step: the exact 39-test selector and all five `wsagent`/three `rest` legs must pass with zero failures/leaks and every leg within 840 seconds. The ticket stays `ready/`, without a Phase 1 Result, closure, or worker merge.
+
+
+### Result (fbb4ce81755b) - 2026-12-19
+
+Completed under Main Lead's explicit 2026-12-19T01:35:36Z acceptance and closure authorization, exercising the Owner's standing `pref.low-risk-autonomy-ci-soak-and-sweeps` directive. This Result records the qualification precisely: all ticket-targeted native Windows checks, all eight shard timing budgets and the zero-leak audit passed; the raw full-shard zero-failure bar did not pass on ThinkPad. The lead accepted the separately fixed base defect and host-environment exceptions below. No code, test, script or workflow changes accompany this Result/closure.
+
+**Implementation and review.** Reviewed candidate: `fbb4ce81755b36b47fdba4e8409d42c5c8dba98a`, on `impl/develop/drum-exert-stoop`. Shared Node/CRLF fixtures, confirmation matching, canonical usage-cost fixture identities, credential JSON escaping, the Windows zero-byte owner-lock observer policy, and Windows `wsagent/5` / `rest/3` scheduling landed within the T0 test/fixture/CI boundary. Decision (6107) replaced the invalid mockup DOM search shim with exact fallback-attribute lifecycle checks plus `TestBoardSearchMockupFallbackText` through the real daemon search seam. The final reporter fix and ephemeral expected-negative check prove metadata assertion failures reach Go; normal focused A8 race tests pass.
+
+Completed review scope: **full**, all four independent read-only **large** lenses, with exact cumulative coverage `197e1e5d8896a9ffdcacf17a9e37433c72c769fc..fbb4ce81755b36b47fdba4e8409d42c5c8dba98a` across all implementation stages; zero unresolved Critical, Important or Minor findings. The final closure-only pass followed the lead's explicit one-round exception. Authenticated clean receipts reference these findings artifacts:
+
+- Correctness: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/3f99ee49-01-findings.md`.
+- Fit: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/98202941-01-findings.md`.
+- Test: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/012d89c4-01-findings.md`.
+- Performance: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/eb95d339-01-findings.md`.
+
+Local macOS race, static, Windows cross-compilation, full/lite shard verifier and 46 Python shard-test evidence is retained in the checkpoints above. The two expanded-browser failures reproduced on base remain disclosed there; no all-green broad-suite claim is made.
+
+**Native Windows evidence and provenance.** Lead-managed operator: `id:glutinousspinalplayoffreversing`. Read evidence: `/private/tmp/ws-win-fbb4ce8175-ci-stab/EVIDENCE.md`, with raw artifacts beneath `/private/tmp/ws-win-fbb4ce8175-ci-stab/remote-logs/`. Its raw overall verdict is **FAIL against the strict zero-failure full-shard bar**, and **PASS for ticket-targeted fixtures and timing budgets**. This Result does not relabel that raw verdict.
+
+- Host: ThinkPad `ki608@192.168.33.6`, Windows 11 Pro `10.0.26300` (64-bit), Ryzen 7 PRO 5850U (8 cores / 16 logical processors), approximately 27.8 GiB RAM.
+- Toolchain: `go1.26.2 windows/amd64`, Node `v24.15.0`, npm `11.12.1`, Python `3.12.10`, Git `2.38.1.windows.1`, Git Bash `5.1.16`. Git Bash paths were prepended ahead of the default WSL `bash` stub.
+- `gcc` was absent. Native runs used `CGO_ENABLED=0` and **did not use `-race`**; this matches the workflow's Windows shard execution. Local macOS race evidence supplies separate race coverage, not a native Windows race result.
+- An isolated git-bundle clone used `core.autocrlf=false` and `core.eol=lf`; it verified exact candidate HEAD, clean status and `BLOB_PROOF=15629` (all tracked blobs). Private HOME/profile/XDG/Go/cache/temp paths and stripped inherited provider/WS variables isolated the run; modules were copied for offline use, with fresh GOCACHE and local toolchain.
+- CI settings included `CI=true`, `WS_SHARD_DEADLINE_SEC=840`, `GOTRACEBACK=all`, embedded-package/frontend-build requirements and prepared assets. Defender real-time scanning was left enabled on ThinkPad; the CI workflow disables it best-effort.
+
+Native ticket-targeted checks (pass/fail/skip counts are top-level unless identified as events):
+
+| Check | Result | Duration | Evidence |
+|---|---|---:|---|
+| Exact `WS_CI_STAB_FINAL_TESTS` selector above: 35 originals plus four regressions, all four packages, `-tags=heavy,browser -count=1`, `CGO_ENABLED=0`, no `-race` | PASS 39 / 0 / 0; events 83 / 0 / 0 | 27.45s | `remote-logs/check-39.jsonl` |
+| `./internal/wstestutil -run 'TestTestwaitRatchet\|TestWindowsTestStaticGuards'` | PASS 4 / 0 / 0 | 24.69s | `remote-logs/check-wstestutil.jsonl` |
+| `./internal/wsrsrc -run '^(TestCITestShardSelection\|TestCIWaitBudgetTimeoutAlignment)$'` | PASS 2 / 0 / 0; events 14 / 0 / 0 | 137.17s | `remote-logs/check-wsrsrc.jsonl` |
+| `bash scripts/ci-test-shard.sh verify` | PASS full and lite; 108 packages, 106 default plus two long, `rest[34,34,34]` | 322.38s | `remote-logs/check-shard-verify.log` |
+
+All eight native shard legs completed below the unchanged **840s** watchdog; maximum elapsed time was **591.08s**. Six legs passed and two exited nonzero as disclosed below. Skip counts and retries are preserved rather than represented as zero:
+
+| Windows shard | Exit / outcome | Duration | Top-level pass / fail / skip | Retries |
+|---|---|---:|---|---:|
+| `wsagent 0/5` | 0 / PASS | 591.08s | 662 / 0 / 8 | 0 |
+| `wsagent 1/5` | 0 / PASS | 465.52s | 667 / 0 / 3 | 0 |
+| `wsagent 2/5` | 1 / FAIL: pre-existing static callback violation | 520.45s | 665 / 1 / 4 | 5 |
+| `wsagent 3/5` | 0 / PASS | 524.88s | 667 / 0 / 2 | 0 |
+| `wsagent 4/5` | 0 / PASS | 495.69s | 665 / 0 / 4 | 0 |
+| `rest 0/3` (34 packages) | 0 / PASS | 325.89s | 2233 / 0 / 56 | 0 |
+| `rest 1/3` (34 packages) | 1 / FAIL: ThinkPad Defender/OpenSSH environment | 396.52s | 2288 / 9 / 19 | 45 |
+| `rest 2/3` (34 packages) | 0 / PASS | 262.94s | 2554 / 0 / 27 | 0 |
+
+Each leg's raw artifacts are in `remote-logs/wsagent-<index>-of-5/` or `remote-logs/rest-<index>-of-3/`; the evidence table also records subtest/event counts. Rest package outcomes were 31 pass / 3 skip for bucket 0, 31 pass / 2 fail / 1 skip for bucket 1, and 32 pass / 2 skip for bucket 2.
+
+**Accepted limitations and disjointness evidence (`omitted:`).**
+
+- `wsagent 2/5`: the sole failing top-level test was `TestDoCallbacksNeverExitTheLoopGoroutine`, at `conv_do_scan_test.go:124`, flagging `session_migration_snapshot_test.go:390:4` calling `Fatalf` inside `conv.do`. The violation was introduced in `171cd0c6575c43b3ef4908441339251b78c88237` and is present in base `197e1e5d8896`; `git diff 197e1e5d8896..fbb4ce81755b -- agents-plugin-tool/internal/wsagent/session_migration_snapshot_test.go` is empty. The sibling fix is separately landed on `develop` as `71acb0033d6d59292d5f44397da0d9e4b8f10f07` (implementation `eea05fed809e`), moving the assertion out of the callback. Main Lead reports focused `-race -v`, static guards, Windows cross-compilation and independent `code-review-lite` passed for that sibling. It is not part of this reviewed candidate, and no green native rerun of this leg is claimed here. Raw failure: `remote-logs/wsagent-2-of-5/batch-wsagent-3.events.log` and retries.
+- `rest 1/3`: seven `internal/wsgit` tests failed at TempDir cleanup with `testing.go:1464: unlinkat ...\\git.exe: Access is denied.` They are `TestExecRunnerRunGitDeadline`, `TestExecRunnerRunGitFailurePreservesFormat`, `TestExecRunnerRunGitMidRunCancel`, `TestExecRunnerStreamGitCancelAndDeadline` (cancel/deadline subtests), `TestExecRunnerStreamGitEarlyStop`, `TestExecRunnerStreamGitNormal`, and `TestExecRunnerStreamGitOversizedStderrCapped`. The evidence attributes cleanup locking to active Defender scanning of their temporary helper executables; CI disables real-time monitoring best-effort, while ThinkPad did not. These test files were untouched by this ticket.
+- The other two `rest 1/3` failures were `internal/wslock/TestDefaultRootIgnoresXDG` (`gc_test.go:109`) and `TestWindowsDefaultRootAndBootAndMonotonic` (`domain_windows_test.go:428`), reporting `wslock: resolve LocalAppData known folder: The system cannot find the path specified.` The existing Windows implementation resolves `FOLDERID_LocalAppData` via `SHGetKnownFolderPath`, ignoring environment overrides; it failed in the non-interactive OpenSSH/profile environment. Those tests/runtime files were untouched. Rest bucket 1 had nine top-level and two subtest failures (11 failed events); its full ThinkPad run is **not green**. Raw failures: `remote-logs/rest-1-of-3/packages.events.log`.
+- The exploratory native `test_ci_test_shard.py` attempt exited 1 after 0.63s (one passed case, one failure, 64 errors): `/bin/bash` is hardcoded and `os.killpg` is POSIX-only. The workflow runs this script on Ubuntu `lite`, not Windows. Its 46/46 local macOS result remains recorded; no native Windows Python-suite pass is claimed. Raw evidence: `remote-logs/check-py-shard.log`.
+- Native `-race` execution was unavailable because ThinkPad lacked gcc; `CGO_ENABLED=0` caveat is explicit above.
+
+**Zero-leak audit: PASS.** The isolated remote workspace and local git bundle were removed: `WORKSPACE_ABSENT=True`, `POST_CLEANUP_OWNED_PROCESSES=0`, `LOCAL_BUNDLE_ABSENT=True`; the post-cleanup target was absent and temp-entry count dropped from 1140 to 1139. The sole post-cleanup interesting process was the audit's own Python process. Raw evidence: `remote-logs/cleanup.log` and `preflight.json`. The source checkout and implementation worktree remained untouched during native execution.
+
+**Disposition.** Main Lead explicitly accepts the ticket-targeted checks, measured timing relief and zero-leak audit with these precise non-ticket/ThinkPad caveats, authorizing Phase 1 completion and ticket closure under the standing low-risk CI-stabilization directive. The original strict all-shard-zero-failure result remains honestly qualified; the unrelated base defect has its own sibling fix. This closure changes only the ticket and leaves every non-ticket file byte-identical to `fbb4ce81755b36b47fdba4e8409d42c5c8dba98a`, whose existing exact-range four-lens full clearance remains the code review authority. No live Home Mac daemon operation, Actions trigger, multiplexer activation, worker merge or push was performed.
