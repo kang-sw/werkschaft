@@ -20,6 +20,20 @@ func renderWhiteboardSummaries(board *wswhiteboard.State) string {
 	return renderWhiteboardSummariesFor(board, "")
 }
 
+// renderWhiteboardTopics renders the restore board section for one
+// record: the metadata-only board index when the record was loaded
+// through the opt-in narrow read, otherwise the historical summary
+// list (and its dashboard-unavailable notice).
+func renderWhiteboardTopics(rec sessionRecord, readTool string) string {
+	if rec.boardIndex != nil {
+		return renderBoardIndex(*rec.boardIndex, readTool)
+	}
+	if rec.boardUnavailable {
+		return "\nOpen-board summaries require the ws dashboard daemon, which owns the board.\n"
+	}
+	return renderWhiteboardSummariesFor(rec.Whiteboard, readTool)
+}
+
 func renderWhiteboardSummariesFor(board *wswhiteboard.State, readTool string) string {
 	res, problems := wswhiteboard.Query(board, nil)
 	if len(problems) > 0 {

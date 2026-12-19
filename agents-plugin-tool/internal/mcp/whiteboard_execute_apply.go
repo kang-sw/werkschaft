@@ -61,8 +61,10 @@ func (u *boardIntentUpdate) admit(s *Server, board *subleadBoard) error {
 	entry, found, _ := s.sessions.inspect(p.childKey)
 	current, valid := s.boardSidecarFor(p.childKey, entry)
 	if !found || !valid || current.boardKey != p.boardKey {
-		u.locked = false
-		p.mu.Unlock()
+		// Keep u.locked and p.mu held on this failure, as before: the
+		// handler always runs finish (and its deferred update.unlock),
+		// so releasing here was unnecessary and would split the
+		// failure observation from the lock that makes it atomic.
 		return errors.New("whiteboard executor binding changed")
 	}
 	return nil
@@ -79,7 +81,7 @@ func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, pro
 	if !u.locked {
 		// Apply failed before admission took the request lock (store or
 		// record failure ahead of the board slot, or an admit rejection
-		// that already released it), so the outcome was never observed.
+		// before u.locked was set), so the outcome was never observed.
 		// Charge the error to this key only while the same caller still
 		// owns the unsealed execution; stale or successor attempts stay
 		// uncharged. No other lock is held at this call site, so taking

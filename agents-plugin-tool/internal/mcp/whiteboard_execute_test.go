@@ -399,9 +399,13 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 	want := boardExecuteResult{RequestID: w.request, AgentID: w.spawn.res.Address, Status: "completed", Report: `{"next":"done","plan":"done"}`, Results: map[string]boardIntentResult{
 		"plan": {Status: "completed", IDs: []int{41}, Panels: []string{"p1"}, Entries: []string{"e3"}},
 		"next": {Status: "completed", IDs: []int{42}},
-	}}
+	}, BoardIndex: &boardIndexSnapshot{Touched: []boardIndexTopic{{
+		Topic: "design", Title: "design", State: "discussing",
+		Panels:    []boardIndexPanel{{ID: "p1", Title: "plan"}},
+		OpenItems: []boardIndexItem{{ID: 41, Kind: "check", Title: "First"}, {ID: 42, Kind: "check", Title: "Second"}},
+	}}}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v want %+v", got, want)
+		t.Fatalf("got %+v index %+v want %+v index %+v", got, got.BoardIndex, want, want.BoardIndex)
 	}
 	f.clock.mu.Lock()
 	stopped := timer.stopped
@@ -429,7 +433,7 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 		t.Fatalf("missing log: %+v", log)
 	}
 	head, report := splitReportSection(t, text)
-	wantHead := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID
+	wantHead := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID + "\nboard_index:\n- design [discussing] panels=p1=plan items=(41)check:First,(42)check:Second"
 	if head != wantHead || report != `{"plan":"done"}` {
 		t.Fatalf("head=%q report=%q want head %q", head, report, wantHead)
 	}

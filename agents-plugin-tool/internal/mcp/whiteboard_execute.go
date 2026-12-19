@@ -31,15 +31,20 @@ type boardExecution struct {
 	id, boardKey string
 	json         bool
 	route        *boardRouteExecution
-	mu           sync.Mutex
-	childKey     string
-	sealed       bool
-	warning      *wsagent.BoardSidecarWarning
-	inputs       *boardInputSnapshot
-	answerTimes  map[int]int64
-	items        map[string]*boardIntentEvidence
-	project      func(string, []wswhiteboard.Effect)
-	checkpoint   func(board, child, request, report string) error
+	// boards and root are retained for the detached board-index read at
+	// settlement, including async completions after the dispatching
+	// handler has returned.
+	boards      *WhiteboardStores
+	root        string
+	mu          sync.Mutex
+	childKey    string
+	sealed      bool
+	warning     *wsagent.BoardSidecarWarning
+	inputs      *boardInputSnapshot
+	answerTimes map[int]int64
+	items       map[string]*boardIntentEvidence
+	project     func(string, []wswhiteboard.Effect)
+	checkpoint  func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a
@@ -206,6 +211,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	// Workers run with the dashboard disabled. Retain the dispatching lead's
 	// projection policy and ring owner through detached completion.
 	p.project = s.recordWhiteboardEffects
+	p.boards, p.root = boards, entry.root
 	if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
 	}

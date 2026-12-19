@@ -17,7 +17,7 @@ func RenderHostedLeadStartState(env []string, root string, render HostedRender, 
 		return HostedLeadStartState{}, fmt.Errorf("lead start state: %w", err)
 	}
 	defer release()
-	rec, err := s.sessions.readStateWithError(key, partAgenda|partTodos|partWhiteboard)
+	rec, err := s.readStateForRestore(key, partAgenda|partTodos|partWhiteboard)
 	if err != nil {
 		return HostedLeadStartState{}, err
 	}

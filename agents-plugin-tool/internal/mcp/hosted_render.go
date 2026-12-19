@@ -209,8 +209,8 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 		return "", fmt.Errorf("restore bundle: %w", err)
 	}
 	defer release()
-	rec, ok := s.sessions.readState(key, partAll)
-	if !ok {
+	rec, err := s.readStateForRestore(key, partAll)
+	if err != nil {
 		return "", fmt.Errorf("restore bundle: session key %q has no state", key)
 	}
 	opts := s.sessionStateOptions(key)

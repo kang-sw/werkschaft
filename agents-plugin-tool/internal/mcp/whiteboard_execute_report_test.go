@@ -11,9 +11,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// splitReportSection separates a text result at its final report: section.
-// A future board_index: section renders before report:, so callers must not
-// assume the head ends at the per-key lines.
+// splitReportSection separates a text result at its final report:
+// section. The board_index: section renders between the per-key lines
+// and report:, so callers must not assume the head ends at the per-key
+// lines.
 func splitReportSection(t *testing.T, text string) (head, report string) {
 	t.Helper()
 	head, report, ok := strings.Cut(text, "\nreport:\n")
@@ -43,7 +44,8 @@ func TestWhiteboardExecuteReportLooseProse(t *testing.T) {
 		t.Fatalf("loose prose settlement: %+v", got)
 	}
 
-	// Text format: report: stays the final section, after the per-key lines.
+	// Text format: report: stays the final section, after the per-key
+	// lines and the board_index section.
 	p, _, _, err = parseBoardExecution("board-key", map[string]any{
 		"intents": map[string]any{"plan": "Add a check.", "skip": "Leave it alone."}})
 	if err != nil {

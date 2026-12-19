@@ -290,12 +290,15 @@ func TestWhiteboardSidecarPlaybooks(t *testing.T) {
 				}
 				checkState(name, body, wsagent.ReservedMCPServer)
 			}
-			// A user's own summary is data, even when it mentions removed commands.
+			// The opt-in restore is metadata-only: the topic appears in the
+			// board index, but a user's own summary text never does, even
+			// when it mentions removed commands.
 			const quote = "User quoted whiteboard.update and wb:add"
 			seedLeadBoard(t, s, key, `<wb:topic name="a-quote"><wb:log>`+quote+`</wb:log></wb:topic>`)
 			state := mcpResearchText(t, executeRPC(context.Background(), s, "workflow_state", map[string]any{"session_key": key}), false)
-			if !strings.Contains(state, quote) {
-				t.Error("user summary filtered")
+			if strings.Contains(state, quote) || !strings.Contains(state, "- a-quote [discussing]") {
+				at := strings.Index(state, "a-quote")
+				t.Errorf("opt-in state leaked summary text or lost the topic near %q", state[max(0, at-80):min(len(state), at+160)])
 			}
 		})
 	}
