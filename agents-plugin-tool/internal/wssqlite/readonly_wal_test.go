@@ -581,8 +581,8 @@ func createExclusiveReadonlyWALWriter(t *testing.T, dir string) (*sql.DB, string
 		_ = db.Close()
 		t.Fatal(err)
 	}
-	// Checkpoint the seed into the base file so each timed generation below
-	// starts from a scanned-complete PASSIVE checkpoint (returned as seq 0).
+	// Checkpoint the seed into the base file so each generation below
+	// starts from a scanned-complete PASSIVE checkpoint.
 	exclusiveWALCheckpointPassive(t, db)
 	return db, path
 }
@@ -622,9 +622,7 @@ type exclusiveWALLayout struct {
 	size          int64
 	pageSize      uint32
 	checkpointSeq uint32
-	framePages    []uint32
 	frameCommits  []uint32
-	frameAges     []uint32 // 0 for current-generation frames
 	currentFrames int
 	staleAges     []uint32 // ages of the full frames after the current prefix
 	trailingBytes int
@@ -654,10 +652,8 @@ func parseExclusiveWALLayout(t *testing.T, dbPath string) exclusiveWALLayout {
 	for i := 0; i < full; i++ {
 		off := walHeaderSize + i*frameSize
 		hdr := wal[off : off+walFrameHeaderSize]
-		layout.framePages = append(layout.framePages, binary.BigEndian.Uint32(hdr[0:4]))
 		layout.frameCommits = append(layout.frameCommits, binary.BigEndian.Uint32(hdr[4:8]))
 		age := salt1 - binary.BigEndian.Uint32(hdr[8:12])
-		layout.frameAges = append(layout.frameAges, age)
 		if stillCurrent && binary.BigEndian.Uint32(hdr[8:12]) == salt1 && binary.BigEndian.Uint32(hdr[12:16]) == salt2 {
 			layout.currentFrames++
 			continue
@@ -707,7 +703,7 @@ func assertExclusiveWALNoSHM(t *testing.T, dbPath string) {
 
 // assertExclusiveReadonlySnapshot first requires strict default rejection of
 // the live recycled tail, then opens the opt-in snapshot over the same live
-// files on the writer's connection, runs check against it, and proves via
+// files while the writer stays open, runs check against it, and proves via
 // readonlyWALSnapshotTree that neither open changed any source file.
 func assertExclusiveReadonlySnapshot(t *testing.T, dir, dbPath, strictErrContains string, check func(db *sql.DB)) {
 	t.Helper()
@@ -728,6 +724,7 @@ func assertExclusiveReadonlySnapshot(t *testing.T, dir, dbPath, strictErrContain
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = snap.Close() }()
 	check(snap.DB())
 	if err := snap.Close(); err != nil {
 		t.Fatal(err)
@@ -843,7 +840,7 @@ func TestReadonlyWALExclusiveRetained16MiBTails(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout = parseExclusiveWALLayout(t, dbPath)
-	if layout.size != retained || layout.trailingBytes != 544 || layout.currentFrames < 3 || !layout.hasPartial || layout.partialAge != 1 {
+	if layout.size != retained || layout.trailingBytes != 544 || layout.currentFrames < 3 || len(layout.staleAges) == 0 || !layout.hasPartial || layout.partialAge != 1 {
 		t.Fatalf("few-current layout = size %d current %d trailing %d partial(age=%d,present=%v) seq %d", layout.size, layout.currentFrames, layout.trailingBytes, layout.partialAge, layout.hasPartial, layout.checkpointSeq)
 	}
 	for i, age := range layout.staleAges {
@@ -882,6 +879,331 @@ func TestReadonlyWALExclusiveRetained16MiBTails(t *testing.T) {
 			t.Fatalf("gamma length = %q, want 8000", got)
 		}
 	})
+}
+
+// --- Exclusive recycled-tail rejection matrix ---
+//
+// A small valid recycled copy (current frame, then stale ages 1,1,1,3,3,3,3)
+// is mutated one guard at a time. Salt-only edits deliberately do NOT
+// recalculate frame checksums: checksums exclude salts, so the stored first
+// stale checksum still differs from the current-chain continuation and the
+// salt-only guard cannot mask the targeted age/salt2 guard. The two cases
+// that target checksum handling recalculate only the prefix they must.
+
+type exclusiveRecycledFixture struct {
+	dbBytes       []byte
+	walBytes      []byte
+	frameSize     int
+	headerSalt1   uint32
+	headerSalt2   uint32
+	checkpointSeq uint32
+	currentFrames int // also the index of the first stale frame
+	frameCount    int
+}
+
+func (fx exclusiveRecycledFixture) frameOffset(frame int) int {
+	return walHeaderSize + frame*fx.frameSize
+}
+
+func (fx exclusiveRecycledFixture) frameSalts(wal []byte, frame int) (uint32, uint32) {
+	off := fx.frameOffset(frame)
+	return binary.BigEndian.Uint32(wal[off+8 : off+12]), binary.BigEndian.Uint32(wal[off+12 : off+16])
+}
+
+func writeExclusiveRecycledFixture(t *testing.T) exclusiveRecycledFixture {
+	t.Helper()
+	dir := t.TempDir()
+	db, dbPath := createExclusiveReadonlyWALWriter(t, dir)
+	closed := false
+	defer func() {
+		if !closed {
+			_ = db.Close()
+		}
+	}()
+	generations := []struct {
+		name   string
+		frames int
+	}{
+		{"g0", 8}, {"g1", 2}, {"g2", 4}, {"g3", 1},
+	}
+	for i, gen := range generations {
+		name, frames := gen.name, gen.frames
+		exclusiveWALUpdateAlphaGeneration(t, db, frames, func(j int) string { return fmt.Sprintf("%s-%d", name, j) })
+		assertExclusiveWALNoSHM(t, dbPath)
+		if i < len(generations)-1 {
+			if _, checkpointed := exclusiveWALCheckpointPassive(t, db); checkpointed != frames {
+				t.Fatalf("%s PASSIVE checkpointed %d frames, want %d", name, checkpointed, frames)
+			}
+			assertExclusiveWALNoSHM(t, dbPath)
+		}
+	}
+	layout := parseExclusiveWALLayout(t, dbPath)
+	wantStale := []uint32{1, 1, 1, 3, 3, 3, 3}
+	if layout.pageSize != 4096 || layout.trailingBytes != 0 || layout.checkpointSeq != 4 || layout.currentFrames != 1 || !reflect.DeepEqual(layout.staleAges, wantStale) {
+		t.Fatalf("recycled fixture layout = %+v, want pageSize 4096, seq 4, current 1, stale %v", layout, wantStale)
+	}
+	dbBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walBytes, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(walBytes) < walHeaderSize {
+		t.Fatalf("fixture WAL too short: %d bytes", len(walBytes))
+	}
+	pageSize := int(binary.BigEndian.Uint32(walBytes[8:12]))
+	fx := exclusiveRecycledFixture{
+		dbBytes:       dbBytes,
+		walBytes:      walBytes,
+		frameSize:     walFrameHeaderSize + pageSize,
+		headerSalt1:   binary.BigEndian.Uint32(walBytes[16:20]),
+		headerSalt2:   binary.BigEndian.Uint32(walBytes[20:24]),
+		checkpointSeq: binary.BigEndian.Uint32(walBytes[12:16]),
+		currentFrames: layout.currentFrames,
+	}
+	fx.frameCount = (len(walBytes) - walHeaderSize) / fx.frameSize
+	if fx.frameCount != fx.currentFrames+len(wantStale) {
+		t.Fatalf("fixture frame count = %d, want %d", fx.frameCount, fx.currentFrames+len(wantStale))
+	}
+	return fx
+}
+
+// exclusiveWALWithFrameSalts rewrites only salt bytes, leaving every stored
+// frame checksum untouched (see the matrix comment above).
+func exclusiveWALWithFrameSalts(fx exclusiveRecycledFixture, frame int, salt1, salt2 uint32) []byte {
+	out := append([]byte(nil), fx.walBytes...)
+	off := fx.frameOffset(frame)
+	binary.BigEndian.PutUint32(out[off+8:off+12], salt1)
+	binary.BigEndian.PutUint32(out[off+12:off+16], salt2)
+	return out
+}
+
+// exclusiveWALRecalcPrefix recomputes the rolling checksum chain for frames
+// [0, upto) only, assuming the header checksum already matches out[:24].
+// Frames at or after upto keep their stored checksums.
+func exclusiveWALRecalcPrefix(fx exclusiveRecycledFixture, wal []byte, upto int) []byte {
+	out := append([]byte(nil), wal...)
+	bigEndian := binary.BigEndian.Uint32(out[0:4])&1 == 1
+	s0, s1 := walChecksum(out[:24], bigEndian, 0, 0)
+	for i := 0; i < upto; i++ {
+		off := fx.frameOffset(i)
+		fh := out[off : off+walFrameHeaderSize]
+		page := out[off+walFrameHeaderSize : off+fx.frameSize]
+		s0, s1 = walChecksum(fh[:8], bigEndian, s0, s1)
+		s0, s1 = walChecksum(page, bigEndian, s0, s1)
+		binary.BigEndian.PutUint32(fh[16:20], s0)
+		binary.BigEndian.PutUint32(fh[20:24], s1)
+	}
+	return out
+}
+
+func exclusiveWALFrameHeader(fx exclusiveRecycledFixture, wal []byte, frame int) []byte {
+	off := fx.frameOffset(frame)
+	return append([]byte(nil), wal[off:off+walFrameHeaderSize]...)
+}
+
+func exclusiveWALAppendPartial(wal []byte, hdr []byte, total int) []byte {
+	out := append([]byte(nil), wal...)
+	out = append(out, hdr...)
+	for len(out) < len(wal)+total {
+		out = append(out, 0)
+	}
+	return out
+}
+
+// writeExclusiveMismatchedSHM writes a structurally valid SHM (duplicated
+// header, native checksum) whose salt differs from the WAL header by one bit.
+func writeExclusiveMismatchedSHM(t *testing.T, dbPath string, wal []byte) {
+	t.Helper()
+	hdr := make([]byte, walIndexHdrSize)
+	binary.NativeEndian.PutUint32(hdr[0:4], walIndexVersion)
+	hdr[12] = 1
+	if binary.BigEndian.Uint32(wal[0:4])&1 == 1 {
+		hdr[13] = 1
+	}
+	binary.NativeEndian.PutUint16(hdr[14:16], 4096)
+	binary.NativeEndian.PutUint32(hdr[16:20], 1)
+	binary.NativeEndian.PutUint32(hdr[20:24], 5)
+	copy(hdr[32:40], wal[16:24])
+	hdr[32] ^= 1
+	s0, s1 := walChecksumNative(hdr[:40], 0, 0)
+	binary.NativeEndian.PutUint32(hdr[40:44], s0)
+	binary.NativeEndian.PutUint32(hdr[44:48], s1)
+	shm := append(append([]byte(nil), hdr...), hdr...)
+	if err := os.WriteFile(dbPath+"-shm", shm, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertExclusiveRejected(t *testing.T, dbPath, want string, options ...SnapshotOptions) {
+	t.Helper()
+	snap, err := OpenReadOnlySnapshot(context.Background(), dbPath, options...)
+	if snap != nil {
+		_ = snap.Close()
+		t.Fatalf("rejected case opened a snapshot, want error containing %q", want)
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("OpenReadOnlySnapshot = %v, want error containing %q", err, want)
+	}
+}
+
+func TestReadonlyWALExclusiveRejectsRecycledTailCorruption(t *testing.T) {
+	fx := writeExclusiveRecycledFixture(t)
+	firstStale := fx.currentFrames
+	last := fx.frameCount - 1
+	_, firstStaleSalt2 := fx.frameSalts(fx.walBytes, firstStale)
+	lastSalt1, lastSalt2 := fx.frameSalts(fx.walBytes, last)
+
+	// Positive control: the unmutated copy opens under the opt-in.
+	_, controlPath := writeReadonlyWALFiles(t, fx.dbBytes, fx.walBytes)
+	snap, err := OpenReadOnlySnapshot(context.Background(), controlPath, SnapshotOptions{ExclusiveWALRetainedBytes: exclusiveWALRetainedBytesForTest})
+	if err != nil {
+		t.Fatalf("positive control rejected: %v", err)
+	}
+	var alpha string
+	queryErr := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&alpha)
+	closeErr := snap.Close()
+	if queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if alpha != "g3-0" {
+		t.Fatalf("positive control alpha = %q, want g3-0", alpha)
+	}
+
+	type rejectCase struct {
+		name    string
+		wal     []byte
+		atBound bool // pass len(wal) as the retained bound instead of 16 MiB
+		want    string
+		shm     func(t *testing.T, dbPath string, wal []byte)
+	}
+	partialWithSalts := func(srcFrame int, salt1, salt2 uint32) []byte {
+		hdr := exclusiveWALFrameHeader(fx, fx.walBytes, srcFrame)
+		binary.BigEndian.PutUint32(hdr[8:12], salt1)
+		binary.BigEndian.PutUint32(hdr[12:16], salt2)
+		return exclusiveWALAppendPartial(fx.walBytes, hdr, 100)
+	}
+	seqZero := func() []byte {
+		out := append([]byte(nil), fx.walBytes...)
+		binary.BigEndian.PutUint32(out[12:16], 0)
+		bigEndian := binary.BigEndian.Uint32(out[0:4])&1 == 1
+		s0, s1 := walChecksum(out[:24], bigEndian, 0, 0)
+		binary.BigEndian.PutUint32(out[24:28], s0)
+		binary.BigEndian.PutUint32(out[28:32], s1)
+		return exclusiveWALRecalcPrefix(fx, out, fx.currentFrames)
+	}()
+	pendingBeforeStale := func() []byte {
+		staleOff := fx.frameOffset(firstStale)
+		dupHeader := exclusiveWALFrameHeader(fx, fx.walBytes, 0)
+		binary.BigEndian.PutUint32(dupHeader[4:8], 0)
+		out := append([]byte(nil), fx.walBytes[:staleOff]...)
+		out = append(out, dupHeader...)
+		out = append(out, fx.walBytes[walHeaderSize+walFrameHeaderSize:walHeaderSize+fx.frameSize]...)
+		out = append(out, fx.walBytes[staleOff:]...)
+		return exclusiveWALRecalcPrefix(fx, out, firstStale+1)
+	}()
+	saltOnlyContinuation := func() []byte {
+		out := exclusiveWALWithFrameSalts(fx, firstStale, fx.headerSalt1-1, firstStaleSalt2)
+		return exclusiveWALRecalcPrefix(fx, out, firstStale+1)
+	}()
+	_, secondStaleSalt2 := fx.frameSalts(fx.walBytes, firstStale+1)
+	secondStaleSalt1, _ := fx.frameSalts(fx.walBytes, firstStale+1)
+
+	cases := []rejectCase{
+		{name: "pending-before-stale", wal: pendingBeforeStale, want: "no commit record"},
+		{name: "first-frame-mismatch", wal: exclusiveWALWithFrameSalts(fx, 0, fx.headerSalt1+1, fx.headerSalt2), want: "frame 1 salt mismatch"},
+		{name: "salt-only-continuation-after-commit", wal: saltOnlyContinuation, want: "matching checksum"},
+		{name: "checkpoint-seq-zero", wal: seqZero, want: "stale salt age 1 outside [1, 0]"},
+		{name: "age-greater-than-seq", wal: exclusiveWALWithFrameSalts(fx, firstStale, fx.headerSalt1-(fx.checkpointSeq+1), firstStaleSalt2), want: "stale salt age 5 outside [1, 4]"},
+		{name: "age-zero-different-salt2", wal: exclusiveWALWithFrameSalts(fx, firstStale, fx.headerSalt1, fx.headerSalt2+1), want: "stale salt age 0 outside"},
+		{name: "current-salt-reappears", wal: exclusiveWALWithFrameSalts(fx, last, fx.headerSalt1, fx.headerSalt2), want: "current salt reappears"},
+		{name: "decreasing-age", wal: exclusiveWALWithFrameSalts(fx, last, fx.headerSalt1-1, lastSalt2), want: "decreases after 3"},
+		{name: "inconsistent-same-age-salt2", wal: exclusiveWALWithFrameSalts(fx, firstStale+1, secondStaleSalt1, secondStaleSalt2+1), want: "inconsistent salt2 for stale salt age 1"},
+		{name: "partial-current-at-bound", wal: partialWithSalts(0, fx.headerSalt1, fx.headerSalt2), atBound: true, want: "current salt reappears"},
+		{name: "partial-salt2-mismatch-at-bound", wal: partialWithSalts(last, lastSalt1, lastSalt2+1), atBound: true, want: "inconsistent salt2 for stale salt age 3"},
+		{name: "partial-decreasing-age-at-bound", wal: partialWithSalts(firstStale, fx.headerSalt1-1, firstStaleSalt2), atBound: true, want: "decreases after 3"},
+		{name: "partial-under-24-at-bound", wal: append(append([]byte(nil), fx.walBytes...), make([]byte, 10)...), atBound: true, want: "10 trailing bytes do not form a frame"},
+		{name: "unaligned-size-not-at-bound", wal: partialWithSalts(last, lastSalt1, lastSalt2), want: "100 trailing bytes do not form a frame"},
+		{name: "invalid-shm", wal: append([]byte(nil), fx.walBytes...), want: "WAL index is malformed: header truncated", shm: func(t *testing.T, dbPath string, wal []byte) {
+			t.Helper()
+			if err := os.WriteFile(dbPath+"-shm", make([]byte, 32), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "valid-but-mismatched-shm", wal: append([]byte(nil), fx.walBytes...), want: "salt does not match WAL header", shm: writeExclusiveMismatchedSHM},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dbPath := writeReadonlyWALFiles(t, fx.dbBytes, tc.wal)
+			if tc.shm != nil {
+				tc.shm(t, dbPath, tc.wal)
+			}
+			bound := int64(exclusiveWALRetainedBytesForTest)
+			if tc.atBound {
+				bound = int64(len(tc.wal))
+			}
+			assertExclusiveRejected(t, dbPath, tc.want, SnapshotOptions{ExclusiveWALRetainedBytes: bound})
+		})
+	}
+}
+
+func TestReadonlyWALExclusiveRejectsNonpositiveAndRepeatedOptions(t *testing.T) {
+	fx := writeExclusiveRecycledFixture(t)
+	cases := []struct {
+		name    string
+		options []SnapshotOptions
+		want    string
+	}{
+		{"default-strict", nil, "salt mismatch"},
+		{"zero-opt-in", []SnapshotOptions{{ExclusiveWALRetainedBytes: 0}}, "salt mismatch"},
+		{"negative-opt-in", []SnapshotOptions{{ExclusiveWALRetainedBytes: -1}}, "salt mismatch"},
+		{"repeated-options", []SnapshotOptions{
+			{ExclusiveWALRetainedBytes: exclusiveWALRetainedBytesForTest},
+			{ExclusiveWALRetainedBytes: exclusiveWALRetainedBytesForTest},
+		}, "multiple snapshot options"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dbPath := writeReadonlyWALFiles(t, fx.dbBytes, fx.walBytes)
+			assertExclusiveRejected(t, dbPath, tc.want, tc.options...)
+		})
+	}
+}
+
+func TestReadonlyWALExclusiveRejectsSidecarChangeOnClose(t *testing.T) {
+	fx := writeExclusiveRecycledFixture(t)
+	_, dbPath := writeReadonlyWALFiles(t, fx.dbBytes, fx.walBytes)
+	snap, err := OpenReadOnlySnapshot(context.Background(), dbPath, SnapshotOptions{ExclusiveWALRetainedBytes: exclusiveWALRetainedBytesForTest})
+	if err != nil {
+		t.Fatalf("positive control rejected: %v", err)
+	}
+	var alpha string
+	if err := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&alpha); err != nil {
+		_ = snap.Close()
+		t.Fatal(err)
+	}
+	if alpha != "g3-0" {
+		_ = snap.Close()
+		t.Fatalf("alpha = %q, want g3-0", alpha)
+	}
+	// Deterministic sidecar change while open: a -shm appears, so the
+	// source verification in Close must fail.
+	if err := os.WriteFile(dbPath+"-shm", []byte{0}, 0o600); err != nil {
+		_ = snap.Close()
+		t.Fatal(err)
+	}
+	if err := snap.Close(); !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("Close = %v, want ErrSourceChanged", err)
+	}
 }
 
 func TestReadonlyWALBoundsDuplicatePendingFrames(t *testing.T) {
