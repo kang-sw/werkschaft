@@ -494,7 +494,14 @@
       }
     },
     "261219-feat-pirpc-dynamic-thinking-map-and-effort-fallback": {
-      "registered_at": "2026-12-19T06:25:26Z"
+      "registered_at": "2026-12-19T06:25:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-19T06:52:52Z"
+      }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
