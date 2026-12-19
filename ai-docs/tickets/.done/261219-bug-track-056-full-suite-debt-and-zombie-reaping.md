@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0ecd42dbef225043
 sage-review-completeness-reviewed: 0ecd42dbef225043
+completed: 2026-12-19
 ---
 
 # Resolve track/0.56 Base Full-Suite Failures and Unix Zombie-Reaping Leaks
@@ -137,3 +138,27 @@ Implement all three workstreams cleanly on `track/0.56` and verify zero regressi
    - Targeted `-race -count=1` on all 18 fixed `internal/wsdashboard` tests + full `go test -count=1 -timeout 20m ./internal/wsdashboard` (via `exec.locked`) — 0 failures, with passes and skips reported separately (the prior baseline had 3,802 top-level outcomes including skips; see the Windows parity ticket Result).
    - Full `go test -count=1 -timeout 15m ./cmd/ws-mcp` (via `exec.locked`) — 100% pass including `TestThreeProcessLiveGuard`, `TestThreeProcessStandaloneSelectionRejected`, `TestSelfSpawnGuard*`, `TestLockRemoteControllerWindowsExitAndDisconnect` (`-count=5` targeted too), and the new post-`m.Run()` `Wait4(WNOHANG)` zombie guard reporting 0 unreaped children.
    - Static guards & cross-compile parity: `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./...` and `GOOS=windows go build ./...` + `GOOS=windows go test -c ./internal/wslock ./internal/wsagent ./internal/wsdashboard ./cmd/ws-mcp` (clean up compiled `.test` binaries afterward).
+
+### Result (196077345b) - 2026-12-19
+
+- The three dashboard fixture paths write the 0.56 floor through `updateMinorFloor`. The endpoint retry supplies 0.50.7. Production preflight and version enforcement are unchanged.
+- Foreign-row handoff keeps its holder identity until retirement succeeds. The loop still serves startup requests during the scan. The offline handoff, gated scan regression and harness-name guard passed. One persisted-record check now identifies the retained Pi backend.
+- Unix domains own the supervisor wait after identity capture. Anchors join that waiter. The caller migration includes `reap_test.go`, which the initial inventory missed. The intentional zombie fixture uses a raw child and peer domain. Detached prune has a tracked waiter and command fixtures join their children and readers before the Unix suite audit. Production lock callers already used anchors. The original 14 defunct processes cannot be attributed to a single launcher from the prior log.
+- Compatibility remains T0 within track/0.56. Windows callers still wait on their own children. Runtime checks ran on Darwin. Linux wslock and Windows builds were compile-only.
+
+Darwin arm64, Go 1.26.2. Counts are top-level passes / skips / failures, with subtests listed separately.
+
+| Check | Top level | Subtests |
+|---|---:|---:|
+| `-race -count=1` wslock | 217 / 1 / 0 | 376 / 0 / 0 |
+| `-race -count=1` wslockview | 64 / 0 / 0 | 67 / 0 / 0 |
+| `-race -count=1` wsagent | 3193 / 8 / 0 | 4149 / 0 / 0 |
+| `-race -count=1` dashboard baseline failures | 18 / 0 / 0 | 1 / 0 / 0 |
+| `-count=1 -timeout 20m` full wsdashboard | 3777 / 25 / 0 | 4562 / 4 / 0 |
+| `-count=1 -timeout 15m` full cmd/ws-mcp | 766 / 9 / 0 | 942 / 4 / 0 |
+| Windows exit/disconnect controller `-count=5` | 5 / 0 / 0 | 60 / 0 / 0 |
+
+- All 18 previously failing dashboard cases passed in the full run. The command audit reported **0 leaked direct children**. Both three-process guards and the self-spawn guard passed. The negative exit-code case passed five times, so the controller stayed unchanged.
+- Focused `GOMAXPROCS=2 -race -count=5` runs passed 40 lock, 10 handoff and 25 command tests, with no skips or failures. Both static guards passed. Each of the two filtered `./...` runs recorded 102 passing packages, 6 without tests and 101 no-match warnings. The agent suite emitted 33 expected compaction and rotation warning lines. No other warnings.
+- `GOOS=windows go build ./...` and `GOOS=windows go test -c` for all four required packages passed. Temporary test binaries were removed.
+- Full review covered `0f29473aae..196077345b` and the Darwin test repair `196077345b..555973578a`. The only finding was a coverage gap. The repaired test observes an owned domain's kqueue exit while its waiter is blocked. A separate case closes the kernel watch before exit to require waiter-only detection. All 15 focused race runs passed without skips or failures. The full wslock race suite, both static guards and `go vet ./internal/wslock` passed again. Unchanged suite results above were reused. The four final reviews were clean.
