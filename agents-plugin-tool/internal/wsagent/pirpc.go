@@ -467,25 +467,49 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 // explicit tool support is admitted for Pi; Werk keeps its permissive list.
 func mergePiRPCOpenRouterChoices(bundled []ModelChoice, snap openRouterSnapshot) []ModelChoice {
 	out := make([]ModelChoice, 0, len(bundled)+len(snap.piChoices))
-	seen := make(map[string]bool, len(bundled)+len(snap.piChoices))
+	seen := make(map[string]int, len(bundled)+len(snap.piChoices))
+	// One base index and one provider-default derivation per merge;
+	// dynamic entries consume both, bundled entries never fall back.
+	baseIndex := piBundledBaseIndex(bundled)
+	providerDefault := piOpenRouterDefaultFrom(bundled)
 	for _, model := range bundled {
-		if seen[model.ID] {
+		model = clonePiModelChoice(model)
+		if idx, dup := seen[model.ID]; dup {
+			if piChoiceDuplicateConflict(out[idx], model) {
+				out[idx].effortDuplicateConflict = true
+			}
 			continue
 		}
-		seen[model.ID] = true
-		out = append(out, clonePiModelChoice(model))
+		seen[model.ID] = len(out)
+		out = append(out, model)
 	}
 	for _, model := range snap.piChoices {
 		id := "openrouter/" + model.ID
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
 		model = clonePiModelChoice(model)
 		model.ID = id
+		model.effortDynamicOpenRouter = true
+		if providerDefault != "" {
+			model.effortProviderDefault = providerDefault
+		}
 		// Dynamic entries carry no endpoint of their own; their raw
 		// levels inherit from a bundled base or default like the host.
-		applyDynamicPiEfforts(&model, bundled)
+		applyDynamicPiEffortsIndexed(&model, baseIndex)
+		if idx, dup := seen[id]; dup {
+			// Bundled precedence is intentional for catalog rediscovery
+			// of a bundled model: the catalog entry carries no host
+			// endpoint assertion, so only an explicit endpoint on the
+			// dynamic side can conflict. Duplicates within the dynamic
+			// list conflict on derived raw levels or endpoint state.
+			if out[idx].effortDynamicOpenRouter {
+				if piChoiceDuplicateConflict(out[idx], model) {
+					out[idx].effortDuplicateConflict = true
+				}
+			} else if strings.TrimSpace(model.effortEndpoint) != "" && piChoiceDuplicateConflict(out[idx], model) {
+				out[idx].effortDuplicateConflict = true
+			}
+			continue
+		}
+		seen[id] = len(out)
 		out = append(out, model)
 	}
 	return out

@@ -1183,6 +1183,10 @@ func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 			Reasoning        *bool           `json:"reasoning"`
 			ContextWindow    int64           `json:"contextWindow"`
 			WsThinkingLevels *[]string       `json:"wsThinkingLevels"`
+			// ThinkingLevelMap is captured only for presence: the host
+			// inventory spreads the SDK model object, so the key is
+			// present exactly when the model carries a map.
+			ThinkingLevelMap json.RawMessage `json:"thinkingLevelMap"`
 			BaseUrl          string          `json:"baseUrl"`
 		} `json:"models"`
 		WsOpenRouterBaseUrl string `json:"wsOpenRouterBaseUrl"`
@@ -1191,7 +1195,7 @@ func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 		return nil, ""
 	}
 	out := make([]ModelChoice, 0, len(wrapper.Models))
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, m := range wrapper.Models {
 		id := strings.TrimSpace(m.ID)
 		if id == "" || len(m.Metadata) > 0 {
@@ -1203,10 +1207,6 @@ func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 		} else if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
 			fullID = provider + "/" + id
 		}
-		if seen[fullID] {
-			continue
-		}
-		seen[fullID] = true
 		choice := ModelChoice{
 			ID:             fullID,
 			DisplayName:    strings.TrimSpace(m.Name),
@@ -1222,6 +1222,16 @@ func parsePiRPCModelsEx(raw json.RawMessage) ([]ModelChoice, string) {
 			v := *m.Reasoning
 			choice.Thinking = &v
 		}
+		if raw := bytes.TrimSpace(m.ThinkingLevelMap); len(raw) > 0 && string(raw) != "null" && raw[0] == '{' {
+			choice.effortThinkingLevelMapPresent = true
+		}
+		if idx, dup := seen[fullID]; dup {
+			if piChoiceDuplicateConflict(out[idx], choice) {
+				out[idx].effortDuplicateConflict = true
+			}
+			continue
+		}
+		seen[fullID] = len(out)
 		out = append(out, choice)
 	}
 	return out, strings.TrimSpace(wrapper.WsOpenRouterBaseUrl)

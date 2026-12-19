@@ -84,17 +84,46 @@ func piChoiceEffortIdentity(c ModelChoice) (provider, model string) {
 // piChoiceEffortEndpoint resolves the endpoint a choice's levels are
 // scoped to: its own projected baseUrl when present (a present but
 // unusable value is an auth/template override and never falls back), else
-// the dedicated OpenRouter provider default stamped from the private
-// probe, else unresolved.
+// — for dynamically discovered OpenRouter choices only — the dedicated
+// OpenRouter provider default stamped from the private probe, else
+// unresolved. A bundled OpenRouter choice whose host projection omitted
+// the endpoint (the host deletes credentialed/ambiguous endpoints)
+// never falls back to the provider default.
 func piChoiceEffortEndpoint(c ModelChoice) (string, bool) {
 	if strings.TrimSpace(c.effortEndpoint) != "" {
 		return canonicalPiEffortEndpoint(c.effortEndpoint)
 	}
 	provider, _ := piChoiceEffortIdentity(c)
-	if provider == "openrouter" {
+	if provider == "openrouter" && c.effortDynamicOpenRouter {
 		return canonicalPiEffortEndpoint(c.effortProviderDefault)
 	}
 	return "", false
+}
+
+// piChoiceEndpointDescriptor names a choice's endpoint state for
+// duplicate-conflict detection: the resolved endpoint, a present but
+// unusable endpoint value, or missing. Missing vs present is a
+// conflict, so two duplicates whose endpoints differ in presence (or
+// in resolved value) never share a learned-constraint filter.
+func piChoiceEndpointDescriptor(c ModelChoice) string {
+	if endpoint, ok := piChoiceEffortEndpoint(c); ok {
+		return "resolved:" + endpoint
+	}
+	if own := strings.TrimSpace(c.effortEndpoint); own != "" {
+		return "present:" + own
+	}
+	return "missing"
+}
+
+// piChoiceDuplicateConflict reports whether two entries for the same
+// model conflict on raw levels (both known and different) or on endpoint
+// state (see piChoiceEndpointDescriptor).
+func piChoiceDuplicateConflict(a, b ModelChoice) bool {
+	if a.rawEffortsKnown && b.rawEffortsKnown &&
+		strings.Join(canonicalPiEfforts(a.rawEfforts), ",") != strings.Join(canonicalPiEfforts(b.rawEfforts), ",") {
+		return true
+	}
+	return piChoiceEndpointDescriptor(a) != piChoiceEndpointDescriptor(b)
 }
 
 func piChoiceEffortKey(c ModelChoice) (wsmeta.PiEffortKey, bool) {
@@ -120,36 +149,68 @@ func clonePiModelChoice(c ModelChoice) ModelChoice {
 
 var piVersionSuffixPattern = regexp.MustCompile(`-[0-9]+(?:\.[0-9]+)*$`)
 
-// piBundledBaseChoice finds the bundled base model for a dynamically
-// discovered slug by stripping trailing version suffixes one at a time
-// (meta/muse-ember-1.1 -> meta/muse-ember), mirroring the host
-// inheritance lookup. A base without known raw levels does not count.
-func piBundledBaseChoice(slug string, bundled []ModelChoice) (ModelChoice, bool) {
+// piBundledBaseIndex builds the version-stripped base lookup once for a
+// whole bundled listing: OpenRouter slug (provider stripped) -> first
+// bundled choice for it that carries both known raw levels and an actual
+// thinkingLevelMap from the host projection. Mirroring the host's
+// originals.find, the first eligible entry wins.
+func piBundledBaseIndex(bundled []ModelChoice) map[string]ModelChoice {
+	index := make(map[string]ModelChoice, len(bundled))
+	for _, b := range bundled {
+		provider, model := piChoiceEffortIdentity(b)
+		if provider != "openrouter" || !b.rawEffortsKnown || !b.effortThinkingLevelMapPresent {
+			continue
+		}
+		if _, dup := index[model]; !dup {
+			index[model] = b
+		}
+	}
+	return index
+}
+
+// piBundledBaseChoiceFromIndex finds the bundled base model for a
+// dynamically discovered slug by stripping trailing version suffixes one
+// at a time (meta/muse-ember-1.1 -> meta/muse-ember), mirroring the host
+// inheritance lookup. Each stripped candidate is one O(1) index probe.
+func piBundledBaseChoiceFromIndex(slug string, index map[string]ModelChoice) (ModelChoice, bool) {
 	candidate := strings.TrimSpace(slug)
 	for piVersionSuffixPattern.MatchString(candidate) {
 		candidate = piVersionSuffixPattern.ReplaceAllString(candidate, "")
-		for _, b := range bundled {
-			provider, model := piChoiceEffortIdentity(b)
-			if provider == "openrouter" && model == candidate && b.rawEffortsKnown {
-				return b, true
-			}
+		if base, ok := index[candidate]; ok {
+			return base, true
 		}
 	}
 	return ModelChoice{}, false
 }
 
+// piBundledBaseChoice is piBundledBaseChoiceFromIndex over a freshly
+// built index; the merge path builds the index once and reuses it.
+func piBundledBaseChoice(slug string, bundled []ModelChoice) (ModelChoice, bool) {
+	return piBundledBaseChoiceFromIndex(slug, piBundledBaseIndex(bundled))
+}
+
 // applyDynamicPiEfforts derives a dynamic OpenRouter choice's raw levels
 // the way the host derives the registered model's: inherit the bundled
-// base model's levels when one exists, default through xhigh for new
-// reasoning families, off-only for explicitly non-reasoning models, and
-// unknown when the catalog did not say.
+// base model's levels when the choice is a reasoning model and a
+// version-stripped base with an actual thinkingLevelMap exists, default
+// through xhigh for new reasoning families, off-only for explicitly
+// non-reasoning models, and unknown when the catalog did not say.
+// Non-reasoning and unknown choices never inherit.
 func applyDynamicPiEfforts(choice *ModelChoice, bundled []ModelChoice) {
-	_, slug := piChoiceEffortIdentity(*choice)
-	if base, ok := piBundledBaseChoice(slug, bundled); ok {
-		choice.rawEfforts = clonePiEffortSlice(base.rawEfforts)
-		choice.rawEffortsKnown = true
-		choice.Efforts = clonePiEffortSlice(base.rawEfforts)
-		return
+	applyDynamicPiEffortsIndexed(choice, piBundledBaseIndex(bundled))
+}
+
+// applyDynamicPiEffortsIndexed is applyDynamicPiEfforts against a base
+// index built once per merge.
+func applyDynamicPiEffortsIndexed(choice *ModelChoice, baseIndex map[string]ModelChoice) {
+	if choice.Thinking != nil && *choice.Thinking {
+		_, slug := piChoiceEffortIdentity(*choice)
+		if base, ok := piBundledBaseChoiceFromIndex(slug, baseIndex); ok {
+			choice.rawEfforts = clonePiEffortSlice(base.rawEfforts)
+			choice.rawEffortsKnown = true
+			choice.Efforts = clonePiEffortSlice(base.rawEfforts)
+			return
+		}
 	}
 	switch {
 	case choice.Thinking != nil && *choice.Thinking:
@@ -165,8 +226,10 @@ func applyDynamicPiEfforts(choice *ModelChoice, bundled []ModelChoice) {
 
 // stampPiOpenRouterDefault records the dedicated provider default (the
 // private probe's wsOpenRouterBaseUrl, itself sanitized) on every
-// OpenRouter choice. It is only consulted when a choice carries no
-// endpoint of its own.
+// OpenRouter choice as a carrier value. It is only consulted as an
+// endpoint by dynamically discovered choices (see
+// piChoiceEffortEndpoint); bundled choices carrying it never fall back
+// to it when their own endpoint is missing or unusable.
 func stampPiOpenRouterDefault(models []ModelChoice, raw string) {
 	endpoint, ok := canonicalPiEffortEndpoint(raw)
 	if !ok {
@@ -203,9 +266,10 @@ func piOpenRouterDefaultFrom(models []ModelChoice) string {
 // re-derived from each choice's immutable raw levels under the live
 // learned constraints for its (provider, endpoint, model) key. Choices
 // without known raw levels keep their Efforts untouched; duplicate
-// entries that conflict on raw levels or resolved endpoint, and choices
-// whose endpoint cannot be resolved, retain the unfiltered raw levels.
-// The input slice and its choices are never mutated, so cached listings
+// entries that conflict on raw levels or endpoint state (including
+// missing vs present), choices carrying a recorded duplicate conflict,
+// and choices whose endpoint cannot be resolved, retain the unfiltered
+// raw levels. The input slice and its choices are never mutated, so cached listings
 // (support picker cache, companion cache) stay raw and re-derive on
 // every read, including right after a TTL expiry.
 func (b PiRPCBackend) refreshModelEfforts(models []ModelChoice) []ModelChoice {
@@ -222,6 +286,7 @@ func (b PiRPCBackend) refreshModelEfforts(models []ModelChoice) []ModelChoice {
 	type conflictGroup struct {
 		rawSets   map[string]bool
 		endpoints map[string]bool
+		conflict  bool
 	}
 	groups := make(map[string]*conflictGroup)
 	groupOf := make([]*conflictGroup, len(out))
@@ -237,9 +302,10 @@ func (b PiRPCBackend) refreshModelEfforts(models []ModelChoice) []ModelChoice {
 		if out[i].rawEffortsKnown {
 			g.rawSets[strings.Join(canonicalPiEfforts(out[i].rawEfforts), ",")] = true
 		}
-		if endpoint, ok := piChoiceEffortEndpoint(out[i]); ok {
-			g.endpoints[endpoint] = true
-		}
+		g.endpoints[piChoiceEndpointDescriptor(out[i])] = true
+	}
+	for _, g := range groups {
+		g.conflict = len(g.rawSets) > 1 || len(g.endpoints) > 1
 	}
 	for i := range out {
 		c := &out[i]
@@ -247,8 +313,11 @@ func (b PiRPCBackend) refreshModelEfforts(models []ModelChoice) []ModelChoice {
 			continue
 		}
 		g := groupOf[i]
+		if g.conflict {
+			c.effortDuplicateConflict = true
+		}
 		key, ok := piChoiceEffortKey(*c)
-		if len(g.rawSets) > 1 || len(g.endpoints) > 1 || !ok {
+		if c.effortDuplicateConflict || g.conflict || !ok {
 			c.Efforts = clonePiEffortSlice(c.rawEfforts)
 			continue
 		}

@@ -455,9 +455,10 @@ func (p *pirpcProcess) sendPrompt(ctx context.Context, text string, retry bool) 
 	if !retry && p.m.running() {
 		cmdType = "follow_up"
 	}
-	if cmdType == "prompt" {
+	if cmdType == "prompt" && !retry {
 		// Fresh prompts only: follow_up queues onto the running turn and
-		// degeneration retries re-send an already-normalized prompt.
+		// degeneration retries re-send an already-normalized prompt, so
+		// neither re-normalizes here.
 		if err := p.normalizeEffortBeforePrompt(ctx); err != nil {
 			return err
 		}
