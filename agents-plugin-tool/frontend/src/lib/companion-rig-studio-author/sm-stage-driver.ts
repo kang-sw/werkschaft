@@ -89,8 +89,9 @@ export interface StudioMixerDriver {
   sampleZero(inputs?: ValueInputs): FrameSource[];
   /** Loads (or awaits in-flight loads of) every clip via warmClip so a
    * replay can sample only after all referenced programs are resident.
-   * Resolves even for unavailable clips (warmClip never rejects); callers
-   * verify residency through mixerState(). */
+   * Strict (replay-only; no other callers): rejects naming every clip
+   * that is still unavailable after warming, so a stale pose is never
+   * captured as if the requested clip were ready. */
   ready(clips: Iterable<string>): Promise<void>;
   /** Holds this driver without stopping it: cancels the scheduled frame and
    * blocks step()/sampleZero() while preserving mixer/elapsed state and the
@@ -98,11 +99,12 @@ export interface StudioMixerDriver {
    * rebases the wall clock so the next scheduled frame takes the default
    * step instead of the held interval, then reschedules if still running. */
   hold(): () => void;
-  /** Creates an isolated manual-scheduler driver sharing this driver's
-   * surface access and program cache/lookup, but with live hooks cleared
-   * and suspend/restore replaced by no-ops unless `overrides` supplies
-   * replay-only callbacks. The manual driver never schedules frames on
-   * its own; drive it with step()/sampleZero(). */
+  /** Creates an isolated manual-scheduler driver sharing only this driver's
+   * surface access (programOf/engine/loadAsset etc. via the surface), but
+   * with its own independent program cache/failed/inflight/loadedRef and
+   * pack epoch, live hooks cleared, and suspend/restore replaced by no-ops
+   * unless `overrides` supplies replay-only callbacks. The manual driver
+   * never schedules frames on its own; drive it with step()/sampleZero(). */
   createManual(overrides?: Partial<StudioMixerSurface>): StudioMixerDriver;
   /** Current layered mixer snapshot (active/outgoing/finished layers and weights). */
   mixerState(): LayeredMixerState | null;
@@ -121,9 +123,10 @@ function manualFrameScheduler(): MixerFrameScheduler {
   };
 }
 
-/** Manual (replay) surface: shared access/lookup/preview from the base
- * surface, but no live hook forwarding and no transport suspend/restore
- * side effects unless the caller explicitly overrides them. */
+/** Manual (replay) surface: shared surface access from the base surface,
+ * but no live hook forwarding and no transport suspend/restore side
+ * effects unless the caller explicitly overrides them. Program caches
+ * are not shared through the surface; each driver owns its own. */
 function mergeManualSurface(base: StudioMixerSurface, overrides?: Partial<StudioMixerSurface>): StudioMixerSurface {
   return {
     ...base,
@@ -136,13 +139,6 @@ function mergeManualSurface(base: StudioMixerSurface, overrides?: Partial<Studio
     restorePreview: () => undefined,
     ...overrides,
   };
-}
-
-interface SharedDriverState {
-  cache: Map<string, Program>;
-  inflight: Map<string, Promise<Program | null>>;
-  failed: Set<string>;
-  loadedRef: { current: StudioAsset["engine"] | null };
 }
 
 /**
@@ -175,39 +171,38 @@ export function createStageFrameScheduler(
   };
 }
 
-export function createStudioMixerDriver(
-  surface: StudioMixerSurface,
-  after: PlayerDeps["after"],
-  scheduler: MixerFrameScheduler = manualFrameScheduler(),
-): StudioMixerDriver {
-  return createDriverCore(surface, after, scheduler);
-}
-
 /**
- * Standalone manual driver for replay: same live factory, but a manual
+ * Standalone manual driver for replay: the live factory with a manual
  * scheduler (never self-schedules) and a surface whose live hooks and
  * suspend/restore are cleared unless `overrides` supplies replay-only
- * callbacks. Access, program lookup, and preview rendering stay shared.
+ * callbacks. Surface access (programOf/engine/loadAsset/preview) goes
+ * through the given surface; program cache/failed/inflight/loadedRef
+ * and the pack epoch are this driver's own, never shared with any live
+ * driver created from the same surface.
  */
 export function createManualStudioMixerDriver(
   surface: StudioMixerSurface,
   after: PlayerDeps["after"],
   overrides?: Partial<StudioMixerSurface>,
 ): StudioMixerDriver {
-  return createDriverCore(mergeManualSurface(surface, overrides), after, manualFrameScheduler());
+  return createStudioMixerDriver(mergeManualSurface(surface, overrides), after, manualFrameScheduler());
 }
 
-function createDriverCore(
+/**
+ * One mixer driver instance. Each driver owns its program
+ * cache/failed/inflight/loadedRef and pack epoch, so a late warm
+ * result or an invalidation on one driver can never poison another
+ * (manual/replay) driver's next pack epoch.
+ */
+export function createStudioMixerDriver(
   surface: StudioMixerSurface,
   after: PlayerDeps["after"],
-  scheduler: MixerFrameScheduler,
-  shared?: SharedDriverState,
+  scheduler: MixerFrameScheduler = manualFrameScheduler(),
 ): StudioMixerDriver {
-  const cache = shared?.cache ?? new Map<string, Program>();
-  const inflight = shared?.inflight ?? new Map<string, Promise<Program | null>>();
-  const failed = shared?.failed ?? new Set<string>();
-  const loadedRef = shared?.loadedRef ?? { current: null as StudioAsset["engine"] | null };
-  const sharedState: SharedDriverState = { cache, inflight, failed, loadedRef };
+  const cache = new Map<string, Program>();
+  const inflight = new Map<string, Promise<Program | null>>();
+  const failed = new Set<string>();
+  const loadedRef: { current: StudioAsset["engine"] | null } = { current: null };
   let packGen = 0;
   let playEpoch = 0;
   let running = false;
@@ -334,7 +329,11 @@ function createDriverCore(
 
   async function ready(clips: Iterable<string>): Promise<void> {
     const unique = [...new Set(clips)];
-    await Promise.all(unique.map(clipKey => warmClip(clipKey).then(() => undefined, () => undefined)));
+    const programs = await Promise.all(unique.map(clipKey => warmClip(clipKey)));
+    const unavailable = unique.filter((_, i) => !programs[i]);
+    if (unavailable.length) {
+      throw new Error(`studio mixer clip(s) unavailable: ${unavailable.join(", ")}`);
+    }
   }
 
   function hold(): () => void {
@@ -458,7 +457,7 @@ function createDriverCore(
     sampleZero,
     ready,
     hold,
-    createManual: overrides => createDriverCore(mergeManualSurface(surface, overrides), after, manualFrameScheduler(), sharedState),
+    createManual: overrides => createStudioMixerDriver(mergeManualSurface(surface, overrides), after, manualFrameScheduler()),
     mixerState: () => mixer.state(),
     invalidatePack,
   };

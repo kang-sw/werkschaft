@@ -661,3 +661,13 @@ test("spawn readiness with a signal awaits in-flight sticker loads and aborts to
   assert.deepEqual(cls(await t.S.ready({ signal: new AbortController().signal })),
     { ready: ["heart_big"], pending: [], failed: [] }, "ready stickers classify immediately on later calls");
 });
+
+test("spawn readiness without a signal awaits in-flight sticker loads instead of returning prematurely", async () => {
+  const t = await setup();
+  const cls = r => ({ ready: [...r.ready], pending: [...r.pending], failed: [...r.failed] });
+  t.S.spawn([sticker("s", "heart_big")], null);
+  assert.deepEqual(cls(await t.S.ready()),
+    { ready: ["heart_big"], pending: [], failed: [] }, "no-signal readiness waits for the load (no resolved-noop racer) and the sticker lands");
+  assert.deepEqual(cls(await t.S.ready({ timeoutMs: 10000 })),
+    { ready: ["heart_big"], pending: [], failed: [] }, "no-signal readiness with an explicit timeout also classifies the landed sticker");
+});

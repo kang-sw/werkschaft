@@ -572,11 +572,12 @@
       if (!waits.length) return classify();
       let timer = null, onAbort = null;
       try {
-        await Promise.race([
+        const racers = [
           Promise.allSettled(waits),
           new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), timeoutMs); }),
-          signal ? new Promise(resolve => { onAbort = () => resolve("abort"); signal.addEventListener("abort", onAbort, { once: true }); }) : Promise.resolve("noop"),
-        ]);
+        ];
+        if (signal) racers.push(new Promise(resolve => { onAbort = () => resolve("abort"); signal.addEventListener("abort", onAbort, { once: true }); }));
+        await Promise.race(racers);
       } finally {
         if (timer !== null) clearTimeout(timer);
         if (onAbort) signal.removeEventListener?.("abort", onAbort);

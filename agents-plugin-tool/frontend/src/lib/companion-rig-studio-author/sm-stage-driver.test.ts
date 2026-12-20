@@ -359,7 +359,7 @@ test("manual drivers clear live hooks and suspend/restore unless overridden, wit
   assert.deepEqual([liveMarks, suspends, restores], [0, 0, 0], "standalone manual driver forwards no base hooks or transport changes");
 });
 
-test("ready() warms and deduplicates cold clips before sampling, resolving unavailable clips", async () => {
+test("ready() warms and deduplicates cold clips before sampling, and rejects unavailable clips", async () => {
   const wave = makeAsset("std:motion/wave");
   const h = harness({ cold: { "std:motion/wave": wave } });
   h.setHoldLoads(true);
@@ -374,7 +374,41 @@ test("ready() warms and deduplicates cold clips before sampling, resolving unava
   h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
   h.driver.step(0.05);
   assert.equal(h.driver.mixerState()?.layers[0]?.clip, "std:motion/wave", "warmed clip activates immediately after ready");
-  await h.driver.ready(["missing-clip"]);
+  await assert.rejects(h.driver.ready(["missing-clip"]), /missing-clip/, "strict ready rejects an unavailable clip instead of letting a stale pose be captured");
   assert.equal(h.pendingLoads.length, 0, "unavailable clips resolve without a load attempt");
+  h.driver.stop();
+});
+
+test("manual and live drivers keep independent program caches and pack epochs (late warm cannot poison the other pack)", async () => {
+  const wave1 = makeAsset("std:motion/wave", { loop: true });
+  const wave2 = makeAsset("std:motion/wave", { loop: false });
+  const h = harness({ cold: { "std:motion/wave": wave1 } });
+  const manual = h.driver.createManual();
+  h.setHoldLoads(true);
+  manual.setMixerState({ base: { clip: "std:motion/wave" } });
+  assert.equal(h.pendingLoads.length, 1, "manual driver starts its own held load");
+  // Live pack epoch advances while the manual load is in flight, and the
+  // pack content changes underneath it.
+  h.driver.invalidatePack();
+  h.cold.set("std:motion/wave", wave2);
+  h.setHoldLoads(false);
+  h.pendingLoads.shift()!.resolve();
+  await settle();
+  manual.step(0.05);
+  assert.equal(manual.mixerState()?.layers[0]?.loop, true, "manual driver keeps its own (pre-invalidation) warm result");
+  // The live driver must not reuse that result from a shared cache: it
+  // loads the new pack content on its own.
+  h.log.length = 0;
+  h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
+  await settle();
+  h.driver.step(0.05);
+  assert.equal(h.log.filter(l => l === "load std:motion/wave").length, 1, "live driver loads independently instead of reusing the manual cache");
+  assert.equal(h.driver.mixerState()?.layers[0]?.loop, false, "live driver sees the new pack content, not the manual driver's late warm");
+  // And a live invalidation does not clear the manual driver's cache.
+  h.driver.invalidatePack();
+  h.log.length = 0;
+  await manual.ready(["std:motion/wave"]);
+  assert.equal(h.log.filter(l => l.startsWith("load ")).length, 0, "manual ready hits its own cache after a live invalidation");
+  manual.stop();
   h.driver.stop();
 });
