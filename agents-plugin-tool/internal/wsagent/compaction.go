@@ -1062,8 +1062,8 @@ func (c *conv) refreshCompaction() {
 }
 
 func (c *conv) observeCompaction(ev wslive.Event) {
-	if ev.Kind == wslive.KindReset {
-		c.resetIdleCompactionNudge()
+	if ev.Kind == wslive.KindReset && !c.replaying {
+		c.advanceCompactionEpochForReset(ev.ResetSeq)
 	}
 	if ev.Kind == wslive.KindTurnStart {
 		c.compactUsageFresh, c.compactAwaitTurn = false, false
@@ -2130,6 +2130,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if !c.compacting {
 			return
 		}
+		c.advanceCompactionEpochForCompactEnd()
 		c.onIdleCompactionEnd()
 		c.compacting = false
 		c.passive.clearAdvisory()

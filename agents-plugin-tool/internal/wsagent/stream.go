@@ -500,7 +500,7 @@ func (p *streamProcess) writeLineContext(ctx context.Context, v any) error {
 	}
 	select {
 	case <-p.closing:
-		return errors.New("the process is closing")
+		return sendNotAccepted(errors.New("the process is closing"))
 	default:
 	}
 	return p.child.write(append(raw, '\n'))

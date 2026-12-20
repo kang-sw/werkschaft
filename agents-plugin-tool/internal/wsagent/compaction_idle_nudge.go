@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,7 +10,41 @@ import (
 )
 
 // All state belongs to the conversation loop, not its disposable process.
-// It deliberately has no recovery representation across daemon restarts.
+// The once-per-compaction-window fired marker is persisted on Record
+// (CompactionEpoch / IdleNudgeFiredEpoch, effective window epoch+1) and
+// restored before eligibility; latched remains a transient RAM latch for
+// consent denials and the zero-post-cut-delta guard.
+//
+// errSendNotAccepted is explicit typed proof that a non-durable Send
+// rejected the prompt before any write reached the backend (for example an
+// unopened session). Only then may a non-durable reservation roll back; any
+// other send error is ambiguous and stays consumed.
+var errSendNotAccepted = errors.New("prompt not accepted before write")
+
+// sendNotAcceptedError wraps a pre-write rejection without changing its
+// message: Error() is exactly the wrapped error's text (non-nudge flows keep
+// their historical status strings), Unwrap preserves errors.Is/As on the
+// original cause, and Is additionally matches errSendNotAccepted.
+type sendNotAcceptedError struct{ err error }
+
+func (e *sendNotAcceptedError) Error() string { return e.err.Error() }
+func (e *sendNotAcceptedError) Unwrap() error { return e.err }
+func (e *sendNotAcceptedError) Is(target error) bool {
+	return target == errSendNotAccepted
+}
+
+// sendNotAccepted marks err as proven prompt non-acceptance (idempotently).
+func sendNotAccepted(err error) error {
+	if err == nil {
+		return nil
+	}
+	var typed *sendNotAcceptedError
+	if errors.As(err, &typed) {
+		return err
+	}
+	return &sendNotAcceptedError{err: err}
+}
+
 type idleCompactionNudgeState struct {
 	configLoaded    bool
 	tokensThreshold int
@@ -19,8 +54,21 @@ type idleCompactionNudgeState struct {
 	snapshotWindow float64
 	snapshotValid  bool
 
-	softAdvised           bool
-	latched               bool
+	softAdvised bool
+	latched     bool
+	// boundaryBlocked means a live compaction/reset boundary has been
+	// staged but its epoch persist has not landed; no fresh window may be
+	// published (or nudged) until the staged boundary commits.
+	// pendingEpochTarget is the absolute CompactionEpoch that commit will
+	// write: one increment per distinct live boundary staged since the
+	// last commit, including boundaries that arrived while an earlier
+	// persist was failing. pendingResetSeq is the highest staged reset
+	// sequence not yet committed (0 when no reset is staged). Both are
+	// loop-local and bounded; Record remains the source of truth for the
+	// committed epoch, fired marker, and reset sequences.
+	boundaryBlocked       bool
+	pendingEpochTarget    int64
+	pendingResetSeq       uint64
 	nudgeTurn             bool
 	continuationTurn      bool
 	lastTurnInternal      bool
@@ -70,7 +118,9 @@ func (c *conv) observeIdleCompactionUsage(tokens, window float64) {
 }
 
 func (c *conv) maybeResetIdleCompactionLatch(tokens float64) {
-	if c.idleNudge.configLoaded && c.idleNudge.tokensThreshold > 0 && tokens < float64(c.idleNudge.tokensThreshold) {
+	// A below-threshold sample clears only the transient latch. It must
+	// never reopen a window whose persisted fired marker has landed.
+	if c.idleNudge.configLoaded && c.idleNudge.tokensThreshold > 0 && tokens < float64(c.idleNudge.tokensThreshold) && !c.idleNudgeWindowFired() {
 		c.idleNudge.latched = false
 	}
 }
@@ -90,6 +140,202 @@ func (c *conv) resetIdleCompactionNudge() {
 	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnInternal, c.idleNudge.lastTurnNonReportable, c.idleNudge.eligibleForIdle = false, false, false, false, false
 }
 
+// idleNudgeWindowFired reports the persisted once-per-window marker: the
+// current effective window (epoch+1) has already admitted a nudge.
+func (c *conv) idleNudgeWindowFired() bool {
+	return c.rec.IdleNudgeFiredEpoch >= c.rec.CompactionEpoch+1
+}
+
+// restoreIdleNudgeEpochs hydrates persisted suppression directly from
+// Record (the source of truth) at conversation restore, before any timer
+// eligibility check. A source-assigned reset still pending in Record
+// (minted at /clear, not yet committed with its epoch) re-blocks the
+// boundary so the same reset is retried, never re-minted.
+func (c *conv) restoreIdleNudgeEpochs() {
+	if c.idleNudgeWindowFired() {
+		c.idleNudge.latched = true
+	}
+	c.stagePendingResetFromRecord()
+}
+
+// stagePendingResetFromRecord stages the reset boundary whose sequence is
+// pending in Record, unless committed state or a newer loop-local pending
+// reset already supersedes it. It never clears a newer pending reset.
+func (c *conv) stagePendingResetFromRecord() {
+	seq := c.rec.CompactionResetPendingSeq
+	if seq == 0 || seq <= c.rec.CompactionResetSeq || seq <= c.idleNudge.pendingResetSeq {
+		return
+	}
+	c.idleNudge.pendingResetSeq = seq
+	c.idleNudge.pendingEpochTarget = max(c.effectiveCompactionEpoch()+1, c.rec.IdleNudgeFiredEpoch)
+	c.idleNudge.boundaryBlocked = true
+}
+
+// effectiveCompactionEpoch is the epoch a newly staged boundary builds on:
+// the committed epoch, or the already-staged target when an earlier
+// boundary persist is still pending.
+func (c *conv) effectiveCompactionEpoch() int64 {
+	if c.idleNudge.boundaryBlocked && c.idleNudge.pendingEpochTarget > c.rec.CompactionEpoch {
+		return c.idleNudge.pendingEpochTarget
+	}
+	return c.rec.CompactionEpoch
+}
+
+func (c *conv) logIdleNudgeBoundary(kind string, err error) {
+	if c.r != nil && c.r.opts.Log != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: persist idle compaction window on %s: %v\n", c.rec.ReplyID, kind, err)
+	}
+}
+
+// advanceCompactionEpochForCompactEnd stages one increment for a newly
+// accepted live guarded CompactEnd and commits it. Callers keep the
+// compacting guard, so duplicate ends never reach here; replay never
+// advances. On failure the prior epoch and fired marker stand, the staged
+// target stays pending, and a later distinct boundary stages one more
+// increment on top of it instead of replacing it.
+func (c *conv) advanceCompactionEpochForCompactEnd() {
+	if c.replaying {
+		return
+	}
+	c.idleNudge.pendingEpochTarget = c.effectiveCompactionEpoch() + 1
+	c.idleNudge.boundaryBlocked = true
+	hadReset := c.idleNudge.pendingResetSeq > 0
+	if c.commitPendingCompactionBoundary("compact end") {
+		if hadReset {
+			// The staged reset committed together with this increment;
+			// its transient idle state resets as a live reset would.
+			c.resetIdleCompactionNudge()
+		} else {
+			c.idleNudge.latched = c.idleNudgeWindowFired()
+		}
+		// A source-assigned pending reset in Record remains its own
+		// distinct boundary and stays blocked until it commits.
+		c.stagePendingResetFromRecord()
+	}
+}
+
+// advanceCompactionEpochForReset stages and commits a live reset boundary:
+// the epoch advances past the fired marker, the highest source sequence
+// becomes the committed CompactionResetSeq, and the matching pending
+// sequence clears in the same Record transaction. Dedup happens before
+// advancing: a sequence at or below the committed one, or superseded by a
+// newer pending reset, changes nothing; redelivery of the staged pending
+// sequence retries that same pending boundary. An unsequenced reset (0, no
+// producer-assigned identity) never advances the epoch.
+func (c *conv) advanceCompactionEpochForReset(seq uint64) {
+	if c.replaying || seq == 0 {
+		return
+	}
+	if seq <= c.rec.CompactionResetSeq {
+		return
+	}
+	n := &c.idleNudge
+	switch {
+	case seq < n.pendingResetSeq:
+		// Superseded by a newer pending reset; never clear or regress it.
+		return
+	case seq > n.pendingResetSeq:
+		n.pendingResetSeq = seq
+		n.pendingEpochTarget = max(c.effectiveCompactionEpoch()+1, c.rec.IdleNudgeFiredEpoch)
+		n.boundaryBlocked = true
+	case !n.boundaryBlocked:
+		// Same sequence as staged but not blocked should not occur; stage
+		// it so the commit below still dedups by target/sequence.
+		n.pendingEpochTarget = max(c.effectiveCompactionEpoch()+1, c.rec.IdleNudgeFiredEpoch)
+		n.boundaryBlocked = true
+	}
+	if c.commitPendingCompactionBoundary("reset") {
+		c.resetIdleCompactionNudge()
+		// A newer source-assigned pending reset may remain in Record.
+		c.stagePendingResetFromRecord()
+	}
+}
+
+// commitPendingCompactionBoundary persists the staged target epoch and the
+// highest staged reset sequence together. On failure the staged pending
+// boundary is retained for a discrete-event retry. On success a Record
+// pending sequence newer than the committed one is preserved and restaged.
+func (c *conv) commitPendingCompactionBoundary(kind string) bool {
+	n := &c.idleNudge
+	target, seq := n.pendingEpochTarget, n.pendingResetSeq
+	err := c.commitDurableRecord(func(rec *Record) {
+		rec.CompactionEpoch = target
+		if seq > rec.CompactionResetSeq {
+			rec.CompactionResetSeq = seq
+		}
+		if rec.CompactionResetPendingSeq <= seq {
+			rec.CompactionResetPendingSeq = 0
+		}
+	}, nil)
+	if err != nil {
+		n.boundaryBlocked = true
+		c.logIdleNudgeBoundary(kind, err)
+		return false
+	}
+	if n.pendingEpochTarget == target && n.pendingResetSeq == seq {
+		n.pendingEpochTarget, n.pendingResetSeq, n.boundaryBlocked = 0, 0, false
+	}
+	return true
+}
+
+// retryBlockedCompactionBoundary commits a staged boundary whose persist
+// failed (or a reset boundary restored from Record). It runs only on
+// discrete events (external turn end, timer expiry, a fresh boundary),
+// never from steady-state scans, and mints no new reset identity. The same
+// staged target/sequence may retry until it commits.
+func (c *conv) retryBlockedCompactionBoundary() {
+	if c.replaying {
+		return
+	}
+	if !c.idleNudge.boundaryBlocked {
+		c.stagePendingResetFromRecord()
+		if !c.idleNudge.boundaryBlocked {
+			return
+		}
+	}
+	kind := "compact end"
+	if c.idleNudge.pendingResetSeq > 0 {
+		kind = "reset"
+	}
+	if c.commitPendingCompactionBoundary(kind) {
+		if kind == "reset" {
+			c.resetIdleCompactionNudge()
+		}
+		c.stagePendingResetFromRecord()
+	}
+}
+
+// sendIdleCompactionNudgePrompt is the non-durable pre-send reservation:
+// persist the fired marker inside the release-checked admission callback
+// before Send, roll back only on errSendNotAccepted proof of non-acceptance,
+// and keep any ambiguous outcome consumed.
+func (c *conv) sendIdleCompactionNudgePrompt(prompt string) error {
+	epoch, window := c.rec.CompactionEpoch, c.rec.CompactionEpoch+1
+	prevFired := c.rec.IdleNudgeFiredEpoch
+	if err := c.commitDurableRecord(func(rec *Record) {
+		epoch = rec.CompactionEpoch
+		window = rec.CompactionEpoch + 1
+		if rec.IdleNudgeFiredEpoch < window {
+			rec.IdleNudgeFiredEpoch = window
+		}
+	}, nil); err != nil {
+		return err
+	}
+	err := c.proc.Send(prompt)
+	if err != nil && errors.Is(err, errSendNotAccepted) {
+		if rbErr := c.commitDurableRecord(func(rec *Record) {
+			if rec.CompactionEpoch == epoch && rec.IdleNudgeFiredEpoch == window {
+				rec.IdleNudgeFiredEpoch = prevFired
+			}
+		}, nil); rbErr == nil {
+			c.idleNudge.latched = false
+		} else {
+			c.logIdleNudgeBoundary("nudge rollback", rbErr)
+		}
+	}
+	return err
+}
+
 func (c *conv) onIdleCompactionStart() {
 	c.stopIdleCompactionNudgeTimer()
 	c.idleNudge.eligibleForIdle, c.idleNudge.softAdvised = false, false
@@ -97,9 +343,10 @@ func (c *conv) onIdleCompactionStart() {
 
 func (c *conv) onIdleCompactionEnd() {
 	c.stopIdleCompactionNudgeTimer()
-	// Completion alone cannot prove a useful reduction. Keep latched intact
-	// until observed usage drops strictly below the idle threshold or a later
-	// real external turn completes.
+	// Completion alone cannot prove a useful reduction. Keep the transient
+	// latch intact here; advanceCompactionEpochForCompactEnd has already
+	// persisted the new epoch (when live) and cleared it, or blocked the
+	// boundary on failure. The persisted fired marker gates the new window.
 	c.idleNudge.eligibleForIdle, c.idleNudge.snapshotValid = false, false
 }
 
@@ -148,7 +395,10 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 	if internal || !ran {
 		return
 	}
-	c.idleNudge.latched = false
+	c.retryBlockedCompactionBoundary()
+	if !c.idleNudgeWindowFired() {
+		c.idleNudge.latched = false
+	}
 	if c.compactUsageFresh {
 		c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	}
@@ -169,7 +419,7 @@ func (c *conv) canArmIdleCompactionNudge() bool {
 	}
 	c.ensureIdleCompactionNudgeConfig()
 	n := &c.idleNudge
-	if !n.eligibleForIdle || n.latched || n.softAdvised || n.tokensThreshold <= 0 || n.delaySeconds <= 0 ||
+	if !n.eligibleForIdle || n.latched || n.boundaryBlocked || c.idleNudgeWindowFired() || n.softAdvised || n.tokensThreshold <= 0 || n.delaySeconds <= 0 ||
 		!n.snapshotValid || n.snapshotTokens < float64(n.tokensThreshold) {
 		return false
 	}
@@ -241,6 +491,7 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 	}
 	c.drainIdleNudgePendingSignals()
 	c.ensureIdleCompactionNudgeConfig()
+	c.retryBlockedCompactionBoundary()
 	if !c.canArmIdleCompactionNudge() || !c.idleNow() || !c.idleCompactionNudgeConsent() {
 		return
 	}
@@ -295,10 +546,10 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 	}
 	err := c.sendStandalonePrompt(false, func() error {
 		if !durable {
-			return c.proc.Send(prompt)
+			return c.sendIdleCompactionNudgePrompt(prompt)
 		}
 		var err error
-		committed, err = c.admitDurableTurn(prompt, c.rec.Queued, c.rec.TurnMark, c.r.opts.Now().UnixMilli(), false, false, false, false)
+		committed, err = c.admitDurableTurnIdleNudge(prompt, c.rec.Queued, c.rec.TurnMark, c.r.opts.Now().UnixMilli())
 		return err
 	})
 	if err != nil {

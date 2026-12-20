@@ -726,13 +726,15 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 
 	t.Run("reset clears advisory", func(t *testing.T) {
 		r := NewRunner(Options{Dir: t.TempDir(), Now: time.Now})
+		dir := t.TempDir()
 		c := &conv{
 			r:    r,
+			dir:  dir,
 			rec:  Record{Lead: true, WhiteboardOnly: true},
-			live: newLiveWriter(t.TempDir(), "k3", BackendClaude, time.Now, io.Discard),
+			live: newLiveWriter(dir, "k3", BackendClaude, time.Now, io.Discard),
 		}
 		c.passive.putAdvisory(0, whiteboardOnlyAdvisory, 1, true)
-		c.apply(wslive.Event{Kind: wslive.KindReset})
+		c.apply(wslive.Event{Kind: wslive.KindReset, ResetSeq: 1})
 		if c.passive.advisoryPending() {
 			t.Fatal("KindReset must clear staged advisory")
 		}

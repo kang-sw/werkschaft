@@ -764,7 +764,7 @@ func (c *conv) kickInput() {
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			return
 		}
-		c.apply(wslive.Event{Kind: wslive.KindReset})
+		c.apply(wslive.Event{Kind: wslive.KindReset, ResetSeq: c.record().CompactionResetPendingSeq})
 		if len(rest) > 0 {
 			c.signalInbox()
 		}

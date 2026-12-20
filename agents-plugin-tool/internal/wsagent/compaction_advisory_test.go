@@ -350,7 +350,8 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 	agyReg := BuiltinBackendRegistrations()[BackendAgy]
 	p := fakeSteerProc{&fakeProc{}}
 	c := &conv{
-		r: NewRunner(Options{Backends: map[string]BackendRegistration{BackendAgy: agyReg}}),
+		r:   NewRunner(Options{Backends: map[string]BackendRegistration{BackendAgy: agyReg}}),
+		dir: t.TempDir(),
 		rec: Record{
 			Backend: BackendAgy,
 			Lead:    false,
