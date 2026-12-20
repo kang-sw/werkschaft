@@ -84,6 +84,17 @@ type conv struct {
 	// lock-free tree projections (hasLiveTree) that must not take c.mu
 	// under r.mu. Kept by syncStateLocked.
 	procMirror atomic.Bool
+	// procStarting counts processless process starts admitted at
+	// startProcessAttempt entry (incremented before the tree-barrier
+	// check, held until the attempt returns, by when a successful start
+	// has published proc). hasLiveTree and tree settlement read it so a
+	// start that passed the barrier check before a fence installs is
+	// visible work, never a procMirror-only blind spot.
+	procStarting atomic.Int64
+	// treeWakeDeferred records a processless kick/start refused by a
+	// transient tree barrier. The barrier release re-signals it only
+	// when no wake latch owns the conversation (a latched retirement
+	// keeps the work residual, latchTreeWake clears the flag).
 	// treeWakeLatched is the reversible tree-stop wake latch: while set
 	// and no process runs, automatic kicks (residual inbox, exec
 	// notices, child reports) start nothing. A fresh admitted message
@@ -98,7 +109,8 @@ type conv struct {
 	// processless start is admitted; genuine input admitted meanwhile is
 	// kept and marked fresh (below) instead of clearing the latch, and
 	// the barrier release that reaches zero wakes it.
-	treeBarrier atomic.Int64
+	treeBarrier      atomic.Int64
+	treeWakeDeferred atomic.Bool
 	// treeFreshSeq counts genuine input admissions (Send, PageInput's
 	// committed write, a scheduled prompt) while the barrier was held;
 	// treeFreshConsumed is the loop's snapshot of it once such input was

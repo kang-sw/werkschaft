@@ -121,8 +121,27 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	// processless conversation while a tree stop bars it. The input it
 	// would serve stays held for the barrier-release wake. A restart of a
 	// just-ended process during a cascade is barred the same way.
-	if c.proc == nil && c.treeBarrier.Load() > 0 {
-		return errTreeWakeBarrier
+	//
+	// Admission protocol: a processless start increments procStarting
+	// BEFORE the barrier check and holds it until this attempt returns
+	// (a successful start has published proc and procMirror by then).
+	// A fence landing after the increment therefore either sees the
+	// in-flight start in hasLiveTree/settlement or the start itself
+	// sees the barrier and aborts above — never a publish that slips
+	// past a safe-only check taken in between. The barred return marks
+	// the wake deferred for the barrier release when no latch owns it.
+	if c.proc == nil {
+		c.procStarting.Add(1)
+		defer func() {
+			c.procStarting.Add(-1)
+			if c.r != nil {
+				c.r.broadcastSpawnChange()
+			}
+		}()
+		if c.treeBarrier.Load() > 0 {
+			c.treeWakeDeferred.Store(true)
+			return errTreeWakeBarrier
+		}
 	}
 	if err := c.r.checkStoredHarness(c.rec.Backend); err != nil {
 		return err

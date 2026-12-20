@@ -369,7 +369,13 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 			// start runs during the cascade, and the barrier release
 			// wakes it (see stop_tree.go). Without a barrier it clears
 			// the latch before signaling below.
-			c.noteTreeFreshInputLocked()
+			// A spawn's own first Send (spawnPending until spawned()
+			// enqueues it) is pre-stop admitted work when its
+			// reservation predates a tree fence: sealing it fresh
+			// would resurrect the latched child at barrier release.
+			if !c.spawnPending {
+				c.noteTreeFreshInputLocked()
+			}
 		}
 		c.syncStateLocked()
 		c.cancelModelWaitBackoffForInput()

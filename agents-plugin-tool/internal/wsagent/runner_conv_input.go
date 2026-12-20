@@ -339,8 +339,12 @@ func (c *conv) canKick() bool {
 	// A tree-stop barrier bars processless starts for the whole cascade,
 	// including genuine input admitted (and marked fresh) meanwhile: it
 	// waits in the inbox for the barrier-release wake. A running process
-	// is unaffected; the cascade retires it in its loop.
+	// is unaffected; the cascade retires it in its loop. The deferred
+	// mark owes a release re-signal when no latch owns this
+	// conversation (e.g. a transient safe-only fence over a sleeping
+	// child whose retirement never latches it).
 	if c.treeBarrier.Load() > 0 && c.proc == nil {
+		c.treeWakeDeferred.Store(true)
 		return false
 	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
@@ -490,6 +494,7 @@ func (c *conv) kickInput() {
 		return
 	}
 	if c.treeBarrier.Load() > 0 && c.proc == nil {
+		c.treeWakeDeferred.Store(true)
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
