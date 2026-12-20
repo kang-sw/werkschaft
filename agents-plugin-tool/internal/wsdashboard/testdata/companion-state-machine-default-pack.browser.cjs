@@ -243,12 +243,51 @@ async function checkIdle(page) {
   // S.now is the stage's simulated clock. Advancing it alone leaves performance.now,
   // Date.now, rAF timestamps and sandbox update clocks monotonic and healthy.
   // ui:idle separately advances the default pack through its real event union.
+  // Effective idle is S.now - S.lastBusy, so lastBusy must move with the jump:
+  // with it left at 0, the ~12s already elapsed on stage time plus the 65s jump
+  // crosses the pack's 75s daytime pause boundary (coffee_sip) before sampling.
+  // Pin the host clock to local noon via a constant offset so ctx.ui.clockMs is
+  // daytime while real time keeps advancing; restored after checkSleep, whose
+  // daytime sleepy boundary (210s, not the 90s night one) this pin also serves.
+  // Memory writes carry host-stamped epoch headers the server validates against
+  // its own clock (savedAt <= server now < expires, 30m TTL), which a noon pin
+  // would violate with HTTP 400; restamp those headers with the real clock
+  // (TTL delta preserved) so the real endpoint guard still runs.
   const before = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
     return { now: S.now, lastBusy: S.lastBusy, rendered: S.rig.debugState().framesRendered };
   });
-  await page.evaluate(() => { window.defaultPackProbe.stage.now += 65_000; window.WsCompanion.wakeStage(); });
+  await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    const realNow = Date.now;
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const offset = noon.getTime() - realNow();
+    const realFetch = window.fetch;
+    window.defaultPackProbe.restoreClock = () => { Date.now = realNow; window.fetch = realFetch; };
+    Date.now = () => realNow() + offset;
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input?.url;
+      if (init?.method === 'POST' && typeof url === 'string' && url.includes('/state-machine/memory')) {
+        const saved = Number(init.headers?.['X-Companion-Memory-Saved-At-Ms']);
+        const expires = Number(init.headers?.['X-Companion-Memory-Expires-At-Ms']);
+        if (Number.isFinite(saved) && Number.isFinite(expires)) {
+          const now = realNow();
+          init = { ...init, headers: { ...init.headers,
+            'X-Companion-Memory-Saved-At-Ms': String(now),
+            'X-Companion-Memory-Expires-At-Ms': String(now + (expires - saved)) } };
+        }
+      }
+      return realFetch(input, init);
+    };
+    S.lastBusy = S.now;
+    S.now += 65_000;
+    window.WsCompanion.wakeStage();
+  });
   await signal(page, 'ui:idle', { idleMs: 65_000 });
+  // Sample the settled 65s daytime idle (idle_relaxed, stage 1) before stage
+  // time accrues past the 75s pause boundary; the witness below pins both.
+  await waitBase(page, ['idle_relaxed']);
   const slot = await page.locator('#rail-companion-slot').boundingBox();
   assert.ok(slot?.width > 0);
   let hoverSeen = false;
@@ -266,7 +305,7 @@ async function checkIdle(page) {
       stateActivity: S.state.activity, sessionInactive: S.sessionInactive,
       backgroundWorking: document.querySelectorAll('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]').length };
   });
-  assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 60_000, JSON.stringify({ before, witness }));
+  assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 60_000 && witness.idleMs < 75_000, JSON.stringify({ before, witness }));
   assert.equal(witness.phase, 'idle');
   assert.equal(witness.stateActivity, 'idle');
   assert.equal(witness.sessionInactive, false);
@@ -276,6 +315,8 @@ async function checkIdle(page) {
     assert.notEqual(row.expression, 'idle_doze', JSON.stringify(row));
     assert.ok(row.blink < 0.85, 'held-shut eyes: ' + JSON.stringify(row));
     assert.ok(!row.zzz, 'zzz badge visible');
+    assert.ok(row.layers.some(l => l.id === 'base' && l.key === 'idle_relaxed' && l.weight > 0.99 && !l.fadingOut),
+      'settled daytime idle_relaxed: ' + JSON.stringify(row));
     assert.ok(row.phone.every(p => !p.visible), 'phone hidden at desk: ' + JSON.stringify(row));
   }
   console.log('idle: ' + JSON.stringify(witness) + '; hover, open eyes and desk phone verified');
@@ -285,7 +326,7 @@ async function checkSleep(page) {
   await signal(page, 'ui:idle', { idleMs: 210000 });
   await page.waitForFunction(() => {
     const d = window.WsCompanion.debugStage().vrm;
-    return d.expression === 'idle_doze' && d.speech.blinkWeight >= 0.55
+    return d.expression === 'idle_doze' && d.speech.blinkWeight >= 0.69
       && d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible);
   }, null, { timeout: 25000 }).catch(async error => {
     console.error('Sleep diagnostic:', JSON.stringify(await page.evaluate(() => {
@@ -298,17 +339,20 @@ async function checkSleep(page) {
   const rows = await frames(page, 12);
   for (const row of rows) {
     assert.equal(row.expression, 'idle_doze');
-    // The unchanged sleepy clip authors lid weights 0.56..0.92. Its expr
-    // track overrides the preset's 1.0, while reflex off suppresses pulses.
-    assert.ok(row.blink >= 0.55 && row.blink <= 0.93, JSON.stringify(row));
+    // The promoted sleepy clip authors lid weights 0.69..1. The wait above
+    // only releases once settled into that authored range, so every sampled
+    // frame stays inside it. Its expr track overrides the preset's 1.0,
+    // while reflex off suppresses pulses.
+    assert.ok(row.blink >= 0.69 && row.blink <= 1, JSON.stringify(row));
     assert.equal(row.eyes.reflex, 'off');
     assert.equal(row.eyes.pulse, 0);
-    assert.ok(row.eyes.clipBlink >= 0.55 && row.eyes.clipBlink <= 0.93);
+    assert.ok(row.eyes.clipBlink >= 0.69 && row.eyes.clipBlink <= 1);
   }
   assert.equal(await page.evaluate(() => window.defaultPackProbe.stage.mixerState.reflex.blink), 'off');
   await signal(page, 'user:message_send', {});
   await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle',
     null, { timeout: 10000 });
+  await page.evaluate(() => window.defaultPackProbe.restoreClock?.());
   console.log('sleep: closed lids, blink disabled, zzz spawned, neutral face on wake');
 }
 
