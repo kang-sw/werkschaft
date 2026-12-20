@@ -21,13 +21,30 @@ const PYTHON_FOR_REPLACE = 'Python 3 is required to replace the daemon. Keeping 
 const NONE_AFTER_REPLACEMENT = 'No healthy daemon was found after replacement. Retry to reconnect.';
 const OLDER_ATTACHED = 'Another daemon is serving an older core than this app. Attaching to it.';
 const OLDER_WON = 'An older or unidentified daemon won the handoff. Retry to reconnect.';
+const CUTOVER_HOLDERS_ACTIVE = 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.';
+const CUTOVER_RECORDS_UNRESOLVED = 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.';
+const CUTOVER_OWNER_CORE = [0, 55];
 
 // Stable codes for callers (recovery page, dashboard bridge).
 const REFUSAL_CODES = new Map([
   [STAGING_FAILED, 'staging-failed'], [VERSION_UNKNOWN, 'version-unknown'], [NEWER_RUNNING, 'newer-running'],
   [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
   [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
+  [CUTOVER_HOLDERS_ACTIVE, 'cutover-holders-active'], [CUTOVER_RECORDS_UNRESOLVED, 'cutover-records-unresolved'],
 ]);
+
+// Go's optional `reason` on an unavailable starter result, mapped to Electron's
+// refusal code. Unknown reasons stay ignored for forward compatibility.
+const CUTOVER_REASONS = new Map([
+  ['cutover_holders_active', { refusal: CUTOVER_HOLDERS_ACTIVE, code: 'cutover-holders-active' }],
+  ['cutover_records_unresolved', { refusal: CUTOVER_RECORDS_UNRESOLVED, code: 'cutover-records-unresolved' }],
+]);
+const cutoverReason = value => CUTOVER_REASONS.get(value) || null;
+
+function isCutoverOwner(version) {
+  const core = versionCore(version);
+  return !!core && core[0] === CUTOVER_OWNER_CORE[0] && core[1] === CUTOVER_OWNER_CORE[1];
+}
 
 class ConnectionError extends Error {
   constructor(reason, { pythonRequired = false, diagnostics = null, code = 'connect-failed' } = {}) {
@@ -115,6 +132,9 @@ async function connectWith(lc, intent, options = {}) {
     const decision = replacement(selected, running, intent);
     if (decision.refuse) return refuse(running, decision.refuse, { candidate: selected });
     if (!decision.replace) return answer(running, { candidate: selected });
+    // Never hand a flagged holder-stop launch to a running predecessor; the
+    // cutover state machine revalidates absence before asking for it.
+    if (options.cutoverStopHolders) return refuse(running, CUTOVER_HOLDERS_ACTIVE, { candidate: selected });
     try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
     if (!(await lc.pythonAvailable())) return refuse(running, PYTHON_FOR_REPLACE, { candidate: selected });
   }
@@ -132,6 +152,7 @@ async function connectWith(lc, intent, options = {}) {
     await lc.discard(staged);
     if (current) {
       if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
+        if (options.cutoverStopHolders) return refuse(current, CUTOVER_HOLDERS_ACTIVE, { candidate: selected, attempted: true });
         return retryConnection(lc, options, current, { candidate: selected, attempted: true });
       }
       return { ...attachWinner(current, running, selected), candidate: selected, attempted: true };
@@ -140,10 +161,27 @@ async function connectWith(lc, intent, options = {}) {
     throw Object.assign(new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' }), { candidate: selected, attempted: true });
   }
   const stage = await lc.stageRef(staged);
-  const launch = await lc.launch(staged, identity, intent === 'replace');
+  const cutoverStopHolders = !!options.cutoverStopHolders && !running;
+  const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders);
   const settled = await lc.settle();
+  const cutover = cutoverReason(launch && launch.reason);
+  if (cutover) {
+    const launchedStage = stage ? stage.name : null;
+    const extra = { launched: launchedStage, attempted: true, candidate: selected, became: false, launch };
+    // Same-daemon refusal keeps the running daemon; absence is a typed error.
+    if (running && (!settled || sameDaemon(settled, running))) {
+      const daemon = settled && sameDaemon(settled, running) ? settled : running;
+      const result = refuse(daemon, cutover.refusal, extra);
+      await lc.collect(launchedStage, result.daemon);
+      return result;
+    }
+    await lc.collect(launchedStage, settled || null);
+    const error = new ConnectionError(cutover.refusal, { code: cutover.code });
+    Object.assign(error, { attempted: true, candidate: selected, launched: launchedStage, launch });
+    throw error;
+  }
   if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
-      replacement(selected, settled, 'connect').replace) {
+      replacement(selected, settled, 'connect').replace && !options.cutoverStopHolders) {
     await lc.collect(stage ? stage.name : null, settled);
     return retryConnection(lc, options, settled, {
       launched: stage ? stage.name : null, candidate: selected, attempted: true, became: false, launch,
@@ -220,8 +258,42 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
   throw Object.assign(new ConnectionError(reason, { diagnostics, code }), { attempted: !!extra.attempted, candidate: extra.candidate || null, launched });
 }
 
+// Explicit filtered, verified 0.55.x-only LKG reopen/launch for the first
+// cutover. Uses Floor.admits plus the 0.55.x core filter, revalidates the kept
+// stage with lc.reopen, and launches it with lc.launchKept; never reselects a
+// candidate and never starts a 0.56 candidate, so it cannot create a refusal loop.
+async function cutoverOwnerEntries(lc) {
+  const floor = await lc.floor();
+  const recorded = await lc.recorded();
+  return eligible(recorded, floor).filter(entry => isCutoverOwner(entry.version));
+}
+
+// -> { eligible, daemon, lkgEntry, lkgPackage, launch }
+async function reopenCutoverOwner(lc) {
+  const log = lc.log ? (msg) => lc.log(msg) : () => {};
+  const entries = await cutoverOwnerEntries(lc);
+  if (!entries.length) return { eligible: false, daemon: null, lkgEntry: null, lkgPackage: null, launch: null };
+  let launch = null;
+  for (const entry of entries) {
+    let pkg;
+    try { pkg = await lc.reopen(entry); } catch (error) {
+      log(`Last known good stage ${entry.stage} (v${entry.version}) failed revalidation: ${error.message}`);
+      continue;
+    }
+    log(`Starting last known good stage ${entry.stage} (v${entry.version})`);
+    launch = await lc.launchKept(pkg);
+    const daemon = await lc.settle();
+    if (daemon) return { eligible: true, daemon, lkgEntry: entry, lkgPackage: pkg, launch };
+    log(`Last known good v${entry.version} did not become healthy (exit code ${launch.exitCode})`);
+    break;
+  }
+  return { eligible: true, daemon: null, lkgEntry: null, lkgPackage: null, launch };
+}
+
 module.exports = {
   PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
   NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
+  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
+  cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner,
 };

@@ -53,7 +53,8 @@ function runStarter(options) {
 }
 
 // The full daemon-start invocation for one candidate package.
-async function launchCandidate({ candidate, cache, identity = null, replace = false, platform = process.platform, env = process.env,
+async function launchCandidate({ candidate, cache, identity = null, replace = false, cutoverStopHolders = false,
+  platform = process.platform, env = process.env,
   spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
@@ -73,6 +74,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
   const args = ['daemon-start', '--desktop-start', '--start-wait', '90s'];
   if (candidate.buildTime > 0) args.push('--build-time', String(candidate.buildTime));
   if (replace && identity !== null && identity !== undefined) args.push('--replace');
+  if (cutoverStopHolders) args.push('--cutover-stop-holders');
   if (platform === 'win32') args.push('--require-independent-lifetime');
   const input = JSON.stringify(identity === undefined ? null : identity);
   let spawnedOnce = false;
@@ -104,7 +106,8 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
     }
   };
   const first = await run(childEnv);
-  if (platform === 'win32' && !first.started && breakawayDenied(first.stderr)) {
+  // A typed cutover refusal is a real Go decision, never a job-lifetime glitch.
+  if (platform === 'win32' && !first.started && !first.reason && breakawayDenied(first.stderr)) {
     log(`${BREAKAWAY_SIGNAL}. Retrying within the containing job.`);
     const retry = await run({ ...childEnv, WS_MCP_DAEMON_JOB_LIFETIME: '1' });
     return { ...retry, spawned: first.spawned || retry.spawned };
