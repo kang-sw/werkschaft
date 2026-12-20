@@ -4224,14 +4224,18 @@ test('wire drag auto-pan cancels cleanly on pointerup, Escape, and dispose', asy
   }
 });
 
-const tierSnapshotEntry = (harness, tier, selected, value, dflt = {}) => {
-  const layer = {scope: 'global', bucket: harness, evaluated: true, status: selected === undefined ? 'default' : 'override'};
+const tierSnapshotEntry = (harness, tier, selected, value, dflt = {}, opts = {}) => {
+  const layer = {scope: opts.scope || 'global', bucket: harness, evaluated: true, status: selected === undefined ? 'default' : 'override'};
   if (selected !== undefined) layer.selected = selected;
-  return {
+  if (opts.present !== undefined) layer.present = opts.present;
+  if (opts.legacy) layer.legacy = true;
+  const entry = {
     key: 'agents.tier', selectors: {harness, tier}, default: dflt, value: value || {},
-    source_scope: 'builtin', source_bucket: '', conditional: false, layers: [layer],
+    source_scope: opts.sourceScope || 'builtin', source_bucket: opts.sourceBucket || '', conditional: false, layers: opts.layers || [layer],
     editable: true, disabled_reason: '', type: 'object'
   };
+  if (opts.sourceInherited !== undefined) entry.source_inherited = opts.sourceInherited;
+  return entry;
 };
 const waitModalClosed = async f => {
   for (let i = 0; i < 12 && f.card.querySelector('dialog.bm-dialog[open]'); i++) await tick();
@@ -4720,7 +4724,7 @@ test('Harness Mode transport retry requests a fresh snapshot before rewriting an
   d.querySelector('.bm-harness-apply').click();
   await waitUntil(() => {
     const err = d.querySelector('.bm-global-err');
-    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
   }, 'transport failure surfaced');
   assert.equal(f.snapshotRequests.length, 0, 'no snapshot refresh before the retry');
   assert.ok(modal(f), 'modal stays open after transport failure');
@@ -4772,11 +4776,12 @@ test('Harness Mode retry blocks the rewrite when the fresh snapshot fails and su
   d.querySelector('.bm-harness-apply').click();
   await waitUntil(() => {
     const err = d.querySelector('.bm-global-err');
-    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
   }, 'first transport failure');
   const firstPayload = plain(f.harnessRequests[0]);
   d.querySelector('.bm-harness-apply').click();
   await waitUntil(() => f.snapshotRequests.length === 1 && d.getAttribute('aria-busy') === 'false' && !d.querySelector('.bm-global-err').hidden, 'snapshot failure settled');
+  assert.equal(d.querySelector('.bm-global-err').textContent, 'injected snapshot failure');
   assert.equal(f.harnessRequests.length, 1, 'no rewrite when the authoritative snapshot refresh fails');
   assert.equal(d.getAttribute('aria-busy'), 'false');
   assert.equal(d.querySelector('.bm-harness-apply').disabled, false);
@@ -4813,6 +4818,7 @@ test('Harness Mode successful save with failed refresh closes and reports saved-
   assert.equal(f.saves.length, 0);
   assert.equal(f.savedResults.length, 1, 'snapshot synchronized even when graph refresh fails');
   assert.equal(f.card.querySelector('.toast').textContent, enTable['js.settings.transfer.refresh_error']);
+  assert.match(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, /saved-model/, 'matrix renders the synced snapshot even when graph refresh fails');
   assert.equal(f.requestUrls.length, beforeGraph + 1, 'post-save graph reload was attempted and failed');
   const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
   assert.equal(byTier('small').layers.find(layer => layer.scope === 'global').selected.model, 'saved-model');
@@ -4846,7 +4852,8 @@ test('Harness Mode project slots separate nullable selected layers from effectiv
   assert.equal(d.dataset.harnessMode, 'werk');
   assert.equal(d.querySelector('.bm-harness-chip-scope').textContent, enTable['js.settings.tier_routing.prec.project']);
   assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /global-small/);
-  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, true, 'stored leaf equal to default is still stored');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, false, 'stored leaf equal to default is still stored and actionable');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), false);
   d.querySelector('.bm-harness-apply').click();
   await waitModalClosed(f);
   assert.equal(f.harnessRequests.length, 1);
@@ -4977,7 +4984,7 @@ test('disposing during an ambiguous snapshot refresh cancels the retry write', a
   d.querySelector('.bm-harness-apply').click();
   await waitUntil(() => {
     const err = d.querySelector('.bm-global-err');
-    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
   }, 'transport failure settled');
   assert.equal(f.snapshotRequests.length, 0);
   d.querySelector('.bm-harness-apply').click();
@@ -5025,6 +5032,180 @@ test('Harness Mode clears stale reset and provider intent on edits and sends mix
   assert.equal(slots.xlarge.backend, 'werk');
   assert.equal(slots.xlarge.model, 'edited-xl');
   assert.equal(Object.hasOwn(slots.xlarge, 'provider'), false);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});
+
+test('Harness Mode ambiguous retry refreshes untouched stored leaves and keeps that baseline after a 400', async () => {
+  const storedSmall = {backend: 'werk', model: 'stored-small', effort: 'low'};
+  const storedMedium = {backend: 'werk', model: 'stored-medium', effort: 'high'};
+  const storedLarge = {backend: 'werk', model: 'stored-large'};
+  const externalSmall = {backend: 'werk', model: 'external-small', effort: 'high'};
+  const externalMedium = {backend: 'werk', model: 'external-medium', effort: 'low'};
+  const initial = {entries: [
+    tierSnapshotEntry('werk', 'small', storedSmall, storedSmall, {}),
+    tierSnapshotEntry('werk', 'medium', storedMedium, storedMedium, {}),
+    tierSnapshotEntry('werk', 'large', storedLarge, storedLarge, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const refreshedEntries = [
+    tierSnapshotEntry('werk', 'small', externalSmall, externalSmall, {}),
+    tierSnapshotEntry('werk', 'medium', externalMedium, externalMedium, {}),
+    tierSnapshotEntry('werk', 'large', storedLarge, storedLarge, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ];
+  const f = await mountEditor({
+    snapshot: initial,
+    snapshotHandler: (_url, {index}) => index === 0 ? {entries: plain(refreshedEntries)} : undefined,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw'
+      : index === 1 ? {status: 400, ok: false, body: {error: {code: 'invalid_request', message: '400 retry refused'}}}
+      : harnessReply(body)
+  });
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure surfaced');
+  assert.equal(f.snapshotRequests.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.snapshotRequests.length === 1 && f.harnessRequests.length === 2 && err && !err.hidden && err.textContent === '400 retry refused';
+  }, 'refreshed retry 400 rendered');
+  assert.ok(modal(f), 'modal stays open after the 400');
+  const refreshedPayload = plain(f.harnessRequests[1]);
+  assert.deepEqual(refreshedPayload.slots.small, {action: 'set', backend: 'werk', model: 'external-small', effort: 'high'}, 'untouched slot uses refreshed selected leaf');
+  assert.deepEqual(refreshedPayload.slots.medium, {action: 'set', backend: 'werk', model: 'external-medium', effort: 'low'});
+  assert.deepEqual(refreshedPayload.slots.large, {action: 'set', backend: 'werk', model: 'draft-large', effort: ''}, 'edited draft survives the authoritative refresh');
+  assert.deepEqual(refreshedPayload.slots.xlarge, {action: 'reset'});
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /external-small/);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-large/);
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 1, '400 clears ambiguity so the next retry reuses the refreshed baseline');
+  assert.equal(f.harnessRequests.length, 3);
+  assert.deepEqual(plain(f.harnessRequests[2]), refreshedPayload, 'no stale modal-opening action after 400 and retry');
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1);
+  assert.equal(f.savedResults.at(-1).written, 'global');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+});
+
+for (const [label, firstReply] of [
+  ['truncated 2xx JSON', {status: 200, ok: true, rejectJson: true}],
+  ['2xx JSON with malformed slots', {status: 200, ok: true, body: {
+    scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk',
+    slots: {
+      small: {stored: null, resolved: {}},
+      medium: {stored: null},
+      large: {stored: null, resolved: {}},
+      xlarge: {stored: null, resolved: {}}
+    }
+  }}]
+]) {
+  test('Harness Mode treats ' + label + ' as ambiguous and refreshes before retry', async () => {
+    const storedSmall = {backend: 'werk', model: 'stored-small'};
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', storedSmall, storedSmall, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+    ]};
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? firstReply : harnessReply(body)});
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+    }, 'ambiguous success surfaced');
+    assert.equal(f.snapshotRequests.length, 0);
+    assert.ok(modal(f));
+    assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-large/);
+    assert.equal(f.savedResults.length, 0);
+    const firstPayload = plain(f.harnessRequests[0]);
+    d.querySelector('.bm-harness-apply').click();
+    await waitModalClosed(f);
+    assert.equal(f.snapshotRequests.length, 1, 'ambiguous success refreshes the authoritative snapshot before retry');
+    assert.equal(f.harnessRequests.length, 2);
+    assert.deepEqual(plain(f.harnessRequests[1]), firstPayload);
+    assert.equal(f.saves.length, 0);
+    assert.ok(f.savedResults.length >= 1);
+    assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+  });
+}
+
+test('Harness Mode reset availability and source follow selected-layer presence, including stored-equal-default overrides', async () => {
+  const defSmall = {backend: 'werk', model: 'def-small', effort: 'low', provider: 'openrouter'};
+  const defMedium = {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'};
+  const defLarge = {backend: 'werk', model: 'def-large', effort: 'high', provider: 'openrouter'};
+  const inheritedXlarge = {backend: 'werk', model: 'inherited-xl', effort: 'low', provider: 'openrouter'};
+  const projectLayers = (tier, selected, globalSelected, globalValue) => {
+    const layers = [{
+      scope: 'global', bucket: 'werk', evaluated: true,
+      status: globalSelected === undefined ? 'default' : 'override'
+    }];
+    if (globalSelected !== undefined) {
+      layers[0].selected = globalSelected;
+      layers[0].present = true;
+      layers[0].value = globalValue;
+    }
+    const projectLayer = {scope: 'project', bucket: 'werk', evaluated: true, status: selected === undefined ? 'default' : 'override'};
+    if (selected !== undefined) projectLayer.selected = selected;
+    layers.push(projectLayer);
+    return layers;
+  };
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, defSmall, defSmall, {
+      scope: 'project', sourceScope: 'global',
+      layers: projectLayers('small', undefined, defSmall, defSmall)
+    }),
+    tierSnapshotEntry('werk', 'medium', defMedium, defMedium, defMedium, {
+      scope: 'project', sourceScope: 'project',
+      layers: projectLayers('medium', defMedium, undefined, undefined)
+    }),
+    tierSnapshotEntry('werk', 'large', defLarge, defLarge, defLarge, {
+      scope: 'project', sourceScope: 'project',
+      layers: projectLayers('large', defLarge, undefined, undefined)
+    }),
+    tierSnapshotEntry('werk', 'xlarge', undefined, inheritedXlarge, {model: 'def-xl'}, {
+      scope: 'project', sourceScope: 'global',
+      layers: projectLayers('xlarge', undefined, inheritedXlarge, inheritedXlarge)
+    })
+  ]};
+  const f = await mountEditor({scope: 'project', snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  const sourceOf = size => rowNode(f, size).querySelector('.bm-prov-dot').title;
+  assert.equal(sourceOf('small'), 'inherited', 'inherited value matching default is not mislabeled builtin');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').classList.contains('is-default'), true);
+  assert.equal(sourceOf('medium'), 'project');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, false, 'stored override equal to default can reset');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), false);
+  assert.equal(sourceOf('large'), 'project');
+  assert.equal(sourceOf('xlarge'), 'inherited');
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, true);
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited-xl');
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, false, 'editing an inherited slot makes Reset actionable');
+  rowNode(f, 'xlarge').querySelector('.bm-harness-reset').click();
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, true, 'pending reset disables repeat');
+  rowNode(f, 'medium').querySelector('.bm-harness-reset').click();
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), true);
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.deepEqual(plain(f.harnessRequests[0].slots), {
+    small: {action: 'reset'},
+    medium: {action: 'reset'},
+    large: {action: 'set', backend: 'werk', model: 'def-large', effort: 'high', provider: 'openrouter'},
+    xlarge: {action: 'reset'}
+  });
   assert.equal(f.saves.length, 0);
   assert.equal(f.savedResults.length, 1);
 });

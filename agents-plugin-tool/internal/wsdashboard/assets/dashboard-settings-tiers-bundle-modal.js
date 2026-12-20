@@ -66,14 +66,6 @@
     remove: "M4.5 4.5l7 7M11.5 4.5l-7 7",
     reset: "M2.4 8a5.6 5.6 0 1 0 5.6-5.6 6.07 6.07 0 0 0-4.2 1.7L2.4 5.3M2.4 2.4v3h3"
   };
-  function slotMatchesDefault(slot, dflt) {
-    const a = (Ops.cleanSlot && Ops.cleanSlot(slot)) || slot || {};
-    const b = (Ops.cleanSlot && Ops.cleanSlot(dflt)) || dflt || {};
-    return String(a.harness || "") === String(b.harness || "") &&
-      String(a.provider || "") === String(b.provider || "") &&
-      String(a.model || "") === String(b.model || "") &&
-      String(a.effort || "") === String(b.effort || "");
-  }
   function iconBtn(cls, icon, title, handler) {
     const node = btn(cls, "", handler, title), svg = G.svgEl("svg"), path = G.svgEl("path");
     svg.setAttribute("viewBox", "0 0 16 16");
@@ -800,6 +792,17 @@
         globalErrEl.hidden = !generalErr;
       }
 
+      if (state.harnessMode) {
+        M.SIZES.forEach(function (size) {
+          const resetBtn = bodyEl && bodyEl.querySelector('[data-harness-reset="' + size + '"]');
+          if (!resetBtn) return;
+          const hasStored = Boolean(state.harnessStored && state.harnessStored[size]);
+          const resetInactive = Boolean(state.harnessReset[size]) || (!hasStored && !state.harnessEdited[size]);
+          resetBtn.disabled = Boolean(state.readOnly || state.harnessPending) || resetInactive;
+          resetBtn.classList.toggle("is-default", resetInactive);
+        });
+      }
+
       if (state.mode === "multi") {
         M.SIZES.forEach(function (size) {
           const row = bodyEl && bodyEl.querySelector('[data-editor-row="' + size + '"]');
@@ -1209,8 +1212,8 @@
           if (state.harnessMode) {
             const resetLabel = G.text("js.settings.tier_routing.harness.reset_slot", "Reset to default");
             const resetHint = G.text("js.settings.tier_routing.harness.reset_slot_hint", "Reset this slot to its built-in default");
-            const defaultSlot = state.harnessDefaults && state.harnessDefaults[size];
-            const atDefault = Boolean(defaultSlot) && slotMatchesDefault(slot, defaultSlot);
+            const hasStored = Boolean(state.harnessStored && state.harnessStored[size]);
+            const resetInactive = Boolean(state.harnessReset[size]) || (!hasStored && !state.harnessEdited[size]);
             const reset = iconBtn("bm-ibtn bm-harness-reset", "reset", resetLabel, function () {
               if (!state || state.harnessPending || state.readOnly) return;
               const d = state.harnessDefaults && state.harnessDefaults[size];
@@ -1225,8 +1228,8 @@
             reset.dataset.harnessReset = size;
             reset.title = resetHint;
             reset.setAttribute("aria-label", resetLabel);
-            reset.disabled = readOnly || busy || atDefault;
-            reset.classList.toggle("is-default", atDefault);
+            reset.disabled = readOnly || busy || resetInactive;
+            reset.classList.toggle("is-default", resetInactive);
             const cell = el("div", "bm-row-actions bm-harness-actions");
             cell.append(reset);
             row.append(cell);
@@ -1268,6 +1271,26 @@
       });
     }
 
+    function applyHarnessAuthoritative(opState, authoritative) {
+      if (!opState || !authoritative || typeof authoritative !== "object") return;
+      M.SIZES.forEach(function (size) {
+        const item = authoritative[size];
+        if (!item || typeof item !== "object") return;
+        opState.harnessStored[size] = item.stored && typeof item.stored === "object" ? copyTierLeaf(item.stored) : null;
+        if (item.source) opState.harnessSources[size] = item.source;
+        if (!opState.harnessReset[size] && !opState.harnessEdited[size]) {
+          const resolved = item.resolved && typeof item.resolved === "object" ? item.resolved : {};
+          opState.slots[size] = Ops.cleanSlot({
+            harness: opState.harness,
+            provider: resolved.provider || "",
+            model: resolved.model || "",
+            effort: resolved.effort || ""
+          });
+          opState.harnessProviderTouched[size] = false;
+        }
+      });
+    }
+
     function applyHarnessSave() {
       if (!state || !state.harnessMode || state.harnessPending || state.harnessUnsupported || state.readOnly || !host.editable) return;
       if (typeof host.saveHarnessTiers !== "function") return;
@@ -1298,6 +1321,7 @@
       Promise.resolve(pending).then(function (result) {
         if (op !== requestSeq || state !== opState || !dialog) return;
         state.harnessPending = false;
+        if (result && result.authoritative) applyHarnessAuthoritative(state, result.authoritative);
         if (result && result.ok) {
           state.saveError = "";
           close(true);
@@ -1519,15 +1543,12 @@
       const h = String(harness || "").trim().toLowerCase();
       if (!h || (M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(h) < 0)) return;
       const snap = typeof host.harnessTierSnapshot === "function" ? (host.harnessTierSnapshot()[h] || {}) : {};
-      const slots = {}, defaults = {}, sources = {}, resets = {}, stored = {}, resolved = {}, edited = {}, providerTouched = {};
+      const slots = {}, defaults = {}, sources = {}, resets = {}, stored = {}, edited = {}, providerTouched = {};
       M.SIZES.forEach(function (size) {
         const cur = snap[size] || {};
         const dflt = cur.default || {};
-        const curResolved = cur.resolved && typeof cur.resolved === "object" ? cur.resolved : {
-          backend: cur.backend || "", model: cur.model || "", effort: cur.effort || "", provider: cur.provider || ""
-        };
+        const curResolved = cur.resolved && typeof cur.resolved === "object" ? cur.resolved : cur;
         stored[size] = cur.stored && typeof cur.stored === "object" ? copyTierLeaf(cur.stored) : null;
-        resolved[size] = copyTierLeaf(curResolved) || {};
         slots[size] = Ops.cleanSlot({ harness: h, provider: curResolved.provider || "", model: curResolved.model || "", effort: curResolved.effort || "" });
         defaults[size] = Ops.cleanSlot({ harness: h, provider: dflt.provider || "", model: dflt.model || "", effort: dflt.effort || "" });
         sources[size] = cur.source || "builtin";
@@ -1550,7 +1571,6 @@
         harnessSources: sources,
         harnessReset: resets,
         harnessStored: stored,
-        harnessResolved: resolved,
         harnessEdited: edited,
         harnessProviderTouched: providerTouched,
         harnessPending: false,
