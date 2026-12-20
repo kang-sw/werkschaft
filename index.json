@@ -452,7 +452,14 @@
       }
     },
     "261221-feat-companion-sm-ephemeral-memory": {
-      "registered_at": "2026-12-20T15:42:21Z"
+      "registered_at": "2026-12-20T15:42:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T18:11:26Z"
+      }
     },
     "261221-feat-subagent-active-time-include-wait-union": {
       "registered_at": "2026-12-20T15:17:05Z",
