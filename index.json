@@ -465,7 +465,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T22:22:59Z"
+        "touched_at": "2026-12-20T22:23:31Z",
+        "impl": {
+          "branch": "impl/develop/gave-boxer-trio"
+        }
       }
     }
   }
