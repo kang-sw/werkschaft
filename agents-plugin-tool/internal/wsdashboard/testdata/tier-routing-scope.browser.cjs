@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { createTierRoutingHelpers } = require('./tier-routing-browser-helpers.cjs');
 const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.argv.slice(2);
 
@@ -15,7 +16,7 @@ const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.a
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1400 }, locale: 'en-US', serviceWorkers: 'block' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|serviceWorker/.test(m.text())) errors.push('console: ' + m.text()); });

@@ -23,25 +23,124 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
     await settle(300);
   }
 
+  const centerInGraph = locator => locator.evaluate(el => {
+    const scroller = el.closest('.gscroll');
+    if (!scroller) return false;
+    const er = el.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    scroller.scrollLeft += er.left + er.width / 2 - (sr.left + scroller.clientWidth / 2);
+    scroller.scrollTop += er.top + er.height / 2 - (sr.top + scroller.clientHeight / 2);
+    return true;
+  });
+  const hitTest = (locator, point) => locator.evaluate((el, p) => {
+    const win = el.ownerDocument.defaultView;
+    let left = 0, top = 0, w = win;
+    while (w && w.frameElement) {
+      const fr = w.frameElement.getBoundingClientRect();
+      left += fr.left;
+      top += fr.top;
+      w = w.parent;
+    }
+    const x = p.x - left, y = p.y - top;
+    const hit = el.ownerDocument.elementFromPoint(x, y);
+    const scroller = el.closest('.gscroll');
+    const sr = scroller ? scroller.getBoundingClientRect() : null;
+    const zone = hit && hit.closest ? hit.closest('[data-drop], [data-drop-slot]') : null;
+    return {
+      inside: Boolean(hit && (hit === el || el.contains(hit))),
+      zoneMatch: !el.matches('[data-drop], [data-drop-slot]') || zone === el,
+      inScroller: !sr || (x >= sr.left && x <= sr.right && y >= sr.top && y <= sr.bottom),
+      tag: hit ? hit.tagName.toLowerCase() : null,
+      cls: hit && typeof hit.className === 'string' ? hit.className : '',
+      x, y
+    };
+  }, point);
+  async function endpoint(locator, label) {
+    let point = null;
+    await waitUntil(label + ' endpoint is centered and hit-testable', async () => {
+      await centerInGraph(locator);
+      const box = await locator.boundingBox();
+      if (!box) return { ok: false, detail: 'no bounding box' };
+      const whole = await locator.evaluate(el => el.matches('.node, .term'));
+      const candidate = whole
+        ? { x: box.x + 8, y: box.y + box.height / 2 }
+        : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const hit = await hitTest(locator, candidate);
+      const ok = hit.inside && hit.zoneMatch && hit.inScroller;
+      if (ok) point = candidate;
+      return ok ? true : { ok: false, detail: JSON.stringify(hit) };
+    });
+    return point;
+  }
+  const gestureEnded = () => card.evaluate(el =>
+    !el.classList.contains('dragging') && !el.querySelector('.rubber.on') && !el.querySelector('.drag-src'));
+  async function waitGestureEnd(label) {
+    await waitUntil(label + ' drag gesture ends', async () => {
+      const ended = await gestureEnded();
+      return ended ? true : { ok: false, detail: 'drag classes or preview still active' };
+    });
+  }
+  async function waitPreview(target, point) {
+    await waitUntil('drag preview settles on the target', async () => {
+      const state = await target.evaluate(el => {
+        const zone = el.matches('[data-drop], [data-drop-slot]') ? el : el.closest('[data-drop], [data-drop-slot]');
+        const root = el.closest('[data-tier-routing]');
+        const tip = root && root.querySelector('.dragtip');
+        const rubber = root && root.querySelector('.rubber');
+        const path = root && root.querySelector('.rubber-path');
+        const cls = zone && zone.classList.contains('dz-ok') ? 'ok' : zone && zone.classList.contains('dz-no') ? 'no' : '';
+        return {
+          hot: Boolean(zone && zone.classList.contains('dz-hot')),
+          cls,
+          tip: Boolean(tip && cls && tip.classList.contains(cls)),
+          rubber: Boolean(rubber && rubber.classList.contains('on') && path && cls && path.classList.contains(cls))
+        };
+      });
+      const hit = await hitTest(target, point);
+      const ok = state.hot && state.cls && state.tip && state.rubber && hit.inside && hit.zoneMatch && hit.inScroller;
+      return ok ? true : { ok: false, detail: JSON.stringify({ state, hit }) };
+    });
+  }
+
   async function drag(from, to, opts = {}) {
     const current = card.locator('[data-tier-inspector]');
     if (await current.count()) await current.locator('.close').click();
-    await from.evaluate((el, toHandle) => {
-      const box = el.closest('.scontent');
-      const a = el.getBoundingClientRect(), b = toHandle.getBoundingClientRect(), c = box.getBoundingClientRect();
-      box.scrollTop += (a.top + b.bottom) / 2 - (c.top + c.height / 2);
-    }, await to.elementHandle());
-    await settle(120);
-    const a = await from.boundingBox(), b = await to.boundingBox();
-    assert.ok(a && b, 'drag endpoints are on screen');
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    const start = await endpoint(from, 'drag source');
+    await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    await page.mouse.move(a.x + a.width / 2 + 9, a.y + a.height / 2 + 9, { steps: 3 });
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+    await page.mouse.move(start.x + 9, start.y + 9, { steps: 3 });
+    await waitUntil('drag gesture starts past the threshold', async () => {
+      const active = await card.evaluate(el =>
+        el.classList.contains('dragging') && !!el.querySelector('.rubber.on') && !!el.querySelector('.drag-src'));
+      return active ? true : { ok: false, detail: 'drag preview not active' };
+    });
+    const target = await endpoint(to, 'drop target');
+    await page.mouse.move(target.x, target.y, { steps: 14 });
+    await waitPreview(to, target);
     if (opts.hold) await opts.hold();
-    if (opts.cancel) { await page.keyboard.press('Escape'); await page.mouse.up(); return; }
+    if (opts.cancel) {
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await waitGestureEnd('cancelled');
+      return;
+    }
+    const verdict = await to.evaluate(el => {
+      const zone = el.matches('[data-drop], [data-drop-slot]') ? el : el.closest('[data-drop], [data-drop-slot]');
+      return zone ? { ok: zone.classList.contains('dz-ok'), no: zone.classList.contains('dz-no') } : null;
+    });
+    assert.ok(verdict && verdict.ok !== verdict.no, 'drop target is a judged zone');
     await page.mouse.up();
-    await settle(300);
+    if (verdict.ok) {
+      await waitUntil('valid drop commits a dirty draft', async () => {
+        const state = await card.evaluate(el => ({
+          active: el.classList.contains('dragging') || !!el.querySelector('.rubber.on') || !!el.querySelector('.drag-src'),
+          dirty: !!el.querySelector('.dock .dirty.on'),
+          save: !!el.querySelector('.dock .tr-save:not(:disabled)')
+        }));
+        return (!state.active && state.dirty && state.save) ? true : { ok: false, detail: JSON.stringify(state) };
+      });
+    } else {
+      await waitGestureEnd('invalid drop');
+    }
   }
 
   async function save() {
@@ -51,7 +150,14 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
     const res = await wrote;
     assert.equal(res.status(), 200, await res.text());
     await reread;
-    await settle(300);
+    await waitUntil('saved tier routing draft is clean after reread', async () => {
+      const state = await card.evaluate(el => ({
+        dirty: !!el.querySelector('.dock .dirty.on'),
+        saving: !!el.querySelector('.dock .tr-save:disabled') && /saving/i.test(el.querySelector('.dock .tr-save')?.textContent || ''),
+        cleanButton: !!el.querySelector('.dock .tr-save:disabled')
+      }));
+      return (!state.dirty && state.cleanButton && !state.saving) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
   }
 
   // pickTier opens a size's tier target in the open inspector: the size rows
