@@ -143,7 +143,7 @@ test("spawn renderer keeps the fixed API and stays inert without THREE or a warm
   const owner = () => "base";
   const spawner = C.vrmSpawn.create({ getOwner: owner, getThree: () => null, anchorInto: () => false });
   assert.deepEqual(Object.keys(spawner).sort(),
-    ["active", "animating", "clear", "debugState", "dispose", "frame", "fromMixer", "pop", "reset", "spawn"]);
+    ["active", "animating", "clear", "debugState", "dispose", "frame", "fromMixer", "pop", "ready", "reset", "setSuspended", "spawn"]);
   for (let i = 0; i < 25; i++) spawner.spawn([{ ...rawSpawn, id: String(i) }], owner);
   spawner.fromMixer({ ...rawSpawn, seq: 1 });
   assert.equal(spawner.pop({ id: "sparkle" }), null);

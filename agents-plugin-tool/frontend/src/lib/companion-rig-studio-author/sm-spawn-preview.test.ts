@@ -194,3 +194,52 @@ test("no-script Studio cue preview retains host pops", () => {
   cue("unread_mail", {id:"none",rev:"1",manifest:{},editable:true});
   assert.deepEqual(pops,[{id:"mail_new"}]);
 });
+
+test("replay owner multiplexes without clobbering the live spawn context and forwards stage replay controls", async () => {
+  Object.assign(globalThis, { window: {} });
+  const calls: string[] = [];
+  const replayContexts: Array<{ getOwner(): unknown } | null> = [];
+  let context!: { getPack(): unknown; getOwner(): unknown }, contextSets = 0;
+  let lifecycleCb: ((event: never) => void) | null = null;
+  const readyResult = { ready: ["dot"], pending: [] as string[], failed: [] as string[] };
+  const S = { state: { packInfo: { id: "one" }, rev: "r1", manifest: {} },
+    stage: {
+      setSpawnContext(v: typeof context) { contextSets++; context = v; },
+      setReplaySpawnContext(v: { getOwner(): unknown } | null) { replayContexts.push(v); calls.push(v ? "replay-ctx" : "replay-clear"); },
+      setSpawnLifecycle(cb: ((event: never) => void) | null) { lifecycleCb = cb; calls.push("lifecycle"); },
+      setSpawnsSuspended(on: boolean) { calls.push("suspend:" + on); },
+      frameSpawns(dt: number) { calls.push("frame:" + dt); },
+      setLiveRenderGuarded(on: boolean) { calls.push("guard:" + on); },
+      spawnsReady(opts?: { timeoutMs?: number }) { calls.push("ready:" + opts?.timeoutMs); return Promise.resolve(readyResult); },
+      spawnFromMixer() {}, spawn() {}, clearSpawns() {},
+    } } as unknown as StudioBridge;
+  const preview = createStudioSpawnPreview(S);
+  assert.equal(contextSets, 1, "live spawn context is installed once at construction");
+  preview.onState({ base: { clip: "wave", seq: 1 } });
+  const liveOwner = context.getOwner();
+  assert.ok(liveOwner, "live owner derives from the mixer base");
+  preview.setReplayOwner(() => "replay-token");
+  assert.equal(replayContexts[0]!.getOwner(), "replay-token", "stage receives a dedicated replay context");
+  assert.equal(context.getOwner(), "replay-token", "replay owner wins while installed");
+  assert.equal(contextSets, 1, "installing replay never replaces the live spawn context");
+  preview.setReplayOwner(null);
+  assert.equal(replayContexts[1], null, "clearing replay forwards a null stage context");
+  assert.equal(context.getOwner(), liveOwner, "clearing replay restores the live owner exactly");
+  const cb = () => {};
+  preview.setSpawnLifecycle(cb);
+  assert.equal(lifecycleCb, cb, "lifecycle callback forwards to the stage unchanged");
+  preview.setSpawnsSuspended(true);
+  preview.frameSpawns(0.05);
+  preview.setLiveRenderGuarded(true);
+  assert.deepEqual(calls.slice(2), ["lifecycle", "suspend:true", "frame:0.05", "guard:true"]);
+  assert.deepEqual(await preview.spawnsReady({ timeoutMs: 25 }), readyResult, "readiness forwards options and result");
+  assert.equal(calls.at(-1), "ready:25");
+
+  const bare = createStudioSpawnPreview({ state: { rev: "", manifest: {} },
+    stage: { setSpawnContext() {} } } as unknown as StudioBridge);
+  assert.deepEqual(await bare.spawnsReady(), { ready: [], pending: [], failed: [] }, "absent stage readiness resolves empty and never throws");
+  assert.doesNotThrow(() => {
+    bare.setSpawnLifecycle(cb); bare.setSpawnsSuspended(true); bare.frameSpawns(1);
+    bare.setLiveRenderGuarded(true); bare.setReplayOwner(() => null);
+  }, "absent optional stage replay controls are inert");
+});

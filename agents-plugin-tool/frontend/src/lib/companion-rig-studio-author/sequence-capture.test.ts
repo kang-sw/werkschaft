@@ -178,3 +178,44 @@ test('range-only front_side cap preserves existing layouts and other view caps',
   assert.throws(() => computeSequenceLayout('current', 13, 9));
   assert.deepEqual(computeSequenceLayout('current', 12, 9), computeSequenceLayout('current', 12));
 });
+
+test("async replay is awaited before framing for every tile incl duplicates, target unbound while sampling", async () => {
+  const f = fixture();
+  const seen: Array<{ t: number; raycasts: number; renders: number; target: unknown }> = [];
+  const replay = { durationSec: 1, async sample(t: number) {
+    seen.push({ t, raycasts: f.raycasts, renders: f.renders, target: f.input.renderer.getRenderTarget() });
+    await Promise.resolve();
+  } };
+  const result = await captureSequence(f.input, { ...options, timesSec: [0, 0.5, 0.5, 1], view: "front", document: f.doc, replay });
+  assert.deepEqual(seen.map(s => s.t), [0, 0.5, 0.5, 1], "every tile including duplicates is sampled");
+  assert.ok(seen.every(s => s.target === null), "capture render target is unbound before each replay yield");
+  assert.equal(seen[0]!.raycasts, 0, "first sample is awaited before framing raycast");
+  assert.equal(seen[0]!.renders, 0, "first sample resolves before any tile renders");
+  assert.ok(seen.slice(1).every(s => s.renders > 0), "subsequent tiles sample after the prior tile rendered");
+  assert.equal(result.frameCount, 4);
+  assert.deepEqual(result.frameTimesS, [0, 0.5, 0.5, 1]);
+  f.restored();
+});
+
+test("single-tile replay still samples before framing", async () => {
+  const f = fixture(), seen: number[] = [], raycastsAtSample: number[] = [];
+  const result = await captureSequence(f.input, { ...options, timesSec: [0.25], view: "front", document: f.doc,
+    replay: { durationSec: 1, async sample(t: number) { seen.push(t); raycastsAtSample.push(f.raycasts); } } });
+  assert.deepEqual(seen, [0.25]);
+  assert.deepEqual(raycastsAtSample, [0], "the only tile samples before the framing raycast");
+  assert.equal(result.frameCount, 1);
+  f.restored();
+});
+
+for (const mode of ["sample", "render"] as const) test("replay failure restores renderer, render target and props: " + mode, async () => {
+  const f = fixture();
+  if (mode === "render") f.fail(2);
+  let calls = 0;
+  const replay = { durationSec: 1, async sample() { calls++; if (mode === "sample" && calls === 2) throw new Error("replay failed"); } };
+  await assert.rejects(
+    captureSequence(f.input, { ...options, timesSec: [0, 0.5, 1], view: "front", document: f.doc, replay }),
+    mode === "sample" ? /replay failed/ : /render failed/);
+  assert.ok(calls >= 2, "failure happens on a subsequent tile, after the first rendered");
+  assert.equal(f.disposed, 1, "capture target disposed on failure");
+  f.restored();
+});
