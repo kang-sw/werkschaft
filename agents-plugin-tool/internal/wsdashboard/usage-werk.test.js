@@ -199,8 +199,9 @@ test('truthful edge-case degradation: warn/fail banner, creditsRestricted, zero-
   pEmpty.close();
 });
 
-async function openRouterCard(t, payload, locale = 'en') {
+async function openRouterCardWith(t, payload, locale, setup) {
   const env = makeEnv({ now: payload.werkHistory.windowEnd - 1, locale });
+  if (setup) setup(env);
   env.set(payload);
   const mounted = env.window.WsUsage.mount(env.doc, env.top);
   await flush();
@@ -209,6 +210,10 @@ async function openRouterCard(t, payload, locale = 'en') {
   pop.open();
   await flush();
   return { card: pop.el.querySelector('.up-grp2'), env, pop };
+}
+
+async function openRouterCard(t, payload, locale = 'en') {
+  return openRouterCardWith(t, payload, locale);
 }
 
 const modelRow = (card, id) => nodes(card, '.up-w-model').find(row => row.getAttribute('data-model') === id);
@@ -1095,4 +1100,145 @@ test('Pi OpenRouter legacy costs stay outside key totals and remain a read-only 
   assert.equal(card.querySelector('.up-w-key-list'), null);
   assert.equal(card.querySelector('.up-w-bal').textContent, '$38.40');
   assert.deepEqual(values(card.querySelector('tfoot')), ['$10.00', '10K', '10', '100.0%']);
+});
+
+function openRouterResetPayload(now, patch) {
+  const payload = openRouterPayload(now);
+  const entry = payload.entries.find(row => row.harness === 'openrouter');
+  if (patch) {
+    if (Object.hasOwn(patch, 'limitReset')) entry.openrouter.limitReset = patch.limitReset;
+    if (Object.hasOwn(patch, 'resetsAt')) entry.openrouter.resetsAt = patch.resetsAt;
+  }
+  return payload;
+}
+
+const resetStamp = (iso, locale = 'en') => new Date(iso).toLocaleString(locale);
+
+test('OpenRouter KPI reset metadata repaints reset-only updates and removals on an existing KPI', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const iso1 = '2026-12-21T06:30:00.000Z';
+  const iso2 = '2026-12-22T07:45:00.000Z';
+  const { card, env } = await openRouterCard(t, openRouterResetPayload(now, { limitReset: 'weekly', resetsAt: iso1 }));
+  const resetPill = () => card.querySelector('.up-w-reset');
+  const refresh = async patch => {
+    env.set(openRouterResetPayload(now, patch));
+    env.doc.events.visibilitychange();
+    await flush();
+  };
+  assert.ok(resetPill());
+  assert.ok(hasClass(resetPill(), 'up-pill'));
+  assert.equal(resetPill().textContent, 'Weekly · Resets ' + resetStamp(iso1));
+  const firstKpi = card.querySelector('.up-w-kpi');
+
+  // Identical payload keeps the existing KPI; reset-only changes must repaint it.
+  await refresh({ limitReset: 'weekly', resetsAt: iso1 });
+  assert.equal(card.querySelector('.up-w-kpi'), firstKpi);
+  await refresh({ limitReset: 'daily', resetsAt: iso1 });
+  assert.notEqual(card.querySelector('.up-w-kpi'), firstKpi);
+  assert.equal(resetPill().textContent, 'Daily · Resets ' + resetStamp(iso1));
+  await refresh({ limitReset: 'daily', resetsAt: iso2 });
+  assert.equal(resetPill().textContent, 'Daily · Resets ' + resetStamp(iso2));
+
+  // Removing one field leaves the other; removing both drops the reset pill.
+  await refresh({ limitReset: 'monthly' });
+  assert.equal(resetPill().textContent, 'Monthly');
+  await refresh({ resetsAt: iso1 });
+  assert.equal(resetPill().textContent, 'Resets ' + resetStamp(iso1));
+  await refresh({});
+  assert.equal(resetPill(), null);
+  assert.ok(card.querySelector('.up-w-kpi').textContent.includes('Key limit $50.00 left'));
+});
+
+test('OpenRouter reset metadata localizes across all eleven locales with fallback parity', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const iso = '2026-12-21T06:30:00.000Z';
+  const locales = fs.readdirSync(path.join(__dirname, '../wsi18n/tables'))
+    .filter(file => file.endsWith('.json')).map(file => file.replace('.json', ''));
+  assert.equal(locales.length, 11);
+  for (const loc of locales) {
+    const table = JSON.parse(fs.readFileSync(path.join(__dirname, '../wsi18n/tables', loc + '.json'), 'utf8'));
+    const tr = (key, ...args) => table['js.usage.' + key]
+      .replace(/\{(\d+)\}/g, (match, i) => i < args.length ? String(args[i]) : match);
+    const stamp = resetStamp(iso, loc);
+    const localized = tr('werk_reset_weekly') + ' · ' + tr('tm_resets_at', stamp);
+
+    const normalized = await openRouterCard(t, openRouterResetPayload(now, { limitReset: ' WEEkly ', resetsAt: iso }), loc);
+    assert.equal(normalized.card.querySelector('.up-w-reset').textContent, localized, loc);
+    assert.doesNotMatch(normalized.card.querySelector('.up-w-kpi').textContent, /js\.usage\./, loc);
+
+    const unknown = await openRouterCard(t, openRouterResetPayload(now, { limitReset: '  every-3-hours  ', resetsAt: iso }), loc);
+    assert.equal(unknown.card.querySelector('.up-w-reset').textContent,
+      'every-3-hours · ' + tr('tm_resets_at', stamp), loc + ' unknown');
+
+    // Empty locale lookup falls back to the trimmed provider cadence in every locale.
+    const fallback = await openRouterCardWith(t, openRouterResetPayload(now, { limitReset: ' Weekly ', resetsAt: iso }), loc, env => {
+      const original = env.window.wsT;
+      env.window.wsT = function (key, ...args) {
+        if (key === 'js.usage.werk_reset_weekly') return '';
+        return original.call(this, key, ...args);
+      };
+    });
+    assert.equal(fallback.card.querySelector('.up-w-reset').textContent,
+      'Weekly · ' + tr('tm_resets_at', stamp), loc + ' fallback');
+    assert.doesNotMatch(fallback.card.querySelector('.up-w-kpi').textContent, /js\.usage\./, loc + ' fallback');
+  }
+});
+
+test('OpenRouter reset metadata ignores unnormalized shapes and safely omits invalid or untrusted values', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const iso = '2026-12-21T06:30:00.000Z';
+  const stamp = resetStamp(iso);
+
+  // JS consumes only normalized camelCase rail fields; raw upstream names and old payloads stay unchanged.
+  for (const raw of [
+    { limit_reset: 'weekly', resets_at: iso },
+    { effective_budget: { reset_interval: 'weekly', resets_at: iso } },
+    null
+  ]) {
+    const payload = openRouterResetPayload(now);
+    if (raw) Object.assign(payload.entries.find(row => row.harness === 'openrouter').openrouter, raw);
+    const { card } = await openRouterCard(t, payload);
+    assert.equal(card.querySelector('.up-w-reset'), null, JSON.stringify(raw));
+    assert.equal(card.querySelector('.up-w-bal').textContent, '$38.40');
+    assert.ok(card.querySelector('.up-w-kpi').textContent.includes('Key limit $50.00 left'));
+  }
+
+  const { card, env } = await openRouterCard(t, openRouterResetPayload(now, { limitReset: null, resetsAt: null }));
+  const resetText = async patch => {
+    env.set(openRouterResetPayload(now, patch));
+    env.doc.events.visibilitychange();
+    await flush();
+    const pill = card.querySelector('.up-w-reset');
+    return pill ? pill.textContent : null;
+  };
+  assert.equal(await resetText({ limitReset: null, resetsAt: null }), null);
+  assert.equal(await resetText({ limitReset: 123, resetsAt: 456 }), null);
+  assert.equal(await resetText({ limitReset: '   ', resetsAt: '   ' }), null);
+  assert.equal(await resetText({ limitReset: 'weekly', resetsAt: 'not-a-date' }), 'Weekly');
+  assert.equal(await resetText({ limitReset: 'weekly', resetsAt: '2026-13-40T99:99:99Z' }), 'Weekly');
+  assert.equal(await resetText({ limitReset: 'weekly', resetsAt: { at: iso } }), 'Weekly');
+  assert.equal(await resetText({ limitReset: 7, resetsAt: iso }), 'Resets ' + stamp);
+  assert.equal(await resetText({ limitReset: '  hourly  ', resetsAt: iso }), 'hourly · Resets ' + stamp);
+  assert.equal(await resetText({ limitReset: 'DAILY', resetsAt: ' ' + iso + ' ' }), 'Daily · Resets ' + stamp);
+
+  const untrusted = '<img src=x onerror="window.__pwn=1">';
+  assert.equal(await resetText({ limitReset: untrusted, resetsAt: iso }), untrusted + ' · Resets ' + stamp);
+  const pill = card.querySelector('.up-w-reset');
+  assert.equal(pill.children.length, 0);
+  assert.equal(nodes(card, 'img').length, 0);
+  assert.equal(env.window.__pwn, undefined);
+  assert.equal(await resetText({ limitReset: 'weekly', resetsAt: iso }), 'Weekly · Resets ' + stamp);
+
+  // Keyed rail slots carry the same normalized camelCase fields per slot.
+  const keyed = keyedOpenRouterPayload();
+  keyed.openRouterSlots[0].entry.openrouter.limitReset = 'weekly';
+  keyed.openRouterSlots[0].entry.openrouter.resetsAt = iso;
+  keyed.openRouterSlots[1].entry.openrouter.limit_reset = 'monthly';
+  keyed.openRouterSlots[1].entry.openrouter.resets_at = iso;
+  const keyedView = await openRouterCard(t, keyed);
+  assert.equal(keyedView.card.querySelector('.up-w-reset').textContent, 'Weekly · Resets ' + stamp);
+  const keys = nodes(keyedView.card.querySelector('.up-w-key-list'), 'button');
+  assert.equal(keys.length, 2);
+  activateButton(keys[1], ' ');
+  assert.equal(keyedView.card.querySelector('.up-w-reset'), null);
 });
