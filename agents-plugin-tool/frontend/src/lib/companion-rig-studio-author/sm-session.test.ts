@@ -139,6 +139,7 @@ const digestOf = (text: string) => "d" + text.length + ":" + text.slice(0, 8);
 function harness(options: {
   scripts?: Map<string, string>; moved?: Map<string, string>; behave?: (spec: SandboxLoad) => "active" | "fallback";
   contractFor?: (spec: SandboxLoad) => StateMachineContract;
+  playerHold?: { holds: number; releases: number };
 } = {}) {
   const log: string[] = [];
   const requests: Request[] = [];
@@ -193,6 +194,17 @@ function harness(options: {
       active: () => mixerStates.length > 0 && mixerStops === 0,
       mixerState: () => null,
     },
+    ...(options.playerHold ? {
+      player: {
+        play: async () => ({ played: 0, skipped: 0, cancelled: false }),
+        stop: () => undefined,
+        hold: () => {
+          options.playerHold!.holds++;
+          let released = false;
+          return () => { if (!released) { released = true; options.playerHold!.releases++; } };
+        },
+      },
+    } : {}),
   };
   return { session: createSimSession(deps), log, requests, hosts, broadcasts, scripts, mixerStates, getMixerStops: () => mixerStops };
 }
@@ -551,4 +563,75 @@ test("holdForReplay pauses the ticker, gates queued work, and restores the prior
   const resumeStopped = h.session.holdForReplay();
   resumeStopped();
   assert.equal(host.paused, true, "a stopped host stays paused across a hold even while the panel is active");
+});
+
+test("a script-less pack replays on fresh builtin engines; disposing one leaves the live session working", async () => {
+  const h = harness();
+  await h.session.pack(plain());
+  const source = h.session.replaySource();
+  assert.equal(source?.kind, "builtin");
+  assert.equal(source?.etag, "r0");
+  const first = await h.session.createReplayEngine();
+  const second = await h.session.createReplayEngine();
+  assert.ok(first && second);
+  assert.notEqual(first, second, "each replay gets its own fresh engine");
+  assert.equal(first.contract?.(), "legacy");
+  const ctx = { ui: { clockMs: REPLAY_UTC_MS, utcClock: true } };
+  const ev = { kind: "lead:error", atMs: REPLAY_UTC_MS, payload: { failures: 1 } };
+  const a = await first.onEvent(ev, ctx);
+  const b = await second.onEvent(ev, ctx);
+  assert.equal(a.intent?.id, "oops");
+  assert.equal(b.intent?.id, "oops", "fresh builtin engines answer deterministically");
+  assert.equal(a.fallback, false);
+  first.dispose();
+  second.dispose();
+  const preset = SIM_PRESETS.find(entry => entry.id === "error")!;
+  await h.session.preset(preset);
+  assert.equal(h.session.view().last?.intent?.id, "oops", "live builtin engine survives replay disposal");
+  assert.equal(await h.session.createReplayEngine({ source: null }), null);
+});
+
+test("replaySource snapshots are isolated: mutating one never reaches live state or the next snapshot", async () => {
+  const h = harness();
+  await h.session.pack(plain());
+  const liveBefore = structuredClone(h.session.view().ctx);
+  const source = h.session.replaySource()!;
+  (source.baseCtx["lead"] as Rec)["phase"] = "error";
+  source.catalog.clips.push("evil");
+  (source.builtinScenarios["oops"] as { expression?: string }).expression = "evil";
+  const fresh = h.session.replaySource()!;
+  assert.equal((fresh.baseCtx["lead"] as Rec)["phase"], "idle");
+  assert.deepEqual(fresh.catalog.clips, ["wave"]);
+  assert.equal(fresh.builtinScenarios["oops"]!.expression, "sad");
+  assert.deepEqual(h.session.view().ctx, liveBefore, "live ctx is untouched by snapshot mutation");
+});
+
+test("nested holds keep ticker and player held until the last resume, preserving the live clock", async () => {
+  const playerHold = { holds: 0, releases: 0 };
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]), contractFor: () => "update", playerHold });
+  await h.session.pack(scripted());
+  const host = h.hosts[0]!;
+  const clockPreset = SIM_PRESETS.find(entry => entry.clockHour !== undefined)!;
+  await h.session.preset(clockPreset);
+  h.session.setActive(true);
+  const clockBefore = h.session.view().ctx.ui.clockMs;
+  const resume1 = h.session.holdForReplay();
+  const resume2 = h.session.holdForReplay();
+  assert.equal(host.paused, true);
+  assert.deepEqual(playerHold, { holds: 2, releases: 0 });
+  assert.equal(h.session.view().ctx.ui.clockMs, clockBefore, "the live clock override is preserved across the hold");
+  let settled = false;
+  const queued = h.session.preset(SIM_PRESETS[0]!).then(() => { settled = true; });
+  await drain();
+  resume1();
+  resume1();
+  await drain();
+  assert.equal(settled, false, "queued work stays gated while a nested hold remains");
+  assert.equal(host.paused, true);
+  assert.deepEqual(playerHold, { holds: 2, releases: 1 });
+  resume2();
+  await queued;
+  assert.equal(settled, true);
+  assert.equal(host.paused, false, "last resume restores the prior running desire");
+  assert.deepEqual(playerHold, { holds: 2, releases: 2 });
 });
