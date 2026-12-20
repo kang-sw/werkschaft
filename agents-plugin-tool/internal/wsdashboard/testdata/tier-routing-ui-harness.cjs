@@ -373,7 +373,11 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     'ticket-impl': 'role',
     'ticket-explore': 'role',
     'worker-supervisor-triage': 'role',
-    'worker-supervisor-alert': 'role'
+    'worker-supervisor-alert': 'role',
+    decision: 'role',
+    'compaction-summary': 'role',
+    'whiteboard-executor': 'role',
+    'whiteboard-explore': 'role'
   };
   const allNames = [...Object.keys(kinds), ...Object.keys(storedNodes).filter(n => !(n in kinds))];
   const rawNodes = {};
@@ -572,7 +576,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false, snapshot = null, harnessTiers = null, omitSingleSlotMetadata = false, graphFailures = null, snapshotFailures = null } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false, snapshot = null, harnessTiers = null, omitSingleSlotMetadata = false, adjustView = null, omitOnSaved = false, graphFailures = null, snapshotFailures = null, snapshotHandler = null } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -742,6 +746,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         if (storedTierBadges) v.tier_badges = JSON.parse(JSON.stringify(storedTierBadges));
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (omitSingleSlotMetadata) v.nodes.forEach(n => { delete n.single_slot; delete n.nominal_tier; delete n.single_route; });
+        if (typeof adjustView === 'function') adjustView(v, {scope: sc, preview: false});
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
           v.inherits = true;
@@ -754,18 +759,38 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude', unavailable, body.scope === 'project' ? storedGlobal : body.value, body.scope === 'project' ? body.value : storedProject);
         v.path = viewPath || (body.scope === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         if (omitSingleSlotMetadata) v.nodes.forEach(n => { delete n.single_slot; delete n.nominal_tier; delete n.single_route; });
+        if (typeof adjustView === 'function') adjustView(v, {scope: body.scope, preview: true});
         return { ok: true, status: 200, json: async () => v };
       }
       if (url.startsWith('/api/config/snapshot')) {
         snapshotRequests.push(url);
         if (snapshotFailureQueue && snapshotFailureQueue.length && snapshotFailureQueue.shift()) throw new Error('injected snapshot failure');
         const u = new URL('http://localhost' + url);
-        const entries = snapshotState && Array.isArray(snapshotState.entries) ? JSON.parse(JSON.stringify(snapshotState.entries)) : [];
-        return { ok: true, status: 200, json: async () => ({
+        let payload = {
           scope: u.searchParams.get('scope') || 'global', target: u.searchParams.get('target') || '',
           context: {worktree: u.searchParams.get('worktree') || '', session: u.searchParams.get('session') || ''},
-          path: snapshotPath || '', entries
-        }) };
+          path: snapshotPath || '',
+          entries: snapshotState && Array.isArray(snapshotState.entries) ? JSON.parse(JSON.stringify(snapshotState.entries)) : []
+        };
+        if (typeof snapshotHandler === 'function') {
+          let spec = snapshotHandler(url, {index: snapshotRequests.length - 1, snapshot: snapshotState});
+          if (spec && typeof spec.then === 'function') spec = await spec;
+          if (spec instanceof Error) throw spec;
+          if (spec && typeof spec === 'object' && ('status' in spec || 'ok' in spec || 'json' in spec || 'body' in spec || 'throw' in spec)) {
+            if (spec.throw) { if (spec.throw instanceof Error) throw spec.throw; throw new Error(String(spec.throw)); }
+            const status = spec.status != null ? spec.status : (spec.ok === false ? 500 : 200);
+            const ok = spec.ok != null ? spec.ok : (status >= 200 && status < 300);
+            return { ok, status, json: async () => {
+              if (spec.rejectJson || spec.plain) throw new Error('not json');
+              if (typeof spec.json === 'function') return spec.json(url);
+              if (spec.json !== undefined) return spec.json;
+              if (spec.body !== undefined) return spec.body;
+              return {};
+            } };
+          }
+          if (spec && typeof spec === 'object') payload = Object.assign(payload, spec);
+        }
+        return { ok: true, status: 200, json: async () => payload };
       }
       if (url === '/api/config/harness-tiers') {
         const body = JSON.parse(opts.body);
@@ -849,7 +874,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     globalContextWorktree: globalContextWorktree || '',
     snapshotPath: snapshotPath || '',
     snapshot: snapshotState ? () => snapshotState : undefined,
-    onSaved: function (result, written) {
+    onSaved: omitOnSaved ? undefined : function (result, written) {
       savedResults.push({result, written});
       if (!result || !result.entry) return;
       const snap = snapshotState;

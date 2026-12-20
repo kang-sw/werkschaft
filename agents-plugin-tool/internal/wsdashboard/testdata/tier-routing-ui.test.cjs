@@ -4332,3 +4332,699 @@ test('Harness Mode omits Werk provider on model-only edits and preserves explici
   assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'set', backend: 'werk', model: 'other-model', effort: '', provider: ''});
   assert.equal(Object.hasOwn(f.harnessRequests[1].slots.small, 'provider'), true, 'intentional empty provider selection is explicit');
 });
+
+const waitUntil = async (predicate, what) => {
+  for (let i = 0; i < 200; i++) {
+    if (predicate()) return;
+    await tick();
+  }
+  assert.fail('condition never became true: ' + what);
+};
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return {promise, resolve, reject};
+};
+const harnessReply = body => {
+  const slots = {};
+  SIZES.forEach(size => {
+    const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+    if (edit.action === 'reset') { slots[size] = {stored: null, resolved: {}}; return; }
+    const stored = {};
+    ['backend', 'model', 'effort', 'provider'].forEach(key => { if (Object.hasOwn(edit, key)) stored[key] = edit[key]; });
+    slots[size] = {stored, resolved: Object.assign({}, stored)};
+  });
+  return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+};
+
+test('decision supports wildcard drag and inspector edits while saving preserves legacy size selectors', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {decision: {small: 'agy.*', medium: 'codex.large'}}}});
+  const decisionCard = () => f.card.querySelector('[data-node="decision"]');
+  const card = decisionCard();
+  assert.ok(card.classList.contains('single-source'));
+  assert.equal(card.dataset.singleSource, 'decision');
+  assert.equal(card.querySelectorAll('[data-pin-out]').length, 1);
+  assert.equal(card.querySelector('[data-pin-out="single"]').dataset.pinTier, 'single');
+  assert.equal(card.querySelector('.tstrip.src'), null, 'single-source role has no size comb');
+  assert.equal(card.querySelector('[data-pin-out="small"]'), null);
+  assert.equal(card.querySelector('[data-pin-out="medium"]'), null);
+
+  // Wildcard drag from the decision card body onto the codex terminal writes only nodes.decision["*"].
+  card._rect = {left: 0, top: 100, right: 232, bottom: 136, width: 232, height: 36};
+  const zone = f.card.querySelector('[data-id="h:codex"]');
+  zone._rect = {left: 400, top: 200, right: 632, bottom: 236, width: 232, height: 36};
+  f.doc.elementFromPoint = () => null;
+  card.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 110, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 10, clientY: 118});
+  assert.equal(f.card.classList.contains('dragging'), true);
+  f.doc.elementFromPoint = () => zone;
+  f.win.dispatchEvent({type: 'pointermove', clientX: 120, clientY: 90});
+  assert.equal(zone.classList.contains('dz-ok'), true, 'codex terminal accepts a single-source wildcard drop');
+  assert.equal(f.card.dataset.dragTier, '*');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 120, clientY: 90});
+  await waitUntil(() => f.previews.length === 1 && decisionCard().title.includes('codex-model'), 'first decision preview');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'codex.*'});
+  assert.deepEqual(plain(f.previews[0].value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'codex.*'});
+  assert.match(decisionCard().title, /codex-model/);
+  assert.match(decisionCard().title, /codex/i);
+
+  // The inspector exposes one wildcard pointer and no size exceptions; edits keep legacy sizes.
+  selectNode(f.card, 'decision');
+  let insp = f.card.querySelector('[data-tier-inspector]');
+  assert.ok(insp.querySelector('.tr-single-info'));
+  assert.ok(insp.querySelector('.tag.single-tag'));
+  assert.equal(insp.querySelector('[data-exception]'), null);
+  assert.equal(insp.querySelector('[data-tier-exceptions="1"]'), null);
+  const target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:codex');
+  target.value = 'harness:claude';
+  target.dispatchEvent({type: 'change', bubbles: true});
+  await waitUntil(() => f.previews.length === 2 && decisionCard().title.includes('claude-model'), 'inspector decision preview');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  assert.deepEqual(plain(f.previews[1].value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  assert.match(decisionCard().title, /claude-model/);
+
+  const request = await saveRouting(f);
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.harnessRequests.length, 0);
+  assert.deepEqual(plain(request.value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  await waitUntil(() => Boolean(f.state.scopes.global.saved && f.state.scopes.global.saved.nodes && f.state.scopes.global.saved.nodes.decision), 'saved decision reloaded');
+  assert.deepEqual(plain(f.state.scopes.global.saved.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  await waitUntil(() => decisionCard().title.includes('claude-model'), 'decision shows saved single route');
+  assert.ok(decisionCard().querySelector('[data-pin-out="single"]'));
+});
+
+test('absent single_slot metadata keeps legacy presentation and never synthesizes decision', async () => {
+  const f = await mountEditor({omitSingleSlotMetadata: true, storedGlobal: {nodes: {decision: {small: 'agy.*'}}}});
+  const legacy = f.card.querySelector('[data-node="decision"]');
+  assert.ok(legacy, 'backend-returned legacy role stays visible');
+  assert.equal(legacy.classList.contains('single-source'), false);
+  assert.equal(legacy.dataset.singleSource, undefined);
+  assert.equal(legacy.querySelector('[data-pin-out="single"]'), null);
+  assert.ok(legacy.querySelector('[data-pin-out="small"]'), 'legacy role keeps size pins from its edges');
+  assert.ok(legacy.querySelector('.szl'));
+  selectNode(f.card, 'decision');
+  const insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-info'), null);
+  assert.equal(insp.querySelector('.tr-single-resolved'), null);
+  assert.equal(insp.querySelector('.tag.single-tag'), null);
+  assert.ok(insp.querySelector('[data-tier-exceptions="1"]'), 'legacy presentation keeps size exceptions');
+
+  const missing = await mountEditor({
+    omitSingleSlotMetadata: true,
+    adjustView: view => { view.nodes = view.nodes.filter(n => n.name !== 'decision'); }
+  });
+  assert.equal(missing.card.querySelector('[data-node="decision"]'), null, 'missing decision is not synthesized');
+  assert.equal(missing.card.querySelectorAll('.single-source').length, 0, 'no role names are inferred as single-source');
+  assert.equal(missing.card.querySelectorAll('[data-pin-out="single"]').length, 0);
+});
+
+test('single_slot DTO truth drives single-source rendering, unresolved/error evidence, and explicit false', async () => {
+  const f = await mountEditor({
+    storedGlobal: {nodes: {decision: {'*': 'agy.*'}, 'ticket-impl': {'*': 'implement:*'}, 'compaction-summary': {'*': 'codex.*'}, 'whiteboard-executor': {'*': 'codex.*'}}},
+    adjustView: view => {
+      const decision = view.nodes.find(n => n.name === 'decision');
+      decision.single_slot = true;
+      decision.nominal_tier = '@lead.medium';
+      delete decision.single_route;
+      const impl = view.nodes.find(n => n.name === 'ticket-impl');
+      impl.single_slot = true;
+      impl.nominal_tier = 'xlarge';
+      impl.edges = [{selector: '*', kind: 'harness', to: 'agy', size: '*'}, {selector: 'small', kind: 'harness', to: 'codex', size: '*'}, {selector: 'kind', kind: 'caller', to: 'claude', size: '*'}];
+      impl.single_route = {token: 'ticket-impl:xlarge', size: 'xlarge', resolved: 'xlarge', harness: 'agy', model: 'custom-model', hops: [{from: 'ticket-impl:xlarge', to: 'agy.xlarge', via: 'harness'}]};
+      const comp = view.nodes.find(n => n.name === 'compaction-summary');
+      comp.single_slot = true;
+      comp.nominal_tier = 'small';
+      comp.single_route = {token: 'compaction-summary:small', size: 'small', error: 'route exploded'};
+      const exec = view.nodes.find(n => n.name === 'whiteboard-executor');
+      exec.single_slot = false;
+      delete exec.nominal_tier;
+      delete exec.single_route;
+    }
+  });
+  const decision = f.card.querySelector('[data-node="decision"]');
+  assert.ok(decision.classList.contains('single-source'));
+  assert.match(decision.title, /decision/);
+  assert.doesNotMatch(decision.title, /agy-model|codex-model/);
+  assert.equal(decision.querySelector('.single-szl').dataset.tierIcon, 'medium', 'qualified nominal_tier selects the DTO tier');
+  selectNode(f.card, 'decision');
+  let insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-resolved').dataset.tierSingleUnresolved, '1');
+  assert.equal(insp.querySelectorAll('.tlines .tline').length, 0, 'missing single_route never falls back to legacy routes');
+  assert.doesNotMatch(insp.textContent, /agy-model|codex-model/);
+
+  const impl = f.card.querySelector('[data-node="ticket-impl"]');
+  assert.ok(impl.classList.contains('single-source'), 'single_slot true is authoritative for any role name');
+  assert.equal(impl.dataset.singleSource, 'ticket-impl');
+  assert.equal(impl.querySelector('.single-szl').dataset.tierIcon, 'xlarge');
+  assert.match(impl.title, /custom-model/);
+  assert.equal(impl.querySelectorAll('[data-pin-out]').length, 1);
+  selectNode(f.card, 'ticket-impl');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.match(insp.querySelector('.tr-single-resolved').textContent, /custom-model/);
+  assert.equal(insp.querySelector('.tr-single-resolved').dataset.tierSingleUnresolved, undefined);
+  assert.equal(insp.querySelector('[data-exception]'), null);
+
+  const comp = f.card.querySelector('[data-node="compaction-summary"]');
+  assert.ok(comp.classList.contains('single-source'));
+  assert.match(comp.title, /route exploded/);
+  assert.doesNotMatch(comp.title, /codex-model/);
+  selectNode(f.card, 'compaction-summary');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.match(insp.querySelector('.tr-single-resolved').textContent, /route exploded/);
+  assert.doesNotMatch(insp.querySelector('.tr-single-resolved').textContent, /codex-model/);
+
+  const exec = f.card.querySelector('[data-node="whiteboard-executor"]');
+  assert.equal(exec.classList.contains('single-source'), false, 'single_slot false keeps legacy multi-tier presentation');
+  assert.equal(exec.querySelector('[data-pin-out="single"]'), null);
+  selectNode(f.card, 'whiteboard-executor');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-info'), null);
+  assert.ok(insp.querySelector('[data-tier-exceptions="1"]'));
+});
+
+test('Harness Mode is read-only when single-slot metadata is absent', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, omitSingleSlotMetadata: true, harnessTiers: [harnessReply({slots: {}})]});
+  const row = f.card.querySelector('[data-harness-row="werk"]');
+  assert.ok(row);
+  row.click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  assert.equal(d.querySelector('.bm-harness-apply'), null, 'no submit control in read-only mode');
+  assert.equal(d.querySelector('.bm-modal-foot .bm-harness-apply'), null);
+  assert.match(d.textContent, new RegExp(enTable['js.settings.tier_routing.matrix.read_only']));
+  const model = rowNode(f, 'small').querySelector('.tr-bundle-model');
+  assert.equal(model.disabled, true);
+  assert.equal(model.value, 'old-small');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(f.harnessRequests.length, 0);
+  d.querySelector('.bm-cancel-btn').click();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.equal(f.harnessRequests.length, 0);
+  assert.equal(f.saves.length, 0);
+});
+
+test('Harness Mode pending save blocks duplicate submission and every dismissal path', async () => {
+  const gate = deferred();
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => body.slots.small.model === 'pending-model' ? gate.promise : harnessReply(body)});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'pending-model');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'first harness POST starts');
+  assert.ok(modal(f), 'modal stays open while pending');
+  assert.equal(d.getAttribute('aria-busy'), 'true');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, true);
+  assert.equal(d.querySelector('.bm-cancel-btn').disabled, true);
+  assert.equal(d.querySelector('.bm-modal-close').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  d.querySelector('.bm-harness-apply').dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(f.harnessRequests.length, 1, 'duplicate submit guarded');
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  assert.ok(modal(f), 'pending Escape does not dismiss');
+  d.dispatchEvent({type: 'cancel'});
+  assert.ok(modal(f), 'pending cancel event does not dismiss');
+  d.querySelector('.bm-cancel-btn').dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending Cancel button does not dismiss');
+  d.querySelector('.bm-modal-close').dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending close button does not dismiss');
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending backdrop click does not dismiss');
+  assert.equal(f.harnessRequests.length, 1);
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1, 'exactly one atomic POST');
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});
+
+for (const [status, code, message] of [
+  [400, 'invalid_request', '400 bad slots'],
+  [403, 'forbidden', '403 forbidden scope'],
+  [409, 'config_error', '409 conflict while writing'],
+  [500, 'config_error', '500 daemon failure']
+]) {
+  test('Harness Mode ' + status + ' error envelope preserves drafts/reset/provider intent and retries', async () => {
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+      tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+    ]};
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? {status, ok: false, body: {error: {code, message}}} : harnessReply(body)});
+    const snapBefore = plain(f.getSnapshot());
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-small');
+    rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+    const provider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+    provider.value = '';
+    provider.dispatchEvent({type: 'change', bubbles: true});
+    change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'new-large-model');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === message;
+    }, status + ' error envelope rendered');
+    const err = d.querySelector('.bm-global-err');
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.textContent, message);
+    assert.equal(f.card.querySelector('.toast').textContent, message);
+    assert.ok(modal(f), 'modal stays open after failure');
+    assert.equal(d.getAttribute('aria-busy'), 'false');
+    assert.equal(d.querySelector('.bm-harness-apply').disabled, false, 'retry is enabled');
+    assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, false);
+    assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /new-small/);
+    assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /new-large-model/);
+    assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-provider').value, '');
+    const reset = rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]');
+    assert.equal(reset.classList.contains('is-default'), true, 'reset intent survives the error');
+    assert.equal(reset.disabled, true);
+    assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /inherited-xl/);
+    assert.deepEqual(plain(f.getSnapshot()), snapBefore, 'no local snapshot mutation on failure');
+    assert.equal(f.savedResults.length, 0);
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savePaths.length, 0);
+    const firstPayload = plain(f.harnessRequests[0]);
+    assert.equal(firstPayload.slots.small.action, 'set');
+    assert.equal(firstPayload.slots.small.backend, 'werk');
+    assert.equal(firstPayload.slots.small.model, 'new-small');
+    assert.equal(Object.hasOwn(firstPayload.slots.small, 'provider'), false);
+    assert.deepEqual(firstPayload.slots.medium, {action: 'reset'});
+    assert.equal(firstPayload.slots.large.action, 'set');
+    assert.equal(firstPayload.slots.large.backend, 'werk');
+    assert.equal(firstPayload.slots.large.model, 'new-large-model');
+    assert.equal(firstPayload.slots.large.provider, '');
+    assert.deepEqual(firstPayload.slots.xlarge, {action: 'reset'});
+    d.querySelector('.bm-harness-apply').click();
+    await waitModalClosed(f);
+    assert.equal(f.harnessRequests.length, 2);
+    assert.deepEqual(plain(f.harnessRequests[1]), firstPayload, 'retry preserves exact draft, reset and provider intent');
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savedResults.length, 1);
+  });
+}
+
+for (const [status, responseBody, rawExpected] of [
+  [404, {}, 'js.settings.error.upgrade_required'],
+  [405, {error: {code: 'config_error', message: 'atomic endpoint not allowed'}}, 'atomic endpoint not allowed']
+]) {
+  test('Harness Mode ' + status + ' unsupported atomic save preserves draft, disables submission, and recovers after refresh', async () => {
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+    ]};
+    const expected = enTable[rawExpected] || rawExpected;
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? {status, ok: false, body: responseBody} : harnessReply(body)});
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'unsupported-draft');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === expected;
+    }, status + ' unsupported feedback');
+    assert.equal(d.querySelector('.bm-global-err').textContent, expected);
+    assert.equal(f.card.querySelector('.toast').textContent, expected);
+    assert.ok(modal(f));
+    const apply = d.querySelector('.bm-harness-apply');
+    assert.equal(apply.disabled, true, 'further atomic submission disabled for this context');
+    assert.equal(apply.title, enTable['js.settings.error.upgrade_required']);
+    apply.dispatchEvent({type: 'click', bubbles: true});
+    assert.equal(f.harnessRequests.length, 1);
+    assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /unsupported-draft/);
+    assert.equal(f.saves.length, 0, 'never falls back to legacy leaf writes');
+    assert.equal(f.savePaths.length, 0);
+    d.querySelector('.bm-cancel-btn').click();
+    assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+    await f.card.wsRefreshAfterTransfer(false);
+    assert.equal(f.harnessRequests.length, 1);
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'after-refresh');
+    const retry = modal(f).querySelector('.bm-harness-apply');
+    assert.equal(retry.disabled, false, 'refresh re-enables atomic submission');
+    retry.click();
+    await waitModalClosed(f);
+    assert.equal(f.harnessRequests.length, 2);
+    assert.match(plain(f.harnessRequests[1].slots.small).model, /after-refresh/);
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savedResults.length, 1);
+  });
+}
+
+const harnessSnapshot = (harness, slots) => ({
+  entries: SIZES.map(size => {
+    const slot = slots[size] || {};
+    return tierSnapshotEntry(harness, size, slot.selected, slot.value || {}, slot.default || {});
+  })
+});
+
+test('Harness Mode transport retry requests a fresh snapshot before rewriting and preserves all draft actions', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+  ]};
+  const events = [];
+  let f;
+  f = await mountEditor({snapshot, harnessTiers: (body, {index}) => {
+    events.push({index, snapshots: f ? f.snapshotRequests.length : -1, payload: plain(body)});
+    return index === 0 ? 'throw' : harnessReply(body);
+  }});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'draft-small');
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  const provider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+  provider.value = '';
+  provider.dispatchEvent({type: 'change', bubbles: true});
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'draft-xl');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+  }, 'transport failure surfaced');
+  assert.equal(f.snapshotRequests.length, 0, 'no snapshot refresh before the retry');
+  assert.ok(modal(f), 'modal stays open after transport failure');
+  assert.equal(d.getAttribute('aria-busy'), 'false');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, false);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /draft-small/);
+  assert.equal(rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').classList.contains('is-default'), true);
+  assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-provider').value, '');
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /draft-xl/);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.savedResults.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].index, 0);
+  assert.equal(events[0].snapshots, 0);
+  assert.equal(events[1].index, 1);
+  assert.equal(events[1].snapshots, 1, 'fresh snapshot was requested before the retried POST');
+  assert.deepEqual(events[1].payload, events[0].payload, 'all four actions survive the refresh');
+  assert.equal(f.harnessRequests.length, 2);
+  assert.equal(f.snapshotRequests.length, 1);
+  const snapUrl = new URL('http://localhost' + f.snapshotRequests[0]);
+  assert.equal(snapUrl.pathname, '/api/config/snapshot');
+  assert.equal(snapUrl.searchParams.get('scope'), 'global');
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1, 'snapshot synchronized on refresh and success');
+  assert.equal(f.savedResults.at(-1).written, 'global');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.equal(byTier('small').layers.find(layer => layer.scope === 'global').selected.model, 'draft-small');
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+});
+
+test('Harness Mode retry blocks the rewrite when the fresh snapshot fails and succeeds on the next attempt', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'inherited-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med'}, {model: 'def-med'}),
+    tierSnapshotEntry('werk', 'large', undefined, {backend: 'werk', model: 'inherited-large'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl'}, {model: 'def-xl'})
+  ]};
+  const f = await mountEditor({snapshot, snapshotFailures: [true, false], harnessTiers: (body, {index}) => index === 0 ? 'throw' : harnessReply(body)});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'draft-s');
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-l');
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'draft-xl');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+  }, 'first transport failure');
+  const firstPayload = plain(f.harnessRequests[0]);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.snapshotRequests.length === 1 && d.getAttribute('aria-busy') === 'false' && !d.querySelector('.bm-global-err').hidden, 'snapshot failure settled');
+  assert.equal(f.harnessRequests.length, 1, 'no rewrite when the authoritative snapshot refresh fails');
+  assert.equal(d.getAttribute('aria-busy'), 'false');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, false);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /draft-s/);
+  assert.equal(rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').classList.contains('is-default'), true);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-l/);
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /draft-xl/);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.savedResults.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 2);
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1]), firstPayload);
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1, 'snapshot synchronized on refresh and success');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+});
+
+test('Harness Mode successful save with failed refresh closes and reports saved-but-refresh-failed', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, graphFailures: [false, true], harnessTiers: body => harnessReply(body)});
+  const beforeGraph = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'saved-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1, 'snapshot synchronized even when graph refresh fails');
+  assert.equal(f.card.querySelector('.toast').textContent, enTable['js.settings.transfer.refresh_error']);
+  assert.equal(f.requestUrls.length, beforeGraph + 1, 'post-save graph reload was attempted and failed');
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.equal(byTier('small').layers.find(layer => layer.scope === 'global').selected.model, 'saved-model');
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  f.card.querySelector('[data-id="h:werk"]').click();
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /saved-model/);
+  modal(f).querySelector('.bm-cancel-btn').click();
+});
+
+test('Harness Mode project slots separate nullable selected layers from effective resolution and preserve leaf presence', async () => {
+  const projectEntry = (tier, stored, resolved, dflt) => {
+    const layers = [{scope: 'global', bucket: 'werk', evaluated: true, status: 'default'}];
+    if (stored !== undefined) layers.push({scope: 'project', bucket: 'werk', evaluated: true, status: 'override', selected: stored});
+    else layers.push({scope: 'project', bucket: 'werk', evaluated: true, status: 'default'});
+    return {
+      key: 'agents.tier', selectors: {harness: 'werk', tier}, default: dflt || {}, value: resolved || {},
+      source_scope: stored !== undefined ? 'project' : 'inherited', source_bucket: '', conditional: false, layers,
+      editable: true, disabled_reason: '', type: 'object'
+    };
+  };
+  const defaultMed = {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'};
+  const snapshot = {entries: [
+    projectEntry('small', undefined, {backend: 'werk', model: 'global-small', provider: 'openrouter'}, {}),
+    projectEntry('medium', {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}, defaultMed),
+    projectEntry('large', {backend: 'werk', model: 'partial'}, {backend: 'werk', model: 'partial', effort: 'high', provider: 'openrouter'}, {}),
+    projectEntry('xlarge', {backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''}, {backend: 'werk', model: 'empty-prov', effort: 'low', provider: 'openrouter'}, {})
+  ]};
+  const f = await mountEditor({scope: 'project', snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  assert.equal(d.querySelector('.bm-harness-chip-scope').textContent, enTable['js.settings.tier_routing.prec.project']);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /global-small/);
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, true, 'stored leaf equal to default is still stored');
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.deepEqual(plain(f.harnessRequests[0]), {
+    scope: 'project', target: 'ws-1', context: {worktree: 'wt-1', session: ''}, harness: 'werk',
+    slots: {
+      small: {action: 'reset'},
+      medium: {action: 'set', backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'},
+      large: {action: 'set', backend: 'werk', model: 'partial'},
+      xlarge: {action: 'set', backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''}
+    }
+  });
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.selectors.harness === 'werk' && entry.selectors.tier === tier);
+  const projectLayer = tier => byTier(tier).layers.find(layer => layer.scope === 'project');
+  assert.equal(Object.hasOwn(projectLayer('small'), 'selected'), false, 'absent project selection stays null');
+  assert.deepEqual(plain(projectLayer('medium').selected), {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'});
+  assert.deepEqual(plain(projectLayer('large').selected), {backend: 'werk', model: 'partial'});
+  assert.deepEqual(plain(projectLayer('xlarge').selected), {backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''});
+  assert.equal(projectLayer('xlarge').selected.provider, '', 'explicit empty provider presence survives');
+});
+
+test('Harness Mode without ctx.onSaved synchronizes the matrix and reopened modal from the atomic response', async () => {
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}, default: {model: 'def-med'}},
+    large: {value: {}},
+    xlarge: {value: {}, default: {model: 'def-xl'}}
+  });
+  const responseSlots = {
+    small: {stored: {backend: 'werk', model: 'new-small'}, resolved: {backend: 'werk', model: 'new-small'}},
+    medium: {stored: null, resolved: {backend: 'werk', model: 'def-med'}},
+    large: {stored: {backend: 'werk', model: 'new-large', effort: 'high'}, resolved: {backend: 'werk', model: 'new-large', effort: 'high'}},
+    xlarge: {stored: null, resolved: {backend: 'werk', model: 'def-xl'}}
+  };
+  const f = await mountEditor({snapshot, omitOnSaved: true, harnessTiers: body => ({scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots: responseSlots})});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-small');
+  rowNode(f, 'xlarge').querySelector('[data-harness-reset="xlarge"]').click();
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.savedResults.length, 0, 'no ctx.onSaved callback registered');
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore, 'fallback synchronization does not mutate the snapshot object');
+  const cells = () => Array.from(f.card.querySelectorAll('[data-harness-row="werk"] .bm-harness-model')).map(n => n.textContent);
+  await waitUntil(() => cells().join('|') === 'new-small|def-med|new-large|def-xl', 'matrix shows fallback saved slots');
+  assert.deepEqual(cells(), ['new-small', 'def-med', 'new-large', 'def-xl']);
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /new-small/);
+  assert.match(rowNode(f, 'medium').querySelector('.tr-bundle-model').value, /def-med/);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /new-large/);
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /def-xl/);
+  modal(f).querySelector('.bm-cancel-btn').click();
+});
+
+test('pending Harness Mode save blocks switching modal selection and settles its own modal', async () => {
+  const gate = deferred();
+  const snapshot = {entries: [
+    ...SIZES.map(size => tierSnapshotEntry('werk', size, undefined, {backend: 'werk', model: 'werk-' + size}, {})),
+    ...SIZES.map(size => tierSnapshotEntry('codex', size, undefined, {backend: 'codex', model: 'codex-' + size}, {}))
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? gate.promise : harnessReply(body)});
+  const beforeGraph = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'werk-draft');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'werk POST pending');
+  const codexRow = f.card.querySelector('[data-harness-row="codex"]');
+  assert.ok(codexRow);
+  codexRow.click();
+  assert.equal(modal(f).dataset.harnessMode, 'werk', 'another harness selection cannot open while pending');
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.savedResults.length, 1, 'successful werk save synchronizes the snapshot');
+  assert.equal(f.requestUrls.length, beforeGraph + 1);
+  f.card.querySelector('[data-harness-row="codex"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'codex');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'codex-small', 'newer modal opens with fresh codex data');
+  d.querySelector('.bm-cancel-btn').click();
+});
+
+test('disposing while a Harness Mode save is pending ignores the late completion', async () => {
+  const gate = deferred();
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}},
+    large: {value: {}},
+    xlarge: {value: {}}
+  });
+  const f = await mountEditor({snapshot, harnessTiers: () => gate.promise});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'late-draft');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'POST pending');
+  f.card.remove();
+  f.flushMutations();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null, 'disposed host closes its modal');
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(f.savedResults.length, 0);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.card.querySelector('.toast').textContent, '', 'disposed host emits no toast');
+});
+
+test('disposing during an ambiguous snapshot refresh cancels the retry write', async () => {
+  const gate = deferred();
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}},
+    large: {value: {}},
+    xlarge: {value: {}}
+  });
+  const f = await mountEditor({
+    snapshot,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw' : harnessReply(body),
+    snapshotHandler: () => gate.promise
+  });
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'ambiguous-draft');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+  }, 'transport failure settled');
+  assert.equal(f.snapshotRequests.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.snapshotRequests.length === 1, 'snapshot refresh pending');
+  f.card.remove();
+  f.flushMutations();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  gate.resolve({entries: plain(snapBefore.entries)});
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(f.harnessRequests.length, 1, 'no retry POST after dispose');
+  assert.equal(f.snapshotRequests.length, 1);
+  assert.equal(f.savedResults.length, 0);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.saves.length, 0);
+});
+
+test('Harness Mode clears stale reset and provider intent on edits and sends mixed reset/edit actions', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'after-reset');
+  const largeProvider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+  largeProvider.value = '';
+  largeProvider.dispatchEvent({type: 'change', bubbles: true});
+  rowNode(f, 'large').querySelector('[data-harness-reset="large"]').click();
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited-xl');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  const slots = plain(f.harnessRequests[0].slots);
+  assert.equal(slots.small.action, 'set', 'editing after Reset removes the stale reset action');
+  assert.equal(slots.small.backend, 'werk');
+  assert.equal(slots.small.model, 'after-reset');
+  assert.equal(Object.hasOwn(slots.small, 'provider'), false);
+  assert.deepEqual(slots.medium, {action: 'reset'});
+  assert.deepEqual(slots.large, {action: 'reset'}, 'Reset after provider clear sends reset without stale provider intent');
+  assert.equal(slots.xlarge.action, 'set');
+  assert.equal(slots.xlarge.backend, 'werk');
+  assert.equal(slots.xlarge.model, 'edited-xl');
+  assert.equal(Object.hasOwn(slots.xlarge, 'provider'), false);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});

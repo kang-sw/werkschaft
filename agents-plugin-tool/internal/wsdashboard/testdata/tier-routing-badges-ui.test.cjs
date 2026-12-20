@@ -1408,3 +1408,65 @@ test('tier badges format pi-rpc as Pi in title and aria-label across matrix, ref
   const roLarge = slotRow(modal(fProj), 'large').querySelector('.bm-tier-badge-preview');
   assertPainted(roLarge, 'pi-mix', {text: 'PM', color: '#1d7348'}, 'pi-rpc', 'large', 'Pi');
 });
+
+test('Harness Mode hides badge editors, omits badges and tier_badges on atomic save, and preserves drafts and painted badges', async () => {
+  const sizes = ['small', 'medium', 'large', 'xlarge'];
+  const tierEntry = (tier) => ({
+    key: 'agents.tier', selectors: {harness: 'werk', tier},
+    default: {}, value: {backend: 'werk', model: 'old-' + tier},
+    source_scope: 'builtin', source_bucket: '', conditional: false,
+    layers: [{scope: 'global', bucket: 'werk', evaluated: true, status: 'default'}],
+    editable: true, disabled_reason: '', type: 'object'
+  });
+  const rawBadges = {m: {text: 'MB', color: '#2457c5'}};
+  const rawTiers = {m: {small: {mode: 'custom', color: '#0e7a83', text: 'HS'}}};
+  const reply = body => {
+    const slots = {};
+    sizes.forEach(size => {
+      const edit = body.slots[size];
+      if (edit.action === 'reset') { slots[size] = {stored: null, resolved: {}}; return; }
+      const stored = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => { if (Object.hasOwn(edit, key)) stored[key] = edit[key]; });
+      slots[size] = {stored, resolved: Object.assign({}, stored)};
+    });
+    return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+  };
+  const f = await mountEditor({
+    badges: rawBadges,
+    tierBadges: rawTiers,
+    storedGlobal: {bundles: {m: multi({small: single('m-s')})}},
+    snapshot: {entries: sizes.map(tierEntry)},
+    harnessTiers: reply
+  });
+  const s = f.state.scopes.global;
+  const badgesRef = s.badges;
+  const tiersRef = s.tierBadges;
+  const beforeBadges = plain(s.badges);
+  const beforeTiers = plain(s.tierBadges);
+  assertPainted(rowBadge(f, 'm'), 'm', {text: 'MB', color: '#0e7a83'}, 'codex', 'small');
+  const harnessRow = f.card.querySelector('[data-harness-row="werk"]');
+  assert.ok(harnessRow, 'built-in harness matrix row exists');
+  harnessRow.click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  assert.equal(d.querySelector('.bm-badge'), null, 'bundle badge editor hidden in Harness Mode');
+  assert.equal(d.querySelector('.bm-tier-badge-chip'), null, 'tier badge chips hidden in Harness Mode');
+  assert.equal(d.querySelector('.bm-tier-badge-pop'), null);
+  change(slotRow(d, 'small').querySelector('.tr-bundle-model'), 'harness-model');
+  d.querySelector('.bm-harness-apply').click();
+  for (let i = 0; i < 40 && f.card.querySelector('dialog.bm-dialog[open]'); i++) await tick();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.equal(f.harnessRequests.length, 1);
+  const request = f.harnessRequests[0];
+  assert.equal(request.slots.small.model, 'harness-model');
+  assert.equal(Object.hasOwn(request, 'badges'), false, 'atomic save omits badges');
+  assert.equal(Object.hasOwn(request, 'tier_badges'), false, 'atomic save omits tier_badges');
+  assert.equal(f.saves.length, 0, 'no legacy routing save');
+  assert.equal(s.badges, badgesRef, 'badge draft map identity retained');
+  assert.equal(s.tierBadges, tiersRef, 'tierBadge draft map identity retained');
+  assert.deepEqual(plain(s.badges), beforeBadges);
+  assert.deepEqual(plain(s.tierBadges), beforeTiers);
+  assert.deepEqual(plain(f.storedBadges()), rawBadges);
+  assert.deepEqual(plain(f.storedTierBadges()), rawTiers);
+  assertPainted(rowBadge(f, 'm'), 'm', {text: 'MB', color: '#0e7a83'}, 'codex', 'small');
+});

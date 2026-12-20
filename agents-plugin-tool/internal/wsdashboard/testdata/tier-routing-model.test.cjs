@@ -795,3 +795,80 @@ test('evalDrop covers the full 4-split + outer-margin wildcard matrix: *->*, *->
   assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'node:implement').ok, false);
   assert.equal(M.evalDrop(v, { type: 'node', name: 'review', selector: 'large' }, 'node:review:large').ok, false, 'self drop refused');
 });
+
+test('single-slot classification follows only single_slot DTO truth and never infers missing routes or role names', () => {
+  const legacy = node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  });
+  const explicitFalse = Object.assign(node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  }), { single_slot: false, nominal_tier: 'small' });
+  const view = { max_hops: 8, nodes: [legacy, explicitFalse] };
+  for (const item of [legacy, explicitFalse]) {
+    assert.equal(M.nodeIsSingleSource(item), false);
+    assert.equal(M.resolvedSingleRoute(item), null);
+    assert.deepEqual(plain(M.nodePortSpec(view, item)), { input: 0, output: 4, singleIn: false, singleOut: false });
+    assert.deepEqual(plain(M.sourcePinState(view, item)), { small: true }, 'legacy role keeps its explicit size pins');
+    assert.equal(M.primaryRoute(item).model, 'legacy-model');
+    assert.deepEqual(plain(M.routesFor(view, { type: 'node', name: 'decision' }).map(r => r.model)), ['legacy-model']);
+  }
+  // Missing single_route on a single_slot role stays unresolved and never falls
+  // back to legacy routes; qualified nominal_tier supplies the tier size.
+  const unresolved = node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, single_slot: true, nominal_tier: '@lead.medium',
+    routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  });
+  const singleView = { max_hops: 8, nodes: [unresolved] };
+  assert.equal(M.nodeIsSingleSource(unresolved), true);
+  assert.equal(M.resolvedSingleRoute(unresolved), null);
+  assert.equal(M.singleSourceTier(unresolved), 'medium');
+  assert.equal(M.primaryRoute(unresolved), null, 'absent single_route is not replaced by a legacy route');
+  assert.deepEqual(plain(M.routesFor(singleView, { type: 'node', name: 'decision' })), []);
+  assert.deepEqual(plain(M.nodePortSpec(singleView, unresolved)), { input: 0, output: 1, singleIn: false, singleOut: true });
+  assert.deepEqual(plain(M.sourcePinState(singleView, unresolved)), { single: true });
+  const lanes = M.wirePlan(singleView, unresolved).lanes;
+  assert.equal(lanes.length, 1, 'legacy size edges do not add second lanes');
+  assert.equal(lanes[0].kind, 'single');
+  assert.equal(lanes[0].sourcePin, 'single');
+  assert.equal(lanes[0].sourceTier, 'medium');
+  assert.equal(lanes[0].targetTier, 'medium');
+  assert.equal(lanes[0].edge.selector, '*');
+  // Any role name is single-source when the DTO says so; no role table is inferred.
+  const customRoute = { token: 'custom-role:xlarge', size: 'xlarge', resolved: 'xlarge', harness: 'agy', model: 'custom-model' };
+  const custom = node('custom-role', [edge('agy', 'harness')], {
+    kind: 'role', size: 'small', single_slot: true, nominal_tier: 'xlarge', single_route: customRoute
+  });
+  const customView = { max_hops: 8, nodes: [custom] };
+  assert.equal(M.nodeIsSingleSource(custom), true);
+  assert.equal(M.singleSourceTier(custom), 'xlarge');
+  assert.equal(M.resolvedSingleRoute(custom), customRoute);
+  assert.equal(M.primaryRoute(custom), customRoute);
+  assert.deepEqual(plain(M.routesFor(customView, { type: 'node', name: 'custom-role' }).map(r => r.model)), ['custom-model']);
+  // Route error evidence is exposed verbatim; error routes never contribute a
+  // nominal size when nominal_tier is absent.
+  const errored = node('compaction-summary', [edge('codex', 'harness')], {
+    kind: 'role', size: 'large', single_slot: true, nominal_tier: 'small',
+    single_route: { token: 'compaction-summary:small', size: 'small', error: 'parse boom' }
+  });
+  const erroredView = { max_hops: 8, nodes: [errored] };
+  assert.equal(M.resolvedSingleRoute(errored).error, 'parse boom');
+  assert.equal(M.singleSourceTier(errored), 'small');
+  assert.equal(M.destOfNode(erroredView, errored), 'other');
+  const errorOnly = node('compaction-summary', [edge('codex', 'harness')], {
+    kind: 'role', size: 'large', single_slot: true,
+    single_route: { token: 'compaction-summary:small', size: 'small', error: 'parse boom' }
+  });
+  assert.equal(M.singleSourceTier(errorOnly), 'large', 'error route size is not trusted as nominal');
+});
+
+test('normalize preserves legacy non-* selectors on single-source roles and trims only default star overrides', () => {
+  const view = { max_hops: 8, nodes: [node('decision', [], {
+    kind: 'role', size: 'small', single_slot: true, nominal_tier: 'small', defaults: { '*': 'codex.*' }
+  })] };
+  const routing = { nodes: { decision: { '*': 'codex.*', small: 'agy.large', medium: 'claude.*' } } };
+  M.normalize(view, routing);
+  assert.deepEqual(plain(routing), { nodes: { decision: { small: 'agy.large', medium: 'claude.*' } } });
+  const customStar = { nodes: { decision: { '*': 'agy.*', small: 'claude.large' } } };
+  M.normalize(view, customStar);
+  assert.deepEqual(plain(customStar), { nodes: { decision: { '*': 'agy.*', small: 'claude.large' } } });
+});
