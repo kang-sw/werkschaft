@@ -186,6 +186,37 @@ test('redirects: https-only and at most 5 hops; the evaluation feed follows none
   await assert.rejects(evaluation.check('stable', '1.0.0'), /Could not reach/);
 });
 
+test('HTTP failures name the status, rate limits are distinct, and 404 stays null', async () => {
+  const url = `${API}/latest`;
+  const check = (response) => newFeed(fakeFetch({ [url]: response })).check('stable', '1.0.0');
+  const message = async (response) => (await check(response).catch(error => error)).message;
+  // The raw body (here carrying a secret) never reaches the message.
+  assert.equal(await message(new Response('secret-body', { status: 429 })),
+    'GitHub API rate limit exceeded (HTTP 429). Retry later.');
+  assert.equal(await message(new Response('secret-body', { status: 403, headers: { 'x-ratelimit-remaining': '0' } })),
+    'GitHub API rate limit exceeded (HTTP 403). Retry later.');
+  assert.equal(await message(new Response('secret-body', { status: 403 })),
+    'The update server refused the request (HTTP 403).');
+  assert.equal(await message(new Response('secret-body', { status: 403, headers: { 'x-ratelimit-remaining': '2' } })),
+    'The update server refused the request (HTTP 403).');
+  assert.equal(await message(new Response('secret-body', { status: 401 })),
+    'The update server refused the request (HTTP 401).');
+  assert.equal(await message(new Response('secret-body', { status: 500 })),
+    'The update server refused the request (HTTP 500).');
+  assert.equal((await check(new Response('missing', { status: 404 }))).offer, null);
+});
+
+test('request failures: ETIMEDOUT is a timeout, other network errors are not', async () => {
+  const timeout = Object.assign(new Error('request timed out'), { code: 'ETIMEDOUT' });
+  const timedOut = newFeed(async () => { throw timeout; });
+  await assert.rejects(timedOut.check('stable', '1.0.0'), { message: 'Timed out contacting the update feed.' });
+  const raw = new Error('getaddrinfo failed https://api.github.com/repos/kang-sw/werkschaft/releases/latest?token=secret');
+  const unreachable = newFeed(async () => { throw raw; });
+  const error = await unreachable.check('stable', '1.0.0').catch(e => e);
+  assert.equal(error.message, 'Could not reach the update feed.');
+  assert.ok(!error.message.includes('secret'));
+});
+
 test('download is capped by the offer size, by header and by stream (abort)', async () => {
   const feed = newFeed(null);
   const offer = { version: '1.3.0', size: () => f.MAX_PAYLOAD };
@@ -216,7 +247,7 @@ test('timeouts: 15 s for metadata, 300 s for the download, and a stalled body', 
   await new Promise(setImmediate);
   assert.deepEqual(timers.delays(), [15_000, 15_000]);
   await timers.fire(15_000);
-  await assert.rejects(checking, /Could not reach the update feed/);
+  await assert.rejects(checking, /Timed out contacting the update feed\./);
   assert.equal(timers.pending.size, 0);
   // Headers arrive, then the body stalls until the 300 s limit.
   const offer = { version: '1.3.0', size: () => 10 };

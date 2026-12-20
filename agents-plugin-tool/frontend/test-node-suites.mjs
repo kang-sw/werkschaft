@@ -45,7 +45,7 @@ const dashboard = `
   ticketmap-state tier-routing-badges-ui tier-routing-bundle-ops tier-routing-model
   tier-routing-scope-ui tier-routing-ui title-click-scroll-top titlebar tkdrawer-overlay
   topic-close-admission topic-reply-bar topic-user-close tracker-scroll
-  wbupdate-virtualstore-perf webcard webcard-native webframe webinject whiteboard-only
+  update-failed-detail wbupdate-virtualstore-perf webcard webcard-native webframe webinject whiteboard-only
   wide-explorer ws-input
 `;
 

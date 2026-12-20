@@ -147,3 +147,7 @@ func TestFrontendStreamReconnectBackoffContracts(t *testing.T) {
 func TestFrontendClockChipContainmentContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/clock-chip-containment.test.cjs")
 }
+
+func TestFrontendUpdateFailedDetailContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/update-failed-detail.test.cjs")
+}

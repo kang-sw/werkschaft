@@ -246,7 +246,12 @@ class Feed {
       let response;
       try {
         response = await Promise.race([this.request(url, accept, controller.signal), aborted]);
-      } catch {
+      } catch (error) {
+        // An abort can win the race before the timeoutError rejection does,
+        // so check both the recorded abort reason and the error code.
+        if (reason === 'timeout' || error?.code === 'ETIMEDOUT') {
+          throw new Error('Timed out contacting the update feed.');
+        }
         throw new Error('Could not reach the update feed.');
       }
       if (response.status === 404) {
@@ -255,7 +260,13 @@ class Feed {
       }
       if (!(response.status >= 200 && response.status < 300)) {
         try { await response.body?.cancel?.(); } catch {}
-        throw new Error('The update server refused the request.');
+        // Fixed classification only: never surface the response body or its
+        // headers beyond the rate-limit signal itself.
+        if (response.status === 429 ||
+            (response.status === 403 && response.headers?.get?.('x-ratelimit-remaining') === '0')) {
+          throw new Error(`GitHub API rate limit exceeded (HTTP ${response.status}). Retry later.`);
+        }
+        throw new Error(`The update server refused the request (HTTP ${response.status}).`);
       }
       const length = Number(response.headers?.get?.('content-length'));
       if (Number.isFinite(length) && length > max) {
