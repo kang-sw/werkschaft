@@ -40,7 +40,8 @@ func nextCutoverStopPollInterval(d time.Duration) time.Duration {
 //
 // Per namespace (both roots x core/pty/shard, validated exactly like the
 // read-only preflight) it first reclaims only OS-proven-dead records through
-// a DrainOnly Manager (guarded unlink, no spawn), then per live holder:
+// a stateless discover-and-reclaim helper (guarded unlink, no spawn), then
+// per live holder:
 //
 //   - a complete validated inventory of only exited-and-acked children (or
 //     no children) is retired with Client.Shutdown, the result is verified,
@@ -124,17 +125,13 @@ func stopCutoverHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 		return nil
 	}
 
-	// Dead-only guarded reclamation: a DrainOnly Manager discovers the
-	// namespace and reclaims only records whose holder process is OS-proven
-	// dead. It never spawns and never unlinks a live or indeterminate record.
-	manager, err := core.NewManager(core.EnsureOptions{Kind: kind, CacheDir: cacheDir, DrainOnly: true})
-	if err != nil {
-		return fmt.Errorf("holder namespace manager: %w", err)
-	}
+	// Dead-only guarded reclamation: discover the namespace and reclaim only
+	// records whose holder process is OS-proven dead. Never constructs a
+	// holder manager, never spawns, and never unlinks a live or
+	// indeterminate record.
 	discoverCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-	entries, discoverErr := manager.Discover(discoverCtx)
+	entries, discoverErr := core.DiscoverAndReclaimDead(discoverCtx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir})
 	cancel()
-	_ = manager.Close()
 	if discoverErr != nil {
 		return fmt.Errorf("holder discovery failed: %w", discoverErr)
 	}

@@ -690,11 +690,33 @@ func (m *Manager) Close() error {
 	return nil
 }
 
-// reclaimDead is best effort and never waits for startup or ownership. Both
-// locks exclude publication/retirement; guardedUnlink preserves a replacement
-// incarnation, including malformed or future records published since discovery.
+// DiscoverAndReclaimDead performs one explicit census and, after a
+// successful discovery, reclaims only records already proven dead. It is
+// stateless: it constructs no manager and has no launch capability, so a
+// caller that only drains an existing namespace never gains spawn authority.
+func DiscoverAndReclaimDead(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
+	entries, err := Discover(ctx, o)
+	if err != nil {
+		return entries, err
+	}
+	for _, entry := range entries {
+		if entry.Dead {
+			reclaimDeadRecord(ctx, o, entry.Record)
+		}
+	}
+	return entries, nil
+}
+
 func (m *Manager) reclaimDead(ctx context.Context, r Record) {
-	dir, err := discoveryDirForKind(m.opts.CacheDir, holderKind(m.opts.Kind))
+	reclaimDeadRecord(ctx, DiscoveryOptions{Kind: m.opts.Kind, CacheDir: m.opts.CacheDir, Observe: m.opts.Observe}, r)
+}
+
+// reclaimDeadRecord is best effort and never waits for startup or ownership.
+// Both locks exclude publication/retirement; guardedUnlink preserves a
+// replacement incarnation, including malformed or future records published
+// since discovery.
+func reclaimDeadRecord(ctx context.Context, o DiscoveryOptions, r Record) {
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return
 	}
@@ -705,25 +727,25 @@ func (m *Manager) reclaimDead(ctx context.Context, r Record) {
 	}
 	gen := r.Generation()
 	var unlinkedShard bool
-	if holderKind(m.opts.Kind).isShard() && holderKind(r.Kind).isShard() {
+	if holderKind(o.Kind).isShard() && holderKind(r.Kind).isShard() {
 		defer func() {
 			if unlinkedShard {
-				removeShardLocks(dir, gen, m.opts.Observe)
+				removeShardLocks(dir, gen, o.Observe)
 			}
 		}()
 	}
-	start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), false, m.opts.Observe)
+	start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), false, o.Observe)
 	if err != nil {
 		return
 	}
 	defer start.Close()
-	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, m.opts.Observe)
+	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
 	if err != nil {
 		return
 	}
 	defer owner.Close()
-	if dead, err := processDeadOrReused(r, m.opts.Observe); err == nil && dead {
-		if err := guardedUnlink(dir, r, m.opts.Observe); err == nil {
+	if dead, err := processDeadOrReused(r, o.Observe); err == nil && dead {
+		if err := guardedUnlink(dir, r, o.Observe); err == nil {
 			unlinkedShard = true
 		}
 	}
