@@ -33,10 +33,21 @@ func (r *Runner) selectCreateSlot(backend string, lead *LeadOptions, spawn *Spaw
 	return slot
 }
 
-// holdCreateAdmission returns the parent read lock to the caller on success.
-// Keep the original parent generation across retries so a closed and evicted
-// hosted lead cannot become a detached lead while credentials are checked.
-func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *SpawnSpec) (createSlot, func(), error) {
+// holdCreateAdmission returns the parent read lock to the caller on
+// success, plus a reacquire for the caller's single drop/reacquire
+// around the inline persistent Admit callback (runner_create.go).
+// Reacquire must be called only after the caller released the
+// previously returned release. It is memory-only: the original
+// hold() revalidation (parent generation and permission admission),
+// a fresh selectCreateSlot that must equal the originally selected
+// slot, and the full account registry revision, which must be
+// unchanged both across the reacquire bracket and since the original
+// selection. No second slot auth probe: the dropped window re-reads
+// no credential files, and a changed selection or registry is an
+// error, never a silent reroute. Keep the original parent generation
+// across retries so a closed and evicted hosted lead cannot become a
+// detached lead while credentials are checked.
+func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *SpawnSpec) (createSlot, func(), func() (createSlot, func(), error), error) {
 	var parent *ParentRef
 	if spawn != nil {
 		parent = spawn.Parent
@@ -61,23 +72,43 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		}
 		return release, nil
 	}
-	release, err := hold()
-	if err != nil {
-		return createSlot{}, nil, err
-	}
-	if !r.strictSlotAdmission(def.Backend) {
-		return r.selectCreateSlot(def.Backend, lead, spawn), release, nil
-	}
-
-	// Registry writes can replace a named home without moving the active
-	// cursor. Bracket selection and the probe with the full revision, but
-	// persist only the harness's activeRev.
 	revision := func() uint64 {
 		if r.opts.AccountSlots == nil {
 			return 0
 		}
 		return r.opts.AccountSlots.Revision()
 	}
+	// finish pins the selected slot and the registry revision at
+	// selection so reacquire can reject any change across the drop.
+	finish := func(slot createSlot, release func()) (createSlot, func(), func() (createSlot, func(), error), error) {
+		pinned, pinnedRevision := slot, revision()
+		reacquire := func() (createSlot, func(), error) {
+			before := revision()
+			release, err := hold()
+			if err != nil {
+				return createSlot{}, nil, err
+			}
+			current := r.selectCreateSlot(def.Backend, lead, spawn)
+			if current != pinned || revision() != before || revision() != pinnedRevision {
+				release()
+				return createSlot{}, nil, errors.New("account slot changed during creation")
+			}
+			return current, release, nil
+		}
+		return slot, release, reacquire, nil
+	}
+
+	release, err := hold()
+	if err != nil {
+		return createSlot{}, nil, nil, err
+	}
+	if !r.strictSlotAdmission(def.Backend) {
+		return finish(r.selectCreateSlot(def.Backend, lead, spawn), release)
+	}
+
+	// Registry writes can replace a named home without moving the active
+	// cursor. Bracket selection and the probe with the full revision, but
+	// persist only the harness's activeRev.
 	explicit := lead != nil && lead.AccountSlotID != ""
 	for range 3 {
 		before := revision()
@@ -87,14 +118,14 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		}
 		// An inherited default stays CLI-managed even on a pinned route.
 		if !explicit && wscred.NormalizeAccountSlotID(slot.id) == wscred.DefaultAccountSlotID {
-			return slot, release, nil
+			return finish(slot, release)
 		}
 
 		release()
 		authErr := r.slotTargetAuthPreflight(Record{Backend: def.Backend}, slot.id)
 		release, err = hold()
 		if err != nil {
-			return createSlot{}, nil, err
+			return createSlot{}, nil, nil, err
 		}
 		// Owner inheritance can change independently of the registry. Discard
 		// stale refusals as well as stale successes before retrying.
@@ -104,12 +135,12 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		}
 		if authErr != nil {
 			release()
-			return createSlot{}, nil, authErr
+			return createSlot{}, nil, nil, authErr
 		}
-		return slot, release, nil
+		return finish(slot, release)
 	}
 	release()
-	return createSlot{}, nil, errors.New("account slot selection kept changing during creation")
+	return createSlot{}, nil, nil, errors.New("account slot selection kept changing during creation")
 }
 
 func (r *Runner) admitSpawnPermission(def Profile, spawn *SpawnSpec) error {

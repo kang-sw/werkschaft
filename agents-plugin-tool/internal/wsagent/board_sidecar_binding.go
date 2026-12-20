@@ -53,37 +53,18 @@ func (r *Runner) BindBoardSidecarPrompt(boardKey, previousKey, childKey string, 
 	}
 	digest := base.BoundTo(childKey)
 	commit := func() error { return c.commitBoardSidecar(boardKey, previousKey, childKey, digest) }
-	if c.boardAdmission == nil || c.silent != nil {
-		// Conversations without the board admission channel (synthetic
-		// fixtures) keep the ordinary queued request transport.
-		var err error
-		if !c.do(func() { err = commit() }) {
-			return errClosed
-		}
-		return err
-	}
-	granted := make(chan error, 1)
-	admit := func() { granted <- commit() }
-	// Inline admission runs under the parent admission read lock: a
-	// blocking send could wait behind a lead-loop step that needs the
-	// permission writer. Only an inline actual transfer (replacing a
-	// bound predecessor) goes nonblocking; once the loop accepts, its
-	// result is definitive. First-spawn, rollback clears and ordinary
-	// binds keep the blocking send.
-	if c.boardBindInline.Load() > 0 && childKey != "" && previousKey != "" && childKey != previousKey {
-		select {
-		case c.boardAdmission <- admit:
-		default:
-			return conflict("whiteboard executor binding is busy")
-		}
-		return <-granted
-	}
-	select {
-	case c.boardAdmission <- admit:
-	case <-c.done:
+	// Ordinary queued transport: wait for the lead loop however busy
+	// it is with normal work. Callers on the inline create path hold
+	// no parent/durable admission locks across Admit (runner_create.go
+	// drops and reacquires them for persistent spawns), so this wait
+	// cannot cycle through a permission writer queued behind a reader
+	// the loop needs. A nonblocking admission attempt here would
+	// spuriously refuse whenever the loop is momentarily occupied.
+	var err error
+	if !c.do(func() { err = commit() }) {
 		return errClosed
 	}
-	return <-granted
+	return err
 }
 
 // Run on the lead loop to serialize with closure and rotation. Keep wmu

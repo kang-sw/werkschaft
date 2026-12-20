@@ -317,9 +317,6 @@ type conv struct {
 	// request that might itself need PageInput's write lock.
 	boardAdmission chan func()
 	boardRoute     atomic.Pointer[boardRoute]
-	// boardBindInline > 0 while this lead's inline playbook Admit runs
-	// on a spawning goroutine (see BindBoardSidecarPrompt).
-	boardBindInline atomic.Int64
 	// boardReplace guards an idle board sidecar predecessor against new
 	// work while its replacement spawns (board_sidecar_replacement.go).
 	// Unlike boardRoute it never blocks act, so retirement and close stay

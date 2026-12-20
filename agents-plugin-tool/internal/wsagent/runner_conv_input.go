@@ -21,8 +21,11 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
-	if g := c.boardReplace.Load(); g != nil {
-		g.mailSuppressed.Store(true)
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake. The loop masks mailC
+		// while the guard is held, so the token stays queued until
+		// release re-enables it.
+		c.signalMail()
 		return
 	}
 	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
@@ -291,8 +294,9 @@ func (c *conv) inboxChanged() {
 		c.signalInbox()
 		return
 	}
-	if g := c.boardReplace.Load(); g != nil {
-		g.inboxSuppressed.Store(true)
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
 		return
 	}
 	c.refreshHeld()
@@ -364,7 +368,7 @@ func (c *conv) canKick() bool {
 		c.deferTreeWake()
 		return false
 	}
-	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardReplace.Load() != nil || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
 	if c.r.checkStoredHarness(c.record().Backend) != nil {
@@ -427,8 +431,9 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
-	if g := c.boardReplace.Load(); g != nil {
-		g.inboxSuppressed.Store(true)
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
 		return
 	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
@@ -523,8 +528,9 @@ func (c *conv) kickInput() {
 		return
 	}
 	c.retrySteerClaims()
-	if g := c.boardReplace.Load(); g != nil {
-		g.inboxSuppressed.Store(true)
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
 		return
 	}
 	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
