@@ -80,6 +80,52 @@
     const layer = layers.find(function (l) { return l && l.scope === scope; });
     return hasSelectedLeaf(layer) ? tierLeaf(layer.selected) : null;
   }
+  function layerForScope(entry, scope) {
+    const layers = Array.isArray(entry && entry.layers) ? entry.layers : [];
+    return layers.find(function (l) { return l && l.scope === scope; }) || null;
+  }
+  function layerContributes(layer) {
+    return Boolean(layer) && (hasSelectedLeaf(layer) || layer.legacy === true || layer.present === true);
+  }
+  // A Global selection still carries the worktree context into the snapshot,
+  // so a Project override may shadow the effective value and provenance. The
+  // Global editor and its atomic saves must instead read the Global layer.
+  function projectShadowsTier(entry, scope) {
+    return scope === "global" && layerContributes(layerForScope(entry, "project"));
+  }
+  function layerValueFields(layer) {
+    return layer && layer.value && typeof layer.value === "object" && !Array.isArray(layer.value)
+      ? tierFields(layer.value) : null;
+  }
+  function sameTierFields(a, b) {
+    return ["backend", "model", "effort", "provider"].every(function (key) {
+      return tierField(a && a[key]) === tierField(b && b[key]);
+    });
+  }
+  function healTierFields(harness, fields) {
+    const out = Object.assign({}, fields);
+    if (harness === "werk" && (out.backend === "" || out.backend === "werk") && out.provider === "") {
+      out.provider = "openrouter";
+    }
+    if (harness === "pi-rpc" && out.backend === "" && out.model !== "") out.backend = "pi-rpc";
+    return out;
+  }
+  // Global-only resolution from a contextual snapshot entry: own selected leaf,
+  // otherwise the layer's bucket/legacy fallback, otherwise the builtin default.
+  function globalTierSlot(entry, harness) {
+    const layer = layerForScope(entry, "global");
+    const stored = selectedLeafForScope(entry, "global");
+    const dflt = tierFields(entry && entry.default);
+    if (stored !== null) {
+      const effective = layerValueFields(layer) || stored;
+      return { stored: stored, resolved: healTierFields(harness, effective), source: "global", default: dflt };
+    }
+    if (harness !== "werk" && harness !== "pi-rpc" && layer && layer.present === true) {
+      const effective = layerValueFields(layer);
+      if (effective) return { stored: null, resolved: healTierFields(harness, effective), source: "global", default: dflt };
+    }
+    return { stored: null, resolved: dflt, source: "builtin", default: dflt };
+  }
   // Source labels come from selected-layer presence and daemon provenance, never
   // from comparing the effective value with the built-in default.
   function inheritedOrigin(entry, scope) {
@@ -565,13 +611,15 @@
         if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
         const h = entry.selectors.harness, size = entry.selectors.tier;
         if (!h || !size || M.SIZES.indexOf(size) < 0) return;
-        const stored = selectedLeafForScope(entry, S.scope);
-        const resolved = tierFields(entry.value);
+        const shadowed = projectShadowsTier(entry, S.scope);
+        const global = shadowed ? globalTierSlot(entry, h) : null;
+        const stored = shadowed ? global.stored : selectedLeafForScope(entry, S.scope);
+        const resolved = shadowed ? global.resolved : tierFields(entry.value);
         const dflt = tierFields(entry.default);
         out[h] = out[h] || {};
         out[h][size] = {
           model: resolved.model, effort: resolved.effort, provider: resolved.provider,
-          backend: resolved.backend || h, source: slotSource(S.scope, stored, entry), default: dflt,
+          backend: resolved.backend || h, source: shadowed ? global.source : slotSource(S.scope, stored, entry), default: dflt,
           stored: stored, resolved: resolved
         };
       });
@@ -589,9 +637,13 @@
               return entry && entry.key === "agents.tier" && entry.selectors &&
                 entry.selectors.harness === h && entry.selectors.tier === size;
             }) || null;
+            const shadowed = projectShadowsTier(prevEntry, S.scope);
+            const fallbackSource = shadowed
+              ? (stored !== null ? "global" : (h !== "werk" && h !== "pi-rpc" && !sameTierFields(tierFields(resolved), tierFields(prevEntry && prevEntry.default)) ? "global" : "builtin"))
+              : slotSource(S.scope, stored, prevEntry);
             out[h][size] = Object.assign({}, prev, {
               model: resolved.model, effort: resolved.effort, provider: resolved.provider,
-              backend: resolved.backend || h, source: slotSource(S.scope, stored, prevEntry),
+              backend: resolved.backend || h, source: fallbackSource,
               default: prev.default || {}, stored: stored, resolved: resolved
             });
           });
@@ -637,6 +689,7 @@
         const stored = slot.stored === null ? null : tierLeaf(slot.stored);
         const resolved = tierLeaf(slot.resolved) || {};
         const sourceEntry = bySize[size];
+        const shadowed = projectShadowsTier(sourceEntry, scope);
         let entry;
         if (sourceEntry) {
           entry = Object.assign({}, sourceEntry, {
@@ -663,30 +716,44 @@
         }
         if (stored !== null) {
           layer.selected = tierLeaf(stored);
-          layer.value = tierLeaf(stored);
+          layer.value = tierLeaf(resolved) || tierLeaf(stored);
           layer.present = true;
           layer.bucket = harness;
+          delete layer.legacy;
         } else {
           delete layer.selected;
           delete layer.value;
           layer.present = false;
           if (layer.bucket === undefined) layer.bucket = harness;
+          if (shadowed) {
+            if (harness !== "werk" && harness !== "pi-rpc" &&
+                (layer.legacy === true || !sameTierFields(tierFields(resolved), tierFields(entry.default)))) {
+              layer.value = tierLeaf(resolved);
+              layer.present = true;
+              layer.bucket = "tiers";
+              layer.legacy = true;
+            } else {
+              delete layer.legacy;
+            }
+          }
         }
-        entry.value = resolved;
-        if (stored !== null) {
-          entry.source_scope = scope;
-          entry.source_bucket = harness;
-          entry.source_inherited = false;
-        } else {
-          const origin = inheritedOrigin(sourceEntry, scope);
-          entry.source_scope = origin;
-          const originScope = origin === "inherited" ? scope : origin;
-          const originLayer = entry.layers.find(function (l) {
-            return l && l.scope === originScope && (hasSelectedLeaf(l) || l.legacy || l.present === true);
-          });
-          entry.source_bucket = origin === "builtin" ? "" : (originLayer && originLayer.bucket) ||
-            (sourceEntry && sourceEntry.source_bucket) || (origin === "inherited" ? "" : harness);
-          entry.source_inherited = origin !== scope && origin !== "builtin";
+        if (!shadowed) {
+          entry.value = resolved;
+          if (stored !== null) {
+            entry.source_scope = scope;
+            entry.source_bucket = harness;
+            entry.source_inherited = false;
+          } else {
+            const origin = inheritedOrigin(sourceEntry, scope);
+            entry.source_scope = origin;
+            const originScope = origin === "inherited" ? scope : origin;
+            const originLayer = entry.layers.find(function (l) {
+              return l && l.scope === originScope && (hasSelectedLeaf(l) || l.legacy || l.present === true);
+            });
+            entry.source_bucket = origin === "builtin" ? "" : (originLayer && originLayer.bucket) ||
+              (sourceEntry && sourceEntry.source_bucket) || (origin === "inherited" ? "" : harness);
+            entry.source_inherited = origin !== scope && origin !== "builtin";
+          }
         }
         return entry;
       });
@@ -714,6 +781,11 @@
       const authoritative = {};
       M.SIZES.forEach(function (size) {
         const entry = bySize[size];
+        if (projectShadowsTier(entry, scope)) {
+          const global = globalTierSlot(entry, harness);
+          authoritative[size] = { stored: global.stored, resolved: global.resolved, source: global.source };
+          return;
+        }
         const stored = selectedLeafForScope(entry, scope);
         authoritative[size] = {
           stored: stored,

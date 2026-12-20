@@ -5232,3 +5232,243 @@ test('Harness Mode reset availability and source follow selected-layer presence,
   assert.equal(f.saves.length, 0);
   assert.equal(f.savedResults.length, 1);
 });
+
+// Realistic InspectTier/buildEntry shape for a Global selection carrying a
+// worktree context: entry.value/provenance follow Project precedence while the
+// layers keep each scope's own selected leaf and effective global value.
+const shadowWerkEntry = (tier, globalLeaf, projectLeaf) => {
+  const layers = [
+    {scope: 'project', evaluated: true, status: 'evaluated', present: Boolean(projectLeaf)},
+    {scope: 'global', evaluated: true, status: 'evaluated', present: Boolean(globalLeaf)},
+    {scope: 'builtin', evaluated: true, status: 'evaluated', present: false}
+  ];
+  if (projectLeaf) {
+    layers[0].bucket = 'werk';
+    layers[0].selected = projectLeaf;
+    layers[0].value = projectLeaf;
+  }
+  if (globalLeaf) {
+    layers[1].bucket = 'werk';
+    layers[1].selected = globalLeaf;
+    layers[1].value = globalLeaf;
+  }
+  return {
+    key: 'agents.tier', selectors: {harness: 'werk', tier}, default: {},
+    value: projectLeaf || globalLeaf || {},
+    source_scope: projectLeaf ? 'project' : (globalLeaf ? 'global' : 'builtin'),
+    source_bucket: projectLeaf || globalLeaf ? 'werk' : '',
+    conditional: false, layers, editable: true, disabled_reason: '', type: 'object'
+  };
+};
+const globalShadowSelection = {scope: 'global', target: '', context: {worktree: 'wt-1', session: ''}};
+const globalShadowMount = {scope: 'global', selection: globalShadowSelection, globalContextWorktree: 'wt-1'};
+const werkEffortChoices = {harnesses: [{harness: 'werk', efforts: ['low', 'high', 'max'], models: []}]};
+const shadowGlobalHandler = initial => {
+  const storedBySize = Object.assign({}, initial);
+  return body => {
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+      if (edit.action === 'reset') {
+        delete storedBySize[size];
+        slots[size] = {stored: null, resolved: {}};
+        return;
+      }
+      const fields = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => {
+        if (Object.hasOwn(edit, key) && edit[key] !== '') fields[key] = edit[key];
+      });
+      if (body.harness === 'werk' && !Object.hasOwn(fields, 'provider')) {
+        const prev = storedBySize[size];
+        if (prev && prev.provider) fields.provider = prev.provider;
+      }
+      storedBySize[size] = Object.assign({}, fields);
+      const resolved = Object.assign({}, fields);
+      if (body.harness === 'werk' && !resolved.provider) resolved.provider = 'openrouter';
+      slots[size] = {stored: Object.assign({}, fields), resolved};
+    });
+    return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+  };
+};
+const shadowFixtures = () => {
+  const G = {backend: 'werk', model: 'global-small', effort: 'low', provider: 'openrouter'};
+  const P = {backend: 'werk', model: 'project-small', effort: 'high', provider: 'openai'};
+  const M = {backend: 'werk', model: 'global-medium', effort: 'low', provider: 'openrouter'};
+  const L = {backend: 'werk', model: 'global-large', effort: 'high', provider: 'openrouter'};
+  const XL = {backend: 'werk', model: 'global-xlarge', effort: 'high', provider: 'openrouter'};
+  return {
+    G, P, M, L, XL,
+    entries: [
+      shadowWerkEntry('small', G, P),
+      shadowWerkEntry('medium', M, null),
+      shadowWerkEntry('large', L, null),
+      shadowWerkEntry('xlarge', XL, null)
+    ],
+    stored: {small: G, medium: M, large: L, xlarge: XL}
+  };
+};
+const smallSnapshotEntry = f => f.getSnapshot().entries.find(entry =>
+  entry.key === 'agents.tier' && entry.selectors.harness === 'werk' && entry.selectors.tier === 'small');
+const layerOf = (entry, scope) => entry.layers.find(layer => layer.scope === scope);
+
+test('Global Harness Mode reads Global layers through a project override and updates another slot without overwriting contextual provenance', async () => {
+  const fx = shadowFixtures();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler(fx.stored)
+  }));
+  assert.equal(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, 'global-small', 'matrix shows the Global leaf, not the Project override');
+  assert.ok(f.card.querySelector('[data-harness-row="werk"] .bm-prov-dot').classList.contains('src-global'));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  let d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small', 'Global modal hydrates the Global leaf');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'global-large-edited');
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.snapshotRequests.length, 0, 'no extra snapshot request for a Global edit');
+  const smallSent = plain(f.harnessRequests[0].slots.small);
+  assert.equal(smallSent.model, 'global-small');
+  assert.equal(smallSent.provider, 'openrouter');
+  const after = smallSnapshotEntry(f);
+  assert.deepEqual(plain(after.value), fx.P, 'contextual effective value remains the Project override');
+  assert.equal(after.source_scope, 'project');
+  assert.equal(after.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(after, 'project').selected), fx.P);
+  assert.deepEqual(plain(layerOf(after, 'global').selected), fx.G);
+  assert.equal(layerOf(after, 'global').present, true);
+  const largeAfter = f.getSnapshot().entries.find(entry => entry.selectors.tier === 'large');
+  assert.equal(largeAfter.value.model, 'global-large-edited');
+  assert.equal(largeAfter.source_scope, 'global');
+  const modelsAfter = Array.from(f.card.querySelectorAll('[data-harness-row="werk"] .bm-harness-model')).map(n => n.textContent);
+  assert.deepEqual(modelsAfter, ['global-small', 'global-medium', 'global-large-edited', 'global-xlarge']);
+  await tick();
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-model').value, 'openrouter global-large-edited');
+  d.querySelector('.bm-cancel-btn').click();
+});
+
+test('Global effort-only edit and reset stay on the Global leaf while preserving contextual Project provenance and reloading blank', async () => {
+  const fx = shadowFixtures();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler(fx.stored)
+  }));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  let d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  const effort = rowNode(f, 'small').querySelector('.tr-bundle-effort');
+  effort.value = 'max';
+  effort.dispatchEvent({type: 'change', bubbles: true});
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.snapshotRequests.length, 0);
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'werk', model: 'global-small', effort: 'max'});
+  assert.equal(Object.hasOwn(f.harnessRequests[0].slots.small, 'provider'), false, 'an untouched provider is not copied from the Project override');
+  let entry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(entry.value), fx.P);
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(entry, 'project').selected), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), {
+    backend: 'werk', model: 'global-small', effort: 'max', provider: 'openrouter'
+  });
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-effort').value, 'max');
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  entry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(entry.value), fx.P, 'reset keeps the contextual Project effective value');
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(entry, 'project').selected), fx.P);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'selected'), false);
+  assert.equal(layerOf(entry, 'global').present, false);
+  assert.equal(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, '—', 'Global matrix is blank after reset');
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, '', 'Global modal is blank after reset');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  d.querySelector('.bm-cancel-btn').click();
+  const reloaded = {
+    entries: [
+      shadowWerkEntry('small', null, fx.P),
+      shadowWerkEntry('medium', fx.M, null),
+      shadowWerkEntry('large', fx.L, null),
+      shadowWerkEntry('xlarge', fx.XL, null)
+    ]
+  };
+  const reloadedF = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: reloaded,
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler({medium: fx.M, large: fx.L, xlarge: fx.XL})
+  }));
+  const reloadedEntry = smallSnapshotEntry(reloadedF);
+  assert.deepEqual(plain(reloadedEntry.value), fx.P, 'fresh contextual snapshot still carries Project P');
+  assert.equal(reloadedEntry.source_scope, 'project');
+  assert.equal(reloadedF.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, '—', 'Global matrix stays blank after reload');
+  reloadedF.card.querySelector('[data-id="h:werk"]').click();
+  const reloadedModal = modal(reloadedF);
+  assert.equal(rowNode(reloadedF, 'small').querySelector('.tr-bundle-model').value, '', 'Global modal stays blank after reload');
+  assert.equal(rowNode(reloadedF, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  reloadedModal.querySelector('.bm-cancel-btn').click();
+});
+
+test('Global ambiguous retry baseline resolves through the Global layer instead of contextual Project P', async () => {
+  const fx = shadowFixtures();
+  const baseHandler = shadowGlobalHandler(fx.stored);
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw'
+      : index === 1 ? {status: 400, ok: false, body: {error: {code: 'invalid_request', message: '400 retry refused'}}}
+      : baseHandler(body)
+  }));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const d = modal(f);
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure surfaced');
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.snapshotRequests.length === 1 && f.harnessRequests.length === 2 && err && !err.hidden && err.textContent === '400 retry refused';
+  }, 'refreshed retry 400 rendered');
+  assert.equal(f.snapshotRequests.length, 1);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small', 'refreshed baseline keeps Global G, not context P');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  const snapAfterRefresh = smallSnapshotEntry(f);
+  assert.deepEqual(plain(snapAfterRefresh.value), fx.P, 'contextual snapshot still reports Project P');
+  assert.equal(snapAfterRefresh.source_scope, 'project');
+  const effort = rowNode(f, 'small').querySelector('.tr-bundle-effort');
+  effort.value = 'max';
+  effort.dispatchEvent({type: 'change', bubbles: true});
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 1, '400 clears ambiguity so the next retry reuses the refreshed baseline');
+  assert.equal(f.harnessRequests.length, 3);
+  assert.deepEqual(plain(f.harnessRequests[2].slots.small), {action: 'set', backend: 'werk', model: 'global-small', effort: 'max'}, 'effort edit after retry never copies Project model/provider');
+  const finalEntry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(finalEntry.value), fx.P);
+  assert.equal(finalEntry.source_scope, 'project');
+  assert.deepEqual(plain(layerOf(finalEntry, 'global').selected), {
+    backend: 'werk', model: 'global-small', effort: 'max', provider: 'openrouter'
+  });
+});
