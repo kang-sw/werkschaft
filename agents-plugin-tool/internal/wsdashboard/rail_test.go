@@ -1069,6 +1069,51 @@ func TestRailMarkupAddButtonsAndForget(t *testing.T) {
 	}
 }
 
+// TestRailMarkupHeaderNoLiveChip pins that the rail header (.rhd) carries
+// no global live-count chip: the removed span duplicated the per-workspace
+// .ct counters. The absence is scoped to .rhd because each workspace bar
+// outside it retains its .ct counter with the translated rail.live.title
+// tooltip ("live sessions"), and the retained .chip.perm approval badge
+// still renders at a nonzero approval count. RailView.Live itself is
+// kept (asserted by the view tests), so this guards markup, not state.
+func TestRailMarkupHeaderNoLiveChip(t *testing.T) {
+	view := RailView{Live: 7, CountApproval: 2, Workspaces: []RailWorkspace{
+		{Name: "plain", Path: "/w/plain", Live: 1},
+		{Name: "approvals", Path: "/w/approvals", Approvals: 3, Live: 4},
+	}}
+	if view.Live != 7 {
+		t.Fatalf("view.Live = %d, want 7 (retained rail state)", view.Live)
+	}
+	region, err := renderRailRegion(view, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(region.HTML)
+	head, _, ok := strings.Cut(html, `<div class="rlist"`)
+	if !ok {
+		t.Fatalf("the rail has no rlist boundary:\n%s", html)
+	}
+	_, rhd, ok := strings.Cut(head, `<div class="rhd">`)
+	if !ok {
+		t.Fatalf("the rail header has no .rhd:\n%s", head)
+	}
+	if strings.Contains(rhd, `<span class="chip" title="live sessions">`) || strings.Contains(rhd, `>live 7<`) {
+		t.Errorf("the rail header still shows the global live-count chip:\n%s", rhd)
+	}
+	if !strings.Contains(rhd, `<span class="chip perm" title="sessions awaiting approval">`) {
+		t.Errorf("the rail header lacks the approvals chip:\n%s", rhd)
+	}
+	for path, wantCT := range map[string]string{
+		"/w/plain":     `<span class="ct" title="live sessions">1</span>`,
+		"/w/approvals": `<span class="ct" title="live sessions">4</span>`,
+	} {
+		bar, _, _ := strings.Cut(railSection(t, html, path), `<div class="wsbody">`)
+		if !strings.Contains(bar, wantCT) {
+			t.Errorf("%s: bar lacks its workspace live counter %s:\n%s", path, wantCT, bar)
+		}
+	}
+}
+
 // TestRailMarkupWsbarButtonOrder pins the right-edge cluster order inside
 // .wsbar: optional approvals chip, hover-revealed project settings gear, and
 // live session count badge immediately following the gear (no per-workspace

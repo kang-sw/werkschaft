@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: baaf1a393e8a635c
 sage-review-design-reviewed: baaf1a393e8a635c
+completed: 2026-12-21
 ---
 
 # Remove Left Rail Header 'Live N' Chip
@@ -73,3 +74,13 @@ Add targeted markup assertions in `agents-plugin-tool/internal/wsdashboard/rail_
 Perform the live-source visual peek/look required by `ai-docs/manuals/frontend-authoring.md#L223-L224`, following the build and activation rules in `ai-docs/manuals/live-ui-workflow.md`. Compare before/after rail captures to verify the header live-count chip is gone while approval and per-workspace counters remain intact. No approved mockup is supplied or required for this settled removal. If the visual check cannot be run, record it under `omitted:` with the reason rather than report it as passed.
 
 Verification: from `agents-plugin-tool/`, run `go test ./internal/wsdashboard/... ./internal/wsi18n/...` through `ws/exec.locked` (multi-package check; confirming `TestEveryEnglishKeyIsUsed` and `TestEveryUsedKeyIsInTheEnglishTable` pass). Also run `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (definitions: `agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`). The package generator is not a dashboard asset gate: `agents-plugin-tool/scripts/generate-package-assets.py#L19-L22` selects wsflow package inputs, not this dashboard template.
+
+### Result (bdf0586cc3) - 2026-12-21
+
+Removed only the global live-count `<span class="chip" title="{{t "rail.live.title"}}">{{t "index.live" .Live}}</span>` from `.rhd` in `agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl` (commit bdf0586cc35831b6aaeca64dbfabc27b7c300ac2 on impl/develop/study-carve-gap, range e6153cb7e075913ab56624c21076fca3774570a1..bdf0586cc35831b6aaeca64dbfabc27b7c300ac2). Added `TestRailMarkupHeaderNoLiveChip` in `rail_test.go`: header-scoped absence of the chip/`live 7` at `Live=7`, retained `.chip.perm` at `CountApproval=2`, and workspace `.ct` counters (1 and 4, `live sessions` tooltip) outside `.rhd`. Untouched: `.chip.perm`, per-workspace `.ct`, `index.live`/`rail.live.title` in all 11 locales, `testdata/pre_effects/dashboard.tmpl`, `.rail .chip` CSS, and `RailView.Live` (incl. existing `baseView.Live != 7` assertion).
+
+Verification: `go test ./internal/wsdashboard/... ./internal/wsi18n/... -count=1` via ws/exec.locked PASS (wsdashboard 828.998s, wsi18n 8.877s; incl. TestEveryEnglishKeyIsUsed); `TestTestwaitRatchet|TestWindowsTestStaticGuards` PASS; `TestRailMarkupHeaderNoLiveChip` PASS; `generate-package-assets.py --check` PASS (not a dashboard gate per ticket note); `git diff --check` PASS. Compatibility T0 transparent.
+
+Visual: offline rendered-HTML Playwright before/after in this worktree (real `renderRailRegion` output, durable Playwright path) — before shows `live 7` beside Sessions, after it is gone while perm `2` and `.ct` 1/4 remain. Live-source peek/look NOT run: standing lead instruction forbade touching the live daemon/activating `/api/dev/live-source` (dashboard.tmpl is a Go template); offline captures substituted.
+
+Review: lead-approved `lite` — independent read-only code-review-lite (medium) and code-review-performance:medium over e6153cb..bdf0586 both clean with clean receipts recorded for exact HEAD; no `escalation:` line in either findings artifact.
