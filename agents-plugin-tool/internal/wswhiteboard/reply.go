@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,10 @@ const (
 	maxReplyBytes      = 64 * 1024
 	maxReplyAboutBytes = 1024
 	maxReplyPanelBytes = 128
+	// replySoftMaxRunes is the advisory brief-reply ceiling: a single
+	// paragraph longer than this belongs in a panel. It never refuses a
+	// write (see replyStructureWarnings).
+	replySoftMaxRunes = 450
 )
 
 func applyReply(p *problems, work *State, cmd command, topicOf topicResolver, now time.Time) {
@@ -147,4 +152,97 @@ func compactReply(body string) bool {
 		return ast.WalkContinue, nil
 	})
 	return ok
+}
+
+// replyStructureWarnings is a non-fatal advisory for an accepted reply
+// body (stored Markdown, entry Text): a brief reply is one short paragraph.
+// It reports at most one warning when the body has multiple top-level
+// blocks, a structured block (list, blockquote, or code block), or more
+// than replySoftMaxRunes runes after trimming outer whitespace (exactly
+// replySoftMaxRunes does not length-warn). References are shielded first,
+// using the same rule as compactReply, so a brief reply citing ws:wref
+// references is not mistaken for structure. Length counts runes of the
+// stored source itself (after TrimSpace), never bytes and never the
+// shielded text. The write always stays accepted and stored unchanged.
+func replyStructureWarnings(source string) []string {
+	var reasons []string
+	if utf8.RuneCountInString(strings.TrimSpace(source)) > replySoftMaxRunes {
+		reasons = append(reasons, fmt.Sprintf("longer than %d runes", replySoftMaxRunes))
+	}
+	shielded := PrepareReferenceText(source, nil).Source
+	doc := docParser.Parse(text.NewReader([]byte(shielded)))
+	blocks := 0
+	structured := false
+	for c := doc.FirstChild(); c != nil; c = c.NextSibling() {
+		blocks++
+	}
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindList, ast.KindListItem, ast.KindBlockquote, ast.KindCodeBlock, ast.KindFencedCodeBlock:
+			structured = true
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if structured {
+		reasons = append(reasons, "structured (list, blockquote, or code block)")
+	}
+	if blocks > 1 {
+		reasons = append(reasons, "multiple blocks")
+	}
+	if len(reasons) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("wb:reply is %s for a brief reply; put longer or structured material in a wb:panel paired with a brief wb:reply citing <ws:wref p=\"...\"/>", strings.Join(reasons, ", "))}
+}
+
+// changedReplyWarnings mirrors changedWarnings for replies only: one
+// warning per newly added offending reply (Role == EntryRoleReply), capped
+// independently at 16 so view warnings cannot starve reply warnings.
+//
+// Append-only delta instead of a full-board seen set: applyWork hands this
+// a clone of before in which topic order and existing entries are preserved
+// and new entries only append (appendEntry; dropTopicDoc removes only
+// entry-less topics), so a topic's new entries are exactly the suffix past
+// its before-count. The map holds one count per topic name, never an entry
+// history, and historical entries are not scanned at all. A topic whose
+// entries shrank breaks that invariant (a replaced board, never an
+// applyWork clone); it contributes no delta rather than re-warning history.
+func changedReplyWarnings(before, after *State) []string {
+	if after == nil {
+		return nil
+	}
+	counts := map[string]int{}
+	if before != nil {
+		for _, t := range before.Topics {
+			if _, ok := counts[t.Name]; !ok {
+				counts[t.Name] = len(t.Entries)
+			}
+		}
+	}
+	var warnings []string
+	for _, t := range after.Topics {
+		start := counts[t.Name]
+		delete(counts, t.Name)
+		if start > len(t.Entries) {
+			continue
+		}
+		for _, e := range t.Entries[start:] {
+			if e.Role != EntryRoleReply {
+				continue
+			}
+			ws := replyStructureWarnings(e.Text)
+			if len(ws) == 0 {
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf("topic %s entry %s: wb:reply: accepted as stored (immutable; do not resend to clear this advisory); %s", t.Name, e.ID, ws[0]))
+			if len(warnings) == 16 {
+				return warnings
+			}
+		}
+	}
+	return warnings
 }
