@@ -17,7 +17,30 @@ const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu",
   "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats",
   "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig",
   "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds",
-  "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm"];
+  "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "rig-studio-preview"];
+// Synthetic in-memory clips for the phone-gaze fade contract: served by the
+// fetch fixture below and registered in the pack catalog before mount (the
+// runtime snapshots catalog entries at creation), so no on-disk pack changes.
+const syntheticDoc = (key, steps) => ({ schema: "ws-companion-clip/v2", key, dur: 4, loop: true, steps });
+const SYNTHETIC_CLIPS = {
+  gaze_fade: syntheticDoc("gaze_fade", [
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["look", ["pos_of", "phone#screen"], { w: 0.85 }],
+    ["at", 0.5],
+    ["prop", "phone", ["attach", "palm_l"], { show: false, dur: 0.22 }]
+  ]),
+  gaze_overshoot: syntheticDoc("gaze_overshoot", [
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["look", ["pos_of", "phone#screen"], { w: 0.85 }],
+    ["at", 0.5],
+    ["prop", "phone", ["attach", "palm_l"], { show: false, dur: 0.22, ease: "ease_out_back" }]
+  ]),
+  gaze_aliases: syntheticDoc("gaze_aliases", [
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["prop", "smartphone", ["attach", "palm_r"], { show: true }],
+    ["look", ["pos_of", "phone#screen"], { w: 0.85 }]
+  ])
+};
 const near = (actual, expected, tolerance, label) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, label + ": " + actual + " vs " + expected);
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
@@ -111,7 +134,7 @@ async function mountRig() {
   const { THREE } = await import(pathToFileURL(path.join(ASSETS, "companion-vrm-runtime.mjs")).href);
   const engine = await import(pathToFileURL(ENGINE).href);
   const model = makeBustVrm(THREE, "1");
-  const warnings = [], convergence = [], fetched = [];
+  const warnings = [], convergence = [], convergenceCalls = [], fetched = [];
   let state, now = 0;
   class Renderer {
     constructor() { this.shadowMap = {}; this.info = { render: { calls: 1, triangles: 12 } }; }
@@ -131,6 +154,8 @@ async function mountRig() {
       if (/\.vrm(?:\?|$)/.test(url)) return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(4) };
       const std = url.match(/\/clips-v2\/std\/([\w/-]+)\.clip2\.json/);
       const pack = url.match(/\/packs\/[^/]+\/clips-v2\/([\w-]+)\.clip2\.json/);
+      if (pack && SYNTHETIC_CLIPS[pack[1]])
+        return { ok: true, status: 200, text: async () => JSON.stringify(SYNTHETIC_CLIPS[pack[1]]) };
       const file = std ? path.join(ASSETS, "companion/clip-std", std[1] + ".clip2.json")
         : pack ? path.join(ASSETS, "companion/default-pack/clips-v2", pack[1] + ".clip2.json") : "";
       return file && fs.existsSync(file)
@@ -167,10 +192,21 @@ async function mountRig() {
     };
     return gaze;
   };
+  const manifest = JSON.parse(fs.readFileSync(path.join(ASSETS, "companion/default-pack/catalog.json"), "utf8"));
+  for (const key of Object.keys(SYNTHETIC_CLIPS))
+    manifest.clips_v2.actions.push({ key, loop: true, duration_s: SYNTHETIC_CLIPS[key].dur });
+  // Record the real clip-rig convergence callback arguments (target, owns,
+  // time, phoneGazeWeight) while forwarding them unchanged to production.
+  const createClipRig = C.createClipRig;
+  C.createClipRig = (engine, options) => {
+    const forward = options.convergence;
+    if (forward) options = { ...options, convergence: (...args) => { convergenceCalls.push(args); return forward(...args); } };
+    return createClipRig(engine, options);
+  };
   const pack = {
     id: "gaze-contract", rev: "r1", renderer: "vrm", modelFile: "avatar.vrm",
     expressionMap: {}, animations: {},
-    manifest: JSON.parse(fs.readFileSync(path.join(ASSETS, "companion/default-pack/catalog.json"), "utf8"))
+    manifest
   };
   const rig = C.makeVrmRig(pack);
   await rig.mount(fakeEl("div", doc), { width: 300, height: 245, dpr: 1 });
@@ -178,6 +214,7 @@ async function mountRig() {
   const frame = (cursor = { x: 0, y: 0 }) => {
     now += DT * 1000;
     convergence.length = 0;
+    convergenceCalls.length = 0;
     view.render(now / 1000, cursor, null, {});
     assert.equal(warnings.length, 0, "no load/render fallback: " + warnings.join("\n"));
   };
@@ -200,7 +237,7 @@ async function mountRig() {
   const head = () => model.bones.get("head").getWorldPosition(new THREE.Vector3());
   const total = () => model.bones.get("neck").quaternion.clone().multiply(model.bones.get("head").quaternion);
   const eyes = () => model.lookAt.target.position.clone();
-  return { THREE, C, rig, model, state, set, load, frame, step, head, total, eyes, convergence };
+  return { THREE, C, engine, rig, model, state, set, load, frame, step, head, total, eyes, convergence, convergenceCalls };
 }
 
 function relativeAngles(f, baseline) {
@@ -430,4 +467,172 @@ test("live real laptop anchor follows changed ancestors on the next render", rea
     const expected = f.state.props.getPropAnchorWorld(f.THREE, "laptop", "screen", new f.THREE.Vector3());
     assertWorldTarget(f, expected, "real laptop ancestor " + x);
   }
+});
+
+// One rendered frame of the real clip-rig convergence callback (target,
+// ownsPhone, time, phoneGazeWeight) plus the final convergeEyes weight.
+// A present convergeEyes entry of 0 means the callback ran with numeric
+// weight 0 while ownsPhone was true; an absent entry means it was gated off.
+function gazeFrame(f) {
+  return { weight: f.convergence[0] ?? null, call: f.convergenceCalls.at(-1) ?? null };
+}
+
+test("live synthetic gaze_fade: callback weight eases out, directional scales the fraction, release/reload resets", ready, async t => {
+  const plain = await mountRig(), directed = await mountRig();
+  t.after(() => { plain.rig.dispose(); directed.rig.dispose(); });
+  await Promise.all([plain.load("gaze_fade"), directed.load("gaze_fade")]);
+  directed.set("gaze_fade", { target: "dir", x: 0.8, y: -0.6, weight: 0.5 });
+  const series = [], directedSeries = [];
+  for (let i = 0; i < 150; i++) {
+    plain.frame(); series.push(gazeFrame(plain));
+    directed.frame(); directedSeries.push(gazeFrame(directed));
+  }
+  const plateau = series.findIndex(frame => frame.weight !== null && frame.weight >= 0.999);
+  assert.ok(plateau > 0, "shown phone reaches full gaze weight");
+  const end = series.findIndex((frame, i) => i > plateau && frame.weight === null);
+  assert.ok(end > plateau, "gaze weight ends when the phone hides");
+  // Callback argument positions: ownsPhone boolean third-from-last, time
+  // object next, numeric phoneGazeWeight last; plain Live forwards it as-is.
+  for (const frame of series.slice(plateau, end)) {
+    assert.equal(frame.call[1], true, "ownsPhone while the phone is shown/fading");
+    assert.ok(frame.call[0], "head look target precedes ownership");
+    assert.equal(typeof frame.call[2]?.total, "number", "time object keeps its position");
+    near(frame.call[3], frame.weight, 1e-9, "numeric gaze weight is the fourth callback argument");
+  }
+  assert.equal(series[end].call[1], false, "ownership drops only at the hide boundary");
+  assert.equal(series[end].call[3], 0, "hidden gaze weight is zero");
+  // Smooth fractional fade: monotonic, no single-frame collapse, and the
+  // last present weight is already negligible before the call disappears.
+  let previous = series[plateau].weight;
+  for (let i = plateau + 1; i < end; i++) {
+    const weight = series[i].weight;
+    assert.ok(weight <= previous, "fade is monotonic: " + previous + " -> " + weight);
+    assert.ok(previous - weight < 0.35, "no single-frame iris jump: " + previous + " -> " + weight);
+    previous = weight;
+  }
+  assert.ok(previous > 0 && previous < 0.001, "fade reaches ~0 continuously at the boundary: " + previous);
+  const intermediate = series.slice(plateau, end).filter(frame => frame.weight > 0.001 && frame.weight < 0.999);
+  assert.ok(intermediate.length >= 5, "fade spans multiple frames, not one binary step");
+  // Directional attenuation multiplies the fractional fade, frame for frame.
+  for (let i = plateau; i < end; i++) {
+    near(directedSeries[i].weight, series[i].weight * 0.5, 1e-6,
+      "directed convergence is (1-g) times the fractional fade at frame " + i);
+    near(directedSeries[i].call[3], series[i].call[3], 1e-9,
+      "directional gaze does not change the clip gaze weight at frame " + i);
+  }
+  // Release: no stale fractional weight leaks into later frames.
+  plain.set(null);
+  for (let i = 0; i < 10; i++) {
+    plain.frame();
+    const frame = gazeFrame(plain);
+    assert.equal(frame.weight, null, "released clip never converges");
+    assert.equal(frame.call[1], false, "released clip owns no phone");
+    assert.equal(frame.call[3], 0, "released gaze weight resets to zero");
+  }
+  // Reload: the same fade replays from full strength (no carried-over zero).
+  await plain.load("gaze_fade");
+  const replayed = [];
+  for (let i = 0; i < 120; i++) { plain.frame(); replayed.push(gazeFrame(plain)); }
+  const replayPlateau = replayed.findIndex(frame => frame.weight !== null && frame.weight >= 0.999);
+  assert.ok(replayPlateau >= 0, "reloaded clip restores full gaze weight");
+  assert.ok(replayed.slice(replayPlateau).some(frame => frame.weight !== null && frame.weight > 0.001 && frame.weight < 0.999),
+    "reloaded clip fades fractionally again");
+  assert.ok(replayed.slice(replayPlateau).some(frame => frame.weight === null),
+    "reloaded clip hides again");
+});
+
+test("live synthetic overshoot and aliases: zero weight while owned/visible, bounded alias sum", ready, async t => {
+  const over = await mountRig(), aliases = await mountRig();
+  t.after(() => { over.rig.dispose(); aliases.rig.dispose(); });
+  await over.load("gaze_overshoot");
+  const overSeries = [];
+  for (let i = 0; i < 120; i++) {
+    over.frame();
+    overSeries.push({ ...gazeFrame(over), visible: over.state.props.getPropObject("phone")?.visible });
+  }
+  const overPlateau = overSeries.findIndex(frame => frame.weight !== null && frame.weight >= 0.999);
+  assert.ok(overPlateau > 0, "overshoot clip reaches full gaze weight");
+  // ease_out_back overshoots past 1 mid-fade, clamping the gaze weight to
+  // exactly 0 while the phone is still visible and owned: the callback must
+  // still fire (boolean ownership is independent of gaze attenuation).
+  assert.ok(overSeries.some(frame => frame.weight === 0 && frame.call[1] === true && frame.call[3] === 0 && frame.visible === true),
+    "zero gaze weight still arrives with ownsPhone=true while visible");
+  let previous = overSeries[overPlateau].weight;
+  for (const frame of overSeries.slice(overPlateau + 1)) {
+    if (frame.weight === null) break;
+    assert.ok(frame.weight <= previous, "overshoot fade stays monotonic");
+    previous = frame.weight;
+  }
+  await aliases.load("gaze_aliases");
+  aliases.set("gaze_aliases", { target: "dir", x: 0.8, y: -0.6, weight: 0.5 });
+  const aliasSeries = [];
+  for (let i = 0; i < 60; i++) { aliases.frame(); aliasSeries.push(gazeFrame(aliases)); }
+  const settled = aliasSeries.at(-1);
+  near(settled.weight, 0.5, 1e-6,
+    "phone+smartphone gaze weights sum bounded at 1: (1-0.5)*1, not (1-0.5)*2");
+  near(settled.call[3], 1, 1e-9, "clip gaze weight clamps the alias sum to 1");
+  assert.equal(settled.call[1], true, "aliases own the phone");
+});
+
+test("studio synthetic gaze scrub: numeric weight, zero-while-owned, aliases bounded, deterministic revisits", ready, async t => {
+  const s = await mountRig();
+  t.after(() => s.rig.dispose());
+  await s.load(null);
+  const lookTarget = new s.THREE.Object3D();
+  s.model.scene.add(lookTarget);
+  const studio = s.C.rigStudioPreview.createClip({
+    vrm: s.model, THREE: s.THREE, scene: s.model.scene, lookTarget, expressionMap: {},
+    getProps: () => s.state.props.getPropObjects(),
+    getPropRestWorld: (name, pos, quat) => s.state.props.getPropRestWorld(name, pos, quat),
+    propPoint: (id, anchor, out) => s.state.props.getPropAnchorWorld(s.THREE, id, anchor, out),
+    camera: s.state.camera
+  });
+  t.after(() => studio.dispose());
+  const studioAsset = async key => {
+    const text = JSON.stringify(SYNTHETIC_CLIPS[key]);
+    const closure = await s.engine.loadClipClosure(key, async (source, ref) =>
+      source === "v2" && ref === key ? text : undefined);
+    return { document: { schema: s.C.clipV2.schema }, engine: s.engine, program: s.engine.compileClosure(closure) };
+  };
+  const sampleAt = (asset, total) => {
+    s.convergence.length = 0;
+    s.convergenceCalls.length = 0;
+    studio.sample(asset, total, DT);
+    const frame = gazeFrame(s);
+    return { ...frame, owns: studio.ownsPhone(), visible: s.state.props.getPropObject("phone")?.visible };
+  };
+  const fade = await studioAsset("gaze_fade");
+  const shown = sampleAt(fade, 0.25);
+  assert.equal(shown.weight, 1, "studio shown phone converges at full weight");
+  assert.equal(shown.call[1], true, "studio callback ownership position");
+  assert.equal(typeof shown.call[2]?.total, "number", "studio callback time position");
+  near(shown.call[3], shown.weight, 1e-9, "studio forwards the fourth-argument gaze weight unchanged");
+  const fadeAt = total => sampleAt(fade, total);
+  const mid = fadeAt(0.62);
+  assert.ok(mid.weight > 0.05 && mid.weight < 0.95, "studio mid-fade weight is fractional: " + mid.weight);
+  assert.ok(fadeAt(0.56).weight > mid.weight, "studio fade decreases through the window");
+  assert.ok(fadeAt(0.68).weight < mid.weight, "studio fade keeps decreasing");
+  assert.ok(fadeAt(0.71).weight > 0 && fadeAt(0.71).weight < 0.01, "studio fade is negligible before the boundary");
+  const hidden = fadeAt(0.72);
+  assert.equal(hidden.weight, null, "studio hidden phone never converges");
+  assert.equal(hidden.owns, false, "studio ownership ends at the hide boundary");
+  assert.equal(hidden.visible, false, "studio phone mesh hides at the boundary");
+  assert.equal(fadeAt(0.9).weight, null, "studio hidden weight does not leak forward");
+  // Scrub revisits replay the boundary deterministically: no accumulated or
+  // stale gaze weight survives a hidden excursion in either direction.
+  assert.equal(fadeAt(0.62).weight, mid.weight, "studio revisit of mid-fade is exact");
+  assert.equal(fadeAt(0.1).weight, 1, "studio scrub back to shown restores full weight");
+  assert.equal(fadeAt(0.62).weight, mid.weight, "studio second revisit is still exact");
+  const overshoot = await studioAsset("gaze_overshoot");
+  for (const total of [0.62, 0.68]) {
+    const frame = sampleAt(overshoot, total);
+    assert.equal(frame.weight, 0, "studio overshoot gaze weight clamps to zero at " + total);
+    assert.equal(frame.owns, true, "studio zero weight still owns the phone at " + total);
+    assert.equal(frame.visible, true, "studio phone still visible at zero weight " + total);
+  }
+  assert.equal(sampleAt(overshoot, 0.72).owns, false, "studio overshoot ownership ends at the boundary");
+  const aliases = await studioAsset("gaze_aliases");
+  const aliasFrame = sampleAt(aliases, 0.3);
+  assert.equal(aliasFrame.weight, 1, "studio phone+smartphone alias sum is bounded at 1");
+  assert.equal(aliasFrame.owns, true, "studio aliases own the phone");
 });
