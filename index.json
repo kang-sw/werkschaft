@@ -458,6 +458,9 @@
         }
       }
     },
+    "261221-bug-studio-selector-prop-mask-clip-ownership-and-hide-props-coffee": {
+      "registered_at": "2026-12-20T15:44:01Z"
+    },
     "261221-chore-remove-rail-header-live-session-chip": {
       "registered_at": "2026-12-20T15:34:28Z"
     },
