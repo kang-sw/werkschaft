@@ -463,6 +463,9 @@
     },
     "261221-feat-056-cutover-modal-and-holder-stop": {
       "registered_at": "2026-12-20T15:13:29Z"
+    },
+    "261221-feat-subagent-active-time-include-wait-union": {
+      "registered_at": "2026-12-20T15:17:05Z"
     }
   }
 }
