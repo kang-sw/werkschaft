@@ -201,6 +201,7 @@ func scNextDispatch(t *testing.T, f *executeRecovery, w *executeWorker) {
 // missing-marker callers are denied before any queueing.
 func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing.T) {
 	f := newExecuteRecovery(t)
+	setExecutePromptBase(f, promptTestBaseA)
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
 	w.Server = tokenlessExecutorServer(t, f, w)
@@ -288,14 +289,15 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 	}
 	scDenied(t, f, w, w.Server, map[string]any{"session_key": w.key}, "unavailable")
 	scExpectCompactDiscovery(t, w, false, "revoked binding")
-	if err := f.host.BindBoardSidecar(f.key, "replacement-child-key", w.key); err != nil {
+	// Restore the matching digest too, so the next dispatch reuses this executor.
+	if err := f.host.BindBoardSidecarPrompt(f.key, "replacement-child-key", w.key, promptTestBaseA); err != nil {
 		t.Fatal(err)
 	}
 	scExpectCompactDiscovery(t, w, true, "restored binding")
 
 	// Dead lead: a closed lead record fails the live binding proof.
 	leadRec, ok := f.host.RecordByReplyID(leadID)
-	if !ok || leadRec.BoardSidecarKey != w.key {
+	if !ok || leadRec.BoardSidecarKey != w.key || leadRec.BoardSidecarPromptDigest != promptTestBaseA.BoundTo(w.key) {
 		t.Fatalf("precondition lead binding: %+v ok=%v", leadRec, ok)
 	}
 	f.owner.mu.Lock()
