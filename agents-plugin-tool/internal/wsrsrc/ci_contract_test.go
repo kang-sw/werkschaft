@@ -1295,13 +1295,16 @@ func TestCIReleasePublication(t *testing.T) {
 	for _, want := range []string{
 		"uses: actions/download-artifact@", "name: ws-mcp-assets", "path: agents-plugin-tool/dist",
 		"sha256sum -c SHA256SUMS", "dist\\ws-mcp-windows-amd64.exe",
-		`run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`,
+		`& .\dist\ws-mcp-windows-amd64.exe version`,
+		`& .\dist\ws-mcp-windows-amd64.exe doctor --root ..`,
+		`& .\dist\ws-mcp-windows-amd64.exe runtime capabilities`,
+		`run native-smoke -- pwsh -NoProfile -Command $smokeCommand`,
 	} {
 		if !strings.Contains(smoke, want) {
 			t.Errorf("windows-smoke missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"go build", "setup-go", "setup-node"} {
+	for _, forbidden := range []string{"go build", "setup-go", "setup-node", "ws-mcp-windows-amd64.exe smoke --root .."} {
 		if strings.Contains(smoke, forbidden) {
 			t.Errorf("windows-smoke must use the built artifact without %q", forbidden)
 		}
@@ -2609,8 +2612,8 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 		{"werkschaft-tauri-build.yml", "package", "Launch the mounted DMG app with its bundled daemon", helper + ` run electron-smoke -- node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg" --expect-feature speech.v1`},
 		{"werkschaft-tauri-build.yml", "package", "Launch the extracted portable app with its bundled daemon", helper + ` run electron-smoke -- node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip" --expect-feature speech.v1`},
 		{"werkschaft-tauri-build.yml", "package", "Launch the AppImage headlessly with its bundled daemon", helper + ` run appimage-smoke -- xvfb-run -a node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage"`},
-		{"ws-mcp-release.yml", "windows-smoke", "Run Windows executable smoke", helper + ` run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`},
-		{"ws-canary.yml", "windows-smoke", "Run Windows executable smoke", `python scripts/ci_retry.py run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`},
+		{"ws-mcp-release.yml", "windows-smoke", "Run Windows executable smoke", helper + ` run native-smoke -- pwsh -NoProfile -Command $smokeCommand`},
+		{"ws-canary.yml", "windows-smoke", "Run Windows executable smoke", `python scripts/ci_retry.py run native-smoke -- pwsh -NoProfile -Command $smokeCommand`},
 	} {
 		t.Run(tt.workflow+"/"+tt.job+"/"+tt.step, func(t *testing.T) {
 			job := ciWorkflowJobs(t, ciReadWorkflow(t, tt.workflow))[tt.job]
@@ -2623,6 +2626,52 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 				t.Error("deadline must be established before the test command")
 			}
 		})
+	}
+	// The Windows smoke runs three daemonless subcommands in a literal
+	// here-string child so ci_retry's argv quoting cannot interpolate the
+	// outer shell or swallow a native failure; every native call must be
+	// guarded immediately and empty or malformed output must fail closed.
+	for _, workflow := range []string{"ws-mcp-release.yml", "ws-canary.yml"} {
+		job := ciWorkflowJobs(t, ciReadWorkflow(t, workflow))["windows-smoke"]
+		script := ciStepScript(t, job, "Run Windows executable smoke")
+		for _, want := range []string{
+			"$smokeCommand = @'\n$ErrorActionPreference = \"Stop\"\n",
+			"$versionOutput = (& .\\dist\\ws-mcp-windows-amd64.exe version) -join \"" + "`n" + "\"\n" +
+				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n" +
+				"if ([string]::IsNullOrWhiteSpace($versionOutput))",
+			"& .\\dist\\ws-mcp-windows-amd64.exe doctor --root ..\n" +
+				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+			"$capabilitiesOutput = (& .\\dist\\ws-mcp-windows-amd64.exe runtime capabilities) -join \"" + "`n" + "\"\n" +
+				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n" +
+				"if ([string]::IsNullOrWhiteSpace($capabilitiesOutput))",
+			"$capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop\n" +
+				"if ($null -eq $capabilities)",
+			"if ($capabilities -isnot [PSCustomObject])",
+			"if (@($capabilities.PSObject.Properties).Count -eq 0)",
+			"exit 0\n'@\n",
+			"run native-smoke -- pwsh -NoProfile -Command $smokeCommand\n" +
+				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+		} {
+			if !strings.Contains(script, want) {
+				t.Errorf("%s windows-smoke missing %q", workflow, want)
+			}
+		}
+		ordered := []string{
+			"& .\\dist\\ws-mcp-windows-amd64.exe version",
+			"& .\\dist\\ws-mcp-windows-amd64.exe doctor --root ..",
+			"& .\\dist\\ws-mcp-windows-amd64.exe runtime capabilities",
+		}
+		prev := -1
+		for _, call := range ordered {
+			if idx := strings.Index(script, call); idx <= prev {
+				t.Errorf("%s windows-smoke daemonless calls out of order at %q", workflow, call)
+			} else {
+				prev = idx
+			}
+		}
+		if strings.Contains(script, "ws-mcp-windows-amd64.exe smoke --root ..") {
+			t.Errorf("%s windows-smoke still invokes retired smoke", workflow)
+		}
 	}
 	jobs := ciWorkflowJobs(t, ciReadWorkflow(t, "ws-mcp-ci.yml"))
 	for _, id := range []string{"test", "lite", "long-ubuntu", "long-windows"} {

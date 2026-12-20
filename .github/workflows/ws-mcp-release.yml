@@ -414,7 +414,23 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'
+          $smokeCommand = @'
+          $ErrorActionPreference = "Stop"
+          $versionOutput = (& .\dist\ws-mcp-windows-amd64.exe version) -join "`n"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ([string]::IsNullOrWhiteSpace($versionOutput)) { throw "ws-mcp version produced no output" }
+          & .\dist\ws-mcp-windows-amd64.exe doctor --root ..
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $capabilitiesOutput = (& .\dist\ws-mcp-windows-amd64.exe runtime capabilities) -join "`n"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ([string]::IsNullOrWhiteSpace($capabilitiesOutput)) { throw "ws-mcp runtime capabilities produced no output" }
+          $capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop
+          if ($null -eq $capabilities) { throw "ws-mcp runtime capabilities returned null" }
+          if ($capabilities -isnot [PSCustomObject]) { throw "ws-mcp runtime capabilities must be a JSON object" }
+          if (@($capabilities.PSObject.Properties).Count -eq 0) { throw "ws-mcp runtime capabilities returned an empty JSON object" }
+          exit 0
+          '@
+          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run native-smoke -- pwsh -NoProfile -Command $smokeCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload retry logs
