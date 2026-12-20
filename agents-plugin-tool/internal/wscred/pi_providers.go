@@ -77,8 +77,11 @@ func ReadPiSlotProviders(dir string) ([]PiSlotProvider, error) {
 }
 
 // ReadPiSlotSnapshot reads the provider summary and the literal OpenRouter
-// api-key fingerprint from <dir>/auth.json. Missing files yield an empty
-// snapshot; errors remain sanitized.
+// credential fingerprint and expiry from <dir>/auth.json. The fingerprint
+// covers both api_key values and OAuth access tokens and is preserved even
+// when the OAuth expiry is elapsed or malformed; OpenRouterExpiry reports
+// probe eligibility separately. Missing files yield an empty snapshot;
+// errors remain sanitized.
 func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	if strings.TrimSpace(dir) == "" {
 		return PiSlotSnapshot{}, nil
@@ -114,13 +117,15 @@ func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	}
 	sort.Slice(providers, func(i, j int) bool { return providers[i].ID < providers[j].ID })
 	// Provider listing preserves the pre-existing contract for every stored
-	// credential type; an unreadable or non-literal OpenRouter key simply
-	// yields an empty fingerprint instead of hiding unrelated providers. Parse
-	// the literal OpenRouter entry from the already-decoded document so one
-	// snapshot never pairs two auth.json revisions.
+	// credential type; an unreadable or non-literal OpenRouter credential
+	// simply yields an empty fingerprint instead of hiding unrelated
+	// providers. Parse the literal OpenRouter entry from the already-decoded
+	// document so one snapshot never pairs two auth.json revisions.
 	fingerprint := ""
-	if key, err := piOpenRouterLiteralKeyFromDoc(doc); err == nil {
-		fingerprint = OpenRouterFingerprint(key)
+	var expiry PiOpenRouterExpiry
+	if cred, err := piOpenRouterCredentialFromDoc(doc); err == nil {
+		fingerprint = OpenRouterFingerprint(cred.literal)
+		expiry = cred.expiry
 	}
-	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint}, nil
+	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint, OpenRouterExpiry: expiry}, nil
 }

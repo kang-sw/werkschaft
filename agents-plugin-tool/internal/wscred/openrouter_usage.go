@@ -134,7 +134,7 @@ func (s *Store) ProbeSharedOpenRouterUsage(ctx context.Context, expectedFingerpr
 	transport, nowFn := s.openRouterProbeRuntimeLocked()
 	key := entry.APIKey
 	s.mu.Unlock()
-	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key)
+	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key, []string{key})
 }
 
 // ProbeOpenRouterUsage queries /api/v1/key and, when /key returns 2xx, also
@@ -155,10 +155,10 @@ func (s *Store) ProbeOpenRouterUsage(ctx context.Context) (OpenRouterUsageSnapsh
 	transport, nowFn := s.openRouterProbeRuntimeLocked()
 	key := entry.APIKey
 	s.mu.Unlock()
-	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key)
+	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key, []string{key})
 }
 
-func probeOpenRouterUsageWithKey(ctx context.Context, transport http.RoundTripper, nowFn func() time.Time, apiKey string) (OpenRouterUsageSnapshot, error) {
+func probeOpenRouterUsageWithKey(ctx context.Context, transport http.RoundTripper, nowFn func() time.Time, apiKey string, redactionSecrets []string) (OpenRouterUsageSnapshot, error) {
 	client := &http.Client{
 		Transport:     transport,
 		Timeout:       10 * time.Second,
@@ -177,7 +177,7 @@ func probeOpenRouterUsageWithKey(ctx context.Context, transport http.RoundTrippe
 	if keyStatus < 200 || keyStatus >= 300 {
 		return snap, errors.New("OpenRouter key usage unavailable")
 	}
-	if parsed, ok := parseOpenRouterKeyLimits(keyRaw); ok {
+	if parsed, ok := parseOpenRouterKeyLimits(keyRaw, redactionSecrets); ok {
 		snap.Key = parsed
 	}
 
@@ -239,31 +239,107 @@ func sanitizeFiniteFloat(v *float64) *float64 {
 	return &cp
 }
 
-func parseOpenRouterKeyLimits(raw []byte) (*OpenRouterKeyLimits, bool) {
+// parseOpenRouterKeyLimits decodes the safe per-key figures from a
+// /api/v1/key body. Reset metadata is decoded tolerantly per field so a
+// malformed reset value never discards known monetary numbers: a valid
+// nonempty direct limit_reset / resets_at wins, and each field
+// independently falls back to effective_budget.reset_interval /
+// effective_budget.resets_at when the direct value is absent, null,
+// empty, or invalid. Timestamps must validate as RFC3339; cadence
+// strings are retained as forward-compatible nonempty text. A reset
+// value containing any redaction secret (the probed access token or,
+// for OAuth, the refresh token held only for this purpose) is treated
+// as invalid and never surfaces. Monetary figures are taken only from
+// the direct fields; effective_budget supplies reset metadata alone.
+func parseOpenRouterKeyLimits(raw []byte, redactionSecrets []string) (*OpenRouterKeyLimits, bool) {
 	var envelope struct {
 		Data *struct {
-			Limit          *float64 `json:"limit"`
-			LimitRemaining *float64 `json:"limit_remaining"`
-			Usage          *float64 `json:"usage"`
-			UsageDaily     *float64 `json:"usage_daily"`
-			UsageWeekly    *float64 `json:"usage_weekly"`
-			UsageMonthly   *float64 `json:"usage_monthly"`
-			IsFreeTier     bool     `json:"is_free_tier"`
+			Limit           *float64        `json:"limit"`
+			LimitRemaining  *float64        `json:"limit_remaining"`
+			LimitReset      json.RawMessage `json:"limit_reset"`
+			ResetsAt        json.RawMessage `json:"resets_at"`
+			EffectiveBudget json.RawMessage `json:"effective_budget"`
+			Usage           *float64        `json:"usage"`
+			UsageDaily      *float64        `json:"usage_daily"`
+			UsageWeekly     *float64        `json:"usage_weekly"`
+			UsageMonthly    *float64        `json:"usage_monthly"`
+			IsFreeTier      bool            `json:"is_free_tier"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
 		return nil, false
 	}
 	d := envelope.Data
+	var budget struct {
+		ResetInterval json.RawMessage `json:"reset_interval"`
+		ResetsAt      json.RawMessage `json:"resets_at"`
+	}
+	if len(d.EffectiveBudget) > 0 {
+		// A malformed effective_budget simply yields no fallback; it
+		// must never affect the directly reported figures.
+		_ = json.Unmarshal(d.EffectiveBudget, &budget)
+	}
+	limitReset := validResetCadence(d.LimitReset, redactionSecrets)
+	if limitReset == "" {
+		limitReset = validResetCadence(budget.ResetInterval, redactionSecrets)
+	}
+	resetsAt := validResetTimestamp(d.ResetsAt, redactionSecrets)
+	if resetsAt == "" {
+		resetsAt = validResetTimestamp(budget.ResetsAt, redactionSecrets)
+	}
 	return &OpenRouterKeyLimits{
 		Limit:          sanitizeNonNegFloat(d.Limit),
 		LimitRemaining: sanitizeFiniteFloat(d.LimitRemaining),
+		LimitReset:     limitReset,
+		ResetsAt:       resetsAt,
 		Usage:          sanitizeNonNegFloat(d.Usage),
 		UsageDaily:     sanitizeNonNegFloat(d.UsageDaily),
 		UsageWeekly:    sanitizeNonNegFloat(d.UsageWeekly),
 		UsageMonthly:   sanitizeNonNegFloat(d.UsageMonthly),
 		IsFreeTier:     d.IsFreeTier,
 	}, true
+}
+
+// resetMetadataString extracts one reset string field. Non-string,
+// null, absent, blank, and secret-bearing values are all invalid.
+func resetMetadataString(raw json.RawMessage, redactionSecrets []string) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", false
+	}
+	for _, secret := range redactionSecrets {
+		secret = strings.TrimSpace(secret)
+		if secret != "" && strings.Contains(value, secret) {
+			return "", false
+		}
+	}
+	return value, true
+}
+
+func validResetCadence(raw json.RawMessage, redactionSecrets []string) string {
+	value, ok := resetMetadataString(raw, redactionSecrets)
+	if !ok {
+		return ""
+	}
+	return value
+}
+
+func validResetTimestamp(raw json.RawMessage, redactionSecrets []string) string {
+	value, ok := resetMetadataString(raw, redactionSecrets)
+	if !ok {
+		return ""
+	}
+	if _, err := time.Parse(time.RFC3339Nano, value); err != nil {
+		return ""
+	}
+	return value
 }
 
 func parseOpenRouterCredits(raw []byte) (*OpenRouterCredits, bool) {
