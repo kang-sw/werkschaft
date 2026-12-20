@@ -17,7 +17,7 @@ const response = (status, text) => ({ ok: status === 200, status,
 
 async function fixture(t, options = {}) {
   const lib = await import(moduleUrl("companion-state-machine"));
-  const hosts = [], requests = [], reports = [], channels = [], flags = [], applied = [], classic = [], spawns = [];
+  const hosts = [], requests = [], reports = [], channels = [], flags = [], applied = [], classic = [], spawns = [], memoryRequests = [];
   let channelHandler, switchCallback, markCallback;
   let now = 0, nextTimerId = 1;
   const fakeTimers = new Map();
@@ -30,10 +30,15 @@ async function fixture(t, options = {}) {
     clearTimeout(id) { fakeTimers.delete(id); },
   } : {};
   const storage = new Map(options.builtin ? [["ws.companion.stateMachine.builtin.pack", "1"]] : []);
-  const { C, context } = loadCompanion({ ...timerGlobals, fetch: async url => {
+  const { C, context } = loadCompanion({ ...timerGlobals, fetch: async (url, init) => {
     // The memory bootstrap shares this fetch; answer it empty (404) outside
     // the script-request accounting below (it is not a script fetch).
-    if (String(url).includes("/state-machine/memory")) return response(404, "");
+    if (String(url).includes("/state-machine/memory")) {
+      const call = { url: String(url), init };
+      memoryRequests.push(call);
+      if (options.memoryHandler) return options.memoryHandler(call.url, init, memoryRequests.length);
+      return response(404, "");
+    }
     requests.push(url);
     if (url.includes("/default-pack/")) {
       const status = typeof options.defaultHTTP === "function" ? options.defaultHTTP(requests.filter(u => u.includes("/default-pack/")).length) : (options.defaultHTTP || 200);
@@ -60,11 +65,11 @@ async function fixture(t, options = {}) {
     context.document = { addEventListener() {}, visibilityState: "visible", hasFocus: () => true };
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-frontend-capture.js"), "utf8"), context);
   }
-  function sandbox() {
+  function sandbox(hostOptions = {}) {
     let diagnostic, mixer, swap, spec, disposed = false, tickStopped = false;
     const events = [];
     const api = {
-      events, loads: [], contexts: [],
+      events, loads: [], contexts: [], commitMemory: hostOptions.commitMemory,
       onDiagnostic(fn) { diagnostic = fn; return () => {}; },
       onMixerState(fn) { mixer = fn; return () => {}; },
       onSwapLaptop(fn) { swap = fn; return () => {}; },
@@ -141,7 +146,7 @@ async function fixture(t, options = {}) {
   }
   attach();
   await settled();
-  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context,
+  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context, memoryRequests,
     attach, settled, advance, timerCount: () => fakeTimers.size, get resets() { return resets; },
     get retryMixerCalls() { return retryMixerCalls; },
     script: etag => channelHandler({ data: { type: "script", packId: pack.id, etag } }),
@@ -635,4 +640,191 @@ test("engine preference swaps pack and default-conductor authority", async t => 
   assert.equal(builtin.disposed, true);
   assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
   assert.ok(f.resets >= before + 2);
+});
+
+// --- Ephemeral memory binding (primary pack conductor only) ---
+const tickCtx = host => host.contexts.at(-1)();
+const memCalls = (f, method) => f.memoryRequests.filter(r => (r.init?.method ?? "GET") === method);
+const memResponse = (status, body, expiresAtMs) => ({ ok: status >= 200 && status < 300, status,
+  headers: { get: key => key === "X-Companion-Memory-Expires-At-Ms" ? String(expiresAtMs) : null },
+  text: async () => body });
+const commitFor = (value, savedAtMs, ttlMs = 60000) => ({ write: { schema: 1, value, ttlMs },
+  snapshot: { schema: 1, value, savedAtMs }, expiresAtMs: savedAtMs + ttlMs });
+const okMemory = () => memResponse(200, "", 0);
+
+test("primary conductor bootstraps before load; init and ticker ctx read memory synchronously and commits mirror", async t => {
+  let resolveGet;
+  const getGate = new Promise(resolve => { resolveGet = resolve; });
+  const f = await fixture(t, { memoryHandler: (_url, init) => init?.method === "POST" ? okMemory() : getGate });
+  const primary = f.hosts[0];
+  assert.equal(primary.loads.length, 0, "host.load is withheld until the bounded bootstrap settles");
+  const saved = Date.now() - 1000;
+  const snapshot = { schema: 1, value: { n: 41 }, savedAtMs: saved };
+  resolveGet(memResponse(200, JSON.stringify(snapshot), saved + 600000));
+  await f.settled(); await f.settled();
+  assert.deepEqual(primary.loads[0].ctx.memory, snapshot, "init ctx carries the seeded snapshot");
+  assert.deepEqual(tickCtx(primary).memory, snapshot, "ticker ctx reads the same snapshot synchronously");
+  assert.equal("setMemory" in tickCtx(primary), false, "page ctx never carries the Worker-side helper");
+  assert.equal(typeof primary.commitMemory, "function", "primary host is created with the memory sink");
+  const saved2 = Date.now();
+  const next = commitFor({ n: 42 }, saved2);
+  primary.commitMemory(next);
+  assert.deepEqual(tickCtx(primary).memory, next.snapshot, "next tick reads the commit synchronously, before the mirror completes");
+  await f.settled();
+  const posts = memCalls(f, "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/api/companion/packs/pack/state-machine/memory");
+  assert.equal(posts[0].init.credentials, "same-origin");
+  assert.equal(posts[0].init.headers["X-Companion-Memory-Saved-At-Ms"], String(saved2));
+  assert.equal(posts[0].init.headers["X-Companion-Memory-Expires-At-Ms"], String(saved2 + 60000));
+  assert.deepEqual(JSON.parse(posts[0].init.body), next.write);
+  primary.commitMemory(null);
+  assert.equal("memory" in tickCtx(primary), false, "clear applies synchronously to the next tick read");
+});
+
+test("initial default pathways (missing script and builtin preference) never bootstrap, read or write memory", async t => {
+  for (const opts of [{ missing: true }, { builtin: true }]) {
+    const saved = Date.now() - 1000;
+    const trap = memResponse(200, JSON.stringify({ schema: 1, value: { n: 1 }, savedAtMs: saved }), saved + 600000);
+    const f = await fixture(t, { ...opts, memoryHandler: () => trap });
+    const host = f.hosts.find(h => !h.disposed);
+    assert.equal(host.loads.at(-1).scriptText, DEFAULT);
+    assert.equal(f.memoryRequests.length, 0, "default path does not bootstrap");
+    assert.equal("memory" in host.loads.at(-1).ctx, false, "default init ctx is memory-free");
+    assert.equal("memory" in tickCtx(host), false, "default ticker ctx is memory-free");
+    host.commitMemory(commitFor({ n: 2 }, Date.now()));
+    await f.settled();
+    assert.equal(f.memoryRequests.length, 0, "default-mode sink drops writes: no POST or DELETE");
+    assert.equal("memory" in tickCtx(host), false);
+  }
+});
+
+test("separate reversible fallback host cannot read or write memory while the primary stays bound", async t => {
+  const f = await fixture(t, { memoryHandler: (_url, init) => init?.method === "POST" ? okMemory() : response(404, "") });
+  const primary = f.hosts[0];
+  const a = commitFor({ n: 1 }, Date.now());
+  primary.commitMemory(a);
+  await f.settled();
+  assert.deepEqual(tickCtx(primary).memory, a.snapshot);
+  primary.emit({ fallback: true });
+  await f.settled(); await f.settled();
+  const fallback = f.hosts.at(-1);
+  assert.notEqual(fallback, primary);
+  assert.equal(fallback.loads.at(-1).scriptText, DEFAULT);
+  assert.equal(fallback.commitMemory, undefined, "fallback sandbox is created without a memory sink");
+  assert.equal("memory" in fallback.loads.at(-1).ctx, false, "default script init ctx cannot read the slot");
+  assert.equal("memory" in tickCtx(fallback), false, "default script ticker ctx cannot read the slot");
+  assert.equal(memCalls(f, "GET").length, 1, "fallback does not bootstrap");
+  assert.deepEqual(tickCtx(primary).memory, a.snapshot, "primary remains bound during the reversible fallback");
+  // Jump the page clock past the 750ms mirror interval for this synchronous
+  // commit only, so its mirror starts immediately instead of trailing.
+  const realNow = Date.now;
+  const bSaved = realNow() + 800;
+  const b = commitFor({ n: 2 }, bSaved);
+  Date.now = () => bSaved;
+  try { primary.commitMemory(b); } finally { Date.now = realNow; }
+  assert.deepEqual(tickCtx(primary).memory, b.snapshot);
+  await f.settled();
+  assert.equal(memCalls(f, "POST").length, 2, "primary writes still mirror under fallback");
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(fallback.disposed, true);
+  assert.deepEqual(tickCtx(primary).memory, b.snapshot, "primary keeps the slot after reclaiming the stage");
+});
+
+test("pack replaced by the default conductor cannot read the seeded slot or write; the obsolete primary sink is inert", async t => {
+  const saved = Date.now() - 1000;
+  const trap = memResponse(200, JSON.stringify({ schema: 1, value: { n: 1 }, savedAtMs: saved }), saved + 600000);
+  const f = await fixture(t, {
+    packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false },
+    memoryHandler: (_url, init) => init?.method === "POST" ? okMemory() : trap,
+  });
+  const obsolete = f.hosts[0];
+  const replacement = f.hosts.at(-1);
+  assert.notEqual(replacement, obsolete);
+  assert.equal(obsolete.disposed, true);
+  assert.equal(replacement.loads.at(-1).scriptText, DEFAULT);
+  assert.equal(memCalls(f, "GET").length, 1, "the primary branch bootstrapped before the pack load failed");
+  assert.equal("memory" in replacement.loads.at(-1).ctx, false, "seeded slot is invisible to the replacement default init ctx");
+  assert.equal("memory" in tickCtx(replacement), false, "and to its ticker ctx");
+  replacement.commitMemory(commitFor({ n: 2 }, Date.now()));
+  obsolete.commitMemory(commitFor({ n: 3 }, Date.now()));
+  await f.settled();
+  assert.equal(memCalls(f, "POST").length, 0, "neither default-mode nor obsolete-primary writes reach the daemon");
+  assert.equal(memCalls(f, "DELETE").length, 0);
+});
+
+test("stage detach suspends trailing mirror timers; old ticker getters and disposed primary commits are inert", async t => {
+  const f = await fixture(t, { memoryHandler: (_url, init) => init?.method === "POST" ? okMemory() : response(404, "") });
+  const primary = f.hosts[0];
+  primary.commitMemory(commitFor({ n: 1 }, Date.now()));
+  await f.settled();
+  assert.equal(memCalls(f, "POST").length, 1);
+  // Live-memory timers resolve through the realm-global setTimeout; patch it
+  // only for the synchronous commit+detach window to observe the trailing timer.
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const pendingTimers = new Map();
+  let nextTimer = 0;
+  globalThis.setTimeout = (fn, ms, ...args) => { const h = ++nextTimer; pendingTimers.set(h, { fn, ms, args }); return h; };
+  globalThis.clearTimeout = h => { pendingTimers.delete(h); };
+  try {
+    primary.commitMemory(commitFor({ n: 2 }, Date.now()));
+    assert.equal(pendingTimers.size, 1, "second write arms exactly the trailing mirror timer");
+    assert.ok([...pendingTimers.values()][0].ms > 0 && [...pendingTimers.values()][0].ms <= 750);
+    assert.equal(memCalls(f, "POST").length, 1, "trailing write has not started yet");
+    f.C.stateMachine.detach();
+    assert.equal(pendingTimers.size, 0, "detach clears the trailing mirror timer (setHidden in stop)");
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+  await f.settled();
+  assert.equal(memCalls(f, "POST").length, 1, "no trailing POST after detach");
+  assert.doesNotThrow(() => tickCtx(primary));
+  assert.equal("memory" in tickCtx(primary), false, "old ticker getter reads no memory after detach");
+  const before = f.memoryRequests.length;
+  primary.commitMemory(commitFor({ n: 3 }, Date.now()));
+  await f.settled();
+  assert.equal(f.memoryRequests.length, before, "disposed primary commits are inert");
+});
+
+test("older-daemon 404 and 503 boot empty and unchanged; host RAM still serves commits while mirror errors are swallowed", async t => {
+  for (const status of [404, 503]) {
+    const f = await fixture(t, { memoryHandler: () => response(status, "") });
+    const primary = f.hosts[0];
+    assert.equal(f.C.stateMachine.status().status, "active", `status ${status}: pack without memory access runs unchanged`);
+    assert.equal("memory" in primary.loads[0].ctx, false);
+    assert.equal("memory" in tickCtx(primary), false);
+    const commit = commitFor({ n: 1 }, Date.now());
+    primary.commitMemory(commit);
+    await f.settled();
+    assert.equal(memCalls(f, "POST").length, 1, `status ${status}: mirror attempted`);
+    assert.deepEqual(tickCtx(primary).memory, commit.snapshot, `status ${status}: RAM remains authoritative`);
+  }
+});
+
+test("reattaching the pack serves the page-RAM slot again synchronously after a fresh bootstrap", async t => {
+  let daemonExpires = 0;
+  let daemonSnapshot = null;
+  const f = await fixture(t, { memoryHandler: (url, init) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(init.body);
+      daemonSnapshot = { schema: 1, value: body.value, savedAtMs: Number(init.headers["X-Companion-Memory-Saved-At-Ms"]) };
+      daemonExpires = Number(init.headers["X-Companion-Memory-Expires-At-Ms"]);
+      return okMemory();
+    }
+    return daemonSnapshot ? memResponse(200, JSON.stringify(daemonSnapshot), daemonExpires) : response(404, "");
+  } });
+  const first = f.hosts[0];
+  const commit = commitFor({ n: 7 }, Date.now());
+  first.commitMemory(commit);
+  await f.settled();
+  assert.equal(memCalls(f, "POST").length, 1);
+  f.attach({ ...f.pack });
+  await f.settled(); await f.settled();
+  const reloaded = f.hosts.at(-1);
+  assert.notEqual(reloaded, first);
+  assert.equal(first.disposed, true);
+  assert.equal(memCalls(f, "GET").length, 2, "reattachment bootstraps again");
+  assert.deepEqual(reloaded.loads.at(-1).ctx.memory, commit.snapshot, "reloaded primary init ctx reads the slot synchronously");
+  assert.deepEqual(tickCtx(reloaded).memory, commit.snapshot);
 });
