@@ -289,10 +289,15 @@ func (c *conv) rotateBoardSidecar(rec Record, target *harnessTarget) error {
 
 // RetireBoardSidecar only cleans up a superseded child. The lead's durable
 // binding, already transferred by CAS, is the sole authority change.
+// Never close the child the lead currently binds (a stale retire racing
+// a bind-back); absent a resident lead there is nothing to consult.
 func (r *Runner) RetireBoardSidecar(board, child string) {
 	id := wsmailbox.ReplyID(child)
 	rec, ok := r.memoryRecordOf(id)
 	if !ok || rec.ClosedAt != "" || !rec.BoardSidecarFor(board, child) {
+		return
+	}
+	if lead := r.resident(wsmailbox.ReplyID(board)); lead != nil && lead.record().BoardSidecarKey == child {
 		return
 	}
 	if _, err := r.CloseConversation(id); err != nil && !errors.Is(err, errClosed) {

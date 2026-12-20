@@ -449,7 +449,18 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		if admit := spawn.inlinePlaybook.Admit; admit != nil {
-			if err := admit(key); err != nil {
+			var leadConv *conv
+			if spawn.owned.isPersistent() && spawn.Playbook == "whiteboard-executor" && spawn.Parent != nil {
+				leadConv = r.resident(spawn.Parent.ReplyID)
+				if leadConv != nil {
+					leadConv.boardBindInline.Add(1)
+				}
+			}
+			err := admit(key)
+			if leadConv != nil {
+				leadConv.boardBindInline.Add(-1)
+			}
+			if err != nil {
 				return State{}, fmt.Errorf("admit playbook child: %w", err)
 			}
 		}

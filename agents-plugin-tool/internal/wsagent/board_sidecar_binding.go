@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -25,16 +24,6 @@ func (base BoardSidecarPromptBase) BoundTo(childKey string) string {
 	fmt.Fprintf(h, "board-sidecar-binding-v1:%d:%s%d:%s", len(base), base, len(childKey), childKey)
 	return hex.EncodeToString(h.Sum(nil))
 }
-
-// boardSidecarBindWait bounds an inline-admission binding on the lead loop.
-// The bound wait replaces a queued c.do request: the loop only receives on
-// boardAdmission between steps, so a step that needs the parent permission
-// writer (close, a permission change) can never deadlock against the
-// admission read lock the spawning goroutine holds while Admit runs. On
-// expiry the bind fails as busy, the spawn unwinds and releases that read
-// lock, and the loop step proceeds; a loop merely busy with ordinary work
-// reaches its select far sooner.
-const boardSidecarBindWait = 15 * time.Second
 
 // BindBoardSidecar transfers one live lead's binding after the daemon has
 // marked a fresh child. A failed first spawn can clear its own binding
@@ -74,26 +63,38 @@ func (r *Runner) BindBoardSidecarPrompt(boardKey, previousKey, childKey string, 
 		return err
 	}
 	granted := make(chan error, 1)
-	timer := time.NewTimer(boardSidecarBindWait)
-	defer timer.Stop()
-	select {
-	case c.boardAdmission <- func() { granted <- commit() }:
-	case <-c.done:
-		return errClosed
-	case <-timer.C:
-		return conflict("whiteboard executor binding is busy")
+	admit := func() { granted <- commit() }
+	// Inline admission runs under the parent admission read lock: a
+	// blocking send could wait behind a lead-loop step that needs the
+	// permission writer. Only an inline actual transfer (replacing a
+	// bound predecessor) goes nonblocking; once the loop accepts, its
+	// result is definitive. First-spawn, rollback clears and ordinary
+	// binds keep the blocking send.
+	if c.boardBindInline.Load() > 0 && childKey != "" && previousKey != "" && childKey != previousKey {
+		select {
+		case c.boardAdmission <- admit:
+		default:
+			return conflict("whiteboard executor binding is busy")
+		}
+		return <-granted
 	}
 	select {
-	case err := <-granted:
-		return err
+	case c.boardAdmission <- admit:
 	case <-c.done:
 		return errClosed
 	}
+	return <-granted
 }
 
 // Run on the lead loop to serialize with closure and rotation. Keep wmu
 // through publication so a concurrent record write cannot restore the old key.
 func (c *conv) commitBoardSidecar(boardKey, previousKey, childKey, digest string) error {
+	// Captured before wmu: the resident lookup is memory-only, and the
+	// guard itself is re-read under wmu below.
+	var childConv *conv
+	if childKey != "" && childKey != previousKey {
+		childConv = c.r.resident(wsmailbox.ReplyID(childKey))
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	next := c.record()
@@ -109,6 +110,11 @@ func (c *conv) commitBoardSidecar(boardKey, previousKey, childKey, digest string
 		// Unchanged child: never stamp a digest onto it. childKey == ""
 		// cannot reach here (validation rejects an empty previousKey).
 		return nil
+	}
+	if childConv != nil {
+		if g := childConv.boardReplace.Load(); g != nil && g.childKey == childKey {
+			return conflict("whiteboard executor binding changed")
+		}
 	}
 	next.BoardSidecarKey = childKey
 	next.BoardSidecarPromptDigest = digest

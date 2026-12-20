@@ -21,10 +21,8 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
-	if c.boardReplace.Load() != nil {
-		// A replacement reservation holds the predecessor idle: leave
-		// the mail in the mailbox. Release re-signals, and the claim
-		// runs then if the predecessor stayed bound.
+	if g := c.boardReplace.Load(); g != nil {
+		g.mailSuppressed.Store(true)
 		return
 	}
 	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
@@ -293,10 +291,8 @@ func (c *conv) inboxChanged() {
 		c.signalInbox()
 		return
 	}
-	if c.boardReplace.Load() != nil {
-		// A replacement reservation is in flight: the entry stays in
-		// the inbox and release re-signals, so nothing is lost and the
-		// loop does not spin re-signaling like a board route.
+	if g := c.boardReplace.Load(); g != nil {
+		g.inboxSuppressed.Store(true)
 		return
 	}
 	c.refreshHeld()
@@ -431,9 +427,8 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
-	if c.boardReplace.Load() != nil {
-		// A replacement reservation holds the predecessor idle: no
-		// turn starts until release (or retirement closes it).
+	if g := c.boardReplace.Load(); g != nil {
+		g.inboxSuppressed.Store(true)
 		return
 	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
@@ -528,7 +523,11 @@ func (c *conv) kickInput() {
 		return
 	}
 	c.retrySteerClaims()
-	if c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || !c.syncPiCompactionPolicy() {
+	if g := c.boardReplace.Load(); g != nil {
+		g.inboxSuppressed.Store(true)
+		return
+	}
+	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
 		return
 	}
 	// compactIdle itself can fail to settle an abandoned continuation

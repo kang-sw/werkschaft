@@ -317,6 +317,9 @@ type conv struct {
 	// request that might itself need PageInput's write lock.
 	boardAdmission chan func()
 	boardRoute     atomic.Pointer[boardRoute]
+	// boardBindInline > 0 while this lead's inline playbook Admit runs
+	// on a spawning goroutine (see BindBoardSidecarPrompt).
+	boardBindInline atomic.Int64
 	// boardReplace guards an idle board sidecar predecessor against new
 	// work while its replacement spawns (board_sidecar_replacement.go).
 	// Unlike boardRoute it never blocks act, so retirement and close stay
@@ -1087,10 +1090,7 @@ func (c *conv) loop() {
 		}
 		var replaceDone <-chan struct{}
 		if g := c.boardReplace.Load(); g != nil {
-			// A replacement reservation holds the predecessor idle until
-			// its binding CAS and retirement: inbox, mail and harness
-			// signals stay queued in their channels, and idle timers do
-			// not fire. Requests, heartbeat and quit stay live.
+			// Guarded predecessor: keep signals queued until done.
 			replaceDone = g.done
 			inboxC, mailC, events = nil, nil, nil
 			idleC, idleNudgeC = nil, nil
