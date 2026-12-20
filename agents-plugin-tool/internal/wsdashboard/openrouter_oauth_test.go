@@ -81,6 +81,7 @@ func oauthSnapshot(asOf int64, credits, usage, remaining float64) wscred.OpenRou
 // probe launch it scheduled has already been spawned.
 func oauthWaitDiscovery(t *testing.T, f *openRouterTestFixture) {
 	t.Helper()
+	wantEpoch := piSlotProviders.currentEpoch()
 	wstestutil.Wait(t, "openrouter discovery pass completed", func() (bool, string) {
 		f.s.mu.Lock()
 		defer f.s.mu.Unlock()
@@ -93,6 +94,9 @@ func oauthWaitDiscovery(t *testing.T, f *openRouterTestFixture) {
 		}
 		if k.lastDiscovery.IsZero() {
 			return false, "discovery has not run"
+		}
+		if k.discoveryEpoch < wantEpoch {
+			return false, fmt.Sprintf("discovery epoch=%d want>=%d", k.discoveryEpoch, wantEpoch)
 		}
 		return true, ""
 	})
