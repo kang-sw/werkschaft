@@ -97,6 +97,7 @@ type daemonCutoverServeResult struct {
 	PID     int                 `json:"pid"`
 	Version string              `json:"version"`
 	Error   string              `json:"error"`
+	Reason  string              `json:"reason"`
 }
 
 func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
@@ -115,6 +116,7 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	staleEndpoint := writeStaleCutoverEndpoint(t, dir)
 	image := daemonServeTestImage(t, bin, dir)
 	hash, err := wsexecidentity.Hash(image)
 	if err != nil {
@@ -147,6 +149,9 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if result.Outcome != wsdashboard.OutcomeUnavailable {
 		t.Fatalf("in-process failure outcome = %+v, want unavailable", result)
 	}
+	if result.Reason != "cutover_records_unresolved" || result.Port != 0 || result.PID != 0 || result.Version != "0.56.0-dev" {
+		t.Fatalf("in-process failure identity = %+v, want zero port/PID, candidate version, records reason (never stale endpoint identity)", result)
+	}
 	for _, want := range []string{
 		"holder cutover recheck under dashboard.lock failed before minor floor advancement",
 		"minor floor and original data are unchanged",
@@ -169,11 +174,26 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !os.IsNotExist(statErr) {
 		t.Fatalf("in-process failure created metadata store: %v", statErr)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "endpoint.json")); !os.IsNotExist(statErr) {
-		t.Fatalf("in-process failure published endpoint: %v", statErr)
+	if got, readErr := os.ReadFile(filepath.Join(dir, "endpoint.json")); readErr != nil || string(got) != string(staleEndpoint) {
+		t.Fatalf("serving refusal replaced the pre-seeded stale endpoint: %q (%v)", got, readErr)
 	}
 	var exitErr *exec.ExitError
 	if err := child.waitExit(t); !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		t.Fatalf("in-process failure exit = %v, want exit status 1", err)
+	}
+	// The serving successor's own diagnostics land in the redirected
+	// stderr log, never as a second JSON line on the outcome pipe.
+	stderrLog, readErr := os.ReadFile(filepath.Join(dir, "dashboard.stderr.log"))
+	if readErr != nil {
+		t.Fatalf("serving stderr log unreadable: %v", readErr)
+	}
+	for _, want := range []string{
+		"ws-mcp dashboard:",
+		"holder cutover recheck under dashboard.lock failed before minor floor advancement",
+		"legacy holder descriptor remains",
+	} {
+		if !strings.Contains(string(stderrLog), want) {
+			t.Fatalf("serving stderr log = %q, want %q", stderrLog, want)
+		}
 	}
 }

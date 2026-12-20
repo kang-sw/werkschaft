@@ -534,6 +534,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	startWait := fs.Duration("start-wait", 0, "startup wait after predecessor handoff; drain has a separate budget; 0 means the default")
 	replace := fs.Bool("replace", false, "explicitly replace an equal-core daemon once, even with identical content; never downgrade a newer core")
 	belowFloor := fs.Bool("below-floor", false, "admit starting a daemon below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
 	desktop := fs.Bool("desktop-start", false, "prestart before drain, with an observed predecessor identity or null read from stdin")
 	_ = fs.Parse(args)
@@ -612,6 +613,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		ContentHash:         wsdashboard.StartupExecutableHash(exe),
 		Replace:             *replace,
 		BelowFloor:          *belowFloor,
+		CutoverStopHolders:  *cutoverStopHolders,
 		SpawnBeforeShutdown: true,
 		JoinStarterLock:     strict && !inherited,
 		PrepareSuccessor:    prepare,
@@ -644,8 +646,23 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	reason := ""
 	if err != nil {
 		result["error"] = err.Error()
+		reason = wsdashboard.CutoverReason(err)
+		if reason != "" {
+			// A classified cutover refusal must never report a stale
+			// predecessor identity read from the endpoint file: zero
+			// port/PID and the candidate version. Only the classified
+			// cutover classes normalize identity (below, on both the
+			// serving and nonserving paths); every other failure keeps
+			// the baseline result/fatal behavior.
+			result["outcome"] = wsdashboard.OutcomeUnavailable
+			result["port"] = 0
+			result["pid"] = 0
+			result["version"] = version
+			result["reason"] = reason
+		}
 	}
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
@@ -654,10 +671,17 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		if err == nil && outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
 			os.Exit(<-serving.done)
 		}
+	} else if reason != "" {
+		// Classified cutover refusal: the starter needs the JSON reason
+		// to classify the refusal, so write it before exiting. All
+		// other failures keep the baseline stderr-only fatal below:
+		// the Windows breakaway-denied handshake depends on stderr
+		// arriving before any stdout JSON can make the caller close it.
+		printJSONOrFatal("daemon-start", result, nil)
+		fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
+	} else if err != nil {
+		fatal("daemon-start", err)
 	} else {
-		if err != nil {
-			fatal("daemon-start", err)
-		}
 		printJSONOrFatal("daemon-start", result, nil)
 	}
 	if err != nil || outcome == wsdashboard.OutcomeUnavailable {

@@ -63,6 +63,11 @@ type EnsureOptions struct {
 	// than dir's daemon-minor-floor and lowers the floor to that candidate's
 	// minor under the singleton lock. It never drains a healthy newer daemon.
 	BelowFloor bool
+	// CutoverStopHolders defers a first-crossing preliminary refusal to the
+	// successor and propagates --cutover-stop-holders to it, so the one
+	// lock-protected stop routine under dashboard.lock owns stopping. It is
+	// explicit CLI consent only (never environment-implied).
+	CutoverStopHolders bool
 	// SpawnBeforeShutdown waits for a gated successor's readiness before drain.
 	SpawnBeforeShutdown bool
 	// JoinStarterLock serializes starters whose caller does not hold launcher-start.lock.
@@ -132,12 +137,19 @@ func DaemonArgs(port int, lan bool, buildTime int64) []string {
 }
 
 func ensureDaemonArgs(port int, lan bool, buildTime int64, intent StartIntent, belowFloor bool) []string {
+	return ensureDaemonArgsWithCutoverStopHolders(port, lan, buildTime, intent, belowFloor, false)
+}
+
+func ensureDaemonArgsWithCutoverStopHolders(port int, lan bool, buildTime int64, intent StartIntent, belowFloor bool, cutoverStopHolders bool) []string {
 	args := DaemonArgs(port, lan, buildTime)
 	if intent != "" {
 		args = append(args, "--start-intent", string(intent))
 	}
 	if belowFloor {
 		args = append(args, "--below-floor")
+	}
+	if cutoverStopHolders {
+		args = append(args, "--cutover-stop-holders")
 	}
 	return args
 }
@@ -235,7 +247,7 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 				if err != nil {
 					return OutcomeUnavailable, err
 				}
-				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) {
+				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) && !opts.CutoverStopHolders {
 					if err := hooks.preflight(ctx, opts.Dir); err != nil {
 						guided := holderCutoverPreliminaryError(err)
 						fmt.Fprintf(logw, "dashboard: %v\n", guided)
@@ -284,7 +296,7 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 		// An explicit request applies only to the initial daemon, not a
 		// successor (including when the initial endpoint was absent).
 		opts.Replace = false
-		if err := opts.Spawn(ensureDaemonArgs(opts.Port, opts.LAN, opts.BuildTime, intent, opts.BelowFloor)); err != nil {
+		if err := opts.Spawn(ensureDaemonArgsWithCutoverStopHolders(opts.Port, opts.LAN, opts.BuildTime, intent, opts.BelowFloor, opts.CutoverStopHolders)); err != nil {
 			return OutcomeUnavailable, fmt.Errorf("dashboard: start daemon: %w", err)
 		}
 		if !waitForSuccessor(ctx, client, opts, previous.Token, false, logw, drainToken != "") {
@@ -297,7 +309,7 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 }
 
 func ensureWaitUnavailable(opts EnsureOptions, hooks holderCutoverStartHooks, logw io.Writer) (Outcome, error) {
-	if err := hooks.ensurePrecommitWaitGuidance(opts.Dir, opts.Version); err != nil {
+	if err := hooks.ensurePrecommitWaitGuidanceFor(opts.Dir, opts.Version, opts.CutoverStopHolders); err != nil {
 		fmt.Fprintf(logw, "dashboard: %v\n", err)
 		return OutcomeUnavailable, err
 	}
@@ -313,7 +325,7 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 		// Retain the dashboard origin and its webview-local drafts.
 		port = previous.Port
 	}
-	admit, err := opts.PrepareSuccessor(ensureDaemonArgs(port, opts.LAN, opts.BuildTime, intent, opts.BelowFloor))
+	admit, err := opts.PrepareSuccessor(ensureDaemonArgsWithCutoverStopHolders(port, opts.LAN, opts.BuildTime, intent, opts.BelowFloor, opts.CutoverStopHolders))
 	if err != nil {
 		return fmt.Errorf("dashboard: successor preflight: %w", err)
 	}

@@ -749,6 +749,51 @@ async function tell(type, title, message) {
   } catch {}
 }
 
+// ---- first-crossing cutover dialogs ---------------------------------------
+
+const CUTOVER_STOP_TITLE = 'Stop sessions and upgrade?';
+const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade runs a full quit of 0.55.x, ending its sessions and jobs, then attempts the 0.56.0 upgrade. Unresolved session records may still block the upgrade.\n\nCancel keeps sessions running: Werkschaft stays on 0.55.x, falls back to the last known good 0.55.x when available, or quits.';
+let cutoverDialog = null;
+
+function revealForDialog() {
+  const window = mainHandle();
+  if (!window) return null;
+  try {
+    window.show();
+    if (typeof window.isMinimized === 'function' && window.isMinimized()) window.restore();
+    window.focus();
+  } catch {}
+  return window;
+}
+
+function confirmCutoverStopHolders() {
+  const attempt = state.connecting || null;
+  if (attempt && cutoverDialog && cutoverDialog.attempt === attempt) return cutoverDialog.promise;
+  const promise = (async () => {
+    const parent = revealForDialog();
+    const options = { type: 'warning', title: CUTOVER_STOP_TITLE, message: CUTOVER_STOP_MESSAGE,
+      buttons: ['Cancel', 'Stop Sessions & Upgrade'], defaultId: 0, cancelId: 0, noLink: true };
+    try {
+      const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return !!answer && answer.response === 1;
+    } catch {
+      return false;
+    }
+  })();
+  if (attempt) cutoverDialog = { attempt, promise };
+  return promise;
+}
+
+async function cutoverNotice(type, title, message) {
+  const parent = revealForDialog();
+  try {
+    const options = { type: type === 'warning' ? 'warning' : 'info', title, message,
+      buttons: ['OK'], defaultId: 0, cancelId: 0, noLink: true };
+    if (parent) await dialog.showMessageBox(parent, options);
+    else await dialog.showMessageBox(options);
+  } catch {}
+}
+
 // ---- startup ---------------------------------------------------------------
 
 // package.json `werkschaft`: the build-time updater settings (Tauri baked
@@ -828,6 +873,9 @@ async function start() {
       homedir: os.homedir(), log, logPath: log.path,
       serviceFetch: (daemon, body) => daemon.runtimeFetch(body),
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
+      confirmCutoverStopHolders,
+      quitNow,
+      cutoverNotice,
     });
   }
   const closeModule = optional('close');

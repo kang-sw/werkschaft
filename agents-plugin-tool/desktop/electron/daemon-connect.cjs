@@ -21,13 +21,47 @@ const PYTHON_FOR_REPLACE = 'Python 3 is required to replace the daemon. Keeping 
 const NONE_AFTER_REPLACEMENT = 'No healthy daemon was found after replacement. Retry to reconnect.';
 const OLDER_ATTACHED = 'Another daemon is serving an older core than this app. Attaching to it.';
 const OLDER_WON = 'An older or unidentified daemon won the handoff. Retry to reconnect.';
+const CUTOVER_HOLDERS_ACTIVE = 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.';
+const CUTOVER_RECORDS_UNRESOLVED = 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.';
+const CUTOVER_OWNER_CORE = [0, 55];
 
 // Stable codes for callers (recovery page, dashboard bridge).
 const REFUSAL_CODES = new Map([
   [STAGING_FAILED, 'staging-failed'], [VERSION_UNKNOWN, 'version-unknown'], [NEWER_RUNNING, 'newer-running'],
   [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
   [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
+  [CUTOVER_HOLDERS_ACTIVE, 'cutover-holders-active'], [CUTOVER_RECORDS_UNRESOLVED, 'cutover-records-unresolved'],
 ]);
+
+// Go's optional `reason` on an unavailable starter result, mapped to Electron's
+// refusal code. Unknown reasons stay ignored for forward compatibility.
+const CUTOVER_REASONS = new Map([
+  ['cutover_holders_active', { refusal: CUTOVER_HOLDERS_ACTIVE, code: 'cutover-holders-active' }],
+  ['cutover_records_unresolved', { refusal: CUTOVER_RECORDS_UNRESOLVED, code: 'cutover-records-unresolved' }],
+]);
+const cutoverReason = value => CUTOVER_REASONS.get(value) || null;
+
+function isCutoverOwner(version) {
+  const core = versionCore(version);
+  return !!core && core[0] === CUTOVER_OWNER_CORE[0] && core[1] === CUTOVER_OWNER_CORE[1];
+}
+
+// The starter JSON line is the only launch-time proof of which process this
+// starter created: a positive pid/port and the version it started, under an
+// outcome of exactly 'started'. 'running' means Go found a winner someone
+// else started, and a starter that emitted no outcome line (legacy/exit-only
+// fakes) proves nothing. The settled daemon must be that same process and
+// version, or the evidence does not bind to it.
+function starterEvidenceMatches(launch, daemon) {
+  const evidence = launch && launch.starterEvidence;
+  if (!evidence || evidence.outcome !== 'started') return false;
+  if (!Number.isSafeInteger(evidence.pid) || evidence.pid <= 0) return false;
+  if (!Number.isSafeInteger(evidence.port) || evidence.port <= 0 || evidence.port > 65535) return false;
+  if (typeof evidence.version !== 'string' || !evidence.version) return false;
+  const endpoint = daemon && daemon.endpoint;
+  if (!endpoint || endpoint.pid !== evidence.pid || endpoint.port !== evidence.port) return false;
+  return evidence.version === daemon.version;
+}
 
 class ConnectionError extends Error {
   constructor(reason, { pythonRequired = false, diagnostics = null, code = 'connect-failed' } = {}) {
@@ -43,8 +77,17 @@ const sameDaemon = (a, b) => a === b || (!!a && !!b && (typeof a.equals === 'fun
 
 // Whether a candidate of `candidate` core replaces a daemon running `running`.
 // -> { replace: boolean } | { refuse: reason }
+// The version a candidate/package actually declares: its versionText, its
+// metadata version, or versionText of its core version array (the shapes
+// daemon-package.cjs produces), tolerating a plain version string.
 function candidateVersion(candidate) {
-  return candidate.versionText || candidate.metadata?.version || (Array.isArray(candidate) ? versionText(candidate) : versionText(candidate.version));
+  if (!candidate) return null;
+  if (typeof candidate === 'string') return candidate;
+  if (Array.isArray(candidate)) return versionText(candidate);
+  if (candidate.versionText) return candidate.versionText;
+  if (candidate.metadata?.version) return candidate.metadata.version;
+  if (Array.isArray(candidate.version)) return versionText(candidate.version);
+  return typeof candidate.version === 'string' ? candidate.version : null;
 }
 function replacement(candidate, running, intent) {
   const daemon = typeof running === 'string' ? { version: running } : running;
@@ -115,6 +158,9 @@ async function connectWith(lc, intent, options = {}) {
     const decision = replacement(selected, running, intent);
     if (decision.refuse) return refuse(running, decision.refuse, { candidate: selected });
     if (!decision.replace) return answer(running, { candidate: selected });
+    // Never hand a flagged holder-stop launch to a running predecessor; the
+    // cutover state machine revalidates absence before asking for it.
+    if (options.cutoverStopHolders) return refuse(running, CUTOVER_HOLDERS_ACTIVE, { candidate: selected });
     try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
     if (!(await lc.pythonAvailable())) return refuse(running, PYTHON_FOR_REPLACE, { candidate: selected });
   }
@@ -131,7 +177,8 @@ async function connectWith(lc, intent, options = {}) {
   if (!sameDaemon(current, running)) {
     await lc.discard(staged);
     if (current) {
-      if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
+      if (!options.replacementRetried && !options.cutoverRetry && replacement(selected, current, 'connect').replace) {
+        if (options.cutoverStopHolders) return refuse(current, CUTOVER_HOLDERS_ACTIVE, { candidate: selected, attempted: true });
         return retryConnection(lc, options, current, { candidate: selected, attempted: true });
       }
       return { ...attachWinner(current, running, selected), candidate: selected, attempted: true };
@@ -140,10 +187,27 @@ async function connectWith(lc, intent, options = {}) {
     throw Object.assign(new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' }), { candidate: selected, attempted: true });
   }
   const stage = await lc.stageRef(staged);
-  const launch = await lc.launch(staged, identity, intent === 'replace');
+  const cutoverStopHolders = !!options.cutoverStopHolders && !running;
+  const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders);
   const settled = await lc.settle();
-  if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
-      replacement(selected, settled, 'connect').replace) {
+  const cutover = cutoverReason(launch && launch.reason);
+  if (cutover) {
+    const launchedStage = stage ? stage.name : null;
+    const extra = { launched: launchedStage, attempted: true, candidate: selected, became: false, launch };
+    // Same-daemon refusal keeps the running daemon; absence is a typed error.
+    if (running && (!settled || sameDaemon(settled, running))) {
+      const daemon = settled && sameDaemon(settled, running) ? settled : running;
+      const result = refuse(daemon, cutover.refusal, extra);
+      await lc.collect(launchedStage, result.daemon);
+      return result;
+    }
+    await lc.collect(launchedStage, settled || null);
+    const error = new ConnectionError(cutover.refusal, { code: cutover.code });
+    Object.assign(error, { attempted: true, candidate: selected, launched: launchedStage, launch });
+    throw error;
+  }
+  if (settled && !sameDaemon(settled, running) && !options.replacementRetried && !options.cutoverRetry &&
+      replacement(selected, settled, 'connect').replace && !options.cutoverStopHolders) {
     await lc.collect(stage ? stage.name : null, settled);
     return retryConnection(lc, options, settled, {
       launched: stage ? stage.name : null, candidate: selected, attempted: true, became: false, launch,
@@ -220,8 +284,77 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
   throw Object.assign(new ConnectionError(reason, { diagnostics, code }), { attempted: !!extra.attempted, candidate: extra.candidate || null, launched });
 }
 
+// Explicit filtered, verified 0.55.x-only LKG reopen/launch for the first
+// cutover. Uses Floor.admits plus the 0.55.x core filter, revalidates the kept
+// stage with lc.reopen, and launches it with lc.launchKept; never reselects a
+// candidate and never starts a 0.56 candidate, so it cannot create a refusal loop.
+async function cutoverOwnerEntries(lc) {
+  const floor = await lc.floor();
+  const recorded = await lc.recorded();
+  return eligible(recorded, floor).filter(entry => isCutoverOwner(entry.version));
+}
+
+// -> { eligible, daemon, lkgEntry, lkgPackage, launch }
+// Only a daemon provably from the reopened 0.55.x package is returned: the
+// package's own declared version must match the recorded entry, the floor
+// must still admit it immediately before launch, and after launch the
+// starter's own 'started' evidence (pid/port/version) must match the settled
+// daemon AND lc.became must bind that daemon to this package's binary digest
+// (sameCore version alone would also match a different build, or a late
+// winner another client started from the same version). Anything else is
+// an uncertain owner and is never handed to a caller as one to stop: in
+// particular a same-version late winner that Go merely reported as
+// 'running' is rejected, so an affirmative caller aborts instead of
+// stopping a process this launch never created.
+async function reopenCutoverOwner(lc) {
+  const log = lc.log ? (msg) => lc.log(msg) : () => {};
+  const entries = await cutoverOwnerEntries(lc);
+  if (!entries.length) return { eligible: false, daemon: null, lkgEntry: null, lkgPackage: null, launch: null };
+  let launch = null;
+  for (const entry of entries) {
+    let pkg;
+    try { pkg = await lc.reopen(entry); } catch (error) {
+      log(`Last known good stage ${entry.stage} (v${entry.version}) failed revalidation: ${error.message}`);
+      continue;
+    }
+    const actual = candidateVersion(pkg);
+    if (!actual || !isCutoverOwner(actual) || !sameCore(versionCore(actual), versionCore(entry.version))) {
+      log(`Last known good stage ${entry.stage} (v${entry.version}) reopened as v${actual || '?'}; not launching it as the 0.55.x owner`);
+      continue;
+    }
+    let floorNow;
+    try { floorNow = await lc.floor(); } catch { floorNow = Floor.UNREADABLE; }
+    if (!floorNow || !Floor.admits(floorNow, entry.version)) {
+      log(`The upgrade floor no longer admits the last known good v${entry.version}; not launching it as the 0.55.x owner`);
+      continue;
+    }
+    log(`Starting last known good stage ${entry.stage} (v${entry.version})`);
+    launch = await lc.launchKept(pkg);
+    const daemon = await lc.settle();
+    if (!daemon) {
+      log(`Last known good v${entry.version} did not become healthy (exit code ${launch && launch.exitCode})`);
+      break;
+    }
+    if ((launch && launch.started === false) || !starterEvidenceMatches(launch, daemon) ||
+        !sameCore(versionCore(daemon.version), versionCore(entry.version))) {
+      log(`The daemon after launching last known good v${entry.version} is not proven to be that package's process; not treating it as the 0.55.x owner`);
+      break;
+    }
+    let became = false;
+    try { became = typeof lc.became === 'function' ? await lc.became(daemon, pkg) : false; } catch { became = false; }
+    if (!became) {
+      log(`The daemon after launching last known good v${entry.version} does not match that package's running digest; not treating it as the 0.55.x owner`);
+      break;
+    }
+    return { eligible: true, daemon, lkgEntry: entry, lkgPackage: pkg, launch };
+  }
+  return { eligible: true, daemon: null, lkgEntry: null, lkgPackage: null, launch };
+}
+
 module.exports = {
   PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
   NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
+  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
+  cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner, starterEvidenceMatches,
 };

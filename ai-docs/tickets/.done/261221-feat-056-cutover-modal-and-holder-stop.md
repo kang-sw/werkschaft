@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5a0dc16d837521a7
 sage-review-completeness-reviewed: 5a0dc16d837521a7
+completed: 2026-12-21
 ---
 
 # 0.56.0 First-Boot Prior-Minor Holder Cutover Confirmation Modal and Safe Stop Flow
@@ -181,3 +182,11 @@ Deliver the complete Go + Electron first-crossing cutover confirmation flow and 
      - No path: LKG fallback when eligible LKG exists, clean quit when no LKG exists, floor/holders untouched.
      - `applyPending` skips `_quarantineDir` on `cutover-holders-active`, keeps pending dir, and routes through the modal.
      - `main.cjs` dialog wiring reveals hidden/tray window before `showMessageBox` and deduplicates per connect attempt.
+
+### Result (3c5e0cb474) - 2026-12-21
+
+- Implemented structured active-holder and unresolved-record refusals on both starter paths, including detached classification, zeroed endpoint identity and opt-in CLI forwarding. Default first-crossing preflight remains read-only. Compatible restarts skip cutover.
+- The opt-in path holds `dashboard.lock`, rechecks death and record identity under the existing generation locks, stops only orphaned running children without retiring their holder, and requires an observed original-owner Ack for each exit before retirement. The starter never issues Ack. Missing proof preserves recoverable results and refuses the crossing. Full preflight still precedes floor advancement. Stateless discovery reuses guarded cleanup without constructing a spawn-capable manager.
+- Desktop confirms once, defaults to Cancel and keeps pending updates on refusal. It verifies the 0.55.x owner, checks full-stop and exit before retry, and bounds the flag fallback. A reopened owner must match a `started` result by PID, port and version, plus the saved executable digest. This protects a same-version daemon that wins a concurrent reconnect.
+- Offline focused `go test -race -count=1` passed 229 tests and subtests across `cmd/ws-mcp`, `internal/{wsdashboard,holderhub,wsholder,wsholdergo,execjob,wstestutil,frontendcontract}`, including both process guards, both wait ratchets and Windows static guards. One Windows-only CLI test skipped. The process audit found zero leaked direct children. Desktop `npm test` passed 841 tests using local lockfile-matched dependencies. Five native Windows tests and one opt-in Chromium test skipped. Package assets and `git diff --check` passed. Zero warnings. No live daemon or native Desktop cutover was exercised.
+- Full independent review covered `222321e1f6..3c5e0cb474`, including the repair to bind reopened-owner consent. All four large reviewers returned clean final receipts with no escalation. One minor test limitation remains in `holder_cutover_stop_test.go`. Immediate cancellation can precede the stop routine's orphan claim in the Hub-owned case, although the test separately exercises the protocol ownership check.

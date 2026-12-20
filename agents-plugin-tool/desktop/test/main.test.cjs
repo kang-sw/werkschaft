@@ -1030,3 +1030,71 @@ test('trace native wiring works with legacy dashboard and recovery document and 
   assert.equal(s.clipboardTexts.length, 1, 'exit discards the second recording');
   assert.equal(s.contents.listenerCount('before-input-event'), beforeExitListeners - 1);
 });
+
+for (const platform of ['darwin', 'win32']) {
+  test(`cutover dialog (${platform}): reveal+restore+focus before the modal, default Cancel, dedup per attempt`, async ctx => {
+    let s;
+    s = await startApp(ctx, { platform, dialogResponder: async () => { s.main.calls.push(['dialog']); return { response: 1 }; } });
+    const confirm = s.runtime.options.confirmCutoverStopHolders;
+    assert.equal(typeof confirm, 'function');
+    assert.equal(typeof s.runtime.options.quitNow, 'function');
+    assert.equal(typeof s.runtime.options.cutoverNotice, 'function');
+
+    s.main.calls.length = 0;
+    s.main.minimize();
+    const attempt = {};
+    s.hooks.state.connecting = attempt;
+    const first = confirm();
+    const second = confirm();
+    assert.strictEqual(first, second, 'one dialog per connect attempt');
+    assert.equal(await first, true, 'the Stop button (index 1) consents');
+    assert.deepEqual(s.main.calls.map(([name]) => name), ['minimize', 'show', 'restore', 'focus', 'dialog']);
+    assert.equal(s.dialogCalls.length, 1);
+    const [parent, dialogOptions] = s.dialogCalls[0];
+    assert.equal(parent, s.main);
+    assert.deepEqual([...dialogOptions.buttons], ['Cancel', 'Stop Sessions & Upgrade']);
+    assert.equal(dialogOptions.defaultId, 0, 'Cancel is the safe default');
+    assert.equal(dialogOptions.cancelId, 0);
+    assert.equal(dialogOptions.type, 'warning');
+    assert.match(dialogOptions.message, /Active 0\.55\.x sessions must stop before 0\.56\.0 can start/);
+    assert.match(dialogOptions.message, /Stop Sessions & Upgrade runs a full quit of 0\.55\.x, ending its sessions and jobs/);
+    assert.match(dialogOptions.message, /Unresolved session records may still block the upgrade/);
+    assert.match(dialogOptions.message, /Cancel keeps sessions running/);
+
+    // A new connect attempt prompts again; Cancel (and any non-Yes answer) declines.
+    s.hooks.state.connecting = {};
+    s.respondDialog(async () => ({ response: 0 }));
+    assert.equal(await confirm(), false);
+    s.respondDialog(async () => undefined);
+    s.hooks.state.connecting = {};
+    assert.equal(await confirm(), false, 'a missing answer declines');
+    s.respondDialog(async () => { throw new Error('dialog failed'); });
+    s.hooks.state.connecting = {};
+    assert.equal(await confirm(), false, 'a dialog error declines');
+    assert.equal(s.dialogCalls.length, 4);
+  });
+}
+
+test('cutoverNotice reveals the window and maps types; quitNow exits through the wired callback', async ctx => {
+  const s = await startApp(ctx, { platform: 'darwin' });
+  s.main.calls.length = 0;
+  await s.runtime.options.cutoverNotice('warning', 'Upgrade to 0.56.0 stopped', 'still active');
+  assert.deepEqual(s.main.calls.map(([name]) => name), ['show', 'focus']);
+  const [parent, options] = s.dialogCalls[0];
+  assert.equal(parent, s.main);
+  assert.deepEqual({ type: options.type, title: options.title, message: options.message, buttons: [...options.buttons],
+    defaultId: options.defaultId, cancelId: options.cancelId },
+  { type: 'warning', title: 'Upgrade to 0.56.0 stopped', message: 'still active', buttons: ['OK'], defaultId: 0, cancelId: 0 });
+  await s.runtime.options.cutoverNotice('info', 'Upgrade to 0.56.0 blocked', 'unresolved');
+  assert.equal(s.dialogCalls[1][1].type, 'info');
+  await s.runtime.options.cutoverNotice('anything-else', 't', 'm');
+  assert.equal(s.dialogCalls[2][1].type, 'info', 'non-warning types render as info');
+  s.respondDialog(async () => { throw new Error('dialog failed'); });
+  await s.runtime.options.cutoverNotice('warning', 't', 'm'); // never throws into the runtime flow
+
+  s.hooks.state.connecting = null;
+  assert.equal(await s.runtime.options.confirmCutoverStopHolders(), false, 'headless-shaped failure declines');
+  s.runtime.options.quitNow();
+  assert.deepEqual(s.allowQuitCalls, [1]);
+  assert.deepEqual(s.exits, [0]);
+});

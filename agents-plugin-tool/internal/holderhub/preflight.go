@@ -13,6 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// ErrCutoverHoldersActive reports identified active Go holder child states
+// (pending, running, cleanup_pending, reserved, or exited without ack) found
+// by the cutover preflight. It deliberately does not wrap empty or unknown
+// lifecycle states: those are identified only as unresolved, never modal.
+var ErrCutoverHoldersActive = errors.New("prior-minor holders still active")
+
 const (
 	holderPreflightRPCTimeout    = 30 * time.Second
 	maxHolderPreflightChildren   = 1 << 17
@@ -22,6 +28,20 @@ const (
 	holderPreflightRecordSuffix  = ".json"
 	holderPreflightLiveCacheRoot = "live"
 )
+
+type holderPreflightRoot struct {
+	name     string
+	cacheDir string
+}
+
+// holderPreflightRoots are the two cache roots scanned by cutover census and
+// the consented stop: the live <dir>/live root and the pre-cutover <dir> root.
+func holderPreflightRoots(abs string) []holderPreflightRoot {
+	return []holderPreflightRoot{
+		{holderPreflightLiveCacheRoot, filepath.Join(abs, holderPreflightLiveCacheRoot)},
+		{"legacy", abs},
+	}
+}
 
 // PreflightGoHolders verifies every Go holder namespace under the dashboard
 // state directory dir: the live <dir>/live root and the pre-cutover <dir> root,
@@ -41,14 +61,7 @@ func PreflightGoHolders(ctx context.Context, dir string) error {
 	if err != nil {
 		return fmt.Errorf("holderhub: resolve dashboard directory: %w", err)
 	}
-	roots := []struct {
-		name     string
-		cacheDir string
-	}{
-		{holderPreflightLiveCacheRoot, filepath.Join(abs, holderPreflightLiveCacheRoot)},
-		{"legacy", abs},
-	}
-	for _, root := range roots {
+	for _, root := range holderPreflightRoots(abs) {
 		for _, kind := range []string{"core", "pty", "shard"} {
 			if err := PreflightGoHolderNamespace(ctx, root.cacheDir, kind); err != nil {
 				return fmt.Errorf("holderhub: %s %s namespace: %w", root.name, kind, err)
@@ -198,19 +211,58 @@ func ValidateHolderClient(ctx context.Context, c *core.Client) error {
 		kind = "core"
 	}
 	if kind == "core" && tenantCapable(c) {
-		inv, _, err := correlatedCoreInventory(ctx, c)
+		children, err := collectHolderInventory(ctx, c)
 		if err != nil {
-			return fmt.Errorf("Core tenant inventory is incomplete: %w", err)
+			return err
 		}
-		if !validHolderServiceState(inv.State) {
-			return errors.New("Core holder inventory has an invalid service state")
-		}
-		return validateHolderChildren(inv.Children)
+		return validateHolderChildren(children)
 	}
-	return validateListedHolderInventory(ctx, c)
+	// Listed holders validate streaming, page by page, so a large inventory
+	// is never accumulated just to classify each child.
+	return walkListedHolderInventory(ctx, c, validateHolderChild)
 }
 
-func validateListedHolderInventory(ctx context.Context, c *core.Client) error {
+// collectHolderInventory returns the complete holder child inventory:
+// tenant-capable Core holders use the shared correlated Core/tenant
+// inventory, every other holder walks all List pages. It validates paging,
+// service-state consistency, and child cursor ordering, but not lifecycle
+// eligibility; callers classify each returned child themselves.
+func collectHolderInventory(ctx context.Context, c *core.Client) ([]core.Status, error) {
+	kind := c.Endpoint().Kind
+	if kind == "" {
+		kind = "core"
+	}
+	if kind == "core" && tenantCapable(c) {
+		inv, _, err := correlatedCoreInventory(ctx, c)
+		if err != nil {
+			return nil, fmt.Errorf("Core tenant inventory is incomplete: %w", err)
+		}
+		if !validHolderServiceState(inv.State) {
+			return nil, errors.New("Core holder inventory has an invalid service state")
+		}
+		return inv.Children, nil
+	}
+	return collectListedHolderInventory(ctx, c)
+}
+
+func collectListedHolderInventory(ctx context.Context, c *core.Client) ([]core.Status, error) {
+	var children []core.Status
+	err := walkListedHolderInventory(ctx, c, func(st core.Status) error {
+		children = append(children, st)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return children, nil
+}
+
+// walkListedHolderInventory walks every List page of a listed holder,
+// validating paging, service-state consistency, and child cursor ordering
+// exactly as collectListedHolderInventory does, and visits each child in
+// page order without retaining the inventory. A visit error (or any paging
+// error) stops the walk immediately.
+func walkListedHolderInventory(ctx context.Context, c *core.Client, visit func(core.Status) error) error {
 	state := ""
 	after := ""
 	last := ""
@@ -252,8 +304,10 @@ func validateListedHolderInventory(ctx context.Context, c *core.Client) error {
 			if count > maxHolderPreflightChildren {
 				return errors.New("holder inventory exceeds the preflight bound")
 			}
-			if err := validateHolderChild(st); err != nil {
-				return err
+			if visit != nil {
+				if err := visit(st); err != nil {
+					return err
+				}
 			}
 		}
 		if page.Next == "" {
@@ -282,13 +336,13 @@ func validateHolderChild(st core.Status) error {
 	switch st.State {
 	case "exited":
 		if !st.Acked {
-			return fmt.Errorf("holder child %s has an unacknowledged exit", st.ChildID)
+			return fmt.Errorf("%w: holder child %s has an unacknowledged exit", ErrCutoverHoldersActive, st.ChildID)
 		}
 		return nil
 	case "reserved":
-		return fmt.Errorf("holder child %s still holds a reservation", st.ChildID)
+		return fmt.Errorf("%w: holder child %s still holds a reservation", ErrCutoverHoldersActive, st.ChildID)
 	case "pending", "running", "cleanup_pending":
-		return fmt.Errorf("holder child %s is still %s", st.ChildID, st.State)
+		return fmt.Errorf("%w: holder child %s is still %s", ErrCutoverHoldersActive, st.ChildID, st.State)
 	case "":
 		return fmt.Errorf("holder child %s has no lifecycle state", st.ChildID)
 	default:

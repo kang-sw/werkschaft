@@ -79,6 +79,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	preflight := fs.Bool("desktop-preflight", false, "report pre-lock readiness and wait for the starter's admission")
 	startIntent := fs.String("start-intent", "", "why the starter invoked this daemon (absence, upgrade, or replace); empty defaults to absence")
 	belowFloor := fs.Bool("below-floor", false, "admit starting below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
 	_ = fs.Parse(args)
 	if err := wsdashboard.ValidateCommandVersion(version); err != nil {
 		return fail(err)
@@ -419,22 +420,23 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-		Dir:               dir,
-		Port:              *port,
-		LAN:               *lan,
-		Version:           version,
-		StartIntent:       intent,
-		BelowFloor:        *belowFloor,
-		BuildTime:         *buildTime,
-		ContentHash:       contentHash,
-		Executable:        exe,
-		ExecutableInfo:    exeInfo,
-		LockWait:          *lockWait,
-		Log:               logw,
-		LogUnderLock:      logw.begin,
-		OnStartupProgress: reportStage,
-		Proxy:             host,
-		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Dir:                dir,
+		Port:               *port,
+		LAN:                *lan,
+		Version:            version,
+		StartIntent:        intent,
+		BelowFloor:         *belowFloor,
+		CutoverStopHolders: *cutoverStopHolders,
+		BuildTime:          *buildTime,
+		ContentHash:        contentHash,
+		Executable:         exe,
+		ExecutableInfo:     exeInfo,
+		LockWait:           *lockWait,
+		Log:                logw,
+		LogUnderLock:       logw.begin,
+		OnStartupProgress:  reportStage,
+		Proxy:              host,
+		Pprof:              wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,

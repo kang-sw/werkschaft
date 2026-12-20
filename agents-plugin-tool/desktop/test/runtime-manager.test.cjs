@@ -858,3 +858,542 @@ test('connect forwards startup-progress events, clears on connected without wait
     null,
   ]);
 });
+
+// ---- first-crossing 0.56 cutover consent flow -------------------------------
+// The fake starter refuses a 0.56.0 candidate with a typed stdout reason (or
+// starts it), exactly as the Go starter contract promises; every other
+// package (0.55.x owner/LKG, bundled) starts normally through the World.
+
+const cutoverMeta = ctx => JSON.parse(fs.readFileSync(path.join(ctx.env.WS_MCP_RUNTIME_DIR, `${BINARY}.metadata.json`), 'utf8'));
+const refused56 = reason => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0,
+  version: '0.56.0', error: 'cutover refused', reason }) + '\n' });
+
+function script56(s, actions, options = {}) {
+  let index = 0;
+  s.cutoverStarts = [];
+  const evidenceLine = daemon => JSON.stringify({
+    outcome: 'started', pid: daemon.pid, port: daemon.port, version: daemon.version,
+  }) + '\n';
+  // A realistic starter finishes by naming the process it started; the
+  // World has already recorded that daemon as the singleton (endpoint and
+  // last-running digest), so the evidence, the settled daemon and the
+  // stage digest all describe the same process.
+  const startWithEvidence = (ctx, overrides = {}) => {
+    const result = s.world.startPackage(ctx, overrides);
+    return { ...result, stdout: evidenceLine(s.world.daemon) };
+  };
+  s.world.onStart = ctx => {
+    const meta = cutoverMeta(ctx);
+    s.cutoverStarts.push([meta.version, ctx.args.includes('--cutover-stop-holders')]);
+    if (meta.version !== '0.56.0') {
+      // The reopened 0.55.x owner. Sabotage variants keep every other
+      // signal truthful so exactly one proof link is broken per scenario.
+      if (options.reopened === 'late-winner') {
+        const winner = s.world.run({ version: meta.version, binarySha256: meta.binary_sha256 });
+        return { code: 0, stdout: JSON.stringify({
+          outcome: 'running', pid: winner.pid, port: winner.port, version: winner.version,
+        }) + '\n' };
+      }
+      if (options.reopened === 'swapped-endpoint') {
+        const result = s.world.startPackage(ctx);
+        const launched = s.world.daemon;
+        s.world.run({ version: meta.version, binarySha256: meta.binary_sha256 });
+        return { ...result, stdout: evidenceLine(launched) };
+      }
+      if (options.reopened === 'missing-evidence') return s.world.startPackage(ctx);
+      if (options.reopened === 'different-digest') return startWithEvidence(ctx, { binarySha256: 'b'.repeat(64) });
+      return startWithEvidence(ctx);
+    }
+    const action = actions[Math.min(index++, actions.length - 1)];
+    if (typeof action === 'function') return action(ctx);
+    return action === 'success' ? startWithEvidence(ctx) : refused56(action);
+  };
+}
+
+// Recorded at start time: a refused launch's stage directory is collected
+// afterwards, so its metadata file may no longer exist at assertion time.
+const starts56 = s => (s.cutoverStarts || [])
+  .filter(([version]) => version === '0.56.0')
+  .map(([, flagged]) => flagged);
+const startVersions = s => s.world.starts.map(start => cutoverMeta(start).version);
+const shutdownAll = s => s.world.requests.filter(request => request.path === '/shutdown/all').length;
+const floorFile = s => path.join(s.world.dashboard, 'daemon-minor-floor');
+
+function cutoverCallbacks(answer) {
+  const calls = { confirm: 0, quit: 0, notices: [] };
+  const options = {
+    quitNow: async () => { calls.quit++; },
+    cutoverNotice: async (type, title, message) => { calls.notices.push([type, title, message]); },
+  };
+  if (answer !== undefined) options.confirmCutoverStopHolders = async () => {
+    calls.confirm++;
+    return typeof answer === 'function' ? answer() : answer;
+  };
+  return { calls, options };
+}
+
+async function running055(t, managerOptions = {}) {
+  const s = setup(t, { manager: managerOptions });
+  s.stage('0.55.1');
+  assert.equal((await s.manager.connect()).version, '0.55.1');
+  return s;
+}
+
+async function offer56(s) {
+  const runtime = s.stage('0.56.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.0');
+  return runtime;
+}
+
+function assertPendingKept(s, runtime) {
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.0');
+  assert.equal(fs.existsSync(runtime.dir), true, 'staged 0.56.0 directory kept intact');
+  assert.equal(fs.existsSync(s.paths.quarantine), false, 'cutover refusals are never quarantined');
+}
+
+test('cutover Yes (alive): verified 0.55.x owner full-stop, one unflagged retry of the staged candidate', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.deepEqual(starts56(s), [false, false], 'initial refusal + exactly one unflagged retry, no flag');
+  assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0', '0.56.0'], 'retry uses the original staged candidate');
+  assert.equal(shutdownAll(s), 1);
+  assert.deepEqual(calls, { confirm: 1, quit: 0, notices: [] });
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  assert.equal(fs.existsSync(s.paths.quarantine), false);
+  assert.equal(fs.existsSync(floorFile(s)), false, 'the fake starter never commits the floor');
+});
+
+test('cutover No (alive): stays on the running 0.55.x, pending kept, nothing stopped', async t => {
+  const { calls, options } = cutoverCallbacks(false);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  const runtime = await offer56(s);
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /Active 0\.55\.x sessions or holders must stop/);
+  assert.equal(s.manager.pinned().version, '0.55.1');
+  assert.deepEqual(starts56(s), [false]);
+  assert.equal(shutdownAll(s), 0);
+  assert.deepEqual(calls, { confirm: 1, quit: 0, notices: [] });
+  assertPendingKept(s, runtime);
+});
+
+test('cutover headless: absent, null and throwing consent callbacks all mean No (alive)', async t => {
+  const variants = [
+    {}, // no callback injected at all
+    { confirmCutoverStopHolders: async () => null },
+    { confirmCutoverStopHolders: async () => { throw new Error('no dialog'); } },
+  ];
+  for (const extra of variants) {
+    const { calls, options } = cutoverCallbacks(undefined);
+    const s = await running055(t, { ...options, ...extra });
+    script56(s, ['cutover_holders_active', 'success']);
+    await offer56(s);
+    assert.equal((await s.manager.applyPending()).ok, false);
+    assert.equal(s.manager.pinned().version, '0.55.1');
+    assert.deepEqual(starts56(s), [false]);
+    assert.equal(shutdownAll(s), 0);
+    assert.equal(calls.quit, 0);
+    assert.equal(s.manager.pinned().version, '0.55.1');
+  }
+});
+
+test('cutover consent binds to the named daemon: an endpoint change during consent stops nothing', async t => {
+  for (const answer of [true, false]) {
+    let s;
+    const { calls, options } = cutoverCallbacks(() => { s.world.run({ version: '0.55.1' }); return answer; });
+    s = await running055(t, options);
+    const before = s.manager.pinned();
+    script56(s, ['cutover_holders_active', 'success']);
+    const runtime = await offer56(s);
+    const result = await s.manager.applyPending();
+    assert.equal(result.ok, false);
+    assert.equal(s.manager.pinned().version, '0.55.1');
+    assert.notEqual(s.manager.pinned().origin, before.origin, 'pinned to the replacement, not the stale refusal daemon');
+    assert.equal(shutdownAll(s), 0, 'consent never transfers to a replacement 0.55.x process');
+    assert.deepEqual(starts56(s), [false]);
+    assert.equal(calls.quit, 0);
+    if (answer) assert.match(calls.notices[0][2], /stopped or changed before the upgrade/);
+    else assert.deepEqual(calls.notices, []);
+    assertPendingKept(s, runtime);
+  }
+});
+
+test('cutover No with a late 0.56 winner during consent attaches it without a refusal', async t => {
+  let s;
+  const { calls, options } = cutoverCallbacks(() => { s.world.run({ version: '0.56.0' }); return false; });
+  s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.deepEqual(starts56(s), [false]);
+  assert.equal(shutdownAll(s), 0);
+  assert.equal(calls.quit, 0);
+});
+
+test('cutover: a late 0.56 winner before the modal attaches with no consent at all', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, [ctx => { s.world.run({ version: '0.56.0' }); return refused56('cutover_holders_active'); }]);
+  await offer56(s);
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.equal(calls.confirm, 0);
+  assert.deepEqual(calls.notices, []);
+  assert.deepEqual(starts56(s), [false]);
+});
+
+test('cutover: floor committed or unreadable before consent aborts without prompting or stopping', async t => {
+  for (const floorText of ['0.56\n', 'not-a-floor\n']) {
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, [ctx => { fs.writeFileSync(floorFile(s), floorText); return refused56('cutover_holders_active'); }]);
+    const runtime = await offer56(s);
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, floorText.trim());
+    assert.match(answer.error, /Nothing was stopped; retry the connection/);
+    assert.equal(calls.confirm, 0);
+    assert.equal(calls.notices.length, 1);
+    assert.equal(calls.notices[0][0], 'warning');
+    assert.equal(shutdownAll(s), 0);
+    assert.deepEqual(starts56(s), [false]);
+    assert.equal(s.manager.pinned().version, '0.55.1');
+    assertPendingKept(s, runtime);
+  }
+});
+
+test('cutover Yes: a floor change during consent aborts before any stop', async t => {
+  let s;
+  const { calls, options } = cutoverCallbacks(() => { fs.writeFileSync(floorFile(s), '0.56\n'); return true; });
+  s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  assert.equal((await s.manager.applyPending()).ok, false);
+  assert.match(calls.notices[0][2], /Nothing was stopped; retry the connection/);
+  assert.equal(shutdownAll(s), 0);
+  assert.deepEqual(starts56(s), [false]);
+});
+
+test('cutover records unresolved: informational notice, no modal, no stop, pending kept (alive and absence)', async t => {
+  for (const absent of [false, true]) {
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_records_unresolved', 'success']);
+    const runtime = await offer56(s);
+    if (absent) s.world.stop();
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, `absent=${absent}`);
+    assert.match(answer.error, /could not be resolved\. Finish or close the original 0\.55\.x owner/);
+    assert.deepEqual(calls.notices, [['info', 'Upgrade to 0.56.0 blocked', answer.error]]);
+    assert.equal(calls.confirm, 0);
+    assert.equal(shutdownAll(s), 0);
+    assert.deepEqual(starts56(s), [false]);
+    assertPendingKept(s, runtime);
+    if (!absent) assert.equal(s.manager.pinned().version, '0.55.1');
+  }
+});
+
+test('cutover Yes (absence): reopened LKG owner is stopped, then the staged candidate retries once', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.stop();
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0', '0.55.1', '0.56.0']);
+  assert.deepEqual(starts56(s), [false, false]);
+  assert.equal(shutdownAll(s), 1);
+  assert.deepEqual(calls, { confirm: 1, quit: 0, notices: [] });
+});
+
+test('cutover Yes (absence): a daemon appearing during consent is a no-handoff abort, LKG never launched', async t => {
+  let s;
+  const { calls, options } = cutoverCallbacks(() => { s.world.run({ version: '0.55.9' }); return true; });
+  s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.stop();
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /Another background started while preparing the upgrade/);
+  assert.equal(s.manager.pinned().version, '0.55.9');
+  assert.equal(shutdownAll(s), 0);
+  assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0'], 'no LKG relaunch, no retry');
+});
+
+test('cutover Yes (absence, no eligible LKG): the destructive flag fires exactly once', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = setup(t, { manager: options });
+  await s.manager.connect(); // bundled 0.50.1-dev: recorded LKG, but not a 0.55.x owner
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.stop();
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.deepEqual(starts56(s), [false, true]);
+  assert.equal(shutdownAll(s), 0);
+  assert.deepEqual(calls, { confirm: 1, quit: 0, notices: [] });
+});
+
+test('cutover Yes (absence): an LKG owner that cannot start aborts with no flag and no retry', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  s.cutoverStarts = [];
+  s.world.onStart = ctx => {
+    s.cutoverStarts.push([cutoverMeta(ctx).version, ctx.args.includes('--cutover-stop-holders')]);
+    return cutoverMeta(ctx).version === '0.56.0'
+      ? refused56('cutover_holders_active') : { code: 1, stderr: 'LKG cannot start' };
+  };
+  const runtime = await offer56(s);
+  s.world.stop();
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /could not be started, so the upgrade did not stop anything/);
+  assert.deepEqual(starts56(s), [false], 'flag fallback never runs from an uncertain owner');
+  assert.equal(shutdownAll(s), 0);
+  assert.equal(calls.notices.length, 1);
+  assert.equal(calls.notices[0][0], 'warning');
+  assertPendingKept(s, runtime);
+});
+
+test('cutover Yes (absence): an unproven reopened LKG owner aborts with no stop, flag or retry', async t => {
+  for (const reopened of ['late-winner', 'swapped-endpoint', 'missing-evidence', 'different-digest']) {
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success'], { reopened });
+    const runtime = await offer56(s);
+    s.world.stop();
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, reopened);
+    assert.match(answer.error, /could not be started, so the upgrade did not stop anything/, reopened);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['warning', 'Upgrade to 0.56.0 stopped']], reopened);
+    assert.equal(shutdownAll(s), 0, `${reopened}: the unproven owner is never stopped`);
+    assert.deepEqual(starts56(s), [false], `${reopened}: no unflagged retry, no flagged fallback`);
+    assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0', '0.55.1'], reopened);
+    assert.equal(calls.quit, 0, reopened);
+    assertPendingKept(s, runtime);
+  }
+});
+
+test('cutover No (absence): eligible LKG relaunches and stays; without one the app quits cleanly', async t => {
+  { // LKG present.
+    const { calls, options } = cutoverCallbacks(false);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    const runtime = await offer56(s);
+    s.world.stop();
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /upgrade was declined/);
+    assert.equal(s.manager.pinned().version, '0.55.1');
+    assert.equal(s.manager.pinned().source, 'lkg');
+    assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0', '0.55.1']);
+    assert.equal(calls.quit, 0);
+    assert.deepEqual(calls.notices, []);
+    assertPendingKept(s, runtime);
+  }
+  { // No eligible LKG: clean quit, 0.56 never started past the refusal.
+    const { calls, options } = cutoverCallbacks(null);
+    const s = setup(t, { manager: options });
+    await s.manager.connect();
+    script56(s, ['cutover_holders_active', 'success']);
+    const runtime = await offer56(s);
+    s.world.stop();
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /Active 0\.55\.x sessions or holders must stop/);
+    assert.equal(calls.quit, 1);
+    assert.deepEqual(starts56(s), [false]);
+    assertPendingKept(s, runtime);
+  }
+});
+
+test('cutover Yes: uncertain fullStop outcomes abort with a notice and never retry or flag', async t => {
+  const scenarios = [
+    ['unsupported', () => ({ status: 404, body: { error: 'not found' } }), /cannot stop its sessions/],
+    ['unauthorized', () => ({ status: 401, body: { error: 'unauthorized' } }), /refused this app's credential/],
+    ['incomplete', () => ({ status: 409, body: { remaining: ['session-1'] } }), /1 session or job could not be stopped/],
+    ['already-stopping', () => ({ status: 503, body: { error: 'shutting_down' } }), /already stopping/],
+    ['unknown', () => ({ status: 500, body: {} }), /could not confirm the full quit/],
+    ['error', () => { throw new Error('connection reset'); }, /could not confirm the full quit/],
+    ['stopped-not-exited', () => ({ status: 202, body: { shutting_down: true, remaining: [] }, stop: false }), /did not exit/],
+  ];
+  for (const [label, shutdown, pattern] of scenarios) {
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    await offer56(s);
+    s.world.shutdown = shutdown;
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, label);
+    assert.match(answer.error, pattern, label);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['warning', 'Upgrade to 0.56.0 stopped']], label);
+    assert.deepEqual(starts56(s), [false], `${label}: no unflagged retry, no flag fallback`);
+    assert.equal(shutdownAll(s), 1, label);
+    assert.equal(s.manager.pinned().version, '0.55.1', label);
+    assert.equal(calls.quit, 0, label);
+  }
+});
+
+test('cutover fullStop({daemon, lifecycle}): only the verified 0.55.x owner under a below-cutover floor is stopped', async t => {
+  const s = setup(t);
+  const fakeDaemon = version => ({ version, calls: 0,
+    async fullStop() { this.calls++; return { kind: 'stopped' }; },
+    async waitStopped() { return true; }, async successor() { return null; },
+    equals(other) { return other === this; } });
+  const lifecycle = (floor, discover) => ({ floor: async () => (typeof floor === 'function' ? floor() : floor), discover });
+  const owner = fakeDaemon('0.55.1');
+  const lc = (floor, daemon = owner) => lifecycle(floor, async () => daemon);
+
+  assert.equal((await s.manager.fullStop({ lifecycle: lc(lkg.Floor.ABSENT) })).kind, 'error', 'expected daemon is required');
+  assert.equal((await s.manager.fullStop({ daemon: owner })).kind, 'error', 'lifecycle is required');
+  assert.equal(owner.calls, 0);
+
+  for (const [label, useLc, kind, pattern] of [
+    ['floor at cutover', lc(lkg.Floor.at(0, 56)), 'changed', /upgrade state changed/],
+    ['floor unreadable', lc(lkg.Floor.UNREADABLE), 'changed', /upgrade state changed/],
+    ['no daemon', lifecycle(lkg.Floor.ABSENT, async () => null), 'not-connected', /not connected/],
+    ['discovery fails', lifecycle(lkg.Floor.ABSENT, async () => { throw new Error('changed'); }), 'changed', /upgrade state changed/],
+    ['different daemon', lc(lkg.Floor.ABSENT, fakeDaemon('0.55.1')), 'changed', /upgrade state changed/],
+  ]) {
+    const outcome = await s.manager.fullStop({ daemon: owner, lifecycle: useLc });
+    assert.equal(outcome.kind, kind, label);
+    assert.equal(outcome.exited, false, label);
+    assert.match(outcome.message, pattern, label);
+  }
+  const notOwner = fakeDaemon('0.56.0');
+  const refused = await s.manager.fullStop({ daemon: notOwner, lifecycle: lifecycle(lkg.Floor.ABSENT, async () => notOwner) });
+  assert.equal(refused.kind, 'changed');
+  assert.match(refused.message, /not the expected 0\.55\.x version/);
+  assert.equal(owner.calls + notOwner.calls, 0, 'nothing destructive from an unverified state');
+
+  // The floor commits between the two verification passes: still no POST.
+  const floors = [lkg.Floor.ABSENT, lkg.Floor.at(0, 56)];
+  const late = await s.manager.fullStop({ daemon: owner,
+    lifecycle: lifecycle(() => floors.shift() || lkg.Floor.at(0, 56), async () => owner) });
+  assert.equal(late.kind, 'changed');
+  assert.equal(owner.calls, 0);
+
+  let discoveries = 0;
+  const stopped = await s.manager.fullStop({ daemon: owner,
+    lifecycle: lifecycle(lkg.Floor.at(0, 55), async () => { discoveries++; return owner; }) });
+  assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.equal(owner.calls, 1);
+  assert.equal(discoveries, 2, 'identity and floor are rechecked immediately before the stop');
+});
+
+test('cutover Yes: a successor after the verified stop is revalidated before acting', async t => {
+  const stoppedBody = { status: 202, body: { shutting_down: true, remaining: [] }, stop: false };
+  { // 0.56 successor: attach it, launch nothing more.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    await offer56(s);
+    s.world.shutdown = () => { s.world.stop(); s.world.run({ version: '0.56.0' }); return stoppedBody; };
+    assert.deepEqual(await s.manager.applyPending(), { ok: true });
+    assert.equal(s.manager.pinned().version, '0.56.0');
+    assert.deepEqual(starts56(s), [false]);
+    assert.deepEqual(calls.notices, []);
+  }
+  { // Replacement 0.55 successor: uncertain handoff, abort without touching it.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    const runtime = await offer56(s);
+    s.world.shutdown = () => { s.world.stop(); s.world.run({ version: '0.55.9' }); return stoppedBody; };
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /Another background started while preparing the upgrade/);
+    assert.equal(s.manager.pinned().version, '0.55.9');
+    assert.deepEqual(starts56(s), [false], 'no retry and no flag after a successor');
+    assertPendingKept(s, runtime);
+  }
+  { // Floor committed during the stop, no successor: abort, launch nothing.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    await offer56(s);
+    s.world.shutdown = () => { fs.writeFileSync(floorFile(s), '0.56\n');
+      return { status: 202, body: { shutting_down: true, remaining: [] }, stop: true }; };
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /changed after stopping the background/);
+    assert.deepEqual(starts56(s), [false]);
+  }
+});
+
+test('cutover Yes: retry budget is one unflagged retry then at most one flagged attempt', async t => {
+  { // Still active after the flagged attempt: abort, never a fourth launch.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'cutover_holders_active', 'cutover_holders_active', 'success']);
+    const runtime = await offer56(s);
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /still running after the stop request/);
+    assert.deepEqual(starts56(s), [false, false, true]);
+    assert.equal(s.manager.pinned(), null);
+    assertPendingKept(s, runtime);
+  }
+  { // Flagged attempt surfaces records-unresolved: informational, non-looping.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'cutover_holders_active', 'cutover_records_unresolved', 'success']);
+    const runtime = await offer56(s);
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /could not be resolved/);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['info', 'Upgrade to 0.56.0 blocked']]);
+    assert.deepEqual(starts56(s), [false, false, true]);
+    assertPendingKept(s, runtime);
+  }
+  { // Flagged attempt succeeds: the one permitted destructive launch.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'cutover_holders_active', 'success']);
+    await offer56(s);
+    assert.deepEqual(await s.manager.applyPending(), { ok: true });
+    assert.equal(s.manager.pinned().version, '0.56.0');
+    assert.deepEqual(starts56(s), [false, false, true]);
+    assert.deepEqual(calls.notices, []);
+  }
+});
+
+test('cutover: concurrent connects share one attempt and one consent; the watch survives an abort-throw', async t => {
+  const candidates = require('../electron/runtime-candidates.cjs');
+  { // One in-flight connect attempt (and therefore one prompt) for both callers.
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    const runtime = s.stage('0.56.0');
+    const candidate = candidates.stagedCandidate({ dir: runtime.dir, quarantine: s.manager.quarantine(),
+      apiVersion: 1, mcpProtocol: s.manager.bundledProtocol(), platform: PLATFORM });
+    const first = s.manager.connect('replace', { candidate });
+    const second = s.manager.connect('replace', { candidate });
+    assert.strictEqual(first, second);
+    assert.equal((await first).version, '0.56.0');
+    assert.equal(calls.confirm, 1);
+  }
+  { // Abort-throw exit still restores a watch that was running.
+    const { options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_records_unresolved']);
+    await offer56(s);
+    s.world.stop();
+    let restarts = 0;
+    const startWatch = s.manager.startWatch.bind(s.manager);
+    s.manager.startWatch = () => { restarts++; return startWatch(); };
+    s.manager._watch = {};
+    assert.equal((await s.manager.applyPending()).ok, false);
+    assert.equal(restarts, 1);
+    s.manager.stopWatch();
+  }
+});
