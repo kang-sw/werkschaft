@@ -1499,6 +1499,10 @@ func TestCIRuntimeFeedContract(t *testing.T) {
 
 const electronCutoverWarning = "Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
 
+// Canary notes are version-agnostic: they warn about the same Tauri-state loss
+// on any canary core, not only the Electron 0.55 cutover.
+const canaryCutoverWarning = "Canary prerelease: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+
 func TestCIElectronCutoverContracts(t *testing.T) {
 	workflows := filepath.Join("..", "..", "..", ".github", "workflows")
 	for _, name := range []string{"ws-mcp-release.yml", "ws-canary.yml", "werkschaft-tauri-build.yml"} {
@@ -1507,7 +1511,14 @@ func TestCIElectronCutoverContracts(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
-		if !strings.Contains(text, electronCutoverWarning) {
+		wantWarning := electronCutoverWarning
+		if name == "ws-canary.yml" {
+			wantWarning = canaryCutoverWarning
+			if strings.Contains(text, "Electron 0.55 upgrade:") {
+				t.Errorf("%s must use version-agnostic canary notes, not the stale Electron 0.55 cutover wording", name)
+			}
+		}
+		if !strings.Contains(text, wantWarning) {
 			t.Errorf("%s must warn release users before the shell switch", name)
 		}
 		if strings.Contains(text, "agents-plugin-ws/") || strings.Contains(text, "0.54.2-dev") {

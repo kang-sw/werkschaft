@@ -8,10 +8,16 @@ name: ws canary
 #   checkout's runtime core (<core>-canary.0). Defaults to evaluation signing
 #   (WERKSCHAFT_EVALUATION=1) and skips ws-mcp-ci.yml unless run_ci=true.
 #   Production signing in artifact mode is allowed only on refs/heads/develop.
-# - prerelease mode: requires refs/heads/develop, emits a non-blocking
-#   ::warning:: if develop is ahead of the review-watermark frontier, runs
-#   ws-mcp-ci.yml via workflow_call, derives the next patch (default) or minor core and
-#   next monotonic v<core>-canary.N (N >= 1), applies bump-ws-version.sh
+# - prerelease mode (default): requires refs/heads/develop, emits a non-blocking
+#   ::warning:: if develop is ahead of the review-watermark frontier, builds,
+#   packages and signs on develop, and publishes immediately on build/
+#   package/sign success without requiring the ws-mcp-ci.yml test matrix
+#   (run_ci=false by default; pass run_ci=true to opt in, and CI failure then
+#   blocks publish). Derives the canary core from `bump` (default `current`:
+#   the checkout's same core, e.g. 0.56.0 -> 0.56.0-canary.N, so the upcoming
+#   same-core stable release compares greater and is offered automatically;
+#   `patch`/`minor` select the next patch/minor core after that stable ships)
+#   and next monotonic v<core>-canary.N (N >= 1), applies bump-ws-version.sh
 #   ephemerally in build/windows-smoke/package checkouts, and publishes an
 #   atomic draft-then-undraft GitHub prerelease targeting GITHUB_SHA with
 #   production signing, then points the moving runtime-canary prerelease (the
@@ -26,23 +32,24 @@ on:
         type: string
         default: ""
       mode:
-        description: "artifact: build workflow artifacts only; prerelease: run CI and publish v<core>-canary.N from develop"
+        description: "artifact: build workflow artifacts only; prerelease: publish v<core>-canary.N from develop (CI runs only when run_ci=true)"
         type: choice
         required: true
-        default: "artifact"
+        default: "prerelease"
         options:
           - "artifact"
           - "prerelease"
       bump:
-        description: "prerelease core bump: minor builds ephemeral next-minor (0.54.x -> 0.55.0-canary.N), without changing develop/main manifests"
+        description: "prerelease core bump: current keeps the same core (0.56.0 -> 0.56.0-canary.N, default; use before that core's stable ships), patch/minor build the ephemeral next patch/minor core, without changing develop/main manifests"
         type: choice
         required: false
-        default: "patch"
+        default: "current"
         options:
+          - "current"
           - "patch"
           - "minor"
       run_ci:
-        description: "Run ws-mcp CI in artifact mode (prerelease mode always runs CI)"
+        description: "Run ws-mcp CI before building (explicit opt-in; skipped by default in both modes)"
         type: boolean
         required: false
         default: false
@@ -166,7 +173,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANARY_MODE: ${{ inputs.mode }}
-          CANARY_BUMP: ${{ inputs.bump || 'patch' }}
+          CANARY_BUMP: ${{ inputs.bump || 'current' }}
           CANARY_SIGNING: ${{ inputs.signing }}
           CANARY_REF: ${{ github.ref }}
           CANARY_REPO: ${{ github.repository }}
@@ -183,7 +190,7 @@ jobs:
             --github-repository "$CANARY_REPO" \
             --release-tags="$RELEASE_TAGS" \
             --github-output "$GITHUB_OUTPUT"
-          if [ "$CANARY_MODE" = "prerelease" ] || [ "$RUN_CI_INPUT" = "true" ]; then
+          if [ "$RUN_CI_INPUT" = "true" ]; then
             echo "run_ci=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_ci=false" >> "$GITHUB_OUTPUT"
@@ -405,7 +412,7 @@ jobs:
   publish:
     name: Publish canary prerelease
     needs: [plan, ci, build, windows-smoke, tauri-desktop]
-    if: ${{ !cancelled() && inputs.mode == 'prerelease' && github.ref == 'refs/heads/develop' && needs.plan.result == 'success' && needs.ci.result == 'success' && needs.build.result == 'success' && needs.windows-smoke.result == 'success' && needs.tauri-desktop.result == 'success' }}
+    if: ${{ !cancelled() && inputs.mode == 'prerelease' && github.ref == 'refs/heads/develop' && needs.plan.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && needs.build.result == 'success' && needs.windows-smoke.result == 'success' && needs.tauri-desktop.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -486,7 +493,7 @@ jobs:
             fi
           }
           trap cleanup EXIT
-          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}. Canary prerelease: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           gh release create "$CANARY_TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \

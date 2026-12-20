@@ -60,14 +60,15 @@ below before treating a canary as accepted. Keep [stable release orchestration](
 Dispatch `.github/workflows/ws-canary.yml` directly from `develop` (zero `main`
 merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
 
-- **`artifact` mode** (`mode=artifact`, default):
+- **`artifact` mode** (`mode=artifact`, dry-run only; not the default):
   - Runs on `develop` (or any dispatched branch) and builds `ws-mcp-assets`
     (all 6 native binaries, `.metadata.json`, and `SHA256SUMS`) plus
     `werkschaft-tauri-assets` (the 14-file desktop inventory in the packaging guide) and
     `ws-mcp-runtime-assets` (three runtime archives, signed feed and checksums)
     as GitHub Actions workflow artifacts without creating a GitHub Release or mutating `develop`/`main`.
   - Skips `ws-mcp-ci.yml` and review-watermark gates by default (pass
-    `-f run_ci=true` and optionally `-f long_tests=true` to include CI).
+    `-f run_ci=true` and optionally `-f long_tests=true` to include CI;
+    see the `prerelease` mode CI opt-in below).
   - Uses `<current-core>-canary.0` from `agents-plugin-wsflow/runtime.json` without
     bumping versions.
   - **Signing posture:** defaults to `signing=eval` (`WERKSCHAFT_EVALUATION=1`,
@@ -76,7 +77,7 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     production keys). `signing=production` is strictly restricted to
     `refs/heads/develop` (non-`develop` branches fail fast in
     `resolve-canary-version.py` and never receive `TAURI_SIGNING_PRIVATE_KEY`).
-- **`prerelease` mode** (`mode=prerelease`):
+- **`prerelease` mode** (`mode=prerelease`, default):
   - Enforces `github.ref == 'refs/heads/develop'` strictly (fails fast on any
     other ref).
   - Emits a **non-blocking** `::warning::` via
@@ -84,17 +85,30 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     `develop` is ahead of the review-watermark frontier
     (`ai-docs/.review-ledger.md`) or has a trailing `block` entry (advisory
     only; never blocks).
-  - Automatically runs `.github/workflows/ws-mcp-ci.yml` via `workflow_call`
-    (with optional `-f long_tests=true`) and requires it to pass before
-    building.
-  - Selects the canary core with `bump=patch|minor` (default `patch`;
-    `resolve-canary-version.py --bump`). `patch` selects `X.Y.(Z+1)`
-    from `agents-plugin-wsflow/runtime.json`. The owner-approved
-    `bump=minor` flow selects `X.(Y+1).0` from the highest stable shipped
-    or manifest major/minor. Existing canaries claim counters only; they do
-    not advance that baseline. A minor canary raises the shared daemon floor;
-    older plugin sessions require an update and restart, and `Back to stable`
-    does not restore the daemon.
+  - Builds, packages and signs on `develop`, then publishes immediately on
+    build/package/sign success. The `ws-mcp-ci.yml` matrix is **skipped by
+    default** (`run_ci=false`); pass `-f run_ci=true` (and optionally
+    `-f long_tests=true`) to opt in, in which case CI must pass before
+    publishing (a CI failure blocks `publish`; a skipped CI does not).
+    `plan`, `build`, `windows-smoke`, and the desktop package/sign jobs
+    remain strict publish gates in both cases.
+  - Selects the canary core with `bump=current|patch|minor` (default
+    `current`; `resolve-canary-version.py --bump`). `current` keeps the
+    same core from `agents-plugin-wsflow/runtime.json` (for example
+    `0.56.0` -> `0.56.0-canary.1`), so the upcoming same-core stable
+    release compares greater (`0.56.0 > 0.56.0-canary.1`) and is offered
+    automatically by the background stable checker, while users can still
+    switch back and forth between canary and stable. Use `current` before
+    that core's stable release exists; the resolver refuses when stable
+    `v<core>` already exists, because a same-core canary behind an already
+    published stable would never be offered the stable upgrade. Use
+    `patch`/`minor` after that core's stable has shipped: `patch` selects
+    `X.Y.(Z+1)` from `agents-plugin-wsflow/runtime.json`, and the
+    owner-approved `bump=minor` flow selects `X.(Y+1).0` from the highest
+    stable shipped or manifest major/minor. Existing canaries claim
+    counters only; they do not advance that baseline. A minor canary raises
+    the shared daemon floor; older plugin sessions require an update and
+    restart, and `Back to stable` does not restore the daemon.
   - Verifies `v<core>` does not already exist on origin and picks the next
     monotonic integer `N = max(claimed, 0) + 1` (`N >= 1`) for
     `v<core>-canary.<N>` across remote tags (`git ls-remote --tags origin`)
@@ -121,13 +135,15 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
 
 Before dispatching `prerelease` mode, grade the payload under
 [release compatibility](release-compatibility.md). T4 cannot ship. A T3 change
-requires explicit owner approval and `bump=minor`; it cannot use `bump=patch`.
+requires explicit owner approval and `bump=minor`; it cannot use
+`bump=current` or `bump=patch`.
 
 ```sh
 # Artifact build on develop (evaluation signing, skips CI):
 gh workflow run ws-canary.yml --ref develop -f mode=artifact
 
-# Full CI-gated prerelease directly from develop:
+# Build-only prerelease directly from develop (mode/bump default to
+# prerelease/current; CI skipped unless run_ci=true):
 gh workflow run ws-canary.yml --ref develop -f mode=prerelease
 gh run list --workflow ws-canary.yml --branch develop --event workflow_dispatch
 gh run watch <run-id> --exit-status
@@ -168,7 +184,7 @@ tag-driven path remains intact:
 
 1. Fetch origin and tags, confirm local `develop` contains `origin/develop`, and
    cut an ephemeral `release/canary-<core>` branch in its own worktree.
-2. Select `<core>` using the primary path's `bump=patch|minor` rule above,
+2. Select `<core>` using the primary path's `bump=current|patch|minor` rule above,
    then run `agents-plugin-tool/scripts/bump-ws-version.sh <core>` on that
    branch, commit, and verify `plugin_version=<core>`
    and `release_tag=v<core>`.
