@@ -33,11 +33,42 @@
       Object.assign(opts, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }
     let response, json = null;
-    try { response = await fetch(path, opts); } catch (error) { return { ok: false, code: "config_error", error: "" }; }
+    try { response = await fetch(path, opts); } catch (error) { return { ok: false, code: "config_error", error: "", transport: true }; }
     try { json = await response.json(); } catch (error) { /* an older daemon answers plain text */ }
-    if (response.ok && json) return { ok: true, json };
+    if (response.ok && json) return { ok: true, json, status: response.status };
     const failure = json && json.error;
-    return { ok: false, code: failure && failure.code || (response.status === 404 ? "upgrade_required" : "config_error"), error: failure && failure.message || "" };
+    return {
+      ok: false,
+      status: response.status,
+      code: failure && failure.code || (response.status === 404 ? "upgrade_required" : "config_error"),
+      error: failure && failure.message || ""
+    };
+  }
+  function tierField(value) { return typeof value === "string" ? value : ""; }
+  // tierLeaf keeps only the stored/resolved fields that were actually present,
+  // preserving presence of empty strings while a null leaf stays null.
+  function tierLeaf(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    ["backend", "model", "effort", "provider"].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(raw, key) && typeof raw[key] === "string") out[key] = raw[key];
+    });
+    return out;
+  }
+  function tierFields(raw) {
+    const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    return {
+      backend: tierField(src.backend), model: tierField(src.model),
+      effort: tierField(src.effort), provider: tierField(src.provider)
+    };
+  }
+  function cloneTier(raw) {
+    const leaf = tierLeaf(raw);
+    return leaf === null ? null : JSON.parse(JSON.stringify(leaf));
+  }
+  function selectionContextKey(selection) {
+    const sel = selection || {}, ctx = sel.context || {};
+    return [sel.scope || "", sel.target || "", ctx.worktree || "", ctx.session || ""].join("\u0001");
   }
   // The daemon's error codes the settings page has a message for; any other
   // code (a stale revision names itself in the daemon's message) reads as a
@@ -53,6 +84,9 @@
     const editable = !!ctx.editable && !unsupported && pageScope !== "builtin";
     const globalWorktree = ctx.globalContextWorktree || pageCtx.worktree || "";
     const blank = function () { return { saved: null, revision: "", cur: null, pendingRename: null, undo: [], label: "", base: null, notice: "" }; };
+    const harnessUnsupportedContexts = new Set();
+    const harnessAmbiguousRequests = new Set();
+    let harnessFallbackSaved = null;
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
@@ -273,13 +307,18 @@
         context: { worktree: globalWorktree, session: sameWorktree ? (pageCtx.session || "") : "" }
       };
     }
-    function query(targetScope) {
-      const sel = selectionFor(targetScope);
+    function selectionQuery(sel) {
       const params = new URLSearchParams({ scope: sel.scope });
       if (sel.scope === "project" && sel.target) params.set("target", sel.target);
-      if (sel.context.worktree) params.set("worktree", sel.context.worktree);
-      if (sel.context.session) params.set("session", sel.context.session);
-      return "/api/config/tier-routing?" + params.toString();
+      if (sel.context && sel.context.worktree) params.set("worktree", sel.context.worktree);
+      if (sel.context && sel.context.session) params.set("session", sel.context.session);
+      return params.toString();
+    }
+    function query(targetScope) {
+      return "/api/config/tier-routing?" + selectionQuery(selectionFor(targetScope));
+    }
+    function snapshotQuery(selection) {
+      return "/api/config/snapshot?" + selectionQuery(selection);
     }
     function activeScopes() { return S.scope === "project" ? ["global", "project"] : ["global"]; }
     // loadScope reads a scope's stored graph and its description; fresh also
@@ -288,6 +327,7 @@
       const result = await call(query(scope));
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
       if (stale && stale()) return null;
+      harnessUnsupportedContexts.delete(selectionContextKey(selectionFor(scope)));
       adoptViewPolicy(result.json);
       const s = S.scopes[scope];
       s.base = M.annotate(result.json);
@@ -480,8 +520,9 @@
     host.openBundleClone = function (name) { select(null); bundleModal.openClone(name); };
     host.openHarnessModal = function (harness) { select(null); bundleModal.openHarness(harness); };
     // harnessTierSnapshot hydrates Harness Mode and the Built-in Harnesses
-    // matrix from the live agents.tier snapshot entries (per-harness
-    // S/M/L/XL values, builtin defaults, and provenance source).
+    // matrix from the live agents.tier snapshot entries. Each slot keeps the
+    // selected-layer stored leaf (nullable) separate from the effective
+    // resolved leaf so untouched inherited values are never copied into saves.
     host.harnessTierSnapshot = function () {
       const snap = ctx.snapshot ? ctx.snapshot() : null;
       const out = {};
@@ -489,48 +530,278 @@
         if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
         const h = entry.selectors.harness, size = entry.selectors.tier;
         if (!h || !size || M.SIZES.indexOf(size) < 0) return;
-        let cur = {};
-        const layers = entry.layers || [];
-        const layer = layers.find(function (l) { return l.scope === S.scope; });
-        if (layer && layer.selected !== undefined) cur = layer.selected || {};
-        else if (entry.value && typeof entry.value === "object") cur = entry.value;
-        const dflt = entry.default || {};
-        const sameAsDefault = !cur.model && !dflt.model || (cur.model === dflt.model && (cur.effort || "") === (dflt.effort || ""));
-        const source = sameAsDefault ? "builtin" : layer ? layer.scope : "inherited";
+        const layers = Array.isArray(entry.layers) ? entry.layers : [];
+        const layer = layers.find(function (l) { return l && l.scope === S.scope; });
+        let stored = null;
+        if (layer && Object.prototype.hasOwnProperty.call(layer, "selected") && layer.selected !== null && layer.selected !== undefined) {
+          stored = cloneTier(layer.selected);
+        }
+        const resolved = tierFields(entry.value);
+        const dflt = tierFields(entry.default);
+        const sameAsDefault = !resolved.model && !dflt.model || (resolved.model === dflt.model && resolved.effort === dflt.effort);
+        const source = sameAsDefault ? "builtin" : stored !== null ? S.scope : "inherited";
         out[h] = out[h] || {};
         out[h][size] = {
-          model: cur.model || "", effort: cur.effort || "", provider: cur.provider || "",
-          backend: cur.backend || h, source: source, default: dflt
+          model: resolved.model, effort: resolved.effort, provider: resolved.provider,
+          backend: resolved.backend || h, source: source, default: dflt,
+          stored: stored, resolved: resolved
         };
       });
+      if (typeof ctx.onSaved !== "function" && harnessFallbackSaved) {
+        const key = selectionContextKey(selectionFor(S.scope));
+        if (harnessFallbackSaved.key === key) {
+          const h = harnessFallbackSaved.harness;
+          out[h] = out[h] || {};
+          M.SIZES.forEach(function (size) {
+            const slot = harnessFallbackSaved.slots[size] || {};
+            const resolved = tierFields(slot.resolved);
+            const stored = slot.stored ? cloneTier(slot.stored) : null;
+            const prev = out[h][size] || {};
+            const dflt = prev.default || {};
+            const sameAsDefault = !resolved.model && !dflt.model || (resolved.model === dflt.model && resolved.effort === (dflt.effort || ""));
+            out[h][size] = Object.assign({}, prev, {
+              model: resolved.model, effort: resolved.effort, provider: resolved.provider,
+              backend: resolved.backend || h, source: sameAsDefault ? "builtin" : stored !== null ? S.scope : "inherited",
+              default: dflt, stored: stored, resolved: resolved
+            });
+          });
+        }
+      }
       return out;
     };
-    // saveHarnessTiers writes only changed agents.tier slots (or resets the
-    // ones the user reset) for the active scope, then refreshes both this
-    // graph and, via ctx.onSaved's snapshot update, the legacy tiers view.
-    host.saveHarnessTiers = async function (harness, slots, resets) {
-      if (!editable || S.saving) return;
-      const scope = S.scope, before = host.harnessTierSnapshot()[harness] || {};
-      let failed = "";
+    host.harnessMetadataAvailable = function () {
+      const view = S.view;
+      return Boolean(view && Array.isArray(view.nodes) && view.nodes.some(function (node) {
+        return node && typeof node === "object" && Object.prototype.hasOwnProperty.call(node, "single_slot");
+      }));
+    };
+    host.harnessAtomicUnsupported = function () {
+      return harnessUnsupportedContexts.has(selectionContextKey(selectionFor(S.scope)));
+    };
+    function normalizeHarnessSlots(raw) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const out = {};
       for (const size of M.SIZES) {
-        const selectors = { harness: harness, tier: size };
-        const slot = slots[size] || {};
-        const cur = before[size] || {};
-        const unchanged = !resets[size] && (slot.model || "") === (cur.model || "") && (slot.effort || "") === (cur.effort || "") && (slot.provider || "") === (cur.provider || "");
-        if (unchanged) continue;
-        let result;
-        if (resets[size]) {
-          result = await call("/api/config/reset", Object.assign(selectionFor(scope), { key: "agents.tier", selectors: selectors }));
-        } else {
-          const value = { backend: harness, model: slot.model || "", effort: slot.effort || "", provider: harness === "werk" ? (slot.provider || "") : "" };
-          result = await call("/api/config/set", Object.assign(selectionFor(scope), { key: "agents.tier", selectors: selectors, value: value }));
-        }
-        if (!result.ok) { failed = failText(result); break; }
-        if (ctx.onSaved) ctx.onSaved(result.json, scope);
+        const slot = raw[size];
+        if (!slot || typeof slot !== "object" || Array.isArray(slot)) return null;
+        const stored = slot.stored === null || slot.stored === undefined ? null : cloneTier(slot.stored);
+        if (slot.stored !== null && slot.stored !== undefined && stored === null) return null;
+        const resolved = cloneTier(slot.resolved);
+        if (resolved === null) return null;
+        out[size] = { stored: stored, resolved: resolved };
       }
-      if (failed) toast(failed, "bad");
-      else toast(G.text("js.settings.tier_routing.harness.saved", "Built-in harness tiers saved ({0})", harness), "ok");
-      await refresh();
+      return out;
+    }
+    function adaptHarnessEntries(harness, scope, slots) {
+      const snap = ctx.snapshot ? ctx.snapshot() : null;
+      const all = (snap && Array.isArray(snap.entries)) ? snap.entries : [];
+      const bySize = {};
+      all.forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        if (entry.selectors.harness !== harness) return;
+        const size = entry.selectors.tier;
+        if (M.SIZES.indexOf(size) >= 0) bySize[size] = entry;
+      });
+      return M.SIZES.map(function (size) {
+        const slot = slots[size];
+        const stored = slot.stored === null ? null : cloneTier(slot.stored);
+        const resolved = cloneTier(slot.resolved) || {};
+        let entry = bySize[size] ? JSON.parse(JSON.stringify(bySize[size])) : {
+          key: "agents.tier", selectors: { harness: harness, tier: size }, default: {}, value: {},
+          source_scope: "builtin", source_bucket: "", conditional: false, layers: [],
+          editable: true, disabled_reason: "", type: "object"
+        };
+        entry.key = "agents.tier";
+        entry.selectors = Object.assign({}, entry.selectors || {}, { harness: harness, tier: size });
+        if (!entry.default || typeof entry.default !== "object") entry.default = {};
+        if (!Array.isArray(entry.layers)) entry.layers = [];
+        let layer = entry.layers.find(function (l) { return l && l.scope === scope; });
+        if (!layer) {
+          layer = { scope: scope, bucket: harness, evaluated: true, status: stored !== null ? "override" : "default" };
+          entry.layers.push(layer);
+        }
+        if (stored !== null) {
+          layer.selected = cloneTier(stored);
+          layer.value = cloneTier(stored);
+          layer.present = true;
+          layer.bucket = harness;
+        } else {
+          delete layer.selected;
+          delete layer.value;
+          layer.present = false;
+          if (layer.bucket === undefined) layer.bucket = harness;
+        }
+        entry.value = resolved;
+        if (stored !== null) {
+          entry.source_scope = scope;
+          entry.source_bucket = harness;
+          entry.source_inherited = false;
+        } else {
+          const dflt = tierFields(entry.default);
+          const sameDefault = !resolved.model && !dflt.model || (resolved.model === dflt.model && resolved.effort === dflt.effort);
+          if (sameDefault) {
+            entry.source_scope = "builtin";
+            entry.source_bucket = "";
+          } else if (scope === "project") {
+            entry.source_scope = entry.source_scope && entry.source_scope !== scope ? entry.source_scope : "global";
+          } else if (!entry.source_scope || entry.source_scope === scope) {
+            entry.source_scope = "builtin";
+            entry.source_bucket = "";
+          }
+          entry.source_inherited = entry.source_scope !== scope && entry.source_scope !== "builtin";
+        }
+        return entry;
+      });
+    }
+    async function refreshAuthoritativeAfterAmbiguous(scope, selection, harness) {
+      const selectionKey = selectionContextKey(selection);
+      const stale = function () {
+        return disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey;
+      };
+      const snapResult = await call(snapshotQuery(selection));
+      if (stale()) return { ok: false, stale: true };
+      if (!snapResult.ok || !snapResult.json || !Array.isArray(snapResult.json.entries)) {
+        return { ok: false, code: snapResult.code || "config_error", error: snapResult.error || "" };
+      }
+      const bySize = {};
+      snapResult.json.entries.forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        if (entry.selectors.harness !== harness || M.SIZES.indexOf(entry.selectors.tier) < 0) return;
+        bySize[entry.selectors.tier] = entry;
+      });
+      if (!M.SIZES.every(function (size) { return bySize[size]; })) {
+        return { ok: false, code: "config_error", error: "" };
+      }
+      const entries = M.SIZES.map(function (size) { return bySize[size]; });
+      if (typeof ctx.onSaved === "function") ctx.onSaved({ entry: entries[0], affected_entries: entries }, scope);
+      try {
+        await loadScope(scope, false, stale);
+        if (stale()) return { ok: true };
+        await refresh();
+      } catch (error) {
+        return { ok: false, code: "config_error", error: "" };
+      }
+      return { ok: true };
+    }
+    // saveHarnessTiers sends ONE atomic POST /api/config/harness-tiers for the
+    // active scope from the modal's captured draft/reset/provider intent,
+    // adapts all four stored/resolved pairs to the settings snapshot contract,
+    // then reloads this graph's authoritative base so a clean scope updates.
+    host.saveHarnessTiers = async function (harness, intent, legacyResets) {
+      if (!editable) return { ok: false, error: tr("js.settings.error.forbidden") };
+      if (S.saving) return { ok: false, error: "" };
+      if (!intent || typeof intent !== "object") return { ok: false, error: tr("js.settings.error.invalid_request") };
+      if (legacyResets !== undefined) intent = { slots: intent, resets: legacyResets };
+      const scope = S.scope;
+      const selection = selectionFor(scope);
+      const selectionKey = selectionContextKey(selection);
+      if (harnessUnsupportedContexts.has(selectionKey)) {
+        return { ok: false, unsupported: true, error: tr("js.settings.error.upgrade_required") };
+      }
+      const slotsMap = intent.slots || {}, resetsMap = intent.resets || {};
+      const editedMap = intent.edited || {}, providerMap = intent.providerTouched || {};
+      const storedMap = intent.stored || {};
+      const slotsPayload = {};
+      for (const size of M.SIZES) {
+        const draft = slotsMap[size] || {};
+        const storedRaw = Object.prototype.hasOwnProperty.call(storedMap, size) ? storedMap[size] : null;
+        const stored = storedRaw && typeof storedRaw === "object" ? cloneTier(storedRaw) : null;
+        const reset = Boolean(resetsMap[size]);
+        const edited = Boolean(editedMap[size]);
+        if (reset || (stored === null && !edited)) {
+          slotsPayload[size] = { action: "reset" };
+        } else if (!edited) {
+          const action = { action: "set" };
+          const leaf = stored || {};
+          ["backend", "model", "effort", "provider"].forEach(function (key) {
+            if (Object.prototype.hasOwnProperty.call(leaf, key)) action[key] = leaf[key];
+          });
+          slotsPayload[size] = action;
+        } else {
+          const action = {
+            action: "set", backend: harness,
+            model: String(draft.model == null ? "" : draft.model).trim(),
+            effort: String(draft.effort == null ? "" : draft.effort).trim()
+          };
+          if (harness === "werk" && providerMap[size]) action.provider = String(draft.provider == null ? "" : draft.provider).trim();
+          slotsPayload[size] = action;
+        }
+      }
+      const requestKey = selectionKey + "\u0002" + harness;
+      S.saving = true;
+      renderDock();
+      try {
+        if (harnessAmbiguousRequests.has(requestKey)) {
+          const refreshed = await refreshAuthoritativeAfterAmbiguous(scope, selection, harness);
+          if (refreshed.stale) return { ok: false, stale: true };
+          if (!refreshed.ok) {
+            const why = refreshed.error || tr(codeKey(refreshed.code || "config_error"));
+            toast(why, "bad");
+            return { ok: false, error: why };
+          }
+          if (disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey) {
+            return { ok: false, stale: true };
+          }
+        }
+        if (disposed) return { ok: false, stale: true };
+        const request = Object.assign({}, selection, { harness: harness, slots: slotsPayload });
+        const result = await call("/api/config/harness-tiers", request);
+        if (disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey) {
+          return { ok: false, stale: true };
+        }
+        if (!result.ok) {
+          if (result.transport) {
+            harnessAmbiguousRequests.add(requestKey);
+            const why = failText(result);
+            toast(why, "bad");
+            return { ok: false, transport: true, error: why };
+          }
+          if (result.status === 404 || result.status === 405) {
+            harnessUnsupportedContexts.add(selectionKey);
+            harnessAmbiguousRequests.delete(requestKey);
+            const why = result.error || tr("js.settings.error.upgrade_required");
+            toast(why, "bad");
+            return { ok: false, unsupported: true, status: result.status, error: why };
+          }
+          harnessAmbiguousRequests.delete(requestKey);
+          const why = failText(result);
+          toast(why, "bad");
+          return { ok: false, error: why, code: result.code, status: result.status };
+        }
+        const normalized = normalizeHarnessSlots(result.json && result.json.slots);
+        if (!normalized) {
+          const why = tr("js.settings.error.config_error");
+          toast(why, "bad");
+          return { ok: false, error: why };
+        }
+        harnessAmbiguousRequests.delete(requestKey);
+        const adapted = adaptHarnessEntries(harness, scope, normalized);
+        if (typeof ctx.onSaved === "function") ctx.onSaved({ entry: adapted[0], affected_entries: adapted }, scope);
+        else harnessFallbackSaved = { key: selectionKey, harness: harness, slots: normalized };
+        let refreshFailed = false;
+        const staleAfterSave = function () {
+          return disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey;
+        };
+        try {
+          await loadScope(scope, false, staleAfterSave);
+          if (staleAfterSave()) return { ok: true, savedButRefreshFailed: false };
+          const refreshedView = await refresh();
+          if (!refreshedView) refreshFailed = true;
+        } catch (error) { refreshFailed = true; }
+        if (disposed) return { ok: true, savedButRefreshFailed: refreshFailed };
+        if (refreshFailed) {
+          const why = tr("js.settings.transfer.refresh_error");
+          toast(why, "warn");
+          return { ok: true, savedButRefreshFailed: true, message: why };
+        }
+        toast(G.text("js.settings.tier_routing.harness.saved", "Built-in harness tiers saved ({0})", harness), "ok");
+        return { ok: true, savedButRefreshFailed: false };
+      } finally {
+        if (S.saving) {
+          S.saving = false;
+          if (!disposed) renderDock();
+        }
+      }
     };
     host.isBundleEditing = function (name, legacy) {
       const active = bundleModal.activeBundle();

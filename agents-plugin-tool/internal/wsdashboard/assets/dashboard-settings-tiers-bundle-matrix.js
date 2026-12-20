@@ -205,7 +205,11 @@
       });
       const actTd = el("td");
       const acts = el("div", "bm-row-acts");
-      acts.append(btn("bm-act-btn", tr("js.settings.tier_routing.matrix.edit"), function (e) { if (e) e.stopPropagation(); openThis(); }));
+      const editLabel = G.text ? G.text("js.settings.tier_routing.harness.edit", "Edit") : "Edit";
+      const editBtn = btn("bm-act-btn", editLabel, function (e) { if (e) e.stopPropagation(); openThis(); });
+      editBtn.title = G.text ? G.text("js.settings.tier_routing.harness.edit_hint", "Edit built-in harness tiers") : "Edit built-in harness tiers";
+      editBtn.setAttribute("aria-label", editLabel);
+      acts.append(editBtn);
       actTd.append(acts);
       row.append(actTd);
       tbody.append(row);

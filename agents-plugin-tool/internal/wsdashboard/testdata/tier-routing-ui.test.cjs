@@ -4223,3 +4223,112 @@ test('wire drag auto-pan cancels cleanly on pointerup, Escape, and dispose', asy
     assert.equal(gscroll.scrollTop, stopped);
   }
 });
+
+const tierSnapshotEntry = (harness, tier, selected, value, dflt = {}) => {
+  const layer = {scope: 'global', bucket: harness, evaluated: true, status: selected === undefined ? 'default' : 'override'};
+  if (selected !== undefined) layer.selected = selected;
+  return {
+    key: 'agents.tier', selectors: {harness, tier}, default: dflt, value: value || {},
+    source_scope: 'builtin', source_bucket: '', conditional: false, layers: [layer],
+    editable: true, disabled_reason: '', type: 'object'
+  };
+};
+const waitModalClosed = async f => {
+  for (let i = 0; i < 12 && f.card.querySelector('dialog.bm-dialog[open]'); i++) await tick();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+};
+
+test('Harness Mode atomic save sends one four-action POST and folds all stored/resolved pairs into the snapshot', async () => {
+  const storedSmall = {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'};
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', storedSmall, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {model: 'default-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', {backend: 'werk', model: 'stored-xl', provider: 'openrouter'}, {backend: 'werk', model: 'stored-xl', provider: 'openrouter'}, {})
+  ]};
+  const slotsResponse = {
+    small: {stored: storedSmall, resolved: {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}},
+    medium: {stored: null, resolved: {backend: 'werk', model: 'default-med', effort: 'high', provider: 'openrouter'}},
+    large: {stored: {backend: 'werk', model: 'new-large'}, resolved: {backend: 'werk', model: 'new-large'}},
+    xlarge: {stored: null, resolved: {backend: 'werk', model: 'default-xl', provider: 'openrouter'}}
+  };
+  const response = {scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk', slots: slotsResponse};
+  const f = await mountEditor({snapshot, harnessTiers: [response]});
+  const beforeGets = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  const largeModel = rowNode(f, 'large').querySelector('.tr-bundle-model');
+  assert.equal(largeModel.value, 'openrouter stored-large');
+  change(largeModel, 'new-large');
+  rowNode(f, 'xlarge').querySelector('[data-harness-reset="xlarge"]').click();
+  const apply = d.querySelector('.bm-harness-apply');
+  assert.equal(apply.disabled, false, apply.title);
+  apply.click();
+  assert.ok(modal(f), 'modal stays open while pending');
+  assert.equal(d.getAttribute('aria-busy'), 'true');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, true);
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  assert.ok(modal(f), 'pending Escape does not dismiss');
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1, 'exactly one atomic POST');
+  assert.equal(f.saves.length, 0, 'no legacy per-slot config writes');
+  assert.deepEqual(plain(f.harnessRequests[0]), {
+    scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk',
+    slots: {
+      small: {action: 'set', backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'},
+      medium: {action: 'reset'},
+      large: {action: 'set', backend: 'werk', model: 'new-large', effort: ''},
+      xlarge: {action: 'reset'}
+    }
+  });
+  assert.equal(f.savedResults.length, 1);
+  assert.equal(f.savedResults[0].written, 'global');
+  assert.equal(f.savedResults[0].result.entry.key, 'agents.tier');
+  assert.equal(f.savedResults[0].result.affected_entries.length, 4);
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.deepEqual(plain(byTier('small').layers.find(layer => layer.scope === 'global').selected), storedSmall);
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  assert.deepEqual(plain(byTier('medium').value), slotsResponse.medium.resolved);
+  assert.deepEqual(plain(byTier('large').layers.find(layer => layer.scope === 'global').selected), {backend: 'werk', model: 'new-large'});
+  assert.equal(Object.hasOwn(byTier('xlarge').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  assert.equal(f.requestUrls.length, beforeGets + 1, 'clean graph reloads authoritative resolution');
+  assert.equal(f.previews.length, 0, 'clean graph refresh does not reuse a stale preview');
+});
+
+test('Harness Mode omits Werk provider on model-only edits and preserves explicit empty provider selection', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-model', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => {
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = body.slots[size];
+      if (edit.action === 'reset') { slots[size] = {stored: null, resolved: {}}; return; }
+      const stored = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => { if (Object.hasOwn(edit, key)) stored[key] = edit[key]; });
+      slots[size] = {stored, resolved: Object.assign({provider: 'openrouter'}, stored)};
+    });
+    return {scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk', slots};
+  }});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'werk', model: 'new-model', effort: ''});
+  assert.equal(Object.hasOwn(f.harnessRequests[0].slots.small, 'provider'), false, 'model-only edit omits Werk provider');
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const provider = rowNode(f, 'small').querySelector('.tr-bundle-provider');
+  assert.equal(provider.value, 'openrouter');
+  provider.value = '';
+  provider.dispatchEvent({type: 'change', bubbles: true});
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'other-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'set', backend: 'werk', model: 'other-model', effort: '', provider: ''});
+  assert.equal(Object.hasOwn(f.harnessRequests[1].slots.small, 'provider'), true, 'intentional empty provider selection is explicit');
+});
