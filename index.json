@@ -446,7 +446,14 @@
       }
     },
     "261220-feat-openrouter-pi-oauth-usage-probe": {
-      "registered_at": "2026-12-20T11:05:03Z"
+      "registered_at": "2026-12-20T11:05:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T11:25:41Z"
+      }
     },
     "261220-feat-openrouter-weekly-limit-7d-graph": {
       "registered_at": "2026-12-20T11:24:41Z"
