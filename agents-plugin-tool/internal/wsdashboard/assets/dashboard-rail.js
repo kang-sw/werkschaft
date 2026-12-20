@@ -233,15 +233,18 @@
     WsRail.markRevive(q(".rs", r), revBusy);
     q(".d-rarchive-trash", r).forEach(markArchiveTrash);
     q(".drarch", r).forEach(markArchiveButton);
+    var railStopIds = new Set();
     q(".drstop", r).forEach(function (b) {
       var row = b.closest(".rs");
       var id = row && row.getAttribute("data-rid");
+      if (id) railStopIds.add(id);
       b.classList.toggle("busy", !!stopBusy && id === stopBusy);
       if (!railStopNeedsHold.has(id)) return;
       if (b.getAttribute("data-safe") === "1") {
         b.setAttribute("data-safe", "0");
         b.classList.replace("d-stop-safe", "d-stop-unsafe");
-        var hint = wsT(b.getAttribute("data-tree") === "1" ? "rail.stop.tree" : "rail.stop.unsafe");
+        // Server-localized tree hint; older markup falls back to the generic client hint.
+        var hint = b.getAttribute("data-hold-hint") || wsT("js.hold.hint");
         b.title = hint;
         b.setAttribute("aria-label", hint);
         b.replaceChildren(gIcon("stop"));
@@ -250,6 +253,10 @@
         // Fresh server markup already carries hold-to-stop; drop the stale override.
         railStopNeedsHold.delete(id);
       }
+    });
+    // Drop overrides for rows that left the rail or lost their stop button.
+    railStopNeedsHold.forEach(function (id) {
+      if (!railStopIds.has(id)) railStopNeedsHold.delete(id);
     });
     if (usageGutter && usageGutter.sync() && rp.P && rp.kind === "usage") rp.placeClean = false;
     admissionSync(true);

@@ -247,10 +247,10 @@
     railPost("/agents/" + encodeURIComponent(id) + "/stop", body, function (status, v, s) {
       stopBusy = "";
       if (status === 200) {
-        stopNeedsHold.delete(id);
-        railStopNeedsHold.delete(id);
+        var partial = !!(v && Array.isArray(v.failed) && v.failed.length > 0);
+        if (v && v.tree_stopped === true && !partial) railStopNeedsHold.delete(id);
         if (!body.safe_only && (!v || v.tree_stopped !== true)) toast(wsT("js.rail.stop.tree.unsupported"));
-        if (v && Array.isArray(v.failed) && v.failed.length > 0) toast(wsT("js.rail.stop.tree.partial", v.failed.length));
+        if (partial) toast(wsT("js.rail.stop.tree.partial", v.failed.length));
       } else if (!held && status === 409) {
         railStopNeedsHold.add(id);
         toast(wsT("js.hold.hint"));
