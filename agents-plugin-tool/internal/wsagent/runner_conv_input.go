@@ -150,7 +150,16 @@ func (c *conv) mailChanged() {
 			// instead of clearing the latch mid-cascade. The claimed
 			// mail stays in the record; the kick below starts nothing
 			// while barred.
-			c.treeMailFreshSeq.Store(c.mailSignal.Load())
+			fresh := c.mailSignal.Load()
+			c.treeMailFreshSeq.Store(fresh)
+			if c.treeBarrier.Load() == 0 && fresh > c.treeWakeMailSignal.Load() {
+				// The release raced this claim: its wake may already
+				// have evaluated treeWakeDue before the seal landed.
+				// Only mail signaled after the latch is the fresh wake
+				// that clears it here; older mail stays residual behind
+				// the latch for the next genuine wake.
+				c.treeWakeLatched.Store(false)
+			}
 		} else if c.treeWakeFreshMail() {
 			// Mail signaled after a tree stop latched this conversation is
 			// the fresh wake the stop preserves resumability for; mail
@@ -344,7 +353,7 @@ func (c *conv) canKick() bool {
 	// conversation (e.g. a transient safe-only fence over a sleeping
 	// child whose retirement never latches it).
 	if c.treeBarrier.Load() > 0 && c.proc == nil {
-		c.treeWakeDeferred.Store(true)
+		c.deferTreeWake()
 		return false
 	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
@@ -494,7 +503,7 @@ func (c *conv) kickInput() {
 		return
 	}
 	if c.treeBarrier.Load() > 0 && c.proc == nil {
-		c.treeWakeDeferred.Store(true)
+		c.deferTreeWake()
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
@@ -650,12 +659,20 @@ func (c *conv) kickInput() {
 		}
 	}
 	// Preserve Send coverage while keeping non-durable drain I/O off mu.
+	// The barrier-fresh seal is fixed at this same synchronization point
+	// (durable: under c.mu here; ordinary: under c.wmu inside the sealed
+	// drain), never re-read after the drain releases its locks: an
+	// admission landing in that gap would otherwise be marked consumed
+	// by a turn that never drained it and stranded behind the latch.
 	var isolatedCron bool
+	var claimPartial bool
 	var covered uint64
+	var seal inboxDrainSeal
 	var recs []wsinbox.Record
 	if durable {
 		c.mu.Lock()
 		covered = c.sends
+		seal = inboxDrainSeal{freshSeq: c.treeFreshSeq.Load(), mailFreshSeq: c.treeMailFreshSeq.Load()}
 		// Refresh under the same lock as Send, since a process start
 		// can take time and the earlier held snapshot is only advisory.
 		held, err = wsinbox.Held(c.inbox)
@@ -674,6 +691,10 @@ func (c *conv) kickInput() {
 					if len(pending)+len(held) < available {
 						// A held cron can be older than the input taken here.
 						// Advance the prefix once the deferred entries settle.
+						// The excluded entries may carry fresh seals this
+						// drain does not cover, so the submitted turn must
+						// not advance the consumed seals (see below).
+						claimPartial = true
 						covered = c.drained
 					}
 				}
@@ -685,7 +706,7 @@ func (c *conv) kickInput() {
 	} else {
 		c.beginInboxDrain()
 		defer c.endInboxDrain()
-		recs, covered = c.drainUnconfirmedInbox(false, nil)
+		recs, covered, seal = c.drainUnconfirmedInboxSealed(false, nil)
 	}
 	c.inboxMutated(len(recs))
 	if durable && err != nil {
@@ -705,10 +726,11 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
-	// Barrier-fresh seals this drain covers, snapshotted at the drain:
-	// admissions racing the drain keep a higher seal and stay owed.
-	freshAtDrain := c.treeFreshSeq.Load()
-	mailFreshAtDrain := c.treeMailFreshSeq.Load()
+	// Barrier-fresh seals this drain covers, snapshotted at the drain
+	// synchronization point above: admissions racing the drain keep a
+	// higher seal and stay owed.
+	freshAtDrain := seal.freshSeq
+	mailFreshAtDrain := seal.mailFreshSeq
 	from := c.drained
 	if !durable {
 		c.drained = covered
@@ -1067,9 +1089,12 @@ func (c *conv) kickInput() {
 	}
 	// This turn was delivered to the process: advance the barrier-fresh
 	// seals over exactly what was drained, and only when nothing drained
-	// waits behind it (rest). Input queued behind a leading command is
-	// not delivered yet, so its fresh seal stays owed a release wake.
-	if len(rest) == 0 {
+	// waits behind it (rest) and the drain took every held entry it
+	// sealed over (!claimPartial: a durable claim plan that excluded
+	// entries leaves their seals owed until a later drain delivers
+	// them). Input queued behind a leading command is not delivered
+	// yet, so its fresh seal stays owed a release wake.
+	if len(rest) == 0 && !claimPartial {
 		c.treeFreshConsumed.Store(freshAtDrain)
 		if len(mail) > 0 {
 			c.treeMailConsumedSeq.Store(mailFreshAtDrain)

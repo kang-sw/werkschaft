@@ -113,8 +113,10 @@ type conv struct {
 	treeWakeDeferred atomic.Bool
 	// treeFreshSeq counts genuine input admissions (Send, PageInput's
 	// committed write, a scheduled prompt) while the barrier was held;
-	// treeFreshConsumed is the loop's snapshot of it once such input was
-	// actually delivered to a process. The same pair for mailbox mail
+	// treeFreshConsumed is the drain's snapshot of it (taken under the
+	// same synchronization point as the drain's Send coverage, never
+	// re-read after the drain) once such input was actually delivered
+	// to a process. The same pair for mailbox mail
 	// claimed while barred (treeMailFreshSeq / treeMailConsumedSeq, the
 	// seal being a mailSignal value). Automatic work (exec completion
 	// notices, system notices, child reports) never advances these.

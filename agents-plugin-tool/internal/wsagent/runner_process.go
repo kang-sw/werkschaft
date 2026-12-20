@@ -139,7 +139,7 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 			}
 		}()
 		if c.treeBarrier.Load() > 0 {
-			c.treeWakeDeferred.Store(true)
+			c.deferTreeWake()
 			return errTreeWakeBarrier
 		}
 	}

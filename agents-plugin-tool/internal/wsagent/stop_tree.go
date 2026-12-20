@@ -382,9 +382,34 @@ func (r *Runner) unfenceTreeWake(ids []string) {
 func (c *conv) noteTreeFreshInputLocked() {
 	if c.treeBarrier.Load() > 0 {
 		c.treeFreshSeq.Add(1)
+		if c.treeBarrier.Load() == 0 {
+			// The release raced this admission: its wake may already
+			// have evaluated treeWakeDue before the seal landed, so
+			// this admission is the fresh wake itself. Clearing the
+			// latch here (every caller signals the loop next) closes
+			// the lost wake; a release wake still pending re-checks
+			// the same seals and signals again harmlessly.
+			c.treeWakeLatched.Store(false)
+		}
 		return
 	}
 	c.treeWakeLatched.Store(false)
+}
+
+// deferTreeWake records a wake refused by the tree barrier. The caller
+// observed the barrier positive; the store is followed by a re-check
+// because the release wake may already have consumed (swapped) the
+// deferred mark before this store landed, which would strand the held
+// input until an unrelated signal. Re-signaling on a zero barrier
+// closes that gap: a still-pending release wake swaps and signals
+// again, and a latched conversation keeps its residual behind the
+// latch (kickInput re-checks it) while sealed fresh work clears the
+// latch through noteTreeFreshInputLocked's own re-check.
+func (c *conv) deferTreeWake() {
+	c.treeWakeDeferred.Store(true)
+	if c.treeBarrier.Load() == 0 {
+		c.signalInbox()
+	}
 }
 
 // wakeAfterTreeBarrier runs on the barrier release that dropped this
