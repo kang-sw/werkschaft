@@ -282,7 +282,15 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			// delivery test still pins that count and delivery in every served
 			// table). Keeping them does not re-enable the preview UI.
 			"js.settings.tier_routing.single_source.preview",
-			"js.settings.tier_routing.single_source.preview_note":
+			"js.settings.tier_routing.single_source.preview_note",
+			// ac36b9b0c9da (261220-feat-rail-virtual-groups-icon-toggle-dnd-and-density)
+			// replaced the pill toggle with icon-only rail.virtual.toggle and removed
+			// .vg-hint; explicitly retain rail.virtual.on/off per the ticket decision,
+			// and rail.virtual.hint in all 11 shipped locale tables under the project's
+			// no-dropped-keys compatibility policy, without restoring the controls.
+			"rail.virtual.hint",
+			"rail.virtual.off",
+			"rail.virtual.on":
 			continue
 		}
 		if _, ok := keys[k]; !ok {
