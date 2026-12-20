@@ -383,7 +383,7 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 		nowMs := c.r.opts.Now().UnixMilli()
 		if err := c.commitDurableRecord(func(rec *Record) {
 			requeueDurableSteers(rec)
-			finishActiveTurn(rec, nowMs)
+			clearActiveTurn(rec)
 			rec.TurnOpen, rec.DurableTurn = false, nil
 			settleActivityIfWaitsInactive(rec, nowMs, waitsActive, waitsKnown)
 		}, func() { c.parkedReports = 0 }); err != nil {

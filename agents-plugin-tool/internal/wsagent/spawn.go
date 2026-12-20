@@ -593,24 +593,6 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	return nil
 }
 
-// finishActiveTurn clears a child turn's identity once, including on
-// interruption. Clearing its start in the same record update prevents a
-// replay from counting it twice. When the union segment is already open it
-// stays open: the caller either reconciles the four-way predicate in this
-// same write (ordinary settlement, keeping a running wait segment intact) or
-// force-settles it (genuine terminal close). A record with no open segment
-// (a legacy turn opened before segment tracking) settles its own turn here,
-// exactly as before segment tracking existed.
-func finishActiveTurn(rec *Record, now int64) {
-	if rec.Parent == nil || !rec.TurnOpen || rec.TurnStartedAt == 0 {
-		return
-	}
-	if rec.ActivityStartedAt == 0 {
-		rec.ActiveMs += max(now-rec.TurnStartedAt, 0)
-	}
-	rec.TurnStartedAt = 0
-}
-
 // compactionWillResume runs on the conversation loop. A summary can rotate
 // an idle session without scheduling any turn. Even an advisory-originated
 // resume, however, opens a normal reportable continuation.
@@ -630,6 +612,7 @@ func (c *conv) refreshHolding() bool {
 	c.mu.Lock()
 	c.cmpWillResume = c.compactionWillResume()
 	if c.rec.Lead || c.closed || c.turn && c.rec.TurnOpen {
+		turnOpen := c.rec.TurnOpen && !c.rec.Lead
 		c.pendingDuringTurn = false
 		changed := c.holding || c.holdingShell
 		c.holding, c.holdingShell = false, false
@@ -637,27 +620,50 @@ func (c *conv) refreshHolding() bool {
 			c.syncStateLocked()
 		}
 		c.mu.Unlock()
-		return changed || c.reconcileActivityUnion()
+		// Always reconcile, even when the holding flags changed: a closed
+		// child's segment must settle and an open turn's legacy segment
+		// must open in this same refresh. No child scan is needed here:
+		// a lead has no segment, a closed child force-settles, and an
+		// open turn is itself the active source.
+		unionChanged := c.reconcileActivityUnionSampled(activitySample{active: turnOpen, known: true})
+		return changed || unionChanged
 	}
 	replyID := c.rec.ReplyID
 	root, key := c.rec.Root, c.rec.WSKey
 	wakeRefused := c.wakeRefused
+	turnOpen := c.rec.TurnOpen
+	bgTasks := c.bgTasks
+	holderID := c.rec.HolderID
+	replaying := c.replaying
 	// During internal turns the parent checks the queue, jobs, reports and
 	// resume intent directly. Caching those here could outlive cancellation.
 	shellHold := c.bgGraceTimer != nil
 	otherHold := len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing
+	// The real exec sample is taken with the other cheap sources, under
+	// the same lock snapshot; the broad (sentinel-inclusive) ownsLiveExec
+	// below stays holding-only and never opens a union segment.
+	execReal := c.realOwnedExec()
 	if !c.turn {
 		queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
 		// A cap-abort fence retains reports solely for future recovery.
 		hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
-		shellHold = shellHold || c.bgTasks > 0 || c.ownsLiveExec()
+		shellHold = shellHold || bgTasks > 0 || c.ownsLiveExec()
 		otherHold = otherHold || c.cmpWillResume || hasReports ||
 			(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
 	}
 	c.mu.Unlock()
 
-	if !otherHold && c.r != nil {
-		otherHold = c.hasActiveResidentChild(ParentRef{Kind: ParentConversation, ReplyID: replyID})
+	// One resident-child scan serves both holding (broad, sentinel-
+	// inclusive, as before) and the union segment (real sources only, so
+	// the pre-bind exec sentinel cannot open an ancestor's segment). The
+	// scan is skipped only when neither consumer needs it: holding is
+	// already decided and a cheap union source is already active. It runs
+	// outside c.mu, as the scan always has (r.mu, then each child's lock).
+	unionActive := turnOpen || bgTasks > 0 || execReal
+	if (!otherHold || !unionActive) && c.r != nil && replyID != "" {
+		childReal, childBroad := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID})
+		unionActive = unionActive || childReal
+		otherHold = otherHold || childBroad
 	}
 	// A child can enqueue mail and wake this loop while we scan. Check the
 	// signal last, outside both locks. Only a successful empty peek proves
@@ -688,7 +694,11 @@ func (c *conv) refreshHolding() bool {
 		c.syncStateLocked()
 	}
 	c.mu.Unlock()
-	unionChanged := c.reconcileActivityUnion()
+	known := true
+	if !unionActive {
+		known = c.activityInventoryKnown(holderID, replaying)
+	}
+	unionChanged := c.reconcileActivityUnionSampled(activitySample{active: unionActive, known: known})
 	// A descendant's wake may already have reached the parent. Recheck
 	// after publishing a change that doesn't trigger a holding event.
 	if pendingChanged && !changed && c.r != nil {
@@ -717,35 +727,52 @@ func (c *conv) residentWorkLocked() bool {
 // precede its next refresh, or already have been taken from mailC. Only
 // peek while the mailbox still owns the delivery.
 func (c *conv) activeForParent(ref ParentRef) bool {
+	_, broad := c.activeForParentBoth(ref)
+	return broad
+}
+
+// activeForParentBoth reports one child's activity for its parent in a
+// single scan: broad is the historical predicate (resident work or any
+// ownsLiveExec, including the pre-bind sentinel) that holding and the
+// router board use; real excludes an exec-only sentinel, which is not
+// work and must never open an ancestor's union segment. Resident work
+// and a proven mail peek count for both. The mail peek still runs at
+// most once per generation (the empty-proven path records mailChecked).
+func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 	var peeked uint64
 	var empty bool
 	for {
 		c.mu.Lock()
 		if c.closed || c.parkedOut || c.rec.Parent == nil || *c.rec.Parent != ref {
 			c.mu.Unlock()
-			return false
+			return false, false
 		}
-		if c.residentWorkLocked() || c.ownsLiveExec() {
+		if c.residentWorkLocked() {
 			c.mu.Unlock()
-			return true
+			return true, true
+		}
+		broad = c.ownsLiveExec()
+		if c.realOwnedExec() {
+			c.mu.Unlock()
+			return true, true
 		}
 		signal := c.mailSignal.Load()
 		if c.wakeRefused || signal == c.mailChecked {
 			c.mu.Unlock()
-			return false
+			return false, broad
 		}
 		// Drain may itself have emptied the mailbox. Otherwise the peek
 		// proves only the generation captured before it began was stale.
 		if !c.mailDraining && empty && peeked == signal {
 			c.mailChecked = signal
 			c.mu.Unlock()
-			return false
+			return false, broad
 		}
 		peeker, ok := c.r.opts.Mail.(MailPeeker)
 		if c.mailDraining || !ok || peeked != 0 {
 			c.mailObserved = true
 			c.mu.Unlock()
-			return true
+			return true, true
 		}
 		root, key := c.rec.Root, c.rec.WSKey
 		c.mu.Unlock()
@@ -757,10 +784,14 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 	}
 }
 
-// Snapshot resident pointers under r.mu, then inspect each child under its
-// own lock. A child may have closed or parked since the snapshot.
-func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
+// residentKids snapshots resident pointers under r.mu, then callers
+// inspect each child under its own lock. A child may have closed or
+// parked since the snapshot.
+func (c *conv) residentKids(ref ParentRef) []*conv {
 	r := c.r
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	bucket := r.residentChildren[ref]
 	if r.residentChildren == nil {
@@ -774,13 +805,30 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 		}
 	}
 	r.mu.Unlock()
+	return kids
+}
 
-	for _, k := range kids {
+func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
+	for _, k := range c.residentKids(ref) {
 		if k.activeForParent(ref) {
 			return true
 		}
 	}
 	return false
+}
+
+// childActivity scans resident children once for both consumers: real
+// (sentinel-free) activity for the union segment and broad activity for
+// holding. A real child implies broad, so the scan stops there.
+func (c *conv) childActivity(ref ParentRef) (real, broad bool) {
+	for _, k := range c.residentKids(ref) {
+		kidReal, kidBroad := k.activeForParentBoth(ref)
+		broad = broad || kidBroad
+		if kidReal {
+			return true, true
+		}
+	}
+	return false, broad
 }
 
 // commitTurn records res as the conversation's live settled turn for Wait and
@@ -827,11 +875,12 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 }
 
 func stageTurnSettlement(rec *Record, res TurnResult, now time.Time, interim bool) {
-	// Nonterminal own-turn settlement: finishActiveTurn clears only the turn
-	// identity. Callers reconcile the wait sources (sampled outside c.mu)
-	// and settle the union segment in the same write only when no wait
-	// remains; terminal paths force-settle instead. See active_time.go.
-	finishActiveTurn(rec, now.UnixMilli())
+	// Nonterminal own-turn settlement: clearActiveTurn clears only the turn
+	// identity (promoting a legacy turn start into the segment first).
+	// Callers reconcile the wait sources (sampled outside c.mu) and settle
+	// the union segment in the same write only when no wait remains;
+	// terminal paths force-settle via finishActiveTurn. See active_time.go.
+	clearActiveTurn(rec)
 	rec.BoardSidecarActive = nil
 	rec.TurnOpen = false
 	if rec.Parent == nil {

@@ -251,7 +251,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	waitsActive, waitsKnown := c.sampleActivityUnion(true)
 	waitsNow := c.r.opts.Now().UnixMilli()
 	c.update(func(rec *Record) {
-		finishActiveTurn(rec, waitsNow)
+		clearActiveTurn(rec)
 		rec.TurnOpen = false
 		settleActivityIfWaitsInactive(rec, waitsNow, waitsActive, waitsKnown)
 		rec.HandedOffAt = ""
