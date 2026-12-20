@@ -246,40 +246,17 @@ async function checkIdle(page) {
   // Effective idle is S.now - S.lastBusy, so lastBusy must move with the jump:
   // with it left at 0, the ~12s already elapsed on stage time plus the 65s jump
   // crosses the pack's 75s daytime pause boundary (coffee_sip) before sampling.
-  // Pin the host clock to local noon via a constant offset so ctx.ui.clockMs is
-  // daytime while real time keeps advancing; restored after checkSleep, whose
-  // daytime sleepy boundary (210s, not the 90s night one) this pin also serves.
-  // Memory writes carry host-stamped epoch headers the server validates against
-  // its own clock (savedAt <= server now < expires, 30m TTL), which a noon pin
-  // would violate with HTTP 400; restamp those headers with the real clock
-  // (TTL delta preserved) so the real endpoint guard still runs.
+  // The browser context timezoneId (chosen at launch from the UTC hour) pins
+  // local time to ~noon, so the pack's daytime thresholds apply (relax 35s,
+  // pause 75s, sleepy 210s for checkSleep) without touching epoch clocks:
+  // localHour reads new Date(ctx.ui.clockMs).getHours(), and memory stamps
+  // stay valid against the server clock.
   const before = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
     return { now: S.now, lastBusy: S.lastBusy, rendered: S.rig.debugState().framesRendered };
   });
   await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
-    const realNow = Date.now;
-    const noon = new Date();
-    noon.setHours(12, 0, 0, 0);
-    const offset = noon.getTime() - realNow();
-    const realFetch = window.fetch;
-    window.defaultPackProbe.restoreClock = () => { Date.now = realNow; window.fetch = realFetch; };
-    Date.now = () => realNow() + offset;
-    window.fetch = (input, init) => {
-      const url = typeof input === 'string' ? input : input?.url;
-      if (init?.method === 'POST' && typeof url === 'string' && url.includes('/state-machine/memory')) {
-        const saved = Number(init.headers?.['X-Companion-Memory-Saved-At-Ms']);
-        const expires = Number(init.headers?.['X-Companion-Memory-Expires-At-Ms']);
-        if (Number.isFinite(saved) && Number.isFinite(expires)) {
-          const now = realNow();
-          init = { ...init, headers: { ...init.headers,
-            'X-Companion-Memory-Saved-At-Ms': String(now),
-            'X-Companion-Memory-Expires-At-Ms': String(now + (expires - saved)) } };
-        }
-      }
-      return realFetch(input, init);
-    };
     S.lastBusy = S.now;
     S.now += 65_000;
     window.WsCompanion.wakeStage();
@@ -301,11 +278,12 @@ async function checkIdle(page) {
   }
   const witness = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
-    return { now: S.now, idleMs: S.now - S.lastBusy, phase: S.posture.activity,
+    return { now: S.now, idleMs: S.now - S.lastBusy, hour: new Date().getHours(), phase: S.posture.activity,
       stateActivity: S.state.activity, sessionInactive: S.sessionInactive,
       backgroundWorking: document.querySelectorAll('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]').length };
   });
-  assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 60_000 && witness.idleMs < 75_000, JSON.stringify({ before, witness }));
+  assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 65_000 && witness.idleMs < 75_000
+    && witness.hour >= 12 && witness.hour <= 13, JSON.stringify({ before, witness }));
   assert.equal(witness.phase, 'idle');
   assert.equal(witness.stateActivity, 'idle');
   assert.equal(witness.sessionInactive, false);
@@ -352,7 +330,6 @@ async function checkSleep(page) {
   await signal(page, 'user:message_send', {});
   await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle',
     null, { timeout: 10000 });
-  await page.evaluate(() => window.defaultPackProbe.restoreClock?.());
   console.log('sleep: closed lids, blink disabled, zzz spawned, neutral face on wake');
 }
 
@@ -566,7 +543,12 @@ async function compareDizzy(page, context) {
   const errors = [];
   let page;
   try {
-    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
+    // Pin local time to ~noon via the context timezone: Etc/GMT signs are
+    // reversed (Etc/GMT-12 is UTC+12), so this offset puts the wall hour at
+    // 12 (13 if the UTC hour rolls over mid-run) while epoch clocks stay real.
+    const west = new Date().getUTCHours() - 12;
+    const timezoneId = west === 0 ? 'UTC' : 'Etc/GMT' + (west > 0 ? '+' : '') + west;
+    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark', timezoneId });
     await context.addInitScript(() => {
       if (self !== top) return;
       const workers = navigator.serviceWorker;
