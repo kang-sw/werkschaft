@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,6 +187,75 @@ func TestBoardSidecarReplacementReserveReleaseAndReuse(t *testing.T) {
 	}
 	release()
 	f.settleChild()
+}
+
+// TestBoardSidecarReplacementImmediateSlotSwitchBusy proves an immediate
+// (mode=now) account-slot switch refuses with the ordinary busy conflict
+// while a replacement reservation guards the predecessor, mutating nothing
+// and starting no work, then succeeds normally once the guard is released.
+// The seeded predecessor has no session and no process, so the released
+// switch takes the direct-bind path; slot-b admission uses a real registry
+// entry with valid Claude credentials.
+func TestBoardSidecarReplacementImmediateSlotSwitchBusy(t *testing.T) {
+	f := newBoardReplacementFixture(t, nil)
+	slotBDir := t.TempDir()
+	writeTestClaudeAuth(t, slotBDir, "tok-slot-b")
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendClaude, Label: "Slot B", ConfigDir: slotBDir}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.opts.AccountSlots = reg
+	f.settleChild()
+
+	release, err := f.reserve(t, "req-slot-switch", nil)
+	if err != nil || release == nil {
+		t.Fatalf("reserve idle predecessor: release=%v err=%v", release != nil, err)
+	}
+	before := f.child.record()
+	if before.SessionID != "" || before.AccountSlotID != "" {
+		t.Fatalf("predecessor seed = session %q slot %q, want the direct-bind shape", before.SessionID, before.AccountSlotID)
+	}
+	guardState := func() (guarded, procNil bool) {
+		f.child.do(func() { guarded, procNil = f.child.boardReplace.Load() != nil, f.child.proc == nil })
+		return guarded, procNil
+	}
+	if guarded, procNil := guardState(); !guarded || !procNil {
+		t.Fatalf("after reserve: guarded=%v procNil=%v, want guarded with no process", guarded, procNil)
+	}
+
+	res, err := f.r.SwitchConversationAccountSlotNow(before.ReplyID, "slot-b")
+	if !isConflict(err) || !strings.Contains(err.Error(), "conversation_busy") {
+		t.Fatalf("immediate switch during replacement reservation: res=%+v err=%v, want conversation_busy conflict", res, err)
+	}
+	if !reflect.DeepEqual(res, wsdashboard.AccountSlotSwitchResult{}) {
+		t.Fatalf("immediate switch during replacement reservation returned %+v, want zero result", res)
+	}
+	f.settleChild()
+	if after := f.child.record(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("guarded immediate switch mutated the predecessor record:\nbefore=%+v\nafter =%+v", before, after)
+	}
+	if guarded, procNil := guardState(); !guarded || !procNil {
+		t.Fatalf("guarded immediate switch changed runtime state: guarded=%v procNil=%v", guarded, procNil)
+	}
+
+	release()
+	f.settleChild()
+	res, err = f.r.SwitchConversationAccountSlotNow(before.ReplyID, "slot-b")
+	if err != nil {
+		t.Fatalf("immediate switch after replacement release: %v", err)
+	}
+	if res.Mode != "immediate" || res.AccountSlotID != "slot-b" || res.ConversationID != before.ReplyID {
+		t.Fatalf("immediate switch after release = %+v, want direct bind to slot-b", res)
+	}
+	f.settleChild()
+	after := f.child.record()
+	if after.AccountSlotID != "slot-b" || after.SessionID != "" || after.PendingAccountSlotID != "" {
+		t.Fatalf("released switch record = slot %q session %q pending %q, want slot-b direct bind", after.AccountSlotID, after.SessionID, after.PendingAccountSlotID)
+	}
+	if guarded, procNil := guardState(); guarded || !procNil {
+		t.Fatalf("after released switch: guarded=%v procNil=%v, want unguarded with no process started", guarded, procNil)
+	}
 }
 
 func TestBoardSidecarReplacementBusyBeforeAndAfterCheck(t *testing.T) {
