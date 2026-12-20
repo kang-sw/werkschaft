@@ -36,6 +36,9 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 	}
 	slotID := openRouterSlotID(fp)
 	s.ensureOpenRouterQuotaLoadedLocked()
+	if s.openRouterQuotaFailed[slotID] {
+		return // this slot's stored rows failed lazy validation; fail safe, neighbors unaffected
+	}
 
 	asOf := snap.AsOf
 	if asOf <= 0 || nowMs <= 0 {

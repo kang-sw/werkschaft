@@ -367,6 +367,7 @@ func (d *Daemon) poll(interval time.Duration) {
 			d.sweepSnapshotCache(time.Now())
 		case <-prune.C:
 			d.pruneSessionsTick(time.Now())
+			d.pruneOpenRouterQuotaCacheTick(time.Now())
 		}
 	}
 }
@@ -378,6 +379,18 @@ func (d *Daemon) Index() *Index { return d.index }
 // Meta returns the daemon's single SQLite metadata store, or nil when the
 // daemon stayed on legacy files after ErrCutoverUnsupported.
 func (d *Daemon) Meta() *wsmeta.Store { return d.meta }
+
+// pruneOpenRouterQuotaCacheTick drops idle OpenRouter quota projections
+// from RAM on the existing prune tick (no disk writes, no new timer).
+func (d *Daemon) pruneOpenRouterQuotaCacheTick(now time.Time) {
+	if d == nil || d.planUsage == nil {
+		return
+	}
+	s := d.planUsage
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evictIdleOpenRouterQuotaViewsLocked(now.UnixMilli())
+}
 
 // MetaSnapshot returns recovery metadata during startup, or loads a caller-owned
 // snapshot through the held SQLite store afterwards. The loaded snapshot is not

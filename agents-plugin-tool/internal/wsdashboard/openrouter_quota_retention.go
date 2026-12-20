@@ -15,7 +15,10 @@ import (
 // under source "openrouter", or quota_watermarks in the fallback file).
 // Guarded by planUsageStore.mu.
 type openRouterQuotaState struct {
-	openRouterQuotaHist        planUsageHistoryMemo
+	openRouterQuotaHist planUsageHistoryMemo
+	// openRouterQuotaSeries is the file-mode (non-SQLite) resident series.
+	// SQLite mode never retains it; per-slot metadata plus the bounded
+	// view cache (openrouter_quota_cache.go) replace it there.
 	openRouterQuotaSeries      map[string][]planUsageHistoryRecord
 	openRouterQuotaLatest      map[string]planUsageWindow
 	openRouterQuotaLoaded      bool
@@ -24,17 +27,22 @@ type openRouterQuotaState struct {
 	openRouterQuotaExpiry      openRouterQuotaExpiryHeap
 	openRouterQuotaExpiryIdx   map[string]*openRouterQuotaExpiryEntry
 	openRouterQuotaViews       map[string]openRouterQuotaView
+	// SQLite-mode startup metadata and lazy-load failure isolation.
+	openRouterQuotaMeta    map[string]openRouterQuotaSlotMeta
+	openRouterQuotaFailed  map[string]bool
+	openRouterQuotaSeeded  bool
+	openRouterQuotaViewSeq uint64
 }
 
 type openRouterQuotaView struct {
-	rev   uint64
-	reset int64
-	asOf  int64
-	until int64
-	proj  *planUsageHistoryProjection
+	rev        uint64
+	reset      int64
+	asOf       int64
+	until      int64
+	proj       *planUsageHistoryProjection
+	lastUsedMs int64
+	order      uint64
 }
-
-const openRouterQuotaMaxViews = 8
 
 const openRouterQuotaWatermarkField = "quota_watermarks"
 
@@ -79,7 +87,11 @@ func (h *openRouterQuotaExpiryHeap) Pop() any {
 func (s *planUsageStore) openRouterQuotaExpiryAtLocked(slot string) (int64, bool) {
 	var at int64
 	ok := false
-	if series := s.openRouterQuotaSeries[slot]; len(series) > 0 {
+	if s.meta != nil {
+		if m, held := s.openRouterQuotaMeta[slot]; held && m.hasOldest {
+			at, ok = m.oldestAsOf+planUsageHistoryAge.Milliseconds(), true
+		}
+	} else if series := s.openRouterQuotaSeries[slot]; len(series) > 0 {
 		at, ok = series[0].Sample.AsOf+planUsageHistoryAge.Milliseconds(), true
 	}
 	if marker, marked := s.openRouterQuotaMarkers[slot]; marked {
@@ -115,18 +127,117 @@ func (s *planUsageStore) refreshOpenRouterQuotaExpiryLocked(slot string) {
 
 // expireOpenRouterQuotaLocked drops every due sample prefix and marker,
 // oldest slot first. It returns seqs whose SQLite rows still need deleting.
+// A slot whose expiry query fails makes no progress and stops the sweep
+// (its heap node is restored), so a later completion retries it.
 func (s *planUsageStore) expireOpenRouterQuotaLocked(nowMs int64) []int64 {
 	var seqs []int64
 	for len(s.openRouterQuotaExpiry) > 0 && s.openRouterQuotaExpiry[0].at < nowMs {
 		entry := heap.Pop(&s.openRouterQuotaExpiry).(*openRouterQuotaExpiryEntry)
 		delete(s.openRouterQuotaExpiryIdx, entry.slot)
-		seqs = append(seqs, s.expireOpenRouterQuotaSlotLocked(entry.slot, nowMs)...)
+		slotSeqs, progressed := s.expireOpenRouterQuotaSlotLocked(entry.slot, nowMs)
+		seqs = append(seqs, slotSeqs...)
 		s.refreshOpenRouterQuotaExpiryLocked(entry.slot)
+		if !progressed {
+			break
+		}
 	}
 	return seqs
 }
 
-func (s *planUsageStore) expireOpenRouterQuotaSlotLocked(slot string, nowMs int64) []int64 {
+func (s *planUsageStore) expireOpenRouterQuotaSlotLocked(slot string, nowMs int64) ([]int64, bool) {
+	if s.meta != nil && s.openRouterQuotaSeeded {
+		return s.expireOpenRouterQuotaSlotMetaLocked(slot, nowMs)
+	}
+	return s.expireOpenRouterQuotaSlotFileLocked(slot, nowMs)
+}
+
+// expireOpenRouterQuotaSlotMetaLocked is the SQLite-mode expiry: only this
+// slot's due rows are queried (indexed), their seqs queue for the targeted
+// MutateUsageHistory delete, and the slot metadata advances. Nothing is
+// written here beyond the pre-existing marker-row delete on marker expiry.
+func (s *planUsageStore) expireOpenRouterQuotaSlotMetaLocked(slot string, nowMs int64) ([]int64, bool) {
+	m, held := s.openRouterQuotaMeta[slot]
+	progressed := false
+	var seqs []int64
+	var refs []wsmeta.OpenRouterQuotaSeqRef
+	if held {
+		cutoff := nowMs - planUsageHistoryAge.Milliseconds()
+		var err error
+		refs, err = s.meta.OpenRouterQuotaExpiredSeqs(context.Background(), slot, cutoff)
+		if err != nil {
+			return nil, false
+		}
+		// Rows already queued by an earlier sweep are logically dropped;
+		// never count or queue them twice (their physical delete is pending).
+		if len(s.openRouterQuotaPendingSeqs) > 0 {
+			pending := make(map[int64]bool, len(s.openRouterQuotaPendingSeqs))
+			for _, seq := range s.openRouterQuotaPendingSeqs {
+				pending[seq] = true
+			}
+			filtered := refs[:0]
+			for _, ref := range refs {
+				if !pending[ref.Seq] {
+					filtered = append(filtered, ref)
+				}
+			}
+			refs = filtered
+		}
+		if len(refs) > 0 {
+			progressed = true
+			for _, ref := range refs {
+				seqs = append(seqs, ref.Seq)
+			}
+			m.count -= int64(len(refs))
+			if m.count < 0 {
+				m.count = 0
+			}
+			if m.count == 0 {
+				m.hasOldest, m.hasNewest = false, false
+				m.newest = planUsageWindow{}
+			} else if next, err := s.meta.OpenRouterQuotaOldestSeqs(context.Background(), slot, cutoff, true, 1); err == nil && len(next) > 0 {
+				m.oldestAsOf, m.hasOldest = next[0].AsOf, true
+			} else if err != nil {
+				// Logical drop is already queued; keep the stale oldest so the
+				// heap retries this slot rather than losing track of it.
+				m.hasOldest = true
+			}
+			s.openRouterQuotaMeta[slot] = m
+			s.invalidateOpenRouterQuotaViewLocked(slot)
+		}
+	}
+
+	marker, marked := s.openRouterQuotaMarkers[slot]
+	markerExpired := marked && marker+openRouterQuotaMaxAgeMs < nowMs
+	if markerExpired {
+		progressed = true
+		delete(s.openRouterQuotaMarkers, slot)
+		_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slot)
+		s.invalidateOpenRouterQuotaViewLocked(slot)
+		if w, ok := s.openRouterQuotaLatest[slot]; ok && w.Kind == "" && w.AsOf == marker {
+			if m.hasNewest && m.count > 0 {
+				s.openRouterQuotaLatest[slot] = m.newest
+			} else {
+				delete(s.openRouterQuotaLatest, slot)
+			}
+		}
+	} else if len(refs) > 0 {
+		if m.count == 0 {
+			if w, ok := s.openRouterQuotaLatest[slot]; ok && w.Kind != "" {
+				delete(s.openRouterQuotaLatest, slot)
+			}
+			delete(s.openRouterQuotaMeta, slot)
+		}
+	}
+	if len(refs) > 0 && m.count == 0 && !marked {
+		delete(s.openRouterQuotaMeta, slot)
+	}
+	if len(refs) > 0 && m.count == 0 && markerExpired {
+		delete(s.openRouterQuotaMeta, slot)
+	}
+	return seqs, progressed
+}
+
+func (s *planUsageStore) expireOpenRouterQuotaSlotFileLocked(slot string, nowMs int64) ([]int64, bool) {
 	var seqs []int64
 	changed := false
 	series := s.openRouterQuotaSeries[slot]
@@ -172,7 +283,7 @@ func (s *planUsageStore) expireOpenRouterQuotaSlotLocked(slot string, nowMs int6
 			delete(s.openRouterQuotaLatest, slot)
 		}
 	}
-	return seqs
+	return seqs, true
 }
 
 func openRouterQuotaWindowFromSample(sample planUsageSample) planUsageWindow {
@@ -187,7 +298,12 @@ func (s *planUsageStore) applyOpenRouterQuotaMarkersLocked(markers map[string]in
 		if !validOpenRouterQuotaSlotID(slotID) || asOf <= 0 {
 			continue
 		}
-		if series := s.openRouterQuotaSeries[slotID]; len(series) > 0 && asOf <= series[len(series)-1].Sample.AsOf {
+		if s.meta != nil && s.openRouterQuotaSeeded {
+			if m, held := s.openRouterQuotaMeta[slotID]; held && m.hasNewest && asOf <= m.newest.AsOf {
+				_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slotID)
+				continue
+			}
+		} else if series := s.openRouterQuotaSeries[slotID]; len(series) > 0 && asOf <= series[len(series)-1].Sample.AsOf {
 			if s.meta != nil {
 				_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slotID)
 			}
@@ -246,7 +362,8 @@ func (s *planUsageStore) flushOpenRouterQuotaPendingLocked() bool {
 		return false
 	}
 	s.openRouterQuotaPendingSeqs = nil
-	s.openRouterQuotaHist.rev++
+	// No global rev bump: expiry already invalidated each affected slot's
+	// view when its seqs were queued, so unrelated slots stay hot.
 	return true
 }
 
