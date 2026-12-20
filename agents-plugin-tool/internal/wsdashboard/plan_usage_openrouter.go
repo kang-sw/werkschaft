@@ -270,6 +270,8 @@ func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked s
 		if k := s.openRouterSnap.Key; k != nil {
 			view.Limit = k.Limit
 			view.LimitRemaining = k.LimitRemaining
+			view.LimitReset = k.LimitReset
+			view.ResetsAt = k.ResetsAt
 			view.Usage = k.Usage
 			view.UsageDaily = k.UsageDaily
 			view.UsageWeekly = k.UsageWeekly

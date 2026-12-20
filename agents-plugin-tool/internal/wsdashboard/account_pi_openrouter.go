@@ -14,9 +14,12 @@ type piOpenRouterRecheckResponse struct {
 	OpenRouter *wscred.PiOpenRouterSummary `json:"openrouter"`
 }
 
-// handleAccountPiOpenRouterRecheck forces one coalesced API-key probe for an
-// existing Pi slot. The caller (handleAccountPi) already enforced localViewer,
-// same-origin, no-store and method guards.
+// handleAccountPiOpenRouterRecheck forces one coalesced probe for an
+// existing Pi slot's OpenRouter credential (api_key or OAuth). A present but
+// ineligible OAuth credential (empty access, elapsed/malformed expiry)
+// returns an unverified summary with no probe. The caller
+// (handleAccountPi) already enforced localViewer, same-origin, no-store and
+// method guards.
 func (d *Daemon) handleAccountPiOpenRouterRecheck(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SlotID string `json:"slot_id"`
@@ -37,8 +40,15 @@ func (d *Daemon) handleAccountPiOpenRouterRecheck(w http.ResponseWriter, r *http
 		return
 	}
 	summary, err := d.recheckPiOpenRouter(r.Context(), slotID, dir)
+	if errors.Is(err, wscred.ErrPiOpenRouterIneligible) {
+		// Present but no longer probeable: keep identity, drop no warm
+		// workers, and report unverified without a network call.
+		d.refreshAccountView()
+		writeJSON(w, http.StatusOK, piOpenRouterRecheckResponse{SlotID: slotID, OpenRouter: &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}})
+		return
+	}
 	if err != nil {
-		// A failed fresh read may mean the credential is now OAuth or absent;
+		// A failed fresh read may mean the credential is now absent;
 		// drop any memoized prior-key snapshot so later reads cannot show it.
 		if !errors.Is(err, wscred.ErrOpenRouterFingerprintMismatch) &&
 			!errors.Is(err, context.Canceled) &&

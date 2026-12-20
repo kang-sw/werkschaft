@@ -53,6 +53,10 @@ type openRouterProbeTarget struct {
 	shared bool
 	dir    string
 	slotID string
+	// expiry is the Pi credential's probe window captured at scheduling time.
+	// The zero value (api_key, missing OAuth expiry) allows probing; callers
+	// still require a nonempty fingerprint. Shared targets ignore it.
+	expiry wscred.PiOpenRouterExpiry
 }
 
 type openRouterKeyState struct {
@@ -73,8 +77,20 @@ type piOpenRouterSlotInfo struct {
 	slotID      string
 	dir         string
 	fingerprint string
-	apiKey      bool
-	epoch       uint64
+	// apiKey reports that the slot stores a literal OpenRouter credential
+	// (an api_key "key" or an OAuth "access" token). The name is retained
+	// from the API-key-only gate; eligibility is decided separately by
+	// expiry+fingerprint so an elapsed or malformed OAuth credential keeps
+	// its slot identity while yielding no live summary.
+	apiKey bool
+	expiry wscred.PiOpenRouterExpiry
+	epoch  uint64
+}
+
+// eligibleAt reports whether this slot may be probed at now. A nonempty
+// fingerprint is always required, even when no expiry is recorded.
+func (info piOpenRouterSlotInfo) eligibleAt(now time.Time) bool {
+	return info.apiKey && info.fingerprint != "" && info.expiry.Allows(now)
 }
 
 type piOpenRouterSlotTarget struct {
@@ -222,6 +238,101 @@ func clearOpenRouterKeyStateLocked(st *openRouterKeyState) {
 	st.lastErr = nil
 	st.prevCredits = 0
 	st.hasPrevCred = false
+}
+
+// openRouterKeyHasEligibleSourceLocked reports whether any live credential
+// source still backs fp at now: the shared singleton, or a Pi slot whose
+// literal credential is present and whose expiry allows probing. It assumes
+// s.mu is held. An expired Pi slot must never clear state that a shared or
+// sibling source still legitimately owns.
+func (s *planUsageStore) openRouterKeyHasEligibleSourceLocked(fp string, now time.Time) bool {
+	if s == nil || fp == "" || s.openRouterKeyed == nil {
+		return false
+	}
+	k := s.openRouterKeyed
+	if k.sharedConfig && !k.sharedRejected && k.sharedFP == fp {
+		return true
+	}
+	for _, info := range k.slots {
+		if info.fingerprint == fp && info.eligibleAt(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// clearOpenRouterKeyStateIfNoEligibleSourceLocked clears the live summary for
+// fp only when no eligible source backs it. Balances and slot identity are
+// untouched, preserving historical attribution.
+func (s *planUsageStore) clearOpenRouterKeyStateIfNoEligibleSourceLocked(fp string, st *openRouterKeyState) {
+	if st == nil || fp == "" {
+		return
+	}
+	if !s.openRouterKeyHasEligibleSourceLocked(fp, s.nowTime()) {
+		clearOpenRouterKeyStateLocked(st)
+	}
+}
+
+// concludePiProbeIneligibleLocked finishes a Pi probe that must not publish:
+// it records ErrPiOpenRouterIneligible, clears the stale live summary only
+// when no eligible source backs the fingerprint, and releases waiters.
+// It assumes s.mu is held.
+func (s *planUsageStore) concludePiProbeIneligibleLocked(st *openRouterKeyState, fp string) {
+	if st == nil {
+		return
+	}
+	if !s.closed {
+		s.clearOpenRouterKeyStateIfNoEligibleSourceLocked(fp, st)
+		st.lastErr = wscred.ErrPiOpenRouterIneligible
+	}
+	st.probing = false
+	if st.inflight != nil {
+		close(st.inflight)
+		st.inflight = nil
+	}
+}
+
+func (s *planUsageStore) clearOpenRouterKeyIfNoEligibleSource(fp string) {
+	if s == nil || fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k := s.openRouterKeyed; k != nil {
+		if st := k.keys[fp]; st != nil && !st.probing {
+			s.clearOpenRouterKeyStateIfNoEligibleSourceLocked(fp, st)
+		}
+	}
+}
+
+// piTargetEligibleLocked resolves a Pi probe target's eligibility from its
+// remembered slot info when available, falling back to the expiry captured
+// on the target. It assumes s.mu is held and performs no file I/O.
+func (s *planUsageStore) piTargetEligibleLocked(fp string, target openRouterProbeTarget, now time.Time) bool {
+	if fp == "" {
+		return false
+	}
+	if target.slotID != "" && s.openRouterKeyed != nil {
+		if info, ok := s.openRouterKeyed.slots[target.slotID]; ok && info.fingerprint == fp {
+			return info.eligibleAt(now)
+		}
+	}
+	return target.expiry.Allows(now)
+}
+
+// updatePiOpenRouterSlotInfoLocked refreshes a remembered slot's fingerprint
+// and expiry after a fresh credential read. It assumes s.mu is held.
+func (s *planUsageStore) updatePiOpenRouterSlotInfoLocked(slotID, dir, fp string, expiry wscred.PiOpenRouterExpiry) {
+	if s == nil || slotID == "" || s.openRouterKeyed == nil {
+		return
+	}
+	info, ok := s.openRouterKeyed.slots[slotID]
+	if !ok || (dir != "" && info.dir != dir) {
+		return
+	}
+	info.fingerprint = fp
+	info.expiry = expiry
+	s.openRouterKeyed.slots[slotID] = info
 }
 
 // pruneOpenRouterKeyedBalancesLocked removes expired balance buckets across
@@ -388,13 +499,28 @@ func clonePiOpenRouterSummary(in *wscred.PiOpenRouterSummary) *wscred.PiOpenRout
 	return &out
 }
 
-func piSnapshotHasOpenRouterAPIKey(snap wscred.PiSlotSnapshot) bool {
+// piSnapshotHasOpenRouterProvider reports whether the snapshot stores any
+// OpenRouter credential (api_key or OAuth), even when its literal is empty
+// or its OAuth expiry no longer allows probing.
+func piSnapshotHasOpenRouterProvider(snap wscred.PiSlotSnapshot) bool {
 	for _, p := range snap.Providers {
-		if p.ID == string(wscred.ProviderOpenRouter) && p.Type == "api_key" {
+		if p.ID == string(wscred.ProviderOpenRouter) {
 			return true
 		}
 	}
 	return false
+}
+
+// piSnapshotHasOpenRouterAPIKey is retained for existing callers/tests; it now
+// reports any literal OpenRouter credential provider, including OAuth.
+func piSnapshotHasOpenRouterAPIKey(snap wscred.PiSlotSnapshot) bool {
+	return piSnapshotHasOpenRouterProvider(snap)
+}
+
+// piSnapshotOpenRouterEligible reports whether the snapshot's literal
+// credential may be probed at now. A nonempty fingerprint is always required.
+func piSnapshotOpenRouterEligible(snap wscred.PiSlotSnapshot, now time.Time) bool {
+	return snap.Fingerprint != "" && snap.OpenRouterExpiry.Allows(now)
 }
 
 func openRouterKeySummaryLocked(st *openRouterKeyState) *wscred.PiOpenRouterSummary {
@@ -423,10 +549,14 @@ func openRouterKeySummaryLocked(st *openRouterKeyState) *wscred.PiOpenRouterSumm
 				out.Balance = &bal
 			}
 		}
-		if k := st.snap.Key; k != nil && k.LimitRemaining != nil {
-			v := *k.LimitRemaining
-			if !math.IsNaN(v) && !math.IsInf(v, 0) {
-				out.LimitRemaining = &v
+		if k := st.snap.Key; k != nil {
+			out.LimitReset = k.LimitReset
+			out.ResetsAt = k.ResetsAt
+			if k.LimitRemaining != nil {
+				v := *k.LimitRemaining
+				if !math.IsNaN(v) && !math.IsInf(v, 0) {
+					out.LimitRemaining = &v
+				}
 			}
 		}
 	}
@@ -465,9 +595,33 @@ func (s *planUsageStore) openRouterSummaryForFingerprint(fp string) *wscred.PiOp
 	if k == nil || fp == "" {
 		return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
 	}
+	// A fingerprint backed only by ineligible Pi slots (elapsed/malformed
+	// OAuth expiry) yields no stale live summary. Orphan key state with no
+	// remembered source keeps the baseline projection.
+	backed := k.sharedFP == fp && k.sharedConfig
+	if backed && k.sharedRejected {
+		return clonePiOpenRouterSummary(openRouterKeySummaryLocked(k.keys[fp]))
+	}
+	if !backed {
+		for _, info := range k.slots {
+			if info.apiKey && info.fingerprint == fp {
+				backed = true
+				break
+			}
+		}
+	}
+	if backed && !s.openRouterKeyHasEligibleSourceLocked(fp, s.nowTime()) {
+		if st := k.keys[fp]; st != nil && !st.probing {
+			clearOpenRouterKeyStateLocked(st)
+		}
+		return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
+	}
 	return clonePiOpenRouterSummary(openRouterKeySummaryLocked(k.keys[fp]))
 }
 
+// piOpenRouterSummaryForFingerprint returns the cached summary when the
+// caller has established that a literal OpenRouter credential is present;
+// apiKey retains its historical parameter name (see piOpenRouterSlotInfo).
 func (d *Daemon) piOpenRouterSummaryForFingerprint(fp string, apiKey bool) *wscred.PiOpenRouterSummary {
 	if !apiKey {
 		return nil
@@ -503,6 +657,10 @@ func (s *planUsageStore) forgetPiOpenRouterSlot(slotID, dir string) {
 }
 
 func (s *planUsageStore) notePiOpenRouterSlot(slotID, dir, fp string, apiKey bool, epoch uint64) {
+	s.notePiOpenRouterSlotWithExpiry(slotID, dir, fp, apiKey, wscred.PiOpenRouterExpiry{}, epoch)
+}
+
+func (s *planUsageStore) notePiOpenRouterSlotWithExpiry(slotID, dir, fp string, apiKey bool, expiry wscred.PiOpenRouterExpiry, epoch uint64) {
 	if s == nil {
 		return
 	}
@@ -523,7 +681,7 @@ func (s *planUsageStore) notePiOpenRouterSlot(slotID, dir, fp string, apiKey boo
 			}
 		}
 	}
-	k.slots[slotID] = piOpenRouterSlotInfo{slotID: slotID, dir: dir, fingerprint: fp, apiKey: apiKey, epoch: epoch}
+	k.slots[slotID] = piOpenRouterSlotInfo{slotID: slotID, dir: dir, fingerprint: fp, apiKey: apiKey, expiry: expiry, epoch: epoch}
 }
 
 // recheckPiOpenRouter explicitly re-reads the slot credential, revalidates its
@@ -557,7 +715,7 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 			invalidate()
 			return nil, err
 		}
-		if !piSnapshotHasOpenRouterAPIKey(raw) || raw.Fingerprint == "" {
+		if !piSnapshotHasOpenRouterProvider(raw) {
 			invalidate()
 			return nil, wscred.ErrNotConfigured
 		}
@@ -569,6 +727,21 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 	}
 	if !primed {
 		return nil, wscred.ErrOpenRouterKeyChanged
+	}
+	// A present credential whose OAuth expiry has elapsed/is malformed, or
+	// whose literal access is empty, is unverified without any network call.
+	// Identity stays primed/noted so rails and history keep the slot, while
+	// only its stale live summary is cleared (when no eligible source backs it).
+	recheckNow := time.Now()
+	if d.planUsage != nil {
+		recheckNow = d.planUsage.nowTime()
+	}
+	if !piSnapshotOpenRouterEligible(snap, recheckNow) {
+		if d.planUsage != nil {
+			d.planUsage.notePiOpenRouterSlotWithExpiry(slotID, dir, snap.Fingerprint, true, snap.OpenRouterExpiry, epoch)
+			d.planUsage.clearOpenRouterKeyIfNoEligibleSource(snap.Fingerprint)
+		}
+		return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
 	}
 	probeStore, ok := storeAny.(openRouterPiProbeStore)
 	if !ok {
@@ -583,6 +756,9 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 		defer cancel()
 		usage, perr := probeStore.ProbePiOpenRouterUsage(probeCtx, dir, snap.Fingerprint)
 		summary := openRouterSummaryFromProbe(usage, perr)
+		if errors.Is(perr, wscred.ErrPiOpenRouterIneligible) {
+			return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
+		}
 		if perr != nil && !errors.Is(perr, context.Canceled) && !errors.Is(perr, context.DeadlineExceeded) {
 			invalidate()
 		}
@@ -602,8 +778,8 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 		k.store = storeAny
 	}
 	s.mu.Unlock()
-	s.notePiOpenRouterSlot(slotID, dir, snap.Fingerprint, true, epoch)
-	return s.recheckPiOpenRouterProbe(ctx, snap.Fingerprint, openRouterProbeTarget{dir: dir, slotID: slotID})
+	s.notePiOpenRouterSlotWithExpiry(slotID, dir, snap.Fingerprint, true, snap.OpenRouterExpiry, epoch)
+	return s.recheckPiOpenRouterProbe(ctx, snap.Fingerprint, openRouterProbeTarget{dir: dir, slotID: slotID, expiry: snap.OpenRouterExpiry})
 }
 
 func (s *planUsageStore) newOpenRouterProbeContext(ctx context.Context) (context.Context, func()) {
@@ -637,6 +813,9 @@ func (s *planUsageStore) startOpenRouterProbeLocked(fp string, target openRouter
 		return nil, false
 	}
 	k := s.ensureOpenRouterKeyedLocked()
+	if !target.shared && !s.piTargetEligibleLocked(fp, target, s.nowTime()) {
+		return k.keys[fp], false
+	}
 	st := s.ensureOpenRouterKeyStateLocked(k, fp)
 	if st.probing {
 		return st, false
@@ -691,11 +870,14 @@ func (s *planUsageStore) scheduleCachedPiOpenRouterLocked(creds openRouterSlotCr
 		if !info.apiKey || info.fingerprint == "" || seen[info.fingerprint] {
 			continue
 		}
+		if !info.eligibleAt(s.nowTime()) {
+			continue
+		}
 		if info.fingerprint == k.sharedFP && k.sharedConfig {
 			continue
 		}
 		seen[info.fingerprint] = true
-		if launch := s.scheduleOpenRouterProbeLocked(info.fingerprint, openRouterProbeTarget{dir: info.dir, slotID: id}, force); launch != nil {
+		if launch := s.scheduleOpenRouterProbeLocked(info.fingerprint, openRouterProbeTarget{dir: info.dir, slotID: id, expiry: info.expiry}, force); launch != nil {
 			launches = append(launches, launch)
 		}
 	}
@@ -771,6 +953,37 @@ func revalidatePiOpenRouterTarget(fp string, target openRouterProbeTarget) error
 	return nil
 }
 
+// revalidatePiOpenRouterTargetEligibility re-reads the slot credential after
+// a coalesced probe. eligible=false with a nil error means the credential is
+// still present but may not be probed now (empty literal, or OAuth expiry
+// elapsed/malformed at the store clock); the returned snapshot carries the
+// fresh fingerprint/expiry for slot bookkeeping. Identity failures (provider
+// gone, fingerprint changed) return an error as before.
+func (s *planUsageStore) revalidatePiOpenRouterTargetEligibility(fp string, target openRouterProbeTarget) (bool, wscred.PiSlotSnapshot, error) {
+	var snap wscred.PiSlotSnapshot
+	if target.dir == "" {
+		return false, snap, wscred.ErrNotConfigured
+	}
+	got, err := wscred.ReadPiSlotSnapshot(target.dir)
+	if err != nil {
+		return false, snap, err
+	}
+	snap = got
+	if !piSnapshotHasOpenRouterProvider(snap) {
+		return false, snap, wscred.ErrNotConfigured
+	}
+	if snap.Fingerprint == "" {
+		return false, snap, nil
+	}
+	if snap.Fingerprint != fp {
+		return false, snap, wscred.ErrOpenRouterFingerprintMismatch
+	}
+	if !snap.OpenRouterExpiry.Allows(s.nowTime()) {
+		return false, snap, nil
+	}
+	return true, snap, nil
+}
+
 func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string, target openRouterProbeTarget) (*wscred.PiOpenRouterSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -782,6 +995,14 @@ func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string
 	}
 	k := s.ensureOpenRouterKeyedLocked()
 	st := s.ensureOpenRouterKeyStateLocked(k, fp)
+	// When a probe is already in flight, fall through to the coalesced wait:
+	// the executor owns st.probing and will conclude ineligible itself. The
+	// post-wait revalidation below then reports unverified for this slot.
+	if !target.shared && !st.probing && !s.piTargetEligibleLocked(fp, target, s.nowTime()) {
+		s.concludePiProbeIneligibleLocked(st, fp)
+		s.mu.Unlock()
+		return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
+	}
 	if st.probing {
 		ch := st.inflight
 		var lifeDone <-chan struct{}
@@ -797,16 +1018,27 @@ func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string
 			return nil, context.Canceled
 		}
 		if !target.shared {
-			if verr := revalidatePiOpenRouterTarget(fp, target); verr != nil {
+			eligible, freshSnap, verr := s.revalidatePiOpenRouterTargetEligibility(fp, target)
+			if verr != nil {
 				piSlotProviders.invalidate(target.dir)
 				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
 				return nil, verr
+			}
+			if !eligible {
+				s.mu.Lock()
+				s.updatePiOpenRouterSlotInfoLocked(target.slotID, target.dir, freshSnap.Fingerprint, freshSnap.OpenRouterExpiry)
+				s.concludePiProbeIneligibleLocked(st, fp)
+				s.mu.Unlock()
+				return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
 			}
 		}
 		s.mu.Lock()
 		summary := clonePiOpenRouterSummary(openRouterKeySummaryLocked(st))
 		err := st.lastErr
 		s.mu.Unlock()
+		if errors.Is(err, wscred.ErrPiOpenRouterIneligible) {
+			return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
+		}
 		return summary, err
 	}
 	st, started := s.startOpenRouterProbeLocked(fp, target, true)
@@ -824,6 +1056,9 @@ func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string
 	summary := clonePiOpenRouterSummary(openRouterKeySummaryLocked(st))
 	err := st.lastErr
 	s.mu.Unlock()
+	if errors.Is(err, wscred.ErrPiOpenRouterIneligible) {
+		return &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}, nil
+	}
 	return summary, err
 }
 
@@ -831,6 +1066,20 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 	probeCtx, cancel := s.newOpenRouterProbeContext(ctx)
 	defer cancel()
 
+	// Re-check eligibility at execution time: a credential can lapse between
+	// scheduling and the probe goroutine running. No network call is made for
+	// an empty, elapsed, or malformed Pi credential.
+	if !target.shared {
+		s.mu.Lock()
+		eligible := s.piTargetEligibleLocked(fp, target, s.nowTime())
+		if !eligible {
+			s.concludePiProbeIneligibleLocked(st, fp)
+		}
+		s.mu.Unlock()
+		if !eligible {
+			return
+		}
+	}
 	var sharedStart openRouterSlotCredentials
 	sharedStartCaptured := false
 	if !target.shared {
@@ -887,7 +1136,7 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 			// Revalidation failures invalidate the prior identity instead of
 			// leaving its cached verification/balance readable.
 			if finalErr != nil && !errors.Is(finalErr, context.Canceled) && !errors.Is(finalErr, context.DeadlineExceeded) {
-				clearOpenRouterKeyStateLocked(st)
+				s.clearOpenRouterKeyStateIfNoEligibleSourceLocked(fp, st)
 			}
 			if setLastProbe {
 				st.lastProbe = s.nowTime()
@@ -911,7 +1160,7 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 			if !target.shared {
 				s.forgetPiOpenRouterSlotLocked(target.slotID, target.dir)
 			}
-			clearOpenRouterKeyStateLocked(st)
+			s.clearOpenRouterKeyStateIfNoEligibleSourceLocked(fp, st)
 			st.lastProbe = s.nowTime()
 			st.lastErr = err
 		}
@@ -924,6 +1173,15 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 		return
 	}
 	if err != nil && errors.Is(err, wscred.ErrNotConfigured) {
+		if !target.shared && target.dir != "" {
+			if fresh, ferr := wscred.ReadPiSlotSnapshot(target.dir); ferr == nil && piSnapshotHasOpenRouterProvider(fresh) && !piSnapshotOpenRouterEligible(fresh, s.nowTime()) {
+				s.mu.Lock()
+				s.updatePiOpenRouterSlotInfoLocked(target.slotID, target.dir, fresh.Fingerprint, fresh.OpenRouterExpiry)
+				s.concludePiProbeIneligibleLocked(st, fp)
+				s.mu.Unlock()
+				return
+			}
+		}
 		if !target.shared {
 			piSlotProviders.invalidate(target.dir)
 		}
@@ -950,6 +1208,22 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 			close(st.inflight)
 			st.inflight = nil
 		}
+		s.mu.Unlock()
+		return
+	}
+	if err != nil && errors.Is(err, wscred.ErrPiOpenRouterIneligible) && !target.shared {
+		var fresh wscred.PiSlotSnapshot
+		haveFresh := false
+		if target.dir != "" {
+			if snapNow, ferr := wscred.ReadPiSlotSnapshot(target.dir); ferr == nil {
+				fresh, haveFresh = snapNow, true
+			}
+		}
+		s.mu.Lock()
+		if haveFresh {
+			s.updatePiOpenRouterSlotInfoLocked(target.slotID, target.dir, fresh.Fingerprint, fresh.OpenRouterExpiry)
+		}
+		s.concludePiProbeIneligibleLocked(st, fp)
 		s.mu.Unlock()
 		return
 	}
@@ -985,25 +1259,38 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 				}
 			}
 		} else if target.dir != "" {
-			got, ferr := wscred.ReadPiOpenRouterFingerprint(target.dir)
+			gotSnap, ferr := wscred.ReadPiSlotSnapshot(target.dir)
 			if ferr != nil {
 				piSlotProviders.invalidate(target.dir)
 				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
 				abort(ferr, true)
 				return
 			}
-			if got == "" {
+			if !piSnapshotHasOpenRouterProvider(gotSnap) {
 				piSlotProviders.invalidate(target.dir)
 				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
 				abort(wscred.ErrNotConfigured, true)
 				return
 			}
-			if got != fp {
+			if gotSnap.Fingerprint == "" || !gotSnap.OpenRouterExpiry.Allows(s.nowTime()) {
+				// Present but ineligible (empty literal or elapsed/malformed
+				// expiry, possibly lapsed mid-flight): publish nothing, keep
+				// slot identity, and preserve shared/sibling live state.
+				s.mu.Lock()
+				s.updatePiOpenRouterSlotInfoLocked(target.slotID, target.dir, gotSnap.Fingerprint, gotSnap.OpenRouterExpiry)
+				s.concludePiProbeIneligibleLocked(st, fp)
+				s.mu.Unlock()
+				return
+			}
+			if gotSnap.Fingerprint != fp {
 				piSlotProviders.invalidate(target.dir)
 				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
 				abort(wscred.ErrOpenRouterFingerprintMismatch, true)
 				return
 			}
+			s.mu.Lock()
+			s.updatePiOpenRouterSlotInfoLocked(target.slotID, target.dir, gotSnap.Fingerprint, gotSnap.OpenRouterExpiry)
+			s.mu.Unlock()
 			// A Pi-originated probe may mirror the shared singleton only while
 			// the shared key generation it started against is still current.
 			if sharedStartCaptured {
@@ -1405,14 +1692,42 @@ func (s *planUsageStore) openRouterKeySlotLocked(fp string, shared bool, piSlots
 	if k := s.openRouterKeyed; k != nil {
 		st = k.keys[fp]
 	}
+	// Live figures require an eligible source at nowMs: the shared singleton
+	// (even when rejected, handled below) or a Pi slot in this group whose
+	// expiry allows probing. An expired Pi slot keeps its identity and cost
+	// history above, but contributes no stale live summary.
+	eligible := shared && creds.configured && creds.fp == fp
+	sourced := eligible
+	if s.openRouterKeyed != nil {
+		now := time.UnixMilli(nowMs)
+		for _, id := range piSlots {
+			info, ok := s.openRouterKeyed.slots[id]
+			if !ok || info.fingerprint != fp {
+				continue
+			}
+			sourced = true
+			if info.eligibleAt(now) {
+				eligible = true
+				break
+			}
+		}
+	}
+	if !sourced {
+		eligible = true
+	}
+	if !eligible && st != nil && !st.probing && !(shared && creds.rejected) {
+		clearOpenRouterKeyStateLocked(st)
+	}
 	rejected := shared && creds.rejected
 	status := ""
 	probing := false
 	if st != nil {
 		probing = st.probing
-		rejected = rejected || st.rejected
-		status = st.status
-		if st.snap != nil && !rejected {
+		rejected = rejected || (eligible && st.rejected)
+		if eligible {
+			status = st.status
+		}
+		if eligible && st.snap != nil && !rejected {
 			if st.snap.AsOf > asOf {
 				asOf = st.snap.AsOf
 			}
@@ -1431,6 +1746,8 @@ func (s *planUsageStore) openRouterKeySlotLocked(fp string, shared bool, piSlots
 			if key := st.snap.Key; key != nil {
 				view.Limit = cloneFloatPtr(key.Limit)
 				view.LimitRemaining = cloneFloatPtr(key.LimitRemaining)
+				view.LimitReset = key.LimitReset
+				view.ResetsAt = key.ResetsAt
 				view.Usage = cloneFloatPtr(key.Usage)
 				view.UsageDaily = cloneFloatPtr(key.UsageDaily)
 				view.UsageWeekly = cloneFloatPtr(key.UsageWeekly)
@@ -1489,6 +1806,12 @@ func (d *Daemon) refreshPiOpenRouterWithRefresh(force bool) {
 	_, hasPi := storeAny.(openRouterPiProbeStore)
 	if !hasFP && !hasPi {
 		return
+	}
+	if force {
+		// Viewer-forced refresh first drops the warm credential cache (file
+		// reads only) so an external rotation is picked up by the discovery
+		// pass below. Ordinary polls keep the warm cache untouched.
+		piSlotProviders.invalidateAll()
 	}
 	if hasFP {
 		s.refreshOpenRouter()
@@ -1610,7 +1933,17 @@ func (s *planUsageStore) runPiOpenRouterWorker(k *openRouterKeyedState, ctx cont
 			return
 		case <-k.workerWake:
 		case <-ticker.C:
+			// Cache refresh only: drop warm snapshots so the next viewer
+			// read re-reads auth.json. The ticker must never run discovery
+			// or probe the network unsolicited after viewers depart; the
+			// wake generated by this invalidation is swallowed here, while
+			// explicit login/logout invalidations still wake discovery.
 			piSlotProviders.invalidateAll()
+			select {
+			case <-k.workerWake:
+			default:
+			}
+			continue
 		}
 		if ctx.Err() != nil {
 			return
@@ -1677,6 +2010,7 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 			dir:         target.dir,
 			fingerprint: snap.Fingerprint,
 			apiKey:      true,
+			expiry:      snap.OpenRouterExpiry,
 			epoch:       epoch,
 		}
 	}
@@ -1717,20 +2051,24 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 			continue
 		}
 		activeFP[info.fingerprint] = true
-		if seen[info.fingerprint] {
-			continue
-		}
-		seen[info.fingerprint] = true
 		if info.fingerprint == k.sharedFP && k.sharedConfig {
-			if k.sharedRejected {
+			if k.sharedRejected || seen[info.fingerprint] {
 				continue
 			}
+			seen[info.fingerprint] = true
 			if launch := s.scheduleOpenRouterProbeLocked(info.fingerprint, openRouterProbeTarget{shared: true}, false); launch != nil {
 				launches = append(launches, launch)
 			}
 			continue
 		}
-		if launch := s.scheduleOpenRouterProbeLocked(info.fingerprint, openRouterProbeTarget{dir: info.dir, slotID: id}, false); launch != nil {
+		if !info.eligibleAt(s.nowTime()) {
+			continue
+		}
+		if seen[info.fingerprint] {
+			continue
+		}
+		seen[info.fingerprint] = true
+		if launch := s.scheduleOpenRouterProbeLocked(info.fingerprint, openRouterProbeTarget{dir: info.dir, slotID: id, expiry: info.expiry}, false); launch != nil {
 			launches = append(launches, launch)
 		}
 	}

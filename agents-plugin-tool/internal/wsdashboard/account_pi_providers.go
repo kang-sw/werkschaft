@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 )
@@ -349,13 +350,25 @@ func (d *Daemon) piSlotsWithProviders() []wscred.AccountSlotView {
 			continue
 		}
 		list := append([]wscred.PiSlotProvider(nil), snap.Providers...)
-		apiKey := piSnapshotHasOpenRouterAPIKey(snap)
+		// The cached snapshot carries the OAuth expiry, so warm reads
+		// re-evaluate eligibility at the current clock with no file I/O:
+		// an elapsed/malformed expiry (or empty literal) keeps the provider
+		// present with an unverified summary instead of a stale live one.
+		hasProvider := piSnapshotHasOpenRouterProvider(snap)
+		now := time.Now()
+		if d.planUsage != nil {
+			now = d.planUsage.nowTime()
+		}
 		var summary *wscred.PiOpenRouterSummary
-		if apiKey {
-			summary = d.piOpenRouterSummaryForFingerprint(snap.Fingerprint, true)
+		if hasProvider {
+			if piSnapshotOpenRouterEligible(snap, now) {
+				summary = d.piOpenRouterSummaryForFingerprint(snap.Fingerprint, true)
+			} else {
+				summary = &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
+			}
 		}
 		for j := range list {
-			if list[j].ID == string(wscred.ProviderOpenRouter) && list[j].Type == "api_key" {
+			if list[j].ID == string(wscred.ProviderOpenRouter) {
 				list[j].OpenRouter = clonePiOpenRouterSummary(summary)
 			}
 		}
