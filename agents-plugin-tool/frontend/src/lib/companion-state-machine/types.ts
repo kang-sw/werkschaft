@@ -74,7 +74,14 @@ export type MixerState = {
 export type MixerFallback = { fallback: true };
 export type MixerUpdate = MixerState | MixerFallback;
 export type StateMachineContract = "legacy" | "update";
-export type UpdateContext = Omit<StateMachineContext, "builtin"> & { swapLaptop(): void };
+export type MemoryWrite = { schema: 1; value: Record<string, unknown>; ttlMs?: number };
+export type MemorySnapshot = { schema: 1; value: Record<string, unknown>; savedAtMs: number };
+/** Only the trusted host keeps the absolute deadline. A null commit clears the slot. */
+export type MemoryCommit = { write: MemoryWrite; snapshot: MemorySnapshot; expiresAtMs: number } | null;
+export type UpdateContext = Omit<StateMachineContext, "builtin"> & {
+  swapLaptop(): void;
+  setMemory?(payload: MemoryWrite | null): void;
+};
 export type StateMachineUpdate = (dtMs: number, events: StateMachineEvent[], ctx: UpdateContext) => MixerUpdate | null | undefined;
 export type VoiceStage = "idle" | "recording" | "transcribing" | "refining";
 
@@ -167,6 +174,7 @@ export type CompanionIntent = {
 };
 
 export type StateMachineContext = {
+  memory?: MemorySnapshot;
   apiVersion: 1;
   lead: {
     sessionId: string;
@@ -384,7 +392,8 @@ export type BridgeToHost =
    */
   | { type: "result"; generationId: number; seq: number; intent: unknown; durationMs: number; error?: string; protocolError?: string }
   | { type: "update-result" | "alive"; generationId: number; seq: number; durationMs: number;
-      state?: unknown; error?: string; protocolError?: string; swapLaptop?: boolean; pendingEpoch?: number }
+      state?: unknown; error?: string; protocolError?: string; swapLaptop?: boolean; pendingEpoch?: number;
+      memory?: MemoryWrite | null }
   | { type: "probe"; generationId: number; seq: number; probe: WorkerProbe };
 
 /** Names of the generated ES modules the daemon serves (frontend/src/<stem>.ts entries). */
