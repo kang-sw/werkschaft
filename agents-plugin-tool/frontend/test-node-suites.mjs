@@ -23,7 +23,7 @@ const dashboard = `
   composer-send-hold composer-sleep composer-ucmd-card composer-usercmd-compact
   composer-usercmd-v2 confirmation conv-closed-batch conv-extra-motion
   conv-live-call-graft conv-reveal conv-sumi-behavior conv-turn-auto-collapse
-  conv-turn-summary conversation-residency convo-scroll-lock convo-scroll-range
+  conv-turn-summary conversation-date-separator conversation-residency convo-scroll-lock convo-scroll-range
   convo-scroll-rest daemon-guide daemon-guide-intro daemon-guide-steps dashboard-cron
   desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge entries-floor
   files-dblclick-open frame-cap frame-inline frontend-dump gallery-convo
