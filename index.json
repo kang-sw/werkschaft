@@ -432,6 +432,9 @@
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
     },
+    "261220-feat-sidecar-prompt-digest-auto-respawn": {
+      "registered_at": "2026-12-20T10:48:45Z"
+    },
     "261220-feat-tier-routing-single-source-backend": {
       "registered_at": "2026-12-20T08:08:46Z",
       "lease": {
