@@ -175,6 +175,10 @@
   let channel = null;
   let last = { packId: "", status: "none", reason: "" };
   let liveSignals = null;
+  // Page-scoped live memory (host RAM authoritative, daemon RAM mirror).
+  // Keep records across reattachment and recovery. Only the mirror
+  // scheduler pauses when the stage detaches.
+  let liveMemory = null;
   const spawnStats = { intent: 0, mixer: 0, last: null };
   function recordSpawn(entries, path = "intent") {
     const list = Array.isArray(entries) ? entries : [entries];
@@ -195,6 +199,10 @@
       const paused = !!(S.doc?.hidden || S.characterHidden || S.vrmRailVisible === false);
       host?.setPaused(paused);
       current.run?.fallback?.host?.setPaused(paused);
+      // The live-memory mirror follows the same paused (hidden/opted-out)
+      // stage state: no mirror timers run while paused, pending writes
+      // resume on visibility, and page RAM is kept throughout.
+      if (liveMemory) liveMemory.setHidden(paused);
     }
   }
   function reportSignal(kind, payload) {
@@ -234,6 +242,19 @@
       inputTrackers.set(S, tracker);
     }
     return readInputState(S, tracker);
+  }
+
+  // The one live-memory instance for this page. Only fetch is injected
+  // from this classic realm: clock and timers stay with the module realm
+  // (some hosts run this script without timer globals), and visibility
+  // arrives through syncVisibility above.
+  function ensureLiveMemory(run) {
+    if (!liveMemory) {
+      liveMemory = run.lib.createLiveMemory({
+        fetch: (url, init) => fetch(url, init),
+      });
+    }
+    return liveMemory;
   }
 
   function loadLib() {
@@ -532,6 +553,7 @@
   }
 
   function stop(att) {
+    liveMemory?.setHidden(true);
     clearRecoveryTimer(att);
     const run = att.run;
     att.run = null;
@@ -625,18 +647,28 @@
     }
   }
 
-  function getCtx(att, run) {
+  function getCtx(att, run, target) {
     if (att.S.model !== att.pack && alive(att, run)) queueMicrotask(() => {
       if (!alive(att, run)) return;
       detach();
       report(att.S, "", "none", "");
     });
     syncVisibility(att.S);
-    return att.wrap?.ctx() || {};
+    const base = att.wrap?.ctx() || {};
+    // Memory reads bind to the primary pack conductor's own host: the
+    // init ctx passes its run as target, the ticker rechecks its target on
+    // every call, and neither default path nor the fallback conductor
+    // (which passes no target / a non-run target) ever receives a snapshot.
+    // A separate reversible fallback alongside the primary does not inert
+    // the primary's own reads; host identity, liveness and defaultMode do.
+    const isPrimary = target === run && alive(att, run) && run.host && !run.hostDisposed && !run.defaultMode;
+    if (!isPrimary || !liveMemory) return base;
+    const memory = liveMemory.snapshot(att.pack.id);
+    return memory ? { ...base, memory } : base;
   }
 
   function startTicker(att, run, target) {
-    target.stopTicker = target.host.startUpdateTicker(() => getCtx(att, run), undefined,
+    target.stopTicker = target.host.startUpdateTicker(() => getCtx(att, run, target), undefined,
       () => att.S.rig?.getCoLeadState?.()?.pendingLaptopSwapEpoch || 0);
   }
 
@@ -694,7 +726,7 @@
     run.ready = false;
     const primary = run.host;
     const result = await primary.load({ packId: att.pack.id, etag: script.rev,
-      scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run) });
+      scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run, run) });
     if (!alive(att, run)) return;
     if (result.status !== "active" || primary.contract() !== "update") {
       if (useDefault) {
@@ -746,7 +778,18 @@
   }
 
   function createPrimary(att, run) {
-    const primary = run.lib.createSandboxHost();
+    const memory = ensureLiveMemory(run);
+    const primary = run.lib.createSandboxHost({
+      // Writes bind to the primary pack conductor's own host: a stale
+      // host or a default-mode run drops the commit, while the primary
+      // keeps writing its own slot even while a separate reversible
+      // fallback conductor yields the stage. The fallback host is created
+      // without this sink at all.
+      commitMemory: change => {
+        if (!alive(att, run) || run.host !== primary || run.hostDisposed || run.defaultMode) return;
+        memory.commit(att.pack.id, change);
+      },
+    });
     primary.onDiagnostic(async d => {
       if (!alive(att, run) || run.host !== primary) return;
       if (d.kind === "fallback" && run.ready) {
@@ -819,6 +862,13 @@
         if (alive(att, run)) await loadConductor(att, run, script, true);
       }
       else {
+        // Bootstrap the daemon RAM snapshot in parallel with the script
+        // fetch (the helper bounds it to 500 ms including the body and
+        // resolves empty on 404/503/non-OK/timeout). This primary branch
+        // only: neither default path bootstraps. Seeding lands in the
+        // page slot before loadConductor, so the first update reads
+        // ctx.memory synchronously.
+        const memoryReady = ensureLiveMemory(run).bootstrap(att.pack.id);
         let script;
         try { script = await fetchScript(att.pack.id, revOf(att), att.S.cancel?.signal); }
         catch (error) {
@@ -830,6 +880,8 @@
           }
           return;
         }
+        if (!alive(att, run)) return;
+        await memoryReady;
         if (!alive(att, run)) return;
         att.etag = script.rev;
         switchAuthority(att, run.host);

@@ -5,12 +5,13 @@
 // fallback, and epoch-matched swapLaptop commits.
 
 import { buildContext, MS_MAX, sanitizeEvent } from "./dto.ts";
+import { MEMORY_INVALID_WARNING, stampMemoryWrite } from "./memory.ts";
 import { validateMixerState } from "./mixer-state.ts";
 import {
   HARD_STALL_MS, SELF_BUDGET_MS, UPDATE_ACK_MS, UPDATE_EVENTS_MAX, UPDATE_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  HostToBridge, MixerUpdate, StateMachineContext, StateMachineContract, StateMachineEvent,
+  HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext, StateMachineContract, StateMachineEvent,
 } from "./types.ts";
 import type { SandboxDiagnostic, SandboxEnv, TimerHandle } from "./host.ts";
 
@@ -29,6 +30,8 @@ export type UpdateHostDeps = {
   strike(why: string, durationMs?: number): void;
   resetStrikes(): void;
   fallBack(why: string, recoverable?: boolean): void;
+  /** Optional memory sink; only the live primary host injects one. */
+  commitMemory?: (change: MemoryCommit) => void;
 };
 
 type UpdateTickerState = {
@@ -93,6 +96,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
   const eventQueue: StateMachineEvent[] = [];
   const pendingUpdates = new Map<number, PendingUpdate>();
   const committedEpochs = new Set<number>();
+  let committedMemorySeq = Number.NEGATIVE_INFINITY;
   let pendingAck: { seq: number; timers: TimerHandle[] } | null = null;
   let ticker: UpdateTickerState | null = null;
   const mixerListeners = new Set<(state: MixerUpdate) => void>();
@@ -208,7 +212,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
 
     const seq = deps.nextSeq();
     const generation = deps.generationId();
-    pendingUpdates.set(seq, { catalog: ctx.catalog });
+    pendingUpdates.set(seq, { catalog: ctx.catalog, ...(pendingEpoch !== undefined ? { expectedEpoch: pendingEpoch } : {}) });
     if (pendingUpdates.size > PENDING_UPDATES_MAX) {
       const oldest = pendingUpdates.keys().next().value;
       if (oldest !== undefined) pendingUpdates.delete(oldest);
@@ -300,6 +304,87 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
     }
   }
 
+  /**
+   * Epoch guard for a memory-carrying reply. The dispatch epoch recorded in
+   * the pending update is compared with the ticker's current epoch when a
+   * getter exists, even when the reply carries no swap echo; a supplied
+   * echo must match both the recorded dispatch epoch and the current
+   * epoch. When no epoch was ever set (no dispatch epoch and no getter),
+   * memory is not gated on epochs at all, so stepUpdate and memory-only
+   * replies commit without any epoch.
+   */
+  function memoryEpochStale(data: { [key: string]: unknown }, pending: PendingUpdate): boolean {
+    const hasEcho = Object.hasOwn(data, "pendingEpoch");
+    const echoed = hasEcho ? data["pendingEpoch"] : undefined;
+    if (hasEcho) {
+      if (typeof echoed !== "number" || !Number.isFinite(echoed)) return true;
+      if (pending.expectedEpoch !== undefined && echoed !== pending.expectedEpoch) return true;
+    }
+    if (!ticker?.getEpoch) return false;
+    let currentEpoch: number | undefined;
+    try {
+      currentEpoch = ticker.getEpoch();
+    } catch {
+      return pending.expectedEpoch !== undefined || hasEcho;
+    }
+    if (typeof currentEpoch !== "number" || !Number.isFinite(currentEpoch)) {
+      return pending.expectedEpoch !== undefined || hasEcho;
+    }
+    if (hasEcho) return echoed !== currentEpoch;
+    return pending.expectedEpoch !== undefined && pending.expectedEpoch !== currentEpoch;
+  }
+
+  function warnMemoryInvalid(warnings: string[], durationMs: number): void {
+    deps.emit("warning", MEMORY_INVALID_WARNING, durationMs);
+    if (!warnings.includes(MEMORY_INVALID_WARNING)) warnings.push(MEMORY_INVALID_WARNING);
+  }
+
+  function deliverMemoryCommit(change: MemoryCommit): void {
+    if (!deps.commitMemory) return;
+    try {
+      deps.commitMemory(change);
+    } catch {
+      // A failing sink must not stop the update loop or strike the script.
+    }
+  }
+
+  /**
+   * Stamps and commits the reply's memory write (or clear) exactly once.
+   * Callers invoke this only on the clean update-result paths (no error, no
+   * protocol error, state already validated); the pending record has
+   * already been consumed by seq, so duplicate replies never reach here.
+   * Over-budget and stale replies (epoch or an older seq than the highest
+   * committed write this generation) drop the write silently; the
+   * authoritative stamp revalidates the payload, and a malformed payload
+   * warn-drops with the constant warning (no payload data) and never
+   * strikes. Absent a sink, valid writes are no-ops.
+   */
+  function maybeCommitMemory(
+    data: { [key: string]: unknown },
+    pending: PendingUpdate,
+    seq: number,
+    durationMs: number,
+    warnings: string[],
+  ): void {
+    if (!Object.hasOwn(data, "memory")) return;
+    if (durationMs > SELF_BUDGET_MS) return;
+    if (memoryEpochStale(data, pending)) return;
+    if (seq <= committedMemorySeq) return;
+    const rawMemory = data["memory"];
+    if (rawMemory === null) {
+      committedMemorySeq = seq;
+      deliverMemoryCommit(null);
+      return;
+    }
+    const stamped = stampMemoryWrite(rawMemory, Date.now());
+    if (!stamped) {
+      warnMemoryInvalid(warnings, durationMs);
+      return;
+    }
+    committedMemorySeq = seq;
+    deliverMemoryCommit(stamped);
+  }
+
   return {
     contract: () => activeContract,
 
@@ -312,6 +397,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       clearAck();
       pendingUpdates.clear();
       committedEpochs.clear();
+      committedMemorySeq = Number.NEGATIVE_INFINITY;
       if (nextContract !== "update") {
         eventQueue.length = 0;
         droppedEvents = 0;
@@ -332,6 +418,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       clearTickerTimer();
       clearPendingWaiters();
       committedEpochs.clear();
+      committedMemorySeq = Number.NEGATIVE_INFINITY;
       eventQueue.length = 0;
       droppedEvents = 0;
       activeContract = null;
@@ -503,6 +590,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           return;
         }
         for (const warning of checked.warnings) deps.emit("warning", warning, durationMs);
+        const stepWarnings = [...checked.warnings];
         if (checked.state !== null) {
           if ("fallback" in checked.state) {
             reversibleFallback = true;
@@ -513,21 +601,24 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           notifyMixerState(checked.state);
         }
         maybeCommitSwap(data, pending.expectedEpoch);
+        maybeCommitMemory(data, pending, seq, durationMs, stepWarnings);
         if (durationMs > SELF_BUDGET_MS) {
           deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
         } else {
           deps.resetStrikes();
         }
-        finish(checked.state, checked.warnings, !deps.isActive(), swapFlag);
+        finish(checked.state, stepWarnings, !deps.isActive(), swapFlag);
         return;
       }
 
-      // Hold reply: reported because of swapLaptop and/or over-budget self time.
+      // Hold reply: reported because of swapLaptop, memory, and/or over-budget self time.
+      const holdWarnings: string[] = [];
       maybeCommitSwap(data, pending.expectedEpoch);
+      maybeCommitMemory(data, pending, seq, durationMs, holdWarnings);
       if (durationMs > SELF_BUDGET_MS) {
         deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
       }
-      finish(null, [], !deps.isActive(), swapFlag);
+      finish(null, holdWarnings, !deps.isActive(), swapFlag);
     },
   };
 }

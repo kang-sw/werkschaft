@@ -52,7 +52,7 @@ import {
   STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, MixerUpdate, StateMachineContext,
+  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext,
   StateMachineContract, WorkerProbe,
 } from "./types.ts";
 
@@ -154,7 +154,16 @@ export type SandboxHost = {
   stepUpdate?(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number): Promise<SandboxUpdateStep>;
 };
 
-export type SandboxHostOptions = { env?: SandboxEnv; src?: string };
+export type SandboxHostOptions = {
+  env?: SandboxEnv;
+  src?: string;
+  /**
+   * Sink for validated ephemeral-memory commits from clean update results.
+   * Inject only for the live primary conductor; absent means memory writes
+   * are dropped (empty reads, no-op writes), as in Studio and fallback hosts.
+   */
+  commitMemory?: (change: MemoryCommit) => void;
+};
 
 /** The real browser environment: a hidden sandboxed iframe in document.body. */
 export function browserEnv(doc: Document = document, win: Window = window): SandboxEnv {
@@ -264,6 +273,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     strike,
     resetStrikes: () => { strikes = 0; },
     fallBack,
+    commitMemory: options.commitMemory,
   });
 
   const unlisten = env.listen(receive);

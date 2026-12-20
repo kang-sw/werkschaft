@@ -108,3 +108,57 @@ test("knock coordinates clamp and malformed axes drop independently", () => {
       payload: { hover: "stage", action: "poke", knock: { kind: "annoyed_tap", count: 3, ...expected } } });
   }
 });
+
+const MEMORY = { schema: 1, value: { phase: "wave", nested: { n: 1 } }, savedAtMs: 1700000000000 };
+
+test("buildContext copies a valid memory snapshot as an independent clone and round-trips it", () => {
+  const raw = { memory: structuredClone(MEMORY) };
+  const context = buildContext(raw);
+  assert.deepEqual(context.memory, MEMORY);
+  raw.memory.value.nested.n = 99;
+  assert.deepEqual(context.memory, MEMORY, "later raw mutation cannot reach the built ctx");
+  context.memory!.value["phase"] = "mutated";
+  assert.equal(raw.memory.value.phase, "wave");
+  assert.deepEqual(buildContext(buildContext({ memory: MEMORY })).memory, MEMORY);
+  assert.deepEqual(structuredClone(buildContext({ memory: MEMORY })), buildContext({ memory: MEMORY }));
+});
+
+test("buildContext omits unset, inherited and accessor memory without invoking getters", () => {
+  assert.equal("memory" in buildContext({}), false);
+  assert.equal("memory" in buildContext({ memory: undefined }), false);
+  assert.equal("memory" in buildContext(Object.create({ memory: MEMORY })), false);
+  let calls = 0;
+  const raw: Record<string, unknown> = {};
+  Object.defineProperty(raw, "memory", { enumerable: true, get: () => { calls++; return MEMORY; } });
+  assert.equal("memory" in buildContext(raw), false);
+  assert.equal(calls, 0);
+});
+
+test("buildContext drops every invalid or function-bearing memory snapshot", () => {
+  const invalid: unknown[] = [
+    null, [], "snapshot", { schema: 2, value: {}, savedAtMs: 1 },
+    { schema: 1, value: [], savedAtMs: 1 }, { schema: 1, value: {}, savedAtMs: 1.5 },
+    { schema: 1, value: {}, savedAtMs: -1 }, { schema: 1, value: {}, savedAtMs: 1, ttlMs: 5 },
+    { schema: 1, value: { fn: () => 1 }, savedAtMs: 1 },
+    { schema: 1, value: { n: NaN }, savedAtMs: 1 },
+    { schema: 1, value: JSON.parse('{"__proto__":{}}') as unknown, savedAtMs: 1 },
+    { schema: 1, value: { s: "x".repeat(1100) }, savedAtMs: 1 },
+    { schema: 1, value: { a: { b: { c: { d: {} } } } }, savedAtMs: 1 },
+  ];
+  for (const [index, memory] of invalid.entries()) {
+    assert.equal("memory" in buildContext({ memory }), false, `case ${index}`);
+  }
+});
+
+test("buildContext never copies host helper functions; memory-less ctx is safe for guarded packs", () => {
+  const context = buildContext({ memory: MEMORY, setMemory: () => {}, swapLaptop: () => {}, builtin: {} });
+  assert.deepEqual(context.memory, MEMORY);
+  assert.equal("setMemory" in context, false);
+  assert.equal("swapLaptop" in context, false);
+  assert.equal("builtin" in context, false);
+  assert.equal(Object.values(context).some(value => typeof value === "function"), false);
+  // Older-host shape (no memory, no helpers): a guarded newer pack must not crash.
+  const bare = buildContext({}) as unknown as { setMemory?: (payload: unknown) => void };
+  assert.doesNotThrow(() => bare.setMemory?.({ schema: 1, value: {} }));
+  assert.doesNotThrow(() => bare.setMemory?.(null));
+});

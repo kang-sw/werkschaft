@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import { buildContext } from "./dto.ts";
+import { MEMORY_INVALID_WARNING } from "./memory.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const source = readFileSync(new URL("./worker-main.ts", import.meta.url), "utf8")
@@ -12,23 +13,25 @@ const source = readFileSync(new URL("./worker-main.ts", import.meta.url), "utf8"
 const bundled = buildSync({ stdin: { contents: source, resolveDir: directory, loader: "ts" },
   bundle: true, platform: "browser", format: "iife", write: false }).outputFiles[0]!.text;
 
-async function worker(exports: Record<string, unknown>) {
+async function worker(exports: Record<string, unknown>, opts: { throwWarn?: boolean } = {}) {
   let clock = 0;
   let listener: ((event: unknown) => void) | undefined;
   const replies: Record<string, unknown>[] = [];
+  const warnings: string[] = [];
   const context = vm.createContext({
     __exports: exports, postMessage: (reply: Record<string, unknown>) => replies.push(structuredClone(reply)),
+    console: { warn: (...args: unknown[]) => { warnings.push(args.join(" ")); if (opts.throwWarn) throw new Error("console broke"); }, error: () => {}, log: () => {}, debug: () => {} },
     addEventListener: (_type: string, fn: (event: unknown) => void) => { listener = fn; },
-    performance: { now: () => clock }, structuredClone, URL: { createObjectURL: () => "blob:test" }, Blob,
+    performance: { now: () => clock }, structuredClone, URL: { createObjectURL: () => "blob:test" }, Blob, TextEncoder,
     origin: "null",
   });
   vm.runInContext(bundled, context);
   const send = (data: unknown) => listener!({ isTrusted: true, data });
   send({ type: "init", generationId: 1, scriptText: "test", builtinScenarios: {}, initialCtx: buildContext({}) });
   await Promise.resolve(); await Promise.resolve();
-  return { replies, send, advance: (ms: number) => { clock += ms; },
-    update: (extra = {}) => send({ type: "update", generationId: 1, seq: 1, dtMs: 50,
-      events: [], ctx: buildContext({ pendingLaptopSwap: true }), pendingEpoch: 7, ack: false, ...extra }) };
+  return { replies, warnings, send, advance: (ms: number) => { clock += ms; },
+    update: (extra = {}, rawCtx: Record<string, unknown> = { pendingLaptopSwap: true }) => send({ type: "update", generationId: 1, seq: 1, dtMs: 50,
+      events: [], ctx: buildContext(rawCtx), pendingEpoch: 7, ack: false, ...extra }) };
 }
 
 test("Worker prefers update, supplies no builtin, and hold emits no reply", async () => {
@@ -119,4 +122,144 @@ test("Worker resets ack max duration when ack coincides with state or swap reply
   w.update({ seq: 3, ack: true });
   assert.equal(w.replies.at(-1)!["type"], "alive");
   assert.equal(w.replies.at(-1)!["durationMs"], 2);
+});
+
+type MemoryCtx = { setMemory(payload?: unknown): void; memory?: unknown };
+const WRITE = { schema: 1, value: { n: 1 }, ttlMs: 60000 };
+
+test("Worker relays a validated write on clean state and emits update-result for memory-only holds and clears", async () => {
+  let mode = "state";
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => {
+    if (mode === "state") { ctx.setMemory(WRITE); return { base: null }; }
+    if (mode === "clear") { ctx.setMemory(null); return undefined; }
+    if (mode === "hold") { ctx.setMemory(WRITE); return null; }
+    return { base: null };
+  } });
+  w.update({ seq: 1 });
+  assert.deepEqual(w.replies.at(-1)!["memory"], WRITE);
+  assert.deepEqual(w.replies.at(-1)!["state"], { base: null });
+  mode = "hold";
+  w.update({ seq: 2, ack: true });
+  assert.equal(w.replies.at(-1)!["type"], "update-result", "memory-only hold is not an alive/no-op");
+  assert.deepEqual(w.replies.at(-1)!["memory"], WRITE);
+  assert.equal("state" in w.replies.at(-1)!, false);
+  mode = "clear";
+  w.update({ seq: 3 });
+  assert.equal("memory" in w.replies.at(-1)!, true);
+  assert.equal(w.replies.at(-1)!["memory"], null);
+  mode = "plain";
+  w.update({ seq: 4 });
+  assert.equal("memory" in w.replies.at(-1)!, false, "no setMemory call means no memory key at all");
+  assert.deepEqual(w.warnings, []);
+});
+
+test("Worker captures the write synchronously: later script mutation cannot change the relayed clone", async () => {
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => {
+    const payload = { schema: 1, value: { n: 1 } };
+    ctx.setMemory(payload);
+    payload.value.n = 99;
+    return { base: null };
+  } });
+  w.update();
+  assert.deepEqual(w.replies.at(-1)!["memory"], { schema: 1, value: { n: 1 } });
+});
+
+test("Worker last-call-wins per tick; an invalid call warns via console only and leaves an earlier valid write pending", async () => {
+  const calls: unknown[] = [WRITE, { schema: 1, value: { n: 2 } }];
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => {
+    for (const payload of calls) ctx.setMemory(payload);
+    return { base: null };
+  } });
+  w.update();
+  assert.deepEqual(w.replies.at(-1)!["memory"], { schema: 1, value: { n: 2 } });
+  calls.splice(0, calls.length, WRITE, { schema: 9, value: {} }, null);
+  w.update({ seq: 2 });
+  assert.equal(w.replies.at(-1)!["memory"], null, "valid-then-invalid-then-clear ends in clear");
+  calls.splice(0, calls.length, WRITE, { schema: 9, value: {} });
+  w.update({ seq: 3 });
+  assert.deepEqual(w.replies.at(-1)!["memory"], WRITE, "invalid call does not cancel the earlier valid write");
+  assert.deepEqual(w.warnings, [MEMORY_INVALID_WARNING]);
+  assert.equal("warning" in w.replies.at(-1)!, false);
+  assert.equal("warnings" in w.replies.at(-1)!, false);
+});
+
+test("Worker warn-drops every malformed setMemory without a reply flag or strike and warns once per generation", async () => {
+  const writeOverhead = new TextEncoder().encode(JSON.stringify({ schema: 1, value: { s: "" } })).length;
+  const snapshotOverflow = { schema: 1, value: { s: "x".repeat(1024 - writeOverhead) } };
+  let payload: unknown;
+  let getterCalls = 0;
+  const accessor: Record<string, unknown> = {};
+  Object.defineProperty(accessor, "a", { enumerable: true, get: () => { getterCalls++; return 1; } });
+  const malformed: unknown[] = [
+    undefined, [], { schema: 2, value: {} }, { schema: 1, value: [] },
+    { schema: 1, value: { n: NaN } }, { schema: 1, value: { n: Infinity } },
+    { schema: 1, value: { fn: () => 1 } }, { schema: 1, value: accessor },
+    { schema: 1, value: JSON.parse('{"__proto__":{}}') as unknown },
+    { schema: 1, value: { a: { b: { c: { d: {} } } } } },
+    { schema: 1, value: {}, ttlMs: 0 }, { schema: 1, value: {}, ttlMs: 1800001 },
+    { schema: 1, value: {}, ttlMs: NaN }, { schema: 1, value: {}, ttlMs: "500" },
+    { schema: 1, value: {}, ttlMs: null }, { schema: 1, value: {}, extra: 1 }, snapshotOverflow,
+    { schema: 1, value: { s: "x".repeat(1100) } },
+  ];
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => { ctx.setMemory(payload); return { base: null }; } });
+  malformed.forEach((bad, index) => {
+    payload = bad;
+    w.update({ seq: index + 1 });
+    const reply = w.replies.at(-1)!;
+    assert.equal(reply["type"], "update-result", `case ${index}`);
+    assert.deepEqual(reply["state"], { base: null }, `case ${index}: state survives`);
+    assert.equal("memory" in reply, false, `case ${index}`);
+    assert.equal("warning" in reply, false, `case ${index}: no extra reply flag`);
+    assert.equal("error" in reply, false, `case ${index}: no strike-shaped reply`);
+  });
+  assert.deepEqual(w.warnings, [MEMORY_INVALID_WARNING], "constant console warning, once per generation, payload-free");
+  assert.equal(getterCalls, 0);
+});
+
+test("Worker never commits memory on error, protocol-error or over-budget returns", async () => {
+  let mode = "error";
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => {
+    ctx.setMemory(WRITE);
+    if (mode === "error") throw new Error("boom");
+    if (mode === "protocol") return () => {};
+    if (mode === "budget-state") { w.advance(7); return { base: null }; }
+    w.advance(7); return undefined;
+  } });
+  w.update({ seq: 1 });
+  assert.ok(w.replies.at(-1)!["error"]);
+  assert.equal("memory" in w.replies.at(-1)!, false);
+  mode = "protocol";
+  w.update({ seq: 2 });
+  assert.ok(w.replies.at(-1)!["protocolError"]);
+  assert.equal("memory" in w.replies.at(-1)!, false);
+  mode = "budget-state";
+  w.update({ seq: 3 });
+  assert.deepEqual(w.replies.at(-1)!["state"], { base: null });
+  assert.equal("memory" in w.replies.at(-1)!, false, "over-budget state drops the write");
+  mode = "budget-hold";
+  w.update({ seq: 4 });
+  assert.equal(w.replies.at(-1)!["type"], "update-result");
+  assert.equal("memory" in w.replies.at(-1)!, false, "over-budget hold drops the write");
+});
+
+test("Worker memory handling survives a throwing console.warn", async () => {
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => {
+    ctx.setMemory({ schema: 9, value: {} });
+    return { base: null };
+  } }, { throwWarn: true });
+  w.update();
+  assert.deepEqual(w.replies.at(-1)!["state"], { base: null });
+  assert.equal("memory" in w.replies.at(-1)!, false);
+  assert.deepEqual(w.warnings, [MEMORY_INVALID_WARNING]);
+});
+
+test("Worker exposes ctx.memory synchronously when seeded and omits it when unset; setMemory is always offered to update scripts", async () => {
+  const snapshot = { schema: 1, value: { n: 7 }, savedAtMs: 1700000000000 };
+  const w = await worker({ update: (_dt: number, _ev: unknown, ctx: MemoryCtx) => ({
+    seen: ctx.memory ?? null, hasKey: "memory" in ctx, setType: typeof ctx.setMemory,
+  }) });
+  w.update({ seq: 1 }, { memory: snapshot });
+  assert.deepEqual(w.replies.at(-1)!["state"], { seen: snapshot, hasKey: true, setType: "function" });
+  w.update({ seq: 2 }, {});
+  assert.deepEqual(w.replies.at(-1)!["state"], { seen: null, hasKey: false, setType: "function" });
 });

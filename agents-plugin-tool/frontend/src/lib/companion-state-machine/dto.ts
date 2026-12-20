@@ -1,4 +1,5 @@
 import { SPAWN_PRESET_IDS } from "./spawn.ts";
+import { validateMemorySnapshot } from "./memory.ts";
 // Allowlisted, redacted DTO builders for the companion state machine.
 //
 // Everything that crosses into a state-machine script is built here from
@@ -209,7 +210,9 @@ function buildSceneryContext(rawScenery: unknown): StateMachineContext["scenery"
  * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
  * ui.timeOfDay derives from the local hour of ui.clockMs. brain and input are
  * emitted only when raw.brain / raw.input is an object. Unknown keys and
- * functions are never copied; ctx.builtin is never set here.
+ * functions are never copied; ctx.builtin is never set here. A raw memory
+ * snapshot is copied only when it validates as an exact memory snapshot
+ * (see memory.ts); invalid snapshots are omitted entirely.
  */
 export function buildContext(raw: unknown): StateMachineContext {
   const lead = own(raw, "lead"), rail = own(raw, "rail"), ui = own(raw, "ui");
@@ -225,6 +228,16 @@ export function buildContext(raw: unknown): StateMachineContext {
     disabled.every((id: unknown) => typeof id === "string") ? { autoCues, disabled: [...disabled] as string[] } : undefined;
   const tokens = own(raw, "relayTokens");
   const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
+  // Read the memory property through its descriptor so an accessor on the raw
+  // host object is never invoked; the snapshot itself is re-validated and cloned.
+  let memoryOut: StateMachineContext["memory"];
+  if (isRecord(raw)) {
+    const memoryDesc = Object.getOwnPropertyDescriptor(raw, "memory");
+    if (memoryDesc && "value" in memoryDesc) {
+      const checkedMemory = validateMemorySnapshot(memoryDesc.value);
+      if (checkedMemory.ok) memoryOut = checkedMemory.value;
+    }
+  }
   const clockMs = clock(own(ui, "clockMs"));
   const seed = own(raw, "rngSeed");
   const uiOut: StateMachineContext["ui"] = {
@@ -265,6 +278,7 @@ export function buildContext(raw: unknown): StateMachineContext {
     ...(alerts ? { alerts } : {}),
     ...(scenery ? { scenery } : {}),
     ...(pendingSwap !== undefined ? { pendingLaptopSwap: pendingSwap === true } : {}),
+    ...(memoryOut ? { memory: memoryOut } : {}),
     catalog: {
       clips: catalogList(own(catalog, "clips")),
       expressions: catalogList(own(catalog, "expressions")),

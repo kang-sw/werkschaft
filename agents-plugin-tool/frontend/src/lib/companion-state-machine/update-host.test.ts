@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSandboxHost } from "./host.ts";
+import { MEMORY_INVALID_WARNING } from "./memory.ts";
 import type { FrameHandle, SandboxEnv, SandboxDiagnostic } from "./host.ts";
-import type { HostToBridge, MixerUpdate } from "./types.ts";
+import type { HostToBridge, MemoryCommit, MixerUpdate } from "./types.ts";
 
 type Update = Extract<HostToBridge, { type: "update" }>;
-function fixture() {
+function fixture(opts: { sink?: boolean; sinkThrows?: boolean } = {}) {
   let now = 0, hidden = false, next = 0;
   const timers = new Map<number, { at: number; fn(): void }>();
   let receive: (source: unknown, data: unknown) => void = () => {};
@@ -20,7 +21,11 @@ function fixture() {
     listen: fn => { receive = fn; return () => {}; }, hidden: () => hidden,
     onVisibilityChange: fn => { visibility.add(fn); return () => visibility.delete(fn); },
   };
-  const host = createSandboxHost({ env });
+  const commits: MemoryCommit[] = [];
+  const host = createSandboxHost({ env, ...(opts.sink === false ? {} : { commitMemory: (change: MemoryCommit) => {
+    commits.push(change);
+    if (opts.sinkThrows) throw new Error("sink broke");
+  } }) });
   const states: MixerUpdate[] = [], swaps: number[] = [], diagnostics: SandboxDiagnostic[] = [];
   host.onMixerState(state => states.push(state));
   host.onSwapLaptop(epoch => swaps.push(epoch));
@@ -35,7 +40,7 @@ function fixture() {
     }
     now = target;
   };
-  return { host, posts, states, swaps, diagnostics, timers, send, advance,
+  return { host, posts, states, swaps, diagnostics, commits, timers, send, advance,
     stall(ms: number) { now += ms; },
     hidden(value: boolean) { hidden = value; for (const fn of visibility) fn(); },
     get removed() { return removed; },
@@ -262,4 +267,183 @@ test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on v
   assert.equal(st3.status === "fallback" ? st3.recoverable : undefined, false);
   assert.equal(f3.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
   f3.host.dispose();
+});
+
+const FAKE_NOW = 1700000000000;
+const WRITE_A = { schema: 1, value: { n: 1 }, ttlMs: 1500.9 };
+function replyAt<T>(now: number, fn: () => T): T {
+  const real = Date.now;
+  Date.now = () => now;
+  try { return fn(); } finally { Date.now = real; }
+}
+const memoryStamps = (f: ReturnType<typeof fixture>) =>
+  f.commits.map(c => c === null ? null : { savedAtMs: c.snapshot.savedAtMs, expiresAtMs: c.expiresAtMs });
+
+test("update-host stamps and commits clean state, hold and clear writes exactly once with host timestamps", async () => {
+  const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
+  f.advance(50);
+  replyAt(FAKE_NOW, () => f.reply(f.updates().at(-1)!, { state: { base: { clip: "idle" } }, memory: WRITE_A }));
+  assert.deepEqual(f.commits, [{
+    write: WRITE_A,
+    snapshot: { schema: 1, value: { n: 1 }, savedAtMs: FAKE_NOW },
+    expiresAtMs: FAKE_NOW + 1500.9,
+  }]);
+  f.advance(50);
+  replyAt(FAKE_NOW + 50, () => f.reply(f.updates().at(-1)!, { memory: { schema: 1, value: { n: 2 } } }));
+  assert.deepEqual(f.commits[1], {
+    write: { schema: 1, value: { n: 2 } },
+    snapshot: { schema: 1, value: { n: 2 }, savedAtMs: FAKE_NOW + 50 },
+    expiresAtMs: FAKE_NOW + 50 + 1800000,
+  }, "memory-only hold reply commits");
+  f.advance(50);
+  f.reply(f.updates().at(-1)!, { state: {}, memory: null });
+  assert.equal(f.commits[2], null, "null commits a clear");
+  f.advance(50);
+  f.reply(f.updates().at(-1)!, { state: {} });
+  assert.equal(f.commits.length, 3, "absent memory key commits nothing");
+  f.host.dispose();
+});
+
+test("update-host warn-drops malformed memory with no strike or fallback and state handling unaffected", async () => {
+  const f = fixture(); await f.ready();
+  const overhead = JSON.stringify({ schema: 1, value: { s: "" } }).length;
+  let getterCalls = 0;
+  const accessor: Record<string, unknown> = {};
+  Object.defineProperty(accessor, "a", { enumerable: true, get: () => { getterCalls++; return 1; } });
+  const malformed: unknown[] = [
+    [], { schema: 2, value: {} }, { schema: 1, value: [] },
+    { schema: 1, value: { n: NaN } }, { schema: 1, value: accessor },
+    { schema: 1, value: JSON.parse('{"__proto__":{}}') as unknown },
+    { schema: 1, value: { a: { b: { c: { d: {} } } } } },
+    { schema: 1, value: {}, ttlMs: 0 }, { schema: 1, value: {}, ttlMs: 1800001 },
+    { schema: 1, value: {}, ttlMs: "500" }, { schema: 1, value: {}, extra: 1 },
+    { schema: 1, value: { s: "x".repeat(1024 - overhead) } },
+    { schema: 1, value: { s: "x".repeat(1100) } }, undefined,
+  ];
+  for (const [index, bad] of malformed.entries()) {
+    const pending = f.host.stepUpdate!(50, [], ctx());
+    replyAt(FAKE_NOW, () => f.reply(f.updates().at(-1)!, { state: {}, memory: bad }));
+    const step = await pending;
+    assert.deepEqual(step.warnings, [MEMORY_INVALID_WARNING], `case ${index}`);
+    assert.deepEqual(step.state, {}, `case ${index}: state survives`);
+    assert.equal(step.fallback, false, `case ${index}`);
+    assert.equal(f.host.state().status, "active", `case ${index}: no strike`);
+  }
+  assert.deepEqual(f.commits, []);
+  assert.equal(getterCalls, 0);
+  assert.equal(f.diagnostics.filter(d => d.message === MEMORY_INVALID_WARNING).length, malformed.length);
+  // Hold-reply malformed memory warns the same way and still resolves as a hold.
+  const hold = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { memory: { schema: 9, value: {} } });
+  const holdStep = await hold;
+  assert.equal(holdStep.state, null);
+  assert.deepEqual(holdStep.warnings, [MEMORY_INVALID_WARNING]);
+  assert.deepEqual(f.commits, []);
+  f.host.dispose();
+});
+
+test("update-host never commits memory on error, protocol-error, invalid-state, over-budget or alive replies", async () => {
+  const cases: Array<{ label: string; data: Record<string, unknown>; applied: boolean; status: string }> = [
+    { label: "error", data: { error: "boom", memory: WRITE_A }, applied: false, status: "active" },
+    { label: "invalid state", data: { state: { base: [] }, memory: WRITE_A }, applied: false, status: "active" },
+    { label: "over-budget state", data: { state: { base: { clip: "idle" } }, durationMs: 6, memory: WRITE_A }, applied: true, status: "active" },
+    { label: "over-budget hold", data: { durationMs: 6, memory: WRITE_A }, applied: false, status: "active" },
+    { label: "protocol error", data: { protocolError: "uncloneable", memory: WRITE_A }, applied: false, status: "fallback" },
+  ];
+  for (const c of cases) {
+    const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
+    f.advance(50);
+    f.reply(f.updates().at(-1)!, c.data);
+    assert.deepEqual(f.commits, [], c.label);
+    assert.equal(f.states.length, c.applied ? 1 : 0, c.label);
+    assert.equal(f.host.state().status, c.status, c.label);
+    f.host.dispose();
+  }
+  const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
+  f.advance(50);
+  f.send({ type: "alive", seq: f.updates().at(-1)!.seq, durationMs: 1, memory: WRITE_A });
+  assert.deepEqual(f.commits, [], "alive replies never carry commits");
+  f.host.dispose();
+});
+
+test("update-host drops duplicate and older-seq memory writes silently; newer seqs still commit", async () => {
+  const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
+  f.advance(150);
+  const [first, second, third] = f.updates();
+  replyAt(FAKE_NOW, () => f.reply(third!, { memory: { schema: 1, value: { v: "new" } } }));
+  assert.equal(f.commits.length, 1);
+  f.reply(second!, { memory: { schema: 1, value: { v: "old" } } });
+  assert.equal(f.commits.length, 1, "older seq than the committed write is dropped");
+  f.reply(third!, { memory: { schema: 1, value: { v: "dup" } } });
+  assert.equal(f.commits.length, 1, "duplicate seq is consumed exactly once");
+  f.reply(first!, { memory: null });
+  assert.equal(f.commits.length, 1, "late clear from an older seq is dropped");
+  assert.equal(f.diagnostics.some(d => d.message === MEMORY_INVALID_WARNING), false, "stale drops are silent");
+  f.advance(50);
+  replyAt(FAKE_NOW + 200, () => f.reply(f.updates().at(-1)!, { memory: { schema: 1, value: { v: "next" } } }));
+  assert.deepEqual(memoryStamps(f), [
+    { savedAtMs: FAKE_NOW, expiresAtMs: FAKE_NOW + 1800000 },
+    { savedAtMs: FAKE_NOW + 200, expiresAtMs: FAKE_NOW + 200 + 1800000 },
+  ]);
+  f.host.dispose();
+});
+
+test("update-host epoch mismatch under the ticker drops memory and swap together; throwing epoch getters drop both", async () => {
+  const f = fixture(); await f.ready();
+  let epoch: unknown = 7;
+  let epochThrows = false;
+  f.host.startUpdateTicker(ctx, undefined, () => { if (epochThrows) throw new Error("epoch broke"); return epoch as number; });
+  f.advance(50);
+  const dispatched7 = f.updates().at(-1)!;
+  epoch = 8;
+  f.reply(dispatched7, { swapLaptop: true, pendingEpoch: 7, memory: WRITE_A });
+  assert.deepEqual(f.swaps, [], "stale echo: no swap commit");
+  assert.deepEqual(f.commits, [], "stale echo: no memory commit");
+  f.advance(50);
+  replyAt(FAKE_NOW, () => f.reply(f.updates().at(-1)!, { swapLaptop: true, pendingEpoch: 8, memory: WRITE_A }));
+  assert.deepEqual(f.swaps, [8]);
+  assert.equal(f.commits.length, 1);
+  f.advance(50);
+  const dispatched8 = f.updates().at(-1)!;
+  epoch = 9;
+  f.reply(dispatched8, { memory: WRITE_A });
+  assert.equal(f.commits.length, 1, "no echo but dispatch epoch stale under ticker: dropped");
+  epochThrows = true;
+  f.advance(50);
+  f.reply(f.updates().at(-1)!, { swapLaptop: true, pendingEpoch: 9, memory: WRITE_A });
+  assert.deepEqual(f.swaps, [8], "throwing epoch getter: no swap");
+  assert.equal(f.commits.length, 1, "throwing epoch getter: no memory");
+  assert.equal(f.host.state().status, "active");
+  f.host.dispose();
+
+  // stepUpdate: an echo disagreeing with the dispatched epoch drops both, neither needs a ticker.
+  const f2 = fixture(); await f2.ready();
+  const pending = f2.host.stepUpdate!(50, [], ctx(), 3);
+  f2.reply(f2.updates().at(-1)!, { state: {}, swapLaptop: true, pendingEpoch: 4, memory: WRITE_A });
+  await pending;
+  assert.deepEqual(f2.swaps, []);
+  assert.deepEqual(f2.commits, []);
+  const pending2 = f2.host.stepUpdate!(50, [], ctx());
+  replyAt(FAKE_NOW, () => f2.reply(f2.updates().at(-1)!, { memory: WRITE_A }));
+  await pending2;
+  assert.equal(f2.commits.length, 1, "epoch-free stepUpdate commits memory");
+  f2.host.dispose();
+});
+
+test("update-host without a memory sink (Studio/fallback shape) drops valid writes silently; a throwing sink cannot break state", async () => {
+  const f = fixture({ sink: false }); await f.ready(); f.host.startUpdateTicker(ctx);
+  f.advance(50);
+  f.reply(f.updates().at(-1)!, { state: {}, memory: WRITE_A });
+  assert.deepEqual(f.states, [{}]);
+  assert.equal(f.host.state().status, "active");
+  assert.equal(f.diagnostics.some(d => d.message === MEMORY_INVALID_WARNING), false);
+  f.host.dispose();
+
+  const f2 = fixture({ sinkThrows: true }); await f2.ready(); f2.host.startUpdateTicker(ctx);
+  f2.advance(50);
+  f2.reply(f2.updates().at(-1)!, { state: {}, memory: WRITE_A });
+  assert.equal(f2.commits.length, 1, "sink saw the commit before throwing");
+  assert.deepEqual(f2.states, [{}], "state still applied");
+  assert.equal(f2.host.state().status, "active");
+  f2.host.dispose();
 });

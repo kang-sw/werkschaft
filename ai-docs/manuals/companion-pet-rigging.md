@@ -305,8 +305,10 @@ only.
 
 At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
 { base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?,
-nextTickMs? }. A null or undefined return holds the previous state without a
-Worker result reply; liveness replies occur at 1 Hz. Hidden/collapsed stages
+nextTickMs? }. A plain in-budget null or undefined return holds the previous
+state without a Worker result reply. A clean hold that called
+`ctx.swapLaptop()` or `ctx.setMemory(...)` still emits an `update-result` so
+the host can commit it. Liveness replies occur at 1 Hz. Hidden/collapsed stages
 pause updates and one wake update carries elapsed dtMs and pending events.
 nextTickMs slows the tick to 50..1000ms; an event brings it forward to the next
 50ms boundary. { fallback:true } restores built-ins until the next desired
@@ -422,6 +424,62 @@ The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
 Epoch checks discard stale replies. Studio records pending state and helper
 calls without a laptop mesh. Its simulator renders the same mixer without
 changing the inspected selection, playhead or play state.
+
+### Ephemeral state-machine memory
+
+Update scripts may persist a small snapshot across a full page refresh through
+optional `ctx.memory` and `ctx.setMemory`. It lives in host-page RAM and an
+asynchronous daemon RAM mirror, writes no disk or browser storage, starts
+empty after a daemon restart, and adds no script capability or sandbox change.
+
+- **Optional API.** The literal shapes are
+
+  ```ts
+  ctx.memory?: { schema: 1, value: Record<string, unknown>, savedAtMs: number }
+  ctx.setMemory?(payload: { schema: 1, value: Record<string, unknown>, ttlMs?: number } | null): void
+  ```
+
+  `ctx.memory` is omitted when unset or expired. `savedAtMs` is the host-stamped
+  epoch-ms write time. Guard both members for older hosts.
+
+  ```js
+  const count = (ctx.memory?.value?.count ?? 0) + 1;
+  ctx.setMemory?.({ schema: 1, value: { count }, ttlMs: 60000 });
+  ```
+
+  Clear the slot with `ctx.setMemory?.(null)`. The last valid call in a tick
+  wins.
+
+- **Limits and validation.** `value` must be a plain JSON object, with no
+  array root, no functions, symbols, `undefined`, `NaN`, or `Infinity`, depth
+  at most 4, and no `__proto__`, `constructor`, or `prototype` keys. The write
+  envelope `{ schema, value, ttlMs? }` and host-stamped snapshot
+  `{ schema, value, savedAtMs }` each fit at most 1024 UTF-8 JSON bytes.
+  `ttlMs` is optional, finite, and in `(0, 1800000]` when present, defaults to
+  1800000 ms, and rejects invalid provided values without clamping. An invalid
+  call warn-drops without a strike and the rest of the update survives.
+- **Commits and deadlines.** A write commits only on a clean, in-budget
+  `update()` return, including a hold. The host stamps `savedAtMs` once and
+  keeps the original absolute deadline in RAM. An unexpired identical heartbeat
+  keeps the existing snapshot and deadline. In-flight or coalesced mirror
+  writes may be lost on a full page refresh.
+- **Bootstrap.** On startup, the daemon snapshot fetch runs in parallel with
+  the script fetch and is bounded to 500 ms. A failed fetch or malformed or
+  expired data resolves as empty and never stalls boot. Restore keeps the original
+  deadline and completes before `host.load()`, outside the Worker init window,
+  so the first `update()` reads `ctx.memory` synchronously.
+- **Isolation and privacy.** The slot key is the local principal plus pack ID
+  only, with no LAN sharing. Never put session IDs, conversation content, or
+  persistent browser identifiers in payloads, keys, logs, or telemetry. Only
+  the primary live conductor reads or writes the slot. Default and fallback
+  conductors get empty reads and dropped writes. Rig Studio stays sim-local and
+  never touches the live slot (`setMemory` there is harmless and never strikes).
+- **Compatibility (T0/T1).** Older packs that never touch these members run
+  unchanged on a newer host (T0). A newer pack guards with `ctx.memory` and
+  `ctx.setMemory?.(...)` and silently degrades to cold start on a host without
+  them (T0/T1). A newer browser on an older daemon treats the missing route as
+  empty memory and runs host RAM only (T0). An older browser on a newer daemon
+  never calls the route and leaves daemon RAM empty (T0).
 
 ### Knock coordinates, directional `MixerState.gaze`, and live 3D gaze parity
 
