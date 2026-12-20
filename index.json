@@ -487,6 +487,9 @@
         }
       }
     },
+    "261220-feat-tier-routing-single-source-fe-integration": {
+      "registered_at": "2026-12-20T11:31:34Z"
+    },
     "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
       "registered_at": "2026-12-20T10:03:12Z",
       "lease": {
