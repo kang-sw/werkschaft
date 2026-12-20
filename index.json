@@ -464,19 +464,6 @@
     "261220-feat-openrouter-weekly-limit-7d-graph": {
       "registered_at": "2026-12-20T11:24:41Z"
     },
-    "261220-feat-sidecar-prompt-digest-auto-respawn": {
-      "registered_at": "2026-12-20T10:48:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T11:06:16Z",
-        "impl": {
-          "branch": "impl/develop/mossy-nape-skid"
-        }
-      }
-    },
     "261220-feat-tier-routing-single-source-fe-integration": {
       "registered_at": "2026-12-20T11:31:34Z",
       "lease": {
