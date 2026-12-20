@@ -556,10 +556,22 @@ func TestRailVirtualGroupsProjectionAndRender(t *testing.T) {
 		`data-vfolder="plain"`, `data-vorigin="/w/plain"`, `data-vfolder="repo"`, `data-vbranch="main"`,
 		`data-vorigin="/w/repo | main"`, `data-vreturn="p1"`, `aria-label="Hold to return to the physical workspace"`,
 		`class="holdbtn"`, `class="ws-note"`, `Assigned to virtual groups`,
+		`class="rref vtoggle"`, `data-vtoggle`, `aria-pressed="false"`, `href="#i-tag"`,
+		`<span class="drgrip" data-vdrag data-drag="1"`, `data-vsep`, `class="vzone-intro"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("render lacks %s", want)
 		}
+	}
+	introStart := strings.Index(html, `<div class="vzone-intro">`)
+	addStart := strings.Index(html, `data-vgroup-add`)
+	if introStart < 0 || addStart < 0 {
+		t.Error("render lacks the virtual zone intro or add-group control")
+	} else if introEnd := strings.Index(html[introStart:], "</div>"); introEnd < 0 || addStart > introStart+introEnd {
+		t.Error("add-group control is not inside .vzone-intro")
+	}
+	if strings.Contains(html, "vg-hint") || strings.Contains(html, "rtog-off") || strings.Contains(html, "rtog-on") {
+		t.Error("obsolete virtual toggle or hint markup rendered")
 	}
 	// Virtual rows render a stable shell carrying only identity and group;
 	// live presentation is mirrored from the canonical physical row client-side

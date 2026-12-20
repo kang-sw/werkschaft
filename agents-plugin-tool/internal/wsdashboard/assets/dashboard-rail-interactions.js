@@ -660,6 +660,129 @@
     rdMigEl = el || null;
     if (rdMigEl) rdMigEl.classList.add("d-rmig-target");
   }
+  // Classic physical-row drags over a virtual group coalesce their target
+  // through the document scheduler: pointer moves record the candidate group,
+  // the read phase hit-tests/measures the row ref, and the write phase applies
+  // marker classes only when the compared target actually changes.
+  var rdVGEl = null, rdVGRowEl = null, rdVGRowCls = "";
+  var rdVGNextEl = null, rdVGNextRow = null, rdVGNextCls = "";
+  var rdVGReadJob = null, rdVGWriteJob = null;
+  var RDVG_OWNER = "rail-vgroup";
+  function rdVGCancelRead() {
+    if (rdVGReadJob && typeof rdVGReadJob.cancel === "function") rdVGReadJob.cancel();
+    rdVGReadJob = null;
+  }
+  function rdVGApply() {
+    if (rdVGEl !== rdVGNextEl) {
+      if (rdVGEl) rdVGEl.classList.remove("drop-target");
+      rdVGEl = rdVGNextEl || null;
+      if (rdVGEl) rdVGEl.classList.add("drop-target");
+    }
+    if (rdVGRowEl !== rdVGNextRow || rdVGRowCls !== rdVGNextCls) {
+      if (rdVGRowEl) rdVGRowEl.classList.remove("drop-before", "drop-after");
+      rdVGRowEl = rdVGNextRow || null;
+      rdVGRowCls = rdVGNextCls;
+      if (rdVGRowEl && rdVGRowCls) rdVGRowEl.classList.add(rdVGRowCls);
+    }
+  }
+  function rdVGScheduleWrite() {
+    if (typeof window.wsWritePhase === "function") {
+      if (rdVGWriteJob) return;
+      rdVGWriteJob = window.wsWritePhase(function () { rdVGWriteJob = null; rdVGApply(); }, { owner: RDVG_OWNER, key: "mark" });
+      return;
+    }
+    rdVGApply();
+  }
+  function rdVGMeasure(group, rid, x, y) {
+    var under = doc.elementFromPoint(x, y);
+    var row = under && under.closest ? under.closest(".vrow[data-vrid]") : null;
+    var ref = "", after = false;
+    if (row && group.contains(row)) {
+      var rrid = row.getAttribute("data-vrid") || "";
+      if (rrid && rrid !== rid) {
+        ref = rrid;
+        var rect = row.getBoundingClientRect();
+        after = y > rect.top + rect.height / 2;
+      } else {
+        row = null;
+      }
+    } else {
+      row = null;
+    }
+    return { ref: ref, after: after, row: row };
+  }
+  // rdVGResolveDrop finalizes the queued target read synchronously at a
+  // successful drop, so a release before the scheduled read still keeps the
+  // hovered insertion position instead of defaulting to an append.
+  function rdVGResolveDrop(d) {
+    var vg = d && d.vgroup;
+    if (!vg || !vg.gid || !vg.rid || !vg.el || !vg.el.isConnected || !railEl.contains(vg.el)) return;
+    var hit = rdVGMeasure(vg.el, vg.rid, d.x, d.y);
+    vg.ref = hit.ref;
+    vg.after = hit.after;
+  }
+  function rdVGReadTarget(d, group, gid, rid, x, y) {
+    if (rdrag !== d || !d.on || !d.vgroup || d.vgroup.gid !== gid || d.vgroup.rid !== rid) return false;
+    if (!group.isConnected || !railEl.contains(group)) return false;
+    var hit = rdVGMeasure(group, rid, x, y);
+    if (rdrag !== d || !d.on || !d.vgroup || d.vgroup.gid !== gid || d.vgroup.rid !== rid) return false;
+    d.vgroup = { rid: rid, gid: gid, ref: hit.ref, after: hit.after, el: group };
+    rdVGNextEl = group;
+    rdVGNextRow = hit.row;
+    rdVGNextCls = hit.row ? (hit.after ? "drop-after" : "drop-before") : "";
+    return true;
+  }
+  function rdVGScheduleRead(d, group, gid, rid, x, y) {
+    rdVGCancelRead();
+    if (typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+      rdVGReadJob = window.wsReadPhase(function () {
+        rdVGReadJob = null;
+        if (rdVGReadTarget(d, group, gid, rid, x, y) && typeof window.wsWritePhase === "function") {
+          if (!rdVGWriteJob) rdVGWriteJob = window.wsWritePhase(function () { rdVGWriteJob = null; rdVGApply(); }, { owner: RDVG_OWNER, key: "mark" });
+        }
+      }, { owner: RDVG_OWNER, key: "target" });
+      return;
+    }
+    if (rdVGReadTarget(d, group, gid, rid, x, y)) rdVGScheduleWrite();
+  }
+  function rdVGroupClear() {
+    rdVGCancelRead();
+    rdVGNextEl = null;
+    rdVGNextRow = null;
+    rdVGNextCls = "";
+    if (rdVGEl || rdVGRowEl || rdVGWriteJob) rdVGScheduleWrite();
+  }
+  function rdVGroupTarget(d, over, x, y) {
+    var V = window.WsRailVirtual;
+    if (!d || !V || typeof V.viewOn !== "function" || !V.viewOn()) return false;
+    var group = over && over.closest ? over.closest(".vgroup[data-vgroup]") : null;
+    if (!group || !railEl.contains(group)) return false;
+    var item = d.item;
+    if (!item || !item.classList.contains("rs")) return false;
+    var rid = item.getAttribute("data-rid") || "";
+    var gid = group.getAttribute("data-vgroup") || "";
+    if (!rid || !gid) return false;
+    var section = WsRail.rowSection(item);
+    var child = !!item.closest(".rkids");
+    if (!item.hasAttribute("data-veligible") || child || item.classList.contains("ended") || item.classList.contains("archived") || section !== "active") {
+      d.vgroup = null;
+      d.z = null;
+      d.noop = true;
+      rdLine(null);
+      rdVGroupClear();
+      var key = child ? "js.rail.virtual.child" : item.classList.contains("ended") || item.classList.contains("archived") ? "js.rail.virtual.ended" : "js.rail.virtual.unadmitted";
+      rdHintShow(wsT(key), false, x, y);
+      return true;
+    }
+    d.vgroup = { rid: rid, gid: gid, ref: "", after: false, el: group };
+    d.z = null;
+    d.noop = false;
+    rdLine(null);
+    rdHint("");
+    rdKid(null);
+    rdVGScheduleRead(d, group, gid, rid, x, y);
+    return true;
+  }
   function rdWtAdmitted(rwt) {
     if (!rwt) return true;
     if (rwt.classList.contains("d-pend")) return false;
@@ -716,6 +839,7 @@
       rdLifeMark(null);
       d.life = null;
       if (rdMig(d, over, x, y, dm)) { rdDwell(d, ""); return; }
+      if (rdVGroupTarget(d, over, x, y)) { rdDwell(d, ""); return; }
       if (over.closest(".rended, .ended, .archived, .rfpop, .rpend, .rrej, .d-pend")) {
         rdDwell(d, ""); rdLine(null);
         rdHint(over.closest(".rpend, .rrej, .d-pend") ? "group" : "ended", x, y);
@@ -777,6 +901,7 @@
     rdOverAt(x, y);
     var d = rdrag, mig = d && d.on && d.mig ? d.migEl : null;
     rdMigMark(mig);
+    if (!d || !d.on || !d.vgroup) rdVGroupClear();
     if (!mig && rdHintEl && rdHintMig && !rdHintEl.hidden) rdHint("");
   }
   function rdOverAt(x, y) {
@@ -793,6 +918,7 @@
     d.restore = null;
     d.life = null;
     d.mig = null;
+    d.vgroup = null;
     rdKid(null);
     if (remoteOver || !railEl.contains(doc.elementFromPoint(x, y))) {
       d.edge = 0; rdLifeMark(null); rdLine(null); rdHint(""); return;
@@ -855,7 +981,7 @@
       if (!item || (rdPeers(item).length < 2 && !rcRailPayload(t))) return;
     }
     var touch = e.pointerType === "touch";
-    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
+    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, vgroup: null, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
     // Pointerdown can blur (and close) a rename before the drag threshold.
     rdrag.editing = railEditing();
     if (rdrag.hold) rdrag.timer = setTimeout(function () { if (rdrag && !rdrag.on) rdBegin(); }, RD_HOLD);
@@ -932,6 +1058,7 @@
       rdHint("");
       rdKid(null);
       rdMigMark(null);
+      rdVGroupClear();
       rdragged = true;
       setTimeout(function () { rdragged = false; }, 0);
       var remoteDrop = d.remote && e && e.type === "pointerup" && rcPointerDrop(e.clientX, e.clientY);
@@ -941,6 +1068,15 @@
         if (stale || !d.item.isConnected) toast(wsT(WsRail.layoutRefusal(stale || "missing-source")));
         else if (d.noop) { if (d.z) toast(rdFeedback(d.item, d.z)); }
         else if (d.mig) rdMigOpen(d.item, d.mig);
+        else if (d.vgroup) {
+          var V = window.WsRailVirtual;
+          if (V && typeof V.assignDrop === "function") {
+            if (!V.busy()) {
+              rdVGResolveDrop(d);
+              V.assignDrop(d.vgroup.rid, d.vgroup.gid, d.vgroup.ref, d.vgroup.after);
+            } else toast(wsT("js.rail.drag.pending", railName(d.item)));
+          }
+        }
         else if (d.life) rdDropLife(d.item, d.life);
         else if (d.z) rdDrop(d.item, d.z);
         else rdSave(d.item, d.ref, d.after);

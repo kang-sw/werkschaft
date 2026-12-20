@@ -3,21 +3,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const [base, shots] = process.argv.slice(2);
 
 async function openContext(browser, opts = {}) {
   const ctx = await browser.newContext({
     viewport: { width: 1680, height: 1000 },
     deviceScaleFactor: 1,
-    locale: 'en-US',
+    locale: opts.locale || 'en-US',
     colorScheme: opts.theme || 'dark',
     reducedMotion: opts.reducedMotion || 'no-preference',
   });
   await ctx.addCookies([
     { name: 'ws_dashboard_theme', value: opts.theme || 'dark', url: base },
-    { name: 'ws_dashboard_lang', value: 'en', url: base },
+    { name: 'ws_dashboard_lang', value: opts.lang || 'en', url: base },
   ]);
   const page = await ctx.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('response', r => {
@@ -37,6 +39,118 @@ async function assign(page, rid, group) {
   }, [rid, group]);
   assert.equal(res.status, 200, `assign ${rid}: ${JSON.stringify(res)}`);
   assert.equal(res.body.applied, true, `assign ${rid}: ${JSON.stringify(res)}`);
+}
+
+async function postOp(page, body) {
+  const res = await page.evaluate(async (body) => {
+    const r = await fetch('/rail/virtual-groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  }, body);
+  assert.equal(res.status, 200, `${body.op}: ${JSON.stringify(res)}`);
+  assert.equal(res.body.applied, true, `${body.op}: ${JSON.stringify(res)}`);
+}
+
+async function createGroup(page, name) {
+  await page.locator('[data-vgroup-add]').click();
+  await page.locator('[data-vgroup-name-input]').fill(name);
+  await page.locator('[data-vgroup-form] button[type="submit"]').click();
+  const group = page.locator(`.vgroup[data-vname="${name}"]`);
+  await group.waitFor({ state: 'visible' });
+  const gid = await group.getAttribute('data-vgroup');
+  assert.ok(gid && gid.startsWith('vg-'), `group ${name} id ${gid}`);
+  return gid;
+}
+
+async function pointOf(locator, frac = 0.5) {
+  const box = await locator.boundingBox();
+  assert.ok(box, `no box for ${locator}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height * frac };
+}
+
+async function groupOrder(page, name) {
+  return page.evaluate((name) => {
+    const group = [...document.querySelectorAll('.vgroup')].find((el) => el.getAttribute('data-vname') === name);
+    if (!group) return null;
+    return [...group.querySelectorAll('.vg-body .vrow')].map((v) => v.getAttribute('data-vrid'));
+  }, name);
+}
+
+async function waitGroupOrder(page, name, expected) {
+  await waitUntil(`group ${name} order ${expected.join(',')}`, async () => {
+    const got = await groupOrder(page, name);
+    return { ok: JSON.stringify(got) === JSON.stringify(expected), detail: `got ${JSON.stringify(got)}, want ${JSON.stringify(expected)}` };
+  });
+}
+
+async function waitNoDropHighlights(page, why) {
+  await waitUntil(why, async () => ({
+    ok: (await page.locator('.drop-target, .drop-before, .drop-after').count()) === 0 &&
+      (await page.locator('.vghost').count()) === 0,
+    detail: 'stale drop highlight or ghost left in the rail',
+  }));
+}
+
+async function waitGroupTarget(page, name, why) {
+  await waitUntil(why, async () => ({
+    ok: await page.locator(`.vgroup[data-vname="${name}"]`).evaluate((el) => el.classList.contains('drop-target')),
+    detail: `group ${name} lacks drop-target`,
+  }));
+}
+
+async function dragMouse(page, start, end, opts = {}) {
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  const stageX = start.x + (end.x >= start.x ? 8 : -8);
+  const stageY = start.y + (end.y >= start.y ? 8 : -8);
+  await page.mouse.move(stageX, stageY, { steps: 2 });
+  await page.mouse.move(end.x, end.y, { steps: 10 });
+  if (opts.beforeUp) await opts.beforeUp();
+  if (opts.cancel) await opts.cancel();
+  await page.mouse.up();
+}
+
+async function measureRail(page) {
+  return page.evaluate(() => {
+    const rect = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const box = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { top: box.top, bottom: box.bottom, height: box.height, width: box.width, padding: cs.padding, margin: cs.marginTop, minHeight: cs.minHeight };
+    };
+    const rtitle = document.querySelector('.rhd .rtitle');
+    const titleLines = (() => {
+      if (!rtitle) return 0;
+      const range = document.createRange();
+      range.selectNodeContents(rtitle);
+      return range.getClientRects().length;
+    })();
+    const vzone = document.querySelector('[data-vzone]');
+    const vb = vzone.getBoundingClientRect();
+    const firstRws = document.querySelector('.rws');
+    const vrowGrip = document.querySelector('.vrow .drgrip');
+    const rsGrip = document.querySelector('.rs .drgrip');
+    const toggle = document.querySelector('[data-vtoggle]');
+    return {
+      titleLines,
+      rhdHeight: rect('.rhd').height,
+      rtitleHeight: rtitle ? rtitle.getBoundingClientRect().height : 0,
+      vzoneHeight: vb.height,
+      vzoneGap: getComputedStyle(vzone).gap,
+      intro: rect('.vzone-intro'),
+      addgroup: rect('[data-vgroup-add]'),
+      vgHead: rect('.vg-head'),
+      vgEmpty: rect('.vg-empty'),
+      vsep: rect('[data-vsep]'),
+      vzoneAboveFirstRwsGap: firstRws ? firstRws.getBoundingClientRect().top - vb.bottom : null,
+      vtoggle: rect('[data-vtoggle]'),
+      vtoggleIcon: toggle ? toggle.querySelector('use')?.getAttribute('href') || '' : '',
+      vtogglePressed: toggle ? toggle.getAttribute('aria-pressed') : '',
+      vrowGripPosition: vrowGrip ? getComputedStyle(vrowGrip).position : '',
+      rsGripPosition: rsGrip ? getComputedStyle(rsGrip).position : '',
+      rsGripWidth: rsGrip ? getComputedStyle(rsGrip).width : '',
+    };
+  });
 }
 
 (async () => {
@@ -158,6 +272,348 @@ async function assign(page, rid, group) {
     await a.ctx.close();
     await b.ctx.close();
 
+    // Single i-tag .rref toggle, drag-and-drop fixes, compact density.
+    {
+      const tg = await openContext(browser, { theme: 'dark' });
+      const tp = tg.page;
+      const toggle = tp.locator('[data-vtoggle]');
+      assert.equal(await toggle.evaluate((el) => el.classList.contains('rref')), true, 'toggle is an rref icon button');
+      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-tag', 'toggle uses i-tag');
+      assert.ok(((await toggle.getAttribute('title')) || '').length > 0, 'toggle has a tooltip');
+      assert.equal(await toggle.getAttribute('aria-label'), await toggle.getAttribute('title'));
+      await toggle.click();
+      await waitUntil('toggle ON via click', async () => ({
+        ok: (await toggle.getAttribute('aria-pressed')) === 'true' &&
+          (await tp.locator('[data-vzone]').isVisible()) &&
+          (await tp.evaluate(() => localStorage.getItem('ws.dashboard.railVirtualView'))) === 'on',
+        detail: 'toggle did not turn ON',
+      }));
+      await toggle.click();
+      await waitUntil('toggle OFF via click', async () => ({
+        ok: (await toggle.getAttribute('aria-pressed')) === 'false' &&
+          !(await tp.locator('[data-vzone]').isVisible()) &&
+          (await tp.evaluate(() => localStorage.getItem('ws.dashboard.railVirtualView'))) === 'off',
+        detail: 'toggle did not turn OFF',
+      }));
+      await toggle.focus();
+      await tp.keyboard.press('Enter');
+      await waitUntil('toggle ON via Enter', async () => ({
+        ok: (await toggle.getAttribute('aria-pressed')) === 'true' &&
+          (await tp.evaluate(() => localStorage.getItem('ws.dashboard.railVirtualView'))) === 'on',
+        detail: 'Enter did not activate toggle',
+      }));
+      await toggle.focus();
+      await tp.keyboard.press('Space');
+      await waitUntil('toggle OFF via Space', async () => ({
+        ok: (await toggle.getAttribute('aria-pressed')) === 'false' &&
+          (await tp.evaluate(() => localStorage.getItem('ws.dashboard.railVirtualView'))) === 'off',
+        detail: 'Space did not activate toggle',
+      }));
+      assert.deepEqual(tg.errors, [], `toggle browser errors: ${tg.errors.join('; ')}`);
+      await tg.ctx.close();
+
+      const c = await openContext(browser, { theme: 'dark', locale: 'ko-KR', lang: 'ko' });
+      const ip = c.page;
+      await ip.locator('[data-vtoggle]').click();
+      await waitUntil('interaction view ON', async () => ({
+        ok: (await ip.locator('.rail-session-panel').getAttribute('data-vmode')) === 'on',
+        detail: 'virtual view did not turn on',
+      }));
+      await createGroup(ip, 'Alpha');
+      const metricsDark = await measureRail(ip);
+      assert.equal(metricsDark.titleLines, 1, `rail title wraps: ${JSON.stringify(metricsDark)}`);
+      assert.ok(metricsDark.vzoneHeight < 120, `vzone height ${metricsDark.vzoneHeight} is not compacted`);
+      assert.equal(metricsDark.vzoneGap, '4px');
+      assert.equal(metricsDark.addgroup.height, 24);
+      assert.ok(metricsDark.addgroup.width < 120, `addgroup width ${metricsDark.addgroup.width}`);
+      assert.equal(metricsDark.vtoggleIcon, '#i-tag');
+      assert.ok(Math.abs(metricsDark.vtoggle.width - 24) <= 0.5 && Math.abs(metricsDark.vtoggle.height - 24) <= 0.5, `toggle size ${JSON.stringify(metricsDark.vtoggle)}`);
+      if (shots) await ip.locator('#rail').screenshot({ path: path.join(shots, 'after-dark.png') });
+
+      const lc = await openContext(browser, { theme: 'light', locale: 'ko-KR', lang: 'ko' });
+      await lc.page.locator('[data-vtoggle]').click();
+      await lc.page.locator('.vgroup[data-vname="Alpha"]').waitFor({ state: 'visible' });
+      const metricsLight = await measureRail(lc.page);
+      assert.equal(metricsLight.titleLines, 1, `light rail title wraps: ${JSON.stringify(metricsLight)}`);
+      assert.ok(metricsLight.vzoneHeight < 120, `light vzone height ${metricsLight.vzoneHeight} is not compacted`);
+      assert.equal(metricsLight.vtoggleIcon, '#i-tag');
+      if (shots) {
+        await lc.page.locator('#rail').screenshot({ path: path.join(shots, 'after-light.png') });
+        fs.writeFileSync(path.join(shots, 'after-metrics.json'), JSON.stringify({ dark: metricsDark, light: metricsLight }, null, 2));
+      }
+      assert.deepEqual(lc.errors, [], `light browser errors: ${lc.errors.join('; ')}`);
+      await lc.ctx.close();
+
+      assert.equal(metricsDark.rsGripPosition, 'absolute', 'physical grip position was overridden');
+      assert.equal(metricsDark.rsGripWidth, '14px', 'physical grip width was overridden');
+
+      const alphaGroup = ip.locator('.vgroup[data-vname="Alpha"]');
+      const rsLive = ip.locator('.rs[data-rid="livesession"]');
+      await rsLive.waitFor({ state: 'visible' });
+
+      // Classic physical row-body drag cancels on Escape without stale highlight.
+      await dragMouse(ip, await pointOf(rsLive.locator('.rid')), await pointOf(alphaGroup.locator('.vg-body')), {
+        beforeUp: async () => waitGroupTarget(ip, 'Alpha', 'classic body drag highlights Alpha'),
+        cancel: async () => {
+          await ip.keyboard.press('Escape');
+          await waitNoDropHighlights(ip, 'classic Escape clears drop highlight');
+        },
+      });
+      await waitUntil('Escape leaves row physical', async () => ({
+        ok: (await ip.locator('.vrow[data-vrid="livesession"]').count()) === 0 && await rsLive.isVisible(),
+        detail: 'Escape still assigned the row',
+      }));
+
+      // Physical .rs row body drag onto an empty .vgroup assigns the row.
+      await dragMouse(ip, await pointOf(rsLive.locator('.rid')), await pointOf(alphaGroup.locator('.vg-body')), {
+        beforeUp: async () => waitGroupTarget(ip, 'Alpha', 'classic body drag over Alpha'),
+      });
+      await waitUntil('physical body drag assigns livesession', async () => ({
+        ok: await alphaGroup.locator('.vrow[data-vrid="livesession"]').isVisible(),
+        detail: 'virtual row missing after body drag',
+      }));
+      assert.equal(await ip.locator('.rs[data-rid="livesession"]').evaluate((el) => getComputedStyle(el).display), 'none');
+      await waitNoDropHighlights(ip, 'classic drop clears highlight');
+      await waitGroupOrder(ip, 'Alpha', ['livesession']);
+
+      // Physical .rs grip drag while viewOn assigns through the virtual handler.
+      const rsBoard = ip.locator('.rs[data-rid="boardsession"]');
+      await rsBoard.hover();
+      await dragMouse(ip, await pointOf(rsBoard.locator('.drgrip')), await pointOf(alphaGroup.locator('.vg-body')), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitGroupTarget(ip, 'Alpha', 'virtual grip drag highlights Alpha');
+        },
+      });
+      await waitUntil('physical grip drag assigns boardsession', async () => ({
+        ok: await alphaGroup.locator('.vrow[data-vrid="boardsession"]').isVisible(),
+        detail: 'virtual row missing after grip drag',
+      }));
+      assert.equal(await ip.locator('.rs[data-rid="boardsession"]').evaluate((el) => getComputedStyle(el).display), 'none');
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitNoDropHighlights(ip, 'grip drop clears highlight');
+      if (shots) {
+        await ip.locator('.vrow[data-vrid="livesession"]').hover();
+        await waitUntil('virtual grip visible on hover', async () => ({
+          ok: await ip.locator('.vrow[data-vrid="livesession"] .drgrip').evaluate((el) => Number(getComputedStyle(el).opacity) > 0.6),
+          detail: 'virtual grip did not reveal on hover',
+        }));
+        await ip.locator('#rail').screenshot({ path: path.join(shots, 'grip-virtual-dark.png') });
+      }
+      const vrowGripStyle = await ip.locator('.vrow[data-vrid="livesession"] .drgrip').evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { position: cs.position, display: cs.display };
+      });
+      assert.equal(vrowGripStyle.position, 'static');
+      assert.notEqual(vrowGripStyle.display, 'none');
+      assert.equal(await ip.locator('.vrow .drgrip[data-drag="1"]').count() > 0, true);
+
+      // Virtual row body drag moves across groups without navigating.
+      await createGroup(ip, 'Beta');
+      const betaGroup = ip.locator('.vgroup[data-vname="Beta"]');
+      const boardRow = alphaGroup.locator('.vrow[data-vrid="boardsession"]');
+      await dragMouse(ip, await pointOf(boardRow.locator('.vrow-label')), await pointOf(betaGroup.locator('.vg-body')), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitGroupTarget(ip, 'Beta', 'virtual row body drag highlights Beta');
+        },
+      });
+      await waitGroupOrder(ip, 'Beta', ['boardsession']);
+      await waitGroupOrder(ip, 'Alpha', ['livesession']);
+      assert.equal(new URL(ip.url()).pathname, '/', 'row body drag must not navigate');
+      await waitNoDropHighlights(ip, 'virtual body drop clears highlight');
+
+      // Virtual row grip drag reorders across groups with a midpoint marker.
+      const betaBoard = betaGroup.locator('.vrow[data-vrid="boardsession"]');
+      const liveRow = alphaGroup.locator('.vrow[data-vrid="livesession"]');
+      await dragMouse(ip, await pointOf(betaBoard.locator('.drgrip')), await pointOf(liveRow, 0.25), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitUntil('drop-before on livesession row', async () => ({
+            ok: await liveRow.evaluate((el) => el.classList.contains('drop-before') && el.closest('.vgroup')?.classList.contains('drop-target')),
+            detail: 'expected drop-before marker inside highlighted group',
+          }));
+        },
+      });
+      await waitGroupOrder(ip, 'Alpha', ['boardsession', 'livesession']);
+      await waitGroupOrder(ip, 'Beta', []);
+      await waitNoDropHighlights(ip, 'virtual grip drop clears highlight');
+
+      // Virtual row body drag reorders within the same group.
+      const alphaBoard = alphaGroup.locator('.vrow[data-vrid="boardsession"]');
+      await dragMouse(ip, await pointOf(alphaBoard.locator('.vrow-origin')), await pointOf(liveRow, 0.75), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitUntil('drop-after on livesession row', async () => ({
+            ok: await liveRow.evaluate((el) => el.classList.contains('drop-after') && el.closest('.vgroup')?.classList.contains('drop-target')),
+            detail: 'expected drop-after marker inside highlighted group',
+          }));
+        },
+      });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitNoDropHighlights(ip, 'virtual body reorder clears highlight');
+
+      // A sub-5px press on a virtual grip leaves the order unchanged.
+      const gripPoint = await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .drgrip'));
+      await ip.mouse.move(gripPoint.x, gripPoint.y);
+      await ip.mouse.down();
+      await ip.mouse.move(gripPoint.x + 2, gripPoint.y + 1, { steps: 2 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'sub-slop grip press creates no ghost');
+      await ip.mouse.up();
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+
+      // Dragging a child link inside a virtual row never starts a parent drag.
+      await ip.evaluate(() => {
+        const row = document.querySelector('.vrow[data-vrid="livesession"]');
+        const kids = document.createElement('div');
+        kids.className = 'vkids';
+        const kid = document.createElement('div');
+        kid.className = 'vkid';
+        kid.setAttribute('data-vkid', 'child');
+        const link = document.createElement('a');
+        link.className = 'vkid-lbl';
+        link.href = '#child';
+        link.textContent = 'child-session';
+        link.addEventListener('click', (ev) => ev.preventDefault());
+        kid.appendChild(link);
+        kids.appendChild(kid);
+        row.appendChild(kids);
+      });
+      const kidPoint = await pointOf(ip.locator('.vrow[data-vrid="livesession"] .vkid-lbl'));
+      await ip.mouse.move(kidPoint.x, kidPoint.y);
+      await ip.mouse.down();
+      await ip.mouse.move(kidPoint.x + 12, kidPoint.y + 12, { steps: 3 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'child row drag must not start parent drag');
+      await ip.mouse.up();
+      await ip.evaluate(() => document.querySelector('.vrow[data-vrid="livesession"] .vkids')?.remove());
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+
+      // A cancelled virtual drag leaves no highlight and posts nothing.
+      await dragMouse(ip, await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .vrow-label')), await pointOf(betaGroup.locator('.vg-body')), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitGroupTarget(ip, 'Beta', 'virtual drag highlights Beta before cancel');
+        },
+        cancel: async () => {
+          await ip.evaluate(() => document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', bubbles: true })));
+          await waitNoDropHighlights(ip, 'pointercancel clears virtual highlight');
+        },
+      });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitGroupOrder(ip, 'Beta', []);
+
+      // Escape cancels a virtual drag cleanly without posting.
+      await dragMouse(ip, await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .vrow-label')), await pointOf(betaGroup.locator('.vg-body')), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitGroupTarget(ip, 'Beta', 'virtual drag highlights Beta before Escape');
+        },
+        cancel: async () => {
+          await ip.keyboard.press('Escape');
+          await waitUntil('Escape clears virtual ghost and highlight', async () => ({
+            ok: (await ip.locator('.vghost').count()) === 0 && (await ip.locator('.drop-target, .drop-before, .drop-after').count()) === 0,
+            detail: 'virtual drag not cleared after Escape',
+          }));
+        },
+      });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitGroupOrder(ip, 'Beta', []);
+
+      // Sub-5px click on a physical row still navigates and assigns nothing.
+      await postOp(ip, { op: 'unassign', rid: 'livesession' });
+      await waitUntil('livesession physical again', async () => ({ ok: await rsLive.isVisible(), detail: 'physical row still hidden' }));
+      await waitGroupOrder(ip, 'Alpha', ['boardsession']);
+      const clickBody = await pointOf(rsLive.locator('.rl'));
+      await ip.mouse.move(clickBody.x, clickBody.y);
+      await ip.mouse.down();
+      await ip.mouse.move(clickBody.x + 2, clickBody.y + 1, { steps: 2 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'sub-slop physical press creates no ghost');
+      await Promise.all([
+        ip.waitForURL((u) => u.pathname === '/s/livesession'),
+        ip.mouse.up(),
+      ]);
+      await ip.goto(base + '/');
+      await ip.locator('[data-vtoggle]').waitFor({ state: 'visible' });
+      await waitUntil('view ON after physical click nav', async () => ({
+        ok: (await ip.locator('.rail-session-panel').getAttribute('data-vmode')) === 'on',
+        detail: 'virtual view lost after navigation',
+      }));
+      await waitGroupOrder(ip, 'Alpha', ['boardsession']);
+      assert.equal(await ip.locator('.vrow[data-vrid="livesession"]').count(), 0, 'sub-slop physical click must not assign');
+
+      // A classic physical row drop released before the queued virtual target
+      // read runs keeps the hovered insertion position instead of appending.
+      await ip.evaluate(() => { window.__railVirtualHold = window.wsLayoutScheduler.holdFrames(); });
+      const alphaBoardRow = ip.locator('.vgroup[data-vname="Alpha"] .vrow[data-vrid="boardsession"]');
+      await dragMouse(ip, await pointOf(rsLive.locator('.rid')), await pointOf(alphaBoardRow, 0.25));
+      await ip.evaluate(() => { window.__railVirtualHold(); delete window.__railVirtualHold; });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitNoDropHighlights(ip, 'held-frame classic drop clears highlight');
+      await postOp(ip, { op: 'unassign', rid: 'livesession' });
+      await waitGroupOrder(ip, 'Alpha', ['boardsession']);
+      await waitUntil('livesession physical after held-frame drop', async () => ({ ok: await rsLive.isVisible(), detail: 'livesession row still hidden' }));
+
+      // Sub-5px click on a virtual row link still navigates and keeps order.
+      const vrowLink = ip.locator('.vrow[data-vrid="boardsession"] .vrow-label');
+      await vrowLink.waitFor({ state: 'visible' });
+      const clickVrow = await pointOf(vrowLink);
+      await ip.mouse.move(clickVrow.x, clickVrow.y);
+      await ip.mouse.down();
+      await ip.mouse.move(clickVrow.x + 2, clickVrow.y + 1, { steps: 2 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'sub-slop virtual press creates no ghost');
+      await Promise.all([
+        ip.waitForURL((u) => u.pathname === '/s/boardsession'),
+        ip.mouse.up(),
+      ]);
+      await ip.goto(base + '/');
+      await ip.locator('[data-vtoggle]').waitFor({ state: 'visible' });
+      await waitUntil('view ON after virtual click nav', async () => ({
+        ok: (await ip.locator('.rail-session-panel').getAttribute('data-vmode')) === 'on',
+        detail: 'virtual view lost after virtual link navigation',
+      }));
+      await waitGroupOrder(ip, 'Alpha', ['boardsession']);
+      assert.equal(await ip.locator('.vrow[data-vrid="boardsession"]').isVisible(), true);
+
+      // Physical reorder inside .rws still works while viewOn is true.
+      await postOp(ip, { op: 'unassign', rid: 'boardsession' });
+      await waitUntil('both physical rows visible', async () => ({
+        ok: (await ip.locator('.rs[data-rid="livesession"]').isVisible()) && (await ip.locator('.rs[data-rid="boardsession"]').isVisible()),
+        detail: 'physical rows not visible',
+      }));
+      if (shots) {
+        await rsLive.hover();
+        await waitUntil('physical grip visible on hover', async () => ({
+          ok: await rsLive.locator('.drgrip').evaluate((el) => Number(getComputedStyle(el).opacity) > 0.6),
+          detail: 'physical grip did not reveal on hover',
+        }));
+        await ip.locator('#rail').screenshot({ path: path.join(shots, 'grip-physical-dark.png') });
+      }
+      const physicalOrder = () => ip.evaluate(() => [...document.querySelectorAll('#rlist .rws .rs[data-rid]')].map((el) => el.getAttribute('data-rid')));
+      await waitUntil('physical row order present', async () => ({ ok: (await physicalOrder()).length === 2, detail: 'expected two physical rows' }));
+      const beforeOrder = await physicalOrder();
+      const fromRid = beforeOrder[0];
+      const toRid = beforeOrder[1];
+      const layoutResp = ip.waitForResponse((r) => r.url().includes('/rail/layout') && r.request().method() === 'POST');
+      await dragMouse(ip, await pointOf(ip.locator(`#rlist .rs[data-rid="${fromRid}"] .rid`)), await pointOf(ip.locator(`#rlist .rs[data-rid="${toRid}"]`), 0.75), {
+        beforeUp: async () => {
+          await waitUntil('physical reorder line shown', async () => ({
+            ok: await ip.locator('.rdrop').evaluate((el) => !el.hidden).catch(() => false),
+            detail: 'physical drop line not shown while viewOn',
+          }));
+        },
+      });
+      const layoutBody = await (await layoutResp).json();
+      assert.equal(layoutBody.applied, true, `physical reorder response: ${JSON.stringify(layoutBody)}`);
+      await waitUntil('physical rows reordered under viewOn', async () => {
+        const got = await physicalOrder();
+        return { ok: JSON.stringify(got) === JSON.stringify([toRid, fromRid]), detail: `got ${JSON.stringify(got)}` };
+      });
+      assert.equal(await ip.locator('.rail-session-panel').getAttribute('data-vmode'), 'on');
+      assert.equal(await ip.locator('.vrow').count(), 0, 'physical reorder must not create virtual rows');
+      assert.deepEqual(c.errors, [], `interaction browser errors: ${c.errors.join('; ')}`);
+      await c.ctx.close();
+    }
+
     // Reduced motion keeps a static ring (no progress animation).
     const rm = await openContext(browser, { reducedMotion: 'reduce' });
     await rm.page.locator('[data-vtoggle]').click();
@@ -181,7 +637,7 @@ async function assign(page, rid, group) {
     assert.deepEqual(rm.errors, [], `reduced-motion browser errors: ${rm.errors.join('; ')}`);
     await rm.ctx.close();
 
-    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, virtual rename, form busy gate, physical omission, hold-return, delete confirmation, reduced motion');
+    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, virtual rename, form busy gate, physical omission, hold-return, delete confirmation, i-tag toggle keyboard, classic/virtual drag-and-drop, sub-slop click navigation, physical reorder under viewOn, compact density, reduced motion');
   } finally {
     await browser.close();
   }

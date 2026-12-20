@@ -3,6 +3,7 @@ title: "좌측 레일 가상 그룹 뷰 단일 아이콘 토글 전환, 드래�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 111b3907a05c6f8f
+completed: 2026-12-21
 ---
 
 # Replace Rail Virtual-Groups Pill Switch with `i-tag` Icon Toggle, Fix Drag-and-Drop, and Compact `.vzone` Density
@@ -115,3 +116,22 @@ During live dashboard dogfooding on 2026-12-20, the Owner reported three closely
    - Playwright browser test via `ws/exec.locked`: `go -C agents-plugin-tool test -tags browser -count=1 -run TestRailVirtualGroupsBrowser ./internal/wsdashboard` (with `WS_PLAYWRIGHT_MODULE`, `NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`, `WS_REQUIRE_FRONTEND_BUILD=1`)
    - `go -C agents-plugin-tool test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`
    - `git diff --check`
+
+### Result (47c377e) - 2026-12-20
+
+Replaced `.vtoggle` with the `24×24` `.rref` icon-only toggle using the new `i-tag` sprite symbol, relocated `[data-vgroup-add]` into `.vzone-intro`, removed `.vg-hint`, and compacted `.vzone` density while scoping `.rail .vrow .drgrip` so physical `.rs` grips retain absolute 14px geometry. Same-fixture dark measurements: `.vzone` 145.75px → 88.25px, `.rhd` 42px → 40px with a single title line, toggle 55.95×26px → 24×24px, `.addgroup` height 24px. Captures and metrics under `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/cardiacboundlessdiametergoldmine/rail-virtual-261220/`.
+
+DnD fixes: exposed `WsRailVirtual.assignDrop`; classic `.rs` body drags over virtual groups highlight `.vgroup` and delegate drops, with sub-5px click preservation and stale highlight cleanup; `.vrow .drgrip[data-drag="1"]` restores virtual grips with `RD_SLOP=5` deferred ghost/click suppression; mouse/pen `.vrow` body drags exclude controls and `.vkids`/`.vkid` children while touch stays grip-only; Escape cancels active virtual row/group drags. Classic virtual target reads/writes coalesce by owner/key through the layout scheduler, and drop-time `rdVGResolveDrop` finalizes the before/after reference before `assignDrop` so release-before-read never defaults to append.
+
+Verification:
+- `node agents-plugin-tool/frontend/build.mjs --install` — pass
+- `npm --prefix agents-plugin-tool/frontend run verify` (typecheck, test:node, contract) — pass after one transient `board-scroll-controller.test.cjs:134` flake passed on rerun
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — pass
+- `go -C agents-plugin-tool test -count=1 -run 'TestRailVirtualGroups|TestRailHistory' ./internal/wsdashboard` — pass
+- `go -C agents-plugin-tool test -count=1 -run 'TestFrontendSourceContract|TestJSTestwaitRatchet' ./internal/frontendcontract` — pass
+- `go -C agents-plugin-tool test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil` — pass
+- browser `TestRailVirtualGroupsBrowser` via `ws/exec.locked` (Playwright, `WS_REQUIRE_FRONTEND_BUILD=1`) — pass (25.8s), including held-frame classic drop regression
+- `git diff --check` — pass
+- compared `after/rail-virtual-dark.png` + `after/rail-virtual-light.png` vs `ai-docs/assets/mockups/261218/rail-virtual-groups-view/index.html`: match (origin sublines, icon-only hold-return, physical-workspace assigned placeholder preserved; pill toggle and spacing follow Owner-confirmed (6283)/(6285))
+
+Decisions: compatibility tier T0 transparent (template/SVG/CSS/client-JS/TS only, no store/API/`localStorage` schema change). Review scope `full`: Round 1 (correctness/performance Important, test minor) repaired in `542c5ee`; Round 2 correctness found a classic release-before-queued-read regression, repaired in `47c377ea` with bounded clean closure receipts from correctness and test reviewers.
