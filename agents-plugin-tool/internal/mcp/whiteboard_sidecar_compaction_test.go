@@ -13,22 +13,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// tokenlessExecutorServer models the real daemon proxy for a worker whose
-// process holds no capability token. cmd/ws-mcp/proxy.go supplies
-// opts.Agents = h.agents exactly when hello.Env[EnvPiToken] is empty, and
-// wsagent.mayHoldToken is false for the board-sidecar profile (its WSTools
-// contain no agent.* or legacy pi.* names), so the resident public executor
-// is tokenless in production and its MCP server receives the actual runner
-// as Agents. executeFixture.connect instead leaves Agents nil for workers,
-// which would make handleCompact report unsupported rather than queue
-// through the runner; this helper keeps every other connect option and only
-// restores the proxy's Agents assignment, using the real runner (no stubbed
-// CompactWithHint and no fake queue success).
+// tokenlessExecutorServer mirrors the daemon proxy for a tokenless worker
+// (it reassigns Agents only then), keeping the real runner for compact.
 func tokenlessExecutorServer(t *testing.T, f *executeRecovery, w *executeWorker) *Server {
 	t.Helper()
 	env := w.spec.WSMCP.Env
 	if strings.TrimSpace(env[wsagent.EnvPiToken]) != "" {
-		t.Fatalf("fixture executor unexpectedly holds a token (%q)", env[wsagent.EnvPiToken])
+		t.Fatal("fixture executor unexpectedly holds a token")
 	}
 	s := NewServerWithOptions(ServerOptions{
 		Root: f.root, Version: "test", Harness: "claude", BoardOwner: true, Boards: f.boards,
@@ -97,6 +88,31 @@ func scDenied(t *testing.T, f *executeRecovery, w *executeWorker, s *Server, arg
 	}
 	if pending := scPending(t, f, w); pending != nil {
 		t.Fatalf("denied compact %v left pending %+v", args, pending)
+	}
+}
+
+// scExpectCompactDiscovery checks compact visibility on the wire list, the
+// boardDiscovery snapshot behind the cached catalog, and that catalog.
+func scExpectCompactDiscovery(t *testing.T, w *executeWorker, want bool, when string) {
+	t.Helper()
+	entry, found := w.Server.lookupSession(w.key)
+	if !found {
+		t.Fatalf("%s: executor session missing", when)
+	}
+	if got := w.Server.boardDiscoveryFor(w.key, entry).visible("compact"); got != want {
+		t.Fatalf("%s: boardDiscovery visible(compact)=%v, want %v", when, got, want)
+	}
+	if got := sidecarListed(t, w.Server)["compact"]; got != want {
+		t.Fatalf("%s: wire compact listed=%v, want %v", when, got, want)
+	}
+	listed := false
+	for name := range discoveryToolNames(w.Server.codeModeDiscoveryTools(w.key, entry, found)) {
+		if w.Server.connectionDescriptor().aliases.canonical(name) == "compact" {
+			listed = true
+		}
+	}
+	if listed != want {
+		t.Fatalf("%s: catalog compact listed=%v, want %v", when, listed, want)
 	}
 }
 
@@ -233,25 +249,20 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 		t.Fatal("missing marker demoted the resident executor connection")
 	}
 	scDenied(t, f, w, w.Server, map[string]any{"session_key": w.key}, "unavailable")
-	// Note: discovery still lists compact in this state (the marked
-	// branch of sessionToolAccess is skipped); execution above is the
-	// fail-closed gate. Recorded for the lead's integrated review.
+	scExpectCompactDiscovery(t, w, false, "missing marker")
 	sessionTestExec(t, w.Server.sessions, w.key, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, marker, w.key)
-	if !sidecarListed(t, w.Server)["compact"] {
-		t.Fatal("restored marker did not restore compact discovery")
-	}
+	scExpectCompactDiscovery(t, w, true, "restored marker")
 
 	// Revoked binding: rebind the lead's sidecar key elsewhere, then back.
 	if err := f.host.BindBoardSidecar(f.key, w.key, "replacement-child-key"); err != nil {
 		t.Fatal(err)
 	}
 	scDenied(t, f, w, w.Server, map[string]any{"session_key": w.key}, "unavailable")
+	scExpectCompactDiscovery(t, w, false, "revoked binding")
 	if err := f.host.BindBoardSidecar(f.key, "replacement-child-key", w.key); err != nil {
 		t.Fatal(err)
 	}
-	if !sidecarListed(t, w.Server)["compact"] {
-		t.Fatal("restored binding did not restore compact discovery")
-	}
+	scExpectCompactDiscovery(t, w, true, "restored binding")
 
 	// Dead lead: a closed lead record fails the live binding proof.
 	leadRec, ok := f.host.RecordByReplyID(leadID)
@@ -263,12 +274,11 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 	f.owner.lead.ClosedAt = "closed"
 	f.owner.mu.Unlock()
 	scDenied(t, f, w, w.Server, map[string]any{"session_key": w.key}, "unavailable")
+	scExpectCompactDiscovery(t, w, false, "dead lead")
 	f.owner.mu.Lock()
 	f.owner.lead.ClosedAt = ""
 	f.owner.mu.Unlock()
-	if !sidecarListed(t, w.Server)["compact"] {
-		t.Fatal("revived lead did not restore compact discovery")
-	}
+	scExpectCompactDiscovery(t, w, true, "revived lead")
 
 	// Own key, own target and a hint queue through the real runner.
 	const hint = "preserve verbatim quotes from the plan dispatch"

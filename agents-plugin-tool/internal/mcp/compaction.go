@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -257,21 +258,31 @@ func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpda
 	return ops, nil
 }
 
+// compactExecutorRefusal gates a classified public executor: self only, no
+// agenda_updates, and a live board binding on entry. Shared by dispatch
+// preflight and handleCompact so neither can demote it to an ordinary caller.
+func (s *Server) compactExecutorRefusal(key, target string, agendaPresent bool, entry sessionEntry) string {
+	conn := s.connectionSessionKey()
+	if target = strings.TrimSpace(target); key != conn || target != "" && target != conn {
+		return "compact: target must be this session"
+	}
+	if agendaPresent {
+		return "compact: whiteboard executor may not update agenda"
+	}
+	if !s.boardSidecarCaller(conn) {
+		return "compact: whiteboard executor unavailable"
+	}
+	if _, ok := s.boardSidecarFor(conn, entry); !ok {
+		return "compact: whiteboard executor unavailable"
+	}
+	return ""
+}
+
 func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	key, _ := args["session_key"].(string)
 	key = strings.TrimSpace(key)
 	target, _ := args["target"].(string)
 	target = strings.TrimSpace(target)
-	// Fail closed for the resident public executor. Classification comes
-	// from publicExecutorConnection (the live record), not the revocable
-	// board marker, so a marker missing at dispatch or lost between
-	// dispatch and this handler cannot demote the executor to an ordinary
-	// unrestricted caller: it must prove boardSidecarCaller plus the live
-	// boardSidecarFor binding on the lookupSession entry below, compact
-	// only itself, and never write agenda_updates. routerExploreRefusal
-	// already pins the key at dispatch; pinning a blank key here keeps
-	// direct handler calls self-only too. Deny before any runner or
-	// agenda side effect.
 	executor := s.publicExecutorConnection()
 	if executor && key == "" {
 		key = s.connectionSessionKey()
@@ -281,17 +292,9 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		return toolTextResponse(id, "", fmt.Errorf("compact: unknown_session"))
 	}
 	if executor {
-		if key != s.connectionSessionKey() || (target != "" && target != key) {
-			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor may compact only itself"))
-		}
-		if raw, present := args["agenda_updates"]; present && raw != nil {
-			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor may not update agenda"))
-		}
-		if !s.boardSidecarCaller(key) {
-			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor unavailable"))
-		}
-		if _, ok := s.boardSidecarFor(key, entry); !ok {
-			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor unavailable"))
+		raw, present := args["agenda_updates"]
+		if refusal := s.compactExecutorRefusal(key, target, present && raw != nil, entry); refusal != "" {
+			return toolTextResponse(id, "", errors.New(refusal))
 		}
 	}
 	if s.sessionEntryForArgs(args).companionRole == CompanionRoleRigStudio && target != "" && target != key {

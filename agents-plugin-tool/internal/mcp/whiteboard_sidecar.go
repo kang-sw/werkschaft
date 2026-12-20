@@ -343,6 +343,11 @@ func (s *Server) boardDiscoveryFor(key string, entry sessionEntry) boardDiscover
 		access.Execute = access.HideRaw && (s.boardExecuteAllowed(key, entry) || s.connectionDescriptor().leadRender && entry.companionRole == "")
 	case entry.scope == roleLead && entry.parent != "":
 		_, access.SidecarMarked = s.sessions.boardSidecarBoardKey(key)
+		// A classified executor stays sidecar-restricted when its marker is
+		// missing, so visible() hides compact until the live binding returns.
+		if !access.SidecarMarked && key == s.connectionSessionKey() && s.publicExecutorConnection() {
+			access.SidecarMarked = true
+		}
 		if access.SidecarMarked && s.boardSidecarCaller(key) {
 			_, access.Sidecar = s.boardSidecarFor(key, entry)
 			access.NestedExplore = access.Sidecar && s.sidecarExplorerRunner() != nil
