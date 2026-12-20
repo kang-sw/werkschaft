@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5caae0d63e411f03
+completed: 2026-12-20
 ---
 
 # Replace Retired Direct-Mode `ws-mcp smoke` with Daemonless Subcommands in Windows Release/Canary Smoke Workflows
@@ -99,3 +100,11 @@ Auditing `agents-plugin-tool/internal/wsdoc/doctor.go:14-47` confirmed the `wsdo
    - From `agents-plugin-tool/`, run `go test -count=1 ./internal/wsrsrc/...` (via `ws/exec.locked`) and targeted `go test -count=1 ./cmd/ws-mcp -run TestDaemonlessSubcommandsSucceedWithoutDaemon`.
    - Run `python3 -m unittest agents-plugin-tool/scripts/test_resolve_canary_version.py` from the repository root to verify the resolver and its workflow-contract test (the Go workflow assertions are covered separately above; source: `agents-plugin-tool/scripts/test_resolve_canary_version.py`).
    - Run `git diff --check` and confirm only the 3 scoped files are modified.
+
+### Result (3b70554) - 2026-12-20
+
+Landed Phase 1 in commits `f0347f4` + repair `3b70554` (range `dde78dc..3b70554`, exactly 3 files): both `windows-smoke` jobs now assign a literal here-string child (`$smokeCommand = @'` ... `'@`) and pass it as the single `pwsh -NoProfile -Command $smokeCommand` argument through the existing `ci_retry` `native-smoke` wrappers (canary-local and stable `.ci-tools` paths preserved). The child runs `version`, `doctor --root ..`, and `runtime capabilities` in order with an immediate `$LASTEXITCODE` exit guard after each native call, whitespace-only stdout rejection via `-join "`n"` + `[string]::IsNullOrWhiteSpace`, then `ConvertFrom-Json -ErrorAction Stop -NoEnumerate` with explicit null / non-`PSCustomObject` / empty-object guards and `exit 0`. `-NoEnumerate` (Round-1 repair) prevents singleton root arrays such as `[{"ok":true}]` from unwrapping into a passing object. `TestCIReleasePublication` retains artifact/no-rebuild assertions and forbids the retired `smoke --root ..`; `TestCIRetryWorkflowCommands` retains both retry-helper paths and separately pins the literal assignment, ordered calls, immediate guards, complete throw bodies, parser/type/empty guards, and explicit success exit for both workflows (6261). No Go runtime code changed (T0); no live workflow was dispatched.
+
+Verification: ruby YAML parse of both workflows OK; `gofmt -l` clean; `git diff --check` clean; targeted `TestCIReleasePublication|TestCIRetryWorkflowCommands` PASS; full `go test -count=1 ./internal/wsrsrc/...` PASS on final head (ok 41.450s, exec.locked EXIT:0; also PASS pre-repair ok 41.361s); `TestDaemonlessSubcommandsSucceedWithoutDaemon` PASS (version/doctor/runtime_capabilities); `python3 -m unittest agents-plugin-tool/scripts/test_resolve_canary_version.py` 32 tests OK. No local pwsh on macOS, so Windows PowerShell execution remains covered by text contracts + reviewers' static trace only; lead dispatches the live canary after merge.
+
+Review: lead-selected **full** 4-lens (large) over `dde78dc..f0347f4` — correctness + test raised the array-unwrap Important (and test a Minor on guard bodies), fit + performance clean; repair `3b70554` closed both. Round-2 fresh correctness + test (large, locked to repair `f0347f4..3b70554`) clean with receipts recorded. No reviewer `escalation:` signal in any artifact.
