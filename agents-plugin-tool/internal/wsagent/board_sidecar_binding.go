@@ -1,11 +1,29 @@
 package wsagent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
+
+// BoardSidecarPromptBase identifies the two daemon-owned prompt resources.
+// The zero value disables prompt-based replacement for this snapshot.
+type BoardSidecarPromptBase string
+
+// BoundTo prevents an older writer transferring a retained fingerprint to
+// another executor. Only the fingerprint is persisted alongside the key.
+func (base BoardSidecarPromptBase) BoundTo(childKey string) string {
+	if base == "" || childKey == "" {
+		return ""
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "board-sidecar-binding-v1:%d:%s%d:%s", len(base), base, len(childKey), childKey)
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 // BindBoardSidecar transfers one live lead's binding after the daemon has
 // marked a fresh child. A failed first spawn can clear its own binding
