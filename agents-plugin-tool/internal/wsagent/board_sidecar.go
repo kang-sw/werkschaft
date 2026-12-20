@@ -41,21 +41,7 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 	if err := p.validate(childKey); err != nil {
 		return err
 	}
-	check := func(rec Record, exists bool) error {
-		if exists && (!rec.BoardSidecarFor(caller.PolicyKey, childKey) || *rec.Parent != caller.Parent) {
-			return badRequest("whiteboard executor does not match this lead")
-		}
-		if exists && r.sidecarExhausted(rec) {
-			p.exhausted = &rec
-		}
-		if err := p.recoverKey(rec); err != nil {
-			return err
-		}
-		if !exists || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
-			return ErrBoardSidecarUnavailable
-		}
-		return nil
-	}
+	check := r.boardSidecarCheck(caller, childKey, turn)
 	id := wsmailbox.ReplyID(childKey)
 	c, err := r.open(id)
 	if err != nil {
@@ -78,10 +64,7 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 			err = check(rec, true)
 			return
 		}
-		if c.owned != nil || c.recoveringBoardSidecar || rec.BoardSidecarRequest != "" ||
-			!c.canKick() || c.hasPendingKick() || c.compacting || c.compactCommand ||
-			c.compactPending != nil || c.compactResume || c.summaryPending != nil || c.wrapHold ||
-			c.modelWaitBackoffC != nil || c.hasQuotaContinuation() || len(c.approvals) != 0 {
+		if boardSidecarBusy(c, rec) {
 			err = conflict("whiteboard executor is busy")
 			return
 		}
@@ -137,7 +120,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	c.mu.Lock()
 	// Codex and Pi report -1 when the task count is unknown. As in
 	// idleNow, only a positive count represents known background work.
-	if c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
+	if c.boardReplace.Load() != nil || c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
 		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.held != 0 ||
 		c.sends > max(c.settled.mark, c.voided) || len(c.rec.Mail)+len(c.rec.Reports)+len(c.rec.Queued) != 0 ||
 		(sender != "" && c.spawnPending) || !owner.persistent.bound.CompareAndSwap(false, true) {

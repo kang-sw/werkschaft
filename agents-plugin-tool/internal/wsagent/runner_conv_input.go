@@ -21,6 +21,12 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
+	if c.boardReplace.Load() != nil {
+		// A replacement reservation holds the predecessor idle: leave
+		// the mail in the mailbox. Release re-signals, and the claim
+		// runs then if the predecessor stayed bound.
+		return
+	}
 	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
 		if c.mailDebounce.bypass {
 			c.stopMailDebounce()
@@ -287,6 +293,12 @@ func (c *conv) inboxChanged() {
 		c.signalInbox()
 		return
 	}
+	if c.boardReplace.Load() != nil {
+		// A replacement reservation is in flight: the entry stays in
+		// the inbox and release re-signals, so nothing is lost and the
+		// loop does not spin re-signaling like a board route.
+		return
+	}
 	c.refreshHeld()
 	c.cutoverInstructionGone()
 	c.mu.Lock()
@@ -393,7 +405,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
-	return c.boardRoute.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
+	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
 		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
@@ -419,6 +431,11 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.boardReplace.Load() != nil {
+		// A replacement reservation holds the predecessor idle: no
+		// turn starts until release (or retirement closes it).
+		return
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
@@ -511,7 +528,7 @@ func (c *conv) kickInput() {
 		return
 	}
 	c.retrySteerClaims()
-	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
+	if c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || !c.syncPiCompactionPolicy() {
 		return
 	}
 	// compactIdle itself can fail to settle an abandoned continuation

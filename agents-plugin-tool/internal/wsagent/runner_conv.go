@@ -317,6 +317,11 @@ type conv struct {
 	// request that might itself need PageInput's write lock.
 	boardAdmission chan func()
 	boardRoute     atomic.Pointer[boardRoute]
+	// boardReplace guards an idle board sidecar predecessor against new
+	// work while its replacement spawns (board_sidecar_replacement.go).
+	// Unlike boardRoute it never blocks act, so retirement and close stay
+	// usable while the guard is held.
+	boardReplace   atomic.Pointer[boardReplacement]
 	routerRecovery bool        // startup only, before the first ordinary kick
 	routerRetry    atomic.Bool // retry failed publication only after settlement
 	// passive is the pending hand-off of dashboard-run exec results
@@ -1080,6 +1085,16 @@ func (c *conv) loop() {
 			inboxC, mailC, events = nil, nil, nil
 			idleC, idleNudgeC = nil, nil
 		}
+		var replaceDone <-chan struct{}
+		if g := c.boardReplace.Load(); g != nil {
+			// A replacement reservation holds the predecessor idle until
+			// its binding CAS and retirement: inbox, mail and harness
+			// signals stay queued in their channels, and idle timers do
+			// not fire. Requests, heartbeat and quit stay live.
+			replaceDone = g.done
+			inboxC, mailC, events = nil, nil, nil
+			idleC, idleNudgeC = nil, nil
+		}
 		if c.pendingSettlement != nil {
 			inboxC, events = nil, nil
 		}
@@ -1105,6 +1120,8 @@ func (c *conv) loop() {
 		case admit := <-c.boardAdmission:
 			admit()
 		case <-boardDone:
+			// Select again with queued signals enabled.
+		case <-replaceDone:
 			// Select again with queued signals enabled.
 		case fn := <-c.reqs:
 			// An inbox change signaled before the request is handled
