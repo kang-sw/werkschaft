@@ -5,9 +5,13 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,9 +47,9 @@ let holdExpression = "";
 function state(expression, seq) {
   return { base: { clip: "idle", loop: true, seq }, expression };
 }
-function held(expression, seq) {
+function held(expression, seq, count = 40) {
   holdExpression = expression;
-  holdLeft = 40;
+  holdLeft = count;
   return state(expression, seq);
 }
 export function update(dtMs, events, ctx) {
@@ -56,7 +60,10 @@ export function update(dtMs, events, ctx) {
       if (seenPresent) {
         stage = 1;
         ctx.setMemory?.({ schema: 1, value: { phase: "delayed", n: 2 }, ttlMs: 20000 });
-        return held("cry", 101);
+        // Short hold: the wink read-back must be observable within a few
+        // ticks while this generation's mirror is held in flight at the
+        // route gate, without waiting out a long tick window.
+        return held("cry", 101, 10);
       }
       if (!wrote) {
         wrote = true;
@@ -112,6 +119,28 @@ func TestCompanionStateMachineMemoryBrowser(t *testing.T) {
 		c.Pack = "sm-memory-vrm1"
 		c.Preset = ""
 	})
+	// Align the daemon's memory clock with the browser clock BEFORE any
+	// browser request: the daemon route rejects future savedAtMs and expired
+	// writes against smMemoryNow, so it must read the same fake epoch the
+	// page is frozen at. The Node scenario advances both clocks together
+	// through the loopback control server below (advanceClock).
+	var smNow atomic.Int64
+	smNow.Store(time.Now().UnixMilli())
+	fx.d.smMemoryNow = func() time.Time { return time.UnixMilli(smNow.Load()) }
+	clockCtl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/advance" {
+			http.NotFound(w, r)
+			return
+		}
+		add, err := strconv.ParseInt(r.URL.Query().Get("addMs"), 10, 64)
+		if err != nil || add <= 0 {
+			http.Error(w, "invalid addMs", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{"nowMs": smNow.Add(add)})
+	}))
+	t.Cleanup(clockCtl.Close)
 	fx.d.SetCompanionStudioSession(func(id, root string) (CompanionStudioSession, error) {
 		return CompanionStudioSession{ReplyID: companionSMStudioReplyID, SessionKey: "browser-sm-memory-" + id}, nil
 	})
@@ -131,7 +160,7 @@ func TestCompanionStateMachineMemoryBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-memory.browser.cjs", fx.base, fx.vrm1ID)
+	cmd := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-memory.browser.cjs", fx.base, fx.vrm1ID, clockCtl.URL, strconv.FormatInt(smNow.Load(), 10))
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
