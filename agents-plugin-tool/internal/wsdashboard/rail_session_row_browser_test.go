@@ -136,13 +136,21 @@ func TestRailSessionRowBrowser(t *testing.T) {
 	}
 	agents := &sessionRowAgents{}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		// Hosted fixture rows carry stub registration metadata only (no wsmeta
+		// record), so seed the committed 0.56 floor through the production floor
+		// writer: the daemon starts as a post-cutover compatible restart instead
+		// of a first-crossing candidate the fail-closed holder-cutover preflight
+		// would refuse.
+		if err := updateMinorFloor(o.Dir, "0.56.0", MinorVersion{}, false, false); err != nil {
+			t.Fatal(err)
+		}
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = agents
 		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "develop"}}
 		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"harnesses":[{"harness":"pi","lead":true,"available":true,"models":[],"efforts":["off"]}]}`))
+			_, _ = w.Write([]byte(`{"harnesses":[{"harness":"pi-rpc","lead":true,"available":true,"approval_capabilities":{},"models":[],"efforts":["off"]}]}`))
 		})
 	})
 	n := 0

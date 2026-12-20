@@ -227,6 +227,14 @@ func TestRailFourStateBrowser(t *testing.T) {
 	seedFourStateRail(t, dir, devenv, game, bulk, 36)
 	agents := &fourStateAgents{dir: dir, busyID: "assettidy", failID: "renderer"}
 	d := startIndexedDaemon(t, dir, newPageFake(), time.Hour, func(o *DaemonOptions) {
+		// Hosted fixture rows carry stub registration metadata only (no wsmeta
+		// record), so seed the committed 0.56 floor through the production floor
+		// writer: the daemon starts as a post-cutover compatible restart instead
+		// of a first-crossing candidate the fail-closed holder-cutover preflight
+		// would refuse.
+		if err := updateMinorFloor(o.Dir, "0.56.0", MinorVersion{}, false, false); err != nil {
+			t.Fatal(err)
+		}
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
