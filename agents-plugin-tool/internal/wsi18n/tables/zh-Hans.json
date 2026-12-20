@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "休眠",
   "js.rail.sleep.title.one": "让 {0} 个空闲会话进入休眠",
   "js.rail.sleep.title.other": "让 {0} 个空闲会话进入休眠",
-  "js.rail.stop.tree.partial": "树停止部分失败：{count} 项未能停止。",
+  "js.rail.stop.tree.partial": "树停止部分失败：{0} 项未能停止。",
   "js.rail.stop.tree.unsupported": "此服务器未确认树停止——可能仅停止了所选进程。请在重试前刷新或更新。",
   "js.rail.unknown": "侧栏已不再显示此工作区",
   "js.rail.userexec.count": "运行中的用户命令：{0}",

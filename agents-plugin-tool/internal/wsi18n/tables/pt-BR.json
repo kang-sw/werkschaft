@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "Repouso",
   "js.rail.sleep.title.one": "Colocar {0} sessão inativa em repouso",
   "js.rail.sleep.title.other": "Colocar {0} sessões inativas em repouso",
-  "js.rail.stop.tree.partial": "Parada da árvore parcialmente falhou: {count} item(ns) não foram parados.",
+  "js.rail.stop.tree.partial": "Parada da árvore parcialmente falhou: {0} item(ns) não foram parados.",
   "js.rail.stop.tree.unsupported": "Este servidor não confirmou a parada da árvore — somente o processo selecionado pode ter sido parado. Recarregue ou atualize antes de tentar novamente.",
   "js.rail.unknown": "O painel não mostra mais este workspace",
   "js.rail.userexec.count": "Comandos do usuário ativos: {0}",

@@ -460,6 +460,13 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			row.SafeStop = false
 		}
 	}
+	// TreeStop projects the in-memory live subtree (descendant processes,
+	// pending spawns, agent-origin exec jobs); the runner's HasLiveTree covers
+	// the first two, and SubtreeExecJobs keeps lightweight fixtures honest.
+	// RailSafeStop narrows the rail's 1-click moon to self-safe rows with no
+	// live tree without changing self-only SafeStop.
+	row.TreeStop = (metaFound && meta.HasLiveTree) || row.SubtreeExecJobs > 0
+	row.RailSafeStop = row.SafeStop && !row.TreeStop
 	if archived {
 		var metaAt int64
 		if metaFound {

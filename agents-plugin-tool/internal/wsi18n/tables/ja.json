@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "スリープ",
   "js.rail.sleep.title.one": "アイドル状態のセッション {0} 件をスリープにする",
   "js.rail.sleep.title.other": "アイドル状態のセッション {0} 件をスリープにする",
-  "js.rail.stop.tree.partial": "ツリー停止が部分的に失敗しました。{count}件を停止できませんでした。",
+  "js.rail.stop.tree.partial": "ツリー停止が部分的に失敗しました。{0}件を停止できませんでした。",
   "js.rail.stop.tree.unsupported": "このサーバーはツリー停止を確認しませんでした。選択したプロセスのみ停止した可能性があります。再試行する前に再読み込みするか更新してください。",
   "js.rail.unknown": "このワークスペースはもう一覧にありません",
   "js.rail.userexec.count": "実行中のユーザーコマンド: {0}",

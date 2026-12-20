@@ -388,6 +388,10 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .drstop.d-stop-unsafe.d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
 .rail .drstop.d-stop-unsafe.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 @keyframes d-hold-radial { from { transform: scale(0); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .rail .drstop.d-stop-unsafe.d-hold-active::before { animation: none; transform: scale(1); opacity: 1; }
+  .rail .drstop.d-stop-unsafe.d-hold-ready::before { animation: none; transform: scale(1); opacity: 1; }
+}
 /* a row's rename: the input stands where the name was */
 .rail .drinp { flex: 1 1 0; min-width: 60px; margin: 3px 0; padding: 1px 4px; font: inherit; font-size: 12.5px; color: var(--wb-fg); background: var(--wb-card); border: 1px solid var(--wb-primary); border-radius: 4px; outline: none; -webkit-user-select: text; user-select: text; }
 .rail .rs .s1:has(.drinp) .drtail { flex: none; }

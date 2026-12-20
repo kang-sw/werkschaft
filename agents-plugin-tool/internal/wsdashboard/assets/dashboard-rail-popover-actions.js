@@ -233,21 +233,26 @@
       toast(leadErr(status, s));
     });
   }
-  // railStop stops a live hosted row's process from the rail hover button.
-  // Safe-stop rows run on single click; unsafe rows require a 1.5s radial hold
-  // enforced by WsHoldConfirm.delegate.
+  // railStop stops a live hosted row from the rail hover button. Safe rows
+  // run on single click; tree-active and unsafe rows require a 1.5s radial
+  // hold enforced by WsHoldConfirm.delegate. Both requests ask for a tree stop.
   var stopBusy = "";
   function railStop(btn, held) {
     var row = btn && btn.closest ? btn.closest(".rs") : null;
     var id = row ? row.getAttribute("data-rid") || "" : "";
     if (!id || stopBusy || !root.hasAttribute("data-sysopen")) return;
+    var body = held ? { tree: true } : { safe_only: true, tree: true };
     stopBusy = id;
     railMarks();
-    railPost("/agents/" + encodeURIComponent(id) + "/stop", held ? {} : { safe_only: true }, function (status, v, s) {
+    railPost("/agents/" + encodeURIComponent(id) + "/stop", body, function (status, v, s) {
       stopBusy = "";
-      if (status === 200) stopNeedsHold.delete(id);
-      else if (!held && status === 409) {
-        stopNeedsHold.add(id);
+      if (status === 200) {
+        stopNeedsHold.delete(id);
+        railStopNeedsHold.delete(id);
+        if (!body.safe_only && (!v || v.tree_stopped !== true)) toast(wsT("js.rail.stop.tree.unsupported"));
+        if (v && Array.isArray(v.failed) && v.failed.length > 0) toast(wsT("js.rail.stop.tree.partial", v.failed.length));
+      } else if (!held && status === 409) {
+        railStopNeedsHold.add(id);
         toast(wsT("js.hold.hint"));
       } else toast(leadErr(status, s));
       railMarks();

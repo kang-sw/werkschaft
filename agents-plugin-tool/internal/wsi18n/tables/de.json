@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "Ruhezustand",
   "js.rail.sleep.title.one": "{0} inaktive Sitzung in den Ruhezustand versetzen",
   "js.rail.sleep.title.other": "{0} inaktive Sitzungen in den Ruhezustand versetzen",
-  "js.rail.stop.tree.partial": "Baumstopp teilweise fehlgeschlagen — {count} Stopp(s) nicht abgeschlossen.",
+  "js.rail.stop.tree.partial": "Baumstopp teilweise fehlgeschlagen — {0} Stopp(s) nicht abgeschlossen.",
   "js.rail.stop.tree.unsupported": "Dieser Server hat den Baumstopp nicht bestätigt — möglicherweise wurde nur der ausgewählte Prozess gestoppt. Vor einem neuen Versuch neu laden oder aktualisieren.",
   "js.rail.unknown": "Die Leiste zeigt diesen Workspace nicht mehr",
   "js.rail.userexec.count": "Laufende Benutzerbefehle: {0}",

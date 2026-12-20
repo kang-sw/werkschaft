@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "Sospendi",
   "js.rail.sleep.title.one": "Metti in sospensione {0} sessione inattiva",
   "js.rail.sleep.title.other": "Metti in sospensione {0} sessioni inattive",
-  "js.rail.stop.tree.partial": "Arresto dell’albero parzialmente non riuscito ({count} non arrestati).",
+  "js.rail.stop.tree.partial": "Arresto dell’albero parzialmente non riuscito ({0} non arrestati).",
   "js.rail.stop.tree.unsupported": "Questo server non ha confermato l’arresto dell’albero: potrebbe essere stato arrestato solo il processo selezionato. Ricarica o aggiorna prima di riprovare.",
   "js.rail.unknown": "La barra non mostra più questo workspace",
   "js.rail.userexec.count": "Comandi utente attivi: {0}",

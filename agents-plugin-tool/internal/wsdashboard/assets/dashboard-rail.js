@@ -59,6 +59,9 @@
   var railAttention = WsRail ? WsRail.attention({ paused: docHidden() || shHidden }) : null;
   var memoPad = railEl && $("memo-pad") && window.WsMemo ? window.WsMemo.mount(doc, railEl, $("memo-pad"), function (open) { railOpen(open === true); }) : null;
   var stopNeedsHold = new Set();
+  // railStopNeedsHold is the rail's own 409 hold override: a rail 1-click
+  // race flips only .drstop, never the context menu's single-process stop.
+  var railStopNeedsHold = new Set();
   var railStore = { load: load, save: save }, railSets = WsRail ? WsRail.state(railStore) : null;
   var colSet = railSets && railSets.collapsed, kidSet = railSets && railSets.kids, wtColSet = railSets && railSets.wtcol;
   // rdrag is the press or drag in the rail (the drag block below);
@@ -234,13 +237,18 @@
       var row = b.closest(".rs");
       var id = row && row.getAttribute("data-rid");
       b.classList.toggle("busy", !!stopBusy && id === stopBusy);
-      if (stopNeedsHold.has(id) && b.getAttribute("data-safe") === "1") {
+      if (!railStopNeedsHold.has(id)) return;
+      if (b.getAttribute("data-safe") === "1") {
         b.setAttribute("data-safe", "0");
         b.classList.replace("d-stop-safe", "d-stop-unsafe");
-        var hint = wsT("js.lead.stop") + " · " + wsT("js.hold.hint");
+        var hint = wsT(b.getAttribute("data-tree") === "1" ? "rail.stop.tree" : "rail.stop.unsafe");
         b.title = hint;
         b.setAttribute("aria-label", hint);
         b.replaceChildren(gIcon("stop"));
+        b._railStopHold = id;
+      } else if (b._railStopHold !== id) {
+        // Fresh server markup already carries hold-to-stop; drop the stale override.
+        railStopNeedsHold.delete(id);
       }
     });
     if (usageGutter && usageGutter.sync() && rp.P && rp.kind === "usage") rp.placeClean = false;

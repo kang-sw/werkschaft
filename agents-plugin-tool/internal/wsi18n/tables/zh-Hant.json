@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "休眠",
   "js.rail.sleep.title.one": "讓 {0} 個閒置工作階段進入休眠",
   "js.rail.sleep.title.other": "讓 {0} 個閒置工作階段進入休眠",
-  "js.rail.stop.tree.partial": "樹停止部分失敗：{count} 項未能停止。",
+  "js.rail.stop.tree.partial": "樹停止部分失敗：{0} 項未能停止。",
   "js.rail.stop.tree.unsupported": "此伺服器未確認樹停止——可能僅停止了所選處理程序。請在重試前重新整理或更新。",
   "js.rail.unknown": "側欄已不再顯示此工作區",
   "js.rail.userexec.count": "執行中的使用者命令：{0}",

@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "Suspender",
   "js.rail.sleep.title.one": "Poner en suspensión {0} sesión inactiva",
   "js.rail.sleep.title.other": "Poner en suspensión {0} sesiones inactivas",
-  "js.rail.stop.tree.partial": "La detención del árbol falló parcialmente: {count} elemento(s) no se detuvieron.",
+  "js.rail.stop.tree.partial": "La detención del árbol falló parcialmente: {0} elemento(s) no se detuvieron.",
   "js.rail.stop.tree.unsupported": "Este servidor no confirmó la detención del árbol: es posible que solo se haya detenido el proceso seleccionado. Recarga o actualiza antes de reintentarlo.",
   "js.rail.unknown": "El panel ya no muestra este workspace",
   "js.rail.userexec.count": "Comandos de usuario activos: {0}",

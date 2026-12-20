@@ -3254,7 +3254,7 @@
   "js.rail.sleep.submit": "Sleep",
   "js.rail.sleep.title.one": "Put {0} idle session to sleep",
   "js.rail.sleep.title.other": "Put {0} idle sessions to sleep",
-  "js.rail.stop.tree.partial": "Tree stop partially failed — {count} could not be stopped.",
+  "js.rail.stop.tree.partial": "Tree stop partially failed — {0} could not be stopped.",
   "js.rail.stop.tree.unsupported": "This server did not acknowledge tree stop — only the selected process may have stopped. Reload or update before retrying.",
   "js.rail.unknown": "The rail no longer shows this workspace",
   "js.rail.userexec.count": "Running user commands: {0}",
