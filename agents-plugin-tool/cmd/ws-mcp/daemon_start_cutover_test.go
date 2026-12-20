@@ -6,14 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -102,7 +107,9 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 	bin := buildDashboardTestBin(t, "0.56.0-dev")
 	for _, tc := range []struct {
 		name       string
+		active     bool
 		optIn      bool
+		wantReason string
 		successor  string
 		notWant    []string
 		stderrWant string
@@ -111,6 +118,7 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 		{
 			name:       "without opt-in detached successor is classified from census",
 			optIn:      false,
+			wantReason: "cutover_records_unresolved",
 			successor:  "holder cutover recheck under dashboard.lock failed before minor floor advancement",
 			stderrWant: "successor did not become ready",
 			errorWants: []string{"successor did not become ready", "legacy holder descriptor remains"},
@@ -119,10 +127,19 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 		{
 			name:       "with opt-in successor receives the stop flag",
 			optIn:      true,
+			wantReason: "cutover_records_unresolved",
 			successor:  "after --cutover-stop-holders was requested",
 			stderrWant: "after --cutover-stop-holders was requested",
 			errorWants: []string{"after --cutover-stop-holders was requested", "legacy holder descriptor remains"},
 			notWant:    []string{"or re-run with --cutover-stop-holders"},
+		},
+		{
+			name:       "without opt-in live Go holder is classified active from census",
+			active:     true,
+			wantReason: "cutover_holders_active",
+			successor:  "is still running",
+			stderrWant: "successor did not become ready",
+			errorWants: []string{"successor did not become ready", "is still running", "or re-run with --cutover-stop-holders"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,16 +152,18 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, wsdashboard.MinorFloorFile), []byte("0.55\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.MkdirAll(filepath.Join(dir, "holders"), 0o700); err != nil {
-				t.Fatal(err)
+			var holderSvc *core.Service
+			if tc.active {
+				holderSvc, _ = startPreCutoverHolder(t, dir, "core", "b")
+			} else {
+				if err := os.MkdirAll(filepath.Join(dir, "holders"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			staleEndpoint := []byte(`{"schema_version":1,"port":54399,"pid":424242,"version":"0.55.9-dev","token":"stale-token","started_at":"2026-01-01T00:00:00Z"}` + "\n")
-			if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), staleEndpoint, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			staleEndpoint := writeStaleCutoverEndpoint(t, dir)
 
 			args := []string{"--start-wait", "1ms"}
 			if tc.optIn {
@@ -174,8 +193,8 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 				t.Fatalf("non-serving stdout = %q, want one JSON result: %v", stdout, err)
 			}
 			if result["outcome"] != "unavailable" || result["port"] != float64(0) || result["pid"] != float64(0) ||
-				result["version"] != "0.56.0-dev" || result["reason"] != "cutover_records_unresolved" {
-				t.Fatalf("non-serving result = %v, want unavailable with zero identity, candidate version, records reason", result)
+				result["version"] != "0.56.0-dev" || result["reason"] != tc.wantReason {
+				t.Fatalf("non-serving result = %v, want unavailable with zero identity, candidate version, reason %q", result, tc.wantReason)
 			}
 			errorText, _ := result["error"].(string)
 			for _, want := range tc.errorWants {
@@ -209,14 +228,63 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 			if raw, readErr := os.ReadFile(filepath.Join(dir, "endpoint.json")); readErr != nil || string(raw) != string(staleEndpoint) {
 				t.Fatalf("stale endpoint after non-serving refusal = %q (%v), want pre-seeded bytes untouched", raw, readErr)
 			}
-			if raw, readErr := os.ReadFile(filepath.Join(dir, "holders", "legacy.json")); readErr != nil || string(raw) != "{}\n" {
-				t.Fatalf("legacy record after refusal = %q (%v), want untouched", raw, readErr)
+			if !tc.active {
+				if raw, readErr := os.ReadFile(filepath.Join(dir, "holders", "legacy.json")); readErr != nil || string(raw) != "{}\n" {
+					t.Fatalf("legacy record after refusal = %q (%v), want untouched", raw, readErr)
+				}
 			}
 			if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !os.IsNotExist(statErr) {
 				t.Fatalf("metadata store created by refusal: %v", statErr)
 			}
+			if tc.active {
+				ctx, cancel := wstestutil.WaitContext(t)
+				defer cancel()
+				client, err := core.Dial(ctx, holderSvc.Endpoint())
+				if err != nil {
+					t.Fatal(err)
+				}
+				inv, listErr := client.List(ctx, core.ListOptions{})
+				_ = client.Close()
+				if listErr != nil || len(inv.Children) != 1 || inv.Children[0].State != "running" || inv.Children[0].Acked {
+					t.Fatalf("holder child after refusal = %+v (%v), want the one running child preserved unacked", inv.Children, listErr)
+				}
+				if holderSvc.State() != "accepting" {
+					t.Fatalf("holder state after refusal = %q, want accepting (not shut down)", holderSvc.State())
+				}
+			}
 		})
 	}
+}
+
+// writeStaleCutoverEndpoint seeds endpoint.json pointing at an inert
+// loopback server that answers 404 to every probe, so starter health
+// checks can only ever reach this fixture (never a static port that
+// might belong to a real service on the host).
+func writeStaleCutoverEndpoint(t *testing.T, dir string) []byte {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	parsed, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"schema_version": 1, "port": port, "pid": 424242,
+		"version": "0.55.9-dev", "token": "stale-token",
+		"started_at": "2026-01-01T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, '\n')
+	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func filterDaemonServeEnvironment(env []string) []string {

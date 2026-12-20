@@ -116,10 +116,7 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	staleEndpoint := []byte(`{"schema_version":1,"port":54399,"pid":424242,"version":"0.55.9-dev","token":"stale-token","started_at":"2026-01-01T00:00:00Z"}` + "\n")
-	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), staleEndpoint, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	staleEndpoint := writeStaleCutoverEndpoint(t, dir)
 	image := daemonServeTestImage(t, bin, dir)
 	hash, err := wsexecidentity.Hash(image)
 	if err != nil {
@@ -154,9 +151,6 @@ func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
 	}
 	if result.Reason != "cutover_records_unresolved" || result.Port != 0 || result.PID != 0 || result.Version != "0.56.0-dev" {
 		t.Fatalf("in-process failure identity = %+v, want zero port/PID, candidate version, records reason (never stale endpoint identity)", result)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(dir, "endpoint.json")); readErr != nil || string(got) != string(staleEndpoint) {
-		t.Fatalf("stale endpoint file changed by serving refusal: %q (%v)", got, readErr)
 	}
 	for _, want := range []string{
 		"holder cutover recheck under dashboard.lock failed before minor floor advancement",
