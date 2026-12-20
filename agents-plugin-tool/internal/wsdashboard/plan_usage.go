@@ -1034,7 +1034,7 @@ func (s *planUsageStore) entriesLocked(creds planUsageCredentials, now int64) []
 		}
 	}
 	out = append(out, s.agyEntriesLocked(now)...)
-	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen); ok {
+	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen, now); ok {
 		out = append(out, orEntry)
 	}
 	return out
@@ -1279,6 +1279,9 @@ func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi
 	}
 	activePiSlot := d.activePiOpenRouterSlot()
 	slots, unattributed, keyed, pending := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
+	if keyed {
+		mirrorOpenRouterQuota(entries, slots)
+	}
 	if keyed || unattributed != nil {
 		if slots == nil {
 			slots = []openRouterKeySlot{}

@@ -236,7 +236,7 @@ func (s *planUsageStore) refreshOpenRouterLegacy(store openRouterUsageStore) {
 
 // openRouterEntryWithMetaLocked builds the additive OpenRouter usage card from
 // RAM only (zero disk or network I/O) without nesting wscred locks under s.mu.
-func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked string, rejected bool, gen uint64) (planUsageEntry, bool) {
+func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked string, rejected bool, gen uint64, nowMs int64) (planUsageEntry, bool) {
 	if gen != s.openRouterGen {
 		s.resetOpenRouterLocked()
 		s.openRouterGen = gen
@@ -296,6 +296,11 @@ func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked s
 		AsOf:         asOf,
 		Windows:      []planUsageWindow{},
 		OpenRouter:   view,
+	}
+	if k := s.openRouterKeyed; k != nil && configured && !rejected &&
+		k.sharedConfig && !k.sharedRejected && k.sharedGen == gen && k.sharedFP != "" {
+		entry.Group = openRouterSlotID(k.sharedFP)
+		entry.Windows = s.openRouterQuotaWindowsLocked(k.sharedFP, nowMs)
 	}
 	if s.openRouterProbing && s.openRouterSnap == nil && len(models) == 0 {
 		entry.Pending = true
