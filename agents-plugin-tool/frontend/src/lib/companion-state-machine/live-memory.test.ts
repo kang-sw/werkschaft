@@ -277,6 +277,25 @@ test("sub-millisecond fractional TTL never starts a wire POST but serves RAM unt
   assert.equal(f.calls.length, 0);
 });
 
+test("tiny TTL rounding to savedAtMs supersedes earlier host state, expires immediately, and starts no POST", async () => {
+  for (const ttlMs of [0.00001, Number.MIN_VALUE]) {
+    const f = fixture();
+    f.mem.commit(PACK, commitOf({ n: 1 }, T0, 60000));
+    await f.settle(f.posts()[0]!, 200);
+    assert.deepEqual(f.mem.snapshot(PACK)?.value, { n: 1 }, `ttlMs ${ttlMs}: earlier value is live`);
+    const tiny = commitOf({ n: 2 }, T0, ttlMs)!;
+    assert.equal(tiny.expiresAtMs, T0, `ttlMs ${ttlMs} rounds to the stamp at T0`);
+    f.mem.commit(PACK, tiny);
+    await f.flush();
+    assert.equal(f.mem.snapshot(PACK), undefined,
+      `ttlMs ${ttlMs}: accepted tiny-TTL commit supersedes the earlier value instead of leaving it live`);
+    assert.equal(f.posts().length, 1, `ttlMs ${ttlMs}: already-expired commit is never mirrored`);
+    await f.advance(1000);
+    assert.equal(f.mem.snapshot(PACK), undefined);
+    assert.equal(f.posts().length, 1, `ttlMs ${ttlMs}: no delayed POST revives it`);
+  }
+});
+
 test("canonical change detection: identical heartbeats (any key order) cost no HTTP after success; a new TTL sends", async () => {
   const f = fixture();
   f.mem.commit(PACK, commitOf({ a: 1, b: { x: 1, y: 2 } }, T0, 60000));

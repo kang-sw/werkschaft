@@ -497,27 +497,41 @@ func TestCompanionStateMachineMemoryConcurrentLastWriterWins(t *testing.T) {
 				if rec := f.post("one", body, base, base+1000); rec.Code != http.StatusOK {
 					bad.Add(1)
 				}
-				if rec := f.get("one", ""); rec.Code != http.StatusOK && rec.Code != http.StatusNoContent {
+				if rec := f.get("one", ""); rec.Code != http.StatusOK {
 					bad.Add(1)
 				}
 			}
 		}(w)
 	}
 	wg.Wait()
+	// No DELETEs and the fake clock never advances past base+1000, so the
+	// slot can neither be cleared nor expire underneath the writers: every
+	// post-following GET above must have been a 200, never a 204.
+	// Each worker writes sequentially (n = 0..perWorker-1), so the globally
+	// last accepted write is necessarily some worker's final iteration:
+	// one complete {w, n: perWorker-1} value, never a torn mix and never an
+	// absent field read back as zero. Pointer fields make a missing key a
+	// nil failure instead of a silent 0.
 	if n := bad.Load(); n != 0 {
 		t.Fatalf("%d concurrent requests failed", n)
 	}
-	// The surviving snapshot is one intact writer's value, never a torn mix.
 	rec := f.get("one", "")
 	var snap struct {
-		Schema int `json:"schema"`
-		Value  struct {
-			W int `json:"w"`
+		Schema *int `json:"schema"`
+		Value  *struct {
+			W *int `json:"w"`
+			N *int `json:"n"`
 		} `json:"value"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &snap) != nil ||
-		snap.Schema != 1 || snap.Value.W < 0 || snap.Value.W >= workers {
+		snap.Schema == nil || *snap.Schema != 1 || snap.Value == nil ||
+		snap.Value.W == nil || snap.Value.N == nil ||
+		*snap.Value.W < 0 || *snap.Value.W >= workers || *snap.Value.N != perWorker-1 {
 		t.Fatalf("final snapshot: %d %s", rec.Code, rec.Body.String())
 	}
+	// Pin the exact body of one complete final write via a fresh GET (no
+	// writers remain, the clock is fixed, so the slot is unchanged).
+	smMemWantSnapshot(t, f.get("one", ""),
+		fmt.Sprintf(`{"w":%d,"n":%d}`, *snap.Value.W, perWorker-1), base, base+1000)
 	f.noOpens(t)
 }

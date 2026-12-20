@@ -318,6 +318,15 @@ function cloneValidatedValue(value: unknown): unknown {
  * safe-integer epoch range, or when the stamped snapshot exceeds the byte
  * budget even though the write envelope fit. The returned write and
  * snapshot hold independent clones of the value.
+ *
+ * A valid positive `ttlMs` smaller than the float spacing at a large
+ * epoch (for example 0.00001 or Number.MIN_VALUE at 1700000000000) rounds
+ * `expiresAtMs` back to `savedAtMs`. That equality is accepted as the
+ * already-expired host deadline: the commit supersedes any earlier host
+ * state and expires immediately, with no wire POST and no invalid-write
+ * warning. Equality can only arise this way because `ttlMs` was already
+ * validated in `(0, MEMORY_TTL_MAX_MS]`; the safe-integer wire pair
+ * (`validateMemoryTimestampPair`) still requires `savedAtMs < expiresAtMs`.
  */
 export function stampMemoryWrite(write: unknown, savedAtMs: unknown): MemoryCommit {
   try {
@@ -326,7 +335,7 @@ export function stampMemoryWrite(write: unknown, savedAtMs: unknown): MemoryComm
     const ttlMs = checked.value.ttlMs ?? MEMORY_TTL_DEFAULT_MS;
     const expiresAtMs = savedAtMs + ttlMs;
     if (!Number.isFinite(expiresAtMs) || expiresAtMs > Number.MAX_SAFE_INTEGER
-      || expiresAtMs <= savedAtMs || expiresAtMs - savedAtMs > MEMORY_TTL_MAX_MS) return null;
+      || expiresAtMs < savedAtMs || expiresAtMs - savedAtMs > MEMORY_TTL_MAX_MS) return null;
     const snapshot: MemorySnapshot = {
       schema: 1,
       value: cloneValidatedValue(checked.value.value) as Record<string, unknown>,

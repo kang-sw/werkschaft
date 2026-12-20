@@ -172,6 +172,24 @@ test("stampMemoryWrite rejects invalid stamps and safe-integer overflow instead 
   assert.notEqual(stampMemoryWrite(write, 0), null);
 });
 
+test("stampMemoryWrite accepts a valid tiny TTL that rounds to savedAtMs at epoch scale", () => {
+  for (const ttlMs of [0.00001, Number.MIN_VALUE]) {
+    // Precondition: at this epoch the float spacing swallows the TTL, so
+    // the addition rounds back to the stamp itself. Every ttlMs in
+    // (0, MEMORY_TTL_MAX_MS] is valid input; this is not ttlMs 0.
+    assert.equal(SAVED + ttlMs, SAVED, `ttlMs ${ttlMs} rounds at epoch scale`);
+    assert.deepEqual(stampMemoryWrite({ schema: 1, value: { n: 2 }, ttlMs }, SAVED), {
+      write: { schema: 1, value: { n: 2 }, ttlMs },
+      snapshot: { schema: 1, value: { n: 2 }, savedAtMs: SAVED },
+      expiresAtMs: SAVED,
+    });
+  }
+  // The equal pair stays invalid on the safe-integer wire/bootstrap path;
+  // only the host stamp accepts the already-expired rounded deadline.
+  assert.deepEqual(validateMemoryTimestampPair(SAVED, SAVED), { ok: false });
+  assert.equal(stampMemoryWrite({ schema: 1, value: {}, ttlMs: 0 }, SAVED), null);
+});
+
 test("validateMemorySnapshot is strict about shape, savedAtMs and its own byte budget", () => {
   assert.deepEqual(validateMemorySnapshot({ schema: 1, value: { a: 1 }, savedAtMs: SAVED }),
     { ok: true, value: { schema: 1, value: { a: 1 }, savedAtMs: SAVED } });
