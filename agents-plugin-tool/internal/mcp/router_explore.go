@@ -100,6 +100,33 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 				return transcriptNotOwnedRefusal(name)
 			}
 			args["session_key"] = s.connectionSessionKey()
+			if name == "compact" {
+				// Fail closed at preflight, not just in the handler: this
+				// classification survives a missing/revoked board marker
+				// (which sessionToolAccess would skip), so a classified
+				// executor denies cross-target and agenda_updates calls
+				// and must prove boardSidecarCaller plus the live
+				// boardSidecarFor binding before dispatch proceeds.
+				// handleCompact re-proves the binding on its own
+				// lookupSession entry, covering a marker lost between
+				// this preflight and the handler. The live-proof lookup
+				// runs only for a classified executor compact, never
+				// for ordinary callers.
+				connKey := s.connectionSessionKey()
+				if targetRaw, _ := args["target"].(string); strings.TrimSpace(targetRaw) != "" && strings.TrimSpace(targetRaw) != connKey {
+					return "compact: target must be this session"
+				}
+				if rawUpdates, present := args["agenda_updates"]; present && rawUpdates != nil {
+					return "compact: whiteboard executor may not update agenda"
+				}
+				entry, found := s.lookupSession(connKey)
+				if !found || !s.boardSidecarCaller(connKey) {
+					return "compact: whiteboard executor unavailable"
+				}
+				if _, ok := s.boardSidecarFor(connKey, entry); !ok {
+					return "compact: whiteboard executor unavailable"
+				}
+			}
 		}
 		if wsagent.IsRouterExploreKey(key) || key != "" && s.isRouterExplore(wsmailbox.ReplyID(key)) {
 			return "exploration keys are private to their worker"
