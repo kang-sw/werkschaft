@@ -400,6 +400,37 @@ class ResolveCanaryVersionTest(unittest.TestCase):
         self.assertIn("needs: release-scan", plan_block)
         self.assertIn("--release-tags=", plan_block)
 
+    def test_workflow_defaults_to_build_only_prerelease_and_skipped_ci_publishes(self):
+        workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "ws-canary.yml").read_text(encoding="utf-8")
+
+        def input_block(name, following):
+            block = workflow.split(f"\n      {name}:\n", 1)[1].split(f"\n      {following}:", 1)[0]
+            return block
+
+        self.assertIn('default: "prerelease"', input_block("mode", "bump"))
+        bump_block = input_block("bump", "run_ci")
+        self.assertIn('default: "current"', bump_block)
+        self.assertLess(bump_block.index('- "current"'), bump_block.index('- "patch"'))
+        self.assertLess(bump_block.index('- "patch"'), bump_block.index('- "minor"'))
+        self.assertIn("default: false", input_block("run_ci", "long_tests"))
+        self.assertIn("${{ inputs.bump || 'current' }}", workflow)
+
+        plan_block = workflow.split("\n  plan:\n", 1)[1].split("\n  ci:\n", 1)[0]
+        # run_ci is passed through for both modes; prerelease no longer forces it.
+        self.assertIn('if [ "$RUN_CI_INPUT" = "true" ]', plan_block)
+        self.assertNotIn('"$CANARY_MODE" = "prerelease"', plan_block)
+
+        publish_block = workflow.split("\n  publish:\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("(needs.ci.result == 'success' || needs.ci.result == 'skipped')", publish_block)
+        for mandatory in ("plan", "build", "windows-smoke", "tauri-desktop"):
+            self.assertIn(f"needs.{mandatory}.result == 'success'", publish_block)
+        # No failure/cancelled alternative: a failed or cancelled CI (or any
+        # failed mandatory job) cannot satisfy the publish condition.
+        condition = publish_block.split("\n    runs-on:", 1)[0]
+        self.assertNotIn("needs.ci.result == 'failure'", condition)
+        self.assertNotIn("needs.ci.result == 'cancelled'", condition)
+        self.assertNotIn("always()", condition)
+
     def test_runtime_contract_invalid_version_or_tag_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

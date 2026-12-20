@@ -99,9 +99,12 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     release compares greater (`0.56.0 > 0.56.0-canary.1`) and is offered
     automatically by the background stable checker, while users can still
     switch back and forth between canary and stable. Use `current` before
-    that core's stable release exists; the resolver refuses when stable
-    `v<core>` already exists, because a same-core canary behind an already
-    published stable would never be offered the stable upgrade. Use
+    that core's stable release exists; once stable `v<core>` exists the
+    resolver refuses further same-core canaries. That refusal is
+    publication policy, not an updater limitation (the stable checker
+    would still offer `v<core>` over `<core>-canary.N`): after the stable
+    ships, use `patch`/`minor` for later canaries instead of emitting more
+    `<core>-canary.N` builds. Use
     `patch`/`minor` after that core's stable has shipped: `patch` selects
     `X.Y.(Z+1)` from `agents-plugin-wsflow/runtime.json`, and the
     owner-approved `bump=minor` flow selects `X.(Y+1).0` from the highest
