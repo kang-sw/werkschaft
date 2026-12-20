@@ -200,7 +200,10 @@
       const paused = !!(S.doc?.hidden || S.characterHidden || S.vrmRailVisible === false);
       host?.setPaused(paused);
       current.run?.fallback?.host?.setPaused(paused);
-      if (liveMemory) liveMemory.setHidden(!!S.doc?.hidden);
+      // The live-memory mirror follows the same paused (hidden/opted-out)
+      // stage state: no mirror timers run while paused, pending writes
+      // resume on visibility, and page RAM is kept throughout.
+      if (liveMemory) liveMemory.setHidden(paused);
     }
   }
   function reportSignal(kind, payload) {
@@ -242,18 +245,14 @@
     return readInputState(S, tracker);
   }
 
-  // The one live-memory instance for this page, bound to this realm's
-  // fetch/timers/clock. All validation, throttling and wire logic lives in
-  // the library helper; this stays a thin bridge.
+  // The one live-memory instance for this page. Only fetch is injected
+  // from this classic realm: clock and timers stay with the module realm
+  // (some hosts run this script without timer globals), and visibility
+  // arrives through syncVisibility above.
   function ensureLiveMemory(run) {
     if (!liveMemory) {
       liveMemory = run.lib.createLiveMemory({
         fetch: (url, init) => fetch(url, init),
-        now: () => Date.now(),
-        setTimeout: (fn, ms) => setTimeout(fn, ms),
-        clearTimeout: handle => clearTimeout(handle),
-        isHidden: () => !!current?.S?.doc?.hidden,
-        onWarning: message => warnOnce(message),
       });
     }
     return liveMemory;
@@ -656,11 +655,13 @@
     });
     syncVisibility(att.S);
     const base = att.wrap?.ctx() || {};
-    // Memory reads bind to the primary pack conductor only: the init ctx
-    // passes its run as target, the ticker rechecks its target on every
-    // call, and neither default path nor the fallback conductor (which
-    // passes no target / a non-run target) ever receives a snapshot.
-    const isPrimary = target === run && !!run?.host && run.host === target.host && !run.defaultMode && !run.fallback;
+    // Memory reads bind to the primary pack conductor's own host: the
+    // init ctx passes its run as target, the ticker rechecks its target on
+    // every call, and neither default path nor the fallback conductor
+    // (which passes no target / a non-run target) ever receives a snapshot.
+    // A separate reversible fallback alongside the primary does not inert
+    // the primary's own reads; host identity, liveness and defaultMode do.
+    const isPrimary = target === run && !!run?.host && run.host === target.host && !run.defaultMode;
     if (!isPrimary || !liveMemory) return base;
     const memory = liveMemory.snapshot(att.pack.id);
     return memory ? { ...base, memory } : base;
@@ -779,12 +780,13 @@
   function createPrimary(att, run) {
     const memory = ensureLiveMemory(run);
     const primary = run.lib.createSandboxHost({
-      // Writes bind to the primary pack conductor only (same guard shape as
-      // the swap commit): a stale host, a default-mode run, or a run with a
-      // live fallback conductor drops the commit. The fallback host is
-      // created without this sink at all.
+      // Writes bind to the primary pack conductor's own host: a stale
+      // host or a default-mode run drops the commit, while the primary
+      // keeps writing its own slot even while a separate reversible
+      // fallback conductor yields the stage. The fallback host is created
+      // without this sink at all.
       commitMemory: change => {
-        if (!alive(att, run) || run.host !== primary || run.defaultMode || run.fallback) return;
+        if (!alive(att, run) || run.host !== primary || run.defaultMode) return;
         memory.commit(att.pack.id, change);
       },
     });

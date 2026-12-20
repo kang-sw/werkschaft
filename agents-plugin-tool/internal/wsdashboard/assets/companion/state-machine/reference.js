@@ -60,11 +60,15 @@
 //   ctx.setMemory?.({ schema: 1, value: { count: 1 }, ttlMs: 60000 })
 // commits like swapLaptop, only after a clean update return including
 // hold; the last call in a tick wins, and ctx.setMemory?.(null) clears it.
-// value is a plain JSON object (depth <= 4, at most 1024 serialized bytes,
-// no __proto__/constructor/prototype keys); ttlMs is optional, must be in
-// (0, 1800000], and defaults to 1800000. Invalid calls drop with a warning,
-// never a strike. Memory binds to the primary live conductor only: the
-// default/fallback conductor and Rig Studio never read or write the slot.
+// value is a plain JSON object (depth <= 4; your write envelope and the
+// host-stamped snapshot must EACH independently fit within 1024 UTF-8
+// serialized bytes, no __proto__/constructor/prototype keys); ttlMs is
+// optional, must be in (0, 1800000], and defaults to 1800000. Invalid
+// calls drop with a warning, never a strike. The slot is keyed by pack
+// plus the local principal only: never key it by session IDs or
+// conversation content, and never add a persistent browser identifier.
+// Memory binds to the primary live conductor only: the default/fallback
+// conductor and Rig Studio never read or write the slot.
 // spawns require id and seq and dedupe by that pair (at most 16 per state).
 //
 // Spawns and clip:mark
