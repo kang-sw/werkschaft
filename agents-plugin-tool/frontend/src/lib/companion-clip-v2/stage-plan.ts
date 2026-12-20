@@ -1,5 +1,6 @@
 import type { Cue } from "./compile.ts";
 import { anchorName } from "./value.ts";
+import type { AnchorReference } from "./value.ts";
 import { anchorOwner } from "./validate.ts";
 export { anchorOwner } from "./validate.ts";
 
@@ -9,6 +10,9 @@ export interface StageInput {
   name: string;
   mirrorIK?: boolean;
   omitPalm?: boolean;
+  /** Transition fraction at evaluation time (0..1); absent keeps the legacy
+   * duration-only reading for direct callers that do not supply one. */
+  fraction?: number;
 }
 
 export interface StageNode<T> {
@@ -18,16 +22,73 @@ export interface StageNode<T> {
   stage: 0 | 1 | 2;
 }
 
-// Anchors a staged cue reads. ik_off fades from the previous ik, so it reads that
-// cue's anchors even though it declares none of its own.
-export function stageAnchors(item: StageInput): Cue["anchors"] {
+function transitioning(item: StageInput): boolean {
+  return item.cue.duration > 0 && (item.fraction === undefined || item.fraction < 1);
+}
+
+// Cues whose anchors the sampler actually reads for one staged item: the cue
+// itself, plus — only while its transition is still running — the prior cue
+// evaluated to reconstruct the transition start. A finished transition must
+// not keep stale dependencies alive. ik_off declares no anchors of its own
+// and fades from the previous ik, so it reads that cue (existing precedent).
+// Prior-IK reconstruction recurses through still-transitioning prior cues;
+// a prior prop is evaluated directly and never recurses.
+function stageReaders(item: StageInput): readonly Cue[] {
   const { cue, previous } = item;
-  const reader = cue.kind === "ik_off" ? (previous?.kind === "ik" ? previous : undefined) : cue;
-  const anchors = reader?.anchors ?? [];
+  if (cue.kind === "ik_off") return previous?.kind === "ik" ? [previous] : [];
+  if (!transitioning(item) || !previous) return [cue];
+  const readers: Cue[] = [cue];
+  let prior: Cue | undefined = previous;
+  let next: Cue = cue;
+  while (prior) {
+    if (prior.kind === "prop" || prior.kind === "ik") readers.push(prior);
+    else if (prior.kind !== "ik_off") break;
+    if (prior.kind === "prop") break;
+    if (!(prior.duration > 0 && next.tick - prior.tick < prior.duration)) break;
+    next = prior;
+    prior = prior.prior;
+  }
+  return readers;
+}
+
+// Anchors a staged cue reads. ik_off fades from the previous ik, so it reads that
+// cue's anchors even though it declares none of its own. A transitioning
+// prop/ik cue likewise reads its previous cue's anchors to reconstruct the
+// transition start, so deps must include them until the transition ends.
+export function stageAnchors(item: StageInput): Cue["anchors"] {
+  const readers = stageReaders(item);
   // Compiled palm refs share identity with their entries in anchors; other
   // options retain their own refs even when they read the same anchor name.
-  return item.omitPalm && reader?.kind === "ik" && reader.palmAnchors?.length
-    ? anchors.filter(anchor => !reader.palmAnchors!.includes(anchor)) : anchors;
+  // omitPalm drops only palm refs, consistently on every reader cue.
+  const filtered = (reader: Cue): Cue["anchors"] => item.omitPalm && reader.kind === "ik" && reader.palmAnchors?.length
+    ? reader.anchors.filter(anchor => !reader.palmAnchors!.includes(anchor)) : reader.anchors;
+  if (readers.length === 1) return filtered(readers[0]!);
+  const anchors: AnchorReference[] = [];
+  for (const reader of readers) anchors.push(...filtered(reader));
+  return anchors;
+}
+
+export type HandoffKind = "incoming" | "outgoing";
+
+// Whether a prop item may be staged after its blocked arm in a pinned
+// handoff. Incoming: the prop is attaching to the arm from elsewhere, so the
+// arm reads it at its previous placement (existing eligibility, including a
+// finished transition whose pin was captured and the zero-duration ik_off
+// precedent). Outgoing: the prop is leaving the arm during its transition
+// and the current cue no longer depends on the arm, so the arm reads it at
+// the boundary placement it was held at. A prop that still depends on the
+// arm in its current cue is a permanent cycle, never a handoff.
+export function handoffKind(item: StageInput, armKey: string, armItemsAllIkOff: boolean): HandoffKind | undefined {
+  const { cue, previous } = item;
+  if (cue.kind !== "prop" || previous?.kind !== "prop") return undefined;
+  if (cue.placement.kind === "attach" && anchorOwner(cue.placement.socket) === armKey
+    && (cue.duration > 0 || armItemsAllIkOff)
+    && !previous.anchors.some(anchor => anchorOwner(anchor.name) === armKey)) return "incoming";
+  if (transitioning(item)
+    && previous.placement.kind === "attach" && anchorOwner(previous.placement.socket) === armKey
+    && !(cue.placement.kind === "attach" && anchorOwner(cue.placement.socket) === armKey)
+    && !cue.anchors.some(anchor => anchorOwner(anchorName(anchor, item.mirrorIK)) === armKey)) return "outgoing";
+  return undefined;
 }
 
 class StageCycleError extends Error {}
@@ -41,8 +102,9 @@ export function planRuntimeStages<T extends StageInput>(inputs: readonly T[]) {
     if (!(error instanceof StageCycleError)) throw error;
     let dropped = false;
     const fallback = inputs.map(item => {
-      const reader = item.cue.kind === "ik_off" ? item.previous : item.cue;
-      if (reader?.kind !== "ik" || !reader.palmAnchors?.length) return item;
+      // Any reader cue (current or a transitioning prior) carrying palm refs
+      // can form the cycle; omitPalm then drops palm refs on every reader.
+      if (!stageReaders(item).some(reader => reader.kind === "ik" && reader.palmAnchors?.length)) return item;
       dropped = true;
       return { ...item, omitPalm: true };
     });
@@ -89,12 +151,10 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
         index = tasks.findIndex(node => {
           if (!node.key.startsWith("ik:") || node.stage === 1) return false;
           const blocked = [...node.required].filter(key => pending.has(key));
+          const allIkOff = node.items.every(item => item.cue.kind === "ik_off");
           const eligible = blocked.flatMap(key => tasks.filter(task => task.key === key
             && task.required.has(node.key)
-            && task.items.some(({ cue, previous }) => cue.kind === "prop"
-              && cue.placement.kind === "attach" && anchorOwner(cue.placement.socket) === node.key
-              && (cue.duration > 0 || node.items.every(item => item.cue.kind === "ik_off")) && previous?.kind === "prop"
-              && !previous.anchors.some(anchor => anchorOwner(anchor.name) === node.key))));
+            && task.items.some(item => handoffKind(item, node.key, allIkOff))));
           if (!eligible.length || eligible.length !== blocked.length) return false;
           handoffs = eligible;
           return true;
@@ -121,7 +181,12 @@ export function validateStageTracks(tracks: ReadonlyMap<string, readonly Cue[]>)
     const { tick, key, input } = changes[i]!;
     active.set(key, input);
     if (changes[i + 1]?.tick === tick) continue;
-    const live = [...active.values()].filter(({ cue }) => cue.kind !== "ik_off" || tick < cue.tick + cue.duration);
+    const live = [...active.values()]
+      .filter(({ cue }) => cue.kind !== "ik_off" || tick < cue.tick + cue.duration)
+      // Fraction at this tick: a transition that has ended by now contributes
+      // no previous-cue dependencies (or outgoing handoff eligibility) here.
+      .map(item => ({ ...item, fraction: item.cue.duration > 0
+        ? Math.min(1, Math.max(0, (tick - item.cue.tick) / item.cue.duration)) : 1 }));
     const plan = planStages(live);
     // Invariant: an ik/ik_off reading a prop anchor never runs before that prop unless a pinned handoff covers it.
     const seen = new Set<string>();
