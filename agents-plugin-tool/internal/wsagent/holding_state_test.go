@@ -81,11 +81,11 @@ func TestResidentChildHoldingIgnoresHistoryAndRechecksMail(t *testing.T) {
 	mail := newPeekingMail()
 	ref := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
 	r := &Runner{opts: Options{Mail: mail}, convs: map[string]*conv{}}
-	parent := &conv{r: r, rec: Record{ReplyID: ref.ReplyID, WSKey: "key", Parent: &leadParent}, mailC: make(chan struct{}, 1), bgTasks: 1}
-	child := &conv{r: r, rec: Record{ReplyID: "child", Parent: &ref, TurnOpen: true}}
+	parent := &conv{r: r, dir: t.TempDir(), rec: Record{ReplyID: ref.ReplyID, WSKey: "key", Parent: &leadParent}, mailC: make(chan struct{}, 1), bgTasks: 1}
+	child := &conv{r: r, dir: t.TempDir(), rec: Record{ReplyID: "child", Parent: &ref, TurnOpen: true}}
 	// Deliberately disjoint fixtures expose a scan of either history or all
 	// conversations, including when the resident bucket becomes empty.
-	historical := &conv{r: r, rec: Record{ReplyID: "old", Parent: &ref, TurnOpen: true}}
+	historical := &conv{r: r, dir: t.TempDir(), rec: Record{ReplyID: "old", Parent: &ref, TurnOpen: true}}
 	r.convs[ref.ReplyID] = parent
 	r.convs["child"] = child
 	r.convs["old"] = historical
@@ -131,6 +131,12 @@ func TestDerivedHoldingEdges(t *testing.T) {
 		setup     func(t *testing.T, r *Runner, c *conv, jobs *fakeExecJobs)
 		wantHold  bool
 		wantShell bool
+		// wantActivityOpen expects the first refresh to open the persisted
+		// active-time union segment (ActivityStartedAt set). Opening a
+		// segment is itself a change notification, independent of the
+		// holding flags: a running turn (c.turn) suppresses both flags
+		// while bgTasks/exec still open the segment.
+		wantActivityOpen bool
 	}{
 		{
 			name:      "clean idle child",
@@ -162,6 +168,7 @@ func TestDerivedHoldingEdges(t *testing.T) {
 				c.compactResume = true
 				kid := &conv{
 					r:   r,
+					dir: t.TempDir(),
 					rec: Record{ReplyID: "kid", Parent: &ParentRef{Kind: ParentConversation, ReplyID: c.rec.ReplyID}, TurnOpen: true},
 				}
 				r.convs[kid.rec.ReplyID] = kid
@@ -193,12 +200,17 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			},
 			wantHold:  false,
 			wantShell: false,
+			// No holding flags (the running turn suppresses them), but
+			// bgTasks and the owned exec job open a union segment, so
+			// the first refresh must still report a change.
+			wantActivityOpen: true,
 		},
 		{
-			name:      "bgTasks sets holdingShell",
-			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.bgTasks = 1 },
-			wantHold:  true,
-			wantShell: true,
+			name:             "bgTasks sets holdingShell",
+			setup:            func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.bgTasks = 1 },
+			wantHold:         true,
+			wantShell:        true,
+			wantActivityOpen: true,
 		},
 		{
 			name: "bgGraceTimer sets holdingShell",
@@ -211,10 +223,11 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			wantShell: true,
 		},
 		{
-			name:      "ownsLiveExec sets holdingShell",
-			setup:     func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) { jobs.set(c.rec.ReplyID, 1) },
-			wantHold:  true,
-			wantShell: true,
+			name:             "ownsLiveExec sets holdingShell",
+			setup:            func(_ *testing.T, _ *Runner, c *conv, jobs *fakeExecJobs) { jobs.set(c.rec.ReplyID, 1) },
+			wantHold:         true,
+			wantShell:        true,
+			wantActivityOpen: true,
 		},
 		{
 			name: "mixed shell and mail clears holdingShell",
@@ -222,8 +235,9 @@ func TestDerivedHoldingEdges(t *testing.T) {
 				jobs.set(c.rec.ReplyID, 1)
 				c.rec.Mail = []string{"m"}
 			},
-			wantHold:  true,
-			wantShell: false,
+			wantHold:         true,
+			wantShell:        false,
+			wantActivityOpen: true,
 		},
 		{
 			name:      "heldExec sets non-shell holding",
@@ -494,7 +508,8 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			}
 			r.BindExecJobs(jobs)
 			c := &conv{
-				r: r,
+				r:   r,
+				dir: t.TempDir(),
 				rec: Record{
 					ReplyID: "worker-1",
 					WSKey:   "worker-key-1",
@@ -508,14 +523,34 @@ func TestDerivedHoldingEdges(t *testing.T) {
 				tc.setup(t, r, c, jobs)
 				r.ExecJobsChanged()
 			}
+			before := time.Now().UnixMilli()
 			changed := c.refreshHolding()
-			wantChanged := tc.wantHold || tc.wantShell
+			after := time.Now().UnixMilli()
+			// A segment opening is a change notification even when both
+			// holding flags stay false (running-turn case above).
+			wantChanged := tc.wantHold || tc.wantShell || tc.wantActivityOpen
 			if changed != wantChanged || c.holding != tc.wantHold || c.holdingShell != tc.wantShell {
-				t.Fatalf("refreshHolding() changed=%v holding=%v holdingShell=%v, want changed=%v holding=%v holdingShell=%v",
-					changed, c.holding, c.holdingShell, wantChanged, tc.wantHold, tc.wantShell)
+				t.Fatalf("refreshHolding() changed=%v holding=%v holdingShell=%v activityStartedAt=%d, want changed=%v holding=%v holdingShell=%v",
+					changed, c.holding, c.holdingShell, c.rec.ActivityStartedAt, wantChanged, tc.wantHold, tc.wantShell)
 			}
+			if tc.wantActivityOpen {
+				if c.rec.ActivityStartedAt == 0 {
+					t.Fatal("refreshHolding() did not open an activity segment")
+				}
+				// No case here opens via TurnStartedAt, so the segment
+				// start is the refresh-time now.
+				if c.rec.ActivityStartedAt < before || c.rec.ActivityStartedAt > after {
+					t.Fatalf("ActivityStartedAt=%d, want within [%d, %d]", c.rec.ActivityStartedAt, before, after)
+				}
+			} else if c.rec.ActivityStartedAt != 0 {
+				t.Fatalf("ActivityStartedAt=%d, want 0 (no union source active)", c.rec.ActivityStartedAt)
+			}
+			activityStartedAt := c.rec.ActivityStartedAt
 			if c.refreshHolding() {
 				t.Fatal("second refreshHolding() unexpectedly reported a change")
+			}
+			if c.rec.ActivityStartedAt != activityStartedAt {
+				t.Fatalf("second refreshHolding() ActivityStartedAt=%d, want unchanged %d", c.rec.ActivityStartedAt, activityStartedAt)
 			}
 			st := c.state()
 			if st.Holding != tc.wantHold || st.HoldingShell != (tc.wantHold && tc.wantShell) {
@@ -696,10 +731,12 @@ func TestDerivedHoldingEdges(t *testing.T) {
 		r.BindExecJobs(jobs)
 		parent := &conv{
 			r:   r,
+			dir: t.TempDir(),
 			rec: Record{ReplyID: parentRef.ReplyID, WSKey: "parent-key", Root: r.opts.Dir, Parent: &leadRef},
 		}
 		kid := &conv{
 			r:                 r,
+			dir:               t.TempDir(),
 			rec:               Record{ReplyID: "child-1", WSKey: "child-key", Root: r.opts.Dir, Parent: &parentRef, Reports: []string{"retained"}},
 			compactCapAborted: &compactCapAbort{},
 		}
