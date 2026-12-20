@@ -54,7 +54,7 @@ export type SimDeps = {
   builtins(): BuiltinScenarioTable;
   catalogOf(manifest: Rec, table: BuiltinScenarioTable): SimCatalog;
   /** Plays legacy intents on the 3D stage through the shared mixer; absent, only reports them. */
-  player?: Pick<IntentPlayer, "play" | "stop">;
+  player?: Pick<IntentPlayer, "play" | "stop"> & Partial<Pick<IntentPlayer, "hold">>;
   /** Applies declarative MixerStates to the shared layered mixer preview; absent, only reports them. */
   mixer?: SimMixer;
   cue?(presetId: string, pack: SimPack, updateActive: boolean): void;
@@ -107,6 +107,14 @@ export type SimView = {
   ctx: StateMachineContext;
 };
 
+/** Loaded-source snapshot for an isolated layered replay (see SimSession.replaySource). */
+export type SimReplaySource =
+  | { kind: "host"; packId: string; etag: string; scriptText: string; builtinScenarios: BuiltinScenarioTable; catalog: SimCatalog; baseCtx: Rec }
+  | { kind: "builtin"; packId: string; etag: string; builtinScenarios: BuiltinScenarioTable; catalog: SimCatalog; baseCtx: Rec };
+
+/** A fresh replay-only engine (host or builtin) with a dispose; never the live engine. */
+export type SimReplayEngine = SimEngine & { dispose(): void };
+
 export type SimSession = {
   pack(info: SimPack | null): Promise<void>;
   /** SSE state-machine-updated: hot-swap to etag, smoke it, report it, tell the stage. */
@@ -132,6 +140,12 @@ export type SimSession = {
   clipMark(name: string, clipKey: string, timeSec: number, frameToken?: number): void;
   /** Surfaces a layered mixer diagnostic (spawn fallback, budget, VRMA suspend) in the simulator log. */
   mixerDiagnostic(message: string): void;
+  /** Snapshot of the currently loaded source for isolated replay, or null while loading/unavailable. baseCtx is a deep clone; mutating it never touches live sim. */
+  replaySource(): SimReplaySource | null;
+  /** Fresh replay engine from replaySource(): a new sandbox host with NO memory sink (the Studio factory wiring), or a fresh builtin engine; null when unavailable or fallen back. */
+  createReplayEngine(): Promise<SimReplayEngine | null>;
+  /** Holds live execution for replay without resetting it: pauses the update ticker, gates queued session work, fences playback continuations, holds the legacy player, and suppresses live mark routing. Returns an idempotent resume. */
+  holdForReplay(): () => void;
   view(): SimView;
   onChange(listener: (view: SimView) => void): () => void;
   dispose(): void;
@@ -209,6 +223,10 @@ const freshCtx = (): Rec => ({
   pendingLaptopSwap: false,
 });
 
+function cloneRec(value: Rec): Rec {
+  try { return structuredClone(value); } catch { return JSON.parse(JSON.stringify(value)) as Rec; }
+}
+
 export function createSimSession(deps: SimDeps): SimSession {
   let host: SandboxHost | null = null;
   let stopTicker: (() => void) | null = null;
@@ -222,6 +240,8 @@ export function createSimSession(deps: SimDeps): SimSession {
   let hasScript: boolean | null = null;
   /** The revision the loaded script was served at. */
   let loadedEtag = "";
+  /** Text of the currently loaded script ("" for builtin); replay source stash. */
+  let loadedScript = "";
   /** The announced revision the last load settled (loadedEtag may be newer after a followed 409). */
   let settledEtag = "";
   let wantedEtag = "";
@@ -241,6 +261,10 @@ export function createSimSession(deps: SimDeps): SimSession {
   let skips: SimSkip[] = [];
   let busy = 0;
   let fallbackMarkFrame = 0;
+  let replayHolds = 0;
+  let dryBeforeReplay: boolean | null = null;
+  let replayGate: Promise<void> | null = null;
+  let replayGateOpen: (() => void) | null = null;
   let work: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(view: SimView) => void>();
 
@@ -421,11 +445,70 @@ export function createSimSession(deps: SimDeps): SimSession {
     return builtin ?? host;
   }
 
-  /** Serializes session work so a hot swap never interleaves with a dispatch. */
+  function replaySource(): SimReplaySource | null {
+    if (!pack) return null;
+    const common = { packId: pack.id, etag: loadedEtag, builtinScenarios: { ...table }, catalog, baseCtx: cloneRec(sim) };
+    if (builtin) return { kind: "builtin", ...common };
+    if (!host || !loadedScript) return null;
+    return { kind: "host", scriptText: loadedScript, ...common };
+  }
+
+  async function createReplayEngine(): Promise<SimReplayEngine | null> {
+    const src = replaySource();
+    if (!src) return null;
+    if (src.kind === "builtin") {
+      const eng = builtinSimEngine(src.builtinScenarios, src.packId, src.etag);
+      return { ...eng, dispose: () => undefined };
+    }
+    // Fresh host only: deps.createHost is the Studio factory (createSandboxHost
+    // with NO memory sink), so replay memory writes are dropped, never mirrored.
+    const fresh = deps.createHost();
+    try {
+      const state = await fresh.load({ packId: src.packId, etag: src.etag, scriptText: src.scriptText,
+        builtinScenarios: src.builtinScenarios, ctx: { ...src.baseCtx, catalog: src.catalog } });
+      if (state.status !== "active") { fresh.dispose(); return null; }
+      return fresh;
+    } catch {
+      try { fresh.dispose(); } catch { /* already gone */ }
+      return null;
+    }
+  }
+
+  function holdForReplay(): () => void {
+    if (replayHolds === 0) {
+      dryBeforeReplay = dryRunning;
+      replayGate = new Promise<void>(resolve => { replayGateOpen = resolve; });
+    }
+    replayHolds++;
+    dryRunning = true;
+    playGen++;
+    try { host?.setPaused(true); } catch { /* a failing pause must not leak the gate */ }
+    let releasePlayer: (() => void) | undefined;
+    try { releasePlayer = deps.player?.hold?.(); } catch { releasePlayer = undefined; }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      try { releasePlayer?.(); } catch { /* resume is best-effort */ }
+      replayHolds = Math.max(0, replayHolds - 1);
+      if (replayHolds === 0) {
+        dryRunning = dryBeforeReplay ?? false;
+        dryBeforeReplay = null;
+        const open = replayGateOpen;
+        replayGate = null;
+        replayGateOpen = null;
+        open?.();
+        host?.setPaused(!panelActive || dryRunning);
+      }
+    };
+  }
+
+  /** Serializes session work so a hot swap never interleaves with a dispatch. Work queued while a replay holds the session waits at the gate until resume. */
   function queue<T>(fn: () => Promise<T>): Promise<T> {
     busy++;
     changed();
-    const run = work.then(fn, fn);
+    const gated = async () => { if (replayGate) await replayGate; return fn(); };
+    const run = work.then(gated, gated);
     work = run.catch(() => undefined);
     return run.finally(() => {
       busy--;
@@ -472,6 +555,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     }
     if (got.rev !== pack.rev) pack.rev = got.rev;
     hasScript = got.text !== "";
+    loadedScript = got.text;
     if (!hasScript) {
       dropHost();
       builtin = builtinSimEngine(table, id, got.rev);
@@ -584,6 +668,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       rejection = null;
       sequenceReport = null;
       builtin = null;
+      loadedScript = "";
       if (!info) {
         dropHost();
         changed();
@@ -803,6 +888,10 @@ export function createSimSession(deps: SimDeps): SimSession {
       changed();
     },
 
+    replaySource,
+    createReplayEngine,
+    holdForReplay,
+
     view,
 
     onChange(listener) {
@@ -813,6 +902,12 @@ export function createSimSession(deps: SimDeps): SimSession {
     dispose() {
       cancelPlayback();
       generation++;
+      loadedScript = "";
+      replayHolds = 0;
+      const open = replayGateOpen;
+      replayGate = null;
+      replayGateOpen = null;
+      open?.();
       dropHost();
       builtin = null;
       pack = null;

@@ -37,6 +37,11 @@ export type IntentPlayer = {
   /** Cancels playback and hands the preview back if it was touched; a no-op otherwise. */
   stop(): void;
   active(): boolean;
+  /** Holds playback progression without cancelling it (replay capture): the
+   * current beat timer may still fire, but no further beat starts until the
+   * returned idempotent resume runs. A gated play() resolves cancelled on
+   * stop(). Absent on test doubles that never hold. */
+  hold?(): () => void;
 };
 
 export const BEAT_MIN_MS = 300;
@@ -86,10 +91,24 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
   let generation = 0;
   let seq = 0;
   let running = false;
+  let holdCount = 0;
+  let holdWaiters: Array<() => void> = [];
   /** Whether this playback asked the mixer to start anything; halt() only follows a touch. */
   let touched = false;
   let cancelTimer: (() => void) | null = null;
   let wake: (() => void) | null = null;
+
+  function releaseHolds(): void {
+    const waiters = holdWaiters;
+    holdWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+
+  async function holdGate(mine: number): Promise<void> {
+    while (holdCount > 0 && mine === generation) {
+      await new Promise<void>(resolve => { holdWaiters.push(resolve); });
+    }
+  }
 
   /** Ends the current playback's waits; the preview is left as it is. */
   function cancel(): void {
@@ -98,6 +117,7 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
     cancelTimer = null;
     wake?.();
     wake = null;
+    releaseHolds();
     running = false;
     deps.onIntent?.(false);
   }
@@ -111,6 +131,17 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
     }
   }
 
+  function hold(): () => void {
+    holdCount++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      holdCount = Math.max(0, holdCount - 1);
+      if (holdCount === 0) releaseHolds();
+    };
+  }
+
   return {
     async play(intent, more = false) {
       // A new playback takes over the preview as it stands: no halt in between.
@@ -121,6 +152,11 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
       const outcome: PlayOutcome = { played: 0, skipped: 0, cancelled: false };
       let first = true;
       for (const beat of beatsOf(intent)) {
+        await holdGate(mine);
+        if (mine !== generation) {
+          outcome.cancelled = true;
+          return outcome;
+        }
         const key = deps.resolve(clipNames(beat));
         let ok = false;
         if (key) {
@@ -161,5 +197,6 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
     },
     stop,
     active: () => running,
+    hold,
   };
 }
