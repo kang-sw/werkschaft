@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f4d104a07ca0a312
 sage-review-completeness-reviewed: f4d104a07ca0a312
+completed: 2026-12-21
 ---
 
 # Companion State Machine Ephemeral Memory (Host RAM + Async Daemon RAM Mirror)
@@ -527,3 +528,57 @@ focused pass before handoff):
   unchanged on the new host; newer-pack script with guarded
   `ctx.setMemory?.(...)` runs on a host build without the feature (simulate
   by omitting the members) without crashing.
+
+### Result (837af7c553) - 2026-12-21
+
+The primary live pack reads a validated snapshot on its first update and
+commits changes on clean replies, including holds. The page mirrors changed
+values asynchronously at most once per 750 ms per pack. The daemon checks
+the published pack catalog without opening files, requires a local viewer
+and checks same-origin writes. A cold catalog returns 503 and a known empty
+slot returns 204. The 64-slot daemon store rejects overflow with 429.
+Refresh can lose writes still waiting to mirror. Restart clears daemon RAM.
+
+The ready memory wire contract is unchanged. `types.ts:77–83,177,396`
+keeps data cloneable and the setter local to the Worker. The bridge
+already relays the reply at `companion-state-machine-bridge.ts:59–63`.
+Older packs and browsers remain T0. New browsers use page RAM with an
+older daemon (T0, 404 at `live-memory.ts:286`). Guarded newer packs on older
+hosts cold-start with at most T1 cosmetic degradation. The host accepts
+positive fractional TTLs. Integer expiry headers use the original stamp
+plus the whole milliseconds of lifetime, so sub-ms writes expire before
+mirroring. Default conductors and Studio have no live memory binding.
+
+Verification
+
+- Built 95 frontend bundles. One size warning came from the unaffected
+  `remote-chat.mjs` entry (1.1 MB, `frontend/build.mjs:178–191,247`).
+- `npm run --prefix frontend verify` passed typechecking, 7,291 tests,
+  `TestFrontendSourceContract` and `TestJSTestwaitRatchet`. All six
+  optional Chromium skips passed separately with Playwright enabled.
+- The focused Go race run passed 30 tests, including cold 503, zero
+  instrumented pack opens, timestamp and size boundaries, auth,
+  capacity, restart and concurrent writes. `TestTestwaitRatchet`,
+  `TestWindowsTestStaticGuards` and `TestEveryEnglishKeyIsUsed` passed.
+- Browser sandbox/CSP, memory and authority checks passed. Aligned clocks
+  proved first-update recovery after reload, original expiry, delayed POST
+  rejection, 404 operation and Studio isolation. Package asset generation
+  with `--check` and `git diff --check` passed.
+- Three older browser failures matched a clean checkout of
+  `1012c703f45ee5d8bfd087ad20afd0edc163072a`. From `agents-plugin-tool`,
+  `go test -tags browser -v -count=1 ./internal/wsdashboard -run '^TestCompanionStateMachine(Stage|DefaultPackAuthority|Studio)Browser$'`
+  exited 1 on that base. `companion-state-machine-stage.browser.cjs:159`
+  timed out in `checkDefault` after 15000 ms following preference reset.
+  `companion-state-machine-default-pack.browser.cjs:279` failed “phone
+  hidden at desk” during `phone_glance`. The “no script, no engine”
+  assertion at `companion-state-machine-studio.browser.cjs:136` received
+  `active` instead of `undefined`. The lead reserved all three for separate
+  follow-up. The baseline checkout was released.
+
+Full independent review covered
+`1012c703f45ee5d8bfd087ad20afd0edc163072a..837af7c553dc6d97b7dbe849031e3e42c52a5094`.
+Correctness, fit, test and performance recorded clean large-tier receipts.
+No reviewer requested escalation. One minor test limitation remains.
+`companion-state-machine-memory.browser.cjs:135` counts rendered frames
+and cannot establish that a further Worker tick ran. Separate expression
+transitions and daemon responses verify expiry and older-daemon behavior.
