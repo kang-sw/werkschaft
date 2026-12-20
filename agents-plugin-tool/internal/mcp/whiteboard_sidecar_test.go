@@ -205,6 +205,19 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference lost grammar")
 	}
+	// Authenticated public executor read: lead-only blocks omitted whole,
+	// shared guards retained, command syntax once, full ws-view appended.
+	assertWhiteboardGuardSamples(t, "public executor read", body, false, false)
+	if n := strings.Count(body, "## Command syntax"); n != 1 {
+		t.Fatalf("public executor read command syntax sections = %d, want 1", n)
+	}
+	// The sidecar-mode lead's own whiteboard read still redirects to the
+	// execute guide (panel + brief reply cue), never the full grammar.
+	guide := mcpResearchText(t, executeRPC(context.Background(), f.server, "playbook.read", map[string]any{"name": "whiteboard", "session_key": f.key}), false)
+	assertNoLeadMarkers(t, "sidecar lead redirect", guide)
+	if !strings.Contains(guide, "request a panel paired with a brief reply pointing to the panel without repeating its text") || strings.Contains(guide, "<wb:topic") || strings.Contains(guide, "## Each turn") {
+		t.Fatal("sidecar lead whiteboard read did not redirect to the execute guide")
+	}
 	// Flip only the diagram pair: the child's own on must not leak through,
 	// and the caller's emoji setting stays in force.
 	setSession(f.key, wsconfig.ItemWorkflowPreferDiagram, "off")
@@ -216,7 +229,16 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	if !strings.Contains(body, whiteboardLogEmojiRule) {
 		t.Fatal("caller log-emoji changed with the parent diagram setting")
 	}
+	assertWhiteboardGuardSamples(t, "public executor read after diagram flip", body, false, false)
 	mcpResearchText(t, w.update("plan", executeCommands), false)
+	// An accepted long/structured reply surfaces exactly one labelled
+	// wb:reply advisory via whiteboard.update, and the dispatch still
+	// completes (the write is accepted, never replayed to clear it).
+	longReply := `<wb:topic name="design"><wb:reply>` + strings.Repeat("word ", 120) + "\n\n- one\n- two</wb:reply></wb:topic>"
+	text := mcpResearchText(t, w.update("plan", longReply), false)
+	if lines := whiteboardReplyWarningLines(text); len(lines) != 1 || !strings.HasPrefix(lines[0], "warning: topic design entry e") || !strings.Contains(lines[0], ": wb:reply:") {
+		t.Fatalf("accepted long reply warning lines = %v, want one labelled wb:reply advisory\nresponse:\n%s", lines, text)
+	}
 	w.proc.reply(`{"plan":"done"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
 		t.Fatal(got)

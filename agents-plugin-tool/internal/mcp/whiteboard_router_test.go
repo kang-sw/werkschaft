@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -212,6 +214,10 @@ func (f *boardRouteFixture) route(t *testing.T, e wsinbox.Entry) (*routedWorker,
 		"never alter facts",
 		"self-heal `<ws:view>` render errors",
 		"begin_user_inputs",
+		"keep `<wb:reply>` to 1–2 short sentences",
+		"even if a lead intent loosely writes `\"reply\"`",
+		"never resend/rewrite/duplicate to clear",
+		"Author unsent content panel-first.",
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("private prompt lost shipped executor text %q", want)
@@ -411,6 +417,35 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			names := sidecarListed(t, w.Server)
 			if !names["whiteboard.query"] || !names["playbook.read"] || names["whiteboard.update"] != writable || names[whiteboardExploreTool] || names["mailbox.send"] {
 				t.Fatalf("tools: %v", names)
+			}
+			// Authenticated private-router read: omit session_key (dispatch
+			// fills it from this connection; w.rpc would mask that path).
+			// The ephemeral router key holds no session override, so set
+			// both knobs on the board parent: diagram must inherit from the
+			// parent, while caller-local emoji must not (the public-executor
+			// fixture covers the caller-emoji-on side). Lead-only blocks are
+			// omitted whole; shared grammar plus the appended command
+			// syntax and full ws-view convention remain.
+			setRouterSession := func(key, item, value string) {
+				t.Helper()
+				res := f.server.sessionResolver(key, builtinConfigDefaults())
+				if err := res.Set(item, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeSession, SessionKey: key}); err != nil {
+					t.Fatalf("set %s for %q: %v", item, key, err)
+				}
+			}
+			setRouterSession(f.key, wsconfig.ItemWorkflowPreferDiagram, "on")
+			setRouterSession(f.key, wsconfig.ItemWorkflowWhiteboardLogEmoji, "on")
+			wbBody := mcpResearchText(t, executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": "whiteboard"}), false)
+			assertWhiteboardGuardSamples(t, "private-router read", wbBody, false, false)
+			if n := strings.Count(wbBody, "## Command syntax"); n != 1 {
+				t.Fatalf("private-router read command syntax sections = %d, want 1", n)
+			}
+			if !strings.Contains(wbBody, preferDiagramRule) || strings.Contains(wbBody, whiteboardLogEmojiRule) {
+				t.Fatal("private-router read must inherit parent diagram but not parent emoji")
+			}
+			views, err := wsdoc.ReadConvention("ws-view")
+			if err != nil || !strings.Contains(wbBody, strings.TrimSpace(views)) {
+				t.Fatalf("private-router read lost full ws-view convention: %v", err)
 			}
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
 			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`

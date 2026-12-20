@@ -424,7 +424,12 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"## End of dispatch",
 		"Reuse remembered board context across dispatches, and confirm",
 		"you own presentation",
-		"Use fast `wb:reply` for simple confirmations",
+		"keep `<wb:reply>` to 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns)",
+		"longer/structured/multi-part → `<wb:panel>` (`recap`) + brief `<wb:reply>` citing `<ws:wref p=\"...\"/>`, even if a lead intent loosely writes `\"reply\"`",
+		"Accepted immutable `wb:reply` length/structure warning: never resend/rewrite/duplicate to clear.",
+		"Author unsent content panel-first.",
+		"Report unresolved warnings under `## Issues`.",
+		"Retry only correctable refusals",
 		"never alter facts, numbers, causal edges, decisions, or quotes",
 		"never move a request across topics",
 		"suspected routing/split mismatches under `## Editorial Notes`",
@@ -443,7 +448,7 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 			t.Errorf("shipped executor prompt lost %q", want)
 		}
 	}
-	for _, stale := range []string{"only a plain JSON object", `{"k":"done"`, `"failed: <concise reason>"`} {
+	for _, stale := range []string{"only a plain JSON object", `{"k":"done"`, `"failed: <concise reason>"`, "Use fast `wb:reply` for simple confirmations"} {
 		if strings.Contains(string(executor), stale) {
 			t.Errorf("shipped executor prompt retained strict-report wording %q", stale)
 		}
@@ -452,6 +457,7 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"bounded `board_index` (restore/execute)",
 		"You own facts, decisions, topic routing/splitting, and presentation hints; the executor owns within-topic presentation.",
 		"Send keyed English `intents` (per topic brief or item/action)",
+		"For structured or multi-point briefs, request a panel paired with a brief reply pointing to the panel without repeating its text; keep confirmations and pointers to 1–2 sentences.",
 		"board inbox inputs attach automatically",
 		`<ws:wref topic="rollout" panel="state"/>`,
 		`<ws:wref p="3">the rollout plan</ws:wref>`,
