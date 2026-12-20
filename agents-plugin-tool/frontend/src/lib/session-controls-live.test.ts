@@ -117,6 +117,21 @@ async function openPanel(dom: any) {
   return pop;
 }
 
+function addGrid(dom: any, left: number) {
+  const grid = dom.document.createElement('main');
+  grid.setAttribute('id', 'grid');
+  grid.setRect({ left, right: left + 400, top: 0, bottom: 800, width: 400, height: 800 });
+  dom.body.appendChild(grid);
+  return grid;
+}
+
+// Rendered width is the CSS width capped by the inline maxWidth place() sets.
+function placedLeft(dom: any, pop: any) {
+  const right = Number(String(pop.style.right).replace(/px$/, ''));
+  const width = Number(String(pop.style.maxWidth).replace(/px$/, ''));
+  return dom.window.innerWidth - right - width;
+}
+
 function rowIn(scope: any, key: string) {
   const row = scope.querySelector('[data-control="' + key + '"]');
   assert.ok(row, key + ' row must exist');
@@ -262,6 +277,79 @@ test('composer closes on hidden and places the popover through wsLayoutScheduler
   assert.equal(dom.document.querySelector('.d-sc-popover'), null);
   assert.equal(dom.document.listenerCount(), baseline.doc);
   assert.equal(dom.window.listenerCount(), baseline.win);
+});
+
+test('composer popover stays right of the docked rail grid edge', async () => {
+  const env = setupLive({ id: 'live-place-rail', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks } = env;
+  addGrid(dom, 280);
+  dom.trigger.setRect({ left: 320, right: 440, top: 740, bottom: 764, width: 120, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  // Cap is innerWidth - stageLeft - width = 1280 - 280 - 600, not the old
+  // viewport-only 672, so the left edge lands on the grid edge, not under the rail.
+  assert.equal(pop.style.right, '400px');
+  assert.equal(pop.style.maxWidth, '600px');
+  assert.ok(placedLeft(dom, pop) >= 280);
+  assert.equal(placedLeft(dom, pop), 280);
+  control.destroy();
+});
+
+test('composer popover shrinks maxWidth to the narrow stage instead of overflowing', async () => {
+  const env = setupLive({ id: 'live-place-narrow', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks } = env;
+  addGrid(dom, 280);
+  dom.window.innerWidth = 700;
+  dom.trigger.setRect({ left: 380, right: 500, top: 740, bottom: 764, width: 120, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  // availW = 700 - 280 - 8 = 412 (< 600): maxWidth shrinks to fit the stage.
+  assert.equal(pop.style.maxWidth, '412px');
+  assert.equal(pop.style.right, '8px');
+  assert.equal(placedLeft(dom, pop), 280);
+  assert.ok(placedLeft(dom, pop) + 412 <= dom.window.innerWidth - 8);
+
+  // Ultra-narrow stage: availW must not be forced back up to a wider floor.
+  dom.window.innerWidth = 400;
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.maxWidth, '112px');
+  assert.equal(pop.style.right, '8px');
+  assert.equal(placedLeft(dom, pop), 280);
+  control.destroy();
+});
+
+test('composer popover keeps the 8px gutter when no docked rail grid is present', async () => {
+  const env = setupLive({ id: 'live-place-wide', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks } = env;
+  dom.trigger.setRect({ left: 320, right: 440, top: 740, bottom: 764, width: 120, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  // No #grid: stageLeft falls back to 8, so the cap is 1280 - 8 - 600 = 672.
+  assert.equal(pop.style.right, '672px');
+  assert.equal(pop.style.maxWidth, '600px');
+  assert.equal(placedLeft(dom, pop), 8);
+
+  // A #grid at left <= 8 falls back to the same 8px gutter on re-place.
+  addGrid(dom, 0);
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.right, '672px');
+  assert.equal(pop.style.maxWidth, '600px');
+  assert.equal(placedLeft(dom, pop), 8);
+  control.destroy();
 });
 
 test('composer and rail share one owner; rail closes on pagehide/reset and destroy unsubscribes', async () => {
