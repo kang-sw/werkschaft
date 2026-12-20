@@ -21,11 +21,13 @@ func newHoldingPair(t *testing.T, mail LeadMail) (*Runner, *conv, *conv, *fakeEx
 	leadRef := ParentRef{Kind: ParentLead, ReplyID: "lead-1"}
 	parent := &conv{
 		r:     r,
+		dir:   t.TempDir(),
 		rec:   Record{ReplyID: parentRef.ReplyID, WSKey: "parent-key", Root: r.opts.Dir, Parent: &leadRef},
 		mailC: make(chan struct{}, 1),
 	}
 	kid := &conv{
 		r:     r,
+		dir:   t.TempDir(),
 		rec:   Record{ReplyID: "child-1", WSKey: "child-key", Root: r.opts.Dir, Parent: &parentRef},
 		mailC: make(chan struct{}, 1),
 	}
@@ -386,6 +388,7 @@ func newHoldingGrandchild(t *testing.T, mail LeadMail) (*Runner, *conv, *conv, *
 	childRef := ParentRef{Kind: ParentConversation, ReplyID: child.rec.ReplyID}
 	grandchild := &conv{
 		r:     r,
+		dir:   t.TempDir(),
 		rec:   Record{ReplyID: "grand-1", WSKey: "grand-key", Root: r.opts.Dir, Parent: &childRef},
 		mailC: make(chan struct{}, 1),
 	}
@@ -559,6 +562,7 @@ func TestHoldingCompactionMailDrainRevalidates(t *testing.T) {
 		leadRef := ParentRef{Kind: ParentConversation, ReplyID: parent.rec.ReplyID}
 		lead := &conv{
 			r:       r,
+			dir:     t.TempDir(),
 			rec:     Record{ReplyID: "lead-hosted", WSKey: "lead-key", Root: r.opts.Dir, Lead: true, Parent: &leadRef},
 			mailC:   make(chan struct{}, 1),
 			holding: true,

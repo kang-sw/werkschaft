@@ -58,6 +58,13 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	if st.Status == StatusRunning {
 		ev.TurnStartedAt = st.TurnStartedAt
 	}
+	if showLiveness {
+		// The open union segment rides every live worker, including a
+		// holding/idle one waiting on a child, exec job, or background
+		// task. Closed and dead-binding idle rows are not live, so they
+		// carry no stale open start into the parent's snapshot.
+		ev.ActivityStartedAt = st.ActivityStartedAt
+	}
 	if st.ContextWindow > 0 {
 		window := float64(st.ContextWindow)
 		ev.ContextWindow = &window

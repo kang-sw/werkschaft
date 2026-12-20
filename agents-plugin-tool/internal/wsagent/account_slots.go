@@ -573,6 +573,11 @@ func (c *conv) recoverSlot2aTurn(cause error) error {
 					rec.TurnOpen = boundary.TurnOpen
 					rec.TurnStartedAt = boundary.TurnStartedAt
 					rec.TurnStartSeq = boundary.TurnStartSeq
+					// Keep the logical turn's union segment with its boundary.
+					rec.ActivityStartedAt = boundary.ActivityStartedAt
+					if rec.TurnOpen {
+						openActivitySegment(rec, rec.TurnStartedAt)
+					}
 				})
 			}
 		}()

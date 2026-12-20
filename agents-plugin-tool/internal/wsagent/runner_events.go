@@ -772,11 +772,13 @@ func (c *conv) beginTurn(quiet bool) {
 		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
 		if opensTask {
+			nowMs := c.r.now().UnixMilli()
 			c.update(func(rec *Record) {
 				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
 					rec.TurnStartSeq = c.seq
 				}
 				rec.TurnOpen = true
+				openActivitySegment(rec, nowMs)
 				c.pendingDuringTurn = false
 			})
 		}

@@ -1,6 +1,10 @@
 package wsdashboard
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
 	"github.com/kang-sw/devenv/internal/wslive"
 	"io"
 	"path/filepath"
@@ -158,6 +162,106 @@ func TestHoldingStampRefreshesCachedRailWithoutWake(t *testing.T) {
 			if stats.RefreshSkips.Load() != skips+1 {
 				t.Fatal("unchanged resident snapshot did not reuse cached rail")
 			}
+		}
+	}
+}
+
+// TestActiveSinceActivityUnionHeldDone pins the cumulative-clock split: an
+// authoritative open union segment ticks a held-done row (turn metrics stay
+// cleared), while grace/mail holding, terminal, retired and stale rows never
+// tick from a projected start.
+func TestActiveSinceActivityUnionHeldDone(t *testing.T) {
+	start := testNow.UnixMilli()
+	union := start - 60_000
+	held := func(mut func(*wslive.Agent)) wslive.Agent {
+		a := wslive.Agent{ID: "held", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, ActiveMs: 12_000, ActivityStartedAt: union, OutputTps: 9}
+		mut(&a)
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		a    wslive.Agent
+		want int64
+		tick bool
+	}{
+		{"processless held-done", held(func(a *wslive.Agent) { a.Holding = true }), union - 12_000, true},
+		{"held-done alive", held(func(a *wslive.Agent) { a.Alive = true }), union - 12_000, true},
+		{"held-done background", held(func(a *wslive.Agent) { a.BackgroundTasks = 2 }), union - 12_000, true},
+		{"running union aligned to turn", held(func(a *wslive.Agent) { a.Status, a.TurnStartedAt = wslive.StatusRunning, union }), union - 12_000, true},
+		{"running legacy turn fallback", held(func(a *wslive.Agent) {
+			a.Status, a.ActivityStartedAt, a.TurnStartedAt = wslive.StatusRunning, 0, start-30_000
+		}), start - 42_000, true},
+		{"grace/mail holding has no segment", held(func(a *wslive.Agent) {
+			a.Holding, a.Alive, a.ActivityStartedAt = true, true, 0
+		}), 0, false},
+		{"failed stale segment", held(func(a *wslive.Agent) {
+			a.Status, a.Holding, a.Alive = wslive.StatusFailed, true, true
+		}), 0, false},
+		{"done without live evidence is stale", held(func(a *wslive.Agent) { a.EndedAt = start }), 0, false},
+		{"retired pi stale segment", held(func(a *wslive.Agent) { a.Harness, a.Holding = "pi", true }), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := AgentNode{Agent: tc.a}
+			if got := node.ActiveSince(); got != tc.want || node.TickerEligible() != tc.tick {
+				t.Fatalf("ActiveSince=%d tick=%v, want %d/%v (%+v)", got, node.TickerEligible(), tc.want, tc.tick, tc.a)
+			}
+			if tc.a.Status == wslive.StatusDone && (node.IsRunning() || node.Rate() != 0) {
+				t.Fatalf("held-done inherited turn metrics: running=%v rate=%d turn=%d", node.IsRunning(), node.Rate(), tc.a.TurnStartedAt)
+			}
+		})
+	}
+}
+
+func TestHoldingActiveSinceHUDAndRenderedCard(t *testing.T) {
+	start := testNow.UnixMilli()
+	held := wslive.Agent{ID: "held", ReplyID: "held", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, ActivityStartedAt: start - 60_000, ActiveMs: 12_000}
+	legacy := wslive.Agent{ID: "legacy", ReplyID: "legacy", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusRunning, TurnStartedAt: start - 30_000, ActiveMs: 12_000}
+	snap := liveSnap(testNow, wslive.Lead{}, held, legacy)
+	v := buildSessionView(pageInputs{Session: liveSession("self", "/p", testNow), Snapshot: snap, Now: testNow, Lookup: lookupOf(nil, nil)})
+	byID := map[string]HUDNode{}
+	var walk func(nodes []HUDNode)
+	walk = func(nodes []HUDNode) {
+		for _, n := range nodes {
+			byID[n.ID] = n
+			walk(n.Children)
+		}
+	}
+	walk(v.Tree.HUD.Roots)
+	heldNode, legacyNode := byID["held"], byID["legacy"]
+	if heldNode.ActiveSince != start-72_000 || heldNode.TurnStartedAtMs != 0 || heldNode.ElapsedMs != 12_000 {
+		t.Fatalf("held HUD node=%+v", heldNode)
+	}
+	if got := start - heldNode.ActiveSince; got != heldNode.ElapsedMs+(start-held.ActivityStartedAt) {
+		t.Fatalf("HUD elapsed at now=%d, want settled+open=%d", got, heldNode.ElapsedMs+(start-held.ActivityStartedAt))
+	}
+	if raw, _ := json.Marshal(heldNode); strings.Contains(string(raw), "turnStartedAtMs") || !strings.Contains(string(raw), fmt.Sprintf(`"activeSince":%d`, start-72_000)) {
+		t.Fatalf("held HUD JSON=%s", raw)
+	}
+	if legacyNode.ActiveSince != start-42_000 || legacyNode.TurnStartedAtMs != start-30_000 {
+		t.Fatalf("legacy HUD node=%+v, want turnStartedAt-ActiveMs fallback", legacyNode)
+	}
+
+	elapsedCell := func(html string) string {
+		el := html[strings.Index(html, `<span class="agp-el">`):]
+		return el[:strings.Index(el, "</span>")]
+	}
+	d1 := AgentPanel{Depth: 1}
+	html := renderNamed(t, "agent", AgentNode{Agent: held, Panel: d1})
+	el := elapsedCell(html)
+	if !strings.Contains(el, fmt.Sprintf(`data-ms="%d" data-f="since"`, start-72_000)) {
+		t.Fatalf("held-done card elapsed=%s html=%s", el, html)
+	}
+	if strings.Count(el, "<time") != 1 || strings.Count(el, "data-f=") != 1 {
+		t.Fatalf("held-done card elapsed has a second clock/indicator: %s", el)
+	}
+	for name, row := range map[string]wslive.Agent{
+		"grace holding": {ID: "g", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, Alive: true, ActiveMs: 12_000, EndedAt: start},
+		"stale done":    {ID: "s", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, ActivityStartedAt: start - 60_000, ActiveMs: 12_000, EndedAt: start},
+		"failed stale":  {ID: "f", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusFailed, Holding: true, ActivityStartedAt: start - 60_000, ActiveMs: 12_000, EndedAt: start},
+	} {
+		el = elapsedCell(renderNamed(t, "agent", AgentNode{Agent: row, Panel: d1}))
+		if !strings.Contains(el, `data-f="ago"`) || strings.Contains(el, `data-f="since"`) {
+			t.Fatalf("%s card elapsed=%s, want frozen ago only", name, el)
 		}
 	}
 }

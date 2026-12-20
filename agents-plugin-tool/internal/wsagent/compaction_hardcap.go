@@ -237,6 +237,7 @@ func (c *conv) noteGenuineSteer() {
 					rec.TurnStartSeq = max(c.seq, c.lineOpen)
 				}
 				rec.TurnOpen = true
+				openActivitySegment(rec, startedAt)
 			})
 		}
 	}

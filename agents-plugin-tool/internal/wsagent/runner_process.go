@@ -42,6 +42,11 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 	rec.TurnOpen = reportable
 	rec.TurnStartedAt = startedAt
 	rec.TurnStartSeq = max(c.seq, c.lineOpen)
+	if reportable {
+		// The union segment starts with this turn (existing segments from
+		// an overlapping wait keep their earlier start).
+		openActivitySegment(rec, startedAt)
+	}
 }
 
 // sendStandalonePrompt persists the boundary for prompts sent outside the

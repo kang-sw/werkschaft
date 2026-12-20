@@ -128,7 +128,12 @@ func durableHistoryProjection(rec Record) Record {
 		CloneIncomplete: rec.CloneIncomplete, cloneStaged: rec.cloneStaged,
 		CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		Parent: rec.Parent, Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), SpawnerBackend: rec.SpawnerBackend,
-		LastTurn: rec.LastTurn, ActiveMs: rec.ActiveMs,
+		LastTurn: rec.LastTurn, ActivityStartedAt: rec.ActivityStartedAt, ActiveMs: rec.ActiveMs,
+	}
+	if rec.ClosedAt != "" {
+		// Settled history carries no open segment; a retained start on a
+		// true-terminal record must not resurrect as a ticking row.
+		projected.ActivityStartedAt = 0
 	}
 	if rec.ClosedAt == "" {
 		projected.HandedOffAt = rec.CreatedAt

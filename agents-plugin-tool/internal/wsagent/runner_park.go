@@ -41,9 +41,15 @@ func (r *Runner) canPark() bool {
 
 // recordParkable reports whether a record's child is quiet enough to hold no
 // loop: spawned, open, no process or holder, no turn, and no input, mail,
-// steer, or compaction in flight. It reads the record alone.
+// steer, or compaction in flight. It reads the record alone. An open union
+// segment (ActivityStartedAt != 0) is not parkable: a parked record has no
+// loop to settle it, and BindExecJobs revives only exec owners, so a segment
+// whose waits did not survive the restart (no exec, no child, no background
+// task) would strand forever. The resident loop settles it once the actual
+// inventory is known, then the child can park normally on a later pass.
 func (r *Runner) recordParkable(rec Record) bool {
 	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
+		rec.ActivityStartedAt != 0 ||
 		rec.TurnOpen || rec.BoardSidecarRequest != "" || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
 		return false
 	}

@@ -121,7 +121,7 @@ function relayHarness({ framed = false, sessionId = "", hidden = false, compactO
 
   const posts = [], compactPosts = [], timers = new Map(), microtasks = [], frames = new Map(), mutations = [], resizes = [];
   // scans counts the relay's document queries (q, boardQ, querySelector).
-  const state = { rightCol: undefined, hidden, serializations: 0, collects: 0, reads: 0, scans: 0, phase: "idle", asks: [], noteText: "" };
+  const state = { rightCol: undefined, hidden, serializations: 0, collects: 0, reads: 0, scans: 0, phase: "idle", asks: [], noteText: "", hud: { roots: [], completed: 0 }, hudFound: false, entries: [] };
   if (sessionId) doc.querySelector = sel => { state.scans++; return sel.includes(".clive") ? { dataset: { phase: state.phase } } : null; };
   let now = 10000, timerId = 0;
   const ctx = vm.createContext({
@@ -129,7 +129,7 @@ function relayHarness({ framed = false, sessionId = "", hidden = false, compactO
     rid: sessionId, companionStreamReady: true, lead: {}, boardLatest: null, TL_ASK: "ask",
     boardQ: () => { state.scans++; return state.asks.map(id => ({ getAttribute: k => k === "data-id" ? id : null, id: "item-" + id })); },
     q: () => { state.scans++; return []; },
-    region: () => null, hudReadData: () => ({ roots: [], completed: 0 }), entriesBox: () => null,
+    region: name => name === "tree" && state.hudFound ? {} : null, hudReadData: () => state.hud, entriesBox: () => ({ children: state.entries }),
     pageHidden: () => state.hidden, showRegions() {},
     shPost(kind, payload) {
       if (kind === "companion-input") { compactPosts.push(payload); return; }
@@ -675,5 +675,45 @@ test("sessionInactive stays false when data-process-running=0 has an active comp
   assert.equal(flushChange(), false, ".phase.compacting badge keeps session active");
   history = true;
   assert.equal(flushChange(), true, "history mode stays inactive even if compacting marker exists");
+  h.relay.dispose();
+});
+
+test("subagent.done attribution uses the explicit turn start across a union wait", () => {
+  const h = relayHarness({ sessionId: "session" });
+  h.state.hudFound = true;
+  h.posts.length = 0;
+  const dones = () => h.posts.flatMap(p => p.events || []).filter(e => e.kind === "subagent.done");
+  const collect = () => { h.mutations[0].fn(); h.advanceBy(250); h.flush(); };
+  // activeSince (1000) is the shifted union clock; elapsedMs (4000) is the
+  // settled part, so deriving a turn start from them would give 5000. The
+  // explicit turnStartedAtMs values below (2000, then 6000 after the wait)
+  // are the only attribution boundary the relay may use.
+  const node = extra => ({ id: "child1", replyId: "child1", label: "Child", state: "thinking", activeSince: 1000, elapsedMs: 4000, ...extra });
+  const report = (entry, ms) => ({
+    dataset: { entry, childId: "child1" },
+    matches: sel => sel.includes("child-report"),
+    querySelector: sel => sel.includes("time") ? { dataset: { ms: String(ms) } } : null,
+    hasAttribute: () => false,
+  });
+  h.state.hud = { roots: [node({ turnStartedAtMs: 2000 })], completed: 0 };
+  collect();
+  assert.equal(dones().length, 0, "first turn opens without a done");
+  // The union wait: own turn cleared, display clock (activeSince) unchanged.
+  h.state.hud = { roots: [node({ state: "holding" })], completed: 0 };
+  collect();
+  assert.equal(dones().length, 0, "holding wait is not a finish");
+  // The resumed turn shares the original union activeSince but starts at 6000.
+  h.state.hud = { roots: [node({ turnStartedAtMs: 6000 })], completed: 0 };
+  collect();
+  assert.equal(dones().length, 0, "resumed turn opens without a done");
+  // A prior-turn report timestamped inside the union (5500: after the
+  // derived 5000, before the resumed turn at 6000) is attributed to the
+  // prior turn, not consumed as the resumed turn's completion.
+  h.state.entries = [report("e001", 5500)];
+  collect();
+  assert.equal(dones().length, 1, "prior-turn report completes the prior turn");
+  h.state.entries = [...h.state.entries, report("e002", 6500)];
+  collect();
+  assert.equal(dones().length, 2, "valid resumed-turn report completes the current turn");
   h.relay.dispose();
 });

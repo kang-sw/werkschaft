@@ -245,9 +245,15 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	c.setStatus(func() { c.proc, c.lastErr = nil, "" })
 	c.clearWorkerRejoin()
 	c.r.revokeToken(rec.ReplyID)
+	// Worker rejoin retirement is nonterminal (the held worker may run
+	// again): sample waits first; the refreshHolding below reconciles any
+	// source that changes after this write.
+	waitsInactive := c.waitsInactive()
+	waitsNow := c.r.opts.Now().UnixMilli()
 	c.update(func(rec *Record) {
-		finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
+		clearActiveTurn(rec)
 		rec.TurnOpen = false
+		settleActivityIfWaitsInactive(rec, waitsNow, waitsInactive)
 		rec.HandedOffAt = ""
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		rec.Capability = ""

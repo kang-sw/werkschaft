@@ -52,6 +52,10 @@ type closedSummary struct {
 
 func (s closedSummary) record() Record {
 	st := s.state
+	activityStartedAt := st.ActivityStartedAt
+	if st.ClosedAt != "" {
+		activityStartedAt = 0
+	}
 	return Record{ReplyID: st.ID, Profile: st.Profile, Backend: st.Backend, Root: st.Root,
 		Cwd: st.Cwd, Parent: st.Parent, Lead: st.Lead, CreatedAt: st.CreatedAt,
 		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier, TierBundle: st.TierBundle, TierBundleTier: st.TierBundleTier,
@@ -60,7 +64,7 @@ func (s closedSummary) record() Record {
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
 		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
-		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
+		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs,
 		InjectedPromptBytes: st.InjectedPromptBytes,
 		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
 		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo, historicalAssociation: s.historical, retiredHistory: s.retiredHistory}

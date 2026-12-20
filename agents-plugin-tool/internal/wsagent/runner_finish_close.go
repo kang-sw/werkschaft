@@ -173,9 +173,15 @@ func (c *conv) finishClose() {
 	_ = wsinbox.DiscardClaims(c.inbox)
 	c.live.setAdapter("")
 	c.writeRegistration()
-	if c.rec.TurnOpen {
+	if c.rec.TurnOpen || c.rec.ActivityStartedAt != 0 {
+		// Terminal close, one write and one clock read for both shapes:
+		// an open turn (finishActiveTurn clears it and settles its
+		// segment) and a surviving wait segment whose turn already
+		// closed (finishActiveTurn settles it). Rows closed by
+		// durable_close already settled and have nothing left here.
+		now := c.r.opts.Now().UnixMilli()
 		c.update(func(rec *Record) {
-			finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
+			finishActiveTurn(rec, now)
 			rec.TurnOpen = false
 		})
 	}

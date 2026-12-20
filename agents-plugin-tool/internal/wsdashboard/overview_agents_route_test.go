@@ -512,3 +512,62 @@ func TestOverviewAgentsKeepsExecWaitingChildActive(t *testing.T) {
 		t.Fatalf("ended=%+v", group.Ended)
 	}
 }
+
+func TestOverviewAgentActivityUnionElapsedParity(t *testing.T) {
+	d, src, host := overviewFixture(t)
+	now := testNow.UnixMilli()
+	ids := []string{"heldunion", "runnunion", "settledrec", "gracehold", "failedstale", "closedstale", "legacyrow"}
+	for _, id := range ids {
+		src.links["work"] = append(src.links["work"], wswhiteboard.TopicAgentLink{ReplyID: id})
+	}
+	host.records = map[string]AgentRecordSnapshot{
+		"heldunion":   {Status: "done", Holding: true, Backend: "codex", ActiveMs: 4000, ActivityStartedAt: now - 6000},
+		"settledrec":  {Status: "done", Alive: true, ActiveMs: 7000},
+		"failedstale": {Status: "failed", Alive: true, Holding: true, ActiveMs: 9000, ActivityStartedAt: now - 6000},
+		"closedstale": {Status: "closed", ClosedAt: testNow.Add(-time.Minute).Format(time.RFC3339), ActiveMs: 9000, ActivityStartedAt: now - 6000},
+	}
+	d.snapshots.SetLive(d.dir, "owner", wslive.Snapshot{Agents: []wslive.Agent{
+		// Processless held-done: no Alive process, holding on its active child.
+		// The stale snapshot segment must lose to the authoritative record.
+		{ReplyID: "heldunion", ID: "pi:heldunion", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, ActiveMs: 1111, ActivityStartedAt: now - 99999},
+		{ReplyID: "runnunion", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusRunning, Alive: true, TurnStartedAt: now - 8000, ActivityStartedAt: now - 8000, ActiveMs: 2000},
+		// Newer settled record (open segment drained) vs stale snapshot segment.
+		{ReplyID: "settledrec", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Alive: true, ActiveMs: 1000, ActivityStartedAt: now - 5000},
+		{ReplyID: "gracehold", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, Alive: true, ActiveMs: 3000},
+		{ReplyID: "failedstale", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusFailed, Holding: true, Alive: true, ActiveMs: 1000, ActivityStartedAt: now - 6000, EndedAt: now - 1000},
+		{ReplyID: "closedstale", AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, Alive: true, ActiveMs: 1000, ActivityStartedAt: now - 6000, EndedAt: now - 60000},
+		{ReplyID: "legacyrow", Status: wslive.StatusRunning, StartedAt: now - 20000, TurnStartedAt: now - 9000},
+	}})
+	w := overviewRequest(t, d, "GET", "owner", "", true)
+	ans := overviewAnswer(t, w)
+	byID := map[string]overviewAgentItem{}
+	for _, item := range append(append([]overviewAgentItem{}, ans.Topics["work"].Active...), ans.Topics["work"].Ended...) {
+		byID[item.ReplyID] = item
+	}
+	held := byID["heldunion"]
+	if held.Status != "holding" || held.ActiveMs != 4000 || held.ActivityStartedAtMs != now-6000 {
+		t.Fatalf("heldunion=%+v", held)
+	}
+	hudSince := AgentNode{Agent: wslive.Agent{AgentKind: wslive.AgentKindPi, Harness: "codex", Status: wslive.StatusDone, Holding: true, ActiveMs: held.ActiveMs, ActivityStartedAt: held.ActivityStartedAtMs}}.ActiveSince()
+	if settledPlusOpen, hudElapsed := held.ActiveMs+(now-held.ActivityStartedAtMs), now-hudSince; settledPlusOpen != 10_000 || hudElapsed != settledPlusOpen {
+		t.Fatalf("overview/HUD parity settled+open=%d hud=%d since=%d", settledPlusOpen, hudElapsed, hudSince)
+	}
+	if !strings.Contains(w.Body.String(), fmt.Sprintf(`"activityStartedAtMs":%d`, now-6000)) {
+		t.Fatalf("raw wire lacks activityStartedAtMs: %s", w.Body.String())
+	}
+	if run := byID["runnunion"]; run.ActiveMs != 2000 || run.ActivityStartedAtMs != now-8000 || run.TurnStartedAtMs != now-8000 {
+		t.Fatalf("runnunion=%+v", run)
+	}
+	if settled := byID["settledrec"]; settled.ActiveMs != 7000 || settled.ActivityStartedAtMs != 0 {
+		t.Fatalf("settled record must suppress stale snapshot segment: %+v", settled)
+	}
+	if grace := byID["gracehold"]; grace.ActiveMs != 3000 || grace.ActivityStartedAtMs != 0 {
+		t.Fatalf("grace holding=%+v", grace)
+	}
+	if failed, closed := byID["failedstale"], byID["closedstale"]; failed.Status != "failed" || failed.ActivityStartedAtMs != 0 || closed.Status != "closed" || closed.ActivityStartedAtMs != 0 {
+		t.Fatalf("terminal stale leaked union: failed=%+v closed=%+v", failed, closed)
+	}
+	if legacy := byID["legacyrow"]; legacy.ActivityStartedAtMs != 0 || legacy.TurnStartedAtMs != now-9000 || legacy.StartedAtMs != now-20000 {
+		t.Fatalf("legacy row synthesized a union segment: %+v", legacy)
+	}
+}

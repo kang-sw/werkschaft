@@ -69,6 +69,8 @@ type migrationSourceEvidence struct {
 	Voided                uint64             `json:"voided,omitempty"`
 	TurnOpen              bool               `json:"turn_open,omitempty"`
 	TurnStartedAt         int64              `json:"turn_started_at,omitempty"`
+	ActivityStartedAt     int64              `json:"activity_started_at,omitempty"`
+	ActiveMs              int64              `json:"active_ms,omitempty"`
 	LastTurn              *lastTurn          `json:"last_turn,omitempty"`
 	DurableTurn           *durableTurnInput  `json:"durable_turn,omitempty"`
 	DurableInboxClaims    []string           `json:"durable_inbox_claims,omitempty"`
@@ -87,13 +89,19 @@ type migrationSourceEvidence struct {
 }
 
 func migrationRecordDigest(rec Record) (string, error) {
+	// A lead never opens a union segment, so its activity pair stays zero
+	// in the evidence; a child's pair rides alongside its turn identity.
+	activityStartedAt, activeMs := int64(0), int64(0)
+	if !rec.Lead {
+		activityStartedAt, activeMs = rec.ActivityStartedAt, rec.ActiveMs
+	}
 	raw, err := json.Marshal(migrationSourceEvidence{
 		ReplyID: rec.ReplyID, WSKey: rec.WSKey, Root: rec.Root, Backend: rec.Backend,
 		SessionID: rec.SessionID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt,
 		OpenGen: rec.OpenGen, RetiredNonRecoverable: rec.RetiredNonRecoverable,
 		RedirectTo: rec.RedirectTo, HandedOffAt: rec.HandedOffAt, Lead: rec.Lead,
 		Sends: rec.Sends, Drained: rec.Drained, TurnMark: rec.TurnMark, Voided: rec.Voided,
-		TurnOpen: rec.TurnOpen, TurnStartedAt: rec.TurnStartedAt, LastTurn: rec.LastTurn,
+		TurnOpen: rec.TurnOpen, TurnStartedAt: rec.TurnStartedAt, ActivityStartedAt: activityStartedAt, ActiveMs: activeMs, LastTurn: rec.LastTurn,
 		DurableTurn: rec.DurableTurn, DurableInboxClaims: rec.DurableInboxClaims,
 		Mail: rec.Mail, Queued: rec.Queued, Steered: rec.Steered, DurableSteers: rec.DurableSteers,
 		Reports: rec.Reports, AcceptedEvents: rec.AcceptedEvents,

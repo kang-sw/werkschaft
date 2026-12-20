@@ -20,7 +20,7 @@ export interface OverviewAgentTurn {
 }
 export interface OverviewAgentItem extends OverviewAgentChild {
   harness?: string; model?: string; effort?: string; tier?: string; activity?: string; activityKind?: string;
-  turnStartedAtMs?: number; endedAtMs?: number; lastActiveAtMs?: number; activeMs?: number;
+  turnStartedAtMs?: number; endedAtMs?: number; lastActiveAtMs?: number; activeMs?: number; activityStartedAtMs?: number;
   contextPct?: number; contextUsed?: number; contextMax?: number; compactions?: number;
   lastCompactOrigin?: string; cwd?: string; git?: OverviewAgentGit; rssBytes?: number;
   unreadMail?: number; pendingReports?: number; bgJobs?: number; lastTurn?: OverviewAgentTurn;
@@ -130,11 +130,22 @@ export function formatElapsed(ms?: number): string {
   return min ? min + "m " + String(sec % 60).padStart(2, "0") + "s" : sec + "s";
 }
 export function computeAgentElapsedMs(item: OverviewAgentItem, nowMs: number): number {
-  if (normalizeAgentStatus(item).active) {
-    const start = item.turnStartedAtMs || item.startedAtMs;
-    return Math.max(0, start ? nowMs - start : item.activeMs || 0);
+  const status = normalizeAgentStatus(item);
+  if (!status.active) {
+    return Math.max(0, item.activeMs || (item.endedAtMs && item.startedAtMs ? item.endedAtMs - item.startedAtMs : 0));
   }
-  return Math.max(0, item.activeMs || (item.endedAtMs && item.startedAtMs ? item.endedAtMs - item.startedAtMs : 0));
+  const activeMs = Math.max(0, item.activeMs || 0);
+  if (item.activityStartedAtMs && item.activityStartedAtMs > 0) {
+    return activeMs + Math.max(0, nowMs - item.activityStartedAtMs);
+  }
+  // Hosted holding/idle rows without an open union segment stay frozen, even at zero.
+  if (item.status === "holding" || item.status === "idle" ||
+      status.tone === "holding" || status.tone === "idle" || status.tone === "compacting") {
+    return activeMs;
+  }
+  // Native and legacy rows keep their own-turn or start fallback.
+  const start = item.turnStartedAtMs || item.startedAtMs;
+  return Math.max(0, start ? nowMs - start : activeMs);
 }
 export function formatBytes(bytes?: number): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "";
@@ -183,7 +194,7 @@ function parseItem(raw: unknown): OverviewAgentItem | null {
     status: raw.status, href: "/s/" + encodeURIComponent(raw.replyId) };
   for (const key of ["role", "harness", "model", "effort", "tier", "phase", "tool", "activity", "activityKind", "lastCompactOrigin", "cwd"] as const)
     if (typeof raw[key] === "string") out[key] = raw[key];
-  for (const key of ["startedAtMs", "turnStartedAtMs", "endedAtMs", "lastActiveAtMs", "activeMs", "contextPct", "contextUsed", "contextMax",
+  for (const key of ["startedAtMs", "turnStartedAtMs", "endedAtMs", "lastActiveAtMs", "activeMs", "activityStartedAtMs", "contextPct", "contextUsed", "contextMax",
     "compactions", "rssBytes", "unreadMail", "pendingReports", "bgJobs"] as const)
     if (typeof raw[key] === "number" && Number.isFinite(raw[key])) out[key] = raw[key];
   const usage = parseAgentUsage(raw.usage);

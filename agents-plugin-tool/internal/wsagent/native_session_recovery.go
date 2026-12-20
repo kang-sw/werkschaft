@@ -155,7 +155,13 @@ func (c *conv) handleMissingNativeSession(ev Event) bool {
 			prompt += "\n\n" + strings.Join(inputs, "\n\n")
 		}
 		recoveryErr = c.sendRestoredSlotContinuation(prompt, c.compactInternalTurn || c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn)
-		c.update(func(rec *Record) { rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt })
+		c.update(func(rec *Record) {
+			rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
+			rec.ActivityStartedAt = boundary.ActivityStartedAt
+			if rec.TurnOpen {
+				openActivitySegment(rec, rec.TurnStartedAt)
+			}
+		})
 	}
 	if recoveryErr != nil {
 		c.setStatus(func() { c.lastErr = "recover missing native session: " + recoveryErr.Error() })

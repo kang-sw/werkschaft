@@ -52,6 +52,9 @@ type HUDNode struct {
 	Task        string    `json:"task,omitempty"`
 	Overflow    int       `json:"overflow,omitempty"`
 	Children    []HUDNode `json:"children,omitempty"`
+
+	// TurnStartedAtMs identifies the own turn for report attribution. The display clock can span multiple turns.
+	TurnStartedAtMs int64 `json:"turnStartedAtMs,omitempty"`
 	// Native marks a harness's own subagent (hudNative): it shows a native
 	// badge and its lifecycle, and never links to a transcript. StartedAt,
 	// EndedAt (epoch ms), and EndUnknown are a native row's alone, so every
@@ -271,29 +274,30 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 		an := AgentNode{Agent: a}
 		state := hudNodeState(a)
 		node := HUDNode{
-			ID:             a.ID,
-			ReplyID:        a.ReplyID,
-			Linked:         n.linked,
-			Label:          label,
-			Harness:        harness,
-			TierBundle:     a.TierBundle,
-			TierBundleTier: a.TierBundleTier,
-			State:          state,
-			CloseActive:    a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
-			Model:          an.DisplayModel(),
-			Effort:         a.Effort,
-			Playbook:       a.Playbook,
-			Role:           a.Role,
-			Authority:      a.Authority,
-			ElapsedMs:      max(a.ActiveMs, 0),
-			ActiveSince:    an.ActiveSince(),
-			Chain:          slices.Clone(chain),
-			Task:           hudNodeTask(a),
-			OwnRow:         n.ownRow,
-			Done:           max(a.Done, 0),
-			Failed:         max(a.Failed, 0),
-			OutputTps:      float64(an.Rate()),
-			Dir:            hudRelDir(n.project, selfProject),
+			ID:              a.ID,
+			ReplyID:         a.ReplyID,
+			Linked:          n.linked,
+			Label:           label,
+			Harness:         harness,
+			TierBundle:      a.TierBundle,
+			TierBundleTier:  a.TierBundleTier,
+			State:           state,
+			CloseActive:     a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
+			Model:           an.DisplayModel(),
+			Effort:          a.Effort,
+			Playbook:        a.Playbook,
+			Role:            a.Role,
+			Authority:       a.Authority,
+			ElapsedMs:       max(a.ActiveMs, 0),
+			ActiveSince:     an.ActiveSince(),
+			TurnStartedAtMs: max(a.TurnStartedAt, 0),
+			Chain:           slices.Clone(chain),
+			Task:            hudNodeTask(a),
+			OwnRow:          n.ownRow,
+			Done:            max(a.Done, 0),
+			Failed:          max(a.Failed, 0),
+			OutputTps:       float64(an.Rate()),
+			Dir:             hudRelDir(n.project, selfProject),
 		}
 		if n.branch != "" && n.branch != selfBranch {
 			node.Branch = n.branch

@@ -20,7 +20,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		batches = st.normalizeBatches(ev.Batches)
 	}
 	if ev.AgentID == "" {
-		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.TierBundleTier != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
+		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.TierBundleTier != "" || ev.ActiveMs != 0 || ev.ActivityStartedAt != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
@@ -98,6 +98,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		// Pi's record owns timing and background count, independent of the
 		// presentation status: held-but-idle agents can appear running without
 		// an active turn, and background work clears back to zero when done.
+		a.activityStartedAt = max(ev.ActivityStartedAt, 0)
 		a.activeMs = max(ev.ActiveMs, 0)
 		a.turnStartedAt = max(ev.TurnStartedAt, 0)
 		a.bgTasks = max(ev.BackgroundTasks, 0)
@@ -520,6 +521,9 @@ func (st *State) SeedFinished(prev Snapshot) {
 			touched:        p.EndedAt,
 			// The runner republishes Holding, HoldingShell, Alive, and
 			// Compacting from RAM after it restores the conversation.
+			// TurnStartedAt and ActivityStartedAt likewise stay zero
+			// here: live timing returns only with the authoritative
+			// Pi reprojection, never from the seeded snapshot.
 			model:              cleanLine(st.scrub.scrub(p.Model), ModelRunes),
 			effort:             cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
 			contextTokens:      p.ContextTokens,
@@ -590,21 +594,22 @@ func (st *State) Snapshot(now int64) Snapshot {
 			tierBundleTier = a.tierBundleTier
 		}
 		snap.Agents = append(snap.Agents, Agent{
-			Activity:       a.view(),
-			ID:             a.id,
-			ParentID:       a.parentID,
-			Label:          a.label,
-			ReplyID:        a.replyID,
-			Status:         a.status,
-			StartedAt:      a.startedAt,
-			EndedAt:        a.endedAt,
-			EndUnknown:     a.endUnknown,
-			ActiveMs:       a.activeMs,
-			TurnStartedAt:  a.turnStartedAt,
-			AgentKind:      a.kind,
-			Harness:        a.harness,
-			TierBundle:     a.tierBundle,
-			TierBundleTier: tierBundleTier,
+			Activity:          a.view(),
+			ID:                a.id,
+			ParentID:          a.parentID,
+			Label:             a.label,
+			ReplyID:           a.replyID,
+			Status:            a.status,
+			StartedAt:         a.startedAt,
+			EndedAt:           a.endedAt,
+			EndUnknown:        a.endUnknown,
+			ActivityStartedAt: a.activityStartedAt,
+			ActiveMs:          a.activeMs,
+			TurnStartedAt:     a.turnStartedAt,
+			AgentKind:         a.kind,
+			Harness:           a.harness,
+			TierBundle:        a.tierBundle,
+			TierBundleTier:    tierBundleTier,
 
 			Observed:           st.observed[a.id],
 			Model:              a.model,

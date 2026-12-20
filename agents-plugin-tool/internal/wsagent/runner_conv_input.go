@@ -1197,9 +1197,6 @@ func (c *conv) kickInput() {
 	}
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
-	// Clear derived holding when a turn starts; Turn 2 supersedes any
-	// earlier idle state without retaining an interim held turn.
-	c.refreshHolding()
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
 		// the prompt (above); a second identical write would only cost.
@@ -1222,9 +1219,17 @@ func (c *conv) kickInput() {
 			recordWorkerInstruction(rec, workerInstruction)
 			if rec.Parent != nil {
 				rec.TurnOpen = true
+				openActivitySegment(rec, startedAt)
 			}
 		})
 	}
+	// Clear derived holding when a turn starts; Turn 2 supersedes any
+	// earlier idle state without retaining an interim held turn. This
+	// runs only after the checkpoint above published TurnOpen (held and
+	// durable workers checkpointed theirs earlier): reconciling before
+	// it would settle a still-open wait segment at the post-send reading
+	// and reopen it at the pre-send startedAt, double-counting the send.
+	c.refreshHolding()
 	if !durable {
 		var sentClaims []string
 		for _, input := range inputs {

@@ -466,8 +466,8 @@
           if (!wasActive && !baseline) {
             info.reportedCurrentTurn = false;
             info.awaitingPriorTurn = info.awaitingReport;
-            // HUD time is shifted by accumulated work for the displayed timer.
-            info.turnStartedMs = node.activeSince > 0 ? node.activeSince + (node.elapsedMs || 0) : Date.now();
+            // Turn attribution uses the explicit turn-only start, never the shifted display clock.
+            info.turnStartedMs = Number(node.turnStartedAtMs) || 0;
           }
           if (!info.spawned) { event("subagent.spawn", canonical); info.spawned = true; }
         } else if (wasAlive && !alive) {
