@@ -5,7 +5,7 @@
 // timelines (TTL expiry, owner change, sticker eviction, horizon TTL), live
 // Studio + closure + host-RAM memory restoration, local preview with
 // expandable/copyable events, a solo capture baseline, and a real SSE
-// layered command bounded-cancelled while held at replay clip readiness with
+// layered command bounded-cancelled while held at replay sandbox readiness with
 // no late upload, preview, mutation or state drift.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -321,13 +321,14 @@ function assertLayeredEvents(events) {
     });
     await page.waitForFunction(() => document.getElementById("studioApp")?.classList.contains("rsa-chat-collapsed"));
     await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition));
-    await shot(page, "mode-d-controls.png");
 
     const layeredButton = page.locator('[data-sim-action="layered-capture"]');
     await page.waitForFunction(() => {
       const button = document.querySelector('[data-sim-action="layered-capture"]');
       return !!button && !button.disabled && button.dataset.baseDisabled !== "true";
     });
+    await layeredButton.scrollIntoViewIfNeeded();
+    await shot(page, "mode-d-controls.png");
     await layeredButton.click();
     await page.waitForFunction(() => {
       const dialog = document.getElementById("studioCapturePreview");
@@ -395,6 +396,10 @@ function assertLayeredEvents(events) {
     fs.writeFileSync(path.join(shots, "contact-sheet.png"), sheet);
     fs.writeFileSync(path.join(shots, "layered-events.json"), JSON.stringify(events, null, 2));
     await shot(page, "layered-preview.png");
+    await page.locator("#studioCapturePreview .rsa-capture-layered-details summary").click();
+    await page.locator("#studioCapturePreview .rsa-capture-layered-json").waitFor({ state: "visible" });
+    await page.locator("#studioCapturePreview .rsa-capture-layered-details").scrollIntoViewIfNeeded();
+    await shot(page, "layered-preview-events.png");
     await closePreview(page);
 
     // Layered capture restored owner state, live simulator closure state and live mixer execution.
@@ -421,7 +426,7 @@ function assertLayeredEvents(events) {
     await shot(page, "solo-baseline.png");
     await closePreview(page);
 
-    // Real SSE layered command held at replay clip readiness, bounded-cancelled by its deadline.
+    // Real SSE layered command held at replay sandbox readiness, bounded-cancelled by its deadline.
     await page.waitForFunction(() => document.getElementById("studioBanner")?.hidden === true);
     let holdSandbox = true;
     let heldResolve;
@@ -439,7 +444,7 @@ function assertLayeredEvents(events) {
     };
     await page.route("**/companion/state-machine-sandbox*", sandboxRoute);
     const replaySandboxRequest = page.waitForRequest(r => new URL(r.url()).pathname === "/companion/state-machine-sandbox");
-    const publishResponse = await fetch(controlURL + "/publish-layered?capture_id=cancel_layered_1&deadline_ms=1500");
+    const publishResponse = await fetch(controlURL + "/publish-layered?capture_id=cancel_layered_1");
     assert.equal(publishResponse.status, 200, "daemon layered capture publish status");
     const published = await publishResponse.json();
     assert.ok(published.connected > 0, "layered SSE command reached the connected Studio tab");

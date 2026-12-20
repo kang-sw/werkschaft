@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -14,13 +13,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+// studioLayeredShotsOverride is captured before the package TestMain scrubs
+// WS_* variables not on its allowlist, preserving this browser test's
+// WS_STUDIO_LAYERED_SHOTS proof directory override.
+var studioLayeredShotsOverride = os.Getenv("WS_STUDIO_LAYERED_SHOTS")
 
 const studioLayeredDeskLoopClip = `{
   "schema": "ws-companion-clip/v2",
@@ -209,11 +212,11 @@ func seedStudioLayeredPack(t *testing.T, packRoot, packID string) {
 // eviction) aligned to the sampled tiles, restores the live Studio/simulator
 // state and leaves live stage RAM memory and the daemon memory slot untouched,
 // and renders the local layered preview alongside a solo baseline. A real SSE
-// studio-capture command held at clip readiness is bounded-cancelled by its
+// studio-capture command held at sandbox readiness is bounded-cancelled by its
 // deadline with no late upload, preview, mutation or state drift.
-// Screenshots (mode-d-controls, layered-preview, solo-baseline, optional
-// layered-preview-events and contact-sheet) land in WS_STUDIO_LAYERED_SHOTS or
-// a temp dir.
+// Screenshots (mode-d-controls, layered-preview, layered-preview-events,
+// solo-baseline and contact-sheet) land in WS_STUDIO_LAYERED_SHOTS or a
+// per-test temp dir.
 func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy browser fixture")
@@ -232,9 +235,9 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 		}
 		t.Skip("frontend build has not run")
 	}
-	shots := os.Getenv("WS_STUDIO_LAYERED_SHOTS")
+	shots := studioLayeredShotsOverride
 	if shots == "" {
-		shots = filepath.Join(os.TempDir(), "rig-studio-layered-shots")
+		shots = t.TempDir()
 	}
 	if !filepath.IsAbs(shots) {
 		t.Fatal("WS_STUDIO_LAYERED_SHOTS must be absolute")
@@ -251,7 +254,6 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 		switch r.URL.Path {
 		case "/clients":
 			_ = json.NewEncoder(w).Encode(map[string]int{"clients": fx.d.companionStudioClients(fx.vrm1ID)})
@@ -261,15 +263,16 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 				http.Error(w, "capture_id required", http.StatusBadRequest)
 				return
 			}
-			deadlineMS, err := strconv.Atoi(r.URL.Query().Get("deadline_ms"))
-			if err != nil || deadlineMS <= 0 {
-				http.Error(w, "deadline_ms required", http.StatusBadRequest)
+			deadlineCtx, cancel := wstestutil.ShortTimeoutContext(t, 1500*time.Millisecond)
+			defer cancel()
+			deadline, ok := deadlineCtx.Deadline()
+			if !ok {
+				http.Error(w, "deadline unavailable", http.StatusInternalServerError)
 				return
 			}
 			opts := CompanionStudioCaptureOptions{
 				Layered: true, LayeredPreset: "smoke", TimesSec: []float64{0, 1, 2, 3},
 			}
-			deadline := time.Now().Add(time.Duration(deadlineMS) * time.Millisecond)
 			connected := fx.d.publishCompanionStudioCaptureAt(fx.vrm1ID, id, opts, "front_side", true, deadline)
 			_ = json.NewEncoder(w).Encode(map[string]int{"connected": connected})
 		default:
@@ -278,7 +281,7 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 	}))
 	t.Cleanup(control.Close)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "companion_rig_studio_layered_browser_test.mjs", fx.base, fx.vrm1ID, shots, control.URL)
 	out, err := cmd.CombinedOutput()
@@ -286,7 +289,7 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rig Studio layered capture browser verification: %v", err)
 	}
-	for _, want := range []string{"mode-d-controls.png", "layered-preview.png", "solo-baseline.png", "contact-sheet.png"} {
+	for _, want := range []string{"mode-d-controls.png", "layered-preview.png", "layered-preview-events.png", "solo-baseline.png", "contact-sheet.png"} {
 		info, statErr := os.Stat(filepath.Join(shots, want))
 		if statErr != nil || info.Size() == 0 {
 			t.Fatalf("expected screenshot %s in %s: %v", want, shots, statErr)
