@@ -433,7 +433,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261220-feat-tier-routing-single-source-backend": {
-      "registered_at": "2026-12-20T08:08:46Z"
+      "registered_at": "2026-12-20T08:08:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T10:08:43Z"
+      }
     },
     "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
       "registered_at": "2026-12-20T10:03:12Z"
