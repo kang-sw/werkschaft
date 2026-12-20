@@ -193,6 +193,75 @@ class ResolveCanaryVersionTest(unittest.TestCase):
             self.assertEqual(MOD.resolve_canary_plan(**kwargs),
                              MOD.resolve_canary_plan(**kwargs, bump="patch"))
 
+    def test_current_canary_uses_same_core_and_next_ordinal(self):
+        cases = [
+            ([], [], "0.56.0-canary.1"),
+            (["refs/tags/v0.56.0-canary.1"], [], "0.56.0-canary.2"),
+            ([], ["v0.56.0-canary.1"], "0.56.0-canary.2"),
+            (["v0.56.0-canary.1", "v0.56.0-canary.3"], ["v0.56.0-canary.2"], "0.56.0-canary.4"),
+            (["v0.56.1-canary.9", "v0.55.0-canary.7"], [], "0.56.0-canary.1"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.56.0")
+            manifest = repo / "agents-plugin-wsflow/runtime.json"
+            original = manifest.read_bytes()
+            for remote, releases, version in cases:
+                with self.subTest(remote=remote, releases=releases):
+                    plan = MOD.resolve_canary_plan(
+                        repo=repo, mode="prerelease", ref="refs/heads/develop",
+                        bump="current", remote_tags=remote, release_tags=releases)
+                    self.assertEqual(plan["version"], version)
+                    self.assertEqual(plan["tag"], f"v{version}")
+                    self.assertEqual(plan["bump_core"], "0.56.0")
+                    self.assertEqual(plan["current_core"], "0.56.0")
+                    self.assertEqual(plan["eval_signing"], "false")
+                    self.assertEqual(manifest.read_bytes(), original)
+            # Artifact mode is unchanged by bump: still <current>-canary.0.
+            artifact = MOD.resolve_canary_plan(
+                repo=repo, mode="artifact", ref="refs/heads/develop",
+                bump="current", skip_remote=True)
+            self.assertEqual(artifact["version"], "0.56.0-canary.0")
+            self.assertEqual(artifact["tag"], "")
+            self.assertEqual(artifact["bump_core"], "")
+
+    def test_current_canary_refuses_when_same_core_stable_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.56.0")
+            for existing in (
+                {"remote_tags": ["refs/tags/v0.56.0"], "release_tags": []},
+                {"remote_tags": ["refs/tags/v0.56.0^{}"], "release_tags": []},
+                {"remote_tags": [], "release_tags": ["v0.56.0"]},
+            ):
+                with self.subTest(existing=existing):
+                    with self.assertRaisesRegex(ValueError, "v0.56.0 already exists"):
+                        MOD.resolve_canary_plan(
+                            repo=repo, mode="prerelease", ref="refs/heads/develop",
+                            bump="current", **existing)
+
+    def test_current_fetches_remote_tags_for_current_core(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.56.0")
+            with mock.patch.object(MOD, "fetch_remote_canary_tags", return_value=["v0.56.0-canary.1"]) as fetch:
+                plan = MOD.resolve_canary_plan(repo=repo, mode="prerelease",
+                    ref="refs/heads/develop", bump="current", release_tags=[])
+            fetch.assert_called_once_with(repo, "0.56.0")
+            self.assertEqual(plan["tag"], "v0.56.0-canary.2")
+
+    def test_cli_current_bump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.56.0")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "resolve", "--repo", str(repo),
+                 "--mode", "prerelease", "--ref", "refs/heads/develop",
+                 "--skip-remote", "--format", "json", "--bump", "current"],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["tag"], "v0.56.0-canary.1")
+
     def test_minor_canary_uses_stable_baseline_and_preserves_manifest(self):
         cases = [
             ([], [], "0.55.0-canary.1"),
@@ -330,6 +399,37 @@ class ResolveCanaryVersionTest(unittest.TestCase):
         self.assertNotIn("contents: write", plan_block)
         self.assertIn("needs: release-scan", plan_block)
         self.assertIn("--release-tags=", plan_block)
+
+    def test_workflow_defaults_to_build_only_prerelease_and_skipped_ci_publishes(self):
+        workflow = (SCRIPT.parents[2] / ".github" / "workflows" / "ws-canary.yml").read_text(encoding="utf-8")
+
+        def input_block(name, following):
+            block = workflow.split(f"\n      {name}:\n", 1)[1].split(f"\n      {following}:", 1)[0]
+            return block
+
+        self.assertIn('default: "prerelease"', input_block("mode", "bump"))
+        bump_block = input_block("bump", "run_ci")
+        self.assertIn('default: "current"', bump_block)
+        self.assertLess(bump_block.index('- "current"'), bump_block.index('- "patch"'))
+        self.assertLess(bump_block.index('- "patch"'), bump_block.index('- "minor"'))
+        self.assertIn("default: false", input_block("run_ci", "long_tests"))
+        self.assertIn("${{ inputs.bump || 'current' }}", workflow)
+
+        plan_block = workflow.split("\n  plan:\n", 1)[1].split("\n  ci:\n", 1)[0]
+        # run_ci is passed through for both modes; prerelease no longer forces it.
+        self.assertIn('if [ "$RUN_CI_INPUT" = "true" ]', plan_block)
+        self.assertNotIn('"$CANARY_MODE" = "prerelease"', plan_block)
+
+        publish_block = workflow.split("\n  publish:\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("(needs.ci.result == 'success' || needs.ci.result == 'skipped')", publish_block)
+        for mandatory in ("plan", "build", "windows-smoke", "tauri-desktop"):
+            self.assertIn(f"needs.{mandatory}.result == 'success'", publish_block)
+        # No failure/cancelled alternative: a failed or cancelled CI (or any
+        # failed mandatory job) cannot satisfy the publish condition.
+        condition = publish_block.split("\n    runs-on:", 1)[0]
+        self.assertNotIn("needs.ci.result == 'failure'", condition)
+        self.assertNotIn("needs.ci.result == 'cancelled'", condition)
+        self.assertNotIn("always()", condition)
 
     def test_runtime_contract_invalid_version_or_tag_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

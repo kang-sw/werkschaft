@@ -182,8 +182,8 @@ def resolve_canary_plan(
     if signing not in ("eval", "production"):
         raise ValueError(f"unsupported signing {signing!r}; expected 'eval' or 'production'")
 
-    if bump not in ("patch", "minor"):
-        raise ValueError(f"unsupported bump {bump!r}; expected patch or minor")
+    if bump not in ("current", "patch", "minor"):
+        raise ValueError(f"unsupported bump {bump!r}; expected current, patch or minor")
 
     current_core = read_runtime_core(repo)
 
@@ -208,7 +208,13 @@ def resolve_canary_plan(
             f"Canary prerelease mode requires refs/heads/develop (got {ref!r})."
         )
 
-    target_core = next_patch_core(current_core)
+    if bump == "current":
+        # Same-core canary (e.g. 0.56.0 -> 0.56.0-canary.N) so the upcoming
+        # same-core stable compares greater and is offered automatically.
+        # The stable-tag guard below refuses once v<current_core> ships.
+        target_core = current_core
+    else:
+        target_core = next_patch_core(current_core)
     all_tags: list[str] = []
     if remote_tags is not None:
         all_tags.extend(remote_tags)
@@ -680,7 +686,7 @@ def main() -> int:
     res = subparsers.add_parser("resolve", help="Resolve canary build plan")
     res.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     res.add_argument("--mode", required=True, choices=("artifact", "prerelease"))
-    res.add_argument("--bump", default="patch", choices=("patch", "minor"))
+    res.add_argument("--bump", default="patch", choices=("current", "patch", "minor"))
     res.add_argument("--ref", required=True)
     res.add_argument("--signing", default="eval", choices=("eval", "production"))
     res.add_argument("--github-repository", default="")
