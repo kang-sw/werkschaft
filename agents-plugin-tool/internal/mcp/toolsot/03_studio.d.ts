@@ -172,11 +172,11 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Read-only Rig Studio capture of the bound pack. Return the captured image directly with attachment metadata (single-frame 4-View or multi-frame Contact Sheet PNG). Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Inspect inter-frame motion with the skeletal_trace overlay to diagnose jitter, IK snaps and arc kinks.
+     * Read-only Rig Studio capture of the bound pack. Return the captured image directly with attachment metadata (single-frame 4-View or multi-frame Contact Sheet PNG). Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Inspect inter-frame motion with the skeletal_trace overlay to diagnose jitter, IK snaps and arc kinks. With layered:true, deterministically replays the bound state machine over times_sec and returns the layered_events timeline (at most 256 entries) alongside the contact sheet.
      * @returnsGo wsdashboard.CompanionStudioCaptureResult
-     * @wireDesc Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace.
+     * @wireDesc Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace and layered replay.
      * @tier 2
-     * @brief Capture a Rig Studio PNG or multi-frame Contact Sheet with optional skeletal trace.
+     * @brief Capture a Rig Studio PNG or multi-frame Contact Sheet with optional skeletal trace or layered replay.
      */
     function capture(args: {
       /**
@@ -202,8 +202,25 @@ declare namespace ws {
       start_sec?: number;
       /** After start_sec and at most 600 seconds. Requires frames. */
       end_sec?: number;
-      /** Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. */
+      /** Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. Layered replay requires non-decreasing values within 0..30 seconds. */
       times_sec?: Array<number>;
+      /** Deterministic Mode D layered replay over times_sec (default false). Requires times_sec; excludes frames, start_sec, end_sec and skeletal_trace. Returns layered_events timeline instead of a plain sequence. */
+      layered?: boolean;
+      /**
+       * Injected replay events, at most 64. Requires layered. Excludes layered_preset. When both are omitted with layered, the reset state machine runs pure elapsed progression.
+       */
+      layered_events?: Array<{
+        /** Finite seconds within the layered duration (default max(times_sec)). */
+        at_sec: number;
+        /** Trimmed non-empty string, at most 64 chars. */
+        kind: string;
+        /** Optional JSON object payload, preserved verbatim. */
+        payload?: Record<string, unknown>;
+      }>;
+      /** "smoke" runs the built-in smoke sequence. Requires layered. Excludes layered_events. */
+      layered_preset?: "smoke";
+      /** Simulation horizon seconds: at least max(times_sec), at most 30. Requires layered. */
+      layered_duration_sec?: number;
       /** Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12. */
       view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
       /**
