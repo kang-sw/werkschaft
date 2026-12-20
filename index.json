@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T14:08:05Z"
+        "touched_at": "2026-12-20T14:08:45Z",
+        "impl": {
+          "branch": "impl/develop/giver-mud-plop"
+        }
       }
     },
     "261220-bug-wb-sidecar-compact-tool-and-lead-parity-compaction": {
