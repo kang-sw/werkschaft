@@ -34,14 +34,33 @@ type promptReplacementHost struct {
 	renderEntered chan struct{}
 	renderRelease chan struct{}
 
-	mu       sync.Mutex
-	admitted string
+	mu             sync.Mutex
+	admitted       string
+	admittedDigest string
 }
 
 func (h *promptReplacementHost) admittedKey() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.admitted
+}
+
+func (h *promptReplacementHost) admittedDigestValue() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.admittedDigest
+}
+
+// clearFaults disarms every injected fault. Call only at a synchronous
+// boundary (the failed dispatch has been awaited and its spawn drained),
+// so the plain fault fields are never raced by a live dispatch. The host
+// pointer installed on the server is never swapped back: async worker-row
+// readers dereference it concurrently with any later write.
+func (h *promptReplacementHost) clearFaults() {
+	h.mode = ""
+	h.failBind = false
+	h.successor = ""
+	h.successorBase = ""
 }
 
 func (h *promptReplacementHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.AgentPlaybookSpawnRequest, render wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
@@ -67,6 +86,9 @@ func (h *promptReplacementHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req ws
 			}
 			h.mu.Lock()
 			h.admitted = child
+			if rec, ok := h.Runner.RecordByReplyID(wsmailbox.ReplyID(caller.PolicyKey)); ok {
+				h.admittedDigest = rec.BoardSidecarPromptDigest
+			}
 			h.mu.Unlock()
 			switch h.mode {
 			case "postadmit":
@@ -105,6 +127,13 @@ func promptWaitClosed(t *testing.T, f *executeRecovery, w *executeWorker) {
 		rec := f.row(t, w.id)
 		return rec.ClosedAt != "", "predecessor still open"
 	})
+}
+
+func sameSidecarRoute(a, b wsagent.Record) bool {
+	return a.Backend == b.Backend && a.Profile == b.Profile && a.Tier == b.Tier &&
+		a.TierBundle == b.TierBundle && a.TierBundleTier == b.TierBundleTier &&
+		a.RootLeadHarness == b.RootLeadHarness && a.SpawnerBackend == b.SpawnerBackend &&
+		a.Model == b.Model && a.Provider == b.Provider && a.Effort == b.Effort
 }
 
 func promptSpawnAndComplete(t *testing.T, f *executeRecovery) *executeWorker {
@@ -201,48 +230,93 @@ func TestWhiteboardExecutePromptLegacyEmptyAndOldWriterTransfer(t *testing.T) {
 		f := newExecuteRecovery(t)
 		setExecutePromptBase(f, promptTestBaseA)
 		w1 := promptSpawnAndComplete(t, f)
-		candidate, _, err := NewAgentKeyStore().MintBoardSidecarChild(canonicalRootForTest(t, f.root), f.key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// An older binary rewrites the lead row changing only the child
-		// key; the unknown digest field survives verbatim (T0 retention).
-		leadID := wsmailbox.ReplyID(f.key)
-		row, found, err := f.db.Record(context.Background(), leadID)
-		if err != nil || !found {
-			t.Fatalf("lead row: found=%v err=%v", found, err)
-		}
-		var lead wsagent.Record
-		if err := json.Unmarshal(row.JSON, &lead); err != nil {
-			t.Fatal(err)
-		}
-		staleDigest := lead.BoardSidecarPromptDigest
-		if staleDigest != promptTestBaseA.BoundTo(w1.key) {
+		firstKey := w1.key
+		staleDigest := promptLeadRow(t, f).BoardSidecarPromptDigest
+		if staleDigest != promptTestBaseA.BoundTo(firstKey) {
 			t.Fatalf("pre-transfer digest = %q", staleDigest)
 		}
-		lead.BoardSidecarKey = candidate
-		raw, err := json.Marshal(lead)
-		if err != nil {
+		// Close the first executor ordinarily; the next dispatch's
+		// unavailable-child recovery spawns a real second executor.
+		if _, err := f.host.CloseConversation(w1.id); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.db.PutRecord(context.Background(), leadID, row.SessionGen, raw); err != nil {
-			t.Fatal(err)
-		}
-		f.restart(t)
-		setExecutePromptBase(f, promptTestBaseA)
+		promptWaitClosed(t, f, w1)
 		call := f.execute(t, context.Background(), executeArgs())
 		w2 := f.worker(t, call)
-		if w2.key == candidate || w2.key == w1.key {
-			t.Fatal("stale transferred fingerprint authorized a stale child")
-		}
-		if lead := promptLeadRow(t, f); lead.BoardSidecarKey != w2.key || lead.BoardSidecarPromptDigest != promptTestBaseA.BoundTo(w2.key) {
-			t.Fatalf("old-writer refresh binding = (%q,%q)", lead.BoardSidecarKey, lead.BoardSidecarPromptDigest)
-		}
 		completeRecoveryCall(t, w2, call)
+		if lead := promptLeadRow(t, f); lead.BoardSidecarKey != w2.key || lead.BoardSidecarPromptDigest != promptTestBaseA.BoundTo(w2.key) {
+			t.Fatalf("second binding = (%q,%q)", lead.BoardSidecarKey, lead.BoardSidecarPromptDigest)
+		}
+		// Prove the second child reusable before the transfer: a
+		// matching dispatch continues it in place (same route, no spawn).
+		route2 := f.row(t, w2.id)
 		call = f.execute(t, context.Background(), executeArgs())
 		w2.next(t)
 		completeRecoveryCall(t, w2, call)
-		if len(f.backend.snapshot()) != 2 {
+		if len(f.backend.snapshot()) != 2 || len(f.host.spawned) != 0 {
+			t.Fatal("second executor was not reusable before transfer")
+		}
+		// Simulate an older writer: from its (firstKey, staleDigest)
+		// snapshot it rewrites the lead row changing only the child
+		// key to the second executor; the digest survives verbatim.
+		leadID := wsmailbox.ReplyID(f.key)
+		rewriteLeadKey := func(key string) {
+			row, found, err := f.db.Record(context.Background(), leadID)
+			if err != nil || !found {
+				t.Fatalf("lead row: found=%v err=%v", found, err)
+			}
+			var lead wsagent.Record
+			if err := json.Unmarshal(row.JSON, &lead); err != nil {
+				t.Fatal(err)
+			}
+			lead.BoardSidecarKey = key
+			lead.BoardSidecarPromptDigest = staleDigest
+			raw, err := json.Marshal(lead)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.PutRecord(context.Background(), leadID, row.SessionGen, raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rewriteLeadKey(firstKey)
+		rewriteLeadKey(w2.key)
+		if lead := promptLeadRow(t, f); lead.BoardSidecarKey != w2.key || lead.BoardSidecarPromptDigest != staleDigest {
+			t.Fatalf("transferred binding = (%q,%q)", lead.BoardSidecarKey, lead.BoardSidecarPromptDigest)
+		}
+		f.restart(t)
+		setExecutePromptBase(f, promptTestBaseA)
+		// After restart the binding must still name the healthy second
+		// child: valid credential, live record, unchanged route. Only
+		// the stale fingerprint can force the refresh below, so
+		// ordinary missing-child recovery cannot mask a broken refresh.
+		restarted := f.bound(t, w2)
+		if restarted.ClosedAt != "" || !sameSidecarRoute(restarted, route2) {
+			t.Fatalf("restarted second executor not reusable: %+v", restarted)
+		}
+		if err := f.server.recoverBoardExecutorKey(f.key, w2.key, restarted); err != nil {
+			t.Fatalf("restarted second executor credential/binding invalid: %v", err)
+		}
+		if len(f.backend.snapshot()) != 2 || len(f.host.spawned) != 0 {
+			t.Fatal("restart spawned or lost the second executor")
+		}
+		call = f.execute(t, context.Background(), executeArgs())
+		w3 := f.worker(t, call)
+		if w3.key == w2.key || w3.key == w1.key {
+			t.Fatal("stale transferred fingerprint authorized a stale child")
+		}
+		if next := f.row(t, w3.id); !sameSidecarRoute(next, route2) {
+			t.Fatalf("refresh rotated route instead of respawning: %+v vs %+v", next, route2)
+		}
+		if lead := promptLeadRow(t, f); lead.BoardSidecarKey != w3.key || lead.BoardSidecarPromptDigest != promptTestBaseA.BoundTo(w3.key) {
+			t.Fatalf("old-writer refresh binding = (%q,%q)", lead.BoardSidecarKey, lead.BoardSidecarPromptDigest)
+		}
+		promptWaitClosed(t, f, w2)
+		completeRecoveryCall(t, w3, call)
+		call = f.execute(t, context.Background(), executeArgs())
+		w3.next(t)
+		completeRecoveryCall(t, w3, call)
+		if len(f.backend.snapshot()) != 3 || len(f.host.spawned) != 0 {
 			t.Fatal("old-writer refresh repeated on the next dispatch")
 		}
 	})
@@ -349,10 +423,12 @@ func TestWhiteboardExecutePromptUnavailableFailOpen(t *testing.T) {
 func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 	setup := func(t *testing.T, f *executeRecovery) (*promptReplacementHost, *executeWorker) {
 		t.Helper()
+		host := &promptReplacementHost{exploreTestHost: f.host, renderEntered: make(chan struct{}, 1), renderRelease: make(chan struct{})}
+		// Install once, before the first spawn, and never swap back:
+		// async worker-row readers dereference server.agents.
+		f.server.agents = host
 		setExecutePromptBase(f, promptTestBaseA)
 		w1 := promptSpawnAndComplete(t, f)
-		host := &promptReplacementHost{exploreTestHost: f.host, renderEntered: make(chan struct{}, 1), renderRelease: make(chan struct{})}
-		f.server.agents = host
 		setExecutePromptBase(f, promptTestBaseB)
 		return host, w1
 	}
@@ -366,9 +442,9 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 			t.Fatal("failure retired or replaced the untransferred predecessor")
 		}
 	}
-	assertPredecessorReusable := func(t *testing.T, f *executeRecovery, w1 *executeWorker) {
+	assertPredecessorReusable := func(t *testing.T, f *executeRecovery, host *promptReplacementHost, w1 *executeWorker) {
 		t.Helper()
-		f.server.agents = f.host
+		host.clearFaults()
 		setExecutePromptBase(f, promptTestBaseA)
 		call := f.execute(t, context.Background(), executeArgs())
 		w1.next(t)
@@ -388,7 +464,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 		}
 		promptDrainFailedSpawn(t, f)
 		assertPredecessorKept(t, f, w1)
-		assertPredecessorReusable(t, f, w1)
+		assertPredecessorReusable(t, f, host, w1)
 		// The guard was released: a later mismatch respawns normally.
 		setExecutePromptBase(f, promptTestBaseB)
 		call := f.execute(t, context.Background(), executeArgs())
@@ -401,7 +477,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 
 	t.Run("spawn refusal", func(t *testing.T) {
 		f := newExecuteRecovery(t)
-		_, w1 := setup(t, f)
+		host, w1 := setup(t, f)
 		f.host.refuse = errors.New("fixture spawn refused")
 		got := executeResult(t, f.execute(t, context.Background(), executeArgs()).await(t), true)
 		if got.Status != "failed" || !strings.Contains(got.Error, "spawn refused") {
@@ -412,7 +488,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 		}
 		f.host.refuse = nil
 		assertPredecessorKept(t, f, w1)
-		assertPredecessorReusable(t, f, w1)
+		assertPredecessorReusable(t, f, host, w1)
 	})
 
 	t.Run("cancel during render", func(t *testing.T) {
@@ -435,7 +511,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 			return len(f.boards.executions) == 0, "execution still reserved"
 		})
 		assertPredecessorKept(t, f, w1)
-		assertPredecessorReusable(t, f, w1)
+		assertPredecessorReusable(t, f, host, w1)
 	})
 
 	t.Run("bind CAS failure", func(t *testing.T) {
@@ -448,7 +524,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 		}
 		promptDrainFailedSpawn(t, f)
 		assertPredecessorKept(t, f, w1)
-		assertPredecessorReusable(t, f, w1)
+		assertPredecessorReusable(t, f, host, w1)
 	})
 
 	t.Run("post-admission rollback clears key and digest", func(t *testing.T) {
@@ -461,6 +537,9 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 		}
 		promptDrainFailedSpawn(t, f)
 		admitted := host.admittedKey()
+		if marked := host.admittedDigestValue(); marked == "" || marked != promptTestBaseB.BoundTo(admitted) {
+			t.Fatalf("admission stamped digest %q, want marked %q", marked, promptTestBaseB.BoundTo(admitted))
+		}
 		if admitted == "" || admitted == w1.key {
 			t.Fatalf("admitted = %q", admitted)
 		}
@@ -477,7 +556,7 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 			t.Fatal("losing child launched a process")
 		}
 		promptWaitClosed(t, f, w1)
-		f.server.agents = f.host
+		host.clearFaults()
 		call := f.execute(t, context.Background(), executeArgs())
 		w2 := f.worker(t, call)
 		if w2.key == admitted || w2.key == w1.key {
@@ -514,11 +593,12 @@ func TestWhiteboardExecutePromptFailedReplacement(t *testing.T) {
 		promptWaitClosed(t, f, w1)
 		// The winner has no published record, so the next dispatch takes
 		// the ordinary unavailable-child path to a fresh bound executor.
-		f.server.agents = f.host
+		loser := host.admittedKey() // capture before the next spawn overwrites it
+		host.clearFaults()
 		call := f.execute(t, context.Background(), executeArgs())
 		w2 := f.worker(t, call)
-		if w2.key == candidate || w2.key == w1.key || w2.key == host.admittedKey() {
-			t.Fatal("dispatch after winner binding reused a stale identity")
+		if w2.key == candidate || w2.key == w1.key || w2.key == loser {
+			t.Fatalf("dispatch after winner binding reused a stale identity: got=%q candidate=%q loser=%q predecessor=%q", w2.key, candidate, loser, w1.key)
 		}
 		if lead := promptLeadRow(t, f); lead.BoardSidecarKey != w2.key || lead.BoardSidecarPromptDigest != promptTestBaseB.BoundTo(w2.key) {
 			t.Fatalf("post-winner binding = (%q,%q)", lead.BoardSidecarKey, lead.BoardSidecarPromptDigest)
