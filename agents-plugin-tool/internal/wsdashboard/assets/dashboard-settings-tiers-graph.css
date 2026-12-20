@@ -150,10 +150,8 @@
 .tr-card .wire.lit { opacity: 1; stroke-width: 2.6; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--h) 60%, transparent)); }
 .tr-card .wire.neutral.lit { stroke: color-mix(in srgb, var(--wb-primary) 72%, var(--wb-muted-fg)); stroke-width: 2.4; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--wb-primary) 50%, transparent)); }
 .tr-card .wire.vivid.lit, .tr-card .wire.fixed.lit { stroke: var(--tier-c, var(--h)); stroke-width: 2.3; opacity: 1; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--tier-c, var(--h)) 65%, transparent)); }
-.tr-card .wire.lit.dash, .tr-card .wire.lit.exc { animation: tr-flow var(--Tedge) steps(4, end) infinite; }
 .tr-card .wlabel.lit { fill: var(--tier-c, var(--h)); opacity: 1; }
 .tr-card .wlabel .wlabel-bg { fill: var(--wb-card); stroke: color-mix(in srgb, var(--tier-c, var(--h)) 48%, transparent); stroke-width: .7; }
-@keyframes tr-flow { to { stroke-dashoffset: -20; } }
 
 /* terminals carry the same hue */
 .tr-card .term .inport { background: var(--h); }
@@ -265,7 +263,6 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 .tr-card .hop.explicit-lead { color: var(--tr-d-lead); }
 @media (prefers-reduced-motion: reduce) {
   .tr-card .flash, .tr-card .shake { animation: none; }
-  .tr-card .wire.lit.dash, .tr-card .wire.lit.exc,
   .tr-card.dragging .dz-ok, .tr-card .rubber-path { animation-play-state: paused !important; }
   .tr-card .tr-tip, .tr-card .node .pin { transition: none; }
 }
