@@ -29,14 +29,14 @@ Match open topics by subject via `{{.McpNamespace}}/whiteboard.query`; if none f
 Content reopens closed topics; `wb:close` withdraws open items—answers, closing `wb:log` first.
 
 ```xml
-<!-- ? = optional (omit only ? itself in XML); one target for relate/unrelate, id/ids; wb:floor raises counter to id only if higher -->
+<!-- ? = optional (omit only ? itself in XML), one target for relate/unrelate, id/ids, no role on ticket, wb:floor raises counter to id only if higher -->
 <wb:topic name="topic-stem" label?="Title">
   <wb:panel name?="state" id?="pN" recap?="one-line" src?="path">
-    Markdown, <wb:raw>raw HTML / <ws:view></wb:raw>:
+    Markdown, or <wb:raw>raw HTML / <ws:view></wb:raw>, or:
     <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
   </wb:panel>
-  <wb:log>one-line Markdown milestone</wb:log>
-  <wb:reply about?="short context" panel?="panel-name|pN">1–2 short sentences (Markdown, raw <ws:wref .../>)</wb:reply>
+  <wb:log>one-line inline Markdown log</wb:log>
+  <wb:reply about?="short context" panel?="panel-name|pN">1–2 short sentences, compact Markdown and raw <ws:wref .../></wb:reply>
   <wb:add id?="12" class="policy|technical|announced|check">
     <wb:title>inline Markdown</wb:title>
     <wb:option?>choice (policy only; auto a, b, c)</wb:option>
@@ -51,7 +51,7 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
   <wb:close/>
 </wb:topic>
 <wb:answer id?="14" ids?="14 15" value="ok|no|a, note" assumed?="true">verbatim user line</wb:answer>
-<wb:patch id="16" status?="open|withdrawn|superseded" class?="..." clear?="options links"><!-- optional fields --></wb:patch>
+<wb:patch id="16" status?="open|withdrawn|superseded" class?="..." clear?="options links"><!-- optional wb:add child fields --></wb:patch>
 <wb:floor id="99"/>
 ```
 
@@ -73,14 +73,14 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 - `wb:panel`: long-form/multi-paragraph explanation, comparison, durable doc, state, mockup, or `<ws:view>`; new ones need `recap`.
 
 - Items: classes `policy`/`technical`/`announced`/`check`; **only `policy`** takes options `a`/`b`/`c`, `wb:recommend` (`a: <why>`); omit `id` to mint or ticket ID.
-- Policy `value`: letter (optionally `, <text>`), `""` for note-only (records `commented`; patch `status="open"` or follow-up ask re-asks), or `ok`/`no`/text.
-- Patches: status `open`/`withdrawn`/`superseded`; `clear` space-separated `options`/`links` (no `<wb:option>`/`<wb:link>`).
+- Policy `value`: letter (optionally `, <text>`), or `""` for note-only comments (records `commented`). Answer the policy note then patch `status="open"` or add a follow-up ask to re-ask. Other classes use `ok`, `no` or text.
+- Patches: status `open`/`withdrawn`/`superseded`. `clear` takes space-separated `options`/`links` and each prohibits only its same named field (`options` with `<wb:option>`, `links` with `<wb:link>`).
 - Patch edits: title/class/options or reopen re-asks; policy conversion: `status="open"`, `class="policy"`, options together.
-- Panels (parser): reuse `name`/`id="pN"`; `wb:change` patches latest (`wb:old` matches once; empty `wb:new` deletes).
+- Panels (parser): reuse `name` or `id="pN"` versions the panel. `wb:change` patches the latest version (`wb:old` matches once, empty `wb:new` deletes).
 - Panel `src`: snapshots once—re-post edits; never mix with body/`wb:change`; full HTML via `src` only.
 - Panel Markdown: payloads/`wb:option`/`wb:why`/`wb:recommend`: block Markdown (local `![alt](path)`; no external loads); titles inline Markdown; HTML blocks stay HTML across blank lines until closed.
 - Backtick-wrap angle-bracket text (`` `Vec<T>` ``) or it vanishes as unknown HTML tag.
-- Views: use `<ws:view>` by default for structured explanations (`# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: "ws-view")`), inside `<wb:raw>` at column 0.
+- Views: use `<ws:view>` by default for structured explanations (`# Interactive views`, or read `{{.McpNamespace}}/convention.read(name: "ws-view")` if absent), inside `<wb:raw>` with `<ws:view>` at column 0.
 - Cite: `<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, `<ws:wref p="3">the rollout plan</ws:wref>` (one target or `topic`+`panel`).
 - Invalid targets: muted text without navigation; code spans, fenced code, escaped examples, `code`/`pre` literal.
 - Active citations raw/unescaped; XML-escaped `&lt;ws:wref .../&gt;` literal, never navigating.
@@ -97,7 +97,7 @@ Run {{.McpNamespace}}/whiteboard.query before asks (`depth: "items"`, `topic` or
 - `{{.McpNamespace}}/whiteboard.query`: verbatim `panel` `"pN"` latest / `"eN"` exact; `entry: "eN"` one log/reply; `full:` URL or not-served note.
 - Streams: `entries` (`log|panel|all`), `kind` (`agent|system`), `since` (RFC 3339 or `eN`), `last`.
 - Items: `id`/`ids`/`status` (`open|answered|assumed|commented|withdrawn|superseded`), `depth`/`fields` (`options|recommendation|rationale|answer|answered_at|answer_quote|links`); never mix item/stream.
-- Items default open; `items:`/`omitted:` report settled counts; settled reads: `status`/`ids`; standalone text searches unfiltered.
+- Topic items default open. `items:`/`omitted:` report settled counts. Settled reads use `status`/`ids`. Standalone text searches stay unfiltered.
 <!-- lead-only -->
 Do not nag `[open] [held]` deferrals unless new blocking facts arise.
 <!-- /lead-only -->
