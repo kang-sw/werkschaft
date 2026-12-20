@@ -21,19 +21,10 @@ var ErrHarnessTierEdit = errors.New("invalid harness tier edit")
 var harnessTierSizes = []string{"small", "medium", "large", "xlarge"}
 
 // preparedHarnessTierEdit is a validated HarnessTierEdit with the legacy
-// leaf-writer normalizations already applied. Field presence survives in
-// the has* flags: an absent Werk provider preserves the slot's provider,
-// while a present-but-empty one stores the empty/default representation.
+// leaf-writer normalizations already applied (see leafEdit).
 type preparedHarnessTierEdit struct {
-	reset       bool
-	backend     string // resolveSlotBackend result, canonicalized; "" for none
-	hasBackend  bool   // a non-empty backend value was supplied
-	model       string
-	hasModel    bool // a non-empty model value was supplied
-	effort      string
-	hasEffort   bool // an effort field was supplied ("" / "none" clear it)
-	provider    string
-	hasProvider bool // a provider field was supplied, even when empty
+	reset bool
+	leafEdit
 }
 
 func harnessTierStringValue(p *string) string {
@@ -109,12 +100,12 @@ func prepareHarnessTierEdit(key, tier string, edit HarnessTierEdit) (preparedHar
 		// canonical harness identity instead of its casing.
 		resolvedBackend = normalizedHarness(resolvedBackend)
 	}
-	p := preparedHarnessTierEdit{
+	p := preparedHarnessTierEdit{leafEdit: leafEdit{
 		backend:    resolvedBackend,
 		hasBackend: backendInput != "",
 		model:      model,
 		hasModel:   model != "",
-	}
+	}}
 	if edit.Effort != nil {
 		effort, _, err := normalizeOptionalEffort(*edit.Effort)
 		if err != nil {
@@ -129,20 +120,21 @@ func prepareHarnessTierEdit(key, tier string, edit HarnessTierEdit) (preparedHar
 			return preparedHarnessTierEdit{}, fmt.Errorf("%w: tier %s: %v", ErrHarnessTierEdit, tier, err)
 		}
 		p.provider = provider
-		p.hasProvider = true
+		p.applyProvider = true
 	}
 	return p, nil
 }
 
 // WriteHarnessTiers atomically applies exactly four slot edits (set or
 // reset for each of small, medium, large, xlarge) to one built-in harness
-// bucket in the global or project layer. Every edit is validated before
-// the file lock is taken, and the complete mutation is derived from the
-// locked pre-mutation snapshot and committed in one temp+rename write, so
-// a failure publishes no partial update and unrelated config members are
-// retained. On success it reports, per slot, the leaf stored in the
-// selected layer (nil after a reset) and the leaf resolved from that layer
-// plus its inherited defaults, both from the same transaction.
+// bucket in the global or project layer. Scope, harness identity, and the
+// target path are resolved before the lock; every edit is then validated
+// and the complete mutation derived inside the single file-lock callback
+// from the locked pre-mutation snapshot, committed in one temp+rename
+// write, so a failure publishes no partial update and unrelated config
+// members are retained. On success it reports, per slot, the leaf stored
+// in the selected layer (nil after a reset) and the leaf resolved from
+// that layer plus its inherited defaults, both from the same transaction.
 func WriteHarnessTiers(opts Options, scope Scope, harness string, slots map[string]HarnessTierEdit) (map[string]HarnessTierSlot, error) {
 	var global bool
 	switch scope {
@@ -156,16 +148,16 @@ func WriteHarnessTiers(opts Options, scope Scope, harness string, slots map[stri
 	if !ok {
 		return nil, fmt.Errorf("%w: harness %q is not a built-in harness (claude, codex, agy, werk, pi-rpc)", ErrHarnessTierEdit, harness)
 	}
-	prepared, err := prepareHarnessTierEdits(key, slots)
-	if err != nil {
-		return nil, err
-	}
 	path, err := agentsConfigPath(opts, global)
 	if err != nil {
 		return nil, err
 	}
 	var result map[string]HarnessTierSlot
 	_, err = updateConfigFile(path, func(stored *Config) error {
+		prepared, err := prepareHarnessTierEdits(key, slots)
+		if err != nil {
+			return err
+		}
 		applied, err := applyHarnessTierEdits(opts, global, stored, key, prepared)
 		if err != nil {
 			return err
@@ -184,15 +176,17 @@ func WriteHarnessTiers(opts Options, scope Scope, harness string, slots map[stri
 // leaves the in-memory config (and therefore the file) untouched.
 func applyHarnessTierEdits(opts Options, global bool, stored *Config, key string, prepared map[string]preparedHarnessTierEdit) (map[string]HarnessTierSlot, error) {
 	normalizeLegacyTierKeys(stored.Agents.Tiers, stored.Agents.ModelAliases)
-	pre := cloneConfig(*stored)
-	selectedEffective := effectiveAgentConfig(pre)
+	// effectiveAgentConfig clones its layers, so derivation reads the locked
+	// snapshot without mutating stored; mappings below are all derived before
+	// any slot of stored is mutated.
+	selectedEffective := effectiveAgentConfig(*stored)
 
 	// A project write resolves against the global layer beneath it; read
 	// that layer fresh here, under the selected layer's lock, so the
 	// reported resolution and any preserved provider come from the same
 	// snapshot the mutation is derived from.
 	var inheritedCfg Config
-	var inheritedEffective Config
+	var inheritedEffective *Config
 	if !global {
 		globalPath, err := GlobalPath(opts)
 		if err != nil {
@@ -202,7 +196,8 @@ func applyHarnessTierEdits(opts Options, global bool, stored *Config, key string
 		if err != nil {
 			return nil, fmt.Errorf("read inherited global ws config %s: %w", globalPath, err)
 		}
-		inheritedEffective = effectiveAgentConfig(inheritedCfg)
+		effective := effectiveAgentConfig(inheritedCfg)
+		inheritedEffective = &effective
 	}
 
 	mappings := make(map[string]AgentTier, len(harnessTierSizes))
@@ -212,15 +207,14 @@ func applyHarnessTierEdits(opts Options, global bool, stored *Config, key string
 			continue
 		}
 		existing, fromFallback := seededLeafForTier(selectedEffective, tier, key)
-		provider := p.provider
-		applyProvider := p.hasProvider
-		if key == "werk" && !p.hasProvider {
+		edit := p.leafEdit
+		if key == "werk" && !edit.applyProvider {
 			// An absent Werk provider preserves this slot's provider
 			// (never another slot's), even across a model change.
-			provider = preservedWerkProvider(pre, tier, existing, fromFallback, inheritedEffective, !global)
-			applyProvider = true
+			edit.provider = preservedWerkProvider(stored, tier, existing, fromFallback, inheritedEffective)
+			edit.applyProvider = true
 		}
-		mappings[tier] = leafMappingFromExisting(existing, key, p.backend, p.model, p.hasBackend, p.hasModel, p.hasEffort, p.effort, provider, applyProvider)
+		mappings[tier] = edit.mapping(existing, key)
 	}
 
 	for _, tier := range harnessTierSizes {
@@ -244,16 +238,27 @@ func applyHarnessTierEdits(opts Options, global bool, stored *Config, key string
 		stored.Agents.ModelAliases[tier][key] = mappings[tier]
 	}
 
-	post := cloneConfig(*stored)
+	// Resolved leaves come from InspectTier over the post-mutation layers
+	// (the canonical bucket-fallback resolution, including Werk's default
+	// provider and pi-rpc's backend heal); effectiveAgentConfig clones its
+	// layers, so no post-mutation clone is needed here.
+	files := map[Scope]Config{ScopeGlobal: inheritedCfg}
 	var effectivePost Config
 	if global {
-		effectivePost = effectiveAgentConfig(post)
+		files[ScopeGlobal] = *stored
+		effectivePost = effectiveAgentConfig(*stored)
 	} else {
-		effectivePost = effectiveAgentConfig(inheritedCfg, post)
+		files[ScopeProject] = *stored
+		effectivePost = effectiveAgentConfig(inheritedCfg, *stored)
 	}
 	result := make(map[string]HarnessTierSlot, len(harnessTierSizes))
 	for _, tier := range harnessTierSizes {
-		slot := HarnessTierSlot{Resolved: resolvedHarnessTierLeaf(effectivePost, tier, key)}
+		resolved := InspectTier(files, tier, key, effectivePost).Value
+		resolved.Provider = strings.TrimSpace(resolved.Provider)
+		resolved.Backend = strings.TrimSpace(resolved.Backend)
+		resolved.Model = strings.TrimSpace(resolved.Model)
+		resolved.Effort = strings.TrimSpace(resolved.Effort)
+		slot := HarnessTierSlot{Resolved: resolved}
 		if !prepared[tier].reset {
 			mapping := mappings[tier]
 			slot.Stored = &mapping
@@ -264,11 +269,12 @@ func applyHarnessTierEdits(opts Options, global bool, stored *Config, key string
 }
 
 // preservedWerkProvider is the provider an absent-provider Werk set keeps:
-// this slot's provider in the selected layer when that layer has a value,
-// else the legacy tiers seed's, else the inherited layer's effective
-// provider, else "" (the empty/default representation).
-func preservedWerkProvider(pre Config, tier string, seed AgentTier, seedFromFallback bool, inheritedEffective Config, hasInherited bool) string {
-	if leaf, ok := pre.Agents.ModelAliases[tier]["werk"]; ok {
+// this slot's provider in the selected layer (stored, read before mutation)
+// when that layer has a value, else the legacy tiers seed's, else the
+// inherited layer's effective provider (nil for a global write), else ""
+// (the empty/default representation).
+func preservedWerkProvider(stored *Config, tier string, seed AgentTier, seedFromFallback bool, inheritedEffective *Config) string {
+	if leaf, ok := stored.Agents.ModelAliases[tier]["werk"]; ok {
 		if provider := strings.ToLower(strings.TrimSpace(leaf.Provider)); provider != "" {
 			return provider
 		}
@@ -278,31 +284,10 @@ func preservedWerkProvider(pre Config, tier string, seed AgentTier, seedFromFall
 			return provider
 		}
 	}
-	if hasInherited {
+	if inheritedEffective != nil {
 		if leaf, ok := inheritedEffective.Agents.ModelAliases[tier]["werk"]; ok {
 			return strings.ToLower(strings.TrimSpace(leaf.Provider))
 		}
 	}
 	return ""
-}
-
-// resolvedHarnessTierLeaf reads one slot's resolved leaf from a
-// post-mutation effective config. Werk and pi-rpc have no builtin bucket,
-// so an absent bucket resolves to the zero tier rather than another
-// harness's default; the other built-ins always have their builtin bucket
-// beneath any stored leaf.
-func resolvedHarnessTierLeaf(effective Config, tier, key string) AgentTier {
-	mapping, ok := effective.Agents.ModelAliases[tier][key]
-	if !ok {
-		return AgentTier{}
-	}
-	mapping = normalizeOwnSlot(key, mapping)
-	mapping.Provider = strings.TrimSpace(mapping.Provider)
-	mapping.Backend = strings.TrimSpace(mapping.Backend)
-	mapping.Model = strings.TrimSpace(mapping.Model)
-	mapping.Effort = strings.TrimSpace(mapping.Effort)
-	if key == "pi-rpc" && mapping.Backend == "" && mapping.Model != "" {
-		mapping.Backend = "pi-rpc"
-	}
-	return mapping
 }

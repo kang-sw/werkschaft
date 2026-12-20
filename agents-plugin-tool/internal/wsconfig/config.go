@@ -395,36 +395,51 @@ func seededLeafForTier(effective Config, tier, key string) (AgentTier, bool) {
 	return existing, false
 }
 
-// leafMappingFromExisting applies the shared agents.tier leaf-writer field
-// rules: a mapping is seeded from existing only when neither backend nor
-// model input is present, present backend/model replace the seed, a
-// mismatched seeded backend heals to the slot's own harness, effort is
-// cleared unless an effort value was supplied, and the provider is stored
-// only when applyProvider says the caller supplied (or must preserve) one.
-// backend is the already-resolved slot backend (see resolveSlotBackend).
-func leafMappingFromExisting(existing AgentTier, key, backend, model string, hasBackendInput, hasModelInput, hasEffort bool, effort, provider string, applyProvider bool) AgentTier {
+// leafEdit is a normalized agents.tier leaf input shared by the single-leaf
+// writer and the atomic harness-tier writer. backend is the already-resolved
+// slot backend (see resolveSlotBackend). Field presence survives in the has*
+// flags and applyProvider: an absent provider preserves the slot's provider,
+// while present-but-empty stores the empty/default representation.
+type leafEdit struct {
+	backend       string
+	hasBackend    bool // a non-empty backend input was supplied
+	model         string
+	hasModel      bool // a non-empty model input was supplied
+	effort        string
+	hasEffort     bool // an effort field was supplied ("" / "none" clear it)
+	provider      string
+	applyProvider bool
+}
+
+// mapping applies the shared agents.tier leaf-writer field rules for key:
+// the mapping is seeded from existing only when neither backend nor model
+// input is present, present backend/model replace the seed, a mismatched
+// seeded backend heals to the slot's own harness, effort is cleared unless
+// an effort value was supplied, and the provider is stored only when
+// applyProvider says the caller supplied (or must preserve) one.
+func (e leafEdit) mapping(existing AgentTier, key string) AgentTier {
 	mapping := AgentTier{}
-	if !hasBackendInput && !hasModelInput {
+	if !e.hasBackend && !e.hasModel {
 		mapping = existing
 	}
-	if backend != "" {
-		mapping.Backend = backend
+	if e.backend != "" {
+		mapping.Backend = e.backend
 	}
-	if model != "" {
-		mapping.Model = model
+	if e.model != "" {
+		mapping.Model = e.model
 	}
 	if mapping.Backend != "" && !slotBackendMatches(key, mapping.Backend) {
 		// An effort-only edit copied a legacy seed that names another
 		// harness; the slot runs on its own harness, so store that.
 		mapping.Backend, _ = resolveSlotBackend(key, "", mapping.Model)
 	}
-	if hasEffort {
-		mapping.Effort = effort
+	if e.hasEffort {
+		mapping.Effort = e.effort
 	} else {
 		mapping.Effort = ""
 	}
-	if applyProvider {
-		mapping.Provider = provider
+	if e.applyProvider {
+		mapping.Provider = e.provider
 	}
 	return mapping
 }
@@ -471,7 +486,12 @@ func setAgentsTierForHarness(opts Options, global bool, tier, backend, model, ha
 			stored.Agents.ModelAliases[tier] = map[string]AgentTier{}
 		}
 		existing, _ := seededLeafForTier(effective, tier, key)
-		mapping := leafMappingFromExisting(existing, key, backend, model, hasBackendInput, hasModelInput, hasEffort, effort, provider, provider != "")
+		mapping := leafEdit{
+			backend: backend, hasBackend: hasBackendInput,
+			model: model, hasModel: hasModelInput,
+			effort: effort, hasEffort: hasEffort,
+			provider: provider, applyProvider: provider != "",
+		}.mapping(existing, key)
 		stored.Agents.ModelAliases[tier][key] = mapping
 		return nil
 	})

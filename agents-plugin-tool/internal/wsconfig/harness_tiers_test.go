@@ -110,6 +110,20 @@ func TestWriteHarnessTiersMixedSetResetProject(t *testing.T) {
 		htWantTier("claude", "proj-xl-new", "", ""),
 		AgentTier{Backend: "claude", Model: "proj-xl-new"})
 
+	// Resolved leaves agree with the canonical InspectTier resolution over
+	// the post-mutation layers, including the reset medium slot revealing
+	// the inherited global leaf.
+	files, err := FileLayers(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range harnessTierSizes {
+		want := InspectTier(files, tier, "claude").Value
+		if got[tier].Resolved != want {
+			t.Errorf("tier %s resolved = %+v, InspectTier = %+v", tier, got[tier].Resolved, want)
+		}
+	}
+
 	stored, err := loadConfigFile(projectPath, "project")
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +361,55 @@ func TestHarnessTiersBuiltinIdentityNormalization(t *testing.T) {
 			t.Errorf("NormalizeBuiltinHarness(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
+}
+
+func TestWriteHarnessTiersMalformedInheritedGlobalAbortsProjectUpdate(t *testing.T) {
+	opts := htOpts(t)
+	projectSeed := `{"schema_version":1,"agents":{"model_aliases":{"small":{"claude":{"backend":"claude","model":"proj-small-old","effort":"high"}}}}}`
+	projectPath := htWriteRaw(t, opts, false, projectSeed)
+	globalSeed := `{"schema_version":1,"agents":`
+	globalPath := htWriteRaw(t, opts, true, globalSeed)
+
+	slots := htAllSlots(
+		HarnessTierEdit{Action: "set", Model: htPtr("proj-small-new")},
+		htReset(), htReset(), htReset(),
+	)
+	got, err := WriteHarnessTiers(opts, ScopeProject, "claude", slots)
+	if err == nil {
+		t.Fatal("WriteHarnessTiers with malformed inherited global succeeded, want load failure")
+	}
+	if errors.Is(err, ErrHarnessTierEdit) {
+		t.Fatalf("err = %v, want inherited load failure, not ErrHarnessTierEdit", err)
+	}
+	if got != nil {
+		t.Fatalf("result = %v, want nil on failure", got)
+	}
+	for name, tc := range map[string]struct {
+		path string
+		seed string
+	}{
+		"project": {projectPath, projectSeed},
+		"global":  {globalPath, globalSeed},
+	} {
+		raw, rerr := os.ReadFile(tc.path)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if string(raw) != tc.seed {
+			t.Errorf("%s file changed on aborted transaction:\nbefore: %s\nafter: %s", name, tc.seed, raw)
+		}
+	}
+
+	// Positive control: with a readable inherited global the same edits
+	// commit, proving the abort came from the inherited load alone.
+	htWriteRaw(t, opts, true, `{"schema_version":1}`)
+	got, err = WriteHarnessTiers(opts, ScopeProject, "claude", slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHarnessTierSlot(t, got, "small",
+		htWantTier("claude", "proj-small-new", "", ""),
+		AgentTier{Backend: "claude", Model: "proj-small-new"})
 }
 
 func TestWriteHarnessTiersValidationRollback(t *testing.T) {
