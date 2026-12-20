@@ -42,6 +42,30 @@ test("despawn needs only id; unknown keys strip; intent and step cap is four", (
   }
   for (const raw of [{ spawn: Array(5).fill(base) }, { steps: [{ ms: 1, spawn: Array(5).fill(base) }] }]) assert.equal(validateIntent(raw, catalog).ok, false);
 });
+test("omitted scale defaults to 0.75 only for Group 1 particles; stickers, Group 2, explicit and clamped scales stay authoritative", () => {
+  for (const assetId of SPAWN_PRESET_IDS.slice(0, 4)) {
+    assert.equal(read({ assetId })?.scale, .75, assetId);
+    assert.equal(read({ assetId, kind: "particle" })?.scale, .75, assetId);
+  }
+  for (const assetId of SPAWN_PRESET_IDS.slice(4)) assert.equal(read({ assetId })?.scale, 1, assetId);
+  assert.equal(read({ kind: "sticker", assetId: "custom", anchor: "head" })?.scale, 1);
+  const collisionCatalog = { ...catalog, stickers: ["mail_sent", "agent_done"] };
+  for (const assetId of ["mail_sent", "agent_done"]) {
+    assert.equal(validateSpawn({ ...base, kind: "sticker", assetId, anchor: "head" }, collisionCatalog, () => {})?.scale, 1, assetId);
+    assert.equal(validateSpawn({ ...base, kind: "sticker", assetId }, collisionCatalog, () => {})?.scale, 1, assetId);
+  }
+  assert.equal(read({ assetId: "mail_sent", scale: 2 })?.scale, 2);
+  assert.equal(read({ assetId: "mail_sent", scale: .5 })?.scale, .5);
+  assert.equal(read({ assetId: "mail_sent", scale: 8 })?.scale, 4);
+  assert.equal(read({ assetId: "mail_sent", scale: -1 })?.scale, .25);
+  assert.equal(read({ assetId: "hearts", scale: 2 })?.scale, 2);
+  const mixed = validateMixerState({ spawns: [{ id: "cue", assetId: "mail_new", ttlMs: 1200, seq: 3 }] }, catalog);
+  assert.ok(mixed.ok && mixed.state && !("fallback" in mixed.state), JSON.stringify(mixed));
+  assert.equal(mixed.state.spawns?.[0]?.scale, .75);
+  assert.equal(mixed.state.spawns?.[0]?.seq, 3);
+  const intent = validateIntent({ spawn: { id: "cue", assetId: "agent_spawn", ttlMs: 1200 } }, catalog);
+  assert.ok(intent.ok && intent.intent?.spawn?.[0]?.scale === .75, JSON.stringify(intent));
+});
 test("validated mixer spawn reaches callback intact once per sequence", () => {
   const result = validateMixerState({ spawns: [{ ...base, seq: 2 }] }, catalog);
   assert.ok(result.ok && result.state && !("fallback" in result.state));
