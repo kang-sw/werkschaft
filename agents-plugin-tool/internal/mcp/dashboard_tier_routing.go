@@ -75,6 +75,9 @@ type dashboardTierView struct {
 // default overlaid with Overrides); Defaults are the packaged pointers;
 // Overrides are the user's own selectors (nil: none stored for the node).
 type dashboardTierNode struct {
+	SingleSlot          bool                  `json:"single_slot"`
+	NominalTier         string                `json:"nominal_tier,omitempty"`
+	SingleRoute         *dashboardTierRoute   `json:"single_route,omitempty"`
 	Description         string                `json:"description,omitempty"`
 	ShadowsGlobalBundle bool                  `json:"shadows_global_bundle,omitempty"`
 	Name                string                `json:"name"`
@@ -344,6 +347,10 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	for i, info := range nodes {
 		index[info.Name] = i
 		node := dashboardTierNode{Description: descriptions[info.Name], Name: info.Name, Kind: info.Kind, Size: info.Size, Pointers: info.Pointers, Defaults: defaults[info.Name], Overrides: routing.Nodes[info.Name], Edges: []dashboardTierEdge{}, Inbound: []string{}, Routes: []dashboardTierRoute{}}
+		if info.Kind == wsconfig.TierNodeRole {
+			node.NominalTier = wsconfig.SingleSlotNominalTier(info.Name)
+			node.SingleSlot = node.NominalTier != ""
+		}
 		// Only a stored project node drops a same-named global bundle
 		// (wsconfig.NewProjectTierGraph); a built-in group beside a legacy
 		// global bundle of its name shadows nothing.
@@ -380,7 +387,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 				edge.Kind = "bundle"
 			}
 			edge.Dangling = scope == wsconfig.ScopeProject && !view.Inherits && globalErr == nil &&
-				(edge.Kind == "node" || edge.Kind == "bundle") && !knownNodes[edge.To] && !bundle
+				(edge.Kind == "node" || edge.Kind == "bundle") && (!knownNodes[edge.To] || dashboardTierMissingStoredTarget(edge.To, routing)) && !bundle
 			if edge.Kind == "node" {
 				inbound[edge.To] = append(inbound[edge.To], info.Name+" "+selector)
 			} else if edge.Kind == "bundle" {
@@ -397,6 +404,21 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 			view.Nodes[i].Inbound = refs
 		}
 		view.Nodes[i].Depth = tierNodeDepth(view.Nodes, index, i, map[int]bool{}, depths)
+		if node := &view.Nodes[i]; node.SingleSlot {
+			size := node.NominalTier
+			if _, suffix, ok := strings.Cut(size, "."); ok {
+				size = suffix
+			}
+			var res wsconfig.TierResolution
+			var err error
+			if node.Name == wsconfig.DecisionTierRole {
+				res, err = graph.ResolveDecision(harness, leadHarness)
+			} else {
+				res, err = graph.ResolveNode(node.Name, size, harness, leadHarness)
+			}
+			route := dashboardTierRouteOf(res, err, resolver, node.Name+":"+size, size, check, unknown)
+			node.SingleRoute = &route
+		}
 		for _, size := range wsconfig.TierSizes {
 			// A node card resolves the node itself: the token name:size would
 			// select a legacy bundle that shares a group's name.
@@ -468,7 +490,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 			if row.Effective != "" && globalErr == nil {
 				kind, name, _ := tierTargetShape(row.Effective)
 				_, bundle := bundles[name]
-				row.Dangling = (kind == "node" || kind == "bundle") && !bundle && !knownNodes[name]
+				row.Dangling = (kind == "node" || kind == "bundle") && !bundle && (!knownNodes[name] || dashboardTierMissingStoredTarget(name, routing))
 			}
 			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown, leadHarness)
 			view.Bare = append(view.Bare, row)
@@ -565,4 +587,9 @@ func dashboardTierRouteOf(res wsconfig.TierResolution, err error, resolver *wsag
 		route.Provider, route.Model, route.Effort = binding.Provider, binding.Model, binding.Effort
 	}
 	return route
+}
+
+// These packaged roles require a stored name for references from older readers.
+func dashboardTierMissingStoredTarget(name string, routing wsconfig.TierRouting) bool {
+	return (name == wsconfig.DecisionTierRole || name == "whiteboard-executor") && !routing.ShadowsBundle(name)
 }
