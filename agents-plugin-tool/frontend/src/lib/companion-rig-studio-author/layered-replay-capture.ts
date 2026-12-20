@@ -25,6 +25,7 @@ import type { CompanionIntent, CompanionSpawn, MixerState, StateMachineEvent, St
 import { captureSequence } from "./sequence-capture.ts";
 import type { SequenceRequest, SequenceResult } from "./sequence-capture.ts";
 import type { QuadCaptureInputs, QuadCaptureOptions } from "./quad-capture.ts";
+import { REPLAY_UTC_MS } from "./sm-session.ts";
 import type { SimReplayEngine, SimSession } from "./sm-session.ts";
 import { beatsOf, clipNames } from "./sm-stage-player.ts";
 import type { Beat } from "./sm-stage-player.ts";
@@ -34,7 +35,7 @@ import type { StudioMixerDriver } from "./sm-stage-driver.ts";
 import { clampWeight, diffLayerSnapshots, LayeredEventCollector } from "./layered-replay-events.ts";
 import type { CompanionStudioLayeredEvent, LayerSnap } from "./layered-replay-events.ts";
 
-export const LAYERED_REPLAY_UTC_MS = Date.UTC(2026, 0, 15, 10, 0, 0);
+export const LAYERED_REPLAY_UTC_MS = REPLAY_UTC_MS;
 export const LAYERED_REPLAY_TICK_MS = 50;
 export const LAYERED_REPLAY_MAX_SEC = 30;
 
@@ -346,7 +347,7 @@ export async function captureLayeredReplay(
         if (a.event) { const ev = makeEvent(a.event.kind, a.event.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
       }
       for (const c of customDue) { const ev = makeEvent(c.kind, c.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
-      const stepResult = await awaitGuard(eng.stepUpdate!(dtMs, events, buildCtx(atMs), pendingSwap ? swapEpoch : undefined));
+      const stepResult = await awaitGuard(eng.stepUpdate!(dtMs, events, buildCtx(atMs), pendingSwap ? swapEpoch : undefined, { replay: true }));
       if (fenced) return;
       if (stepResult.swapLaptop) pendingSwap = false;
       const state = stepResult.state;
@@ -440,11 +441,46 @@ export async function captureLayeredReplay(
     replayCtxRaw = { ...source.baseCtx };
     delete replayCtxRaw["memory"];
     replayCtxRaw["catalog"] = source.catalog;
-    const creation = session.createReplayEngine();
-    creation.then(eng => { if (!engineHandedOff && eng) { try { eng.dispose(); } catch { /* late fence */ } } }, () => undefined);
-    engine = await awaitGuard(creation);
-    engineHandedOff = true;
-    if (!engine) throw new Error("layered replay: isolated replay engine unavailable");
+    // Engine handoff: the creation is handed off only when awaitGuard
+    // resolves it. A rejection (abort/deadline) aborts the stalled fresh
+    // load promptly via the signal and registers a one-time late dispose
+    // for a creation that settles anyway; a resolved engine is never
+    // disposed by that handler, and the unwind dispose stays the single
+    // owner once handed off.
+    const creationAbort = new AbortController();
+    let creationTimer: ReturnType<typeof setTimeout> | undefined;
+    const abortCreation = () => { try { creationAbort.abort(); } catch { /* already aborted */ } };
+    const cleanupCreationWatch = () => {
+      if (creationTimer !== undefined) clearTimeout(creationTimer);
+      try { guardSignal?.removeEventListener?.("abort", abortCreation); } catch { /* fake signals */ }
+    };
+    try { guardSignal?.addEventListener?.("abort", abortCreation, { once: true }); } catch { /* deadline timer still applies */ }
+    if (guardDeadline !== undefined) creationTimer = setTimeout(abortCreation, Math.max(0, guardDeadline - guardNow()));
+    let creation: Promise<SimReplayEngine | null>;
+    try {
+      creation = session.createReplayEngine({ source, signal: creationAbort.signal });
+    } catch (abortErr) {
+      abortCreation();
+      cleanupCreationWatch();
+      throw abortErr;
+    }
+    const disposeLateCreation = () => {
+      let disposed = false;
+      creation.then(eng => {
+        if (eng && !disposed) { disposed = true; try { eng.dispose(); } catch { /* late fence */ } }
+      }, () => undefined);
+    };
+    try {
+      engine = await awaitGuard(creation);
+    } catch (creationErr) {
+      abortCreation();
+      disposeLateCreation();
+      throw creationErr;
+    } finally {
+      cleanupCreationWatch();
+    }
+    engineHandedOff = engine !== null;
+    if (!engine) { disposeLateCreation(); throw new Error("layered replay: isolated replay engine unavailable"); }
     contract = engine.contract?.() ?? "legacy";
     if (contract === "update" && typeof engine.stepUpdate !== "function") {
       throw new Error("layered replay: update contract without stepUpdate");

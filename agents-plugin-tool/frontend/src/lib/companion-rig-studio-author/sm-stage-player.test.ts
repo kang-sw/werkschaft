@@ -98,6 +98,63 @@ test("stopping while a clip is still loading cancels once and halts once", async
   assert.deepEqual(log, ["start wave", "halt"]);
 });
 
+test("hold pauses the final beat's remaining time: no halt during hold, resume re-arms only the remainder", async () => {
+  const { log, timers, player, fire } = rig(["wave"]);
+  const done = player.play({ pose: "wave", durationMs: 400 });
+  await settle();
+  assert.deepEqual(log, ["start wave"]);
+  const release = player.hold!();
+  assert.equal(timers[0]!.live, false, "hold cancels the in-flight beat timer");
+  await settle();
+  assert.equal(player.active(), true, "playback is paused, not ended");
+  assert.deepEqual(log, ["start wave"], "the final beat must not expire into a halt during the hold");
+  release();
+  assert.equal(timers.length, 2, "resume re-arms the beat timer");
+  assert.ok(timers[1]!.ms > 0 && timers[1]!.ms <= 400, "only the remaining time is re-armed, got " + timers[1]!.ms);
+  await fire();
+  assert.deepEqual(await done, { played: 1, skipped: 0, cancelled: false });
+  assert.deepEqual(log, ["start wave", "halt"], "the halt lands only after resume and the remainder");
+});
+
+test("hold fences onStep for a beat whose playBeat settles during the hold", async () => {
+  const log: string[] = [];
+  const timers: { ms: number; fn: () => void; live: boolean }[] = [];
+  let loaded!: (ok: boolean) => void;
+  const deps: PlayerDeps = {
+    resolve: names => names[0] ?? null,
+    playBeat(_beat, key) { log.push("start " + key); return new Promise<boolean>(resolve => { loaded = resolve; }); },
+    halt() { log.push("halt"); },
+    onStep(beat) { log.push("step " + (beat.pose ?? "")); },
+    after(ms, fn) { const timer = { ms, fn, live: true }; timers.push(timer); return () => { timer.live = false; }; },
+  };
+  const player = createIntentPlayer(deps);
+  const done = player.play({ pose: "wave", durationMs: 400 });
+  await settle();
+  const release = player.hold!();
+  loaded(true);
+  await settle();
+  assert.deepEqual(log, ["start wave"], "onStep (and its spawn side effects) must not fire during the hold");
+  release();
+  await settle();
+  assert.deepEqual(log, ["start wave", "step wave"], "onStep fires on resume");
+  const timer = timers.find(entry => entry.live)!;
+  timer.live = false;
+  timer.fn();
+  assert.deepEqual(await done, { played: 1, skipped: 0, cancelled: false });
+  assert.deepEqual(log, ["start wave", "step wave", "halt"]);
+});
+
+test("stop during a held beat timer cancels the paused playback", async () => {
+  const { log, player } = rig(["wave"]);
+  const done = player.play({ pose: "wave", durationMs: 400 });
+  await settle();
+  const release = player.hold!();
+  player.stop();
+  assert.deepEqual(await done, { played: 1, skipped: 0, cancelled: true });
+  assert.deepEqual(log, ["start wave", "halt"], "stop still hands the preview back exactly once");
+  release();
+});
+
 test("more keeps the stage for the next playback; a later stop still hands it back", async () => {
   const { log, seqs, player, fire } = rig(["wave"]);
   const first = player.play({ pose: "wave", durationMs: 400 }, true);

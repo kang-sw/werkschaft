@@ -37,10 +37,12 @@ export type IntentPlayer = {
   /** Cancels playback and hands the preview back if it was touched; a no-op otherwise. */
   stop(): void;
   active(): boolean;
-  /** Holds playback progression without cancelling it (replay capture): the
-   * current beat timer may still fire, but no further beat starts until the
-   * returned idempotent resume runs. A gated play() resolves cancelled on
-   * stop(). Absent on test doubles that never hold. */
+  /** Holds playback progression without cancelling it (replay capture): an
+   * in-flight beat timer is cancelled and its remaining time is re-armed on
+   * resume, a beat whose playBeat settles during the hold has its onStep
+   * fenced until resume, and no further beat starts until the returned
+   * idempotent resume runs. A gated play() resolves cancelled on stop().
+   * Absent on test doubles that never hold. */
   hold?(): () => void;
 };
 
@@ -97,6 +99,38 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
   let touched = false;
   let cancelTimer: (() => void) | null = null;
   let wake: (() => void) | null = null;
+  /** The beat-duration wait in flight, when play() is between beats. */
+  let beatWait: { delayMs: number; startedAt: number; remainingMs: number | null; cancelTimer: (() => void) | null; resolve: () => void } | null = null;
+
+  function armBeatWait(wait: NonNullable<typeof beatWait>, delayMs: number): void {
+    wait.delayMs = delayMs;
+    wait.startedAt = performance.now();
+    wait.remainingMs = null;
+    wait.cancelTimer = deps.after(delayMs, () => {
+      if (beatWait === wait) beatWait = null;
+      wait.resolve();
+    });
+    wake = wait.resolve;
+    cancelTimer = wait.cancelTimer;
+  }
+
+  /** Cancels the in-flight beat timer, keeping its unelapsed remainder for resume. */
+  function pauseBeatWait(): void {
+    const wait = beatWait;
+    if (!wait || wait.remainingMs !== null || !wait.cancelTimer) return;
+    const elapsed = Math.max(0, performance.now() - wait.startedAt);
+    wait.remainingMs = Math.max(0, wait.delayMs - elapsed);
+    wait.cancelTimer();
+    wait.cancelTimer = null;
+    cancelTimer = null;
+  }
+
+  /** Re-arms a beat timer paused by hold() with only its remaining time. */
+  function resumeBeatWait(): void {
+    const wait = beatWait;
+    if (!wait || wait.remainingMs === null || holdCount > 0) return;
+    armBeatWait(wait, wait.remainingMs);
+  }
 
   function releaseHolds(): void {
     const waiters = holdWaiters;
@@ -115,6 +149,7 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
     generation++;
     cancelTimer?.();
     cancelTimer = null;
+    beatWait = null;
     wake?.();
     wake = null;
     releaseHolds();
@@ -133,12 +168,16 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
 
   function hold(): () => void {
     holdCount++;
+    if (holdCount === 1) pauseBeatWait();
     let released = false;
     return () => {
       if (released) return;
       released = true;
       holdCount = Math.max(0, holdCount - 1);
-      if (holdCount === 0) releaseHolds();
+      if (holdCount === 0) {
+        releaseHolds();
+        resumeBeatWait();
+      }
     };
   }
 
@@ -171,14 +210,29 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
           outcome.cancelled = true;
           return outcome;
         }
+        // A beat that settled while held must not fire onStep (or its spawn
+        // side effects) during the hold; resume re-checks the generation.
+        await holdGate(mine);
+        if (mine !== generation) {
+          outcome.cancelled = true;
+          return outcome;
+        }
         deps.onStep?.(beat, first ? intent.spawn : undefined);
         first = false;
         if (ok) outcome.played++;
         else outcome.skipped++;
         await new Promise<void>(resolve => {
-          wake = resolve;
-          cancelTimer = deps.after(beat.ms, () => resolve());
+          const wait = { delayMs: beat.ms, startedAt: 0, remainingMs: null as number | null, cancelTimer: null as (() => void) | null, resolve };
+          beatWait = wait;
+          if (holdCount > 0) {
+            wait.remainingMs = beat.ms;
+            wake = resolve;
+            cancelTimer = null;
+          } else {
+            armBeatWait(wait, beat.ms);
+          }
         });
+        beatWait = null;
         if (mine !== generation) {
           outcome.cancelled = true;
           return outcome;

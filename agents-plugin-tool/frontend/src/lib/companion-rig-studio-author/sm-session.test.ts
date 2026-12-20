@@ -6,7 +6,7 @@ import type { BuiltinScenarioTable, MixerState, MixerUpdate, StateMachineContrac
 import { SIM_PRESETS } from "./sm-presets.ts";
 import { SMOKE_SEQUENCE } from "./sm-smoke.ts";
 import type { ValidationPayload } from "./sm-smoke.ts";
-import { createSimSession, REFERENCE_URL, studioCatalog, VALIDATION_URL } from "./sm-session.ts";
+import { createSimSession, REFERENCE_URL, REPLAY_UTC_MS, studioCatalog, VALIDATION_URL } from "./sm-session.ts";
 import type { SimDeps, SimPack } from "./sm-session.ts";
 
 type Rec = { [key: string]: unknown };
@@ -493,4 +493,62 @@ test("update contract drives shared mixer, reversible fallback, pendingLaptopSwa
   h.session.stopPlayback();
   assert.equal(host.paused, true);
   assert.equal(h.session.view().playback.mode, "idle");
+});
+
+test("replaySource is null while loading, and createReplayEngine seeds the reset UTC context on a fresh host", async () => {
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]) });
+  const pending = h.session.pack(scripted());
+  assert.equal(h.session.replaySource(), null, "still loading: no snapshot");
+  await pending;
+  const source = h.session.replaySource();
+  assert.equal(source?.kind, "host");
+  assert.equal(source?.etag, "r0");
+  assert.deepEqual(source!.baseCtx["notifications"], { autoCues: true, disabled: [] });
+  assert.equal(source!.baseCtx["input"], undefined, "the reset context carries no live patches");
+  assert.equal(source!.baseCtx["brain"], undefined);
+  // Dirties live clock state; the replay load must still use the fixed UTC epoch.
+  const clockPreset = SIM_PRESETS.find(entry => entry.clockHour !== undefined)!;
+  await h.session.preset(clockPreset);
+  const eng = await h.session.createReplayEngine();
+  assert.ok(eng, "a fresh replay engine is created");
+  assert.equal(h.hosts.length, 2, "the replay engine runs on a fresh host, never the live one");
+  const fresh = h.hosts[1]!;
+  const ctx = fresh.loads[0]!.ctx as { ui: { clockMs: number; utcClock?: boolean }; pendingLaptopSwap: boolean };
+  assert.equal(ctx.ui.clockMs, REPLAY_UTC_MS, "initial load uses the fixed replay UTC clock, not the live clock override");
+  assert.equal(ctx.ui.utcClock, true);
+  assert.equal(ctx.pendingLaptopSwap, false, "no live swap state leaks into the replay seed");
+  eng.dispose();
+  assert.equal(fresh.disposed, true);
+});
+
+test("replaySource rejects a stale revision", async () => {
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]) });
+  await h.session.pack(scripted());
+  assert.ok(h.session.replaySource());
+  h.session.scriptError("boom", "rX");
+  assert.equal(h.session.replaySource(), null, "loaded r0 is stale against pack revision rX");
+});
+
+test("holdForReplay pauses the ticker, gates queued work, and restores the prior paused desire", async () => {
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]), contractFor: () => "update" });
+  await h.session.pack(scripted());
+  const host = h.hosts[0]!;
+  h.session.setActive(true);
+  assert.equal(host.paused, false, "live ticker running");
+  const resume = h.session.holdForReplay();
+  assert.equal(host.paused, true, "hold pauses the ticker");
+  let settled = false;
+  const queued = h.session.preset(SIM_PRESETS[0]!).then(() => { settled = true; });
+  await drain();
+  assert.equal(settled, false, "queued session work waits at the hold gate");
+  resume();
+  resume();
+  await queued;
+  assert.equal(settled, true, "queued work runs after resume");
+  assert.equal(host.paused, false, "resume restores the running ticker");
+  h.session.stopPlayback();
+  assert.equal(host.paused, true, "stop pauses the ticker");
+  const resumeStopped = h.session.holdForReplay();
+  resumeStopped();
+  assert.equal(host.paused, true, "a stopped host stays paused across a hold even while the panel is active");
 });

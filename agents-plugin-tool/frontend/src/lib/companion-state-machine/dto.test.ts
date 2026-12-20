@@ -119,6 +119,19 @@ test("timeOfDay buckets local hours", () => {
   }
 });
 
+test("buildContext emits ui.utcClock only for replay clocks and derives timeOfDay from UTC then", () => {
+  const clockMs = Date.UTC(2026, 0, 15, 10, 0, 0);
+  const replay = buildContext({ ui: { clockMs, utcClock: true } });
+  assert.equal(replay.ui.utcClock, true, "the replay context carries the flag for worker-local builtin guards");
+  assert.equal(replay.ui.timeOfDay, timeOfDay(new Date(clockMs).getUTCHours()));
+  const ordinary = buildContext({ ui: { clockMs } });
+  assert.equal(ordinary.ui.utcClock, undefined);
+  assert.ok(!Object.hasOwn(ordinary.ui, "utcClock"), "ordinary contexts keep their exact ui shape");
+  assert.equal(ordinary.ui.timeOfDay, timeOfDay(localHour(clockMs)));
+  const flaggedFalse = buildContext({ ui: { clockMs, utcClock: false } });
+  assert.ok(!Object.hasOwn(flaggedFalse.ui, "utcClock"), "only an explicit true marks a replay clock");
+});
+
 test("normalizeRelayTokens counts ask and approval tokens only", () => {
   assert.deepEqual(normalizeRelayTokens(["ask:r1:a", "ask:r1:b", "ask:r1:a", "perm:r2", "session.error:r1:k", "ask:", 5]),
     { openAsks: 2, pendingApprovals: 1 });
