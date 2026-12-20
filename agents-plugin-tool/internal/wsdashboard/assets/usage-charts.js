@@ -10,6 +10,40 @@
     var NON_QUOTA_DEFS = [
       { k: "pi-rpc", short: "Pi", name: "Pi", harness: "pi-rpc", group: "", noQuota: true }
     ];
+    function chartIdentity(def) { return (def && (def.chartId || def.k)) || ""; }
+    function seriesIdentity(s) { return (s && (s.chartId || chartIdentity(s.def))) || ""; }
+    function itemIdentity(item) { return (item && (item.id || item.k)) || ""; }
+    function chartNodeId(node) { return getAttr(node, "data-chart-id") || getAttr(node, "data-k"); }
+    function openRouterChartId(id) { return "or:" + id; }
+    function openRouterSlotDef(slot, multi) {
+      var label = openRouterLabel(slot, false) || t("openrouter");
+      return {
+        k: "or", short: "OR", name: "OpenRouter", harness: "openrouter", group: slot.entry.group || "",
+        openRouter: true, chartId: openRouterChartId(slot.id), slot: slot, slotId: slot.id,
+        slotLabel: multi ? label : "", label: label, compactLabel: multi ? openRouterLabel(slot, true) : "", multi: !!multi
+      };
+    }
+    function openRouterWeeklyWindow(entry, now) {
+      return active(entry, now).filter(function (v) {
+        return v && v.kind === "seven_day" && v.resetsAt > now &&
+          Number.isFinite(v.percent) && v.percent >= 0 && v.percent <= 100;
+      })[0] || null;
+    }
+    function openRouterChartDefs(now) {
+      var at = typeof now === "number" ? now : Date.now();
+      var slots = data && Array.isArray(data.openRouterSlots) ? data.openRouterSlots : [];
+      var picked = [], seenId = Object.create(null), seenGroup = Object.create(null);
+      slots.forEach(function (slot) {
+        if (!slot || typeof slot.id !== "string" || !slot.id || seenId[slot.id]) return;
+        var e = slot.entry;
+        if (!e || e.pending || e.harness !== "openrouter" || !e.group || e.group !== slot.id || seenGroup[e.group]) return;
+        if (!openRouterWeeklyWindow(e, at)) return;
+        seenId[slot.id] = true; seenGroup[e.group] = true;
+        picked.push(slot);
+      });
+      var multi = picked.length > 1;
+      return picked.map(function (slot) { return openRouterSlotDef(slot, multi); });
+    }
     function buildSeriesFromWindow(def, entry, w, history, now, extra) {
       var geom = trend(entry, w, history);
       var progressAxis = w.kind === "seven_day" && geom.knownReset ? sevenDayProgressAxis(geom.start, geom.reset) : null;
@@ -34,20 +68,45 @@
         at: at, pct: w.percent, old: old, noRecent: noRecent, disabled: !!w.disabled,
         elapsedNow: elapsedNow, delta: delta, now: now,
         points: geom.points, runs: runs,
-        slotId: extra && extra.slotId || "",
-        slotLabel: extra && extra.slotLabel || "",
+        slotId: extra && extra.slotId || def.slotId || "",
+        slotLabel: extra && extra.slotLabel || def.slotLabel || "",
+        chartId: extra && extra.chartId || chartIdentity(def),
         isPreview: !!(extra && extra.isPreview),
         progressAxis: progressAxis,
         offsetDays: progressAxis ? progressAxis.offsetDays : null
       };
     }
     function activeSeries(def, kind, now) {
+      if (def.openRouter) {
+        if (kind !== "seven_day") return null;
+        var slot = def.slot, oe = slot && slot.entry;
+        if (!oe || oe.pending || oe.harness !== "openrouter" || oe.group !== slot.id) return null;
+        var orw = openRouterWeeklyWindow(oe, now);
+        if (!orw) return null;
+        return buildSeriesFromWindow(def, oe, orw, slot.quotaHistory, now, {
+          slotId: slot.id, slotLabel: def.slotLabel, chartId: def.chartId
+        });
+      }
       var e = entryOf(def);
       if (!e || e.pending) return null;
       var wins = active(e, now);
       var w = wins.filter(function (v) { return v.kind === kind; })[0];
       if (!w) return null;
       return buildSeriesFromWindow(def, e, w, entryHistory(e, kind), now, null);
+    }
+    function chartSeriesName(s) {
+      var def = s.def;
+      if (def.openRouter) return def.multi ? def.name + " \u00b7 " + (def.slotLabel || def.label) : def.name;
+      return def.name;
+    }
+    function chartSeriesShort(s) {
+      var def = s.def;
+      if (def.openRouter) return def.multi ? def.short + "\u00b7" + (def.slotLabel || def.label) : def.short;
+      return def.short;
+    }
+    function chartPinRaw(def) {
+      if (!def.openRouter) return def.short;
+      return def.multi ? def.short + "\u00b7" + (def.slotLabel || def.label || def.name) : def.short;
     }
     function previewRecord(harness, slotId, group) {
       var map = data.slotPreviews && data.slotPreviews[harness];
@@ -78,6 +137,27 @@
       return out;
     }
     function pinWidth(text) { return Math.ceil(measureText(text, "800 9px ui-rounded, system-ui")) + 10; }
+    function fitPinText(text, maxW) {
+      var font = "800 9px ui-rounded, system-ui";
+      var limit = Math.max(12, maxW - 10);
+      if (measureText(text, font) <= limit) return text;
+      var chars = Array.from(String(text));
+      while (chars.length > 1 && measureText(chars.join("") + "\u2026", font) > limit) chars.pop();
+      return chars.join("") + "\u2026";
+    }
+    function pinGeometry(s, geom, W, x0) {
+      var right = geom.dot.x + 8, left = geom.dot.x - 8;
+      var rightAvail = W - 2 - right, leftAvail = left - (x0 + 2);
+      var sideAvail = Math.max(rightAvail, leftAvail);
+      var maxW = Math.max(34, Math.min(200, W - x0 - 14));
+      if (sideAvail >= 34) maxW = Math.min(maxW, sideAvail);
+      var text = fitPinText(chartPinRaw(s.def), maxW);
+      var w = Math.min(maxW, pinWidth(text));
+      var px = rightAvail >= w ? right : Math.max(x0 + 2, left - w);
+      if (px + w > W - 2) px = Math.max(x0 + 2, W - 2 - w);
+      if (px < x0 + 2) px = x0 + 2;
+      return { x: px, y: geom.dot.y, w: w, leftSide: px < geom.dot.x, text: text };
+    }
     function pinFillStyle(def) {
       return def.k === "codex" ? { bg: "var(--k-codex-bg)", fg: "var(--k-codex-fg)", stroke: "var(--k-codex-stroke)" }
         : { bg: "var(--k-" + def.k + ")", fg: "#ffffff", stroke: "none" };
@@ -85,13 +165,14 @@
     function pinGroup(def, x, ly, w, text, aria, extraAttrs) {
       var st = pinFillStyle(def);
       var attrs = Object.assign({
-        "class": "up-pin", "data-k": def.k, tabindex: "0", role: "button",
-        "aria-label": aria, transform: "translate(" + x.toFixed(1) + "," + (ly - 7.5).toFixed(1) + ")"
+        "class": "up-pin", "data-k": def.k, "data-chart-id": chartIdentity(def), tabindex: "0", role: "button",
+        "aria-label": aria, title: aria || text, transform: "translate(" + x.toFixed(1) + "," + (ly - 7.5).toFixed(1) + ")"
       }, extraAttrs || {});
       var g = svgNode("g", attrs);
       g.appendChild(svgNode("rect", { "class": "up-pb", width: w, height: 15, rx: 4, fill: st.bg, stroke: st.stroke, "stroke-width": st.stroke === "none" ? 0 : 1 }));
       var txt = svgNode("text", { x: (w / 2).toFixed(1), y: "10.6", "text-anchor": "middle", fill: st.fg }, text);
       g.appendChild(txt);
+      if (def.openRouter && def.multi) g.appendChild(svgNode("title", {}, aria || text));
       return g;
     }
     function layerSvg(W, H, cls, extraAttrs) {
@@ -124,7 +205,7 @@
         cx: geom.dot.x.toFixed(1), cy: geom.dot.y.toFixed(1), r: isPreview ? 3.8 : 4,
         fill: s.old && !isPreview ? "var(--wb-muted-fg)" : col
       });
-      dot.appendChild(svgNode("title", {}, s.def.short + " " + Math.round(s.pct) + "%" + (s.old ? " (" + t("stale") + ")" : "")));
+      dot.appendChild(svgNode("title", {}, chartSeriesShort(s) + " " + Math.round(s.pct) + "%" + (s.old ? " (" + t("stale") + ")" : "")));
       parent.appendChild(dot);
     }
     function appendFocusVisuals(focusSvg, s, geom, clipPoly, fillBase, pin, ganttFocus) {
@@ -152,7 +233,7 @@
           "class": "up-fxd", d: ganttFocus.idealD,
           stroke: col, "stroke-width": 1.3, "stroke-dasharray": "4 4", fill: "none"
         });
-        ideal.appendChild(svgNode("title", {}, s.def.short + " " + t("ideal")));
+        ideal.appendChild(svgNode("title", {}, chartSeriesShort(s) + " " + t("ideal")));
         focusSvg.appendChild(ideal);
       }
       if (ganttFocus && ganttFocus.trk) {
@@ -170,15 +251,21 @@
         }));
       }
     }
-    function buildGanttGroup(def, s, y, lh, x0, x1, W, X, nowX, now) {
-      var g = svgNode("g", { "class": "up-gl" + (s && swapHarness === def.harness ? " swapin" : ""), "data-k": def.k });
-      var st = pinFillStyle(def), pw = pinWidth(def.short);
+    function buildGanttGroup(def, s, y, lh, x0, x1, W, X, nowX, now, tagText, tagW) {
+      var fullName = def.openRouter && def.multi ? def.name + " · " + (def.slotLabel || def.label) : def.name;
+      var ariaName = fullName + (s ? " " + Math.round(s.pct) + "%" : "");
+      var g = svgNode("g", {
+        "class": "up-gl" + (s && swapHarness === def.harness ? " swapin" : ""),
+        "data-k": def.k, "data-chart-id": chartIdentity(def), tabindex: "0", role: "button",
+        "aria-label": ariaName, title: fullName
+      });
+      var st = pinFillStyle(def), pw = tagW || pinWidth(def.short), tag = tagText || def.short;
       var lab = svgNode("g", { transform: "translate(2," + y + ")" });
       lab.appendChild(svgNode("rect", { width: pw, height: lh, rx: 4, fill: st.bg, stroke: st.stroke, "stroke-width": st.stroke === "none" ? 0 : 1, opacity: s ? 1 : 0.35 }));
-      lab.appendChild(svgNode("text", { x: (pw / 2).toFixed(1), y: "9.6", "text-anchor": "middle", fill: st.fg, "class": "up-gl-tag" }, def.short));
+      lab.appendChild(svgNode("text", { x: (pw / 2).toFixed(1), y: "9.6", "text-anchor": "middle", fill: st.fg, "class": "up-gl-tag" }, tag));
       g.appendChild(lab);
       if (!s || !s.knownReset) {
-        var laneEnt = entryOf(def);
+        var laneEnt = def.openRouter ? (def.slot && def.slot.entry) : entryOf(def);
         var laneMsg = (laneEnt && laneEnt.status === "sign-in required") ? (t("signInRequired") + " — " + t("noLane")) : t("noLane");
         g.appendChild(svgNode("text", { "class": "up-lane-msg", x: x0 + 4, y: y + 10 }, laneMsg));
         return { g: g, trk: null };
@@ -196,22 +283,23 @@
       var txt = "\u21bb " + shortResetText(s.w, now), tw = measureText(txt, "700 9px system-ui");
       if (xe + 5 + tw <= W - 1) g.appendChild(svgNode("text", { "class": "up-lbl out", x: (xe + 5).toFixed(1), y: (y + 9.6).toFixed(1) }, txt));
       else g.appendChild(svgNode("text", { "class": "up-lbl", x: (xe - 6).toFixed(1), y: (y + 9.6).toFixed(1), "text-anchor": "end" }, txt));
-      g.appendChild(svgNode("title", {}, def.name + ": " + Math.round(s.pct) + "% · " + t("resets", new Date(s.reset).toLocaleString(locale()))));
+      g.appendChild(svgNode("title", {}, fullName + ": " + Math.round(s.pct) + "% · " + t("resets", new Date(s.reset).toLocaleString(locale()))));
       return { g: g, trk: { x: xs.toFixed(1), y: y, w: trkW.toFixed(1), h: lh, rx: lh / 2 } };
     }
     function appendPreviewLayers(stage, cache, item, W, H, map, x0, yMin, yMax, now, ganttGeom) {
       var ps = item.series;
       if (!ps) {
-        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: item.slotInfo.def.k, noCache: true, el: buildNoCacheCallout(item.slotInfo) });
+        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: item.slotInfo.def.k, id: chartIdentity(item.slotInfo.def), noCache: true, el: buildNoCacheCallout(item.slotInfo) });
         return;
       }
       var geom = computeSeriesRuns(ps, map);
+      var pid = seriesIdentity(ps);
       var pserSvg = layerSvg(W, H, "up-clayer up-clayer-preview up-pser", {
-        "data-k": ps.def.k, "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
+        "data-k": ps.def.k, "data-chart-id": pid, "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
       });
       appendCurveAndDot(pserSvg, ps, geom, true);
       stage.appendChild(pserSvg);
-      cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: pserSvg });
+      cache.previewLayers.push({ k: ps.def.k, id: pid, h: ps.def.harness, slot: ps.slotId, el: pserSvg });
 
       var pText = ps.def.short + "·" + ps.slotLabel + " · " + previewAgeText(ps.at, now);
       var pw = pinWidth(pText);
@@ -219,7 +307,7 @@
       if (px + pw > W - 2) px = Math.max(x0 + 2, geom.dot.x - pw - 8);
       var leftSide = px < geom.dot.x;
       var ppinSvg = layerSvg(W, H, "up-clayer up-clayer-preview up-ppin", {
-        "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
+        "data-chart-id": pid, "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
       });
       ppinSvg.appendChild(svgNode("line", {
         "class": "up-leader up-pleader", "stroke-dasharray": "3 2",
@@ -228,13 +316,13 @@
       }));
       ppinSvg.appendChild(pinGroup(ps.def, px, Math.max(yMin, Math.min(yMax, geom.dot.y)), pw, pText, pText, { tabindex: "-1" }));
       stage.appendChild(ppinSvg);
-      cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: ppinSvg });
+      cache.previewLayers.push({ k: ps.def.k, id: pid, h: ps.def.harness, slot: ps.slotId, el: ppinSvg });
 
-      if (ganttGeom && ps.knownReset && ganttGeom.laneYByK[ps.def.k] !== undefined) {
-        var py = ganttGeom.laneYByK[ps.def.k], lh = ganttGeom.lh;
+      if (ganttGeom && ps.knownReset && ganttGeom.laneYByK[pid] !== undefined) {
+        var py = ganttGeom.laneYByK[pid], lh = ganttGeom.lh;
         var pxs = Math.max(x0, Math.min(ganttGeom.x1, ganttGeom.X(ps.start))), pxe = Math.max(pxs + 4, Math.min(ganttGeom.x1, ganttGeom.X(ps.reset)));
         var pglSvg = layerSvg(W, H, "up-clayer up-clayer-preview up-pgl", {
-          "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
+          "data-chart-id": pid, "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId, "aria-hidden": "true"
         });
         pglSvg.appendChild(svgNode("rect", {
           x: pxs.toFixed(1), y: py, width: (pxe - pxs).toFixed(1), height: lh, rx: lh / 2,
@@ -247,18 +335,18 @@
           fill: "var(--k-" + ps.def.k + ")", opacity: "0.75"
         }));
         stage.appendChild(pglSvg);
-        cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: pglSvg });
+        cache.previewLayers.push({ k: ps.def.k, id: pid, h: ps.def.harness, slot: ps.slotId, el: pglSvg });
       }
 
       cache.callouts.push({
-        pH: ps.def.harness, pS: ps.slotId, k: ps.def.k, noCache: false,
+        pH: ps.def.harness, pS: ps.slotId, k: ps.def.k, id: pid, noCache: false,
         el: buildCalloutNode(ps, geom.dot.x / W * 100, geom.dot.y / H * 100, now, {
-          "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId
+          "data-chart-id": pid, "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId
         })
       });
     }
     function pinAria(s) {
-      return s.def.name + " " + Math.round(s.pct) + "%" + (s.delta !== null ? " (" + signedDelta(s.delta) + ")" : " (" + t("stale") + ")");
+      return chartSeriesName(s) + " " + Math.round(s.pct) + "%" + (s.delta !== null ? " (" + signedDelta(s.delta) + ")" : " (" + t("stale") + ")");
     }
     function buildCalloutNode(s, xPct, yPct, now, extraAttrs) {
       var cls = "up-callout" + (s.isPreview ? " up-pcallout" : "");
@@ -269,8 +357,11 @@
       Object.keys(extraAttrs || {}).forEach(function (k) { c.setAttribute(k, extraAttrs[k]); });
       c.style.left = s.isPreview ? "50%" : (Math.max(4, Math.min(96, xPct)).toFixed(1) + "%");
       c.style.top = Math.max(4, Math.min(92, yPct)).toFixed(1) + "%";
+      if (s.def.openRouter) c.setAttribute("data-k", s.def.k);
       c.appendChild(hbadge(s.def, true, s.isPreview ? (s.def.short + "·" + s.slotLabel) : s.def.short));
+      if (s.def.openRouter && s.def.multi) c.appendChild(el("span", "up-c-label", s.def.slotLabel || s.def.label));
       c.appendChild(el("b", "", Math.round(s.pct) + "%"));
+      if (s.def.openRouter) c.title = chartSeriesName(s) + " " + Math.round(s.pct) + "%";
       if (s.delta !== null) c.appendChild(el("span", s.delta > 0 ? "over" : s.delta < 0 ? "under" : "dim", "(" + signedDelta(s.delta) + ")"));
       if (s.knownReset) c.appendChild(el("span", "dim", "\u21bb " + shortResetText(s.w, now)));
       if (s.isPreview) {
@@ -347,20 +438,19 @@
           return { x: X(xDays), y: Y(p) };
         };
         var geom = computeSeriesRuns(s, map);
-        var pw = pinWidth(s.def.short);
-        var px = geom.dot.x + 8;
-        if (px + pw > W - 2) px = Math.max(x0 + 2, geom.dot.x - pw - 8);
-        var pin = { s: s, x: px, y: geom.dot.y, w: pw, leftSide: px < geom.dot.x };
+        var pin = pinGeometry(s, geom, W, x0);
+        pin.s = s;
         pins.push(pin);
         items.push({ s: s, geom: geom, pin: pin });
-        cache.callouts.push({ pH: null, pS: null, k: s.def.k, el: buildCalloutNode(s, geom.dot.x / W * 100, geom.dot.y / H * 100, now, { "data-callout-k": s.def.k }) });
+        var sid = seriesIdentity(s);
+        cache.callouts.push({ pH: null, pS: null, k: s.def.k, id: sid, el: buildCalloutNode(s, geom.dot.x / W * 100, geom.dot.y / H * 100, now, { "data-callout-k": s.def.k, "data-chart-id": sid }) });
       });
       separatePins(pins, y0 - 3, y1 + 2, 16);
 
       var focusSvgs = [], serSvgs = [], pinSvgs = [];
       items.forEach(function (it) {
-        var s = it.s, p = it.pin, geom = it.geom;
-        var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": s.def.k, "aria-hidden": "true" });
+        var s = it.s, p = it.pin, geom = it.geom, sid = seriesIdentity(s);
+        var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": s.def.k, "data-chart-id": sid, "aria-hidden": "true" });
         var paceGuide = isSevenDay && s.knownReset ? {
           idealD: "M" + X(s.progressAxis.pace.start).toFixed(1) + " " + Y(0) + "L" + X(s.progressAxis.pace.end).toFixed(1) + " " + Y(100)
         } : null;
@@ -371,20 +461,20 @@
         }
         appendFocusVisuals(focusSvg, s, geom, clipPoly, y1, p, paceGuide);
         focusSvgs.push(focusSvg);
-        cache.focusLayers.push({ k: s.def.k, el: focusSvg });
+        cache.focusLayers.push({ k: s.def.k, id: sid, el: focusSvg });
 
         var serCls = "up-clayer up-clayer-ser up-ser" + (swapHarness === s.def.harness ? " swapin" : "") + (s.disabled ? " is-disabled" : "");
-        var serSvg = layerSvg(W, H, serCls, { "data-k": s.def.k, "aria-hidden": "true" });
+        var serSvg = layerSvg(W, H, serCls, { "data-k": s.def.k, "data-chart-id": sid, "aria-hidden": "true" });
         appendCurveAndDot(serSvg, s, geom, false);
         var lx1 = p.leftSide ? geom.dot.x - 4 : geom.dot.x + 4, lx2 = p.leftSide ? p.x + p.w : p.x;
-        serSvg.appendChild(svgNode("line", { "class": "up-leader", "data-k": s.def.k, x1: lx1.toFixed(1), y1: geom.dot.y.toFixed(1), x2: lx2.toFixed(1), y2: p.ly.toFixed(1) }));
+        serSvg.appendChild(svgNode("line", { "class": "up-leader", "data-k": s.def.k, "data-chart-id": sid, x1: lx1.toFixed(1), y1: geom.dot.y.toFixed(1), x2: lx2.toFixed(1), y2: p.ly.toFixed(1) }));
         serSvgs.push(serSvg);
-        cache.seriesLayers.push({ k: s.def.k, el: serSvg });
+        cache.seriesLayers.push({ k: s.def.k, id: sid, el: serSvg });
 
-        var pinSvg = layerSvg(W, H, "up-clayer up-clayer-pin", { "data-k": s.def.k });
-        pinSvg.appendChild(pinGroup(s.def, p.x, p.ly, p.w, s.def.short, pinAria(s)));
+        var pinSvg = layerSvg(W, H, "up-clayer up-clayer-pin", { "data-k": s.def.k, "data-chart-id": sid });
+        pinSvg.appendChild(pinGroup(s.def, p.x, p.ly, p.w, p.text, pinAria(s)));
         pinSvgs.push(pinSvg);
-        cache.pinLayers.push({ k: s.def.k, el: pinSvg });
+        cache.pinLayers.push({ k: s.def.k, id: sid, el: pinSvg });
       });
       focusSvgs.forEach(function (n) { stage.appendChild(n); });
       serSvgs.forEach(function (n) { stage.appendChild(n); });
@@ -405,7 +495,13 @@
     // ---- Mode B: Shared Wall-Clock Axis + Now Line + Staggered Gantt Lanes ----
     function drawModeB(kind, W, list, previewItems, activeDefs, now) {
       var laneCount = Math.max(1, activeDefs.length);
-      var x0 = 40, x1 = W - 10, yt = 16, lh = 13, ls = 17;
+      var x1 = W - 10, yt = 16, lh = 13, ls = 17;
+      var maxGutter = Math.max(40, Math.floor(W * 0.38));
+      var tagMaxW = Math.max(18, maxGutter - 12);
+      var laneTexts = activeDefs.map(function (def) { return fitPinText(chartPinRaw(def), tagMaxW); });
+      var maxTagW = 0, tagWs = [];
+      laneTexts.forEach(function (txt) { var w = pinWidth(txt); tagWs.push(w); if (w > maxTagW) maxTagW = w; });
+      var x0 = Math.max(40, Math.min(maxGutter, maxTagW + 8));
       var H = Math.max(210, 125 + laneCount * ls + 17), yEnd = H - 21, ly0 = yEnd - laneCount * ls + 4, yb = ly0 - 13;
       var knownList = list.filter(function (s) { return s.knownReset; });
       // Exact measured bounds for 5H and 7D (no artificial padding beyond window start/reset).
@@ -496,49 +592,49 @@
         };
         var geom = computeSeriesRuns(s, smap);
         // Anchor pin at X(s.at) (geom.dot.x), NOT nowX, so stale observations remain truthful.
-        var pw = pinWidth(s.def.short);
-        var px = geom.dot.x + 8;
-        if (px + pw > W - 2) px = Math.max(x0 + 2, geom.dot.x - pw - 8);
-        var pin = { s: s, x: px, y: geom.dot.y, w: pw, leftSide: px < geom.dot.x };
+        var pin = pinGeometry(s, geom, W, x0);
+        pin.s = s;
         pins.push(pin);
-        byK[s.def.k] = { s: s, geom: geom, pin: pin };
-        cache.callouts.push({ pH: null, pS: null, k: s.def.k, el: buildCalloutNode(s, geom.dot.x / W * 100, geom.dot.y / H * 100, now, { "data-callout-k": s.def.k }) });
+        var sid = seriesIdentity(s);
+        byK[sid] = { s: s, geom: geom, pin: pin };
+        cache.callouts.push({ pH: null, pS: null, k: s.def.k, id: sid, el: buildCalloutNode(s, geom.dot.x / W * 100, geom.dot.y / H * 100, now, { "data-callout-k": s.def.k, "data-chart-id": sid }) });
       });
       separatePins(pins, yt - 3, yb + 2, 16);
 
       var laneYByK = {}, focusSvgs = [], serSvgs = [], pinSvgs = [];
       activeDefs.forEach(function (def, idx) {
-        var entry = byK[def.k] || null;
+        var defId = chartIdentity(def);
+        var entry = byK[defId] || null;
         var s = entry ? entry.s : null;
         var y = ly0 + idx * ls;
-        laneYByK[def.k] = y;
-        var gantt = buildGanttGroup(def, s, y, lh, x0, x1, W, X, nowX, now);
+        laneYByK[defId] = y;
+        var gantt = buildGanttGroup(def, s, y, lh, x0, x1, W, X, nowX, now, laneTexts[idx], tagWs[idx]);
         var serCls = "up-clayer up-clayer-ser" + (s ? " up-ser" + (swapHarness === s.def.harness ? " swapin" : "") + (s.disabled ? " is-disabled" : "") : "");
-        var serSvg = layerSvg(W, H, serCls, { "data-k": def.k, "aria-hidden": "true" });
+        var serSvg = layerSvg(W, H, serCls, { "data-k": def.k, "data-chart-id": defId, "aria-hidden": "true" });
         if (entry) {
-          var geom = entry.geom, p = entry.pin;
+          var geom = entry.geom, p = entry.pin, sid = seriesIdentity(s);
           var poly = s.knownReset ? (X(s.start) + "," + Y(0) + " " + X(s.reset) + "," + Y(100) + " " + X(s.reset) + ",0 " + X(s.start) + ",0") : "";
           var ganttFocus = {
             idealD: s.knownReset ? ("M" + X(s.start).toFixed(1) + " " + Y(0) + "L" + X(s.reset).toFixed(1) + " " + Y(100)) : null,
             trk: gantt.trk
           };
-          var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": def.k, "aria-hidden": "true" });
+          var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": def.k, "data-chart-id": sid, "aria-hidden": "true" });
           appendFocusVisuals(focusSvg, s, geom, poly, yb, p, ganttFocus);
           focusSvgs.push(focusSvg);
-          cache.focusLayers.push({ k: def.k, el: focusSvg });
+          cache.focusLayers.push({ k: def.k, id: sid, el: focusSvg });
 
           appendCurveAndDot(serSvg, s, geom, false);
           var lx1 = p.leftSide ? geom.dot.x - 4 : geom.dot.x + 4, lx2 = p.leftSide ? p.x + p.w : p.x;
-          serSvg.appendChild(svgNode("line", { "class": "up-leader", "data-k": def.k, x1: lx1.toFixed(1), y1: geom.dot.y.toFixed(1), x2: lx2.toFixed(1), y2: p.ly.toFixed(1) }));
+          serSvg.appendChild(svgNode("line", { "class": "up-leader", "data-k": def.k, "data-chart-id": sid, x1: lx1.toFixed(1), y1: geom.dot.y.toFixed(1), x2: lx2.toFixed(1), y2: p.ly.toFixed(1) }));
 
-          var pinSvg = layerSvg(W, H, "up-clayer up-clayer-pin", { "data-k": def.k });
-          pinSvg.appendChild(pinGroup(s.def, p.x, p.ly, p.w, s.def.short, pinAria(s)));
+          var pinSvg = layerSvg(W, H, "up-clayer up-clayer-pin", { "data-k": def.k, "data-chart-id": sid });
+          pinSvg.appendChild(pinGroup(s.def, p.x, p.ly, p.w, p.text, pinAria(s)));
           pinSvgs.push(pinSvg);
-          cache.pinLayers.push({ k: def.k, el: pinSvg });
+          cache.pinLayers.push({ k: def.k, id: sid, el: pinSvg });
         }
         serSvg.appendChild(gantt.g);
         serSvgs.push(serSvg);
-        cache.seriesLayers.push({ k: def.k, el: serSvg });
+        cache.seriesLayers.push({ k: def.k, id: defId, el: serSvg });
       });
       focusSvgs.forEach(function (n) { stage.appendChild(n); });
       serSvgs.forEach(function (n) { stage.appendChild(n); });
@@ -556,13 +652,14 @@
       return { stage: stage, cache: cache };
     }
 
-    function activeGroupDefs() {
+    function activeGroupDefs(now) {
+      var at = typeof now === "number" ? now : Date.now();
       var list = DEFS.filter(function (def) {
         if (entryOf(def)) return true;
         if (!def.group && switcherOn && slotsOf(def.harness).some(function (s) { return s && !s.implicit; })) return true;
         return false;
       });
-      return list;
+      return list.concat(openRouterChartDefs(at));
     }
     function drawCharts(now) {
       if (!popover) return;
@@ -572,8 +669,8 @@
       box.textContent = "";
       chartCache = { focusLayers: [], seriesLayers: [], pinLayers: [], previewLayers: [], callouts: [] };
       lastAppliedVisSig = null;
-      var activeDefs = activeGroupDefs();
-      if (!activeDefs.length) return;
+      var allDefs = activeGroupDefs(now);
+      if (!allDefs.length) { pruneFocus(); return; }
       var grid = el("div", "up-cgrid");
       box.appendChild(grid);
       var inactiveSlots = inactiveSlotsList();
@@ -589,6 +686,7 @@
         panel.appendChild(body);
         grid.appendChild(panel);
         var W = (body.clientWidth && body.clientWidth > 120) ? Math.round(body.clientWidth) : 300;
+        var activeDefs = allDefs.filter(function (d) { return kind === "seven_day" || !d.openRouter; });
         var list = activeDefs.map(function (d) { return activeSeries(d, kind, now); }).filter(Boolean);
         var previewItems = inactiveSlots.map(function (slotInfo) {
           return { slotInfo: slotInfo, series: previewSeries(slotInfo.def, slotInfo.slotId, kind, now) };
@@ -606,12 +704,15 @@
           chartCache.pinLayers = chartCache.pinLayers.concat(res.cache.pinLayers);
           chartCache.previewLayers = chartCache.previewLayers.concat(res.cache.previewLayers);
           chartCache.callouts = chartCache.callouts.concat(res.cache.callouts);
-          var missing = activeDefs.filter(function (d) { return !list.some(function (s) { return s.def === d; }); });
+          var missing = activeDefs.filter(function (d) {
+            return !d.openRouter && !list.some(function (s) { return s.def === d; });
+          });
           if (missing.length) {
             panel.appendChild(el("div", "up-cp-note", t("noCurve", missing.map(function (d) { return d.short; }).join(" · "))));
           }
         }
       });
+      pruneFocus();
     }
     // Zero-re-render, zero-querySelectorAll visual state: toggles ONLY compositor-only layer classes and hidden flags.
     function applyVisualState() {
@@ -627,7 +728,7 @@
       var pG = pH && previewState.group || null;
       var pKeys = new Set(DEFS.filter(function (d) {
         return d.harness === pH && (!pG || d.group === pG);
-      }).map(function (d) { return d.k; }));
+      }).map(function (d) { return chartIdentity(d); }));
       var fNoQuota = focusKey && NON_QUOTA_DEFS.some(function (d) { return d.k === focusKey; });
       var f = (pH || fNoQuota) ? null : focusKey;
       var sig = (f || "") + "\x1f" + (pH || "") + "\x1f" + (pS || "") + "\x1f" + (pG || "");
@@ -636,34 +737,34 @@
 
       if (chartCache) {
         chartCache.focusLayers.forEach(function (item) {
-          toggleCls(item.el, "is-focus", !!f && item.k === f);
+          toggleCls(item.el, "is-focus", !!f && itemIdentity(item) === f);
         });
         chartCache.seriesLayers.forEach(function (item) {
-          toggleCls(item.el, "is-focus", !!f && item.k === f);
-          toggleCls(item.el, "is-preview-base", pKeys.has(item.k));
-          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pH && !pKeys.has(item.k)));
+          toggleCls(item.el, "is-focus", !!f && itemIdentity(item) === f);
+          toggleCls(item.el, "is-preview-base", pKeys.has(itemIdentity(item)));
+          toggleCls(item.el, "is-dim", (!!f && itemIdentity(item) !== f) || (!!pH && !pKeys.has(itemIdentity(item))));
         });
         chartCache.pinLayers.forEach(function (item) {
-          toggleCls(item.el, "is-focus", !!f && item.k === f);
-          toggleCls(item.el, "is-preview-base", pKeys.has(item.k));
-          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pH && !pKeys.has(item.k)));
+          toggleCls(item.el, "is-focus", !!f && itemIdentity(item) === f);
+          toggleCls(item.el, "is-preview-base", pKeys.has(itemIdentity(item)));
+          toggleCls(item.el, "is-dim", (!!f && itemIdentity(item) !== f) || (!!pH && !pKeys.has(itemIdentity(item))));
         });
         chartCache.previewLayers.forEach(function (item) {
-          toggleCls(item.el, "is-preview-on", !!pH && item.h === pH && item.slot === pS && pKeys.has(item.k));
+          toggleCls(item.el, "is-preview-on", !!pH && item.h === pH && item.slot === pS && pKeys.has(itemIdentity(item)));
         });
         var shownPanels = new Set();
         chartCache.callouts.forEach(function (item) {
           if (item.pH) {
-            var show = !item.noCache && !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
+            var show = !item.noCache && !!pH && item.pH === pH && item.pS === pS && pKeys.has(itemIdentity(item)) && !shownPanels.has(item.panel);
             item.el.hidden = !show;
             if (show) shownPanels.add(item.panel);
           } else {
-            item.el.hidden = !(!!f && item.k === f);
+            item.el.hidden = !(!!f && itemIdentity(item) === f);
           }
         });
         chartCache.callouts.forEach(function (item) {
           if (!item.pH || !item.noCache) return;
-          var show = !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
+          var show = !!pH && item.pH === pH && item.pS === pS && pKeys.has(itemIdentity(item)) && !shownPanels.has(item.panel);
           item.el.hidden = !show;
           if (show) shownPanels.add(item.panel);
         });
@@ -677,6 +778,56 @@
         });
       }
     }
+    function clearFocusState() {
+      focusKey = null;
+      focusLocked = false;
+      lastHoverTarget = null;
+      lastAppliedVisSig = null;
+    }
+    function pruneFocus() {
+      if (!focusKey) return false;
+      var id = focusKey, alive = false;
+      function scan(list) {
+        for (var i = 0; list && i < list.length; i++) if (itemIdentity(list[i]) === id) return true;
+        return false;
+      }
+      if (chartCache && (scan(chartCache.focusLayers) || scan(chartCache.seriesLayers) || scan(chartCache.pinLayers) || scan(chartCache.previewLayers) || scan(chartCache.callouts))) alive = true;
+      if (!alive && rowCache) {
+        for (var r = 0; r < rowCache.length; r++) if (rowCache[r] && rowCache[r].k === id) { alive = true; break; }
+      }
+      if (alive) return false;
+      clearFocusState();
+      return true;
+    }
+    function openRouterChartReady(id) {
+      var cid = openRouterChartId(id);
+      return openRouterChartDefs(Date.now()).some(function (d) { return chartIdentity(d) === cid; });
+    }
+    function focusOpenRouterKey(id) {
+      if (!id) return;
+      var cid = openRouterChartId(id);
+      if (!openRouterChartReady(id)) {
+        if (focusKey === cid) { clearFocusState(); applyVisualState(); }
+        return;
+      }
+      setFocus(cid, true);
+    }
+    function hoverOpenRouterKey(id, on) {
+      if (!id) return;
+      var cid = openRouterChartId(id);
+      if (on) {
+        if (!focusLocked && openRouterChartReady(id)) setFocus(cid);
+      } else if (!focusLocked && focusKey === cid) {
+        setFocus(null);
+      }
+    }
+    function renderOpenRouterLegend(item) {
+      openRouterChartDefs(Date.now()).forEach(function (def) {
+        var multi = def.multi && def.slotLabel;
+        item(function (v) { v.appendChild(svgNode("rect", { x: 4, y: 1, width: 26, height: 12, rx: 3, fill: "var(--k-or)" })); },
+          multi ? "OR · " + def.slotLabel : "OR", multi ? "" : t("openrouter"));
+      });
+    }
     function setFocus(k, lock) {
       focusKey = k;
       if (lock !== undefined) focusLocked = !!lock;
@@ -684,9 +835,7 @@
     }
     function unlockFocus() {
       if (!focusLocked && !focusKey) return false;
-      focusLocked = false;
-      focusKey = null;
-      lastHoverTarget = null;
+      clearFocusState();
       applyVisualState();
       return true;
     }

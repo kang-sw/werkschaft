@@ -753,4 +753,5 @@
         var pill = queryAll(g, "up-or-pi").find(function (button) { return getAttr(button, "data-pi-slot") === piFocus; });
         if (pill) pill.focus({ preventScroll: true });
       }
+      pruneFocus();
     }

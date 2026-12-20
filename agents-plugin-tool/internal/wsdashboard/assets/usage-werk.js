@@ -109,9 +109,16 @@
           pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
         });
         drawGroup2(Date.now(), false);
+        focusOpenRouterKey(id);
         place();
       });
       button.setAttribute("data-or-key", id);
+      button.addEventListener("mouseenter", function () { hoverOpenRouterKey(id, true); });
+      button.addEventListener("mouseover", function () { hoverOpenRouterKey(id, true); });
+      button.addEventListener("mouseleave", function () { hoverOpenRouterKey(id, false); });
+      button.addEventListener("mouseout", function () { hoverOpenRouterKey(id, false); });
+      button.addEventListener("focus", function () { hoverOpenRouterKey(id, true); });
+      button.addEventListener("blur", function () { hoverOpenRouterKey(id, false); });
       return button;
     }
     function piOpenRouterPill(id) {
