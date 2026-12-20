@@ -358,6 +358,21 @@ test("virtualized eviction transfers the first resident header, spacers exclude 
   assert.ok(h.rowByKey(5));
 });
 
+test("cold/missing cached restore keys do not claim a header from resident rows", () => {
+  const d1 = day(2026, 12, 20, 9);
+  const rows = [];
+  for (let i = 1; i <= 8; i++) rows.push({ key: i, at: iso(d1 + (i - 1) * 60000) });
+  const h = fixture({ rows, cap: 4, top: 800 });
+  assert.ok(hdr(h, 4), "resident first row owns the first-day header");
+  const cachedKeys = [...h.cache.keys()];
+  assert.ok(cachedKeys.length > 0, "eviction cached the offscreen rows");
+  for (const k of cachedKeys) h.cache.delete(k);
+  h.move(0);
+  assert.ok(hdr(h, 4), "cold spacer entries must not transfer the header off resident row 4");
+  assert.equal(h.headerLabel(h.rowByKey(4)), label(d1));
+  assert.equal(h.rowByKey(4).getAttribute("data-date-sep"), localDay(d1));
+});
+
 test("date-layout changes preserve the reading anchor and cardref body wrapping stays reversible", () => {
   const d1 = day(2026, 12, 20, 9), d2 = day(2026, 12, 21, 9);
   const h = fixture({
@@ -409,6 +424,28 @@ test("date-layout changes preserve the reading anchor and cardref body wrapping 
   assert.equal(h3.header(plain), null);
   assert.equal(plain.hasAttribute("data-date-sep"), false);
   assert.equal(plain.children.some(c => c.classList.contains("conv-date-body")), false);
+});
+
+test("permission-denial rows wrap card cells beneath the header and unwrap reversibly", () => {
+  const d1 = day(2026, 12, 20, 9), d2 = day(2026, 12, 21, 9);
+  const html = at => `<div class="d-pdeny" role="note" data-entry="e0001" data-at="${at}" data-height="200"><span class="row-icon d-pdeny-mk">lock</span><span class="row-content d-pdeny-body"><span class="d-pdeny-hd"><b>Permission denied</b></span></span><span class="row-time">09:00</span></div>`;
+  const h = fixture({ rows: [{ key: 1, at: iso(d1), html: html(iso(d1)) }] });
+  const row = h.rowByKey(1);
+  const body = row.children.find(c => c.classList.contains("conv-date-body"));
+  assert.ok(body, "card cells sit in a body wrapper");
+  assert.equal(body.children.length, 3);
+  assert.equal(row.children.indexOf(hdr(h, 1)), 0);
+  h.merge([{ key: 1, at: iso(d2), html: html(iso(d2)) }], { e0001: true });
+  const next = h.rowByKey(1);
+  const bodies = next.children.filter(c => c.classList.contains("conv-date-body"));
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].children.length, 3);
+  assert.equal(h.headerLabel(next), label(d2));
+  h.merge([{ key: 1, at: "", html: html("") }], { e0001: true });
+  const plain = h.rowByKey(1);
+  assert.equal(h.header(plain), null);
+  assert.equal(plain.children.some(c => c.classList.contains("conv-date-body")), false);
+  assert.equal(plain.children.length, 3);
 });
 
 test("wsDtf date-only kind caches per language and matches local year/month/day/short weekday", () => {

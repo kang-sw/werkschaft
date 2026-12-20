@@ -649,6 +649,9 @@
     var style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(row) : null;
     return !!(style && style.display === "none");
   }
+  function convoDateWrapsBody(row) {
+    return !!(row && row.classList && (row.classList.contains("cardref") || row.classList.contains("d-pdeny")));
+  }
   function convoDateHeaderOf(row) {
     for (var c = row && row.firstElementChild; c; c = c.nextElementSibling) {
       if (c.classList && c.classList.contains(CONVO_DATE_CLASS)) return c;
@@ -693,7 +696,7 @@
   function convoDateApply(row, plan) {
     var hdr = convoDateHeaderOf(row), changed = false;
     var body = childByClass(row, CONVO_DATE_BODY_CLASS);
-    var isCard = row.classList && row.classList.contains("cardref");
+    var isWrapped = convoDateWrapsBody(row);
     if (!plan) {
       if (hdr) { row.removeChild(hdr); changed = true; }
       if (row.hasAttribute && row.hasAttribute("data-date-sep")) { row.removeAttribute("data-date-sep"); changed = true; }
@@ -702,7 +705,7 @@
     }
     if (row.getAttribute("data-date-sep") !== plan.day) { row.setAttribute("data-date-sep", plan.day); changed = true; }
     if (!hdr) {
-      if (isCard && !body) { convoDateWrapBody(row); body = childByClass(row, CONVO_DATE_BODY_CLASS); changed = true; }
+      if (isWrapped && !body) { convoDateWrapBody(row); body = childByClass(row, CONVO_DATE_BODY_CLASS); changed = true; }
       hdr = convoDateHeaderMake(plan.day, plan.label);
       row.insertBefore(hdr, row.firstChild);
       changed = true;
@@ -710,8 +713,8 @@
       if (hdr.getAttribute("data-conv-date") !== plan.day) { hdr.setAttribute("data-conv-date", plan.day); changed = true; }
       var label = hdr.querySelector ? hdr.querySelector(".conv-date-label") : null;
       if (label && label.textContent !== plan.label) { label.textContent = plan.label; changed = true; }
-      if (isCard && !body) { convoDateWrapBody(row); changed = true; }
-      else if (!isCard && body) { convoDateUnwrapBody(row); changed = true; }
+      if (isWrapped && !body) { convoDateWrapBody(row); changed = true; }
+      else if (!isWrapped && body) { convoDateUnwrapBody(row); changed = true; }
     }
     return changed;
   }
@@ -756,16 +759,37 @@
   function convoDatePlan(box, evict, restoreKeys) {
     var want = Object.create(null), ops = [], layoutChange = false;
     if (!WsDateSep) return { want: want, ops: ops, layoutChange: false };
-    var evicted = Object.create(null), restoring = Object.create(null);
+    var evicted = Object.create(null);
     for (var i = 0; i < evict.length; i++) evicted[evict[i].k] = true;
-    for (var r = 0; r < restoreKeys.length; r++) restoring[restoreKeys[r]] = true;
+    // Restore keys mount from the byte cache only; a cold/missing entry stays
+    // represented by its spacer and must not claim a header off resident rows.
+    // Resolve each restored key with a binary search instead of walking every
+    // historical spacer item on ordinary appends/prepends.
+    var restoreBySpacer = new Map();
+    if (restoreKeys.length) {
+      var rkeys = entryKeys(box);
+      for (var r = 0; r < restoreKeys.length; r++) {
+        var rk = restoreKeys[r];
+        if (!convoEntryHTML || typeof convoEntryHTML.get(rk) !== "string") continue;
+        var rsp = rkeys[rk];
+        if (!rsp || !rsp.wsRange || rsp.parentNode !== box) continue;
+        var ritems = rsp.wsRange.items, ri = convoBound(ritems, rk);
+        if (!ritems[ri] || ritems[ri].k !== rk) continue;
+        var bucket = restoreBySpacer.get(rsp);
+        if (!bucket) { bucket = []; restoreBySpacer.set(rsp, bucket); }
+        bucket.push(ritems[ri]);
+      }
+      restoreBySpacer.forEach(function (bucket) {
+        bucket.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; });
+      });
+    }
     var items = [];
     for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
       if (c.wsRange) {
-        var its = c.wsRange.items;
-        for (var j = 0; j < its.length; j++) {
-          var it = its[j];
-          if (!restoring[it.k]) continue;
+        var bucket = restoreBySpacer.get(c);
+        if (!bucket) continue;
+        for (var j = 0; j < bucket.length; j++) {
+          var it = bucket[j];
           var rts = typeof it.ts === "number" && isFinite(it.ts) && it.ts > 0
             ? it.ts : WsDateSep.parseTimestamp(it.at, null);
           items.push({ key: it.k, ts: rts, hidden: it.v === 0, virtual: true });
@@ -793,7 +817,7 @@
       if (p) {
         changed = !hdr || rowDay !== p.day || (hdr.getAttribute("data-conv-date") || "") !== p.day ||
           !lbl || lbl.textContent !== p.label ||
-          (x.row.classList && x.row.classList.contains("cardref") && !body);
+          (convoDateWrapsBody(x.row) && !body);
         if (changed && !hdr) layoutChange = true;
       } else {
         changed = !!hdr || !!rowDay || !!body;
