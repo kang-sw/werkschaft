@@ -86,6 +86,10 @@ export interface QuadCaptureInputs {
   orbit: { target: CaptureVector };
   model: CaptureObject;
   props: readonly CaptureObject[];
+  /** Dynamic renderable-prop inventory, re-read after every evaluator/trace
+   * sample because clip-rig props (coffee) are created lazily during
+   * evaluation. Falls back to the static `props` snapshot when absent. */
+  getProps?: () => readonly CaptureObject[];
   helpers: readonly CaptureObject[];
   /** The loaded VRM's humanoid (normalized bone nodes) for skeletal_trace sampling. */
   humanoid?: CaptureHumanoid;
@@ -124,6 +128,12 @@ function visible(object: CaptureObject): boolean {
   return !materials.length || materials.some(material => material.visible !== false && material.opacity !== 0);
 }
 
+/** Current renderable prop inventory: the stage's dynamic getter when
+ * supplied, otherwise the static snapshot taken at getCaptureInputs(). */
+export function capturePropInventory(input: QuadCaptureInputs): readonly CaptureObject[] {
+  return input.getProps?.() ?? input.props;
+}
+
 /** Positive subject allowlist: no scene traversal can accidentally include editor hit proxies. */
 export function captureSubjects(input: QuadCaptureInputs): CaptureObject[] {
   const meshes = new Set<CaptureObject>();
@@ -131,7 +141,7 @@ export function captureSubjects(input: QuadCaptureInputs): CaptureObject[] {
     if ((model ? object.isSkinnedMesh : object.isMesh) && visible(object)) meshes.add(object);
   });
   add(input.model, true);
-  for (const prop of input.props) add(prop, false);
+  for (const prop of capturePropInventory(input)) add(prop, false);
   return [...meshes];
 }
 
@@ -180,12 +190,16 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   const content = front ?? context;
   // A trace seeks the committed clip, so its begin()/restore wraps the renderer save/restore.
   const restoreWorkspace = trace?.begin();
-  let restoreCapture: (() => void) | undefined;
+  let restoreCapture: CaptureStateRestore | undefined;
   let target: Target | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
     restoreCapture = saveCaptureState(input, !!options.hideProps);
     const samples = trace?.sample(0);
+    // Trace sampling evaluates the clip, which may lazily create props
+    // (coffee) absent from the capture-start inventory: enroll and hide
+    // them before focus/rendering, restore in finally below.
+    restoreCapture.reconcileProps();
     const focus = input.quadCameras ? null : captureFocus(input); focusSource = focus?.source ?? "fallback";
     const [perspective, ...orthographic] = captureCameras(input, focus, tile, imageHeight);
     paintBackdrop(context, size, size, background);
@@ -255,7 +269,16 @@ export function captureCameras(input: QuadCaptureInputs, focus: ReturnType<typeo
   return [perspective, ...orthographic];
 }
 
-export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean) {
+export interface CaptureStateRestore {
+  (): void;
+  /** Re-read the dynamic prop inventory after an evaluator/trace sample:
+   * enroll each newly discovered object at its current visibility, then
+   * re-hide helpers (always) and props (only under hideProps). Enrolled
+   * objects are restored by the returned callable in capture finally. */
+  reconcileProps(): void;
+}
+
+export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean): CaptureStateRestore {
   const { THREE, renderer } = input;
   const previous = {
     target: renderer.getRenderTarget(), face: renderer.getActiveCubeFace?.(), level: renderer.getActiveMipmapLevel?.(),
@@ -263,9 +286,14 @@ export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean) {
     scissorTest: renderer.getScissorTest(), clear: renderer.getClearColor(new THREE.Color()),
     alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear,
   };
-  const visibility = new Map([...input.helpers, ...input.props].map(object => [object, object.visible]));
-  for (const object of [...input.helpers, ...(hideProps ? input.props : [])]) object.visible = false;
-  return () => {
+  const visibility = new Map<CaptureObject, boolean>();
+  const enroll = (objects: readonly CaptureObject[]) => {
+    for (const object of objects) if (!visibility.has(object)) visibility.set(object, object.visible);
+  };
+  enroll([...input.helpers, ...capturePropInventory(input)]);
+  for (const object of input.helpers) object.visible = false;
+  if (hideProps) for (const object of capturePropInventory(input)) object.visible = false;
+  const restore = (() => {
     for (const [object, wasVisible] of visibility) object.visible = wasVisible;
     renderer.setRenderTarget(previous.target, previous.face, previous.level);
     renderer.setViewport(previous.viewport.x, previous.viewport.y, previous.viewport.z, previous.viewport.w);
@@ -273,7 +301,17 @@ export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean) {
     renderer.setScissorTest(previous.scissorTest);
     renderer.setClearColor(previous.clear, previous.alpha);
     renderer.autoClear = previous.autoClear;
+  }) as CaptureStateRestore;
+  restore.reconcileProps = () => {
+    const inventory = capturePropInventory(input);
+    // Enroll before hiding so late-created props restore to the
+    // visibility they had when first discovered after evaluation.
+    enroll(inventory);
+    enroll(input.helpers);
+    for (const object of input.helpers) object.visible = false;
+    if (hideProps) for (const object of inventory) object.visible = false;
   };
+  return restore;
 }
 
 /** Match the live sRGB framebuffer's shader transfer AND alpha blending.

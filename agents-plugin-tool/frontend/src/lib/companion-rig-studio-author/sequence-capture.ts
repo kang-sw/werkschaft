@@ -1,7 +1,7 @@
 import { TIMELINE_RANGE_MAX_SPLITS } from "./timeline-range.ts";
 import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
-import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
+import type { CaptureStateRestore, QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
 import { drawTraceTile, planTraceRun, traceTileLabel } from "./skeletal-trace-render.ts";
 
 export type SequenceView = "quad" | "front_side" | "current" | "front" | "side" | "top";
@@ -54,10 +54,20 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   const view = options.view ?? (requested > 1 ? "front_side" : "quad");
   const count = requested > 1 && options.evaluator ? requested : 1;
   const { renderer, scene } = input;
+  // Set once saveCaptureState runs; until then evaluation has no enrolled
+  // inventory to reconcile against (the quad path enrolls after sampling).
+  let reconcileProps: (() => void) | undefined;
   const evaluate = (t: number) => {
     options.evaluator!.evaluate(t); input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
-    // Evaluators may update clip-owned prop/helper visibility while applying a pose.
-    for (const object of [...input.helpers, ...(options.hideProps ? input.props : [])]) object.visible = false;
+    // Evaluators may create props lazily (coffee) and update clip-owned
+    // prop/helper visibility while applying a pose: enroll newly
+    // discovered objects at their discovered visibility, then re-hide.
+    if (reconcileProps) reconcileProps();
+    // No enrolled inventory yet: only re-hide helpers here. Hiding props
+    // before enrollment would record the capture-hidden state instead of
+    // the discovered one; the sequence reconcile above and the quad
+    // post-sample reconcile own prop hiding + restoration.
+    else for (const object of input.helpers) object.visible = false;
   };
   const traced = options.overlay === "skeletal_trace" ? planTraceRun(input, options, evaluate) : undefined;
   const trace = typeof traced === "object" ? traced : undefined;
@@ -74,7 +84,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = height;
   const ctx = canvas.getContext("2d"), pixelCtx = scratch.getContext("2d");
   if (!ctx || !pixelCtx) throw new Error("2D capture canvas unavailable");
-  let restoreWorkspace: (() => void) | undefined, restoreRenderer: (() => void) | undefined;
+  let restoreWorkspace: (() => void) | undefined, restoreRenderer: CaptureStateRestore | undefined;
   let target: InstanceType<QuadCaptureInputs["THREE"]["WebGLRenderTarget"]> | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
@@ -82,6 +92,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     const seeks = count > 1 || !!trace;
     if (seeks) restoreWorkspace = options.evaluator!.begin();
     restoreRenderer = saveCaptureState(input, !!options.hideProps);
+    reconcileProps = () => restoreRenderer!.reconcileProps();
     if (seeks) evaluate(timing.times[0]!);
     const focus = input.quadCameras ? null : captureFocus(input); focusSource = focus?.source ?? "fallback";
     const cameras = captureCameras(input, focus, tile, height);
@@ -97,6 +108,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     for (let frame = 0; frame < count; frame++) {
       // Sub-steps end at the tile's t_k, so the ghost render below shows the evaluated end pose.
       const samples = trace?.sample(frame);
+      if (trace) reconcileProps?.();
       if (!trace && frame > 0) evaluate(timing.times[frame]!);
       const bx = frame % layout.cols * layout.blockWidth, by = 48 + Math.floor(frame / layout.cols) * layout.blockHeight;
       for (const [angle, index] of angles.entries()) {

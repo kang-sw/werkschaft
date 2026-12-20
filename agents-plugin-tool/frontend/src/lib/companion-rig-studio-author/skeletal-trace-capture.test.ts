@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { captureSequence } from "./sequence-capture.ts";
 import type { SequenceRequest } from "./sequence-capture.ts";
-import { captureFixture, traceHumanoid } from "./capture-fixture.test.ts";
+import { captureFixture, captureObject, traceHumanoid } from "./capture-fixture.test.ts";
 import { TRACE_COLORS, TRACE_GHOST_ALPHA } from "./skeletal-trace-render.ts";
 import { mountStudioCapture, readCaptureTraceMode, STUDIO_CAPTURE_TRACE_STORAGE_KEY, writeCaptureTraceMode } from "./capture-controller.ts";
 import type { StudioBridge } from "./bridge.ts";
@@ -72,6 +72,28 @@ test("single-frame explicit view trace uses the sequence layout inside the trans
   assert.equal(f.renders, 1); assert.equal(result.height, 528); assert.equal(result.overlay, "skeletal_trace");
   assert.deepEqual(evaluated, [1, ...steps(.75, 1, 4)]); assert.deepEqual(state, before);
   assert.ok(f.labels.includes("#01  0.75s → 1.00s · Front")); f.restored();
+});
+for (const quad of [true, false]) test("trace sampling enrolling late-created coffee hides and restores it: quad=" + quad, async () => {
+  const f = captureFixture();
+  const coffee = captureObject({ isMesh: true }), badge = captureObject({ isMesh: true });
+  const inventory = [...f.input.props, badge];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let time = 0, created = false;
+  f.input.humanoid = traceHumanoid(BONES, name => [0, (BONES.indexOf(name) - 5) * .05 + time, 0]);
+  const evaluator = { durationSec: 2,
+    begin: () => () => {},
+    evaluate(t: number) { time = t; if (!created) { created = true; inventory.push(coffee); } coffee.visible = true; } };
+  const seen: boolean[][] = [], render = f.input.renderer.render.bind(f.input.renderer);
+  f.input.renderer.render = (scene, camera) => { seen.push([coffee.visible, badge.visible]); render(scene, camera); };
+  const request = quad
+    ? { labels, hideProps: true, document: f.doc, evaluator, playheadS: 0, overlay: "skeletal_trace" as const }
+    : { labels, hideProps: true, document: f.doc, evaluator, frames: 3, overlay: "skeletal_trace" as const, traceSteps: 4 };
+  const result = await captureSequence(f.input, request);
+  assert.equal(result.overlay, "skeletal_trace"); assert.equal(created, true);
+  assert.equal(seen.length, quad ? 4 : 6);
+  assert.ok(seen.every(([coffeeVisible, badgeVisible]) => !coffeeVisible && !badgeVisible), "coffee created during trace sampling is hidden for every render");
+  assert.equal(coffee.visible, true, "coffee restored to its discovered visibility");
+  assert.equal(badge.visible, true); f.restored();
 });
 
 test("trace degrades to ordinary capture with the exact skip note", async () => {

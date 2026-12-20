@@ -36,6 +36,26 @@ test('render errors restore exact visibility and renderer state, dispose target 
   await assert.rejects(captureQuad(f.input, { ...options, document: f.doc }), /render failed/);
   f.restored(); assert.equal(f.disposed, 1); assert.equal(f.encoded, false);
 });
+for (const fail of [false, true]) test('quad capture hides pre-existing coffee and badge, restores on success and failure: failure=' + fail, async () => {
+  const f = fixture(); if (fail) f.fail(2);
+  const coffee = object({ isMesh: true }), badge = object({ isMesh: true });
+  const inventory = [...f.input.props, badge, coffee];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  const seen: boolean[][] = [], render = f.input.renderer.render.bind(f.input.renderer);
+  f.input.renderer.render = (scene, camera) => { seen.push([coffee.visible, badge.visible]); render(scene, camera); };
+  const promise = captureQuad(f.input, { ...options, document: f.doc });
+  if (fail) await assert.rejects(promise, /render failed/); else await promise;
+  assert.ok(seen.length && seen.every(([coffeeVisible, badgeVisible]) => !coffeeVisible && !badgeVisible));
+  assert.equal(coffee.visible, true); assert.equal(badge.visible, true); f.restored();
+});
+test('quad capture leaves pre-existing coffee visible when hideProps is false', async () => {
+  const f = fixture(); const coffee = object({ isMesh: true });
+  const inventory = [...f.input.props, coffee];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let renders = 0; f.input.renderer.render = () => { renders++; assert.equal(coffee.visible, true); };
+  await captureQuad(f.input, { ...options, hideProps: false, document: f.doc });
+  assert.equal(renders, 4); assert.equal(coffee.visible, true);
+});
 
 import { resolveBackdrop } from "./backdrop.ts";
 test("quad retains transparent avatar sheet and composites the selected radial backdrop", async () => {

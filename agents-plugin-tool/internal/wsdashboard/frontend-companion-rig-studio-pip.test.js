@@ -109,7 +109,7 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
         },
         vrmCoLeadProps: {
           createCoLeadProps: () => ({
-            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() { deskProps.find(o => o.name === "ws-colead-phone").visible = true; },
+            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() { const phone = deskProps.find(o => o.name === "ws-colead-phone"); if (phone.userData.wsClipOwned !== true) phone.visible = true; },
             getPropAnchorWorld: () => ({ x: 0.1, y: 1.1, z: 0.2 }), dispose() {}
           })
         },
@@ -183,6 +183,28 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
   stage.setProp("none");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
+  // Clip-owned props keep clip-driven visibility across every selector
+  // mode, whether the clip shows them or explicitly hides them (owners 0).
+  const laptopProp = deskProps.find(o => o.name === "ws-colead-laptop"), phoneProp = deskProps.find(o => o.name === "ws-colead-phone");
+  phoneProp.userData.wsClipOwned = true; phoneProp.visible = true;
+  stage.setProp("laptop");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true }, "clip-owned phone survives laptop selector");
+  phoneProp.visible = false;
+  stage.setProp("both");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false }, "clip-hidden phone is not force-shown");
+  stage.setProp("none");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
+  laptopProp.userData.wsClipOwned = true; laptopProp.visible = true; phoneProp.visible = true;
+  stage.setProp("none");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true }, "clip-owned shown props survive none selector");
+  laptopProp.userData.wsClipOwned = false; phoneProp.userData.wsClipOwned = false;
+  stage.setProp("none");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false }, "non-clip-owned props obey the selector again");
+  // Capture inputs expose the same inventory dynamically (snapshot +
+  // getter); sinks that enroll late creations re-read it after evaluation.
+  const captureInputs = stage.getCaptureInputs();
+  assert.deepEqual(JSON.parse(JSON.stringify(captureInputs.props.map(o => o.name))), ["ws-colead-laptop", "ws-colead-phone"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(captureInputs.getProps().map(o => o.name))), ["ws-colead-laptop", "ws-colead-phone"]);
   stage.setProp("smartphone");
   assert.equal(propHandle.visible, false);
   assert.equal(createdTransform.object, null);

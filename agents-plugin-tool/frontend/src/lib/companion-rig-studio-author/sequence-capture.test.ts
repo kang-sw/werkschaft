@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { captureFocus, captureSubjects, captureQuad } from './quad-capture.ts';
 import type { CaptureObject, CaptureThree, QuadCaptureInputs, CaptureRenderer } from './quad-capture.ts';
 
-import { captureFixture as fixture } from "./capture-fixture.test.ts";
+import { captureFixture as fixture, captureObject as object } from "./capture-fixture.test.ts";
 
 import { captureSequence, resolveSequenceTimes, computeSequenceLayout } from "./sequence-capture.ts";
 import type { SequenceView } from "./sequence-capture.ts";
@@ -82,6 +82,60 @@ test("props remain visible when hide_props is false and restore after sequence",
   await captureSequence(f.input, { ...options, hideProps: false, frames: 2, view: "front", document: f.doc,
     evaluator: { durationSec: 2, begin: () => () => {}, evaluate() {} } });
   assert.equal(renders, 2); f.restored();
+});
+for (const shown of [true, false]) test("sequence enrolls coffee first created during evaluation: shown=" + shown, async () => {
+  const f = fixture();
+  const coffee = object({ isMesh: true, visible: shown }), badge = object({ isMesh: true }), replayCup = object({});
+  const inventory = [...f.input.props, badge];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let created = false;
+  const evaluator = { durationSec: 2, begin: () => () => {},
+    evaluate() { if (!created) { created = true; inventory.push(coffee); } coffee.visible = shown; } };
+  const seen: boolean[][] = [], render = f.input.renderer.render.bind(f.input.renderer);
+  f.input.renderer.render = (scene, camera) => { seen.push([coffee.visible, badge.visible, replayCup.visible]); render(scene, camera); };
+  await captureSequence(f.input, { ...options, frames: 2, view: "front", document: f.doc, evaluator });
+  assert.equal(created, true);
+  assert.ok(seen.length && seen.every(([coffeeVisible, badgeVisible, replayVisible]) => !coffeeVisible && !badgeVisible && replayVisible), "coffee+badge hidden, replay stand-in untouched");
+  assert.equal(coffee.visible, shown, "coffee restored to its discovered visibility");
+  assert.equal(badge.visible, true); f.restored();
+});
+test("sequence restores late-created coffee after a render failure", async () => {
+  const f = fixture(); f.fail(2);
+  const coffee = object({ isMesh: true }), badge = object({ isMesh: true });
+  const inventory = [...f.input.props, badge];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let created = false;
+  const evaluator = { durationSec: 2, begin: () => () => {},
+    evaluate() { if (!created) { created = true; inventory.push(coffee); } coffee.visible = true; } };
+  const seen: boolean[] = [], render = f.input.renderer.render.bind(f.input.renderer);
+  f.input.renderer.render = (scene, camera) => { seen.push(coffee.visible); render(scene, camera); };
+  await assert.rejects(captureSequence(f.input, { ...options, frames: 2, view: "front", document: f.doc, evaluator }), /render failed/);
+  assert.ok(seen.length && seen.every(visible => !visible));
+  assert.equal(coffee.visible, true); assert.equal(badge.visible, true); f.restored();
+});
+for (const preexisting of [true, false]) test("sequence coffee enrollment: preexisting=" + preexisting, async () => {
+  const f = fixture(); const coffee = object({ isMesh: true });
+  const inventory = [...f.input.props, ...(preexisting ? [coffee] : [])];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let created = false;
+  const evaluator = { durationSec: 2, begin: () => () => {},
+    evaluate() { if (!preexisting && !created) { created = true; inventory.push(coffee); } if (!preexisting) coffee.visible = true; } };
+  const seen: boolean[] = [], render = f.input.renderer.render.bind(f.input.renderer);
+  f.input.renderer.render = (scene, camera) => { seen.push(coffee.visible); render(scene, camera); };
+  await captureSequence(f.input, { ...options, frames: 2, view: "front", document: f.doc, evaluator });
+  assert.ok(seen.length && seen.every(visible => !visible));
+  assert.equal(coffee.visible, true); f.restored();
+});
+test("late-created coffee remains visible when hide_props is false", async () => {
+  const f = fixture(); const coffee = object({ isMesh: true });
+  const inventory = [...f.input.props];
+  f.input.props = inventory; f.input.getProps = () => inventory;
+  let created = false, renders = 0;
+  const evaluator = { durationSec: 2, begin: () => () => {},
+    evaluate() { if (!created) { created = true; inventory.push(coffee); } coffee.visible = true; } };
+  f.input.renderer.render = () => { renders++; assert.equal(coffee.visible, true); assert.equal(f.input.helpers[0]!.visible, false); };
+  await captureSequence(f.input, { ...options, hideProps: false, frames: 2, view: "front", document: f.doc, evaluator });
+  assert.equal(renders, 2); assert.equal(coffee.visible, true); f.restored();
 });
 
 test("adapter refuses absent, unsupported and unloaded clips", () => {
