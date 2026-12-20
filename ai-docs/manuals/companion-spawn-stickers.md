@@ -46,7 +46,7 @@ same entries as `MixerState.spawns[]` (at most 16) with a required
 | `assetId` | A manifest `stickers` key for `sticker`; a built-in preset ID for `particle`. Unknown IDs drop the entry with a warning. |
 | `anchor` | Anchor name or `["midpoint", a, b]` (see Anchors). Omitted takes the preset default; a sticker with no same-ID preset needs one or the entry drops. |
 | `offset` | `[x, y, z]` metres in anchor-local space, each clamped to `±0.5`. |
-| `scale` | Clamped to `0.25..4`, default `1`. |
+| `scale` | Clamped to `0.25..4`; default `0.75` for Group 1 `particle` presets, otherwise `1` (see Built-in presets). |
 | `ttlMs` | Required for `spawn`; clamped to `100..10000`. |
 
 A wrong field type is a `Violation` (the intent or state is rejected); an
@@ -59,9 +59,14 @@ hosts.
 
 Anchors are resolved by the host through the clip rig's allocation-free
 `anchorInto`. Names: humanoid bone names, `hand_l|r`, `palm_l|r`,
-`shoulder_l|r`, `head`, `head#cheek|chin`, `chest`, and prop anchors in
-`<prop>#<anchor>` form (`smartphone#screen`, `laptop#keyboard`, `coffee#grip`).
-`camera` is refused. Three anchors were added:
+`shoulder_l|r`, `head`, `head#cheek|chin`, `chest`, prop anchors in
+`<prop>#<anchor>` form (`smartphone#screen`, `phone#screen` as its alias,
+`laptop#keyboard`, `coffee#grip`), and the desk anchors below.
+`camera` is refused: the spawn validator refuses `camera` and every
+`camera#*` anchor (the part before `#` must not be `camera`), whereas the
+renderer helper rejects only the literal `camera`. Scripts must therefore
+not rely on a `camera#*` anchor surviving validated intent or mixer spawns.
+Three anchors were added:
 
 - `laptop#top`: lid top-left at local `(-0.48, 0.346, 0.013)`, including 0.03 m
   clearance in laptop-local space, routed through `propPoint`. Unresolved while
@@ -70,6 +75,18 @@ Anchors are resolved by the host through the clip rig's allocation-free
 - `head#top`: head position plus `0.55 * bustSpan` along world up.
 - `head#side`: `0.48 * bustSpan` along the camera's right axis plus
   `0.12 * bustSpan` up, carrying the head rotation.
+- `desk#laptop`: the laptop prop's rest-world transform (the canonical
+  rest-world supplied by the prop staging when available, otherwise the
+  laptop object's rest/world transform), rather than the live lid point
+  used by `laptop#top`.
+- `desk#spot` and `desk#surface`: framing-derived points in front of the
+  companion on the desk plane, offset from the chest position by
+  `bustSpan` (and framing centre when supplied) instead of naming a prop
+  object. `desk#spot` carries a tilted rotation; `desk#surface` carries
+  the identity rotation.
+- `phone#screen`: alias for `smartphone#screen`; both spellings resolve to
+  the phone/smartphone prop's screen point, offset slightly along its
+  local `+Z`.
 
 `["midpoint", a, b]` takes the average position and the first anchor's
 rotation. An anchor that does not resolve skips that instance with a warning
@@ -96,7 +113,9 @@ float, and a smooth opacity fade across the TTL. Pops never move the body.
 Notification cues in Group 1 default to `0.75` scale, including their vertical
 float lift; Group 2 presets remain at `1`. An explicit `scale` on `pop()` wins.
 `MixerState.spawns` entries and `pop()` share one default scale, so a Group 1
-spawn without `scale` renders like a pop.
+spawn without `scale` renders like a pop. Only `kind: "particle"` Group 1
+presets take the `0.75` default: a pack sticker (`kind: "sticker"`) defaults
+to `1` even when its ID collides with a Group 1 preset.
 The default pack's sleep emits a `zzz` spawn cadence (`id: "sleep_zzz"`,
 `ttlMs` 2,400, on entry and every 3,000 ms) and despawns it on waking.
 

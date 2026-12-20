@@ -12,6 +12,9 @@ export const SPAWN_DEFAULT_ANCHORS: Readonly<Record<string, string>> = Object.fr
   SPAWN_PRESET_IDS.map((id, index) => [id, index < 4 ? "laptop#top" : "head#side"]),
 ));
 const KEYS = new Set(["id", "action", "kind", "assetId", "anchor", "offset", "scale", "ttlMs"]);
+// Group 1 notification-cue presets (mirrors GROUP1 in dashboard-companion-vrm-spawn-atlas.js);
+// omitted particle scale defaults to 0.75 for these only, matching CUE_SCALE in the renderer.
+const GROUP1_PRESET_IDS: ReadonlySet<string> = new Set(["mail_sent", "mail_new", "agent_spawn", "agent_done"]);
 const ANCHOR = /^[A-Za-z][A-Za-z0-9_]{0,47}(#[a-z][a-z0-9_]{0,31})?$/;
 type Catalog = { stickers?: readonly string[] };
 type Warn = (message: string) => void;
@@ -23,7 +26,7 @@ function number(value: unknown, where: string, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
 }
 
-/** Returns a fresh entry; scale defaults to 1 and offset stays omitted unless authored. */
+/** Returns a fresh entry; omitted scale defaults to 0.75 for Group 1 particle presets and 1 otherwise; offset stays omitted unless authored. */
 export function validateSpawn(raw: unknown, catalog: Catalog, warn: Warn, where = "spawn", mixer = false): CompanionSpawn | null {
   if (!isRecord(raw)) throw new Violation(where + " must be an object");
   const drop = (reason: string): null => { warn(where + ": " + reason + "; dropped"); return null; };
@@ -39,7 +42,7 @@ export function validateSpawn(raw: unknown, catalog: Catalog, warn: Warn, where 
   const preset = typeof assetId === "string" && Object.hasOwn(SPAWN_DEFAULT_ANCHORS, assetId);
   const kind = raw["kind"] === undefined && preset ? "particle" : raw["kind"];
   if (kind !== undefined && typeof kind !== "string") throw new Violation(where + ".kind must be a string");
-  const scale = raw["scale"] === undefined ? 1 : number(raw["scale"], where + ".scale", .25, 4);
+  const scale = raw["scale"] === undefined ? (kind === "particle" && typeof assetId === "string" && GROUP1_PRESET_IDS.has(assetId) ? 0.75 : 1) : number(raw["scale"], where + ".scale", .25, 4);
   const ttlMs = raw["ttlMs"] === undefined ? undefined : number(raw["ttlMs"], where + ".ttlMs", 100, 10000);
   let offset: [number, number, number] | undefined;
   if (raw["offset"] !== undefined) {

@@ -537,6 +537,32 @@ test("legacy arrival captures its intent before the next intent and first frame"
 });
 
 
+test("validated Group 1 mixer spawn without scale matches pop at 0.75; explicit scale stays authoritative", async () => {
+  const { validateMixerState } = await import(pathToFileURL(path.join(__dirname, "../../frontend/src/companion-state-machine.ts")).href);
+  const catalog = { clips: [], expressions: [], gestures: [], stickers: [] };
+  const pack = { id: "synthetic", rev: "r1", manifest: { stickers: {} } };
+  const omitted = validateMixerState({ spawns: [{ id: "cue", kind: "particle", assetId: "agent_spawn", anchor: "laptop#top", ttlMs: 1200, seq: 1 }] }, catalog);
+  assert.ok(omitted.ok && omitted.state, JSON.stringify(omitted));
+  assert.equal(omitted.state.spawns[0].scale, 0.75);
+  const t = await setup({ pack });
+  t.S.pop({ id: "agent_spawn" });
+  t.S.fromMixer(omitted.state.spawns[0]);
+  t.frames(1, 0.4);
+  const sprites = t.sprites();
+  assert.equal(sprites.length, 2);
+  near(sprites[0].scale.y, sprites[1].scale.y);
+  near(sprites[0].scale.y, 0.16 * 0.75);
+  assert.deepEqual(sprites[0].position.toArray(), sprites[1].position.toArray());
+  const explicit = validateMixerState({ spawns: [{ id: "loud", kind: "particle", assetId: "agent_spawn", anchor: "laptop#top", ttlMs: 1200, scale: 2, seq: 2 }] }, catalog);
+  assert.ok(explicit.ok && explicit.state, JSON.stringify(explicit));
+  assert.equal(explicit.state.spawns[0].scale, 2);
+  t.S.fromMixer(explicit.state.spawns[0]);
+  t.frames(1, 0.4);
+  const after = t.sprites();
+  assert.equal(after.length, 3);
+  assert.ok(after.some(sprite => Math.abs(sprite.scale.y - 0.16 * 2) < 1e-6), after.map(sprite => sprite.scale.y).join(","));
+  assert.ok(after.some(sprite => Math.abs(sprite.scale.y - 0.16 * 0.75) < 1e-6));
+});
 test("mixer cue without scale matches pop defaults", async () => {
   const t = await setup();
   t.S.pop({ id: "agent_spawn" });
