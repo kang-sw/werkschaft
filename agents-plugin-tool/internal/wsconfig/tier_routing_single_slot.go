@@ -1,38 +1,57 @@
 package wsconfig
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
-// tierRolesAfterBundleMissingTargetGuard lists the after-bundle roles whose
-// inbound node references need a stored node (or same-name bundle) to resolve
-// on older readers that know the name only as a stored node or bundle. It is
-// deliberately limited to the executor and decision: other after-bundle roles
-// (ops-runner, prose-writer) keep their current acceptance of dangling
-// references. Metadata-driven so guarded-role parity stays one table instead
-// of per-role branches.
-var tierRolesAfterBundleMissingTargetGuard = []string{executorTierRole, DecisionTierRole}
+// tierMissingTargetGuard is one guarded after-bundle role: older readers
+// know the name only as a stored node or bundle, so inbound references
+// need a stored node (or same-name bundle) to resolve there. hint is the
+// refusal text for a missing stored target.
+type tierMissingTargetGuard struct {
+	role string
+	hint string
+}
 
-func missingTargetGuardedRole(name string) bool {
-	for _, role := range tierRolesAfterBundleMissingTargetGuard {
-		if role == name {
-			return true
+// tierRolesAfterBundleMissingTargetGuards is deliberately limited to the
+// executor and decision: other after-bundle roles (ops-runner,
+// prose-writer) keep their current acceptance of dangling references.
+var tierRolesAfterBundleMissingTargetGuards = []tierMissingTargetGuard{
+	{role: executorTierRole, hint: "store a whiteboard-executor node before referencing it or use @lead.medium directly"},
+	{role: DecisionTierRole, hint: "store a decision node before referencing it"},
+}
+
+func missingTargetGuard(name string) (tierMissingTargetGuard, bool) {
+	for _, guard := range tierRolesAfterBundleMissingTargetGuards {
+		if guard.role == name {
+			return guard, true
 		}
 	}
-	return false
+	return tierMissingTargetGuard{}, false
+}
+
+// MissingGuardedTierTarget reports whether name is a guarded after-bundle
+// role that routing stores no node or bundle for: the shared predicate
+// behind the graph's missing-target guard and the dashboard's dangling
+// projection.
+func MissingGuardedTierTarget(name string, routing TierRouting) bool {
+	_, guarded := missingTargetGuard(name)
+	return guarded && !routing.ShadowsBundle(name)
 }
 
 // missingGuardedTarget reports whether target names a guarded after-bundle
 // role (executor or decision) with no stored node or bundle shadowing it, so
 // an older reader could not resolve the reference without a stored node.
+// A packaged parent edge never counts: it already names the built-in node.
 func (g *TierGraph) missingGuardedTarget(target tierTarget, packaged bool) bool {
-	return !packaged && missingTargetGuardedRole(target.name) && !g.routing.ShadowsBundle(target.name)
+	return !packaged && MissingGuardedTierTarget(target.name, g.routing)
 }
 
 func missingGuardedTargetError(name string) error {
-	if name == executorTierRole {
-		return missingExecutorTargetError()
+	if guard, ok := missingTargetGuard(name); ok {
+		return errors.New(guard.hint)
 	}
 	return fmt.Errorf("store a %s node before referencing it", name)
 }
@@ -68,6 +87,24 @@ func ValidateSingleSlotPointers(candidate, prior TierRouting) error {
 	return nil
 }
 
+// singleSlotPriorRelevant reports whether candidate carries a non-empty
+// per-size selector on a single-slot role: the only case where
+// ValidateSingleSlotPointers' outcome depends on the prior value, so the
+// only case a first Project edit must read the inherited Global prior.
+func singleSlotPriorRelevant(routing TierRouting) bool {
+	for name, pointers := range routing.Nodes {
+		if SingleSlotNominalTier(name) == "" {
+			continue
+		}
+		for selector, pointer := range pointers {
+			if selector != tierSelectorAll && pointer != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ResolveDecision resolves the shared lightweight decision role for a caller.
 // Only an explicit stored decision "*" is used, at the nominal small size,
 // regardless of a coincident alias or bundle named decision; every other
@@ -91,7 +128,7 @@ func (g *TierGraph) ResolveDecision(callerHarness, leadHarness string) (TierReso
 		explicit = strings.TrimSpace(pointers[tierSelectorAll])
 	}
 	if explicit != "" {
-		return g.walkMode(DecisionTierRole, size, callerHarness, leadHarness, true, false, true)
+		return g.walkMode(DecisionTierRole, size, callerHarness, leadHarness, tierWalkDecisionEntry)
 	}
 	if tier, ok := tinyDefaultTier(callerHarness); ok {
 		return TierResolution{Token: token, Harness: tier.Backend, Size: size, Model: tier.Model, Effort: tier.Effort}, nil

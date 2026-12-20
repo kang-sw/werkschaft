@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -267,5 +270,133 @@ func TestDashboardTierSingleSlotProjectDanglingGuardedOnly(t *testing.T) {
 	}
 	if view.Bare[1].Dangling {
 		t.Fatalf("bare medium -> ops-runner:small marked dangling: %+v", view.Bare[1])
+	}
+}
+
+// seedDashboardStoredRouting writes raw directly into the fixture's global
+// config file, bypassing the structured writer so malformed and legacy-only
+// values can be staged exactly as stored.
+func seedDashboardStoredRouting(t *testing.T, opts wsconfig.Options, raw string) {
+	t.Helper()
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	doc := wsconfig.Config{StructuredOverrides: map[string]json.RawMessage{wsconfig.ItemAgentTierRouting: json.RawMessage(raw)}}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(path)
+}
+
+func assertSingleRouteParseError(t *testing.T, view dashboardTierView) {
+	t.Helper()
+	if view.Error == "" || !strings.Contains(view.Error, "tiny") {
+		t.Fatalf("view error = %q, want parse error naming selector tiny", view.Error)
+	}
+	if len(view.Routing.Nodes) != 0 {
+		t.Fatalf("routing = %+v, want zero graph kept for legacy rendering", view.Routing)
+	}
+	decision := tierViewNode(t, view, wsconfig.DecisionTierRole)
+	if len(decision.Routes) != 4 {
+		t.Fatalf("decision legacy routes = %d, want 4 preserved", len(decision.Routes))
+	}
+	for name, tokenSize := range map[string]string{
+		wsconfig.DecisionTierRole: "decision:small",
+		"whiteboard-executor":     "whiteboard-executor:medium",
+	} {
+		route := tierViewNode(t, view, name).SingleRoute
+		if route == nil {
+			t.Fatalf("%s single_route nil on parse error", name)
+		}
+		if route.Error != view.Error || route.Model != "" || route.Harness != "" || route.Bundle != "" || route.BindingError != "" {
+			t.Fatalf("%s single_route = %+v, want only token/size and the parse error (no binding lookup)", name, route)
+		}
+		if route.Token != tokenSize {
+			t.Fatalf("%s single_route token = %q, want %q", name, route.Token, tokenSize)
+		}
+	}
+}
+
+// A value that does not parse renders the zero graph for legacy fields,
+// but single_route must carry the parse error rather than resolving the
+// explicit decision (or any single-slot role) to a default model.
+func TestDashboardTierSingleSlotMalformedParseErrorPropagatesToSingleRoute(t *testing.T) {
+	malformed := json.RawMessage(`{"nodes":{"decision":{"tiny":"codex.large"}}}`)
+
+	// Malformed draft.
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, malformed, "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSingleRouteParseError(t, view)
+
+	// Malformed stored value.
+	rsrc, opts = dashboardTierFixture(t)
+	seedDashboardStoredRouting(t, opts, string(malformed))
+	view, err = dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, nil, "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSingleRouteParseError(t, view)
+}
+
+// A draft preview reports the save's single-slot authoring error for a
+// newly authored per-size selector, while an unchanged selector against
+// the stored prior (global, or inherited global for a Project first edit)
+// is retained, and a stored legacy value is never re-judged.
+func TestDashboardTierSingleSlotDraftAuthoringErrorMirrorsSave(t *testing.T) {
+	// Newly authored selector against an empty prior.
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, json.RawMessage(`{"nodes":{"decision":{"small":"claude.large"}}}`), "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view.Error, "single-slot role") || !strings.Contains(view.Error, wsconfig.DecisionTierRole) {
+		t.Fatalf("new selector draft error = %q, want single-slot authoring error", view.Error)
+	}
+
+	// Unchanged existing selector carried into a Global draft.
+	rsrc, opts = dashboardTierFixture(t)
+	seedDashboardStoredRouting(t, opts, `{"nodes":{"decision":{"small":"claude.large"}}}`)
+	view, err = dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, json.RawMessage(`{"nodes":{"decision":{"*":"codex.small","small":"claude.large"}}}`), "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Error != "" {
+		t.Fatalf("unchanged legacy draft error: %s", view.Error)
+	}
+	// The stored legacy value itself renders without an authoring error.
+	view, err = dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, nil, "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Error != "" {
+		t.Fatalf("stored legacy view error: %s", view.Error)
+	}
+	// Project first edit: the inherited Global selector is unchanged when
+	// carried verbatim and newly authored when changed. The Project file
+	// stores nothing in this fixture.
+	view, err = dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeProject, json.RawMessage(`{"nodes":{"decision":{"small":"claude.large"}}}`), "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Error != "" {
+		t.Fatalf("inherited unchanged project draft error: %s", view.Error)
+	}
+	view, err = dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeProject, json.RawMessage(`{"nodes":{"decision":{"small":"codex.large"}}}`), "codex", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view.Error, "single-slot role") {
+		t.Fatalf("changed inherited project draft error = %q, want single-slot authoring error", view.Error)
 	}
 }

@@ -74,7 +74,7 @@ func (g *TierGraph) walkFailures() map[string]bool {
 	out := map[string]bool{}
 	for _, name := range sortedKeys(g.nodes) {
 		for _, size := range TierSizes {
-			if _, err := g.walkMode(name, size, "", "", false, true, false); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walkMode(name, size, "", "", tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
 				out[name+":"+size] = true
 			}
 		}
@@ -137,25 +137,13 @@ func (n *tierNode) packagedAt(selector string) bool {
 	return n.packaged && selector == tierSelectorAll
 }
 
-// Older readers know the executor and decision names only as a stored node
-// or bundle. Keep a dangling Project pointer aimed at its missing Global
-// bundle instead of silently redirecting it to the new role. Direct role
-// tokens still work. The guard covers exactly these two roles (see
-// tierRolesAfterBundleMissingTargetGuard); other after-bundle roles keep
-// accepting dangling references.
-func (g *TierGraph) missingExecutorTarget(target tierTarget, packaged bool) bool {
-	return g.missingGuardedTarget(target, packaged)
-}
-
-func missingExecutorTargetError() error {
-	return errors.New("store a whiteboard-executor node before referencing it or use @lead.medium directly")
-}
-
 // targetsBundle is the one target selection that traversal, target
 // validation, and cycle analysis share: whether a node or bundle target
 // selects a bundle rather than a node. A packaged parent edge always selects
 // its built-in group node, never a legacy bundle that kept the group's name;
 // a stored pointer keeps bundle precedence over a node of the same name.
+// In a Project graph a guarded missing target (see MissingGuardedTierTarget)
+// selects its missing Global bundle, never silently the new packaged role.
 func (g *TierGraph) targetsBundle(target tierTarget, packaged bool) bool {
 	switch target.kind {
 	case tierTargetBundle:
@@ -196,7 +184,7 @@ func (g *TierGraph) ResolveNode(name, size, callerHarness string, leadHarnesses 
 	if len(leadHarnesses) > 0 {
 		leadHarness = leadHarnesses[0]
 	}
-	return g.walk(name, canonical, callerHarness, leadHarness, true)
+	return g.walk(name, canonical, callerHarness, leadHarness)
 }
 
 func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error {

@@ -203,10 +203,11 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		}
 		if itemKey == ItemAgentTierRouting && scope == ScopeProject {
 			// Under both locks: single-slot roles author only "*", retaining
-			// unchanged legacy selectors. A first Project edit copies the
-			// inherited Global value, so that is its effective prior.
+			// unchanged legacy selectors. Read the Global prior only when a
+			// candidate size selector makes the outcome depend on it (a
+			// first Project edit inherits Global); validation runs either way.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
-			if _, stored := cfg.StructuredOverrides[itemKey]; !stored {
+			if _, stored := cfg.StructuredOverrides[itemKey]; !stored && singleSlotPriorRelevant(tierRouting) {
 				if fresh, err := readConfigFresh(globalPath); err == nil {
 					prior, _ = ParseTierRouting(fresh.StructuredOverrides[itemKey])
 				}
