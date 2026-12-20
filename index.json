@@ -458,7 +458,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T17:57:28Z"
+        "touched_at": "2026-12-20T17:57:40Z",
+        "impl": {
+          "branch": "impl/develop/study-carve-gap"
+        }
       }
     },
     "261221-feat-companion-sm-ephemeral-memory": {
