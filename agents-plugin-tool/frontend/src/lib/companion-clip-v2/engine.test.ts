@@ -817,3 +817,135 @@ test("phone gaze aggregates source-weighted, ignores hidden, clamps, masks and r
   assert.equal(fallback.weight, 0);
   assert.equal(fallback.owners, 0);
 });
+
+test("interrupted phone fades carry the eased gaze weight on cold scrub and live sampling (#102)", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  const gaze = (sample: Channel | undefined, expected: number, label: string) => {
+    assert.ok(sample?.kind === "prop", label);
+    assert.ok(Math.abs(sample.phoneGazeWeight - expected) < 1e-9, `${label}: ${sample.phoneGazeWeight} != ${expected}`);
+    return sample;
+  };
+  for (const hide of [["attach", "palm_l"], ["detach"]] as const) {
+    const compiled = await program(raw("root", [
+      ["prop", "phone", ["attach", "palm_l"], { show: true }],
+      ["at", 1],
+      ["prop", "phone", [...hide], { show: false, dur: 0.22 }],
+      ["at", 1.11],
+      ["prop", "phone", ["attach", "palm_l"], { show: true, dur: 0.2 }],
+    ]));
+    const scrub = createPlayback(compiled);
+    const scrubAt = (time: number) => sampleTrack(scrub.eval(time, inputs, { scrub: true }).sources[0]!.tracks[0]!, {});
+    const before = scrubAt(1.109);
+    assert.ok(before?.kind === "prop");
+    assert.ok(before.visible, "visible through the interrupted hide");
+    assert.ok(before.phoneGazeWeight > 0.5 && before.phoneGazeWeight < 0.53, `scrubbed hide is partial: ${before.phoneGazeWeight}`);
+    const entry = gaze(scrubAt(1.11), 0.5, "cold scrub show entry continues the interrupted hide");
+    assert.equal(entry.visible, true);
+    gaze(scrubAt(1.21), 0.75, "cold scrub mid show ramp");
+    gaze(scrubAt(1.31), 1, "cold scrub completed show");
+
+    const live = createPlayback(compiled);
+    const liveAt = (time: number) => sampleTrack(live.eval(time, inputs).sources[0]!.tracks[0]!, {});
+    liveAt(0.5);
+    const liveBefore = liveAt(1.109);
+    assert.ok(liveBefore?.kind === "prop" && liveBefore.phoneGazeWeight > 0.5 && liveBefore.phoneGazeWeight < 0.53);
+    const liveEntry = liveAt(1.11);
+    assert.ok(liveEntry?.kind === "prop" && Math.abs(liveEntry.phoneGazeWeight - 0.5) < 0.02 && liveEntry.visible,
+      `live entry stays near the interrupted weight: ${liveEntry?.kind}`);
+    const liveMid = liveAt(1.21);
+    assert.ok(liveMid?.kind === "prop" && Math.abs(liveMid.phoneGazeWeight - 0.75) < 0.03);
+  }
+  for (const hide of [["attach", "palm_l"], ["detach"]] as const) {
+    const playback = createPlayback(await program(raw("root", [
+      ["prop", "phone", ["attach", "palm_l"], { show: false }],
+      ["at", 1],
+      ["prop", "phone", ["attach", "palm_l"], { show: true, dur: 0.22, ease: "linear" }],
+      ["at", 1.11],
+      ["prop", "phone", [...hide], { show: false, dur: 0.2, ease: "linear" }],
+    ])));
+    const scrubAt = (time: number) => sampleTrack(playback.eval(time, inputs, { scrub: true }).sources[0]!.tracks[0]!, {});
+    gaze(scrubAt(1.109), 0.109 / 0.22, "reverse scrub before interruption");
+    const entry = gaze(scrubAt(1.11), 0.5, "reverse cold scrub hide entry");
+    assert.equal(entry.visible, true);
+    gaze(scrubAt(1.21), 0.25, "reverse cold scrub mid hide");
+    const end = gaze(scrubAt(1.31), 0, "reverse cold scrub completed hide");
+    assert.equal(end.visible, false);
+  }
+});
+
+test("release sampling reconstructs a two-level interrupted phone fade at the loop boundary (#102)", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  for (const hide of [["attach", "palm_l"], ["detach"]] as const) {
+    const playback = createPlayback(await program(raw("root", [
+      ["prop", "phone", ["attach", "palm_l"], { show: true }],
+      ["at", 0.3],
+      ["prop", "phone", [...hide], { show: false, dur: 0.6, ease: "linear" }],
+      ["at", 0.6],
+      ["prop", "phone", ["attach", "palm_l"], { show: true, dur: 0.4, ease: "linear" }],
+      ["at", 1.2],
+      ["prop", "phone", ["attach", "palm_l"], { show: true, dur: 0.4, ease: "linear" }],
+    ], { dur: 3, loop: [0, 1] })));
+    const at = (time: number) => sampleTrack(
+      playback.eval(time, inputs, { scrub: true, release: 0.8 }).sources[0]!.tracks[0]!, {});
+    const entry = at(1.0);
+    assert.ok(entry?.kind === "prop" && entry.visible);
+    assert.ok(Math.abs(entry.phoneGazeWeight - 0.75) < 1e-6,
+      `release entry carries the two-level interrupted weight: ${entry.phoneGazeWeight}`);
+    const mid = at(1.2);
+    assert.ok(mid?.kind === "prop" && Math.abs(mid.phoneGazeWeight - 0.875) < 1e-6);
+  }
+});
+
+test("looped outgoing handoff recaptures its pin at each live entry with timeline conversion (#103)", async () => {
+  const std = new Map([["std:pose/handoff", raw("handoff", [
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "desk#spot"], { tip: "index" }],
+    ["at", 0.8],
+    ["prop", "phone", ["attach", "laptop#keyboard"], { show: true, dur: 0.095 }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+  ], { dur: 1, loop: true })]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["at", 0.2], ["blend", "std:pose/handoff", { speed: 2, loop: true }],
+  ]), std));
+  const frame = (x: number): AnchorFrame => ({ position: [x, 0, 0], rotation: IDENTITY });
+  const anchors = new Map([["palm_l", frame(1)], ["laptop#keyboard", frame(2)], ["desk#spot", frame(3)]]);
+  type Capture = { effector: string; cueTime: number; anchor: string; tip: string; offset: number | undefined; rate: number | undefined; total: number | undefined; scrub: boolean | undefined; revision: number };
+  const captures: Capture[] = [];
+  let revision = 0;
+  const arms: Vec3[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name),
+    captureRevision: () => revision,
+    capturePin: (effector, cueTime, anchor, tip, valueFrame) => {
+      captures.push({ effector, cueTime, anchor, tip, offset: valueFrame?.timelineOffset,
+        rate: valueFrame?.timelineRate, total: valueFrame?.total, scrub: valueFrame?.scrub, revision });
+      return { effector: { position: [0, 0, 0], rotation: IDENTITY }, anchor: frame(cueTime) };
+    },
+    base: () => ({ bones: new Map() }), pose() {},
+    prop: target => { anchors.set("phone#grip", frame(target.transform.position[0]!)); },
+    arm: target => { arms.push(target.point); },
+  };
+  const mixer = createMixer(host);
+  const render = (time: number) => {
+    arms.length = 0;
+    mixer.frame(playback.eval(time, host).sources, { total: time, dt: 0.01 });
+    assert.equal(arms.length, 1, `arm at ${time}`);
+    return arms[0]!;
+  };
+  approx(render(0.25), [3, 0, 0]);
+  approx(render(0.61), [0.6, 0, 0]);
+  approx(render(0.625), [0.6, 0, 0]);
+  assert.equal(captures.length, 1, "held frames do not recapture");
+  revision = 1;
+  approx(render(0.63), [0.6, 0, 0]);
+  assert.equal(captures.length, 2, "a capture revision change recaptures the held boundary");
+  approx(render(0.67), [2, 0, 0]);
+  approx(render(0.75), [3, 0, 0]);
+  approx(render(1.11), [1.1, 0, 0]);
+  approx(render(1.125), [1.1, 0, 0]);
+  assert.deepEqual(captures, [
+    { effector: "hand_l", cueTime: 0.2 + 0.8 / 2, anchor: "phone#grip", tip: "index", offset: 0.2, rate: 2, total: 0.82, scrub: false, revision: 0 },
+    { effector: "hand_l", cueTime: 0.2 + 0.8 / 2, anchor: "phone#grip", tip: "index", offset: 0.2, rate: 2, total: 0.86, scrub: false, revision: 1 },
+    { effector: "hand_l", cueTime: 1.1, anchor: "phone#grip", tip: "index", offset: 0.2, rate: 2, total: 1.82, scrub: false, revision: 1 },
+  ]);
+});

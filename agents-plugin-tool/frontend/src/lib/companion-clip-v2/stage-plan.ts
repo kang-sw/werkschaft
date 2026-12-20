@@ -26,17 +26,18 @@ function transitioning(item: StageInput): boolean {
   return item.cue.duration > 0 && (item.fraction === undefined || item.fraction < 1);
 }
 
-function solverSwitch(cue: Cue | undefined, previous: Cue | undefined): boolean {
+export function solverSwitch(cue: Cue | undefined, previous: Cue | undefined): boolean {
   return cue?.kind === "ik" && previous?.kind === "ik"
     && (cue.solver !== previous.solver || cue.tip !== previous.tip || !!cue.twistRef || !!previous.twistRef);
 }
 
-// Mirrors track.ts poseBoundary over cue fields only, so stage planning
-// follows the sampler without a runtime import cycle (track -> compile ->
-// stage-plan). True only when interrupted solver-switch ancestry reaches
-// the sampler's prior-IK reconstruction; the scan stops at the first
-// completed link and never walks finished cue history.
-function poseBoundary(cue: Cue, previous: Cue | undefined): boolean {
+// Shared with track.ts, whose sampler must follow the same ancestry the
+// stage plan declares. stage-plan only type-imports compile.ts, so
+// track -> stage-plan has no cycle. True only when interrupted
+// solver-switch ancestry reaches the sampler's prior-IK reconstruction;
+// the scan stops at the first completed link and never walks finished
+// cue history.
+export function poseBoundary(cue: Cue, previous: Cue | undefined): boolean {
   if (cue.duration <= 0 || !previous) return false;
   if (solverSwitch(cue, previous)) return true;
   let next = cue;

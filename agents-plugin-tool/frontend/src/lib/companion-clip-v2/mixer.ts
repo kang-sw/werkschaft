@@ -170,8 +170,14 @@ function stageChannel(
 
 // The cache is keyed by the arm track memory but must also validate the
 // exact arm and prop cue objects: a new prop transition under the same arm
-// cue must never reuse a pin captured for an earlier prop cue.
-type HandoffCapture = { cues: readonly Cue[]; anchors: Map<string, AnchorFrame> };
+// cue must never reuse a pin captured for an earlier prop cue. The same
+// cue pair can also re-enter on a later loop cycle, so validity further
+// requires the numeric entry times captured at build time (timeline-
+// converted cue times, snapshotted as numbers -- pooled track/frame
+// objects mutate every frame) and the host capture revision. Entry
+// times stay constant across held frames of one entry, so a held
+// transition keeps its pin without recapturing.
+type HandoffCapture = { cues: readonly Cue[]; entries: readonly number[]; revision: number | undefined; anchors: Map<string, AnchorFrame> };
 
 // Boundary anchor for an outgoing handoff: the arm reads its prop where it
 // held it at the transition boundary. Sampling the previous attachment here
@@ -206,10 +212,17 @@ function handoffLookup(
 ): ((name: string) => AnchorFrame | undefined) | undefined {
   if (!handoffs.length) return undefined;
   const track = node.items[0]!.track;
-  const cues: Cue[] = [...node.items.map(item => item.cue),
-    ...handoffs.flatMap(prop => prop.items.map(item => item.cue))];
+  const items = [...node.items, ...handoffs.flatMap(prop => prop.items)];
+  const cues = items.map(item => item.cue);
+  const entries = items.map(item => {
+    const frame = item.track.frame;
+    return (frame.timelineOffset ?? 0) + item.track.totalAtCue / (frame.timelineRate ?? 1);
+  });
+  const revision = host.captureRevision?.();
   let pin = captures.get(track.memory);
-  if (!pin || pin.cues.length !== cues.length || pin.cues.some((cue, index) => cue !== cues[index])) {
+  if (!pin || pin.cues.length !== cues.length || pin.cues.some((cue, index) => cue !== cues[index])
+    || pin.entries.length !== entries.length || pin.entries.some((entry, index) => entry !== entries[index])
+    || pin.revision !== revision) {
     const anchors = new Map<string, AnchorFrame>();
     const allIkOff = node.items.every(item => item.cue.kind === "ik_off");
     for (const prop of handoffs) {
@@ -243,7 +256,7 @@ function handoffLookup(
         }
       }
     }
-    pin = { cues, anchors };
+    pin = { cues, entries, revision, anchors };
     captures.set(track.memory, pin);
   }
   return name => pin!.anchors.get(name) ?? (
