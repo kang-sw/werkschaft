@@ -361,6 +361,22 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 		}
 		c.held++
 		c.rec.Sends = c.sends
+		if !systemNotice {
+			// A fresh admitted message is the wake a tree stop waits
+			// for. System notices never wake a latched conversation.
+			// While a tree-stop barrier bars this conversation the
+			// message is kept and marked fresh instead: no processless
+			// start runs during the cascade, and the barrier release
+			// wakes it (see stop_tree.go). Without a barrier it clears
+			// the latch before signaling below.
+			// A spawn's own first Send (spawnPending until spawned()
+			// enqueues it) is pre-stop admitted work when its
+			// reservation predates a tree fence: sealing it fresh
+			// would resurrect the latched child at barrier release.
+			if !c.spawnPending {
+				c.noteTreeFreshInputLocked()
+			}
+		}
 		c.syncStateLocked()
 		c.cancelModelWaitBackoffForInput()
 		c.cancelQuotaContinuationForInput()
@@ -692,6 +708,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		Compacting:              compacting,
 		HasProcess:              hasProcess,
 		SafeStop:                selfSafe,
+		HasLiveTree:             r.hasLiveTree(replyID),
 		WhiteboardOnly:          wbCapable && rec.WhiteboardOnly,
 		WhiteboardOnlyRev:       wbOnlyRev,
 		UserMessagePreRouter:    preRouterCapable && rec.UserMessagePreRouter,

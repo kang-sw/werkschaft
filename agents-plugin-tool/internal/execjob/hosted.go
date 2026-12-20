@@ -80,6 +80,11 @@ type Hosted struct {
 	// in progress); rootFences the worktrees being released, removed or
 	// acquired, each with its live fences. Both under mu.
 	ownerFences map[string]bool
+	// agentFences are tree-stop fences, independent of ownerFences: each
+	// fence taken by FenceAgentOwners holds its owners here until its own
+	// release runs, so nested tree stops lift only their own holds and a
+	// close fence neither grants nor revokes an agent fence. Under mu.
+	agentFences map[string][]*agentFenceHold
 	rootFences  map[string]*rootFence
 }
 
@@ -233,10 +238,27 @@ type hostedJob struct {
 	stopNotice  string
 	noticeMu    sync.Mutex
 	delivering  bool
+	// deliveringC is open while a delivery (completion or user-stop) is in
+	// flight and closed, under mu, once its outcome is recorded. A tree
+	// stop settling this job waits on it without mu, so an outcome that
+	// lands after the stop began is suppressed instead of retried, while
+	// mail the outcome already admitted stays admitted.
+	deliveringC chan struct{}
+	// wakeSuppressed is set by StopAgentOwner before it stops and settles
+	// the job: no new completion or user-stop wake starts while it is set,
+	// and an in-flight wake whose admission did not land (deferred or
+	// failed) is recorded suppressed/closed rather than retried. It is
+	// cleared when the settle finishes, so a job whose stop failed and
+	// that ends later wakes normally. Under mu; agent-origin jobs only.
+	wakeSuppressed bool
 	// Wait reminders have their own in-memory admission state under h.mu.
 	// They never hold up a completion or a user-stop notice.
 	waitInFlight bool
-	waitStep     int
+	// waitC is open while an exclusive-wait reminder is in flight and
+	// closed, under mu, when it finishes; a tree-stop settle waits on it
+	// like deliveringC.
+	waitC    chan struct{}
+	waitStep int
 	// noticeHold keeps the owner live from the terminal transition through
 	// the first notice attempt, including any wait for ID publication.
 	// Protected by h.mu and never restored or reacquired for retries.

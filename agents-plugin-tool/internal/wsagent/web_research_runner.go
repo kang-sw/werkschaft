@@ -67,10 +67,13 @@ type webResearchBudget struct {
 // webResearchState owns only in-memory jobs and counters. It never registers
 // helper conversations or persists a job store.
 type webResearchState struct {
-	mu          sync.Mutex
-	jobs        map[string]*webResearchJob
-	budgets     map[string]webResearchBudget
-	fenced      map[string]bool
+	mu      sync.Mutex
+	jobs    map[string]*webResearchJob
+	budgets map[string]webResearchBudget
+	fenced  map[string]bool
+	// treeFenced refcounts reversible tree-stop fences by owner,
+	// independent of the close fence (fenced) above.
+	treeFenced  map[string]int
 	interrupted map[string]webResearchInterruptFence
 	closed      bool
 	changed     func()
@@ -171,7 +174,7 @@ func (r *Runner) RunWebResearch(ctx context.Context, drain <-chan struct{}, req 
 	}
 	s := &r.webResearch
 	s.mu.Lock()
-	if s.closed || s.fenced[req.Owner] {
+	if s.closed || s.fenced[req.Owner] || s.treeFenced[req.Owner] > 0 {
 		s.mu.Unlock()
 		return WebResearchResult{}, badRequest("web research owner is closing; start a new open turn before retrying")
 	}
@@ -445,6 +448,47 @@ func (r *Runner) fenceWebResearch(ids []string) map[string]execFence {
 		s.fenced[id] = true
 	}
 	return fences
+}
+
+// fenceWebResearchTree refcounts reversible tree-stop fences for ids
+// and snapshots their running research jobs atomically with the fence.
+// The release lifts only this call's holds (idempotent), independent
+// of the close fence in fenced.
+func (r *Runner) fenceWebResearchTree(ids []string) (map[string]int, func()) {
+	s := &r.webResearch
+	s.mu.Lock()
+	if s.treeFenced == nil {
+		s.treeFenced = map[string]int{}
+	}
+	live := map[string]int{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		s.treeFenced[id]++
+	}
+	for _, j := range s.jobs {
+		if seen[j.owner] {
+			live[j.owner]++
+		}
+	}
+	s.mu.Unlock()
+	var once sync.Once
+	return live, func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for id := range seen {
+				if n := s.treeFenced[id]; n <= 1 {
+					delete(s.treeFenced, id)
+				} else {
+					s.treeFenced[id] = n - 1
+				}
+			}
+		})
+	}
 }
 
 // fenceWebResearchInterrupt shares the admission lock with job insertion.

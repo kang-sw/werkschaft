@@ -537,6 +537,10 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	// A conversation (re)registered while a tree stop bars its id joins
+	// the barrier at the runner's current count; installs after this
+	// increment the mirror directly.
+	c.treeBarrier.Store(int64(r.treeBarriers[rec.ReplyID]))
 	r.trackResidentChildLocked(c)
 	if r.parkedMailFlush[rec.ReplyID] {
 		c.mailDebounce.flush.Store(true)

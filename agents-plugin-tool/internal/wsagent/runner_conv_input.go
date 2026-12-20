@@ -143,6 +143,31 @@ func (c *conv) mailChanged() {
 		// the page.
 		c.r.notify(rec.ReplyID, rec.Root)
 	}
+	if len(mail) > 0 {
+		if c.treeBarrier.Load() > 0 {
+			// Claimed while a tree stop bars this conversation: seal
+			// the claim as fresh-barrier mail for the release wake
+			// instead of clearing the latch mid-cascade. The claimed
+			// mail stays in the record; the kick below starts nothing
+			// while barred.
+			fresh := c.mailSignal.Load()
+			c.treeMailFreshSeq.Store(fresh)
+			if c.treeBarrier.Load() == 0 && fresh > c.treeWakeMailSignal.Load() {
+				// The release raced this claim: its wake may already
+				// have evaluated treeWakeDue before the seal landed.
+				// Only mail signaled after the latch is the fresh wake
+				// that clears it here; older mail stays residual behind
+				// the latch for the next genuine wake.
+				c.treeWakeLatched.Store(false)
+			}
+		} else if c.treeWakeFreshMail() {
+			// Mail signaled after a tree stop latched this conversation is
+			// the fresh wake the stop preserves resumability for; mail
+			// claimed here that signaled before the latch stays held
+			// behind it (kick below then starts nothing).
+			c.treeWakeLatched.Store(false)
+		}
+	}
 	if (len(mail) > 0 || len(c.rec.Mail) > 0) && c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
@@ -314,6 +339,23 @@ func (c *conv) inboxMutated(n int) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	// A tree-stopped conversation resumes only on a fresh message or
+	// post-latch mail (both clear the latch before signaling): residual
+	// inbox entries, exec notices and child reports stay held.
+	if c.treeWakeLatched.Load() && c.proc == nil {
+		return false
+	}
+	// A tree-stop barrier bars processless starts for the whole cascade,
+	// including genuine input admitted (and marked fresh) meanwhile: it
+	// waits in the inbox for the barrier-release wake. A running process
+	// is unaffected; the cascade retires it in its loop. The deferred
+	// mark owes a release re-signal when no latch owns this
+	// conversation (e.g. a transient safe-only fence over a sleeping
+	// child whose retirement never latches it).
+	if c.treeBarrier.Load() > 0 && c.proc == nil {
+		c.deferTreeWake()
+		return false
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
@@ -453,6 +495,17 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 }
 
 func (c *conv) kickInput() {
+	// Direct automatic callers (quota continuation) obey the same tree
+	// wake latch as canKick: held input waits for a fresh message/mail.
+	// The barrier behind the latch bars the same starts directly, so a
+	// direct caller cannot slip a processless start into a cascade.
+	if c.treeWakeLatched.Load() && c.proc == nil {
+		return
+	}
+	if c.treeBarrier.Load() > 0 && c.proc == nil {
+		c.deferTreeWake()
+		return
+	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
 		c.setStatus(func() { c.lastErr = err.Error() })
 		return
@@ -556,6 +609,13 @@ func (c *conv) kickInput() {
 			return
 		}
 		if err := c.startProcess(); err != nil {
+			if errors.Is(err, errTreeWakeBarrier) {
+				// A tree stop barred this start after canKick passed:
+				// nothing was drained, so the input stays held and the
+				// barrier release re-signals it. Nothing settles.
+				c.flushRecord()
+				return
+			}
 			if c.holdPendingProcessStart(err) {
 				return
 			}
@@ -599,12 +659,27 @@ func (c *conv) kickInput() {
 		}
 	}
 	// Preserve Send coverage while keeping non-durable drain I/O off mu.
+	// The barrier-fresh seal is fixed at this same synchronization point
+	// (durable: under c.mu here; ordinary: under c.wmu inside the sealed
+	// drain), never re-read after the drain releases its locks: an
+	// admission landing in that gap would otherwise be marked consumed
+	// by a turn that never drained it and stranded behind the latch.
 	var isolatedCron bool
+	var claimPartial bool
+	// freshOwed records that this drain's claim plan excluded an entry
+	// that may carry a fresh barrier seal (a cron admitted fresh under
+	// the barrier, or any non-cron entry past a refused cron): the
+	// delivered turn must not consume the seal. An excluded refused
+	// cron admitted before the barrier is residual work and does not
+	// set this.
+	var freshOwed bool
 	var covered uint64
+	var seal inboxDrainSeal
 	var recs []wsinbox.Record
 	if durable {
 		c.mu.Lock()
 		covered = c.sends
+		seal = inboxDrainSeal{freshSeq: c.treeFreshSeq.Load(), mailFreshSeq: c.treeMailFreshSeq.Load()}
 		// Refresh under the same lock as Send, since a process start
 		// can take time and the earlier held snapshot is only advisory.
 		held, err = wsinbox.Held(c.inbox)
@@ -617,24 +692,52 @@ func (c *conv) kickInput() {
 				take, cron := planInputClaims(c.rec.Queued, pending, held)
 				if take != nil {
 					isolatedCron = cron
+					for _, rec := range pending {
+						if !take(rec) && (!refusedCron(rec) || c.treeFreshCronOwedLocked(rec)) {
+							freshOwed = true
+						}
+					}
+					for _, rec := range held {
+						if !take(rec) && (!refusedCron(rec) || c.treeFreshCronOwedLocked(rec)) {
+							freshOwed = true
+						}
+					}
 					available := len(pending) + len(held)
 					pending = slices.DeleteFunc(pending, func(rec wsinbox.Record) bool { return !take(rec) })
 					held = slices.DeleteFunc(held, func(rec wsinbox.Record) bool { return !take(rec) })
 					if len(pending)+len(held) < available {
 						// A held cron can be older than the input taken here.
 						// Advance the prefix once the deferred entries settle.
+						// The excluded entries may carry fresh seals this
+						// drain does not cover (freshOwed, above), so the
+						// submitted turn must not advance the consumed seals
+						// for them; an excluded pre-barrier refused cron is
+						// residual and does not hold the delivered input's
+						// seal.
+						claimPartial = true
 						covered = c.drained
 					}
 				}
 				recs, err = wsinbox.ClaimInputs(c.inbox, held)
 			})
+			if err == nil {
+				// Claimed entries are delivered (or settling below), so
+				// their fresh-cron marks retire here; excluded entries
+				// keep theirs until a later claim takes them.
+				for _, rec := range recs {
+					c.dropTreeFreshCronLocked(rec)
+				}
+				for _, rec := range pending {
+					c.dropTreeFreshCronLocked(rec)
+				}
+			}
 		}
 		c.consumeHeldRecordsLocked(recs)
 		c.mu.Unlock()
 	} else {
 		c.beginInboxDrain()
 		defer c.endInboxDrain()
-		recs, covered = c.drainUnconfirmedInbox(false, nil)
+		recs, covered, seal = c.drainUnconfirmedInboxSealed(false, nil)
 	}
 	c.inboxMutated(len(recs))
 	if durable && err != nil {
@@ -654,6 +757,11 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	// Barrier-fresh seals this drain covers, snapshotted at the drain
+	// synchronization point above: admissions racing the drain keep a
+	// higher seal and stay owed.
+	freshAtDrain := seal.freshSeq
+	mailFreshAtDrain := seal.mailFreshSeq
 	from := c.drained
 	if !durable {
 		c.drained = covered
@@ -1009,6 +1117,21 @@ func (c *conv) kickInput() {
 			c.settleOrRetry(TurnFailed, c.lastError(), mark)
 		}
 		return
+	}
+	// This turn was delivered to the process: advance the barrier-fresh
+	// seals over exactly what was drained, and only when nothing drained
+	// waits behind it (rest) and no excluded entry of a partial claim
+	// still carries a fresh seal (freshOwed: a fresh refused cron, or a
+	// non-cron entry past a refused cron). An excluded pre-barrier
+	// refused cron is residual behind the latch and does not preserve
+	// the delivered input's seal. Input queued behind a leading command
+	// is not delivered yet, so its fresh seal stays owed a release wake.
+	// The mail seal keeps the stricter partial-claim gate.
+	if len(rest) == 0 && !freshOwed {
+		c.treeFreshConsumed.Store(freshAtDrain)
+	}
+	if len(rest) == 0 && !claimPartial && len(mail) > 0 {
+		c.treeMailConsumedSeq.Store(mailFreshAtDrain)
 	}
 	if !durable {
 		c.submittedRemoteMail(mail...)

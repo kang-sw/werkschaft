@@ -686,7 +686,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	spawnPending := false
 	if spawn != nil {
 		claimWidth = spawn.claimWidth
-		spawnPending = claimWidth != nil
+		// A direct Runner.Spawn's own reservation (claimParent, reserved
+		// above when claimWidth is nil) owes the same pending-first-send
+		// settlement as an agent.spawn width reservation: without it a
+		// tree stop collecting this subtree could retire the child
+		// before its first message was admitted.
+		spawnPending = claimWidth != nil || claimParent != nil
 		if spawn.collectionMember != nil {
 			spawn.collectionMember.enroll(rec)
 		}
@@ -715,6 +720,16 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if r.resident(c.id) != c {
 			return State{}, errClosed
 		}
+		// The silent path never passes through spawned(), which is what
+		// clears spawnPending: clear it here (and wake any tree-stop
+		// settlement) so a silent child's pending flag cannot leak and
+		// strand a later settlement. Its first turn still starts only
+		// from signalInbox below, through the router loop.
+		c.mu.Lock()
+		c.spawnPending = false
+		c.syncStateLocked()
+		c.mu.Unlock()
+		c.r.broadcastSpawnChange()
 		c.signalInbox()
 		return c.state(), nil
 	}

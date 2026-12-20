@@ -41,19 +41,20 @@ async function openMenu(page, id, keyboard = false) {
   } else await page.locator(row(id) + ' .rid').click({ button: 'right' });
   await page.locator(menu).waitFor();
 }
-async function checkStaleSafeStop(page, control) {
+async function checkStaleSafeStop(page, control, expectedPosts) {
   const posts = [];
   const routeName = '**/agents/plainrow/stop';
   await page.route(routeName, route => {
-    posts.push(route.request().postDataJSON());
+    const body = route.request().postDataJSON();
+    posts.push(body);
     return posts.length === 1
       ? route.fulfill({ status: 409, body: 'session no longer safe to stop' })
-      : route.fulfill({ status: 200, json: { id: 'plainrow', can_control: true, process: false } });
+      : route.fulfill({ status: 200, json: Object.assign({ id: 'plainrow', can_control: true, process: false }, body.tree ? { tree_stopped: true } : {}) });
   });
   await control.and(page.locator('[data-safe="1"]')).waitFor();
   await control.click();
   await until(() => posts.length > 0, 'safe Stop sent');
-  assert.deepEqual(posts[0], { safe_only: true }, 'single-click Stop requests a safe-only admission');
+  assert.deepEqual(posts[0], expectedPosts[0], 'single-click Stop requests its admission body');
   await control.and(page.locator('[data-safe="0"]')).waitFor();
   await control.focus();
   await page.keyboard.press('Space');
@@ -62,7 +63,7 @@ async function checkStaleSafeStop(page, control) {
   await control.and(page.locator('[data-hold-state="ready"]')).waitFor();
   await page.keyboard.up('Space');
   await until(() => posts.length > 1, 'confirmed Stop sent');
-  assert.deepEqual(posts, [{ safe_only: true }, {}], 'only a completed hold can stop the now-busy session');
+  assert.deepEqual(posts, expectedPosts, 'only a completed hold can stop the now-busy session');
   await page.unroute(routeName);
 }
 async function promote(page, id, keyboard = false) {
@@ -123,14 +124,14 @@ async function settleNoAutoRename(page, id) {
       if (theme === 'light') {
         const stop = page.locator(row('plainrow') + ' .drstop');
         await page.locator(row('plainrow') + ' .rid').hover();
-        await checkStaleSafeStop(page, stop);
+        await checkStaleSafeStop(page, stop, [{ safe_only: true, tree: true }, { tree: true }]);
       }
       if (theme === 'dark') {
         await page.route('**/agents/plainrow', route => route.fulfill({
           status: 200, json: { id: 'plainrow', can_control: true, process: true, safe_stop: true }
         }));
         await openMenu(page, 'plainrow');
-        await checkStaleSafeStop(page, page.locator(menu + ' .lmenu-life .spact[data-safe]'));
+        await checkStaleSafeStop(page, page.locator(menu + ' .lmenu-life .spact[data-safe]'), [{ safe_only: true }, {}]);
         await page.unroute('**/agents/plainrow');
       }
       assert.equal(await page.locator('#r-rail button.star, #r-rail .hstar, #r-rail [data-star]').count(), 0, 'no inline favorite button, star badge, or data-star');

@@ -243,6 +243,7 @@ type AgentSessionMeta struct {
 	Compacting          bool
 	HasProcess          bool
 	SafeStop            bool
+	HasLiveTree         bool
 	WhiteboardOnly      bool
 	WhiteboardOnlyRev   int64
 	Backend             string

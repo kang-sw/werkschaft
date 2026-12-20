@@ -88,13 +88,40 @@ func (c *conv) beginInboxDrain() {
 	c.inboxEpoch++
 }
 
+// inboxDrainSeal is the barrier-fresh snapshot taken at the exact
+// synchronization point where a drain fixes its Send coverage: the
+// genuine-admission sequences (inbox fresh seals and claimed-mail
+// seals) the drain can cover. Admissions racing the drain keep a
+// higher seal and stay owed a barrier-release wake.
+type inboxDrainSeal struct {
+	freshSeq     uint64
+	mailFreshSeq uint64
+}
+
+// drainUnconfirmedInboxSealed is drainUnconfirmedInbox plus its seal;
+// the plain wrapper keeps the existing callers (tests included) on the
+// two-value form. The snapshot is taken under wmu together with
+// the c.sends coverage read: every genuine admission (Send, PageInput's
+// committed write, a scheduled prompt) notes its fresh seal under
+// wmu+c.mu, and wmu is held for the whole drain, so no admission can
+// advance a seal between the snapshot and the drain completing. A
+// Send admitted after the drain releases wmu therefore keeps a higher
+// seal than the drained records cover and can never be marked consumed
+// by the turn those records submit. PageInput counts pageInputs, not
+// sends, so the coverage value alone cannot stand in for this seal.
 // The existing write mutex preserves Send/Drain coverage ordering while
 // leaving the snapshot mutex available throughout inbox I/O.
 func (c *conv) drainUnconfirmedInbox(steer bool, take func(wsinbox.Entry) bool) ([]wsinbox.Record, uint64) {
+	records, covered, _ := c.drainUnconfirmedInboxSealed(steer, take)
+	return records, covered
+}
+
+func (c *conv) drainUnconfirmedInboxSealed(steer bool, take func(wsinbox.Entry) bool) ([]wsinbox.Record, uint64, inboxDrainSeal) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.mu.Lock()
 	covered := c.sends
+	seal := inboxDrainSeal{freshSeq: c.treeFreshSeq.Load(), mailFreshSeq: c.treeMailFreshSeq.Load()}
 	c.mu.Unlock()
 	var records []wsinbox.Record
 	if steer {
@@ -106,7 +133,7 @@ func (c *conv) drainUnconfirmedInbox(steer bool, take func(wsinbox.Entry) bool) 
 	c.trackInboxRecordsLocked(records)
 	c.consumeHeldRecordsLocked(records)
 	c.mu.Unlock()
-	return records, covered
+	return records, covered, seal
 }
 
 func (c *conv) trackInboxRecordsLocked(records []wsinbox.Record) {

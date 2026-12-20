@@ -80,6 +80,56 @@ type conv struct {
 	closedMirror          atomic.Bool // a parked loop ended without closing the binding
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
+	// procMirror mirrors c.proc != nil && !c.closed under mu for
+	// lock-free tree projections (hasLiveTree) that must not take c.mu
+	// under r.mu. Kept by syncStateLocked.
+	procMirror atomic.Bool
+	// procStarting counts processless process starts admitted at
+	// startProcessAttempt entry (incremented before the tree-barrier
+	// check, held until the attempt returns, by when a successful start
+	// has published proc). hasLiveTree and tree settlement read it so a
+	// start that passed the barrier check before a fence installs is
+	// visible work, never a procMirror-only blind spot.
+	procStarting atomic.Int64
+	// treeWakeDeferred records a processless kick/start refused by a
+	// transient tree barrier. The barrier release re-signals it only
+	// when no wake latch owns the conversation (a latched retirement
+	// keeps the work residual, latchTreeWake clears the flag).
+	// treeWakeLatched is the reversible tree-stop wake latch: while set
+	// and no process runs, automatic kicks (residual inbox, exec
+	// notices, child reports) start nothing. A fresh admitted message
+	// or post-latch mailbox mail clears it. treeWakeMailSignal is the
+	// mailSignal counter at latch time, distinguishing that fresh mail
+	// from residual undrained mail.
+	treeWakeLatched    atomic.Bool
+	treeWakeMailSignal atomic.Uint64
+	// treeBarrier mirrors this conversation's count in Runner.treeBarriers
+	// for lock-free checks on admission and start paths (which may hold
+	// c.mu, never r.mu). While it is positive and no process runs, no
+	// processless start is admitted; genuine input admitted meanwhile is
+	// kept and marked fresh (below) instead of clearing the latch, and
+	// the barrier release that reaches zero wakes it.
+	treeBarrier      atomic.Int64
+	treeWakeDeferred atomic.Bool
+	// treeFreshSeq counts genuine input admissions (Send, PageInput's
+	// committed write, a scheduled prompt) while the barrier was held;
+	// treeFreshConsumed is the drain's snapshot of it (taken under the
+	// same synchronization point as the drain's Send coverage, never
+	// re-read after the drain) once such input was actually delivered
+	// to a process. The same pair for mailbox mail
+	// claimed while barred (treeMailFreshSeq / treeMailConsumedSeq, the
+	// seal being a mailSignal value). Automatic work (exec completion
+	// notices, system notices, child reports) never advances these.
+	treeFreshSeq        atomic.Uint64
+	treeFreshConsumed   atomic.Uint64
+	treeMailFreshSeq    atomic.Uint64
+	treeMailConsumedSeq atomic.Uint64
+	// Latch-time snapshots: what fresh work was already owed a wake when
+	// this conversation was retired, so the barrier release can tell a
+	// delivery that arrived during the cascade from residual held work.
+	treeFreshAtLatch     atomic.Uint64
+	treeMailFreshAtLatch atomic.Uint64
+	treeWakeFreshPending atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
@@ -94,8 +144,18 @@ type conv struct {
 	previousBoardMode *bool
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
-	drainingInbox  int
-	inboxEpoch     uint64
+	// treeFreshCronNames / treeFreshCronIDs count cron entries DeliverCron
+	// admitted while a tree barrier sealed them fresh (see treeFreshSeq),
+	// by inbox name and by schedule ID (a steer rewrite renames the
+	// entry but keeps its cron ID). Guarded by mu. A durable drain that
+	// claims such an entry drops its marks; an excluded refused cron
+	// still marked here is fresh work its seal must stay owed for,
+	// while an unmarked (pre-barrier) refused cron is residual work
+	// behind the tree-stop latch.
+	treeFreshCronNames map[string]bool
+	treeFreshCronIDs   map[string]int
+	drainingInbox      int
+	inboxEpoch         uint64
 	// wbOnlyRev is the monotonic in-memory revision of rec.WhiteboardOnly
 	// (whiteboard_only.go), seeded at conversation load and bumped on every
 	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames
