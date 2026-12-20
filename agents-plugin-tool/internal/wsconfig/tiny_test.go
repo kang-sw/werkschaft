@@ -12,23 +12,32 @@ func newTinyTestOptions(t *testing.T) Options {
 	return Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 }
 
-func TestTinyResolveDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
+func decisionGraphForTest(t *testing.T, opts Options) *TierGraph {
+	t.Helper()
+	graph, err := LoadTierGraph(opts, nil, []string{"claude", "codex", "agy", "pi-rpc", "werk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return graph
+}
+
+func TestDecisionResolveDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
 	opts := newTinyTestOptions(t)
+	graph := decisionGraphForTest(t, opts)
 	cases := []struct {
 		harness string
-		want    AgentTier
-		found   bool
+		want    TierResolution
 	}{
-		{harness: "claude", want: AgentTier{Backend: "claude", Model: "haiku", Effort: "low"}, found: true},
-		{harness: "codex", want: AgentTier{Backend: "codex", Model: "gpt-5.6-luna", Effort: "low"}, found: true},
-		{harness: "agy", want: AgentTier{Backend: "agy", Model: "gemini-4-hydrogen", Effort: "low"}, found: true},
-		{harness: "pi-rpc"},
-		{harness: "werk"},
+		{harness: "claude", want: TierResolution{Token: "decision:small", Harness: "claude", Size: "small", Model: "haiku", Effort: "low"}},
+		{harness: "codex", want: TierResolution{Token: "decision:small", Harness: "codex", Size: "small", Model: "gpt-5.6-luna", Effort: "low"}},
+		{harness: "agy", want: TierResolution{Token: "decision:small", Harness: "agy", Size: "small", Model: "gemini-4-hydrogen", Effort: "low"}},
+		{harness: "pi-rpc", want: TierResolution{Token: "small", Harness: "pi-rpc", Size: "small"}},
+		{harness: "werk", want: TierResolution{Token: "small", Harness: "werk", Size: "small"}},
 	}
 	for _, tc := range cases {
-		got, found, err := ResolveTiny(opts, tc.harness)
-		if err != nil || found != tc.found || got != tc.want {
-			t.Errorf("ResolveTiny(%q) = (%+v, %t, %v), want (%+v, %t, nil)", tc.harness, got, found, err, tc.want, tc.found)
+		got, err := graph.ResolveDecision(tc.harness, tc.harness)
+		if err != nil || got.Token != tc.want.Token || got.Harness != tc.want.Harness || got.Size != tc.want.Size || got.Model != tc.want.Model || got.Effort != tc.want.Effort || got.Bundle != "" {
+			t.Errorf("ResolveDecision(%q) = (%+v, %v), want %+v with no bundle", tc.harness, got, err, tc.want)
 		}
 	}
 
@@ -48,25 +57,31 @@ func TestTinyResolveDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
 	}
 }
 
-func TestTinyResolveExplicitGlobalOverridesHarnessDefaults(t *testing.T) {
+func TestDecisionIgnoresExplicitGlobalTiny(t *testing.T) {
 	opts := newTinyTestOptions(t)
 	resolver := NewResolver(opts, nil, nil, nil)
 	raw := `{"harness":"codex","model":"gpt-explicit","effort":"low"}`
 	if err := resolver.Set(ItemAgentTiny, raw, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	want := AgentTier{Backend: "codex", Model: "gpt-explicit", Effort: "low"}
-	for _, harness := range []string{"claude", "codex", "agy", "pi-rpc", "werk"} {
-		got, found, err := ResolveTiny(opts, harness)
-		if err != nil || !found || got != want {
-			t.Errorf("ResolveTiny(%q) with explicit global tiny = (%+v, %t, %v), want (%+v, true, nil)", harness, got, found, err, want)
+	// The legacy agent.tiny value keeps its configuration read/write surface
+	// (below) but is not read at runtime: an unset decision still resolves
+	// to each caller's harness lightweight default.
+	graph := decisionGraphForTest(t, opts)
+	for harness, wantModel := range map[string]string{"claude": "haiku", "codex": "gpt-5.6-luna", "agy": "gemini-4-hydrogen"} {
+		got, err := graph.ResolveDecision(harness, harness)
+		if err != nil || got.Model != wantModel || got.Harness != harness {
+			t.Errorf("ResolveDecision(%q) with stored legacy tiny = (%+v, %v), want %s default", harness, got, err, wantModel)
 		}
+	}
+	if value, ok := GlobalOverride(opts, ItemAgentTiny); !ok || value != raw {
+		t.Fatalf("stored legacy tiny = (%q, %t), want configuration value retained", value, ok)
 	}
 	if err := resolver.Unset(ItemAgentTiny, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	if got, found, err := ResolveTiny(opts, "claude"); err != nil || !found || got.Model != "haiku" {
-		t.Fatalf("ResolveTiny(claude) after reset = (%+v, %t, %v), want builtin haiku", got, found, err)
+	if got, err := decisionGraphForTest(t, opts).ResolveDecision("claude", "claude"); err != nil || got.Model != "haiku" {
+		t.Fatalf("ResolveDecision(claude) after reset = (%+v, %v), want builtin haiku", got, err)
 	}
 }
 
@@ -105,8 +120,9 @@ func TestTinyRejectsMalformedInput(t *testing.T) {
 		t.Fatalf("NormalizeTiny(valid) = (%q, %v), want canonical JSON", got, err)
 	}
 
-	// A malformed value already stored by a hand edit or damaged file must be
-	// reported rather than silently falling back to a harness default.
+	// A malformed legacy value already stored by a hand edit is retained at
+	// the configuration surface but not read at runtime: decision resolution
+	// still returns the caller's harness default instead of failing on it.
 	path, err := GlobalPath(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +131,8 @@ func TestTinyRejectsMalformedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	InvalidatePath(path)
-	if got, found, err := ResolveTiny(opts, "claude"); err == nil || found {
-		t.Fatalf("ResolveTiny(malformed stored tiny) = (%+v, %t, %v), want error", got, found, err)
+	if got, err := decisionGraphForTest(t, opts).ResolveDecision("claude", "claude"); err != nil || got.Model != "haiku" {
+		t.Fatalf("ResolveDecision(malformed stored tiny) = (%+v, %v), want builtin haiku default", got, err)
 	}
 }
 
@@ -204,8 +220,10 @@ func TestTinyScalarOverridesSurviveLegacyWriterUnrelatedWriteAndReopen(t *testin
 	}
 	InvalidatePath(path)
 	reopened := Options{ConfigHome: opts.ConfigHome, CacheHome: opts.CacheHome}
-	if got, found, err := ResolveTiny(reopened, "claude"); err != nil || !found || got != (AgentTier{Backend: "codex", Model: "gpt-legacy", Effort: "low"}) {
-		t.Fatalf("ResolveTiny after legacy writer/reopen = (%+v, %t, %v)", got, found, err)
+	// The stored legacy tiny survives the legacy writer at the configuration
+	// surface, but decision resolution does not read it.
+	if got, err := decisionGraphForTest(t, reopened).ResolveDecision("claude", "claude"); err != nil || got.Harness != "claude" || got.Model != "haiku" || got.Effort != "low" {
+		t.Fatalf("ResolveDecision after legacy writer/reopen = (%+v, %v), want claude haiku default", got, err)
 	}
 	if value, ok := GlobalOverride(reopened, ItemAgentUserMessagePreRouter); !ok || value != "true" {
 		t.Fatalf("legacy pre-router scalar lost across legacy writer/reopen: (%q, %t)", value, ok)
@@ -233,8 +251,8 @@ func TestTinyScalarOverridesSurviveLegacyWriterUnrelatedWriteAndReopen(t *testin
 	if files[ScopeGlobal].Overrides[ItemAgentTiny] != tinyRaw || files[ScopeGlobal].Overrides[ItemAgentUserMessagePreRouter] != "true" {
 		t.Fatalf("unrelated new write lost decision settings: %#v", files[ScopeGlobal].Overrides)
 	}
-	if got, found, err := ResolveTiny(reopened, "werk"); err != nil || !found || got.Model != "gpt-legacy" {
-		t.Fatalf("ResolveTiny after unrelated write/reopen = (%+v, %t, %v)", got, found, err)
+	if got, err := decisionGraphForTest(t, reopened).ResolveDecision("werk", "werk"); err != nil || got.Harness != "werk" || got.Model != "" {
+		t.Fatalf("ResolveDecision after unrelated write/reopen = (%+v, %v), want werk small fallback", got, err)
 	}
 	if value, ok := GlobalOverride(reopened, ItemAgentUserMessagePreRouter); !ok || value != "true" {
 		t.Fatalf("legacy pre-router scalar lost across unrelated write/reopen: (%q, %t)", value, ok)

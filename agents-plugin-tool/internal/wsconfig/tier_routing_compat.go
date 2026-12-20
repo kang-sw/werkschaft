@@ -28,6 +28,7 @@ var tierRolesAfterBundles = map[string]bool{
 	"ops-runner":            true,
 	"prose-writer":          true,
 	executorTierRole:        true,
+	DecisionTierRole:        true,
 }
 
 func tierBuiltinCollisionKind(name string) (string, bool) {
@@ -73,7 +74,7 @@ func (g *TierGraph) walkFailures() map[string]bool {
 	out := map[string]bool{}
 	for _, name := range sortedKeys(g.nodes) {
 		for _, size := range TierSizes {
-			if _, err := g.walk(name, size, "", "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walkMode(name, size, "", "", tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
 				out[name+":"+size] = true
 			}
 		}
@@ -136,28 +137,19 @@ func (n *tierNode) packagedAt(selector string) bool {
 	return n.packaged && selector == tierSelectorAll
 }
 
-// Older readers know the executor name only as a stored node or bundle.
-// Keep a dangling Project pointer aimed at its missing Global bundle instead
-// of silently redirecting it to the new role. Direct role tokens still work.
-func (g *TierGraph) missingExecutorTarget(target tierTarget, packaged bool) bool {
-	return !packaged && target.name == executorTierRole && !g.routing.ShadowsBundle(executorTierRole)
-}
-
-func missingExecutorTargetError() error {
-	return errors.New("store a whiteboard-executor node before referencing it or use @lead.medium directly")
-}
-
 // targetsBundle is the one target selection that traversal, target
 // validation, and cycle analysis share: whether a node or bundle target
 // selects a bundle rather than a node. A packaged parent edge always selects
 // its built-in group node, never a legacy bundle that kept the group's name;
 // a stored pointer keeps bundle precedence over a node of the same name.
+// In a Project graph a guarded missing target (see MissingGuardedTierTarget)
+// selects its missing Global bundle, never silently the new packaged role.
 func (g *TierGraph) targetsBundle(target tierTarget, packaged bool) bool {
 	switch target.kind {
 	case tierTargetBundle:
 		return true
 	case tierTargetNode:
-		if g.project && g.missingExecutorTarget(target, packaged) {
+		if g.project && g.missingGuardedTarget(target, packaged) {
 			return true
 		}
 		_, bundle := g.bundles[target.name]
@@ -192,7 +184,7 @@ func (g *TierGraph) ResolveNode(name, size, callerHarness string, leadHarnesses 
 	if len(leadHarnesses) > 0 {
 		leadHarness = leadHarnesses[0]
 	}
-	return g.walk(name, canonical, callerHarness, leadHarness, true)
+	return g.walk(name, canonical, callerHarness, leadHarness)
 }
 
 func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error {
@@ -206,11 +198,11 @@ func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error
 		return nil
 	}
 	// Global saves and changed Project pointers both use strict validation.
-	if target.kind == tierTargetNode && g.missingExecutorTarget(target, packaged) {
+	if target.kind == tierTargetNode && g.missingGuardedTarget(target, packaged) {
 		if g.project {
 			return nil
 		}
-		return missingExecutorTargetError()
+		return missingGuardedTargetError(target.name)
 	}
 	// An unsized reference could name a Global bundle before this group
 	// existed. Keep a dangling Project reference isolated; changed pointers

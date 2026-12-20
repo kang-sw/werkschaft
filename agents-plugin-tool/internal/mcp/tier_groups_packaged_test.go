@@ -56,7 +56,7 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	routed++
 	for name, parent := range parents {
 		if parent == "" {
-			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage", "playbook-web-research"}, name) {
+			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage", "playbook-web-research", wsconfig.DecisionTierRole}, name) {
 				t.Errorf("%s has no parent", name)
 			}
 			routed++

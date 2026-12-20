@@ -172,6 +172,43 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 	for _, role := range roles {
 		keys["js.tiers.playbook."+role.Role+".description"] = "tier-routing role " + role.Role
 	}
+	// The tier-routing harness and single-source strings have no literal
+	// call site yet: the separate FE slice naming them in
+	// assets/dashboard-settings-tiers*.js lives in another worktree and
+	// lands independently. Until those direct references land they are
+	// nevertheless shipped — frame_assets.go's
+	// tierRoutingI18nMergeScript serves every js.settings.tier_routing.*
+	// string in the lazy routing table, and the Settings page table
+	// serves js.settings.* — so count exactly these 20 finite keys as
+	// used (never a blanket prefix). TestEveryUsedKeyIsInTheEnglishTable
+	// fails if one disappears from en.json, TestEveryEnglishKeyIsUsed
+	// fails if the namespaces grow one that is not listed here, and the
+	// wsdashboard delivery test re-derives the set from the two
+	// namespaces (count 20) in every served table.
+	for _, key := range []string{
+		"js.settings.tier_routing.harness.builtin_badge",
+		"js.settings.tier_routing.harness.builtin_tag",
+		"js.settings.tier_routing.harness.edit",
+		"js.settings.tier_routing.harness.edit_hint",
+		"js.settings.tier_routing.harness.foot",
+		"js.settings.tier_routing.harness.locked",
+		"js.settings.tier_routing.harness.matrix_hint",
+		"js.settings.tier_routing.harness.matrix_title",
+		"js.settings.tier_routing.harness.mode_badge",
+		"js.settings.tier_routing.harness.reset_slot",
+		"js.settings.tier_routing.harness.reset_slot_hint",
+		"js.settings.tier_routing.harness.saved",
+		"js.settings.tier_routing.harness.scope_hint",
+		"js.settings.tier_routing.harness.werk_hint",
+		"js.settings.tier_routing.single_source.note",
+		"js.settings.tier_routing.single_source.preview",
+		"js.settings.tier_routing.single_source.preview_note",
+		"js.settings.tier_routing.single_source.resolved",
+		"js.settings.tier_routing.single_source.section",
+		"js.settings.tier_routing.single_source.tag",
+	} {
+		keys[key] = "tierRoutingI18nMergeScript dynamic delivery (frame_assets.go)"
+	}
 	return keys, plural
 }
 

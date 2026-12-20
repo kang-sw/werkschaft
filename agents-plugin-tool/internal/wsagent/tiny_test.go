@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -74,13 +73,21 @@ func TestTinyAcquireResolvesDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T
 	}
 }
 
-func TestTinyAcquireExplicitGlobalWinsAcrossHarnesses(t *testing.T) {
+func TestTinyAcquireExplicitDecisionRouteWinsAcrossHarnesses(t *testing.T) {
 	runner, cfg, pool := newTinyDecisionRunner(t, func(cfg *wsconfig.Options) {
 		resolver := wsconfig.NewResolver(*cfg, nil, nil, nil)
-		if err := resolver.Set(wsconfig.ItemAgentTiny, `{"harness":"claude","model":"explicit-tiny","effort":"low"}`, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		// A stored legacy agent.tiny is retained at the configuration surface
+		// but no longer read at runtime; the explicit decision route wins.
+		if err := resolver.Set(wsconfig.ItemAgentTiny, `{"harness":"codex","model":"deprecated-tiny","effort":"low"}`, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
 		}
 		if err := resolver.Set(wsconfig.ItemAgentUserMessagePreRouter, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(*cfg, "small", "", "explicit-tiny", BackendClaude, "low"); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"decision":{"*":"claude.small"}}}`), wsconfig.ScopeGlobal); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -91,12 +98,12 @@ func TestTinyAcquireExplicitGlobalWinsAcrossHarnesses(t *testing.T) {
 	for _, harness := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPiRPC, BackendWerk} {
 		got, err := runner.tinyAcquire(pool, t.TempDir(), "reply-"+harness, harness, "decision system")
 		if err != nil || got != want {
-			t.Errorf("tinyAcquire(%q) with explicit tiny = (%+v, %v), want %+v", harness, got, err, want)
+			t.Errorf("tinyAcquire(%q) with explicit decision route = (%+v, %v), want %+v", harness, got, err, want)
 		}
 	}
 }
 
-func TestTinyAcquireRejectsMalformedStoredTinyAndUnavailablePool(t *testing.T) {
+func TestTinyAcquireIgnoresMalformedStoredTinyAndRejectsMalformedDecisionGraph(t *testing.T) {
 	runner, cfg, pool := newTinyDecisionRunner(t, nil)
 	if _, err := runner.tinyAcquire(nil, t.TempDir(), "reply", BackendClaude, "decision system"); err == nil {
 		t.Fatal("nil pool accepted")
@@ -111,28 +118,47 @@ func TestTinyAcquireRejectsMalformedStoredTinyAndUnavailablePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	writeGlobal := func(mutate func(*wsconfig.Config)) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc wsconfig.Config
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		mutate(&doc)
+		broken, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, broken, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wsconfig.InvalidatePath(path)
 	}
-	var doc wsconfig.Config
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
+	// A malformed legacy agent.tiny is not read at runtime: the unset
+	// decision still resolves to the claude lightweight default.
+	writeGlobal(func(doc *wsconfig.Config) {
+		if doc.Overrides == nil {
+			doc.Overrides = map[string]string{}
+		}
+		doc.Overrides[wsconfig.ItemAgentTiny] = `{"harness":"claude"}`
+	})
+	if got, err := runner.tinyAcquire(pool, t.TempDir(), "reply", BackendClaude, "decision system"); err != nil || got.Model != "haiku" || got.Harness != BackendClaude {
+		t.Fatalf("tinyAcquire(malformed stored tiny) = (%+v, %v), want claude haiku default", got, err)
 	}
-	if doc.Overrides == nil {
-		doc.Overrides = map[string]string{}
-	}
-	doc.Overrides[wsconfig.ItemAgentTiny] = `{"harness":"claude"}`
-	broken, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, broken, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wsconfig.InvalidatePath(path)
-	if _, err := runner.tinyAcquire(pool, t.TempDir(), "reply", BackendClaude, "decision system"); err == nil || !strings.Contains(err.Error(), wsconfig.ItemAgentTiny) {
-		t.Fatalf("tinyAcquire(malformed stored tiny) error = %v, want %s validation error", err, wsconfig.ItemAgentTiny)
+	// A malformed tier-routing graph is refused rather than silently
+	// defaulted: ResolveDecision surfaces the graph error with no retry.
+	writeGlobal(func(doc *wsconfig.Config) {
+		if doc.StructuredOverrides == nil {
+			doc.StructuredOverrides = map[string]json.RawMessage{}
+		}
+		doc.StructuredOverrides[wsconfig.ItemAgentTierRouting] = json.RawMessage(`{"nodes":[]}`)
+	})
+	if _, err := runner.tinyAcquire(pool, t.TempDir(), "reply", BackendClaude, "decision system"); err == nil {
+		t.Fatal("tinyAcquire(malformed decision graph) succeeded, want graph refusal")
 	}
 }
 
@@ -153,7 +179,7 @@ func TestRunAlarmWatcherUsesTinyWithPreRouterOffAndSmallFallback(t *testing.T) {
 		t.Fatalf("claude watcher request = %+v", req)
 	}
 
-	// pi-rpc and werk have no built-in tiny default and retain the existing
+	// pi-rpc and werk have no built-in decision default and retain the existing
 	// small route, still attributed to the shared decision slot.
 	pool.script("werk-small", supervisorPoolReply{text: answer})
 	got, err = runner.RunAlarmWatcher(context.Background(), pool, t.TempDir(), "alarm-werk", BackendWerk, "alarm snapshot", "alarm system", schema)

@@ -381,6 +381,69 @@ func SetAgentTierValue(opts Options, global bool, tier, harness string, value Ag
 	return presentationAgentConfig(effectiveAgentConfig(cfg)), nil
 }
 
+// seededLeafForTier returns the leaf a tier write seeds a new mapping from:
+// the effective alias leaf for key, falling back to the legacy tiers seed
+// when that leaf names no backend or model (pi-rpc never takes the fallback,
+// matching the historic writer). The second result reports a tiers fallback.
+func seededLeafForTier(effective Config, tier, key string) (AgentTier, bool) {
+	existing := effective.Agents.ModelAliases[tier][key]
+	if key != "pi-rpc" && strings.TrimSpace(existing.Backend) == "" && strings.TrimSpace(existing.Model) == "" {
+		if fallback, ok := effective.Agents.Tiers[tier]; ok {
+			return fallback, true
+		}
+	}
+	return existing, false
+}
+
+// leafEdit is a normalized agents.tier leaf input shared by the single-leaf
+// writer and the atomic harness-tier writer. backend is the already-resolved
+// slot backend (see resolveSlotBackend). Field presence survives in the has*
+// flags and applyProvider: an absent provider preserves the slot's provider,
+// while present-but-empty stores the empty/default representation.
+type leafEdit struct {
+	backend       string
+	hasBackend    bool // a non-empty backend input was supplied
+	model         string
+	hasModel      bool // a non-empty model input was supplied
+	effort        string
+	hasEffort     bool // an effort field was supplied ("" / "none" clear it)
+	provider      string
+	applyProvider bool
+}
+
+// mapping applies the shared agents.tier leaf-writer field rules for key:
+// the mapping is seeded from existing only when neither backend nor model
+// input is present, present backend/model replace the seed, a mismatched
+// seeded backend heals to the slot's own harness, effort is cleared unless
+// an effort value was supplied, and the provider is stored only when
+// applyProvider says the caller supplied (or must preserve) one.
+func (e leafEdit) mapping(existing AgentTier, key string) AgentTier {
+	mapping := AgentTier{}
+	if !e.hasBackend && !e.hasModel {
+		mapping = existing
+	}
+	if e.backend != "" {
+		mapping.Backend = e.backend
+	}
+	if e.model != "" {
+		mapping.Model = e.model
+	}
+	if mapping.Backend != "" && !slotBackendMatches(key, mapping.Backend) {
+		// An effort-only edit copied a legacy seed that names another
+		// harness; the slot runs on its own harness, so store that.
+		mapping.Backend, _ = resolveSlotBackend(key, "", mapping.Model)
+	}
+	if e.hasEffort {
+		mapping.Effort = e.effort
+	} else {
+		mapping.Effort = ""
+	}
+	if e.applyProvider {
+		mapping.Provider = e.provider
+	}
+	return mapping
+}
+
 func setAgentsTierForHarness(opts Options, global bool, tier, backend, model, harness, provider string, effortValues ...string) (Config, error) {
 	tier = normalizedTier(tier)
 	if tier == "" {
@@ -422,37 +485,13 @@ func setAgentsTierForHarness(opts Options, global bool, tier, backend, model, ha
 		if stored.Agents.ModelAliases[tier] == nil {
 			stored.Agents.ModelAliases[tier] = map[string]AgentTier{}
 		}
-		existing := effective.Agents.ModelAliases[tier][key]
-		if key != "pi-rpc" {
-			if fallback, ok := effective.Agents.Tiers[tier]; ok {
-				if strings.TrimSpace(existing.Backend) == "" && strings.TrimSpace(existing.Model) == "" {
-					existing = fallback
-				}
-			}
-		}
-		mapping := AgentTier{}
-		if !hasBackendInput && !hasModelInput {
-			mapping = existing
-		}
-		if backend != "" {
-			mapping.Backend = backend
-		}
-		if model != "" {
-			mapping.Model = model
-		}
-		if mapping.Backend != "" && !slotBackendMatches(key, mapping.Backend) {
-			// An effort-only edit copied a legacy seed that names another
-			// harness; the slot runs on its own harness, so store that.
-			mapping.Backend, _ = resolveSlotBackend(key, "", mapping.Model)
-		}
-		if hasEffort {
-			mapping.Effort = effort
-		} else {
-			mapping.Effort = ""
-		}
-		if provider != "" {
-			mapping.Provider = provider
-		}
+		existing, _ := seededLeafForTier(effective, tier, key)
+		mapping := leafEdit{
+			backend: backend, hasBackend: hasBackendInput,
+			model: model, hasModel: hasModelInput,
+			effort: effort, hasEffort: hasEffort,
+			provider: provider, applyProvider: provider != "",
+		}.mapping(existing, key)
 		stored.Agents.ModelAliases[tier][key] = mapping
 		return nil
 	})
@@ -900,6 +939,21 @@ func normalizedHarness(value string) string {
 		return "werk"
 	default:
 		return ""
+	}
+}
+
+// NormalizeBuiltinHarness returns the canonical identity of exactly the
+// five current built-in harnesses (claude, codex, agy, werk, pi-rpc),
+// applying the same casing/whitespace normalization as normalizedHarness.
+// Extensions, the retired pi alias, "default", and empty identity are not
+// built-ins and report false. Disabled or unavailable built-ins still
+// normalize: identity is about editability here, not launchability.
+func NormalizeBuiltinHarness(harness string) (string, bool) {
+	switch key := normalizedHarness(harness); key {
+	case "claude", "codex", "agy", "werk", "pi-rpc":
+		return key, true
+	default:
+		return "", false
 	}
 }
 

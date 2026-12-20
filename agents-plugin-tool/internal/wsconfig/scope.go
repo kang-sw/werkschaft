@@ -191,10 +191,17 @@ const (
 	// ItemAgentTierRoutingDynamicClassifier names the tier token (for example
 	// "small" or "claude.small") resolved through the static tier resolver to
 	// run the dynamic tier classifier call when agent.tier_routing_dynamic is
-	// true. An empty token uses the shared decision model.
+	// true. Deprecated: retained only so legacy configuration reads, writes
+	// and retired-spelling canonicalization keep working at configuration
+	// surfaces; runtime classifier selection no longer reads it and uses the
+	// shared decision role instead.
 	ItemAgentTierRoutingDynamicClassifier = "agent.tier_routing_dynamic_classifier"
 
 	// ItemAgentTiny pins the decision model independently of spawn tiers.
+	// Deprecated: retained only so legacy configuration reads, writes and
+	// parsing keep working at configuration surfaces; runtime decision
+	// selection no longer reads it and uses the shared decision role (with
+	// harness lightweight defaults when unset) instead.
 	ItemAgentTiny = "agent.tiny"
 
 	// ItemAgentUserMessagePreRouter is a retained legacy global-only scalar.

@@ -16,8 +16,8 @@ func TestDynamicTierRouterUsesTinyDefaultWithPreRouterOff(t *testing.T) {
 		t.Fatalf("legacy pre-router default = %q", value)
 	}
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	// classifier is unset, so the dynamic router resolves the shared tiny slot
-	// independently of the opt-in user-message pre-router flag.
+	// decision is unset, so the dynamic router resolves the shared decision
+	// default independently of the opt-in user-message pre-router flag.
 	f.claudePool.replyFn = func(string) (string, error) { return `{"tier":"large"}`, nil }
 
 	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
@@ -73,19 +73,27 @@ func TestLegacyPreRouterConfigRemainsT0CompatibleAndDocumentedNoOp(t *testing.T)
 		wsconfig.ItemAgentUserMessagePreRouter,
 		"no runtime effect",
 		"Unified Session Controls",
-		wsconfig.ItemAgentTiny,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config.list missing %q:\n%s", want, text)
 		}
 	}
+	// The pre-router assertions above are the positive sentinels that the
+	// listing rendered. agent.tiny is deprecated (6187): it stays directly
+	// writable/readable but must not appear in config.list discovery.
+	if strings.Contains(text, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed deprecated %s:\n%s", wsconfig.ItemAgentTiny, text)
+	}
 }
 
-func TestDynamicTierRouterExplicitClassifierTokenIgnoresTiny(t *testing.T) {
+func TestDynamicTierRouterExplicitDecisionRouteIgnoresTiny(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	// Both deprecated keys stay stored at the configuration surface but are
+	// not read at runtime; the explicit decision route selects the classifier.
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTiny, `{"harness":"claude","model":"explicit-tiny","effort":"low"}`)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "codex.small")
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"codex.small"}}}`)
 	f.codexPool.replyFn = func(string) (string, error) { return `{"tier":"large"}`, nil }
 
 	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
@@ -106,7 +114,7 @@ func TestDynamicTierRouterExplicitClassifierTokenIgnoresTiny(t *testing.T) {
 	}
 	spec := f.codexPool.specs[0]
 	if spec.Model != "codex-mini-test" || spec.Effort != "low" {
-		t.Fatalf("explicit classifier StartSpec = %+v, want static codex.small codex-mini-test/low", spec)
+		t.Fatalf("explicit classifier StartSpec = %+v, want decision codex.small codex-mini-test/low", spec)
 	}
 	worker, _ := f.claudeWork.waitStart(t, 0)
 	if worker.Model != "claude-opus-test" {
@@ -114,7 +122,7 @@ func TestDynamicTierRouterExplicitClassifierTokenIgnoresTiny(t *testing.T) {
 	}
 }
 
-func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T) {
+func TestDynamicTierRouterTinyConfigValidationAndMalformedIgnored(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
 	if v, err := resolver.Get(f.key, wsconfig.ItemAgentUserMessagePreRouter); err != nil || v.Value != "false" {
@@ -135,6 +143,21 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	}
 	if v, err := resolver.Get(f.key, wsconfig.ItemAgentTiny); err != nil || v.Value != `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}` {
 		t.Fatalf("normalized tiny = (%+v, %v)", v, err)
+	}
+
+	// Deprecated (6187): the stored legacy tiny value stays directly
+	// readable above, but config.list discovery (view and tuning knobs)
+	// must not expose the key. A visible sentinel proves the listing
+	// rendered before the absence assertion.
+	listOut := callToolWithKey(t, f.server, 5, f.key, "config.list", map[string]any{"format": "json"})
+	if !strings.Contains(listOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", listOut)
+	}
+	if strings.Contains(listOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed deprecated tiny key:\n%s", listOut)
+	}
+	if v, err := resolver.Get(f.key, wsconfig.ItemAgentTiny); err != nil || v.Value != `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}` {
+		t.Fatalf("tiny after hidden config.list = (%+v, %v), want preserved legacy value", v, err)
 	}
 
 	// No generic tier: tiny is a decision slot only.
@@ -165,6 +188,9 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	}
 	wsconfig.InvalidatePath(path)
 
+	// A malformed stored agent.tiny is not read at runtime: the unset
+	// decision still resolves to the claude lightweight default, whose
+	// classifier reply (the fake pool's default small) selects claude small.
 	raw := callToolWithKey(t, f.server, 4, f.key, "agent.spawn", map[string]any{
 		"prompt":    "inspect repo",
 		"tier":      "medium",
@@ -175,11 +201,14 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
 		t.Fatalf("agent.spawn malformed tiny = %q (%v)", raw, err)
 	}
-	if f.claudePool.startCount() != 0 || f.codexPool.startCount() != 0 {
-		t.Fatalf("malformed tiny invoked classifier: claude=%d codex=%d", f.claudePool.startCount(), f.codexPool.startCount())
+	if f.claudePool.startCount() != 1 || f.codexPool.startCount() != 0 {
+		t.Fatalf("malformed tiny classifier starts: claude=%d codex=%d, want 1, 0 (decision default)", f.claudePool.startCount(), f.codexPool.startCount())
+	}
+	if spec := f.claudePool.specs[0]; !spec.Ephemeral || spec.Model != "haiku" || spec.Effort != "low" {
+		t.Fatalf("classifier StartSpec = %+v, want ephemeral claude default haiku/low", spec)
 	}
 	worker, _ := f.claudeWork.waitStart(t, 0)
-	if worker.Model != "claude-sonnet-test" {
-		t.Fatalf("malformed tiny spawn = %+v, want static medium fallback claude-sonnet-test", worker)
+	if worker.Model != "claude-haiku-test" {
+		t.Fatalf("malformed tiny spawn = %+v, want decision-selected small model claude-haiku-test", worker)
 	}
 }

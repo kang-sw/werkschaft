@@ -288,8 +288,6 @@ var userMessagePreRouterKey = declaredConfigKey{
 	DefaultValue: false,
 }
 
-const tinyHelp = `Choose a single decision model for user message routing, tier classification and alarm checks. Set global JSON text such as {"harness":"claude","model":"haiku","effort":"low"}. Reset to use the selected harness's decision default or its existing small route. This setting does not enable message routing.`
-
 // tierRoutingDynamicKey types agent.tier_routing_dynamic as a boolean.
 var tierRoutingDynamicKey = declaredConfigKey{
 	Key:          wsconfig.ItemAgentTierRoutingDynamic,
@@ -792,11 +790,12 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		}},
 		ValueFields: []tuningField{{
 			Name:        "value",
-			Description: "Classifier tier token resolved through the static tier resolver (for example small, claude.small, or werk.small). Omit when reset is true.",
+			Description: "Deprecated; prefer the decision role in agent.tier_routing. Classifier tier token resolved through the static tier resolver (for example small, claude.small, or werk.small). Omit when reset is true.",
 		}},
-		NoAgentVisible: true,
-		Unimplemented:  true,
-		ResolverBacked: true,
+		NoAgentVisible:    true,
+		HideFromDiscovery: true,
+		Unimplemented:     true,
+		ResolverBacked:    true,
 		Normalize: func(value string) (string, error) {
 			if strings.ContainsAny(value, " \t\r\n") {
 				return "", fmt.Errorf("%s must be a single tier token without whitespace; got %q", wsconfig.ItemAgentTierRoutingDynamicClassifier, value)
@@ -808,8 +807,9 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		Key:                   wsconfig.ItemAgentTiny,
 		WriterTool:            "config.tune",
 		ResetTool:             "config.tune",
-		ValueFields:           []tuningField{{Name: "value", Description: "JSON text with harness, model and effort. Omit when reset is true."}},
+		ValueFields:           []tuningField{{Name: "value", Description: "Deprecated; JSON text with harness, model and effort. Omit when reset is true. Direct config.tune and config.get still work for legacy callers; runtime decision routing uses the decision role in agent.tier_routing."}},
 		NoAgentVisible:        true,
+		HideFromDiscovery:     true,
 		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentTiny),
 		ResolverBacked:        true,
 		Normalize:             wsconfig.NormalizeTiny,

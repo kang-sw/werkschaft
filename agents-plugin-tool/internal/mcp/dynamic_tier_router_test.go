@@ -279,10 +279,15 @@ func TestDynamicTierRouterConfigRegistrationAndTune(t *testing.T) {
 	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
 
 	// Default: agent.tier_routing_dynamic is false, classifier is unset, and
-	// both unimplemented keys are omitted from config.list discovery.
+	// the hidden dynamic keys plus the deprecated tiny/classifier keys are
+	// omitted from config.list discovery. A visible sentinel proves the
+	// listing rendered before the absence assertions.
 	listOut := callToolWithKey(t, f.server, 2, f.key, "config.list", map[string]any{"format": "json"})
-	if strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) {
-		t.Fatalf("config.list exposed unimplemented dynamic tier routing keys:\n%s", listOut)
+	if !strings.Contains(listOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", listOut)
+	}
+	if strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) || strings.Contains(listOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed hidden/deprecated dynamic tier routing keys:\n%s", listOut)
 	}
 	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
 	if v, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamic); err != nil || v.Value != "false" {
@@ -306,6 +311,19 @@ func TestDynamicTierRouterConfigRegistrationAndTune(t *testing.T) {
 		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "claude small",
 	}); !strings.Contains(out, "whitespace") {
 		t.Fatalf("expected whitespace rejection, got %q", out)
+	}
+
+	// The tuned classifier value stays directly readable but hidden from
+	// config.list discovery (6187).
+	if v, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || v.Value != "codex.small" {
+		t.Fatalf("legacy classifier direct read = (%+v, %v), want codex.small", v, err)
+	}
+	storedListOut := callToolWithKey(t, f.server, 7, f.key, "config.list", map[string]any{"format": "json"})
+	if !strings.Contains(storedListOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", storedListOut)
+	}
+	if strings.Contains(storedListOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) || strings.Contains(storedListOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed stored deprecated classifier/tiny keys:\n%s", storedListOut)
 	}
 
 	// Reset restores defaults.
@@ -361,7 +379,7 @@ func TestDynamicTierRouterDefaultOffIsNoOp(t *testing.T) {
 func TestDynamicTierRouterSelectsAllowedTierAndUsesConfiguredClassifier(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "codex.small")
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"codex.small"}}}`)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingGuidance, "Prefer large for architecture refactors.")
 	f.codexPool.replyFn = func(string) (string, error) {
 		return `{"tier":"large"}`, nil
@@ -413,11 +431,11 @@ func TestDynamicTierRouterSelectsAllowedTierAndUsesConfiguredClassifier(t *testi
 func TestDynamicTierRouterClassifierHonorsSpawnableAndCallerRefusal(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	// Configure classifier to agy.small: agy is not registered/spawnable in this
+	// Configure the decision role to agy.small: agy is not registered/spawnable in this
 	// runner (and refuses cross-harness callers), so the static resolver must
 	// reject it and fall back cleanly to static tier resolution without invoking
 	// the pool.
-	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "agy.small")
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"agy.small"}}}`)
 
 	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
 		"prompt":    "summarize diff",
@@ -441,7 +459,7 @@ func TestDynamicTierRouterClassifierHonorsSpawnableAndCallerRefusal(t *testing.T
 func TestDynamicTierRouterRejectsRetiredDirectTierHarness(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "pi.small")
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"pi.small"}}}`)
 
 	raw := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", map[string]any{
 		"prompt":    "inspect repo",
@@ -480,8 +498,10 @@ func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *test
 		}
 	}
 	// Every fresh selector write through config.tune canonicalizes before
-	// storage and resolves the matching canonical slot. Small stays last so
-	// the existing pool exercise below selects pi-rpc.small.
+	// storage. The deprecated classifier key is retained at the configuration
+	// surface only; runtime selection goes through the decision role, authored
+	// here with the canonical stored spelling. Small stays last so the
+	// existing pool exercise below selects pi-rpc.small.
 	for i := len(wsconfig.TierSizes) - 1; i >= 0; i-- {
 		size := wsconfig.TierSizes[i]
 		if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
@@ -494,7 +514,8 @@ func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *test
 		if err != nil || got.Value != "pi-rpc."+size {
 			t.Fatalf("stored classifier = %+v, %v; want canonical pi-rpc.%s", got, err, size)
 		}
-		acquire, ok := f.server.resolveDynamicClassifier(got.Value, wsagent.BackendClaude, f.cfg)
+		setRouting(t, f.server, `{"nodes":{"decision":{"*":"`+got.Value+`"}}}`)
+		acquire, ok := f.server.resolveDynamicClassifier(wsagent.BackendClaude, f.cfg)
 		if !ok || acquire.Harness != wsagent.BackendPiRPC || acquire.Model != piModel(size) || acquire.Effort != "high" {
 			t.Fatalf("resolveDynamicClassifier pi.%s = %+v ok=%v, want %s/%s/high", size, acquire, ok, wsagent.BackendPiRPC, piModel(size))
 		}
@@ -509,6 +530,7 @@ func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *test
 	if got, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || got.Value != "pi-rpc.small" {
 		t.Fatalf("stored classifier = %+v, %v; want canonical pi-rpc.small", got, err)
 	}
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"pi-rpc.small"}}}`)
 	f.piRPCPool.replyFn = func(string) (string, error) { return `{"tier":"claude.small"}`, nil }
 	raw := callToolWithKey(t, f.server, 3, f.key, "agent.spawn", map[string]any{
 		"prompt": "classify canonical pi", "tier": "medium", "authority": "read-only", "format": "json",
@@ -541,7 +563,7 @@ func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *test
 	// medium resolution remains the authority.
 	n := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, n.server, n.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	setGlobalConfigForTest(t, n.server, n.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "pi-rpc.small")
+	setRouting(t, n.server, `{"nodes":{"decision":{"*":"pi-rpc.small"}}}`)
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(n.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
 		t.Fatal(err)
 	}
@@ -560,11 +582,15 @@ func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *test
 		t.Fatalf("noncanonical classifier output spawned %+v, want static medium fallback", spec)
 	}
 
-	// Raw stored pi.small is never rewritten on read and keeps its legacy
-	// fallback; pi-rpc is not activated by the stored selector.
+	// Raw stored pi.small in the deprecated classifier key is never rewritten
+	// on read and is not read at runtime; an explicit decision route authored
+	// with the retired spelling is likewise refused, so pi-rpc is not
+	// activated (the spawn keeps its static fallback and the stored legacy
+	// value is unchanged at the configuration surface).
 	g := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, g.server, g.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
 	setGlobalConfigForTest(t, g.server, g.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "pi.small")
+	setRouting(t, g.server, `{"nodes":{"decision":{"*":"pi.small"}}}`)
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(g.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
 		t.Fatal(err)
 	}

@@ -846,10 +846,12 @@ func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentT
 }
 
 // Routed returns the binding agent.spawn launches for a routing-graph
-// resolution, before harness availability: a bundle's own fields, else the
-// resolved harness's agents.tier slot at the resolved size. It never falls
-// back to another harness's slot, so a surface that reports it (render,
-// config.resolve_agent) names what the spawn uses or fails as it does.
+// resolution, before harness availability: a bundle's own fields, a concrete
+// decision-default model (ResolveDecision's unset default sets Model with no
+// Bundle), else the resolved harness's agents.tier slot at the resolved
+// size. It never falls back to another harness's slot, so a surface that
+// reports it (render, config.resolve_agent) names what the spawn uses or
+// fails as it does.
 // Retained name check: stored tiers can still name Pi (TestRetiredPiTierRedirectsToWerk).
 func (r *TierBindingResolver) Routed(res wsconfig.TierResolution) (wsconfig.AgentTier, error) {
 	harness := TierRuntimeHarness(res.Harness)
@@ -860,6 +862,9 @@ func (r *TierBindingResolver) Routed(res wsconfig.TierResolution) (wsconfig.Agen
 		if res.Harness == BackendPi && !r.hasExactModel(res.Model) {
 			return wsconfig.AgentTier{}, fmt.Errorf("bundle %q needs an exact OpenRouter model ID for werk; update its model in agent.tier_routing", res.Bundle)
 		}
+		return wsconfig.AgentTier{Backend: harness, Provider: res.Provider, Model: res.Model, Effort: res.Effort}, nil
+	}
+	if res.Model != "" {
 		return wsconfig.AgentTier{Backend: harness, Provider: res.Provider, Model: res.Model, Effort: res.Effort}, nil
 	}
 	return r.harnessSlot(harness, res.Size)

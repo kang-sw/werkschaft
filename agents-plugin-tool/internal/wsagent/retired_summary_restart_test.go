@@ -301,9 +301,9 @@ func TestRetiredSummaryRestartMissingPrimary(t *testing.T) {
 	h.send(id, held)
 	h.mail.deliver(key, mail)
 
-	// The initial holder could use its primary route. After restart only
-	// the former escalation route would be available.
-	setTierRouting(t, h.opts.Config, `{"nodes":{"compaction-summary":{"medium":"codex.medium","large":"claude.large"}}}`)
+	// The initial holder could use its primary route. After restart the
+	// configured primary route would be unavailable.
+	setTierRouting(t, h.opts.Config, `{"nodes":{"compaction-summary":{"*":"codex.medium"}}}`)
 	pool := newRestartSummaryPool()
 	pool.unsupportedHarness = map[string]bool{BackendCodex: true}
 	close(pool.release)

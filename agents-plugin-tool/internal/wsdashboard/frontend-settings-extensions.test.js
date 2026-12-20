@@ -185,11 +185,13 @@ test("renders status badges (rate_limited, reauth_required), masked config_schem
   assert.equal(img.src, "/api/extensions/demo-ext/blobs/blob_0123456789abcdef0123456789abcdef");
 });
 
-test("extensions script loads before dashboard-settings.js in pages.go", () => {
-  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const extIdx = pages.indexOf('get("dashboard-settings-extensions.js")');
-  const mainIdx = pages.indexOf('get("dashboard-settings.js")');
+test("extensions script loads before dashboard-settings.js in script_bundles.go", () => {
+  const bundles = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  const settingsBundle = bundles.slice(bundles.indexOf("dashboardSettingsScriptFiles"));
+  const extIdx = settingsBundle.indexOf('"dashboard-settings-extensions.js"');
+  const mainIdx = settingsBundle.indexOf('"dashboard-settings.js"');
   assert.ok(extIdx > 0 && extIdx < mainIdx);
+  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.includes('get("dashboard-settings-extensions.css")'));
 });
 

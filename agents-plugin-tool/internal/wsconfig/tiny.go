@@ -67,21 +67,12 @@ func parseTiny(value string) (TierSlot, error) {
 	return slot, nil
 }
 
-// ResolveTiny selects a global override or the selected harness's decision
-// default. Only a missing mapping (false, nil) calls for the caller's existing
-// small route, which retains its own routing graph and provider binding.
-func ResolveTiny(opts Options, harness string) (AgentTier, bool, error) {
-	values, err := GlobalOverrides(opts)
-	if err != nil {
-		return AgentTier{}, false, err
-	}
-	if raw, ok := values[ItemAgentTiny]; ok {
-		slot, err := parseTiny(raw)
-		if err != nil {
-			return AgentTier{}, false, err
-		}
-		return AgentTier{Backend: slot.Harness, Model: slot.Model, Effort: slot.Effort}, true, nil
-	}
+// tinyDefaultTier maps a harness to its lightweight decision default. It is
+// the shared default mapping behind TierGraph.ResolveDecision. The legacy
+// agent.tiny override is no longer read at runtime; NormalizeTiny and the
+// registered set-check remain only so existing config values keep parsing
+// and round-tripping at configuration surfaces.
+func tinyDefaultTier(harness string) (AgentTier, bool) {
 	tier := AgentTier{Backend: normalizedHarness(harness), Effort: "low"}
 	switch tier.Backend {
 	case "claude":
@@ -91,7 +82,7 @@ func ResolveTiny(opts Options, harness string) (AgentTier, bool, error) {
 	case "agy":
 		tier.Model = "gemini-4-hydrogen"
 	default:
-		return AgentTier{}, false, nil
+		return AgentTier{}, false
 	}
-	return tier, true, nil
+	return tier, true
 }

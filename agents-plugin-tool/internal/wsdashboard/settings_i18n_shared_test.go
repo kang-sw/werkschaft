@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -27,6 +28,79 @@ func settingsClientTable(t *testing.T, a *dashboardAssets, lang string) map[stri
 		t.Fatalf("%s: Settings i18n table: %v", lang, err)
 	}
 	return out
+}
+
+// tierRoutingClientTable is the string table a language's lazy tier-routing
+// script merges into window.wsI18n.t, read back from the served immutable
+// merge file built by tierRoutingI18nMergeScript.
+func tierRoutingClientTable(t *testing.T, a *dashboardAssets, lang string) map[string]string {
+	t.Helper()
+	name := a.data.TierRoutingI18nFiles[lang]
+	file, ok := a.files[name]
+	if !ok || name == "" {
+		t.Fatalf("%s: no Tier Routing i18n file", lang)
+	}
+	_, rest, found := strings.Cut(file.body, "Object.assign(w.t||{},")
+	raw, _, found2 := strings.Cut(rest, ");})();")
+	if !found || !found2 {
+		t.Fatalf("%s: unexpected Tier Routing i18n script shape: %.120s", lang, file.body)
+	}
+	out := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: Tier Routing i18n table: %v", lang, err)
+	}
+	return out
+}
+
+// TestTierRoutingStringsCarrySingleSourceAndHarnessKeys: the 20
+// js.settings.tier_routing.harness.* / .single_source.* keys have no literal
+// FE call site yet (separate slice, another worktree), so the used-key sweep
+// counts them via its finite dynamic-delivery list. That contract is only
+// sound if every one actually ships: each locale's served Settings table
+// (js.settings.*) and lazy tier-routing merge table
+// (js.settings.tier_routing.* prefix) must both carry the localized value.
+// The set is re-derived from the two namespaces plus the count — never a
+// second copy of the 20-key list.
+func TestTierRoutingStringsCarrySingleSourceAndHarnessKeys(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespaces := []string{
+		"js.settings.tier_routing.harness.",
+		"js.settings.tier_routing.single_source.",
+	}
+	var want []string
+	for key := range wsi18n.ClientTable(wsi18n.Default) {
+		for _, ns := range namespaces {
+			if strings.HasPrefix(key, ns) {
+				want = append(want, key)
+				break
+			}
+		}
+	}
+	sort.Strings(want)
+	if len(want) != 20 {
+		t.Fatalf("tier-routing harness+single-source keys = %d (%q), want exactly 20", len(want), want)
+	}
+	for _, lang := range wsi18n.Languages() {
+		client := wsi18n.ClientTable(lang.Code)
+		settings := settingsClientTable(t, a, lang.Code)
+		routing := tierRoutingClientTable(t, a, lang.Code)
+		for _, key := range want {
+			value, ok := client[key]
+			if !ok || value == "" || value == key {
+				t.Errorf("%s: client table has %q = %q, want the localized text", lang.Code, key, value)
+				continue
+			}
+			if got, ok := settings[key]; !ok || got != value {
+				t.Errorf("%s: Settings page table has %s = %q, want %q", lang.Code, key, got, value)
+			}
+			if got, ok := routing[key]; !ok || got != value {
+				t.Errorf("%s: Tier Routing table has %s = %q, want %q", lang.Code, key, got, value)
+			}
+		}
+	}
 }
 
 // TestSettingsPageCarriesTheCompanionAgentsTermsNotice: the Settings page
