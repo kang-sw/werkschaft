@@ -25,6 +25,9 @@ const (
 	hostedOnlyEnd   = "<!-- ws:hosted-only:end -->"
 	nativeOnlyStart = "<!-- ws:native-only:start -->"
 	nativeOnlyEnd   = "<!-- ws:native-only:end -->"
+
+	leadOnlyStart = "<!-- lead-only -->"
+	leadOnlyEnd   = "<!-- /lead-only -->"
 )
 
 // selectPlaybookBlocks selects sections for the product and delegation surface.
@@ -71,6 +74,55 @@ func selectPlaybookBlocks(body string, noAgent, daemonAgents bool) string {
 		filtered = append(filtered, line)
 	}
 	return strings.Join(filtered, "\n")
+}
+
+// selectWhiteboardLeadBlocks resolves balanced standalone lead-only markers
+// in a whiteboard body. A marker is a line whose trimmed form is exactly
+// leadOnlyStart or leadOnlyEnd; markers on fenced lines are literal text.
+// With sidecar, whole marked blocks are removed; otherwise only marker
+// lines are removed and marked content is retained. Nested, stray-end, and
+// unterminated sequences are errors. Retained lines keep their exact
+// whitespace, except blank lines immediately after a removed span are
+// dropped when the previous retained line is blank or the output is empty,
+// so removal seams keep at most the blanks that preceded the span.
+func selectWhiteboardLeadBlocks(body string, sidecar bool) (string, error) {
+	lines := strings.Split(body, "\n")
+	out := make([]string, 0, len(lines))
+	var fence markdownFence
+	inLead, removed := false, false
+	for i, line := range lines {
+		if !fence.contains(line) {
+			switch strings.TrimSpace(line) {
+			case leadOnlyStart:
+				if inLead {
+					return "", fmt.Errorf("nested lead-only start marker at line %d", i+1)
+				}
+				inLead, removed = true, true
+				continue
+			case leadOnlyEnd:
+				if !inLead {
+					return "", fmt.Errorf("lead-only end marker without start at line %d", i+1)
+				}
+				inLead, removed = false, true
+				continue
+			}
+		}
+		if inLead && sidecar {
+			removed = true
+			continue
+		}
+		if removed && strings.TrimSpace(line) == "" && (len(out) == 0 || strings.TrimSpace(out[len(out)-1]) == "") {
+			continue
+		}
+		out = append(out, line)
+		if strings.TrimSpace(line) != "" {
+			removed = false
+		}
+	}
+	if inLead {
+		return "", fmt.Errorf("unterminated lead-only block")
+	}
+	return strings.Join(out, "\n"), nil
 }
 
 // resolveRsrcRoot selects build-owned resources. The internal explicit path is
@@ -349,6 +401,20 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
 	body = selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents)
+	if name == whiteboardPlaybookName {
+		// A matching board-sidecar connection reading for itself defers
+		// whole-block selection to readPlaybook's live-proof hook; every
+		// other render (direct, file, keyless embedding) retains marked
+		// content with only marker lines removed.
+		deferred := selfExecuted && len(inline) == 0 && s != nil && s.boardSidecarCaller(strings.TrimSpace(callerKey))
+		if !deferred {
+			selected, err := selectWhiteboardLeadBlocks(body, false)
+			if err != nil {
+				return "", "", err
+			}
+			body = selected
+		}
+	}
 	if sidecarManual {
 		guide, err := s.executeGuide(rsrcRoot)
 		if err != nil {
