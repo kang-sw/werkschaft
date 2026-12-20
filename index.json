@@ -480,6 +480,9 @@
           "branch": "impl/develop/grasp-sepia-watch"
         }
       }
+    },
+    "261221-bug-canary-check-failure-reason-display": {
+      "registered_at": "2026-12-20T15:02:31Z"
     }
   }
 }
