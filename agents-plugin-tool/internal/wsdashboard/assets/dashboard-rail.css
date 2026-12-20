@@ -389,7 +389,7 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .drstop.d-stop-unsafe.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 @keyframes d-hold-radial { from { transform: scale(0); } to { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .rail .drstop.d-stop-unsafe.d-hold-active::before { animation: none; transform: scale(1); opacity: 1; }
+  .rail .drstop.d-stop-unsafe.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
   .rail .drstop.d-stop-unsafe.d-hold-ready::before { animation: none; transform: scale(1); opacity: 1; }
 }
 /* a row's rename: the input stands where the name was */

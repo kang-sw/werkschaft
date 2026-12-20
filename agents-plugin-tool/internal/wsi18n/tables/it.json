@@ -2356,7 +2356,7 @@
   "js.lead.start": "Avvia",
   "js.lead.starting": "Avvio…",
   "js.lead.stop": "Arresta solo questo processo",
-  "js.lead.stop.note": "Arresta solo questo processo. Sottoagenti e attività in esecuzione continuano; il prossimo messaggio o la prossima mail lo riavvia.",
+  "js.lead.stop.note": "Sottoagenti e attività continuano.",
   "js.lead.stopped": "Nessun processo in esecuzione. Il prossimo messaggio o la prossima mail ne avvia uno.",
   "js.lead.tier": "Livello con nome",
   "js.lead.tier.hint": "Scegliere un livello con nome compila harness, modello e impegno; modificarne uno riporta a manuale. Permessi e isolamento dei plugin restano tuoi.",

@@ -2356,7 +2356,7 @@
   "js.lead.start": "Start",
   "js.lead.starting": "Starting…",
   "js.lead.stop": "Stop this process only",
-  "js.lead.stop.note": "Stops this process only. Subagents and running tasks keep going; the next message or mail starts it again.",
+  "js.lead.stop.note": "Subagents and running tasks keep going.",
   "js.lead.stopped": "No process runs. The next message or mail starts one.",
   "js.lead.tier": "Named tier",
   "js.lead.tier.hint": "Picking a named tier fills the harness, model, and effort; editing any of them returns to manual. Permission and plugin isolation stay yours.",

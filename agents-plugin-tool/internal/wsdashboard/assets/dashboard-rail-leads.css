@@ -61,9 +61,7 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .rpop .spact.danger.d-hold-btn.d-hold-ready::before { background: color-mix(in srgb, var(--wb-fail) 36%, transparent); }
 @keyframes d-hold-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .rail .drstop.d-stop-unsafe.d-hold-active::before,
   .rpop .spact.d-hold-btn.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
-  .rail .drstop.d-stop-unsafe.d-hold-ready::before,
   .rpop .spact.d-hold-btn.d-hold-ready::before { opacity: 1; }
 }
 /* a rail row's menu (dashboard.js, rail row menu): items as the link menu's,

@@ -2356,7 +2356,7 @@
   "js.lead.start": "Iniciar",
   "js.lead.starting": "Iniciando…",
   "js.lead.stop": "Detener solo este proceso",
-  "js.lead.stop.note": "Detiene solo este proceso. Los subagentes y las tareas en ejecución continúan; el siguiente mensaje o correo lo vuelve a iniciar.",
+  "js.lead.stop.note": "Los subagentes y las tareas siguen en ejecución.",
   "js.lead.stopped": "No hay ningún proceso en ejecución. El siguiente mensaje o correo inicia uno.",
   "js.lead.tier": "Nivel con nombre",
   "js.lead.tier.hint": "Elegir un nivel con nombre rellena el arnés, el modelo y el esfuerzo; si editas alguno, vuelve a manual. El permiso y el aislamiento de plugins siguen siendo tuyos.",
