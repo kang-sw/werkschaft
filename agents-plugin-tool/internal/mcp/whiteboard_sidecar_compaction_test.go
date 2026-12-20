@@ -132,16 +132,45 @@ func awaitSidecarRotation(t *testing.T, f *executeRecovery, w *executeWorker, co
 	return start
 }
 
-func scWaitIdle(t *testing.T, f *executeRecovery, w *executeWorker) wsagent.Record {
+// scWaitNoResumeIdle is the causal barrier for a resume=false rotation.
+// The replacement process starts before the rotation publishes its
+// completed checkpoint (wsagent rotateExternalSession), so an idle record
+// with PendingCompaction still nil is pre-publication, not settled: only
+// the retained completed resume=false checkpoint proves the rotation
+// finished without reopening the settled dispatch.
+func scWaitNoResumeIdle(t *testing.T, f *executeRecovery, w *executeWorker) wsagent.Record {
 	t.Helper()
 	var rec wsagent.Record
-	wstestutil.Wait(t, "executor idle after rotation", func() (bool, string) {
+	wstestutil.Wait(t, "executor idle with retained checkpoint after no-resume rotation", func() (bool, string) {
 		var ok bool
 		rec, ok = f.host.RecordByReplyID(w.id)
-		// A resumed continuation consumes its completed checkpoint on
-		// delivery; a no-resume rotation retains it until the next input.
-		settled := rec.PendingCompaction == nil || rec.PendingCompaction.Stage == "completed"
-		return ok && !rec.TurnOpen && rec.BoardSidecarRequest == "" && settled, "rotation not completed"
+		pc := rec.PendingCompaction
+		settled := pc != nil && pc.Stage == "completed" && !pc.Resume
+		return ok && !rec.TurnOpen && rec.BoardSidecarRequest == "" && settled, "rotation checkpoint not yet published"
+	})
+	return rec
+}
+
+// scWaitResumedIdle is the causal barrier for a resumed rotation. The
+// completed checkpoint is the pre-delivery state, not a settled one: it
+// may be observable while the continuation sent to the replacement
+// process is still busy. Phase 1 therefore holds the continuation
+// unanswered until its consumption is published (PendingCompaction
+// cleared) with its turn open; reply then ends that turn, and phase 2
+// waits for the turn to close with the checkpoint still consumed.
+func scWaitResumedIdle(t *testing.T, f *executeRecovery, w *executeWorker, reply func()) wsagent.Record {
+	t.Helper()
+	var rec wsagent.Record
+	wstestutil.Wait(t, "resumed continuation consumes checkpoint", func() (bool, string) {
+		var ok bool
+		rec, ok = f.host.RecordByReplyID(w.id)
+		return ok && rec.PendingCompaction == nil && rec.TurnOpen, "continuation not yet consuming its checkpoint"
+	})
+	reply()
+	wstestutil.Wait(t, "executor idle after resumed continuation", func() (bool, string) {
+		var ok bool
+		rec, ok = f.host.RecordByReplyID(w.id)
+		return ok && !rec.TurnOpen && rec.BoardSidecarRequest == "" && rec.PendingCompaction == nil, "resumed continuation still running"
 	})
 	return rec
 }
@@ -335,9 +364,9 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 		t.Fatalf("resume=false dispatch = %+v, want noop settlement", got)
 	}
 	start = awaitSidecarRotation(t, f, w, false)
-	rec := scWaitIdle(t, f, w)
-	if rec.PendingCompaction == nil || rec.PendingCompaction.Resume {
-		t.Fatalf("resume=false rotation pending = %+v, want retained worker no-resume at idle", rec.PendingCompaction)
+	rec := scWaitNoResumeIdle(t, f, w)
+	if rec.PendingCompaction == nil || rec.PendingCompaction.Stage != "completed" || rec.PendingCompaction.Resume {
+		t.Fatalf("resume=false rotation pending = %+v, want retained completed resume=false at idle", rec.PendingCompaction)
 	}
 	if sent := start.proc.sent(); len(sent) != 0 {
 		t.Fatalf("resume=false rotation reopened the settled dispatch: %q", sent)
@@ -386,9 +415,9 @@ func TestWhiteboardSidecarCompactionNaturalHardSettlesAtIdle(t *testing.T) {
 	}
 
 	start := awaitSidecarRotation(t, f, w, false)
-	rec := scWaitIdle(t, f, w)
-	if rec.PendingCompaction == nil || rec.PendingCompaction.Resume {
-		t.Fatalf("natural-hard pending = %+v, want retained resume=false worker branch", rec.PendingCompaction)
+	rec := scWaitNoResumeIdle(t, f, w)
+	if rec.PendingCompaction == nil || rec.PendingCompaction.Stage != "completed" || rec.PendingCompaction.Resume {
+		t.Fatalf("natural-hard pending = %+v, want retained completed resume=false worker branch", rec.PendingCompaction)
 	}
 	if sent := start.proc.sent(); len(sent) != 0 {
 		t.Fatalf("natural-hard rotation reopened the settled dispatch: %q", sent)
@@ -450,8 +479,10 @@ func TestWhiteboardSidecarCompactionStandaloneNudgeBetweenDispatches(t *testing.
 	if continuation := start.proc.sent()[0]; !strings.Contains(continuation, "<compaction-checkpoint") || !strings.Contains(continuation, "Continue the work that was pending.") {
 		t.Fatalf("nudge rotation continuation = %.600s", continuation)
 	}
-	start.proc.reply("")
-	scWaitIdle(t, f, w)
+	rec := scWaitResumedIdle(t, f, w, func() { start.proc.reply("") })
+	if rec.PendingCompaction != nil {
+		t.Fatalf("resumed continuation left pending = %+v, want checkpoint consumed", rec.PendingCompaction)
+	}
 	f.bound(t, w)
 
 	call = f.execute(t, context.Background(), executeArgs())
