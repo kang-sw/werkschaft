@@ -4,21 +4,32 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Bounds for the consented prior-minor holder stop. Holders and namespaces
 // are handled one at a time (individual backpressure); every RPC and every
 // wait stays inside the caller's context.
 const (
-	cutoverStopAckWait      = 15 * time.Second
-	cutoverStopPollInterval = 100 * time.Millisecond
+	cutoverStopAckWait = 15 * time.Second
+	// cutoverStopPollInterval is the first Ack-wait poll delay; polls back
+	// off exponentially to cutoverStopPollMaxInterval so a blocked original
+	// owner is not inventoried at a fixed 10 Hz for the whole wait.
+	cutoverStopPollInterval    = 100 * time.Millisecond
+	cutoverStopPollMaxInterval = time.Second
 )
+
+func nextCutoverStopPollInterval(d time.Duration) time.Duration {
+	d *= 2
+	if d > cutoverStopPollMaxInterval {
+		return cutoverStopPollMaxInterval
+	}
+	return d
+}
 
 // StopPriorMinorHolders is the opt-in (--cutover-stop-holders) stop routine
 // for Go holders, run under dashboard.lock on a first crossing. It never
@@ -34,14 +45,22 @@ const (
 //   - a complete validated inventory of only exited-and-acked children (or
 //     no children) is retired with Client.Shutdown, the result is verified,
 //     and the record unlink is awaited boundedly;
-//   - any other child is tracked by ID. Running children may receive a
+//   - any other child is tracked by ID, but only when every unacked child
+//     is running. A pre-existing exited-unacked result (or any
+//     pending/reserved/cleanup_pending child) refuses the holder intact
+//     with no orphan stop of any sibling: stopping more children could
+//     push terminal results past retention and evict the unacked result
+//     the original owner has yet to settle. Running children may receive a
 //     non-retiring orphan stop (Client.AttachOrphan + Client.Stop) only when
 //     no other connection holds them; a refused AttachOrphan never displaces
-//     the current consumer. The holder is then polled boundedly until the
-//     original consumer's own Ack is observed for every tracked child. A
-//     tracked child that disappears (missing/expired) or stays unacked
-//     fails closed without Shutdown, preserving the holder and its RAM
-//     results for the original owner to settle on a later restart.
+//     the current consumer. The holder is then polled boundedly (per-child
+//     Status for listed holders, backing-off full inventories for
+//     tenant-capable Core holders, with a complete final revalidation
+//     before any retirement) until the original consumer's own Ack is
+//     observed for every tracked child. A tracked child that disappears
+//     (missing/expired) or stays unacked fails closed without Shutdown,
+//     preserving the holder and its RAM results for the original owner to
+//     settle on a later restart.
 //
 // Unsupported or unauthenticated records, unknown child states, and any
 // namespace change during the stop likewise fail closed.
@@ -124,6 +143,7 @@ func stopCutoverHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 	}
 	dead := make(map[string]bool)
 	seen := make(map[string]bool, len(entries))
+	seenIDs := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -135,6 +155,12 @@ func stopCutoverHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 			return fmt.Errorf("holder discovery returned unexpected record %s", entry.Name)
 		}
 		seen[entry.Name] = true
+		if entry.Record.ID != "" {
+			if seenIDs[entry.Record.ID] {
+				return fmt.Errorf("holder record %s repeats a holder identity", entry.Name)
+			}
+			seenIDs[entry.Record.ID] = true
+		}
 		if entry.Dead {
 			dead[entry.Name] = true
 			continue
@@ -162,11 +188,18 @@ func stopCutoverHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 		}
 	}
 	for name := range before.json {
-		_, present := mid.json[name]
-		if dead[name] && present {
-			return fmt.Errorf("dead holder record %s was not reclaimed", name)
+		midInfo, present := mid.json[name]
+		if dead[name] {
+			if present {
+				return fmt.Errorf("dead holder record %s was not reclaimed", name)
+			}
+			// Legitimate dead-record removal: no metadata expectation.
+			continue
 		}
-		if !dead[name] && !present {
+		if !present {
+			return fmt.Errorf("holder namespace changed while reading")
+		}
+		if !wsstate.SameFileMetadata(before.json[name], midInfo) {
 			return fmt.Errorf("holder namespace changed while reading")
 		}
 	}
@@ -252,6 +285,15 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 		if !known {
 			return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
 		}
+		if st.State == "exited" && !st.Acked {
+			// Never orphan-stop siblings of a pre-existing unacked result:
+			// the new exits could push terminal retention past its bound
+			// and evict the result the original owner has not settled.
+			return fmt.Errorf("holder %s child %s has a pre-existing unacked exit; refusing cutover stop until the original owner settles it", entry.Name, st.ChildID)
+		}
+		if !acked && st.State != "running" {
+			return fmt.Errorf("holder %s child %s is %s; refusing cutover stop until the original owner settles it", entry.Name, st.ChildID, st.State)
+		}
 		if !acked {
 			tracked[st.ChildID] = true
 		}
@@ -293,50 +335,119 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 
 	// Bounded wait for the original consumer's own Ack. This starter never
 	// calls Ack, and Shutdown is permitted only after every tracked child
-	// is observed exited-and-acked in a complete inventory.
+	// is observed exited-and-acked. Listed holders poll only the pending
+	// tracked children by Status (with one complete final inventory
+	// revalidation before retirement); tenant-capable Core holders, whose
+	// children Status cannot address from the root client, poll complete
+	// inventories. Either way polls back off exponentially, and timeout
+	// diagnostics report a count and one ID, never every ID.
 	wait := time.NewTimer(cutoverStopAckWait)
 	defer wait.Stop()
+	pollInterval := cutoverStopPollInterval
 	ackedObserved := make(map[string]bool)
+	pending := make(map[string]bool, len(tracked))
+	for id := range tracked {
+		pending[id] = true
+	}
 	for {
-		children, err := collectCutoverInventory(ctx, client)
-		if err != nil {
-			return fmt.Errorf("holder %s inventory: %w", entry.Name, err)
-		}
-		present := make(map[string]bool)
-		var unacked []string
-		for _, st := range children {
-			acked, known := cutoverChildAcked(st)
-			if !known {
-				return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
+		waitCount := 0
+		waitFirst := ""
+		if tenantCapable(client) {
+			current, err := collectCutoverInventory(ctx, client)
+			if err != nil {
+				return fmt.Errorf("holder %s inventory: %w", entry.Name, err)
 			}
-			present[st.ChildID] = acked
-			if acked {
-				ackedObserved[st.ChildID] = true
+			present := make(map[string]bool)
+			unackedCount := 0
+			for _, st := range current {
+				acked, known := cutoverChildAcked(st)
+				if !known {
+					return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
+				}
+				present[st.ChildID] = acked
+				if acked {
+					ackedObserved[st.ChildID] = true
+				}
+				if !acked {
+					tracked[st.ChildID] = true
+					if unackedCount == 0 {
+						waitFirst = st.ChildID
+					}
+					unackedCount++
+				}
 			}
-			if !acked {
-				tracked[st.ChildID] = true
-				unacked = append(unacked, st.ChildID)
+			for id := range tracked {
+				if _, ok := present[id]; !ok && !ackedObserved[id] {
+					return fmt.Errorf("holder %s child %s disappeared before original-consumer Ack", entry.Name, id)
+				}
+			}
+			if unackedCount == 0 {
+				return shutdownCutoverHolder(ctx, client, dir, kind, entry)
+			}
+			waitCount = unackedCount
+		} else {
+			for _, id := range running {
+				if !pending[id] {
+					continue
+				}
+				st, err := statusCutoverChild(ctx, client, id)
+				if err != nil {
+					return fmt.Errorf("holder %s child %s status: %w", entry.Name, id, err)
+				}
+				acked, known := cutoverChildAcked(st)
+				if !known {
+					return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
+				}
+				if acked {
+					ackedObserved[st.ChildID] = true
+					delete(pending, id)
+				}
+			}
+			if len(pending) == 0 {
+				// Complete final revalidation: any child not observed
+				// exited-and-acked (including one that appeared or
+				// exited during the stop) refuses retirement intact.
+				finalChildren, err := collectCutoverInventory(ctx, client)
+				if err != nil {
+					return fmt.Errorf("holder %s inventory: %w", entry.Name, err)
+				}
+				unackedCount := 0
+				for _, st := range finalChildren {
+					acked, known := cutoverChildAcked(st)
+					if !known {
+						return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
+					}
+					if !acked {
+						if unackedCount == 0 {
+							waitFirst = st.ChildID
+						}
+						unackedCount++
+					}
+				}
+				if unackedCount > 0 {
+					return fmt.Errorf("holder %s %d children remain without original-consumer Ack (first: %s)", entry.Name, unackedCount, waitFirst)
+				}
+				return shutdownCutoverHolder(ctx, client, dir, kind, entry)
+			}
+			waitCount = len(pending)
+			for _, id := range running {
+				if pending[id] {
+					waitFirst = id
+					break
+				}
 			}
 		}
-		for id := range tracked {
-			if _, ok := present[id]; !ok && !ackedObserved[id] {
-				return fmt.Errorf("holder %s child %s disappeared before original-consumer Ack", entry.Name, id)
-			}
-		}
-		if len(unacked) == 0 {
-			return shutdownCutoverHolder(ctx, client, dir, kind, entry)
-		}
-		poll := time.NewTimer(cutoverStopPollInterval)
+		poll := time.NewTimer(pollInterval)
 		select {
 		case <-ctx.Done():
 			poll.Stop()
 			return ctx.Err()
 		case <-wait.C:
 			poll.Stop()
-			sort.Strings(unacked)
-			return fmt.Errorf("holder %s children remain without original-consumer Ack: %s", entry.Name, strings.Join(unacked, ","))
+			return fmt.Errorf("holder %s %d children remain without original-consumer Ack (first: %s)", entry.Name, waitCount, waitFirst)
 		case <-poll.C:
 		}
+		pollInterval = nextCutoverStopPollInterval(pollInterval)
 	}
 }
 
@@ -362,6 +473,7 @@ func shutdownCutoverHolder(ctx context.Context, client *core.Client, dir, kind s
 func waitCutoverRecordUnlink(ctx context.Context, dir, kind, name string) error {
 	wait := time.NewTimer(holderPreflightRPCTimeout)
 	defer wait.Stop()
+	pollInterval := cutoverStopPollInterval
 	for {
 		scan, err := scanHolderPreflightNamespace(ctx, dir, kind)
 		if err != nil {
@@ -370,7 +482,7 @@ func waitCutoverRecordUnlink(ctx context.Context, dir, kind, name string) error 
 		if _, ok := scan.json[name]; !ok {
 			return nil
 		}
-		poll := time.NewTimer(cutoverStopPollInterval)
+		poll := time.NewTimer(pollInterval)
 		select {
 		case <-ctx.Done():
 			poll.Stop()
@@ -380,6 +492,7 @@ func waitCutoverRecordUnlink(ctx context.Context, dir, kind, name string) error 
 			return fmt.Errorf("holder record %s still present after shutdown", name)
 		case <-poll.C:
 		}
+		pollInterval = nextCutoverStopPollInterval(pollInterval)
 	}
 }
 
@@ -405,4 +518,10 @@ func stopCutoverChild(ctx context.Context, client *core.Client, id string, epoch
 	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
 	defer cancel()
 	return client.Stop(rpcCtx, id, epoch)
+}
+
+func statusCutoverChild(ctx context.Context, client *core.Client, id string) (core.Status, error) {
+	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
+	defer cancel()
+	return client.Status(rpcCtx, id)
 }

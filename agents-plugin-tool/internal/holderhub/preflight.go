@@ -206,11 +206,20 @@ func ValidateHolderClient(ctx context.Context, c *core.Client) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	children, err := collectHolderInventory(ctx, c)
-	if err != nil {
-		return err
+	kind := c.Endpoint().Kind
+	if kind == "" {
+		kind = "core"
 	}
-	return validateHolderChildren(children)
+	if kind == "core" && tenantCapable(c) {
+		children, err := collectHolderInventory(ctx, c)
+		if err != nil {
+			return err
+		}
+		return validateHolderChildren(children)
+	}
+	// Listed holders validate streaming, page by page, so a large inventory
+	// is never accumulated just to classify each child.
+	return walkListedHolderInventory(ctx, c, validateHolderChild)
 }
 
 // collectHolderInventory returns the complete holder child inventory:
@@ -237,58 +246,78 @@ func collectHolderInventory(ctx context.Context, c *core.Client) ([]core.Status,
 }
 
 func collectListedHolderInventory(ctx context.Context, c *core.Client) ([]core.Status, error) {
+	var children []core.Status
+	err := walkListedHolderInventory(ctx, c, func(st core.Status) error {
+		children = append(children, st)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return children, nil
+}
+
+// walkListedHolderInventory walks every List page of a listed holder,
+// validating paging, service-state consistency, and child cursor ordering
+// exactly as collectListedHolderInventory does, and visits each child in
+// page order without retaining the inventory. A visit error (or any paging
+// error) stops the walk immediately.
+func walkListedHolderInventory(ctx context.Context, c *core.Client, visit func(core.Status) error) error {
 	state := ""
 	after := ""
 	last := ""
 	count := 0
-	var children []core.Status
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		page, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if page.Children == nil {
-			return nil, errors.New("holder inventory page has no children field")
+			return errors.New("holder inventory page has no children field")
 		}
 		if !validHolderServiceState(page.State) {
-			return nil, errors.New("holder inventory has an invalid service state")
+			return errors.New("holder inventory has an invalid service state")
 		}
 		if state == "" {
 			state = page.State
 		} else if page.State != state {
-			return nil, errors.New("holder inventory service state changed between pages")
+			return errors.New("holder inventory service state changed between pages")
 		}
 		if len(page.Children) == 0 {
 			if page.Next != "" {
-				return nil, errors.New("empty holder inventory page carries a next cursor")
+				return errors.New("empty holder inventory page carries a next cursor")
 			}
 			if after != "" {
-				return nil, errors.New("holder inventory is missing its continuation terminal page")
+				return errors.New("holder inventory is missing its continuation terminal page")
 			}
-			return children, nil
+			return nil
 		}
 		for _, st := range page.Children {
 			if st.ChildID == "" || st.ChildID <= last || (after != "" && st.ChildID <= after) {
-				return nil, errors.New("holder inventory child cursor is not strictly increasing")
+				return errors.New("holder inventory child cursor is not strictly increasing")
 			}
 			last = st.ChildID
 			count++
 			if count > maxHolderPreflightChildren {
-				return nil, errors.New("holder inventory exceeds the preflight bound")
+				return errors.New("holder inventory exceeds the preflight bound")
 			}
-			children = append(children, st)
+			if visit != nil {
+				if err := visit(st); err != nil {
+					return err
+				}
+			}
 		}
 		if page.Next == "" {
-			return children, nil
+			return nil
 		}
 		if page.Next != last {
-			return nil, errors.New("holder inventory next cursor does not match the last child")
+			return errors.New("holder inventory next cursor does not match the last child")
 		}
 		if page.Next <= after {
-			return nil, errors.New("holder inventory next cursor does not advance")
+			return errors.New("holder inventory next cursor does not advance")
 		}
 		after = page.Next
 	}

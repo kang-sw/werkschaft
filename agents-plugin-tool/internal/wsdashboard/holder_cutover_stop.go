@@ -9,9 +9,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
-// holderCutoverStopTimeout bounds the whole opt-in stop when the caller
-// (the daemon start path under dashboard.lock) passes no deadline.
-const holderCutoverStopTimeout = 2 * time.Minute
+// holderCutoverStopTimeout bounds the whole opt-in stop. It clamps even a
+// caller-supplied longer deadline so a refused opt-in attempt finishes well
+// inside the desktop successor wait (90s); an earlier parent deadline still
+// wins through context composition.
+const holderCutoverStopTimeout = 45 * time.Second
 
 // stopPriorMinorHolders is the production opt-in (--cutover-stop-holders)
 // stop routine run under dashboard.lock on a first crossing, before the
@@ -32,11 +34,8 @@ func stopPriorMinorHolders(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("%w: holder cutover stop requires a dashboard directory", ErrCutoverRecordsUnresolved)
 	}
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, holderCutoverStopTimeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, holderCutoverStopTimeout)
+	defer cancel()
 	if err := wsholder.PreflightLegacyHolders(ctx, dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 	}

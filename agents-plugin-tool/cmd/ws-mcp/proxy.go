@@ -646,15 +646,21 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	reason := ""
 	if err != nil {
-		// A real refused start must never report a stale predecessor identity
-		// read from the endpoint file: zero port/PID and the candidate version.
-		result["outcome"] = wsdashboard.OutcomeUnavailable
-		result["port"] = 0
-		result["pid"] = 0
-		result["version"] = version
 		result["error"] = err.Error()
-		if reason := wsdashboard.CutoverReason(err); reason != "" {
+		reason = wsdashboard.CutoverReason(err)
+		if reason != "" {
+			// A classified cutover refusal must never report a stale
+			// predecessor identity read from the endpoint file: zero
+			// port/PID and the candidate version. Only the classified
+			// cutover classes normalize identity (below, on both the
+			// serving and nonserving paths); every other failure keeps
+			// the baseline result/fatal behavior.
+			result["outcome"] = wsdashboard.OutcomeUnavailable
+			result["port"] = 0
+			result["pid"] = 0
+			result["version"] = version
 			result["reason"] = reason
 		}
 	}
@@ -665,11 +671,18 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		if err == nil && outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
 			os.Exit(<-serving.done)
 		}
+	} else if reason != "" {
+		// Classified cutover refusal: the starter needs the JSON reason
+		// to classify the refusal, so write it before exiting. All
+		// other failures keep the baseline stderr-only fatal below:
+		// the Windows breakaway-denied handshake depends on stderr
+		// arriving before any stdout JSON can make the caller close it.
+		printJSONOrFatal("daemon-start", result, nil)
+		fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
+	} else if err != nil {
+		fatal("daemon-start", err)
 	} else {
 		printJSONOrFatal("daemon-start", result, nil)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
-		}
 	}
 	if err != nil || outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
