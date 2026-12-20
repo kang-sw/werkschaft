@@ -712,7 +712,8 @@ func (c *conv) compactUnsupported() string {
 	if !p.DetectsLifecycle() {
 		return "native compaction lifecycle is unsupported by this harness descriptor"
 	}
-	if (c.rec.Lead && !p.LeadCommand && !c.wsManagedLeadCompaction()) || (!c.rec.Lead && !p.WorkerCommand) {
+	leadLike := c.leadLikeCompaction()
+	if (leadLike && !p.LeadCommand && !c.wsManagedLeadCompaction()) || (!leadLike && !p.WorkerCommand) {
 		return "native compaction command is unsupported for this role"
 	}
 	// The catalog describes native commands. WS-managed lead rotation does
@@ -761,14 +762,22 @@ func (c *conv) loadCompaction() {
 	}
 }
 
+// leadLikeCompaction reports conversations that follow lead compaction
+// policy: real leads and the public persistent board sidecar. Private-router
+// board workers (boardRoute set) retain worker policy. It never flips
+// rec.Lead, so worker restore, natural-end and read-only semantics stay.
+func (c *conv) leadLikeCompaction() bool {
+	return c.rec.Lead || (c.rec.isBoardSidecar() && c.boardRoute.Load() == nil)
+}
+
 func (c *conv) wsManagedLeadCompaction() bool {
-	return c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.leadCompactionMode(c.record()) == wsconfig.CompactionModeWS
+	return c.leadLikeCompaction() && !c.r.durableProcess(c.rec.Backend) && c.leadCompactionMode(c.record()) == wsconfig.CompactionModeWS
 }
 
 // wsManagedWorkerCompaction reports a non-durable hosted worker whose effective
 // compaction.worker_mode is ws: it compacts by ws-managed session rotation.
 func (c *conv) wsManagedWorkerCompaction() bool {
-	return !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.workerCompactionMode(c.record()) == wsconfig.CompactionModeWS
+	return !c.leadLikeCompaction() && !c.r.durableProcess(c.rec.Backend) && c.workerCompactionMode(c.record()) == wsconfig.CompactionModeWS
 }
 
 func (c *conv) wsManagedCompaction() bool {
@@ -779,6 +788,12 @@ func (c *conv) wsManagedCompaction() bool {
 // or durable Werk) whose effective compaction.worker_mode is ws and therefore
 // accepts summary + reread on ws/compact.
 func (c *conv) workerAcceptsCompactionSummary() bool {
+	if c.leadLikeCompaction() && !c.rec.Lead {
+		// Public persistent board sidecar: explicit summaries follow the
+		// effective lead_mode, not worker_mode, so mode selection and
+		// summary admission agree under divergent lead/worker configs.
+		return c.leadCompactionMode(c.record()) == wsconfig.CompactionModeWS
+	}
 	return !c.rec.Lead && c.workerCompactionMode(c.record()) == wsconfig.CompactionModeWS
 }
 
@@ -889,12 +904,13 @@ func (c *conv) loadCompactionThresholds() {
 	gen := compactionConfigGen.Load()
 	r := c.compactionResolver(c.record())
 	p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
+	leadLike := c.leadLikeCompaction()
 	role := "worker"
-	if c.rec.Lead {
+	if leadLike {
 		role = "lead"
 	}
 	c.compactAdvisoryEnabled = true
-	if c.rec.Lead && p.AdvisoryEnabled != "" {
+	if leadLike && p.AdvisoryEnabled != "" {
 		v, err := r.Get(c.rec.WSKey, p.AdvisoryEnabled)
 		c.compactAdvisoryEnabled = err == nil && v.Value != "false"
 	}
@@ -1967,7 +1983,7 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
-	case supported && (c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
+	case supported && (c.leadLikeCompaction() && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()) || c.workerAcceptsCompactionSummary()):
 		action = "Call ws/compact at a safe boundary."
 	case supported:
 		action = "Call ws/compact at a safe boundary. No summary prose is requested."

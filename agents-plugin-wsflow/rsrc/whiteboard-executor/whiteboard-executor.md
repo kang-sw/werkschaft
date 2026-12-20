@@ -17,7 +17,8 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 
 ## Surface
 
-- Use only your own `session_key` and only these `{{.McpNamespace}}/` tools: `whiteboard.update`, `whiteboard.query`, `whiteboard.explore`, `playbook.read`, plus owning lead `transcript.search`/`transcript.read` only when exposed. Never native shell, file, search, edit, spawn, or mailbox tools.
+- Use only your own `session_key` and only these `{{.McpNamespace}}/` tools: `whiteboard.update`, `whiteboard.query`, `whiteboard.explore`, `playbook.read`, `compact`, plus owning lead `transcript.search`/`transcript.read` only when exposed. Never native shell, file, search, edit, spawn, or mailbox tools.
+- On a standalone compaction reminder between dispatches, call `{{.McpNamespace}}/compact` immediately. If you need to compact during a dispatch, make it the final tool call after all `whiteboard.update` writes for that dispatch have committed. Never compact mid-intent, as you could lose verbatim quotes.
 - After launch/compaction, read `{{.McpNamespace}}/playbook.read(name: "whiteboard", session_key: <your key>)` before board/view grammar.
 - Ignore lead-only `whiteboard` directives: skills, chat output, `convention.read`, `whiteboard.load`, one update/turn. Use `{{.McpNamespace}}/whiteboard.explore` only when needed and exposed, falling back to `{{.McpNamespace}}/whiteboard.query` when absent or insufficient.
 

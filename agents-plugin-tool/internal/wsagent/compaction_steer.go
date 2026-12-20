@@ -33,7 +33,7 @@ func (c *conv) allowsCompactionSteer() bool {
 	if c.proc == nil {
 		return false
 	}
-	if !c.rec.Lead && c.r.lifecycle(c.rec.Backend).NoWorkerCompactionSteer {
+	if !c.leadLikeCompaction() && c.r.lifecycle(c.rec.Backend).NoWorkerCompactionSteer {
 		return false
 	}
 	st := controlsFor(c.proc).steer
@@ -78,7 +78,7 @@ func (c *conv) steerCompaction(boundary bool) {
 			if c.holdsNotices(ctl) {
 				// The in-flight ws MCP call's end re-runs only the milestone
 				// branch (steerDeferredMilestone from inboxChanged).
-				c.compactMilestoneDeferred = !c.rec.Lead
+				c.compactMilestoneDeferred = !c.leadLikeCompaction()
 			} else {
 				c.compactMilestoneDeferred = false
 				c.steerWorkerMilestone(st)
@@ -105,7 +105,7 @@ func (c *conv) steerCompaction(boundary bool) {
 		text = fmt.Sprintf("Context usage is %s and has passed the hard point of %s. Your ws/compact request is queued and cannot run while your turn is open: stop calling tools and end your turn now so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard))
 	} else if c.compactHardSteered {
 		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). STOP starting any new reads, edits, or other tool calls: call ws/compact or end your turn immediately for auto-compaction and continuation (abrupt forced cut at 120%% or after two more model steps).", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
-	} else if !c.rec.Lead {
+	} else if !c.leadLikeCompaction() {
 		text = c.workerHardSteerText(hard)
 	} else {
 		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. STOP starting any new reads, edits, or other tool calls. %s End your turn immediately so compaction can run and work can continue (abrupt forced cut triggers at 120%% or after two more model steps).", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
@@ -199,7 +199,7 @@ func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err e
 // Backends with SingleHardCompactionSteer still receive each distinct milestone
 // band once (never repeated on every tool step) without interrupting the turn.
 func (c *conv) steerWorkerMilestone(st steerer) {
-	if c.rec.Lead || c.rec.CompanionRole == companionRoleBody || c.compactInternalTurn ||
+	if c.leadLikeCompaction() || c.rec.CompanionRole == companionRoleBody || c.compactInternalTurn ||
 		c.compactPending != nil || c.compactHardSteered || c.compactHardSteerID != "" || c.compactWorkerSteerID != "" ||
 		!c.compactUsageFresh || !c.compactAdvisoryEnabled {
 		return

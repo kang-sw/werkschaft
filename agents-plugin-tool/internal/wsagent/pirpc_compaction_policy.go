@@ -95,7 +95,10 @@ func (c *conv) piCompactionMode(rec Record) string {
 
 func (c *conv) configuredPiCompaction() bool {
 	rec := c.record()
-	if rec.Lead {
+	// Pi's live policy (piCompactionMode) overrides the configured mode, so
+	// launch/sync must target the same role mode selection uses: lead_mode
+	// for lead-like (incl. public persistent board sidecar) conversations.
+	if c.leadLikeCompaction() {
 		return c.configuredLeadCompactionMode(rec) == wsconfig.CompactionModeWS
 	}
 	return c.configuredWorkerCompactionMode(rec) == wsconfig.CompactionModeWS

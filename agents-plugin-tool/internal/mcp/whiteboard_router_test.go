@@ -226,6 +226,19 @@ func (f *boardRouteFixture) route(t *testing.T, e wsinbox.Entry) (*routedWorker,
 	if strings.Contains(instructions, "Reuse remembered board context across dispatches, and confirm") {
 		t.Fatal("private prompt retained persistent-executor lifetime wording")
 	}
+	// The public executor's self-compaction timing rule lives in its
+	// Surface section, before the Dispatch slice the private prompt
+	// keeps; a private worker is always busy and must never compact.
+	for _, banned := range []string{
+		"On a standalone compaction reminder between dispatches",
+		"make it the final tool call after all `whiteboard.update` writes",
+		"Never compact mid-intent",
+		"`compact`, plus owning lead",
+	} {
+		if strings.Contains(instructions, banned) {
+			t.Fatalf("private prompt retained public compaction timing instruction %q", banned)
+		}
+	}
 	if strings.Contains(instructions, "only a plain JSON object") {
 		t.Fatal("private prompt retained strict-report wording")
 	}

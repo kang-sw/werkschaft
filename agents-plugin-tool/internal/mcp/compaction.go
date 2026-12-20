@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -257,14 +258,45 @@ func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpda
 	return ops, nil
 }
 
+// compactExecutorRefusal gates a classified public executor: self only, no
+// agenda_updates, and a live board binding on entry. Shared by dispatch
+// preflight and handleCompact so neither can demote it to an ordinary caller.
+func (s *Server) compactExecutorRefusal(key, target string, agendaPresent bool, entry sessionEntry) string {
+	conn := s.connectionSessionKey()
+	if target = strings.TrimSpace(target); key != conn || target != "" && target != conn {
+		return "compact: target must be this session"
+	}
+	if agendaPresent {
+		return "compact: whiteboard executor may not update agenda"
+	}
+	if !s.boardSidecarCaller(conn) {
+		return "compact: whiteboard executor unavailable"
+	}
+	if _, ok := s.boardSidecarFor(conn, entry); !ok {
+		return "compact: whiteboard executor unavailable"
+	}
+	return ""
+}
+
 func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	key, _ := args["session_key"].(string)
 	key = strings.TrimSpace(key)
-	if _, ok := s.lookupSession(key); !ok {
-		return toolTextResponse(id, "", fmt.Errorf("compact: unknown_session"))
-	}
 	target, _ := args["target"].(string)
 	target = strings.TrimSpace(target)
+	executor := s.publicExecutorConnection()
+	if executor && key == "" {
+		key = s.connectionSessionKey()
+	}
+	entry, found := s.lookupSession(key)
+	if !found {
+		return toolTextResponse(id, "", fmt.Errorf("compact: unknown_session"))
+	}
+	if executor {
+		raw, present := args["agenda_updates"]
+		if refusal := s.compactExecutorRefusal(key, target, present && raw != nil, entry); refusal != "" {
+			return toolTextResponse(id, "", errors.New(refusal))
+		}
+	}
 	if s.sessionEntryForArgs(args).companionRole == CompanionRoleRigStudio && target != "" && target != key {
 		return toolTextResponse(id, "", fmt.Errorf("compact: Rig Studio sessions may compact only themselves"))
 	}

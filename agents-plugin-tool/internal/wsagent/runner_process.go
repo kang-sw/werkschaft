@@ -395,7 +395,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// Replace every inherited tool, plugin, server and instruction.
 		tools := routerExploreTools
 		if c.silent.board != nil {
-			tools = BoardSidecarWSTools
+			tools = boardSidecarPrivateWSTools
 		}
 		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(tools)}
 	}
