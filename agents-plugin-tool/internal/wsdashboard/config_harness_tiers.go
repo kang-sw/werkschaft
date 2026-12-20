@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,10 +10,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 )
 
-// harnessTiersRequest is the atomic four-slot built-in harness tier save. It
-// embeds the shared selection (scope/target/context) and the spine pointer
-// edits so a present-but-empty Werk provider stays distinct from an omitted
-// one (6184).
+// harnessTiersRequest is the atomic four-slot harness tier save. Pointer
+// edits keep a present-but-empty Werk provider distinct from an omitted one.
 type harnessTiersRequest struct {
 	configSelection
 	Harness string                              `json:"harness"`
@@ -27,73 +24,80 @@ type harnessTiersResponse struct {
 	Slots   map[string]wsconfig.HarnessTierSlot `json:"slots"`
 }
 
-// decodeHarnessTiersRequest strictly decodes one harness-tiers body. The
-// stock DisallowUnknownFields decoder is not strict enough here: it matches
-// keys case-insensitively, silently accepts duplicate members (last wins),
-// and decodes a JSON null into a nil *string, which would erase the
-// absent-vs-present distinction the pointer edits exist to preserve (and
-// would let a reset smuggle a null model field). So the body is instead read
-// with the same 1 MiB cap as decodeConfigRequest and parsed token by token:
-// every key at every level must match the contract's spelling exactly,
-// duplicates (including an escaped spelling of the same decoded name) and
-// nulls are rejected, every value must be a string or a nested object of
-// this shape, and exactly one JSON value may be present. Slot semantics
-// (unknown/missing slots, reset payloads, backend locking, provider rules)
-// stay with wsconfigservice.WriteHarnessTiers, which classifies them as
-// wsconfig.ErrHarnessTierEdit.
-func decodeHarnessTiersRequest(w http.ResponseWriter, r *http.Request) (harnessTiersRequest, bool) {
-	var req harnessTiersRequest
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil || len(raw) > 1<<20 {
-		return req, false
+// harnessTiersObject reads one JSON object, invoking value for each member.
+// Keys are matched exactly and must be unique after decoding, so an escaped
+// spelling of a key collides with the plain spelling.
+func harnessTiersObject(dec *json.Decoder, value func(key string) bool) bool {
+	token, err := dec.Token()
+	if err != nil {
+		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if !harnessTiersDelim(dec, '{') {
-		return req, false
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return false
 	}
 	seen := make(map[string]bool)
 	for dec.More() {
 		key, ok := harnessTiersTokenString(dec)
 		if !ok || seen[key] {
-			return req, false
+			return false
 		}
 		seen[key] = true
+		if !value(key) {
+			return false
+		}
+	}
+	token, err = dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := token.(json.Delim)
+	return ok && delim == '}'
+}
+
+// decodeHarnessTiersRequest streams one 1 MiB-capped body and rejects
+// unknown or duplicate keys, non-string values (including null), and any
+// trailing token. Slot semantics stay with the service layer.
+func decodeHarnessTiersRequest(w http.ResponseWriter, r *http.Request) (harnessTiersRequest, bool) {
+	var req harnessTiersRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	ok := harnessTiersObject(dec, func(key string) bool {
 		switch key {
 		case "scope":
 			value, ok := harnessTiersTokenString(dec)
 			if !ok {
-				return req, false
+				return false
 			}
 			req.Scope = wsconfig.Scope(value)
 		case "target":
 			value, ok := harnessTiersTokenString(dec)
 			if !ok {
-				return req, false
+				return false
 			}
 			req.Target = value
 		case "context":
-			context, ok := decodeHarnessTiersContext(dec)
+			ctx, ok := decodeHarnessTiersContext(dec)
 			if !ok {
-				return req, false
+				return false
 			}
-			req.Context = context
+			req.Context = ctx
 		case "harness":
 			value, ok := harnessTiersTokenString(dec)
 			if !ok {
-				return req, false
+				return false
 			}
 			req.Harness = value
 		case "slots":
 			slots, ok := decodeHarnessTiersSlots(dec)
 			if !ok {
-				return req, false
+				return false
 			}
 			req.Slots = slots
 		default:
-			return req, false
+			return false
 		}
-	}
-	if !harnessTiersDelim(dec, '}') {
+		return true
+	})
+	if !ok {
 		return req, false
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -103,56 +107,39 @@ func decodeHarnessTiersRequest(w http.ResponseWriter, r *http.Request) (harnessT
 }
 
 func decodeHarnessTiersContext(dec *json.Decoder) (configContext, bool) {
-	var context configContext
-	if !harnessTiersDelim(dec, '{') {
-		return context, false
-	}
-	seen := make(map[string]bool)
-	for dec.More() {
-		key, ok := harnessTiersTokenString(dec)
-		if !ok || seen[key] {
-			return context, false
-		}
-		seen[key] = true
+	var ctx configContext
+	ok := harnessTiersObject(dec, func(key string) bool {
 		value, ok := harnessTiersTokenString(dec)
 		if !ok {
-			return context, false
+			return false
 		}
 		switch key {
 		case "worktree":
-			context.Worktree = value
+			ctx.Worktree = value
 		case "session":
-			context.Session = value
+			ctx.Session = value
 		default:
-			return context, false
+			return false
 		}
-	}
-	if !harnessTiersDelim(dec, '}') {
-		return context, false
-	}
-	return context, true
+		return true
+	})
+	return ctx, ok
 }
 
 func decodeHarnessTiersSlots(dec *json.Decoder) (map[string]wsconfig.HarnessTierEdit, bool) {
-	if !harnessTiersDelim(dec, '{') {
-		return nil, false
-	}
-	slots := make(map[string]wsconfig.HarnessTierEdit)
-	for dec.More() {
-		name, ok := harnessTiersTokenString(dec)
-		if !ok {
-			return nil, false
-		}
-		if _, dup := slots[name]; dup {
-			return nil, false
+	slots := make(map[string]wsconfig.HarnessTierEdit, 4)
+	ok := harnessTiersObject(dec, func(name string) bool {
+		if len(slots) >= 4 {
+			return false
 		}
 		edit, ok := decodeHarnessTierEdit(dec)
 		if !ok {
-			return nil, false
+			return false
 		}
 		slots[name] = edit
-	}
-	if !harnessTiersDelim(dec, '}') {
+		return true
+	})
+	if !ok {
 		return nil, false
 	}
 	return slots, true
@@ -160,19 +147,10 @@ func decodeHarnessTiersSlots(dec *json.Decoder) (map[string]wsconfig.HarnessTier
 
 func decodeHarnessTierEdit(dec *json.Decoder) (wsconfig.HarnessTierEdit, bool) {
 	var edit wsconfig.HarnessTierEdit
-	if !harnessTiersDelim(dec, '{') {
-		return edit, false
-	}
-	seen := make(map[string]bool)
-	for dec.More() {
-		key, ok := harnessTiersTokenString(dec)
-		if !ok || seen[key] {
-			return edit, false
-		}
-		seen[key] = true
+	ok := harnessTiersObject(dec, func(key string) bool {
 		value, ok := harnessTiersTokenString(dec)
 		if !ok {
-			return edit, false
+			return false
 		}
 		switch key {
 		case "action":
@@ -186,27 +164,15 @@ func decodeHarnessTierEdit(dec *json.Decoder) (wsconfig.HarnessTierEdit, bool) {
 		case "provider":
 			edit.Provider = &value
 		default:
-			return edit, false
+			return false
 		}
-	}
-	if !harnessTiersDelim(dec, '}') {
-		return edit, false
-	}
-	return edit, true
+		return true
+	})
+	return edit, ok
 }
 
-func harnessTiersDelim(dec *json.Decoder, want json.Delim) bool {
-	token, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	delim, ok := token.(json.Delim)
-	return ok && delim == want
-}
-
-// harnessTiersTokenString reads one string token. A JSON null decodes to a
-// nil token and numbers/booleans/objects/arrays to non-string tokens, so all
-// of those are rejected here.
+// harnessTiersTokenString reads one string token; null, numbers, booleans,
+// objects and arrays are rejected.
 func harnessTiersTokenString(dec *json.Decoder) (string, bool) {
 	token, err := dec.Token()
 	if err != nil {
@@ -216,13 +182,8 @@ func harnessTiersTokenString(dec *json.Decoder) (string, bool) {
 	return value, ok
 }
 
-// handleHarnessTiers serves POST /api/config/harness-tiers (6183, 6184): the
-// additive atomic counterpart to the single-leaf /api/config/set and
-// /api/config/reset routes, which stay untouched for legacy coexistence
-// (6118). It applies the same POST guard, TrustedWrite authorization, strict
-// decoding, resolveConfig target/context validation, and error envelope as
-// handleConfigMutation; only Global and Project scopes may write, checked
-// after resolveConfig so target/context errors keep their existing codes.
+// handleHarnessTiers serves POST /api/config/harness-tiers. Only global and
+// project scopes may write.
 func (d *Daemon) handleHarnessTiers(w http.ResponseWriter, r *http.Request) {
 	if !configRouteMethod(w, r, http.MethodPost) {
 		return

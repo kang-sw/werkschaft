@@ -195,6 +195,14 @@ func TestHarnessTiersMalformedNoWrite(t *testing.T) {
 	valid := `{"scope":"global","harness":"claude",` + harnessTiersResetSlots + `}`
 	oversize := `{"scope":"global","harness":"claude","slots":{"small":{"action":"set","model":"` +
 		strings.Repeat("a", 1<<20) + `"},"medium":{"action":"reset"},"large":{"action":"reset"},"xlarge":{"action":"reset"}}}`
+	manySlots := `{"scope":"global","harness":"claude","slots":{`
+	for i := 0; i < 16; i++ {
+		if i > 0 {
+			manySlots += ","
+		}
+		manySlots += `"slot` + string([]byte{byte('a' + i)}) + `":{"action":"reset"}`
+	}
+	manySlots += `}}`
 	cases := []struct {
 		name string
 		body string
@@ -244,6 +252,8 @@ func TestHarnessTiersMalformedNoWrite(t *testing.T) {
 		{"top-level array", `[]`},
 		{"top-level null", `null`},
 		{"oversize", oversize},
+		{"trailing whitespace oversize", valid + strings.Repeat(" ", 1<<20)},
+		{"many unknown slots", manySlots},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +279,6 @@ func TestHarnessTiersAuthMethodAndScopeFailures(t *testing.T) {
 	_, seed := harnessTiersGlobalFile(t, backend)
 	validGlobal := `{"scope":"global","harness":"claude",` + harnessTiersResetSlots + `}`
 
-	// Wrong method and a non-own origin are refused before any write.
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 		got := settingsRequest(t, d, method, harnessTiersPath, validGlobal, transferOwnOrigin)
 		if got.Code != http.StatusMethodNotAllowed || !strings.Contains(got.Body.String(), `"method_not_allowed"`) {
@@ -321,7 +330,6 @@ func TestHarnessTiersLegacyCoexistence(t *testing.T) {
 		t.Fatalf("atomic small/codex = %+v, %v", leaf, ok)
 	}
 
-	// The legacy single-leaf endpoints keep working on the same bucket.
 	setBody := `{"scope":"global","key":"agents.tier","selectors":{"tier":"small","harness":"codex"},"value":{"backend":"codex","model":"legacy-codex-small"}}`
 	if got := settingsRequest(t, d, http.MethodPost, "/api/config/set", setBody, transferOwnOrigin); got.Code != http.StatusOK {
 		t.Fatalf("legacy set = %d %s", got.Code, got.Body)
@@ -337,7 +345,6 @@ func TestHarnessTiersLegacyCoexistence(t *testing.T) {
 		t.Fatal("legacy reset left the small/codex leaf")
 	}
 
-	// And the atomic endpoint still writes the bucket afterwards.
 	again := `{"scope":"global","harness":"codex","slots":{"small":{"action":"set","model":"ht-codex-again"},"medium":{"action":"reset"},"large":{"action":"reset"},"xlarge":{"action":"reset"}}}`
 	if got := postHarnessTiers(t, d, again, transferOwnOrigin); got.Code != http.StatusOK {
 		t.Fatalf("harness-tiers again = %d %s", got.Code, got.Body)
@@ -363,5 +370,25 @@ func TestHarnessTiersLoadErrorIs500(t *testing.T) {
 	got := postHarnessTiers(t, d, body, transferOwnOrigin)
 	if got.Code != http.StatusInternalServerError || !strings.Contains(got.Body.String(), `"config_error"`) {
 		t.Fatalf("corrupt global config = %d %s, want 500 config_error", got.Code, got.Body)
+	}
+}
+
+func TestHarnessTiersValidSessionScopeIs409NoWrite(t *testing.T) {
+	backend := settingsTestBackend(t)
+	fixture := startPageFixture(t, func(o *DaemonOptions) { o.Config = backend })
+	d := fixture.d
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(backend.Options, "small", "claude", "seed-small", "claude", "low"); err != nil {
+		t.Fatal(err)
+	}
+	_, seed := harnessTiersGlobalFile(t, backend)
+	worktree := settingsID("worktree", fixture.project)
+	body := `{"scope":"session","target":"boardsession","context":{"worktree":"` + worktree + `","session":"boardsession"},"harness":"claude",` + harnessTiersResetSlots + `}`
+	got := postHarnessTiers(t, d, body, transferOwnOrigin)
+	if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), `"scope_unsupported"`) {
+		t.Fatalf("valid session scope = %d %s, want 409 scope_unsupported", got.Code, got.Body)
+	}
+	_, after := harnessTiersGlobalFile(t, backend)
+	if string(after) != string(seed) {
+		t.Fatalf("session-scope rejection mutated the global config:\nbefore: %s\nafter: %s", seed, after)
 	}
 }
