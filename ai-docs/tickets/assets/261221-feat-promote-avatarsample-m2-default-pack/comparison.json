@@ -18,7 +18,7 @@
     "randomSeed": true,
     "inputContext": true,
     "sampleTimes": true,
-    "sourceCandidateMetricsIdentical": true
+    "sourceCandidateEngineSamplesIdentical": true
   },
   "conditions": {
     "viewport": "1680x960",

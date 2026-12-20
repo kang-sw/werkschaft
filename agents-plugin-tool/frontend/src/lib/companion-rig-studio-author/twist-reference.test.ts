@@ -8,7 +8,6 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { captureBaseline } from "./fk-baseline.ts";
 import { limbFixture } from "./limb-fixture.test.ts";
 
-const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 function angle(a: readonly number[], b: readonly number[]): number {
   const q = multiply(a as Quat, inverse(b as Quat));
   return 2 * Math.atan2(Math.hypot(q[0], q[1], q[2]), Math.abs(q[3])) * 180 / Math.PI;
