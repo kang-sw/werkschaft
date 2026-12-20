@@ -97,6 +97,14 @@ type planUsageStore struct {
 	sealed                  bool
 	hist                    planUsageHistoryMemo
 	codexHist               planUsageHistoryMemo
+	// Dedicated OpenRouter weekly-quota history ("openrouter" namespace):
+	// per-opaque-slot retained series plus the latest accepted window per
+	// slot seeded from persisted samples. Guarded by mu; see
+	// openrouter_quota_history.go.
+	openRouterQuotaHist   planUsageHistoryMemo
+	openRouterQuotaSeries map[string][]planUsageHistoryRecord
+	openRouterQuotaLatest map[string]planUsageWindow
+	openRouterQuotaLoaded bool
 	// agy state is kept separate from Claude/Codex so plan-usage.json and
 	// plan-usage-history.json stay byte-identical (T0). All fields below
 	// except resolveAgy, agyDebounce, agyTimeout, agyEnv, and now are guarded by mu.
@@ -566,6 +574,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.hist, defaultHistorySpec, snap)
 	s.loadHistoryFromMetaLocked(&s.codexHist, codexFiveHourHistorySpec, snap)
 	s.loadHistoryFromMetaLocked(&s.agyHist, agyHistorySpec, snap)
+	s.loadOpenRouterQuotaFromMetaLocked(snap)
 	s.loadWerkUsageFromMetaLocked(snap)
 	s.loadTokenUsageFromMetaLocked(snap)
 	s.loadOpenRouterUsageFromMetaLocked(snap)
