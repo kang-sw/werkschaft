@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 81ff6f961073a1fe
 sage-review-completeness-reviewed: 81ff6f961073a1fe
+completed: 2026-12-21
 ---
 
 # Respect Clip-Owned Prop Visibility in Rig Studio Selector Mask and Include Coffee Cup in hide_props
@@ -82,3 +83,13 @@ Source paths: abbreviated dashboard JavaScript filenames above resolve under `ag
 - Add synthetic regression coverage for the selector x `wsClipOwned` matrix: `selector=laptop` with a clip-owned phone, `selector=none` with clip-owned phone and laptop, clip-hidden `owners===0` props not being force-shown, and non-clip-owned props continuing to obey the selector.
 - Add synthetic capture regression coverage that `hide_props: true` hides `ws-clip-coffee`, restores its prior visibility after capture on success and injected failure, keeps badge capture-hidden, and never exposes or hides `replayCup` as a renderable capture prop. Cover coffee existing at capture start and coffee first created during sequence evaluation or quad/sequence trace sampling, both initially shown and hidden states, and `hide_props: false`. Exercise the existing quad/sequence capture paths and relevant Rig Studio/Clip V2 ownership fixtures.
 - Verify with `npm run --prefix agents-plugin-tool/frontend verify`, the focused browser/node tests covering Rig Studio stage ownership, Clip V2 runtime, prop ownership, quad capture, and sequence capture, and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
+
+### Result (e182c97a) - 2026-12-21
+
+- `enforceSelectorPropMask` (rig-studio-stage.js) now skips props with `userData.wsClipOwned === true`, preserving clip-shown and clip-hidden (`owners == 0`) laptop/phone visibility across all selector modes; non-owned props keep `none|laptop|smartphone|both` behavior. Selector enum and `hide_props` wire contract unchanged (T0).
+- Clip-rig exposes `getPropObjects()` returning only the real scene-mounted `ws-clip-coffee` (`cup && cup.parent`, mirroring the badge guard): never calls `cupModel()` (lazy creation preserved, including the `capturePropRest` non-replaying path) and never returns `replayCup`. Forwarded through rig-studio-preview (`rig?.getPropObjects?.()`) into `stage.getCaptureInputs()` as both the `props` snapshot and a fresh `getProps()` getter.
+- Capture reconciliation: `saveCaptureState` returns `CaptureStateRestore` with `reconcileProps()` that re-reads `getProps() ?? props`, enrolls each newly discovered object at its discovered visibility before hiding (helpers always, props only under `hide_props`), and restores all enrolled objects through the existing `finally` paths. Sequence reconciles after every evaluator call and trace sample; quad reconciles after the trace sample before focus/render. The pre-enrollment evaluator fallback now re-hides helpers only (hiding props pre-enrollment would record capture-hidden instead of discovered visibility). Static `props` callers remain supported via fallback.
+- Verification: `node agents-plugin-tool/frontend/build.mjs --install` exit 0 (95 bundles); `npm run --prefix agents-plugin-tool/frontend verify` exit 0 (incl. `TestFrontendSourceContract` / `TestJSTestwaitRatchet`, warnings none observed in tail); focused TS quad/sequence/skeletal-trace capture tests 48 pass; JS pip stage tests 5 pass (selector x wsClipOwned matrix + capture inventory), prop-ownership 1 pass, clip-rig inventory 1 pass; `generate-package-assets.py --check` exit 0; `git diff --check` exit 0.
+- Independent review: lead-approved `full` four-lens review (correctness/fit/test/performance, pinned `0040dde5b825a5e5aa95e38858a145364597482e..e182c97aa5e32280e6e19f2afd308d09011a84ef`) clean, no Critical/Important, no escalation signals. One Minor test-coverage note (stage-level coffee contribution exercised via clip-rig/preview unit tests + injected capture inventories rather than a stage-integrated coffee fixture) recorded without a runtime defect.
+- Pre-existing failure: `frontend-companion-clip-v2-runtime.test.js` "failed and pending sentinel loads" fails identically on base HEAD assets (backup/restore head check, same assertion at line 352); unrelated to this diff.
+- Compatibility: T0 transparent; studio-local in-memory visibility/capture presentation only.
