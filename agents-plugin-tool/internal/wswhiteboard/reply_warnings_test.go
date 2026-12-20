@@ -6,16 +6,7 @@ import (
 	"testing"
 )
 
-// Tests for the non-fatal wb:reply structure/length advisories
-// (replyStructureWarnings, changedReplyWarnings). They pin warning
-// semantics only: how many warnings, the per-entry label, that the write
-// stays accepted and stored unchanged, and that non-reply entries never
-// warn. Reason wording after the label is deliberately not asserted, so
-// the prose can be simplified without touching these tests.
-
-// rwReplyWarningsOf filters Outcome.Warnings down to reply advisories by
-// their stable label separator, ignoring any view/render warnings.
-func rwReplyWarningsOf(out Outcome) []string {
+func rwWarnings(out Outcome) []string {
 	var got []string
 	for _, w := range out.Warnings {
 		if strings.Contains(w, ": wb:reply:") {
@@ -25,31 +16,7 @@ func rwReplyWarningsOf(out Outcome) []string {
 	return got
 }
 
-// rwWarningLabel returns the "topic <stem> entry <ID>: wb:reply:" prefix
-// of a changedReplyWarnings warning.
-func rwWarningLabel(warning string) string {
-	i := strings.Index(warning, ": wb:reply:")
-	if i < 0 {
-		return warning
-	}
-	return warning[:i+len(": wb:reply:")]
-}
-
-// rwWarningEntryID extracts the entry ID from a reply warning label.
-func rwWarningEntryID(t *testing.T, warning string) string {
-	t.Helper()
-	label := rwWarningLabel(warning)
-	const marker = " entry "
-	i := strings.Index(label, marker)
-	if i < 0 {
-		t.Fatalf("warning %q has no entry label", warning)
-	}
-	rest := label[i+len(marker):]
-	id, _, _ := strings.Cut(rest, ":")
-	return id
-}
-
-func rwReplyEntriesOf(t *testing.T, st *State, topic string) []Entry {
+func rwReplies(t *testing.T, st *State, topic string) []Entry {
 	t.Helper()
 	var got []Entry
 	for _, e := range entries(t, st, topic) {
@@ -60,37 +27,42 @@ func rwReplyEntriesOf(t *testing.T, st *State, topic string) []Entry {
 	return got
 }
 
-func rwFindEntry(t *testing.T, st *State, topic, id string) Entry {
+func rwLabel(t *testing.T, warning, topic, id string) {
 	t.Helper()
-	for _, e := range entries(t, st, topic) {
-		if e.ID == id {
-			return e
-		}
+	if want := fmt.Sprintf("topic %s entry %s: wb:reply:", topic, id); !strings.HasPrefix(warning, want) {
+		t.Fatalf("warning %q, want label prefix %q", warning, want)
 	}
-	t.Fatalf("entry %s missing in topic %s", id, topic)
-	return Entry{}
 }
 
-func TestReplyStructureWarningsDirectSemantics(t *testing.T) {
-	longRun := strings.Repeat("word ", 120) // 600 source runes
+func TestReplyStructureWarningsDirect(t *testing.T) {
+	long := strings.Repeat("word ", 120) + "\n\n- one\n- two"
 	for _, tc := range []struct {
 		name string
 		body string
-		want int // number of warnings: replyStructureWarnings reports at most one
+		want int
 	}{
 		{"empty", "", 0},
 		{"short paragraph", "Short direct answer.", 0},
-		{"short paragraph with inline formatting", "A **brief** answer with `code` and a [link](https://example.com).", 0},
-		{"soft-wrapped single paragraph", "first line\nsecond line of the same paragraph", 0},
-		{"list-like text inside a code span", "`- not a list`", 0},
-		{"brief reply citing a reference", `See <ws:wref p="p1"/> for the detail.`, 0},
+		{"inline formatting", "A **brief** answer with `code` and a [link](https://example.com).", 0},
+		{"soft-wrapped paragraph", "first line\nsecond line of the same paragraph", 0},
+		{"list-like code span", "`- not a list`", 0},
+		{"brief reply citing wref", `See <ws:wref p="p1"/> for the detail.`, 0},
 		{"multi-paragraph", "First paragraph.\n\nSecond paragraph.", 1},
-		{"bullet list only", "- one\n- two\n- three", 1},
-		{"ordered list only", "1. one\n2. two", 1},
-		{"blockquote only", "> quoted answer", 1},
-		{"fenced code block only", "```\nfmt.Println(1)\n```", 1},
-		{"long single paragraph", strings.Repeat("a", 451), 1},
-		{"long multi-reason body still one warning", longRun + "\n\n- one\n- two", 1},
+		{"bullet list", "- one\n- two\n- three", 1},
+		{"ordered list", "1. one\n2. two", 1},
+		{"blockquote", "> quoted answer", 1},
+		{"fenced code block", "```\nfmt.Println(1)\n```", 1},
+		{"ascii 450 runes", strings.Repeat("a", 450), 0},
+		{"ascii 451 runes", strings.Repeat("a", 451), 1},
+		{"korean 450 runes", strings.Repeat("한", 450), 0},
+		{"korean 451 runes", strings.Repeat("한", 451), 1},
+		{"trimmed outer whitespace at ceiling", " \t" + strings.Repeat("a", 450) + "  ", 0},
+		{"trimmed outer whitespace over ceiling", "  " + strings.Repeat("a", 451) + " \t", 1},
+		{"newline trimmed at ceiling", "\n\n" + strings.Repeat("a", 450) + "\n\n", 0},
+		{"markdown source 450 runes", "**" + strings.Repeat("a", 446) + "**", 0},
+		{"markdown source 452 runes", "**" + strings.Repeat("a", 448) + "**", 1},
+		{"multibyte markdown source 453 runes", "**" + strings.Repeat("한", 449) + "**", 1}, // 449 + 4 markers
+		{"long multi-reason body", long, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := replyStructureWarnings(tc.body); len(got) != tc.want {
@@ -100,278 +72,196 @@ func TestReplyStructureWarningsDirectSemantics(t *testing.T) {
 	}
 }
 
-func TestReplyStructureLengthBoundariesCountRunesOfStoredSource(t *testing.T) {
-	cases := []struct {
-		name string
-		body string
-		want int
-	}{
-		{"ascii 450", strings.Repeat("a", 450), 0},
-		{"ascii 451", strings.Repeat("a", 451), 1},
-		{"korean 450 runes", strings.Repeat("한", 450), 0},
-		{"korean 451 runes", strings.Repeat("한", 451), 1},
-		{"trimmed outer whitespace at ceiling", " \t" + strings.Repeat("a", 450) + "  ", 0},
-		{"trimmed outer whitespace over ceiling", "  " + strings.Repeat("a", 451) + " \t", 1},
-		{"newline trimmed outer whitespace at ceiling", "\n\n" + strings.Repeat("a", 450) + "\n\n", 0},
-		// Markdown source is counted, not rendered text: the bold markers
-		// are runes of the stored source even though they render away.
-		{"markdown source exactly 450", "**" + strings.Repeat("a", 446) + "**", 0},
-		{"markdown source 452 renders to 448", "**" + strings.Repeat("a", 448) + "**", 1},
-		{"multibyte markdown source 451", "**" + strings.Repeat("한", 449) + "**", 1},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := replyStructureWarnings(tc.body); len(got) != tc.want {
-				t.Fatalf("direct: got %d warning(s) %v, want %d", len(got), got, tc.want)
-			}
-			// The same boundary through Apply, unless the stored form
-			// would be rewritten by XML block dedenting (leading-newline
-			// case), which the direct assertion above already covers.
-			if strings.HasPrefix(tc.body, "\n") {
-				return
-			}
-			st := &State{}
-			out := mustApply(t, st, replyXML("", tc.body))
-			if got := rwReplyWarningsOf(out); len(got) != tc.want {
-				t.Fatalf("Apply: reply warnings = %v, want %d warning(s)", got, tc.want)
-			}
-			replies := rwReplyEntriesOf(t, st, "a")
-			if len(replies) != 1 {
-				t.Fatalf("stored replies = %d, want 1", len(replies))
-			}
-			if replies[0].Text != tc.body {
-				t.Fatalf("stored text changed:\n got %q\nwant %q", replies[0].Text, tc.body)
-			}
-			if tc.want == 1 {
-				wantLabel := fmt.Sprintf("topic a entry %s: wb:reply:", replies[0].ID)
-				if got := rwReplyWarningsOf(out)[0]; !strings.HasPrefix(got, wantLabel) {
-					t.Fatalf("warning = %q, want label prefix %q", got, wantLabel)
-				}
-			}
-		})
-	}
-}
-
-func TestReplyStructureApplyAcceptsUnchangedAndWarnsOnce(t *testing.T) {
-	longRun := strings.Repeat("word ", 120)
+func TestReplyStructureApply(t *testing.T) {
+	blocky := strings.Repeat("word ", 120) + "\n\n- one\n- two\n\n> quote"
 	for _, tc := range []struct {
-		name string
-		body string
-		want int
+		name, cmd, topic, text, kind string
+		want                         int
 	}{
-		{"short single paragraph", "Short direct answer.", 0},
-		{"multi-paragraph", "First paragraph.\n\nSecond paragraph.", 1},
-		{"bullet list", "- one\n- two\n- three", 1},
-		{"blockquote", "> quoted answer\n\nSupporting sentence.", 1},
-		{"fenced code block", "```go\nfmt.Println(1)\n```", 1},
-		{"over-ceiling single paragraph", strings.Repeat("a", 451), 1},
-		{"long bullets and paragraphs report once", longRun + "\n\n- one\n- two", 1},
+		{"short reply", replyXML("", "Short direct answer."), "a", "Short direct answer.", "reply", 0},
+		{"brief reply citing wref", replyXML("", `See <ws:wref p="p1"/> for the detail.`), "a", `See <ws:wref p="p1"/> for the detail.`, "reply", 0},
+		{"exactly 450 runes", replyXML("", strings.Repeat("a", 450)), "a", strings.Repeat("a", 450), "reply", 0},
+		{"451 korean runes", replyXML("", strings.Repeat("한", 451)), "a", strings.Repeat("한", 451), "reply", 1},
+		{"multi-paragraph reply", replyXML("", "First paragraph.\n\nSecond paragraph."), "a", "First paragraph.\n\nSecond paragraph.", "reply", 1},
+		{"bullet list reply", replyXML("", "- one\n- two\n- three"), "a", "- one\n- two\n- three", "reply", 1},
+		{"blockquote reply", replyXML("", "> quoted answer\n\nSupporting sentence."), "a", "> quoted answer\n\nSupporting sentence.", "reply", 1},
+		{"fenced code reply", replyXML("", "```go\nfmt.Println(1)\n```"), "a", "```go\nfmt.Println(1)\n```", "reply", 1},
+		{"long multi-reason reply", replyXML("", strings.Repeat("word ", 120)+"\n\n- one\n- two"), "a", strings.Repeat("word ", 120) + "\n\n- one\n- two", "reply", 1},
+		{"structured panel", panelXML("a", "Recap", blocky), "a", blocky, "panel", 0},
+		{"long inline log", logXML("a", "**status** "+strings.Repeat("a", 600)), "a", "**status** " + strings.Repeat("a", 600), "log", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &State{}
-			out := mustApply(t, st, replyXML("", tc.body))
-			got := rwReplyWarningsOf(out)
+			out := mustApply(t, st, tc.cmd)
+			got := rwWarnings(out)
 			if len(got) != tc.want {
 				t.Fatalf("reply warnings = %v, want %d", got, tc.want)
 			}
-			replies := rwReplyEntriesOf(t, st, "a")
-			if len(replies) != 1 {
-				t.Fatalf("stored replies = %d, want exactly the accepted reply", len(replies))
-			}
-			if replies[0].Text != tc.body {
-				t.Fatalf("accepted reply was rewritten:\n got %q\nwant %q", replies[0].Text, tc.body)
-			}
 			if tc.want == 0 && len(out.Warnings) != 0 {
-				t.Fatalf("short reply must commit cleanly, warnings = %v", out.Warnings)
+				t.Fatalf("warnings = %v, want none", out.Warnings)
+			}
+			var stored Entry
+			for _, e := range entries(t, st, tc.topic) {
+				if tc.kind == "reply" && e.IsReply() || tc.kind == "panel" && e.Kind == EntryPanel || tc.kind == "log" && e.IsLog() {
+					stored = e
+				}
+			}
+			if stored.ID == "" || stored.Text != tc.text {
+				t.Fatalf("stored entry = %+v, want text %q unchanged", stored, tc.text)
 			}
 			if tc.want == 1 {
-				wantLabel := fmt.Sprintf("topic a entry %s: wb:reply:", replies[0].ID)
-				if !strings.HasPrefix(got[0], wantLabel) {
-					t.Fatalf("warning = %q, want label prefix %q", got[0], wantLabel)
+				rwLabel(t, got[0], tc.topic, stored.ID)
+				for _, token := range []string{"accepted", "do not resend", "<wb:panel>", "<wb:reply>", `<ws:wref p="..."/>`} {
+					if !strings.Contains(got[0], token) {
+						t.Fatalf("warning %q lacks %q", got[0], token)
+					}
 				}
 			}
 		})
 	}
+	// Block Markdown logs stay refused; they never reach the advisory.
+	refused(t, &State{}, logXML("a", "- one\n- two"))
 }
 
-func TestReplyStructureNonReplyEntriesEmitNoReplyWarnings(t *testing.T) {
-	blocky := strings.Repeat("word ", 120) + "\n\n- one\n- two\n\n> quote"
-	t.Run("long structured panel via Apply", func(t *testing.T) {
-		st := &State{}
-		out := mustApply(t, st, panelXML("a", "Recap", blocky))
-		if got := rwReplyWarningsOf(out); len(got) != 0 {
-			t.Fatalf("panel reply warnings = %v, want none", got)
-		}
-		found := false
-		for _, e := range entries(t, st, "a") {
-			if e.Kind == EntryPanel {
-				found = true
-				if e.Text != blocky {
-					t.Fatalf("panel text changed:\n got %q\nwant %q", e.Text, blocky)
-				}
-			}
-		}
-		if !found {
-			t.Fatal("panel entry missing")
-		}
-	})
-	t.Run("accepted long inline log via Apply", func(t *testing.T) {
-		line := "**status** " + strings.Repeat("a", 600)
-		st := &State{}
-		out := mustApply(t, st, logXML("a", line))
-		if got := rwReplyWarningsOf(out); len(got) != 0 {
-			t.Fatalf("log reply warnings = %v, want none", got)
-		}
-		var log Entry
-		for _, e := range entries(t, st, "a") {
-			if e.IsLog() {
-				log = e
-			}
-		}
-		if log.ID == "" || log.Text != line {
-			t.Fatalf("stored log = %+v, want text %q", log, line)
-		}
-	})
-	t.Run("block Markdown log stays refused", func(t *testing.T) {
-		st := &State{}
-		// applyLog rejects block Markdown; warning coverage for blocky
-		// log-shaped text uses synthetic entries below instead of
-		// loosening that validation.
-		refused(t, st, logXML("a", "- one\n- two"))
-	})
-	t.Run("synthetic panels logs and system entries via changedReplyWarnings", func(t *testing.T) {
+func TestReplyStructureChangedWarnings(t *testing.T) {
+	offending := strings.Repeat("a", 451)
+	blocky := offending + "\n\n- bullet"
+	reply := func(id, text string) Entry {
+		return Entry{ID: id, Kind: EntryAgent, Role: EntryRoleReply, Text: text}
+	}
+	t.Run("non-replies ignored, offending replies labelled in topic order", func(t *testing.T) {
 		after := &State{Topics: []TopicDoc{
 			{Name: "a", Entries: []Entry{
 				{ID: "e1", Kind: EntryPanel, PanelID: "p1", Recap: "r", Text: blocky},
 				{ID: "e2", Kind: EntryAgent, Text: blocky},
 				{ID: "e3", Kind: EntrySystem, Text: blocky},
-				{ID: "e4", Kind: EntryAgent, Role: EntryRoleReply, Text: "short"},
-				{ID: "e5", Kind: EntryAgent, Role: EntryRoleReply, Text: blocky},
+				reply("e4", "short"),
+				reply("e5", blocky),
 			}},
-			{Name: "b", Entries: []Entry{
-				{ID: "e6", Kind: EntryAgent, Role: EntryRoleReply, Text: "one\n\ntwo"},
-			}},
+			{Name: "b", Entries: []Entry{reply("e6", "one\n\ntwo")}},
 		}}
-		got := changedReplyWarnings(&State{}, after)
+		got := changedReplyWarnings(&State{EntrySeq: 0}, after)
 		if len(got) != 2 {
-			t.Fatalf("changedReplyWarnings = %v, want warnings for e5 and e6 only", got)
+			t.Fatalf("changedReplyWarnings = %v, want e5 and e6 only", got)
 		}
-		if label := rwWarningLabel(got[0]); label != "topic a entry e5: wb:reply:" {
-			t.Fatalf("first label = %q", label)
-		}
-		if label := rwWarningLabel(got[1]); label != "topic b entry e6: wb:reply:" {
-			t.Fatalf("second label = %q", label)
-		}
+		rwLabel(t, got[0], "a", "e5")
+		rwLabel(t, got[1], "b", "e6")
 	})
-}
-
-func TestReplyStructureChangedWarningsDeltaCapAndPreexisting(t *testing.T) {
-	offending := strings.Repeat("a", 451)
-	t.Run("independent cap of sixteen with per-entry labels", func(t *testing.T) {
+	t.Run("independent cap of sixteen in forward order", func(t *testing.T) {
 		var topic TopicDoc
 		topic.Name = "a"
 		for i := 1; i <= 20; i++ {
-			topic.Entries = append(topic.Entries, Entry{
-				ID:   fmt.Sprintf("e%d", i),
-				Kind: EntryAgent, Role: EntryRoleReply,
-				// Multiple reasons per reply still yield one warning each.
-				Text: offending + "\n\n- bullet",
-			})
+			topic.Entries = append(topic.Entries, reply(fmt.Sprintf("e%d", i), blocky))
 		}
-		after := &State{Topics: []TopicDoc{topic}}
-		got := changedReplyWarnings(&State{}, after)
+		got := changedReplyWarnings(&State{EntrySeq: 0}, &State{Topics: []TopicDoc{topic}})
 		if len(got) != 16 {
 			t.Fatalf("warnings = %v, want exactly 16", got)
 		}
-		for i, warning := range got {
-			wantID := fmt.Sprintf("e%d", i+1)
-			if label := rwWarningLabel(warning); label != fmt.Sprintf("topic a entry %s: wb:reply:", wantID) {
-				t.Fatalf("warning %d label = %q, want entry %s", i, label, wantID)
-			}
+		for i, w := range got {
+			rwLabel(t, w, "a", fmt.Sprintf("e%d", i+1))
 		}
 	})
-	t.Run("pre-existing replies do not warn again on unrelated additions", func(t *testing.T) {
-		before := &State{Topics: []TopicDoc{{Name: "a", Entries: []Entry{
-			{ID: "e1", Kind: EntryAgent, Role: EntryRoleReply, Text: offending},
-		}}}}
-		after := &State{Topics: []TopicDoc{{Name: "a", Entries: []Entry{
-			{ID: "e1", Kind: EntryAgent, Role: EntryRoleReply, Text: offending},
-			{ID: "e2", Kind: EntryAgent, Role: EntryRoleReply, Text: "short follow-up"},
+	t.Run("pre-existing replies do not re-warn", func(t *testing.T) {
+		before := &State{EntrySeq: 1, Topics: []TopicDoc{{Name: "a", Entries: []Entry{reply("e1", offending)}}}}
+		after := &State{EntrySeq: 3, Topics: []TopicDoc{{Name: "a", Entries: []Entry{
+			reply("e1", offending),
+			reply("e2", "short follow-up"),
 			{ID: "e3", Kind: EntryAgent, Text: "- not a reply\n\n- blocky log text"},
 		}}}}
 		if got := changedReplyWarnings(before, after); len(got) != 0 {
 			t.Fatalf("unrelated update re-warned history: %v", got)
 		}
 	})
-	t.Run("nil after state warns nothing", func(t *testing.T) {
+	t.Run("nil after state", func(t *testing.T) {
 		if got := changedReplyWarnings(&State{}, nil); len(got) != 0 {
 			t.Fatalf("nil after = %v", got)
 		}
 	})
 }
 
-func TestReplyStructureApplyUnrelatedUpdateDoesNotRewarn(t *testing.T) {
+func TestReplyStructureLaterAppliesDoNotRewarn(t *testing.T) {
 	st := &State{}
-	out := mustApply(t, st, replyXML("", strings.Repeat("a", 451)))
-	if got := rwReplyWarningsOf(out); len(got) != 1 {
+	if got := rwWarnings(mustApply(t, st, replyXML("", strings.Repeat("a", 451)))); len(got) != 1 {
 		t.Fatalf("first Apply reply warnings = %v, want 1", got)
 	}
-	out = mustApply(t, st, logXML("a", "status update"))
-	if got := rwReplyWarningsOf(out); len(got) != 0 {
-		t.Fatalf("unrelated update re-warned the accepted reply: %v", got)
+	for _, cmd := range []string{logXML("a", "status update"), replyXML("", "short follow-up")} {
+		if got := rwWarnings(mustApply(t, st, cmd)); len(got) != 0 {
+			t.Fatalf("later Apply re-warned accepted reply: %v", got)
+		}
 	}
-	out = mustApply(t, st, replyXML("", "short follow-up"))
-	if got := rwReplyWarningsOf(out); len(got) != 0 {
-		t.Fatalf("short follow-up reply warnings = %v", got)
+}
+
+func TestStemAdoptsLongReplyWithoutRewarningHistory(t *testing.T) {
+	oldBody := strings.Repeat("a", 451)
+	setup := func(t *testing.T) (*State, string) {
+		t.Helper()
+		st := &State{}
+		mustApply(t, st, `<wb:topic name="Long old title"><wb:reply>`+oldBody+`</wb:reply></wb:topic>`)
+		replies := rwReplies(t, st, "Long old title")
+		if len(replies) != 1 || replies[0].ID != "e1" || st.EntrySeq < 1 {
+			t.Fatalf("setup replies = %+v, EntrySeq %d", replies, st.EntrySeq)
+		}
+		return st, replies[0].ID
 	}
+	t.Run("adoption alone warns nothing", func(t *testing.T) {
+		st, oldID := setup(t)
+		out := mustApply(t, st, `<wb:topic name="old" label="Long old title"/>`)
+		if got := rwWarnings(out); len(got) != 0 {
+			t.Fatalf("adoption alone re-warned history: %v", got)
+		}
+		if st.Labels["old"] != "Long old title" {
+			t.Fatalf("labels = %v, want adoption under old", st.Labels)
+		}
+		replies := rwReplies(t, st, "old")
+		if len(replies) != 1 || replies[0].ID != oldID || replies[0].Text != oldBody {
+			t.Fatalf("adopted replies = %+v, want history retained under old", replies)
+		}
+	})
+	t.Run("adoption with a new long reply warns only for it under the stem", func(t *testing.T) {
+		st, oldID := setup(t)
+		newBody := strings.Repeat("b", 451)
+		out := mustApply(t, st, `<wb:topic name="old" label="Long old title"><wb:reply>`+newBody+`</wb:reply></wb:topic>`)
+		got := rwWarnings(out)
+		if len(got) != 1 {
+			t.Fatalf("reply warnings = %v, want only the new reply", got)
+		}
+		replies := rwReplies(t, st, "old")
+		if len(replies) != 2 || replies[0].ID != oldID || replies[0].Text != oldBody || replies[1].Text != newBody {
+			t.Fatalf("replies = %+v, want old history plus new reply unchanged", replies)
+		}
+		rwLabel(t, got[0], "old", replies[1].ID)
+		if strings.Contains(got[0], " entry "+oldID+":") {
+			t.Fatalf("warning %q re-warns adopted history %s", got[0], oldID)
+		}
+	})
 }
 
 func TestReplyStructureWarningsNotStarvedByViewWarningsInOneApply(t *testing.T) {
 	var commands strings.Builder
-	viewSource := "<ws:view><v:mermaid>flowchart TD\nA[f(x)]</v:mermaid></ws:view>"
+	view := "<wb:raw><ws:view><v:mermaid>flowchart TD\nA[f(x)]</v:mermaid></ws:view></wb:raw>"
 	for range 20 {
-		commands.WriteString(panelXML("diagrams", "bad diagram", "<wb:raw>"+viewSource+"</wb:raw>"))
+		commands.WriteString(panelXML("diagrams", "bad diagram", view))
 	}
+	long := strings.Repeat("word ", 120) + "\n\n- one\n- two"
 	commands.WriteString(`<wb:topic name="a">`)
-	longMulti := strings.Repeat("word ", 120) + "\n\n- one\n- two"
 	for range 20 {
-		commands.WriteString("<wb:reply>" + longMulti + "</wb:reply>")
+		commands.WriteString("<wb:reply>" + long + "</wb:reply>")
 	}
 	commands.WriteString(`</wb:topic>`)
 
 	st := &State{}
 	out := mustApply(t, st, commands.String())
-	replyWarnings := rwReplyWarningsOf(out)
-	viewWarnings := 0
-	for _, w := range out.Warnings {
-		if !strings.Contains(w, ": wb:reply:") {
-			viewWarnings++
-		}
+	replyWarnings := rwWarnings(out)
+	if len(replyWarnings) != 16 || len(out.Warnings) != 32 {
+		t.Fatalf("warnings: reply %d total %d, want independent 16+16 (%v)", len(replyWarnings), len(out.Warnings), out.Warnings)
 	}
-	if len(replyWarnings) != 16 {
-		t.Fatalf("reply warnings = %d (%v), want the independent cap of 16", len(replyWarnings), replyWarnings)
-	}
-	if viewWarnings != 16 {
-		t.Fatalf("view warnings = %d, want their own cap of 16 (total %d)", viewWarnings, len(out.Warnings))
-	}
-	if len(out.Warnings) != 32 {
-		t.Fatalf("total warnings = %d, want separate 16+16 caps", len(out.Warnings))
-	}
-	replies := rwReplyEntriesOf(t, st, "a")
+	replies := rwReplies(t, st, "a")
 	if len(replies) != 20 {
 		t.Fatalf("accepted replies = %d, want 20 stored unchanged", len(replies))
 	}
-	seen := map[string]bool{}
-	for i, warning := range replyWarnings {
-		wantID := replies[i].ID
-		if id := rwWarningEntryID(t, warning); id != wantID {
-			t.Fatalf("reply warning %d labels entry %s, want first-16 entry %s", i, id, wantID)
-		}
-		if seen[replies[i].ID] {
-			t.Fatalf("entry %s warned twice", replies[i].ID)
-		}
-		seen[replies[i].ID] = true
-		if replies[i].Text != longMulti {
+	for i, w := range replyWarnings {
+		rwLabel(t, w, "a", replies[i].ID)
+		if replies[i].Text != long {
 			t.Fatalf("reply %s was rewritten", replies[i].ID)
 		}
 	}
@@ -386,10 +276,10 @@ func TestReplyStructurePersistedDBReloadKeepsTextAndDoesNotRewarn(t *testing.T) 
 	if err != nil || !committed || len(problems) > 0 {
 		t.Fatalf("BoardDB.Apply = committed %v problems %v err %v", committed, problems, err)
 	}
-	if got := rwReplyWarningsOf(out); len(got) != 1 {
+	if got := rwWarnings(out); len(got) != 1 {
 		t.Fatalf("reply warnings = %v, want 1", got)
 	}
-	replies := rwReplyEntriesOf(t, board.State(), "a")
+	replies := rwReplies(t, board.State(), "a")
 	if len(replies) != 1 || replies[0].Text != body {
 		t.Fatalf("stored replies = %+v, want body unchanged %q", replies, body)
 	}
@@ -397,9 +287,13 @@ func TestReplyStructurePersistedDBReloadKeepsTextAndDoesNotRewarn(t *testing.T) 
 	if err := board.Close(); err != nil {
 		t.Fatal(err)
 	}
-
 	reopened := openTestBoardDB(t, dir, nil, BoardDBOptions{})
-	reloaded := rwFindEntry(t, reopened.State(), "a", id)
+	var reloaded Entry
+	for _, e := range entries(t, reopened.State(), "a") {
+		if e.ID == id {
+			reloaded = e
+		}
+	}
 	if reloaded.Text != body || !reloaded.IsReply() {
 		t.Fatalf("reloaded entry = %+v, want reply text unchanged %q", reloaded, body)
 	}
@@ -407,7 +301,7 @@ func TestReplyStructurePersistedDBReloadKeepsTextAndDoesNotRewarn(t *testing.T) 
 	if err != nil || !committed || len(problems) > 0 {
 		t.Fatalf("post-reload Apply = committed %v problems %v err %v", committed, problems, err)
 	}
-	if got := rwReplyWarningsOf(out); len(got) != 0 {
+	if got := rwWarnings(out); len(got) != 0 {
 		t.Fatalf("reloaded history re-warned on unrelated update: %v", got)
 	}
 }

@@ -15,9 +15,7 @@ const (
 	maxReplyBytes      = 64 * 1024
 	maxReplyAboutBytes = 1024
 	maxReplyPanelBytes = 128
-	// replySoftMaxRunes is the advisory brief-reply ceiling: a single
-	// paragraph longer than this belongs in a panel. It never refuses a
-	// write (see replyStructureWarnings).
+	// replySoftMaxRunes is the advisory brief-reply ceiling; it never refuses a write.
 	replySoftMaxRunes = 450
 )
 
@@ -154,81 +152,41 @@ func compactReply(body string) bool {
 	return ok
 }
 
-// replyStructureWarnings is a non-fatal advisory for an accepted reply
-// body (stored Markdown, entry Text): a brief reply is one short paragraph.
-// It reports at most one warning when the body has multiple top-level
-// blocks, a structured block (list, blockquote, or code block), or more
-// than replySoftMaxRunes runes after trimming outer whitespace (exactly
-// replySoftMaxRunes does not length-warn). References are shielded first,
-// using the same rule as compactReply, so a brief reply citing ws:wref
-// references is not mistaken for structure. Length counts runes of the
-// stored source itself (after TrimSpace), never bytes and never the
-// shielded text. The write always stays accepted and stored unchanged.
+// replyStructureWarnings: a brief reply is one short paragraph/textblock.
+// Overlong bodies skip parsing; shielding matches compactReply.
 func replyStructureWarnings(source string) []string {
-	var reasons []string
 	if utf8.RuneCountInString(strings.TrimSpace(source)) > replySoftMaxRunes {
-		reasons = append(reasons, fmt.Sprintf("longer than %d runes", replySoftMaxRunes))
+		return []string{fmt.Sprintf("wb:reply over %d runes; use a <wb:panel> with a brief <wb:reply> citing <ws:wref p=\"...\"/>", replySoftMaxRunes)}
 	}
-	shielded := PrepareReferenceText(source, nil).Source
-	doc := docParser.Parse(text.NewReader([]byte(shielded)))
-	blocks := 0
-	structured := false
-	for c := doc.FirstChild(); c != nil; c = c.NextSibling() {
-		blocks++
-	}
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		switch n.Kind() {
-		case ast.KindList, ast.KindListItem, ast.KindBlockquote, ast.KindCodeBlock, ast.KindFencedCodeBlock:
-			structured = true
-			return ast.WalkStop, nil
-		}
-		return ast.WalkContinue, nil
-	})
-	if structured {
-		reasons = append(reasons, "structured (list, blockquote, or code block)")
-	}
-	if blocks > 1 {
-		reasons = append(reasons, "multiple blocks")
-	}
-	if len(reasons) == 0 {
+	doc := docParser.Parse(text.NewReader([]byte(PrepareReferenceText(source, nil).Source)))
+	if doc.ChildCount() == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("wb:reply is %s for a brief reply; put longer or structured material in a wb:panel paired with a brief wb:reply citing <ws:wref p=\"...\"/>", strings.Join(reasons, ", "))}
+	if doc.ChildCount() == 1 {
+		switch doc.FirstChild().Kind() {
+		case ast.KindParagraph, ast.KindTextBlock:
+			return nil
+		}
+	}
+	return []string{`wb:reply structured or multi-block; use a <wb:panel> with a brief <wb:reply> citing <ws:wref p="..."/>`}
 }
 
-// changedReplyWarnings mirrors changedWarnings for replies only: one
-// warning per newly added offending reply (Role == EntryRoleReply), capped
-// independently at 16 so view warnings cannot starve reply warnings.
-//
-// Append-only delta instead of a full-board seen set: applyWork hands this
-// a clone of before in which topic order and existing entries are preserved
-// and new entries only append (appendEntry; dropTopicDoc removes only
-// entry-less topics), so a topic's new entries are exactly the suffix past
-// its before-count. The map holds one count per topic name, never an entry
-// history, and historical entries are not scanned at all. A topic whose
-// entries shrank breaks that invariant (a replaced board, never an
-// applyWork clone); it contributes no delta rather than re-warning history.
+// Entry IDs are board-wide monotonic, and a rename (stem adoption) keeps
+// entries under the new Name, so new entries are each topic's tail past
+// before.EntrySeq — never name-keyed counts, and history is not scanned.
 func changedReplyWarnings(before, after *State) []string {
 	if after == nil {
 		return nil
 	}
-	counts := map[string]int{}
+	floor := 0
 	if before != nil {
-		for _, t := range before.Topics {
-			if _, ok := counts[t.Name]; !ok {
-				counts[t.Name] = len(t.Entries)
-			}
-		}
+		floor = before.EntrySeq
 	}
 	var warnings []string
 	for _, t := range after.Topics {
-		start := counts[t.Name]
-		delete(counts, t.Name)
-		if start > len(t.Entries) {
-			continue
+		start := len(t.Entries)
+		for start > 0 && folderNumber(t.Entries[start-1].ID, "e") > floor {
+			start--
 		}
 		for _, e := range t.Entries[start:] {
 			if e.Role != EntryRoleReply {
