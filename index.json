@@ -433,7 +433,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261221-chore-telemetry-cost-three-decimal-format": {
-      "registered_at": "2026-12-20T22:01:23Z"
+      "registered_at": "2026-12-20T22:01:23Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T22:14:49Z"
+      }
     },
     "261221-feat-promote-avatarsample-m2-default-pack": {
       "registered_at": "2026-12-20T22:01:53Z"
