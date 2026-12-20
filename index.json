@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T13:43:13Z"
+        "touched_at": "2026-12-20T13:43:53Z",
+        "impl": {
+          "branch": "impl/develop/bagel-salt-mama"
+        }
       }
     },
     "261220-feat-openrouter-pi-oauth-usage-probe": {
