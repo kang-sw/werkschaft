@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -9,39 +10,28 @@ import (
 
 // Weekly OpenRouter quota admission bounds (source-time, never viewer time).
 const (
-	openRouterQuotaMaxAgeMs  = int64((30 * time.Minute) / time.Millisecond)
-	openRouterQuotaWindowMs  = int64((7 * 24 * time.Hour) / time.Millisecond)
-	openRouterQuotaHarness   = "openrouter"
-	openRouterQuotaKind      = "seven_day"
-	openRouterQuotaResetWord = "weekly"
+	openRouterQuotaMaxAgeMs     = int64((30 * time.Minute) / time.Millisecond)
+	openRouterQuotaWindowMs     = int64((7 * 24 * time.Hour) / time.Millisecond)
+	openRouterQuotaHarness      = "openrouter"
+	openRouterQuotaKind         = "seven_day"
+	openRouterQuotaResetWord    = "weekly"
+	openRouterQuotaMarkerSource = "openrouter"
 )
 
-// acceptOpenRouterQuotaLocked folds one already-revalidated successful
-// per-fingerprint probe publication into the key's weekly quota window and,
-// for an eligible observation, its dedicated percent history. The caller
-// holds s.mu and has already rechecked credential/generation identity
-// (probe-completion hookup is a later leaf); this adapter deliberately does
-// no network, credential, or viewer work.
+// acceptOpenRouterQuotaLocked folds one successful per-fingerprint probe
+// into the slot's weekly window and, when eligible, its history. The
+// caller holds s.mu and has rechecked credential/generation identity;
+// this does no network or viewer work.
 //
-// Admission (source AsOf only):
-//   - AsOf must be positive and fresh: 0 <= nowMs-AsOf <= 30m. Future or
-//     staler snapshots are ignored wholesale: they neither replace nor
-//     clear a newer window and never advance the high-water mark (no
-//     clock poisoning).
-//   - The latest accepted AsOf per opaque slot (in-memory latest seeded
-//     from persisted samples, unioned with st.quota) guards ordering:
-//     older observations are ignored, equal observations are no-ops when
-//     the computed window is identical, and conflicting ties are rejected
-//     (nothing is replaced or cleared).
-//   - A newer eligible observation sets st.quota to the seven_day window
-//     and appends one incremental history sample.
-//   - A newer ineligible/invalid observation (unlimited, non-weekly,
-//     missing/non-finite money, unparseable or out-of-bounds reset)
-//     clears the current window to an empty Kind carrying only AsOf, and
-//     retains all historical samples.
-//
-// A nil st or an empty fingerprint (legacy unattributed probe) cannot
-// create a quota identity and is ignored.
+// Admission uses source AsOf only: it must be fresh (age 0..30m); future
+// or stale snapshots are ignored wholesale. The latest accepted AsOf per
+// slot (persisted samples unioned with any ineligible marker) guards
+// ordering: older is ignored, an equal conflicting tie is rejected, an
+// equal identical window is a no-op. A newer eligible observation sets
+// the window and appends one sample; a newer ineligible one clears the
+// window to an empty Kind carrying only AsOf and records a marker so the
+// cleared state survives restart. History samples are retained.
+// A nil state or empty fingerprint is ignored.
 func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKeyState, snap wscred.OpenRouterUsageSnapshot, nowMs int64) {
 	if s == nil || st == nil || fp == "" {
 		return
@@ -70,8 +60,7 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 			if window != latest {
 				return // conflicting tie: replaces nothing, clears nothing
 			}
-			// Identical observation: no duplicate write. Align a fresh
-			// (reactivated) state with the already-accepted window.
+			// Identical observation: align a fresh state, write nothing.
 			st.quota = window
 			s.setOpenRouterQuotaLatestLocked(slotID, window)
 			return
@@ -81,6 +70,7 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 	if !eligible {
 		st.quota = window // empty Kind carrying only AsOf
 		s.setOpenRouterQuotaLatestLocked(slotID, window)
+		s.noteOpenRouterQuotaMarkerLocked(slotID, asOf)
 		return
 	}
 	sample := planUsageSample{
@@ -94,9 +84,15 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 		Percent:  window.Percent,
 	}
 	// Persist first; on failure the in-memory window/latest still advance
-	// for this session (mirroring appendHistoryLocked), but the sample is
-	// not half-recorded in the retained series.
+	// for this session, but the sample is not half-recorded in the series.
+	_, superseded := s.openRouterQuotaMarkers[slotID]
+	if superseded {
+		delete(s.openRouterQuotaMarkers, slotID) // before any file rewrite
+	}
 	s.appendOpenRouterQuotaSampleLocked(sample, nowMs)
+	if superseded {
+		s.forgetOpenRouterQuotaMarkerLocked(slotID)
+	}
 	st.quota = window
 	s.setOpenRouterQuotaLatestLocked(slotID, window)
 }
@@ -109,13 +105,11 @@ func (s *planUsageStore) setOpenRouterQuotaLatestLocked(slotID string, window pl
 }
 
 // openRouterQuotaWindow converts a snapshot into its seven_day window.
-// The second result is false for every ineligible or invalid observation,
-// in which case the window is the empty-Kind marker carrying only AsOf.
-// Eligibility requires limit_reset=="weekly", a finite positive limit, a
-// finite nonnegative usage_weekly (missing pointer omits), and a strict
-// RFC3339 reset with AsOf < resetsAt <= AsOf+7d and nowMs < resetsAt.
-// Percent is the provider weekly ratio only: spend >= limit clamps to 100
-// before any division; never limit_remaining, lifetime, or local sums.
+// False for every ineligible observation (window is then the empty-Kind
+// marker carrying only AsOf): requires limit_reset=="weekly", finite
+// positive limit, finite nonnegative usage_weekly, and a strict RFC3339
+// reset with AsOf < resetsAt <= AsOf+7d and nowMs < resetsAt. Percent is
+// the provider weekly ratio only (spend >= limit clamps to 100).
 func openRouterQuotaWindow(snap wscred.OpenRouterUsageSnapshot, nowMs int64) (planUsageWindow, bool) {
 	empty := planUsageWindow{AsOf: snap.AsOf}
 	key := snap.Key
@@ -136,9 +130,7 @@ func openRouterQuotaWindow(snap wscred.OpenRouterUsageSnapshot, nowMs int64) (pl
 	if !ok {
 		return empty, false
 	}
-	// resetsAt is bounded by the strict 4-digit-year parse, so the
-	// positive difference below cannot overflow once resetsAt > AsOf > 0.
-	if resetsAt <= snap.AsOf || resetsAt-snap.AsOf > openRouterQuotaWindowMs {
+	if resetsAt <= snap.AsOf || resetsAt-snap.AsOf > openRouterQuotaWindowMs { // no overflow: resetsAt > AsOf > 0 here
 		return empty, false
 	}
 	if nowMs >= resetsAt {
@@ -159,12 +151,12 @@ func openRouterQuotaWindow(snap wscred.OpenRouterUsageSnapshot, nowMs int64) (pl
 	}, true
 }
 
-// parseOpenRouterQuotaResetsAt converts a strict RFC3339 timestamp to
-// positive milliseconds. Strictness mirrors wscred's reset-timestamp
-// validation exactly (layout, optional fraction, Z or ±HH:MM suffix,
-// then a full RFC3339Nano parse); wscred's helpers are unexported.
+// Strict RFC3339 shape (4-digit year, optional fraction, Z or +/-HH:MM
+// with hour <= 23, minute <= 59), then a full parse for calendar bounds.
+var openRouterQuotaResetPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
 func parseOpenRouterQuotaResetsAt(value string) (int64, bool) {
-	if !strictOpenRouterQuotaRFC3339(value) {
+	if !openRouterQuotaResetPattern.MatchString(value) {
 		return 0, false
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, value)
@@ -176,49 +168,4 @@ func parseOpenRouterQuotaResetsAt(value string) (int64, bool) {
 		return 0, false
 	}
 	return ms, true
-}
-
-func strictOpenRouterQuotaRFC3339(value string) bool {
-	if len(value) < len("2006-01-02T15:04:05Z") ||
-		value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
-		value[13] != ':' || value[16] != ':' {
-		return false
-	}
-	for _, index := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
-		if !isOpenRouterQuotaASCIIDigit(value[index]) {
-			return false
-		}
-	}
-	suffix := 19
-	if value[suffix] == '.' {
-		suffix++
-		fractionStart := suffix
-		for suffix < len(value) && isOpenRouterQuotaASCIIDigit(value[suffix]) {
-			suffix++
-		}
-		if suffix == fractionStart {
-			return false
-		}
-	}
-	if suffix >= len(value) {
-		return false
-	}
-	if value[suffix] == 'Z' {
-		return suffix == len(value)-1
-	}
-	if value[suffix] != '+' && value[suffix] != '-' {
-		return false
-	}
-	if len(value)-suffix != len("+00:00") || value[suffix+3] != ':' ||
-		!isOpenRouterQuotaASCIIDigit(value[suffix+1]) || !isOpenRouterQuotaASCIIDigit(value[suffix+2]) ||
-		!isOpenRouterQuotaASCIIDigit(value[suffix+4]) || !isOpenRouterQuotaASCIIDigit(value[suffix+5]) {
-		return false
-	}
-	hour := int(value[suffix+1]-'0')*10 + int(value[suffix+2]-'0')
-	minute := int(value[suffix+4]-'0')*10 + int(value[suffix+5]-'0')
-	return hour <= 23 && minute <= 59
-}
-
-func isOpenRouterQuotaASCIIDigit(value byte) bool {
-	return value >= '0' && value <= '9'
 }
