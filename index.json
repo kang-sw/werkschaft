@@ -447,6 +447,9 @@
     },
     "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
       "registered_at": "2026-12-20T10:03:12Z"
+    },
+    "261220-feat-ws-canary-direct-develop-publish": {
+      "registered_at": "2026-12-20T10:42:41Z"
     }
   }
 }
