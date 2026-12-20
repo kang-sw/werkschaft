@@ -33,21 +33,28 @@ func (r *Runner) selectCreateSlot(backend string, lead *LeadOptions, spawn *Spaw
 	return slot
 }
 
+// createReacquire re-acquires create admission after the persistent
+// Admit drop: parent/permission revalidation plus pinned slot and
+// registry revision equality, memory-only (no credential reread).
+type createReacquire func() (createSlot, func(), error)
+
 // holdCreateAdmission returns the parent read lock to the caller on
-// success, plus a reacquire for the caller's single drop/reacquire
-// around the inline persistent Admit callback (runner_create.go).
-// Reacquire must be called only after the caller released the
-// previously returned release. It is memory-only: the original
-// hold() revalidation (parent generation and permission admission),
-// a fresh selectCreateSlot that must equal the originally selected
-// slot, and the full account registry revision, which must be
-// unchanged both across the reacquire bracket and since the original
-// selection. No second slot auth probe: the dropped window re-reads
-// no credential files, and a changed selection or registry is an
-// error, never a silent reroute. Keep the original parent generation
-// across retries so a closed and evicted hosted lead cannot become a
-// detached lead while credentials are checked.
-func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *SpawnSpec) (createSlot, func(), func() (createSlot, func(), error), error) {
+// success. Persistent spawns also get a reacquire for the caller's
+// single drop/reacquire around the inline persistent Admit callback
+// (runner_create.go); other spawns get nil and pay no closure or
+// revision sample, since they never drop. Reacquire must be called
+// only after the caller released the previously returned release. It
+// is memory-only: the original hold() revalidation (parent generation
+// and permission admission), a fresh selectCreateSlot that must equal
+// the pinned slot, and the full account registry revision, unchanged
+// both across the reacquire bracket and since the validated selection
+// (pinnedRevision is that bracket's pre-selection revision, never
+// resampled after selection/auth, so a same-slot home swap in that
+// window fails reacquire instead of being pinned). No second slot
+// auth probe. Keep the original parent generation across retries so
+// a closed and evicted hosted lead cannot become a detached lead
+// while credentials are checked.
+func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *SpawnSpec) (createSlot, func(), createReacquire, error) {
 	var parent *ParentRef
 	if spawn != nil {
 		parent = spawn.Parent
@@ -78,18 +85,23 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		}
 		return r.opts.AccountSlots.Revision()
 	}
-	// finish pins the selected slot and the registry revision at
-	// selection so reacquire can reject any change across the drop.
-	finish := func(slot createSlot, release func()) (createSlot, func(), func() (createSlot, func(), error), error) {
-		pinned, pinnedRevision := slot, revision()
-		reacquire := func() (createSlot, func(), error) {
+	needsReacquire := spawn != nil && spawn.owned.isPersistent()
+	// finish pins the selected slot and the caller-supplied revision
+	// from its validated selection bracket; it never resamples.
+	finish := func(slot createSlot, release func(), pinnedRevision uint64) (createSlot, func(), createReacquire, error) {
+		if !needsReacquire {
+			return slot, release, nil, nil
+		}
+		pinned := slot
+		var reacquire createReacquire = func() (createSlot, func(), error) {
 			before := revision()
 			release, err := hold()
 			if err != nil {
 				return createSlot{}, nil, err
 			}
 			current := r.selectCreateSlot(def.Backend, lead, spawn)
-			if current != pinned || revision() != before || revision() != pinnedRevision {
+			after := revision()
+			if current != pinned || after != before || after != pinnedRevision {
 				release()
 				return createSlot{}, nil, errors.New("account slot changed during creation")
 			}
@@ -103,12 +115,16 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		return createSlot{}, nil, nil, err
 	}
 	if !r.strictSlotAdmission(def.Backend) {
-		return finish(r.selectCreateSlot(def.Backend, lead, spawn), release)
+		if !needsReacquire {
+			return finish(r.selectCreateSlot(def.Backend, lead, spawn), release, 0)
+		}
+		before := revision()
+		return finish(r.selectCreateSlot(def.Backend, lead, spawn), release, before)
 	}
 
 	// Registry writes can replace a named home without moving the active
-	// cursor. Bracket selection and the probe with the full revision, but
-	// persist only the harness's activeRev.
+	// cursor. Bracket selection and the probe with the full revision and
+	// pin that pre-selection revision, but persist only activeRev.
 	explicit := lead != nil && lead.AccountSlotID != ""
 	for range 3 {
 		before := revision()
@@ -118,7 +134,7 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 		}
 		// An inherited default stays CLI-managed even on a pinned route.
 		if !explicit && wscred.NormalizeAccountSlotID(slot.id) == wscred.DefaultAccountSlotID {
-			return finish(slot, release)
+			return finish(slot, release, before)
 		}
 
 		release()
@@ -137,7 +153,7 @@ func (r *Runner) holdCreateAdmission(def Profile, lead *LeadOptions, spawn *Spaw
 			release()
 			return createSlot{}, nil, nil, authErr
 		}
-		return finish(slot, release)
+		return finish(slot, release, before)
 	}
 	release()
 	return createSlot{}, nil, nil, errors.New("account slot selection kept changing during creation")

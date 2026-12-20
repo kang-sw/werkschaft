@@ -456,25 +456,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		if admit := spawn.inlinePlaybook.Admit; admit != nil {
 			if spawn.owned.isPersistent() {
-				// Admit binds the fresh child on the lead loop
-				// (BindBoardSidecarPrompt via c.do). Waiting for
-				// that loop while holding the parent admission
-				// read lock can deadlock against a permission
-				// writer the loop step needs, and holding the
-				// durable creation read lock fences out a quit
-				// the bind does not need. Drop both, run Admit
-				// holding neither, then reacquire in the
-				// original order (parent before durable) with
-				// narrow revalidation: original parent
-				// generation, permission, pinned slot and
-				// registry revision in reacquireAdmission
-				// (memory only; no second auth probe), and
-				// the quota gate again under the reacquired
-				// holds. On Admit
-				// or reacquire failure nothing is held (the
-				// defers above are no-ops for the dropped
-				// acquisitions) and no transfer has been
-				// silently rerouted.
+				// Drop both holds so Admit's loop bind cannot deadlock
+				// against a permission writer needing the parent lock
+				// (or be fenced by a quit). Reacquire revalidates under
+				// the original order: parent generation/permission and
+				// pinned slot+revision, memory-only; the quota gate
+				// reruns below. Failure holds nothing and never reroutes.
 				releaseAdmission()
 				releaseAdmission = func() {}
 				releaseDurableCreation()

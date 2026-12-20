@@ -12,23 +12,21 @@ import (
 // so retirement and close remain usable. Handlers that consume a wake
 // while guarded simply requeue it (signalInbox/signalMail): the loop
 // masks those channels while the guard is held, so the requeued token
-// stays queued without spinning, and release re-enables the channels
-// for it. No suppressed flags: a handler racing release can only add
-// a coalesced token, never lose one.
+// stays queued without spinning, and closing done on release
+// re-enables the channels for it. A handler racing release can only
+// requeue a coalesced real wake, never lose one.
 type boardReplacement struct {
 	childKey string
 	done     chan struct{}
 }
 
 // boardReplacementRelease clears the guard exactly once: only the
-// caller whose CAS wins requeues both signals and closes done, in
-// that order, so the loop's next select iteration observes the guard
-// gone with the wakes already queued.
+// caller whose CAS wins closes done. It queues no wakes: real tokens
+// stay queued (masked) and replay when done unmasks them, and a
+// no-work rollback must not fabricate mail/inbox busy.
 func (c *conv) boardReplacementRelease(g *boardReplacement) func() {
 	return sync.OnceFunc(func() {
 		if c.boardReplace.CompareAndSwap(g, nil) {
-			c.signalInbox()
-			c.signalMail()
 			close(g.done)
 		}
 	})

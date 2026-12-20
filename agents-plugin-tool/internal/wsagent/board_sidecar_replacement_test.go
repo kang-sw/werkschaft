@@ -294,6 +294,43 @@ func TestBoardSidecarReplacementWakeReplayAfterRelease(t *testing.T) {
 	})
 }
 
+// A no-work release queues nothing: with the loop held at a barrier,
+// release returns with both channels untouched (and no mail debounce),
+// so an immediate re-reservation is not spuriously busy. Real queued
+// wakes are covered by TestBoardSidecarReplacementWakeReplayAfterRelease.
+func TestBoardSidecarReplacementReleaseQueuesNoSyntheticWakes(t *testing.T) {
+	f := newBoardReplacementFixture(t, nil)
+	release, err := f.reserve(t, "req-1", nil)
+	if err != nil || release == nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	proceed := make(chan struct{})
+	barrierDone := make(chan struct{})
+	go func() {
+		defer close(barrierDone)
+		f.child.do(func() {
+			close(entered)
+			<-proceed
+		})
+	}()
+	wstestutil.WaitSignal(t, "predecessor loop barrier entered", entered)
+	release()
+	mailLen, inboxLen, armed := len(f.child.mailC), len(f.child.inboxC), f.child.mailDebounce.armed.Load()
+	close(proceed)
+	wstestutil.WaitSignal(t, "predecessor loop barrier done", barrierDone)
+	if mailLen != 0 || inboxLen != 0 || armed {
+		t.Fatalf("release queued synthetic wakes: mailC=%d inboxC=%d mailDebounceArmed=%v", mailLen, inboxLen, armed)
+	}
+	f.settleChild()
+	release, err = f.reserve(t, "req-2", nil)
+	if err != nil || release == nil {
+		t.Fatalf("immediate re-reservation after no-work release: release=%v err=%v", release != nil, err)
+	}
+	release()
+	f.settleChild()
+}
+
 func TestBoardSidecarReplacementCASWinnerRetireProtection(t *testing.T) {
 	const successor = "board-successor"
 	f := newBoardReplacementFixture(t, nil)
@@ -487,11 +524,11 @@ func newCreateAdmissionFixture(t *testing.T) *createAdmissionFixture {
 	}
 	pc.r = f.r
 	f.parent = &ParentRef{Kind: ParentLead, ReplyID: parentID}
-	f.spawn = &SpawnSpec{Parent: f.parent, PermissionLevel: PermissionReadOnly, delegatedAuthority: true}
+	f.spawn = &SpawnSpec{Parent: f.parent, PermissionLevel: PermissionReadOnly, delegatedAuthority: true, owned: NewPersistentTurn(false, nil, nil)}
 	return f
 }
 
-func (f *createAdmissionFixture) hold(t *testing.T, lead *LeadOptions) (createSlot, func(), func() (createSlot, func(), error)) {
+func (f *createAdmissionFixture) hold(t *testing.T, lead *LeadOptions) (createSlot, func(), createReacquire) {
 	t.Helper()
 	slot, release, reacquire, err := f.r.holdCreateAdmission(f.def, lead, f.spawn)
 	if err != nil {
@@ -560,6 +597,51 @@ func TestBoardSidecarCreationRecheckRejectsSlotChangeWithoutProbe(t *testing.T) 
 	if got := f.probe.checks.Load(); got != 1 {
 		t.Fatalf("reacquire ran %d extra preflights, want none", got-1)
 	}
+	f.writerLockFree(t)
+}
+
+// A registry write to the same active slot (no cursor move, so slot
+// equality alone cannot see it) still bumps the full revision the
+// reacquire pins, and must reject without a second auth probe.
+func TestBoardSidecarCreationRecheckRejectsSameSlotRevisionChange(t *testing.T) {
+	f := newCreateAdmissionFixture(t)
+	slot, release, reacquire := f.hold(t, nil)
+	if slot.id != "slot-a" {
+		t.Fatalf("initial selection = %q, want slot-a", slot.id)
+	}
+	release()
+	revBefore := f.reg.Revision()
+	if err := f.reg.UpdateSlotLabel(BackendClaude, "slot-a", "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if f.reg.Revision() <= revBefore {
+		t.Fatalf("same-slot registry write kept revision %d", revBefore)
+	}
+	if id, _ := f.reg.ActiveSlotState(BackendClaude); id != "slot-a" {
+		t.Fatalf("active slot after same-slot write = %q, want slot-a", id)
+	}
+	if slot, release, err := reacquire(); err == nil || slot.id != "" || release != nil {
+		t.Fatalf("reacquire across a same-slot revision change: slot=%+v release=%v err=%v", slot, release != nil, err)
+	}
+	if got := f.probe.checks.Load(); got != 1 {
+		t.Fatalf("reacquire ran a second preflight (total %d)", got)
+	}
+	f.writerLockFree(t)
+}
+
+// Only persistent spawns drop and reacquire around Admit; other spawns
+// get no reacquire closure at all.
+func TestBoardSidecarCreationNonPersistentGetsNoReacquire(t *testing.T) {
+	f := newCreateAdmissionFixture(t)
+	f.spawn.owned = nil
+	slot, release, reacquire := f.hold(t, nil)
+	if slot.id != "slot-a" {
+		t.Fatalf("initial selection = %q, want slot-a", slot.id)
+	}
+	if reacquire != nil {
+		t.Fatal("non-persistent spawn got a reacquire closure")
+	}
+	release()
 	f.writerLockFree(t)
 }
 
