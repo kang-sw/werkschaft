@@ -433,6 +433,14 @@
 .rsa-capture-preview p{font-size:13px;color:var(--wb-muted-fg)}
 .rsa-capture-preview img{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;margin:12px 0;border-radius:8px}
 .rsa-capture-preview a{display:inline-block;background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card))}
+.rsa-capture-layered{display:flex;flex-direction:column;gap:10px;margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--wb-well,var(--wb-muted))}
+.rsa-capture-layered-details{min-width:0}
+.rsa-capture-layered-details summary{padding:6px 8px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;color:var(--wb-fg);list-style-position:inside}
+.rsa-capture-layered-details summary:hover{background:var(--wb-muted)}
+.rsa-capture-layered-details summary:focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-2px}
+.rsa-capture-layered-json{margin:8px 0 0;padding:8px 10px;max-height:min(220px,32vh);overflow:auto;overscroll-behavior:contain;border-radius:8px;background:var(--wb-card);color:var(--wb-fg);font:11px/1.5 var(--wb-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.rsa-capture-layered-actions{display:flex;align-items:center;gap:8px}
+.rsa-capture-preview .rsa-capture-layered-truncated{margin:12px 0 0;color:var(--wb-muted-fg)}
 
 /* Timeline S range (timeline-range-controller.ts): pointer-transparent overlay on both timelines.
  * Classic: a #track child before #lane, mirroring the lane inset. Wave2: a #w2Area child after #w2Lanes

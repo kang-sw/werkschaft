@@ -205,6 +205,8 @@ test("layered preview renders expandable/copyable JSON, copy button and truncati
   assert.equal(details.className, "rsa-capture-layered-details");
   const summary = all.find(node => node.tag === "summary")!;
   assert.equal(summary.textContent, CAPTURE_TEXT.layered_events);
+  assert.equal(all.find(node => node.tag === "img")!.alt, CAPTURE_TEXT.layered_preview);
+  assert.equal(all.find(node => node.tag === "a")!.download, "studio-layered-front-side.png");
   const pre = all.find(node => node.tag === "pre")!;
   assert.equal(pre.textContent, JSON.stringify(RESULT.layered_events, null, 2));
   const copy = all.find(node => node.dataset.captureAction === "copy-layered-json")!;

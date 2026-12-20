@@ -274,14 +274,18 @@ export function showCapturePreview(result: StudioCapturePreviewResult, doc: Docu
   const text = (key: keyof typeof CAPTURE_TEXT) => studioText(CAPTURE_TEXT[key]);
   const dialog = doc.createElement("dialog"); dialog.id = "studioCapturePreview"; dialog.className = "rsa-capture-preview";
   const header = doc.createElement("header"), title = doc.createElement("h2"), close = doc.createElement("button");
-  title.textContent = text(result.layered ? "layered_preview" : "preview"); close.textContent = "×"; close.type = "button"; close.setAttribute("aria-label", text("close"));
+  const layered = result.layered === true;
+  title.textContent = text(layered ? "layered_preview" : "preview"); close.textContent = "×"; close.type = "button"; close.setAttribute("aria-label", text("close"));
   const notice = doc.createElement("p"); notice.textContent = text("open_chat");
   const image = doc.createElement("img"), download = doc.createElement("a");
   const url = URL.createObjectURL(result.blob);
-  image.src = url; image.alt = text("preview"); image.width = result.width; image.height = result.height;
-  download.id = "studioCaptureDownload"; download.href = url; download.download = result.hideProps ? "studio-4-view-no-props.png" : "studio-4-view.png";
+  const layeredView = (result.view ?? "front_side").replace(/_/g, "-");
+  const downloadName = layered ? `studio-layered-${layeredView}${result.hideProps ? "-no-props" : ""}.png`
+    : result.hideProps ? "studio-4-view-no-props.png" : "studio-4-view.png";
+  image.src = url; image.alt = layered ? title.textContent : text("preview"); image.width = result.width; image.height = result.height;
+  download.id = "studioCaptureDownload"; download.href = url; download.download = downloadName;
   download.textContent = text("download"); header.append(title, close); dialog.append(header, notice, image, download);
-  if (result.layered) {
+  if (layered) {
     const section = doc.createElement("section"); section.className = "rsa-capture-layered";
     const details = doc.createElement("details"); details.className = "rsa-capture-layered-details";
     const summary = doc.createElement("summary"); summary.textContent = text("layered_events");
