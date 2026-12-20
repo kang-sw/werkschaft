@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T18:17:13Z"
+        "touched_at": "2026-12-20T18:18:12Z",
+        "impl": {
+          "branch": "impl/develop/amiss-glare-moody"
+        }
       }
     },
     "261221-bug-studio-selector-prop-mask-clip-ownership-and-hide-props-coffee": {
