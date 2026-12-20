@@ -550,7 +550,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false, snapshot = null } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -759,6 +759,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     workspaceName: workspaceName || (scope === 'project' ? 'Alpha' : ''),
     globalContextWorktree: globalContextWorktree || '',
     snapshotPath: snapshotPath || '',
+    snapshot: snapshot ? () => snapshot : undefined,
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,

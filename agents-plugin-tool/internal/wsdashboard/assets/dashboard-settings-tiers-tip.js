@@ -75,7 +75,11 @@
       tip.className = "tr-tip d-" + dest;
       const head = el("div", "tt-hd");
       head.append(el("span", "sw k-" + node.kind), el("b", "", node.name));
-      if (node.kind === "role" && node.size) head.append(el("span", "sz", M.sh(node.size)));
+      if (node.kind === "role" && node.size) {
+        const sz = el("span", "sz tier-sz");
+        sz.append(G.tierIcon(node.size));
+        head.append(sz);
+      }
       const kind = node.kind === "user" ? tr("js.settings.tier_routing.kind.user")
         : node.kind === "role" ? tr("js.settings.tier_routing.kind.role") : tr("js.settings.tier_routing.kind.group");
       head.append(el("span", "tt-kind", kind));
@@ -95,7 +99,7 @@
       if (M.isDynamicRoute(route)) final.append(el("span", "tt-dynamic", " · " + tr("js.settings.tier_routing.dynamic.badge")));
       row(tr("js.settings.tier_routing.tip.final_dest"), final);
       row(tr("js.settings.tier_routing.tip.direct_target"), G.directTargetText(node, edges.find(function (e) { return e.selector === "*"; })));
-      if (node.kind === "role") row(tr("js.settings.tier_routing.tip.req_size"), M.sh(node.size));
+      if (node.kind === "role") row(tr("js.settings.tier_routing.tip.req_size"), G.tierIcon(node.size));
       else row(tr("js.settings.tier_routing.tip.children"), String((node.inbound || []).length));
       const title = G.roleTitle(node);
       if (title !== node.name) row(tr("js.settings.tier_routing.tip.display_name"), title);
@@ -106,7 +110,10 @@
           const hint = G.resolvedSummary(view, Object.assign({}, node, { size: edge.selector, routes: [resolved] }));
           if (hint && hint !== value) value += " → " + hint;
         }
-        row(tr("js.settings.tier_routing.tip.size_exc", M.sh(edge.selector)), value);
+        const dt = el("dt", "tier-dt");
+        dt.append(document.createTextNode(tr("js.settings.tier_routing.tip.size_exc", "").trim() + " "), G.tierIcon(edge.selector));
+        const dd = el("dd", "", value);
+        details.append(dt, dd);
       });
       tip.append(line, details);
       if (route) tip.append(el("div", "tt-path", pathText(route, node)));

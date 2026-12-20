@@ -93,6 +93,215 @@
     return node;
   }
   function svgEl(tag) { return document.createElementNS(SVG, tag); }
+  // Shared #agisland tier insignia (the same 10x10 vector shapes as the HUD
+  // badge in dashboard-hud.js): one circle for small, twin pips for medium,
+  // a triangle for large, a ringed four-point star for xlarge.
+  const TIER_LABELS = { small: "Small", medium: "Medium", large: "Large", xlarge: "Extra large" };
+  const TIER_GLYPH_SPEC = {
+    small: [{ tag: "circle", attrs: { cx: "5", cy: "5", r: "1.5", fill: "#b9c0cb" } }],
+    medium: [
+      { tag: "circle", attrs: { cx: "3.4", cy: "5", r: "1.25", fill: "#6cbcf5" } },
+      { tag: "circle", attrs: { cx: "6.6", cy: "5", r: "1.25", fill: "#6cbcf5" } }
+    ],
+    large: [
+      { tag: "circle", attrs: { cx: "5", cy: "3.1", r: "1.1", fill: "#f2bb4a" } },
+      { tag: "circle", attrs: { cx: "3.2", cy: "6.2", r: "1.1", fill: "#f2bb4a" } },
+      { tag: "circle", attrs: { cx: "6.8", cy: "6.2", r: "1.1", fill: "#f2bb4a" } }
+    ],
+    xlarge: [
+      { tag: "circle", attrs: { cx: "5", cy: "5", r: "4.2", fill: "none", stroke: "#ffd36b", "stroke-width": ".7", opacity: ".8" } },
+      { tag: "path", attrs: { d: "M5 1.4L6.08 3.92L8.6 5L6.08 6.08L5 8.6L3.92 6.08L1.4 5L3.92 3.92Z", fill: "#ffd36b" } }
+    ]
+  };
+  function tierGlyphNodes(parent, size) {
+    (TIER_GLYPH_SPEC[size] || []).forEach(function (spec) {
+      const node = svgEl(spec.tag);
+      Object.keys(spec.attrs).forEach(function (key) { node.setAttribute(key, spec.attrs[key]); });
+      parent.append(node);
+    });
+    return parent;
+  }
+  function tierBadgeSvg(size) {
+    const svg = svgEl("svg");
+    svg.setAttribute("class", "tier-svg");
+    svg.setAttribute("viewBox", "0 0 10 10");
+    svg.setAttribute("width", "10");
+    svg.setAttribute("height", "10");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.dataset.tierSvg = size;
+    return tierGlyphNodes(svg, size);
+  }
+  function tierIcon(size, extra, title) {
+    const wrap = el("span", "tier-ico" + (extra ? " " + extra : ""));
+    wrap.dataset.tierIcon = size;
+    const label = title || TIER_LABELS[size] || size || "";
+    if (label) { wrap.title = label; wrap.setAttribute("aria-label", label); }
+    wrap.append(tierBadgeSvg(size));
+    return wrap;
+  }
+  // Leaf-card markers: single-source built-ins read as circuit chips,
+  // replaceable playbooks as person/agent silhouettes. Both inherit the
+  // card's destination accent via currentColor (the --h custom property).
+  function nodeIcon(kind) {
+    const wrap = el("span", "node-ico " + kind);
+    wrap.dataset.nodeIcon = kind;
+    const svg = svgEl("svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    function path(d) { const p = svgEl("path"); p.setAttribute("d", d); svg.append(p); return p; }
+    if (kind === "circuit") {
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "1.4");
+      const die = svgEl("rect");
+      die.setAttribute("x", "5"); die.setAttribute("y", "5");
+      die.setAttribute("width", "6"); die.setAttribute("height", "6");
+      die.setAttribute("rx", "1");
+      svg.append(die);
+      path("M5 6.5H2.8M5 9.5H2.8M11 6.5h2.2M11 9.5h2.2M8 5V2.8M6.5 5V3.2M9.5 5V3.2M8 11v2.2M6.5 11v1.8M9.5 11v1.8").setAttribute("stroke-linecap", "round");
+    } else {
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "1.4");
+      const head = svgEl("circle");
+      head.setAttribute("cx", "8"); head.setAttribute("cy", "5"); head.setAttribute("r", "2.7");
+      svg.append(head);
+      path("M3.2 13.6c.8-2.5 2.6-3.8 4.8-3.8s4 1.3 4.8 3.8").setAttribute("stroke-linecap", "round");
+    }
+    wrap.append(svg);
+    return wrap;
+  }
+
+  // Canonical harness brand marks, drawn on the same 16px grid as nodeIcon.
+  // They inherit the destination accent (--h) through currentColor so the
+  // modal header, matrix identity cells, and Depth-0 cards read as one family.
+  const HARNESS_GLYPHS = {
+    claude: {
+      paths: ["M8 2.1v11.8", "M2.1 8h11.8", "M3.8 3.8l8.4 8.4", "M12.2 3.8l-8.4 8.4"]
+    },
+    codex: {
+      paths: [
+        "M8 1.7 13.4 4.7v6.6L8 14.3 2.6 11.3V4.7z",
+        "M6.1 6.1 8.2 8 6.1 9.9",
+        "M9.2 9.9h2.4"
+      ]
+    },
+    agy: {
+      shapes: [
+        { tag: "ellipse", attrs: { cx: "8", cy: "8", rx: "6.1", ry: "2.7", transform: "rotate(-28 8 8)" } },
+        { tag: "circle", attrs: { cx: "8", cy: "8", r: "2", fill: "currentColor", stroke: "none" } }
+      ]
+    },
+    werk: {
+      paths: ["M2.8 4.5 5.2 11.5 8 6.2l2.8 5.3 2.4-7"]
+    },
+    "pi-rpc": {
+      paths: ["M3.4 5.2c1.4-.4 2.9-.6 4.6-.6s3.2.2 4.6.6", "M6 5.4v5.9", "M10 5.4v5.9"]
+    },
+    pi: {
+      paths: ["M3.4 5.2c1.4-.4 2.9-.6 4.6-.6s3.2.2 4.6.6", "M6 5.4v5.9", "M10 5.4v5.9"]
+    }
+  };
+  function harnessIcon(name, opts) {
+    opts = opts || {};
+    const h = String(name || "").trim().toLowerCase();
+    const glyph = HARNESS_GLYPHS[h];
+    if (!glyph) return null;
+    const wrap = el("span", "harness-ico" + (opts.size ? " " + opts.size : "") + (opts.used ? " used" : ""));
+    wrap.dataset.h = h;
+    if (opts.title) wrap.title = opts.title;
+    const svg = svgEl("svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.5");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    (glyph.paths || []).forEach(function (d) {
+      const p = svgEl("path");
+      p.setAttribute("d", d);
+      svg.append(p);
+    });
+    (glyph.shapes || []).forEach(function (spec) {
+      const node = svgEl(spec.tag);
+      Object.keys(spec.attrs || {}).forEach(function (key) {
+        node.setAttribute(key, String(spec.attrs[key]));
+      });
+      svg.append(node);
+    });
+    wrap.append(svg);
+    return wrap;
+  }
+
+  // Tier cube: a compact text-free depth-0 indicator. Multi-tier cards render
+  // a 2x2 split cube (S/M/L/XL quadrants, lit when the slot is configured);
+  // single-tier cards render one undivided 1x1 cube in the same footprint.
+  function tierCubeLabel(lit, multi) {
+    const states = M.SIZES.map(function (s) { return M.SHORT[s] + (lit && lit[s] ? " ✓" : " ✕"); }).join(" · ");
+    const kind = multi
+      ? text("js.settings.tier_routing.matrix.multi", "Multi-tier")
+      : text("js.settings.tier_routing.matrix.single", "Single model");
+    return kind + " — " + states;
+  }
+  function tierCube(lit, opts) {
+    opts = opts || {};
+    const multi = opts.multi !== false;
+    const wrap = el("span", "tcube " + (multi ? "multi" : "single"));
+    const list = M.SIZES.filter(function (s) { return Boolean(lit && lit[s]); });
+    wrap.dataset.tierCube = multi ? "multi" : "single";
+    wrap.dataset.lit = list.join(",");
+    if (!multi) wrap.classList.add(list.length ? "on" : "off");
+    const label = tierCubeLabel(lit || {}, multi);
+    wrap.title = label;
+    wrap.setAttribute("role", "img");
+    wrap.setAttribute("aria-label", label);
+    if (multi) {
+      M.SIZES.forEach(function (s) {
+        const on = Boolean(lit && lit[s]);
+        const q = el("i", "tcq q-" + s + (on ? " on" : " off"));
+        q.dataset.size = s;
+        q.setAttribute("aria-hidden", "true");
+        if (opts.drop) q.dataset.drop = opts.drop(s);
+        if (opts.tip) q.title = opts.tip(s);
+        wrap.append(q);
+      });
+    }
+    return wrap;
+  }
+  // Built-in harnesses light a quadrant when that harness has a configured
+  // agents.tier slot for the size (harnessTierSnapshot exposes the resolved
+  // slot; an empty model is an unset tier, matching HarnessTiers). Without a
+  // snapshot (detached/unit fixtures) fall back to reference usage counts.
+  function harnessTierLit(host, h, use) {
+    const snap = host && typeof host.harnessTierSnapshot === "function" ? host.harnessTierSnapshot() : null;
+    const slots = snap && hasOwn(snap, h) ? snap[h] : null;
+    const out = {};
+    if (slots) {
+      M.SIZES.forEach(function (s) { out[s] = Boolean(slots[s] && String(slots[s].model || "").trim()); });
+    } else if (snap && Object.keys(snap).length) {
+      M.SIZES.forEach(function (s) { out[s] = false; });
+    } else {
+      M.SIZES.forEach(function (s) { out[s] = Boolean(use && use[s]); });
+    }
+    return out;
+  }
+  // Bundles light each quadrant when that tier slot exists; a single-tier
+  // bundle lights its 1x1 cube when it carries a harness/model.
+  function bundleTierLit(b) {
+    const out = {};
+    if (b && b.slots) M.SIZES.forEach(function (s) { out[s] = Boolean(b.slots[s]); });
+    else {
+      const on = Boolean(b && (b.harness || b.model));
+      M.SIZES.forEach(function (s) { out[s] = on; });
+    }
+    return out;
+  }
 
   const isNodeSel = (S, name) => !!S.selected && S.selected.type === "node" && S.selected.name === name;
 
@@ -102,7 +311,9 @@
       "worker-supervisor-alert": "js.settings.tier_routing.role.worker_supervisor_alert",
       "compaction-summary": "js.settings.tier_routing.role.compaction_summary"
     })[node.name];
-    return key ? tr(key) : node.name;
+    if (key) return tr(key);
+    if (M.isSingleSourceRole && M.isSingleSourceRole(node.name)) return M.singleSourceLabel(node.name);
+    return node.name;
   }
 
   function destLabel(dest, harness) {
@@ -225,7 +436,108 @@
     return wrap;
   }
 
-  // ---- node cards
+  // ---- tier pins, horizontal 4-split strips, and node cards
+  // Multi-tier cards cluster four centered S/M/L/XL zones (25/42/58/75%).
+  // An explicit tier override reveals the full four-tooth output comb: mapped
+  // teeth are vivid (.on) and unmapped teeth stay dim (.dim) so every tier is
+  // grabbable in fixed order. Zero-mapped cards keep a clean face; the
+  // surrounding outer card margin is the wildcard "*" grab/drop surface with
+  // no visible star pin or segment. Single-source roles and 1x1 bundles keep
+  // one centered pin and a unified whole-card interaction.
+  const PIN_ORDER = ["small", "medium", "large", "xlarge"];
+  function outputPins(node, opts) {
+    opts = opts || {};
+    const view = opts.view;
+    const wrap = el("span", "opins" + (opts.single ? " single" : ""));
+    if (opts.single) {
+      const pin = el("span", "pin single on");
+      pin.dataset.pinOut = "single";
+      pin.dataset.tierPin = "out";
+      pin.dataset.pinIo = "out";
+      pin.dataset.pinTier = "single";
+      pin.dataset.pinOwner = "n:" + node.name;
+      pin.dataset.port = "1";
+      pin.title = tr("js.settings.tier_routing.drop.port");
+      wrap.append(pin);
+      return wrap;
+    }
+    const state = M.sourcePinState ? M.sourcePinState(view, node) : {};
+    const edges = node.edges || [];
+    const comb = PIN_ORDER.some(function (tier) { return !!state[tier]; });
+    if (!comb) return wrap;
+    PIN_ORDER.forEach(function (tier) {
+      const edge = edges.find(function (e) { return e.selector === tier; });
+      const mapped = !!(state[tier] && edge);
+      const dest = mapped ? M.destOfEdge(view, node, edge) : (M.destOfNode ? M.destOfNode(view, node) : "other");
+      const pin = el("span", "pin sat " + (mapped ? "on" : "dim") + " d-" + dest);
+      pin.dataset.selector = tier;
+      pin.dataset.pinOut = tier;
+      pin.dataset.tierPin = "out";
+      pin.dataset.pinIo = "out";
+      pin.dataset.pinTier = tier;
+      pin.dataset.pinOwner = "n:" + node.name;
+      pin.dataset.port = "1";
+      if (mapped) {
+        pin.title = M.sh(tier) + " → " + directTargetText(node, edge, view);
+        const disabled = edgeDisabled(view, node, edge);
+        if (disabled) {
+          pin.classList.add("tr-disabled");
+          pin.dataset.tierDisabled = disabledTarget(disabled) || disabled;
+        }
+      } else {
+        pin.title = M.sh(tier) + " — " + tr("js.settings.tier_routing.drop.port");
+      }
+      wrap.append(pin);
+    });
+    return wrap;
+  }
+  function inputPins(owner, opts) {
+    opts = opts || {};
+    const wrap = el("span", "ipins" + (opts.single ? " single" : ""));
+    if (opts.single) {
+      const pin = el("span", "ipin pin single on" + (opts.dest ? " d-" + opts.dest : ""));
+      pin.dataset.pinIn = "single";
+      pin.dataset.tierPin = "in";
+      pin.dataset.pinIo = "in";
+      pin.dataset.pinTier = "single";
+      pin.dataset.pinOwner = owner;
+      pin.title = tr("js.settings.tier_routing.drop.port");
+      wrap.append(pin);
+      return wrap;
+    }
+    const state = opts.view && M.targetPinState ? M.targetPinState(opts.view, owner) : {};
+    const comb = PIN_ORDER.some(function (tier) { return !!state[tier]; });
+    PIN_ORDER.forEach(function (tier) {
+      const active = !!state[tier];
+      const pin = el("span", "ipin pin" + (opts.dest ? " d-" + opts.dest : "") + (active ? " on" : comb ? " dim" : " off"));
+      pin.dataset.pinIn = tier;
+      pin.dataset.tierPin = "in";
+      pin.dataset.pinIo = "in";
+      pin.dataset.pinTier = tier;
+      pin.dataset.pinOwner = owner;
+      if (opts.slotPrefix) pin.dataset.dropSlot = opts.slotPrefix + ":" + tier;
+      pin.title = TIER_LABELS[tier] || tier;
+      wrap.append(pin);
+    });
+    return wrap;
+  }
+  function tierStrip(mode, prefix) {
+    const strip = el("div", "tstrip " + mode);
+    M.SIZES.forEach(function (tier) {
+      const seg = el("span", "tseg");
+      if (mode === "src") {
+        seg.dataset.tierGrab = tier;
+        seg.title = M.sh(tier) + " — " + tr("js.settings.tier_routing.drop.port");
+      } else {
+        seg.dataset.dropSlot = prefix + ":" + tier;
+        seg.dataset.dropTier = tier;
+        seg.title = (TIER_LABELS[tier] || tier) + " → " + M.sh(tier);
+      }
+      seg.append(tierIcon(tier));
+      strip.append(seg);
+    });
+    return strip;
+  }
   function nodeCard(host, node) {
     const S = host.S, edges = node.edges || [];
     const dest = M.destOfNode ? M.destOfNode(S.view, node) : "other";
@@ -252,7 +564,10 @@
       card.dataset.tierUnavailable = unavail.harness;
     }
     if (node.kind !== "role") card.dataset.drop = "node:" + node.name;
-    card.append(el("span", "dot"), el("b", "nm", title));
+    const leafIcon = node.kind === "role"
+      ? nodeIcon(M.isSingleSourceRole && M.isSingleSourceRole(node.name) ? "circuit" : "person")
+      : el("span", "dot");
+    card.append(leafIcon, el("b", "nm", title));
     const missing = edges.find(function (e) { return e.dangling; });
     if (missing) card.append(unavailMark(tr("js.settings.tier_routing.matrix.dangling", missing.target || missing.to)));
     if (disabledRoute) {
@@ -261,23 +576,34 @@
       card.append(tag);
     }
     if (node.shadows_global_bundle) card.append(el("span", "tag warn tr-warning", tr("js.settings.tier_routing.matrix.shadow")));
-    edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (e) {
-      const pin = el("span", "pin d-" + (M.destOfEdge ? M.destOfEdge(S.view, node, e) : "other"));
-      pin.dataset.selector = e.selector;
-      pin.title = M.sh(e.selector) + " → " + directTargetText(node, e, S.view);
-      const disabled = edgeDisabled(S.view, node, e);
-      if (disabled) {
-        pin.classList.add("tr-disabled");
-        pin.dataset.tierDisabled = disabledTarget(disabled) || disabled;
-      }
-      card.append(pin);
-    });
-    if (node.kind === "role" && node.size) card.append(el("span", "szl", M.sh(node.size)));
-    else if ((node.inbound || []).length) card.append(el("span", "cnt", String(node.inbound.length)));
-    const port = el("span", "port");
-    port.dataset.port = "1";
-    port.title = tr("js.settings.tier_routing.drop.port");
-    card.append(port);
+    const single = M.isSingleSourceRole && M.isSingleSourceRole(node.name);
+    const ports = M.nodePortSpec ? M.nodePortSpec(S.view, node) : { input: 0, output: 4 };
+    if (single) {
+      // Same clean face as regular playbooks: dot + title + tier insignia.
+      // Badge/resolved/preview detail lives in the inspector + tooltip.
+      card.classList.add("single-source");
+      card.dataset.singleSource = node.name;
+      if (node.preview) card.dataset.tierPreview = "decision";
+      const route = M.resolvedSingleRoute ? M.resolvedSingleRoute(node) : null;
+      const resolved = route && route.model
+        ? [route.harness, route.model, route.effort].filter(Boolean).join(" · ")
+        : resolvedSummary(S.view, node);
+      const sub = M.singleSourceSub ? M.singleSourceSub(node.name) : "";
+      card.title = [title, sub, resolved].filter(Boolean).join(" — ");
+      const tier = M.singleSourceTier ? M.singleSourceTier(node) : ((route && route.size) || node.size || "small");
+      card.append(tierIcon(tier, "szl single-szl"));
+    }
+    if (!single && node.kind === "role" && node.size) card.append(tierIcon(node.size, "szl"));
+    else if (!single && (node.inbound || []).length) card.append(el("span", "cnt", String(node.inbound.length)));
+    if (!single && node.kind !== "role") {
+      card.append(inputPins("n:" + node.name, { slotPrefix: "node:" + node.name, view: S.view }));
+      card.append(tierStrip("drop", "node:" + node.name));
+    }
+    if (ports.singleOut) card.append(outputPins(node, { view: S.view, single: true }));
+    else if (ports.output) {
+      card.append(outputPins(node, { view: S.view }));
+      if (!single) card.append(tierStrip("src"));
+    }
     return card;
   }
 
@@ -417,39 +743,51 @@
   function palette(host, col, plan) {
     const S = host.S, view = S.view, u = M.usage(view), bundles = M.visibleBundles(view.bundles);
     const caller = el("div", "term caller d-caller");
+    caller.classList.add("has-drop-strip");
     caller.dataset.id = "caller";
     caller.tabIndex = 0;
     caller.dataset.drop = "caller";
     caller.dataset.tierCallerTerminal = "1";
     const head = el("div", "th");
-    head.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.caller.title")), el("span", "tcnt", String(u.caller)));
-    caller.append(head, el("span", "tsub", tr("js.settings.tier_routing.caller.sub")));
+    head.append(el("b", "tn", tr("js.settings.tier_routing.caller.title")), el("span", "tcnt", String(u.caller)));
+    caller.append(inputPins("caller", { slotPrefix: "caller", dest: "caller", view: S.view }), head,
+      el("span", "tsub", tr("js.settings.tier_routing.caller.sub")), tierStrip("drop", "caller"));
     col.append(caller);
     const lead = el("div", "term explicit-lead d-lead");
+    lead.classList.add("has-drop-strip");
     lead.dataset.id = "@lead";
     lead.dataset.drop = "@lead";
     lead.dataset.tierDynamicTerminal = "@lead";
     lead.tabIndex = 0;
     const lh = el("div", "th");
-    lh.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.dynamic.lead")), el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
-    lead.append(lh, el("span", "tsub", tr("js.settings.tier_routing.dynamic.lead_sub")));
+    lh.append(el("b", "tn", tr("js.settings.tier_routing.dynamic.lead")), el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
+    lead.append(inputPins("@lead", { slotPrefix: "@lead", dest: "lead", view: S.view }), lh,
+      el("span", "tsub", tr("js.settings.tier_routing.dynamic.lead_sub")), tierStrip("drop", "@lead"));
     col.append(lead);
     plan.terms.filter(function (id) { return id.indexOf("h:") === 0; }).forEach(function (id) {
       const h = id.slice(2), use = u.harness[h] || { total: 0 };
       const term = el("div", "term harness d-" + M.destKeyForHarness(h) + (use.total ? " used" : " unused"));
+      term.classList.add("has-drop-strip");
       term.dataset.id = id;
       term.tabIndex = 0;
       term.dataset.drop = "harness:" + h + ":*";
+      if (M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(h) >= 0) term.title = text("js.settings.tier_routing.harness.edit_hint", "Edit built-in harness tiers");
       const th = el("div", "th");
-      th.append(el("i", "inport"), el("b", "tn mono", dispHarness(h)));
+      th.append(el("b", "tn mono", dispHarness(h)));
       if (h === "pi") {
         const retired = el("span", "tag fall", tr("js.settings.tier_routing.retired_pi"));
         retired.dataset.tierRetired = h;
         th.append(retired);
       }
-      const star = el("span", "star" + (use["*"] ? " used" : ""), "*");
-      star.title = tr("js.settings.tier_routing.star.hint");
-      th.append(star, el("span", "tcnt", use.total ? String(use.total) : ""));
+      const starHint = tr("js.settings.tier_routing.star.hint");
+      const hIcon = harnessIcon(h, { size: "sm", used: Boolean(use["*"]), title: starHint });
+      if (hIcon) {
+        th.append(hIcon, el("span", "tcnt", use.total ? String(use.total) : ""));
+      } else {
+        const star = el("span", "star" + (use["*"] ? " used" : ""), "*");
+        star.title = starHint;
+        th.append(star, el("span", "tcnt", use.total ? String(use.total) : ""));
+      }
       const whyKey = disabledTarget(h) || h;
       const rawWhy = view.unavailable && (view.unavailable[h] || view.unavailable[whyKey]);
       const disabled = (M.harnessDisabled && M.harnessDisabled(view, h)) ||
@@ -469,15 +807,12 @@
         th.append(tag);
       } else if (rawWhy && !staleDisabledText(view, rawWhy)) { term.classList.add("unavail"); term.dataset.tierUnavailable = h; th.append(unavailMark(rawWhy)); }
       else if (unknown) { term.dataset.tierAvailabilityUnknown = h; term.title = unknown; }
-      term.append(th);
-      const chips = el("div", "tchips");
-      M.SIZES.forEach(function (s) {
-        const chip = el("span", "tchip" + (use[s] ? " used" : ""), M.SHORT[s]);
-        chip.dataset.drop = "harness:" + h + ":" + s;
-        chip.title = tr("js.settings.tier_routing.chip.pin", dispToken(h + "." + s));
-        chips.append(chip);
-      });
-      th.append(chips);
+      term.append(inputPins(id, { slotPrefix: "harness:" + h, dest: M.destKeyForHarness(h), view: S.view }), th);
+      th.append(tierCube(harnessTierLit(host, h, use), {
+        drop: function (s) { return "harness:" + h + ":" + s; },
+        tip: function (s) { return tr("js.settings.tier_routing.chip.pin", dispToken(h + "." + s)); }
+      }));
+      term.append(tierStrip("drop", "harness:" + h));
       col.append(term);
     });
     if (bundles.length) col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
@@ -489,25 +824,24 @@
       term.tabIndex = 0;
       term.setAttribute("role", "button");
       if (b.legacy_project) term.dataset.legacyProject = "1";
-      term.append(el("i", "inport"));
+      if (b.slots) {
+        term.classList.add("has-drop-strip");
+        term.append(inputPins("b:" + b.name, { slotPrefix: "bundle:" + b.name, dest: "bundle", view: S.view }));
+      } else {
+        term.append(inputPins("b:" + b.name, { single: true, dest: "bundle" }));
+      }
       if (window.WsTierBadges) term.append(window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, "", b));
       term.append(el("b", "tn mono", b.name));
       if (b.slots) {
-        const chips = el("div", "tchips");
-        const g = S && S.scopes && S.scopes.global;
-        const bundleTiers = g && g.tierBadges && hasOwn(g.tierBadges, b.name) ? g.tierBadges[b.name] : null;
-        M.SIZES.forEach(function (size) {
-          const chip = el("span", "tchip" + (b.slots[size] ? " used" : ""), M.sh(size));
-          chip.dataset.drop = "bundle:" + b.name + ":" + size;
-          chip.title = b.name + ":" + size;
-          if (b.slots[size] && window.WsTierBadges && bundleTiers && hasOwn(bundleTiers, size)) {
-            const span = window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, size, b);
-            if (!span.hidden) chip.append(span);
-          }
-          chips.append(chip);
-        });
-        term.append(chips);
-      } else term.append(el("span", "tsub mono", [dispHarness(b.harness), b.model, b.effort].filter(Boolean).join(" · ")));
+        term.append(tierCube(bundleTierLit(b), {
+          drop: function (size) { return "bundle:" + b.name + ":" + size; },
+          tip: function (size) { return b.name + ":" + size; }
+        }));
+        term.append(tierStrip("drop", "bundle:" + b.name));
+      } else {
+        term.append(el("span", "tsub mono", [dispHarness(b.harness), b.model, b.effort].filter(Boolean).join(" · ")));
+        term.append(tierCube(bundleTierLit(b), { multi: false }));
+      }
       term.append(el("span", "tcnt", String(b.refs ?? u.bundle[b.name] ?? 0)));
       const bundleHarnesses = b.slots
         ? Object.keys(b.slots).map(function (size) { return b.slots[size] && b.slots[size].harness; }).filter(function (h, i, all) { return h && all.indexOf(h) === i; })
@@ -539,8 +873,10 @@
     const view = host.S.view;
     plan = plan || M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
-    grid.style.gridTemplateColumns = "repeat(" + plan.max + ", minmax(232px, 1fr)) minmax(200px, 1.1fr)";
-    grid.style.minWidth = (plan.max * 232 + 200 + plan.max * 34 + 28) + "px";
+    grid.style.gridTemplateColumns = "repeat(" + (plan.max + 1) + ", minmax(232px, 1fr))";
+    // Depth 0 joins the depth columns at 232px each: the original budget
+    // reserved 200px for the terminal track, so add the 32px equalization.
+    grid.style.minWidth = ((plan.max * 232 + 200 + plan.max * 34 + 28) + (232 - 200)) + "px";
     const svg = svgEl("svg");
     svg.setAttribute("class", "wires");
     svg.setAttribute("aria-hidden", "true");
@@ -570,6 +906,18 @@
     return scroller;
   }
 
+  function wireAnchor(at, id, dir, tier, single) {
+    const a = at[id];
+    if (!a) return null;
+    const pins = dir === "out" ? a.outs : a.ins;
+    if (pins) {
+      if (dir === "out" && single && pins.single) return pins.single;
+      if (tier && pins[tier]) return pins[tier];
+      if (pins.single) return pins.single;
+    }
+    // Wildcard fallbacks have no visible pin: they anchor at the outer card edge.
+    return dir === "out" ? a.headOut : a.headIn;
+  }
   function drawWires(ctx, view) {
     const root = ctx && ctx.S ? ctx.root : ctx;
     view = ctx && ctx.S ? ctx.S.view : view;
@@ -584,48 +932,90 @@
     svg.replaceChildren();
     const at = {};
     grid.querySelectorAll("[data-id]").forEach(function (n) {
-      const head = n.querySelector(".th"), r = n.getBoundingClientRect(), hr = head ? head.getBoundingClientRect() : r;
-      at[n.dataset.id] = { left: r.left, right: r.right, y: hr.top + hr.height / 2 };
+      const r = n.getBoundingClientRect();
+      const outs = {}, ins = {};
+      n.querySelectorAll("[data-pin-out]").forEach(function (p) {
+        const pr = p.getBoundingClientRect();
+        outs[p.dataset.pinOut] = { x: pr.left + pr.width / 2 - box.left, y: pr.top + pr.height / 2 - box.top };
+      });
+      n.querySelectorAll("[data-pin-in]").forEach(function (p) {
+        const pr = p.getBoundingClientRect();
+        ins[p.dataset.pinIn] = { x: pr.left + pr.width / 2 - box.left, y: pr.top + pr.height / 2 - box.top };
+      });
+      const centerY = r.top + r.height / 2 - box.top;
+      at[n.dataset.id] = {
+        outs: outs, ins: ins,
+        headOut: { x: r.right - box.left, y: centerY },
+        headIn: { x: r.left - box.left, y: centerY }
+      };
     });
-    const gHit = svgEl("g"), gWire = svgEl("g"), gLabel = svgEl("g");
+    // Calm neutral curves (wildcard fallback, fixed single-source routes) sit
+    // below vivid exception curves so overrides always read on top.
+    const gCalm = svgEl("g"), gVivid = svgEl("g"), gHit = svgEl("g"), gLabel = svgEl("g");
+    gCalm.setAttribute("class", "gcalm");
+    gVivid.setAttribute("class", "gvivid");
     gHit.setAttribute("class", "ghit");
-    gWire.setAttribute("class", "gw");
     gLabel.setAttribute("class", "glbl");
-    svg.append(gHit, gWire, gLabel);
+    svg.append(gCalm, gVivid, gHit, gLabel);
+    function curve(x1, y1, x2, y2) {
+      const dx = Math.max(24, (x2 - x1) / 2);
+      return "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+    }
     view.nodes.forEach(function (node) {
-      const from = at["n:" + node.name];
-      if (!from) return;
-      node.edges.forEach(function (e) {
-        const tid = M.edgeTargetId(e), to = at[tid];
-        if (!to) return;
-        const x1 = from.right - box.left, y1 = from.y - box.top, x2 = to.left - box.left, y2 = to.y - box.top;
-        const dx = Math.max(24, (x2 - x1) / 2);
+      if (!at["n:" + node.name] || !M.wirePlan) return;
+      M.wirePlan(view, node).lanes.forEach(function (lane) {
+        const from = wireAnchor(at, lane.sourceId, "out", lane.sourcePin, lane.single);
+        const to = wireAnchor(at, lane.targetId, "in", lane.targetTier, false);
+        if (!from || !to) return;
+        const d = curve(from.x, from.y, to.x, to.y);
+        const edge = lane.edge;
+        const classes = ["wire", "d-" + lane.dest, lane.kind, lane.neutral ? "neutral" : "vivid"];
+        if (!lane.neutral) classes.push("exc");
+        if (lane.single) classes.push("single-wire");
+        if (lane.dynamic) classes.push("dash");
+        classes.push(M.edgeClass(node, edge));
+        const cls = classes.filter(Boolean).filter(function (c, i, all) { return all.indexOf(c) === i; }).join(" ");
         const path = svgEl("path");
-        path.setAttribute("d", "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2);
-        const key = M.edgeKey(node, e), dest = M.destOfEdge(view, node, e);
-        path.setAttribute("class", "wire d-" + dest + (e.selector !== "*" ? " exc" : M.isDynamicEdge(view, node, e) ? " dash" : "") + " " + M.edgeClass(node, e));
-        path.dataset.key = key;
-        gWire.append(path);
+        path.setAttribute("d", d);
+        path.setAttribute("class", cls);
+        path.dataset.key = lane.key;
+        path.dataset.lane = lane.id;
+        path.dataset.tier = lane.tier || lane.sourceTier;
+        path.dataset.sourceTier = lane.sourceTier;
+        path.dataset.targetTier = lane.targetTier;
+        path.dataset.source = lane.sourceId;
+        path.dataset.target = lane.targetId;
+        path.dataset.kind = lane.kind;
+        (lane.neutral ? gCalm : gVivid).append(path);
         const hit = svgEl("path");
-        hit.setAttribute("d", path.getAttribute("d"));
+        hit.setAttribute("d", d);
         hit.setAttribute("class", "whit");
-        hit.dataset.key = key;
+        hit.dataset.key = lane.key;
+        hit.dataset.lane = lane.id;
+        hit.dataset.tier = lane.tier || lane.sourceTier;
+        hit.dataset.source = lane.sourceId;
+        hit.dataset.target = lane.targetId;
+        hit.dataset.kind = lane.kind;
         gHit.append(hit);
-        if (e.selector !== "*") {
-          const label = svgEl("text");
-          label.setAttribute("x", String((x1 + x2) / 2));
-          label.setAttribute("y", String((y1 + y2) / 2 - 3));
-          label.setAttribute("class", "wlabel d-" + dest);
-          label.setAttribute("text-anchor", "middle");
-          label.textContent = M.sh(e.selector);
-          label.dataset.key = key;
+        if (lane.kind === "exception" || lane.kind === "fixed") {
+          const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
+          const label = svgEl("g");
+          label.setAttribute("class", "wlabel d-" + lane.dest);
+          label.setAttribute("transform", "translate(" + (mx - 5) + "," + (my - 7) + ")");
+          label.dataset.key = lane.key;
+          label.dataset.lane = lane.id;
+          label.dataset.tier = lane.tier || lane.sourceTier;
+          const bg = svgEl("circle");
+          bg.setAttribute("cx", "5"); bg.setAttribute("cy", "5"); bg.setAttribute("r", "5.4");
+          bg.setAttribute("class", "wlabel-bg");
+          label.append(bg);
+          tierGlyphNodes(label, lane.tier || lane.sourceTier);
           gLabel.append(label);
         }
       });
     });
     const last = focusStates.get(root);
     if (last) applyFocus({ root: root, S: last.S }, last.focus);
-
   }
 
   // Keep the last focus across wire-only redraws without retaining disposed roots.
@@ -639,8 +1029,14 @@
     const lit = M.litFor(view, focus);
     root.classList.toggle("focusing", !!focus);
     root.querySelectorAll("[data-id]").forEach(function (n) { n.classList.toggle("lit", !!focus && !!lit.ids[n.dataset.id]); });
+    function isLit(w) {
+      if (!focus) return false;
+      if (lit.keys[w.dataset.key]) return true;
+      if (w.dataset.lane && lit.lanes && lit.lanes[w.dataset.lane]) return true;
+      return false;
+    }
     root.querySelectorAll(".wire, .wlabel").forEach(function (w) {
-      const on = !!focus && !!lit.keys[w.dataset.key];
+      const on = isLit(w);
       w.classList.toggle("lit", on);
       if (on && w.parentNode && w.parentNode.appendChild) w.parentNode.appendChild(w);
     });
@@ -689,5 +1085,5 @@
     return banner;
   }
 
-  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, pinLabel: pinLabel, dispHarness: dispHarness, dispToken: dispToken, unsupportedBanner: unsupportedBanner };
+  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, nodeIcon: nodeIcon, harnessIcon: harnessIcon, tierCube: tierCube, harnessTierLit: harnessTierLit, bundleTierLit: bundleTierLit, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, pinLabel: pinLabel, dispHarness: dispHarness, dispToken: dispToken, unsupportedBanner: unsupportedBanner, tierIcon: tierIcon, tierBadgeSvg: tierBadgeSvg, tierGlyphNodes: tierGlyphNodes };
 })();

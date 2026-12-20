@@ -515,7 +515,7 @@ async function checkVisualGraph(ctx) {
     assert.equal(await card.locator('.kindkey .kk').count(), 4);
     assert.equal(await card.locator('.node .bdg, .node .tag.mine, .node .caller-pill').count(), 0);
     assert.equal(await card.locator('[data-node=review] .pin[data-selector=xlarge]').count(), 1);
-    assert.match(await card.locator('[data-node=review] .pin').getAttribute('title'), /XL.*@caller/);
+    assert.match(await card.locator('[data-node=review] .pin[data-selector=xlarge]').getAttribute('title'), /XL.*@caller/);
     assert.ok(await card.locator('.wire.exc.d-caller').count());
     assert.ok(await card.locator('.wire.d-lead.dash').count());
     assert.equal(await card.locator('[data-node=caller-fallthrough].unavail, [data-node=caller-bypass].unavail, [data-node=lead-pinned].unavail').count(), 0);

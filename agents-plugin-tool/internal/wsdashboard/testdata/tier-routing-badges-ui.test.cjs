@@ -645,7 +645,7 @@ test('readOnly, Project, legacy, and single-slot bundles hide tier editor; multi
   assert.deepEqual(plain(fSingle.storedTierBadges()), {});
 });
 
-test('matrix, graph terminal .tchip badges, inspector refCarriers, and project bare rows reflect 3-level precedence', async () => {
+test('matrix, graph terminal tier cubes, inspector refCarriers, and project bare rows reflect 3-level precedence', async () => {
   const slots = {
     small: {harness: 'codex', model: 'm-s'},
     medium: {harness: 'claude', model: 'm-m'},
@@ -668,23 +668,21 @@ test('matrix, graph terminal .tchip badges, inspector refCarriers, and project b
   assertPainted(slotCellBadge(f, 'm', 2), 'm', mCustomBg, 'claude', 'medium');
   assertPainted(slotCellBadge(f, 'm', 3), 'm', mb, 'agy', 'large');
 
-  // Graph bundle terminal and .tchip badges.
+  // Graph bundle terminal: the tier cube replaces the old letter chips while
+  // the bundle-level badge carrier keeps its own precedence.
   const term = f.card.querySelector('.term.bundle[data-bundle="m"]');
   const topCarrier = term.children.find(c => c.classList && c.classList.contains('tr-ref-badge'));
   assert.equal(topCarrier.hidden, false);
   assertPainted(topCarrier, 'm', mb, null, null, 'codex / claude / agy');
 
-  const chipSmall = term.querySelector('.tchip[data-drop="bundle:m:small"] .tr-ref-badge');
-  assert.ok(chipSmall, 'harness override renders retained-glyph span.hb in .tchip');
-  assert.equal(chipSmall.hidden, false);
-  assertPainted(chipSmall, 'm', mTextOnly, 'codex', 'small');
-
-  const chipMed = term.querySelector('.tchip[data-drop="bundle:m:medium"] .tr-ref-badge');
-  assert.ok(chipMed, 'custom override renders custom span.hb in .tchip');
-  assert.equal(chipMed.hidden, false);
-  assertPainted(chipMed, 'm', mCustomBg, 'claude', 'medium');
-
-  assert.equal(term.querySelector('.tchip[data-drop="bundle:m:large"] .tr-ref-badge'), null, 'inherit slot adds no .tchip badge');
+  const cube = term.querySelector('.tcube.multi');
+  assert.ok(cube, 'bundle terminal renders a 2x2 tier cube');
+  assert.equal(cube.querySelectorAll('.tcq').length, 4);
+  assert.equal(term.querySelector('.tchip'), null, 'letter chips are gone');
+  assert.equal(term.querySelector('[data-drop="bundle:m:small"]').classList.contains('on'), true);
+  assert.equal(term.querySelector('[data-drop="bundle:m:medium"]').classList.contains('on'), true);
+  assert.equal(term.querySelector('[data-drop="bundle:m:large"]').classList.contains('on'), true);
+  assert.equal(term.querySelector('[data-drop="bundle:m:xlarge"]').classList.contains('off'), true);
 
   // Inspector pointer rows show refCarrier precedence (including retained-glyph span on harness override).
   selectNode(f.card, 'review');
@@ -1162,8 +1160,8 @@ test('palette renders 1000 unbadged bundles and four overrides with linear O(N) 
   const m1000Four = measurePalette(1000, fourOverrides);
   assert.equal(m1000Four.bundleFindCalls, 0);
   assert.equal(m1000Four.bundleIndexReads, m1000.bundleIndexReads, 'overrides add zero extra bundle array scans');
-  assert.equal(m1000Four.syncRefCalls, 1004, '1000 bundle headers + 4 overridden slot chips');
-  assert.equal(m1000Four.resolveTierCalls, 1004);
+  assert.equal(m1000Four.syncRefCalls, 1000, '1000 bundle headers; the tier cube replaces per-slot badge carriers');
+  assert.equal(m1000Four.resolveTierCalls, 1000);
 });
 
 test('100 unrelated pointer edits cap undo at 50, reuse badge/slot maps by identity, and restore cleanly across badge, rename, discard, reset, and undo', async () => {

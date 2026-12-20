@@ -138,7 +138,7 @@
       const node = S.view && M.findNode(S.view, anchor.dataset.node);
       node ? tip.show(node, anchor) : tip.hide();
     }
-    let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0;
+    let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0, dragController = null;
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
@@ -475,6 +475,60 @@
     host.openBundleModal = function (name, opts) { select(null); bundleModal.openEdit(name, opts); };
     host.openBundleNew = function (opts) { select(null); bundleModal.openNew(opts); };
     host.openBundleClone = function (name) { select(null); bundleModal.openClone(name); };
+    host.openHarnessModal = function (harness) { select(null); bundleModal.openHarness(harness); };
+    // harnessTierSnapshot hydrates Harness Mode and the Built-in Harnesses
+    // matrix from the live agents.tier snapshot entries (per-harness
+    // S/M/L/XL values, builtin defaults, and provenance source).
+    host.harnessTierSnapshot = function () {
+      const snap = ctx.snapshot ? ctx.snapshot() : null;
+      const out = {};
+      ((snap && snap.entries) || []).forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        const h = entry.selectors.harness, size = entry.selectors.tier;
+        if (!h || !size || M.SIZES.indexOf(size) < 0) return;
+        let cur = {};
+        const layers = entry.layers || [];
+        const layer = layers.find(function (l) { return l.scope === S.scope; });
+        if (layer && layer.selected !== undefined) cur = layer.selected || {};
+        else if (entry.value && typeof entry.value === "object") cur = entry.value;
+        const dflt = entry.default || {};
+        const sameAsDefault = !cur.model && !dflt.model || (cur.model === dflt.model && (cur.effort || "") === (dflt.effort || ""));
+        const source = sameAsDefault ? "builtin" : layer ? layer.scope : "inherited";
+        out[h] = out[h] || {};
+        out[h][size] = {
+          model: cur.model || "", effort: cur.effort || "", provider: cur.provider || "",
+          backend: cur.backend || h, source: source, default: dflt
+        };
+      });
+      return out;
+    };
+    // saveHarnessTiers writes only changed agents.tier slots (or resets the
+    // ones the user reset) for the active scope, then refreshes both this
+    // graph and, via ctx.onSaved's snapshot update, the legacy tiers view.
+    host.saveHarnessTiers = async function (harness, slots, resets) {
+      if (!editable || S.saving) return;
+      const scope = S.scope, before = host.harnessTierSnapshot()[harness] || {};
+      let failed = "";
+      for (const size of M.SIZES) {
+        const selectors = { harness: harness, tier: size };
+        const slot = slots[size] || {};
+        const cur = before[size] || {};
+        const unchanged = !resets[size] && (slot.model || "") === (cur.model || "") && (slot.effort || "") === (cur.effort || "") && (slot.provider || "") === (cur.provider || "");
+        if (unchanged) continue;
+        let result;
+        if (resets[size]) {
+          result = await call("/api/config/reset", Object.assign(selectionFor(scope), { key: "agents.tier", selectors: selectors }));
+        } else {
+          const value = { backend: harness, model: slot.model || "", effort: slot.effort || "", provider: harness === "werk" ? (slot.provider || "") : "" };
+          result = await call("/api/config/set", Object.assign(selectionFor(scope), { key: "agents.tier", selectors: selectors, value: value }));
+        }
+        if (!result.ok) { failed = failText(result); break; }
+        if (ctx.onSaved) ctx.onSaved(result.json, scope);
+      }
+      if (failed) toast(failed, "bad");
+      else toast(G.text("js.settings.tier_routing.harness.saved", "Built-in harness tiers saved ({0})", harness), "ok");
+      await refresh();
+    };
     host.isBundleEditing = function (name, legacy) {
       const active = bundleModal.activeBundle();
       return Boolean(active && active.name === name && Boolean(active.legacy) === Boolean(legacy));
@@ -494,7 +548,7 @@
     // Keep the graph's native horizontal scroll contract while allowing a
     // mouse to pan its background. Foreground controls retain their own
     // pointer behavior, and touch remains the browser's native swipe path.
-    const panBlocked = ".node, .brow, .term, .tchip, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, .colhd, .sublbl, [role=\"listbox\"], [role=\"option\"]";
+    const panBlocked = ".node, .brow, .term, .tcube, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, .colhd, .sublbl, [role=\"listbox\"], [role=\"option\"]";
     let pan = null, suppressPanClickUntil = 0, suppressPanClickTarget = null;
     function clearPan(e) {
       if (!pan || (e && e.pointerId !== pan.pointerId)) return;
@@ -532,6 +586,7 @@
       if (pan.active) {
         e.preventDefault();
         pan.gscroll.scrollLeft = pan.startScrollLeft - dx;
+        pan.gscroll.scrollTop = pan.startScrollTop - dy;
       }
     }
     function panDown(e) {
@@ -540,14 +595,14 @@
         suppressPanClickUntil = 0;
         suppressPanClickTarget = null;
       }
-      if (e.button !== 0 || e.pointerType !== "mouse") return;
+      if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen")) return;
       const gscroll = e.target.closest && e.target.closest(".gscroll");
-      if (!gscroll || !body.contains(gscroll) || gscroll.scrollWidth <= gscroll.clientWidth || e.target.closest(panBlocked)) return;
+      if (!gscroll || !body.contains(gscroll) || (gscroll.scrollWidth <= gscroll.clientWidth && gscroll.scrollHeight <= gscroll.clientHeight) || e.target.closest(panBlocked)) return;
       if (e.target === gscroll) {
         const rect = gscroll.getBoundingClientRect();
         if (e.clientX < rect.left || e.clientX >= rect.left + gscroll.clientWidth || e.clientY < rect.top || e.clientY >= rect.top + gscroll.clientHeight) return;
       }
-      pan = { gscroll: gscroll, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startScrollLeft: gscroll.scrollLeft, active: false, moved: false };
+      pan = { gscroll: gscroll, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startScrollLeft: gscroll.scrollLeft, startScrollTop: gscroll.scrollTop, active: false, moved: false };
     }
     function panClick(e) {
       if (!suppressPanClickUntil) return;
@@ -696,32 +751,11 @@
       }
     }
     function renderLegend() {
+      // Owner directive: the destination filter/legend row is removed.
+      // Hover preview still works via focusTarget on graph cards/terminals;
+      // clicking a terminal no longer pins a destination filter.
       legendBar.replaceChildren();
-      legendBar.hidden = unsupported || !S.view;
-      if (legendBar.hidden) return;
-      legendBar.append(el("span", "blbl", tr("js.settings.tier_routing.legend.dest")));
-      const legend = el("div", "dlegend");
-      M.destFamilies(S.view).forEach(function (f) {
-        const label = G.destLabel(f.key, f.harness);
-        const item = btn("dlg d-" + f.key + (f.dynamic ? " dash" : ""), "");
-        item.dataset.dest = f.key;
-        item.setAttribute("aria-pressed", String(S.pinDest === f.key));
-        item.title = label + " — " + tr("js.settings.tier_routing.legend.pin_hint");
-        item.append(el("i"), el("span", "", label), el("span", "n", String(f.count)));
-        legend.append(item);
-      });
-      const key = el("span", "kindkey");
-      [["g", "js.settings.tier_routing.kind.group", 1], ["u", "js.settings.tier_routing.kind.user", 2], ["r", "js.settings.tier_routing.kind.role", 1], ["e", "js.settings.tier_routing.legend.exception", 2]].forEach(function (entry) {
-        const item = el("span", "kk " + entry[0]);
-        for (let i = 0; i < entry[2]; i++) {
-          const glyph = el("i");
-          glyph.setAttribute("aria-hidden", "true");
-          item.append(glyph);
-        }
-        item.append(el("span", "", tr(entry[1])));
-        key.append(item);
-      });
-      legendBar.append(legend, key);
+      legendBar.hidden = true;
     }
     function note(text, cls, role) {
       const n = el("p", "note " + cls, text);
@@ -733,6 +767,8 @@
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
+      const scrollTop = oldScroll ? oldScroll.scrollTop : 0;
+      if (dragController) { S.late = false; dragController.cancel(); }
       floating.close(true);
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
@@ -763,6 +799,7 @@
       if (!editable) wrap.querySelectorAll(".bare select, .bare .x").forEach(function (c) { c.disabled = true; });
       body.append(wrap);
       scroller.scrollLeft = scrollLeft;
+      scroller.scrollTop = scrollTop;
       if (S.selected) floating.open();
       requestAnimationFrame(function () { if (disposed) return; G.drawWires({ root: card, S: S }); applyFocus(); flash(); floating.position(); });
       if (typeof ResizeObserver === "function") {
@@ -861,20 +898,15 @@
     // ---- input
     function focusTarget(target) {
       if (!target || !target.closest) return null;
-      const dlg = target.closest(".dlg[data-dest]"), whit = target.closest(".whit[data-key]");
+      const whit = target.closest(".whit[data-key]");
+      const pin = target.closest("[data-tier-pin]");
       const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
       const term = target.closest(".term[data-id]");
-      return dlg ? { type: "dest", dest: dlg.dataset.dest }
-        : whit ? { type: "edge", key: whit.dataset.key }
+      return whit ? { type: "edge", key: whit.dataset.key }
+        : pin ? { type: "pin", owner: pin.dataset.pinOwner, tier: pin.dataset.pinTier, io: pin.dataset.pinIo }
         : n ? { type: "node", name: n.dataset.node }
         : r ? { type: "bare", size: r.dataset.bare }
         : term ? { type: "terminal", id: term.dataset.id } : null;
-    }
-    function togglePinDest(dest) {
-      if (!dest) return;
-      S.pinEdge = null;
-      S.pinDest = S.pinDest === dest ? null : dest;
-      applyFocus();
     }
     function togglePinEdge(key) {
       if (!key) return;
@@ -882,14 +914,6 @@
       S.pinEdge = S.pinEdge === key ? null : key;
       applyFocus();
     }
-    legendBar.addEventListener("mouseover", function (e) { if (!S.drag) setHover(focusTarget(e.target)); });
-    legendBar.addEventListener("mouseleave", function () { setHover(null); });
-    legendBar.addEventListener("focusin", function (e) { if (!S.drag) setHover(focusTarget(e.target)); });
-    legendBar.addEventListener("focusout", function (e) { if (!S.drag) setHover(focusTarget(e.relatedTarget)); });
-    legendBar.addEventListener("click", function (e) {
-      const dlg = e.target.closest && e.target.closest(".dlg[data-dest]");
-      if (dlg && !S.drag) togglePinDest(dlg.dataset.dest);
-    });
     body.addEventListener("mouseover", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
       showTip(e);
@@ -914,7 +938,10 @@
       const b = e.target.closest("[data-bundle]");
       if (b && !S.drag) { host.openBundleModal(b.dataset.bundle, { legacy: b.dataset.legacyProject === "1" }); return; }
       const term = e.target.closest(".term[data-id]");
-      if (term && !term.dataset.bundle && !S.drag) togglePinDest(M.destOfTerminal(term.dataset.id));
+      if (term && !term.dataset.bundle && !S.drag) {
+        const hid = term.dataset.id && term.dataset.id.indexOf("h:") === 0 ? term.dataset.id.slice(2) : "";
+        if (hid && M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(hid) >= 0) host.openHarnessModal(hid);
+      }
     });
     body.addEventListener("keydown", function (e) {
       if (S.drag || (e.key !== "Enter" && e.key !== " ")) return;
@@ -922,7 +949,10 @@
       const b = e.target.closest && e.target.closest("[data-bundle]");
       const term = e.target.closest && e.target.closest(".term[data-id]");
       if (b && e.target === b) { e.preventDefault(); b.click(); }
-      else if (term && !term.dataset.bundle && e.target === term) { e.preventDefault(); togglePinDest(M.destOfTerminal(term.dataset.id)); }
+      else if (term && !term.dataset.bundle && e.target === term) {
+        const hid = term.dataset.id && term.dataset.id.indexOf("h:") === 0 ? term.dataset.id.slice(2) : "";
+        if (hid && M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(hid) >= 0) { e.preventDefault(); host.openHarnessModal(hid); }
+      }
       else if (n) { e.preventDefault(); toggleNode(n.dataset.node); }
     });
     function onKey(e) {
@@ -976,6 +1006,7 @@
       window.removeEventListener("pointercancel", cancelPan);
       body.removeEventListener("click", panClick, true);
       body.removeEventListener("lostpointercapture", lostPanCapture);
+      if (dragController) dragController.cancel();
       floating.close(true);
       bundleModal.dispose();
       if (observer) observer.disconnect();
@@ -1007,7 +1038,7 @@
       }, { root: card.closest(".scontent") || null, threshold: 0 });
       dockSentinel.observe(sentinelEl);
     }
-    window.WsTierDrag.attach(host);
+    dragController = window.WsTierDrag.attach(host);
     renderAll();
     init();
     return card;
