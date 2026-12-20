@@ -262,10 +262,10 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			if entry, found := s.lookupSession(callerKey); found {
 				_, sidecarLive = s.boardSidecarFor(callerKey, entry)
 			}
-		}
-		body, err = selectWhiteboardLeadBlocks(body, sidecarLive)
-		if err != nil {
-			return "", err
+			body, err = selectWhiteboardLeadBlocks(body, sidecarLive)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 	// The remaining manual knob variants run after rendering;

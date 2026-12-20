@@ -156,7 +156,7 @@ func compactReply(body string) bool {
 // Overlong bodies skip parsing; shielding matches compactReply.
 func replyStructureWarnings(source string) []string {
 	if utf8.RuneCountInString(strings.TrimSpace(source)) > replySoftMaxRunes {
-		return []string{fmt.Sprintf("wb:reply over %d runes; use a <wb:panel> with a brief <wb:reply> citing <ws:wref p=\"...\"/>", replySoftMaxRunes)}
+		return []string{fmt.Sprintf("over %d runes", replySoftMaxRunes)}
 	}
 	doc := docParser.Parse(text.NewReader([]byte(PrepareReferenceText(source, nil).Source)))
 	if doc.ChildCount() == 0 {
@@ -168,7 +168,7 @@ func replyStructureWarnings(source string) []string {
 			return nil
 		}
 	}
-	return []string{`wb:reply structured or multi-block; use a <wb:panel> with a brief <wb:reply> citing <ws:wref p="..."/>`}
+	return []string{"structured or multi-block"}
 }
 
 // Entry IDs are board-wide monotonic, and a rename (stem adoption) keeps
@@ -196,7 +196,7 @@ func changedReplyWarnings(before, after *State) []string {
 			if len(ws) == 0 {
 				continue
 			}
-			warnings = append(warnings, fmt.Sprintf("topic %s entry %s: wb:reply: accepted as stored (immutable; do not resend to clear this advisory); %s", t.Name, e.ID, ws[0]))
+			warnings = append(warnings, fmt.Sprintf(`topic %s entry %s: wb:reply: accepted as stored (%s, do not resend). For future content use a <wb:panel> with a brief <wb:reply> citing <ws:wref p="..."/>`, t.Name, e.ID, ws[0]))
 			if len(warnings) == 16 {
 				return warnings
 			}
