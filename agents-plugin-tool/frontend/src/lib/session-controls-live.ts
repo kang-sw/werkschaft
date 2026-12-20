@@ -622,11 +622,16 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
     scheduler?.readPhase(() => {
       if (!pop || hooks.hidden()) return;
       const anchor = trigger.getBoundingClientRect();
-      const right = Math.max(8, Math.min(window.innerWidth - 608, window.innerWidth - anchor.right));
+      const gridLeft = doc.getElementById("grid")?.getBoundingClientRect().left ?? 0;
+      const stageLeft = gridLeft > 8 ? gridLeft : 8;
+      const availW = Math.max(0, window.innerWidth - stageLeft - 8);
+      const maxW = Math.min(600, availW);
+      const right = Math.max(8, Math.min(window.innerWidth - stageLeft - maxW, window.innerWidth - anchor.right));
       const bottom = Math.max(8, Math.min(window.innerHeight - 120, window.innerHeight - anchor.top + 8));
       scheduler.writePhase(() => {
         if (!pop) return;
         pop.style.right = right + "px";
+        pop.style.maxWidth = maxW + "px";
         pop.style.bottom = bottom + "px";
         pop.style.maxHeight = "calc(100dvh - " + (bottom + 8) + "px)";
       }, job);
