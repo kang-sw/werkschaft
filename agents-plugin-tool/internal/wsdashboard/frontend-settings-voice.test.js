@@ -862,9 +862,10 @@ test("Language hint row saves presets, smart default, explicit Auto, and custom 
 });
 
 test("voice-model module loads before the voice section in the settings bundle and CSS stays token-only", () => {
-  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const a = pages.indexOf('get("dashboard-settings-voice-model.js")');
-  const b = pages.indexOf('get("dashboard-settings-voice.js")');
+  const bundles = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  const settingsBundle = bundles.slice(bundles.indexOf("dashboardSettingsScriptFiles"));
+  const a = settingsBundle.indexOf('"dashboard-settings-voice-model.js"');
+  const b = settingsBundle.indexOf('"dashboard-settings-voice.js"');
   assert.ok(a > 0 && b > a, "model module precedes the voice section script");
   const css = readAsset("dashboard-settings-voice.css");
   assert.match(css, /\.vmodel-badge/);

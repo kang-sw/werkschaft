@@ -133,6 +133,14 @@ test("companion director labels use key-specific translations and retain transla
   const settingsContext = {document: {querySelector: () => null}};
   vm.runInNewContext(source, settingsContext);
   assert.equal(JSON.stringify(settingsContext.wsSettingsChoiceLabels), JSON.stringify({
+    "dashboard.companion_messenger_theme": {
+      default: "js.settings.key.dashboard.companion_messenger_theme.default",
+      butter: "js.settings.key.dashboard.companion_messenger_theme.butter",
+      skyline: "js.settings.key.dashboard.companion_messenger_theme.skyline",
+      channel: "js.settings.key.dashboard.companion_messenger_theme.channel",
+      mint: "js.settings.key.dashboard.companion_messenger_theme.mint",
+      forest: "js.settings.key.dashboard.companion_messenger_theme.forest"
+    },
     "dashboard.companion_level": {
       off: "js.settings.key.dashboard.companion_level.off",
       messenger: "js.settings.key.dashboard.companion_level.messenger",
