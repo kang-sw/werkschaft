@@ -445,6 +445,9 @@
     "261220-feat-openrouter-pi-oauth-usage-probe": {
       "registered_at": "2026-12-20T11:05:03Z"
     },
+    "261220-feat-openrouter-weekly-limit-7d-graph": {
+      "registered_at": "2026-12-20T11:24:41Z"
+    },
     "261220-feat-sidecar-prompt-digest-auto-respawn": {
       "registered_at": "2026-12-20T10:48:45Z",
       "lease": {
