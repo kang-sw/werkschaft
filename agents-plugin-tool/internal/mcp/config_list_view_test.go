@@ -114,6 +114,43 @@ func TestConfigListStructuredDiscoveryHidden(t *testing.T) {
 	}
 }
 
+func TestConfigListDeprecatedTinyAndClassifierHiddenButPreserved(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.sessionConfigOptions(f.leadKey)
+	r := wsconfig.NewResolver(opts, builtinConfigDefaults(), nil, nil)
+	const tinyValue = `{"harness":"claude","model":"haiku","effort":"low"}`
+	if err := r.Set(wsconfig.ItemAgentTiny, tinyValue, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Set(wsconfig.ItemAgentTierRoutingDynamicClassifier, "codex.small", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "text"} {
+		resp := keyedCall(t, f.s, 145, f.leadKey, "config.list", map[string]any{"format": format})
+		if toolIsError(t, resp) {
+			t.Fatal(toolText(t, resp))
+		}
+		out := toolText(t, resp)
+		// Positive sentinel before the absence assertions.
+		if !strings.Contains(out, "workflow.lang") {
+			t.Fatalf("config.list sentinel workflow.lang missing in %s output; listing did not render:\n%s", format, out)
+		}
+		for _, hidden := range []string{wsconfig.ItemAgentTiny, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+			if strings.Contains(out, hidden) {
+				t.Fatalf("hidden deprecated key %s leaked in %s output: %s", hidden, format, out)
+			}
+		}
+	}
+	// Hiding must not mutate the stored legacy values: direct resolver
+	// reads still carry them.
+	if v, err := r.Get(f.leadKey, wsconfig.ItemAgentTiny); err != nil || v.Value != tinyValue {
+		t.Fatalf("tiny after config.list = (%+v, %v), want preserved %s", v, err, tinyValue)
+	}
+	if v, err := r.Get(f.leadKey, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || v.Value != "codex.small" {
+		t.Fatalf("classifier after config.list = (%+v, %v), want preserved codex.small", v, err)
+	}
+}
+
 func TestConfigListHiddenDiscoveryPreservesRAMSnapshotUnderConcurrency(t *testing.T) {
 	f := roleRenderFixture(t)
 	opts := f.s.sessionConfigOptions(f.leadKey)

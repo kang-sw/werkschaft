@@ -73,11 +73,16 @@ func TestLegacyPreRouterConfigRemainsT0CompatibleAndDocumentedNoOp(t *testing.T)
 		wsconfig.ItemAgentUserMessagePreRouter,
 		"no runtime effect",
 		"Unified Session Controls",
-		wsconfig.ItemAgentTiny,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config.list missing %q:\n%s", want, text)
 		}
+	}
+	// The pre-router assertions above are the positive sentinels that the
+	// listing rendered. agent.tiny is deprecated (6187): it stays directly
+	// writable/readable but must not appear in config.list discovery.
+	if strings.Contains(text, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed deprecated %s:\n%s", wsconfig.ItemAgentTiny, text)
 	}
 }
 
@@ -138,6 +143,21 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedIgnored(t *testing.T) 
 	}
 	if v, err := resolver.Get(f.key, wsconfig.ItemAgentTiny); err != nil || v.Value != `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}` {
 		t.Fatalf("normalized tiny = (%+v, %v)", v, err)
+	}
+
+	// Deprecated (6187): the stored legacy tiny value stays directly
+	// readable above, but config.list discovery (view and tuning knobs)
+	// must not expose the key. A visible sentinel proves the listing
+	// rendered before the absence assertion.
+	listOut := callToolWithKey(t, f.server, 5, f.key, "config.list", map[string]any{"format": "json"})
+	if !strings.Contains(listOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", listOut)
+	}
+	if strings.Contains(listOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed deprecated tiny key:\n%s", listOut)
+	}
+	if v, err := resolver.Get(f.key, wsconfig.ItemAgentTiny); err != nil || v.Value != `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}` {
+		t.Fatalf("tiny after hidden config.list = (%+v, %v), want preserved legacy value", v, err)
 	}
 
 	// No generic tier: tiny is a decision slot only.

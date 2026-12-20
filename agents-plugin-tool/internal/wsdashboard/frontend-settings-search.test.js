@@ -635,9 +635,17 @@ assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "workflow.prof
 assert.ok(h.content.querySelector(".search-empty"), "empty state renders when 0 matches");
 h.typeSearch("git.merge_size_soft_lines");
 assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "deprecated merge_size_soft_lines is excluded");
-// Unimplemented keys never appear in search
+// Unimplemented keys never appear in search; the deprecated dynamic
+// classifier (6187) is excluded with them.
 h.typeSearch("agent.tier_routing_dynamic");
-assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "unimplemented agent.tier_routing_dynamic* keys are excluded");
+assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "unimplemented agent.tier_routing_dynamic and deprecated agent.tier_routing_dynamic_classifier are excluded");
+// Positive sentinel first: a visible key must hit before asserting the
+// deprecated agent.tiny absence below.
+h.typeSearch("agent.child_waiting_days");
+assert.equal(h.content.querySelectorAll("[data-search-hit-key='agent.child_waiting_days']").length, 1, "visible agent.child_waiting_days is searchable (sentinel)");
+h.typeSearch("agent.tiny");
+assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "deprecated agent.tiny is excluded from search");
+assert.equal(h.content.querySelectorAll("[data-search-hit-key='agent.tiny']").length, 0, "no agent.tiny search hit");
 // Voice panel absent -> voice section & dashboard.voice_* omitted
 h.typeSearch("voice");
 assert.equal(

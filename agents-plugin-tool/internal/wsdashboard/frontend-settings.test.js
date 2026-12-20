@@ -209,7 +209,8 @@ test("settings panel includes all active companion keys and skips deprecated row
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
     "workflow.profile",
-    "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
+    "agent.tier_routing_dynamic_classifier", "agent.tier_aliases", "agent.user_message_pre_router",
+    "agent.tiny", "compaction.summary_mode", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
     "dashboard.companion_enabled", "dashboard.companion_mode",
     "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
     "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"
@@ -1775,11 +1776,13 @@ test("tier routing is its own settings page with the graph editor above the expo
   const rows = catalog.filter(spec => spec.section === "tier_routing").map(spec => [spec.key, spec.control, spec.surface || ""]);
   assert.deepEqual(rows, [
     ["agent.tier_routing", "tier_routing", ""],
+    ["agent.tier_routing_badges", "text", "tier_routing"],
+    ["agent.tier_routing_tier_badges", "text", "tier_routing"],
     ["agent.tier_routing_expose", "toggle", ""],
     ["agent.tier_routing_guidance", "textarea", ""],
     ["agent.reject_bare_spawn_tier", "toggle", ""],
     ["agent.tier_routing_dynamic", "toggle", "unimplemented"],
-    ["agent.tier_routing_dynamic_classifier", "text", "unimplemented"],
+    ["agent.tier_routing_dynamic_classifier", "text", "deprecated"],
     ["agent.tier_aliases", "text", "deprecated"]
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);

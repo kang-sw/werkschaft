@@ -279,10 +279,15 @@ func TestDynamicTierRouterConfigRegistrationAndTune(t *testing.T) {
 	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
 
 	// Default: agent.tier_routing_dynamic is false, classifier is unset, and
-	// both unimplemented keys are omitted from config.list discovery.
+	// the hidden dynamic keys plus the deprecated tiny/classifier keys are
+	// omitted from config.list discovery. A visible sentinel proves the
+	// listing rendered before the absence assertions.
 	listOut := callToolWithKey(t, f.server, 2, f.key, "config.list", map[string]any{"format": "json"})
-	if strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) {
-		t.Fatalf("config.list exposed unimplemented dynamic tier routing keys:\n%s", listOut)
+	if !strings.Contains(listOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", listOut)
+	}
+	if strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) || strings.Contains(listOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed hidden/deprecated dynamic tier routing keys:\n%s", listOut)
 	}
 	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
 	if v, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamic); err != nil || v.Value != "false" {
@@ -306,6 +311,19 @@ func TestDynamicTierRouterConfigRegistrationAndTune(t *testing.T) {
 		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "claude small",
 	}); !strings.Contains(out, "whitespace") {
 		t.Fatalf("expected whitespace rejection, got %q", out)
+	}
+
+	// The tuned classifier value stays directly readable but hidden from
+	// config.list discovery (6187).
+	if v, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || v.Value != "codex.small" {
+		t.Fatalf("legacy classifier direct read = (%+v, %v), want codex.small", v, err)
+	}
+	storedListOut := callToolWithKey(t, f.server, 7, f.key, "config.list", map[string]any{"format": "json"})
+	if !strings.Contains(storedListOut, "workflow.lang") {
+		t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", storedListOut)
+	}
+	if strings.Contains(storedListOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) || strings.Contains(storedListOut, wsconfig.ItemAgentTiny) {
+		t.Fatalf("config.list exposed stored deprecated classifier/tiny keys:\n%s", storedListOut)
 	}
 
 	// Reset restores defaults.

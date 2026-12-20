@@ -315,37 +315,21 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:        currentWorkflowPreference(resolver, sessionKey, dynamicEntry.Key),
 	})
 
-	classifierEntry := registryEntryByKey(wsconfig.ItemAgentTierRoutingDynamicClassifier)
-	appendKnob(classifierEntry, tuningKnob{
-		ID:          classifierEntry.Key,
-		Kind:        "workflow_preference",
-		Description: "Classifier tier token used when agent.tier_routing_dynamic is true (for example small, claude.small, or werk.small). An explicit token uses static tier resolution. Unset uses the shared decision model. Defaults to global scope.",
-		Writer:      tuningWriter{Tool: classifierEntry.WriterTool, FixedArguments: map[string]string{"key": classifierEntry.Key}},
-		Reset: &tuningWriter{
-			Tool:           classifierEntry.ResetTool,
-			FixedArguments: map[string]string{"key": classifierEntry.Key, "reset": "true"},
-		},
-		SelectorFields: classifierEntry.SelectorFields,
-		ValueFields:    classifierEntry.ValueFields,
-		Current:        currentWorkflowPreference(resolver, sessionKey, classifierEntry.Key),
-	})
-
 	appendCompactionTuningKnobs(resolver, sessionKey, harness, appendKnob, registries...)
 
-	for _, key := range []string{wsconfig.ItemAgentTiny, wsconfig.ItemAgentUserMessagePreRouter} {
-		entry := registryEntryByKey(key)
-		description := tinyHelp
-		if entry.Declared != nil {
-			description = entry.Declared.Description
-		}
-		appendKnob(entry, tuningKnob{
-			ID: entry.Key, Kind: "workflow_preference", Description: description,
-			Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
-			Reset:       &tuningWriter{Tool: entry.ResetTool, FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
-			ValueFields: entry.ValueFields,
-			Current:     currentWorkflowPreference(resolver, sessionKey, entry.Key),
-		})
-	}
+	// agent.tiny and agent.tier_routing_dynamic_classifier are deprecated:
+	// their registry rows stay for direct legacy config.tune/config.get, but
+	// they carry no active tuning knob (HideFromDiscovery excludes them from
+	// config.list and lead-tune). Only the pre-router compatibility key keeps
+	// its knob here.
+	preRouterEntry := registryEntryByKey(wsconfig.ItemAgentUserMessagePreRouter)
+	appendKnob(preRouterEntry, tuningKnob{
+		ID: preRouterEntry.Key, Kind: "workflow_preference", Description: userMessagePreRouterKey.Description,
+		Writer:      tuningWriter{Tool: preRouterEntry.WriterTool, FixedArguments: map[string]string{"key": preRouterEntry.Key}},
+		Reset:       &tuningWriter{Tool: preRouterEntry.ResetTool, FixedArguments: map[string]string{"key": preRouterEntry.Key, "reset": "true"}},
+		ValueFields: preRouterEntry.ValueFields,
+		Current:     currentWorkflowPreference(resolver, sessionKey, preRouterEntry.Key),
+	})
 
 	childWaitingEntry := registryEntryByKey(wsconfig.ItemAgentChildWaitingDays)
 	appendKnob(childWaitingEntry, tuningKnob{

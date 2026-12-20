@@ -155,7 +155,7 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 		wsconfig.ItemAgentTierRoutingGuidance + "/textarea/",
 		wsconfig.ItemAgentRejectBareSpawnTier + "/toggle/",
 		wsconfig.ItemAgentTierRoutingDynamic + "/toggle/unimplemented",
-		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/unimplemented",
+		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/deprecated",
 		wsconfig.ItemAgentTierAliases + "/text/deprecated",
 	}
 	if !slices.Equal(got, want) {
@@ -213,6 +213,11 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 		"workflow.profile",
 		wsconfig.ItemAgentTierAliases,
 		wsconfig.ItemAgentUserMessagePreRouter,
+		// agent.tiny and the dynamic classifier are deprecated in favor of
+		// the decision role in agent.tier_routing; their registry and
+		// dashboard catalog rows stay for legacy direct access.
+		wsconfig.ItemAgentTierRoutingDynamicClassifier,
+		wsconfig.ItemAgentTiny,
 		"dashboard.companion_mode",
 		// The three-state companion_level replaced the binary toggle.
 		"dashboard.companion_enabled",
@@ -230,7 +235,6 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	unimplementedKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic,
-		wsconfig.ItemAgentTierRoutingDynamicClassifier,
 	}
 	var panelCompanion []string
 	for _, row := range ui {
@@ -277,8 +281,10 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	if row, ok := rows[wsconfig.ItemAgentUserMessagePreRouter]; !ok || row.Surface != "deprecated" {
 		t.Fatalf("%s catalog row = %+v, want deprecated surface", wsconfig.ItemAgentUserMessagePreRouter, row)
 	}
-	if row, ok := rows[wsconfig.ItemAgentTiny]; !ok || row.Surface != "" {
-		t.Fatalf("%s catalog row = %+v, want visible settings surface", wsconfig.ItemAgentTiny, row)
+	for _, key := range []string{wsconfig.ItemAgentTiny, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+		if row, ok := rows[key]; !ok || row.Surface != "deprecated" {
+			t.Fatalf("%s catalog row = %+v, want deprecated surface", key, row)
+		}
 	}
 }
 
@@ -343,5 +349,106 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	}
 	if got := configGetJSON(t, s, 941031, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamic}); got.Value != "false" {
 		t.Fatalf("config.get dynamic after reset = %+v, want false", got)
+	}
+}
+
+// TestDeprecatedTinyHiddenFromDiscoveryButWritable pins contract (6187):
+// agent.tiny and agent.tier_routing_dynamic_classifier stay registered for
+// legacy direct config.tune/config.get (with their validators), carry
+// deprecated descriptions and HideFromDiscovery, and are absent from
+// config.list discovery (view and tuning knobs) in both formats. The
+// classifier keeps its Unimplemented reservation flag; tiny does not gain it.
+func TestDeprecatedTinyHiddenFromDiscoveryButWritable(t *testing.T) {
+	t.Parallel()
+
+	deprecated := []string{wsconfig.ItemAgentTiny, wsconfig.ItemAgentTierRoutingDynamicClassifier}
+	for _, key := range deprecated {
+		entry := registryEntryByKey(key)
+		if entry.Key == "" {
+			t.Fatalf("%s left the registry", key)
+		}
+		if !entry.HideFromDiscovery || !entry.HiddenFromDiscovery() {
+			t.Fatalf("%s registry flags = (HideFromDiscovery=%t), want hidden from discovery", key, entry.HideFromDiscovery)
+		}
+		if len(entry.ValueFields) == 0 || !strings.HasPrefix(entry.ValueFields[0].Description, "Deprecated;") {
+			t.Fatalf("%s value description = %+v, want Deprecated-prefixed", key, entry.ValueFields)
+		}
+	}
+	if entry := registryEntryByKey(wsconfig.ItemAgentTierRoutingDynamicClassifier); !entry.Unimplemented {
+		t.Fatal("dynamic classifier must keep its Unimplemented reservation flag")
+	}
+	if entry := registryEntryByKey(wsconfig.ItemAgentTiny); entry.Unimplemented {
+		t.Fatal("agent.tiny is a deprecated-but-implemented legacy key, must not be Unimplemented")
+	}
+
+	s, _, lead := newParallelManifestServer(t)
+
+	assertHidden := func(id int) {
+		t.Helper()
+		for i, args := range []map[string]any{nil, {"format": "json"}} {
+			resp := keyedCall(t, s, id+i, lead, "config.list", args)
+			if toolIsError(t, resp) {
+				t.Fatal(toolText(t, resp))
+			}
+			out := toolText(t, resp)
+			// Positive sentinel: a visible key proves the listing rendered
+			// before asserting the deprecated keys are absent from it.
+			if !strings.Contains(out, "workflow.lang") {
+				t.Fatalf("config.list sentinel workflow.lang missing; listing did not render:\n%s", out)
+			}
+			for _, key := range deprecated {
+				if strings.Contains(out, key) {
+					t.Fatalf("config.list exposed deprecated key %s:\n%s", key, out)
+				}
+			}
+		}
+	}
+	assertHidden(942000)
+
+	// Legacy direct writes/reads still work, with unchanged validation.
+	const tinyValue = `{"harness":"codex","model":"gpt-5.6-luna","effort":"low"}`
+	if resp := keyedCall(t, s, 942010, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTiny, "value": tinyValue,
+	}); toolIsError(t, resp) {
+		t.Fatalf("config.tune tiny (legacy direct): %s", toolText(t, resp))
+	}
+	if got := configGetJSON(t, s, 942011, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTiny}); got.Value != tinyValue {
+		t.Fatalf("config.get tiny = %+v, want %s", got, tinyValue)
+	}
+	if resp := keyedCall(t, s, 942012, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "codex.small",
+	}); toolIsError(t, resp) {
+		t.Fatalf("config.tune classifier (legacy direct): %s", toolText(t, resp))
+	}
+	if got := configGetJSON(t, s, 942013, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamicClassifier}); got.Value != "codex.small" {
+		t.Fatalf("config.get classifier = %+v, want codex.small", got)
+	}
+	if resp := keyedCall(t, s, 942014, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTiny, "value": `{"harness":"claude"}`,
+	}); !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), wsconfig.ItemAgentTiny+" requires") {
+		t.Fatalf("malformed tiny tune = %q, want validation error naming %s", toolText(t, resp), wsconfig.ItemAgentTiny)
+	}
+	if resp := keyedCall(t, s, 942015, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "claude small",
+	}); !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "whitespace") {
+		t.Fatalf("whitespace classifier tune = %q, want whitespace rejection", toolText(t, resp))
+	}
+
+	// Stored values remain hidden from config.list discovery.
+	assertHidden(942020)
+
+	// Legacy resets still clear the stored values.
+	for i, key := range deprecated {
+		if resp := keyedCall(t, s, 942030+i, lead, "config.tune", map[string]any{
+			"key": key, "reset": true,
+		}); toolIsError(t, resp) {
+			t.Fatalf("reset %s: %s", key, toolText(t, resp))
+		}
+	}
+	if got := configGetJSON(t, s, 942040, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTiny}); got.Value == tinyValue {
+		t.Fatalf("config.get tiny after reset = %+v, want cleared", got)
+	}
+	if got := configGetJSON(t, s, 942041, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamicClassifier}); got.Value == "codex.small" {
+		t.Fatalf("config.get classifier after reset = %+v, want cleared", got)
 	}
 }
