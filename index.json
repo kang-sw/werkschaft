@@ -434,6 +434,9 @@
     },
     "261220-feat-tier-routing-single-source-backend": {
       "registered_at": "2026-12-20T08:08:46Z"
+    },
+    "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
+      "registered_at": "2026-12-20T10:03:12Z"
     }
   }
 }
