@@ -118,7 +118,18 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		return nil, err
 	}
 	crossing := firstHolderCutoverCrossing(opts.Version, floor, hasFloor)
-	if crossing {
+	if crossing && opts.CutoverStopHolders {
+		if err := hooks.stopPriorMinorHolders(context.Background(), opts.Dir); err != nil {
+			guided := holderCutoverOptInError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
+			guided := holderCutoverOptInError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+	} else if crossing {
 		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
 			guided := holderCutoverLockedRecheckError(err)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)

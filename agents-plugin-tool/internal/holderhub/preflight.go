@@ -13,6 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// ErrCutoverHoldersActive reports identified active Go holder child states
+// (pending, running, cleanup_pending, reserved, or exited without ack) found
+// by the cutover preflight. It deliberately does not wrap empty or unknown
+// lifecycle states: those are identified only as unresolved, never modal.
+var ErrCutoverHoldersActive = errors.New("prior-minor holders still active")
+
 const (
 	holderPreflightRPCTimeout    = 30 * time.Second
 	maxHolderPreflightChildren   = 1 << 17
@@ -282,13 +288,13 @@ func validateHolderChild(st core.Status) error {
 	switch st.State {
 	case "exited":
 		if !st.Acked {
-			return fmt.Errorf("holder child %s has an unacknowledged exit", st.ChildID)
+			return fmt.Errorf("%w: holder child %s has an unacknowledged exit", ErrCutoverHoldersActive, st.ChildID)
 		}
 		return nil
 	case "reserved":
-		return fmt.Errorf("holder child %s still holds a reservation", st.ChildID)
+		return fmt.Errorf("%w: holder child %s still holds a reservation", ErrCutoverHoldersActive, st.ChildID)
 	case "pending", "running", "cleanup_pending":
-		return fmt.Errorf("holder child %s is still %s", st.ChildID, st.State)
+		return fmt.Errorf("%w: holder child %s is still %s", ErrCutoverHoldersActive, st.ChildID, st.State)
 	case "":
 		return fmt.Errorf("holder child %s has no lifecycle state", st.ChildID)
 	default:

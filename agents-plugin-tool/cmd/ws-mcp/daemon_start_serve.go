@@ -368,9 +368,18 @@ func (s *daemonStartServe) prepare(args []string) (func(bool) error, error) {
 	select {
 	case <-preflight.Done():
 		admit <- false
+		// Preserve the recorded startup failure itself (including its %w
+		// sentinel chain, e.g. cutover classifications) instead of masking
+		// it with the admission context error.
+		if failure := s.failure(); failure != nil {
+			return nil, failure
+		}
 		return nil, preflight.Err()
 	case <-ready:
 	case code := <-s.done:
+		if failure := s.failure(); failure != nil {
+			return nil, failure
+		}
 		return nil, fmt.Errorf("dashboard: successor exited before preflight (%d)", code)
 	}
 	var once sync.Once

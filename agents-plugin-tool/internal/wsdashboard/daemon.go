@@ -109,6 +109,12 @@ type DaemonOptions struct {
 	// BelowFloor admits a candidate below dir's daemon-minor-floor and lowers
 	// the floor to this daemon's minor under the singleton lock.
 	BelowFloor bool
+	// CutoverStopHolders, on a first 0.56 holder cutover only, requests the
+	// lock-protected stop of prior-minor holders before the fail-closed
+	// re-preflight and minor-floor advancement. It is explicit CLI consent
+	// only (never environment-implied); without it the read-only preflight
+	// refusal is unchanged.
+	CutoverStopHolders bool
 	// BuildTime is reported by /health (ExecutableBuildTime); zero is
 	// unknown and is omitted.
 	BuildTime int64

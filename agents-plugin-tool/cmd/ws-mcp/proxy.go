@@ -534,6 +534,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	startWait := fs.Duration("start-wait", 0, "startup wait after predecessor handoff; drain has a separate budget; 0 means the default")
 	replace := fs.Bool("replace", false, "explicitly replace an equal-core daemon once, even with identical content; never downgrade a newer core")
 	belowFloor := fs.Bool("below-floor", false, "admit starting a daemon below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
 	desktop := fs.Bool("desktop-start", false, "prestart before drain, with an observed predecessor identity or null read from stdin")
 	_ = fs.Parse(args)
@@ -612,6 +613,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		ContentHash:         wsdashboard.StartupExecutableHash(exe),
 		Replace:             *replace,
 		BelowFloor:          *belowFloor,
+		CutoverStopHolders:  *cutoverStopHolders,
 		SpawnBeforeShutdown: true,
 		JoinStarterLock:     strict && !inherited,
 		PrepareSuccessor:    prepare,
@@ -645,7 +647,16 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
 	if err != nil {
+		// A real refused start must never report a stale predecessor identity
+		// read from the endpoint file: zero port/PID and the candidate version.
+		result["outcome"] = wsdashboard.OutcomeUnavailable
+		result["port"] = 0
+		result["pid"] = 0
+		result["version"] = version
 		result["error"] = err.Error()
+		if reason := wsdashboard.CutoverReason(err); reason != "" {
+			result["reason"] = reason
+		}
 	}
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
@@ -655,10 +666,10 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 			os.Exit(<-serving.done)
 		}
 	} else {
-		if err != nil {
-			fatal("daemon-start", err)
-		}
 		printJSONOrFatal("daemon-start", result, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
+		}
 	}
 	if err != nil || outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
