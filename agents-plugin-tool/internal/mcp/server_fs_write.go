@@ -155,6 +155,22 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
+	// Refresh the Studio pack snapshot synchronously so same-turn (including
+	// same ws/do script) inspect and preview calls observe the write right
+	// away. Non-Rig-Studio writes skip this entirely. The deferred release()
+	// still runs after the notify at return: NotifyCompanionStudioFiles is an
+	// in-process daemon rescan that never takes file-write authority, so
+	// holding it across the notify cannot deadlock. A nil studio or an
+	// off-Studio-connection caller makes studioReplyID fail, which (mirroring
+	// studio_file.go) skips the notify silently; a sync error only appends a
+	// note and never fails the already-completed write.
+	if rigStudio && s.studio != nil {
+		if replyID, replyErr := s.studioReplyID(); replyErr == nil {
+			if syncErr := s.studio.NotifyCompanionStudioFiles(replyID); syncErr != nil {
+				text += fmt.Sprintf("\nstudio refresh note: %v", syncErr)
+			}
+		}
+	}
 	return toolTextResponse(id, text, nil)
 }
 

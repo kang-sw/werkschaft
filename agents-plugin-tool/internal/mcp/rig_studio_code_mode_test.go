@@ -2,14 +2,19 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -267,5 +272,163 @@ func TestRigStudioCaptureSchemaParity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// installDiskAwareStudioHost wires host so Inspect serves only the cached
+// in-memory pack_rev (never disk); only NotifyCompanionStudioFiles rescans
+// the pack on disk and refreshes that cached rev (a content hash). Preview
+// records the cached rev it observed.
+func installDiskAwareStudioHost(host *fakeStudioHost, pack string) (cachedRev func() string, notifyCount func() int, previewRev func() string) {
+	var mu sync.Mutex
+	rev := "rev-0"
+	notifies := 0
+	seenByPreview := ""
+	host.inspectFn = func(string) (wsdashboard.CompanionStudioInspect, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return wsdashboard.CompanionStudioInspect{PackID: "pack-1", PackRev: rev}, nil
+	}
+	host.notifyFn = func(string) error {
+		hash := sha256.New()
+		_ = filepath.WalkDir(pack, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return nil
+			}
+			if data, readErr := os.ReadFile(path); readErr == nil {
+				_, _ = hash.Write([]byte(path))
+				_, _ = hash.Write(data)
+			}
+			return nil
+		})
+		mu.Lock()
+		rev = fmt.Sprintf("rev-%x", hash.Sum(nil)[:8])
+		notifies++
+		mu.Unlock()
+		return nil
+	}
+	host.previewFn = func(_ context.Context, _ string, _ wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error) {
+		mu.Lock()
+		seenByPreview = rev
+		mu.Unlock()
+		return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
+	}
+	return func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return rev
+		}, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return notifies
+		}, func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return seenByPreview
+		}
+}
+
+func studioNotifiedCount(host *fakeStudioHost) int {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	return len(host.notified)
+}
+
+func TestRigStudioDoFSWriteNotifySameScript(t *testing.T) {
+	s, key, host := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+	cachedRev, notifyCount, previewRev := installDiskAwareStudioHost(host, s.root)
+	before := cachedRev()
+	resp := runDo(t, s, key, `ws.fs.write({path:"clips-v2/new.clip2.json",content:"{\"key\":\"new\"}"}); const insp = ws.studio.inspect({format:"json"}); ws.studio.preview({action:"seek",time_sec:0.5}); return insp;`)
+	value := doValue(t, resp).(map[string]any)
+	if got := value["pack_rev"]; got == nil || got == before || got != cachedRev() {
+		t.Fatalf("same-script inspect pack_rev=%v, before=%q cached=%q", got, before, cachedRev())
+	}
+	if notifyCount() != 1 || studioNotifiedCount(host) != 1 {
+		t.Fatalf("notify count=%d notified=%d, want 1", notifyCount(), studioNotifiedCount(host))
+	}
+	if previewRev() != value["pack_rev"] {
+		t.Fatalf("preview observed rev=%q, inspect=%v", previewRev(), value["pack_rev"])
+	}
+}
+
+func TestRigStudioDoFSEditNotifySameScript(t *testing.T) {
+	s, key, host := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+	cachedRev, notifyCount, _ := installDiskAwareStudioHost(host, s.root)
+	seed := filepath.Join(s.root, "clips-v2/seed.clip2.json")
+	if err := os.WriteFile(seed, []byte("old-content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := cachedRev()
+	resp := runDo(t, s, key, `ws.fs.edit({path:"clips-v2/seed.clip2.json",edits:[{oldText:"old-content",newText:"new-content"}]}); const insp = ws.studio.inspect({format:"json"}); return insp;`)
+	value := doValue(t, resp).(map[string]any)
+	if got := value["pack_rev"]; got == nil || got == before || got != cachedRev() {
+		t.Fatalf("same-script inspect pack_rev=%v, before=%q cached=%q", got, before, cachedRev())
+	}
+	if notifyCount() != 1 || studioNotifiedCount(host) != 1 {
+		t.Fatalf("notify count=%d notified=%d, want 1", notifyCount(), studioNotifiedCount(host))
+	}
+	if data, err := os.ReadFile(seed); err != nil || string(data) != "new-content" {
+		t.Fatalf("edited file = %q, %v", data, err)
+	}
+}
+
+func TestRigStudioDirectFSWriteNotifyAndErrorNote(t *testing.T) {
+	s, _, host := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+	text, failed := rigStudioCallTool(t, s, "fs.write", map[string]any{"path": "clips-v2/direct.clip2.json", "content": "one"})
+	if failed || strings.Contains(text, "studio refresh note") {
+		t.Fatalf("direct write = %q failed=%v", text, failed)
+	}
+	if n := studioNotifiedCount(host); n != 1 {
+		t.Fatalf("direct write notify count=%d, want 1", n)
+	}
+	host.mu.Lock()
+	host.notifyErr = errors.New("rescan boom")
+	host.mu.Unlock()
+	text, failed = rigStudioCallTool(t, s, "fs.edit", map[string]any{"path": "clips-v2/direct.clip2.json", "edits": []any{map[string]any{"oldText": "one", "newText": "two"}}})
+	if failed {
+		t.Fatalf("direct edit failed despite completed write: %s", text)
+	}
+	if !strings.Contains(text, "studio refresh note: rescan boom") {
+		t.Fatalf("direct edit text=%q, want studio refresh note", text)
+	}
+	if n := studioNotifiedCount(host); n != 2 {
+		t.Fatalf("direct edit notify count=%d, want 2", n)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.root, "clips-v2/direct.clip2.json")); err != nil || string(data) != "two" {
+		t.Fatalf("edited file = %q, %v", data, err)
+	}
+}
+
+func TestFSWriteNotifySkippedNonRigStudio(t *testing.T) {
+	s, key, _ := doFileServer(t)
+	host := &fakeStudioHost{}
+	s.studio = host
+	resp := runDo(t, s, key, `return ws.fs.write({path:"plain.txt",content:"hi"});`)
+	if responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	if strings.Contains(doResponseText(resp), "studio refresh note") {
+		t.Fatalf("non-Rig-Studio write got spurious note: %s", doResponseText(resp))
+	}
+	if n := studioNotifiedCount(host); n != 0 {
+		t.Fatalf("non-Rig-Studio write notify count=%d, want 0", n)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.root, "plain.txt")); err != nil || string(data) != "hi" {
+		t.Fatalf("plain.txt = %q, %v", data, err)
+	}
+}
+
+func TestRigStudioFSWriteNilStudioSkipsNotify(t *testing.T) {
+	s, _, host := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+	s.studio = nil
+	text, failed := rigStudioCallTool(t, s, "fs.write", map[string]any{"path": "clips-v2/nil-host.clip2.json", "content": "x"})
+	if failed || strings.Contains(text, "studio refresh note") {
+		t.Fatalf("nil-studio write = %q failed=%v", text, failed)
+	}
+	if n := studioNotifiedCount(host); n != 0 {
+		t.Fatalf("nil-studio write notify count=%d, want 0", n)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.root, "clips-v2/nil-host.clip2.json")); err != nil || string(data) != "x" {
+		t.Fatalf("nil-host file = %q, %v", data, err)
 	}
 }
