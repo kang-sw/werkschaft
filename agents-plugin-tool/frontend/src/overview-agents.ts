@@ -136,7 +136,7 @@ export function computeAgentElapsedMs(item: OverviewAgentItem, nowMs: number): n
   }
   const activeMs = Math.max(0, item.activeMs || 0);
   if (item.activityStartedAtMs && item.activityStartedAtMs > 0) {
-    return Math.max(0, activeMs + Math.max(0, nowMs - item.activityStartedAtMs));
+    return activeMs + Math.max(0, nowMs - item.activityStartedAtMs);
   }
   // Hosted holding/idle rows without an open union segment stay frozen, even at zero.
   if (item.status === "holding" || item.status === "idle" ||
@@ -144,10 +144,7 @@ export function computeAgentElapsedMs(item: OverviewAgentItem, nowMs: number): n
     return activeMs;
   }
   // Native and legacy rows keep their own-turn or start fallback.
-  if (item.turnStartedAtMs && item.turnStartedAtMs > 0) {
-    return Math.max(0, activeMs + Math.max(0, nowMs - item.turnStartedAtMs));
-  }
-  const start = item.startedAtMs;
+  const start = item.turnStartedAtMs || item.startedAtMs;
   return Math.max(0, start ? nowMs - start : activeMs);
 }
 export function formatBytes(bytes?: number): string {
