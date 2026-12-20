@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { assetsDir, enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
+const { waitUntil: sharedWaitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 // Inspector controls by the name focus restore uses: "<selector>:<part>".
 const control = (card, key) => card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
@@ -4360,13 +4361,9 @@ test('Harness Mode omits Werk provider on model-only edits and preserves explici
   assert.equal(Object.hasOwn(f.harnessRequests[1].slots.small, 'provider'), true, 'intentional empty provider selection is explicit');
 });
 
-const waitUntil = async (predicate, what) => {
-  for (let i = 0; i < 200; i++) {
-    if (predicate()) return;
-    await tick();
-  }
-  assert.fail('condition never became true: ' + what);
-};
+// Shared testwait budget (no file-local tick loop or per-call timeout): adapt
+// this file's predicate-first call sites to waitUntil(condition, predicate).
+const waitUntil = (predicate, what) => sharedWaitUntil(what, predicate);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
@@ -4439,6 +4436,75 @@ test('decision supports wildcard drag and inspector edits while saving preserves
   assert.deepEqual(plain(f.state.scopes.global.saved.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
   await waitUntil(() => decisionCard().title.includes('claude-model'), 'decision shows saved single route');
   assert.ok(decisionCard().querySelector('[data-pin-out="single"]'));
+});
+
+test('decision readout follows the authoritative single_route after a Claude harness edit and reset', async () => {
+  // The harness POST flips the model the next authoritative graph GET returns
+  // as decision.single_route.model (adjustView runs inside that GET handler);
+  // the production card title/inspector must render it, not a local preview.
+  let decisionModel = 'haiku';
+  const snapshot = {entries: [
+    tierSnapshotEntry('claude', 'small', undefined, {backend: 'claude', model: 'haiku'}, {backend: 'claude', model: 'haiku'}),
+    tierSnapshotEntry('claude', 'medium', undefined, {backend: 'claude', model: 'claude-sonnet-4-6'}, {backend: 'claude', model: 'claude-sonnet-4-6'}),
+    tierSnapshotEntry('claude', 'large', undefined, {backend: 'claude', model: 'claude-opus-4-6'}, {backend: 'claude', model: 'claude-opus-4-6'}),
+    tierSnapshotEntry('claude', 'xlarge', undefined, {backend: 'claude', model: 'claude-opus-4-6'}, {backend: 'claude', model: 'claude-opus-4-6'})
+  ]};
+  const f = await mountEditor({
+    storedGlobal: {nodes: {decision: {'*': 'claude.*'}}},
+    snapshot,
+    adjustView: (view, {preview}) => {
+      if (preview) return;
+      const decision = view.nodes.find(n => n.name === 'decision');
+      if (decision && decision.single_route) decision.single_route = Object.assign({}, decision.single_route, {harness: 'claude', model: decisionModel});
+    },
+    harnessTiers: body => {
+      const reply = harnessReply(body);
+      const edit = body.slots.small;
+      decisionModel = edit.action === 'reset' ? 'haiku' : edit.model;
+      reply.slots.small = edit.action === 'reset'
+        ? {stored: null, resolved: {backend: 'claude', model: decisionModel}}
+        : {stored: {backend: 'claude', model: edit.model, effort: edit.effort || ''}, resolved: {backend: 'claude', model: edit.model, effort: edit.effort || ''}};
+      return reply;
+    }
+  });
+  const decisionCard = () => f.card.querySelector('[data-node="decision"]');
+  const inspectorResolved = () => {
+    selectNode(f.card, 'decision');
+    return f.card.querySelector('[data-tier-inspector]').querySelector('.tr-single-resolved');
+  };
+  assert.match(decisionCard().title, /haiku/, 'initial decision readout shows the Claude small default');
+  assert.doesNotMatch(decisionCard().title, /claude-sonnet-4-6/);
+  assert.match(inspectorResolved().textContent, /haiku/);
+
+  const getsBeforeEdit = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:claude"]').click();
+  assert.equal(modal(f).dataset.harnessMode, 'claude');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'haiku');
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'claude-sonnet-4-6');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  await waitUntil(() => decisionCard()?.title.includes('claude-sonnet-4-6'), 'decision readout shows edited Claude small model');
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.harnessRequests[0].harness, 'claude');
+  assert.equal(f.harnessRequests[0].slots.small.action, 'set');
+  assert.equal(f.harnessRequests[0].slots.small.model, 'claude-sonnet-4-6');
+  assert.ok(f.requestUrls.length > getsBeforeEdit, 'post-save graph GET supplied the new single_route');
+  assert.match(decisionCard().title, /claude-sonnet-4-6/, 'decision readout renders the GET single_route model');
+  assert.doesNotMatch(decisionCard().title, /haiku/);
+  assert.match(inspectorResolved().textContent, /claude-sonnet-4-6/);
+
+  const getsBeforeReset = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:claude"]').click();
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  await waitUntil(() => decisionCard()?.title.includes('haiku'), 'decision readout returns to haiku after reset');
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  assert.ok(f.requestUrls.length > getsBeforeReset, 'post-reset graph GET supplied the restored single_route');
+  assert.match(decisionCard().title, /haiku/, 'decision readout renders the restored GET single_route model');
+  assert.doesNotMatch(decisionCard().title, /claude-sonnet-4-6/);
+  assert.match(inspectorResolved().textContent, /haiku/);
 });
 
 test('absent single_slot metadata keeps legacy presentation and never synthesizes decision', async () => {
