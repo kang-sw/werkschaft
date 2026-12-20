@@ -660,6 +660,71 @@
     rdMigEl = el || null;
     if (rdMigEl) rdMigEl.classList.add("d-rmig-target");
   }
+  var rdVGEl = null, rdVGRowEl = null, rdVGRowCls = "";
+  function rdVGroupClear() {
+    if (rdVGEl) rdVGEl.classList.remove("drop-target");
+    if (rdVGRowEl) rdVGRowEl.classList.remove("drop-before", "drop-after");
+    rdVGEl = null;
+    rdVGRowEl = null;
+    rdVGRowCls = "";
+  }
+  function rdVGroupMark(group, row, after) {
+    if (rdVGEl !== group) {
+      if (rdVGEl) rdVGEl.classList.remove("drop-target");
+      rdVGEl = group || null;
+      if (rdVGEl) rdVGEl.classList.add("drop-target");
+    }
+    var cls = row ? (after ? "drop-after" : "drop-before") : "";
+    if (rdVGRowEl !== row || rdVGRowCls !== cls) {
+      if (rdVGRowEl) rdVGRowEl.classList.remove("drop-before", "drop-after");
+      rdVGRowEl = row || null;
+      rdVGRowCls = cls;
+      if (rdVGRowEl && cls) rdVGRowEl.classList.add(cls);
+    }
+  }
+  function rdVGroupTarget(d, over, x, y) {
+    var V = window.WsRailVirtual;
+    if (!d || !V || typeof V.viewOn !== "function" || !V.viewOn()) return false;
+    var group = over && over.closest ? over.closest(".vgroup[data-vgroup]") : null;
+    if (!group || !railEl.contains(group)) return false;
+    var item = d.item;
+    if (!item || !item.classList.contains("rs")) return false;
+    var rid = item.getAttribute("data-rid") || "";
+    var gid = group.getAttribute("data-vgroup") || "";
+    if (!rid || !gid) return false;
+    var section = WsRail.rowSection(item);
+    var child = !!item.closest(".rkids");
+    if (!item.hasAttribute("data-veligible") || child || item.classList.contains("ended") || item.classList.contains("archived") || section !== "active") {
+      d.vgroup = null;
+      d.z = null;
+      d.noop = true;
+      rdLine(null);
+      rdVGroupClear();
+      var key = child ? "js.rail.virtual.child" : item.classList.contains("ended") || item.classList.contains("archived") ? "js.rail.virtual.ended" : "js.rail.virtual.unadmitted";
+      rdHintShow(wsT(key), false, x, y);
+      return true;
+    }
+    var ref = "", after = false, targetRow = null;
+    var under = doc.elementFromPoint(x, y);
+    var row = under && under.closest ? under.closest(".vrow[data-vrid]") : null;
+    if (row && group.contains(row)) {
+      var rrid = row.getAttribute("data-vrid") || "";
+      if (rrid && rrid !== rid) {
+        ref = rrid;
+        targetRow = row;
+        var rect = row.getBoundingClientRect();
+        after = y > rect.top + rect.height / 2;
+      }
+    }
+    d.vgroup = { rid: rid, gid: gid, ref: ref, after: after };
+    d.z = null;
+    d.noop = false;
+    rdLine(null);
+    rdHint("");
+    rdKid(null);
+    rdVGroupMark(group, targetRow, after);
+    return true;
+  }
   function rdWtAdmitted(rwt) {
     if (!rwt) return true;
     if (rwt.classList.contains("d-pend")) return false;
@@ -716,6 +781,7 @@
       rdLifeMark(null);
       d.life = null;
       if (rdMig(d, over, x, y, dm)) { rdDwell(d, ""); return; }
+      if (rdVGroupTarget(d, over, x, y)) { rdDwell(d, ""); return; }
       if (over.closest(".rended, .ended, .archived, .rfpop, .rpend, .rrej, .d-pend")) {
         rdDwell(d, ""); rdLine(null);
         rdHint(over.closest(".rpend, .rrej, .d-pend") ? "group" : "ended", x, y);
@@ -777,6 +843,7 @@
     rdOverAt(x, y);
     var d = rdrag, mig = d && d.on && d.mig ? d.migEl : null;
     rdMigMark(mig);
+    if (!d || !d.on || !d.vgroup) rdVGroupClear();
     if (!mig && rdHintEl && rdHintMig && !rdHintEl.hidden) rdHint("");
   }
   function rdOverAt(x, y) {
@@ -793,6 +860,8 @@
     d.restore = null;
     d.life = null;
     d.mig = null;
+    d.vgroup = null;
+    rdVGroupClear();
     rdKid(null);
     if (remoteOver || !railEl.contains(doc.elementFromPoint(x, y))) {
       d.edge = 0; rdLifeMark(null); rdLine(null); rdHint(""); return;
@@ -855,7 +924,7 @@
       if (!item || (rdPeers(item).length < 2 && !rcRailPayload(t))) return;
     }
     var touch = e.pointerType === "touch";
-    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
+    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, vgroup: null, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
     // Pointerdown can blur (and close) a rename before the drag threshold.
     rdrag.editing = railEditing();
     if (rdrag.hold) rdrag.timer = setTimeout(function () { if (rdrag && !rdrag.on) rdBegin(); }, RD_HOLD);
@@ -932,6 +1001,7 @@
       rdHint("");
       rdKid(null);
       rdMigMark(null);
+      rdVGroupClear();
       rdragged = true;
       setTimeout(function () { rdragged = false; }, 0);
       var remoteDrop = d.remote && e && e.type === "pointerup" && rcPointerDrop(e.clientX, e.clientY);
@@ -941,6 +1011,13 @@
         if (stale || !d.item.isConnected) toast(wsT(WsRail.layoutRefusal(stale || "missing-source")));
         else if (d.noop) { if (d.z) toast(rdFeedback(d.item, d.z)); }
         else if (d.mig) rdMigOpen(d.item, d.mig);
+        else if (d.vgroup) {
+          var V = window.WsRailVirtual;
+          if (V && typeof V.assignDrop === "function") {
+            if (!V.busy()) V.assignDrop(d.vgroup.rid, d.vgroup.gid, d.vgroup.ref, d.vgroup.after);
+            else toast(wsT("js.rail.drag.pending", railName(d.item)));
+          }
+        }
         else if (d.life) rdDropLife(d.item, d.life);
         else if (d.z) rdDrop(d.item, d.z);
         else rdSave(d.item, d.ref, d.after);

@@ -59,6 +59,7 @@ declare global {
       toggle(on?: boolean): void;
       viewOn(): boolean;
       menuItems(row: Element): RailVirtualMenuEntry[];
+      assignDrop(rid: string, gid: string, ref: string, after: boolean): void;
     };
   }
 }
@@ -129,6 +130,7 @@ let viewOn = false;
 let posting = 0;
 let holdDelegate: HoldDelegate | null = null;
 let drag: VirtualDrag | null = null;
+let dragClickSuppress = false;
 let initialized = false;
 let pendingSync = false;
 const vrowSignatures = new WeakMap<HTMLElement, string>();
@@ -159,9 +161,13 @@ interface VirtualDrag {
   fromVirtual: boolean;
   refusal?: VirtualRefusal;
   label: string;
-  ghost: HTMLElement;
+  ghost: HTMLElement | null;
   pointerId: number;
   lastTarget: HTMLElement | null;
+  x0: number;
+  y0: number;
+  started: boolean;
+  sourceEl: HTMLElement | null;
   cleanup(): void;
 }
 
@@ -606,9 +612,9 @@ function openGroupForm(p: HTMLElement, opts: { mode: "create" | "rename"; id?: s
     releaseRail();
   });
   if (opts.mode === "create") {
-    const add = p.querySelector<HTMLElement>("[data-vgroup-add]");
+    const intro = p.querySelector<HTMLElement>(".vzone-intro");
     const zone = p.querySelector<HTMLElement>("[data-vzone]");
-    if (add && add.parentElement) add.parentElement.insertBefore(form, add);
+    if (intro && intro.parentElement) intro.after(form);
     else zone?.appendChild(form);
   } else {
     const group = opts.id ? groupElement(p, opts.id) : null;
@@ -673,9 +679,25 @@ function dropTargetAt(x: number, y: number): HTMLElement | null {
 }
 
 function clearDropHighlights(p: HTMLElement): void {
-  for (const el of Array.from(p.querySelectorAll(".drop-target, .drop-before"))) {
-    el.classList.remove("drop-target", "drop-before");
+  for (const el of Array.from(p.querySelectorAll(".drop-target, .drop-before, .drop-after"))) {
+    el.classList.remove("drop-target", "drop-before", "drop-after");
   }
+}
+
+const RD_SLOP = 5;
+
+function suppressNextClick(): void {
+  dragClickSuppress = true;
+  setTimeout(() => { dragClickSuppress = false; }, 0);
+}
+
+function releaseAfterClick(): void {
+  setTimeout(releaseRail, 0);
+}
+
+function placeGhost(ghost: HTMLElement, x: number, y: number): void {
+  ghost.style.left = `${x}px`;
+  ghost.style.top = `${y}px`;
 }
 
 function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): void {
@@ -691,16 +713,26 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
   if (rs) refusal = rowRefusal(rs);
   const labelEl = row.querySelector(".vrow-label, .rid");
   const label = labelEl ? labelEl.textContent || rid : rid;
-  const ghost = document.createElement("div");
-  ghost.className = "vghost";
-  if (refusal) ghost.classList.add("refuse");
-  ghost.textContent = label;
-  ghost.setAttribute("data-hint", refusal ? refusalText(refusal) : t("js.rail.virtual.drag_hint"));
-  document.body.appendChild(ghost);
   const move = (ev: PointerEvent): void => {
     if (!drag || ev.pointerId !== drag.pointerId) return;
-    ghost.style.left = `${ev.clientX}px`;
-    ghost.style.top = `${ev.clientY}px`;
+    if (!drag.started) {
+      if (Math.abs(ev.clientX - drag.x0) <= RD_SLOP && Math.abs(ev.clientY - drag.y0) <= RD_SLOP) return;
+      ev.preventDefault();
+      drag.started = true;
+      const ghost = document.createElement("div");
+      ghost.className = "vghost";
+      if (refusal) ghost.classList.add("refuse");
+      ghost.textContent = label;
+      ghost.setAttribute("data-hint", refusal ? refusalText(refusal) : t("js.rail.virtual.drag_hint"));
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+      if (drag.sourceEl) drag.sourceEl.classList.add("dragging");
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    }
+    const ghost = drag.ghost;
+    if (!ghost) return;
+    placeGhost(ghost, ev.clientX, ev.clientY);
     clearDropHighlights(p);
     if (drag.refusal) return;
     const group = dropTargetAt(ev.clientX, ev.clientY);
@@ -711,7 +743,7 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
     if (targetRow && targetRow !== vrow && group.contains(targetRow)) {
       const rect = targetRow.getBoundingClientRect();
       const after = ev.clientY > rect.top + rect.height / 2;
-      if (after) targetRow.classList.add("drop-before");
+      targetRow.classList.add(after ? "drop-after" : "drop-before");
       drag.lastTarget = targetRow;
     }
   };
@@ -720,8 +752,14 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
     const state = drag;
     state.cleanup();
     drag = null;
-    ghost.remove();
+    state.ghost?.remove();
+    state.sourceEl?.classList.remove("dragging");
     clearDropHighlights(p);
+    if (!state.started) {
+      releaseAfterClick();
+      return;
+    }
+    suppressNextClick();
     if (cancelled) {
       releaseRail();
       return;
@@ -748,8 +786,10 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
       const rect = targetRow.getBoundingClientRect();
       const after = ev.clientY > rect.top + rect.height / 2;
       body.op = "move";
-      if (after) body.after = ref;
-      else body.before = ref;
+      if (ref) {
+        if (after) body.after = ref;
+        else body.before = ref;
+      }
     } else if (vrow) {
       body.op = "move";
     } else {
@@ -772,16 +812,19 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
     fromVirtual: !!vrow,
     refusal,
     label,
-    ghost,
+    ghost: null,
     pointerId: e.pointerId,
     lastTarget: null,
+    x0: e.clientX,
+    y0: e.clientY,
+    started: false,
+    sourceEl: vrow || null,
     cleanup(): void {
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
     },
   };
-  move(e);
 }
 
 function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): void {
@@ -792,16 +835,25 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
   if (!group) return;
   const id = group.getAttribute("data-vgroup") || "";
   const name = group.getAttribute("data-vname") || group.querySelector(".vg-name")?.textContent || id;
-  const ghost = document.createElement("div");
-  ghost.className = "vghost";
-  ghost.textContent = name;
-  ghost.setAttribute("data-hint", t("js.rail.virtual.reorder"));
-  document.body.appendChild(ghost);
-  group.classList.add("dragging");
   const move = (ev: PointerEvent): void => {
     if (!drag || ev.pointerId !== drag.pointerId) return;
-    ghost.style.left = `${ev.clientX}px`;
-    ghost.style.top = `${ev.clientY}px`;
+    if (!drag.started) {
+      if (Math.abs(ev.clientX - drag.x0) <= RD_SLOP && Math.abs(ev.clientY - drag.y0) <= RD_SLOP) return;
+      ev.preventDefault();
+      drag.started = true;
+      const ghost = document.createElement("div");
+      ghost.className = "vghost";
+      ghost.textContent = name;
+      ghost.setAttribute("data-hint", t("js.rail.virtual.reorder"));
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+      group.classList.add("dragging");
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    }
+    const ghost = drag.ghost;
+    if (!ghost) return;
+    placeGhost(ghost, ev.clientX, ev.clientY);
     clearDropHighlights(p);
     const target = dropTargetAt(ev.clientX, ev.clientY);
     if (target && target !== group) target.classList.add("drop-target");
@@ -812,9 +864,14 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
     const state = drag;
     state.cleanup();
     drag = null;
-    ghost.remove();
+    state.ghost?.remove();
     group.classList.remove("dragging");
     clearDropHighlights(p);
+    if (!state.started) {
+      releaseAfterClick();
+      return;
+    }
+    suppressNextClick();
     if (cancelled) {
       releaseRail();
       return;
@@ -846,16 +903,19 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
     id,
     fromVirtual: true,
     label: name,
-    ghost,
+    ghost: null,
     pointerId: e.pointerId,
     lastTarget: null,
+    x0: e.clientX,
+    y0: e.clientY,
+    started: false,
+    sourceEl: group,
     cleanup(): void {
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
     },
   };
-  move(e);
 }
 
 function onPointerDown(e: PointerEvent): void {
@@ -866,19 +926,47 @@ function onPointerDown(e: PointerEvent): void {
   if (!target) return;
   const head = target.closest<HTMLElement>(".vg-head");
   if (head && p.contains(head)) {
-    e.preventDefault();
+    if (target.closest("button, input, form")) return;
     e.stopPropagation();
     startGroupDrag(p, head, e);
     return;
   }
   const grip = target.closest<HTMLElement>(".drgrip");
-  if (!grip) return;
-  const vrow = grip.closest<HTMLElement>(".vrow[data-vrid]");
-  const rs = grip.closest<HTMLElement>(".rs[data-rid]");
-  if (!vrow && !rs) return;
+  if (grip) {
+    const vrow = grip.closest<HTMLElement>(".vrow[data-vrid]");
+    const rs = grip.closest<HTMLElement>(".rs[data-rid]");
+    if (!vrow && !rs) return;
+    e.stopPropagation();
+    startRowDrag(p, grip, e);
+    return;
+  }
+  if (e.pointerType === "touch" || e.button !== 0 || e.isPrimary === false) return;
+  if (target.closest("button, input, textarea, select, [contenteditable]")) return;
+  const vrow = target.closest<HTMLElement>(".vrow[data-vrid]");
+  if (!vrow || !p.contains(vrow)) return;
+  startRowDrag(p, target, e);
+}
+
+function onDragClickCapture(e: MouseEvent): void {
+  if (!dragClickSuppress) return;
   e.preventDefault();
   e.stopPropagation();
-  startRowDrag(p, grip, e);
+}
+
+function assignDrop(rid: string, gid: string, ref: string, after: boolean): void {
+  if (!rid || !gid) return;
+  const body: Record<string, unknown> = { rid, group: gid };
+  if (ref) {
+    body.op = "move";
+    if (after) body.after = ref;
+    else body.before = ref;
+  } else {
+    body.op = "assign";
+  }
+  postBusy(body, ({ status, reply }) => {
+    if (reply.applied === true && status === 200) toast(t("js.rail.virtual.saved"));
+    else toast(refusalText(reply.reason, status), "warn");
+  });
 }
 
 function menuItems(row: Element): RailVirtualMenuEntry[] {
@@ -1010,6 +1098,7 @@ function init(): void {
   initialized = true;
   viewOn = readStoredMode();
   root.addEventListener("click", onClick);
+  root.addEventListener("click", onDragClickCapture, true);
   root.addEventListener("pointerdown", onPointerDown, true);
   setupHold();
   document.addEventListener("visibilitychange", () => {
@@ -1034,6 +1123,7 @@ function init(): void {
     },
     viewOn: () => viewOn,
     menuItems,
+    assignDrop,
   };
 }
 
