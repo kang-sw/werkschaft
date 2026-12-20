@@ -597,3 +597,112 @@ test("additive reflex participates in highest weight resolution above one half",
   createMixer(host).frame(sources.map(source => source.mode === "add" ? { ...source, tracks: source.tracks.map(track => ({ ...track, blendWeight: 0.5 })) } : source), { total: 0.1, dt: 0.1 });
   assert.equal(blink, "on");
 });
+
+test("phone gaze weight eases monotonically to exactly zero across 0.22/0.18 hides while visible until the end (#102)", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  for (const dur of [0.22, 0.18]) {
+    const playback = createPlayback(await program(raw("root", [
+      ["prop", "phone", ["attach", "palm_l"], { show: true }],
+      ["at", 1.08],
+      ["prop", "phone", ["attach", "palm_l"], { show: false, dur }],
+    ])));
+    const atFraction = (fraction: number) => {
+      const sample = sampleTrack(playback.eval(1.08 + dur * fraction, inputs, { scrub: true }).sources[0]!.tracks[0]!, {});
+      assert.ok(sample?.kind === "prop");
+      return sample;
+    };
+    const samples = [0, 0.25, 0.5, 0.75, 0.9, 0.99].map(atFraction);
+    assert.equal(samples[0]!.phoneGazeWeight, 1);
+    for (const sample of samples) assert.equal(sample.visible, true, "visible through the fade");
+    for (let i = 1; i < samples.length; ++i)
+      assert.ok(samples[i]!.phoneGazeWeight <= samples[i - 1]!.phoneGazeWeight, "monotonic fade");
+    const nearEnd = samples.at(-1)!;
+    assert.ok(nearEnd.phoneGazeWeight > 0 && nearEnd.phoneGazeWeight < 1e-4, ".99 fraction is negligible");
+    const end = atFraction(1);
+    assert.equal(end.phoneGazeWeight, 0);
+    assert.equal(end.visible, false);
+  }
+});
+
+test("zero phone gaze weight still counts visible owners during overshoot and show ramp (#102)", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  const render = async (steps: unknown[][], time: number) => {
+    let seen: { target: Parameters<NonNullable<MixerHost["prop"]>>[0]; weight: number; owners: number } | undefined;
+    const host: MixerHost = { ...inputs, base: () => ({ bones: new Map() }), pose() {},
+      prop(target, weight, owners) { seen = { target, weight, owners }; } };
+    createMixer(host).frame(createPlayback(await program(raw("root", steps))).eval(time, host, { scrub: true }).sources,
+      { total: time, dt: 0, scrub: true });
+    assert.ok(seen);
+    return seen;
+  };
+  const overshoot = await render([
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["at", 1.08],
+    ["prop", "phone", ["attach", "palm_l"], { show: false, dur: 0.22, ease: "ease_out_back" }],
+  ], 1.08 + 0.22 * 0.8);
+  assert.equal(overshoot.target.visible, true);
+  assert.equal(overshoot.target.phoneGazeWeight, 0);
+  assert.equal(overshoot.owners, 1);
+  assert.ok(overshoot.weight > 0);
+  const ramp = await render([
+    ["prop", "phone", ["attach", "palm_l"], { show: false }],
+    ["at", 1],
+    ["prop", "phone", ["attach", "palm_l"], { show: true, dur: 0.22 }],
+  ], 1);
+  assert.equal(ramp.target.visible, true);
+  assert.equal(ramp.target.phoneGazeWeight, 0);
+  assert.equal(ramp.owners, 1);
+});
+
+test("phone gaze aggregates source-weighted, ignores hidden, clamps, masks and releases (#102)", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  const shown = createPlayback(await program(raw("root", [["prop", "phone", ["attach", "palm_l"], { show: true }]])));
+  const hidden = createPlayback(await program(raw("root", [["prop", "phone", ["attach", "palm_l"], { show: false }]])));
+  type Seen = { target: Parameters<NonNullable<MixerHost["prop"]>>[0]; weight: number; owners: number };
+  let last: Seen | undefined;
+  const released: string[] = [];
+  const host: MixerHost = { ...inputs, base: () => ({ bones: new Map() }), pose() {},
+    prop(target, weight, owners) { last = { target, weight, owners }; },
+    releaseProp(name) { released.push(name); } };
+  const mixer = createMixer(host);
+  const scaled = (playback: ReturnType<typeof createPlayback>, factor: number) => {
+    const source = playback.eval(0.5, host, { scrub: true }).sources[0]!;
+    return { ...source, tracks: source.tracks.map(track => ({ ...track, blendWeight: track.blendWeight * factor })) };
+  };
+  const frame = (sources: ReturnType<typeof scaled>[]) => {
+    mixer.frame(sources, { total: 0.5, dt: 0, scrub: true });
+    assert.ok(last);
+    return last;
+  };
+  const gazeIs = (seen: Seen, expected: number) =>
+    assert.ok(Math.abs(seen.target.phoneGazeWeight - expected) < 1e-9, `${seen.target.phoneGazeWeight} != ${expected}`);
+  for (const [a, b] of [[0.25, 0.75], [0.5, 0.5], [0.9, 0.1]] as const) {
+    const seen = frame([scaled(shown, a), scaled(shown, b)]);
+    gazeIs(seen, 1); assert.equal(seen.weight, 1); assert.equal(seen.owners, 2); assert.equal(seen.target.visible, true);
+  }
+  const lone = frame([scaled(shown, 0.02)]);
+  gazeIs(lone, 0.02); assert.equal(lone.owners, 1);
+  const mixed = frame([scaled(hidden, 1), scaled(shown, 0.5)]);
+  gazeIs(mixed, 0.5); assert.equal(mixed.owners, 1);
+  const hiddenOnly = frame([scaled(hidden, 1)]);
+  gazeIs(hiddenOnly, 0); assert.equal(hiddenOnly.weight, 0); assert.equal(hiddenOnly.owners, 0); assert.equal(hiddenOnly.target.visible, false);
+  const clamped = frame([scaled(shown, 0.8), scaled(shown, 0.8)]);
+  gazeIs(clamped, 1); assert.equal(clamped.weight, 1); assert.equal(clamped.owners, 2);
+  const before = last;
+  mixer.frame([{ ...scaled(shown, 1), mask: ["bone"] }], { total: 0.5, dt: 0, scrub: true });
+  assert.deepEqual(released, ["phone"]);
+  assert.equal(last, before);
+  gazeIs(frame([scaled(hidden, 1)]), 0);
+  let fallback: Seen | undefined;
+  const bare: MixerHost = { ...inputs, base: () => ({ bones: new Map() }), pose() {},
+    prop(target, weight, owners) { fallback = { target, weight, owners }; } };
+  const bareMixer = createMixer(bare);
+  bareMixer.frame(shown.eval(0.5, bare, { scrub: true }).sources, { total: 0.5, dt: 0, scrub: true });
+  assert.ok(fallback?.target.visible);
+  bareMixer.frame([], { total: 0.6, dt: 0, scrub: true });
+  assert.ok(fallback);
+  assert.equal(fallback.target.visible, false);
+  assert.equal(fallback.target.phoneGazeWeight, 0);
+  assert.equal(fallback.weight, 0);
+  assert.equal(fallback.owners, 0);
+});
