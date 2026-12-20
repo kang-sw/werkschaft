@@ -314,6 +314,26 @@
       }
     }
 
+    function openRouterResetCadence(value) {
+      if (typeof value !== "string") return "";
+      const trimmed = value.trim();
+      if (!trimmed) return "";
+      const known = trimmed.toLowerCase();
+      const key = known === "daily" ? "js.usage.werk_reset_daily" :
+        known === "weekly" ? "js.usage.werk_reset_weekly" :
+          known === "monthly" ? "js.usage.werk_reset_monthly" : "";
+      return key ? (t(key) || trimmed) : trimmed;
+    }
+
+    function openRouterResetTimestamp(value) {
+      if (typeof value !== "string") return "";
+      const trimmed = value.trim();
+      if (!trimmed) return "";
+      const date = new Date(trimmed);
+      if (!Number.isFinite(date.getTime())) return "";
+      try { return date.toLocaleString(document.documentElement.lang || undefined); } catch (_) { return date.toLocaleString(); }
+    }
+
     function renderOpenRouter(chip, slot, prov, loginActive) {
       const summary = prov.openrouter;
       const verified = summary.verification === "verified";
@@ -335,6 +355,10 @@
         if (summary.credits_restricted) details.push(t("js.settings.account.pi_openrouter_restricted"));
         else if (Number.isFinite(summary.balance)) details.push(t("js.settings.account.pi_openrouter_balance", usd(summary.balance)));
         if (Number.isFinite(summary.limit_remaining)) details.push(t("js.settings.account.pi_openrouter_limit", usd(summary.limit_remaining)));
+        const resetParts = [], cadence = openRouterResetCadence(summary.limit_reset), resetsAt = openRouterResetTimestamp(summary.resets_at);
+        if (cadence) resetParts.push(cadence);
+        if (resetsAt) resetParts.push(t("js.usage.tm_resets_at", resetsAt));
+        if (resetParts.length) details.push(resetParts.join(" · "));
         if (details.length) chip.append(el("span", "acc-pv-balance", details.join(" · ")));
       }
       const action = t("js.settings.account.recheck");
@@ -365,7 +389,7 @@
           el("span", "acc-pv-id", name),
           el("span", "acc-pv-type", t(prov.type === "oauth" ? "js.settings.account.pi_native_pill_oauth" : "js.settings.account.pi_native_pill_api_key"))
         );
-        if (prov.id === "openrouter" && prov.type === "api_key" && prov.openrouter) {
+        if (prov.id === "openrouter" && prov.openrouter) {
           renderOpenRouter(chip, slot, prov, loginActive);
         }
         const out = h.holdBar(

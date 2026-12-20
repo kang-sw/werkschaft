@@ -553,7 +553,7 @@ test("Pi OpenRouter failed recheck clears stale balance and offers retry after a
   assert.equal(retry.getAttribute("aria-disabled"), null);
 });
 
-test("Pi OpenRouter OAuth, old API-key payloads and other providers retain logout without key controls", t => {
+test("Pi OpenRouter OAuth renders key controls while old API-key payloads and other providers retain logout without key controls", t => {
   const env = makeEnv();
   const status = piStatus();
   const [primary, work] = status.slots["pi-rpc"];
@@ -566,9 +566,18 @@ test("Pi OpenRouter OAuth, old API-key payloads and other providers retain logou
   const { pirpc } = makePiGroup(env, status);
   t.after(() => pirpc.destroy());
   const root = pirpc.element;
-  assert.match(root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]').textContent, /OAuth/);
+  const oauthChip = root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]');
+  assert.match(oauthChip.textContent, /OAuth/);
+  assert.equal(oauthChip.dataset.verification, "verified");
+  assert.equal(oauthChip.querySelector(".acc-pv-balance").textContent, "Balance $19.00");
+  assert.ok(oauthChip.querySelector('[data-pi-recheck="default"]'));
+  for (const chip of [
+    root.querySelector('[data-pi-providers="default"] [data-pi-provider="deepseek"]'),
+    root.querySelector('[data-pi-providers="work"] [data-pi-provider="openrouter"]')
+  ]) {
+    assert.equal(chip.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
+  }
   assert.deepEqual(root.querySelectorAll("[data-pi-logout]").map(button => button.dataset.piLogout),
     ["default:openrouter", "default:deepseek", "work:openrouter"]);
-  assert.equal(root.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
   assert.deepEqual(env.calls, []);
 });
