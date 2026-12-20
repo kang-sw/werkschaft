@@ -71,6 +71,7 @@ export interface TrackMemory {
   fromIKPole?: Vec3;
   pin?: Transform;
   propRest?: Transform;
+  propFade?: PropFade;
 }
 
 export interface TrackSample {
@@ -382,6 +383,7 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
   const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
   const revision = host.captureRevision?.();
   let propFade: PropFade | undefined;
+  if (memory.cue !== cue) memory.propFade = undefined;
   if (memory.cue !== cue || frame.scrub || (cue.kind === "ik" || cue.kind === "ik_off") &&
       (memory.captureRevision !== revision || memory.captureTime !== totalAtCue)) {
     memory.captureRevision = revision;
@@ -403,6 +405,7 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
       if (!finiteChannel(memory.from)) memory.from = frame.scrub ? undefined : memory.last;
       if (boundary.cue.kind === "prop") {
         propFade = propFadeAt(boundary.cue, boundary.cue.tick + boundary.fraction * boundary.cue.duration);
+        if (memory.from?.kind !== "prop") memory.propFade = propFade;
         if (memory.from?.kind === "prop") memory.from = { ...memory.from, phoneGazeWeight: propFade.phoneGazeWeight, visible: propFade.visible };
       }
     } else {
@@ -414,6 +417,7 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
           ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue, effector));
       if (cue.kind === "prop" && previous?.kind === "prop") {
         propFade = propFadeAt(previous, cue.tick);
+        if (memory.from?.kind !== "prop") memory.propFade = propFade;
         if (memory.from?.kind === "prop") memory.from = { ...memory.from, phoneGazeWeight: propFade.phoneGazeWeight, visible: propFade.visible };
       }
     }
@@ -447,8 +451,9 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     // A detach predecessor without a rest host evaluates to nothing on a
     // cold entry; start from the target transform carrying the folded
     // numeric fade instead of snapping to the target endpoint.
-    if (target?.kind === "prop" && from?.kind !== "prop" && propFade) {
-      from = { ...target, phoneGazeWeight: propFade.phoneGazeWeight, visible: propFade.visible };
+    const fallbackPropFade = propFade ?? memory.propFade;
+    if (target?.kind === "prop" && from?.kind !== "prop" && fallbackPropFade) {
+      from = { ...target, phoneGazeWeight: fallbackPropFade.phoneGazeWeight, visible: fallbackPropFade.visible };
     }
     if (target?.kind === "ik" && from?.kind === "ik" && memory.fromIKPoint && !from.blendFrom) {
       if (cue.kind === "ik" && !isPin(cue.target)) from = {

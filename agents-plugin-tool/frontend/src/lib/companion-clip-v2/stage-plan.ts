@@ -26,7 +26,7 @@ function transitioning(item: StageInput): boolean {
   return item.cue.duration > 0 && (item.fraction === undefined || item.fraction < 1);
 }
 
-export function solverSwitch(cue: Cue | undefined, previous: Cue | undefined): boolean {
+function solverSwitch(cue: Cue | undefined, previous: Cue | undefined): boolean {
   return cue?.kind === "ik" && previous?.kind === "ik"
     && (cue.solver !== previous.solver || cue.tip !== previous.tip || !!cue.twistRef || !!previous.twistRef);
 }

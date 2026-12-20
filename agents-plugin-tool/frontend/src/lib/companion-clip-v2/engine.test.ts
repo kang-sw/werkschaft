@@ -854,6 +854,12 @@ test("interrupted phone fades carry the eased gaze weight on cold scrub and live
       `live entry stays near the interrupted weight: ${liveEntry?.kind}`);
     const liveMid = liveAt(1.21);
     assert.ok(liveMid?.kind === "prop" && Math.abs(liveMid.phoneGazeWeight - 0.75) < 0.03);
+
+    const freshLive = createPlayback(compiled);
+    const freshLiveAt = (time: number) => sampleTrack(freshLive.eval(time, inputs).sources[0]!.tracks[0]!, {});
+    freshLiveAt(1.11);
+    gaze(freshLiveAt(1.12), 0.50025, "fresh live entry retains the folded hide fade");
+    gaze(freshLiveAt(1.21), 0.75, "fresh live mid show ramp retains the folded hide fade");
   }
   for (const hide of [["attach", "palm_l"], ["detach"]] as const) {
     const playback = createPlayback(await program(raw("root", [
