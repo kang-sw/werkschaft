@@ -251,6 +251,23 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		// additions are for the executor's own read only.
 		return body, nil
 	}
+	// Finish lead-block selection deferred by the shared renderer, once,
+	// before knob injections and command-syntax/views appends. The proof
+	// result also gates the ws-view append below; a failed proof falls
+	// back to marker-only removal so no raw marker reaches an executor.
+	sidecarLive := false
+	if name == whiteboardPlaybookName {
+		callerKey := strings.TrimSpace(keyStr)
+		if s.boardSidecarCaller(callerKey) {
+			if entry, found := s.lookupSession(callerKey); found {
+				_, sidecarLive = s.boardSidecarFor(callerKey, entry)
+			}
+			body, err = selectWhiteboardLeadBlocks(body, sidecarLive)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
 	// The remaining manual knob variants run after rendering;
 	// ticket knob markers resolve in the shared render core.
 	knobResolver := s.sessionResolver(keyStr, builtinConfigDefaults())
@@ -292,16 +309,12 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	}
 	// Executors have no convention.read tool. Serve the same view grammar
 	// as the full lead prompt with their board reference.
-	if name == whiteboardPlaybookName && s.boardSidecarCaller(keyStr) {
-		if entry, found := s.lookupSession(keyStr); found {
-			if _, ok := s.boardSidecarFor(keyStr, entry); ok {
-				views, err := wsdoc.ReadConvention("ws-view")
-				if err != nil {
-					return "", err
-				}
-				body += "\n\n" + strings.TrimSpace(views)
-			}
+	if name == whiteboardPlaybookName && sidecarLive {
+		views, err := wsdoc.ReadConvention("ws-view")
+		if err != nil {
+			return "", err
 		}
+		body += "\n\n" + strings.TrimSpace(views)
 	}
 	// Only an authenticated hosted top-level lead with a positively matched
 	// installed section gets a pointer. RenderLeadPlaybook still returns the

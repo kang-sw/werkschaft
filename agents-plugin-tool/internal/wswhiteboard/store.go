@@ -731,6 +731,7 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 		}
 	}
 	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
+	out.Warnings = append(out.Warnings, changedReplyWarnings(state, work)...)
 	return work, out, p.List
 }
 

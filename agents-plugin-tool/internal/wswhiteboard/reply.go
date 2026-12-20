@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,8 @@ const (
 	maxReplyBytes      = 64 * 1024
 	maxReplyAboutBytes = 1024
 	maxReplyPanelBytes = 128
+	// replySoftMaxRunes is the advisory brief-reply ceiling; it never refuses a write.
+	replySoftMaxRunes = 450
 )
 
 func applyReply(p *problems, work *State, cmd command, topicOf topicResolver, now time.Time) {
@@ -147,4 +150,57 @@ func compactReply(body string) bool {
 		return ast.WalkContinue, nil
 	})
 	return ok
+}
+
+// replyStructureWarnings: a brief reply is one short paragraph/textblock.
+// Overlong bodies skip parsing; shielding matches compactReply.
+func replyStructureWarnings(source string) []string {
+	if utf8.RuneCountInString(strings.TrimSpace(source)) > replySoftMaxRunes {
+		return []string{fmt.Sprintf("over %d runes", replySoftMaxRunes)}
+	}
+	doc := docParser.Parse(text.NewReader([]byte(PrepareReferenceText(source, nil).Source)))
+	if doc.ChildCount() == 0 {
+		return nil
+	}
+	if doc.ChildCount() == 1 {
+		switch doc.FirstChild().Kind() {
+		case ast.KindParagraph, ast.KindTextBlock:
+			return nil
+		}
+	}
+	return []string{"structured or multi-block"}
+}
+
+// Entry IDs are board-wide monotonic, and a rename (stem adoption) keeps
+// entries under the new Name, so new entries are each topic's tail past
+// before.EntrySeq — never name-keyed counts, and history is not scanned.
+func changedReplyWarnings(before, after *State) []string {
+	if after == nil {
+		return nil
+	}
+	floor := 0
+	if before != nil {
+		floor = before.EntrySeq
+	}
+	var warnings []string
+	for _, t := range after.Topics {
+		start := len(t.Entries)
+		for start > 0 && folderNumber(t.Entries[start-1].ID, "e") > floor {
+			start--
+		}
+		for _, e := range t.Entries[start:] {
+			if e.Role != EntryRoleReply {
+				continue
+			}
+			ws := replyStructureWarnings(e.Text)
+			if len(ws) == 0 {
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf(`topic %s entry %s: wb:reply: accepted as stored (%s, do not resend). For future content use a <wb:panel> with a brief <wb:reply> citing <ws:wref p="..."/>`, t.Name, e.ID, ws[0]))
+			if len(warnings) == 16 {
+				return warnings
+			}
+		}
+	}
+	return warnings
 }

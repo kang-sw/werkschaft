@@ -83,7 +83,7 @@ func executeLeadTemplate(name, body string) string {
 	switch name {
 	case workflowManualPlaybookName:
 		body = strings.Replace(body, lineDiscussionNoCounter, "- Use the board's returned discussion IDs. Include any higher ticket `Last ID:` when delegating.", 1)
-		body = strings.Replace(body, "For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: \"ws-view\")`); keep short confirmations plain.", "Keep short confirmations plain.", 1)
+		body = strings.Replace(body, "For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: \"ws-view\")`); keep short confirmations plain.", "Keep short confirmations plain. Ask the executor for a panel and a brief reply for longer or structured explanations.", 1)
 		body = strings.Replace(body, "`{{.McpNamespace}}/whiteboard.update`", "`{{.McpNamespace}}/whiteboard.execute`", 1)
 		fallthrough
 	case "lead-ticket":
