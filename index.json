@@ -463,19 +463,6 @@
           "branch": "impl/develop/plank-comma-chive"
         }
       }
-    },
-    "261221-feat-subagent-active-time-include-wait-union": {
-      "registered_at": "2026-12-20T15:17:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T16:58:10Z",
-        "impl": {
-          "branch": "impl/develop/feed-qualm-stir"
-        }
-      }
     }
   }
 }
