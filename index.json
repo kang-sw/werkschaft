@@ -452,7 +452,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T11:25:41Z"
+        "touched_at": "2026-12-20T11:26:33Z",
+        "impl": {
+          "branch": "impl/develop/cusp-slug-groom"
+        }
       }
     },
     "261220-feat-openrouter-weekly-limit-7d-graph": {
