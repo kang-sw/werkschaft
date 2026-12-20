@@ -6,6 +6,7 @@ related:
   - 261207-feat-companion-laptop-bubble-top-left-and-scale
 sage-review-design-reviewed: 65371a7e29ff060c
 sage-review-completeness-reviewed: 65371a7e29ff060c
+completed: 2026-12-21
 ---
 
 # Align Group 1 Omitted Cue Default Scale (0.75) in Spawn Validator and Sync Anchor Docs
@@ -144,3 +145,32 @@ the focused `spawn.test.ts` and
 parity test), and `generate-package-assets.py --check`. If Go tests or support
 code are touched, also run `TestTestwaitRatchet` and
 `TestWindowsTestStaticGuards`; otherwise no Go test changes are in scope.
+
+### Result (6337ac44) - 2026-12-21
+
+- Landed: `validateSpawn` materializes omitted `scale` as `0.75` only for
+  `kind: "particle"` Group 1 presets (`mail_sent`, `mail_new`, `agent_spawn`,
+  `agent_done`); Group 2, custom stickers, and Group 1 ID-collision stickers
+  stay at `1`, explicit scale stays authoritative and clamped `0.25..4`, and
+  the `CompanionSpawn` DTO shape is unchanged (T1 cosmetic / T0 DTO).
+  `companion-spawn-stickers.md` scale row corrected and anchors
+  `desk#laptop`, `desk#spot`, `desk#surface`, `phone#screen` (alias for
+  `smartphone#screen`) documented, with validator `camera`/`camera#*`
+  rejection noted against the renderer's literal-`camera` rejection.
+- Tests: synthetic coverage in `spawn.test.ts` (Group 1 / Group 2 / custom /
+  collision / explicit / clamped, intent + mixer paths) and a
+  validated-mixer-to-`fromMixer` parity test in
+  `frontend-companion-vrm-spawn.test.js` (synthetic pack without Group 1
+  overrides; omitted Group 1 renders at `0.75` like `pop()`, explicit `2`
+  stays authoritative).
+- Verification: `node --test spawn.test.ts` pass 6/6;
+  `node --test frontend-companion-vrm-spawn.test.js` pass 23/23;
+  `exec.locked` chain `build.mjs --install` + `npm verify` (typecheck, test,
+  test:node, contract incl. `TestFrontendSourceContract` /
+  `TestJSTestwaitRatchet`) + `generate-package-assets.py --check` +
+  `git diff --check` exited 0 (`ALL_OK`).
+- Review: lead-approved `lite` scope over
+  `e3e60d68a87cea8f054af82de011688da729b90c..6337ac44ffa229a33f70de24a96b355916b3ddab`;
+  independent read-only `code-review-lite` clean with receipt recorded for
+  exact code HEAD `6337ac44`, plus clean `code-review-performance:medium`;
+  no `escalation:` signal in either artifact.
