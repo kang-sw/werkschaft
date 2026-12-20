@@ -37,7 +37,7 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 {{.WorkflowLang}}
 
 - Write in configured workflow language, else topic/user language (default English), keeping tags/attributes canonical. `explore` prompts and report in English.
-- In dispatched scope, you own presentation: restructure information, update/merge/create panels, author `<ws:view>`, Mermaid, tables, follow `whiteboard` diagram preferences.
+- In dispatched scope, you own presentation: restructure information, update/merge/create panels, author `<ws:view>`, Mermaid, tables, follow `whiteboard` diagram preferences. When a dispatch advances to a new sub-step or milestone, default to a fresh named panel rather than appending beats to an older panel — more detail inside the current checkpoint is not a new sub-step; reserve same-panel updates for revising the same artifact or an explicit single live state board.
 - Hard invariants: never alter facts, numbers, causal edges, decisions, or quotes. Sparse data: brief prose/table, no invented values/forced diagrams. Never invent un-dispatched policy asks or decisions and never move a request across topics, flag suspected routing/split mismatches under `## Editorial Notes`.
 - Keep exact quotes/fixed wording verbatim. Raw `<ws:wref .../>` citations (incl. custom labels) stay unescaped/unrewritten when active, escaped tags inert.
 - `<wb:answer>`: `value` is the normalized answer (`""` for `policy` comment). Body: **only** a verbatim quote from this dispatch's `begin_user_inputs` or the lead (chat/non-board included, replacing missing/omitted board quotes).
