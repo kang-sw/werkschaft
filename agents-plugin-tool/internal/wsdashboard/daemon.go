@@ -427,13 +427,17 @@ type Daemon struct {
 	hudTiers    hudTierCache
 	tierBadges  tierBadgeCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
-	bootID                         string
-	gitReads                       gitReadCache
-	remoteBridge                   atomic.Pointer[wsremote.Bridge]
-	companionRemoteBindings        atomic.Pointer[wsremote.Store]
-	companionRemoteMu              sync.Mutex
-	remoteConnID                   atomic.Uint64
-	companionPacks                 CompanionPackStore
+	bootID                  string
+	gitReads                gitReadCache
+	remoteBridge            atomic.Pointer[wsremote.Bridge]
+	companionRemoteBindings atomic.Pointer[wsremote.Store]
+	companionRemoteMu       sync.Mutex
+	remoteConnID            atomic.Uint64
+	companionPacks          CompanionPackStore
+	// companionSMMemory is this daemon's RAM-only state-machine memory slots
+	// (zero value ready); smMemoryNow is its injected clock seam for tests.
+	companionSMMemory              companionStateMachineMemoryStore
+	smMemoryNow                    func() time.Time
 	sceneryPacks                   SceneryPackStore
 	companionStudio                companionStudioState
 	companionStudioStopHook        atomic.Pointer[func(replyID string)]

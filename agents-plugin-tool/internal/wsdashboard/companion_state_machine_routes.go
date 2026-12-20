@@ -47,6 +47,7 @@ func (d *Daemon) registerCompanionStateMachineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionStateMachineReferenceRoute, d.handleCompanionStateMachineReference)
 	mux.HandleFunc(companionDefaultStateMachineRoute, d.handleCompanionDefaultStateMachine)
 	mux.HandleFunc(companionPacksRoute+"/{id}/state-machine", d.handleCompanionStateMachine)
+	mux.HandleFunc(companionSMMemoryRoute, d.handleCompanionStateMachineMemory)
 	mux.HandleFunc(companionStateMachineValidationRoute, d.handleCompanionStateMachineValidation)
 }
 
