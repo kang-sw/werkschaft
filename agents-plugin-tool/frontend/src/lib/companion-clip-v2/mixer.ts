@@ -3,7 +3,7 @@ import type { LegacySample } from "./legacy-sample.ts";
 import { add, clamp, IDENTITY, lerp, mirrorRotation, mixVec, multiply, scale, slerp, toVrm0, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { FrameSource } from "./playback.ts";
-import { planRuntimeStages, anchorOwner, stageAnchors } from "./stage-plan.ts";
+import { planRuntimeStages, anchorOwner, stageAnchors, handoffKind } from "./stage-plan.ts";
 import type { StageNode } from "./stage-plan.ts";
 import { samplePreviousProp, sampleTrack } from "./track.ts";
 import type { CaptureInputs, Channel, EyeTarget, IKTarget, PropTarget, TrackSample, Transform } from "./track.ts";
@@ -54,6 +54,7 @@ interface Planned {
   previous?: Cue;
   mirrorIK: boolean;
   omitPalm?: boolean;
+  fraction: number;
 }
 
 const rank: Record<ReflexState, number> = { auto: 0, on: 1, off: 2 };
@@ -112,7 +113,7 @@ function createPlan(sources: readonly FrameSource[]): Planned[] {
       if (source.mode === "add" && cue.kind !== "bone" && cue.kind !== "hips" && cue.kind !== "expr" && cue.kind !== "reflex") continue;
       if (track.blendWeight <= 0 || cue.kind === "ik_off" && track.fraction >= 1) continue;
       const mirrorIK = source.mirror && (cue.kind === "ik" || cue.kind === "ik_off");
-      plan.push({ source, track, name, cue, previous: track.previous, mirrorIK });
+      plan.push({ source, track, name, cue, previous: track.previous, mirrorIK, fraction: track.fraction });
     }
   }
   return plan;
@@ -135,6 +136,7 @@ function stageChannel(
     let target: PropTarget | undefined;
     let weight = 0;
     let owners = 0;
+    let gazeWeight = 0;
     for (const item of node.items) {
       const sample = sampleTrack(withAnchors(item, lookup), host);
       if (sample?.kind !== "prop" || sample.weight <= 0) continue;
@@ -149,9 +151,10 @@ function stageChannel(
       if (sample.visible) {
         ++owners;
         weight += sample.weight;
+        gazeWeight += sample.weight * sample.phoneGazeWeight;
       }
     }
-    if (target) host.prop?.({ ...target, visible: owners > 0 }, clamp(weight), owners);
+    if (target) host.prop?.({ ...target, visible: owners > 0, phoneGazeWeight: clamp(gazeWeight) }, clamp(weight), owners);
     return;
   }
   for (const item of node.items) {
@@ -165,7 +168,41 @@ function stageChannel(
   }
 }
 
-type HandoffCapture = { cue: Cue; anchors: Map<string, AnchorFrame> };
+// The cache is keyed by the arm track memory but must also validate the
+// exact arm and prop cue objects: a new prop transition under the same arm
+// cue must never reuse a pin captured for an earlier prop cue. The same
+// cue pair can also re-enter on a later loop cycle, so validity further
+// requires the numeric entry times captured at build time (timeline-
+// converted cue times, snapshotted as numbers -- pooled track/frame
+// objects mutate every frame) and the host capture revision. Entry
+// times stay constant across held frames of one entry, so a held
+// transition keeps its pin without recapturing.
+type HandoffCapture = { cues: readonly Cue[]; entries: readonly number[]; revision: number | undefined; anchors: Map<string, AnchorFrame> };
+
+// Boundary anchor for an outgoing handoff: the arm reads its prop where it
+// held it at the transition boundary. Sampling the previous attachment here
+// would read the arm before IK, so hosts that can replay the boundary
+// (clip-rig capturePin solves the outgoing IK there) supply the anchor
+// directly, with the same timeline conversion pinPoint uses. Generic hosts
+// without a replay fall back to the sampled previous attachment, bound
+// through propAnchor like an incoming handoff.
+function outgoingPin(
+  arm: Planned,
+  prop: Planned,
+  name: string,
+  host: MixerHost,
+  previousProp: () => PropTarget | undefined,
+): AnchorFrame | undefined {
+  const frame = arm.mirrorIK ? { ...prop.track.frame, mirrorIK: true } : prop.track.frame;
+  let tipCue: Cue | undefined = arm.previous;
+  while (tipCue && tipCue.kind !== "ik") tipCue = tipCue.prior;
+  if (!tipCue && arm.cue.kind === "ik") tipCue = arm.cue;
+  const cueTime = (frame.timelineOffset ?? 0) + prop.track.totalAtCue / (frame.timelineRate ?? 1);
+  const entry = host.capturePin?.(arm.name as Effector, cueTime, name, tipCue?.kind === "ik" ? tipCue.tip : "wrist", frame);
+  if (entry?.anchor) return entry.anchor;
+  const previous = previousProp();
+  return previous ? host.propAnchor?.(previous.name, name, previous.transform) ?? previous.transform : undefined;
+}
 
 function handoffLookup(
   node: StageNode<Planned>,
@@ -175,27 +212,54 @@ function handoffLookup(
 ): ((name: string) => AnchorFrame | undefined) | undefined {
   if (!handoffs.length) return undefined;
   const track = node.items[0]!.track;
+  const items = [...node.items, ...handoffs.flatMap(prop => prop.items)];
+  const cues = items.map(item => item.cue);
+  const entries = items.map(item => {
+    const frame = item.track.frame;
+    return (frame.timelineOffset ?? 0) + item.track.totalAtCue / (frame.timelineRate ?? 1);
+  });
+  const revision = host.captureRevision?.();
   let pin = captures.get(track.memory);
-  if (!pin || pin.cue !== track.cue) {
+  if (!pin || pin.cues.length !== cues.length || pin.cues.some((cue, index) => cue !== cues[index])
+    || pin.entries.length !== entries.length || pin.entries.some((entry, index) => entry !== entries[index])
+    || pin.revision !== revision) {
     const anchors = new Map<string, AnchorFrame>();
+    const allIkOff = node.items.every(item => item.cue.kind === "ik_off");
     for (const prop of handoffs) {
       for (const item of prop.items) {
-        const previous = samplePreviousProp(item.track, host);
-        if (!previous) continue;
+        const kind = handoffKind(item, node.key, allIkOff, node.items);
+        // Ineligible blended siblings pin nothing: falling back to the
+        // previous placement would invent a handoff the plan rejected.
+        if (!kind) continue;
+        let tried = false;
+        let previous: PropTarget | undefined;
+        const previousProp = () => {
+          if (!tried) { tried = true; previous = samplePreviousProp(item.track, host); }
+          return previous;
+        };
+        // Eligibility (stage dependencies) and the anchors actually pinned
+        // are separate: only references owned by an eligible blocked prop are
+        // pinned, honoring each arm item's mirroring and palm omission.
         for (const arm of node.items) {
           for (const reference of stageAnchors(arm)) {
             const name = anchorName(reference, arm.mirrorIK);
-            if (anchorOwner(name) !== prop.key) continue;
-            const anchor = host.propAnchor?.(previous.name, name, previous.transform) ?? previous.transform;
-            anchors.set(name, anchor);
+            if (anchorOwner(name) !== prop.key || anchors.has(name)) continue;
+            if (kind === "outgoing") {
+              const anchor = outgoingPin(arm, item, name, host, previousProp);
+              if (anchor) anchors.set(name, anchor);
+            } else {
+              const prior = previousProp();
+              if (!prior) continue;
+              anchors.set(name, host.propAnchor?.(prior.name, name, prior.transform) ?? prior.transform);
+            }
           }
         }
       }
     }
-    pin = { cue: track.cue, anchors };
+    pin = { cues, entries, revision, anchors };
     captures.set(track.memory, pin);
   }
-  return name => pin.anchors.get(name) ?? (
+  return name => pin!.anchors.get(name) ?? (
     handoffs.some(prop => prop.key === anchorOwner(name)) ? undefined : host.anchor(name)
   );
 }
@@ -335,7 +399,7 @@ export function createMixer(host: MixerHost) {
       for (const [name, target] of activeProps) {
         if (props.has(name)) continue;
         if (host.releaseProp) host.releaseProp(name);
-        else host.prop?.({ ...target, authoredTransform: false, visible: false }, 0, 0);
+        else host.prop?.({ ...target, authoredTransform: false, visible: false, phoneGazeWeight: 0 }, 0, 0);
         activeProps.delete(name);
       }
       const amounts = legacyExpressions;

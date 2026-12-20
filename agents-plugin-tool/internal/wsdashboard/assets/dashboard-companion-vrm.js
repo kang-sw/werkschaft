@@ -402,8 +402,8 @@
             S.lookTarget?.updateMatrixWorld(true);
             S.vrm.lookAt.update(clipContext.dt);
           },
-          convergence(target, ownsPhone) {
-            if (ownsPhone && target) avatar.convergePhoneEyes(1 - avatar.getDirectionalGazeWeight());
+          convergence(target, ownsPhone, _time, phoneGazeWeight) {
+            if (ownsPhone && target) avatar.convergePhoneEyes((1 - avatar.getDirectionalGazeWeight()) * phoneGazeWeight);
             S.vrm.lookAt?.applier?.expressions?.update();
           },
           eyeSmile: () => exprCtrl.applyEyeSmile()

@@ -3,6 +3,7 @@ import type { Cue, Effector, Reflex, ReflexState, Solver, Tip } from "./compile.
 import { add, clamp, ease, eulerXYZ, IDENTITY, inverse, lerp, mixVec, multiply, rotate, scale, slerp, sub, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import { anchorName } from "./value.ts";
+import { poseBoundary } from "./stage-plan.ts";
 import type { AnchorFrame, ValueFrame, ValueProgram } from "./value.ts";
 
 export interface Transform { position: Vec3; rotation: Quat }
@@ -36,6 +37,7 @@ export interface PropTarget {
   name: string;
   transform: Transform;
   visible: boolean;
+  phoneGazeWeight: number;
   socket?: string;
 }
 
@@ -69,6 +71,7 @@ export interface TrackMemory {
   fromIKPole?: Vec3;
   pin?: Transform;
   propRest?: Transform;
+  propFade?: PropFade;
 }
 
 export interface TrackSample {
@@ -212,7 +215,7 @@ function evaluate(
       const rotation = orientation(cue, transform.position, frame, transform.rotation);
       return position && rotation ? {
         kind: "prop", name: cue.name, socket, authoredTransform: cue.authoredTransform ?? false, transform: { position, rotation },
-        visible: cue.show ?? false, weight,
+        visible: cue.show ?? false, phoneGazeWeight: cue.show ? 1 : 0, weight,
       } : undefined;
     }
     case "look": {
@@ -284,7 +287,7 @@ function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, fra
     const position = interpolatePoint(cue, a.transform.position, b.transform.position, u, frame);
     return position && {
       ...b, weight, authoredTransform: !!b.socket && !!(a.authoredTransform || b.authoredTransform),
-      visible: a.visible || b.visible, transform: {
+      visible: a.visible || b.visible, phoneGazeWeight: clamp(lerp(a.phoneGazeWeight, b.phoneGazeWeight, u)), transform: {
         position, rotation: slerp(a.transform.rotation, b.transform.rotation, u),
       },
     };
@@ -304,7 +307,8 @@ function finiteChannel(channel: Channel | undefined): channel is Channel {
     case "hips": return valid(channel.position) && valid(channel.rotation);
     case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.twistRef) && valid(channel.pole)
       && valid(channel.palmIndex) && valid(channel.palmLittle) && Number.isFinite(channel.split);
-    case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation);
+    case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation)
+      && Number.isFinite(channel.phoneGazeWeight);
     case "look": return "point" in channel ? valid(channel.point) : valid([channel.yaw, channel.pitch]);
     case "expr": return Number.isFinite(channel.amount);
     case "reflex": return true;
@@ -322,23 +326,39 @@ function priorIK(cue: Cue, frame: ValueFrame, host: CaptureInputs, time: number,
   return b && transition(cue, a, b, u, frame);
 }
 
-function solverSwitch(cue: Cue, previous: Cue | undefined): boolean {
-  return cue.kind === "ik" && previous?.kind === "ik"
-    && (cue.solver !== previous.solver || cue.tip !== previous.tip || !!cue.twistRef || !!previous.twistRef);
-}
+interface PropFade { phoneGazeWeight: number; visible: boolean }
 
-function poseBoundary(cue: Cue, previous: Cue | undefined): boolean {
-  if (cue.duration <= 0) return false;
-  if (solverSwitch(cue, previous)) return true;
-  // Interrupted transitions retain their solved-pose ancestry until an
-  // endpoint completes, including any intermediate IK-off fade.
-  let next = cue;
-  for (let prior = previous; prior; prior = prior.prior) {
-    if (next.tick - prior.tick >= prior.duration) return false;
-    if (solverSwitch(prior, prior.prior)) return true;
-    next = prior;
+// Eased gaze weight and visibility of a prop cue interrupted at atTick.
+// The fold is purely numeric over show flags along the interrupted chain:
+// each still-running link lerps (clamped, like transition()) toward its
+// own endpoint at ease(elapsed/dur), and visibility ORs along the chain
+// like transition(). The walk stops at the first completed link, so cold
+// scrub folds only the interrupted segment -- never full clip history and
+// never by re-evaluating ancestors, whose transforms a detach link may
+// not even have without a rest host, while its numeric contribution
+// still counts.
+function propFadeAt(head: Cue, atTick: number): PropFade {
+  const chain: { show: boolean; u: number }[] = [];
+  let cue: Cue | undefined = head;
+  let tick = atTick;
+  let base = false;
+  while (cue?.kind === "prop") {
+    if (!cue.prior || cue.prior.kind !== "prop" || cue.duration <= 0 || tick - cue.tick >= cue.duration) {
+      base = cue.show ?? false;
+      break;
+    }
+    chain.push({ show: cue.show ?? false, u: ease(clamp((tick - cue.tick) / cue.duration), cue.ease) });
+    tick = cue.tick;
+    cue = cue.prior;
   }
-  return false;
+  let phoneGazeWeight = base ? 1 : 0;
+  let visible = base;
+  for (let i = chain.length - 1; i >= 0; --i) {
+    const link = chain[i]!;
+    phoneGazeWeight = clamp(lerp(phoneGazeWeight, link.show ? 1 : 0, link.u));
+    visible = visible || link.show;
+  }
+  return { phoneGazeWeight, visible };
 }
 
 function withoutPalm<T extends IKTarget>(target: T): T {
@@ -362,6 +382,8 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
   const { cue, previous, memory, totalAtCue } = track;
   const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
   const revision = host.captureRevision?.();
+  let propFade: PropFade | undefined;
+  if (memory.cue !== cue) memory.propFade = undefined;
   if (memory.cue !== cue || frame.scrub || (cue.kind === "ik" || cue.kind === "ik_off") &&
       (memory.captureRevision !== revision || memory.captureTime !== totalAtCue)) {
     memory.captureRevision = revision;
@@ -381,6 +403,11 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
         memory.from = target && transition(boundary.cue, start, target, u, prior);
       }
       if (!finiteChannel(memory.from)) memory.from = frame.scrub ? undefined : memory.last;
+      if (boundary.cue.kind === "prop") {
+        propFade = propFadeAt(boundary.cue, boundary.cue.tick + boundary.fraction * boundary.cue.duration);
+        if (memory.from?.kind !== "prop") memory.propFade = propFade;
+        if (memory.from?.kind === "prop") memory.from = { ...memory.from, phoneGazeWeight: propFade.phoneGazeWeight, visible: propFade.visible };
+      }
     } else {
       memory.from = (cue.kind === "ik" || cue.kind === "ik_off") && previous && poseBoundary(cue, previous)
         ? host.captureIK?.(effector ?? cue.effector,
@@ -388,6 +415,11 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
           ?? priorIK(previous, priorFrame, host, totalAtCue - (cue.tick - previous.tick) / 1000, effector)
         : (frame.scrub ? undefined : memory.last)
           ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue, effector));
+      if (cue.kind === "prop" && previous?.kind === "prop") {
+        propFade = propFadeAt(previous, cue.tick);
+        if (memory.from?.kind !== "prop") memory.propFade = propFade;
+        if (memory.from?.kind === "prop") memory.from = { ...memory.from, phoneGazeWeight: propFade.phoneGazeWeight, visible: propFade.visible };
+      }
     }
     memory.cue = cue;
     memory.pin = undefined;
@@ -416,6 +448,13 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
   } else {
     const target = evaluate(cue, frame, host, memory, totalAtCue, effector);
     let from = memory.from;
+    // A detach predecessor without a rest host evaluates to nothing on a
+    // cold entry; start from the target transform carrying the folded
+    // numeric fade instead of snapping to the target endpoint.
+    const fallbackPropFade = propFade ?? memory.propFade;
+    if (target?.kind === "prop" && from?.kind !== "prop" && fallbackPropFade) {
+      from = { ...target, phoneGazeWeight: fallbackPropFade.phoneGazeWeight, visible: fallbackPropFade.visible };
+    }
     if (target?.kind === "ik" && from?.kind === "ik" && memory.fromIKPoint && !from.blendFrom) {
       if (cue.kind === "ik" && !isPin(cue.target)) from = {
         ...from,
