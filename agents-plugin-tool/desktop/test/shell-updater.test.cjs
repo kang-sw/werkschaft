@@ -121,7 +121,8 @@ test('manual checks: current, error, and the 2 s minimum interval', async (t) =>
   assert.equal(await up.command('check'), null);
   h.clock.now += 2_000;
   h.routes[`${API}/latest`] = new Response('boom', { status: 503 });
-  assert.deepEqual(await up.command('check'), { state: 'error', action: null, phase: { phase: 'none' } });
+  assert.deepEqual(await up.command('check'), { state: 'error', action: null,
+    message: 'The update server refused the request (HTTP 503).', phase: { phase: 'none' } });
   h.clock.now += 2_000;
   // stable-return is ignored on a stable build.
   assert.equal(await up.command('stable-return'), null);
@@ -392,7 +393,7 @@ test('restore and fresh equal-revision checks discard a cached ready shell witho
 test('failed runtime-only checks stay visible and never fall back to shell download', async t => {
   const revision = '0123456789abcdef';
   const h = harness(t, { extra: { shellRevision: revision,
-    runtimeUpdate: async () => ({ status: 'incompatible', error: 'runtime needs shell API 2' }),
+    runtimeUpdate: async () => ({ status: 'incompatible', error: 'runtime needs shell API 2, this shell provides 1' }),
   } });
   publish(h.routes, h.key, '1.3.0');
   h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
@@ -400,10 +401,68 @@ test('failed runtime-only checks stay visible and never fall back to shell downl
   await up.start(); t.after(() => up.stop());
   const result = await up.command('check');
   assert.equal(result.state, 'error');
-  assert.match(result.message, /shell API 2/);
+  assert.equal(result.message, 'runtime needs shell API 2, this shell provides 1');
   assert.equal(up.readyVersion(), null);
   assert.equal(await up.command('download'), null);
   assert.equal(h.record.fetches.length, 2);
+});
+
+test('manual check errors are normalized at the status boundary (feed and runtime)', async t => {
+  const secret = 'token=SECRET-QUERY raw-response-body';
+  const generic = 'Could not check for updates. Check the network connection and try again.';
+  // Feed path: classified reasons preserved, raw bodies never published,
+  // background failures stay silent, and the menu dialog shows the same
+  // normalized message.
+  const h = harness(t);
+  const up = h.make();
+  await up.start(); t.after(() => up.stop());
+  h.routes[`${API}/latest`] = new Response(secret, { status: 429 });
+  const rateLimited = await up.command('check');
+  assert.deepEqual(rateLimited, { state: 'error', action: null,
+    message: 'GitHub API rate limit exceeded (HTTP 429). Retry later.', phase: { phase: 'unchecked' } });
+  assert.ok(!JSON.stringify(rateLimited).includes('SECRET-QUERY'));
+  h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+  h.routes[`${API}?per_page=30&page=1`] = new Response(secret, { status: 503 });
+  const canary = await up.command('canary');
+  assert.equal(canary.state, 'error');
+  assert.equal(canary.action, 'canary');
+  assert.equal(canary.message, 'The update server refused the request (HTTP 503).');
+  assert.ok(!JSON.stringify(canary).includes('SECRET-QUERY'));
+  h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+  const background = await up.checkSoon();
+  assert.equal(background.state, 'phase');
+  assert.equal('message' in background, false);
+  up.feed.check = async () => { throw new Error(`GET https://api.github.com/x?${secret}`); };
+  h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+  const unclassified = await up.command('check');
+  assert.equal(unclassified.state, 'error');
+  assert.equal(unclassified.message, generic);
+  assert.ok(!JSON.stringify(unclassified).includes('SECRET-QUERY'));
+  h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+  await up.menuCheck();
+  assert.deepEqual(h.record.tells.at(-1), { kind: 'warning', title: 'Update check failed', message: generic });
+  // Runtime-delegation path: the same normalization boundary applies.
+  const revision = '0123456789abcdef';
+  async function runtimeCase(runtimeUpdate) {
+    const rh = harness(t, { extra: { shellRevision: revision, runtimeUpdate } });
+    publish(rh.routes, rh.key, '1.3.0');
+    rh.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+    const rup = rh.make();
+    await rup.start(); t.after(() => rup.stop());
+    return rup.command('check');
+  }
+  assert.equal((await runtimeCase(async () => ({ status: 'error', error: 'Runtime update service request failed.' }))).message,
+    'Runtime update service request failed.');
+  assert.equal((await runtimeCase(async () => ({ status: 'incompatible', error: 'no runtime package for platform darwin-arm64' }))).message,
+    'no runtime package for platform darwin-arm64');
+  const rawRuntime = await runtimeCase(async () => ({ status: 'error', error: `runtime manifest: GET https://x/y?${secret}` }));
+  assert.equal(rawRuntime.state, 'error');
+  assert.equal(rawRuntime.message, generic);
+  assert.ok(!JSON.stringify(rawRuntime).includes('SECRET-QUERY'));
+  const throwing = await runtimeCase(async () => { throw new Error(`boom https://x/y?${secret}`); });
+  assert.equal(throwing.state, 'error');
+  assert.equal(throwing.message, generic);
+  assert.ok(!JSON.stringify(throwing).includes('SECRET-QUERY'));
 });
 
 test('portable/AppImage signed offers hand off to their own helper only after verified restart', async t => {

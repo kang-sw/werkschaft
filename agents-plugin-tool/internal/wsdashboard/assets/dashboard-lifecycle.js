@@ -268,7 +268,7 @@
       } else if (s.state === "current" && canaryAct) toast(wsT(s.limited ? "js.update.canary.limited" : "js.update.canary.none"));
       else if (s.state === "current" && back) toast(wsT("js.update.stable.current"));
       else if (s.state === "current") toast(wsT("js.update.current", v));
-      else if (s.state === "error") toast(wsT(canaryAct ? "js.update.canary.failed" : back ? "js.update.stable.failed" : "js.update.failed"), { kind: "warn" });
+      else if (s.state === "error") toast(m ? wsT(canaryAct ? "js.update.canary.failed_detail" : back ? "js.update.stable.failed_detail" : "js.update.failed_detail", m) : wsT(canaryAct ? "js.update.canary.failed" : back ? "js.update.stable.failed" : "js.update.failed"), { kind: "warn" });
       else if (s.state === "download-error") toast(wsT("js.update.downloadfailed", m), { kind: "warn", sticky: true, dismiss: close, actions: pageAct });
       else if (s.state === "apply-error") toast(wsT("js.update.applyfailed", m), { kind: "warn", sticky: true, dismiss: close, actions: pageAct });
     });

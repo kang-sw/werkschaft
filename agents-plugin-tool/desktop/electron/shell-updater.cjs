@@ -21,6 +21,51 @@ const MIN_CHECK_INTERVAL_MS = 2_000;
 const CHECK_LABEL = 'Check for Updates…';
 const UNAVAILABLE = 'This build of Werkschaft does not update itself. Install a release build of Werkschaft to receive updates.';
 const BUSY = 'An update check or download is already running. Try again in a moment.';
+// Decision (6303): one normalization boundary for every manual check-error
+// message at this Electron status boundary. Only recognized fixed feed/
+// runtime reasons (and digit-only parameterized variants) reach the status
+// event; anything else -- raw URLs with query strings, credentials, raw
+// response text, unclassified Go/runtime errors -- falls back to generic
+// text. The raw message still goes to the local shell log only.
+const CHECK_ERROR_GENERIC = 'Could not check for updates. Check the network connection and try again.';
+const RUNTIME_CHECK_ERROR_FALLBACK = 'The runtime update could not be downloaded. Retry from Check for Updates.';
+const RECOGNIZED_CHECK_ERRORS = new Set([
+  'Timed out contacting the update feed.',
+  'Could not reach the update feed.',
+  'The update server refused the request.',
+  'The update metadata is invalid.',
+  'The release list is missing.',
+  'The stable release is missing valid update assets.',
+  'The update manifest is missing.',
+  'The release and update versions differ.',
+  'The shell revision is invalid.',
+  'The installed version is invalid.',
+  'The release is missing valid update integrity data.',
+  'The update version is invalid.',
+  'The signed update metadata is invalid.',
+  'The update response exceeded its expected size.',
+  'The update download was interrupted.',
+  'Shell update storage is unavailable.',
+  'Could not clear the previous shell update.',
+  'Runtime update service request failed.',
+  'The runtime version differs from the selected release.',
+  'The runtime update target is invalid.',
+  RUNTIME_CHECK_ERROR_FALLBACK,
+  CHECK_ERROR_GENERIC,
+]);
+
+function normalizeCheckErrorMessage(message) {
+  if (typeof message !== 'string') return CHECK_ERROR_GENERIC;
+  if (RECOGNIZED_CHECK_ERRORS.has(message)) return message;
+  if (/^GitHub API rate limit exceeded \(HTTP (?:403|429)\)\. Retry later\.$/.test(message)) return message;
+  if (/^The update server refused the request \(HTTP \d{3}\)\.$/.test(message)) return message;
+  // The Go runtime fetch's fixed incompatibility reason (Reason is never in
+  // JSON; a runtime outcome may still carry it as its error text). Digits
+  // only, so nothing else can ride along.
+  if (/^runtime needs shell API \d+, this shell provides \d+$/.test(message)) return message;
+  if (/^no runtime package for platform [a-z0-9][a-z0-9-]*$/.test(message)) return message;
+  return CHECK_ERROR_GENERIC;
+}
 const COMMANDS = Object.freeze({
   check: ACTIONS.STABLE, canary: ACTIONS.CANARY, 'stable-return': ACTIONS.STABLE_RETURN,
 });
@@ -225,7 +270,7 @@ class ShellUpdater extends EventEmitter {
       const failed = !outcome || ['error', 'incompatible', 'quarantined'].includes(outcome.status);
       if (failed && !manual) this.log('Background runtime update check failed: ' + (outcome?.error || outcome?.status || 'no answer'));
       event = { state: manual ? (failed ? 'error' : 'runtime') : 'phase', runtimeStatus: outcome?.status, version: result.runtime.version, action: label,
-        message: failed ? outcome?.error || 'The runtime update could not be downloaded. Retry from Check for Updates.' : undefined };
+        message: failed ? normalizeCheckErrorMessage(outcome?.error || RUNTIME_CHECK_ERROR_FALLBACK) : undefined };
     } else if (result.ok && result.offer) {
       state.checked = true;
       const { version, same } = result.offer;
@@ -238,7 +283,8 @@ class ShellUpdater extends EventEmitter {
       event = { state: manual ? 'current' : 'phase', version: this.version, action: label, limited: result.limited };
     } else {
       this.log(`Shell update check failed: ${result.message}`);
-      event = { state: manual ? 'error' : 'phase', action: label };
+      event = { state: manual ? 'error' : 'phase', action: label,
+        ...(manual ? { message: normalizeCheckErrorMessage(result.message) } : null) };
     }
     return this.publish(event);
   }
