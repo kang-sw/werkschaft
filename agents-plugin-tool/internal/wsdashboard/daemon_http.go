@@ -97,6 +97,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/weather/cities", d.handleWeatherCities)
 	mux.HandleFunc("/api/config/set", d.handleConfigMutation)
 	mux.HandleFunc("/api/config/reset", d.handleConfigMutation)
+	mux.HandleFunc("/api/config/harness-tiers", d.handleHarnessTiers)
 	mux.HandleFunc("/api/config/project/clear", d.handleConfigProject)
 	mux.HandleFunc("/api/config/project/keep", d.handleConfigProject)
 	mux.HandleFunc("/api/config/proposal", d.handleConfigProposal)
