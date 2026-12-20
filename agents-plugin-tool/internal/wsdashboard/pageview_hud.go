@@ -52,6 +52,9 @@ type HUDNode struct {
 	Task        string    `json:"task,omitempty"`
 	Overflow    int       `json:"overflow,omitempty"`
 	Children    []HUDNode `json:"children,omitempty"`
+
+	// TurnStartedAtMs identifies the own turn for report attribution. The display clock can span multiple turns.
+	TurnStartedAtMs int64 `json:"turnStartedAtMs,omitempty"`
 	// Native marks a harness's own subagent (hudNative): it shows a native
 	// badge and its lifecycle, and never links to a transcript. StartedAt,
 	// EndedAt (epoch ms), and EndUnknown are a native row's alone, so every

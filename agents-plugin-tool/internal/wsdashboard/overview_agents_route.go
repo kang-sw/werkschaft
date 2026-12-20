@@ -72,6 +72,9 @@ type overviewAgentItem struct {
 	BgJobs             int                  `json:"bgJobs,omitempty"`
 	Children           []overviewAgentChild `json:"children,omitempty"`
 	Href               string               `json:"href"`
+
+	// ActivityStartedAtMs starts the open segment excluded from ActiveMs.
+	ActivityStartedAtMs int64 `json:"activityStartedAtMs,omitempty"`
 }
 
 // handleOverviewAgents reads only resident board, record, index and telemetry

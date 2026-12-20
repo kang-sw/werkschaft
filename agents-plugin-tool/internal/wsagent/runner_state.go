@@ -217,9 +217,10 @@ type State struct {
 	// instruction state (current, pending with its stale levels, or unknown);
 	// nil when no process runs or the session composes none. Additive.
 	HarnessInstructions *HarnessInstructionsStatus `json:"harness_instructions,omitempty"`
-	// ActiveMs excludes the current turn; TurnStartedAt is set only while it runs.
-	ActiveMs      int64 `json:"active_ms,omitempty"`
-	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
+	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
+	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
+	ActiveMs          int64 `json:"active_ms,omitempty"`
+	TurnStartedAt     int64 `json:"turn_started_at,omitempty"`
 }
 
 // memoryClosedState is a presentation-only read under r.mu. Explicit Get can

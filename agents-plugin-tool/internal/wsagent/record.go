@@ -368,11 +368,14 @@ type Record struct {
 	// Rig Studio process holding an older list restarts at idle. T0.
 	MCPToolset string `json:"mcp_toolset,omitempty"`
 
-	// ActiveMs is the accumulated duration of closed child turns.
-	ActiveMs     int64           `json:"active_ms,omitempty"`
-	TurnStartSeq uint64          `json:"turn_start_seq,omitempty"`
-	Voided       uint64          `json:"voided,omitempty"`
-	Steered      []steeredReport `json:"steered_reports,omitempty"`
+	// ActiveMs counts settled child activity once, including overlapping waits.
+	// ActivityStartedAt is the open segment's epoch millisecond start. Only
+	// TurnStartedAt identifies the child's own turn.
+	ActivityStartedAt int64           `json:"activity_started_at,omitempty"`
+	ActiveMs          int64           `json:"active_ms,omitempty"`
+	TurnStartSeq      uint64          `json:"turn_start_seq,omitempty"`
+	Voided            uint64          `json:"voided,omitempty"`
+	Steered           []steeredReport `json:"steered_reports,omitempty"`
 	// UnansweredInputs and its referenced bodies are top-level members
 	// so older writers preserve both when rebuilding their steer queues.
 	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`

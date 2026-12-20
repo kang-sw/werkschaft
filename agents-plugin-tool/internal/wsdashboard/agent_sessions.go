@@ -306,6 +306,7 @@ type AgentRecordSnapshot struct {
 	Cwd                 string             `json:"cwd,omitempty"`
 	CreatedAt           time.Time          `json:"created_at,omitempty"`
 	LastActiveAt        time.Time          `json:"last_active_at,omitempty"`
+	ActivityStartedAt   int64              `json:"activity_started_at,omitempty"`
 	ActiveMs            int64              `json:"active_ms,omitempty"`
 	UnreadMail          int                `json:"unread_mail,omitempty"`
 	Status              string             `json:"status,omitempty"`
