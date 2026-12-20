@@ -305,12 +305,15 @@
     // Reuse the formatters for all cells in a view. Sub-cent charges stay
     // distinguishable from explicit zero even in the compact table.
     function tmCostFormatter() {
-      function currency(digits) {
-        return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD",
-          currencyDisplay: "narrowSymbol", maximumFractionDigits: digits });
+      function currency(digits, minimumFractionDigits) {
+        var options = { style: "currency", currency: "USD",
+          currencyDisplay: "narrowSymbol", maximumFractionDigits: digits };
+        if (minimumFractionDigits !== undefined) options.minimumFractionDigits = minimumFractionDigits;
+        return new Intl.NumberFormat(locale(), options);
       }
-      var compact = currency(2), precise = currency(12);
-      return function (usd, exact) {
+      var compact = currency(2), precise = currency(12), display3 = currency(3, 2);
+      return function (usd, exact, threeDecimal) {
+        if (threeDecimal) return usd > 0 && usd < 0.001 ? "<" + display3.format(0.001) : display3.format(usd);
         if (!exact) return usd > 0 && usd < 0.01 ? "<" + compact.format(0.01) : compact.format(usd);
         return usd > 0 && usd < 1e-12 ? "<" + precise.format(1e-12) : precise.format(usd);
       };

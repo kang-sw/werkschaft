@@ -182,8 +182,8 @@
           return typeof subtotal[key] === "number" && Number.isFinite(subtotal[key]);
         });
       }
-      function priceText(subtotal, exact) {
-        return priceAvailable(subtotal) && tmHasPrice(subtotal) ? formatUSD(subtotal.pricedUSD, exact) : "—";
+      function priceText(subtotal, exact, threeDecimal) {
+        return priceAvailable(subtotal) && tmHasPrice(subtotal) ? formatUSD(subtotal.pricedUSD, exact, threeDecimal) : "—";
       }
       function fraction(tokens, total) {
         if (!total) return "—";
@@ -196,7 +196,7 @@
       }
       function patchText(node, text) { if (node.textContent !== text) node.textContent = text; }
       function patchPrice(node, subtotal, summary) {
-        var text = priceText(subtotal, summary);
+        var text = priceText(subtotal, false, summary);
         var partial = text !== "—" && subtotal.unpricedTokens > 0 ? " · " + tmDTr("partial") : "";
         patchText(node, text + (summary ? partial : ""));
         // Hosts may tint priced values; the placeholder stays neutral.
@@ -219,8 +219,10 @@
           var source = subtotal.costSources && subtotal.costSources[key];
           var tokens = missing ? subtotal.unpricedTokens : source ? source.tokens : 0;
           var available = priceAvailable(subtotal);
-          var value = missing ? tmExactTitle(tokens) : tmSourcePresent(source) ? formatUSD(source.usd, true) : "—";
+          var isUSD = !missing && tmSourcePresent(source);
+          var value = missing ? tmExactTitle(tokens) : isUSD ? formatUSD(source.usd, false, true) : "—";
           patchText(amount, available ? value : "—");
+          amount.title = available && isUSD ? formatUSD(source.usd, true) : "";
           patchText(rate, available ? fraction(tokens, tmSumTotals(subtotal)) : "—");
         };
       });

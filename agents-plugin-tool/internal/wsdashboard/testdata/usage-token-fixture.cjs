@@ -242,14 +242,16 @@ async function assertVisibleCosts(root) {
     return [row.dataset.source, read('.d-price-label'), read('.d-price-amount'), read('.d-price-rate')];
   }));
   assert.deepEqual(actual, [
-    ['provider_actual', '제공자 실비용', '$0.000011261234', '10.0%'],
+    ['provider_actual', '제공자 실비용', '<$0.001', '10.0%'],
     ['pi_estimate', 'Pi 추정치', '$0.025', '20.0%'],
     ['pricing_catalog_estimate', '가격표 추정치', '$0.50', '30.0%'],
     ['unmatched', '미산정 · 토큰', '4,000', '40.0%']
   ]);
   const price = root.locator('.up-tv-d-ribbon .d-price-value');
   assert.ok(await price.isVisible());
-  assert.equal(await price.innerText(), '$0.525011261234 · 일부 산정');
+  assert.equal(await price.innerText(), '$0.525 · 일부 산정');
+  assert.equal(await rows.nth(0).locator('.d-price-amount').getAttribute('title'), '$0.000011261234');
+  assert.equal(await rows.nth(3).locator('.d-price-amount').getAttribute('title'), '');
 }
 
 module.exports = { costFixture, assertVisibleCosts, hour, roster, total, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult,

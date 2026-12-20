@@ -599,7 +599,7 @@ async function captureReference(browser, mode, width, out) {
     await slot.selectOption(slotIDs.pi);
     await controls.locator('.up-tv-d-status[data-state="ready"]').waitFor();
     assert.deepEqual(queries, [{ preset: '7d', slot: slotIDs.pi }]);
-    assert.equal(await controls.locator('.d-price-value').innerText(), '$0.025011261234');
+    assert.equal(await controls.locator('.d-price-value').innerText(), '$0.025');
     assert.deepEqual(await controls.locator('.d-price-rate').allInnerTexts(), ['33.3%', '66.6%', '0.0%', '0.0%']);
     await slot.selectOption('');
     await costs.mouse.move(0, 0);
