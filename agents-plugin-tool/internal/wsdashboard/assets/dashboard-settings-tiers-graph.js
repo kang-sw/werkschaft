@@ -898,10 +898,10 @@
     const view = host.S.view;
     plan = plan || M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
-    grid.style.gridTemplateColumns = "repeat(" + (plan.max + 1) + ", minmax(232px, 1fr))";
-    // Depth 0 joins the depth columns at 232px each: the original budget
-    // reserved 200px for the terminal track, so add the 32px equalization.
-    grid.style.minWidth = ((plan.max * 232 + 200 + plan.max * 34 + 28) + (232 - 200)) + "px";
+    grid.style.gridTemplateColumns = "repeat(" + (plan.max + 1) + ", minmax(248px, 1fr))";
+    // 248px per column keeps ticket-reviewer-completeness unclipped after the
+    // role icon and padding landed; gaps and outer padding stay in the budget.
+    grid.style.minWidth = ((plan.max + 1) * 248 + plan.max * 34 + 28) + "px";
     const svg = svgEl("svg");
     svg.setAttribute("class", "wires");
     svg.setAttribute("aria-hidden", "true");

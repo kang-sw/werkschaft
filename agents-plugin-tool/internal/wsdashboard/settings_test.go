@@ -139,7 +139,7 @@ func TestTierRoutingOptionADestinationTokensAndColumnBudget(t *testing.T) {
 		}
 	}
 	graph := mustAsset(t, "dashboard-settings-tiers-graph.js")
-	for _, want := range []string{"minmax(232px, 1fr)", "plan.max * 232 + 200 + plan.max * 34 + 28"} {
+	for _, want := range []string{"minmax(248px, 1fr)", "(plan.max + 1) * 248 + plan.max * 34 + 28"} {
 		if !strings.Contains(graph, want) {
 			t.Errorf("Option A column budget lacks %q", want)
 		}

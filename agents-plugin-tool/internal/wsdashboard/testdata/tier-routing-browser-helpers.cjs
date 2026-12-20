@@ -665,7 +665,7 @@ async function checkVisualGraph(ctx) {
         assert.ok(metrics.count >= initial.nodes.length, JSON.stringify(metrics));
         assert.ok(metrics.levels >= 4, 'expanded four-level fixture: ' + JSON.stringify(metrics));
         if (metrics.truncated.length) truncatedNames.push({ width, mode, names: metrics.truncated });
-        assert.ok(metrics.minColumn >= 232, JSON.stringify(metrics));
+        assert.ok(metrics.minColumn >= 248, JSON.stringify(metrics));
         assert.ok(metrics.overflow <= 1, 'overflow stays inside graph: ' + JSON.stringify(metrics));
         if (width === 780) assert.equal(metrics.scrolls, true);
         await page.mouse.move(0, 0);
