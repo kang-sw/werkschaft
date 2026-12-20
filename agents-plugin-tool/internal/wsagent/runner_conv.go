@@ -144,8 +144,18 @@ type conv struct {
 	previousBoardMode *bool
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
-	drainingInbox  int
-	inboxEpoch     uint64
+	// treeFreshCronNames / treeFreshCronIDs count cron entries DeliverCron
+	// admitted while a tree barrier sealed them fresh (see treeFreshSeq),
+	// by inbox name and by schedule ID (a steer rewrite renames the
+	// entry but keeps its cron ID). Guarded by mu. A durable drain that
+	// claims such an entry drops its marks; an excluded refused cron
+	// still marked here is fresh work its seal must stay owed for,
+	// while an unmarked (pre-barrier) refused cron is residual work
+	// behind the tree-stop latch.
+	treeFreshCronNames map[string]bool
+	treeFreshCronIDs   map[string]int
+	drainingInbox      int
+	inboxEpoch         uint64
 	// wbOnlyRev is the monotonic in-memory revision of rec.WhiteboardOnly
 	// (whiteboard_only.go), seeded at conversation load and bumped on every
 	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames

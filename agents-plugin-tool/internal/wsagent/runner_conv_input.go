@@ -666,6 +666,13 @@ func (c *conv) kickInput() {
 	// by a turn that never drained it and stranded behind the latch.
 	var isolatedCron bool
 	var claimPartial bool
+	// freshOwed records that this drain's claim plan excluded an entry
+	// that may carry a fresh barrier seal (a cron admitted fresh under
+	// the barrier, or any non-cron entry past a refused cron): the
+	// delivered turn must not consume the seal. An excluded refused
+	// cron admitted before the barrier is residual work and does not
+	// set this.
+	var freshOwed bool
 	var covered uint64
 	var seal inboxDrainSeal
 	var recs []wsinbox.Record
@@ -685,6 +692,16 @@ func (c *conv) kickInput() {
 				take, cron := planInputClaims(c.rec.Queued, pending, held)
 				if take != nil {
 					isolatedCron = cron
+					for _, rec := range pending {
+						if !take(rec) && (!refusedCron(rec) || c.treeFreshCronOwedLocked(rec)) {
+							freshOwed = true
+						}
+					}
+					for _, rec := range held {
+						if !take(rec) && (!refusedCron(rec) || c.treeFreshCronOwedLocked(rec)) {
+							freshOwed = true
+						}
+					}
 					available := len(pending) + len(held)
 					pending = slices.DeleteFunc(pending, func(rec wsinbox.Record) bool { return !take(rec) })
 					held = slices.DeleteFunc(held, func(rec wsinbox.Record) bool { return !take(rec) })
@@ -692,14 +709,28 @@ func (c *conv) kickInput() {
 						// A held cron can be older than the input taken here.
 						// Advance the prefix once the deferred entries settle.
 						// The excluded entries may carry fresh seals this
-						// drain does not cover, so the submitted turn must
-						// not advance the consumed seals (see below).
+						// drain does not cover (freshOwed, above), so the
+						// submitted turn must not advance the consumed seals
+						// for them; an excluded pre-barrier refused cron is
+						// residual and does not hold the delivered input's
+						// seal.
 						claimPartial = true
 						covered = c.drained
 					}
 				}
 				recs, err = wsinbox.ClaimInputs(c.inbox, held)
 			})
+			if err == nil {
+				// Claimed entries are delivered (or settling below), so
+				// their fresh-cron marks retire here; excluded entries
+				// keep theirs until a later claim takes them.
+				for _, rec := range recs {
+					c.dropTreeFreshCronLocked(rec)
+				}
+				for _, rec := range pending {
+					c.dropTreeFreshCronLocked(rec)
+				}
+			}
 		}
 		c.consumeHeldRecordsLocked(recs)
 		c.mu.Unlock()
@@ -1089,16 +1120,18 @@ func (c *conv) kickInput() {
 	}
 	// This turn was delivered to the process: advance the barrier-fresh
 	// seals over exactly what was drained, and only when nothing drained
-	// waits behind it (rest) and the drain took every held entry it
-	// sealed over (!claimPartial: a durable claim plan that excluded
-	// entries leaves their seals owed until a later drain delivers
-	// them). Input queued behind a leading command is not delivered
-	// yet, so its fresh seal stays owed a release wake.
-	if len(rest) == 0 && !claimPartial {
+	// waits behind it (rest) and no excluded entry of a partial claim
+	// still carries a fresh seal (freshOwed: a fresh refused cron, or a
+	// non-cron entry past a refused cron). An excluded pre-barrier
+	// refused cron is residual behind the latch and does not preserve
+	// the delivered input's seal. Input queued behind a leading command
+	// is not delivered yet, so its fresh seal stays owed a release wake.
+	// The mail seal keeps the stricter partial-claim gate.
+	if len(rest) == 0 && !freshOwed {
 		c.treeFreshConsumed.Store(freshAtDrain)
-		if len(mail) > 0 {
-			c.treeMailConsumedSeq.Store(mailFreshAtDrain)
-		}
+	}
+	if len(rest) == 0 && !claimPartial && len(mail) > 0 {
+		c.treeMailConsumedSeq.Store(mailFreshAtDrain)
 	}
 	if !durable {
 		c.submittedRemoteMail(mail...)

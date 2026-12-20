@@ -108,7 +108,8 @@ func (r *Runner) DeliverCron(id string, mark wsinbox.Cron, prompt string) (accep
 		c.mu.Unlock()
 		return false, err
 	}
-	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{prompt}, Steer: true, Cron: &mark}, r.opts.Now()); err != nil {
+	cronName, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{prompt}, Steer: true, Cron: &mark}, r.opts.Now())
+	if err != nil {
 		c.mu.Unlock()
 		return false, err
 	}
@@ -119,13 +120,61 @@ func (r *Runner) DeliverCron(id string, mark wsinbox.Cron, prompt string) (accep
 	// A scheduled prompt firing now is a genuine fresh delivery: under
 	// a tree-stop barrier it is marked fresh for the release wake,
 	// never dropped behind the latch.
+	freshBefore := c.treeFreshSeq.Load()
 	c.noteTreeFreshInputLocked()
+	if c.treeFreshSeq.Load() > freshBefore && r.durableProcess(c.rec.Backend) {
+		// This admission sealed fresh: mark the entry so a later
+		// partial durable claim that excludes it (consent refused)
+		// keeps its seal owed instead of consuming it for the
+		// delivered input. Only durable drains consult the marks.
+		c.recordTreeFreshCronLocked(cronName, mark)
+	}
 	c.cancelModelWaitBackoffForInput()
 	c.mu.Unlock()
 	c.inboxMutated(1)
 	_ = c.persistRecord()
 	c.signalInbox()
 	return true, nil
+}
+
+// recordTreeFreshCronLocked marks a cron entry DeliverCron admitted
+// under a tree barrier as fresh-sealed work. Caller holds c.mu.
+func (c *conv) recordTreeFreshCronLocked(name string, mark wsinbox.Cron) {
+	if c.treeFreshCronNames == nil {
+		c.treeFreshCronNames = map[string]bool{}
+	}
+	c.treeFreshCronNames[name] = true
+	if mark.ID != "" {
+		if c.treeFreshCronIDs == nil {
+			c.treeFreshCronIDs = map[string]int{}
+		}
+		c.treeFreshCronIDs[mark.ID]++
+	}
+}
+
+// treeFreshCronOwedLocked reports whether rec is a cron entry admitted
+// fresh under a tree barrier and not yet claimed by a durable drain.
+// Caller holds c.mu.
+func (c *conv) treeFreshCronOwedLocked(rec wsinbox.Record) bool {
+	if c.treeFreshCronNames[rec.Name] {
+		return true
+	}
+	return rec.Entry.Cron != nil && rec.Entry.Cron.ID != "" && c.treeFreshCronIDs[rec.Entry.Cron.ID] > 0
+}
+
+// dropTreeFreshCronLocked clears a claimed cron entry's fresh marks.
+// Caller holds c.mu.
+func (c *conv) dropTreeFreshCronLocked(rec wsinbox.Record) {
+	if rec.Entry.Cron == nil {
+		return
+	}
+	delete(c.treeFreshCronNames, rec.Name)
+	if id := rec.Entry.Cron.ID; id != "" && c.treeFreshCronIDs[id] > 0 {
+		c.treeFreshCronIDs[id]--
+		if c.treeFreshCronIDs[id] == 0 {
+			delete(c.treeFreshCronIDs, id)
+		}
+	}
 }
 
 func (c *conv) withCronClaimConsent(pending, held []wsinbox.Record, claim func(wsinbox.CronClaimDisposition)) {
