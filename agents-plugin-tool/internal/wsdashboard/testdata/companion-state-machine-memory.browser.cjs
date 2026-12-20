@@ -1,0 +1,342 @@
+// Ephemeral SM memory on the live stage: refresh survival with a synchronous
+// first-update read, original custom deadline across a near-expiry reload, a
+// delayed mirror that must not revive expired data, an older-daemon (404)
+// host-RAM-only boot, and Rig Studio simulator isolation. Memory-route HTTP
+// statuses are asserted explicitly at each step, so the generic error tracker
+// skips that path; sandbox probe/CSP assertions stay with the separate
+// sandbox browser test.
+//
+// Time is controlled, not slept: an init script freezes the page Date.now at
+// a persisted fake epoch (localStorage, test-only) that reloads restore and
+// the scenario advances explicitly. All waits below are condition barriers
+// (expression/frame/network events), never fixed delays.
+'use strict';
+const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+
+const [base, packID] = process.argv.slice(2);
+const RID = 'alpha01';
+const MEMORY_SUFFIX = '/state-machine/memory';
+const ABSENT = new Map([
+  ['/favicon.ico', 404], ['/tracker/stores', 404], ['/api/companion/brain', 404], ['/support/choices', 404],
+  ['/api/remote/sessions', 503], ['/api/locks', 503],
+]);
+
+// A guarded setter called exactly once; the simulator must run this without
+// strikes, without reading ctx.memory, and without any memory-route traffic.
+const STUDIO_SCRIPT = `let called = false;
+export function update(dtMs, events, ctx) {
+  if (!called) {
+    called = true;
+    ctx.setMemory?.({ schema: 1, value: { phase: "studio", n: 1 } });
+  }
+  return { base: { clip: "idle", loop: true, seq: 200 }, expression: "happy" };
+}
+`;
+
+function isMemoryResponse(response) {
+  return new URL(response.url()).pathname.endsWith(MEMORY_SUFFIX);
+}
+function isMemoryRequest(request) {
+  return new URL(request.url()).pathname.endsWith(MEMORY_SUFFIX);
+}
+function memoryHeaders(request) {
+  const headers = request.headers();
+  return {
+    savedAtMs: Number(headers['x-companion-memory-saved-at-ms']),
+    expiresAtMs: Number(headers['x-companion-memory-expires-at-ms']),
+  };
+}
+
+function trackErrors(page, label, errors) {
+  page.on('pageerror', error => errors.push(label + ' pageerror: ' + (error && error.message ? error.message : String(error))));
+  page.on('console', message => {
+    const url = message.location().url || '';
+    if (message.type() !== 'error') return;
+    if (url) {
+      try {
+        const path = new URL(url).pathname;
+        if (path.endsWith(MEMORY_SUFFIX)) return;
+        if (ABSENT.has(path) && message.text().includes(String(ABSENT.get(path)))) return;
+      } catch (_) { /* fall through */ }
+    }
+    errors.push(label + ' console: ' + url + ' ' + message.text());
+  });
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (path.endsWith(MEMORY_SUFFIX)) return; // statuses asserted explicitly below
+    if (response.status() >= 400 && ABSENT.get(path) !== response.status()) {
+      errors.push(label + ' HTTP ' + response.status() + ' ' + path);
+    }
+  });
+}
+
+async function activate(page) {
+  await page.evaluate(pack => document.dispatchEvent(new CustomEvent('ws-companion-config', {
+    detail: { enabled: true, director: 'rules', pack, preset: '' },
+  })), packID);
+  await page.waitForFunction(pack => {
+    const state = window.WsCompanion?.debugStage?.();
+    return state?.pack === pack && state.renderer === 'vrm' && state.vrm?.loaded && state.vrm.framesRendered >= 2;
+  }, packID).catch(async error => {
+    throw new Error('stage did not load pack: ' + JSON.stringify(await page.evaluate(() => window.WsCompanion?.debugStage?.() ?? null)) + ': ' + error.message);
+  });
+}
+
+async function ensureActive(page) {
+  await page.waitForFunction(() => ['active', 'fallback'].includes(document.querySelector('.ws-companion')?.dataset.stateMachine));
+  const status = await page.evaluate(() => window.WsCompanion.stateMachine.status());
+  assert.equal(status.status, 'active', 'script must stay active: ' + JSON.stringify(status));
+}
+
+async function openStage(page) {
+  await page.goto(base + '/s/' + RID);
+  await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+  await activate(page);
+  await ensureActive(page);
+}
+
+async function reloadStage(page) {
+  await page.reload();
+  await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+  await activate(page);
+  await ensureActive(page);
+}
+
+async function waitFace(page, expression) {
+  await page.waitForFunction(want => window.WsCompanion.debugStage().vrm.expression === want, expression)
+    .catch(async error => {
+      const state = await page.evaluate(() => {
+        const d = window.WsCompanion?.debugStage?.();
+        return d ? { pack: d.pack, expression: d.vrm?.expression, status: document.querySelector('.ws-companion')?.dataset.stateMachine } : null;
+      }).catch(() => null);
+      throw new Error('face ' + expression + ' not reached (state ' + JSON.stringify(state) + '): ' + error.message);
+    });
+}
+
+// Causal tick barrier: rendering keeps advancing only while the ticker runs,
+// so N further frames at the wanted expression prove later ticks observed it.
+async function waitTicksAt(page, expression, frames = 3) {
+  const before = await page.evaluate(() => window.WsCompanion.debugStage().vrm.framesRendered);
+  await page.waitForFunction(({ want, n, frames }) => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.expression === want && d.framesRendered >= n + frames;
+  }, { want: expression, n: before, frames }).catch(async error => {
+    throw new Error('ticks at ' + expression + ' did not advance: ' + error.message);
+  });
+}
+
+async function advanceClock(page, ms) {
+  await page.evaluate(add => window.__smTestClock.advance(add), ms);
+}
+
+async function daemonMemory(page) {
+  return page.evaluate(async id => {
+    const response = await fetch('/api/companion/packs/' + encodeURIComponent(id) + '/state-machine/memory', { credentials: 'same-origin' });
+    return {
+      status: response.status,
+      expiresAtMs: response.headers.get('x-companion-memory-expires-at-ms'),
+      body: response.status === 200 ? await response.json() : null,
+    };
+  }, packID);
+}
+
+const simData = (page, key) => page.evaluate(k => document.getElementById('studioSim')?.dataset[k] ?? '', key);
+async function waitSim(page, key, want) {
+  await page.waitForFunction(([k, w]) => document.getElementById('studioSim')?.dataset[k] === w, [key, want])
+    .catch(async error => {
+      const log = await page.locator('#studioSimLog li').allTextContents().catch(() => []);
+      throw new Error('simulator ' + key + '=' + JSON.stringify(await simData(page, key)) + ' want ' + want + '; log: ' + log.join(' | ') + ': ' + error.message);
+    });
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
+  const errors = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
+    await context.addInitScript(() => {
+      if (self !== top) return;
+      const workers = navigator.serviceWorker;
+      if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+    });
+    // Controlled page clock: freeze Date.now at a persisted fake epoch so
+    // deadlines advance exactly when the scenario says so, across reloads.
+    // Date.now reads the epoch from localStorage on every call: the stage
+    // conductor may live in a child frame whose own closure copy would not
+    // see a top-frame advance, but storage is the one shared source.
+    await context.addInitScript(() => {
+      try {
+        const KEY = '__smMemoryFakeNow';
+        let fake = Number(localStorage.getItem(KEY));
+        if (!Number.isFinite(fake) || fake <= 0) {
+          fake = Date.now();
+          localStorage.setItem(KEY, String(fake));
+        }
+        const realNow = Date.now;
+        window.__smTestClock = {
+          advance(ms) {
+            try {
+              const current = Number(localStorage.getItem(KEY)) || fake;
+              localStorage.setItem(KEY, String(current + ms));
+            } catch (_) { /* ignore */ }
+          },
+          now() { return Date.now(); },
+        };
+        Date.now = () => {
+          try {
+            const stored = Number(localStorage.getItem(KEY));
+            return Number.isFinite(stored) && stored > 0 ? stored : realNow();
+          } catch (_) { return realNow(); }
+        };
+      } catch (_) { /* no storage: real clock, the scenario then fails visibly */ }
+    });
+
+    const page = await context.newPage();
+    applyDefaultTimeouts(page);
+    trackErrors(page, 'Stage', errors);
+
+    // One route gate for the memory path: pass-through, a causal hold on the
+    // delayed generation's POST, and a simulated older daemon (404).
+    let memoryMode = 'pass';
+    let heldInfo = null;
+    let heldResolve;
+    let gateResolve;
+    const heldReady = new Promise(resolve => { heldResolve = resolve; });
+    const gate = new Promise(resolve => { gateResolve = resolve; });
+    await page.route('**' + MEMORY_SUFFIX, async route => {
+      const request = route.request();
+      if (memoryMode === 'offline') {
+        await route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not found"}' });
+        return;
+      }
+      if (memoryMode === 'hold' && request.method() === 'POST') {
+        let body = null;
+        try { body = request.postDataJSON(); } catch (_) { /* not JSON */ }
+        if (body && body.value && body.value.phase === 'delayed') {
+          heldInfo = { headers: memoryHeaders(request), body };
+          heldResolve();
+          await gate;
+        }
+      }
+      await route.continue();
+    });
+
+    const firstMirror = page.waitForResponse(r => isMemoryResponse(r) && r.request().method() === 'POST');
+    await openStage(page);
+
+    // Cold start: tick 1 sees no memory and writes it, tick 2 reads host RAM.
+    await waitFace(page, 'annoyed');
+    await waitFace(page, 'happy');
+    const mirrorResponse = await firstMirror;
+    assert.equal(mirrorResponse.status(), 200, 'first mirror accepted by the daemon');
+    const mirrorRequest = mirrorResponse.request();
+    const firstStamps = memoryHeaders(mirrorRequest);
+    assert.equal(firstStamps.expiresAtMs - firstStamps.savedAtMs, 600000, 'custom TTL carried in the mirror headers');
+    assert.deepEqual(mirrorRequest.postDataJSON(), { schema: 1, value: { phase: 'custom', n: 1 }, ttlMs: 600000 });
+    console.log('host RAM read-back and daemon mirror with original custom deadline verified');
+
+    // Near expiry (10s of fake time left): a full reload must seed the host
+    // from the daemon before the conductor loads, so tick 1 already sees it.
+    await advanceClock(page, 590000);
+    await reloadStage(page);
+    await waitFace(page, 'startled');
+    await waitFace(page, 'happy');
+    console.log('refresh just before expiry: first update received the snapshot synchronously');
+
+    // Past the ORIGINAL deadline the snapshot must be gone: bootstrap did not
+    // restart the TTL at reload. The tick that observes expiry writes the
+    // short-lived delayed generation instead.
+    memoryMode = 'hold';
+    await advanceClock(page, 11000);
+    await waitFace(page, 'cry');
+    await waitFace(page, 'wink');
+    await heldReady;
+    assert.deepEqual(heldInfo.body, { schema: 1, value: { phase: 'delayed', n: 2 }, ttlMs: 20000 });
+    assert.equal(heldInfo.headers.expiresAtMs - heldInfo.headers.savedAtMs, 20000, 'delayed write keeps its original stamps');
+    const delayedResponse = page.waitForResponse(r => isMemoryResponse(r) && r.request().method() === 'POST'
+      && (() => { try { return r.request().postDataJSON()?.value?.phase === 'delayed'; } catch (_) { return false; } })());
+    // Let the delayed generation expire (host clock) while its POST is still
+    // held in flight, then release it: the daemon must reject the stale
+    // write and the host must never revive it.
+    await advanceClock(page, 21000);
+    await waitFace(page, 'focused');
+    gateResolve();
+    const rejected = await delayedResponse;
+    assert.equal(rejected.status(), 400, 'daemon rejects the delayed mirror past its deadline');
+    await waitTicksAt(page, 'focused');
+    const afterReject = await daemonMemory(page);
+    assert.equal(afterReject.status, 200, 'daemon slot still readable');
+    assert.equal(afterReject.body.savedAtMs, firstStamps.savedAtMs, 'rejected delayed write left the slot unchanged');
+    assert.equal(afterReject.body.value.phase, 'custom');
+    assert.equal(Number(afterReject.expiresAtMs), firstStamps.expiresAtMs);
+    console.log('original deadline held across refresh; delayed mirror rejected without revival');
+
+    // Older daemon: every memory request answers 404. Bootstrap treats it as
+    // empty and the page runs host-RAM-only; the failed mirror is swallowed.
+    memoryMode = 'offline';
+    const offlineMirror = page.waitForResponse(r => isMemoryResponse(r) && r.request().method() === 'POST');
+    await reloadStage(page);
+    await waitFace(page, 'annoyed');
+    await waitFace(page, 'happy');
+    assert.equal((await offlineMirror).status(), 404, 'mirror attempted against the 404 daemon');
+    await waitTicksAt(page, 'happy');
+    memoryMode = 'pass';
+    const daemonBefore = await daemonMemory(page);
+    assert.equal(daemonBefore.status, 200);
+    assert.equal(daemonBefore.body.savedAtMs, firstStamps.savedAtMs, '404 phase never reached the daemon');
+    console.log('404 older-daemon boot: empty bootstrap, host-RAM-only operation verified');
+
+    // Studio isolation: a guarded-setter script runs in the actual simulator
+    // against the same pack, with no memory-route traffic from the Studio
+    // page, no ctx.memory, no strike/fallback log entries, and the daemon
+    // slot byte-identical afterwards.
+    await page.evaluate(async ({ id, script }) => {
+      const catalog = await (await fetch('/api/companion/packs')).json();
+      const pack = catalog.packs.find(p => p.id === id);
+      const response = await fetch('/api/companion/packs/' + id + '/state-machine', {
+        method: 'PUT', headers: { 'Content-Type': 'text/javascript', 'If-Match': '"' + pack.rev + '"' }, body: script,
+      });
+      if (!response.ok) throw new Error('studio script save ' + response.status + ': ' + await response.text());
+    }, { id: packID, script: STUDIO_SCRIPT });
+
+    const studio = await context.newPage();
+    applyDefaultTimeouts(studio);
+    trackErrors(studio, 'Studio', errors);
+    const studioMemoryRequests = [];
+    studio.on('request', request => { if (isMemoryRequest(request)) studioMemoryRequests.push(request.method() + ' ' + new URL(request.url()).pathname); });
+    await studio.bringToFront();
+    await studio.goto(base + '/companion/studio?pack=' + packID);
+    await studio.waitForFunction(id => {
+      const state = window.WsRigStudio?.getState();
+      return state?.packId === id && window.WsRigStudio.getStageDebug()?.ready && window.WsRigStudio.getStageDebug().renderCount >= 3;
+    }, packID);
+    await studio.locator('[data-drawer-tab="sm"]').click();
+    await waitSim(studio, 'script', 'yes');
+    await waitSim(studio, 'contract', 'update');
+    await waitSim(studio, 'status', 'active');
+    await studio.waitForFunction(() => (document.getElementById('studioSimIntent')?.textContent || '').includes('"expression": "happy"'));
+    const rendersBefore = await studio.evaluate(() => window.WsRigStudio.getStageDebug().renderCount);
+    await studio.waitForFunction(n => window.WsRigStudio.getStageDebug().renderCount >= n + 3, rendersBefore);
+    assert.equal(await simData(studio, 'status'), 'active', 'guarded setter produced no strike or fallback');
+    const logKinds = await studio.evaluate(() => [...document.querySelectorAll('#studioSimLog li')].map(li => li.dataset.kind));
+    assert.deepEqual(logKinds.filter(kind => ['fallback', 'error', 'warning'].includes(kind)), [], 'no fallback/strike warnings in the simulator log: ' + JSON.stringify(logKinds));
+    assert.equal(await studio.evaluate(() => (document.querySelector('.rsa-sim-pre')?.textContent || '').includes('"memory"')), false, 'simulator ctx carries no memory');
+    assert.deepEqual(studioMemoryRequests, [], 'Studio issued no memory-route requests');
+    const daemonAfter = await daemonMemory(page);
+    assert.deepEqual(daemonAfter, daemonBefore, 'daemon slot unchanged by the Studio simulation');
+    console.log('Studio simulator isolation verified (no network, no strikes, daemon unchanged)');
+
+    assert.deepEqual(errors, [], 'unexpected page errors');
+    console.log('companion SM ephemeral memory browser verification passed');
+  } finally {
+    await browser.close().catch(() => {});
+  }
+})().catch(error => {
+  console.error(error && error.stack ? error.stack : String(error));
+  process.exitCode = 1;
+});
