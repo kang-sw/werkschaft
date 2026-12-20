@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ab741f059f7a4e72
+completed: 2026-12-20
 ---
 
 # Granular Sub-Step Panel Authoring Rule for Whiteboard Playbooks and Executor
@@ -111,3 +112,19 @@ Source auditing at the landed whiteboard baseline (`8a923b031bb6`), rechecked ag
      - `go -C agents-plugin-tool test -count=1 -run 'TestWhiteboard|TestProductModeBlockSelection|TestPreferDiagram' ./internal/mcp`
      - `go -C agents-plugin-tool test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`
      - `git diff --check`
+
+### Result (521f1070) - 2026-12-20
+
+Phase 1 landed at `521f10701716587d612dddbcf7f2ae56a4243fa1` (T0 prompt/manifest/prompt-test only; zero Go runtime, schema, UI, or DB changes):
+
+- `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md`: new shared `Panel granularity` bullet after panel versioning, outside all lead-only blocks — new named panel per independently reviewable sub-step/milestone, `name`/`id="pN"`/`wb:change` reuse only for same-artifact revision or a single live state panel, `<v:beat>` defined as a `<ws:view>` section inside one panel.
+- `agents-plugin-wsflow/rsrc/whiteboard-executor/whiteboard-executor.md`: selection criterion beside `update/merge/create panels` — fresh named panel on sub-step/milestone advance; Dispatch/End anchors and the router-sliced remembered-context phrase preserved.
+- `agents-plugin-wsflow/rsrc/lead-workflow-manual/whiteboard-execute.md`: plain-language clause inside the existing presentation bullet only; exact 12 bullets, exact 342-byte citation line, and zero `wb:` tokens preserved.
+- `agents-plugin-wsflow/rsrc/manifest.json`: regenerated; exactly the 3 edited resource hashes change, `runtime.json` unchanged.
+- Tests: `whiteboardSharedGuardSamples` gains the whiteboard.md granularity literals, consumed by the existing authenticated public-sidecar (`whiteboard_sidecar_test.go:210`), private-router (`whiteboard_router_test.go:439`), and direct-lead (`whiteboard_lead_blocks_test.go` shipped/direct calls) assertions — satisfying (6270) without duplicating fixtures; `whiteboard_sidecar_prompt_test.go` pins the executor and lead clauses.
+
+Verification (all exit 0, on final wording): `generate-package-assets.py --regen-manifest/--check/--inventory` ok; `python3 -m unittest discover agents-plugin-wsflow/tests` 271 OK (skipped=5); `go test ./internal/wsrsrc/...` ok; `go test -run 'TestWhiteboard|TestProductModeBlockSelection|TestPreferDiagram' ./internal/mcp` ok; `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil` ok; `git diff --check` ok. No warnings in command tails (python launcher stderr lines are expected test fixtures).
+
+Fresh-reader audits (3 independent, one per edited Markdown, target file only): all three converged on one in-scope important finding — panel-boundary ambiguity between sub-step advance and same-artifact revision — fixed with a consistent checkpoint/detail tie-breaker (more detail inside the current checkpoint stays in its panel; a checkpoint needing its own citation/review decision opens a new panel) plus a brief `<v:beat>` definition. All other findings classified out-of-scope: pre-existing prose tightened only under the deferred follow-up rejected by (6269)=b; no restructuring bundled into this isolated T0 change.
+
+Review: lead-approved `lite` scope over `83ce5bc6c472b5b54e6f20faeaceb2bcc816d8d7..521f10701716587d612dddbcf7f2ae56a4243fa1`; fresh read-only `code-review-lite` (Reviewer tier: medium) returned clean with no Critical/Important/Minor findings and no `escalation:` signal in its findings artifact.
