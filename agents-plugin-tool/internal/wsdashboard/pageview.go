@@ -426,13 +426,43 @@ func (a AgentNode) Rate() int64 {
 	return max(int64(math.Round(a.OutputTps)), 1)
 }
 
+// tickerEligible reports whether a row may tick its cumulative active-time
+// clock. A hosted held-done row needs an authoritative open union segment and
+// live evidence; terminal, failed, dead and retired Pi rows never tick from a
+// stale projected start.
+func tickerEligible(status string, retiredPi, alive, holding bool, backgroundTasks int, activityStartedAt int64) bool {
+	if retiredPi || status == wslive.StatusFailed {
+		return false
+	}
+	if status == wslive.StatusRunning {
+		return true
+	}
+	return status == wslive.StatusDone && activityStartedAt > 0 &&
+		(alive || holding || backgroundTasks > 0)
+}
+
+func agentTickerEligible(a wslive.Agent) bool {
+	return tickerEligible(a.Status, retiredPiRow(a), a.Alive, a.Holding, a.BackgroundTasks, a.ActivityStartedAt)
+}
+
+// TickerEligible reports whether the agent card's duration cell ticks.
+func (a AgentNode) TickerEligible() bool { return agentTickerEligible(a.Agent) }
+
 // ActiveSince is the shifted ticker base for the current working segment.
-// A running row without a turn start can be held but idle; it must not tick.
+// Hosted rows use the open union segment; native and legacy rows fall back to
+// their own turn start. Rows without a live segment must not tick.
 func (a AgentNode) ActiveSince() int64 {
-	if !a.IsRunning() || a.TurnStartedAt <= 0 {
+	if !agentTickerEligible(a.Agent) {
 		return 0
 	}
-	return a.TurnStartedAt - max(a.ActiveMs, 0)
+	start := a.ActivityStartedAt
+	if start <= 0 {
+		start = a.TurnStartedAt
+	}
+	if start <= 0 {
+		return 0
+	}
+	return start - max(a.ActiveMs, 0)
 }
 
 // HasStats reports whether the row shows telemetry or a finished timestamp.

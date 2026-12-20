@@ -285,11 +285,17 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	closed := hasRec && (rec.ClosedAt != "" || handedOff || rec.Status == "closed")
 	failed := (hasRec && rec.Status == "failed") || (hasRow && row.Status == "failed")
 	running := (hasRec && rec.Status == "running") || (hasRow && row.Status == "running")
-	alive := !closed && !failed && ((hasRec && rec.Alive) || (hasRow && (row.Alive || row.Holding)))
+	holding := (hasRec && rec.Holding) || (hasRow && row.Holding)
+	ownTurn := (hasRec && rec.Status == "running") || (hasRow && row.TurnStartedAt > 0)
+	alive := !closed && !failed && ((hasRec && (rec.Alive || rec.Holding)) || (hasRow && (row.Alive || row.Holding)))
 	active := !closed && !failed && (running || alive || row.Compacting)
 	item := overviewAgentItem{ReplyID: id, Label: rec.Label, Harness: rec.Backend, Model: rec.Model, Effort: rec.Effort, Tier: rec.Tier,
 		StartedAtMs: overviewMillis(rec.CreatedAt), LastActiveAtMs: overviewMillis(rec.LastActiveAt), ActiveMs: rec.ActiveMs,
 		UnreadMail: rec.UnreadMail, Href: "/s/" + id}
+	activityStartedAt := rec.ActivityStartedAt
+	if !hasRec || (rec.ActiveMs == 0 && rec.ActivityStartedAt == 0 && hasRow) {
+		item.ActiveMs, activityStartedAt = row.ActiveMs, row.ActivityStartedAt
+	}
 	if item.Label == "" {
 		item.Label = row.Label
 	}
@@ -307,9 +313,6 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	}
 	if item.StartedAtMs == 0 {
 		item.StartedAtMs = row.StartedAt
-	}
-	if item.ActiveMs == 0 {
-		item.ActiveMs = row.ActiveMs
 	}
 	item.TurnStartedAtMs, item.EndedAtMs = row.TurnStartedAt, row.EndedAt
 	activity := row.Activity
@@ -347,9 +350,9 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	}
 	if active {
 		item.Status = "idle"
-		if running {
+		if running && (ownTurn || !holding) {
 			item.Status = "running"
-		} else if row.Holding || rec.Holding {
+		} else if holding {
 			item.Status = "holding"
 		}
 		item.Phase = overviewPhase(activity.Phase)
@@ -387,6 +390,18 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		if at := overviewStamp(rec.ClosedAt); at != 0 {
 			item.EndedAtMs = at
 		}
+	}
+	clockStatus := wslive.StatusDone
+	if running {
+		clockStatus = wslive.StatusRunning
+	}
+	bgTasks := 0
+	if hasRow {
+		bgTasks = row.BackgroundTasks
+	}
+	if active && activityStartedAt > 0 && tickerEligible(clockStatus, hasRow && retiredPiRow(row),
+		(hasRec && rec.Alive) || (hasRow && row.Alive), holding, bgTasks, activityStartedAt) {
+		item.ActivityStartedAtMs = activityStartedAt
 	}
 	workDir := rec.Cwd
 	if workDir == "" {
