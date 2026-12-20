@@ -213,8 +213,8 @@ export async function captureLayeredReplay(
   let nextTickMs = LAYERED_REPLAY_TICK_MS;
   let positiveTicks = 0;
   let stageAcquired = false;
-  let sourcePackId = "";
-  let sourceEtag = "";
+  let stageGuarded = false;
+  let isSourceCurrent: (() => boolean) | null = null;
   let bridgePackIdAtStart: string | undefined;
   let bridgeRevAtStart: string | undefined;
   let eventClockSec = 0;
@@ -245,24 +245,11 @@ export async function captureLayeredReplay(
   const liveWasActive = liveDriver.active();
   const replayOwnerGetter = () => replayOwnerToken;
 
-  /** Fences a pack/rev change that landed while an await was pending:
-   * either seam (the session's loaded source or the bridge's bound
-   * pack/rev) moving away from its capture-time value aborts the replay
-   * instead of sampling the new pack under the old replay's timeline.
-   * A null replaySource (session busy/loading) is not by itself a change;
-   * the bridge values captured with the source still guard that window. */
+  // O(1) session predicate + bridge pack/rev captured at source time; any move aborts instead of sampling a new pack on the old timeline. The predicate is set before the first await where assertCurrent can run.
   const assertCurrent = () => {
-    if (!sourcePackId) return;
-    const cur = session.replaySource();
-    if (cur && (cur.packId !== sourcePackId || cur.etag !== sourceEtag)) {
-      throw new Error("layered replay: pack changed during replay");
-    }
-    if (bridgePackIdAtStart && S.state?.packInfo?.id !== bridgePackIdAtStart) {
-      throw new Error("layered replay: pack changed during replay");
-    }
-    if (bridgeRevAtStart && S.state?.rev !== bridgeRevAtStart) {
-      throw new Error("layered replay: pack changed during replay");
-    }
+    if (isSourceCurrent && !isSourceCurrent()) throw new Error("layered replay: pack changed during replay");
+    if (bridgePackIdAtStart && S.state?.packInfo?.id !== bridgePackIdAtStart) throw new Error("layered replay: pack changed during replay");
+    if (bridgeRevAtStart && S.state?.rev !== bridgeRevAtStart) throw new Error("layered replay: pack changed during replay");
   };
 
   const localSeqFor = (instanceSeq: number): number => {
@@ -544,20 +531,17 @@ export async function captureLayeredReplay(
     liveResume = liveDriver.hold();
     const source = session.replaySource();
     if (!source) throw new Error("layered replay: state machine is not ready (still loading or unavailable)");
-    sourcePackId = source.packId;
-    sourceEtag = source.etag;
+    isSourceCurrent = session.replaySourceCurrent(source);
     bridgePackIdAtStart = S.state?.packInfo?.id;
     bridgeRevAtStart = typeof S.state?.rev === "string" && S.state.rev ? S.state.rev : undefined;
     replayCtxRaw = { ...source.baseCtx };
     delete replayCtxRaw["memory"];
     replayCtxRaw["catalog"] = source.catalog;
-    // Engine handoff: the creation is handed off only when awaitGuard
-    // resolves it, and the fresh load itself receives the bundled guard
-    // signal so a stalled load aborts promptly. A rejection (abort/
-    // deadline) registers a one-time late dispose for a creation that
-    // settles anyway; a resolved engine is never disposed by that
-    // handler, and the unwind dispose stays the single owner once
-    // handed off (marked immediately, before any further check).
+    // Guard the live stage before awaiting the slow fresh load so its transport/spawns cannot advance; clear/lifecycle/context wait until the manual driver exists (creation errors must not clear spawns).
+    stageGuarded = true;
+    stage?.setLiveRenderGuarded?.(true);
+    stage?.setSpawnsSuspended?.(true);
+    // Handoff only on awaitGuard resolve; a rejection registers a one-time late dispose, and the unwind dispose owns a handed-off engine.
     let creation: Promise<SimReplayEngine | null>;
     try {
       creation = session.createReplayEngine({ source, signal: guardAbortSignal });
@@ -588,13 +572,8 @@ export async function captureLayeredReplay(
       onSpawn: entry => { if (!fenced) stage?.spawnFromMixer?.(entry); },
       onDiagnostic: message => { if (!fenced && diagnostics.length < 4) diagnostics.push(message.slice(0, 200)); },
     });
-    // The stage is acquired only here, once the manual driver exists:
-    // until this flag is set the unwind must not clear live spawns or
-    // alter any live guard (a creation/source failure never touched
-    // the stage, so it must not reset it either).
+    // Stage fully acquired only once the manual driver exists; the render/spawn guard above is already on.
     stageAcquired = true;
-    stage?.setLiveRenderGuarded?.(true);
-    stage?.setSpawnsSuspended?.(true);
     stage?.setSpawnLifecycle?.(onLifecycle);
     stage?.setReplaySpawnContext?.({ getOwner: replayOwnerGetter });
     recording = false;
@@ -629,9 +608,7 @@ export async function captureLayeredReplay(
   } catch (e) {
     failure = e;
   } finally {
-    // Unwind in every outcome; each step is guarded so one failure cannot
-    // skip the rest. Cleanup despawns are fenced out of the timeline.
-    // Stage guard/spawn resets run only when the stage was acquired.
+    // Unwind in every outcome; each step guarded so one failure cannot skip the rest. Full stage resets only when acquired; a creation error only unguards (never clears spawns).
     if (guardTimer !== undefined) clearTimeout(guardTimer);
     cleanupGuardLink?.();
     fenced = true;
@@ -643,12 +620,12 @@ export async function captureLayeredReplay(
       unwind("clear spawns", () => stage?.clearSpawns?.("reset"));
       unwind("spawn lifecycle", () => stage?.setSpawnLifecycle?.(null));
       unwind("replay spawn context", () => stage?.setReplaySpawnContext?.(null));
-      unwind("spawns suspended", () => stage?.setSpawnsSuspended?.(false));
-      if (!liveWasActive) unwind("pose restore", () => S.evaluateCurrentPose?.());
     }
+    if (stageGuarded) unwind("spawns suspended", () => stage?.setSpawnsSuspended?.(false));
+    if (stageAcquired && !liveWasActive) unwind("pose restore", () => S.evaluateCurrentPose?.());
     unwind("live driver resume", () => liveResume?.());
     unwind("session resume", () => sessionResume?.());
-    if (stageAcquired) unwind("live render guard", () => stage?.setLiveRenderGuarded?.(false));
+    if (stageGuarded) unwind("live render guard", () => stage?.setLiveRenderGuarded?.(false));
   }
 
   if (failure) throw failure;

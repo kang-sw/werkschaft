@@ -139,8 +139,10 @@ export type SimSession = {
   clipMark(name: string, clipKey: string, timeSec: number, frameToken?: number): void;
   /** Surfaces a layered mixer diagnostic (spawn fallback, budget, VRMA suspend) in the simulator log. */
   mixerDiagnostic(message: string): void;
-  /** Snapshot of the currently loaded source for isolated replay, or null while work is busy, the host is loading/unavailable, or the loaded revision is stale against the pack revision. baseCtx is a reset deterministic context (fresh lead/rail/ui/messenger, the pack's notifications, no live patches, memory, brain/input or pending swap) with its catalog carried separately; mutating the snapshot never touches live sim. */
+  /** Cloned snapshot of the loaded source for isolated replay (reset baseCtx, catalog separate; mutating it never touches live sim), or null while busy/loading/unavailable/stale. */
   replaySource(): SimReplaySource | null;
+  /** O(1) staleness predicate for a captured source: captures generation/pack/rev/loaded-etag once (no cloning); false when any moves, on disposal, or if the source was never current. */
+  replaySourceCurrent(source: SimReplaySource): () => boolean;
   /** Fresh replay engine from the given source snapshot (default: replaySource()): a new sandbox host with NO memory sink (the Studio factory wiring) seeded with the reset context at the fixed replay UTC clock, or a fresh builtin engine; null when unavailable, fallen back, or aborted. `signal` aborts a stalled initial load promptly, disposing the fresh host exactly once. */
   createReplayEngine(options?: { source?: SimReplaySource | null; signal?: AbortSignal }): Promise<SimReplayEngine | null>;
   /** Holds live execution for replay without resetting it: pauses the update ticker, gates queued session work, fences late update/diagnostic/continuation writes, and holds the legacy player (beat timers pause with their remaining time). The live playback generation, playback state and prior ticker-paused desire are preserved (no playGen bump, no reset), so in-progress intents and queued playback continue on resume. Returns an idempotent resume restoring exactly that prior paused desire. */
@@ -465,6 +467,12 @@ export function createSimSession(deps: SimDeps): SimSession {
     if (builtin) return { kind: "builtin", ...common };
     if (!host || !loadedScript || host.state().status !== "active") return null;
     return { kind: "host", scriptText: loadedScript, ...common };
+  }
+
+  function replaySourceCurrent(source: SimReplaySource): () => boolean {
+    const gen = generation, currentPack = pack, rev = pack?.rev ?? "", etag = loadedEtag;
+    if (!currentPack || source.packId !== currentPack.id || source.etag !== etag || etag !== rev) return () => false;
+    return () => generation === gen && pack === currentPack && pack.rev === rev && loadedEtag === etag;
   }
 
   async function createReplayEngine(options?: { source?: SimReplaySource | null; signal?: AbortSignal }): Promise<SimReplayEngine | null> {
@@ -905,6 +913,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     replaySource,
+    replaySourceCurrent,
     createReplayEngine,
     holdForReplay,
 

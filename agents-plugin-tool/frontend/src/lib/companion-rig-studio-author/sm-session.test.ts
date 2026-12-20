@@ -541,6 +541,34 @@ test("replaySource rejects a stale revision", async () => {
   assert.equal(h.session.replaySource(), null, "loaded r0 is stale against pack revision rX");
 });
 
+test("replaySourceCurrent stays true for the loaded source and turns false on rev move, reload, and mismatched source", async () => {
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"], ["r1", "export const v = 1;"]]) });
+  await h.session.pack(scripted());
+  const source = h.session.replaySource()!;
+  const current = h.session.replaySourceCurrent(source);
+  assert.equal(current(), true);
+  assert.equal(current(), true, "repeated checks are stable");
+  assert.equal(h.session.replaySourceCurrent({ ...source, etag: "rX" })(), false, "a source that is not the loaded etag is never current");
+  assert.equal(h.session.replaySourceCurrent({ ...source, packId: "other" })(), false);
+  const updated = h.session.scriptUpdated("r1");
+  assert.equal(current(), false, "pack rev moving to r1 falsifies synchronously, before the load");
+  await updated;
+  assert.equal(current(), false);
+  const r1 = h.session.replaySourceCurrent(h.session.replaySource()!);
+  assert.equal(r1(), true, "the newly loaded r1 source is current");
+  await h.session.pack(scripted("r1"));
+  assert.equal(r1(), false, "re-packing the same rev still bumps the generation");
+});
+
+test("replaySourceCurrent turns false on dispose (unloaded session)", async () => {
+  const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]) });
+  await h.session.pack(scripted());
+  const current = h.session.replaySourceCurrent(h.session.replaySource()!);
+  assert.equal(current(), true);
+  h.session.dispose();
+  assert.equal(current(), false, "disposal falsifies the predicate instead of bypassing the guard");
+});
+
 test("holdForReplay pauses the ticker, gates queued work, and restores the prior paused desire", async () => {
   const h = harness({ scripts: new Map([["r0", "export const v = 0;"]]), contractFor: () => "update" });
   await h.session.pack(scripted());

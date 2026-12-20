@@ -85,6 +85,7 @@ function makeHarness(cfg: HarnessConfig = {}) {
     sessionHoldCalls: 0, sessionResumeCalls: 0, liveResumeCalls: 0, driverHoldCalls: 0,
     fixtureRestoredAtResume: [] as boolean[],
     createEngineCalls: 0, engineDisposeCalls: 0, engineDisposedAtEncoded: [] as boolean[],
+    replaySourceCalls: 0, replayPredicateCalls: 0, sourceCurrent: true,
     createManualCalls: 0, engineCalls: [] as EngineCall[], engine: null as SimReplayEngine | null,
     manualOverrides: null as Rec | null,
     manual: {
@@ -168,7 +169,11 @@ function makeHarness(cfg: HarnessConfig = {}) {
         catch { h.fixtureRestoredAtResume.push(false); }
       };
     },
-    replaySource() { return source; },
+    replaySource() { h.replaySourceCalls++; return source; },
+    replaySourceCurrent(src: SimReplaySource) {
+      h.replayPredicateCalls++;
+      return () => h.sourceCurrent && src === source;
+    },
     async createReplayEngine() {
       h.createEngineCalls++;
       const eng = cfg.engineFactory ? await cfg.engineFactory(h as unknown as EngineFactoryHarness) : defaultEngine();
@@ -286,7 +291,7 @@ function makeHarness(cfg: HarnessConfig = {}) {
 }
 type Harness = ReturnType<typeof makeHarness>;
 
-function assertRestored(h: Harness, stageTouched = true) {
+function assertRestored(h: Harness, stageTouched = true, stageGuardedOnly = false) {
   h.fixture.restored();
   assert.deepEqual(clone(h.bridgeState), h.bridgeSnapshot, "bridge playing/playhead/selection untouched");
   assert.deepEqual(clone(h.live), h.liveSnapshot, "live closure/clock/memory untouched");
@@ -299,6 +304,12 @@ function assertRestored(h: Harness, stageTouched = true) {
     assert.equal(h.stage.lifecycleCb, null);
     assert.equal(h.stage.replayContext, null);
     assert.ok(h.stage.clearCalls >= 2, "spawns cleared at start and on unwind");
+  } else if (stageGuardedOnly) {
+    assert.deepEqual(h.stage.guardedLog, [true, false], "stage guarded during creation, then unguarded");
+    assert.deepEqual(h.stage.suspendedLog, [true, false]);
+    assert.equal(h.stage.clearCalls, 0, "creation error never clears spawns");
+    assert.equal(h.stage.lastLifecycleCb, null);
+    assert.equal(h.stage.replayContext, null);
   } else {
     assert.deepEqual(h.stage.guardedLog, []);
     assert.deepEqual(h.stage.suspendedLog, []);
@@ -571,7 +582,7 @@ test("cancellation on stalled clip readiness never applies the pending state, ev
   assert.equal(h.manual.sampleZeroCalls, 0);
 });
 
-test("cancellation during engine creation disposes the late engine exactly once and never touches the stage", async () => {
+test("cancellation during engine creation guards the stage without clearing spawns and disposes the late engine exactly once", async () => {
   const creation = deferred<SimReplayEngine | null>();
   const entered = deferred();
   let lateDispose = 0;
@@ -587,9 +598,13 @@ test("cancellation during engine creation disposes the late engine exactly once 
   const pending = h.run({ timesSec: [0, 0.1] }, controller.signal);
   const rejection = assert.rejects(pending, /layered replay aborted/);
   await entered.promise;
+  assert.deepEqual(h.stage.guardedLog, [true], "live stage transport cannot advance during the slow fresh load");
+  assert.deepEqual(h.stage.suspendedLog, [true]);
+  assert.equal(h.stage.clearCalls, 0, "no spawn clear before the manual driver exists");
+  assert.equal(h.createManualCalls, 0);
   controller.abort();
   await rejection;
-  assertRestored(h, false);
+  assertRestored(h, false, true);
   assert.equal(h.createManualCalls, 0);
   creation.resolve(lateEngine);
   await drain();
@@ -600,10 +615,24 @@ test("cancellation during engine creation disposes the late engine exactly once 
 test("engine creation rejection restores without a late dispose", async () => {
   const h = makeHarness({ engineFactory: () => Promise.reject(new Error("creation boom")) });
   await assert.rejects(h.run({ timesSec: [0, 0.1] }), /creation boom/);
-  assertRestored(h, false);
+  assertRestored(h, false, true);
   await drain();
   assert.equal(h.engineDisposeCalls, 0);
   assert.equal(h.createManualCalls, 0);
+});
+
+test("source identity predicate is captured once; a stale source aborts mid-replay without re-snapshotting", async () => {
+  const h = makeHarness({
+    stepUpdate: () => {
+      h.sourceCurrent = false;
+      return { state: { base: { clip: "wave" } }, durationMs: 0, warnings: [], fallback: false, swapLaptop: false };
+    },
+  });
+  await assert.rejects(h.run({ timesSec: [0, 0.1] }), /pack changed during replay/);
+  assert.equal(h.replaySourceCalls, 1, "replaySource is not re-snapshotted (no cloning) per tick/await");
+  assert.equal(h.replayPredicateCalls, 1, "the O(1) predicate is captured once");
+  assert.equal(h.manual.setStateCalls.length, 0, "stale source never reaches the mixer");
+  assertRestored(h);
 });
 
 test("a fallen-back worker fails the capture instead of sampling the stale pose as success", async () => {
