@@ -445,19 +445,6 @@
         }
       }
     },
-    "261221-bug-canary-check-failure-reason-display": {
-      "registered_at": "2026-12-20T15:02:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T15:20:31Z",
-        "impl": {
-          "branch": "impl/develop/polo-kiln-talon"
-        }
-      }
-    },
     "261221-bug-companion-spawn-group1-default-scale-and-anchor-docs": {
       "registered_at": "2026-12-20T15:44:25Z"
     },
