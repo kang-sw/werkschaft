@@ -945,3 +945,117 @@ func TestHolderCutoverStartRealStoreAndFaultRecovery(t *testing.T) {
 		waitDone(t, d2)
 	})
 }
+
+func TestHolderCutoverStartStopHookGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		floor         string
+		version       string
+		optIn         bool
+		wantPreflight int32
+		wantStop      int32
+		wantFloor     string
+	}{
+		{"clean crossing without opt-in never stops", "0.55\n", "0.56.0-dev", false, 1, 0, "0.56\n"},
+		{"clean crossing with opt-in stops then rechecks", "0.55\n", "0.56.0-dev", true, 1, 1, "0.56\n"},
+		{"post-crossing with opt-in runs neither", "0.56\n", "0.56.1", true, 0, 0, "0.56\n"},
+		{"below-floor candidate with opt-in runs neither", "0.55\n", "0.55.9-dev", true, 0, 0, "0.55\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTestMinorFloor(t, dir, tc.floor)
+			var preflightCalls, stopCalls atomic.Int32
+			hooks := holderCutoverStartHooks{
+				preflight: func(ctx context.Context, gotDir string) error {
+					preflightCalls.Add(1)
+					return preflightHolderCutover(ctx, gotDir)
+				},
+				stopPriorMinorHolders: func(context.Context, string) error {
+					stopCalls.Add(1)
+					return nil
+				},
+			}
+			d, err := startDaemonWithHooks(DaemonOptions{
+				Dir: dir, Home: t.TempDir(), Port: 0, Version: tc.version, LockWait: 200 * time.Millisecond,
+				CutoverStopHolders: tc.optIn, Harnesses: testHarnessTraits(),
+			}, func(*planUsageStore) {}, hooks)
+			if err != nil {
+				t.Fatalf("StartDaemon: %v", err)
+			}
+			if preflightCalls.Load() != tc.wantPreflight || stopCalls.Load() != tc.wantStop {
+				t.Fatalf("preflight/stop calls = %d/%d, want %d/%d", preflightCalls.Load(), stopCalls.Load(), tc.wantPreflight, tc.wantStop)
+			}
+			if got := readTestMinorFloor(t, dir); got != tc.wantFloor {
+				t.Fatalf("floor = %q, want %q", got, tc.wantFloor)
+			}
+			d.Close()
+			waitDone(t, d)
+		})
+	}
+}
+
+func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed func(t *testing.T, dir string)
+		want string
+	}{
+		{
+			name: "unresolved durable record after stop",
+			seed: func(t *testing.T, dir string) {
+				holderCutoverWriteSession(t, dir, "alpha",
+					holderCutoverRecordJSON(t, "alpha", map[string]any{"host_pid": 77}),
+					holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77}))
+			},
+			want: "unresolved host process",
+		},
+		{
+			name: "unreadable hosted exec store after stop",
+			seed: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "exec-jobs.db")
+				if err := os.WriteFile(path, []byte("not a sqlite database"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "hosted exec",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTestMinorFloor(t, dir, "0.55\n")
+			hooks := holderCutoverStartHooks{
+				stopPriorMinorHolders: func(_ context.Context, gotDir string) error {
+					tc.seed(t, gotDir)
+					return nil
+				},
+			}
+			d, err := startDaemonWithHooks(DaemonOptions{
+				Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+				CutoverStopHolders: true, Harnesses: testHarnessTraits(),
+			}, func(*planUsageStore) {}, hooks)
+			if d != nil {
+				d.Close()
+			}
+			if !errors.Is(err, ErrCutoverRecordsUnresolved) || errors.Is(err, ErrCutoverHoldersActive) {
+				t.Fatalf("after-stop failure = %v, want records-unresolved only", err)
+			}
+			for _, want := range []string{tc.want, "after --cutover-stop-holders was requested"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("after-stop failure = %q, want %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), cutoverStopHoldersHint) {
+				t.Fatalf("after-stop failure carries the non-opt-in hint: %q", err)
+			}
+			if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+				t.Fatalf("floor after after-stop failure = %q, want 0.55\\n untouched", got)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("endpoint published after after-stop failure: %v", statErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("metadata store opened after after-stop failure: %v", statErr)
+			}
+		})
+	}
+}

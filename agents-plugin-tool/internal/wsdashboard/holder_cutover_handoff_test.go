@@ -119,9 +119,11 @@ func TestEnsureHandoffCutoverPreliminaryRefusesRealHolderWork(t *testing.T) {
 				}
 				outcome, err := Ensure(context.Background(), opts)
 				if outcome != OutcomeUnavailable || err == nil ||
+					!errors.Is(err, ErrCutoverHoldersActive) || errors.Is(err, ErrCutoverRecordsUnresolved) ||
+					strings.Count(err.Error(), cutoverStopHoldersHint) != 1 ||
 					!strings.Contains(err.Error(), "holder cutover preflight before predecessor replacement") ||
 					!strings.Contains(err.Error(), "finish or complete outstanding old-owner work") {
-					t.Fatalf("Ensure = (%s, %v), want preliminary preflight refusal", outcome, err)
+					t.Fatalf("Ensure = (%s, %v), want typed preliminary preflight refusal with one opt-in hint", outcome, err)
 				}
 				if shutdownCalled.Load() {
 					t.Fatal("predecessor drained despite preliminary preflight refusal")
@@ -303,4 +305,105 @@ func TestEnsureHandoffCutoverRacingWorkAndOriginalOwnerRecovery(t *testing.T) {
 			})
 		}
 	}
+}
+
+func cutoverArgCount(args []string, want string) int {
+	n := 0
+	for _, arg := range args {
+		if arg == want {
+			n++
+		}
+	}
+	return n
+}
+
+func TestEnsureHandoffCutoverDetachedCensusAndArgv(t *testing.T) {
+	t.Run("absence without opt-in classifies live holder from census", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		fixture := startCutoverHolderFixture(t, dir)
+		fixture.launch(true)
+		var spawned []string
+		opts := ensureOpts(dir, "0.56.0-dev", func(args []string) error {
+			spawned = append([]string(nil), args...)
+			return nil
+		})
+		opts.StartWait = time.Millisecond
+		opts.PollInterval = time.Hour
+		outcome, err := Ensure(context.Background(), opts)
+		if outcome != OutcomeUnavailable || !errors.Is(err, ErrCutoverHoldersActive) ||
+			errors.Is(err, ErrCutoverRecordsUnresolved) || strings.Count(err.Error(), cutoverStopHoldersHint) != 1 ||
+			!strings.Contains(err.Error(), "successor did not become ready") {
+			t.Fatalf("Ensure = (%s, %v), want typed detached-census holders-active refusal", outcome, err)
+		}
+		if got := cutoverArgCount(spawned, "--cutover-stop-holders"); got != 0 {
+			t.Fatalf("absence spawn args = %v, want no opt-in flag without consent", spawned)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Fatalf("floor after detached refusal = %q, want 0.55\\n", got)
+		}
+	})
+
+	t.Run("absence with opt-in passes flag to spawn", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		var spawned []string
+		opts := ensureOpts(dir, "0.56.0-dev", func(args []string) error {
+			spawned = append([]string(nil), args...)
+			return nil
+		})
+		opts.CutoverStopHolders = true
+		opts.StartWait = time.Millisecond
+		opts.PollInterval = time.Hour
+		outcome, err := Ensure(context.Background(), opts)
+		if outcome != OutcomeUnavailable || err == nil || !strings.Contains(err.Error(), "successor did not become ready") {
+			t.Fatalf("Ensure = (%s, %v), want unavailable after clean census", outcome, err)
+		}
+		if got := cutoverArgCount(spawned, "--cutover-stop-holders"); got != 1 {
+			t.Fatalf("absence spawn args = %v, want exactly one opt-in flag", spawned)
+		}
+	})
+
+	t.Run("alive with opt-in defers preliminary refusal to successor", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		fixture := startCutoverHolderFixture(t, dir)
+		fixture.launch(true)
+		var shutdownCalled atomic.Bool
+		srv, _ := cutoverOldServer(t, dir, &shutdownCalled)
+		defer srv.Close()
+		var prepared []string
+		var admitted atomic.Bool
+		opts := ensureOpts(dir, "0.56.0-dev", func([]string) error {
+			t.Error("Spawn used on the prepared-successor path")
+			return errors.New("spawn must not run")
+		})
+		opts.HTTP = srv.Client()
+		opts.SpawnBeforeShutdown = true
+		opts.CutoverStopHolders = true
+		opts.StartWait = time.Millisecond
+		opts.PollInterval = time.Hour
+		opts.PrepareSuccessor = func(args []string) (func(bool) error, error) {
+			prepared = append([]string(nil), args...)
+			return func(allow bool) error {
+				admitted.Store(allow)
+				return nil
+			}, nil
+		}
+		outcome, err := Ensure(context.Background(), opts)
+		if outcome != OutcomeUnavailable || !errors.Is(err, ErrCutoverRecordsUnresolved) ||
+			errors.Is(err, ErrCutoverHoldersActive) || strings.Contains(err.Error(), cutoverStopHoldersHint) ||
+			!strings.Contains(err.Error(), "after --cutover-stop-holders was requested") {
+			t.Fatalf("Ensure = (%s, %v), want typed detached opt-in records-unresolved refusal", outcome, err)
+		}
+		if !shutdownCalled.Load() || !admitted.Load() {
+			t.Fatalf("predecessor drain/admission = %v/%v, want preliminary refusal deferred to successor", shutdownCalled.Load(), admitted.Load())
+		}
+		if got := cutoverArgCount(prepared, "--cutover-stop-holders"); got != 1 {
+			t.Fatalf("prepared successor args = %v, want exactly one opt-in flag", prepared)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Fatalf("floor after opt-in detached refusal = %q, want 0.55\\n", got)
+		}
+	})
 }
