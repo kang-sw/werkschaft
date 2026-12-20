@@ -165,11 +165,11 @@
               vrm.lookAt.update(time.dt);
               vrm.lookAt.applier?.expressions?.update();
             },
-            convergence: (_target, ownsPhone) => {
+            convergence: (_target, ownsPhone, _time, phoneGazeWeight) => {
               phoneOwned = ownsPhone;
               if (!ownsPhone || !options.lookTarget) return;
               phoneGaze ||= C.vrmPhoneTap?.createPhoneGaze(THREE);
-              phoneGaze?.convergeEyes(vrm, options.lookTarget, 1);
+              phoneGaze?.convergeEyes(vrm, options.lookTarget, phoneGazeWeight);
             },
             eyeSmile() {
               for (const [weights, index] of eyeSmile) weights[index] = Math.max(weights[index], joy);

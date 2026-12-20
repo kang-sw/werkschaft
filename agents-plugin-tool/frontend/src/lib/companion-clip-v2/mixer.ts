@@ -135,6 +135,7 @@ function stageChannel(
     let target: PropTarget | undefined;
     let weight = 0;
     let owners = 0;
+    let gazeWeight = 0;
     for (const item of node.items) {
       const sample = sampleTrack(withAnchors(item, lookup), host);
       if (sample?.kind !== "prop" || sample.weight <= 0) continue;
@@ -149,9 +150,10 @@ function stageChannel(
       if (sample.visible) {
         ++owners;
         weight += sample.weight;
+        gazeWeight += sample.weight * sample.phoneGazeWeight;
       }
     }
-    if (target) host.prop?.({ ...target, visible: owners > 0 }, clamp(weight), owners);
+    if (target) host.prop?.({ ...target, visible: owners > 0, phoneGazeWeight: clamp(gazeWeight) }, clamp(weight), owners);
     return;
   }
   for (const item of node.items) {
@@ -335,7 +337,7 @@ export function createMixer(host: MixerHost) {
       for (const [name, target] of activeProps) {
         if (props.has(name)) continue;
         if (host.releaseProp) host.releaseProp(name);
-        else host.prop?.({ ...target, authoredTransform: false, visible: false }, 0, 0);
+        else host.prop?.({ ...target, authoredTransform: false, visible: false, phoneGazeWeight: 0 }, 0, 0);
         activeProps.delete(name);
       }
       const amounts = legacyExpressions;

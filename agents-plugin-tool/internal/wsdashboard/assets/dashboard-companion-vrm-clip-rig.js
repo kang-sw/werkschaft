@@ -36,7 +36,7 @@
     };
     const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
     let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
-    let clipOwnsPhone = false, headLook, posed, inFrame = false;
+    let clipOwnsPhone = false, clipPhoneGazeWeight = 0, headLook, posed, inFrame = false;
     const deskIK = { hand_l: undefined, hand_r: undefined };
     const matrixNodes = new Set(), worldScale = new Vector3();
     // Only normalized bones and their ancestors are needed for clip solving.
@@ -357,7 +357,11 @@
       stagedProps.add(object);
       // Explicit hidden channels also own placement until release.
       if (!replaying) object.userData.wsClipOwned = true;
-      if (phone) clipOwnsPhone ||= owners > 0;
+      if (phone) {
+        clipOwnsPhone ||= owners > 0;
+        const gazeWeight = Number(target.phoneGazeWeight);
+        if (Number.isFinite(gazeWeight)) clipPhoneGazeWeight = Math.min(1, Math.max(0, clipPhoneGazeWeight + gazeWeight));
+      }
       if (!replaying && !propBaselines.has(object)) propBaselines.set(object, {
         position: object.position.clone(), quaternion: object.quaternion.clone(),
         scale: object.scale.clone(), visible: object.visible
@@ -463,7 +467,7 @@
       },
       spring: step => options.spring?.(step),
       eyes,
-      convergence: () => options.convergence?.(headLook, clipOwnsPhone, time),
+      convergence: () => options.convergence?.(headLook, clipOwnsPhone, time, clipPhoneGazeWeight),
       eyeSmile: () => options.eyeSmile?.()
     };
     const mixer = engine.createMixer(host);
@@ -536,7 +540,7 @@
       batchState = batches[batchDepth] || (batches[batchDepth] = newBatch());
       batchDepth++;
       const savedTime = time, savedGrip = gripped, savedScale = restScale;
-      const savedPhone = clipOwnsPhone, savedLook = headLook, savedStaged = Array.from(stagedProps);
+      const savedPhone = clipOwnsPhone, savedPhoneGaze = clipPhoneGazeWeight, savedLook = headLook, savedStaged = Array.from(stagedProps);
       for (const object of propObjects) saveObject(object);
       if (cup) saveObject(cup);
       else saveObject(replayCup);
@@ -552,7 +556,7 @@
         }
         syncBones();
         time = savedTime; gripped = savedGrip; restScale = savedScale;
-        clipOwnsPhone = savedPhone; headLook = savedLook;
+        clipOwnsPhone = savedPhone; clipPhoneGazeWeight = savedPhoneGaze; headLook = savedLook;
         stagedProps.clear(); for (const object of savedStaged) stagedProps.add(object);
         replaying = savedReplay; frameStates = savedStates; replayTime.total = savedTotal;
         batchDepth--; batchState = parentBatch; captureTargets = savedCapture;
@@ -567,7 +571,7 @@
     function solveAt(descriptor, total, states) {
       frameStates = states;
       time = replayTime; replayTime.total = total;
-      stagedProps.clear(); clipOwnsPhone = false; headLook = undefined;
+      stagedProps.clear(); clipOwnsPhone = false; clipPhoneGazeWeight = 0; headLook = undefined;
       replayMixer.frame(descriptor.at(total, replayHost), replayTime);
     }
     function capturePin(effector, cueTime, name, tip, valueFrame) {
@@ -760,7 +764,7 @@
           phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
           propObjects = options.getProps?.() || [];
           stagedProps.clear();
-          clipOwnsPhone = false;
+          clipOwnsPhone = false; clipPhoneGazeWeight = 0;
           headLook = undefined;
           worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
           const sources = evaluate(host);

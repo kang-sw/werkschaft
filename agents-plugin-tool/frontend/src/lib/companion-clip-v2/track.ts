@@ -36,6 +36,7 @@ export interface PropTarget {
   name: string;
   transform: Transform;
   visible: boolean;
+  phoneGazeWeight: number;
   socket?: string;
 }
 
@@ -212,7 +213,7 @@ function evaluate(
       const rotation = orientation(cue, transform.position, frame, transform.rotation);
       return position && rotation ? {
         kind: "prop", name: cue.name, socket, authoredTransform: cue.authoredTransform ?? false, transform: { position, rotation },
-        visible: cue.show ?? false, weight,
+        visible: cue.show ?? false, phoneGazeWeight: cue.show ? 1 : 0, weight,
       } : undefined;
     }
     case "look": {
@@ -284,7 +285,7 @@ function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, fra
     const position = interpolatePoint(cue, a.transform.position, b.transform.position, u, frame);
     return position && {
       ...b, weight, authoredTransform: !!b.socket && !!(a.authoredTransform || b.authoredTransform),
-      visible: a.visible || b.visible, transform: {
+      visible: a.visible || b.visible, phoneGazeWeight: clamp(lerp(a.phoneGazeWeight, b.phoneGazeWeight, u)), transform: {
         position, rotation: slerp(a.transform.rotation, b.transform.rotation, u),
       },
     };
@@ -304,7 +305,8 @@ function finiteChannel(channel: Channel | undefined): channel is Channel {
     case "hips": return valid(channel.position) && valid(channel.rotation);
     case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.twistRef) && valid(channel.pole)
       && valid(channel.palmIndex) && valid(channel.palmLittle) && Number.isFinite(channel.split);
-    case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation);
+    case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation)
+      && Number.isFinite(channel.phoneGazeWeight);
     case "look": return "point" in channel ? valid(channel.point) : valid([channel.yaw, channel.pitch]);
     case "expr": return Number.isFinite(channel.amount);
     case "reflex": return true;
