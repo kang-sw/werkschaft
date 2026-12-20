@@ -19,6 +19,11 @@ import (
 //     snapshots; per-conversation reads happen after r.mu is released.
 //   - Exec binding is awaited before any lifecycle lock is taken
 //     (awaitExecBound), so a predecessor's jobs are known before fences.
+//     A binding without a source (BindExecJobs(nil) after
+//     ExpectExecJobs) settles no jobs: after fence/settle each operation
+//     reads the holder snapshot once (degradedTreeExecUnknown) and
+//     reports matched exec holders — whose origin the holder session
+//     never records — as failed exec stages, never stopping them.
 //   - Admission fences are independent refcounts under r.mu (treeFences
 //     for spawns) and inside execjob.Hosted (FenceAgentOwners) plus a
 //     web-research refcount. resumeMu is never held: a spawn settling on
@@ -480,7 +485,12 @@ type treeExecFence struct {
 	src         treeExecJobs // nil when unbound-without-store or unsupported
 	unsupported bool
 	live        map[string]int
-	releases    []func()
+	// unknown counts, per owner, exec holders a predecessor left on a
+	// degraded bound-nil daemon (see stop_tree_unavailable.go): their
+	// origin is unclassifiable, so they are reported, never stopped.
+	// Filled once per operation after fence/settle; nil otherwise.
+	unknown  map[string]int
+	releases []func()
 }
 
 func (f *treeExecFence) release() {
@@ -858,10 +868,22 @@ func (r *Runner) stopTreeSafeOnly(id string) (State, StopTreeResult, error) {
 	if err != nil {
 		return State{}, StopTreeResult{}, err
 	}
+	// Degraded bound-nil daemon: the empty live mirror proves nothing
+	// about predecessor exec holders, whose origin is unclassifiable.
+	// One snapshot after the fence/settle judges the safe-only check;
+	// an incomplete scan refuses before anything stops (the deferred
+	// release lifts only this operation's fences).
+	unknown, err := r.degradedTreeExecUnknown(op.ids)
+	if err != nil {
+		return State{}, StopTreeResult{}, fmt.Errorf("stop tree %s: %w", id, err)
+	}
+	if op.exec != nil {
+		op.exec.unknown = unknown
+	}
 	conflict := false
 	if op.exec != nil {
 		for _, nid := range op.ids {
-			if op.exec.live[nid] > 0 {
+			if op.exec.live[nid] > 0 || op.exec.unknown[nid] > 0 {
 				conflict = true
 				break
 			}
@@ -949,6 +971,19 @@ func (r *Runner) stopTreeCascade(id string) (State, StopTreeResult, error) {
 	if err != nil {
 		return State{}, res, err
 	}
+	// Degraded bound-nil daemon: one holder snapshot after the
+	// fence/settle, for the final fenced ids. Matched exec holders
+	// are reported per owner as failed exec stages by stopTreeNode
+	// and preserved; an incomplete scan is one refusal for the whole
+	// operation before any node retires, with the deferred release
+	// lifting this operation's fences.
+	unknown, err := r.degradedTreeExecUnknown(op.ids)
+	if err != nil {
+		return State{}, res, fmt.Errorf("stop tree %s: %w", id, err)
+	}
+	if op.exec != nil {
+		op.exec.unknown = unknown
+	}
 
 	// Leaf to root: settle each owner's agent jobs (hosted, then web
 	// research) with no runner/conversation lock held, then retire
@@ -976,7 +1011,7 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 		res.Failed = append(res.Failed, StopTreeFailure{ID: id, Stage: "process", Error: guardErr.Error()})
 		return
 	}
-	hadExec := fence.live[id] > 0 || r.agentExecLiveNow(id) > 0
+	hadExec := fence.live[id] > 0 || r.agentExecLiveNow(id) > 0 || fence.unknown[id] > 0
 	var execErr error
 	if fence.src != nil {
 		// Every fenced owner settles, even with a zero snapshot: a
@@ -984,6 +1019,12 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 		execErr = fence.src.StopAgentOwner(id)
 	} else if fence.unsupported && hadExec {
 		execErr = errTreeExecUnsupported
+	} else if fence.unknown[id] > 0 {
+		// Degraded bound-nil: the holder stays (stopping it could kill
+		// user-origin work) and the node is reported failed at the
+		// exec stage; its process retirement and every independent
+		// node still proceed below.
+		execErr = fmt.Errorf("%w for %s (%d exec holder(s) still running)", errTreeExecOriginUnknown, id, fence.unknown[id])
 	}
 	// Web research jobs are agent-origin and merge into the agent
 	// counts; stopping them suppresses their completion wakes.
