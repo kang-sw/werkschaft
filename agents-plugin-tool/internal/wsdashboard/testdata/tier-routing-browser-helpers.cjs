@@ -618,10 +618,24 @@ async function checkVisualGraph(ctx) {
     assert.equal(await card.locator('.term[data-id="@caller"]').count(), 0, 'caller has a single palette card');
     assert.match(await card.locator('.term[data-id=caller] .tsub').textContent(), /dynamic/i);
     assert.match(await card.locator('.term[data-id="@lead"] .tsub').textContent(), /dynamic/i);
-    assert.equal(await card.locator('.kindkey .kk').count(), 4);
+    const legendBar = card.locator('.legend-bar');
+    assert.equal(await legendBar.count(), 1);
+    assert.equal(await legendBar.evaluate(el => el.hidden && el.childElementCount === 0 && !el.textContent.trim()), true, 'legend bar hidden and empty');
+    assert.equal(await card.locator('.kindkey, .dlg').count(), 0, 'removed legend and destination filters are absent');
     assert.equal(await card.locator('.node .bdg, .node .tag.mine, .node .caller-pill').count(), 0);
-    assert.equal(await card.locator('[data-node=review] .pin[data-selector=xlarge]').count(), 1);
-    assert.match(await card.locator('[data-node=review] .pin[data-selector=xlarge]').getAttribute('title'), /XL.*@caller/);
+    const reviewPins = card.locator('[data-node=review] .opins:not(.single) .pin[data-selector]');
+    assert.equal(await reviewPins.count(), 4, 'review renders the four-tooth output comb');
+    const reviewXlarge = card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge]');
+    assert.equal(await reviewXlarge.count(), 1);
+    assert.match(await reviewXlarge.getAttribute('title'), /XL.*@caller/);
+    assert.equal(await card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge].on').count(), 1, 'review xlarge tooth is mapped');
+    const decision = card.locator('[data-node=decision]');
+    assert.equal(await decision.locator('.pin[data-pin-tier="single"]').count(), 1, 'decision renders one single output pin');
+    assert.equal(await decision.locator('.opins.single .pin[data-pin-tier="single"]').count(), 1);
+    assert.equal(await decision.locator('.pin[data-pin-tier="small"], .pin[data-pin-tier="medium"], .pin[data-pin-tier="large"], .pin[data-pin-tier="xlarge"], .pin[data-selector]').count(), 0, 'decision has no per-tier exception pins');
+    const decisionTier = decision.locator('.single-szl');
+    assert.equal(await decisionTier.count(), 1, 'decision carries one nominal tier insignia');
+    assert.equal(await decisionTier.getAttribute('data-tier-icon'), 'small', 'decision nominal tier is small');
     assert.ok(await card.locator('.wire.exc.d-caller').count());
     assert.ok(await card.locator('.wire.d-lead.dash').count());
     assert.equal(await card.locator('[data-node=caller-fallthrough].unavail, [data-node=caller-bypass].unavail, [data-node=lead-pinned].unavail').count(), 0);
@@ -675,58 +689,89 @@ async function checkVisualGraph(ctx) {
     assert.match(await tip.locator('.tt-path').textContent(), /@lead/);
     const bounds = await card.locator('[data-node=humanic]').evaluate(el => {
       const n = el.getBoundingClientRect(), t = el.closest('.tr-card').querySelector('.tr-tip').getBoundingClientRect();
-      return { node: { left:n.left, right:n.right, bottom:n.bottom }, tip: { left:t.left, top:t.top, width:t.width }, vw:innerWidth, pointer:getComputedStyle(el.closest('.tr-card').querySelector('.tr-tip')).pointerEvents };
+      return { node: { left:n.left, right:n.right, top:n.top, bottom:n.bottom }, tip: { left:t.left, top:t.top, width:t.width, height:t.height }, vw:innerWidth, vh:innerHeight, pointer:getComputedStyle(el.closest('.tr-card').querySelector('.tr-tip')).pointerEvents };
     });
     assert.ok(Math.abs(bounds.tip.left - Math.max(8, Math.min(bounds.node.left + 14, bounds.vw - bounds.tip.width - 8))) <= 1, JSON.stringify(bounds));
-    assert.ok(Math.abs(bounds.tip.top - bounds.node.bottom - 6) <= 1, JSON.stringify(bounds));
+    const below = bounds.node.bottom + 6;
+    const expectedTop = Math.max(8, Math.min(below + bounds.tip.height > bounds.vh - 8 ? bounds.node.top - bounds.tip.height - 6 : below, bounds.vh - bounds.tip.height - 8));
+    assert.ok(Math.abs(bounds.tip.top - expectedTop) <= 1, JSON.stringify(bounds));
     assert.equal(bounds.pointer, 'none');
     await neutral(card.locator('.trace'));
     assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'node hover includes full upstream chain');
     assert.equal(await card.locator('.term[data-id="@lead"].lit').count(), 1, 'node hover includes downstream terminal');
     await page.locator('#workflow-settings').screenshot({ path: shot('live-hover-tip-dark.png') });
 
-    const legend = card.locator('.dlg[data-dest=lead]');
-    await legend.hover();
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true);
-    assert.equal(await card.locator('.wire.d-lead:not(.lit)').count(), 0, 'destination hover includes every matching chain');
-    assert.ok(await card.locator('.node:not(.lit)').count(), 'unrelated chains stay dim');
-    await legend.click();
-    await card.locator('.skey').hover();
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
-    assert.equal(await card.locator('.term[data-id="@lead"].pinned').count(), 1);
-    await page.locator('#workflow-settings').screenshot({ path: shot('live-pinned-legend-dark.png') });
+    const skey = card.locator('.skey');
+    const leadTerm = card.locator('.term[data-id="@lead"]');
+    await leadTerm.hover();
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'terminal hover focuses chain');
+    assert.equal(await card.locator('[data-node=humanic].lit').count(), 1, 'terminal hover lights upstream chain');
+    assert.ok(await card.locator('.wire.d-lead.lit').count(), 'terminal hover lights destination wires');
+    await leadTerm.click();
+    await skey.hover();
+    assert.equal(await leadTerm.evaluate(el => el.classList.contains('pinned')), false, 'clicking @lead terminal no longer pins');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false, 'terminal click leaves no chain focus');
+
+    const wireKey = 'critique>n:humanic>*';
+    const wireHits = card.locator(`.whit[data-key="${wireKey}"]`);
+    const wireCount = await wireHits.count();
+    assert.ok(wireCount >= 1, 'critique wildcard lane has a wire hit path');
+    let point = null;
+    for (let i = 0; i < wireCount && !point; i++) {
+      point = await wireHits.nth(i).evaluate(el => {
+        const scroller = el.closest('.gscroll');
+        if (!scroller) return null;
+        const len = el.getTotalLength();
+        const center = el.getPointAtLength(len * 0.5);
+        const c = new DOMPoint(center.x, center.y).matrixTransform(el.getScreenCTM());
+        const before = scroller.getBoundingClientRect();
+        scroller.scrollLeft += c.x - (before.left + scroller.clientWidth / 2);
+        scroller.scrollTop += c.y - (before.top + scroller.clientHeight / 2);
+        const sr = scroller.getBoundingClientRect();
+        for (const ratio of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]) {
+          const p = el.getPointAtLength(len * ratio);
+          const screen = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
+          if (screen.x < sr.left || screen.x > sr.right || screen.y < sr.top || screen.y > sr.bottom) continue;
+          if (document.elementFromPoint(screen.x, screen.y) === el) return { x: screen.x, y: screen.y };
+        }
+        return null;
+      });
+    }
+    assert.ok(point, 'wire has a visible hit point inside .gscroll');
+    const iframe = await page.locator('#workflow-settings-card > iframe').boundingBox();
+    assert.ok(iframe, 'settings iframe is visible for wire pointer coordinates');
+    await page.mouse.move(iframe.x + point.x, iframe.y + point.y);
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'wire hover lights the edge');
+    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'wire hover lights the upstream chain');
+    await page.mouse.click(iframe.x + point.x, iframe.y + point.y);
+    await skey.hover();
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'pinned wire stays lit after hover clears');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'pinned wire keeps chain focus');
+    await page.locator('#workflow-settings').screenshot({ path: shot('live-pinned-wire-dark.png') });
+
     await openEditor('[data-node=caller-bypass]');
+    assert.equal(await card.locator('[data-tier-inspector]').count(), 1, 'node click opens inspector');
     await page.keyboard.press('Escape');
     assert.equal(await card.locator('[data-tier-inspector]').count(), 0, 'first Escape closes inspector');
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true', 'inspector Escape preserves the pin');
-    await card.locator('.skey').hover();
+    await skey.hover();
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'inspector Escape preserves pinned wire');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'inspector Escape preserves pinned wire focus');
     await page.keyboard.press('Escape');
-    assert.equal(await legend.getAttribute('aria-pressed'), 'false');
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false, 'second Escape clears pinned edge focus');
     assert.equal(await page.locator('#workflow-settings[open]').count(), 1);
 
-    // Terminal and wire pinning use the same chain state and Escape contract.
-    await card.locator('.term[data-id="@lead"]').click();
-    await card.locator('.skey').hover();
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
+    await openEditor('[data-node=decision]');
+    const decisionInspector = card.locator('[data-tier-inspector]');
+    assert.equal(await decisionInspector.locator('.tr-single-info').count(), 1, 'decision inspector explains the single-source role');
+    assert.equal(await decisionInspector.locator('.tag.single-tag').count(), 1);
+    assert.equal(await decisionInspector.locator('.tr-single-resolved').count(), 1);
+    assert.equal(await decisionInspector.locator('[data-exception]').count(), 0, 'decision inspector has no per-tier exceptions');
+    const decisionTarget = decisionInspector.locator('[data-insp-ctl="*:target"]');
+    assert.equal(await decisionTarget.count(), 1);
+    assert.equal(await decisionTarget.isEnabled(), true, 'decision inspector remains editable');
+    assert.equal(await decisionInspector.locator('[data-insp-ctl="*:mode-tier"]').isEnabled(), true, 'decision inspector exposes editable tier mode');
     await page.keyboard.press('Escape');
-    const wire = card.locator('.whit[data-key="critique>n:humanic>*"]');
-    const point = await wire.evaluate(el => {
-      for (const ratio of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
-        const p = el.getPointAtLength(el.getTotalLength() * ratio);
-        const screen = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
-        if (document.elementFromPoint(screen.x, screen.y) === el) return { x:screen.x, y:screen.y };
-      }
-      throw new Error('wire has no visible hit point');
-    });
-    const iframe = await page.locator('#workflow-settings-card > iframe').boundingBox();
-    await page.mouse.move(iframe.x + point.x, iframe.y + point.y);
-    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1);
-    await page.mouse.click(iframe.x + point.x, iframe.y + point.y);
-    await card.locator('.skey').hover();
-    assert.equal(await card.locator('.wire[data-key="critique>n:humanic>*"].lit').count(), 1);
-    await page.keyboard.press('Escape');
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+    assert.equal(await card.locator('[data-tier-inspector]').count(), 0, 'decision inspector closes with Escape');
 
     await openEditor('[data-node=caller-bypass]');
     await neutral(card.locator('[data-tier-inspector] .tlines'));
