@@ -452,7 +452,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T22:17:20Z"
+        "touched_at": "2026-12-20T22:19:23Z",
+        "impl": {
+          "branch": "impl/develop/yin-among-body"
+        }
       }
     },
     "261221-feat-studio-layered-replay-capture": {
