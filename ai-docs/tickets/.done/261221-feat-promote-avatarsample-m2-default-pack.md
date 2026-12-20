@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0bb0b8d8ca6a3a4f
 sage-review-completeness-reviewed: 0bb0b8d8ca6a3a4f
+completed: 2026-12-21
 ---
 
 # Promote avatarsample_m2 Animation & State Machine Snapshot to Official Bundled Default Pack
@@ -125,3 +126,23 @@ An independent read-only SHA-256 and canonical-JSON diff audit (`id:seventyscowl
    - Check size guards per Constraints, including all 40 clip files and the authority test; add no state-machine `.gitattributes` exemption. Verify that the promoted script runs without `ctx.memory`/`ctx.setMemory` on a legacy-host context and degrades cleanly to cold start.
    - Obtain full four-lens review clearance over the exact implementation `<base>..<head>` range before RTM (`pre_review: "full"`).
    - Report verified SHA-256 parity (candidate vs source), test outputs, and any discrepancies/blockers in `### Result`.
+
+### Result (2443ac54f9) - 2026-12-21
+
+Promoted Studio revision `9ac709591613d675c622d8ce4bd1a472` in `50828df9c8`. All 43 source hashes matched before and after. All 40 clips and the 61,355-byte script matched their source SHA-256 digests byte for byte, including both phone motions and their authored gaze and `via` paths. The SHA-256 of the 41 sorted `sha256sum` rows (relative paths) is `3749a825899ca8fbae583595dc93033db0d1b15697ba9d179234e868d008bb73`. The catalog matched (6349) exactly, including 14 sentinels, 26 actions, all 40 entries hidden and three official Korean descriptions. No excluded files or size exemptions entered the diff. The largest clip was 13,447 B and the authority test was 40,302 B. T0 as scoped in (6351). The legacy-host fixture cold-started without either memory API and the current-host payload fit 1,024 B. An additional Node smoke test imported fresh copies of the promoted script. Each 223–224 B save restored `idle_relaxed`, `sleepy` or `sleepy_deep` after 2 s, returned to `idle` at the 30-minute expiry and let current work choose `phone_browse`.
+
+**Packaged motion.** [Comparison index](../assets/261221-feat-promote-avatarsample-m2-default-pack/comparison.json) · [Live source](../assets/261221-feat-promote-avatarsample-m2-default-pack/source-live.webp) / [Live candidate](../assets/261221-feat-promote-avatarsample-m2-default-pack/candidate-live.webp) · [Studio source](../assets/261221-feat-promote-avatarsample-m2-default-pack/source-studio.webp) / [Studio candidate](../assets/261221-feat-promote-avatarsample-m2-default-pack/candidate-studio.webp).
+
+- Captured the temporary source pack before promotion. Repeated with the original base assets in a Go overlay for the seeded pair. The candidate used only a model and minimal manifest, inheriting the embedded default pack. Both selected `WS_VRM1_SAMPLE=/Users/kang-sw/.ws/companions/avatarsample_m2/model.vrm` (SHA-256 `a197ea00e9c8267c8c5a06874960bfa25a01f76a15124e794b8ee9630b42f0fa`). Same Clip V2 build, Chromium SwiftShader, 1680×960 dark viewport, matched cameras per view, V8 seed 6365, Live neutral 1/60 s steps plus residual and Studio cold scrubs. The real model and temporary capture fixtures stayed outside Git.
+- #102/#103 matched side by side across 32 frame pairs, 108/108 comparison checks. Handoff samples were 0.8/0.8475/0.895 s for `phone_putdown` and 0.7/0.743/0.786 s for `phone_facedown_merong`. No hand, phone or head pop was visible. The phone stayed visible through 1.299/1.239 s. Gaze faded monotonically to zero and ownership cleared exactly at 1.30/1.24 s. Live and Studio gaze weights agreed. Maximum cold vs sequential sample deltas were under 0.00000120 and 0.000352 respectively on both packs. Source vs candidate engine deltas were zero. Minor pixel differences are recorded in the index.
+
+**Regression checks.** #214 reproduced on `db4f0eef33` and the promoted pack. The 65 s jump reached roughly 77 s of effective idle, passing the daytime pause threshold. Both runs saw an unbound lock service (503) and a post-reset stage timeout when the cry ended before the bleed envelope reached 0.2. The fixtures now measure elapsed idle from the jump, select daylight via the browser timezone, bind isolated locks and close the settings tab after all cross-tab checks. The integrated run observed 65.77 s at local hour 12 with the phone hidden on settled `idle_relaxed`. A single error produced cry and rail bleed together, including after reset. The separate script-less Studio scenario remains outside (6350).
+
+Both Go catalog guards now expect 40 clips. The seeded authority suite covers the daytime and fatigue thresholds, deep sleep wake via `pillow_rise`, gated `zzz` cues, direction-preserving repeated knock downgrade and single steam emission at the authored 620 ms coffee grab, including duplicate and interrupted marks.
+
+The first frontend run caught a Studio test reading steps 8 and 19 of the changing bundled `sleepy_deep`. The test now uses the byte-exact historical clip from `db4f0eef33` to retain the original `desk_reach` transition into a hand with no authored rotation. All original edit and reload assertions remain.
+
+- `npm run --prefix frontend verify` passed typecheck, 4,770 unit tests, 2,537 Node tests and both contract gates. The Node runner excludes three unrelated Chromium composer checks. Asset generation `--check` and `git diff --check` passed.
+- Clip V2 engine 36/36, palm 16/16, directional gaze 8/8, authority 50/50, historical replay 4/4. Untagged Go base and static guard tests, browser-tagged base integrity, authority, gaze, stage, memory and default-pack suites, and Go vet passed. No targeted skips or warnings.
+
+**Review.** Four independent large reviewers recorded clean receipts for correctness, fit, tests and performance over `db4f0eef33266cd2ac2925480e6f63b8defe2af2..2443ac54f94cd56bd9e9f18a63a13d0d7aa9515d`. No Critical or Important findings and no escalation. The test review noted one optional improvement to automate the promoted-script memory round trip exercised manually above.

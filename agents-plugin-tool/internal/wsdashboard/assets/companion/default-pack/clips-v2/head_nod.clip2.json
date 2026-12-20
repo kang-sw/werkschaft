@@ -9,44 +9,42 @@
     0.24
   ],
   "steps": [
-    ["at", 0],
-    ["pose", {
-      "chest": [0, 0, 0],
-      "neck": [0, 0, 0],
-      "head": [0, 0, 0]
-    }],
-    ["expr", "relaxed", 0],
-    ["at", 0.04],
-    ["pose", {
-      "chest": [-0.8, 0, 0],
-      "neck": [-1, 0, 0],
-      "head": [-2, 0, 0]
-    }, {"dur": 0.22, "ease": "ease_in_out"}],
-    ["expr", "relaxed", 0.35, {"dur": 0.32, "ease": "ease_in_out"}],
-    ["at", 0.26],
-    ["pose", {
-      "chest": [1.5, 0, 0],
-      "neck": [3.5, 0, 0],
-      "head": [11, 0, 0]
-    }, {"dur": 0.3, "ease": "ease_in_out"}],
-    ["at", 0.56],
-    ["pose", {
-      "chest": [0.4, 0, 0],
-      "neck": [1, 0, 0],
-      "head": [2, 0, 0]
-    }, {"dur": 0.24, "ease": "ease_in_out"}],
-    ["at", 0.8],
-    ["pose", {
-      "chest": [1, 0, 0],
-      "neck": [2.2, 0, 0],
-      "head": [7, 0, 0]
-    }, {"dur": 0.22, "ease": "ease_in_out"}],
-    ["at", 1.02],
-    ["pose", {
-      "chest": [0, 0, 0],
-      "neck": [0, 0, 0],
-      "head": [0, 0, 0]
-    }, {"dur": 0.36, "ease": "ease_in_out"}],
-    ["expr", "relaxed", 0, {"dur": 0.36, "ease": "ease_in_out"}]
+    ["at",0],
+    ["pose",{"chest":[0,0,0],"neck":[0,0,0],"head":[0,0,0]}],
+    ["expr","relaxed",0],
+    ["at",0.025],
+    ["expr","relaxed",0.175,{"dur":0.46,"ease":"ease_in_out"}],
+    ["at",0.028],
+    ["pose",{"head":[-1.1,0.099,-0.1265]},{"dur":0.168,"ease":"ease_in_out"}],
+    ["at",0.057],
+    ["pose",{"neck":[-0.36,0,-0.0288]},{"dur":0.168,"ease":"ease_in_out"}],
+    ["at",0.094],
+    ["pose",{"chest":[-0.24,0,0]},{"dur":0.168,"ease":"ease_in_out"}],
+    ["at",0.196],
+    ["pose",{"head":[7.65,-0.6885,0.8798]},{"dur":0.356,"ease":"ease_in_out"}],
+    ["at",0.225],
+    ["pose",{"neck":[2.55,0,0.204]},{"dur":0.356,"ease":"ease_in_out"}],
+    ["at",0.262],
+    ["pose",{"chest":[0.95,0,0]},{"dur":0.356,"ease":"ease_in_out"}],
+    ["at",0.552],
+    ["pose",{"head":[1.85,-0.1665,0.2128]},{"dur":0.31,"ease":"ease_in_out"}],
+    ["at",0.581],
+    ["pose",{"neck":[0.94,0,0.0752]},{"dur":0.31,"ease":"ease_in_out"}],
+    ["at",0.618],
+    ["pose",{"chest":[0.55,0,0]},{"dur":0.31,"ease":"ease_in_out"}],
+    ["at",0.81],
+    ["expr","relaxed",0,{"dur":0.55,"ease":"ease_in_out"}],
+    ["at",0.862],
+    ["pose",{"head":[3.25,-0.2925,0.3738]},{"dur":0.193,"ease":"ease_in_out"}],
+    ["at",0.891],
+    ["pose",{"neck":[1.1,0,0.088]},{"dur":0.193,"ease":"ease_in_out"}],
+    ["at",0.928],
+    ["pose",{"chest":[0.58,0,0]},{"dur":0.193,"ease":"ease_in_out"}],
+    ["at",1.055],
+    ["pose",{"head":[0,0,0]},{"dur":0.325,"ease":"ease_in_out"}],
+    ["at",1.084],
+    ["pose",{"neck":[0,0,0]},{"dur":0.296,"ease":"ease_in_out"}],
+    ["at",1.121],
+    ["pose",{"chest":[0,0,0]},{"dur":0.259,"ease":"ease_in_out"}]
   ]
 }

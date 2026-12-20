@@ -8,7 +8,6 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { captureBaseline } from "./fk-baseline.ts";
 import { limbFixture } from "./limb-fixture.test.ts";
 
-const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 function angle(a: readonly number[], b: readonly number[]): number {
   const q = multiply(a as Quat, inverse(b as Quat));
   return 2 * Math.atan2(Math.hypot(q[0], q[1], q[2]), Math.abs(q[3])) * 180 / Math.PI;
@@ -48,7 +47,8 @@ test("first palm rot introduction preserves both arms at zero and responds smoot
 });
 
 test("sleepy_deep exact steps[8] -> steps[19] replay keeps first touch and 4 degree edits continuous after save/reload", async t => {
-  const document = JSON.parse(readFileSync(new URL("companion/default-pack/clips-v2/sleepy_deep.clip2.json", assets), "utf8")) as ClipV2Document;
+  // Frozen from the pre-m2 default pack to preserve the desk_reach-to-unrotated regression.
+  const document = JSON.parse(readFileSync(new URL("testdata/sleepy-deep-desk-reach.json", import.meta.url), "utf8")) as ClipV2Document;
   assert.equal((document.steps[8]![3] as Record<string, unknown>).solver, "desk_reach");
   assert.equal((document.steps[19]![3] as Record<string, unknown>).rot, undefined);
   for (const time of [1.41, 2, 5.5, 5.84, 6.9]) {

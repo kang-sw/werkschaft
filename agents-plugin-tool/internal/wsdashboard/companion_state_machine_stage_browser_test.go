@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -25,6 +26,20 @@ const companionSMStageTestScript = `export function onEvent(event, ctx) {
 }
 export function tick(dtMs, ctx) { return null; }
 `
+
+// bindCompanionStateMachineLockService isolates the fixture daemon's lock
+// projection: the shell polls /api/locks on these pages, which otherwise
+// answers 503 and trips the browser-error guard for an unrelated reason
+// (same wiring as companion_messenger_level_browser_test.go).
+func bindCompanionStateMachineLockService(t *testing.T, d *Daemon) {
+	t.Helper()
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = projection.Close() })
+	d.SetLockService(&wakeLockService{projection})
+}
 
 // TestCompanionStateMachineStageBrowser covers legacy and missing scripts,
 // built-in preference, and reversible runtime fallback on the live VRM stage.
@@ -47,6 +62,7 @@ func TestCompanionStateMachineStageBrowser(t *testing.T) {
 		c.Pack = "sm-stage-vrm1"
 		c.Preset = ""
 	})
+	bindCompanionStateMachineLockService(t, fx.d)
 	dir := filepath.Join(fx.packs, fx.vrm1ID)
 	if err := os.WriteFile(filepath.Join(dir, companionStateMachineFile), []byte(companionSMStageTestScript), 0o644); err != nil {
 		t.Fatal(err)
@@ -103,6 +119,7 @@ func TestCompanionStateMachineDefaultPackAuthorityBrowser(t *testing.T) {
 		c.Pack = "sm-default-pack-vrm1"
 		c.Preset = ""
 	})
+	bindCompanionStateMachineLockService(t, fx.d)
 	// startPageFixture also registers a replying livesession. Its working
 	// rail row promotes an idle viewed session to tool, defeating the idle
 	// doze regression setup. Keep only the VRM fixture's idle alpha sessions.

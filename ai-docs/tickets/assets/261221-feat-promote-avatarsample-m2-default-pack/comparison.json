@@ -1,0 +1,1202 @@
+{
+  "schema": "ws-companion-promotion-fidelity-evidence/v1",
+  "ticket": "261221-feat-promote-avatarsample-m2-default-pack",
+  "branch": "impl/develop/yin-among-body",
+  "baseCommit": "db4f0eef33266cd2ac2925480e6f63b8defe2af2",
+  "promotionCommit": "50828df9c851c60fe100caf3189aefcb41765823",
+  "model": {
+    "path": "/Users/kang-sw/.ws/companions/avatarsample_m2/model.vrm",
+    "sha256": "a197ea00e9c8267c8c5a06874960bfa25a01f76a15124e794b8ee9630b42f0fa",
+    "bytes": 16411572
+  },
+  "seed": 6365,
+  "matched": {
+    "engine": true,
+    "model": true,
+    "camera": true,
+    "props": true,
+    "randomSeed": true,
+    "inputContext": true,
+    "sampleTimes": true,
+    "sourceCandidateEngineSamplesIdentical": true
+  },
+  "conditions": {
+    "viewport": "1680x960",
+    "colorScheme": "dark",
+    "engine": "import /s/companion-clip-v2.mjs; cold = fresh createPlayback(scrub:true)+createMixer per sample; seq = layered mixer 1/60 + final residual with stateful playback + createMixer",
+    "live": "Live neutral (ws-companion-config enabled rules preset \"\", state machine detached, single base clip via setMixerState; sequential layered mixer rt.frame(dt=1/60, final residual) through real clip rig/mixer; t=0 fresh-state cold via C.clipV2.open playback)",
+    "studio": "Rig Studio /companion/studio?pack=<id>, selectClip, prop view both, state.playTime=v2Total=exact t, evaluateCurrentPose (cold scrub playback.eval(scrub:true))",
+    "cameras": {
+      "live": {
+        "aspect": 1.1428571428571428,
+        "fov": 15,
+        "position": [
+          1.7851741409173835e-10,
+          1.3291433765717786,
+          2.9810876456508897
+        ],
+        "quaternion": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "studio": {
+        "aspect": 1.605421686746988,
+        "fov": 15,
+        "position": [
+          1.7851741409173835e-10,
+          1.3031636619118745,
+          4.971719940550935
+        ],
+        "quaternion": [
+          -2.2342550155571247e-17,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    "cameraAndSeed": "Chromium V8 random seed 6365; same fixture VRM from model.path; same Live/Studio camera defaults and props; deterministic synthetic anchor table for engine quantization"
+  },
+  "fixtures": {
+    "source": {
+      "packId": "avatarsample_m2",
+      "packRev": "9ac709591613d675c622d8ce4bd1a472",
+      "kind": "temporary source fixture with original base pack via overlay",
+      "overlayOriginalBasePack": true,
+      "sourceReadOnly": true
+    },
+    "candidate": {
+      "packId": "m2fid-vrm1",
+      "packRev": "0f625c900e33999f749e713f6595087d",
+      "kind": "minimal pack inheriting embedded candidate default pack",
+      "localFiles": [
+        "model.vrm",
+        "pack.json"
+      ],
+      "embeddedDefaultPackCommit": "50828df9c851c60fe100caf3189aefcb41765823"
+    }
+  },
+  "packDigests": {
+    "declaredClips": 40,
+    "actionClips": 26,
+    "sentinelClips": 14,
+    "declaredClipKeysIdentical": true,
+    "allDeclaredClipDigestsIdentical": true,
+    "stateMachine": {
+      "sha256": "7ca8cc528ed023d304f17350bb139fa5969b06f5ebfba78d098bc376814d4f85",
+      "bytes": 61355
+    },
+    "clips": {
+      "phone_putdown": {
+        "sha256": "04c503b80c312ec3dadbf787118492a3faa333319c8396fb8edc27cc378b3a63"
+      },
+      "phone_facedown_merong": {
+        "sha256": "c1be9dfab270549b9e11e6dd29c3f81e1955661297aaba361b1da9c9f491c9e2"
+      }
+    },
+    "candidateLocalOverridesAbsent": true
+  },
+  "artifacts": {
+    "source-live.webp": {
+      "role": "source",
+      "view": "live",
+      "format": "webp",
+      "sha256": "0f527481e8a8d8162c28b0d068a08614ef61916e04961b343ebd170c96a3578b",
+      "bytes": 457318,
+      "width": 1681,
+      "height": 1596,
+      "encoding": "cwebp -lossless -exact -m 6",
+      "resampled": false,
+      "decodedRgbaSha256": "d8b4d2510e33f582fcd52f949e9186f6a6f929d0619a7e294c3a38bf6a92065a",
+      "decodedRgbaMatchesRawSample": true
+    },
+    "candidate-live.webp": {
+      "role": "candidate",
+      "view": "live",
+      "format": "webp",
+      "sha256": "5212386c721d6b87e04e78e631675a843478d3289211c43270a178610a8837d0",
+      "bytes": 457398,
+      "width": 1681,
+      "height": 1596,
+      "encoding": "cwebp -lossless -exact -m 6",
+      "resampled": false,
+      "decodedRgbaSha256": "c28113fc0eb775ff4e9c0d837ee4b92c9791d24060a2f094b3f5486122a91b04",
+      "decodedRgbaMatchesRawSample": true
+    },
+    "source-studio.webp": {
+      "role": "source",
+      "view": "studio",
+      "format": "webp",
+      "sha256": "09793c3f2fcc8077643df9d1ea3478271a44ea3605cf0bcfdb0e94b513bcf1f0",
+      "bytes": 446746,
+      "width": 1681,
+      "height": 1192,
+      "encoding": "cwebp -lossless -exact -m 6",
+      "resampled": false,
+      "decodedRgbaSha256": "6af7091691f0dc06640badf95e4c118327d49cc143ecfca6952bd5d020fad8f5",
+      "decodedRgbaMatchesRawSample": true
+    },
+    "candidate-studio.webp": {
+      "role": "candidate",
+      "view": "studio",
+      "format": "webp",
+      "sha256": "9bee217cdc631b7987f56566f36ce5c1a7077b0ecc12e65fff95c092ce6f1b39",
+      "bytes": 442418,
+      "width": 1681,
+      "height": 1192,
+      "encoding": "cwebp -lossless -exact -m 6",
+      "resampled": false,
+      "decodedRgbaSha256": "bff53f3f18f6466cb1b214eb66cce405092c989ea85d7dd5a1b3b15d3a611634",
+      "decodedRgbaMatchesRawSample": true
+    }
+  },
+  "clips": {
+    "phone_putdown": {
+      "duration": 1.38,
+      "times": [
+        0,
+        0.69,
+        0.8,
+        0.8475,
+        0.895,
+        1.299,
+        1.3,
+        1.38
+      ],
+      "hide": {
+        "start": 1.08,
+        "end": 1.3,
+        "gazeFade": [
+          {
+            "t": 1.08,
+            "fraction": 0,
+            "visible": true,
+            "gazeWeight": 1,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.1075,
+            "fraction": 0.12499999999999938,
+            "visible": true,
+            "gazeWeight": 0.9921875,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.135,
+            "fraction": 0.24999999999999975,
+            "visible": true,
+            "gazeWeight": 0.9375,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.1625,
+            "fraction": 0.3750000000000001,
+            "visible": true,
+            "gazeWeight": 0.7890625,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.19,
+            "fraction": 0.4999999999999995,
+            "visible": true,
+            "gazeWeight": 0.5,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.2175,
+            "fraction": 0.6249999999999999,
+            "visible": true,
+            "gazeWeight": 0.2109375,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.245,
+            "fraction": 0.7500000000000002,
+            "visible": true,
+            "gazeWeight": 0.0625,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.2725,
+            "fraction": 0.8749999999999997,
+            "visible": true,
+            "gazeWeight": 0.0078125,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.289,
+            "fraction": 0.9499999999999994,
+            "visible": true,
+            "gazeWeight": 0.000500000000000056,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.2978,
+            "fraction": 0.9900000000000001,
+            "visible": true,
+            "gazeWeight": 4.000000000004e-06,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.3,
+            "fraction": 1,
+            "visible": false,
+            "gazeWeight": 0,
+            "owners": 0,
+            "weight": 0
+          }
+        ]
+      },
+      "handoff": {
+        "start": 0.8,
+        "end": 0.895,
+        "samples": [
+          {
+            "t": 0.8,
+            "visible": true
+          },
+          {
+            "t": 0.82375,
+            "visible": true
+          },
+          {
+            "t": 0.8475,
+            "visible": true
+          },
+          {
+            "t": 0.87125,
+            "visible": true
+          },
+          {
+            "t": 0.895,
+            "visible": true
+          }
+        ],
+        "allVisible": true,
+        "travel": 0.6896767358697841
+      },
+      "engine": {
+        "coldHideSamples": 11,
+        "seqHideSamples": 11,
+        "coldEqualsSeqHide": true,
+        "handoffTravel": 0.6896767358697841,
+        "coldVsSeqMaxDelta": 1.1969557317526025e-06,
+        "coldVsSeqWorst": {
+          "t": 0.8,
+          "diff": {
+            "max": 1.1969557317526025e-06,
+            "at": ".look.weight"
+          }
+        },
+        "fails": {
+          "cold": 0,
+          "seq": 0
+        }
+      },
+      "liveAnalysis": {
+        "traceSamples": 87,
+        "hideWindowSamples": 15,
+        "beforeHide": {
+          "t": 1.299,
+          "dt": 0.00400000000000067,
+          "mode": "seq",
+          "gaze": 3.756574004087909e-07,
+          "ownsPhone": true,
+          "phoneVisible": true,
+          "layerTime": 1.299,
+          "weight": 1,
+          "fadingOut": false
+        },
+        "atHide": {
+          "t": 1.3,
+          "dt": 0.001000000000000112,
+          "mode": "seq",
+          "gaze": 0,
+          "ownsPhone": false,
+          "phoneVisible": false,
+          "layerTime": 1.3,
+          "weight": 1,
+          "fadingOut": false
+        },
+        "liveGazeMinMax": [
+          0,
+          0.9987321562734786
+        ],
+        "fails": 0
+      },
+      "rendered": {
+        "fails": 0,
+        "rows": [
+          {
+            "t": 0,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.69,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.8,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.8475,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.895,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.299,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 3.756574004087909e-07,
+              "studio": 3.756574004087909e-07
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.3,
+            "phoneVisible": {
+              "live": false,
+              "studio": false
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 0,
+              "studio": 0
+            },
+            "ownsPhone": {
+              "live": false,
+              "studio": false
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.38,
+            "phoneVisible": {
+              "live": false,
+              "studio": false
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 0,
+              "studio": 0
+            },
+            "ownsPhone": {
+              "live": false,
+              "studio": false
+            },
+            "liveVsStudioGazeDelta": 0
+          }
+        ]
+      },
+      "pixelDeltas": [
+        {
+          "mode": "live",
+          "t": 0.0,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.0006608357628765793,
+          "maxChannelDelta": 24,
+          "differingRatio": 1.457725947521866e-05
+        },
+        {
+          "mode": "live",
+          "t": 0.69,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.00018464528668610302,
+          "maxChannelDelta": 6,
+          "differingRatio": 0
+        },
+        {
+          "mode": "live",
+          "t": 0.8,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.003751214771622939,
+          "maxChannelDelta": 11,
+          "differingRatio": 4.373177842565598e-05
+        },
+        {
+          "mode": "live",
+          "t": 0.8475,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.00028668610301263355,
+          "maxChannelDelta": 7,
+          "differingRatio": 0
+        },
+        {
+          "mode": "live",
+          "t": 0.895,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.04014577259475234,
+          "maxChannelDelta": 18,
+          "differingRatio": 0.0007142857142857143
+        },
+        {
+          "mode": "live",
+          "t": 1.299,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.03816326530612268,
+          "maxChannelDelta": 25,
+          "differingRatio": 0.0005830903790087463
+        },
+        {
+          "mode": "live",
+          "t": 1.3,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.03380466472303216,
+          "maxChannelDelta": 28,
+          "differingRatio": 0.0004227405247813411
+        },
+        {
+          "mode": "live",
+          "t": 1.38,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.1527793974732769,
+          "maxChannelDelta": 146,
+          "differingRatio": 0.003061224489795918
+        },
+        {
+          "mode": "studio",
+          "t": 0.0,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.69,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.8,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.8475,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 5.3685661972467725e-05,
+          "maxChannelDelta": 1,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.895,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 5.3685661972467725e-05,
+          "maxChannelDelta": 1,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.299,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.3,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.38,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        }
+      ]
+    },
+    "phone_facedown_merong": {
+      "duration": 2.45,
+      "times": [
+        0,
+        0.7,
+        0.743,
+        0.786,
+        1.225,
+        1.239,
+        1.24,
+        2.45
+      ],
+      "hide": {
+        "start": 1.02,
+        "end": 1.24,
+        "gazeFade": [
+          {
+            "t": 1.02,
+            "fraction": 0,
+            "visible": true,
+            "gazeWeight": 1,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.0475,
+            "fraction": 0.1250000000000004,
+            "visible": true,
+            "gazeWeight": 0.9921875,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.075,
+            "fraction": 0.24999999999999975,
+            "visible": true,
+            "gazeWeight": 0.9375,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.1025,
+            "fraction": 0.3750000000000001,
+            "visible": true,
+            "gazeWeight": 0.7890625,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.13,
+            "fraction": 0.4999999999999995,
+            "visible": true,
+            "gazeWeight": 0.5,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.1575,
+            "fraction": 0.6249999999999999,
+            "visible": true,
+            "gazeWeight": 0.2109375,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.185,
+            "fraction": 0.7500000000000002,
+            "visible": true,
+            "gazeWeight": 0.0625,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.2125,
+            "fraction": 0.8749999999999997,
+            "visible": true,
+            "gazeWeight": 0.0078125,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.229,
+            "fraction": 0.9500000000000004,
+            "visible": true,
+            "gazeWeight": 0.000500000000000056,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.2378,
+            "fraction": 0.9900000000000001,
+            "visible": true,
+            "gazeWeight": 4.000000000004e-06,
+            "owners": 1,
+            "weight": 1
+          },
+          {
+            "t": 1.24,
+            "fraction": 1,
+            "visible": false,
+            "gazeWeight": 0,
+            "owners": 0,
+            "weight": 0
+          }
+        ]
+      },
+      "handoff": {
+        "start": 0.7,
+        "end": 0.786,
+        "samples": [
+          {
+            "t": 0.7,
+            "visible": true
+          },
+          {
+            "t": 0.7215,
+            "visible": true
+          },
+          {
+            "t": 0.743,
+            "visible": true
+          },
+          {
+            "t": 0.7645,
+            "visible": true
+          },
+          {
+            "t": 0.786,
+            "visible": true
+          }
+        ],
+        "allVisible": true,
+        "travel": 0.6896767358697841
+      },
+      "engine": {
+        "coldHideSamples": 11,
+        "seqHideSamples": 11,
+        "coldEqualsSeqHide": true,
+        "handoffTravel": 0.6896767358697841,
+        "coldVsSeqMaxDelta": 0.00035118396641634075,
+        "coldVsSeqWorst": {
+          "t": 0.7,
+          "diff": {
+            "max": 0.00035118396641634075,
+            "at": ".head.weight"
+          }
+        },
+        "fails": {
+          "cold": 0,
+          "seq": 0
+        }
+      },
+      "liveAnalysis": {
+        "traceSamples": 151,
+        "hideWindowSamples": 15,
+        "beforeHide": {
+          "t": 1.239,
+          "dt": 0.014000000000000012,
+          "mode": "seq",
+          "gaze": 3.756574004087909e-07,
+          "ownsPhone": true,
+          "phoneVisible": true,
+          "layerTime": 1.239,
+          "weight": 1,
+          "fadingOut": false
+        },
+        "atHide": {
+          "t": 1.24,
+          "dt": 0.0009999999999998899,
+          "mode": "seq",
+          "gaze": 0,
+          "ownsPhone": false,
+          "phoneVisible": false,
+          "layerTime": 1.24,
+          "weight": 1,
+          "fadingOut": false
+        },
+        "liveGazeMinMax": [
+          0,
+          0.9984613072877536
+        ],
+        "fails": 0
+      },
+      "rendered": {
+        "fails": 0,
+        "rows": [
+          {
+            "t": 0,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.7,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.743,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 0.786,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 1,
+              "studio": 1
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.225,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 0.0012678437265214448,
+              "studio": 0.0012678437265214448
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.239,
+            "phoneVisible": {
+              "live": true,
+              "studio": true
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 3.756574004087909e-07,
+              "studio": 3.756574004087909e-07
+            },
+            "ownsPhone": {
+              "live": true,
+              "studio": true
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 1.24,
+            "phoneVisible": {
+              "live": false,
+              "studio": false
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 0,
+              "studio": 0
+            },
+            "ownsPhone": {
+              "live": false,
+              "studio": false
+            },
+            "liveVsStudioGazeDelta": 0
+          },
+          {
+            "t": 2.45,
+            "phoneVisible": {
+              "live": false,
+              "studio": false
+            },
+            "phoneClipOwned": {
+              "live": true,
+              "studio": true
+            },
+            "gazeWeight": {
+              "live": 0,
+              "studio": 0
+            },
+            "ownsPhone": {
+              "live": false,
+              "studio": false
+            },
+            "liveVsStudioGazeDelta": 0
+          }
+        ]
+      },
+      "pixelDeltas": [
+        {
+          "mode": "live",
+          "t": 0.0,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "live",
+          "t": 0.7,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.0002089407191448008,
+          "maxChannelDelta": 8,
+          "differingRatio": 0
+        },
+        {
+          "mode": "live",
+          "t": 0.743,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.00483965014577259,
+          "maxChannelDelta": 11,
+          "differingRatio": 4.373177842565598e-05
+        },
+        {
+          "mode": "live",
+          "t": 0.786,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.017633624878522824,
+          "maxChannelDelta": 18,
+          "differingRatio": 0.00023323615160349855
+        },
+        {
+          "mode": "live",
+          "t": 1.225,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.0440864917395534,
+          "maxChannelDelta": 38,
+          "differingRatio": 0.0008017492711370263
+        },
+        {
+          "mode": "live",
+          "t": 1.239,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.057444120505345544,
+          "maxChannelDelta": 27,
+          "differingRatio": 0.0013848396501457726
+        },
+        {
+          "mode": "live",
+          "t": 1.24,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.056705539358601134,
+          "maxChannelDelta": 40,
+          "differingRatio": 0.001326530612244898
+        },
+        {
+          "mode": "live",
+          "t": 2.45,
+          "width": 280,
+          "height": 245,
+          "meanAbs": 0.06651603498542245,
+          "maxChannelDelta": 43,
+          "differingRatio": 0.00141399416909621
+        },
+        {
+          "mode": "studio",
+          "t": 0.0,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.7,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.743,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 0.786,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.225,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.239,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 1.24,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0.023335838664239203,
+          "maxChannelDelta": 1,
+          "differingRatio": 0
+        },
+        {
+          "mode": "studio",
+          "t": 2.45,
+          "width": 1066,
+          "height": 664,
+          "meanAbs": 0,
+          "maxChannelDelta": 0,
+          "differingRatio": 0
+        }
+      ]
+    }
+  },
+  "comparison": {
+    "checksTotal": 108,
+    "checksPassed": 108,
+    "checksFailed": 0,
+    "checkGroups": {
+      "liveSnapshotAndVisibility": 32,
+      "studioSnapshotAndVisibility": 32,
+      "pixels": 32,
+      "engine": 4,
+      "same": 3,
+      "candidate": 2,
+      "contact": 2,
+      "all": 1
+    },
+    "failures": [],
+    "engineQuantDeltas": {
+      "phone_putdown.cold": {
+        "max": 0,
+        "at": ""
+      },
+      "phone_putdown.seq": {
+        "max": 0,
+        "at": ""
+      },
+      "phone_facedown_merong.cold": {
+        "max": 0,
+        "at": ""
+      },
+      "phone_facedown_merong.seq": {
+        "max": 0,
+        "at": ""
+      }
+    },
+    "snapshotMaxDelta": 4.177710819928265e-06,
+    "pixelDeltasTotal": 32,
+    "pixelMax": {
+      "mode": "live",
+      "clip": "phone_putdown",
+      "t": 1.38,
+      "width": 280,
+      "height": 245,
+      "meanAbs": 0.1527793974732769,
+      "maxChannelDelta": 146,
+      "differingRatio": 0.003061224489795918
+    }
+  },
+  "visualInspection": {
+    "reviewed": [
+      "live source vs candidate",
+      "studio source vs candidate"
+    ],
+    "live": "match",
+    "studio": "match"
+  }
+}

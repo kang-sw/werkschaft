@@ -329,6 +329,11 @@ async function openSettings(page, diag) {
     await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine !== 'builtin', null, { timeout: 15_000 });
     await ensureActive(page);
     await page.bringToFront();
+    // Close the settings tab now that its cross-tab checks are done: leaving
+    // it open starves the refocused stage (SwiftShader/sandbox contention),
+    // so the script's cry step can end before the host breakout envelope
+    // ramps past .2 in checkDefault below.
+    await settings.close();
     // Wait for the refocused stage to render fresh frames instead of a fixed sleep.
     await page.waitForFunction(() => document.visibilityState === 'visible');
     const frames = await page.evaluate(() => window.WsCompanion.debugStage().vrm.framesRendered);

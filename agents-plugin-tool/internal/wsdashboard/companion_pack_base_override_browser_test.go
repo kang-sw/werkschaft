@@ -11,7 +11,7 @@ import (
 
 func TestCompanionBaseIntegrity(t *testing.T) {
 	base := companionBase()
-	if len(base.clips) != 27 || !base.scriptInfo.usable() || !base.scriptInfo.Inherited ||
+	if len(base.clips) != 40 || !base.scriptInfo.usable() || !base.scriptInfo.Inherited ||
 		base.scriptDigest != companionScriptDigest(base.script) || len(base.baseDigest) != 64 {
 		t.Fatalf("base integrity: clips=%d script=%+v", len(base.clips), base.scriptInfo)
 	}

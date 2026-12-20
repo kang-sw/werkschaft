@@ -1,0 +1,28 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "phone_peek",
+  "mask": "touched",
+  "blend": "add",
+  "dur": 3.75,
+  "fade": [0.16, 0.24],
+  "steps": [
+    ["at", 0],
+    ["pose", {"head": [0, 0, 0], "neck": [0, 0, 0]}],
+    ["expr", "blink", 0],
+    ["expr", "relaxed", 0],
+    ["at", 0.05],
+    ["pose", {"head": [-7.4, -7.25, 5.1], "neck": [-2.9, -1.7, 1.55]}, {"dur": 0.83, "ease": "ease_in_out"}],
+    ["expr", "blink", 0.32, {"dur": 0.17, "ease": "ease_in_out"}],
+    ["at", 0.22],
+    ["expr", "blink", 0, {"dur": 0.21, "ease": "ease_in_out"}],
+    ["at", 0.91],
+    ["mark", "peek"],
+    ["pose", {"head": [-7.9, -3.4, 6.6]}, {"dur": 0.72, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.12, {"dur": 0.58, "ease": "ease_in_out"}],
+    ["at", 1.94],
+    ["pose", {"head": [1.2, 2, 0.2], "neck": [0.3, 0.45, 0]}, {"dur": 1.04, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0, {"dur": 0.85, "ease": "ease_in_out"}],
+    ["at", 2.99],
+    ["pose", {"head": [0, 0, 0], "neck": [0, 0, 0]}, {"dur": 0.68, "ease": "ease_in_out"}]
+  ]
+}
