@@ -435,19 +435,6 @@
     "261220-bug-windows-smoke-daemonless-subcommands": {
       "registered_at": "2026-12-20T11:51:32Z"
     },
-    "261220-feat-chat-timeline-date-separator": {
-      "registered_at": "2026-12-20T11:09:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T11:24:53Z",
-        "impl": {
-          "branch": "impl/develop/spiny-sake-case"
-        }
-      }
-    },
     "261220-feat-openrouter-pi-oauth-usage-probe": {
       "registered_at": "2026-12-20T11:05:03Z",
       "lease": {
@@ -477,34 +464,8 @@
         }
       }
     },
-    "261220-feat-tier-routing-single-source-backend": {
-      "registered_at": "2026-12-20T08:08:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T10:09:36Z",
-        "impl": {
-          "branch": "impl/develop/hula-twins-stunt"
-        }
-      }
-    },
     "261220-feat-tier-routing-single-source-fe-integration": {
       "registered_at": "2026-12-20T11:31:34Z"
-    },
-    "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
-      "registered_at": "2026-12-20T10:03:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T10:48:05Z",
-        "impl": {
-          "branch": "impl/develop/probe-dill-print"
-        }
-      }
     }
   }
 }
