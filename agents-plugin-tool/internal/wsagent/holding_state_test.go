@@ -501,9 +501,11 @@ func TestDerivedHoldingEdges(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			// Fixed fake now: segment opens read exactly this epoch ms.
+			const fakeNowMs int64 = 1_700_000_000_000
 			jobs := newFakeExecJobs()
 			r := &Runner{
-				opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: time.Now},
+				opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: func() time.Time { return time.UnixMilli(fakeNowMs).UTC() }},
 				convs: map[string]*conv{},
 			}
 			r.BindExecJobs(jobs)
@@ -523,9 +525,7 @@ func TestDerivedHoldingEdges(t *testing.T) {
 				tc.setup(t, r, c, jobs)
 				r.ExecJobsChanged()
 			}
-			before := time.Now().UnixMilli()
 			changed := c.refreshHolding()
-			after := time.Now().UnixMilli()
 			// A segment opening is a change notification even when both
 			// holding flags stay false (running-turn case above).
 			wantChanged := tc.wantHold || tc.wantShell || tc.wantActivityOpen
@@ -538,9 +538,9 @@ func TestDerivedHoldingEdges(t *testing.T) {
 					t.Fatal("refreshHolding() did not open an activity segment")
 				}
 				// No case here opens via TurnStartedAt, so the segment
-				// start is the refresh-time now.
-				if c.rec.ActivityStartedAt < before || c.rec.ActivityStartedAt > after {
-					t.Fatalf("ActivityStartedAt=%d, want within [%d, %d]", c.rec.ActivityStartedAt, before, after)
+				// start is exactly the fake now.
+				if c.rec.ActivityStartedAt != fakeNowMs {
+					t.Fatalf("ActivityStartedAt=%d, want %d (fake now)", c.rec.ActivityStartedAt, fakeNowMs)
 				}
 			} else if c.rec.ActivityStartedAt != 0 {
 				t.Fatalf("ActivityStartedAt=%d, want 0 (no union source active)", c.rec.ActivityStartedAt)

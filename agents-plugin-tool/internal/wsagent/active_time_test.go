@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wslive"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestChildActiveTimePersistsAndExcludesIdle(t *testing.T) {
@@ -19,7 +20,7 @@ func TestChildActiveTimePersistsAndExcludesIdle(t *testing.T) {
 	rec := Record{Parent: &ParentRef{Kind: ParentLead}, TurnOpen: true, TurnStartedAt: 1000}
 	finishActiveTurn(&rec, 1500)
 	rec.TurnOpen = false
-	// A duplicate settlement or time held for children cannot add time.
+	// A duplicate settlement cannot add time.
 	finishActiveTurn(&rec, 5000)
 	if rec.ActiveMs != 500 || rec.TurnStartedAt != 0 {
 		t.Fatalf("first turn: %+v", rec)
@@ -398,9 +399,9 @@ func TestActivityUnionRestartContinuityWithSurvivingExec(t *testing.T) {
 	assertActivityRecord(t, c2, 6000, 0, false, 0)
 }
 
-// (i) and the other non-union holding sources (grace timer, queued mail,
-// compaction resume, a sleeping cron schedule's queued prompt) may set
-// holding flags but never open or accrue a segment.
+// The other non-union holding sources (grace timer, queued mail,
+// compaction resume) may set holding flags but never open or accrue
+// a segment. The sleeping cron schedule has its own test below.
 func TestActivityUnionIgnoredHoldingSources(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -411,11 +412,10 @@ func TestActivityUnionIgnoredHoldingSources(t *testing.T) {
 		{name: "clean idle"},
 		{
 			name: "background grace timer",
-			setup: func(t *testing.T, c *conv) {
-				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-				t.Cleanup(func() { timer.Stop() })
-				c.bgGraceTimer = timer
-			},
+			// Literal fixture conv: refreshHolding only reads
+			// bgGraceTimer != nil here, so an inert marker suffices
+			// (no stop, no channel read).
+			setup:       func(_ *testing.T, c *conv) { c.bgGraceTimer = &time.Timer{} },
 			wantHolding: true,
 		},
 		{
@@ -430,10 +430,6 @@ func TestActivityUnionIgnoredHoldingSources(t *testing.T) {
 				c.compactResume = true
 			},
 			wantHolding: true,
-		},
-		{
-			name:  "sleeping cron queued prompt",
-			setup: func(_ *testing.T, c *conv) { c.rec.Queued = []QueuedInput{{Text: "cron tick"}} },
 		},
 	}
 	for _, tc := range cases {
@@ -455,6 +451,50 @@ func TestActivityUnionIgnoredHoldingSources(t *testing.T) {
 			assertActivityRecord(t, c, 0, 0, false, 0)
 		})
 	}
+}
+
+// (i) cron: a sleeping schedule on the lead delivers nothing until it
+// fires, opens no segment on its hosted child, and cannot be created on
+// the child at all.
+func TestActivityUnionSleepingCronScheduleIgnored(t *testing.T) {
+	t.Parallel()
+	f := newActivityUnionFixture(t, true)
+	lead := f.conv(t, "lead-1", nil)
+	lead.rec.Lead = true
+	lead.inbox = filepath.Join(lead.dir, "inbox")
+	child := f.conv(t, "worker", &f.leadRef)
+
+	store, err := wscron.OpenStore(filepath.Join(t.TempDir(), wscron.StoreName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := wscron.New(wscron.Options{Store: store, Sessions: runnerCronSessions{r: f.r}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sched.Close() })
+	f.r.BindCron(sched)
+	t.Cleanup(func() { f.r.BindCron(nil) })
+
+	if _, _, err := sched.Add("lead-1", "tick", "@daily", "cron tick", ""); err != nil {
+		t.Fatalf("add on lead: %v", err)
+	}
+	if _, _, err := sched.Add("worker", "tick", "@daily", "cron tick", ""); !errors.Is(err, wscron.ErrNotLead) {
+		t.Fatalf("add on worker = %v, want ErrNotLead", err)
+	}
+	if got := len(sched.List("lead-1")); got != 1 {
+		t.Fatalf("lead schedules = %d, want 1 sleeping schedule", got)
+	}
+	if got := f.r.CronHeld("lead-1"); len(got) != 0 {
+		t.Fatalf("sleeping schedule already delivered: held %v", got)
+	}
+
+	f.clock.set(1000)
+	child.refreshHolding()
+	assertActivityRecord(t, child, 0, 0, false, 0)
+	f.clock.set(6000)
+	child.refreshHolding()
+	assertActivityRecord(t, child, 0, 0, false, 0)
 }
 
 // The pre-bind exec sentinel (ownsLiveExec == 1 for every conversation
