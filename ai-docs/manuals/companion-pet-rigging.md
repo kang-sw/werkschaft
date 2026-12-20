@@ -305,8 +305,11 @@ only.
 
 At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
 { base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?,
-nextTickMs? }. A null or undefined return holds the previous state without a
-Worker result reply; liveness replies occur at 1 Hz. Hidden/collapsed stages
+nextTickMs? }. A plain in-budget null or undefined return holds the previous
+state without a Worker result reply; a clean hold that called
+`ctx.swapLaptop()` or `ctx.setMemory(...)` still emits an `update-result` so
+the host can commit it.
+Liveness replies occur at 1 Hz. Hidden/collapsed stages
 pause updates and one wake update carries elapsed dtMs and pending events.
 nextTickMs slows the tick to 50..1000ms; an event brings it forward to the next
 50ms boundary. { fallback:true } restores built-ins until the next desired
@@ -422,6 +425,115 @@ The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
 Epoch checks discard stale replies. Studio records pending state and helper
 calls without a laptop mesh. Its simulator renders the same mixer without
 changing the inspected selection, playhead or play state.
+
+### Ephemeral state-machine memory
+
+Update scripts may persist a small ephemeral snapshot across a full page
+refresh through optional `ctx.memory` and `ctx.setMemory`. The slot lives in
+host-page RAM and is mirrored asynchronously to daemon RAM only; it never
+writes disk or browser storage, survives browser refresh, and starts empty
+after a daemon restart. The sandbox stays closed: the iframe keeps
+`sandbox="allow-scripts"` without `allow-same-origin`, the bridge keeps
+`connect-src 'none'`, and Worker fetch/XHR/WebSocket/storage remain
+unavailable; the script gains no network or storage capability, and only the
+trusted host page mediates memory.
+
+- **Optional API.** Literal shapes:
+
+  ```ts
+  ctx.memory?: { schema: 1, value: Record<string, unknown>, savedAtMs: number }
+  ctx.setMemory?(payload: { schema: 1, value: Record<string, unknown>, ttlMs?: number } | null): void
+  ```
+
+  `ctx.memory` is omitted entirely when unset or expired; `savedAtMs` is the
+  host-stamped epoch-ms write time. `setMemory(null)` clears the slot, and the
+  last valid call in a tick wins. Guard both members for older hosts:
+
+  ```js
+  const count = (ctx.memory?.value?.count ?? 0) + 1;
+  ctx.setMemory?.({ schema: 1, value: { count }, ttlMs: 60000 });
+  ctx.setMemory?.(null);
+  ```
+
+- **Validation and limits.** `value` must be a plain JSON object: no array at
+  the root, no functions/symbols/`undefined` leaves, no `NaN`/`Infinity`,
+  nesting depth at most 4, and no `__proto__`/`constructor`/`prototype` keys
+  at any depth. The serialized write envelope `{ schema, value, ttlMs? }` and
+  the host-stamped snapshot `{ schema, value, savedAtMs }` must each
+  independently be at most 1024 UTF-8 JSON bytes; an oversized snapshot is
+  dropped even when its write envelope fits. `ttlMs` is optional, must be a
+  finite number in `(0, 1800000]` when present, and defaults to `1800000` ms
+  (30 minutes); an invalid provided value rejects the write and is never
+  clamped. Worker, host, and daemon enforce the same rules. Invalid
+  `setMemory` calls warn-drop without striking or disabling the state machine
+  (`gaze` precedent): malformed values drop only the offending write with a
+  constant warning and the rest of the update survives. Daemon writes that
+  fail validation answer 400 and leave the slot unchanged.
+- **Commits and timestamps.** A `setMemory` call commits only on a clean,
+  in-budget `update()` return, including a hold; errors, protocol errors, and
+  strikes discard it. A clean, in-budget hold that called `swapLaptop` or
+  `setMemory` still replies so the host can commit it; otherwise a hold sends
+  no Worker result reply and only the 1 Hz liveness reply. The host stamps
+  `savedAtMs` once on each accepted write and keeps the absolute deadline
+  `expiresAtMs = savedAtMs + (ttlMs ?? 1800000)` in host RAM. An unexpired
+  identical heartbeat (same canonical schema, value, and TTL) keeps the
+  existing snapshot and deadline and, after a successful mirror, sends no
+  further HTTP. Positive fractional TTLs remain exact in host RAM; only the
+  daemon wire expiry floors the TTL to integer milliseconds
+  (`savedAtMs + Math.floor(ttlMs)`) without extending life. Sub-millisecond
+  TTLs are not mirrored, and a TTL too small to advance the host stamp expires
+  immediately without posting. The next tick reads the updated snapshot
+  synchronously from host RAM.
+- **Refresh and expiry.** On startup, bootstrap fetches the daemon snapshot in
+  parallel with the script fetch, bounded to 500 ms including the body read.
+  A 204 (known pack, unset or expired), 404, 503, timeout, or malformed or
+  expired response resolves as empty and never stalls boot. Restore uses the
+  original absolute deadline from `X-Companion-Memory-Expires-At-Ms`, never a
+  fresh default TTL, and seeds host RAM before script load so the first
+  `update()` sees `ctx.memory` synchronously inside its init window.
+  In-flight or coalesced async mirror writes may be lost on a full page
+  refresh; the next accepted change or heartbeat retries with the original
+  timestamps, and an expired pending write is dropped, never revived.
+- **Daemon route and scope.**
+  `/api/companion/packs/{id}/state-machine/memory` accepts `GET`, `POST`, and
+  `DELETE` over an in-RAM store with zero disk I/O and no lazy catalog load.
+  Host and daemon each bound residency to 64 pack slots; the host page evicts
+  its oldest idle slot (or refuses the pack when all are busy), while the
+  daemon updates existing slots past the cap and answers 429 for a new pack,
+  with last-writer-wins across local tabs. Access is local-only: GET requires
+  the authenticated local owner and needs no Origin header; POST and DELETE
+  also require same-origin (non-local is 404, local cross-origin or
+  Origin-less writes are 403). Unknown packs answer 404; when no pack catalog
+  is published yet, requests answer 503. A known pack GET
+  returns the stored snapshot with its original expiry header, or 204 when
+  unset or expired; DELETE is idempotent (204). POST carries the write
+  envelope plus `X-Companion-Memory-Saved-At-Ms` and
+  `X-Companion-Memory-Expires-At-Ms`, requiring finite safe-integer epoch
+  milliseconds, a non-future saved time, and
+  `savedAtMs < expiresAtMs <= savedAtMs + effectiveTtlMs`; missing, invalid,
+  or already-expired metadata answers 400 with the slot unchanged. The daemon
+  preserves the host timestamps rather than restamping at receipt and returns
+  the stored snapshot with the original expiry header. Responses use
+  `Cache-Control: private, no-store`; expiry headers are transport metadata,
+  not part of `ctx.memory` or the 1024-byte JSON forms.
+- **Isolation and privacy.** The slot key is the local principal plus pack ID
+  only: no LAN sharing, no session IDs, no conversation content, and no
+  persistent browser ID in keys, payloads, logs, or telemetry. Memory binds
+  only to the primary live pack conductor; default and fallback conductors
+  get empty reads and dropped writes (a separate reversible fallback
+  alongside the primary does not inert the primary). Rig Studio uses its own
+  sim-local context and never reads or writes the live daemon memory route or
+  host slot; a script calling `setMemory` in Studio is harmless (sim-local
+  no-op or warn-drop, no strike).
+- **Compatibility (T0/T1).** Older packs that never touch these members run
+  unchanged on a newer host, and the bridge relays the additive
+  `update-result` key verbatim while older hosts ignore unknown reply keys
+  (T0). A newer pack on an older host guards with `ctx.memory` and
+  `ctx.setMemory?.(...)`; absent members never crash it, and a pack that
+  relies on memory degrades to cold start (T0/T1 display degradation, like an
+  older host without `swapLaptop`). A newer browser on an older daemon treats
+  the route's 404 as empty and runs host-page RAM only (T0); an older browser
+  on a newer daemon never calls the route, leaving daemon RAM empty (T0).
 
 ### Knock coordinates, directional `MixerState.gaze`, and live 3D gaze parity
 
