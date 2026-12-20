@@ -28,6 +28,8 @@ type openRouterUsageView struct {
 	Balance           *float64            `json:"balance,omitempty"`
 	Limit             *float64            `json:"limit,omitempty"`
 	LimitRemaining    *float64            `json:"limitRemaining,omitempty"`
+	LimitReset        string              `json:"limitReset,omitempty"`
+	ResetsAt          string              `json:"resetsAt,omitempty"`
 	Usage             *float64            `json:"usage,omitempty"`
 	UsageDaily        *float64            `json:"usageDaily,omitempty"`
 	UsageWeekly       *float64            `json:"usageWeekly,omitempty"`

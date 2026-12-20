@@ -39,6 +39,8 @@ func OpenRouterFingerprint(key string) string {
 type OpenRouterKeyLimits struct {
 	Limit          *float64 `json:"limit,omitempty"`
 	LimitRemaining *float64 `json:"limit_remaining,omitempty"`
+	LimitReset     string   `json:"limit_reset,omitempty"`
+	ResetsAt       string   `json:"resets_at,omitempty"`
 	Usage          *float64 `json:"usage,omitempty"`
 	UsageDaily     *float64 `json:"usage_daily,omitempty"`
 	UsageWeekly    *float64 `json:"usage_weekly,omitempty"`
