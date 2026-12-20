@@ -1926,7 +1926,9 @@ func (d *Daemon) refreshPiOpenRouterWithRefresh(force bool) {
 		// only) only when a lazy one-minute discovery is actually due, so an
 		// external rotation is picked up by the discovery pass below.
 		// Repeated forced polls inside that window keep the warm cache
-		// untouched, and ordinary polls never invalidate it.
+		// untouched, and ordinary polls never invalidate it (an ordinary
+		// pass whose one-minute window has elapsed re-reads credentials
+		// directly instead; see runPiOpenRouterDiscoveryPass).
 		s.mu.Lock()
 		k := s.openRouterKeyed
 		due := k == nil || k.lastDiscovery.IsZero() || !s.nowTime().Before(k.lastDiscovery.Add(piOpenRouterRefreshInterval))
@@ -2095,6 +2097,14 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 	k.refreshPending = 0
 	forced := k.discoveryForce
 	k.discoveryForce = false
+	// A pass that runs because the lazy one-minute window elapsed since
+	// the previous pass must not trust the warm slot cache: an external
+	// credential rotation may not have invalidated it. Such a pass
+	// re-reads each auth.json directly and re-primes the cache at the
+	// captured epoch (no epoch bump, so remembered slot identities stay
+	// valid while the pass runs). Passes due for other reasons (first
+	// pass, epoch invalidation) keep the warm-cache snapshot path.
+	coldReads := !k.lastDiscovery.IsZero() && !s.nowTime().Before(k.lastDiscovery.Add(piOpenRouterRefreshInterval))
 	epoch := piSlotProviders.currentEpoch()
 	if !forced && !s.piDiscoveryDueLocked(k, false) {
 		s.mu.Unlock()
@@ -2123,7 +2133,16 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 		if ctx.Err() != nil {
 			return
 		}
-		snap, ok := piSlotProviders.snapshot(target.dir)
+		var snap wscred.PiSlotSnapshot
+		var ok bool
+		if coldReads {
+			if raw, err := wscred.ReadPiSlotSnapshot(target.dir); err == nil {
+				snap, ok = piSlotSnapshotWithNames(raw), true
+				piSlotProviders.primeAtEpoch(target.dir, raw, epoch)
+			}
+		} else {
+			snap, ok = piSlotProviders.snapshot(target.dir)
+		}
 		if !ok {
 			continue
 		}
