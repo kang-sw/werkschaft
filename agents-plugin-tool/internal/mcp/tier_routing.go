@@ -227,6 +227,49 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 	return res, binding, nil
 }
 
+// decisionBinding resolves the shared decision role the way routedBinding
+// resolves a routed tier: the graph's ResolveDecision walk (explicit stored
+// decision "*" only, else the caller's harness lightweight default, else
+// the small fallback), the terminal harness's disabled check, this
+// server's verified caller refusal and hosted availability check, the
+// terminal binding (TierBindingResolver.Routed, including a concrete
+// default model), and the provider gap. An explicit decision route that
+// refuses returns its error without retrying another harness or reading
+// the deprecated agent.tiny / tier_routing_dynamic_classifier keys.
+func (s *Server) decisionBinding(callerHarness string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
+	graph, err := s.tierGraph(configOpts)
+	if err != nil {
+		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
+	}
+	res, err := graph.ResolveDecision(callerHarness, s.tierLeadHarness(callerHarness))
+	if err != nil {
+		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
+	}
+	caller := s.agentAdmissionBackend()
+	runtimeHarness := wsagent.TierRuntimeHarness(res.Harness)
+	if err := resolver.CheckHarness(runtimeHarness); err != nil {
+		return res, wsconfig.AgentTier{}, fmt.Errorf("tier %q (%s): %w", res.Token, res.Trace(), err)
+	}
+	if s.callerBinding != nil {
+		if why := s.callerBinding.CallerRefusal(caller, runtimeHarness); why != "" {
+			return res, wsconfig.AgentTier{}, callerRefusal{fmt.Sprintf("tier %q (%s): %s", res.Token, res.Trace(), why)}
+		}
+	}
+	if check, hosted := s.agents.(harnessAvailability); hosted {
+		if why := check.SpawnableHarness(caller, runtimeHarness); why != "" {
+			return res, wsconfig.AgentTier{}, fmt.Errorf("tier %q (%s): %s", res.Token, res.Trace(), why)
+		}
+	}
+	binding, err := resolver.Routed(res)
+	if err != nil {
+		return res, wsconfig.AgentTier{}, fmt.Errorf("tier %q (%s): %w", res.Token, res.Trace(), err)
+	}
+	if why := resolver.ProviderGap(runtimeHarness, binding.Provider); why != "" {
+		return res, wsconfig.AgentTier{}, fmt.Errorf("tier %q (%s): %s", res.Token, res.Trace(), why)
+	}
+	return res, binding, nil
+}
+
 // withRecommendedRenderBindingFor is withRecommendedRenderBinding for a
 // tier that may be a role tier (see renderTierBinding). A role tier is
 // walked for the caller harness agent.spawn uses (playbookHarness), so a

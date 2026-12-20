@@ -77,11 +77,7 @@ func (s *Server) maybeRouteDynamicTier(
 		effectiveHarness = strings.ToLower(strings.TrimSpace(tiers.Harness))
 	}
 
-	classifierToken := ""
-	if rv, err := resolver.Get(sessionKey, wsconfig.ItemAgentTierRoutingDynamicClassifier); err == nil {
-		classifierToken = strings.TrimSpace(rv.Value)
-	}
-	acquire, ok := s.resolveDynamicClassifier(classifierToken, effectiveHarness, configOpts)
+	acquire, ok := s.resolveDynamicClassifier(effectiveHarness, configOpts)
 	if !ok {
 		return req.Tier
 	}
@@ -135,60 +131,27 @@ func isRetiredDirectTierToken(token string) bool {
 	return dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h)
 }
 
-// An explicit classifier token always takes the static route. For an unset
-// token, admit the shared decision model against the verified caller just as
-// routedBinding does for a tier, including on forwarded worker connections.
-func (s *Server) resolveDynamicClassifier(classifierToken, callerHarness string, configOpts wsconfig.Options) (wsagent.AcquireSpec, bool) {
-	classifierToken = strings.TrimSpace(classifierToken)
+// resolveDynamicClassifier admits the shared decision model against the
+// verified caller just as routedBinding does for a tier, including on
+// forwarded worker connections. Selection is the tier graph's decision
+// role only: the deprecated agent.tiny and
+// agent.tier_routing_dynamic_classifier keys are not read at runtime, an
+// explicit decision route that refuses (disabled, unavailable, unsupported
+// or missing binding) fails closed to static tier resolution with no retry
+// on another harness, and resolving decision never invokes dynamic
+// classification recursively.
+func (s *Server) resolveDynamicClassifier(callerHarness string, configOpts wsconfig.Options) (wsagent.AcquireSpec, bool) {
 	tierResolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
-	var binding wsconfig.AgentTier
-	if classifierToken == "" {
-		tiny, found, err := wsconfig.ResolveTiny(configOpts, callerHarness)
-		if err != nil {
-			return wsagent.AcquireSpec{}, false
-		}
-		if found {
-			if tierResolver.HarnessDisabled(tiny.Backend) {
-				return wsagent.AcquireSpec{}, false
-			}
-			caller := s.agentAdmissionBackend()
-			if s.callerBinding != nil && s.callerBinding.CallerRefusal(caller, tiny.Backend) != "" {
-				return wsagent.AcquireSpec{}, false
-			}
-			if check, hosted := s.agents.(harnessAvailability); hosted && check.SpawnableHarness(caller, tiny.Backend) != "" {
-				return wsagent.AcquireSpec{}, false
-			}
-			if tierResolver.ProviderGap(tiny.Backend, tiny.Provider) != "" {
-				return wsagent.AcquireSpec{}, false
-			}
-			binding = tiny
-		} else {
-			classifierToken = "small"
-		}
-	}
-	if classifierToken != "" {
-		// A stored classifier selector keeps its legacy spelling's static
-		// fallback; fresh explicit writes canonicalize before persistence.
-		if isRetiredDirectTierToken(classifierToken) {
-			return wsagent.AcquireSpec{}, false
-		}
-		walkHarness := strings.ToLower(strings.TrimSpace(callerHarness))
-		lookupToken := classifierToken
-		if size := wsconfig.NormalizedTier(classifierToken); size != "" && walkHarness != "" && !bareRouted(classifierToken, configOpts) {
-			lookupToken = walkHarness + "." + size
-		}
-		_, routed, err := s.routedBinding(lookupToken, walkHarness, configOpts, tierResolver)
-		if err != nil {
-			return wsagent.AcquireSpec{}, false
-		}
-		binding = routed
+	_, binding, err := s.decisionBinding(callerHarness, configOpts, tierResolver)
+	if err != nil {
+		return wsagent.AcquireSpec{}, false
 	}
 	runtimeHarness := strings.TrimSpace(binding.Backend)
 	model := strings.TrimSpace(binding.Model)
 	if runtimeHarness == "" || model == "" {
 		return wsagent.AcquireSpec{}, false
 	}
-	if !s.ephemeralPool.SupportsHarness(runtimeHarness) {
+	if s.ephemeralPool == nil || !s.ephemeralPool.SupportsHarness(runtimeHarness) {
 		return wsagent.AcquireSpec{}, false
 	}
 	return wsagent.AcquireSpec{

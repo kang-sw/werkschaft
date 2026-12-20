@@ -4,37 +4,35 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // tinyAcquire is for daemon decisions on behalf of a hosted lead. The caller
-// harness comes from the lead record, even when the global slot targets a
-// different backend. A refusal must not retry on another harness.
+// harness comes from the lead record, even when the shared decision role
+// resolves to a different backend. Resolution goes through the tier graph's
+// decision role (project config at root included): an unset decision uses
+// the caller's harness lightweight default or its small fallback, and an
+// explicit decision route that refuses (disabled, unavailable, unsupported
+// or missing binding) surfaces its error here without retrying another
+// harness or falling back to a default. The deprecated agent.tiny key is
+// not read at runtime.
 func (r *Runner) tinyAcquire(pool SupervisorPool, root, replyID, harness, system string) (AcquireSpec, error) {
 	if pool == nil {
 		return AcquireSpec{}, errors.New("decision model pool is unavailable")
 	}
 	cfg := r.opts.Config
 	cfg.RepoRoot = root
-	binding, found, err := wsconfig.ResolveTiny(cfg, harness)
+	caller := AgentCaller{Config: cfg, Parent: ParentRef{ReplyID: replyID}, Harness: harness}
+	graph, err := r.tierGraph(caller)
 	if err != nil {
 		return AcquireSpec{}, err
 	}
-	if !found {
-		caller := AgentCaller{Config: cfg, Parent: ParentRef{ReplyID: replyID}, Harness: harness}
-		graph, err := r.tierGraph(caller)
-		if err != nil {
-			return AcquireSpec{}, err
-		}
-		routed, err := graph.Resolve("small", harness, r.RootLeadHarness(caller))
-		if err != nil {
-			return AcquireSpec{}, err
-		}
-		binding, err = NewTierBindingResolver(cfg, r.opts.Backends).Routed(routed)
-		if err != nil {
-			return AcquireSpec{}, err
-		}
+	routed, err := graph.ResolveDecision(harness, r.RootLeadHarness(caller))
+	if err != nil {
+		return AcquireSpec{}, err
+	}
+	binding, err := NewTierBindingResolver(cfg, r.opts.Backends).Routed(routed)
+	if err != nil {
+		return AcquireSpec{}, err
 	}
 	target := binding.Backend
 	if err := disabledHarnessError(cfg, target); err != nil {

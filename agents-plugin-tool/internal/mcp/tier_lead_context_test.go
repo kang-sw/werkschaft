@@ -88,8 +88,8 @@ func TestDashboardTierRoutingDynamicTerminals(t *testing.T) {
 func TestDynamicTierClassifierUsesRootLeadHarness(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	f.server.callerBinding = tierRootBinding{}
-	setRouting(t, f.server, `{"nodes":{"explore":{"*":"@lead.small"}}}`)
-	spec, ok := f.server.resolveDynamicClassifier("explore:large", "codex", f.cfg)
+	setRouting(t, f.server, `{"nodes":{"decision":{"*":"@lead.small"}}}`)
+	spec, ok := f.server.resolveDynamicClassifier("codex", f.cfg)
 	if !ok || spec.Harness != "claude" || spec.Model != "claude-haiku-test" {
 		t.Fatalf("classifier: %+v %v", spec, ok)
 	}
