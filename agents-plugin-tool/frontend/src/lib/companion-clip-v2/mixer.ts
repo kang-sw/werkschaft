@@ -214,7 +214,10 @@ function handoffLookup(
     const allIkOff = node.items.every(item => item.cue.kind === "ik_off");
     for (const prop of handoffs) {
       for (const item of prop.items) {
-        const kind = handoffKind(item, node.key, allIkOff);
+        const kind = handoffKind(item, node.key, allIkOff, node.items);
+        // Ineligible blended siblings pin nothing: falling back to the
+        // previous placement would invent a handoff the plan rejected.
+        if (!kind) continue;
         let tried = false;
         let previous: PropTarget | undefined;
         const previousProp = () => {

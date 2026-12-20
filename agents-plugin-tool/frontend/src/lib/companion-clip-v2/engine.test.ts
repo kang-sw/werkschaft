@@ -12,6 +12,7 @@ import { eulerXYZ, IDENTITY } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { Channel } from "./track.ts";
 import { sampleTrack } from "./track.ts";
+import { stageAnchors } from "./stage-plan.ts";
 import { compileValue } from "./value.ts";
 import type { AnchorFrame, ValueInputs } from "./value.ts";
 
@@ -375,6 +376,116 @@ test("cold handoff scrub derives a prop grip from its pre-transition attachment"
   const total = 0.63;
   createMixer(host).frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
   assert.deepEqual(points, [[1.1, 0, 0]]);
+});
+
+test("same-solver IK overlaps stage only the immediate predecessor while solver switches keep ancestry", async () => {
+  const steps: unknown[][] = [
+    ["prop", "phone", ["attach", "desk#spot"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+    ["at", .3], ["ik", "hand_l", ["pos_of", "desk#spot"], { dur: 1 }],
+    ["at", .5], ["ik", "hand_l", ["pos_of", "desk#surface"], { dur: .5 }],
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+  ];
+  await program(raw("root", steps));
+  const ikAnchors = async (clip: unknown[][], time: number) => {
+    const track = createPlayback(await program(raw("root", clip))).eval(time, empty, { scrub: true })
+      .sources[0]!.tracks.find(t => t.cue.kind === "ik")!;
+    return stageAnchors({ cue: track.cue, previous: track.previous, name: "hand_l", fraction: track.fraction })
+      .map(anchor => anchor.name);
+  };
+  const overlapping = await ikAnchors(steps, .6);
+  assert.ok(overlapping.includes("desk#spot") && overlapping.includes("desk#surface"));
+  assert.ok(!overlapping.includes("phone#grip"), "same-solver sampler evaluates only the immediate predecessor");
+  const switched = await ikAnchors([
+    ["prop", "phone", ["attach", "desk#spot"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"], { solver: "two_bone", dur: 1 }],
+    ["at", .3], ["ik", "hand_l", ["pos_of", "desk#spot"], { solver: "desk_lock", dur: 1 }],
+    ["at", .5], ["ik", "hand_l", ["pos_of", "desk#surface"], { solver: "desk_lock", dur: .5 }],
+  ], .6);
+  assert.ok(switched.includes("phone#grip"), "solver-switch ancestry still stages its phone read");
+});
+
+test("instant palm attach pins a prior-only arm transition to the previous grip", async () => {
+  const steps: unknown[][] = [
+    ["prop", "phone", ["attach", "desk#spot"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+    ["at", .5], ["ik", "hand_l", ["pos_of", "desk#surface"], { dur: .5 }],
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+  ];
+  const playback = createPlayback(await program(raw("root", steps)));
+  const frame = (x: number): AnchorFrame => ({ position: [x, 0, 0], rotation: IDENTITY });
+  const anchors = new Map([["desk#spot", frame(1)], ["desk#surface", frame(3)], ["palm_l", frame(2)]]);
+  const order: string[] = [];
+  const points: Vec3[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name), base: () => ({ bones: new Map() }), pose() {},
+    propAnchor: (_name, _anchor, transform) => transform,
+    prop: target => { order.push("prop"); anchors.set("phone#grip", frame(target.transform.position[0])); },
+    arm: target => { order.push("arm"); points.push(target.point); },
+  };
+  createMixer(host).frame(playback.eval(.65, host, { scrub: true }).sources, { total: .65, dt: 0, scrub: true });
+  assert.deepEqual(order, ["arm", "prop"]);
+  approx(points[0]!, [1.216, 0, 0]);
+  await assert.rejects(program(raw("root", [
+    ["prop", "phone", ["attach", "desk#spot"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+    ["at", .5], ["ik", "hand_l", ["pos_of", "phone#grip"], { dur: .5 }],
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+  ])), /cyclic IK\/prop/);
+});
+
+test("outgoing handoff pins a newly aimed arm to the boundary grip until landing", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["prop", "phone", ["attach", "palm_l"], { show: true }],
+    ["ik", "hand_l", ["pos_of", "desk#spot"]],
+    ["at", .8], ["prop", "phone", ["attach", "laptop#keyboard"], { show: true, dur: .095 }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+  ])));
+  const frame = (x: number): AnchorFrame => ({ position: [x, 0, 0], rotation: IDENTITY });
+  const anchors = new Map([["palm_l", frame(1)], ["laptop#keyboard", frame(2)], ["desk#spot", frame(3)]]);
+  const order: string[] = [];
+  const points: Vec3[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name), base: () => ({ bones: new Map() }), pose() {},
+    propAnchor: (_name, _anchor, transform) => transform,
+    prop: target => { order.push("prop"); anchors.set("phone#grip", frame(target.transform.position[0])); },
+    arm: target => { order.push("arm"); points.push(target.point); },
+  };
+  const mixer = createMixer(host);
+  const render = (time: number) => {
+    order.length = 0; points.length = 0;
+    mixer.frame(playback.eval(time, host, { scrub: true }).sources, { total: time, dt: 0, scrub: true });
+  };
+  render(.85);
+  assert.deepEqual(order, ["arm", "prop"]);
+  approx(points[0]!, [1, 0, 0]);
+  render(.9);
+  assert.deepEqual(order, ["prop", "arm"]);
+  approx(points[0]!, [2, 0, 0]);
+});
+
+test("a blended outgoing prop sibling does not mask a permanent palm cycle", async () => {
+  const std = new Map([
+    ["std:pose/outgoing", raw("outgoing", [
+      ["prop", "phone", ["attach", "palm_l"], { show: true }],
+      ["at", .5], ["prop", "phone", ["attach", "laptop#keyboard"], { show: true, dur: .5 }],
+    ])],
+    ["std:pose/stuck", raw("stuck", [["prop", "phone", ["attach", "palm_l"], { show: true }]])],
+    ["std:pose/hand", raw("hand", [["ik", "hand_l", ["pos_of", "phone#grip"]]])],
+  ]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:pose/outgoing", { id: "out" }],
+    ["blend", "std:pose/stuck", { id: "stuck" }],
+    ["blend", "std:pose/hand", { id: "hand" }],
+  ]), std));
+  const host: MixerHost = {
+    anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }),
+    base: () => ({ bones: new Map() }), pose() {}, prop() {}, arm() {},
+  };
+  assert.throws(
+    () => createMixer(host).frame(playback.eval(.75, host, { scrub: true }).sources, { total: .75, dt: 0, scrub: true }),
+    /cyclic IK\/prop/,
+  );
 });
 
 for (const id of [undefined, "hand"]) {
