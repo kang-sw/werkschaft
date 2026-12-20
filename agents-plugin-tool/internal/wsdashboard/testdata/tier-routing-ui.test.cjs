@@ -3519,8 +3519,8 @@ test('v2 idle pins: four centered tier slots, active explicit output satellites,
   // Incoming lanes light only their exact concrete target satellite; wildcard fallbacks leave zero-mapped terminals clean (.off, no .dim comb).
   assert.deepEqual(on('[data-id="h:codex"]'), ['small'], 'wildcard fallbacks leave all codex pins off; fixed converge lights small');
   assert.deepEqual(dimIns('[data-id="h:codex"]'), ['medium', 'large', 'xlarge']);
-  assert.deepEqual(on('[data-id="h:claude"]'), ['small', 'large'], 'single-source small + cross-tier large');
-  assert.deepEqual(dimIns('[data-id="h:claude"]'), ['medium', 'xlarge']);
+  assert.deepEqual(on('[data-id="h:claude"]'), ['large'], 'cross-tier large exception only');
+  assert.deepEqual(dimIns('[data-id="h:claude"]'), ['small', 'medium', 'xlarge']);
   assert.deepEqual(on('[data-id="b:muse"]'), ['large'], 'explicit large -> muse lands on the bundle large satellite');
   assert.deepEqual(dimIns('[data-id="b:muse"]'), ['small', 'medium', 'xlarge']);
   assert.deepEqual(on('[data-id="@lead"]'), []);

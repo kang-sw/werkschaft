@@ -95,7 +95,10 @@
           if (String(view.unavailable[key] || "").indexOf("disabled_harness") >= 0 && !M.harnessDisabled(policy, key)) delete view.unavailable[key];
         });
       }
-      (view.nodes || []).forEach(function (node) { (node.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
+      (view.nodes || []).forEach(function (node) {
+        scrubDisabledRoute(node.single_route, list);
+        (node.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); });
+      });
       (view.bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
       (view.global_bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
       (view.bare || []).forEach(function (row) { scrubDisabledRoute(row.route, list); });

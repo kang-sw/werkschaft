@@ -154,7 +154,7 @@
   // tierRow is one tier pointer: a target select and, for a node or harness
   // slot, whether it passes the requested size (*) or pins one.
   function tierRow(host, node, selector, st) {
-    const view = host.S.view, primary = selector === "*";
+    const view = host.S.view, primary = selector === "*", single = M.nodeIsSingleSource(node);
     const d = M.decode(st.pointer, view);
     const row = el("div", "prow");
     const target = ctl(el("select", "sel mono"), selector + ":target");
@@ -180,7 +180,7 @@
     const harnesses = document.createElement("optgroup");
     harnesses.label = tr("js.settings.tier_routing.group.harnesses");
     const storedHarness = d.kind === "harness" ? d.name : "";
-    const currentRoute = (node.routes || []).find(function (r) { return r.size === selector; });
+    const currentRoute = selector === "*" && single ? M.resolvedSingleRoute(node) : (node.routes || []).find(function (r) { return r.size === selector; });
     const routeDisabled = currentRoute ? M.routeDisabledHarness(view, currentRoute) : "";
     const storedRouteDisabled = Boolean(routeDisabled && storedHarness &&
       (M.harnessTarget(routeDisabled) === M.harnessTarget(storedHarness) || routeDisabled === storedHarness));
@@ -459,12 +459,11 @@
 
   function nodePanel(host, box, head, close, node) {
     const view = host.S.view;
-    const single = M.isSingleSourceRole && M.isSingleSourceRole(node.name);
+    const single = M.nodeIsSingleSource(node);
     const kindKey = single ? "" : node.kind === "role" ? "js.settings.tier_routing.kind.role" : node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group";
     head.append(el("b", "mono iname", single ? G.roleTitle(node) : node.name));
     if (single) {
       head.append(el("span", "tag single-tag", say("js.settings.tier_routing.single_source.tag", "Single source")));
-      if (node.preview) head.append(el("span", "tag preview-tag", say("js.settings.tier_routing.single_source.preview", "Preview")));
     } else {
       head.append(el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(kindKey)));
       if (node.size) {
@@ -482,19 +481,7 @@
     const star = pointerState(host, node, "*"), starHead = el("div", "tr-ptr-hd"), starMode = modeControl(host, node, "*", star);
     starHead.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     if (starMode) starHead.append(starMode);
-    if (node.preview) {
-      // The synthesized decision preview is display-only: no picker is
-      // rendered, so nothing about it can reach a saved routing value.
-      const route = M.resolvedSingleRoute ? M.resolvedSingleRoute(node) : null;
-      const resolved = route && route.model
-        ? [route.harness, route.model, route.effort].filter(Boolean).join(" · ")
-        : dispToken(node.pointers["*"] || "");
-      body.append(starHead,
-        el("p", "hint tr-preview-note", say("js.settings.tier_routing.single_source.preview_note", "Preview node — not included in saved settings. Default resolved target: {0}", resolved)),
-        el("p", "hint tr-single-resolved", resolved));
-    } else {
-      body.append(starHead, ...pointerRows(host, node, "*", star));
-    }
+    body.append(starHead, ...pointerRows(host, node, "*", star));
     if (host.editable && host.S.scope === "project" && window.WsTierPins) {
       const hint = el("p", "hint tr-cx-scope", say("js.settings.tier_routing.insp.concrete.global_only", "Concrete models are set in Global scope."));
       hint.id = SCOPE_HINT_ID;
@@ -539,20 +526,28 @@
       }
     }
     if (single) {
-      const route = M.resolvedSingleRoute ? M.resolvedSingleRoute(node) : null;
-      const resolved = route && route.model
-        ? [route.harness, route.model, route.effort].filter(Boolean).join(" · ")
-        : "";
-      body.append(el("p", "hint tr-single-note", say("js.settings.tier_routing.single_source.note", "Single-source role — one target only, no per-size exceptions.")));
-      if (resolved) body.append(el("p", "hint tr-single-resolved", resolved));
+      const resolved = G.resolvedSummary(view, node);
+      const info = el("section", "tr-single-info");
+      info.setAttribute("aria-label", say("js.settings.tier_routing.single_source.section", "Single-source roles"));
+      info.append(
+        el("div", "sect-lbl", say("js.settings.tier_routing.single_source.section", "Single-source roles")),
+        el("p", "hint tr-single-note", say("js.settings.tier_routing.single_source.note", "Single-source role — one target only, no per-size exceptions.")));
+      const readout = el("p", "hint tr-single-resolved");
+      readout.setAttribute("role", "status");
+      readout.append(el("span", "sect-lbl", say("js.settings.tier_routing.single_source.resolved", "Resolved concrete model")));
+      if (resolved) readout.append(document.createTextNode(" " + resolved));
+      else readout.dataset.tierSingleUnresolved = "1";
+      info.append(readout);
+      body.append(info);
     } else {
       body.append(...exceptions(host, node));
     }
     const trace = el("div", "itrace");
     trace.append(el("b", "", tr("js.settings.tier_routing.live_trace")));
     const lines = el("div", "tlines");
+    const singleRoute = single ? M.resolvedSingleRoute(node) : null;
     const traceRoutes = single
-      ? (M.resolvedSingleRoute && M.resolvedSingleRoute(node) ? [M.resolvedSingleRoute(node)] : [])
+      ? (singleRoute ? [singleRoute] : [])
       : (node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes);
     traceRoutes.forEach(function (route) {
       const line = el("div", "tline");

@@ -312,7 +312,6 @@
       "compaction-summary": "js.settings.tier_routing.role.compaction_summary"
     })[node.name];
     if (key) return tr(key);
-    if (M.isSingleSourceRole && M.isSingleSourceRole(node.name)) return M.singleSourceLabel(node.name);
     return node.name;
   }
 
@@ -345,7 +344,37 @@
     }
     return disabled ? base + " · " + disabledText(disabled) : base;
   }
+  function singleRouteReadout(view, node) {
+    const route = M.resolvedSingleRoute ? M.resolvedSingleRoute(node) : null;
+    if (!route) return "";
+    if (route.error) return route.error;
+    const disabled = routeDisabled(view, route);
+    const disabledBinding = String(route.binding_error || "").indexOf("disabled_harness") >= 0;
+    if (route.model) {
+      const value = [dispHarness(route.harness), route.model, route.effort].filter(Boolean).join(" · ");
+      const notes = [];
+      if (disabled) notes.push(disabledText(disabled));
+      if (route.unavailable && !staleDisabledText(view, route.unavailable) && route.unavailable !== route.binding_error && !(disabled && String(route.unavailable).indexOf("disabled_harness") >= 0)) notes.push(route.unavailable);
+      if (route.binding_error && !staleDisabledText(view, route.binding_error) && !(disabled && disabledBinding)) notes.push(route.binding_error);
+      if (route.availability_unknown && !staleDisabledText(view, route.availability_unknown)) notes.push(route.availability_unknown);
+      return [value].concat(notes).filter(Boolean).join(" · ");
+    }
+    if (M.isDynamicRoute(route)) {
+      const dyn = dynamicRouteText(route);
+      return disabled ? dyn + " · " + disabledText(disabled) : dyn;
+    }
+    const evidence = [];
+    if (disabled) evidence.push(disabledText(disabled));
+    if (route.binding_error && !staleDisabledText(view, route.binding_error) && !(disabled && disabledBinding)) evidence.push(route.binding_error);
+    if (route.unavailable && !staleDisabledText(view, route.unavailable) && route.unavailable !== route.binding_error && !(disabled && String(route.unavailable).indexOf("disabled_harness") >= 0)) evidence.push(route.unavailable);
+    if (route.availability_unknown && !staleDisabledText(view, route.availability_unknown)) evidence.push(route.availability_unknown);
+    if (evidence.length) return evidence.join(" · ");
+    if (!route.harness) return "";
+    const size = route.resolved || route.size || (M.singleSourceTier ? M.singleSourceTier(node) : "");
+    return dispHarness(route.harness) + (size ? "." + size : "");
+  }
   function resolvedSummary(view, node) {
+    if (M.nodeIsSingleSource && M.nodeIsSingleSource(node)) return singleRouteReadout(view, node);
     const route = M.primaryRoute(node);
     if (!route) return "";
     const disabled = routeDisabled(view, route);
@@ -539,7 +568,8 @@
     return strip;
   }
   function nodeCard(host, node) {
-    const S = host.S, edges = node.edges || [];
+    const S = host.S, single = M.nodeIsSingleSource(node);
+    const edges = single ? (node.edges || []).filter(function (e) { return e.selector === "*"; }) : (node.edges || []);
     const dest = M.destOfNode ? M.destOfNode(S.view, node) : "other";
     const card = el("div", "node kind-" + node.kind + " d-" + dest + (S.selected === node.name || isNodeSel(S, node.name) ? " sel" : ""));
     card.dataset.node = node.name;
@@ -548,9 +578,10 @@
     card.setAttribute("role", "button");
     const title = roleTitle(node);
     card.setAttribute("aria-label", title);
-    const activeRoutes = node.size
-      ? (node.routes || []).filter(function (r) { return r.size === node.size; })
-      : (node.routes || []);
+    const singleRoute = single ? M.resolvedSingleRoute(node) : null;
+    const activeRoutes = single
+      ? (singleRoute ? [singleRoute] : [])
+      : node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
     const disabledRoute = activeRoutes.find(function (r) { return routeDisabled(S.view, r); });
     const disabledHarness = disabledRoute ? routeDisabled(S.view, disabledRoute) : "";
     const unavail = !disabledRoute && activeRoutes.find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable && !staleDisabledText(S.view, r.unavailable); });
@@ -565,7 +596,7 @@
     }
     if (node.kind !== "role") card.dataset.drop = "node:" + node.name;
     const leafIcon = node.kind === "role"
-      ? nodeIcon(M.isSingleSourceRole && M.isSingleSourceRole(node.name) ? "circuit" : "person")
+      ? nodeIcon(single ? "circuit" : "person")
       : el("span", "dot");
     card.append(leafIcon, el("b", "nm", title));
     const missing = edges.find(function (e) { return e.dangling; });
@@ -576,21 +607,15 @@
       card.append(tag);
     }
     if (node.shadows_global_bundle) card.append(el("span", "tag warn tr-warning", tr("js.settings.tier_routing.matrix.shadow")));
-    const single = M.isSingleSourceRole && M.isSingleSourceRole(node.name);
     const ports = M.nodePortSpec ? M.nodePortSpec(S.view, node) : { input: 0, output: 4 };
     if (single) {
       // Same clean face as regular playbooks: dot + title + tier insignia.
-      // Badge/resolved/preview detail lives in the inspector + tooltip.
+      // Badge/resolved detail lives in the inspector + tooltip.
       card.classList.add("single-source");
       card.dataset.singleSource = node.name;
-      if (node.preview) card.dataset.tierPreview = "decision";
-      const route = M.resolvedSingleRoute ? M.resolvedSingleRoute(node) : null;
-      const resolved = route && route.model
-        ? [route.harness, route.model, route.effort].filter(Boolean).join(" · ")
-        : resolvedSummary(S.view, node);
-      const sub = M.singleSourceSub ? M.singleSourceSub(node.name) : "";
-      card.title = [title, sub, resolved].filter(Boolean).join(" — ");
-      const tier = M.singleSourceTier ? M.singleSourceTier(node) : ((route && route.size) || node.size || "small");
+      const resolved = singleRouteReadout(S.view, node);
+      card.title = [title, resolved].filter(Boolean).join(" — ");
+      const tier = M.singleSourceTier ? M.singleSourceTier(node) : ((singleRoute && singleRoute.size) || node.size || "small");
       card.append(tierIcon(tier, "szl single-szl"));
     }
     if (!single && node.kind === "role" && node.size) card.append(tierIcon(node.size, "szl"));

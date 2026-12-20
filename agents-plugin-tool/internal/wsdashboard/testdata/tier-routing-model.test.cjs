@@ -573,7 +573,8 @@ function mixedView() {
       { name: 'solo', harness: 'codex', model: 'qwen4-35b-a3b' }
     ],
     nodes: [
-      node('decision', [edge('claude', 'harness')], { kind: 'role', size: 'small', depth: 2 }),
+      node('decision', [edge('claude', 'harness')], { kind: 'role', size: 'small', depth: 2, single_slot: true, nominal_tier: 'small',
+        single_route: { token: 'decision:small', size: 'small', resolved: 'small', harness: 'claude', model: 'claude-model' } }),
       node('ticket-impl', [edge('implement', 'node')], { kind: 'role', size: 'large', depth: 2 }),
       node('review', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }, { selector: 'xlarge', kind: 'bundle', to: 'muse-ember', size: 'large' }], { kind: 'group', depth: 1 }),
       node('explore', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }, { selector: 'medium', kind: 'harness', to: 'claude', size: 'large' }], { kind: 'group', depth: 1 }),
@@ -633,7 +634,8 @@ test('wirePlan v2: pure *->* collapses to one center fallback lane and no tier s
   const st = M.sourcePinState(pureOnly, v.nodes[0]);
   for (const tier of M.SIZES) assert.equal(st[tier], undefined, 'no idle ' + tier + ' output satellite');
   // Single-source lanes stay calm neutral with one center pin.
-  const single = node('decision', [{ selector: '*', kind: 'harness', to: 'claude', size: '*' }], { kind: 'role', size: 'small' });
+  const single = node('decision', [{ selector: '*', kind: 'harness', to: 'claude', size: '*' }], { kind: 'role', size: 'small', single_slot: true, nominal_tier: 'small',
+    single_route: { token: 'decision:small', size: 'small', resolved: 'small', harness: 'claude', model: 'claude-model' } });
   const sv = { max_hops: 8, nodes: [single] };
   assert.deepEqual(plain(M.sourcePinState(sv, single)), { single: true });
   const slane = M.wirePlan(sv, single).lanes[0];

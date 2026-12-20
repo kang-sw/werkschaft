@@ -19,67 +19,38 @@
   // The five built-in harnesses: fixed identity, four tier slots each. The
   // Tier Routing harness matrix and Harness Mode edit these (agents.tier).
   const BUILTIN_HARNESSES = PALETTE.slice();
-  // Single-source dedicated roles ("단일 소스 역할"): each resolves to ONE
-  // concrete target, never a per-size fan-out. The inspector hides the size
-  // exception switch for them and the graph shows a single resolved model.
-  // decision is not served by the daemon yet: it is synthesized below as a
-  // read-only preview node so its eventual shape is visible without ever
-  // being written into a saved routing value.
-  const SINGLE_SOURCE_ROLES = {
-    "decision": { ko: "판단기", en: "Decision", subKo: "프리라우터 · 알람 · 동적 분류기", subEn: "Pre-router · alarms · dynamic classifier", preview: true },
-    "compaction-summary": { ko: "압축 요약기", en: "Compaction summarizer" },
-    "worker-supervisor-triage": { ko: "감독관 1단계", en: "Stage 1 supervisor" },
-    "worker-supervisor-alert": { ko: "감독관 2단계", en: "Stage 2 supervisor" },
-    "whiteboard-executor": { ko: "화이트보드 사이드카", en: "Whiteboard sidecar" },
-    "whiteboard-explore": { ko: "화이트보드 탐색", en: "Whiteboard explore" }
-  };
-  // Per-harness lightweight (small) builtin default models used only to
-  // illustrate the decision preview's resolved target.
-  const DECISION_SMALL_MODEL = { claude: "haiku", codex: "luna", agy: "hydrogen", werk: "", "pi-rpc": "" };
-  function isSingleSourceRole(name) { return !!SINGLE_SOURCE_ROLES[name]; }
-  function localeIsKo() {
-    try { return String((typeof document !== "undefined" && document.documentElement.lang) || "").toLowerCase().indexOf("ko") === 0; }
-    catch (_) { return false; }
-  }
-  function singleSourceLabel(name) { const r = SINGLE_SOURCE_ROLES[name]; return r ? (localeIsKo() ? r.ko : r.en) : String(name || ""); }
-  function singleSourceSub(name) { const r = SINGLE_SOURCE_ROLES[name]; return r ? (localeIsKo() ? r.subKo : r.subEn) || "" : ""; }
-  function decisionDefaultHarness(view) {
-    return BUILTIN_HARNESSES.find(function (h) { return !harnessDisabled(view, h); }) || BUILTIN_HARNESSES[0];
-  }
-  function decisionPreviewNode(view) {
-    const harness = decisionDefaultHarness(view);
-    const pointer = harness + ".small";
-    const model = DECISION_SMALL_MODEL[harness] || "";
-    return {
-      name: "decision", kind: "role", size: "small", depth: 2, preview: true,
-      pointers: { "*": pointer }, defaults: { "*": pointer }, overrides: {},
-      edges: [{ selector: "*", kind: "harness", to: harness, size: "small", target: pointer }],
-      routes: [{ size: "small", harness: harness, resolved: "small", model: model, effort: "low", pointer: pointer }],
-      inbound: []
-    };
-  }
-  // withDecisionPreview inserts the synthesized decision node when the daemon
-  // does not return one yet. It never touches the stored routing value, and
-  // the preview flag keeps its inspector read-only so a save stays safe.
-  function withDecisionPreview(view) {
-    if (!view || !Array.isArray(view.nodes)) return view;
-    if (view.nodes.some(function (n) { return n.name === "decision"; })) return view;
-    view.nodes.push(decisionPreviewNode(view));
-    return view;
-  }
+  // Single-slot roles are identified only by the daemon's DTO field
+  // single_slot === true; their nominal_tier (which may carry a qualified
+  // suffix such as @lead.medium) and authoritative single_route come from the
+  // same view. Legacy views without these fields keep the multi-tier
+  // presentation built from routes and size.
+  function nodeIsSingleSource(node) { return !!node && node.single_slot === true; }
   function resolvedSingleRoute(node) {
-    const routes = (node && node.routes) || [];
-    if (!routes.length) return null;
-    if (node.size) return routes.find(function (r) { return r.size === node.size; }) || routes[0];
-    return routes.find(function (r) { return r.size === "medium"; }) || routes[0];
+    return node && node.single_slot === true && node.single_route && typeof node.single_route === "object" ? node.single_route : null;
+  }
+  function nominalTierSize(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    const dot = raw.lastIndexOf(".");
+    const size = dot >= 0 ? raw.slice(dot + 1) : raw;
+    return SIZES.indexOf(size) >= 0 ? size : "";
+  }
+  function singleSourceTier(node) {
+    const nominal = nominalTierSize(node && node.nominal_tier);
+    if (nominal) return nominal;
+    const route = resolvedSingleRoute(node);
+    if (route && !route.error) {
+      const size = nominalTierSize(route.size) || nominalTierSize(route.resolved);
+      if (size) return size;
+    }
+    return nominalTierSize(node && node.size) || "small";
   }
   const RESERVED_TIERS = ["small", "light", "haiku", "medium", "core", "sonnet", "large", "deep", "opus", "xlarge"];
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const KNOWN_DESTS = { caller: true, lead: true, codex: true, claude: true, agy: true, "pi-rpc": true, pi: true, werk: true, bundle: true };
 
   function annotate(view) {
-    const annotated = window.WsTierPins ? window.WsTierPins.annotateView(view) : view;
-    return withDecisionPreview(annotated);
+    return window.WsTierPins ? window.WsTierPins.annotateView(view) : view;
   }
   function visibleBundles(bundles) { return window.WsTierPins ? window.WsTierPins.visibleBundles(bundles) : (bundles || []); }
 
@@ -215,7 +186,10 @@
     Object.keys(routing.nodes).forEach(function (name) {
       const node = findNode(view, name), own = routing.nodes[name];
       if (!node || node.kind === "user") return;
-      Object.keys(own).forEach(function (sel) { if (own[sel] === (node.defaults[sel] || "")) delete own[sel]; });
+      Object.keys(own).forEach(function (sel) {
+        if (nodeIsSingleSource(node) && sel !== "*") return;
+        if (own[sel] === (node.defaults[sel] || "")) delete own[sel];
+      });
       if (!Object.keys(own).length) delete routing.nodes[name];
     });
     if (!Object.keys(routing.nodes).length) delete routing.nodes;
@@ -279,6 +253,7 @@
     return "other";
   }
   function primaryRoute(node) {
+    if (nodeIsSingleSource(node)) return resolvedSingleRoute(node);
     const routes = (node && node.routes) || [];
     if (!routes.length) return null;
     if (node.size) {
@@ -294,6 +269,10 @@
   }
   function destOfNode(view, node, seen) {
     if (!node) return "caller";
+    if (nodeIsSingleSource(node)) {
+      const route = resolvedSingleRoute(node);
+      return route ? destOfRoute(route) : "other";
+    }
     const routes = node.routes || [];
     if (routes.length) {
       if (node.size) {
@@ -368,7 +347,14 @@
   function pinAnchor(tier) {
     return Object.prototype.hasOwnProperty.call(PIN_ANCHOR, tier) ? PIN_ANCHOR[tier] : 0.5;
   }
-  function nodeIsSingleSource(node) { return !!node && node.kind === "role" && isSingleSourceRole(node.name); }
+  function effectiveEdges(node) {
+    if (!node) return [];
+    if (nodeIsSingleSource(node)) {
+      const star = (node.edges || []).find(function (e) { return e.selector === "*"; });
+      return star ? [star] : [];
+    }
+    return node.edges || [];
+  }
   function nodePortSpec(view, node) {
     if (!node) return { input: 0, output: 0, singleIn: false, singleOut: false };
     if (nodeIsSingleSource(node)) return { input: 0, output: 1, singleIn: false, singleOut: true };
@@ -405,12 +391,6 @@
     if (!edge) return "";
     if (edge.size && edge.size !== "*") return edge.size;
     return sourceTier && sourceTier !== "*" ? sourceTier : "*";
-  }
-  function singleSourceTier(node) {
-    const route = resolvedSingleRoute(node);
-    if (route && route.size && SIZES.indexOf(route.size) >= 0) return route.size;
-    if (node && node.size && SIZES.indexOf(node.size) >= 0) return node.size;
-    return "small";
   }
   function laneId(nodeName, sourceTier, targetId) { return nodeName + ">" + targetId + ">" + sourceTier; }
   // sourcePinState lists the output pins a node shows at rest: one "single"
@@ -470,7 +450,7 @@
       });
     }
     if (single) {
-      const edge = edges.find(function (e) { return e.selector === "*"; }) || edges[0];
+      const edge = effectiveEdges(node)[0];
       if (edge) addLane(singleSourceTier(node), edge, "single", true);
       return { lanes: lanes, groups: [] };
     }
@@ -498,7 +478,7 @@
         return path;
       }
       const node = findNode(view, cur);
-      ((node && node.edges) || []).forEach(function (e) {
+      effectiveEdges(node).forEach(function (e) {
         if (e.kind === "node" && !(e.to in prev)) { prev[e.to] = cur; queue.push(e.to); }
       });
     }
@@ -524,7 +504,7 @@
     const from = findNode(view, src), to = findNode(view, target);
     if (!from || !to) return { ok: true };
     let other = 1;
-    from.edges.forEach(function (e) {
+    effectiveEdges(from).forEach(function (e) {
       if (e.selector !== (selector || "*") && e.kind === "node") {
         const peer = findNode(view, e.to);
         other = Math.max(other, 1 + (peer ? peer.depth : 0));
@@ -594,7 +574,7 @@
   // ---- layout: columns by depth (deepest left), terminals on the right
   function terminalIds(view) {
     const ids = ["caller", "@lead"], used = {};
-    (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
+    (view.nodes || []).forEach(function (n) { effectiveEdges(n).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
     (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (b.pin) used[b.pin.harness] = true; else if (d.kind === "harness") used[d.name] = true; });
     const harnesses = (view.harnesses || []).filter(function (h) { return !harnessDisabled(view, h); });
     const selectable = PALETTE.filter(function (h) { return !harnessDisabled(view, h); });
@@ -609,11 +589,10 @@
     if (!view) return [];
     const counts = {}, used = {};
     (view.nodes || []).forEach(function (n) {
-      if (n.preview) return; // synthesized previews never count as destinations
       const d = destOfNode(view, n);
       counts[d] = (counts[d] || 0) + 1;
       used[d] = true;
-      (n.edges || []).forEach(function (e) {
+      effectiveEdges(n).forEach(function (e) {
         const ed = destOfEdge(view, n, e);
         if (ed) used[ed] = true;
       });
@@ -652,7 +631,7 @@
     for (let d = 1; d <= max; d++) {
       const list = view.nodes.filter(function (n) { return n.depth === d; }), score = {};
       list.forEach(function (n) {
-        const ys = n.edges.map(function (e) { return pos[edgeTargetId(e)]; }).filter(function (y) { return y !== undefined; });
+        const ys = effectiveEdges(n).map(function (e) { return pos[edgeTargetId(e)]; }).filter(function (y) { return y !== undefined; });
         score[n.name] = ys.length ? ys.reduce(function (a, b) { return a + b; }, 0) / ys.length : 0.5;
       });
       list.sort(function (a, b) {
@@ -688,6 +667,10 @@
     if (focus.type !== "node") return [];
     const node = findNode(view, focus.name);
     if (!node) return [];
+    if (nodeIsSingleSource(node)) {
+      const route = resolvedSingleRoute(node);
+      return route ? [route] : [];
+    }
     return node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes;
   }
   // litFor lists the card ids and wire keys on the focused routes' paths.
@@ -715,7 +698,7 @@
     }
     const outgoing = new Map(), incoming = new Map(), allLinks = [];
     (view.nodes || []).forEach(function (node) {
-      (node.edges || []).forEach(function (edge) {
+      effectiveEdges(node).forEach(function (edge) {
         const from = "n:" + node.name, to = edgeTargetId(edge);
         const link = { from: from, to: to, key: edgeKey(node, edge), node: node, edge: edge };
         allLinks.push(link);
@@ -747,7 +730,8 @@
         const from = decode(hop.from), key = from.kind === "node" ? from.name : "";
         const source = key ? findNode(view, key) : null;
         const size = key ? String(hop.from).slice(key.length + 1) : "";
-        const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
+        const edges = effectiveEdges(source);
+        const hopEdge = source && (edges.find(function (e) { return e.selector === size; }) || edges.find(function (e) { return e.selector === "*"; }));
         const sel = hopEdge ? hopEdge.selector : "*";
         if (hop.via === "fallthrough") {
           lit.ids["bare:" + hop.to] = true;
@@ -797,7 +781,8 @@
         if (destOfTerminal(tid) === want) lit.ids[tid] = true;
       });
       (view.nodes || []).forEach(function (node) {
-        const rs = node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
+        const singleRoute = nodeIsSingleSource(node) ? resolvedSingleRoute(node) : null;
+        const rs = nodeIsSingleSource(node) ? (singleRoute ? [singleRoute] : []) : node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
         if (rs.length) {
           rs.forEach(function (route) {
             if (destOfRoute(route) !== want) return;
@@ -838,8 +823,7 @@
       u.harness[h].total++;
     }
     (view.nodes || []).forEach(function (n) {
-      if (n.preview) return; // synthesized previews never count as usage
-      (n.edges || []).forEach(function (e) {
+      effectiveEdges(n).forEach(function (e) {
         if (e.pin) addH(e.pin.harness, e.selector || "*");
         else if (e.kind === "caller") u.caller++;
         else if (e.kind === "@caller") { u.caller++; u["@caller"]++; }
@@ -864,8 +848,7 @@
 
   window.WsTierModel = {
     SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, BUILTIN_HARNESSES: BUILTIN_HARNESSES,
-    SINGLE_SOURCE_ROLES: SINGLE_SOURCE_ROLES, isSingleSourceRole: isSingleSourceRole, singleSourceLabel: singleSourceLabel, singleSourceSub: singleSourceSub,
-    withDecisionPreview: withDecisionPreview, decisionPreviewNode: decisionPreviewNode, resolvedSingleRoute: resolvedSingleRoute, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
+    resolvedSingleRoute: resolvedSingleRoute, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
     annotate: annotate, visibleBundles: visibleBundles, clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
     findNode: findNode, findBundle: findBundle, findGlobalBundle: findGlobalBundle, bundleTarget: bundleTarget, refFrom: refFrom, refSel: refSel, refsText: refsText,

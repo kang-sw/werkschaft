@@ -348,6 +348,14 @@ function makeFakeDoc() {
 }
 
 function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness, unavailable = {}, globalRouting = routing, projectRouting = scope === 'project' ? routing : null) {
+  const SINGLE_SLOT_TIERS = {
+    decision: 'small',
+    'compaction-summary': 'small',
+    'worker-supervisor-triage': 'small',
+    'worker-supervisor-alert': 'medium',
+    'whiteboard-executor': '@lead.medium',
+    'whiteboard-explore': 'small'
+  };
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -373,10 +381,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     const def = defaultsByNode[name] || {};
     const ov = storedNodes[name];
     const ptrs = Object.assign({}, def, ov || {});
+    const singleTier = SINGLE_SLOT_TIERS[name];
+    const kind = kinds[name] || (singleTier ? 'role' : 'user');
     rawNodes[name] = {
       name,
-      kind: kinds[name] || 'user',
-      size: name === 'worker-supervisor-triage' ? 'small' : name === 'worker-supervisor-alert' ? 'medium' : kinds[name] === 'role' ? 'large' : '',
+      kind,
+      size: name === 'worker-supervisor-triage' ? 'small' : name === 'worker-supervisor-alert' ? 'medium' : kind === 'role' ? (singleTier ? singleTier.slice(singleTier.lastIndexOf('.') + 1) : 'large') : '',
       pointers: ptrs,
       defaults: def,
       overrides: ov
@@ -393,15 +403,16 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     ? [...globalBundles.filter(b => !legacyBundles.some(l => l.name === b.name)), ...legacyBundles]
     : globalBundles;
 
-  function resolve(name, size) {
+  function resolve(name, size, single) {
     let cur = name;
     let curSize = size;
     const hops = [];
     for (let i = 0; i < 8; i++) {
       const n = rawNodes[cur];
       if (!n) return { token: name + ':' + size, size, error: 'dangling node ' + cur, hops };
-      const exact = n.pointers[curSize];
-      const ptr = exact !== undefined ? exact : n.pointers['*'];
+      const singleNode = single && cur === name;
+      const exact = !singleNode && n.pointers[curSize] !== undefined ? n.pointers[curSize] : undefined;
+      const ptr = singleNode ? (n.pointers['*'] || '') : (exact !== undefined ? exact : n.pointers['*'] || '');
       const via = exact !== undefined ? 'exact' : 'default';
       if (!ptr) {
         hops.push({ from: cur + ':' + curSize, to: curSize, via: 'fallthrough' });
@@ -471,12 +482,16 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
         edges.push({ selector: sel, target: t, kind: 'bundle', to: t, dangling: !bundles.some(b => b.name === t) });
       }
     }
-    return {
+    const single = n.kind === 'role' && Boolean(SINGLE_SLOT_TIERS[n.name]);
+    const out = {
       name: n.name, kind: n.kind, size: n.size, pointers: n.pointers, defaults: n.defaults,
+      single_slot: single,
       shadows_global_bundle: bundles.some(b => b.name === n.name),
       overrides: n.overrides, edges, depth: n.kind === 'role' ? 2 : 1, inbound: [],
       routes: ['small', 'medium', 'large', 'xlarge'].map(s => resolve(name, s))
     };
+    if (single) out.nominal_tier = SINGLE_SLOT_TIERS[n.name];
+    return out;
   });
 
   const inbound = {};
@@ -493,7 +508,14 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     if (route && unavailable[route.harness]) route.unavailable = unavailable[route.harness];
     return route;
   }
-  nodes.forEach(n => n.routes.forEach(availability));
+  nodes.forEach(n => {
+    n.routes.forEach(availability);
+    if (n.single_slot) {
+      const nominal = SINGLE_SLOT_TIERS[n.name];
+      const size = nominal.slice(nominal.lastIndexOf('.') + 1);
+      n.single_route = availability(resolve(n.name, size, true));
+    }
+  });
   [...new Set([...bundles, ...globalBundles])].forEach(b => {
     const references = (value, refScope) => {
       const refs = [];

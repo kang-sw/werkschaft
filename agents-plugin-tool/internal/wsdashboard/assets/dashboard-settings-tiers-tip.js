@@ -71,13 +71,13 @@
       }
       if (active === node.name) return;
       const view = options.getView(), dest = M.destOfNode(view, node);
-      const route = M.primaryRoute(node), edges = node.edges || [];
+      const route = M.primaryRoute(node), edges = node.edges || [], single = M.nodeIsSingleSource(node);
       tip.className = "tr-tip d-" + dest;
       const head = el("div", "tt-hd");
       head.append(el("span", "sw k-" + node.kind), el("b", "", node.name));
-      if (node.kind === "role" && node.size) {
+      if (node.kind === "role" && (single || node.size)) {
         const sz = el("span", "sz tier-sz");
-        sz.append(G.tierIcon(node.size));
+        sz.append(G.tierIcon(single && M.singleSourceTier ? M.singleSourceTier(node) : node.size));
         head.append(sz);
       }
       const kind = node.kind === "user" ? tr("js.settings.tier_routing.kind.user")
@@ -99,11 +99,11 @@
       if (M.isDynamicRoute(route)) final.append(el("span", "tt-dynamic", " · " + tr("js.settings.tier_routing.dynamic.badge")));
       row(tr("js.settings.tier_routing.tip.final_dest"), final);
       row(tr("js.settings.tier_routing.tip.direct_target"), G.directTargetText(node, edges.find(function (e) { return e.selector === "*"; })));
-      if (node.kind === "role") row(tr("js.settings.tier_routing.tip.req_size"), G.tierIcon(node.size));
+      if (node.kind === "role") row(tr("js.settings.tier_routing.tip.req_size"), G.tierIcon(single && M.singleSourceTier ? M.singleSourceTier(node) : node.size));
       else row(tr("js.settings.tier_routing.tip.children"), String((node.inbound || []).length));
       const title = G.roleTitle(node);
       if (title !== node.name) row(tr("js.settings.tier_routing.tip.display_name"), title);
-      edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (edge) {
+      if (!single) edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (edge) {
         const resolved = (node.routes || []).find(function (r) { return r.size === edge.selector; });
         let value = G.directTargetText(node, edge);
         if (resolved && !M.isDynamicRoute(resolved)) {
