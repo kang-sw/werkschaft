@@ -23,8 +23,12 @@ type Snapshot struct {
 	RailLayout         *RailLayout // nil when no layout was imported
 	LatestUsage        map[string]LatestUsage
 	UsageHistory       map[string]UsageHistory
-	Memos              map[string]MemoDoc
-	TrackerHooks       map[TrackerHookKey]TrackerHookState
+	// OpenRouterQuotaSlots is populated only by LoadForDashboard: per-slot
+	// OpenRouter quota counts and oldest/newest indexed columns, with no
+	// sample bodies. Load leaves it nil.
+	OpenRouterQuotaSlots []OpenRouterQuotaSlotMeta
+	Memos                map[string]MemoDoc
+	TrackerHooks         map[TrackerHookKey]TrackerHookState
 	// WerkEfforts holds learned support: absent is unknown; nil or empty is unsupported.
 	WerkEfforts              map[WerkEffortKey][]string
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
@@ -215,6 +219,19 @@ type TrackerHookState struct {
 // Load reads the whole store once. It refuses before the import marker
 // committed (there is no request-path fallback to legacy files).
 func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
+	return s.load(ctx, false)
+}
+
+// LoadForDashboard is Load for the daemon startup snapshot: identical in
+// every store except usage_samples, where the "openrouter" quota history
+// bodies are skipped (the dashboard lazily queries one slot at a time) and
+// OpenRouterQuotaSlots carries only per-slot count/oldest/newest columns.
+// All other histories, including their bodies, load exactly as in Load.
+func (s *Store) LoadForDashboard(ctx context.Context) (*Snapshot, error) {
+	return s.load(ctx, true)
+}
+
+func (s *Store) load(ctx context.Context, dashboard bool) (*Snapshot, error) {
 	snap := &Snapshot{
 		MiniAssistants: map[string]MiniAssistantRecord{},
 		Records:        map[string]AgentRecord{}, Permissions: map[string]Permission{}, Labels: map[string]string{},
@@ -238,7 +255,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		if err := s.requireImported(ctx, q); err != nil {
 			return err
 		}
-		return loadSnapshot(ctx, q, snap)
+		return loadSnapshot(ctx, q, snap, dashboard)
 	})
 	if err != nil {
 		return nil, err
@@ -263,7 +280,7 @@ func each(ctx context.Context, q querier, query string, scan func(row interface{
 
 type scanner = interface{ Scan(...any) error }
 
-func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+func loadSnapshot(ctx context.Context, q querier, snap *Snapshot, dashboard bool) error {
 	if err := loadMiniAssistants(ctx, q, snap); err != nil {
 		return err
 	}
@@ -411,7 +428,7 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 			snap.UsageHistory[h] = UsageHistory{Extra: extra, Samples: []UsageSample{}}
 			return nil
 		}},
-		{`SELECT history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json FROM usage_samples ORDER BY history, seq`, func(r scanner) error {
+		{usageSamplesQuery(dashboard), func(r scanner) error {
 			var h string
 			var v UsageSample
 			var body []byte
@@ -604,5 +621,20 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 			return err
 		}
 	}
+	if dashboard {
+		if err := loadOpenRouterQuotaSlotMeta(ctx, q, &snap.OpenRouterQuotaSlots); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// usageSamplesQuery is the wholesale usage_samples read. Dashboard startup
+// skips only the openrouter quota bodies; the usage_history_docs step still
+// creates the (then empty) openrouter entry.
+func usageSamplesQuery(dashboard bool) string {
+	if dashboard {
+		return `SELECT history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json FROM usage_samples WHERE history <> '` + UsageHistoryOpenRouter + `' ORDER BY history, seq`
+	}
+	return `SELECT history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json FROM usage_samples ORDER BY history, seq`
 }

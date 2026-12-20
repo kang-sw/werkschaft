@@ -496,11 +496,14 @@
       if (resetTimer !== null) window.clearTimeout(resetTimer);
       resetTimer = null;
       var now = Date.now(), nearest = 0;
-      data.entries.forEach(function (entry) {
+      function scan(entry) {
+        if (!entry) return;
         active(entry, now).forEach(function (w) {
           if (w.resetsAt > now && (!nearest || w.resetsAt < nearest)) nearest = w.resetsAt;
         });
-      });
+      }
+      (Array.isArray(data.entries) ? data.entries : []).forEach(scan);
+      (Array.isArray(data.openRouterSlots) ? data.openRouterSlots : []).forEach(function (slot) { if (slot) scan(slot.entry); });
       if (!nearest) return;
       resetTimer = window.setTimeout(function () {
         resetTimer = null;
@@ -695,6 +698,7 @@
       return slotId;
     }
     function entryHistory(entry, kind) {
+      if (entry.harness === "openrouter") return null;
       if (entry.harness === "agy") return data.agyHistory || data.history;
       if ((entry.harness === "codex" || entry.harness === "codex_openai") && kind === "five_hour") return data.codexFiveHourHistory || data.history;
       return data.history;

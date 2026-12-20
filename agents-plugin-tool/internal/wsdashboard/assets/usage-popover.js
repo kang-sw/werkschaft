@@ -65,6 +65,7 @@
         item(function (v) { ln(v, { d: "M2 12L32 2", "stroke-dasharray": "4 4" }); }, t("ideal"), "");
         item(function (v) { v.appendChild(svgNode("path", { d: "M2 9L30 4", stroke: "var(--k-claude)", "stroke-width": 2, fill: "none", "stroke-dasharray": "4 3" })); }, "", t("legendPreview"));
       }
+      renderOpenRouterLegend(item);
     }
     function buildNumCell(s, kind, now, extraCls, extraAttrs) {
       var cls = "up-nc" + (extraCls ? " " + extraCls : "") + (s && s.old ? " is-stale" : "") + (s && s.disabled ? " usage-disabled" : "");
@@ -208,6 +209,7 @@
         syncWerkSlimLayout(false, false);
         chartCache = null;
         rowCache = null;
+        clearFocusState();
         lastAppliedVisSig = null;
         popover.setAttribute("data-cols", "0");
         popover.setAttribute("data-layout", "empty");
@@ -217,7 +219,8 @@
         if (tokenSeg) tokenSeg.hidden = true;
         if (tabSep) tabSep.hidden = true;
         if (tabsWrap) tabsWrap.hidden = true;
-        if (legendBtn) legendBtn.hidden = true;
+        legendOpen = false;
+        if (legendBtn) { legendBtn.hidden = true; legendBtn.setAttribute("aria-expanded", "false"); }
         if (legendBox) legendBox.hidden = true;
         if (scroll) scroll.hidden = true;
         if (emptyBox) {
@@ -243,16 +246,10 @@
       if (tabSep) tabSep.hidden = !seg || seg.hidden || !tokenSeg || tokenSeg.hidden;
       if (tabsWrap) tabsWrap.hidden = (!seg || seg.hidden) && (!tokenSeg || tokenSeg.hidden);
       syncUsageMode(view || mode);
-      if (view) {
-        focusKey = null;
-        focusLocked = false;
-        legendOpen = false;
-        if (legendBtn) legendBtn.setAttribute("aria-expanded", "false");
-      }
-      if (legendBtn) legendBtn.hidden = !g1Visible;
+      if (view) { focusKey = null; focusLocked = false; }
+      if (view || !g1Visible) legendOpen = false;
+      if (legendBtn) { legendBtn.hidden = !g1Visible; legendBtn.setAttribute("aria-expanded", String(legendOpen)); }
       if (legendBox) legendBox.hidden = !g1Visible || !legendOpen;
-      // Account rows are rebuilt in drawGroup1, so mouseleave/blur on a replaced
-      // row will never fire and the previewed slot may have become active or gone.
       previewState = null;
       var deferCharts = !view && hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
       var isWerkSlim = g1Visible && g2Visible && !hasGroup2Data();
@@ -263,6 +260,7 @@
       } else {
         chartCache = null;
         rowCache = null;
+        clearFocusState();
         if (sessEl) { sessEl.hidden = true; toggleCls(sessEl, "open", false); }
       }
       if (g2Visible) {
@@ -525,25 +523,8 @@
       syncUsageMode(mode);
       if (popover.querySelector(".up-col1").hidden) return;
       drawCharts(Date.now());
-      if (legendOpen) renderLegend();
       applyVisualState();
       place();
-    }
-    function closestEl(target, matcher) {
-      var cur = target;
-      while (cur && cur !== popover) {
-        if (matcher(cur)) return cur;
-        cur = cur.parentNode;
-      }
-      return null;
-    }
-    function hasAnyClass(node, list) {
-      var cls = (node && node.className && typeof node.className === "string") ? node.className.split(/\s+/) :
-        (node && typeof node.getAttribute === "function" ? (node.getAttribute("class") || "").split(/\s+/) : []);
-      for (var i = 0; i < list.length; i++) {
-        if (cls.indexOf(list[i]) >= 0) return true;
-      }
-      return false;
     }
     function makePopover(onPlace, onClose) {
       var rawPlace = onPlace || function () {};
@@ -689,15 +670,16 @@
       scroll.appendChild(tokenHost);
       box.appendChild(scroll);
 
-      // Hover, focus, lock, and Esc delegation (zero SVG re-render, rAF-coalesced mouseover)
-      // Only live rows carry data-k; inactive account rows/blocks preview via their own listeners.
+      // Delegated hover/focus/lock; rAF-coalesces mouseover, including OR key buttons.
       var FOCUS_CLS = ["up-pin", "up-gl", "up-hr", "up-acct-row", "up-ag-subrow"];
       function applyHoverTarget(targetEl) {
         if (focusLocked || previewState) return;
+        var orBtn = orKeyBtn(targetEl);
+        if (orBtn) { hoverOpenRouterKey(getAttr(orBtn, "data-or-key"), true); return; }
         var target = closestEl(targetEl, function (n) {
-          return hasAnyClass(n, FOCUS_CLS) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
+          return hasAnyClass(n, FOCUS_CLS) && !!chartNodeId(n) && getAttr(n, "tabindex") !== "-1";
         });
-        var k = target ? getAttr(target, "data-k") : null;
+        var k = target ? chartNodeId(target) : null;
         if (k !== focusKey) setFocus(k);
       }
       box.addEventListener("mouseover", function (e) {
@@ -727,8 +709,20 @@
       });
       box.addEventListener("focusin", function (e) {
         if (col1.hidden) return;
-        var pin = closestEl(e && e.target, function (n) { return hasAnyClass(n, ["up-pin"]) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1"; });
-        if (pin && !focusLocked && !previewState) setFocus(getAttr(pin, "data-k"));
+        cancelHoverRaf();
+        lastHoverTarget = null;
+        var orBtn = orKeyBtn(e && e.target);
+        if (orBtn) { if (!focusLocked && !previewState) hoverOpenRouterKey(getAttr(orBtn, "data-or-key"), true); return; }
+        var pin = closestEl(e && e.target, function (n) { return hasAnyClass(n, ["up-pin", "up-gl"]) && !!chartNodeId(n) && getAttr(n, "tabindex") !== "-1"; });
+        if (pin && !focusLocked && !previewState) setFocus(chartNodeId(pin));
+      });
+      box.addEventListener("focusout", function (e) {
+        if (col1.hidden || focusLocked) return;
+        var orBtn = orKeyBtn(e && e.target);
+        if (!orBtn) return;
+        var next = e && e.relatedTarget;
+        if (next && next !== box && orKeyBtn(next)) return;
+        hoverOpenRouterKey(getAttr(orBtn, "data-or-key"), false);
       });
       box.addEventListener("keydown", function (e) {
         if (!e || col1.hidden) return;
@@ -738,10 +732,10 @@
           unlockFocus();
           return;
         }
-        var pin = closestEl(e.target, function (n) { return hasAnyClass(n, ["up-pin"]) && !!getAttr(n, "data-k"); });
+        var pin = closestEl(e.target, function (n) { return hasAnyClass(n, ["up-pin", "up-gl"]) && !!chartNodeId(n) && getAttr(n, "tabindex") !== "-1"; });
         if (pin && (e.key === "Enter" || e.key === " ")) {
           if (e.preventDefault) e.preventDefault();
-          toggleLock(getAttr(pin, "data-k"));
+          toggleLock(chartNodeId(pin));
         }
       });
       box.addEventListener("click", function (e) {
@@ -753,9 +747,9 @@
         // A short tap on a hold target only shows the hold hint; it never toggles or unlocks focus.
         if (interactive || closestEl(e && e.target, function (n) { return getAttr(n, "data-hold-target") === "true"; })) return;
         var target = closestEl(e && e.target, function (n) {
-          return hasAnyClass(n, FOCUS_CLS) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
+          return hasAnyClass(n, FOCUS_CLS) && !!chartNodeId(n) && getAttr(n, "tabindex") !== "-1";
         });
-        if (target) toggleLock(getAttr(target, "data-k"));
+        if (target) toggleLock(chartNodeId(target));
         else if (focusLocked) unlockFocus();
       });
 

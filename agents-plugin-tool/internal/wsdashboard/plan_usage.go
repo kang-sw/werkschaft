@@ -97,6 +97,9 @@ type planUsageStore struct {
 	sealed                  bool
 	hist                    planUsageHistoryMemo
 	codexHist               planUsageHistoryMemo
+	// Dedicated OpenRouter weekly-quota history state (embedded for
+	// promoted-field compatibility; see openrouter_quota_retention.go).
+	openRouterQuotaState
 	// agy state is kept separate from Claude/Codex so plan-usage.json and
 	// plan-usage-history.json stay byte-identical (T0). All fields below
 	// except resolveAgy, agyDebounce, agyTimeout, agyEnv, and now are guarded by mu.
@@ -566,6 +569,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.hist, defaultHistorySpec, snap)
 	s.loadHistoryFromMetaLocked(&s.codexHist, codexFiveHourHistorySpec, snap)
 	s.loadHistoryFromMetaLocked(&s.agyHist, agyHistorySpec, snap)
+	s.loadOpenRouterQuotaFromMetaLocked(snap)
 	s.loadWerkUsageFromMetaLocked(snap)
 	s.loadTokenUsageFromMetaLocked(snap)
 	s.loadOpenRouterUsageFromMetaLocked(snap)
@@ -1025,7 +1029,7 @@ func (s *planUsageStore) entriesLocked(creds planUsageCredentials, now int64) []
 		}
 	}
 	out = append(out, s.agyEntriesLocked(now)...)
-	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen); ok {
+	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen, now); ok {
 		out = append(out, orEntry)
 	}
 	return out
@@ -1270,6 +1274,9 @@ func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi
 	}
 	activePiSlot := d.activePiOpenRouterSlot()
 	slots, unattributed, keyed, pending := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
+	if keyed {
+		mirrorOpenRouterQuota(entries, slots)
+	}
 	if keyed || unattributed != nil {
 		if slots == nil {
 			slots = []openRouterKeySlot{}

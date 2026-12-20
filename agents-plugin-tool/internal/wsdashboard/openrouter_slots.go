@@ -10,6 +10,8 @@ type openRouterKeySlot struct {
 	ActivePiSlot string              `json:"activePiSlot,omitempty"`
 	Entry        planUsageEntry      `json:"entry"`
 	History      *werkHistoryPayload `json:"history,omitempty"`
+	// QuotaHistory carries weekly percentages for ID only, separate from USD history.
+	QuotaHistory *planUsageHistoryProjection `json:"quotaHistory,omitempty"`
 }
 
 // openRouterUnattributed is one key-scoped cost projection: map keys are

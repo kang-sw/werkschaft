@@ -103,13 +103,16 @@
     function openRouterButton(cls, id) {
       var button = tmButton(cls, "", function () {
         var slot = orSlots?.find(function (item) { return item.id === id; });
-        if (!slot || slot === orSelected) return;
-        setOpenRouterKey(slot);
-        queryAll(popover, "up-or-pi").forEach(function (pill) {
-          pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
-        });
-        drawGroup2(Date.now(), false);
-        place();
+        if (!slot) return;
+        if (slot !== orSelected) {
+          setOpenRouterKey(slot);
+          queryAll(popover, "up-or-pi").forEach(function (pill) {
+            pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
+          });
+          drawGroup2(Date.now(), false);
+          place();
+        }
+        focusOpenRouterKey(id);
       });
       button.setAttribute("data-or-key", id);
       return button;

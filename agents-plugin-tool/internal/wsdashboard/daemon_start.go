@@ -197,7 +197,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	} else {
 		metaPhase.Log(logw, "dashboard", "wsmeta.Cutover")
 		metaPhase = wsstate.BeginStartupPhase()
-		snap, err := openedMeta.Load(context.Background())
+		snap, err := openedMeta.LoadForDashboard(context.Background())
 		metaPhase.Log(logw, "dashboard", "wsmeta.Load")
 		if err != nil {
 			_ = openedMeta.Close()
