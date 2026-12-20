@@ -102,11 +102,8 @@ type Server struct {
 	// tracker is this process's tracker host (tracker_host.go).
 	tracker        trackerLink
 	whiteboardSeen *WhiteboardSeen
-	// boardSidecarPromptBase is the shared process snapshot's framed
-	// digest of the two base sidecar prompt resources (see
-	// whiteboard_prompt_digest.go), captured at server construction.
-	// Empty means preparation was unavailable and dispatch fails open
-	// to ordinary continuation; it is never re-read from disk.
+	// boardSidecarPromptBase is the prepared process snapshot
+	// (whiteboard_prompt_digest.go); empty fails open to continuation.
 	boardSidecarPromptBase wsagent.BoardSidecarPromptBase
 	leadDelegationGate     *LeadDelegationGate
 	leadGateIdentity       leadGateIdentity

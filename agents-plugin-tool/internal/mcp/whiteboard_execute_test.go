@@ -38,7 +38,15 @@ func (h *executeHost) RecordByReplyID(id string) (wsagent.Record, bool) {
 	return h.Runner.RecordByReplyID(id)
 }
 
+// BindBoardSidecar preserves the old calls as BindBoardSidecarPrompt with
+// no base: the stored digest is cleared with every key transfer.
 func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
+	return h.BindBoardSidecarPrompt(board, previous, child, "")
+}
+
+// BindBoardSidecarPrompt owns the synthetic lead (the embedded Runner has
+// no such lead record), so it updates the key and its bound digest here.
+func (h *executeHost) BindBoardSidecarPrompt(board, previous, child string, base wsagent.BoardSidecarPromptBase) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if board != h.lead.WSKey || previous != h.lead.BoardSidecarKey || !h.lead.BoardSidecarEnabled {
@@ -48,7 +56,10 @@ func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
 	if owner, ok := newSessionStore().boardSidecarBoardKey(child); child != "" && (!ok || owner != board) {
 		return errors.New("binding before marker")
 	}
-	h.lead.BoardSidecarKey = child
+	if child != previous {
+		h.lead.BoardSidecarKey = child
+		h.lead.BoardSidecarPromptDigest = base.BoundTo(child)
+	}
 	return nil
 }
 
