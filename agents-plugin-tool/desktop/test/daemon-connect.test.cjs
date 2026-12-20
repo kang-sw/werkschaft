@@ -30,6 +30,7 @@ class FakeLc {
     this.floorValue = options.floor || Floor.ABSENT;
     this.reopenFails = new Set(options.reopenFails || []);
     this.events = [];
+    this.launchFlags = [];
     this.logs = [];
     this.discoverCalls = 0;
   }
@@ -50,7 +51,7 @@ class FakeLc {
   discard() { this.events.push('discard'); }
   stillHealthy() { return true; }
   stageRef(staged) { return { name: staged.name, version: staged.candidate.version, binarySha256: SHA }; }
-  launch(staged, identity, replace) { this.events.push(['launch', identity, replace]); return this.launchResult; }
+  launch(staged, identity, replace, cutoverStopHolders = false) { this.events.push(['launch', identity, replace]); this.launchFlags.push(!!cutoverStopHolders); return this.launchResult; }
   settle() {
     this.events.push('settle');
     const next = this.settles.length ? this.settles.shift() : null;
@@ -368,4 +369,164 @@ test('handoff validates equal-version identity, predecessor build time and full 
   assert.throws(() => c.attachWinner({ version: '0.55.0-dev' }, { version: '0.55.0' }, candidate), { reason: c.OLDER_WON });
   assert.equal(c.attachWinner({ version: '0.55.0-canary.10' }, { version: '0.55.0-canary.2' }, candidate).refusal, c.OLDER_ATTACHED);
   assert.equal(c.attachWinner({ version: '0.55.1' }, null, { ...candidate, versionText: '0.55.1-dev' }).refusal, null);
+});
+
+// ---- first-crossing cutover -------------------------------------------------
+
+const CUT56 = { version: [0, 56, 0], versionText: '0.56.0', source: 'bundled' };
+const refusedLaunch = reason => ({ spawned: true, started: false, exitCode: 0, stderr: Buffer.alloc(0), reason });
+
+test('cutover classification: owner versions, reason mapping, unknown reasons stay generic', () => {
+  for (const [version, owner] of [['0.55.0', true], ['0.55.9', true], ['0.55.1-rc.2', true], ['0.56.0', false], ['0.54.9', false], ['1.55.0', false], ['garbage', false], [null, false]])
+    assert.equal(c.isCutoverOwner(version), owner, String(version));
+  assert.equal(c.cutoverReason('cutover_holders_active').code, 'cutover-holders-active');
+  assert.equal(c.cutoverReason('cutover_records_unresolved').code, 'cutover-records-unresolved');
+  assert.equal(c.cutoverReason('future_reason'), null);
+  assert.equal(c.cutoverReason(undefined), null);
+});
+
+test('cutover absence: typed reasons throw typed ConnectionErrors, unknown falls back generically', async () => {
+  for (const [reason, code, refusal] of [
+    ['cutover_holders_active', 'cutover-holders-active', c.CUTOVER_HOLDERS_ACTIVE],
+    ['cutover_records_unresolved', 'cutover-records-unresolved', c.CUTOVER_RECORDS_UNRESOLVED],
+  ]) {
+    const lc = new FakeLc({ select: CUT56, launch: refusedLaunch(reason) });
+    await assert.rejects(c.connectWith(lc, 'connect', opts), error => {
+      assert.equal(error.code, code);
+      assert.equal(error.reason, refusal);
+      assert.equal(error.attempted, true);
+      assert.equal(error.launched, 'daemon-New001');
+      assert.equal(error.launch.reason, reason);
+      return true;
+    });
+    assert.deepEqual(lc.launchFlags, [false]);
+  }
+  const unknown = new FakeLc({ select: CUT56, launch: refusedLaunch('future_reason') });
+  await assert.rejects(c.connectWith(unknown, 'connect', opts),
+    error => error.code === 'launch-failed' && error.reason === c.START_FAILED);
+});
+
+test('cutover alive: typed reasons refuse on the running daemon; unknown stays replacement-failed', async () => {
+  for (const [reason, code, refusal] of [
+    ['cutover_holders_active', 'cutover-holders-active', c.CUTOVER_HOLDERS_ACTIVE],
+    ['cutover_records_unresolved', 'cutover-records-unresolved', c.CUTOVER_RECORDS_UNRESOLVED],
+    ['future_reason', 'replacement-failed', c.REPLACEMENT_FAILED],
+  ]) {
+    const running = daemon('0.55.1');
+    const lc = new FakeLc({ running, select: CUT56, launch: refusedLaunch(reason), settles: [running] });
+    const result = await c.connectWith(lc, 'connect', opts);
+    assert.equal(result.daemon, running);
+    assert.equal(result.refusalCode, code, reason);
+    assert.equal(result.refusal, refusal);
+    assert.equal(result.attempted, true);
+    assert.ok(has(lc, 'collect'));
+  }
+});
+
+test('cutover alive but settled on a different daemon: typed error, never the generic fallback', async () => {
+  const running = daemon('0.55.1');
+  const settled = daemon('0.55.9');
+  const lc = new FakeLc({ running, select: CUT56, launch: refusedLaunch('cutover_holders_active'), settles: [settled] });
+  await assert.rejects(c.connectWith(lc, 'connect', opts), error => error.code === 'cutover-holders-active');
+});
+
+test('a flagged launch is never handed to a running predecessor, and only absence carries the flag', async () => {
+  const running = daemon('0.55.1');
+  const alive = new FakeLc({ running, select: CUT56 });
+  const refused = await c.connectWith(alive, 'connect', { ...opts, cutoverStopHolders: true });
+  assert.equal(refused.refusalCode, 'cutover-holders-active');
+  assert.equal(refused.daemon, running);
+  assert.deepEqual(alive.launchFlags, []);
+  assert.equal(has(alive, 'stage'), false);
+
+  const fresh = daemon('0.56.0');
+  const absent = new FakeLc({ select: CUT56, settles: [fresh] });
+  assert.equal((await c.connectWith(absent, 'connect', { ...opts, cutoverStopHolders: true })).daemon, fresh);
+  assert.deepEqual(absent.launchFlags, [true]);
+
+  // A daemon appearing between staging and launch also refuses flagged work.
+  const appeared = daemon('0.55.1');
+  const raced = new FakeLc({ select: CUT56, discoveries: [appeared] });
+  const racedResult = await c.connectWith(raced, 'connect', { ...opts, cutoverStopHolders: true });
+  assert.equal(racedResult.refusalCode, 'cutover-holders-active');
+  assert.equal(racedResult.daemon, appeared);
+  assert.deepEqual(raced.launchFlags, []);
+});
+
+test('cutover retries never launch implicitly: replacementRetried/cutoverRetry cap at the chosen launches', async () => {
+  for (const flags of [{ replacementRetried: true }, { cutoverRetry: true }, { replacementRetried: true, cutoverRetry: true }]) {
+    const older = daemon('0.49.0');
+    const lc = new FakeLc({ select: CUT56, settles: [older] });
+    await assert.rejects(c.connectWith(lc, 'connect', { ...opts, ...flags }),
+      error => error.code === 'handoff-lost');
+    assert.equal(lc.events.filter(e => e[0] === 'launch').length, 1, JSON.stringify(flags));
+  }
+});
+
+const ownerEntries = () => [
+  { stage: 'daemon-Old', version: '0.50.0', binary_sha256: SHA },
+  { stage: 'daemon-New', version: '0.56.0', binary_sha256: SHA },
+  { stage: 'daemon-Owner', version: '0.55.1', binary_sha256: SHA },
+];
+
+test('reopenCutoverOwner: only the verified eligible 0.55.x package is returned as owner', async () => {
+  const owner = daemon('0.55.1');
+  const lc = new FakeLc({ recorded: ownerEntries(), settles: [owner] });
+  const opened = await c.reopenCutoverOwner(lc);
+  assert.equal(opened.eligible, true);
+  assert.equal(opened.daemon, owner);
+  assert.equal(opened.lkgEntry.stage, 'daemon-Owner');
+  assert.deepEqual(lc.events.filter(e => Array.isArray(e) && e[0] === 'launchKept'), [['launchKept', 'daemon-Owner']]);
+});
+
+test('reopenCutoverOwner: floor-blocked and unreadable floors admit nothing', async () => {
+  for (const floor of [Floor.at(0, 56), Floor.UNREADABLE]) {
+    const lc = new FakeLc({ recorded: ownerEntries(), floor });
+    assert.deepEqual(await c.reopenCutoverOwner(lc),
+      { eligible: false, daemon: null, lkgEntry: null, lkgPackage: null, launch: null });
+    assert.equal(has(lc, 'launchKept'), false);
+  }
+});
+
+test('reopenCutoverOwner: a stale recorded version or a changed floor is never launched as the owner', async () => {
+  { // Reopened bytes declare a different version than the recorded entry.
+    const lc = new FakeLc({ recorded: ownerEntries() });
+    lc.reopen = entry => ({ stageName: entry.stage, versionText: '0.54.0' });
+    const opened = await c.reopenCutoverOwner(lc);
+    assert.equal(opened.daemon, null);
+    assert.equal(has(lc, 'launchKept'), false);
+  }
+  { // The floor commits between entry selection and launch.
+    const lc = new FakeLc({ recorded: ownerEntries() });
+    const floors = [Floor.ABSENT, Floor.at(0, 56)];
+    lc.floor = () => floors.shift() || Floor.at(0, 56);
+    const opened = await c.reopenCutoverOwner(lc);
+    assert.equal(opened.eligible, true);
+    assert.equal(opened.daemon, null);
+    assert.equal(has(lc, 'launchKept'), false);
+  }
+});
+
+test('reopenCutoverOwner: an unverified settled daemon is uncertain, and a failed reopen tries the next entry', async () => {
+  for (const [label, settles, launch] of [
+    ['settled version differs', [daemon('0.55.9')], { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0) }],
+    ['launch did not start but a daemon appeared', [daemon('0.55.1')], { spawned: true, started: false, exitCode: 1, stderr: Buffer.alloc(0) }],
+    ['nothing settled', [], { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0) }],
+  ]) {
+    const lc = new FakeLc({ recorded: ownerEntries(), settles, launch });
+    lc.launchKept = pkg => { lc.events.push(['launchKept', pkg.stageName]); return launch; };
+    const opened = await c.reopenCutoverOwner(lc);
+    assert.equal(opened.eligible, true, label);
+    assert.equal(opened.daemon, null, label);
+    assert.equal(lc.events.filter(e => Array.isArray(e) && e[0] === 'launchKept').length, 1, label);
+  }
+  const entries = [
+    { stage: 'daemon-Bad', version: '0.55.2', binary_sha256: SHA },
+    { stage: 'daemon-Good', version: '0.55.1', binary_sha256: SHA },
+  ];
+  const good = daemon('0.55.1');
+  const lc = new FakeLc({ recorded: entries, reopenFails: ['daemon-Bad'], settles: [good] });
+  const opened = await c.reopenCutoverOwner(lc);
+  assert.equal(opened.daemon, good);
+  assert.equal(opened.lkgEntry.stage, 'daemon-Good');
 });

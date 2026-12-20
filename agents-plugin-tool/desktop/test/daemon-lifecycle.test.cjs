@@ -7,7 +7,7 @@ const { NativeLifecycle } = require('../electron/daemon-lifecycle.cjs');
 const { connectWith, fallBack } = require('../electron/daemon-connect.cjs');
 const { Floor } = require('../electron/lkg.cjs');
 const { EXLOCK, hashFile } = require('../electron/daemon-publish.cjs');
-const { World, manualClock } = require('./runtime-harness.cjs');
+const { World, manualClock, autoClock } = require('./runtime-harness.cjs');
 
 function gate() {
   let resolve;
@@ -80,3 +80,39 @@ for (const mode of ['normal', 'LKG']) {
     if (mode === 'normal') assert.equal(staged.kept, true);
   });
 }
+
+test('NativeLifecycle.launch forwards the boolean cutover flag only to a flagged start; launchKept never flags', async t => {
+  const world = new World(t), clock = autoClock();
+  const root = path.join(world.base, 'package');
+  fs.mkdirSync(root);
+  const binary = path.join(root, 'ws-mcp');
+  fs.writeFileSync(binary, 'fake starter');
+  world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' });
+  const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+  const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
+  const staged = () => ({ candidate, kept: false, keep() { this.kept = true; }, discard() { assert.fail('spawned stage discarded'); } });
+  await lc.launch(staged(), null, false, true);
+  await lc.launch(staged(), null, false, false);
+  await lc.launch(staged(), null, false);
+  await lc.launchKept(candidate);
+  assert.deepEqual(world.starts.map(start => start.args.includes('--cutover-stop-holders')), [true, false, false, false]);
+});
+
+test('NativeLifecycle.launch preserves a typed cutover reason from the starter', async t => {
+  const world = new World(t), clock = autoClock();
+  const root = path.join(world.base, 'package');
+  fs.mkdirSync(root);
+  const binary = path.join(root, 'ws-mcp');
+  fs.writeFileSync(binary, 'fake starter');
+  world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', reason: 'cutover_records_unresolved' }) + '\n' });
+  const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+  const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
+  const launch = await lc.launch({ candidate, kept: false, keep() { this.kept = true; }, discard() {} }, null, false, true);
+  assert.equal(launch.reason, 'cutover_records_unresolved');
+  assert.equal(launch.started, false);
+  assert.equal(world.starts[0].args.includes('--cutover-stop-holders'), true);
+});

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const path = require('node:path');
 const launch = require('../electron/daemon-launch.cjs');
-const { autoClock, fakeChild } = require('./runtime-harness.cjs');
+const { autoClock, fakeChild, manualClock } = require('./runtime-harness.cjs');
 
 const realTimers = { setTimeout, clearTimeout };
 
@@ -241,4 +241,111 @@ test('launchCandidate forwards startup_progress to onProgress and falls back cle
   });
   assert.equal(older.started, true);
   assert.deepEqual(olderSeen, []);
+});
+
+const unavailable = extra => JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0, version: '0.56.0', ...extra }) + '\n';
+
+function winCandidate(t) {
+  const fs = require('node:fs');
+  const root = require('./runtime-harness.cjs').tmp(t, 'launch-win-');
+  const binary = path.join(root, 'ws-mcp.exe');
+  fs.writeFileSync(binary, 'test executable');
+  return { root, binary, configManifests: [] };
+}
+
+for (const platform of ['darwin', 'win32']) {
+  test(`launchCandidate: typed cutover reason passes through on ${platform}, never as a breakaway retry`, async t => {
+    for (const reason of ['cutover_holders_active', 'cutover_records_unresolved', 'future_reason']) {
+      const clock = autoClock();
+      const cand = platform === 'win32' ? winCandidate(t) : candidate;
+      const { spawn, calls } = recorder([() => ({ code: platform === 'win32' ? 5 : 0,
+        stdout: unavailable({ reason }), stderr: 'WS_DAEMON_BREAKAWAY_DENIED=5\n' })]);
+      const result = await launch.launchCandidate({ candidate: cand, cache: cand.root, platform, env: {}, spawn,
+        timers: clock.timers, now: clock.now, cutoverStopHolders: platform === 'win32' });
+      assert.equal(result.reason, reason, platform);
+      assert.equal(result.started, false);
+      assert.equal(result.spawned, true);
+      assert.equal(calls.length, 1, 'a typed refusal is a real Go decision, not a job glitch');
+    }
+  });
+
+  test(`launchCandidate: --cutover-stop-holders argv on ${platform}, absent by default`, async t => {
+    for (const [cutoverStopHolders, expectFlag] of [[true, true], [false, false]]) {
+      const clock = autoClock();
+      const cand = platform === 'win32' ? winCandidate(t) : candidate;
+      const { spawn, calls } = recorder([() => ({ code: 0 })]);
+      await launch.launchCandidate({ candidate: cand, cache: cand.root, platform, env: {}, spawn,
+        timers: clock.timers, now: clock.now, cutoverStopHolders });
+      assert.equal(calls[0].args.includes('--cutover-stop-holders'), expectFlag, `${platform} flag=${cutoverStopHolders}`);
+      if (platform === 'win32') assert.equal(calls[0].args.at(-1), '--require-independent-lifetime');
+      else if (expectFlag) assert.equal(calls[0].args.at(-1), '--cutover-stop-holders');
+    }
+  });
+}
+
+test('launchCandidate: reason is captured only from an unavailable outcome', async () => {
+  for (const [stdout, expectReason, started] of [
+    ['{"outcome":"running","reason":"cutover_holders_active"}\n', undefined, true],
+    [unavailable({}), undefined, false],
+    [unavailable({ reason: '' }), undefined, false],
+    [unavailable({ reason: 123 }), undefined, false],
+    [unavailable({ reason: 'cutover_holders_active' }), 'cutover_holders_active', false],
+  ]) {
+    const clock = autoClock();
+    const { spawn } = recorder([() => ({ code: 1, stdout })]);
+    const result = await launch.launchCandidate({ candidate, cache: '/c', platform: 'darwin', env: {}, spawn, timers: clock.timers });
+    assert.equal(result.reason, expectReason, stdout.trim());
+    assert.equal(result.started, started);
+  }
+});
+
+function manualChild() {
+  const { PassThrough } = require('node:stream');
+  const child = new (require('node:events').EventEmitter)();
+  child.pid = 456;
+  child.exitCode = null;
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => true;
+  child.unref = () => {};
+  return child;
+}
+
+test('runStarter: stdout delivered after exit but inside the drain keeps its cutover reason', async () => {
+  const clock = autoClock();
+  const child = manualChild();
+  const pending = launch.runStarter({ spawn: () => child, binary: 'x', args: [], input: 'null', timers: clock.timers });
+  child.emit('exit', 0, null);
+  child.stdout.write(unavailable({ reason: 'cutover_holders_active' }));
+  child.stdout.end();
+  child.stderr.end();
+  const result = await pending;
+  assert.equal(result.reason, 'cutover_holders_active');
+  assert.equal(result.started, false);
+});
+
+test('runStarter: absence after exit carries no reason, and the drain deadline bounds the wait', async () => {
+  { // Streams settle with no stdout line at all: plain absence, exit code kept.
+    const clock = autoClock();
+    const child = manualChild();
+    const pending = launch.runStarter({ spawn: () => child, binary: 'x', args: [], input: 'null', timers: clock.timers });
+    child.emit('exit', 3, null);
+    child.stdout.end();
+    child.stderr.end();
+    const result = await pending;
+    assert.deepEqual({ started: result.started, exitCode: result.exitCode, reason: result.reason },
+      { started: false, exitCode: 3, reason: undefined });
+  }
+  { // Exit first, streams never settle: the bounded drain finishes the launch.
+    const clock = manualClock();
+    const child = manualChild();
+    const pending = launch.runStarter({ spawn: () => child, binary: 'x', args: [], input: 'null', timers: clock.timers, timeoutMs: 60000 });
+    child.emit('exit', 0, null);
+    const drain = await clock.fireNext();
+    assert.equal(drain.ms, 500);
+    const result = await pending;
+    assert.equal(result.started, true);
+    assert.equal(result.reason, undefined);
+  }
 });

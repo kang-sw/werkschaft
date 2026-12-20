@@ -10,7 +10,7 @@ const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = req
 const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, contentTracing = null, clock = new FakeClock() } = {}) {
+  nativeBridges = false, contentTracing = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
@@ -62,6 +62,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     hide() { this.calls.push(['hide']); }
   }
   class Runtime extends EventEmitter {
+    constructor(options) { super(); this.options = options || {}; }
     pin = { url: PIN + '/', origin: PIN };
     pinned() { return this.pin; }
     async connect() { return this.pin; }
@@ -84,7 +85,12 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     setBounds(bounds) { this.bounds = bounds; }
   }
   const clipboardTexts = [];
-  const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing, clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+  let dialogResponder = initialDialogResponder || (async () => ({ response: 0 }));
+  const dialogCalls = [];
+  const allowQuitCalls = [];
+  const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
+    dialog: { showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); } },
+    clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
       startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
     } },
@@ -101,7 +107,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
     './runtime-manager.cjs': { RuntimeManager: Runtime },
     './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
-    './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
+    './close.cjs': { createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit() {}, draftReady: async () => true, releaseDrafts() {} }; } },
     './browser-cards.cjs': { BrowserCards: class {
       constructor(options) { cardOptions = options; }
       setZoom(value) { this.zoom = value; }
@@ -145,6 +151,7 @@ Object.assign(hooks, {
   assert.equal(windows.length, 1);
   ring = hooks.state.main.breadcrumbs;
   return { ring, windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
+    dialogCalls, allowQuitCalls, respondDialog: fn => { dialogResponder = fn; },
     bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
