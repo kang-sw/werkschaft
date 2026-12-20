@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T13:10:03Z"
+        "touched_at": "2026-12-20T13:10:26Z",
+        "impl": {
+          "branch": "impl/develop/bath-map-prize"
+        }
       }
     },
     "261220-feat-openrouter-pi-oauth-usage-probe": {
