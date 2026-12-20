@@ -446,7 +446,14 @@
       }
     },
     "261221-feat-promote-avatarsample-m2-default-pack": {
-      "registered_at": "2026-12-20T22:01:53Z"
+      "registered_at": "2026-12-20T22:01:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T22:17:20Z"
+      }
     },
     "261221-feat-studio-layered-replay-capture": {
       "registered_at": "2026-12-20T21:59:40Z"
