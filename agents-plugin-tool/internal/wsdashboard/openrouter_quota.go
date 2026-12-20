@@ -23,15 +23,13 @@ const (
 // caller holds s.mu and has rechecked credential/generation identity;
 // this does no network or viewer work.
 //
-// Admission uses source AsOf only: it must be fresh (age 0..30m); future
-// or stale snapshots are ignored wholesale. The latest accepted AsOf per
-// slot (persisted samples unioned with any ineligible marker) guards
-// ordering: older is ignored, an equal conflicting tie is rejected, an
-// equal identical window is a no-op. A newer eligible observation sets
-// the window and appends one sample; a newer ineligible one clears the
-// window to an empty Kind carrying only AsOf and records a marker so the
-// cleared state survives restart. History samples are retained.
-// A nil state or empty fingerprint is ignored.
+// Admission uses source AsOf only: fresh (age 0..30m), never future/stale.
+// The latest accepted AsOf per slot (persisted samples unioned with any
+// ineligible marker) guards ordering: older is ignored, an equal
+// conflicting tie is rejected, an equal identical window is a no-op. A
+// newer observation first runs retention expiry, then sets its window;
+// eligible appends a sample, ineligible records a marker. History samples
+// are retained. A nil state or empty fingerprint is ignored.
 func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKeyState, snap wscred.OpenRouterUsageSnapshot, nowMs int64) {
 	if s == nil || st == nil || fp == "" {
 		return
@@ -60,16 +58,22 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 			if window != latest {
 				return // conflicting tie: replaces nothing, clears nothing
 			}
-			// Identical observation: align a fresh state, write nothing.
+			// Identical accepted observation: expire aged slots, write nothing.
+			s.openRouterQuotaPendingSeqs = append(s.openRouterQuotaPendingSeqs, s.expireOpenRouterQuotaLocked(nowMs)...)
 			st.quota = window
 			s.setOpenRouterQuotaLatestLocked(slotID, window)
 			return
 		}
 	}
 
+	// Newer accepted observation: expire aged samples/markers first, on
+	// both the eligible and the marker-only paths.
+	s.openRouterQuotaPendingSeqs = append(s.openRouterQuotaPendingSeqs, s.expireOpenRouterQuotaLocked(nowMs)...)
+
 	if !eligible {
 		st.quota = window // empty Kind carrying only AsOf
 		s.setOpenRouterQuotaLatestLocked(slotID, window)
+		s.flushOpenRouterQuotaPendingLocked()
 		s.noteOpenRouterQuotaMarkerLocked(slotID, asOf)
 		return
 	}
@@ -83,16 +87,10 @@ func (s *planUsageStore) acceptOpenRouterQuotaLocked(fp string, st *openRouterKe
 		AsOf:     asOf,
 		Percent:  window.Percent,
 	}
-	// Persist first; on failure the in-memory window/latest still advance
-	// for this session, but the sample is not half-recorded in the series.
 	_, superseded := s.openRouterQuotaMarkers[slotID]
-	if superseded {
-		delete(s.openRouterQuotaMarkers, slotID) // before any file rewrite
-	}
-	s.appendOpenRouterQuotaSampleLocked(sample, nowMs)
-	if superseded {
-		s.forgetOpenRouterQuotaMarkerLocked(slotID)
-	}
+	// Persist first; on failure the in-memory window/latest still advance
+	// for this session, but the marker (memory and durable) is kept.
+	s.appendOpenRouterQuotaSampleLocked(sample, superseded)
 	st.quota = window
 	s.setOpenRouterQuotaLatestLocked(slotID, window)
 }
@@ -130,7 +128,7 @@ func openRouterQuotaWindow(snap wscred.OpenRouterUsageSnapshot, nowMs int64) (pl
 	if !ok {
 		return empty, false
 	}
-	if resetsAt <= snap.AsOf || resetsAt-snap.AsOf > openRouterQuotaWindowMs { // no overflow: resetsAt > AsOf > 0 here
+	if resetsAt <= snap.AsOf || resetsAt-snap.AsOf > openRouterQuotaWindowMs {
 		return empty, false
 	}
 	if nowMs >= resetsAt {

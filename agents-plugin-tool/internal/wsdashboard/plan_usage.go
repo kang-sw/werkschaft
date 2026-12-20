@@ -97,24 +97,9 @@ type planUsageStore struct {
 	sealed                  bool
 	hist                    planUsageHistoryMemo
 	codexHist               planUsageHistoryMemo
-	// Dedicated OpenRouter weekly-quota history ("openrouter" namespace):
-	// per-slot series, latest window, incremental expiry/marker indexes,
-	// and the last narrowed projection. Guarded by mu; see
-	// openrouter_quota_history.go and openrouter_quota_retention.go.
-	openRouterQuotaHist         planUsageHistoryMemo
-	openRouterQuotaSeries       map[string][]planUsageHistoryRecord
-	openRouterQuotaLatest       map[string]planUsageWindow
-	openRouterQuotaLoaded       bool
-	openRouterQuotaExpiry       openRouterQuotaExpiryHeap
-	openRouterQuotaMarkerExpiry openRouterQuotaExpiryHeap
-	openRouterQuotaMarkers      map[string]int64
-	openRouterQuotaPendingSeqs  []int64
-	openRouterQuotaViewRev      uint64
-	openRouterQuotaViewSlot     string
-	openRouterQuotaViewReset    int64
-	openRouterQuotaViewAsOf     int64
-	openRouterQuotaViewUntil    int64
-	openRouterQuotaView         *planUsageHistoryProjection
+	// Dedicated OpenRouter weekly-quota history state (embedded for
+	// promoted-field compatibility; see openrouter_quota_retention.go).
+	openRouterQuotaState
 	// agy state is kept separate from Claude/Codex so plan-usage.json and
 	// plan-usage-history.json stay byte-identical (T0). All fields below
 	// except resolveAgy, agyDebounce, agyTimeout, agyEnv, and now are guarded by mu.

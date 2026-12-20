@@ -25,9 +25,6 @@ var openRouterQuotaHistorySpec = planUsageHistorySpec{
 	requiredKeys: []string{"harness", "group", "kind", "source", "slotId", "resetsAt", "asOf", "percent"},
 }
 
-// validOpenRouterQuotaSample is the dedicated-spec validator (never wired
-// into the legacy validators). Writer-produced samples stamp slotId equal
-// to group (the opaque key-slot id, 32 lowercase hex); both are required.
 func validOpenRouterQuotaSample(v planUsageSample) bool {
 	if !validOpenRouterQuotaSlotID(v.Group) || v.SlotID != v.Group {
 		return false
@@ -39,7 +36,6 @@ func validOpenRouterQuotaSample(v planUsageSample) bool {
 		validUsage(v.Percent)
 }
 
-// validOpenRouterQuotaSlotID reports the opaque id shape (16 bytes, hex).
 func validOpenRouterQuotaSlotID(slotID string) bool {
 	if len(slotID) != 32 {
 		return false
@@ -53,9 +49,6 @@ func validOpenRouterQuotaSlotID(slotID string) bool {
 	return true
 }
 
-// loadOpenRouterQuotaFromMetaLocked loads the dedicated memo from the
-// startup snapshot, builds the per-slot index, then folds in any
-// ineligible markers. Caller holds s.mu (loadFromMetaLocked).
 func (s *planUsageStore) loadOpenRouterQuotaFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.openRouterQuotaHist, openRouterQuotaHistorySpec, snap)
 	s.buildOpenRouterQuotaIndexLocked()
@@ -63,11 +56,10 @@ func (s *planUsageStore) loadOpenRouterQuotaFromMetaLocked(snap *wsmeta.Snapshot
 	s.openRouterQuotaLoaded = true
 }
 
-// ensureOpenRouterQuotaLoadedLocked builds the per-slot index exactly once:
-// from the startup snapshot memo in meta mode, or lazily from the fallback
-// file in file mode (plus its markers). A failed file load leaves the store
-// unloaded so the next caller retries the stat; a content verdict stays in
-// the memo (unavailable) and is never overwritten.
+// ensureOpenRouterQuotaLoadedLocked builds the index exactly once: from the
+// startup snapshot memo in meta mode, or lazily from the fallback file in
+// file mode. A failed file load leaves the store unloaded so the next
+// caller retries the stat; a content verdict stays in the memo (unavailable).
 func (s *planUsageStore) ensureOpenRouterQuotaLoadedLocked() {
 	if s == nil || s.openRouterQuotaLoaded {
 		return
@@ -89,12 +81,11 @@ func (s *planUsageStore) ensureOpenRouterQuotaLoadedLocked() {
 }
 
 // buildOpenRouterQuotaIndexLocked groups the loaded memo records by slot,
-// sorts each series once, caps each to the newest planUsageHistoryCap
-// (over-cap seqs queue for deletion on the first append), seeds the expiry
-// heap and latest-AsOf guard, then drops the duplicate memo index: the
-// series are canonical, dropped records lose their raw fields, and only
-// non-sample top-level fields survive for file rewrites. Load-time work;
-// appends after load never re-sort other slots.
+// sorts and caps each series once (over-cap seqs queue for deletion on the
+// first successful write), seeds latest and the per-slot expiry heap, then
+// drops the duplicate memo index. In SQLite mode raw per-sample fields are
+// not retained (the body lives in the DB); the fallback file keeps them so
+// unknown sample members survive rewrites.
 func (s *planUsageStore) buildOpenRouterQuotaIndexLocked() {
 	series := map[string][]planUsageHistoryRecord{}
 	for _, record := range s.openRouterQuotaHist.file.Records {
@@ -104,6 +95,9 @@ func (s *planUsageStore) buildOpenRouterQuotaIndexLocked() {
 		series[record.Sample.Group] = append(series[record.Sample.Group], record)
 	}
 	latest := map[string]planUsageWindow{}
+	s.openRouterQuotaExpiry = nil
+	s.openRouterQuotaExpiryIdx = map[string]*openRouterQuotaExpiryEntry{}
+	s.openRouterQuotaPendingSeqs = nil
 	for slotID, records := range series {
 		sort.SliceStable(records, func(i, j int) bool {
 			return usageTrendBefore(records[i].Sample, records[j].Sample)
@@ -118,17 +112,13 @@ func (s *planUsageStore) buildOpenRouterQuotaIndexLocked() {
 			}
 			records = records[len(records)-planUsageHistoryCap:]
 		}
+		if s.meta != nil {
+			for i := range records {
+				records[i].Fields = nil
+			}
+		}
 		series[slotID] = records
-		for _, record := range records {
-			s.pushOpenRouterQuotaExpiryLocked(slotID, record)
-		}
-		last := records[len(records)-1].Sample
-		latest[slotID] = planUsageWindow{
-			Kind:     last.Kind,
-			Percent:  last.Percent,
-			ResetsAt: last.ResetsAt,
-			AsOf:     last.AsOf,
-		}
+		latest[slotID] = openRouterQuotaWindowFromSample(records[len(records)-1].Sample)
 	}
 	s.openRouterQuotaSeries = series
 	s.openRouterQuotaLatest = latest
@@ -136,57 +126,52 @@ func (s *planUsageStore) buildOpenRouterQuotaIndexLocked() {
 	if s.openRouterQuotaHist.file.Fields != nil {
 		delete(s.openRouterQuotaHist.file.Fields, "samples")
 	}
+	for slotID := range series {
+		s.refreshOpenRouterQuotaExpiryLocked(slotID)
+	}
 }
 
-// appendOpenRouterQuotaSampleLocked persists one eligible sample.
-// First it expires aged-out prefixes of every slot via the expiry heap
-// (plus aged markers), queuing their seqs for this write; then the usual
-// per-slot age/cap prefix drop for this slot. SQLite is one
-// MutateUsageHistory with the add plus all queued deletes -- no sweep or
-// re-sort of untouched slots. The file fallback rewrites the whole JSON
-// file from the in-memory series (inherent to that format). Returns false
-// when the dedicated history is unavailable or the write fails; the caller
-// still advances its in-memory window, and queued deletes stay pending
-// for the next successful write.
-func (s *planUsageStore) appendOpenRouterQuotaSampleLocked(sample planUsageSample, nowMs int64) bool {
+// appendOpenRouterQuotaSampleLocked persists one eligible sample. The
+// caller has already run expiry (its seqs are queued in pending) and
+// filtered ties/duplicates. Cap drops are computed locally and ride this
+// write's delete list: only a successful write commits the candidate
+// series, clears pending, and (when supersedeMarker) drops the marker —
+// in memory and, in SQLite mode, its persisted row. A failed write leaves
+// series, pending (expiry seqs only), and the marker untouched.
+func (s *planUsageStore) appendOpenRouterQuotaSampleLocked(sample planUsageSample, supersedeMarker bool) bool {
 	if s == nil || !s.openRouterQuotaLoaded || s.openRouterQuotaHist.err != nil {
 		return false
 	}
 	slotID := sample.Group
-	expiredSeqs, expiredChanged := s.expireOpenRouterQuotaLocked(nowMs)
-	s.openRouterQuotaPendingSeqs = append(s.openRouterQuotaPendingSeqs, expiredSeqs...)
 	series := s.openRouterQuotaSeries[slotID]
-	if len(series) > 0 && series[len(series)-1].Sample == sample {
-		// Identical observation already retained; flush any queued
-		// expiry deletes, otherwise write nothing.
-		if s.meta != nil {
-			if len(s.openRouterQuotaPendingSeqs) == 0 {
-				return true
-			}
-			if _, err := s.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, nil, nil, s.openRouterQuotaPendingSeqs); err != nil {
-				return false
-			}
-			s.openRouterQuotaPendingSeqs = nil
-			s.openRouterQuotaHist.rev++
-			return true
-		}
-		return !expiredChanged || s.writeOpenRouterQuotaFileLocked("", nil)
-	}
-	cutoff := nowMs - planUsageHistoryAge.Milliseconds()
 	drop := 0
-	for drop < len(series) && series[drop].Sample.AsOf < cutoff {
-		drop++
+	if excess := len(series) + 1 - planUsageHistoryCap; excess > 0 {
+		drop = excess
 	}
-	if excess := len(series) - drop + 1 - planUsageHistoryCap; excess > 0 {
-		drop += excess
-	}
+	var dropSeqs []int64
 	for _, dropped := range series[:drop] {
 		if dropped.hasSeq {
-			s.openRouterQuotaPendingSeqs = append(s.openRouterQuotaPendingSeqs, dropped.seq)
+			dropSeqs = append(dropSeqs, dropped.seq)
 		}
 	}
 	record := planUsageHistoryRecord{Sample: sample, Fields: withSampleFields(nil, sample)}
-	candidate := append(series[drop:], record)
+	candidate := make([]planUsageHistoryRecord, 0, len(series)-drop+1)
+	candidate = append(candidate, series[drop:]...)
+	candidate = append(candidate, record)
+
+	commit := func() {
+		for i := 0; i < drop; i++ {
+			series[i] = planUsageHistoryRecord{}
+		}
+		if s.openRouterQuotaSeries == nil {
+			s.openRouterQuotaSeries = map[string][]planUsageHistoryRecord{}
+		}
+		s.openRouterQuotaSeries[slotID] = candidate
+		if supersedeMarker {
+			s.forgetOpenRouterQuotaMarkerLocked(slotID)
+		}
+		s.refreshOpenRouterQuotaExpiryLocked(slotID)
+	}
 
 	if s.meta != nil {
 		body, err := json.Marshal(record.Fields)
@@ -198,7 +183,10 @@ func (s *planUsageStore) appendOpenRouterQuotaSampleLocked(sample planUsageSampl
 			Source: sample.Source, ResetsAt: sample.ResetsAt, AsOf: sample.AsOf,
 			Percent: sample.Percent, Body: body,
 		}}
-		seqs, err := s.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, adds, nil, s.openRouterQuotaPendingSeqs)
+		deletes := make([]int64, 0, len(s.openRouterQuotaPendingSeqs)+len(dropSeqs))
+		deletes = append(deletes, s.openRouterQuotaPendingSeqs...)
+		deletes = append(deletes, dropSeqs...)
+		seqs, err := s.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, adds, nil, deletes)
 		if err != nil {
 			return false
 		}
@@ -207,47 +195,27 @@ func (s *planUsageStore) appendOpenRouterQuotaSampleLocked(sample planUsageSampl
 			candidate[len(candidate)-1].seq = seqs[0]
 			candidate[len(candidate)-1].hasSeq = true
 		}
-		for i := 0; i < drop; i++ {
-			series[i] = planUsageHistoryRecord{}
-		}
-		s.commitOpenRouterQuotaSeriesLocked(slotID, candidate)
-		s.pushOpenRouterQuotaExpiryLocked(slotID, candidate[len(candidate)-1])
+		candidate[len(candidate)-1].Fields = nil
+		commit()
 		s.openRouterQuotaHist.rev++
 		return true
 	}
 
-	if !s.writeOpenRouterQuotaFileLocked(slotID, candidate) {
+	dropMarker := ""
+	if supersedeMarker {
+		dropMarker = slotID
+	}
+	if !s.writeOpenRouterQuotaFileLocked(slotID, candidate, dropMarker) {
 		return false
 	}
-	for i := 0; i < drop; i++ {
-		series[i] = planUsageHistoryRecord{}
-	}
-	s.commitOpenRouterQuotaSeriesLocked(slotID, candidate)
-	s.pushOpenRouterQuotaExpiryLocked(slotID, record)
+	commit()
 	return true
 }
 
-func (s *planUsageStore) commitOpenRouterQuotaSeriesLocked(slotID string, records []planUsageHistoryRecord) {
-	if s.openRouterQuotaSeries == nil {
-		s.openRouterQuotaSeries = map[string][]planUsageHistoryRecord{}
-	}
-	if len(records) == 0 {
-		delete(s.openRouterQuotaSeries, slotID)
-		return
-	}
-	s.openRouterQuotaSeries[slotID] = records
-}
-
-// openRouterQuotaHistoryLocked is the memory-only viewer projection for
-// one eligible entry window: it never appends or writes (a first file-mode
-// call performs the one memoized fallback load). Following
-// projectPlanUsageHistoryForSlots for this slot/window, it returns only
-// age-retained samples whose reset equals the window reset, each kept
-// sample's trend predecessor, and the window's own predecessor -- the
-// rest of the 35d series is not drawable and is not sent. The series is
-// already sorted, and the last projection is cached by (rev, slot, reset,
-// asOf) until its oldest retained sample ages out, so warm identical
-// reads do not rebuild. An unavailable history reports "unavailable".
+// openRouterQuotaHistoryLocked is the memory-only viewer projection for one
+// eligible entry window: it never appends or writes (a first file-mode call
+// performs the one memoized fallback load). On a per-key cache miss it runs
+// the shared trend projection over this slot's age-retained records.
 func (s *planUsageStore) openRouterQuotaHistoryLocked(entry planUsageEntry, nowMs int64) *planUsageHistoryProjection {
 	if s == nil || entry.Group == "" {
 		return nil
@@ -275,13 +243,11 @@ func (s *planUsageStore) openRouterQuotaHistoryLocked(entry planUsageEntry, nowM
 		projection.Status = "unavailable"
 		return projection
 	}
-	if nowMs > 0 && s.openRouterQuotaView != nil &&
-		s.openRouterQuotaViewRev == s.openRouterQuotaHist.rev &&
-		s.openRouterQuotaViewSlot == entry.Group &&
-		s.openRouterQuotaViewReset == window.ResetsAt &&
-		s.openRouterQuotaViewAsOf == window.AsOf &&
-		nowMs <= s.openRouterQuotaViewUntil {
-		return s.openRouterQuotaView
+	if nowMs > 0 {
+		if view, ok := s.openRouterQuotaViews[entry.Group]; ok && view.rev == s.openRouterQuotaHist.rev &&
+			view.reset == window.ResetsAt && view.asOf == window.AsOf && nowMs <= view.until {
+			return view.proj
+		}
 	}
 	series := s.openRouterQuotaSeries[entry.Group]
 	start := 0
@@ -289,28 +255,11 @@ func (s *planUsageStore) openRouterQuotaHistoryLocked(entry planUsageEntry, nowM
 		cutoff := nowMs - planUsageHistoryAge.Milliseconds()
 		start = sort.Search(len(series), func(i int) bool { return series[i].Sample.AsOf >= cutoff })
 	}
-	keep := make([]bool, len(series))
-	for n := start; n < len(series); n++ {
-		if series[n].Sample.ResetsAt == window.ResetsAt {
-			keep[n] = true
-			if n > start {
-				keep[n-1] = true
-			}
-		}
-	}
-	cur := planUsageSample{
-		Harness: openRouterQuotaHarness, Group: entry.Group, Kind: openRouterQuotaKind,
-		Source: openRouterUsageSource, SlotID: entry.Group,
-		ResetsAt: window.ResetsAt, AsOf: window.AsOf, Percent: window.Percent,
-	}
-	if n := sort.Search(len(series), func(i int) bool { return !usageTrendBefore(series[i].Sample, cur) }); n > start {
-		keep[n-1] = true
-	}
-	for n := start; n < len(series); n++ {
-		if keep[n] {
-			projection.Samples = append(projection.Samples, series[n].Sample)
-		}
-	}
+	projEntry := entry
+	projEntry.Harness = openRouterQuotaHarness
+	projEntry.Source = openRouterUsageSource
+	projEntry.Windows = []planUsageWindow{*window}
+	projection.Samples = projectPlanUsageHistory(series[start:], []planUsageEntry{projEntry})
 	if len(projection.Samples) > 0 {
 		projection.Status = "ok"
 	}
@@ -319,12 +268,16 @@ func (s *planUsageStore) openRouterQuotaHistoryLocked(entry planUsageEntry, nowM
 		if start < len(series) {
 			until = min(until, series[start].Sample.AsOf+planUsageHistoryAge.Milliseconds())
 		}
-		s.openRouterQuotaViewRev = s.openRouterQuotaHist.rev
-		s.openRouterQuotaViewSlot = entry.Group
-		s.openRouterQuotaViewReset = window.ResetsAt
-		s.openRouterQuotaViewAsOf = window.AsOf
-		s.openRouterQuotaViewUntil = until
-		s.openRouterQuotaView = projection
+		if s.openRouterQuotaViews == nil {
+			s.openRouterQuotaViews = map[string]openRouterQuotaView{}
+		}
+		if _, held := s.openRouterQuotaViews[entry.Group]; !held && len(s.openRouterQuotaViews) >= openRouterQuotaMaxViews {
+			s.openRouterQuotaViews = map[string]openRouterQuotaView{}
+		}
+		s.openRouterQuotaViews[entry.Group] = openRouterQuotaView{
+			rev: s.openRouterQuotaHist.rev, reset: window.ResetsAt, asOf: window.AsOf,
+			until: until, proj: projection,
+		}
 	}
 	return projection
 }

@@ -10,135 +10,187 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
-// Retention for the dedicated OpenRouter quota history: samples expire by
-// an oldest-first heap (each record popped once, so an append only pays
-// for records that actually expire), and ineligible high-water markers
-// expire on the 30-minute admission clock. Markers persist as
-// {"asOf":...} latest-usage entries under source "openrouter" (SQLite) or
-// the quota_watermarks field of the fallback file; they carry no sample.
-const openRouterQuotaWatermarkField = "quota_watermarks"
-
-type openRouterQuotaExpiryEntry struct {
-	asOf     int64
-	resetsAt int64
-	percent  float64
-	seq      int64
-	hasSeq   bool
-	slot     string
+// Dedicated OpenRouter weekly-quota history state. Series are canonical in
+// memory; markers are ineligible high-water entries (SQLite latest-usage
+// under source "openrouter", or quota_watermarks in the fallback file).
+// Guarded by planUsageStore.mu.
+type openRouterQuotaState struct {
+	openRouterQuotaHist        planUsageHistoryMemo
+	openRouterQuotaSeries      map[string][]planUsageHistoryRecord
+	openRouterQuotaLatest      map[string]planUsageWindow
+	openRouterQuotaLoaded      bool
+	openRouterQuotaMarkers     map[string]int64
+	openRouterQuotaPendingSeqs []int64
+	openRouterQuotaExpiry      openRouterQuotaExpiryHeap
+	openRouterQuotaExpiryIdx   map[string]*openRouterQuotaExpiryEntry
+	openRouterQuotaViews       map[string]openRouterQuotaView
 }
 
-type openRouterQuotaExpiryHeap []openRouterQuotaExpiryEntry
+type openRouterQuotaView struct {
+	rev   uint64
+	reset int64
+	asOf  int64
+	until int64
+	proj  *planUsageHistoryProjection
+}
+
+const openRouterQuotaMaxViews = 8
+
+const openRouterQuotaWatermarkField = "quota_watermarks"
+
+// One indexed heap node per slot, keyed on the earlier of its oldest
+// sample's 35d expiry and its active marker's 30m expiry. Updating a
+// slot's key fixes its node in place, so repeated markers and dropped
+// over-cap samples never accumulate tombstones.
+type openRouterQuotaExpiryEntry struct {
+	slot string
+	at   int64
+	idx  int
+}
+
+type openRouterQuotaExpiryHeap []*openRouterQuotaExpiryEntry
 
 func (h openRouterQuotaExpiryHeap) Len() int { return len(h) }
 func (h openRouterQuotaExpiryHeap) Less(i, j int) bool {
-	a, b := h[i], h[j]
-	if a.asOf != b.asOf {
-		return a.asOf < b.asOf
+	if h[i].at != h[j].at {
+		return h[i].at < h[j].at
 	}
-	if a.slot != b.slot {
-		return a.slot < b.slot
-	}
-	if a.resetsAt != b.resetsAt {
-		return a.resetsAt < b.resetsAt
-	}
-	if a.percent != b.percent {
-		return a.percent < b.percent
-	}
-	return a.seq < b.seq
+	return h[i].slot < h[j].slot
 }
-func (h openRouterQuotaExpiryHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
-func (h *openRouterQuotaExpiryHeap) Push(v any)   { *h = append(*h, v.(openRouterQuotaExpiryEntry)) }
+func (h openRouterQuotaExpiryHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].idx, h[j].idx = i, j
+}
+func (h *openRouterQuotaExpiryHeap) Push(v any) {
+	e := v.(*openRouterQuotaExpiryEntry)
+	e.idx = len(*h)
+	*h = append(*h, e)
+}
 func (h *openRouterQuotaExpiryHeap) Pop() any {
 	old := *h
 	n := len(old)
-	entry := old[n-1]
-	old[n-1] = openRouterQuotaExpiryEntry{}
+	e := old[n-1]
+	old[n-1] = nil
+	e.idx = -1
 	*h = old[:n-1]
-	return entry
+	return e
 }
 
-func (s *planUsageStore) pushOpenRouterQuotaExpiryLocked(slot string, r planUsageHistoryRecord) {
-	heap.Push(&s.openRouterQuotaExpiry, openRouterQuotaExpiryEntry{
-		asOf: r.Sample.AsOf, resetsAt: r.Sample.ResetsAt, percent: r.Sample.Percent,
-		seq: r.seq, hasSeq: r.hasSeq, slot: slot,
-	})
+func (s *planUsageStore) openRouterQuotaExpiryAtLocked(slot string) (int64, bool) {
+	var at int64
+	ok := false
+	if series := s.openRouterQuotaSeries[slot]; len(series) > 0 {
+		at, ok = series[0].Sample.AsOf+planUsageHistoryAge.Milliseconds(), true
+	}
+	if marker, marked := s.openRouterQuotaMarkers[slot]; marked {
+		if cand := marker + openRouterQuotaMaxAgeMs; !ok || cand < at {
+			at, ok = cand, true
+		}
+	}
+	return at, ok
 }
 
-func openRouterQuotaExpiryMatches(e openRouterQuotaExpiryEntry, r planUsageHistoryRecord) bool {
-	return r.Sample.AsOf == e.asOf && r.Sample.ResetsAt == e.resetsAt &&
-		r.Sample.Percent == e.percent && r.hasSeq == e.hasSeq && (!e.hasSeq || r.seq == e.seq)
+func (s *planUsageStore) refreshOpenRouterQuotaExpiryLocked(slot string) {
+	at, ok := s.openRouterQuotaExpiryAtLocked(slot)
+	entry, held := s.openRouterQuotaExpiryIdx[slot]
+	if !ok {
+		if held {
+			heap.Remove(&s.openRouterQuotaExpiry, entry.idx)
+			delete(s.openRouterQuotaExpiryIdx, slot)
+		}
+		return
+	}
+	if held {
+		entry.at = at
+		heap.Fix(&s.openRouterQuotaExpiry, entry.idx)
+		return
+	}
+	if s.openRouterQuotaExpiryIdx == nil {
+		s.openRouterQuotaExpiryIdx = map[string]*openRouterQuotaExpiryEntry{}
+	}
+	entry = &openRouterQuotaExpiryEntry{slot: slot, at: at}
+	s.openRouterQuotaExpiryIdx[slot] = entry
+	heap.Push(&s.openRouterQuotaExpiry, entry)
 }
 
-// expireOpenRouterQuotaLocked drops 35d-expired sample prefixes from every
-// slot (oldest first, via the heap) and 30m-expired markers. It returns
-// seqs whose rows still need deleting and whether anything changed.
-func (s *planUsageStore) expireOpenRouterQuotaLocked(nowMs int64) ([]int64, bool) {
-	var deleteSeqs []int64
+// expireOpenRouterQuotaLocked drops every due sample prefix and marker,
+// oldest slot first. It returns seqs whose SQLite rows still need deleting.
+func (s *planUsageStore) expireOpenRouterQuotaLocked(nowMs int64) []int64 {
+	var seqs []int64
+	for len(s.openRouterQuotaExpiry) > 0 && s.openRouterQuotaExpiry[0].at < nowMs {
+		entry := heap.Pop(&s.openRouterQuotaExpiry).(*openRouterQuotaExpiryEntry)
+		delete(s.openRouterQuotaExpiryIdx, entry.slot)
+		seqs = append(seqs, s.expireOpenRouterQuotaSlotLocked(entry.slot, nowMs)...)
+		s.refreshOpenRouterQuotaExpiryLocked(entry.slot)
+	}
+	return seqs
+}
+
+func (s *planUsageStore) expireOpenRouterQuotaSlotLocked(slot string, nowMs int64) []int64 {
+	var seqs []int64
 	changed := false
-	cutoff := nowMs - planUsageHistoryAge.Milliseconds()
-	for len(s.openRouterQuotaExpiry) > 0 && s.openRouterQuotaExpiry[0].asOf < cutoff {
-		entry := heap.Pop(&s.openRouterQuotaExpiry).(openRouterQuotaExpiryEntry)
-		series := s.openRouterQuotaSeries[entry.slot]
-		if len(series) == 0 || !openRouterQuotaExpiryMatches(entry, series[0]) {
-			continue // already dropped by the per-slot cap
+	series := s.openRouterQuotaSeries[slot]
+	drop := 0
+	for drop < len(series) && series[drop].Sample.AsOf+planUsageHistoryAge.Milliseconds() < nowMs {
+		drop++
+	}
+	for _, dropped := range series[:drop] {
+		if dropped.hasSeq {
+			seqs = append(seqs, dropped.seq)
 		}
-		if entry.hasSeq {
-			deleteSeqs = append(deleteSeqs, entry.seq)
-		}
-		series[0].Fields = nil
-		series[0] = planUsageHistoryRecord{}
-		series = series[1:]
+	}
+	for i := 0; i < drop; i++ {
+		series[i] = planUsageHistoryRecord{}
+	}
+	if drop > 0 {
 		changed = true
+		series = series[drop:]
 		if len(series) == 0 {
-			delete(s.openRouterQuotaSeries, entry.slot)
-			if _, marked := s.openRouterQuotaMarkers[entry.slot]; !marked {
-				delete(s.openRouterQuotaLatest, entry.slot)
-			}
+			delete(s.openRouterQuotaSeries, slot)
 		} else {
-			s.openRouterQuotaSeries[entry.slot] = series
+			s.openRouterQuotaSeries[slot] = series
 		}
 	}
-	markerCutoff := nowMs - openRouterQuotaMaxAgeMs
-	for len(s.openRouterQuotaMarkerExpiry) > 0 && s.openRouterQuotaMarkerExpiry[0].asOf < markerCutoff {
-		entry := heap.Pop(&s.openRouterQuotaMarkerExpiry).(openRouterQuotaExpiryEntry)
-		current, marked := s.openRouterQuotaMarkers[entry.slot]
-		if marked && current != entry.asOf {
-			continue // superseded by a newer marker still in force
+
+	marker, marked := s.openRouterQuotaMarkers[slot]
+	markerExpired := marked && marker+openRouterQuotaMaxAgeMs < nowMs
+	if markerExpired {
+		delete(s.openRouterQuotaMarkers, slot)
+		changed = true
+		if s.meta != nil {
+			_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slot)
 		}
-		if marked {
-			delete(s.openRouterQuotaMarkers, entry.slot)
-			changed = true
-			if w, ok := s.openRouterQuotaLatest[entry.slot]; ok && w.Kind == "" && w.AsOf == entry.asOf {
-				if series := s.openRouterQuotaSeries[entry.slot]; len(series) > 0 {
-					last := series[len(series)-1].Sample
-					s.openRouterQuotaLatest[entry.slot] = planUsageWindow{
-						Kind: last.Kind, Percent: last.Percent, ResetsAt: last.ResetsAt, AsOf: last.AsOf,
-					}
-				} else {
-					delete(s.openRouterQuotaLatest, entry.slot)
-				}
+		if w, ok := s.openRouterQuotaLatest[slot]; ok && w.Kind == "" && w.AsOf == marker {
+			if len(series) > 0 {
+				s.openRouterQuotaLatest[slot] = openRouterQuotaWindowFromSample(series[len(series)-1].Sample)
+			} else {
+				delete(s.openRouterQuotaLatest, slot)
 			}
 		}
-		if s.meta != nil {
-			// Absent markers were superseded or obsolete at load;
-			// deleting a gone row is a no-op.
-			_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, entry.slot)
+	} else if changed && len(series) == 0 {
+		if w, ok := s.openRouterQuotaLatest[slot]; ok && w.Kind != "" {
+			delete(s.openRouterQuotaLatest, slot)
 		}
 	}
-	return deleteSeqs, changed
+	return seqs
 }
 
-// applyOpenRouterQuotaMarkersLocked folds persisted high-water markers in:
-// a marker newer than the slot's newest sample (or with no sample) becomes
-// the latest window (empty Kind, AsOf only) so older samples never restore
-// a cleared series. Older markers are obsolete and left to expire above.
+func openRouterQuotaWindowFromSample(sample planUsageSample) planUsageWindow {
+	return planUsageWindow{Kind: sample.Kind, Percent: sample.Percent, ResetsAt: sample.ResetsAt, AsOf: sample.AsOf}
+}
+
+// applyOpenRouterQuotaMarkersLocked folds persisted high-water markers in.
+// A marker at or below the newest sample is obsolete (the sample already
+// superseded it) and is cleaned up, never stored.
 func (s *planUsageStore) applyOpenRouterQuotaMarkersLocked(markers map[string]int64) {
 	for slotID, asOf := range markers {
 		if !validOpenRouterQuotaSlotID(slotID) || asOf <= 0 {
 			continue
 		}
-		heap.Push(&s.openRouterQuotaMarkerExpiry, openRouterQuotaExpiryEntry{asOf: asOf, slot: slotID})
 		if series := s.openRouterQuotaSeries[slotID]; len(series) > 0 && asOf <= series[len(series)-1].Sample.AsOf {
+			if s.meta != nil {
+				_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slotID)
+			}
 			continue
 		}
 		if current, ok := s.openRouterQuotaMarkers[slotID]; ok && current >= asOf {
@@ -149,6 +201,7 @@ func (s *planUsageStore) applyOpenRouterQuotaMarkersLocked(markers map[string]in
 		}
 		s.openRouterQuotaMarkers[slotID] = asOf
 		s.setOpenRouterQuotaLatestLocked(slotID, planUsageWindow{AsOf: asOf})
+		s.refreshOpenRouterQuotaExpiryLocked(slotID)
 	}
 }
 
@@ -183,38 +236,59 @@ func (s *planUsageStore) loadOpenRouterQuotaFileMarkersLocked() {
 	}
 }
 
-// noteOpenRouterQuotaMarkerLocked records an ineligible high-water mark
-// durably (best effort; the in-memory latest already advanced).
+// flushOpenRouterQuotaPendingLocked persists queued expiry deletes (SQLite
+// only). A failure keeps them queued for the next accepted completion.
+func (s *planUsageStore) flushOpenRouterQuotaPendingLocked() bool {
+	if s.meta == nil || len(s.openRouterQuotaPendingSeqs) == 0 {
+		return true
+	}
+	if _, err := s.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, nil, nil, s.openRouterQuotaPendingSeqs); err != nil {
+		return false
+	}
+	s.openRouterQuotaPendingSeqs = nil
+	s.openRouterQuotaHist.rev++
+	return true
+}
+
+// noteOpenRouterQuotaMarkerLocked records an active ineligible marker in
+// memory and best-effort persists it. In file mode an unreadable fallback
+// (not loaded / content error) is never overwritten.
 func (s *planUsageStore) noteOpenRouterQuotaMarkerLocked(slotID string, asOf int64) {
 	if s.openRouterQuotaMarkers == nil {
 		s.openRouterQuotaMarkers = map[string]int64{}
 	}
 	s.openRouterQuotaMarkers[slotID] = asOf
-	heap.Push(&s.openRouterQuotaMarkerExpiry, openRouterQuotaExpiryEntry{asOf: asOf, slot: slotID})
+	s.refreshOpenRouterQuotaExpiryLocked(slotID)
 	if s.meta != nil {
-		body, err := json.Marshal(map[string]int64{"asOf": asOf})
-		if err == nil {
+		if body, err := json.Marshal(map[string]int64{"asOf": asOf}); err == nil {
 			_ = s.meta.PutUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slotID, body)
 		}
 		return
 	}
-	s.writeOpenRouterQuotaFileLocked("", nil)
+	if s.openRouterQuotaLoaded && s.openRouterQuotaHist.err == nil {
+		s.writeOpenRouterQuotaFileLocked("", nil, "")
+	}
 }
 
-// forgetOpenRouterQuotaMarkerLocked deletes a superseded marker's
-// persisted entry. The caller drops the in-memory marker before the
-// superseding append (so a file rewrite omits it); meta mode deletes here.
+// forgetOpenRouterQuotaMarkerLocked drops a superseded marker in memory and
+// (SQLite) its persisted row. Callers invoke it only after the superseding
+// sample is durable, so a failed append never loses the marker.
 func (s *planUsageStore) forgetOpenRouterQuotaMarkerLocked(slotID string) {
+	delete(s.openRouterQuotaMarkers, slotID)
+	s.refreshOpenRouterQuotaExpiryLocked(slotID)
 	if s.meta != nil {
 		_ = s.meta.DeleteUsageLatestEntry(context.Background(), openRouterQuotaMarkerSource, slotID)
 	}
 }
 
 // writeOpenRouterQuotaFileLocked rewrites the fallback file from the
-// in-memory series (candidate replaces candidateSlot's, "" keeps all),
-// preserving unknown top-level fields from the last load/write and adding
-// the current markers. Memo Records are not retained (series is canonical).
-func (s *planUsageStore) writeOpenRouterQuotaFileLocked(candidateSlot string, candidate []planUsageHistoryRecord) bool {
+// in-memory series (candidate replaces candidateSlot's, "" keeps all;
+// dropMarker omits one watermark). It refuses when the fallback was never
+// loaded or its content verdict is an error: unreadable bytes stay bytes.
+func (s *planUsageStore) writeOpenRouterQuotaFileLocked(candidateSlot string, candidate []planUsageHistoryRecord, dropMarker string) bool {
+	if s == nil || !s.openRouterQuotaLoaded || s.openRouterQuotaHist.err != nil {
+		return false
+	}
 	slots := make([]string, 0, len(s.openRouterQuotaSeries)+1)
 	seen := map[string]bool{}
 	for slot := range s.openRouterQuotaSeries {
@@ -245,8 +319,14 @@ func (s *planUsageStore) writeOpenRouterQuotaFileLocked(candidateSlot string, ca
 			fields[k] = v
 		}
 	}
-	if len(s.openRouterQuotaMarkers) > 0 {
-		rawMarkers, err := json.Marshal(s.openRouterQuotaMarkers)
+	markers := make(map[string]int64, len(s.openRouterQuotaMarkers))
+	for slot, asOf := range s.openRouterQuotaMarkers {
+		if slot != dropMarker {
+			markers[slot] = asOf
+		}
+	}
+	if len(markers) > 0 {
+		rawMarkers, err := json.Marshal(markers)
 		if err != nil {
 			return false
 		}
