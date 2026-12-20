@@ -76,6 +76,19 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 		}
 	}
+	// releaseNow releases admitted write authority exactly once: deferred
+	// for every early/error return, and invoked immediately after a
+	// successful mutation below so the synchronous Studio notify never
+	// runs under it.
+	releaseWrite := func() {}
+	released := false
+	releaseNow := func() {
+		if released {
+			return
+		}
+		released = true
+		releaseWrite()
+	}
 	files := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }}
 	if rigStudio && s.fileWrites == nil {
 		// A Studio session without a durable write binding writes directly,
@@ -124,7 +137,8 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 		}
-		defer release()
+		releaseWrite = release
+		defer releaseNow()
 		files = boundary(call.Authority)
 		files.ApprovedOutsideTarget = approvedOutside
 		if !rigStudio {
@@ -155,23 +169,51 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
+	// The mutation is complete: release write authority exactly once before
+	// the synchronous Studio notify below, so a long daemon rescan waiting
+	// on pack-store locks (syncMu/installMu/scanMu) cannot retain the
+	// session admission read lock and block admission.Lock callers (e.g.
+	// closeDurableIf). Deferred releaseNow above remains the safety net for
+	// every early/error return and is a no-op after this call.
+	releaseNow()
 	// Refresh the Studio pack snapshot synchronously so same-turn (including
 	// same ws/do script) inspect and preview calls observe the write right
-	// away. Non-Rig-Studio writes skip this entirely. The deferred release()
-	// still runs after the notify at return: NotifyCompanionStudioFiles is an
-	// in-process daemon rescan that never takes file-write authority, so
-	// holding it across the notify cannot deadlock. A nil studio or an
+	// away. Non-Rig-Studio writes skip this entirely. A nil studio or an
 	// off-Studio-connection caller makes studioReplyID fail, which (mirroring
-	// studio_file.go) skips the notify silently; a sync error only appends a
-	// note and never fails the already-completed write.
+	// studio_file.go) skips the notify silently; a sync error folds into the
+	// completed write's result as an advisory note (studioRefreshNote) and
+	// never fails it.
 	if rigStudio && s.studio != nil {
 		if replyID, replyErr := s.studioReplyID(); replyErr == nil {
 			if syncErr := s.studio.NotifyCompanionStudioFiles(replyID); syncErr != nil {
-				text += fmt.Sprintf("\nstudio refresh note: %v", syncErr)
+				text = studioRefreshNote(text, syncErr)
 			}
 		}
 	}
 	return toolTextResponse(id, text, nil)
+}
+
+// studioRefreshNote folds a Studio rescan failure into a completed write
+// result without failing it or corrupting its shape: JSON object results
+// (format=json write/edit) gain an additive "warning" field so ws/do and
+// direct JSON callers still decode valid JSON; text results keep the
+// plain-text suffix (mirroring studio_file.go).
+func studioRefreshNote(text string, syncErr error) string {
+	note := fmt.Sprintf("studio refresh note: %v", syncErr)
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(text), &obj) != nil || obj == nil {
+		return text + "\n" + note
+	}
+	rawNote, err := json.Marshal(note)
+	if err != nil {
+		return text + "\n" + note
+	}
+	obj["warning"] = rawNote
+	rawObj, err := json.Marshal(obj)
+	if err != nil {
+		return text + "\n" + note
+	}
+	return string(rawObj)
 }
 
 func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall, opts dispatchOptions, classify func(wsfs.Authority) (string, wsfs.WriteTargetClass, error)) (func(), string, error) {
