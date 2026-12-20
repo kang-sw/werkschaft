@@ -288,8 +288,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		diag = os.Stderr
 	}
 	s := &Server{root: filepath.Clean(opts.Root), version: opts.Version, sourceCommit: commit, ownerPID: opts.OwnerPID, diag: diag, dispatchBlock: wsdoc.DispatchBlockForEnv}
-	// Shared prepared snapshot (whiteboard_prompt_digest.go); empty fails open.
-	s.boardSidecarPromptBase = processBoardSidecarPromptBase()
 	s.approvalStrategy = opts.ApprovalStrategy
 	s.auditSink = opts.AuditSink
 	s.live.host = opts.Live
@@ -342,6 +340,11 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.observeHarness("hello", opts.Harness)
 	}
 	s.agents = opts.Agents
+	if s.agents != nil {
+		// Only agent hosts can dispatch a sidecar. Keep package loading
+		// and its diagnostics out of standalone stdio startup.
+		s.boardSidecarPromptBase = processBoardSidecarPromptBase()
+	}
 	s.webResearch = opts.WebResearch
 	s.companion = opts.Companion
 	if s.companion == nil && opts.Live != nil {
