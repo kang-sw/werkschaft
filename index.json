@@ -454,19 +454,6 @@
     "261221-chore-remove-rail-header-live-session-chip": {
       "registered_at": "2026-12-20T15:34:28Z"
     },
-    "261221-feat-056-cutover-modal-and-holder-stop": {
-      "registered_at": "2026-12-20T15:13:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T15:42:09Z",
-        "impl": {
-          "branch": "impl/develop/cane-karma-pull"
-        }
-      }
-    },
     "261221-feat-companion-sm-ephemeral-memory": {
       "registered_at": "2026-12-20T15:42:21Z"
     },
