@@ -3,6 +3,7 @@ title: "Clip V2 폰 숨김 눈 튐(#102) 및 핸드오프 아웃고잉 의존성
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 30cdcd74eea9e3f1
+completed: 2026-12-20
 ---
 
 # Fix Clip V2 Phone-Hide Eye Convergence Jump (#102) and Outgoing Attachment Handoff Staging (#103)
@@ -95,3 +96,12 @@ Source paths at HEAD: abbreviated Clip V2 TypeScript filenames below resolve und
    - Run `go -C agents-plugin-tool test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`.
    - Complete the live-source visual peek/look gate for both Live companion playback and Studio preview/scrubbing (`ai-docs/manuals/frontend-authoring.md#L221-L222`; `ai-docs/manuals/live-ui-workflow.md`), without editing local user packs.
    - `git diff --check`.
+
+### Result (3b78e33b96) - 2026-12-20
+
+- **#102** Live and Rig Studio now ease phone convergence independently of visible ownership. The mixer sums visible source contributions with mask and blend weights, and the rig clamps the combined phone aliases. Interrupted fades preserve the partial weight during playback, scrubbing and release. The existing numeric `convergeEyes` implementation needed no change.
+- **#103** The planner stages outgoing attachments and the IK predecessors sampled during an active transition. Compile validation, runtime ordering, palm omission and grip capture share that rule. Eligible handoffs pin the boundary grip once per entry and refresh on a new loop or capture revision. Permanent cycles still fail.
+- **Compatibility** T0. All new state is in memory. No changes to clip files, manifests or user packs.
+- **Verification** Built 95 bundles with `node frontend/build.mjs --install` (one unrelated size warning for `remote-chat.mjs`). `npm run --prefix frontend verify` passed with 7,182 passes, six unrelated skips and no failures. The asset generator and `--check`, Go Companion tests, Go wait and Windows static guards, and `git diff --check` passed.
+- **Visual check** In isolated Chromium using this branch's live source and a synthetic VRM, the phone screen moved 0.00102 scene units from 0.799 to 0.800 s, down from 0.28379 before the staging fix. Studio gaze weights were 1, 0.5, 0.000003 and 0 at 1.08, 1.19, 1.298 and 1.300 s. Live playback also eased to zero. Inspected both views and recorded no page errors.
+- **Full review** Four independent reviewers covered `fc394358cd..5010f288ac`. The repair range `5010f288ac..3b78e33b96` corrected interrupted fades and stale loop grips, unified the solver boundary check and tested the exact capture arguments. Four fresh reviewers recorded clean receipts on the repair.
