@@ -377,7 +377,7 @@ func TestConfigListTierRoutingKnob(t *testing.T) {
 	if knob := list(4); !strings.Contains(knob.Error, "pointer cycle") {
 		t.Fatalf("cycle error = %q", knob.Error)
 	}
-	setRouting(t, f.s, `{"nodes":{"Bad Name":{}}}`)
+	seedDashboardStoredRouting(t, f.s.configOptions(), `{"nodes":{"Bad Name":{}}}`)
 	if knob := list(5); !strings.Contains(knob.Error, "lowercase slug") {
 		t.Fatalf("parse error = %q", knob.Error)
 	}
