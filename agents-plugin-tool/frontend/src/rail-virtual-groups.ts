@@ -747,8 +747,9 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
       drag.lastTarget = targetRow;
     }
   };
-  const finish = (ev: PointerEvent, cancelled: boolean): void => {
-    if (!drag || ev.pointerId !== drag.pointerId) return;
+  const finish = (ev: PointerEvent | null, cancelled: boolean): void => {
+    if (!drag) return;
+    if (ev && ev.pointerId !== drag.pointerId) return;
     const state = drag;
     state.cleanup();
     drag = null;
@@ -760,7 +761,7 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
       return;
     }
     suppressNextClick();
-    if (cancelled) {
+    if (cancelled || !ev) {
       releaseRail();
       return;
     }
@@ -803,9 +804,16 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
   const onMove = (ev: PointerEvent): void => move(ev);
   const onUp = (ev: PointerEvent): void => finish(ev, false);
   const onCancel = (ev: PointerEvent): void => finish(ev, true);
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== "Escape" || !drag) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    finish(null, true);
+  };
   window.addEventListener("pointermove", onMove, true);
   window.addEventListener("pointerup", onUp, true);
   window.addEventListener("pointercancel", onCancel, true);
+  window.addEventListener("keydown", onKey, true);
   drag = {
     kind: "row",
     id: rid,
@@ -823,6 +831,7 @@ function startRowDrag(p: HTMLElement, target: HTMLElement, e: PointerEvent): voi
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKey, true);
     },
   };
 }
@@ -859,8 +868,9 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
     if (target && target !== group) target.classList.add("drop-target");
     drag.lastTarget = target;
   };
-  const finish = (ev: PointerEvent, cancelled: boolean): void => {
-    if (!drag || ev.pointerId !== drag.pointerId) return;
+  const finish = (ev: PointerEvent | null, cancelled: boolean): void => {
+    if (!drag) return;
+    if (ev && ev.pointerId !== drag.pointerId) return;
     const state = drag;
     state.cleanup();
     drag = null;
@@ -872,7 +882,7 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
       return;
     }
     suppressNextClick();
-    if (cancelled) {
+    if (cancelled || !ev) {
       releaseRail();
       return;
     }
@@ -895,9 +905,16 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
   const onMove = (ev: PointerEvent): void => move(ev);
   const onUp = (ev: PointerEvent): void => finish(ev, false);
   const onCancel = (ev: PointerEvent): void => finish(ev, true);
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== "Escape" || !drag) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    finish(null, true);
+  };
   window.addEventListener("pointermove", onMove, true);
   window.addEventListener("pointerup", onUp, true);
   window.addEventListener("pointercancel", onCancel, true);
+  window.addEventListener("keydown", onKey, true);
   drag = {
     kind: "group",
     id,
@@ -914,6 +931,7 @@ function startGroupDrag(p: HTMLElement, head: HTMLElement, e: PointerEvent): voi
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKey, true);
     },
   };
 }
@@ -941,7 +959,7 @@ function onPointerDown(e: PointerEvent): void {
     return;
   }
   if (e.pointerType === "touch" || e.button !== 0 || e.isPrimary === false) return;
-  if (target.closest("button, input, textarea, select, [contenteditable]")) return;
+  if (target.closest("button, input, textarea, select, [contenteditable], .vkids, .vkid")) return;
   const vrow = target.closest<HTMLElement>(".vrow[data-vrid]");
   if (!vrow || !p.contains(vrow)) return;
   startRowDrag(p, target, e);

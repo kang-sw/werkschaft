@@ -453,6 +453,41 @@ async function measureRail(page) {
       await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
       await waitNoDropHighlights(ip, 'virtual body reorder clears highlight');
 
+      // A sub-5px press on a virtual grip leaves the order unchanged.
+      const gripPoint = await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .drgrip'));
+      await ip.mouse.move(gripPoint.x, gripPoint.y);
+      await ip.mouse.down();
+      await ip.mouse.move(gripPoint.x + 2, gripPoint.y + 1, { steps: 2 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'sub-slop grip press creates no ghost');
+      await ip.mouse.up();
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+
+      // Dragging a child link inside a virtual row never starts a parent drag.
+      await ip.evaluate(() => {
+        const row = document.querySelector('.vrow[data-vrid="livesession"]');
+        const kids = document.createElement('div');
+        kids.className = 'vkids';
+        const kid = document.createElement('div');
+        kid.className = 'vkid';
+        kid.setAttribute('data-vkid', 'child');
+        const link = document.createElement('a');
+        link.className = 'vkid-lbl';
+        link.href = '#child';
+        link.textContent = 'child-session';
+        link.addEventListener('click', (ev) => ev.preventDefault());
+        kid.appendChild(link);
+        kids.appendChild(kid);
+        row.appendChild(kids);
+      });
+      const kidPoint = await pointOf(ip.locator('.vrow[data-vrid="livesession"] .vkid-lbl'));
+      await ip.mouse.move(kidPoint.x, kidPoint.y);
+      await ip.mouse.down();
+      await ip.mouse.move(kidPoint.x + 12, kidPoint.y + 12, { steps: 3 });
+      assert.equal(await ip.locator('.vghost').count(), 0, 'child row drag must not start parent drag');
+      await ip.mouse.up();
+      await ip.evaluate(() => document.querySelector('.vrow[data-vrid="livesession"] .vkids')?.remove());
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+
       // A cancelled virtual drag leaves no highlight and posts nothing.
       await dragMouse(ip, await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .vrow-label')), await pointOf(betaGroup.locator('.vg-body')), {
         beforeUp: async () => {
@@ -462,6 +497,23 @@ async function measureRail(page) {
         cancel: async () => {
           await ip.evaluate(() => document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', bubbles: true })));
           await waitNoDropHighlights(ip, 'pointercancel clears virtual highlight');
+        },
+      });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitGroupOrder(ip, 'Beta', []);
+
+      // Escape cancels a virtual drag cleanly without posting.
+      await dragMouse(ip, await pointOf(alphaGroup.locator('.vrow[data-vrid="livesession"] .vrow-label')), await pointOf(betaGroup.locator('.vg-body')), {
+        beforeUp: async () => {
+          await ip.locator('.vghost').waitFor({ state: 'attached' });
+          await waitGroupTarget(ip, 'Beta', 'virtual drag highlights Beta before Escape');
+        },
+        cancel: async () => {
+          await ip.keyboard.press('Escape');
+          await waitUntil('Escape clears virtual ghost and highlight', async () => ({
+            ok: (await ip.locator('.vghost').count()) === 0 && (await ip.locator('.drop-target, .drop-before, .drop-after').count()) === 0,
+            detail: 'virtual drag not cleared after Escape',
+          }));
         },
       });
       await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
