@@ -288,6 +288,13 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		diag = os.Stderr
 	}
 	s := &Server{root: filepath.Clean(opts.Root), version: opts.Version, sourceCommit: commit, ownerPID: opts.OwnerPID, diag: diag, dispatchBlock: wsdoc.DispatchBlockForEnv}
+	// Capture the single process-initialization prompt-digest snapshot
+	// (whiteboard_prompt_digest.go) before this server can dispatch.
+	// It is selected from the daemon process, never from opts.Env, is
+	// shared by every server this process constructs, and fails open
+	// (empty base) with a once-per-process bounded diagnostic when the
+	// resources are unavailable.
+	s.boardSidecarPromptBase = processBoardSidecarPromptSnapshot().Base()
 	s.approvalStrategy = opts.ApprovalStrategy
 	s.auditSink = opts.AuditSink
 	s.live.host = opts.Live
