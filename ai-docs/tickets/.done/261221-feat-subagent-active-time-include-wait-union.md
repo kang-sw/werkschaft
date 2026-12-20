@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6cf60910313d5548
 sage-review-completeness-reviewed: 6cf60910313d5548
+completed: 2026-12-21
 ---
 
 # Include Subagent and Background Task Wait Time in Subagent Cumulative Active Time
@@ -164,3 +165,18 @@ Settled direction (Owner whiteboard `agent-tree-hover-awake-duration`, `p149` pi
      - Overview elapsed-helper tests: settled `ActiveMs` plus live union interval, own-turn-to-wait continuity, held-done ticking, frozen terminal rows, and native/legacy fallback without a new duration cell.
      - `dashboard-companion-relay.js` test confirming `subagent.done` turn attribution uses turn-only timestamp and does not regress when `activeSince > 0` while `turnStartedMs == 0`.
      - `npm run --prefix agents-plugin-tool/frontend verify` and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
+
+### Result (ab93f58c98) - 2026-12-21
+
+Hosted subagents now accumulate one persisted segment across their own turn, active child waits, live exec jobs they own and harness background work. Only the end of the last source or a terminal close adds to `ActiveMs`. Grace and pre-bind exec placeholders cannot start a segment. The runner preserves unresolved segments through restart, holder replay and a new turn taking over an active wait.
+
+HUD, agent cards and Overview reuse their existing clocks. A live held row can tick with a cleared turn timestamp. The companion relay uses the explicit own-turn timestamp for report attribution. Lead and native accounting stay unchanged, and Overview retains the legacy turn/start fallback when union timing is unavailable.
+
+**Compatibility** remains T0. The optional `activity_started_at` is preserved by the prior Record writer when it updates known fields. Exact totals across downgrade require a drained union. An older writer crossing an open segment guarantees field retention and non-panic only.
+
+**Verification**
+
+- Focused Go race runs passed 294 runner and live snapshot tests and 82 dashboard tests. Two-CPU race stress passed 180 executions over five runs. Go vet passed for all three packages.
+- The Go and JavaScript wait guards, Windows static guards, frontend source contract, English-key use and package asset parity checks passed. No warnings were reported.
+- Rebuilt 95 ignored bundles and ran `npm run --prefix agents-plugin-tool/frontend verify` with Playwright. All 7,242 enabled tests passed. The Node runner disables three Chromium cases, which passed in a separate direct run.
+- Full review covered `e6153cb7e0..ab93f58c98`. Round 1 identified premature parent settlement during child replay and double counting during successful prompt delivery. Both regression tests failed against the pre-repair sources using a Go overlay and passed on the repair. The restart test now verifies the open segment before exec binding and the parking guard. Round 2 cleared correctness, fit, tests and performance with no remaining findings.
