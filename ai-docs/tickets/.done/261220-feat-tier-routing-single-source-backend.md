@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6f16aded16416f6b
 sage-review-completeness-reviewed: 6f16aded16416f6b
+completed: 2026-12-20
 ---
 
 # Tier Routing Single-Source Roles Backend, Atomic Harness Tier Save API, and i18n
@@ -187,3 +188,14 @@ This ticket lands the pure backend, config/API, compatibility, and i18n foundati
      - Atomic 4-slot harness save API: all-or-nothing rollback when one slot is invalid, mixed set+reset across 4 slots in one file write, `werk` provider preservation, strict decode rejection of unknown fields, and coexistence with `/api/config/set` & `/api/config/reset`.
      - T0 compatibility: `config.json` with `nodes.decision["*"]` parses cleanly under existing `tier_routing` rules and preserves unrelated config members; deprecated `agent.tiny` / `agent.tier_routing_dynamic_classifier` remain registered and directly usable by legacy config callers, hidden from active discovery/tuning, and retained in dashboard catalog rows with `surface: "deprecated"` while absent from active controls/search.
    - From `agents-plugin-tool/`, run targeted & package Go suites (`./internal/wsconfig/...`, `./internal/wsconfigservice/...`, `./internal/wsagent/...`, `./internal/mcp/...`, `./internal/wsdashboard/...`, `./internal/wsi18n/...`, `./internal/wsrsrc/...`) and existing Node settings-catalog tests (`frontend-settings*.test.js`), confirming zero modifications to `assets/dashboard-settings-tiers*.js/.css`.
+
+### Result (e264644c3e) - 2026-12-20
+
+The three lightweight callers now resolve the shared `decision` role. The six packaged roles use only the wildcard override and expose nominal and resolved routing evidence. Saves reject new per-size overrides and retain unchanged legacy selectors. Existing bundles and user nodes keep their precedence. The two deprecated settings still support direct reads and writes, while discovery and runtime selection omit them.
+
+`POST /api/config/harness-tiers` validates all four slots against one locked snapshot and publishes one file replacement. Each response pairs the selected leaf with its effective value. Werk provider omission preserves the slot's provider. The legacy single-leaf API remains available.
+
+- **T0 compatibility** — `internal/wsconfig/tier_routing.go` reads the existing nodes map, and `tier_routing_single_slot.go` derives runtime behavior without adding fields to disk. `config.go` keeps the original `AgentTier` shape. The guarded reference tests cover both directions of compatibility, including collisions and unchanged Project pointers.
+- **Settings** — Added 20 strings to each of 11 locales. A finite inventory covers their dynamic delivery until the separate UI references land. Verified exact English and Korean copy, placeholder parity, and the Settings and lazy routing scripts. Updated three stale settings tests to follow current bundle order and messenger labels. The protected routing frontend and test fixtures have no changes.
+- **Verification** — All seven requested Go package suites covered. The combined wsagent runs encountered a residual-mail failure, then a whiteboard acknowledgement failure and a timeout in an ephemeral gate test. All three tests passed five times in isolation. Every remaining wsagent test passed in a separate run with parallelism set to four. Targeted race tests passed in six packages, and vet passed in all seven. Unified wait and Windows guards, generated package asset check, frontend build and verify (six optional skips), 172 Node settings tests, and the pre-router Chromium test passed. The two initial wsagent package attempts each emitted 33 compaction fixture warnings. No new build warnings.
+- **Review** — Full independent correctness, fit, test, and performance reviews cleared `bd8d95789b..e264644c3e`. Fit noted one optional cleanup to share the canonical tier-size inventory. No Critical or Important findings remained.
