@@ -3666,6 +3666,29 @@ test('v2 wires: pure *->* is one calm neutral curve, vivid exceptions draw above
   endsAt(wire('converge>h:codex>*'), 332, 318, 400, 222);
 });
 
+test('v2 wire hit titles localize pin hints and prefix only size exceptions', async () => {
+  for (const [locale, table] of [['en', enTable], ['ko', koTable]]) {
+    const f = await mountEditor({table, storedGlobal: {nodes: {
+      review: {'*': 'codex.*', xlarge: 'claude.large'},
+      converge: {'*': 'codex.small'},
+      pure: {'*': 'codex.*'}
+    }}});
+    const hitTitle = lane => {
+      const hit = f.card.querySelector('.whit[data-lane="' + lane + '"]');
+      assert.ok(hit, locale + ' ' + lane + ' hit path');
+      const titles = Array.from(hit.children).filter(c => c.tagName.toLowerCase() === 'title');
+      assert.equal(titles.length, 1, locale + ' ' + lane + ' has one native SVG title');
+      return titles[0].textContent;
+    };
+    const hint = table['js.settings.tier_routing.legend.pin_hint'];
+    assert.equal(hitTitle('review>h:claude>xlarge'),
+      table['js.settings.tier_routing.legend.exception'] + ' XL — ' + hint, locale + ' size exception title');
+    assert.equal(hitTitle('review>h:codex>*'), hint, locale + ' ordinary fallback wire title');
+    assert.equal(hitTitle('converge>h:codex>*'), hint, locale + ' fixed *->slot wire is not prefixed as an exception');
+    assert.equal(hitTitle('pure>h:codex>*'), hint, locale + ' pure fallback wire title');
+  }
+});
+
 test('v2 horizontal 4-split + outer-margin drag matrix: all four quadrants, pin bloom, and exact-anchor live preview', async () => {
   const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-graph.css'), 'utf8');
   assert.match(css, /\.tr-card \.pin\[data-pin-tier="small"\] \{ top: 25%/);

@@ -1021,6 +1021,15 @@
         hit.dataset.source = lane.sourceId;
         hit.dataset.target = lane.targetId;
         hit.dataset.kind = lane.kind;
+        const title = svgEl("title");
+        const pinHint = tr("js.settings.tier_routing.legend.pin_hint");
+        if (lane.kind === "exception") {
+          const tier = lane.tier || lane.sourceTier;
+          title.textContent = tr("js.settings.tier_routing.legend.exception") + (tier ? " " + M.sh(tier) : "") + " — " + pinHint;
+        } else {
+          title.textContent = pinHint;
+        }
+        hit.append(title);
         gHit.append(hit);
         if (lane.kind === "exception" || lane.kind === "fixed") {
           const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
