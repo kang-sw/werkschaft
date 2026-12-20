@@ -462,7 +462,14 @@
       "registered_at": "2026-12-20T15:34:28Z"
     },
     "261221-feat-056-cutover-modal-and-holder-stop": {
-      "registered_at": "2026-12-20T15:13:29Z"
+      "registered_at": "2026-12-20T15:13:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T15:40:27Z"
+      }
     },
     "261221-feat-subagent-active-time-include-wait-union": {
       "registered_at": "2026-12-20T15:17:05Z"
