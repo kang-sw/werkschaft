@@ -390,13 +390,13 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 	}
 	// Sample waits before the lock: this direct settlement reconciles the
 	// union segment like every other nonterminal stageTurnSettlement.
-	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	waitsInactive := c.waitsInactive()
 	now := c.r.now()
 	c.mu.Lock()
 	c.turn = false
 	c.rec.DurableTurn = nil
 	stageTurnSettlement(&c.rec, res, now, false)
-	settleActivityIfWaitsInactive(&c.rec, now.UnixMilli(), waitsActive, waitsKnown)
+	settleActivityIfWaitsInactive(&c.rec, now.UnixMilli(), waitsInactive)
 	c.publishTurn(res, false)
 	c.syncStateLocked()
 	c.mu.Unlock()

@@ -30,7 +30,7 @@ func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
 func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 	now := c.r.now()
 	// Sample wait sources outside the commit's wmu+mu hold (see spawn.go).
-	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	waitsInactive := c.waitsInactive()
 	hadSteers := false
 	return c.commitDurableRecord(func(rec *Record) {
 		if also != nil {
@@ -39,7 +39,7 @@ func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 		hadSteers = len(rec.DurableSteers) > 0
 		c.stageDurableSettlement(rec, c.compactCutResume && also == nil && res.Status == TurnDone)
 		stageTurnSettlement(rec, res, now, false)
-		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsActive, waitsKnown)
+		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsInactive)
 		rec.checkpointUnanswered()
 	}, func() {
 		if hadSteers {
@@ -56,7 +56,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	now := c.r.now()
 	// Sample wait sources before wmu: the staged copy below settles the
 	// union segment in its single write only when no wait remains.
-	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	waitsInactive := c.waitsInactive()
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.deferRecordPersist {
@@ -99,7 +99,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		}
 	}
 	stageTurnSettlement(&next, answer, now, answerInterim)
-	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsActive, waitsKnown)
+	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsInactive)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume && res.Status == TurnDone)

@@ -248,12 +248,12 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	// Worker rejoin retirement is nonterminal (the held worker may run
 	// again): sample waits first; the refreshHolding below reconciles any
 	// source that changes after this write.
-	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	waitsInactive := c.waitsInactive()
 	waitsNow := c.r.opts.Now().UnixMilli()
 	c.update(func(rec *Record) {
 		clearActiveTurn(rec)
 		rec.TurnOpen = false
-		settleActivityIfWaitsInactive(rec, waitsNow, waitsActive, waitsKnown)
+		settleActivityIfWaitsInactive(rec, waitsNow, waitsInactive)
 		rec.HandedOffAt = ""
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		rec.Capability = ""

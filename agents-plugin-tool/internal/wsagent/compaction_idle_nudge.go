@@ -379,13 +379,13 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 	if c.idleNudge.nudgeTurn && !c.turn && c.r.durableProcess(c.rec.Backend) && c.rec.DurableTurn != nil {
 		// Advisory retirement is nonterminal: sample waits first and settle
 		// the union segment in this write only when none remain.
-		waitsActive, waitsKnown := c.sampleActivityUnion(true)
+		waitsInactive := c.waitsInactive()
 		nowMs := c.r.opts.Now().UnixMilli()
 		if err := c.commitDurableRecord(func(rec *Record) {
 			requeueDurableSteers(rec)
 			clearActiveTurn(rec)
 			rec.TurnOpen, rec.DurableTurn = false, nil
-			settleActivityIfWaitsInactive(rec, nowMs, waitsActive, waitsKnown)
+			settleActivityIfWaitsInactive(rec, nowMs, waitsInactive)
 		}, func() { c.parkedReports = 0 }); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: retire idle compaction advisory: %v\n", c.rec.ReplyID, err)
 		}

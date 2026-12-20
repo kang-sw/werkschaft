@@ -620,12 +620,9 @@ func (c *conv) refreshHolding() bool {
 			c.syncStateLocked()
 		}
 		c.mu.Unlock()
-		// Always reconcile, even when the holding flags changed: a closed
-		// child's segment must settle and an open turn's legacy segment
-		// must open in this same refresh. No child scan is needed here:
-		// a lead has no segment, a closed child force-settles, and an
-		// open turn is itself the active source.
-		unionChanged := c.reconcileActivityUnionSampled(activitySample{active: turnOpen, known: true})
+		// Always reconcile: a closed child's segment must settle and an
+		// open turn is itself the active source. No child scan needed here.
+		unionChanged := c.reconcileActivityUnion(turnOpen, true)
 		return changed || unionChanged
 	}
 	replyID := c.rec.ReplyID
@@ -698,7 +695,7 @@ func (c *conv) refreshHolding() bool {
 	if !unionActive {
 		known = c.activityInventoryKnown(holderID, replaying)
 	}
-	unionChanged := c.reconcileActivityUnionSampled(activitySample{active: unionActive, known: known})
+	unionChanged := c.reconcileActivityUnion(unionActive, known)
 	// A descendant's wake may already have reached the parent. Recheck
 	// after publishing a change that doesn't trigger a holding event.
 	if pendingChanged && !changed && c.r != nil {
@@ -723,6 +720,25 @@ func (c *conv) residentWorkLocked() bool {
 		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
 }
 
+// genuineResidentWorkLocked is residentWorkLocked re-derived from current
+// sources for an ancestor's union segment. The cached holding/pending
+// flags are excluded: they may reflect only the pre-bind exec sentinel (or
+// a bg grace timer), including stale state after BindExecJobs but before
+// this child's next refresh. A stored open segment counts, so a real wait
+// survives reload/holder replay before in-memory sources are restored.
+func (c *conv) genuineResidentWorkLocked() bool {
+	if c.rec.TurnOpen || c.rec.ActivityStartedAt != 0 || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending ||
+		len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing {
+		return true
+	}
+	if c.wakeRefused {
+		return false
+	}
+	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
+	return c.heldExec > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load() ||
+		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
+}
+
 // activeForParent never waits for the child's loop. A watch signal can
 // precede its next refresh, or already have been taken from mailC. Only
 // peek while the mailbox still owns the delivery.
@@ -731,13 +747,12 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 	return broad
 }
 
-// activeForParentBoth reports one child's activity for its parent in a
-// single scan: broad is the historical predicate (resident work or any
-// ownsLiveExec, including the pre-bind sentinel) that holding and the
-// router board use; real excludes an exec-only sentinel, which is not
-// work and must never open an ancestor's union segment. Resident work
-// and a proven mail peek count for both. The mail peek still runs at
-// most once per generation (the empty-proven path records mailChecked).
+// activeForParentBoth reports one child's activity in a single scan:
+// broad is the historical predicate (resident work or any ownsLiveExec,
+// including the pre-bind sentinel) for holding and the router board;
+// real additionally requires genuineResidentWorkLocked, a genuinely
+// observed exec job, or a proven/unproven mail signal. Sentinel-derived
+// or grace-only cached holding counts for broad only, never real.
 func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 	var peeked uint64
 	var empty bool
@@ -747,11 +762,11 @@ func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 			c.mu.Unlock()
 			return false, false
 		}
-		if c.residentWorkLocked() {
+		if c.genuineResidentWorkLocked() {
 			c.mu.Unlock()
 			return true, true
 		}
-		broad = c.ownsLiveExec()
+		broad = c.residentWorkLocked() || c.ownsLiveExec()
 		if c.realOwnedExec() {
 			c.mu.Unlock()
 			return true, true
@@ -857,13 +872,13 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 	// Sample the wait sources before this write clears the own turn: when
 	// none remain (and the exec inventory is known) the open union segment
 	// settles in this same write; a still-running wait keeps its segment.
-	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	waitsInactive := c.waitsInactive()
 	err := c.update(func(rec *Record) {
 		if also != nil {
 			also(rec)
 		}
 		stageTurnSettlement(rec, res, now, interim)
-		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsActive, waitsKnown)
+		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsInactive)
 		c.publishTurn(res, interim)
 	})
 	if liveSettlement {
