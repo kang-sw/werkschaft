@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -489,6 +490,203 @@ func TestStudioCaptureTraceOptions(t *testing.T) {
 		if _, err := parseStudioCaptureOptions(args); err == nil || !strings.HasPrefix(err.Error(), "studio.capture: ") {
 			t.Errorf("accepted %s: %v", raw, err)
 		}
+	}
+}
+
+func TestStudioCaptureLayeredOptions(t *testing.T) {
+	decode := func(raw string) map[string]any {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+	// Accepted shapes: omitted/false layered fields keep the solo behavior
+	// byte-for-byte at the options layer, while layered:true carries the
+	// exact snake_case input (nested payloads preserved verbatim).
+	for _, raw := range []string{
+		`{}`,
+		`{"layered":false,"times_sec":[2,1]}`, // solo sequences may decrease; only layered is forward-only
+		`{"layered_preset":"","times_sec":[0,1]}`,
+		`{"layered":true,"times_sec":[0,1,1,30]}`,
+		`{"layered":true,"times_sec":[0,2],"layered_preset":"smoke","layered_duration_sec":2}`,
+		`{"layered":true,"times_sec":[0,2],"layered_preset":" smoke ","layered_duration_sec":5}`,
+		`{"layered":true,"times_sec":[0,1],"layered_duration_sec":30}`,
+		`{"layered":true,"view":"quad","times_sec":[0,1,2,3]}`,
+		`{"layered":true,"view":"front_side","times_sec":[0,1,2,3,4,5]}`,
+		`{"layered":true,"view":"current","times_sec":[0,1,2,3,4,5,6,7,8,9,10,11]}`,
+		`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"start"},{"at_sec":1,"kind":"detonate","payload":{"radius":2,"nested":{"ids":[1,2]}}}] }`,
+		`{"layered":true,"times_sec":[0,1],"layered_duration_sec":5,"layered_events":[{"at_sec":5,"kind":"late"}]}`,
+	} {
+		if _, err := parseStudioCaptureOptions(decode(raw)); err != nil {
+			t.Errorf("rejected %s: %v", raw, err)
+		}
+	}
+	opts, err := parseStudioCaptureOptions(decode(`{"layered":true,"times_sec":[0,1,1,2],"layered_events":[{"at_sec":0,"kind":"start"},{"at_sec":2,"kind":"detonate","payload":{"radius":2,"nested":{"ids":[1,2]}}}]}`))
+	if err != nil || !opts.Layered || opts.LayeredPreset != "" || opts.LayeredDurationSec != nil || len(opts.LayeredEvents) != 2 {
+		t.Fatalf("layered options %+v err=%v", opts, err)
+	}
+	if opts.LayeredEvents[0].AtSec != 0 || opts.LayeredEvents[0].Kind != "start" || opts.LayeredEvents[0].Payload != nil ||
+		opts.LayeredEvents[1].AtSec != 2 || opts.LayeredEvents[1].Kind != "detonate" ||
+		opts.LayeredEvents[1].Payload["radius"] != float64(2) ||
+		!reflect.DeepEqual(opts.LayeredEvents[1].Payload["nested"], map[string]any{"ids": []any{float64(1), float64(2)}}) {
+		t.Fatalf("layered events %+v", opts.LayeredEvents)
+	}
+	// Preset is trimmed by the parser; an explicit duration at/above
+	// max(times_sec) widens the horizon events may land on.
+	opts, err = parseStudioCaptureOptions(decode(`{"layered":true,"times_sec":[0,2],"layered_preset":" smoke ","layered_duration_sec":5}`))
+	if err != nil || opts.LayeredPreset != "smoke" || opts.LayeredDurationSec == nil || *opts.LayeredDurationSec != 5 {
+		t.Fatalf("preset options %+v err=%v", opts, err)
+	}
+	// Empty layered_events is a supplied (non-nil) list: accepted alone with
+	// layered:true, and rejected without it (see below).
+	opts, err = parseStudioCaptureOptions(decode(`{"layered":true,"times_sec":[0,1],"layered_events":[]}`))
+	if err != nil || opts.LayeredEvents == nil || len(opts.LayeredEvents) != 0 {
+		t.Fatalf("empty events %+v err=%v", opts, err)
+	}
+	// Direct-map edges JSON cannot express: non-finite numbers, rune-based
+	// kind bounds (64 multi-byte runes pass, 65 fail), serialized size cap.
+	kind64 := strings.Repeat("\u00e9", 64)
+	valid64 := make([]any, 64)
+	for i := range valid64 {
+		valid64[i] = map[string]any{"at_sec": float64(0), "kind": "k"}
+	}
+	for name, args := range map[string]map[string]any{
+		"kind_64_runes": {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": []any{map[string]any{"at_sec": 0.0, "kind": kind64}}},
+		"events_64":     {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": valid64},
+	} {
+		if _, err := parseStudioCaptureOptions(args); err != nil {
+			t.Errorf("%s rejected: %v", name, err)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"duration_nan":    {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_duration_sec": math.NaN()},
+		"duration_inf":    {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_duration_sec": math.Inf(1)},
+		"time_nan":        {"layered": true, "times_sec": []any{0.0, math.NaN()}},
+		"at_sec_inf":      {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": []any{map[string]any{"at_sec": math.Inf(-1), "kind": "k"}}},
+		"kind_65_runes":   {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": []any{map[string]any{"at_sec": 0.0, "kind": strings.Repeat("\u00e9", 65)}}},
+		"events_65":       {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": append(valid64, map[string]any{"at_sec": 0.0, "kind": "k"})},
+		"serialized_size": {"layered": true, "times_sec": []any{0.0, 1.0}, "layered_events": []any{map[string]any{"at_sec": 0.0, "kind": "k", "payload": map[string]any{"blob": strings.Repeat("x", 66000)}}}},
+	} {
+		if _, err := parseStudioCaptureOptions(args); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// Rejected raw shapes: every error keeps the studio.capture prefix and
+	// names the offending snake_case field.
+	for _, tc := range []struct{ raw, want string }{
+		{`{"layered":"true","times_sec":[0,1]}`, "layered"},
+		{`{"layered":1,"times_sec":[0,1]}`, "layered"},
+		{`{"layered":null,"times_sec":[0,1]}`, "layered"},
+		{`{"layered_preset":"smoke","times_sec":[0,1]}`, "layered_preset"},
+		{`{"layered_events":[],"times_sec":[0,1]}`, "layered_events"},
+		{`{"layered_duration_sec":5,"times_sec":[0,1]}`, "layered_duration_sec"},
+		{`{"layered":true}`, "times_sec"},
+		{`{"layered":true,"times_sec":[1]}`, "times_sec"},
+		{`{"layered":true,"view":"quad","times_sec":[0,1,2,3,4]}`, "times_sec"},
+		{`{"layered":true,"view":"front_side","times_sec":[0,1,2,3,4,5,6]}`, "times_sec"},
+		{`{"layered":true,"view":"current","times_sec":[0,1,2,3,4,5,6,7,8,9,10,11,12]}`, "times_sec"},
+		{`{"layered":true,"times_sec":[0,30.5]}`, "layered"},
+		{`{"layered":true,"times_sec":[0,-1]}`, "times_sec"},
+		{`{"layered":true,"times_sec":[2,1]}`, "non-decreasing"},
+		{`{"layered":true,"times_sec":[0,2],"layered_duration_sec":1.5}`, "layered_duration_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_duration_sec":30.5}`, "layered_duration_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_duration_sec":"5"}`, "layered_duration_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_duration_sec":null}`, "layered_duration_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_preset":"Smoke"}`, "layered_preset"},
+		{`{"layered":true,"times_sec":[0,1],"layered_preset":"bogus"}`, "layered_preset"},
+		{`{"layered":true,"times_sec":[0,1],"layered_preset":1}`, "layered_preset"},
+		{`{"layered":true,"times_sec":[0,1],"layered_preset":"smoke","layered_events":[{"at_sec":0,"kind":"x"}]}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_preset":"smoke","layered_events":[]}`, "layered_events"},
+		{`{"layered":true,"frames":2}`, "layered"},
+		{`{"layered":true,"times_sec":[0,1],"start_sec":0}`, "start_sec"},
+		{`{"layered":true,"times_sec":[0,1],"end_sec":1}`, "end_sec"},
+		{`{"layered":true,"times_sec":[0,1],"overlay":"skeletal_trace"}`, "layered"},
+		{`{"layered":true,"times_sec":[0,1],"overlay":"skeletal_trace","trace_steps":12}`, "layered"},
+		{`{"layered":true,"times_sec":[0,1],"overlay":"skeletal_trace","trace_bones":"full"}`, "layered"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":{}}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":true}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":null}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[1]}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[null]}`, "layered_events"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"x","zap":1}]}`, "unknown field"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"kind":"x"}]}`, "at_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":"0","kind":"x"}]}`, "at_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0}]}`, "kind"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":1}]}`, "kind"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":""}]}`, "kind"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"   "}]}`, "kind"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"` + strings.Repeat("a", 65) + `"}]}`, "kind"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"x","payload":[1]}]}`, "payload"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"x","payload":"y"}]}`, "payload"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":0,"kind":"x","payload":null}]}`, "payload"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":-0.5,"kind":"x"}]}`, "at_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_events":[{"at_sec":1.5,"kind":"x"}]}`, "at_sec"},
+		{`{"layered":true,"times_sec":[0,1],"layered_duration_sec":5,"layered_events":[{"at_sec":5.5,"kind":"x"}]}`, "at_sec"},
+	} {
+		_, err := parseStudioCaptureOptions(decode(tc.raw))
+		if err == nil || !strings.HasPrefix(err.Error(), "studio.capture: ") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("accepted %s: %v (want %q)", tc.raw, err, tc.want)
+		}
+	}
+
+	// End to end through the tool: snake_case input reaches the host
+	// verbatim, and the layered result serializes zero-valued event fields
+	// while omitting layered_events_truncated when false (6355).
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
+	host := &fakeStudioHost{}
+	server := hostedStudioServer(t, root, key, wsagent.BackendCodex, host)
+	layeredArgs := map[string]any{
+		"layered":              true,
+		"times_sec":            []any{0.0, 1.0, 2.0},
+		"layered_events":       []any{map[string]any{"at_sec": 0.5, "kind": "detonate", "payload": map[string]any{"radius": 2.0}}},
+		"layered_duration_sec": 5.0,
+	}
+	if text, failed := rigStudioCallTool(t, server, "studio.capture", layeredArgs); failed {
+		t.Fatal(text)
+	}
+	got := host.captureOptions
+	if !got.Layered || len(got.TimesSec) != 3 || len(got.LayeredEvents) != 1 || got.LayeredEvents[0].Kind != "detonate" ||
+		got.LayeredEvents[0].Payload["radius"] != 2.0 || got.LayeredDurationSec == nil || *got.LayeredDurationSec != 5 {
+		t.Fatalf("host layered options: %+v", got)
+	}
+	calls := len(host.replyIDs)
+	bad := decode(`{"layered":true,"times_sec":[0,1],"layered_preset":"bogus"}`)
+	if text, failed := rigStudioCallTool(t, server, "studio.capture", bad); !failed || !strings.Contains(text, "layered_preset") || len(host.replyIDs) != calls {
+		t.Fatalf("bad layered_preset reached host: failed=%v calls=%d text=%s", failed, len(host.replyIDs), text)
+	}
+	seq, weight, ttl := int64(0), 0.0, int64(0)
+	host.captureResult = wsdashboard.CompanionStudioCaptureResult{
+		Connected: true, Captured: true, Layered: true,
+		LayeredEvents: []wsdashboard.CompanionStudioLayeredEvent{
+			{TSec: 0, Type: "layer", Lane: "base", Clip: "wave", Action: "enter", Seq: &seq},
+			{TSec: 0.5, Type: "fade", Lane: "base", Clip: "wave", Phase: "in", Weight: &weight},
+			{TSec: 1, Type: "mark", Clip: "wave", Mark: "hit", Payload: map[string]any{"raw": 0.0}},
+			{TSec: 1.5, Type: "spawn", ID: "s1", Action: "spawn", Seq: &seq, TTLMs: &ttl},
+		},
+	}
+	text, failed := rigStudioCallTool(t, server, "studio.capture", layeredArgs)
+	if failed {
+		t.Fatal(text)
+	}
+	for _, want := range []string{`"layered":true`, `"t_sec":0`, `"seq":0`, `"weight":0`, `"ttl_ms":0`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("layered result missing %s: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "layered_events_truncated") {
+		t.Errorf("truncated flag emitted when false: %s", text)
+	}
+	host.captureResult.LayeredEventsTruncated = true
+	if text, failed = rigStudioCallTool(t, server, "studio.capture", layeredArgs); failed || !strings.Contains(text, `"layered_events_truncated":true`) {
+		t.Fatalf("truncated flag: failed=%v text=%s", failed, text)
+	}
+	// Solo results carry no layered keys at all.
+	host.captureResult = wsdashboard.CompanionStudioCaptureResult{Connected: true, Captured: true}
+	if text, failed = rigStudioCallTool(t, server, "studio.capture", map[string]any{}); failed || strings.Contains(text, `"layered"`) {
+		t.Fatalf("solo result leaked layered keys: failed=%v text=%s", failed, text)
 	}
 }
 
