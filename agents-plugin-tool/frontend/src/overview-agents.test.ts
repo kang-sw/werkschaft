@@ -54,6 +54,29 @@ test("active elapsed uses the turn clock; ended duration stays frozen", () => {
     assert.equal(computeAgentElapsedMs(item({ status, startedAtMs: 500, endedAtMs: 100 }), 9000), 0);
   }
 });
+test("union elapsed adds settled ActiveMs only for an authoritative open segment", () => {
+  const held = item({ status: "holding", phase: "holding", activeMs: 4000, activityStartedAtMs: 10_000, startedAtMs: 1000 });
+  assert.equal(computeAgentElapsedMs(held, 16_000), 10_000);
+  assert.equal(computeAgentElapsedMs(held, 26_000), 20_000);
+  // Own-turn -> wait continuity: the turn clears but the union start and total persist.
+  assert.equal(computeAgentElapsedMs(item({ status: "running", phase: "thinking", activeMs: 4000, activityStartedAtMs: 10_000, turnStartedAtMs: 10_000 }), 16_000), 10_000);
+  // An open union segment takes precedence over the legacy turn fallback.
+  assert.equal(computeAgentElapsedMs(item({ startedAtMs: 100, turnStartedAtMs: 500, activeMs: 7, activityStartedAtMs: 1000 }), 2000), 1007);
+  // No segment: holding/idle stay frozen at settled time; legacy fallback unchanged.
+  assert.equal(computeAgentElapsedMs(item({ status: "holding", phase: "holding", activeMs: 3000, activityStartedAtMs: 0, startedAtMs: 100, turnStartedAtMs: 500 }), 9000), 3000);
+  assert.equal(computeAgentElapsedMs(item({ status: "idle", phase: "idle", activeMs: 7000, startedAtMs: 100, turnStartedAtMs: 500 }), 9000), 7000);
+  assert.equal(computeAgentElapsedMs(item({ startedAtMs: 100, turnStartedAtMs: 500, activeMs: 7, activityStartedAtMs: 0 }), 1500), 1000);
+  // Terminal rows ignore even a stale projected segment.
+  for (const status of ["done", "failed", "closed"]) {
+    assert.equal(computeAgentElapsedMs(item({ status, activeMs: 77, activityStartedAtMs: 1000, startedAtMs: 100, endedAtMs: 500 }), 9000), 77);
+  }
+  // A future segment clamps to settled time.
+  assert.equal(computeAgentElapsedMs(item({ status: "holding", activeMs: 4000, activityStartedAtMs: 20_000 }), 16_000), 4000);
+  const parsed = parseOverviewAgentsPayload({ topics: { t: { active: [item({ activityStartedAtMs: 10_000 }),
+    { replyId: "badseg", label: "Bad", status: "running", href: "/s/badseg", activityStartedAtMs: "bad" }], ended: [] } } })!;
+  assert.equal(parsed.topics.t!.active[0]!.activityStartedAtMs, 10_000);
+  assert.equal(parsed.topics.t!.active[1]!.activityStartedAtMs, undefined);
+});
 test("passive memory formatting omits absent values", () => {
   for (const n of [undefined, 0, -1, Number.NaN]) assert.equal(formatBytes(n), "");
   assert.equal(formatBytes(412 * 1024 ** 2), "412 MB");
