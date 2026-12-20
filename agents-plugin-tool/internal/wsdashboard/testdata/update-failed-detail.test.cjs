@@ -93,3 +93,22 @@ test('update check-error toast shows the detail message or the plain fallback', 
       expectedCall.length > 1 ? `${expectedCall[0]}(${expectedCall[1]})` : expectedCall[0]);
   }
 });
+
+test('every locale detail string is the failed string, a separator, and {0}', () => {
+  // The mocked wsT above cannot catch malformed table values, so pin the
+  // shape directly: detail == failed + separator-only + {0} in all locales.
+  const locales = ['de', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'pt-BR', 'ru', 'zh-Hans', 'zh-Hant'];
+  const bases = ['js.update.canary.failed', 'js.update.stable.failed', 'js.update.failed'];
+  for (const locale of locales) {
+    const table = JSON.parse(fs.readFileSync(
+      path.join(__dirname, '..', '..', 'wsi18n', 'tables', locale + '.json'), 'utf8'));
+    for (const base of bases) {
+      const detail = table[base + '_detail'];
+      assert.equal(typeof detail, 'string', `${locale} ${base}_detail`);
+      assert.ok(detail.startsWith(table[base]), `${locale} ${base}_detail prefix`);
+      const middle = detail.slice(table[base].length, -'{0}'.length);
+      assert.match(middle, /^\s*[:：]\s*$/, `${locale} ${base}_detail separator ${JSON.stringify(middle)}`);
+      assert.ok(detail.endsWith('{0}'), `${locale} ${base}_detail placeholder`);
+    }
+  }
+});
