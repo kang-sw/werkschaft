@@ -10,6 +10,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { createTierRoutingHelpers } = require('./tier-routing-browser-helpers.cjs');
 const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.argv.slice(2);
+const nextFrames = target => target.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -30,7 +31,7 @@ const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.a
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const { settle, badge, setScope, drag, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
+    const { badge, setScope, drag, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
 
     // 1. Page-scope unity: no per-card scope bar; header shows identity + save path on Global and Project.
     await frame.locator('[data-settings-section=tier_routing]').click();
@@ -57,13 +58,13 @@ const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.a
     page.on('request', trackTierReqs);
     await frame.locator('[data-settings-precedence] [data-settings-scope=repo]').click();
     await card.locator('[data-tier-unsupported=repo]').waitFor();
-    await settle(250);
+    await nextFrames(card);
     assert.deepEqual(unsupportedReqs, [], 'repo scope issues zero tier-routing API requests');
     assert.equal(await card.locator('[data-tier-unsupported=repo] [data-tier-open-scope=global]').count(), 1);
     assert.equal(await card.locator('[data-tier-unsupported=repo] [data-tier-open-scope=project]').count(), 1);
     await frame.locator('[data-settings-precedence] [data-settings-scope=session]').click();
     await card.locator('[data-tier-unsupported=session]').waitFor();
-    await settle(250);
+    await nextFrames(card);
     assert.deepEqual(unsupportedReqs, [], 'session scope issues zero tier-routing API requests');
     page.off('request', trackTierReqs);
     await card.locator('[data-tier-unsupported=session] [data-tier-open-scope=global]').click();

@@ -1292,9 +1292,6 @@ internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-time
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(300)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(400)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/tier-routing-browser-helpers.cjs	createTierRoutingHelpers.settle	wait-for-timeout	page.waitForTimeout(<expr>)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/tier-routing.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/tier-routing.browser.cjs	holdDelete	wait-for-timeout	page.waitForTimeout(1650)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/topic-range-regressions.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/tree-rows.browser.cjs	(top)	set-timeout	setTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/tree-rows.browser.cjs	assertEventually	set-timeout	setTimeout(20)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

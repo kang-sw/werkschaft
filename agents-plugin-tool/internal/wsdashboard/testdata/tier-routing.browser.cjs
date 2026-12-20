@@ -8,12 +8,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { createTierRoutingHelpers, checkFloatingInspectors, checkPointerModes, checkVisualGraph, checkDynamicRouting } = require('./tier-routing-browser-helpers.cjs');
 const [login, shots, projectPath, ws1ID, wt1ID] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
 // Objects from the page's realm compare by shape only through JSON.
 const plain = value => JSON.parse(JSON.stringify(value));
+const nextFrames = target => target.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -21,25 +23,37 @@ const plain = value => JSON.parse(JSON.stringify(value));
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1800 }, locale: 'en-US', serviceWorkers: 'block' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|serviceWorker/.test(m.text())) errors.push('console: ' + m.text()); });
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
-    const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
-    await theme('light');
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const { view, settle, badge, setScope, drag, save, openExceptions, pickTier } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
+    const theme = async v => {
+      await page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
+      await waitUntil(`settings iframe theme ${v}`, () => frame.locator('html').evaluate((el, want) => el.dataset.theme === want, v));
+    };
+    await theme('light');
+    const { view, badge, setScope, drag, save, openExceptions, pickTier } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
     const traceOf = (v, name, size) => routeOf(v, name, size).trace;
     async function openSettings() {
       await frame.locator('[data-settings-section=tier_routing]').click();
       await card.locator('.node').first().waitFor();
-      await settle(400);
+      await waitUntil('tier routing card finishes loading', async () => {
+        const state = await card.evaluate(el => ({
+          skeleton: !!el.querySelector('.skel'),
+          nodes: el.querySelectorAll('.node').length,
+          dock: !!el.querySelector('.dock .dinfo'),
+          frame: !!el.querySelector('.gscroll .frame')
+        }));
+        return (!state.skeleton && state.nodes > 0 && state.dock && state.frame) ? true : { ok: false, detail: JSON.stringify(state) };
+      });
+      await nextFrames(card);
     }
     async function openEditor(selector) {
       if (await modal.count()) await modal.locator('.bm-cancel-btn').click();
@@ -56,6 +70,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const matrixRow = name => matrix.locator('tbody tr:has([data-bundle="' + name + '"])');
     const modal = card.locator('dialog.bm-dialog[open]');
     const slot = size => modal.locator('[data-editor-row="' + size + '"]');
+    const previewResponse = () => page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
+    const waitPreview = async action => {
+      const pending = previewResponse();
+      await action();
+      const res = await pending;
+      assert.equal(res.status(), 200, await res.text());
+      await nextFrames(card);
+    };
     const apply = async () => {
       assert.equal(await modal.locator('.bm-apply-btn').isEnabled(), true, await modal.textContent());
       const preview = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
@@ -72,7 +94,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
       // Exercise the real 1500ms hold threshold in Chromium.
-      await page.waitForTimeout(1650);
+      await waitUntil('delete hold reaches ready state', async () => {
+        const state = await button.evaluate(el => ({ state: el.getAttribute('data-hold-state'), ready: el.classList.contains('d-hold-ready') }));
+        return (state.state === 'ready' && state.ready) ? true : { ok: false, detail: JSON.stringify(state) };
+      });
       await page.mouse.up();
     }
     const closePanel = () => panel.locator('.close').click();
@@ -244,7 +269,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await panel.count(), 0, 'sub-threshold background click still closes the floating inspector');
     console.log('pan: native scrollLeft drag, pointerup/cancel/lost capture cleanup, foreground exclusions, click suppression');
     const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot });
-    const roleHelp = card.locator('.node.kind-role').first();
+    const roleHelp = card.locator('.node.kind-role[data-single-source]').first();
     const roleTip = card.locator('.tr-tip');
     await roleHelp.hover();
     await roleTip.waitFor({state: 'visible'});
@@ -404,7 +429,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const overflowCases = [];
     for (const [width, height] of [[1440, 1800], [820, 1400], [420, 1400]]) {
       await page.setViewportSize({ width, height });
-      await settle(300);
+      await nextFrames(card);
       const metrics = await card.evaluate(el => {
         const content = el.closest('.scontent') || document.documentElement;
         const heights = Array.from(el.querySelectorAll('.node')).map(n => Math.round(n.getBoundingClientRect().height));
@@ -426,7 +451,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
       if (metrics.overflow > 1 || metrics.docOverflow > 1 || metrics.cardOverflow > 1) overflowCases.push({ width, ...metrics });
     }
     await page.setViewportSize({ width: 1440, height: 1800 });
-    await settle(300);
+    await nextFrames(card);
     assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'retired pi has no terminal');
     assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'retired pi is no caller');
     assert.equal(await card.locator('[data-tier-caller], [data-tier-lead]').count(), 0, 'simulation selectors are removed');
@@ -511,7 +536,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await badge(), 'override', 'the first edit overrides silently');
     await dirtyOn().waitFor();
     await card.locator('.tr-undo').click();
-    await settle(200);
+    await waitUntil('undo returns project to inheriting', async () => {
+      const state = await card.evaluate(el => ({ override: !!el.querySelector('[data-tier-attention="override"]'), dirty: !!el.querySelector('.dock .dirty.on') }));
+      return (!state.override && !state.dirty) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     assert.equal(await badge(), null, 'undo of the first edit returns to inheriting');
     assert.equal(await dirtyOn().count(), 0);
     await drag(review, card.locator('[data-drop="harness:claude:*"]'));
@@ -527,13 +555,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
     // 4. Bare rows: inline selector, drag a port onto a size chip, x reset.
     const row = size => card.locator(`[data-bare=${size}]`);
-    await row('small').locator('select').selectOption('codex.medium');
-    await settle(300);
+    await waitPreview(() => row('small').locator('select').selectOption('codex.medium'));
+    await waitUntil('bare small row shows codex.medium', async () => (await row('small').locator('select').inputValue()) === 'codex.medium');
     await drag(row('large').locator('[data-port]'), card.locator('[data-drop="harness:codex:small"]'));
+    await waitUntil('bare large row shows codex.small', async () => (await row('large').locator('select').inputValue()) === 'codex.small');
     assert.equal(await row('large').locator('select').inputValue(), 'codex.small', 'a port drag onto a size chip pins the bare size');
     assert.equal(await row('small').locator('select').inputValue(), 'codex.medium');
-    await row('small').locator('button.x').click();
-    await settle(200);
+    await waitPreview(() => row('small').locator('button.x').click());
+    await waitUntil('bare small row resets to caller default', async () => (await row('small').locator('select').inputValue()) === '');
     assert.equal(await row('small').locator('select').inputValue(), '', 'x resets a bare row to the caller default');
     await save();
     proj = await view('project');
@@ -542,19 +571,22 @@ const plain = value => JSON.parse(JSON.stringify(value));
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
 
-    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID });
+    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID });
 
     // 5. Staged reset to global: undoable, committed by Save.
-    await card.locator('[data-tier-reset=project]').click();
-    await settle(200);
+    await waitPreview(() => card.locator('[data-tier-reset=project]').click());
+    await waitUntil('project reset stages inheriting', async () => {
+      const state = await card.evaluate(el => ({ override: !!el.querySelector('[data-tier-attention="override"]'), dirty: !!el.querySelector('.dock .dirty.on') }));
+      return (!state.override && state.dirty) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     assert.equal(await badge(), null, 'reset stages inheriting');
     assert.equal(await dirtyOn().count(), 1, 'the reset is an unsaved draft');
     assert.ok(!(await view('project')).inherits, 'nothing is written before Save');
     await card.locator('.tr-undo').click();
-    await settle(200);
+    await waitUntil('undo restores the project override', async () => (await badge()) === 'override');
     assert.equal(await badge(), 'override', 'undo restores the override');
-    await card.locator('[data-tier-reset=project]').click();
-    await settle(200);
+    await waitPreview(() => card.locator('[data-tier-reset=project]').click());
+    await waitUntil('project reset stages inheriting again', async () => (await badge()) === null && await dirtyOn().count() === 1);
     await save();
     assert.equal(await badge(), null);
     proj = await view('project');
@@ -581,28 +613,31 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(await card.locator('.grp-form .grp-err').textContent(), /reserved/i);
     await card.locator('.grp-form input').fill('grp-codex');
     await card.locator('.grp-form .grp-target').selectOption('codex.*');
-    await card.locator('.grp-form input').press('Enter');
-    await settle(300);
+    await waitPreview(() => card.locator('.grp-form input').press('Enter'));
+    await card.locator('[data-node=grp-codex]').waitFor();
     assert.equal(await card.locator('[data-node=grp-codex] .tag.caller-pill').count(), 0);
     for (const name of ['grp-a', 'grp-b']) {
       await openEditor('.tr-add-group');
       await card.locator('.grp-form input').fill(name);
-      await card.locator('.grp-form input').press('Enter');
-      await settle(300);
+      await waitPreview(() => card.locator('.grp-form input').press('Enter'));
+      await card.locator(`[data-node=${name}]`).waitFor();
     }
     await drag(card.locator('[data-node=grp-a]'), card.locator('[data-drop="node:grp-b"]'));
-    assert.equal(await card.locator('[data-node=grp-a] .port').count() >= 1, true);
+    await card.locator('.wire[data-source="n:grp-a"][data-target="n:grp-b"]').waitFor({ state: 'attached' });
     await drag(card.locator('[data-node=grp-b]'), card.locator('[data-drop="node:grp-a"]'));
     await toast().waitFor();
     assert.match(await toast().textContent(), /cycle/i, 'a cycle drop is refused with the reason');
-    await settle(2800);
+    await waitUntil('cycle refusal shake animation clears', async () => {
+      const shaking = await card.locator('.shake').count();
+      return shaking === 0 ? true : { ok: false, detail: 'cycle refusal target is still shaking' };
+    });
     // Esc cancels a drag in flight: nothing changes.
     const before = await card.locator('.dock .dirty .dinfo').textContent();
     await drag(card.locator('[data-node=grp-b]'), card.locator('[data-drop="harness:codex:*"]'), { cancel: true });
-    await settle(250);
+    await nextFrames(card);
     assert.equal(await card.locator('.dock .dirty .dinfo').textContent(), before, 'Esc cancels the drag');
     await card.locator('.tr-discard').click();
-    await settle(250);
+    await waitUntil('discard clears the drag draft', async () => (await dirtyOn().count()) === 0);
     console.log('drag: harness card and size chip drops, cycle refused with a toast, Esc cancels');
 
     // 6b. A save in one scope refreshes the other scope's inherited base: the
@@ -618,7 +653,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await setScope('global');
     console.log('cross-scope: a global save shows in the inheriting project view at once');
 
-    await checkFloatingInspectors({ page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot });
+    await checkFloatingInspectors({ page, frame, card, panel, slot, openEditor, openSettings, theme, shot });
     await checkPointerModes({ page, frame, card, panel, origin, view, save, setScope, openEditor, openSettings, openExceptions, pickTier, theme, shot });
 
     // 7b. Global reset restores packaged routes while keeping custom bundles:
@@ -678,7 +713,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
     // 8. Dark theme: both scopes render without console errors.
     await theme('dark');
-    await settle(300);
+    await nextFrames(card);
     await card.screenshot({ path: shot('inspector-floating-dark.png') });
     await setScope('project');
     await card.screenshot({ path: shot('project-dark.png') });
@@ -738,8 +773,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await primary.waitFor();
     assert.equal(await primary.inputValue(), 'harness:pi');
     assert.match(await primary.locator('option[value="harness:pi"]').textContent(), /^pi \(.+\)$/);
-    await (await pickTier('small')).selectOption('harness:claude');
-    await settle(300);
+    const smallTier = await pickTier('small');
+    await waitPreview(() => smallTier.selectOption('harness:claude'));
     await openEditor('[data-node=explore]');
     await card.locator('[data-tier-inspector] .prow select').first().waitFor();
     assert.equal(await card.locator('[data-tier-inspector] select option[value="harness:pi"]').count(), 0, 'pi is no target for a node that does not store it');
@@ -828,8 +863,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     elsewhere.nodes['other-writer'] = { '*': 'claude.*' };
     await projectWrite('/api/config/set', elsewhere);
     await openEditor('[data-node=explore]');
-    await (await pickTier('medium')).selectOption('harness:codex');
-    await settle(300);
+    const mediumTier = await pickTier('medium');
+    await waitPreview(() => mediumTier.selectOption('harness:codex'));
     const conflict = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
     await card.locator('.dock .tr-save').click();
     assert.equal((await conflict).status(), 409, 'a stale revision is refused');
@@ -838,9 +873,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.ok(alertText.trim() && !/^js\./.test(alertText.trim()), `the refusal reads as text: ${alertText}`);
     await dirtyOn().waitFor();
     await card.locator('.tr-discard').click();
-    await settle(250);
-    await card.locator('[data-tier-reset=project]').click();
-    await settle(200);
+    await waitUntil('discard after stale conflict reloads clean draft', async () => (await dirtyOn().count()) === 0);
+    await waitPreview(() => card.locator('[data-tier-reset=project]').click());
+    await waitUntil('project reset stages inheriting after conflict', async () => (await badge()) === null && await dirtyOn().count() === 1);
     await save();
     assert.equal(await badge(), null);
     await setScope('global');
@@ -872,8 +907,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openSettings();
     for (const name of ['caller', 'lead']) assert.equal(await matrix.locator('[data-bundle="' + name + '"]').count(), 1);
     await openEditor('[data-node=review]');
-    await (await pickTier('xlarge')).selectOption('lead:@lead');
-    await settle(250);
+    const xlargeTier = await pickTier('xlarge');
+    await waitPreview(() => xlargeTier.selectOption('lead:@lead'));
     await save();
     v = await view('global');
     for (const name of ['caller', 'lead']) assert.deepEqual(v.stored.bundles[name], {harness:'claude',model:'sonnet'});
@@ -883,7 +918,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // bottom stays below the .scontent fold, the 1px sentinel docks it flat
     // again with zero height jump (0-dH), and leaving the card carries it away.
     await page.setViewportSize({ width: 1440, height: 640 });
-    await settle(250);
+    await nextFrames(card);
     const dockBox = () => card.evaluate(el => {
       const dock = el.querySelector('.dock');
       const on = el.querySelector('.dirty.on');
@@ -927,11 +962,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
       break;
     }
     assert.ok(edited, 'a graph editor pointer changed to dirty the bar');
-    await settle(300);
     await dirtyOn().waitFor();
+    await nextFrames(card);
     // Dirty + mid-section: the transparent wrapper sticks and the capsule floats.
     await scrollToTop();
-    await settle(300);
+    await waitUntil('dirty dock floats while its sentinel is below the fold', async () => {
+      const state = await card.evaluate(el => ({ float: !!el.querySelector('.dock.tr-dock-float'), position: getComputedStyle(el.querySelector('.dock')).position }));
+      return (state.float && state.position === 'sticky') ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     m = await dockBox();
     assert.equal(m.float, true, 'a dirty bar floats while the card bottom is below the fold');
     assert.equal(m.position, 'sticky');
@@ -957,7 +995,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const floatPillHeight = m.on.height, floatDockHeight = m.dock.height;
     // Dirty + sentinel visible: the bar docks flat in its natural bottom slot.
     await scrollToBottom();
-    await settle(300);
+    await waitUntil('dirty dock docks flat once its sentinel is visible', async () => {
+      const state = await card.evaluate(el => ({ float: !!el.querySelector('.dock.tr-dock-float'), position: getComputedStyle(el.querySelector('.dock')).position }));
+      return (!state.float && state.position === 'static') ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     m = await dockBox();
     assert.equal(m.float, false, 'the visible sentinel docks the bar flat');
     assert.equal(m.position, 'static');
@@ -978,11 +1019,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await closePanel();
     // Discard the draft so the section stays clean for what follows.
     await card.locator('.tr-discard').click();
-    await settle(300);
+    await waitUntil('discard restores the clean docked bar', async () => {
+      const state = await card.evaluate(el => ({ dirty: !!el.querySelector('.dirty.on'), float: !!el.querySelector('.dock.tr-dock-float'), saveDisabled: !!el.querySelector('.dock .tr-save:disabled') }));
+      return (!state.dirty && !state.float && state.saveDisabled) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     assert.equal(await card.locator('.dirty.on').count(), 0, 'discard restores the clean docked bar');
     assert.equal((await dockBox()).float, false, 'the cleaned bar never floats');
     await page.setViewportSize({ width: 1440, height: 1800 });
-    await settle(200);
+    await nextFrames(card);
     console.log('sticky bar: clean docked, dirty floating pill, sentinel docking 0-dH, card-bounds exit');
 
     // 9b. Builtin read-only view exposes + Group and jumps into Global group creation.
@@ -1024,7 +1068,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await pop.waitFor();
     const picker = pop.locator('[data-tier-picker]');
     await picker.waitFor();
-    await settle(200);
+    await waitUntil('tier picker is ready', () => picker.evaluate(el => !el.disabled && el.getBoundingClientRect().width > 0));
+    await nextFrames(pop);
     await picker.click();
     const names = ['', ...tiers.map(t => t.name)];
     assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), names);
@@ -1035,7 +1080,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await pop.locator('[data-harness=claude]').getAttribute('aria-checked'), 'true');
     assert.equal(await pop.locator('[data-model-input]').inputValue(), pick.model);
     await pop.locator('.ns-cta.go').click();
-    await settle(600);
+    await waitUntil('new-session launch request is captured', () => posts.length === 1 ? true : { ok: false, detail: JSON.stringify(posts) });
     assert.equal(posts.length, 1, JSON.stringify(posts));
     assert.equal(posts[0].body.model, pick.model);
     assert.equal(posts[0].body.tier_bundle, pick.name);
