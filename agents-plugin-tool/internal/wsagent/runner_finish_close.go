@@ -177,6 +177,17 @@ func (c *conv) finishClose() {
 		c.update(func(rec *Record) {
 			finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
 			rec.TurnOpen = false
+			// Terminal close: TurnOpen=false alone would leak the open union
+			// segment (finishActiveTurn preserves it for wait reconciliation),
+			// so settle it into ActiveMs in this same write. Rows closed by
+			// durable_close already settled and have no segment left.
+			settleActivitySegment(rec, c.r.opts.Now().UnixMilli())
+		})
+	} else if c.rec.ActivityStartedAt != 0 {
+		// The turn already closed but a wait segment survived it; this
+		// terminal close is its settlement point.
+		c.update(func(rec *Record) {
+			settleActivitySegment(rec, c.r.opts.Now().UnixMilli())
 		})
 	}
 	c.signalSettled()

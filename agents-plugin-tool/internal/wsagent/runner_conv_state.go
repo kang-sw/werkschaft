@@ -130,6 +130,11 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 			st.TurnStartedAt = c.rec.TurnStartedAt
 		}
 	}
+	if c.rec.Parent != nil && !c.closed {
+		// The open union segment (own turn or a child/exec/background wait)
+		// rides the live state independently of the turn-only timestamp.
+		st.ActivityStartedAt = c.rec.ActivityStartedAt
+	}
 	if c.closed {
 		st.Status, st.ClosedAt = StatusClosed, c.rec.ClosedAt
 		if c.rec.ClosedAt == "" && c.rec.handedOff() {

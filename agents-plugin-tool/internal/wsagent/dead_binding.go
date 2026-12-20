@@ -30,6 +30,9 @@ func stampClosed(rec *Record, now time.Time) {
 	rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 	finishActiveTurn(rec, now.UnixMilli())
 	rec.TurnOpen = false
+	// Genuine terminal close: the union segment settles here even when a
+	// wait was still running, so no closed row can leak an open segment.
+	settleActivitySegment(rec, now.UnixMilli())
 }
 
 type deadBindingClosure struct {

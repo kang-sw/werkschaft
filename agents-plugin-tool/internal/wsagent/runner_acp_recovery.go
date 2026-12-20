@@ -121,6 +121,10 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		// sequence belongs to the new holder, so its prompt boundary stays fresh.
 		c.update(func(rec *Record) {
 			rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
+			rec.ActivityStartedAt = boundary.ActivityStartedAt
+			if rec.TurnOpen {
+				openActivitySegment(rec, rec.TurnStartedAt)
+			}
 		})
 		if recoveryErr != nil {
 			c.setStatus(func() { c.lastErr = "recover dead ACP session: " + recoveryErr.Error() })

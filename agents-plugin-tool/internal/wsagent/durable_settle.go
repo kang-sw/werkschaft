@@ -29,6 +29,8 @@ func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
 
 func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 	now := c.r.now()
+	// Sample wait sources outside the commit's wmu+mu hold (see spawn.go).
+	waitsActive, waitsKnown := c.sampleActivityUnion(true)
 	hadSteers := false
 	return c.commitDurableRecord(func(rec *Record) {
 		if also != nil {
@@ -37,6 +39,7 @@ func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 		hadSteers = len(rec.DurableSteers) > 0
 		c.stageDurableSettlement(rec, c.compactCutResume && also == nil && res.Status == TurnDone)
 		stageTurnSettlement(rec, res, now, false)
+		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsActive, waitsKnown)
 		rec.checkpointUnanswered()
 	}, func() {
 		if hadSteers {
@@ -51,6 +54,9 @@ func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 // mu would expose success before the write. Run I/O and hooks outside mu.
 func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey string) error {
 	now := c.r.now()
+	// Sample wait sources before wmu: the staged copy below settles the
+	// union segment in its single write only when no wait remains.
+	waitsActive, waitsKnown := c.sampleActivityUnion(true)
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.deferRecordPersist {
@@ -93,6 +99,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		}
 	}
 	stageTurnSettlement(&next, answer, now, answerInterim)
+	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsActive, waitsKnown)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume && res.Status == TurnDone)
@@ -114,7 +121,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	c.mu.Lock()
 	c.rec.Drained = next.Drained
 	c.rec.UnansweredInputs, c.rec.PendingCompaction = next.UnansweredInputs, next.PendingCompaction
-	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
+	c.rec.ActiveMs, c.rec.ActivityStartedAt, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.ActivityStartedAt, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {
 		if !interim {
 			c.recoveringBoardSidecar = false

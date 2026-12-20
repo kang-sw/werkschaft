@@ -1222,6 +1222,7 @@ func (c *conv) kickInput() {
 			recordWorkerInstruction(rec, workerInstruction)
 			if rec.Parent != nil {
 				rec.TurnOpen = true
+				openActivitySegment(rec, startedAt)
 			}
 		})
 	}

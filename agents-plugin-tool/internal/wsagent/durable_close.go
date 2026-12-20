@@ -124,6 +124,9 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 			rec.DurableClosedTurnID = rec.DurableTurn.ID
 		}
 		rec.TurnOpen, rec.DurableTurn, rec.DurableSteers = false, nil, nil
+		// Terminal durable close force-settles the union segment (see
+		// finishClose for the non-durable path).
+		settleActivitySegment(rec, now.UnixMilli())
 		rec.Queued, rec.Mail, rec.Reports, rec.DurableInboxClaims = nil, nil, nil, nil
 		rec.QuotaContinuation, rec.PendingCompaction, rec.UnansweredInputs = nil, nil, nil
 		rec.Capability = ""

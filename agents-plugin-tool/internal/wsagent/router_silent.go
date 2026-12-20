@@ -340,10 +340,12 @@ func (c *conv) startRouterTurn() {
 	}
 	prompt := s.prompt
 	s.prompt = ""
+	nowMs := c.r.now().UnixMilli()
 	c.mu.Lock()
 	c.sends++
 	c.turnMark, c.rec.Sends, c.rec.TurnMark = c.sends, c.sends, c.sends
 	c.rec.TurnOpen, c.turn, c.spawnPending = true, true, false
+	openActivitySegment(&c.rec, nowMs)
 	c.syncStateLocked()
 	c.mu.Unlock()
 	c.reply = ""
@@ -386,10 +388,15 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 		s.revoked.Store(true)
 		c.r.revokeToken(c.id)
 	}
+	// Sample waits before the lock: this direct settlement reconciles the
+	// union segment like every other nonterminal stageTurnSettlement.
+	waitsActive, waitsKnown := c.sampleActivityUnion(true)
+	now := c.r.now()
 	c.mu.Lock()
 	c.turn = false
 	c.rec.DurableTurn = nil
-	stageTurnSettlement(&c.rec, res, c.r.now(), false)
+	stageTurnSettlement(&c.rec, res, now, false)
+	settleActivityIfWaitsInactive(&c.rec, now.UnixMilli(), waitsActive, waitsKnown)
 	c.publishTurn(res, false)
 	c.syncStateLocked()
 	c.mu.Unlock()

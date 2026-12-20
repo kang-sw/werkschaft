@@ -377,10 +377,15 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 	// journaled input. Retire it without publishing a user result; otherwise
 	// kick would resume the completed background suggestion as new work.
 	if c.idleNudge.nudgeTurn && !c.turn && c.r.durableProcess(c.rec.Backend) && c.rec.DurableTurn != nil {
+		// Advisory retirement is nonterminal: sample waits first and settle
+		// the union segment in this write only when none remain.
+		waitsActive, waitsKnown := c.sampleActivityUnion(true)
+		nowMs := c.r.opts.Now().UnixMilli()
 		if err := c.commitDurableRecord(func(rec *Record) {
 			requeueDurableSteers(rec)
-			finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
+			finishActiveTurn(rec, nowMs)
 			rec.TurnOpen, rec.DurableTurn = false, nil
+			settleActivityIfWaitsInactive(rec, nowMs, waitsActive, waitsKnown)
 		}, func() { c.parkedReports = 0 }); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: retire idle compaction advisory: %v\n", c.rec.ReplyID, err)
 		}

@@ -593,13 +593,21 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	return nil
 }
 
-// finishActiveTurn closes a child turn once, including on interruption. Clearing
-// its start in the same record update prevents a replay from counting it twice.
+// finishActiveTurn clears a child turn's identity once, including on
+// interruption. Clearing its start in the same record update prevents a
+// replay from counting it twice. When the union segment is already open it
+// stays open: the caller either reconciles the four-way predicate in this
+// same write (ordinary settlement, keeping a running wait segment intact) or
+// force-settles it (genuine terminal close). A record with no open segment
+// (a legacy turn opened before segment tracking) settles its own turn here,
+// exactly as before segment tracking existed.
 func finishActiveTurn(rec *Record, now int64) {
 	if rec.Parent == nil || !rec.TurnOpen || rec.TurnStartedAt == 0 {
 		return
 	}
-	rec.ActiveMs += max(now-rec.TurnStartedAt, 0)
+	if rec.ActivityStartedAt == 0 {
+		rec.ActiveMs += max(now-rec.TurnStartedAt, 0)
+	}
 	rec.TurnStartedAt = 0
 }
 
@@ -614,7 +622,10 @@ func (c *conv) compactionWillResume() bool {
 
 // refreshHolding reports changes to idle holding and holdingShell. During a
 // turn without an open task, the loop still publishes independent work to
-// resident parents. Never acquires r.mu while holding c.mu.
+// resident parents. Never acquires r.mu while holding c.mu. It also drives
+// the persisted active-time union segment (see active_time.go): a segment
+// transition counts as a change even when both holding flags stay put, so
+// callers that emit on refreshHolding see the parent's live row refresh.
 func (c *conv) refreshHolding() bool {
 	c.mu.Lock()
 	c.cmpWillResume = c.compactionWillResume()
@@ -626,7 +637,7 @@ func (c *conv) refreshHolding() bool {
 			c.syncStateLocked()
 		}
 		c.mu.Unlock()
-		return changed
+		return changed || c.reconcileActivityUnion()
 	}
 	replyID := c.rec.ReplyID
 	root, key := c.rec.Root, c.rec.WSKey
@@ -677,12 +688,13 @@ func (c *conv) refreshHolding() bool {
 		c.syncStateLocked()
 	}
 	c.mu.Unlock()
+	unionChanged := c.reconcileActivityUnion()
 	// A descendant's wake may already have reached the parent. Recheck
 	// after publishing a change that doesn't trigger a holding event.
 	if pendingChanged && !changed && c.r != nil {
 		c.r.releaseParent(replyID)
 	}
-	return changed
+	return changed || unionChanged
 }
 
 // residentWorkLocked checks work that can still wake the parent. TurnOpen
@@ -794,11 +806,16 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 		return nil
 	}
 	now := c.r.now()
+	// Sample the wait sources before this write clears the own turn: when
+	// none remain (and the exec inventory is known) the open union segment
+	// settles in this same write; a still-running wait keeps its segment.
+	waitsActive, waitsKnown := c.sampleActivityUnion(true)
 	err := c.update(func(rec *Record) {
 		if also != nil {
 			also(rec)
 		}
 		stageTurnSettlement(rec, res, now, interim)
+		settleActivityIfWaitsInactive(rec, now.UnixMilli(), waitsActive, waitsKnown)
 		c.publishTurn(res, interim)
 	})
 	if liveSettlement {
@@ -810,6 +827,10 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 }
 
 func stageTurnSettlement(rec *Record, res TurnResult, now time.Time, interim bool) {
+	// Nonterminal own-turn settlement: finishActiveTurn clears only the turn
+	// identity. Callers reconcile the wait sources (sampled outside c.mu)
+	// and settle the union segment in the same write only when no wait
+	// remains; terminal paths force-settle instead. See active_time.go.
 	finishActiveTurn(rec, now.UnixMilli())
 	rec.BoardSidecarActive = nil
 	rec.TurnOpen = false
