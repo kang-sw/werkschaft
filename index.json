@@ -459,7 +459,14 @@
       }
     },
     "261221-feat-studio-layered-replay-capture": {
-      "registered_at": "2026-12-20T21:59:40Z"
+      "registered_at": "2026-12-20T21:59:40Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T22:22:59Z"
+      }
     }
   }
 }
