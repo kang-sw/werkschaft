@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { pathToFileURL } = require("node:url");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 
@@ -605,7 +606,9 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   };
   const cancel = makeAbortController();
   const smEvents = [];
+  const { createLiveMemory } = await import(pathToFileURL(path.join(__dirname, "../../frontend/src/lib/companion-state-machine/live-memory.ts")).href);
   const libMock = {
+    createLiveMemory,
     URGENT_CLASSIC_KINDS: ["ask.open", "session.error"],
     urgentClassicKinds: () => [],
     mergeScenarioTable: (base, extra) => ({ ...base, ...(extra || {}) }),
@@ -637,7 +640,9 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
     document: doc,
     console,
     performance: { now: () => 500 },
-    fetch: async () => ({ ok: true, status: 200, headers: { get: () => "rev-1" }, text: async () => "export function onEvent() {}" }),
+    fetch: async url => String(url).includes("/state-machine/memory")
+      ? { ok: false, status: 404, headers: { get: () => null }, text: async () => "" }
+      : { ok: true, status: 200, headers: { get: () => "rev-1" }, text: async () => "export function onEvent() {}" },
     CustomEvent: function CustomEvent(t, i) { this.type = t; this.detail = i?.detail; },
     setTimeout() { return 1; },
     clearTimeout() {}

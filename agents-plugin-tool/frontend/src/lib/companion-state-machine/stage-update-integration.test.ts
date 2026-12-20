@@ -7,6 +7,7 @@ import { shouldDropScriptIntent } from "./intent.ts";
 import { translateUpdateClassic, createLiveSignals } from "./live-signals.ts";
 import { mergeScenarioTable } from "./builtin.ts";
 import { scriptCatalog } from "./catalog.ts";
+import { createLiveMemory } from "./live-memory.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 const source = (name: string) => readFileSync(new URL(name, assets), "utf8");
@@ -21,7 +22,7 @@ test("clip-less directed beats keep script base ownership and directed expressio
     async load() { return { status: "active" }; },
     startUpdateTicker() { started(); return () => {}; }, dispose() {},
   };
-  const testLib = { ...lib, mergeScenarioTable, scriptCatalog, createLiveSignals,
+  const testLib = { ...lib, mergeScenarioTable, scriptCatalog, createLiveSignals, createLiveMemory,
     createSandboxHost: () => host, bindLiveProducers: () => () => {} };
   const C: any = {};
   const context = createContext({ window: { WsCompanion: C, WsCompanionBuiltins: { scenarios: {}, fx: {} } }, testLib, Date, console, performance,
@@ -119,7 +120,7 @@ test("live attachment wires desired state, visibility, switches and marks throug
     dispose() { mixerListener = null; swapListener = null; },
   };
   const testLib = {
-    ...lib, mergeScenarioTable, scriptCatalog, createLiveSignals,
+    ...lib, mergeScenarioTable, scriptCatalog, createLiveSignals, createLiveMemory,
     createSandboxHost: () => fakeHost,
     bindLiveProducers: () => () => { stopped++; },
   };

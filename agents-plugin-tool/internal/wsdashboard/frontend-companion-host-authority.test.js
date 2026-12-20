@@ -25,7 +25,12 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
     performance: { now: () => wall },
     setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
-    fetch: async (url, opts) => { requests.push({ url, opts }); return response(200, "export function update() {}"); },
+    fetch: async (url, opts) => {
+      // Memory bootstrap shares this fetch; answer it empty (404) and keep
+      // it out of the request log the knock-history assertions read.
+      if (String(url).includes("/state-machine/memory")) return response(404, "");
+      requests.push({ url, opts }); return response(200, "export function update() {}");
+    },
   });
   for (const name of ["vrm-clip", "clip-v2"]) vm.runInContext(source(name), context);
   const lib = await import(moduleUrl("companion-state-machine"));

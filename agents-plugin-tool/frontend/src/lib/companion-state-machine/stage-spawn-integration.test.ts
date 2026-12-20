@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext, runInContext } from "node:vm";
 import { createRequire } from "node:module";
 import * as lib from "./index.ts";
+import { createLiveMemory } from "./live-memory.ts";
 import * as engine from "../../companion-clip-v2.ts";
 
 type Any = any;
@@ -71,7 +72,7 @@ test("live producer queues every clip mark for the conductor and detaches its ri
     },
     startUpdateTicker() { ready(); return () => {}; }, dispose() {},
   };
-  const testLib = { ...lib, createSandboxHost: () => host, bindLiveProducers: () => () => {} };
+  const testLib = { ...lib, createLiveMemory, createSandboxHost: () => host, bindLiveProducers: () => () => {} };
   runInNewContext(source("state-machine").replace('import("/s/companion-state-machine.mjs")', "Promise.resolve(testLib)"),
     { ...globals, testLib, fetch: async () => ({ ok: true, text: async () => "" }) });
   const runner = C.scenarioRunner();

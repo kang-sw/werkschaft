@@ -31,6 +31,9 @@ async function fixture(t, options = {}) {
   } : {};
   const storage = new Map(options.builtin ? [["ws.companion.stateMachine.builtin.pack", "1"]] : []);
   const { C, context } = loadCompanion({ ...timerGlobals, fetch: async url => {
+    // The memory bootstrap shares this fetch; answer it empty (404) outside
+    // the script-request accounting below (it is not a script fetch).
+    if (String(url).includes("/state-machine/memory")) return response(404, "");
     requests.push(url);
     if (url.includes("/default-pack/")) {
       const status = typeof options.defaultHTTP === "function" ? options.defaultHTTP(requests.filter(u => u.includes("/default-pack/")).length) : (options.defaultHTTP || 200);

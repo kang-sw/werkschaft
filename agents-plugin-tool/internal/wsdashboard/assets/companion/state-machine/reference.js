@@ -27,8 +27,10 @@
 // retain onEvent/tick for older hosts, which fall back on update-only scripts.
 // update runs at 20 Hz, pauses while hidden/collapsed, and gets elapsed dtMs
 // plus queued metadata events on wake. A null/undefined return holds the last
-// state with no result reply; { fallback: true } yields to built-ins until the
-// next state. A holding script sends only a 1 Hz liveness reply.
+// state; no reply is sent for a plain hold, but a clean hold that requested
+// a laptop swap or a memory write still replies so the host can commit it
+// (a holding script otherwise sends only a 1 Hz liveness reply).
+// { fallback: true } yields to built-ins until the next state.
 // A layer is { clip, section?, startSec?, endSec?, loop?, speed?, weight?,
 //   crossfadeMs?, fadeInMs?, fadeOutMs?, ease?, seq? }; overlays require id
 // and allow at most four. clip is a catalog Clip V2 key or std:motion/<key>.
@@ -51,6 +53,18 @@
 // including hold. A stale reply cannot commit a newer switch. Hidden laptop or
 // 1500ms from the first pending switch commits automatically. Studio logs the
 // same helper and pending flag without adding a laptop mesh.
+// Ephemeral memory (optional; host RAM plus a daemon RAM mirror, no disk):
+//   ctx.memory is { schema: 1, value, savedAtMs } when a previous tick (or
+//   a pre-refresh snapshot) set one and it has not expired; the member is
+//   omitted entirely otherwise. Always guard reads (ctx.memory?.value).
+//   ctx.setMemory?.({ schema: 1, value: { count: 1 }, ttlMs: 60000 })
+// commits like swapLaptop, only after a clean update return including
+// hold; the last call in a tick wins, and ctx.setMemory?.(null) clears it.
+// value is a plain JSON object (depth <= 4, at most 1024 serialized bytes,
+// no __proto__/constructor/prototype keys); ttlMs is optional, must be in
+// (0, 1800000], and defaults to 1800000. Invalid calls drop with a warning,
+// never a strike. Memory binds to the primary live conductor only: the
+// default/fallback conductor and Rig Studio never read or write the slot.
 // spawns require id and seq and dedupe by that pair (at most 16 per state).
 //
 // Spawns and clip:mark
