@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 12584f3e7de445a0
 sage-review-completeness-reviewed: 12584f3e7de445a0
+completed: 2026-12-20
 ---
 
 # Session-Rail Hold-to-Stop Button and Recursive Session-Tree Stop
@@ -297,3 +298,14 @@ Verified code evidence (2026-12-20):
      - Partial-failure response (`failed.length > 0`) displays the failure toast.
      - New-client/old-server response: a non-safe-only tree-stop HTTP 200 response lacking `tree_stopped` shows the localized warning/reload toast and never claims a completed cascade.
      - `@media (prefers-reduced-motion: reduce)` radial hold behaves cleanly.
+
+### Result (d88d3ff746) - 2026-12-20
+
+- The session rail now uses one-click sleep only for a self-safe session without live tree work. A 1.5-second hold requests a reversible stop of the selected ParentRef subtree. The context menu keeps single-process stop, including for a self-safe parent with active children. All eleven locales explain the scope and warn on partial failures or an older server's missing acknowledgement.
+- StopTree fences new work, settles admitted starts and notices, recollects published children, and retires jobs and processes deepest first. Only agent-origin jobs participate. Operation-owned holds release on success, error and shutdown. Process retirement failures remain visible. Fresh input can wake a stopped session with its retained mail.
+- The memory-only rail projection preserves self-only SafeStop. Legacy HTTP requests, recursive close ancestry, idle sleep and the canonical hold duration are unchanged. Compatibility stays T0. The two older browser fixtures now seed the holder cutover floor and use current harness choices.
+- Review repairs tied fresh-message accounting to the inbox drain, protected retained jobs of unknown origin after hosted-store startup failure and distinguished newly deferred scheduled prompts from old consent refusals. Unknown jobs block a safe click or surface as per-owner exec failures during a cascade. An incomplete holder scan refuses the operation before retirement.
+- Verified the daemon rebuild, asset generation and consistency, Go vet and static guards. All 365 dashboard rail cases, eleven-language parity checks and three Chromium scenarios passed. The final screenshot confirmed the Korean single-process note fits. The frontend verification command passed with 7,148 tests and three unrelated composer browser skips. The execjob race suite passed 1,079 cases with five tool/pipeline skips. After the scheduled-prompt fix, 123 focused runner race cases passed with no skips or warnings.
+- The race suite exposed an intermittent 409 in the safe-only success fixture. A descendant completion report could wake the lead between an idle check and the stop request. Those success fixtures now start a settled lead and independent peer without descendants. The affected case passed ten race-enabled repetitions. Separate tests retain coverage of sleeping descendants and user-origin jobs.
+- The final full wsagent race suite passed 8,234 cases with six opt-in or helper skips, 33 expected compaction diagnostics and zero tool or race warnings. The wait and Windows guards, Go vet and `git diff --check` passed again after the fixture change.
+- Full review covered the implementation and repair commits through `d88d3ff746`. The lead deferred a rare recurring-schedule case. Canceling a scheduled prompt admitted during one tree stop can leave its schedule ID marked fresh. A later stop with that schedule refused and operator input delivered could trigger an extra wake. Mid-turn durable steering can also leave a marker resident until the conversation is evicted.
