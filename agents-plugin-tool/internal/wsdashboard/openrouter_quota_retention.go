@@ -183,6 +183,18 @@ func (s *planUsageStore) expireOpenRouterQuotaSlotMetaLocked(slot string, nowMs 
 			refs = filtered
 		}
 		if len(refs) > 0 {
+			remaining := m.count - int64(len(refs))
+			var next []wsmeta.OpenRouterQuotaSeqRef
+			if remaining > 0 {
+				var err error
+				next, err = s.meta.OpenRouterQuotaOldestSeqs(context.Background(), slot, cutoff, true, 1)
+				if err != nil || len(next) == 0 {
+					// Do not publish a partial logical drop. The heap node is
+					// restored by the caller, so a later completion can retry
+					// after the metadata/SQLite view is consistent again.
+					return nil, false
+				}
+			}
 			progressed = true
 			for _, ref := range refs {
 				seqs = append(seqs, ref.Seq)
@@ -194,12 +206,8 @@ func (s *planUsageStore) expireOpenRouterQuotaSlotMetaLocked(slot string, nowMs 
 			if m.count == 0 {
 				m.hasOldest, m.hasNewest = false, false
 				m.newest = planUsageWindow{}
-			} else if next, err := s.meta.OpenRouterQuotaOldestSeqs(context.Background(), slot, cutoff, true, 1); err == nil && len(next) > 0 {
+			} else if remaining > 0 {
 				m.oldestAsOf, m.hasOldest = next[0].AsOf, true
-			} else if err != nil {
-				// Logical drop is already queued; keep the stale oldest so the
-				// heap retries this slot rather than losing track of it.
-				m.hasOldest = true
 			}
 			s.openRouterQuotaMeta[slot] = m
 			s.invalidateOpenRouterQuotaViewLocked(slot)

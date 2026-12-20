@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -173,5 +174,130 @@ func TestOpenRouterQuotaExpiryHeapBoundedAtCap(t *testing.T) {
 	}
 	if got := len(orQuotaRowsForSlot(orQuotaRows(e.snapshot(), openRouterQuotaHistoryStoreKey), slotA)); got != planUsageHistoryCap {
 		t.Fatalf("physical rows after capped append = %d, want cap %d", got, planUsageHistoryCap)
+	}
+}
+
+func TestOpenRouterQuotaExpiryMissingSurvivorRestoresHeapAndState(t *testing.T) {
+	base := orQuotaBase()
+	minute := int64(time.Minute / time.Millisecond)
+	freshAsOf := base + minute
+	nowMs := base + planUsageHistoryAge.Milliseconds() + minute
+	e := orQuotaNewMetaEnv(t)
+	fp := wscred.OpenRouterFingerprint(orQuotaFakeKeyA)
+	slot := openRouterSlotID(fp)
+
+	e.accept(fp, orQuotaSnapshot(base, 50, 5, orQuotaResetString(base+int64(3*24*time.Hour/time.Millisecond))), base)
+	e.accept(fp, orQuotaSnapshot(freshAsOf, 50, 10, orQuotaResetString(freshAsOf+int64(3*24*time.Hour/time.Millisecond))), freshAsOf)
+	rows := orQuotaRows(e.snapshot(), openRouterQuotaHistoryStoreKey)
+	if len(rows) != 2 {
+		t.Fatalf("seeded quota rows = %d, want 2", len(rows))
+	}
+	var oldRow, freshRow orQuotaStoredRow
+	for _, row := range rows {
+		switch row.AsOf {
+		case base:
+			oldRow = row
+		case freshAsOf:
+			freshRow = row
+		}
+	}
+	if oldRow.Seq == 0 && freshRow.Seq == 0 {
+		t.Fatalf("seeded rows did not expose distinct seqs: %+v", rows)
+	}
+
+	// Warm the slot view so a failed sweep must preserve its cache too, then
+	// capture every in-memory state that the expiry path could publish.
+	e.s.mu.Lock()
+	latestBefore := e.s.openRouterQuotaLatest[slot]
+	metaBefore := e.s.openRouterQuotaMeta[slot]
+	heapAtBefore := e.s.openRouterQuotaExpiryIdx[slot].at
+	markerBefore := map[string]int64{}
+	for key, value := range e.s.openRouterQuotaMarkers {
+		markerBefore[key] = value
+	}
+	pendingBefore := append([]int64(nil), e.s.openRouterQuotaPendingSeqs...)
+	e.s.mu.Unlock()
+	if got := orQuotaProjectLocked(t, e.s, slot, latestBefore, freshAsOf); got == nil || got.Status != "ok" {
+		t.Fatalf("seeded quota projection = %+v", got)
+	}
+	e.s.mu.Lock()
+	viewBefore := e.s.openRouterQuotaViews[slot]
+	e.s.mu.Unlock()
+
+	// Remove only the fresh row after metadata is captured. The expired-row
+	// query still finds the old row, but the survivor query unexpectedly finds
+	// none, without any production test hook.
+	if _, err := e.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, nil, nil, []int64{freshRow.Seq}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	deleted := e.s.expireOpenRouterQuotaLocked(nowMs)
+	metaAfter := e.s.openRouterQuotaMeta[slot]
+	latestAfter := e.s.openRouterQuotaLatest[slot]
+	heapAtAfter := e.s.openRouterQuotaExpiryIdx[slot].at
+	viewAfter := e.s.openRouterQuotaViews[slot]
+	markerAfter := map[string]int64{}
+	for key, value := range e.s.openRouterQuotaMarkers {
+		markerAfter[key] = value
+	}
+	pendingAfter := append([]int64(nil), e.s.openRouterQuotaPendingSeqs...)
+	heapLen := len(e.s.openRouterQuotaExpiry)
+	e.s.mu.Unlock()
+	if len(deleted) != 0 || !reflect.DeepEqual(metaAfter, metaBefore) || latestAfter != latestBefore ||
+		heapAtAfter != heapAtBefore || !reflect.DeepEqual(viewAfter, viewBefore) ||
+		!reflect.DeepEqual(markerAfter, markerBefore) || !reflect.DeepEqual(pendingAfter, pendingBefore) || heapLen != 1 {
+		t.Fatalf("missing-survivor failure published state: meta=%+v/%+v latest=%+v/%+v heap=%d/%d view=%v/%v markers=%v/%v pending=%v/%v heapLen=%d",
+			metaAfter, metaBefore, latestAfter, latestBefore, heapAtAfter, heapAtBefore,
+			viewAfter, viewBefore, markerAfter, markerBefore, pendingAfter, pendingBefore, heapLen)
+	}
+	if got := len(orQuotaRows(e.snapshot(), openRouterQuotaHistoryStoreKey)); got != 1 {
+		t.Fatalf("missing-survivor sweep wrote a delete: rows=%d, want 1", got)
+	}
+
+	// Restore the removed row through the real SQLite mutation API. A retry
+	// now returns exactly the aged row and advances metadata to the fresh one.
+	orQuotaAppendHistory(t, e.meta, openRouterQuotaHistoryStoreKey, []planUsageSample{orQuotaDecodeRow(t, freshRow)})
+	e.s.mu.Lock()
+	deleted = e.s.expireOpenRouterQuotaLocked(nowMs)
+	metaAfter = e.s.openRouterQuotaMeta[slot]
+	heapAtAfter = e.s.openRouterQuotaExpiryIdx[slot].at
+	e.s.openRouterQuotaPendingSeqs = append(e.s.openRouterQuotaPendingSeqs, deleted...)
+	secondRetry := e.s.expireOpenRouterQuotaLocked(nowMs)
+	e.s.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != oldRow.Seq {
+		t.Fatalf("restored-row expiry seqs = %v, want [%d]", deleted, oldRow.Seq)
+	}
+	if metaAfter.count != 1 || metaAfter.oldestAsOf != freshAsOf || !metaAfter.hasOldest || !metaAfter.hasNewest {
+		t.Fatalf("restored-row metadata = %+v, want one fresh survivor", metaAfter)
+	}
+	if len(secondRetry) != 0 || heapAtAfter < nowMs {
+		t.Fatalf("stable retry = seqs %v heapAt=%d now=%d", secondRetry, heapAtAfter, nowMs)
+	}
+	if _, err := e.meta.MutateUsageHistory(context.Background(), openRouterQuotaHistoryStoreKey, nil, nil, deleted); err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	e.s.openRouterQuotaPendingSeqs = nil
+	e.s.mu.Unlock()
+	if got := orQuotaRowsForSlot(orQuotaRows(e.snapshot(), openRouterQuotaHistoryStoreKey), slot); len(got) != 1 || got[0].AsOf != freshAsOf {
+		t.Fatalf("restored-row physical survivors = %+v, want one fresh row", got)
+	}
+
+	// Closing the real SQLite store makes the expired-row query fail. The
+	// same failure contract must restore the due node without publishing state.
+	if err := e.meta.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.meta = nil
+	e.s.mu.Lock()
+	queryErrorMetaBefore := e.s.openRouterQuotaMeta[slot]
+	queryErrorHeapAtBefore := e.s.openRouterQuotaExpiryIdx[slot].at
+	deleted = e.s.expireOpenRouterQuotaLocked(freshAsOf + planUsageHistoryAge.Milliseconds() + 1)
+	heapLen = len(e.s.openRouterQuotaExpiry)
+	metaAfter = e.s.openRouterQuotaMeta[slot]
+	heapAtAfter = e.s.openRouterQuotaExpiryIdx[slot].at
+	e.s.mu.Unlock()
+	if len(deleted) != 0 || heapLen != 1 || !reflect.DeepEqual(metaAfter, queryErrorMetaBefore) || heapAtAfter != queryErrorHeapAtBefore {
+		t.Fatalf("query-error expiry = seqs %v heap=%d meta=%+v", deleted, heapLen, metaAfter)
 	}
 }
