@@ -15,10 +15,11 @@
 // script's budget and the posted intent is plain data.
 
 import { createBuiltinEngine } from "./builtin.ts";
+import { MEMORY_INVALID_WARNING, validateMemoryWrite } from "./memory.ts";
 import { SELF_BUDGET_MS } from "./types.ts";
 import type {
   BuiltinScenarioTable, HostToBridge, StateMachineContext, StateMachineContract, StateMachineEvent,
-  StateMachineModule, StateMachineUpdate, UpdateContext, WorkerProbe,
+  StateMachineModule, StateMachineUpdate, UpdateContext, WorkerProbe, MemoryWrite,
 } from "./types.ts";
 
 type WorkerApi = {
@@ -43,6 +44,12 @@ const post = api.postMessage.bind(api);
 const listen = api.addEventListener.bind(api);
 const now = performance.now.bind(performance);
 const clone = structuredClone;
+// Captured before any pack code runs, so a script cannot suppress the warning.
+const workerConsole = (globalThis as unknown as { console?: { warn?: unknown } }).console;
+const warnInvalidMemory: ((message: string) => void) | null =
+  typeof workerConsole?.warn === "function"
+    ? (workerConsole.warn as (message: string) => void).bind(workerConsole)
+    : null;
 const createUrl = URL.createObjectURL;
 const BlobCtor = Blob;
 const load = (url: string): Promise<{ [name: string]: unknown }> => import(url);
@@ -128,7 +135,36 @@ async function init(msg: Extract<HostToBridge, { type: "init" }>): Promise<void>
 function callUpdate(msg: Extract<HostToBridge, { type: "update" }>): void {
   if (!updateFn) return;
   let swapRequested = false;
-  const viewObj: { [key: string]: unknown } = { ...msg.ctx, swapLaptop: () => { swapRequested = true; } };
+  // Last valid setMemory call in the tick wins; an invalid call is warn-dropped
+  // (constant warning, no strike) and leaves any earlier valid call pending.
+  let hasMemory = false;
+  let memoryPayload: MemoryWrite | null = null;
+  let memoryInvalid = false;
+  const setMemory = (payload: unknown): void => {
+    if (payload === null) {
+      hasMemory = true;
+      memoryPayload = null;
+      return;
+    }
+    let checked: ReturnType<typeof validateMemoryWrite> | null = null;
+    try {
+      checked = validateMemoryWrite(payload);
+    } catch {
+      checked = null;
+    }
+    if (!checked?.ok) {
+      memoryInvalid = true;
+      try {
+        warnInvalidMemory?.(MEMORY_INVALID_WARNING);
+      } catch {
+        // The reply flag below still reports the drop to the host.
+      }
+      return;
+    }
+    hasMemory = true;
+    memoryPayload = checked.value;
+  };
+  const viewObj: { [key: string]: unknown } = { ...msg.ctx, swapLaptop: () => { swapRequested = true; }, setMemory };
   delete viewObj["builtin"];
   const view = viewObj as unknown as UpdateContext;
   let cloned: unknown = undefined;
@@ -154,7 +190,7 @@ function callUpdate(msg: Extract<HostToBridge, { type: "update" }>): void {
   const clean = error === undefined && protocolError === undefined;
   const swap = clean && swapRequested;
   const overBudget = durationMs > SELF_BUDGET_MS;
-  if (error !== undefined || protocolError !== undefined || hasState || overBudget || swap) {
+  if (error !== undefined || protocolError !== undefined || hasState || overBudget || swap || (clean && hasMemory) || memoryInvalid) {
     if (msg.ack) maxDurationSinceAck = 0;
     const reply: { [key: string]: unknown } = {
       type: "update-result", generationId, seq: msg.seq, durationMs,
@@ -168,6 +204,8 @@ function callUpdate(msg: Extract<HostToBridge, { type: "update" }>): void {
         reply["pendingEpoch"] = msg.pendingEpoch;
       }
     }
+    if (clean && hasMemory) reply["memory"] = memoryPayload;
+    if (memoryInvalid) reply["memoryInvalid"] = true;
     post(reply);
     return;
   }

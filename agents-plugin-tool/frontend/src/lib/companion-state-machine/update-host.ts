@@ -5,12 +5,13 @@
 // fallback, and epoch-matched swapLaptop commits.
 
 import { buildContext, MS_MAX, sanitizeEvent } from "./dto.ts";
+import { MEMORY_INVALID_WARNING, stampMemoryWrite, validateMemoryWrite } from "./memory.ts";
 import { validateMixerState } from "./mixer-state.ts";
 import {
   HARD_STALL_MS, SELF_BUDGET_MS, UPDATE_ACK_MS, UPDATE_EVENTS_MAX, UPDATE_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  HostToBridge, MixerUpdate, StateMachineContext, StateMachineContract, StateMachineEvent,
+  HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext, StateMachineContract, StateMachineEvent,
 } from "./types.ts";
 import type { SandboxDiagnostic, SandboxEnv, TimerHandle } from "./host.ts";
 
@@ -29,6 +30,8 @@ export type UpdateHostDeps = {
   strike(why: string, durationMs?: number): void;
   resetStrikes(): void;
   fallBack(why: string, recoverable?: boolean): void;
+  /** Optional memory sink; only the live primary host injects one. */
+  commitMemory?: (change: MemoryCommit) => void;
 };
 
 type UpdateTickerState = {
@@ -300,6 +303,79 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
     }
   }
 
+  /**
+   * Epoch guard for a memory-carrying reply, using the same expected/current
+   * sources as the swap commit (ticker getter first, then the step's expected
+   * epoch). Memory is independent of swap: a reply without `pendingEpoch`
+   * has nothing to compare and is not blocked, but a present echo that is
+   * malformed or no longer current marks the reply stale for memory too.
+   */
+  function memoryEpochStale(data: { [key: string]: unknown }, pending: PendingUpdate): boolean {
+    if (!Object.hasOwn(data, "pendingEpoch")) return false;
+    const echoed = data["pendingEpoch"];
+    if (typeof echoed !== "number" || !Number.isFinite(echoed)) return true;
+    let reference: number | undefined;
+    try {
+      reference = ticker?.getEpoch ? ticker.getEpoch() : pending.expectedEpoch;
+    } catch {
+      return true;
+    }
+    if (reference === undefined) return false;
+    if (typeof reference !== "number" || !Number.isFinite(reference)) return true;
+    return echoed !== reference;
+  }
+
+  function warnMemoryInvalid(warnings: string[], durationMs: number): void {
+    deps.emit("warning", MEMORY_INVALID_WARNING, durationMs);
+    if (!warnings.includes(MEMORY_INVALID_WARNING)) warnings.push(MEMORY_INVALID_WARNING);
+  }
+
+  function deliverMemoryCommit(change: MemoryCommit): void {
+    if (!deps.commitMemory) return;
+    try {
+      deps.commitMemory(change);
+    } catch {
+      // A failing sink must not stop the update loop or strike the script.
+    }
+  }
+
+  /**
+   * Validates and commits the reply's memory write (or clear) exactly once.
+   * Callers invoke this only on the clean update-result paths (no error, no
+   * protocol error, state already validated); the pending record has already
+   * been consumed by seq, so duplicate replies never reach here. Over-budget
+   * and stale-epoch replies drop the write silently (the strike/stale handling
+   * already reported those); invalid payloads warn-drop with the constant
+   * warning and never strike. Absent a sink, valid writes are no-ops.
+   */
+  function maybeCommitMemory(
+    data: { [key: string]: unknown },
+    pending: PendingUpdate,
+    durationMs: number,
+    warnings: string[],
+  ): void {
+    const invalidFlag = data["memoryInvalid"] === true;
+    if (Object.hasOwn(data, "memory")) {
+      const eligible = durationMs <= SELF_BUDGET_MS && !memoryEpochStale(data, pending);
+      if (eligible) {
+        const rawMemory = data["memory"];
+        if (rawMemory === null) {
+          deliverMemoryCommit(null);
+        } else {
+          const checked = validateMemoryWrite(rawMemory);
+          const stamped = checked.ok ? stampMemoryWrite(checked.value, Date.now()) : null;
+          if (stamped) deliverMemoryCommit(stamped);
+          else warnMemoryInvalid(warnings, durationMs);
+        }
+      }
+    }
+    // The Worker already dropped an offending call; report it here too,
+    // unless the payload handling above already warned for this reply.
+    if (invalidFlag && !warnings.includes(MEMORY_INVALID_WARNING)) {
+      warnMemoryInvalid(warnings, durationMs);
+    }
+  }
+
   return {
     contract: () => activeContract,
 
@@ -476,7 +552,9 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
 
       if (type === "alive") {
         if (durationMs <= SELF_BUDGET_MS) deps.resetStrikes();
-        finish(null, [], false, false);
+        const aliveWarnings: string[] = [];
+        if (data["memoryInvalid"] === true) warnMemoryInvalid(aliveWarnings, durationMs);
+        finish(null, aliveWarnings, false, false);
         return;
       }
 
@@ -503,6 +581,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           return;
         }
         for (const warning of checked.warnings) deps.emit("warning", warning, durationMs);
+        const stepWarnings = [...checked.warnings];
         if (checked.state !== null) {
           if ("fallback" in checked.state) {
             reversibleFallback = true;
@@ -513,21 +592,24 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           notifyMixerState(checked.state);
         }
         maybeCommitSwap(data, pending.expectedEpoch);
+        maybeCommitMemory(data, pending, durationMs, stepWarnings);
         if (durationMs > SELF_BUDGET_MS) {
           deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
         } else {
           deps.resetStrikes();
         }
-        finish(checked.state, checked.warnings, !deps.isActive(), swapFlag);
+        finish(checked.state, stepWarnings, !deps.isActive(), swapFlag);
         return;
       }
 
-      // Hold reply: reported because of swapLaptop and/or over-budget self time.
+      // Hold reply: reported because of swapLaptop, memory, and/or over-budget self time.
+      const holdWarnings: string[] = [];
       maybeCommitSwap(data, pending.expectedEpoch);
+      maybeCommitMemory(data, pending, durationMs, holdWarnings);
       if (durationMs > SELF_BUDGET_MS) {
         deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
       }
-      finish(null, [], !deps.isActive(), swapFlag);
+      finish(null, holdWarnings, !deps.isActive(), swapFlag);
     },
   };
 }
