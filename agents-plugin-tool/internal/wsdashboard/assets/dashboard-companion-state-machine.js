@@ -176,9 +176,8 @@
   let last = { packId: "", status: "none", reason: "" };
   let liveSignals = null;
   // Page-scoped live memory (host RAM authoritative, daemon RAM mirror).
-  // Created once per page from the loaded library and deliberately NOT
-  // stopped by stop()/detach(): the slot survives reattachment and
-  // recovery, and bootstrap stale-seed guards decide what may reseed it.
+  // Keep records across reattachment and recovery. Only the mirror
+  // scheduler pauses when the stage detaches.
   let liveMemory = null;
   const spawnStats = { intent: 0, mixer: 0, last: null };
   function recordSpawn(entries, path = "intent") {
@@ -554,6 +553,7 @@
   }
 
   function stop(att) {
+    liveMemory?.setHidden(true);
     clearRecoveryTimer(att);
     const run = att.run;
     att.run = null;
@@ -661,7 +661,7 @@
     // (which passes no target / a non-run target) ever receives a snapshot.
     // A separate reversible fallback alongside the primary does not inert
     // the primary's own reads; host identity, liveness and defaultMode do.
-    const isPrimary = target === run && !!run?.host && run.host === target.host && !run.defaultMode;
+    const isPrimary = target === run && alive(att, run) && run.host && !run.hostDisposed && !run.defaultMode;
     if (!isPrimary || !liveMemory) return base;
     const memory = liveMemory.snapshot(att.pack.id);
     return memory ? { ...base, memory } : base;
@@ -786,7 +786,7 @@
       // fallback conductor yields the stage. The fallback host is created
       // without this sink at all.
       commitMemory: change => {
-        if (!alive(att, run) || run.host !== primary || run.defaultMode) return;
+        if (!alive(att, run) || run.host !== primary || run.hostDisposed || run.defaultMode) return;
         memory.commit(att.pack.id, change);
       },
     });
