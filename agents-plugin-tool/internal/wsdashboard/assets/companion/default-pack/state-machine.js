@@ -1,4 +1,4 @@
-// Default companion state machine (v3 Single Authority).
+// AvatarSample_M2 desk companion state machine (v3 Single Authority).
 //
 // Contract: export function update(dtMs, events, ctx) -> MixerUpdate | null | undefined
 //
@@ -56,6 +56,7 @@ const DUR = {
   coffee_sip: 7200,
   wakeup_jolt: 2150,
   sleepy_startle: 4800,
+  pillow_rise: 3680,
 };
 
 // Laptop swap variants picked at random on session:switch (avoiding an immediate
@@ -263,6 +264,12 @@ function commitSwapImmediately(ctx, now) {
 }
 
 // Prepend wake-up or busted-slacking transition before a new laptop action.
+function wakeStep() {
+  return state.deepAsleep
+    ? oneShotStep("pillow_rise", DUR.pillow_rise, { crossfadeMs: 180 })
+    : oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" });
+}
+
 function prependRecovery(steps, { urgent = false } = {}) {
   const prefix = [];
   const delta = {};
@@ -279,16 +286,9 @@ function prependRecovery(steps, { urgent = false } = {}) {
     }
   }
   if (state.asleep) {
-    const wasDeep = state.deepAsleep;
     delta.asleep = false;
     delta.deepAsleep = false;
-    if (!urgent) {
-      prefix.push(
-        wasDeep
-          ? oneShotStep("sleepy_startle", DUR.sleepy_startle, { gaze: "camera" })
-          : oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" })
-      );
-    }
+    if (!urgent) prefix.push(wakeStep());
   }
   return { steps: prefix.length ? [...prefix, ...steps] : steps, delta };
 }
@@ -304,7 +304,10 @@ function enqueueCandidate(candidate, now, ctx) {
 
   const current = state.queue[0];
   const playingOneShot = isTimedStep(current);
-  if (playingOneShot && priority < state.activePriority) {
+  const waking = current?.clip === "pillow_rise" || current?.clip === "wakeup_jolt";
+  const keepWake = waking && !isLaptopSwap && !candidate.isLaptopDizzy &&
+    (priority < 50 || candidate.brainPhase !== undefined);
+  if (playingOneShot && priority < state.activePriority && !(keepWake && candidate.brainPhase !== undefined)) {
     return false;
   }
 
@@ -325,9 +328,17 @@ function enqueueCandidate(candidate, now, ctx) {
       (phone !== undefined && phone === (state.brainPhase === "working") && !state.slackingOnPhone)) {
     state.pendingBrainPhase = false;
   }
-  state.queue = steps;
-  state.stepElapsedMs = 0;
-  state.activePriority = isTimedStep(steps[0]) ? priority : 0;
+  // Finish lifting the arms even when speech or a brief task ends mid-wake.
+  // If the pickup hasn't begun, cancel it without miming a phone put-down.
+  if (keepWake) {
+    const tail = steps[0].clip === "phone_putdown" ? steps.slice(1) : steps;
+    state.queue = [current, ...tail];
+    state.activePriority = priority;
+  } else {
+    state.queue = steps;
+    state.stepElapsedMs = 0;
+    state.activePriority = isTimedStep(steps[0]) ? priority : 0;
+  }
 
   if (isLaptopSwap) {
     state.swapPendingCommit = true;
@@ -366,7 +377,7 @@ function handleBrainPhase(nextPhase, replying, now) {
       !state.slackingOnPhone &&
       state.queue.length >= 2 &&
       (cur?.clip === "phone_hold" ||
-        (cur?.clip === "wakeup_jolt" && state.queue[1]?.clip === "phone_hold"))
+        (["pillow_rise", "wakeup_jolt"].includes(cur?.clip) && state.queue[1]?.clip === "phone_hold"))
     ) {
       state.queue[state.queue.length - 1] = loopStep(targetClip);
       state.activePriority = Math.max(state.activePriority, 55);
@@ -376,7 +387,7 @@ function handleBrainPhase(nextPhase, replying, now) {
     const steps = [];
     const delta = { holdingPhone: true, slackingOnPhone: false, asleep: false, deepAsleep: false };
     if (state.asleep) {
-      steps.push(oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" }));
+      steps.push(wakeStep());
     }
     if (!state.holdingPhone) {
       steps.push(oneShotStep("phone_hold", DUR.phone_hold));
@@ -424,6 +435,9 @@ function handleLeadState(phase) {
 
   // If a higher-priority one-shot (e.g. laptop_swap) is playing, update its landing step.
   updateTrailingSteady();
+
+  // Keep the wake arc intact while a thinking lead switches to tools.
+  if (workPhase(phase) && ["pillow_rise", "wakeup_jolt", "phone_facedown_merong"].includes(state.queue[0]?.clip)) return null;
 
   if (phase === "thinking") {
     const recovery = prependRecovery([loopStep("laptop_thinking", { crossfadeMs: 300 })]);
@@ -651,6 +665,7 @@ function handleOtherSessionDone() {
 function handleVoiceActivity(payload) {
   const active = Boolean(payload?.active);
   const wasActive = state.voiceActive;
+  if (active === wasActive) return null;
   state.voiceActive = active;
   resetIdle();
 
@@ -704,7 +719,7 @@ function handleTypingActivity(payload) {
     const steps = [];
     const delta = { holdingPhone: true, slackingOnPhone: false, asleep: false, deepAsleep: false };
     if (state.asleep) {
-      steps.push(oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" }));
+      steps.push(wakeStep());
     }
     if (!state.holdingPhone) {
       steps.push(oneShotStep("phone_hold", DUR.phone_hold));
@@ -713,6 +728,10 @@ function handleTypingActivity(payload) {
     return { id: "user_typing_messenger", priority: 36, cooldownMs: 1500, steps, delta };
   }
 
+  // End optional rest gestures as soon as the composer takes focus.
+  if (state.leadPhase === "idle" && GESTURES[state.queue[0]?.clip]) {
+    return { id: "typing_refocus", priority: 36, steps: [laptopSteadyStep()] };
+  }
   // Main composer / whiteboard: wake up or bust slacking, then watch attentively.
   if (state.slackingOnPhone || state.asleep || state.holdingPhone) {
     const recovery = prependRecovery([loopStep("idle", { gaze: "cursor", crossfadeMs: 260 })]);
@@ -722,13 +741,14 @@ function handleTypingActivity(payload) {
 }
 
 function handlePointer(payload) {
-  if (payload?.action === "hover") return null;
+  if (!payload?.action || payload.action === "hover") return null;
   resetIdle();
-  if (payload?.action === "poke" && payload.knock) {
+  if (payload?.action === "poke" && (payload.knock || state.deepAsleep)) {
+    const knock = payload.knock || {};
     // Optional coordinates are also the feature probe for directional-gaze hosts.
-    const gaze = Number.isFinite(payload.knock.dirX) && Number.isFinite(payload.knock.dirY)
-      ? { target: "dir", x: payload.knock.dirX, y: payload.knock.dirY } : "camera";
-    const rawKind = typeof payload.knock.kind === "string" ? payload.knock.kind : "";
+    const gaze = Number.isFinite(knock.dirX) && Number.isFinite(knock.dirY)
+      ? { target: "dir", x: knock.dirX, y: knock.dirY } : "camera";
+    const rawKind = state.deepAsleep ? "sleepy_startle" : knock.kind;
     const rawDur = finite(DUR[rawKind]);
     const kind = rawDur !== undefined && rawDur > 0 ? rawKind : "knock_startle";
     const ms = rawDur !== undefined && rawDur > 0 ? rawDur : DUR.knock_startle;
@@ -783,96 +803,357 @@ function handleUserPresence() {
 // Idle & circadian routine (driven by ui:idle and dtMs ticks)
 // ---------------------------------------------------------------------------
 
-function advanceIdleRoutine(ctx) {
-  if (state.brainPhase === "working") return null;
-  if (state.leadPhase !== "idle") return null;
-  if (state.voiceActive || state.typingActive) return null;
+// The desk companion. Only slow traits, quiet timers and stable routines
+// can cross a worker lifetime. Never serialize events, identities or commands.
+const MEMORY_TTL = 30 * 60 * 1000;
+const traits = { fatigue: .16, focus: 0, curiosity: .22, tension: 0, rapport: .08 };
+const life = {
+  elapsed: 0, next: 0, last: "", previous: "", lastSaved: -15000, changed: false,
+  greetingWait: 0, coffeeWait: 0, effectWait: 0, rush: 0,
+  beat: null, prompt: null, hiddenAt: null, hovering: false, knockTime: -30000,
+  focusChange: null, settle: 0, steamSeq: -1, hoverWait: 0,
+};
+const ACCENTS = {
+  read_closer: 4650, listen_tilt: 3800, look_back: 3340, caught_glance: 2940,
+  shoulder_release: 4860, phone_peek: 3750, slow_blink: 3320,
+};
+const GESTURES = {
+  desk_yawn: 5840, eye_rub: 4920, chin_rest: 8360, desk_hello: 3620, desk_stretch: 6620,
+};
+const unit = x => Math.min(1, Math.max(0, x));
+const bounded = (x, max, fallback = 0) => Math.min(max, Math.max(0, finite(x) ?? fallback));
+const between = (lo, hi) => Math.round(lo + Math.random() * (hi - lo));
+const workPhase = phase => phase === "thinking" || phase === "tool" || phase === "replying";
 
+// One optional host seam. Reading and buffering must be synchronous. The
+// module itself is the only memory on legacy hosts; no browser storage.
+function characterSlot(ctx, write) {
+  try {
+    if (!write) return ctx?.memory;
+    if (typeof ctx?.setMemory === "function") {
+      ctx.setMemory({ schema: 1, value: write(), ttlMs: MEMORY_TTL });
+    }
+  } catch {
+    // An unavailable or full host cache must not disable animation.
+  }
+}
+
+function restoreCharacter(ctx) {
+  if (isNight(ctx)) traits.fatigue = .57;
+  life.next = between(15000, 27000);
+  const slot = characterSlot(ctx);
+  const v = slot?.value;
+  // The host stamps the envelope on read. Retain the payload clock for hosts that omit it.
+  const saved = finite(slot?.savedAtMs) ?? finite(v?.savedAtMs);
+  if (slot?.schema !== 1 || !v || typeof v !== "object" || saved === undefined) return;
+  const age = state.nowMs - saved;
+  if (age < 0 || age >= MEMORY_TTL) return;
+
+  for (const name of Object.keys(traits)) traits[name] = bounded(v[name], 1, traits[name]);
+  traits.tension *= Math.exp(-age / 25000);
+  traits.focus *= Math.exp(-age / 60000);
+  const known = k => typeof k === "string" && (finite(ACCENTS[k]) || finite(GESTURES[k]));
+  life.last = known(v.last) ? v.last : "";
+  life.previous = known(v.previous) ? v.previous : "";
+  life.next = Math.max(4500, bounded(v.next, 120000, life.next) - age);
+  life.greetingWait = Math.max(0, bounded(v.greetingWait, 900000) - age);
+  life.coffeeWait = Math.max(0, bounded(v.coffeeWait, 900000) - age);
+  state.idleBreakFlip = v.flip === 1 ? 1 : 0;
+  if (LAPTOP_SWAP_CLIPS.has(v.swap)) lastSwapVariant = v.swap;
+
+  // Current input and work always win. Restore only a settled resting pose.
+  if (state.brainPhase === "working" || state.leadPhase !== "idle" ||
+      state.voiceActive || state.typingActive || ctx?.ui?.composerTyping || ctx?.alerts?.urgentActive ||
+      ctx?.lead?.openAsks > 0 || ctx?.pendingLaptopSwap) return;
+  const stage = [1, 2, 3, 4, 5].includes(v.stage) ? v.stage : 0;
+  state.idleMs = bounded(v.idle, 360000);
+  state.idleStage = stage;
+  if (stage >= 4) {
+    state.asleep = true;
+    state.deepAsleep = stage === 5;
+    state.queue = [loopStep(state.deepAsleep ? "sleepy_deep" : "sleepy")];
+  } else if (stage === 3 && v.phone === true) {
+    state.holdingPhone = state.slackingOnPhone = true;
+    state.queue = [loopStep("phone_browse")];
+  } else if (stage) state.queue = [loopStep("idle_relaxed")];
+}
+
+function saveCharacter(ctx) {
+  if (life.elapsed - life.lastSaved < (life.changed ? 750 : 15000)) return;
+  life.lastSaved = life.elapsed;
+  life.changed = false;
+  characterSlot(ctx, () => {
+    const stage = restStage();
+    const value = {
+      savedAtMs: state.nowMs, last: life.last, previous: life.previous,
+      next: Math.round(life.next), greetingWait: Math.round(life.greetingWait),
+      coffeeWait: Math.round(life.coffeeWait), swap: lastSwapVariant,
+      idle: Math.round(bounded(state.idleMs, 360000)), stage,
+      phone: state.slackingOnPhone, flip: state.idleBreakFlip % 2,
+    };
+    for (const k of Object.keys(traits)) value[k] = Math.round(traits[k] * 10000) / 10000;
+    return value;
+  });
+}
+
+function ageCharacter(dt, ctx) {
+  life.elapsed += dt;
+  for (const k of ["next", "greetingWait", "coffeeWait", "effectWait", "rush", "settle", "hoverWait"]) {
+    life[k] = Math.max(0, life[k] - dt);
+  }
   const night = isNight(ctx);
-  const tRelax = 35000;
-  const tBreak = 75000;
-  const tSlack = 130000;
-  const tSleepy = night ? 90000 : 210000;
-  const tDeep = night ? 150000 : 300000;
-  const stage = state.idleStageEpoch === state.idleEpoch ? state.idleStage : 0;
-  const idleEpoch = state.idleEpoch;
+  const busy = workPhase(state.leadPhase) || state.brainPhase === "working";
+  const seconds = Math.min(dt, 300000) / 1000;
+  const approach = (k, target, tau) => {
+    traits[k] += (target - traits[k]) * (1 - Math.exp(-seconds / tau));
+  };
+  approach("focus", busy ? 1 : 0, busy ? 22 : 16);
+  approach("tension", 0, 19);
+  approach("curiosity", busy ? .13 : .45, 40);
+  approach("rapport", .08, 1100);
+  const floor = night ? .47 : .075;
+  if (state.asleep) approach("fatigue", floor, state.deepAsleep ? 95 : 230);
+  else approach("fatigue", night ? .98 : busy ? .82 : .69,
+    life.coffeeWait ? 940 : night ? 185 : busy ? 650 : 370);
+}
 
-  if (state.idleMs >= tDeep && stage < 5) {
-    const delta = { idleStage: 5, asleep: true, deepAsleep: true, holdingPhone: false, slackingOnPhone: false };
-    const steps = [];
-    if (state.holdingPhone) {
-      steps.push(oneShotStep("phone_putdown", DUR.phone_putdown));
+
+// Attention has a short lifetime. Routine motion may yield at any time
+// to a real event; an expressive follow-up never blocks the authority queue.
+function suggest(clip, delay, lifetime, priority = 1, cue = "") {
+  if (life.prompt && life.elapsed < life.prompt.until && priority < life.prompt.priority) return;
+  life.prompt = { clip, due: life.elapsed + delay, until: life.elapsed + delay + lifetime, priority, cue };
+}
+
+function notice(kind, payload) {
+  const now = life.elapsed;
+  if (kind === "user:message_send" || (kind === "ui:pointer" && payload.action === "click")) {
+    life.prompt = life.beat = null;
+    life.next = Math.max(life.next, 6300);
+  }
+  if (kind === "ui:pointer") {
+    if (!payload.action || payload.action === "hover") {
+      const over = payload.hover === "stage";
+      if (over && !life.hovering && !life.hoverWait && !state.asleep && !state.holdingPhone) {
+        traits.curiosity = unit(traits.curiosity + .17);
+        if (!life.next || traits.curiosity > .51 || traits.rapport > .3) {
+          suggest("look_back", 700, 2800, 1, "hover");
+          life.hoverWait = 22000;
+        }
+      }
+      life.hovering = over;
+      if (!over && life.prompt?.cue === "hover") life.prompt = null;
+    } else if (payload.action === "poke") {
+      const repeat = now - life.knockTime < 12500 || payload.knock?.count > 1;
+      life.knockTime = now;
+      traits.rapport = unit(traits.rapport + .09);
+      traits.curiosity = unit(traits.curiosity + .26);
+      traits.tension = unit(traits.tension + .21);
+      life.changed = true;
+      if (repeat) suggest("look_back", between(3900, 5400), 4400, 3, "question");
     }
-    steps.push(loopStep("sleepy_deep", { crossfadeMs: 420 }));
-    return { id: "idle_sleepy_deep", priority: 16, cooldownMs: 5000, steps, delta, idleEpoch };
+  } else if (kind === "user:voice_activity" && payload.active && !state.voiceActive) {
+    traits.rapport = unit(traits.rapport + .045);
+    suggest("listen_tilt", 310, 3200, 2);
+  } else if (kind === "user:voice_activity" && !payload.active) {
+    if (life.prompt?.clip === "listen_tilt") life.prompt = null;
+  } else if (kind === "ui:focus_change") {
+    presence(payload.focused);
+  } else if (kind === "messenger:open") {
+    traits.curiosity = unit(traits.curiosity + .19);
+    if (!state.asleep) suggest("listen_tilt", 380, 2200);
+  } else if (kind === "ui:scroll" && Math.abs(payload.scrollVelocity) > .25) {
+    if (!life.next && !life.prompt && traits.focus < .65) suggest("read_closer", 420, 1700);
+  } else if (kind === "lead:error" || kind === "lead:permission_wait") {
+    traits.tension = unit(traits.tension + .39);
+    life.prompt = null;
+  } else if (kind === "session:switch" && payload.changed !== false) {
+    traits.tension = unit(traits.tension + .09);
+    life.changed = true;
+  } else if (kind === "lead:turn_done" && traits.focus > .78) {
+    suggest("shoulder_release", 2900, 3800, 2);
   }
+}
 
-  if (state.idleMs >= tSleepy && stage < 4) {
-    const delta = { idleStage: 4, asleep: true, deepAsleep: false, holdingPhone: false, slackingOnPhone: false };
-    const steps = [];
-    if (state.holdingPhone) {
-      steps.push(oneShotStep("phone_putdown", DUR.phone_putdown));
+function presence(focused) {
+  if (typeof focused !== "boolean" || focused === life.focusChange) return;
+  life.focusChange = focused;
+  if (!focused) {
+    life.hiddenAt = life.elapsed;
+    life.prompt = null;
+  } else if (life.hiddenAt !== null) {
+    const away = life.elapsed - life.hiddenAt;
+    life.hiddenAt = null;
+    if (away >= 90000 && !life.greetingWait && !state.asleep && !state.holdingPhone) {
+      suggest("desk_hello", 730, 4600, 2);
+    } else if (away > 18000 && !state.asleep) suggest("look_back", 620, 2600);
+  }
+}
+
+function afterAction(prev, next) {
+  if (prev === next) return;
+  life.changed = true;
+  life.settle = 3100;
+  if (workPhase(state.leadPhase) && !["laptop_thinking", "laptop_work"].includes(prev)) {
+    life.next = Math.max(life.next, 12500);
+  }
+  if (prev === "phone_facedown_merong" || prev === "sleepy_startle") {
+    life.rush = 6300;
+    suggest("caught_glance", 390, 2900, 2, "sweat");
+  } else if (prev === "pillow_rise") {
+    life.rush = 7800;
+  } else if (prev === "coffee_sip" && next === "idle_relaxed") {
+    suggest("shoulder_release", 1650, 2900);
+  }
+}
+
+function chooseBeat(clip) {
+  const { fatigue, focus, tension, curiosity, rapport } = traits;
+  const options = [];
+  const add = (name, weight) => {
+    if (name === life.last || weight <= 0) return;
+    options.push([name, name === life.previous ? weight * .28 : weight]);
+  };
+  if (clip === "phone_browse") {
+    if (state.slackingOnPhone) add("phone_peek", 1);
+  } else if (clip === "laptop_thinking" || clip === "laptop_work") {
+    add("read_closer", 1.1 + focus);
+    add("shoulder_release", .24 + tension);
+    if (clip === "laptop_thinking") add("chin_rest", 1.8);
+    if (fatigue > .42) add("slow_blink", fatigue);
+  } else if (clip === "idle" || clip === "idle_relaxed") {
+    add("shoulder_release", .4 + focus + tension);
+    add("look_back", curiosity + .35 * rapport);
+    add("chin_rest", .6 + curiosity);
+    add("read_closer", .29);
+    add("slow_blink", fatigue * .95);
+    if (clip === "idle_relaxed") {
+      add("desk_stretch", .45 + .4 * fatigue);
+      if (fatigue > .36) add("eye_rub", fatigue);
+      if (fatigue > .49) add("desk_yawn", fatigue * 1.8);
     }
-    steps.push(loopStep("sleepy", { crossfadeMs: 420 }));
-    return { id: "idle_sleepy", priority: 15, cooldownMs: 5000, steps, delta, idleEpoch };
   }
+  let pick = Math.random() * options.reduce((a, v) => a + v[1], 0);
+  for (const [name, weight] of options) if ((pick -= weight) < 0) return name;
+  return "";
+}
 
-  if (!night && state.idleMs >= tSlack && stage < 3) {
-    return {
-      id: "idle_phone_slack",
-      priority: 14,
-      cooldownMs: 8000,
-      delta: { idleStage: 3, holdingPhone: true, slackingOnPhone: true },
-      idleEpoch,
-      steps: [oneShotStep("phone_hold", DUR.phone_hold), loopStep("phone_browse")],
-    };
+// A beat belongs to one compatible base and cannot mutate its clock/queue.
+// Full gestures replace only the visual base. Accents keep the desk IK alive.
+function directCharacter(ctx, cur) {
+  const t = life.elapsed;
+  const clip = cur.clip;
+  const phone = clip === "phone_browse" && state.slackingOnPhone;
+  const working = workPhase(state.leadPhase);
+  const desk = clip === "idle" || clip === "idle_relaxed";
+  const ready = !isTimedStep(cur) && state.brainPhase !== "working" && !state.asleep &&
+    (!state.holdingPhone || phone) && (phone || desk || clip === "laptop_work" || clip === "laptop_thinking") &&
+    (state.leadPhase === "idle" || working) && !ctx?.alerts?.urgentActive &&
+    !(ctx?.lead?.openAsks > 0) && !ctx?.pendingLaptopSwap && ctx?.ui?.visible !== false;
+  if (life.prompt && (t >= life.prompt.until || state.typingActive || ctx?.ui?.composerTyping ||
+      state.asleep || ctx?.alerts?.urgentActive || ctx?.lead?.openAsks > 0)) life.prompt = null;
+  if (life.beat && (t >= life.beat.until || !ready || life.beat.base !== clip ||
+      (state.voiceActive && life.beat.clip !== "listen_tilt") || state.typingActive || ctx?.ui?.composerTyping)) life.beat = null;
+  if (!ready || life.beat || state.typingActive || ctx?.ui?.composerTyping) return;
+  const prompt = life.prompt;
+  if (prompt && t < prompt.due) return;
+  if (state.voiceActive && prompt?.clip !== "listen_tilt") return;
+  if (!prompt && (life.next > 0 || life.rush || life.settle || traits.tension > .67)) return;
+  if (prompt && (phone || (working &&
+      !["read_closer", "caught_glance", "listen_tilt"].includes(prompt.clip)))) return;
+  if (prompt?.cue === "hover" && !life.hovering) {
+    life.prompt = null;
+    return;
   }
+  if (!prompt && !working) {
+    const remaining = nextRestBoundary(ctx) - state.idleMs;
+    if (remaining < 9100) return;
+  }
+  const name = prompt ? prompt.clip : chooseBeat(clip);
+  life.prompt = null;
+  if (!name || (name === life.last && prompt?.priority !== 3)) {
+    if (!life.next) life.next = between(9000, 17000);
+    return;
+  }
+  const duration = ACCENTS[name] || GESTURES[name];
+  life.beat = { clip: name, base: clip, until: t + duration, seq: nextSeq(), cue: prompt?.cue };
+  life.previous = life.last;
+  life.last = name;
+  life.changed = true;
+  life.next = duration + (working ? between(31000, 56000) : between(19500, 36500));
+  if (name === "desk_hello") life.greetingWait = 600000;
+  if (name === "desk_stretch") traits.tension *= .4;
+  if (name === "look_back") traits.curiosity *= .54;
+}
 
-  if (state.idleMs >= tBreak && stage < 2) {
-    const takeCoffee = !night && state.idleBreakFlip % 2 === 0;
-    const delta = {
-      idleStage: 2,
-      idleBreakFlip: state.idleBreakFlip + 1,
-      holdingPhone: false,
-      slackingOnPhone: false,
-    };
-    const prefix = state.holdingPhone ? [oneShotStep("phone_putdown", DUR.phone_putdown)] : [];
-    if (takeCoffee) {
-      return {
-        id: "idle_coffee_sip",
-        priority: 13,
-        cooldownMs: 15000,
-        delta,
-        idleEpoch,
-        steps: [...prefix, oneShotStep("coffee_sip", DUR.coffee_sip), loopStep("idle_relaxed", { crossfadeMs: 360 })],
-      };
+function restStage() {
+  return state.idleStageEpoch === state.idleEpoch ? state.idleStage : 0;
+}
+
+// Reference stages are 35/75/130/210/300 s by day, 90/150 s for sleep
+// at night. Increased fatigue brings bedtime forward by at most 16 s.
+function restTimes(ctx) {
+  const night = isNight(ctx);
+  const advance = Math.round(unit((traits.fatigue - (night ? .6 : .38)) * 1.65) * 16000);
+  const sleepy = (night ? 90000 : 210000) - advance;
+  return { night, sleepy, deep: (night ? 150000 : 300000) - advance,
+    relax: 35000, pause: night ? 60000 : 75000, phone: 130000, down: sleepy - 31000 };
+}
+
+function nextRestBoundary(ctx) {
+  const t = restTimes(ctx);
+  const stage = restStage();
+  if (stage < 1) return t.relax;
+  if (stage < 2) return t.pause;
+  if (stage < 3 && !t.night) return t.phone;
+  if (state.slackingOnPhone) return t.down;
+  return t.sleepy;
+}
+
+function canRest(ctx) {
+  return state.brainPhase !== "working" && state.leadPhase === "idle" &&
+    !state.voiceActive && !state.typingActive && !ctx?.ui?.composerTyping &&
+    !ctx?.alerts?.urgentActive && !(ctx?.lead?.openAsks > 0);
+}
+
+function advanceIdleRoutine(ctx) {
+  if (!canRest(ctx)) return null;
+  const t = restTimes(ctx);
+  const stage = restStage();
+  const idle = state.idleMs;
+  const plan = (name, priority, n, steps, extra) => ({
+    id: "idle_" + name, priority, idleEpoch: state.idleEpoch, steps,
+    delta: { idleStage: n, holdingPhone: false, slackingOnPhone: false, ...extra },
+  });
+  const putDown = () => state.holdingPhone ? [oneShotStep("phone_putdown", DUR.phone_putdown)] : [];
+  const relax = () => loopStep("idle_relaxed", { crossfadeMs: 420 });
+  if (idle >= t.deep && stage < 5) {
+    return plan("deep", 16, 5, [...putDown(), loopStep("sleepy_deep", { crossfadeMs: 420 })],
+      { asleep: true, deepAsleep: true });
+  }
+  if (idle >= t.sleepy && stage < 4) {
+    return plan("sleepy", 15, 4, [...putDown(), loopStep("sleepy", { crossfadeMs: 420 })],
+      { asleep: true, deepAsleep: false });
+  }
+  if (!t.night && idle >= t.phone && stage < 4) {
+    if (idle >= t.down || (idle + 10000 >= t.down && stage < 3)) {
+      if (state.slackingOnPhone || stage < 3) return plan("unwind", 14, 3, [...putDown(), relax()]);
+    } else if (stage < 3) {
+      return plan("phone", 14, 3, [oneShotStep("phone_hold", DUR.phone_hold), loopStep("phone_browse")],
+        { holdingPhone: true, slackingOnPhone: true });
     }
-    return {
-      id: "idle_phone_glance",
-      priority: 13,
-      cooldownMs: 10000,
-      delta,
-      idleEpoch,
-      steps: [...prefix, oneShotStep("phone_glance", DUR.phone_glance), loopStep("idle_relaxed", { crossfadeMs: 360 })],
-    };
   }
-
-  if (state.idleMs >= tRelax && stage < 1) {
-    const steps = [];
-    if (state.holdingPhone) {
-      steps.push(oneShotStep("phone_putdown", DUR.phone_putdown));
+  if (idle >= t.pause && stage < 2) {
+    const steps = putDown();
+    const coffee = !t.night && !life.coffeeWait && state.idleBreakFlip % 2 === 0;
+    if (idle < t.pause + 8000 && life.prompt?.clip !== "desk_hello") {
+      const name = t.night ? (life.last === "desk_yawn" ? "eye_rub" : "desk_yawn") :
+        coffee ? "coffee_sip" : "phone_glance";
+      steps.push(oneShotStep(name, DUR[name] || GESTURES[name]));
     }
-    steps.push(loopStep("idle_relaxed", { crossfadeMs: 420 }));
-    return {
-      id: "idle_relaxed_enter",
-      priority: 10,
-      cooldownMs: 5000,
-      delta: { idleStage: 1, holdingPhone: false, slackingOnPhone: false },
-      idleEpoch,
-      steps,
-    };
+    return plan("pause", 13, 2, [...steps, relax()], { idleBreakFlip: state.idleBreakFlip + 1 });
   }
-
+  if (idle >= t.relax && stage < 1) return plan("relax", 10, 1, [...putDown(), relax()]);
   return null;
 }
 
@@ -885,108 +1166,78 @@ function declareRailAlert() {
     durationMs: 2600, seq: ++state.breakoutSeq };
 }
 
-function queueCue(assetId, ctx) {
-  if (ctx?.notifications?.autoCues === false || ctx?.notifications?.disabled?.includes(assetId)) return;
+function allowsCue(assetId, ctx) {
+  const list = ctx?.catalog?.particles;
+  return ctx?.notifications?.autoCues !== false &&
+    !ctx?.notifications?.disabled?.includes(assetId) &&
+    (!Array.isArray(list) || list.includes(assetId));
+}
+
+function queueCue(assetId, ctx, options) {
+  if (!allowsCue(assetId, ctx) || state.pendingCues.length >= 4 ||
+      state.pendingCues.some(c => c.assetId === assetId)) return;
   state.pendingCues.push({ id: "cue_" + assetId, kind: "particle", assetId,
-    anchor: "laptop#top", ttlMs: 1200, seq: ++state.cueSeq });
+    anchor: "laptop#top", scale: .75, ttlMs: 1200, seq: ++state.cueSeq, ...options });
 }
 
-function cueSpawns() {
-  const spawns = state.pendingCues.splice(0, state.sleepSpawn ? 15 : 16);
-  if (state.sleepSpawn) {
-    spawns.unshift(state.sleepSpawn);
-    state.sleepSpawn = null;
-  }
-  return spawns;
-}
-
-function buildMixerState() {
+// The mark is authoritative. Scrubbing and lost marks stay silent.
+function accentParticle(ctx, { clip, mark }) {
   const cur = state.queue[0];
-  if (!cur) return null;
-  const expression = state.asleep
-    ? "idle_doze"
-    : cur.expression
-      ? cur.expression
-      : state.leadPhase === "error"
-        ? "cry"
-        : ["replying", "tool", "permission"].includes(state.leadPhase)
-          ? "focused"
-          : "";
-  if (state.asleep && (!state.wasAsleep || state.nowMs >= state.nextSleepSpawnMs)) {
+  const beat = life.beat;
+  if (clip === "coffee_sip" && cur.clip === clip && mark === "grab" && life.steamSeq !== cur.seq) {
+    life.steamSeq = cur.seq;
+    queueCue("steam", ctx, { anchor: "coffee", offset: [0, .105, 0], scale: .43, ttlMs: 1560 });
+    return;
+  }
+  if (!beat || beat.clip !== clip || beat.played) return;
+  const effect = clip === "desk_hello" && mark === "hello" ? "sparkle" :
+    clip === "caught_glance" && mark === "caught" ? "sweat" :
+    beat.cue === "question" && mark === "notice" ? "question" : "";
+  if (!effect) return;
+  beat.played = true;
+  if (life.effectWait) return;
+  life.effectWait = 7200;
+  queueCue(effect, ctx, { anchor: "head#side", scale: .56, ttlMs: 1230 });
+}
+
+function buildMixerState(ctx) {
+  const cur = state.queue[0];
+  const beat = life.beat;
+  const reaction = ADDITIVE_CLIPS.has(cur.clip);
+  const overlay = reaction ? cur : beat && ACCENTS[beat.clip] ? beat : null;
+  const body = reaction ? steadyStep() : beat && !overlay ? beat : cur;
+  const sleeping = cur.clip === "sleepy" || cur.clip === "sleepy_deep";
+  const expression = sleeping ? "idle_doze" : cur.expression || (state.leadPhase === "error" ? "cry" :
+    ["replying", "tool", "permission"].includes(state.leadPhase) ? "focused" : "");
+  const showSleep = sleeping && allowsCue("zzz", ctx);
+  if (showSleep && (!state.wasAsleep || state.nowMs >= state.nextSleepSpawnMs)) {
     state.sleepSpawn = { id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400,
-      seq: ++state.sleepSpawnSeq };
-    state.nextSleepSpawnMs = state.nowMs + 3000;
-  } else if (!state.asleep && state.wasAsleep) {
+      scale: .62, anchor: "head#side", seq: ++state.sleepSpawnSeq };
+    state.nextSleepSpawnMs = state.nowMs + 4100;
+  } else if (!showSleep && state.wasAsleep) {
     state.sleepSpawn = { id: "sleep_zzz", action: "despawn", seq: ++state.sleepSpawnSeq };
   }
-  state.wasAsleep = state.asleep;
-  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}|${state.cueSeq}`;
-  const gazeKey = cur.gaze?.target === "dir"
-    ? `dir:${cur.gaze.x},${cur.gaze.y}${cur.gaze.weight === undefined ? "" : "," + cur.gaze.weight}`
-    : cur.gaze ?? "";
-
-  if (ADDITIVE_CLIPS.has(cur.clip)) {
-    const steady = steadyStep();
-    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${gazeKey}|${faceKey}`;
-    if (key === state.emittedKey && !state.pendingCues.length && !state.sleepSpawn && !state.breakout) {
-      return null;
-    }
-    state.emittedKey = key;
-
-    const out = {
-      base: {
-        clip: steady.clip,
-        loop: true,
-        crossfadeMs: steady.crossfadeMs ?? DEFAULT_CROSSFADE_MS,
-        ease: "inOut",
-      },
-      overlays: [
-        {
-          id: "reaction",
-          clip: cur.clip,
-          loop: false,
-          fadeInMs: 140,
-          fadeOutMs: 240,
-          ease: "inOut",
-          seq: cur.seq,
-        },
-      ],
-      nextTickMs: TICK_MS,
-    };
-    if (cur.gaze) out.gaze = cur.gaze;
-    if (expression) out.expression = expression;
-    if (state.asleep) out.reflex = { blink: "off" };
-    if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
-    if (state.breakout) {
-      out.breakout = state.breakout;
-      state.breakout = null;
-    }
-    return out;
-  }
-
-  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${gazeKey}|${faceKey}`;
-  if (key === state.emittedKey && !state.pendingCues.length && !state.sleepSpawn && !state.breakout) {
-    return null;
-  }
+  state.wasAsleep = showSleep;
+  const gazeKey = cur.gaze?.target === "dir" ? [cur.gaze.x, cur.gaze.y, cur.gaze.weight].join(",") : cur.gaze;
+  const key = [body.clip, body.seq, overlay?.clip, overlay?.seq, gazeKey, expression, sleeping].join("|");
+  if (key === state.emittedKey && !state.pendingCues.length && !state.sleepSpawn && !state.breakout) return null;
   state.emittedKey = key;
-
-  const base = {
-    clip: cur.clip,
-    loop: Boolean(cur.loop),
-    crossfadeMs: cur.crossfadeMs ?? DEFAULT_CROSSFADE_MS,
-    ease: "inOut",
-  };
-  if (cur.seq > 0) base.seq = cur.seq;
-
-  const out = {
-    base,
-    overlays: [],
-    nextTickMs: TICK_MS,
-  };
+  const base = { clip: body.clip, loop: Boolean(body.loop),
+    crossfadeMs: body.crossfadeMs ?? 300, ease: "inOut" };
+  if (body.seq > 0) base.seq = body.seq;
+  const out = { base, overlays: [], nextTickMs: TICK_MS };
+  if (overlay) out.overlays.push({
+    id: reaction ? "reaction" : "accent", clip: overlay.clip, loop: false,
+    fadeInMs: reaction ? 140 : 180, fadeOutMs: 240, ease: "inOut", seq: overlay.seq,
+  });
   if (cur.gaze) out.gaze = cur.gaze;
   if (expression) out.expression = expression;
-  if (state.asleep) out.reflex = { blink: "off" };
-  if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
+  if (sleeping) out.reflex = { blink: "off" };
+  if (state.sleepSpawn || state.pendingCues.length) {
+    out.spawns = state.pendingCues.splice(0);
+    if (state.sleepSpawn) out.spawns.unshift(state.sleepSpawn);
+    state.sleepSpawn = null;
+  }
   if (state.breakout) {
     out.breakout = state.breakout;
     state.breakout = null;
@@ -1053,6 +1304,9 @@ export function update(dtMs, events, ctx) {
   const clockNow = finite(ctx?.ui?.clockMs);
   const now = clockNow !== undefined ? clockNow : state.nowMs + dt;
   state.nowMs = now;
+  const first = !state.initialized;
+  const before = state.queue[0]?.clip;
+  const epoch = state.idleEpoch;
 
   // Cold-start initialization from ctx.
   if (!state.initialized) {
@@ -1077,11 +1331,24 @@ export function update(dtMs, events, ctx) {
     state.activePriority = 0;
     state.stepElapsedMs = 0;
 
+    state.voiceActive = state.ctxVoiceActive === true;
+    state.typingActive = state.ctxTypingActive === true;
+    state.typingSurface = state.typingActive ? String(ctx.input.typing.surface ?? "") : "";
+    if (state.brainPhase !== "working") {
+      if (state.voiceActive) state.queue = [loopStep("idle", { gaze: "camera" })];
+      else if (state.typingSurface === "companion-messenger") {
+        state.holdingPhone = true;
+        state.queue = [loopStep("phone_browse")];
+      }
+    }
+    restoreCharacter(ctx);
+
     // Commit any stale pendingLaptopSwap silently on cold start (no bow on initial load).
     if (ctx?.pendingLaptopSwap) {
       commitSwapImmediately(ctx, now);
     }
   } else {
+    ageCharacter(dt, ctx);
     advanceQueue(dt, now, ctx);
   }
 
@@ -1121,7 +1388,7 @@ export function update(dtMs, events, ctx) {
     state.ctxTypingActive = nextCtxTyping;
   }
 
-  // Process clip:mark first so swap_laptop commits immediately on its authored beat.
+  // Resolve the swap mark during arbitration. Cosmetic marks follow final pose selection.
   let sawBrainEvent = false;
   let triedBrainPhase = false;
   let sawSessionSwitch = false;
@@ -1145,9 +1412,10 @@ export function update(dtMs, events, ctx) {
     if (!ev || typeof ev.kind !== "string") continue;
     const payload = ev.payload ?? {};
 
+    notice(ev.kind, payload);
     switch (ev.kind) {
       case "clip:mark": {
-        if (isLaptopSwapClip(payload.clip) && payload.mark === "swap_laptop") {
+        if (payload.clip === state.queue[0]?.clip && isLaptopSwapClip(payload.clip) && payload.mark === "swap_laptop") {
           commitSwapIfPending(ctx, now);
         }
         break;
@@ -1255,17 +1523,9 @@ export function update(dtMs, events, ctx) {
         break;
       }
       case "ui:idle": {
-        if (
-          state.brainPhase !== "working" &&
-          state.leadPhase === "idle" &&
-          !state.voiceActive &&
-          !state.typingActive
-        ) {
-          const reportedIdle = finite(payload.idleMs);
-          if (reportedIdle !== undefined) {
-            state.idleMs = Math.max(state.idleMs, reportedIdle);
-          }
-          consider(advanceIdleRoutine(ctx));
+        const reported = finite(payload.idleMs);
+        if (canRest(ctx) && reported !== undefined && epoch === state.idleEpoch) {
+          state.idleMs = Math.max(state.idleMs, reported - dt);
         }
         break;
       }
@@ -1317,7 +1577,13 @@ export function update(dtMs, events, ctx) {
   if (bestCandidate?.id === "classified_poke") {
     // Preserve every tap delivered together rather than letting batch arbitration drop one.
     const knocks = candidates.filter(cand => cand.id === "classified_poke");
-    bestCandidate.steps = [...knocks.map(cand => cand.steps[0]), steadyStep()];
+    const taps = knocks.map(cand => cand.steps[0]);
+    for (let i = 1; i < taps.length; i++) {
+      if (taps[i].clip === "sleepy_startle" || taps[i].clip === "wakeup_jolt") {
+        taps[i] = oneShotStep("knock_startle", DUR.knock_startle, { gaze: taps[i].gaze });
+      }
+    }
+    bestCandidate.steps = [...taps, steadyStep()];
   }
   if (bestCandidate) {
     const accepted = enqueueCandidate(bestCandidate, now, ctx);
@@ -1334,20 +1600,12 @@ export function update(dtMs, events, ctx) {
     ) {
       commitSwapImmediately(ctx, now);
     }
-  } else if (sawSessionSwitch && !state.swapPendingCommit) {
-    // No candidate produced (already handled inside handleSessionSwitch or skipped).
   }
 
-  // Idle routine tick progression when idle at desk.
-  if (
-    state.brainPhase !== "working" &&
-    state.leadPhase === "idle" &&
-    !state.voiceActive &&
-    !state.typingActive
-  ) {
+  if (canRest(ctx) && epoch === state.idleEpoch) {
     state.idleMs += dt;
-    const idleCand = advanceIdleRoutine(ctx);
-    if (idleCand) enqueueCandidate(idleCand, now, ctx);
+    const idle = advanceIdleRoutine(ctx);
+    if (idle) enqueueCandidate(idle, now, ctx);
   }
 
   rememberCounters(ctx, null);
@@ -1367,6 +1625,25 @@ export function update(dtMs, events, ctx) {
     state.queue = [steadyStep()];
   }
 
-  // Suppress redundant re-emits when steady state did not change.
-  return buildMixerState();
+  const cur = state.queue[0];
+  if (before !== cur.clip && (!first || isTimedStep(cur))) {
+    afterAction(before, cur.clip);
+    if (GESTURES[cur.clip]) {
+      life.previous = life.last;
+      life.last = cur.clip;
+      life.next = GESTURES[cur.clip] + between(19000, 34000);
+    }
+    if (cur.clip === "coffee_sip") {
+      life.coffeeWait = 420000;
+      traits.fatigue = unit(traits.fatigue - .13);
+    }
+    if (cur.clip === "phone_browse" && state.slackingOnPhone) life.next = between(7500, 17000);
+    if (cur.clip === "idle_relaxed" && before === "phone_putdown" && restStage() === 3) {
+      suggest(traits.fatigue > .48 ? "desk_yawn" : "eye_rub", 3400, 3700);
+    }
+  }
+  directCharacter(ctx, cur);
+  for (const ev of batch) if (ev?.kind === "clip:mark" && ev.payload) accentParticle(ctx, ev.payload);
+  saveCharacter(ctx);
+  return buildMixerState(ctx);
 }

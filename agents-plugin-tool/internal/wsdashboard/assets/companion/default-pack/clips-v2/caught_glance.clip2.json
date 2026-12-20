@@ -1,0 +1,41 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "caught_glance",
+  "mask": "touched",
+  "blend": "add",
+  "dur": 2.94,
+  "fade": [0.16, 0.24],
+  "steps": [
+    ["at", 0],
+    ["pose", {
+      "head": [0, 0, 0],
+      "neck": [0, 0, 0],
+      "leftShoulder": [0, 0, 0],
+      "rightShoulder": [0, 0, 0],
+      "chest": [0, 0, 0]
+    }],
+    ["expr", "surprised", 0],
+    ["expr", "blink", 0],
+    ["expr", "happy", 0],
+    ["at", 0.05],
+    ["pose", {"head": [-4.8, 1.2, -2.4], "neck": [-1.8, 0.45, -0.7]}, {"dur": 0.38, "ease": "ease_in_out"}],
+    ["expr", "surprised", 0.21, {"dur": 0.27, "ease": "ease_in_out"}],
+    ["at", 0.12],
+    ["pose", {"leftShoulder": [-0.4, 0, 2.2], "rightShoulder": [-0.6, 0, -3], "chest": [-1.5, 0.2, 0.2]}, {"dur": 0.45, "ease": "ease_in_out"}],
+    ["at", 0.68],
+    ["mark", "caught"],
+    ["pose", {"head": [3.4, 10, -5.4], "neck": [1.25, 2.2, -1]}, {"dur": 0.59, "ease": "ease_in_out"}],
+    ["expr", "surprised", 0, {"dur": 0.29, "ease": "ease_in_out"}],
+    ["expr", "blink", 0.65, {"dur": 0.13, "ease": "ease_in_out"}],
+    ["at", 0.81],
+    ["expr", "blink", 0, {"dur": 0.24, "ease": "ease_in_out"}],
+    ["expr", "happy", 0.16, {"dur": 0.43, "ease": "ease_in_out"}],
+    ["at", 0.98],
+    ["pose", {"leftShoulder": [0, 0, 0], "rightShoulder": [0, 0, 0], "chest": [-2.45, 1.4, -0.65]}, {"dur": 0.8, "ease": "ease_in_out"}],
+    ["at", 1.56],
+    ["pose", {"head": [0, 0, 0], "neck": [0, 0, 0]}, {"dur": 0.96, "ease": "ease_in_out"}],
+    ["expr", "happy", 0, {"dur": 0.94, "ease": "ease_in_out"}],
+    ["at", 1.88],
+    ["pose", {"chest": [0, 0, 0]}, {"dur": 0.97, "ease": "ease_in_out"}]
+  ]
+}

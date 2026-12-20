@@ -1,0 +1,26 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "listen_tilt",
+  "mask": "touched",
+  "blend": "add",
+  "dur": 3.8,
+  "fade": [0.16, 0.24],
+  "steps": [
+    ["at", 0],
+    ["pose", {"head": [0, 0, 0], "neck": [0, 0, 0], "spine": [0, 0, 0], "chest": [0, 0, 0]}],
+    ["expr", "relaxed", 0],
+    ["at", 0.06],
+    ["pose", {"head": [-3.6, 4.1, -6.8], "neck": [-1.4, 1.55, -1.7]}, {"dur": 0.86, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.1, {"dur": 0.75, "ease": "ease_in_out"}],
+    ["at", 0.24],
+    ["pose", {"spine": [1.2, 0.3, -0.4], "chest": [0.9, 0.7, -1.15]}, {"dur": 0.95, "ease": "ease_in_out"}],
+    ["at", 1.6],
+    ["mark", "listen"],
+    ["pose", {"head": [-1.8, 2.6, -5.4]}, {"dur": 0.6, "ease": "ease_in_out"}],
+    ["at", 2.25],
+    ["pose", {"chest": [0, 0, 0], "spine": [0, 0, 0]}, {"dur": 1.2, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0, {"dur": 1.1, "ease": "ease_in_out"}],
+    ["at", 2.42],
+    ["pose", {"head": [0, 0, 0], "neck": [0, 0, 0]}, {"dur": 1.22, "ease": "ease_in_out"}]
+  ]
+}

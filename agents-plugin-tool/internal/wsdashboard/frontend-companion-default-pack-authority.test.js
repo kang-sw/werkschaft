@@ -81,7 +81,7 @@ test("both dedupe keys serialize directional coordinates and optional weight by 
     const f = fixture();
     f.run(`state.queue = [loopStep("${clip}", { gaze: {target:"dir",x:0.2,y:-0.4} })]; state.emittedKey = "";`);
     assert.ok(f.run("buildMixerState()"));
-    assert.match(f.inspect("state.emittedKey"), /\|dir:0.2,-0.4\|/);
+    assert.match(f.inspect("state.emittedKey"), /\|0\.2,-0\.4,\|/);
     assert.equal(f.run("buildMixerState()"), null);
     f.run("state.queue[0].gaze.x = -0.6;");
     assert.equal(f.run("buildMixerState()").gaze.x, -0.6);
@@ -89,7 +89,7 @@ test("both dedupe keys serialize directional coordinates and optional weight by 
     assert.equal(f.run("buildMixerState()").gaze.y, 0.7);
     f.run("state.queue[0].gaze.weight = 0.5;");
     assert.equal(f.run("buildMixerState()").gaze.weight, 0.5);
-    assert.match(f.inspect("state.emittedKey"), /\|dir:-0.6,0.7,0.5\|/);
+    assert.match(f.inspect("state.emittedKey"), /\|-0.6,0.7,0.5\|/);
     assert.equal(f.run("buildMixerState()"), null);
   }
 });
@@ -165,7 +165,7 @@ test("priority-refused idle stages retain body fields and run after the active r
   }
 });
 
-test("cooldown-refused idle break keeps its stage and coffee alternation until a later tick", () => {
+test("coffeeWait-gated idle break downgrades to phone_glance and keeps alternation until it expires", () => {
   const f = fixture();
   assert.equal(f.idle(75000).base.clip, "coffee_sip");
   f.tick(7200);
@@ -173,12 +173,22 @@ test("cooldown-refused idle break keeps its stage and coffee alternation until a
   assert.equal(f.idle(75000).base.clip, "phone_glance");
   f.tick(3040);
   f.send("ui:pointer", { action: "click" });
-  const before = f.body();
-  f.idle(75000);
-  assert.deepEqual(f.body(), before, "third break is still inside coffee cooldown");
-  assert.equal(f.inspect("state.idleBreakFlip"), 2);
-  assert.equal(f.tick(4760).base.clip, "coffee_sip");
+  // coffeeWait gates coffee: the break downgrades to phone_glance, not refused.
+  assert.ok(f.inspect("life.coffeeWait") > 0);
+  assert.equal(f.idle(75000).base.clip, "phone_glance");
   assert.equal(f.inspect("state.idleBreakFlip"), 3);
+  assert.equal(f.inspect("state.idleStage"), 2);
+  f.tick(3040);
+  f.send("ui:pointer", { action: "click" });
+  assert.equal(f.idle(75000).base.clip, "phone_glance", "odd flip alternates to glance");
+  assert.equal(f.inspect("state.idleBreakFlip"), 4);
+  f.tick(3040);
+  f.send("ui:pointer", { action: "click" });
+  f.run("life.coffeeWait = 1;");
+  f.tick(1);
+  assert.equal(f.inspect("life.coffeeWait"), 0);
+  assert.equal(f.idle(75000).base.clip, "coffee_sip", "coffee returns after coffeeWait expires");
+  assert.equal(f.inspect("state.idleBreakFlip"), 5);
 });
 
 test("guarded or admission-rejected activity preserves posture while updating applicable facts", () => {
@@ -197,7 +207,14 @@ test("guarded or admission-rejected activity preserves posture while updating ap
     f.run('state.queue = [oneShotStep("clap_attention", 1000), loopStep("sleepy_deep")]; state.activePriority = 99;');
     const before = f.body();
     f.send(kind, payload);
-    assert.deepEqual(f.body(), before, kind);
+    const deepPoke = kind === "ui:pointer" && payload.action === "poke";
+    if (deepPoke) {
+      // Deep-sleep poke is a priority-100 classified bypass, not admission-guarded.
+      assert.deepEqual(f.body(), { ...before, asleep: false, deepAsleep: false, idleStage: 0 }, kind);
+      assert.equal(f.inspect("state.queue[0].clip"), "sleepy_startle", kind);
+    } else {
+      assert.deepEqual(f.body(), before, kind);
+    }
     assert.equal(f.inspect("state.idleMs"), ["rail:other_session", "messenger:unread"].includes(kind) ? 300000 : 0, kind);
     if (kind === "lead:state_change") assert.equal(f.inspect("state.leadPhase"), "thinking");
     if (kind === "user:voice_activity") assert.equal(f.inspect("state.voiceActive"), true);
@@ -279,22 +296,20 @@ test("sleep expression is present exactly while asleep, including same-base dedu
   assert.equal(f.idle(300000).expression, "idle_doze");
   assert.equal(Object.hasOwn(f.send("user:message_send"), "expression"), false);
 
-  // Hold the same layer to isolate expression identity from clip/sequence identity.
-  for (const additive of [false, true]) {
-    const held = fixture();
-    if (additive) held.send("ui:pointer", { action: "poke" });
-    const base = held.current().base.clip;
-    const overlays = held.current().overlays;
-    held.run("state.asleep = true;");
-    const n = held.emissions.length;
-    assert.equal(held.tick().expression, "idle_doze");
-    assert.equal(held.current().base.clip, base);
-    assert.deepEqual(held.current().overlays, overlays);
-    assert.equal(held.emissions.length, n + 1);
-    held.run("state.asleep = false;");
-    assert.equal(Object.hasOwn(held.tick(), "expression"), false);
-    assert.equal(held.emissions.length, n + 2);
-  }
+  // Face/zzz key off the sleepy queue head, not the asleep flag.
+  const held = fixture();
+  held.run('state.queue = [loopStep("sleepy")];');
+  assert.equal(held.tick().expression, "idle_doze");
+  assert.equal(held.current().base.clip, "sleepy");
+  assert.deepEqual(held.current().spawns,
+    [{ id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400, scale: .62, anchor: "head#side", seq: 1 }]);
+  const n = held.emissions.length;
+  held.run('state.queue[0].clip = "idle";');
+  const woke = held.tick();
+  assert.equal(Object.hasOwn(woke, "expression"), false);
+  assert.equal(woke.base.clip, "idle");
+  assert.deepEqual(woke.spawns, [{ id: "sleep_zzz", action: "despawn", seq: 2 }]);
+  assert.equal(held.emissions.length, n + 1);
 });
 
 test("each one-shot duration equals its authored clip; dizzy hold is explicitly one loop cycle", () => {
@@ -419,38 +434,100 @@ test("lead phase faces persist while event faces are transient and yield to Brai
 });
 
 test("sleep wins faces and emits sequenced bubbles only at cadence and wake", () => {
-  for (const additive of [false, true]) {
-    const f = fixture();
-    if (additive) f.send("ui:pointer", { action: "poke" });
-    f.run('state.asleep = true; state.leadPhase = "error";');
-    const out = f.tick();
-    assert.equal(out.expression, "idle_doze");
-    assert.deepEqual(out.reflex, { blink: "off" });
-    assert.deepEqual(out.spawns, [{ id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400, seq: 1 }]);
-    let n = f.emissions.length;
-    f.tick();
-    assert.equal(f.emissions.length, n);
-    f.tick(2999);
-    f.run('state.queue = [loopStep("sleepy_deep")];');
-    f.tick();
-    assert.ok(f.emissions.length > n, "force a new base emission before the next spawn cadence");
-    assert.equal(f.inspect("state.sleepSpawn"), null, "spawn is consumed after its emission");
-    assert.ok(f.emissions.slice(n).every(out => out.spawns === undefined),
-      "later non-null states do not replay the spawn; null ticks retain the previous output");
-    f.tick(1);
-    assert.equal(f.current().spawns[0].seq, 2);
-    n = f.emissions.length;
-    f.tick();
-    assert.equal(f.emissions.length, n);
-    f.tick(3000);
-    assert.equal(f.current().spawns[0].seq, 3);
-    f.run('state.asleep = false;');
-    assert.deepEqual(f.tick().spawns, [{ id: "sleep_zzz", action: "despawn", seq: 4 }]);
-    assert.equal(f.current().expression, "cry");
-    assert.equal(f.current().reflex, undefined);
-  }
+  // Sleep face/zzz key off the sleepy queue head, so drive it with that clip.
+  const f = fixture();
+  f.run('state.queue = [loopStep("sleepy")]; state.leadPhase = "error";');
+  const out = f.tick();
+  assert.equal(out.expression, "idle_doze");
+  assert.deepEqual(out.reflex, { blink: "off" });
+  assert.deepEqual(out.spawns,
+    [{ id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400, scale: .62, anchor: "head#side", seq: 1 }]);
+  let n = f.emissions.length;
+  f.tick();
+  assert.equal(f.emissions.length, n);
+  f.tick(4099);
+  f.run('state.queue = [loopStep("sleepy_deep")];');
+  f.tick();
+  assert.ok(f.emissions.length > n, "force a new base emission before the next spawn cadence");
+  assert.equal(f.inspect("state.sleepSpawn"), null, "spawn is consumed after its emission");
+  assert.ok(f.emissions.slice(n).every(o => o.spawns === undefined),
+    "later non-null states do not replay the spawn; null ticks retain the previous output");
+  f.tick(1);
+  assert.equal(f.current().spawns[0].seq, 2);
+  n = f.emissions.length;
+  f.tick();
+  assert.equal(f.emissions.length, n);
+  f.tick(4100);
+  assert.equal(f.current().spawns[0].seq, 3);
+  f.run('state.queue[0].clip = "idle";');
+  assert.deepEqual(f.tick().spawns, [{ id: "sleep_zzz", action: "despawn", seq: 4 }]);
+  assert.equal(f.current().expression, "cry");
+  assert.equal(f.current().reflex, undefined);
 });
 
+
+test("coffee grab@620ms emits one anchored steam cue, none after interruption", () => {
+  const f = fixture();
+  assert.equal(f.idle(75000).base.clip, "coffee_sip");
+  const grab = [event("clip:mark", { clip: "coffee_sip", mark: "grab" })];
+  const steam = f.tick(620, grab).spawns.filter(s => s.assetId === "steam");
+  assert.equal(steam.length, 1);
+  assert.deepEqual(steam[0], { id: "cue_steam", kind: "particle", assetId: "steam",
+    anchor: "coffee", offset: [0, .105, 0], scale: .43, ttlMs: 1560, seq: 1 });
+  const count = f.emissions.length;
+  f.tick(0, grab);
+  assert.ok(f.emissions.slice(count).every(o => !o.spawns?.some(s => s.assetId === "steam")), "duplicate grab mark");
+  const g = fixture();
+  g.idle(75000);
+  g.send("ui:pointer", { action: "poke", knock: { kind: "knock_startle", count: 1 } });
+  const at = g.emissions.length;
+  g.tick(620, grab);
+  assert.ok(g.emissions.slice(at).every(o => !o.spawns?.some(s => s.assetId === "steam")), "interrupted coffee");
+  assert.equal(g.inspect("state.pendingCues.length"), 0);
+});
+
+test("deep sleep wakes through pillow_rise to the desk pose and clears zzz", () => {
+  const f = fixture();
+  const deep = f.idle(300000);
+  assert.equal(deep.base.clip, "sleepy_deep");
+  assert.equal(deep.expression, "idle_doze");
+  assert.equal(deep.spawns[0].assetId, "zzz");
+  assert.deepEqual([f.body().asleep, f.body().deepAsleep], [true, true]);
+  const out = f.send("user:typing_activity", { active: true, surface: "composer" });
+  assert.equal(out.base.clip, "pillow_rise");
+  assert.equal(out.base.crossfadeMs, 180);
+  assert.deepEqual(f.inspect("state.queue.map(s => s.clip)"), ["pillow_rise", "idle"]);
+  assert.deepEqual(out.spawns, [{ id: "sleep_zzz", action: "despawn", seq: 2 }]);
+  assert.equal(Object.hasOwn(out, "expression"), false);
+  assert.deepEqual([f.body().asleep, f.body().deepAsleep], [false, false]);
+  assert.equal(f.tick(3680).base.clip, "idle", "pillow_rise lands on the desk pose");
+});
+
+test("fatigue brings sleepy and deep boundaries forward by up to 16s", () => {
+  const f = fixture();
+  f.run("traits.fatigue = 1;");
+  assert.equal(f.idle(193999).base.clip, "idle_relaxed", "before shifted sleepy boundary");
+  assert.equal(f.body().asleep, false);
+  assert.equal(f.idle(194000).base.clip, "sleepy");
+  assert.deepEqual([f.body().asleep, f.body().deepAsleep, f.body().idleStage], [true, false, 4]);
+  assert.equal(f.idle(284000).base.clip, "sleepy_deep", "shifted deep boundary");
+  assert.equal(f.body().deepAsleep, true);
+});
+
+test("legacy host without memory seam cold-starts cleanly and saved payload stays bounded", () => {
+  const legacy = fixture();
+  assert.equal("memory" in legacy.ctx, false);
+  assert.equal("setMemory" in legacy.ctx, false);
+  assert.equal(legacy.current().base.clip, "idle");
+  assert.equal(legacy.tick(1000).base.clip, "idle");
+  let saved;
+  const f = fixture("idle", { setMemory: v => { saved = v; } });
+  assert.equal(saved.schema, 1);
+  assert.equal(saved.ttlMs, 30 * 60 * 1000);
+  const bytes = Buffer.byteLength(JSON.stringify(saved.value), "utf8");
+  assert.ok(bytes <= 1024, `memory payload ${bytes}B over the 1024B host cap`);
+  assert.ok(Object.keys(saved.value).length <= 20, "flat scalar payload only");
+});
 
 test("rail alerts retain a fresh breakout edge across unchanged clips in every brain phase", () => {
   for (const phase of ["idle", "working", "waiting", "done"]) {
@@ -474,9 +551,11 @@ test("classified pokes bypass cooldown and arbitration and retain the phase base
   for (const phase of ["idle", "working", "waiting_subagent", "bg_job"]) {
     const f = fixture(phase);
     f.run('state.asleep = true; state.deepAsleep = true');
-    for (const kind of ["wakeup_jolt", "knock_startle", "annoyed_tap", "knock_startle"]) {
+    for (const [index, kind] of ["wakeup_jolt", "knock_startle", "annoyed_tap", "knock_startle"].entries()) {
       const out = f.send("ui:pointer", { action: "poke", knock: { kind, count: 1 } });
-      assert.equal(out.overlays?.[0]?.clip ?? out.base.clip, kind);
+      // First tap from deep sleep becomes sleepy_startle; later taps keep their kind.
+      const expected = index === 0 ? "sleepy_startle" : kind;
+      assert.equal(out.overlays?.[0]?.clip ?? out.base.clip, expected);
       assert.equal(f.body().asleep, false);
       if (kind === "knock_startle") assert.equal(out.base.clip, phase === "working" ? "phone_browse" : "idle");
     }
@@ -495,7 +574,8 @@ test("batched classified pokes all retain their authored reaction in order", () 
   f.tick(0, ["knock_startle", "annoyed_tap", "wakeup_jolt"].map(kind =>
     event("ui:pointer", { action: "poke", knock: { kind, count: 1 } })));
   assert.deepEqual(f.inspect("state.queue.map(step => step.clip)"),
-    ["knock_startle", "annoyed_tap", "wakeup_jolt", "phone_browse"]);
+    ["knock_startle", "annoyed_tap", "knock_startle", "phone_browse"],
+    "repeat wakeup taps downgrade");
 });
 
 
@@ -513,7 +593,7 @@ test("notification cues survive body arbitration, drain once and honor opt-outs"
       assert.equal(cues[0].assetId, assetId);
       assert.equal(cues[0].anchor, "laptop#top");
       assert.equal(cues[0].ttlMs, 1200);
-      assert.equal(cues[0].scale, undefined);
+      assert.equal(cues[0].scale, 0.75);
       const count = f.emissions.length;
       f.tick(1);
       assert.ok(f.emissions.slice(count).every(s => !s.spawns?.some(e => e.id.startsWith("cue_"))));
@@ -531,14 +611,21 @@ test("notification cues survive body arbitration, drain once and honor opt-outs"
 
 test("pending cue survives missing base and batches respect the spawn cap", () => {
   const f = fixture();
+  // Empty-queue cue survives until update refills the steady step and drains it.
   f.run('state.queue = []; queueCue("mail_sent", {});');
-  assert.equal(f.run('buildMixerState()'), null);
   assert.equal(f.inspect('state.pendingCues.length'), 1);
+  const drained = f.tick();
+  assert.deepEqual(drained.spawns.map(s => s.assetId), ["mail_sent"]);
+  assert.equal(f.inspect('state.pendingCues.length'), 0);
+  // queueCue caps pending cues at 4 and deduplicates by assetId within a batch.
   f.run('state.queue = [loopStep("idle_relaxed")]; for(let i=0;i<20;i++) queueCue("mail_new", {});');
+  assert.equal(f.inspect('state.pendingCues.length'), 1, "duplicate assetId is deduplicated");
+  f.run('queueCue("mail_sent", {}); queueCue("agent_spawn", {}); queueCue("steam", {}); queueCue("sparkle", {});');
+  assert.equal(f.inspect('state.pendingCues.length'), 4, "fifth distinct cue hits the cap");
   const first = JSON.parse(JSON.stringify(f.run('buildMixerState()')));
-  assert.equal(first.spawns.length, 16);
-  const second = JSON.parse(JSON.stringify(f.run('buildMixerState()')));
-  assert.equal(second.spawns.length, 5);
+  assert.deepEqual(first.spawns.map(s => s.assetId), ["mail_new", "mail_sent", "agent_spawn", "steam"]);
+  assert.equal(f.run('buildMixerState()'), null);
+  assert.equal(f.inspect('state.pendingCues.length'), 0);
 });
 
 const swapVariants = [["laptop_swap", 2000, 800], ["laptop_swap_1", 1800, 640], ["laptop_swap_2", 2140, 880]];
@@ -755,7 +842,8 @@ test("batch counters track each event before the final context snapshot", () => 
       ? [event("mail:sent"), event("lead:tool_activity", { runningSubagents: 1 }), event("lead:tool_activity", { runningSubagents: 2 })]
       : [event("lead:tool_activity", { runningSubagents: 1 }), event("mail:sent"), event("lead:tool_activity", { runningSubagents: 2 })]);
     assert.deepEqual(f.current().spawns.map(s => s.assetId), reverse
-      ? ["mail_sent", "agent_spawn", "agent_spawn"] : ["agent_spawn", "mail_sent", "agent_spawn"]);
+      ? ["mail_sent", "agent_spawn"] : ["agent_spawn", "mail_sent"],
+      "same-batch duplicate agent_spawn is deduplicated");
     const g = fixture();
     g.run("let unreadCalls = 0; const originalUnread = handleUnreadMail; handleUnreadMail = () => { unreadCalls++; return originalUnread(); };");
     g.tick(0, [event("messenger:unread", { unreadCount: 2 }), event("messenger:read", { unreadCount: 0 }),

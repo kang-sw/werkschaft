@@ -55,7 +55,7 @@ func companionBaseManifest(t *testing.T, raw []byte) companionBaseCatalog {
 		}
 		seen[entry.Key] = true
 	}
-	if len(seen) != 27 {
+	if len(seen) != 40 {
 		t.Fatalf("effective catalog: %d keys", len(seen))
 	}
 	return obj.Clips
