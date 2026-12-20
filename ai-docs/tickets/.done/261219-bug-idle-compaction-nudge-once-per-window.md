@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a41d0db275682971
 sage-review-completeness-reviewed: a41d0db275682971
+completed: 2026-12-20
 ---
 
 # Limit Idle Compaction Nudge to Once per Compaction Window Across Restarts
@@ -123,3 +124,12 @@ Lifecycle transitions:
   - `go test -race -count=1 -timeout 40m ./internal/wsagent/...` (heavy run via `ws/exec.locked`, no `lane`)
   - `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./...`
   - Verify `compaction.go` file size stays strictly under 81,920 bytes (80 KiB).
+
+### Result (363bfa95a576) - 2026-12-20
+
+- The runner now restores the fired window from optional Record fields before timer eligibility checks. User turns, system notices, usage dips and daemon restarts preserve suppression. Suppression for zero post-cut growth below the hard cap, a release refusal or a failed pre-admission write leaves the window available.
+- Durable admission commits the fired marker with the original input identity. Standalone delivery reserves the window inside the release check and rolls back only on typed proof of non-acceptance. A crash before dispatch, an ambiguous send or a failed rollback can suppress an advisory for that window.
+- Guarded live compaction completion and a sequenced live reset open a fresh window only after persistence. The account-slot /clear source persists a pending sequence so redelivery and recovery use the same identity. Replay, unsequenced resets and abandoned cuts cannot advance the epoch. Failed boundary writes block eligibility and retry on subsequent events. An uncommitted CompactEnd target is held in memory only. The T0 downgrade limits in (6151) still apply.
+- Focused wsagent and wslive tests, vet, formatting, diff checks and both module-wide static guards passed. The new tests cover persisted admission and failure paths, restart, boundary deduplication, quiet and non-quiet replay, unknown JSON members and an actual /clear. compaction.go measures 81,443 bytes against the strict 81,920-byte limit.
+- The default full race run timed out in ephemeral_log_test.go:477 after a Git SIGSEGV and an early capability snapshot. The complete -parallel 4 run reported zero data races and failed only during Git setup at safe_stop_test.go:370 and compaction_test.go:394 with macOS TSan CHECK and SIGSEGV. All five affected tests passed -race -count=2 in isolation. The lead accepted the testing.md:541-553 exception. Each failed run emitted two expected capped-1 fixture warnings. The full GOMAXPROCS=2 go test -race -count=1 -timeout 40m ./internal/wsagent/... run then passed in 898.509s with zero warnings.
+- Full review of 32022c7f6a..363bfa95a576 produced independent clean correctness, fit, test and performance receipts at large tier. No repairs or escalation requests.
