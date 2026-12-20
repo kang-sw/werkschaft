@@ -486,6 +486,9 @@
           "branch": "impl/develop/grasp-sepia-watch"
         }
       }
+    },
+    "261220-feat-wb-granular-substep-panel-rule": {
+      "registered_at": "2026-12-20T13:17:35Z"
     }
   }
 }
