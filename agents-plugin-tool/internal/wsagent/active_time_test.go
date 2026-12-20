@@ -3,6 +3,7 @@ package wsagent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestChildActiveTimePersistsAndExcludesIdle(t *testing.T) {
@@ -382,13 +384,22 @@ func TestActivityUnionRestartContinuityWithSurvivingExec(t *testing.T) {
 		t.Fatalf("reloaded record: %+v", rec2)
 	}
 
-	// A fresh runner binds the surviving job before the child refreshes.
+	// A fresh runner installs the persisted segment before its exec
+	// inventory is bound: the open segment must survive the refresh
+	// (unknown inventory settles nothing) and must not cold-park,
+	// then BindExecJobs revives the surviving job as usual.
 	f2 := newActivityUnionFixture(t, false)
-	f2.jobs.set("worker", 1)
-	f2.r.BindExecJobs(f2.jobs)
+	f2.r.ExpectExecJobs()
 	c2 := f2.conv(t, "worker", &f2.leadRef)
 	c2.rec = rec2
 	f2.clock.set(4000)
+	c2.refreshHolding()
+	assertActivityRecord(t, c2, 0, 1000, false, 0)
+	if f2.r.recordParkable(c2.rec) {
+		t.Fatal("open persisted segment must not cold-park before its waits are reconciled")
+	}
+	f2.jobs.set("worker", 1)
+	f2.r.BindExecJobs(f2.jobs)
 	c2.refreshHolding()
 	assertActivityRecord(t, c2, 0, 1000, false, 0)
 
@@ -397,6 +408,126 @@ func TestActivityUnionRestartContinuityWithSurvivingExec(t *testing.T) {
 	f2.r.ExecJobsChanged()
 	c2.refreshHolding()
 	assertActivityRecord(t, c2, 6000, 0, false, 0)
+}
+
+// A known-ready parent must not settle its segment while a resident
+// child's persisted segment is still unresolved: the child finished
+// its own turn before the restart and waits only on harness
+// background tasks, which replay restores after the parent's own
+// startup completed (bgTasks still 0, TurnOpen false). The child's
+// stored segment alone keeps the parent's segment (real only, never
+// broad holding), and the exact continuous total settles only after
+// the child's background wait drains.
+func TestActivityUnionParentWaitsForReplayingChildBackgroundSegment(t *testing.T) {
+	t.Parallel()
+	f := newActivityUnionFixture(t, true)
+	parent := f.conv(t, "parent", &f.leadRef)
+	parent.rec.ActivityStartedAt = 1000
+	childRef := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
+	child := f.conv(t, "kid", &childRef)
+	child.rec.ActivityStartedAt = 1000
+	child.replaying = true // background state not yet restored: bgTasks == 0
+
+	f.clock.set(4000)
+	parent.refreshHolding()
+	assertActivityRecord(t, parent, 0, 1000, false, 0)
+	if parent.holding || parent.holdingShell {
+		t.Fatal("child segment alone must not broaden parent holding")
+	}
+	if parent.hasActiveResidentChild(childRef) {
+		t.Fatal("child segment alone must not make the child broad-active for the router")
+	}
+
+	// Replay restores the background wait; both segments are unchanged.
+	f.clock.set(5000)
+	child.replaying = false
+	child.bgTasks = 1
+	child.refreshHolding()
+	assertActivityRecord(t, child, 0, 1000, false, 0)
+	parent.refreshHolding()
+	assertActivityRecord(t, parent, 0, 1000, false, 0)
+
+	// The drain settles the child's segment and reports the union
+	// change, so watched() wakes the parent to rescan and settle its
+	// own segment at the same reading: one continuous 1000->9000 span.
+	f.clock.set(9000)
+	child.bgTasks = 0
+	if !child.refreshHolding() {
+		t.Fatal("child segment settlement must report a change so the parent wakes")
+	}
+	assertActivityRecord(t, child, 8000, 0, false, 0)
+	parent.refreshHolding()
+	assertActivityRecord(t, parent, 8000, 0, false, 0)
+}
+
+// A successful non-durable turn delivery must publish TurnOpen
+// before reconciling a still-open exec-wait segment: the send
+// samples startedAt (base+6000) and completes after the exec ended
+// and the clock advanced (base+7000), so reconciling in between
+// would settle the segment at the post-send reading and reopen it
+// at startedAt, double-counting the send interval. The segment
+// must keep its original start until the new turn settles.
+func TestActivityUnionKickInputSendKeepsOpenWaitSegment(t *testing.T) {
+	h, _ := childHarness(t)
+	clock := &activityUnionClock{}
+	base := time.Now().UnixMilli()
+	clock.set(base)
+	h.config.Now = clock.now
+	h.runner.Close()
+	h.start()
+
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+
+	clock.set(base + 1000)
+	w := h.spawnWorker("medium")
+	h.backend.waitProcStart(t, 0)
+	proc := h.backend.proc(0)
+	proc.nextSent(t)
+	c := h.runner.conv(w.ID)
+	if c == nil {
+		t.Fatal("worker conversation missing")
+	}
+	wstestutil.Wait(t, "initial turn open", func() (bool, string) {
+		rec := c.record()
+		return rec.TurnOpen && rec.TurnStartedAt == base+1000, fmt.Sprintf("turnOpen=%v startedAt=%d", rec.TurnOpen, rec.TurnStartedAt)
+	})
+
+	// An owned exec job keeps the segment after the own turn ends.
+	jobs.set(w.ID, 1)
+	h.runner.ExecJobsChanged()
+	proc.reply("first done")
+	wstestutil.Wait(t, "first turn settled into exec wait", func() (bool, string) {
+		rec := c.record()
+		return !rec.TurnOpen && rec.ActivityStartedAt == base+1000 && rec.ActiveMs == 0, fmt.Sprintf("open=%v startedAt=%d activeMs=%d", rec.TurnOpen, rec.ActivityStartedAt, rec.ActiveMs)
+	})
+
+	// The follow-up send starts at base+6000 and is held inside the
+	// process Send; the exec ends and the clock advances to
+	// base+7000 before the send completes.
+	gate := h.backend.gateSends(t)
+	clock.set(base + 6000)
+	if _, err := h.runner.Send(w.ID, "follow up"); err != nil {
+		t.Fatal(err)
+	}
+	gate.awaitEntered(t)
+	jobs.set(w.ID, 0)
+	h.runner.ExecJobsChanged()
+	clock.set(base + 7000)
+	gate.release()
+
+	if !c.do(func() {}) {
+		t.Fatal("worker loop ended before the send checkpoint")
+	}
+	assertActivityRecord(t, c, 0, base+1000, true, base+6000)
+
+	clock.set(base + 8000)
+	proc.reply("follow up done")
+	wstestutil.Wait(t, "follow-up turn settled", func() (bool, string) {
+		rec := c.record()
+		return !rec.TurnOpen && rec.ActivityStartedAt == 0, fmt.Sprintf("open=%v startedAt=%d activeMs=%d", rec.TurnOpen, rec.ActivityStartedAt, rec.ActiveMs)
+	})
+	assertActivityRecord(t, c, 7000, 0, false, 0)
 }
 
 // The other non-union holding sources (grace timer, queued mail,

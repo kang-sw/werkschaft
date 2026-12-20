@@ -751,7 +751,7 @@ func (c *conv) residentWorkCachedLocked(cached bool) bool {
 // precede its next refresh, or already have been taken from mailC. Only
 // peek while the mailbox still owns the delivery.
 func (c *conv) activeForParent(ref ParentRef) bool {
-	_, broad := c.activeForParentBoth(ref, false)
+	_, broad := c.activeForParentBoth(ref)
 	return broad
 }
 
@@ -761,14 +761,19 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 // including the pre-bind sentinel, or a mail signal) for holding and
 // the router board, so a stored segment alone never makes a child
 // broad-active. Real is the same shared predicate trusting only
-// holdingGenuine, plus a genuinely observed exec job or a
-// proven/unproven mail signal; sentinel-derived or grace-only cached
-// holding counts for broad only. segmentReal, set only by a scanning
-// parent that still awaits inventory/replay, additionally lets the
-// child's stored open segment count for real while its in-memory
-// sources may not be restored yet. The mail peek runs as before, and
-// only a scan with both results already true skips it.
-func (c *conv) activeForParentBoth(ref ParentRef, segmentReal bool) (real, broad bool) {
+// holdingGenuine, plus a genuinely observed exec job, a nonzero
+// persisted ActivityStartedAt, or a proven/unproven mail signal;
+// sentinel-derived or grace-only cached holding counts for broad
+// only. The stored segment counts for real unconditionally (never
+// broad): it opens only from real sources, it is read under c.mu,
+// and the child's own loop clears it once its inventory is known,
+// so a background-only child still replaying (bgTasks not yet
+// restored) keeps its parent's segment without the parent reading
+// loop-owned replay state. The child's settlement refresh reports
+// the union change, so watched() wakes the parent to rescan. The
+// mail peek runs as before, and only a scan with both results
+// already true skips it.
+func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 	var peeked uint64
 	var empty bool
 	for {
@@ -779,7 +784,7 @@ func (c *conv) activeForParentBoth(ref ParentRef, segmentReal bool) (real, broad
 		}
 		broad = c.residentWorkLocked() || c.ownsLiveExec()
 		real = c.residentWorkCachedLocked(c.holdingGenuine && (c.holding || c.pendingDuringTurn)) ||
-			(segmentReal && c.rec.ActivityStartedAt != 0)
+			c.rec.ActivityStartedAt != 0
 		if c.realOwnedExec() {
 			real = true
 		}
@@ -853,15 +858,11 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 // holding. Real and broad accumulate independently (a segment-only real
 // child does not imply broad, and a sentinel-only broad child does not
 // imply real), so the scan stops only once both are already true. A
-// stored child segment counts for real only while this parent still
-// awaits inventory/replay.
+// child's stored open segment counts for real until the child's own
+// reconciliation clears it; it never counts for broad.
 func (c *conv) childActivity(ref ParentRef) (real, broad bool) {
-	c.mu.Lock()
-	holderID, replaying := c.rec.HolderID, c.replaying
-	c.mu.Unlock()
-	segmentReal := !c.activityInventoryKnown(holderID, replaying)
 	for _, k := range c.residentKids(ref) {
-		kidReal, kidBroad := k.activeForParentBoth(ref, segmentReal)
+		kidReal, kidBroad := k.activeForParentBoth(ref)
 		real = real || kidReal
 		broad = broad || kidBroad
 		if real && broad {
