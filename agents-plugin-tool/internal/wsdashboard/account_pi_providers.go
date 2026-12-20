@@ -354,22 +354,20 @@ func (d *Daemon) piSlotsWithProviders() []wscred.AccountSlotView {
 		// re-evaluate eligibility at the current clock with no file I/O:
 		// an elapsed/malformed expiry (or empty literal) keeps the provider
 		// present with an unverified summary instead of a stale live one.
-		hasProvider := piSnapshotHasOpenRouterProvider(snap)
+		// A snapshot that proves the credential eligible needs no slot
+		// rescan in the store to fetch its cached summary.
 		now := time.Now()
 		if d.planUsage != nil {
 			now = d.planUsage.nowTime()
 		}
-		var summary *wscred.PiOpenRouterSummary
-		if hasProvider {
-			if piSnapshotOpenRouterEligible(snap, now) {
-				summary = d.piOpenRouterSummaryForFingerprint(snap.Fingerprint, true)
-			} else {
-				summary = &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
-			}
-		}
 		for j := range list {
-			if list[j].ID == string(wscred.ProviderOpenRouter) {
-				list[j].OpenRouter = clonePiOpenRouterSummary(summary)
+			if list[j].ID != string(wscred.ProviderOpenRouter) {
+				continue
+			}
+			if piSnapshotOpenRouterEligible(snap, now) {
+				list[j].OpenRouter = d.piOpenRouterSummaryForFingerprint(snap.Fingerprint)
+			} else {
+				list[j].OpenRouter = &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
 			}
 		}
 		views[i].PiProviders = list
