@@ -25,6 +25,10 @@ export interface LayeredFrameHooks {
   scrub?: boolean;
   legacy?: EvaluateOptions["legacy"];
   onMark?(name: string, clipKey: string, timeSec: number): void;
+  /** Replay-only: a dt of exactly 0 stays 0 instead of falling back to the
+   * live ~1/60 s step. Live callers never set this, so their default
+   * zero/invalid-dt handling is unchanged. */
+  zeroDt?: boolean;
 }
 
 export interface LayeredMixerLayerState {
@@ -833,7 +837,9 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     frame(dtSec: number, inputs: ValueInputs, hooks?: LayeredFrameHooks): FrameSource[] {
       output.length = 0;
       if (suspended) return output;
-      const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, 0.2) : 0.016;
+      const safeDt = hooks?.zeroDt && Number.isFinite(dtSec) && dtSec >= 0
+        ? Math.min(dtSec, 0.2)
+        : Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, 0.2) : 0.016;
       const hookOnMark = hooks?.onMark;
       const hasMarks = Boolean(options.onMark || hookOnMark);
       frameOnMark = hookOnMark;

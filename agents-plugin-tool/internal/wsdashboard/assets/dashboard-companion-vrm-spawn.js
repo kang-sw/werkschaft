@@ -2,7 +2,8 @@
   "use strict";
 
   // Host seam shared with Studio. deps: getThree(), getScene(), getCamera(),
-  // anchorInto(name, outPos, outQuat) -> bool, getPack(), wake?(), getOwner?().
+  // anchorInto(name, outPos, outQuat) -> bool, getPack(), wake?(), getOwner?(),
+  // onSpawnLifecycle?(event) — actual placed/released notifications (replay).
   // Owner is null (TTL-owned) or a token function. Capture its token on the first
   // frame after arrival; a later unequal token despawns with a fade <= 150 ms.
   // A captured null is TTL-owned. getOwner supplies the script's declared mixer
@@ -51,11 +52,15 @@
 
   function create(deps) {
     deps = deps || {};
+    // Cached once at creation (the stage passes a forwarding closure, so
+    // registration stays dynamic there) — placement/release must not touch
+    // deps again, keeping pop/frame renderer-seam-only.
+    const spawnLifecycleHook = deps.onSpawnLifecycle;
     const pools = { sticker: [], preset: [] }, all = [];
     for (const kind of ["sticker", "preset"]) {
       for (let i = 0; i < CAPS[kind]; i++) {
         const slot = { kind, live: false, key: "", source: "", assetId: "", anchorA: "", anchorB: "",
-          ox: 0, oy: 0, oz: 0, hasOffset: false, scale: 1, ttl: 0, age: 0, kill: -1, seq: 0,
+          ox: 0, oy: 0, oz: 0, hasOffset: false, scale: 1, ttl: 0, age: 0, kill: -1, killReason: "", seq: 0, mixerSeq: null,
           owner: null, ownerState: 0, captured: null, tail: "center", tile: -1, sticker: null,
           sizeM: 0.08, pivotU: 0.5, pivotV: 0.5, layer: "scene", aspect: 1, dirty: true,
           resolved: false, warned: false, alpha: 0, k: 0, lift: 0,
@@ -67,7 +72,7 @@
       expirations: 0, clears: 0, resets: 0, loads: 0, loadFailures: 0, unresolvedWarnings: 0 };
     const cache = new Map();
     let cacheGen = "", abort = null, atlas = null, scratch = null, seq = 0, live = 0;
-    let lastResolved = 0, lastUnresolved = 0, lastUnresolvedName = "", disposed = false;
+    let lastResolved = 0, lastUnresolved = 0, lastUnresolvedName = "", disposed = false, suspended = false;
     const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
     let reduced = !!mq?.matches;
@@ -102,7 +107,7 @@
     function flushStickers() {
       abort?.abort();
       abort = null;
-      for (const slot of pools.sticker) if (slot.live) release(slot);
+      for (const slot of pools.sticker) if (slot.live) release(slot, "pack-change");
       for (const entry of cache.values()) dropEntry(entry);
       cache.clear();
     }
@@ -138,13 +143,13 @@
     function loadSticker(id, def) {
       const hit = cache.get(id);
       if (hit) return hit;
-      const entry = { state: "loading", file: def.file, image: null, flipY: true, texture: null, aspect: 1 };
+      const entry = { state: "loading", file: def.file, image: null, flipY: true, texture: null, aspect: 1, promise: null };
       cache.set(id, entry);
       const pack = deps.getPack?.();
       if (typeof C.fetchPackAsset !== "function" || !pack) { entry.state = "failed"; return entry; }
       if (!abort && typeof AbortController === "function") abort = new AbortController();
       stats.loads++;
-      Promise.resolve()
+      entry.promise = Promise.resolve()
         .then(() => C.fetchPackAsset(pack, def.file, abort?.signal))
         .then(res => decode(res.buffer, def.file))
         .then(out => {
@@ -175,22 +180,40 @@
     }
 
     // ---- slots ----
+    // Actual lifecycle notifications for replay reconciliation: a command
+    // (mixer/intent) is not proof of placement, and TTL/owner/eviction
+    // releases happen here, not in the mixer. seq carries the mixer entry
+    // seq when present, else the stable per-placement counter (slot.seq,
+    // also exposed as replaySeq/instanceSeq for legacy dedupe).
+    function lifecycle(slot, type, reason) {
+      if (typeof spawnLifecycleHook !== "function") return;
+      const cb = spawnLifecycleHook;
+      const event = { type, reason: reason || "", key: slot.key, id: slot.key, kind: slot.kind,
+        source: slot.source, assetId: slot.assetId,
+        anchor: slot.anchorB ? ["midpoint", slot.anchorA, slot.anchorB] : slot.anchorA || undefined,
+        ttlMs: slot.ttl, seq: slot.mixerSeq ?? slot.seq, mixerSeq: slot.mixerSeq ?? null,
+        replaySeq: slot.seq, instanceSeq: slot.seq };
+      try { cb(event); } catch { /* a faulty observer must not break rendering */ }
+    }
     function find(key) {
       for (let i = 0; i < all.length; i++) if (all[i].live && all[i].key === key) return all[i];
       return null;
     }
-    function release(slot) {
+    function release(slot, reason) {
       if (!slot.live) return;
       slot.live = false;
       live--;
+      lifecycle(slot, "released", reason || slot.killReason || "released");
       slot.owner = slot.captured = slot.sticker = null;
       slot.kill = -1;
+      slot.killReason = "";
+      slot.mixerSeq = null;
       if (slot.sprite) slot.sprite.visible = false;
     }
-    function despawn(slot) {
+    function despawn(slot, reason) {
       if (!slot.live) return;
-      if (reduced) release(slot);
-      else if (slot.kill < 0) slot.kill = FADE_MS;
+      if (reduced) release(slot, reason || "despawn");
+      else if (slot.kill < 0) { slot.kill = FADE_MS; slot.killReason = reason || "despawn"; }
     }
     function allocate(kind) {
       const pool = pools[kind];
@@ -200,7 +223,7 @@
         if (!slot.live) return slot;
         if (!pick || slot.seq < pick.seq) pick = slot;
       }
-      release(pick);
+      release(pick, "evicted");
       stats.evictions++;
       return pick;
     }
@@ -219,7 +242,7 @@
         if (tile < 0) { stats.drops++; return null; }
       }
       const prev = find(spec.key);
-      if (prev) release(prev);
+      if (prev) release(prev, "replaced");
       const slot = allocate(spec.def ? "sticker" : "preset");
       slot.live = true;
       live++;
@@ -237,7 +260,9 @@
       slot.ttl = clamp(spec.ttl, 100, 10000, DEFAULT_TTL);
       slot.age = 0;
       slot.kill = -1;
+      slot.killReason = "";
       slot.seq = ++seq;
+      slot.mixerSeq = Number.isSafeInteger(spec.mixerSeq) ? spec.mixerSeq : null;
       slot.owner = typeof spec.owner === "function" ? spec.owner : null;
       slot.captured = slot.owner ? slot.owner() ?? null : null;
       slot.ownerState = slot.captured === null ? 0 : HELD;
@@ -258,6 +283,7 @@
         slot.layer = "overlay";
       }
       if (slot.sprite) slot.sprite.visible = false;
+      lifecycle(slot, "placed", "");
       return slot;
     }
     function parseAnchor(value) {
@@ -270,7 +296,7 @@
       stats.received++;
       if (e.action === "despawn") {
         const slot = find(e.id);
-        if (slot) { despawn(slot); stats.despawns++; }
+        if (slot) { despawn(slot, "despawn"); stats.despawns++; }
         return !!slot;
       }
       syncGen();
@@ -278,7 +304,8 @@
       const anchor = parseAnchor(e.anchor);
       if (!anchor || (!def && !(e.kind === "particle" && isPreset(e.assetId)))) { stats.drops++; return false; }
       return !!place({ key: e.id, source, assetId: e.assetId, def, a: anchor[0], b: anchor[1],
-        offset: e.offset, scale: e.scale ?? defaultScale(e.assetId), ttl: e.ttlMs, owner });
+        offset: e.offset, scale: e.scale ?? defaultScale(e.assetId), ttl: e.ttlMs, owner,
+        mixerSeq: Number.isSafeInteger(e.seq) ? e.seq : null });
     }
 
     function spawn(list, owner) {
@@ -368,8 +395,10 @@
       slot.dirty = false;
       return true;
     }
-    function frame(dtSec) {
-      if (disposed) return;
+    // force=true bypasses suspension: replay steps spawns explicitly via
+    // frame(dt, true) while the live loop's frame(dt) is suspended.
+    function frame(dtSec, force) {
+      if (disposed || (suspended && !force)) return;
       if (!live) { lastResolved = lastUnresolved = 0; return; }
       const T = three(), scene = deps.getScene?.();
       if (!T || !scene || !ensureScratch()) return;
@@ -381,18 +410,18 @@
         slot.age += dt;
         if (slot.kill >= 0) {
           slot.kill -= reduced ? FADE_MS : dt;
-          if (slot.kill <= 0) { release(slot); continue; }
+          if (slot.kill <= 0) { release(slot, slot.killReason || "despawn"); continue; }
         } else if (slot.age >= slot.ttl) {
-          release(slot); stats.expirations++; continue;
+          release(slot, "expired"); stats.expirations++; continue;
         }
         if (slot.owner && slot.kill < 0) {
           if (slot.ownerState === HELD && (slot.owner() ?? null) !== slot.captured) {
             stats.ownerDespawns++;
-            despawn(slot);
+            despawn(slot, "owner");
             if (!slot.live) continue;
           }
         }
-        if (slot.sticker?.state === "failed") { stats.drops++; release(slot); continue; }
+        if (slot.sticker?.state === "failed") { stats.drops++; release(slot, "failed"); continue; }
         ensureSprite(slot, T, scene);
         const sprite = slot.sprite;
         if (!resolvePair(slot.anchorA, slot.anchorB)) {
@@ -443,7 +472,8 @@
       stats.clears++;
       // A hidden stage stops ticking, so a fade would freeze; drop instead.
       const hard = reduced || reason === "hide" || reason === "reset" || reason === "dispose";
-      for (let i = 0; i < all.length; i++) if (all[i].live) hard ? release(all[i]) : despawn(all[i]);
+      const hardReason = reason === "reset" ? "reset" : reason === "dispose" ? "dispose" : reason === "hide" ? "hide" : "clear";
+      for (let i = 0; i < all.length; i++) if (all[i].live) hard ? release(all[i], hardReason) : despawn(all[i], "clear");
     }
     // Renderer dispose or context loss: drop instances and GPU copies. Objects
     // stay for reuse; three.js re-uploads them on the next render.
@@ -451,7 +481,7 @@
       if (disposed) return;
       stats.resets++;
       for (const slot of all) {
-        release(slot);
+        release(slot, "reset");
         slot.dirty = true;
         if (!slot.sprite) continue;
         slot.sprite.parent?.remove(slot.sprite);
@@ -493,6 +523,7 @@
         if (!slot.live) continue;
         count[slot.kind]++;
         instances.push({ key: slot.key, kind: slot.kind, source: slot.source, assetId: slot.assetId,
+          seq: slot.seq, mixerSeq: slot.mixerSeq, replaySeq: slot.seq,
           anchor: slot.anchorB ? ["midpoint", slot.anchorA, slot.anchorB] : slot.anchorA, tail: slot.kind === "preset" ? slot.tail : null,
           layer: slot.layer, ageMs: Math.round(slot.age), ttlMs: slot.ttl, fading: slot.kill >= 0,
           owner: slot.ownerState === HELD ? "held" : "ttl",
@@ -510,7 +541,51 @@
         reducedMotion: reduced, animating: animating(), disposed, ...stats };
     }
 
-    return { spawn, fromMixer, pop, frame, clear, reset, animating, active: () => live > 0, dispose, debugState };
+    // Bounded readiness over active sticker textures: awaits in-flight
+    // loads up to timeoutMs (default 2000) or an abort signal, then
+    // classifies the still-active sticker ids. Expiry/abort never throws
+    // and never cancels the underlying loads.
+    async function ready(options) {
+      const opts = options || {};
+      const timeoutMs = clamp(opts.timeoutMs, 0, 30000, 2000);
+      const signal = opts.signal || null;
+      const classify = () => {
+        const out = { ready: [], pending: [], failed: [] }, seen = new Set();
+        for (let i = 0; i < all.length; i++) {
+          const slot = all[i];
+          if (!slot.live || !slot.sticker || seen.has(slot.assetId)) continue;
+          seen.add(slot.assetId);
+          const st = slot.sticker.state;
+          (st === "ready" ? out.ready : st === "failed" ? out.failed : out.pending).push(slot.assetId);
+        }
+        return out;
+      };
+      if (disposed || signal?.aborted || timeoutMs <= 0) return classify();
+      const waits = [], seenEntries = new Set();
+      for (let i = 0; i < all.length; i++) {
+        const entry = all[i].live ? all[i].sticker : null;
+        if (entry && entry.state === "loading" && entry.promise && !seenEntries.has(entry)) {
+          seenEntries.add(entry);
+          waits.push(entry.promise.then(() => undefined, () => undefined));
+        }
+      }
+      if (!waits.length) return classify();
+      let timer = null, onAbort = null;
+      try {
+        await Promise.race([
+          Promise.allSettled(waits),
+          new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), timeoutMs); }),
+          signal ? new Promise(resolve => { onAbort = () => resolve("abort"); signal.addEventListener("abort", onAbort, { once: true }); }) : Promise.resolve("noop"),
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+        if (onAbort) signal.removeEventListener?.("abort", onAbort);
+      }
+      return classify();
+    }
+    function setSuspended(on) { suspended = !!on; }
+
+    return { spawn, fromMixer, pop, frame, clear, reset, animating, active: () => live > 0, dispose, debugState, ready, setSuspended };
   }
   C.vrmSpawn = { create, popScale };
 })(window.WsCompanion);

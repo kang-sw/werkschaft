@@ -1,5 +1,5 @@
-import type { StudioBridge } from "./bridge.ts";
-import type { CompanionSpawn, MixerState } from "../companion-state-machine/types.ts";
+import type { StudioBridge, SpawnLifecycleEvent, SpawnReadyOptions, SpawnReadyResult } from "./bridge.ts";
+import type { CompanionSpawn, MixerSpawn, MixerState } from "../companion-state-machine/types.ts";
 import type { SimPack } from "./sm-session.ts";
 import type { Beat } from "./sm-stage-player.ts";
 
@@ -28,8 +28,13 @@ export function createStudioCuePreview(factory: RunnerFactory, pop: (spec: Pop) 
 /** Keeps Studio's renderer inputs host-owned and outside the sandbox DTO. */
 export function createStudioSpawnPreview(S: StudioBridge) {
   let baseOwner: string | null = null, legacyOwner: object | null = null;
+  // Dedicated replay owner getter: while set, owner resolution returns the
+  // replay identity instead of the live base/legacy owners below, without
+  // mutating either. Clearing it restores the live owner exactly.
+  let replayOwner: (() => unknown) | null = null;
   const pack = { id: "", rev: "", manifest: {} as Record<string, unknown> };
-  const getOwner = () => baseOwner === null ? null : legacyOwner ?? baseOwner;
+  const liveOwner = () => baseOwner === null ? null : legacyOwner ?? baseOwner;
+  const getOwner = () => replayOwner ? replayOwner() : liveOwner();
   S.stage?.setSpawnContext?.({
     getPack() {
       pack.id = S.state.packInfo?.id ?? "";
@@ -49,7 +54,7 @@ export function createStudioSpawnPreview(S: StudioBridge) {
       baseOwner = b ? [b.clip, b.section ?? "", b.startSec ?? "", b.endSec ?? "", b.seq ?? ""].join("|") : null;
     },
     onStop() { baseOwner = null; },
-    onSpawn(entry: CompanionSpawn) { S.stage?.spawnFromMixer?.(entry); },
+    onSpawn(entry: MixerSpawn) { S.stage?.spawnFromMixer?.(entry); },
     onIntent(active: boolean) { legacyOwner = active ? {} : null; if (!active) baseOwner = null; },
     onStep(beat: Beat, top?: CompanionSpawn | CompanionSpawn[]) {
       if (top) S.stage?.spawn?.(top, getOwner);
@@ -57,5 +62,26 @@ export function createStudioSpawnPreview(S: StudioBridge) {
     },
     clearSpawns() { S.stage?.clearSpawns?.("reset"); },
     cue,
+    /** Installs (or clears with null) the dedicated replay owner getter.
+     * Also forwards a stage-level replay context when the stage supports
+     * it, so mixer spawns resolve replay ownership even though their
+     * owner token comes from the stage. The live spawn context set at
+     * construction is never replaced. Restore order for replay callers:
+     * clearSpawns() first, then setReplayOwner(null). */
+    setReplayOwner(getter: (() => unknown) | null) {
+      replayOwner = getter;
+      S.stage?.setReplaySpawnContext?.(getter ? { getOwner: getter } : null);
+    },
+    /** Forwards the actual renderer lifecycle callback registration. */
+    setSpawnLifecycle(cb: ((event: SpawnLifecycleEvent) => void) | null) {
+      S.stage?.setSpawnLifecycle?.(cb);
+    },
+    /** Replay spawn suspension forwarding (see bridge stage API). */
+    setSpawnsSuspended(on: boolean) { S.stage?.setSpawnsSuspended?.(on); },
+    frameSpawns(dtSec: number) { S.stage?.frameSpawns?.(dtSec); },
+    setLiveRenderGuarded(on: boolean) { S.stage?.setLiveRenderGuarded?.(on); },
+    spawnsReady(options?: SpawnReadyOptions): Promise<SpawnReadyResult> {
+      return S.stage?.spawnsReady?.(options) ?? Promise.resolve({ ready: [], pending: [], failed: [] });
+    },
   };
 }

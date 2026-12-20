@@ -20,6 +20,16 @@ export interface SequenceEvaluator {
   evaluate(time: number): void;
   begin(): () => void;
 }
+/** Layered-replay-only awaitable sampling seam. `sample(t)` advances the
+ * replay to exactly `t` (including zero/duplicate timestamps, which must
+ * not advance replay time) and resolves once the pose, spawns, and clip /
+ * sticker readiness for that tile are rendered. When present it replaces
+ * evaluator seeking while reusing the same framing/tile/restore pipeline;
+ * the synchronous evaluator path is otherwise unchanged. */
+export interface SequenceReplay {
+  durationSec: number;
+  sample(t: number): Promise<void>;
+}
 export function computeSequenceLayout(view: SequenceView, frameCount: number, maxFrames?: number) {
   const cap = view === "quad" ? 4 : view === "front_side" ? Math.min(TIMELINE_RANGE_MAX_SPLITS, Math.max(6, maxFrames ?? 6)) : 12;
   if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > cap) throw new Error("Invalid sequence frame count");
@@ -49,10 +59,10 @@ export function resolveSequenceTimes(options: SequenceTiming) {
   return { times, frameTimesS: times.map(t => Math.round(t * 1000) / 1000),
     note: [clamped ? "timestamps clamped to clip duration" : "", adjusted ? "loop-end samples adjusted to pre-wrap pose" : ""].filter(Boolean).join("; ") || undefined };
 }
-export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator; maxFrames?: number }): Promise<SequenceResult> {
+export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator; replay?: SequenceReplay; maxFrames?: number }): Promise<SequenceResult> {
   const requested = options.frames ?? options.timesSec?.length ?? 1;
   const view = options.view ?? (requested > 1 ? "front_side" : "quad");
-  const count = requested > 1 && options.evaluator ? requested : 1;
+  const count = requested > 1 && (options.evaluator || options.replay) ? requested : 1;
   const { renderer, scene } = input;
   // Set once saveCaptureState runs; until then evaluation has no enrolled
   // inventory to reconcile against (the quad path enrolls after sampling).
@@ -69,15 +79,30 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     // post-sample reconcile own prop hiding + restoration.
     else for (const object of input.helpers) object.visible = false;
   };
-  const traced = options.overlay === "skeletal_trace" ? planTraceRun(input, options, evaluate) : undefined;
+  // Replay sampling is awaitable: unbind any capture render target before
+  // yielding so the shared live rAF can never render into it while the
+  // replay worker/readiness awaits are pending, then apply the same
+  // matrix/prop reconciliation the synchronous evaluator uses. Called for
+  // every tile including duplicates; the replay itself owns zero-advance
+  // semantics for repeated timestamps.
+  const evaluateReplay = async (t: number) => {
+    renderer.setRenderTarget(null);
+    await options.replay!.sample(t);
+    input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
+    if (reconcileProps) reconcileProps();
+    else for (const object of input.helpers) object.visible = false;
+  };
+  const traced = !options.replay && options.overlay === "skeletal_trace" ? planTraceRun(input, options, evaluate) : undefined;
   const trace = typeof traced === "object" ? traced : undefined;
   const timing = trace ? { times: trace.plan.intervals.map(i => i.end), frameTimesS: trace.plan.frameTimesS, note: trace.plan.note }
-    : count > 1 ? resolveSequenceTimes({ ...options, ...options.evaluator! }) : { times: [options.playheadS ?? 0], frameTimesS: [Math.round((options.playheadS ?? 0) * 1000) / 1000], note: undefined };
+    : count > 1 ? resolveSequenceTimes(options.evaluator ? { ...options, ...options.evaluator } : { ...options, durationSec: options.replay!.durationSec })
+    : options.replay ? resolveSequenceTimes({ ...options, durationSec: options.replay.durationSec })
+    : { times: [options.playheadS ?? 0], frameTimesS: [Math.round((options.playheadS ?? 0) * 1000) / 1000], note: undefined };
   const metadata = { mode: count > 1 ? "sequence" as const : "single" as const, view, frameCount: count, frameTimesS: timing.frameTimesS,
-    note: [requested > 1 && !options.evaluator ? "no evaluable clip selected; captured the current pose" : timing.note,
+    note: [requested > 1 && !options.evaluator && !options.replay ? "no evaluable clip selected; captured the current pose" : timing.note,
       typeof traced === "string" ? traced : undefined].filter(Boolean).join("; ") || undefined,
     ...(trace ? { overlay: "skeletal_trace" as const } : {}) };
-  if (count === 1 && view === "quad") return { ...await captureQuad(input, options, trace), ...metadata };
+  if (count === 1 && view === "quad" && !options.replay) return { ...await captureQuad(input, options, trace), ...metadata };
   const layout = computeSequenceLayout(view, count, options.maxFrames), tile = layout.tileWidth, height = 456;
   const doc = options.document ?? document;
   const canvas = doc.createElement("canvas"); canvas.width = layout.width; canvas.height = layout.height;
@@ -89,11 +114,14 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
     // A trace always seeks (even single-frame), so it always runs inside begin()/restore.
-    const seeks = count > 1 || !!trace;
-    if (seeks) restoreWorkspace = options.evaluator!.begin();
+    // Replay always samples its first tile before framing (captureFocus /
+    // captureCameras below), even for a single tile.
+    const seeks = count > 1 || !!trace || !!options.replay;
+    if (seeks && options.evaluator) restoreWorkspace = options.evaluator.begin();
     restoreRenderer = saveCaptureState(input, !!options.hideProps);
     reconcileProps = () => restoreRenderer!.reconcileProps();
-    if (seeks) evaluate(timing.times[0]!);
+    if (options.replay) await evaluateReplay(timing.times[0]!);
+    else if (seeks) evaluate(timing.times[0]!);
     const focus = input.quadCameras ? null : captureFocus(input); focusSource = focus?.source ?? "fallback";
     const cameras = captureCameras(input, focus, tile, height);
     const angles = view === "quad" ? [0, 1, 2, 3] : view === "front_side" ? [1, 2] : [view === "front" ? 1 : view === "side" ? 2 : view === "top" ? 3 : 0];
@@ -109,7 +137,10 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
       // Sub-steps end at the tile's t_k, so the ghost render below shows the evaluated end pose.
       const samples = trace?.sample(frame);
       if (trace) reconcileProps?.();
-      if (!trace && frame > 0) evaluate(timing.times[frame]!);
+      if (!trace && frame > 0) {
+        if (options.replay) await evaluateReplay(timing.times[frame]!);
+        else evaluate(timing.times[frame]!);
+      }
       const bx = frame % layout.cols * layout.blockWidth, by = 48 + Math.floor(frame / layout.cols) * layout.blockHeight;
       for (const [angle, index] of angles.entries()) {
         target.viewport.set(0, 0, tile, height); renderer.setRenderTarget(target);
