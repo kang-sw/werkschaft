@@ -66,13 +66,12 @@ class NativeLifecycle {
 
   // The stage is kept once a starter process exists, even if that start later
   // fails: the process may already run from it. A refused spawn drops it.
-  async launch(staged, identity, replace, cutover = false) {
+  async launch(staged, identity, replace, cutoverStopHolders = false) {
     this._clearProgress();
-    const cutoverStopHolders = cutover && typeof cutover === 'object' ? !!cutover.cutoverStopHolders : !!cutover;
     let launch;
     try {
       launch = await launchCandidate({
-        candidate: staged.candidate, cache: this.cache, identity, replace, cutoverStopHolders,
+        candidate: staged.candidate, cache: this.cache, identity, replace, cutoverStopHolders: !!cutoverStopHolders,
         platform: this.platform, env: this.env,
         spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), onProgress: this.onProgress, log: this.log,
       });

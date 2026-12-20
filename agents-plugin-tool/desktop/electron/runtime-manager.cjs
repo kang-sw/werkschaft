@@ -35,12 +35,17 @@ const CUTOVER_DECLINED = 'The upgrade was declined; the previous version stays r
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
 
+// Only an absent floor or an at-floor below the cutover admits the old
+// flow. An unreadable (or missing/unknown) floor is never absence.
 function floorBelowCutover(floor) {
-  if (!floor || floor.kind === 'absent') return true;
-  if (floor.kind !== 'at') return false;
+  if (!floor || floor.kind === 'unreadable') return false;
+  if (floor.kind === 'absent') return true;
+  if (floor.kind !== 'at' || !Array.isArray(floor.at)) return false;
   const [major, minor] = floor.at;
   return major < 0 || (major === 0 && minor < CUTOVER_MINOR);
 }
+
+const floorUnreadable = floor => !floor || (floor.kind !== 'absent' && floor.kind !== 'at');
 
 function atLeastCutover(version) {
   const core = versionCore(version);
@@ -121,9 +126,7 @@ class RuntimeManager extends EventEmitter {
     this._watch = null;
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
     this.quitNow = typeof options.quitNow === 'function' ? options.quitNow : null;
-    this.cutoverNotice = typeof options.cutoverNotice === 'function' ? options.cutoverNotice
-      : (typeof options.tellCutover === 'function' ? options.tellCutover : null);
-    this._cutoverStopContext = null;
+    this.cutoverNotice = typeof options.cutoverNotice === 'function' ? options.cutoverNotice : null;
     this._scheduler = new fetcher.FetchScheduler({ timers: this.timers, random: this.random, log: this.log, task: () => this.checkForUpdate() });
   }
 
@@ -217,36 +220,47 @@ class RuntimeManager extends EventEmitter {
   async _cutoverState(lc) {
     let floor;
     try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
+    if (!floor) floor = lkg.Floor.UNREADABLE;
     let current = null;
-    try { current = await lc.discover(); } catch { current = null; }
-    return { floor, floorBelow: floorBelowCutover(floor), current };
+    let discoverFailed = false;
+    try { current = await lc.discover(); } catch { discoverFailed = true; }
+    return { floor, floorBelow: floorBelowCutover(floor), floorUnreadable: floorUnreadable(floor),
+      current, discoverFailed };
   }
 
   // Single-flight first-crossing cutover flow shared by connect and applyPending.
   // One confirmation prompt per connect attempt; "No" stays/LKG/quits cleanly
   // without ever starting 0.56 past the refused preflight.
+  // The watch must survive this flow: a connected daemon may be stopped
+  // mid-flow, and abort paths throw instead of finishing, so restore the
+  // watch on every exit (success, abort, or failure) when it was running.
   async _connectWithCutover(intent, options) {
     const watching = !!this._watch;
+    try { return await this._cutoverFlow(intent, options); }
+    finally { if (watching) this.startWatch(); }
+  }
+
+  async _cutoverFlow(intent, options) {
     const diagnostics = { env: this.env, platform: this.platform };
     let activeCandidate = options.candidate || null;
     let lc = null;
     let consent = null;
-    const raw = async (opts, cutoverStopHolders) => {
+    const raw = async (opts, cutoverStopHolders, cutoverRetry = false) => {
       const lifecycle = this._lifecycle(opts);
       lc = lifecycle;
       try {
-        const result = await connectWith(lifecycle, intent, { diagnostics, cutoverStopHolders: !!cutoverStopHolders });
+        // Cutover retries pass replacementRetried/cutoverRetry so connectWith
+        // never performs an implicit retryConnection launch inside them:
+        // retries stay exactly the launches this flow chooses.
+        const retryFlags = cutoverRetry ? { replacementRetried: true, cutoverRetry: true } : {};
+        const result = await connectWith(lifecycle, intent, { diagnostics, cutoverStopHolders: !!cutoverStopHolders, ...retryFlags });
         return { lc: lifecycle, result, error: null };
       } catch (error) {
         if (error instanceof ConnectionError && isCutoverCode(error.code)) return { lc: lifecycle, result: null, error };
         throw error;
       }
     };
-    const finish = async (result, useLc) => {
-      const out = await this._finish(result, useLc);
-      if (watching) this.startWatch();
-      return out;
-    };
+    const finish = async (result, useLc) => this._finish(result, useLc);
     const cutoverOf = (entry) => {
       if (entry.result && isCutoverCode(entry.result.refusalCode)) {
         return { code: entry.result.refusalCode, alive: true, result: entry.result, error: null,
@@ -311,94 +325,133 @@ class RuntimeManager extends EventEmitter {
       if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
         return attachCurrent(state.current, lc);
       }
-      if (!state.floorBelow) {
-        return abortCutover('The upgrade state changed before the holder stop could run, so the upgrade was not started.', { lc });
+      if (state.discoverFailed || state.floorUnreadable || !state.floorBelow) {
+        return abortCutover('The upgrade state changed or could not be read before the holder stop could run, so the upgrade was not started.', { lc });
       }
       if (state.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc });
-      const flagged = await raw(retryOptions, true);
+      const flagged = await raw(retryOptions, true, true);
       const flaggedCutover = cutoverOf(flagged);
       if (!flaggedCutover) return finish(flagged.result, flagged.lc);
       if (flaggedCutover.code === 'cutover-records-unresolved') return handleUnresolved(flaggedCutover);
       return abortCutover(CUTOVER_STILL_ACTIVE, { lc: flagged.lc, aliveResult: flagged.result || null });
     };
 
+    // Recheck before prompting: a late 0.56+ winner is attached as-is with
+    // no modal, and an unreadable or already-committed floor must not
+    // trigger the old (pre-floor stop) flow at all.
+    const beforeModal = await this._cutoverState(lc);
+    if (beforeModal.current && atLeastCutover(beforeModal.current.version) && !isCutoverOwner(beforeModal.current.version)) {
+      return attachCurrent(beforeModal.current, lc);
+    }
+    if (beforeModal.discoverFailed || beforeModal.floorUnreadable || !beforeModal.floorBelow) {
+      return abortCutover('The upgrade state changed or could not be read before any session was stopped. Nothing was stopped; retry the connection.',
+        { lc, aliveResult: firstCutover.result });
+    }
+
     const yes = await askConsent();
     if (!yes) {
-      if (firstCutover.result) return finish(firstCutover.result, firstCutover.lc);
-      const opened = await reopenCutoverOwner(firstCutover.lc);
+      if (firstCutover.result) {
+        // The refusal's daemon may have stopped or been replaced while the
+        // prompt was up: revalidate it instead of finishing on that stale
+        // result, and stay on whatever eligible background is running now.
+        const state = await this._cutoverState(lc);
+        if (state.current && sameDaemon(state.current, firstCutover.result.daemon)) {
+          return finish({ ...firstCutover.result, daemon: state.current }, lc);
+        }
+        if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
+          return attachCurrent(state.current, lc);
+        }
+        if (state.current && isCutoverOwner(state.current.version)) {
+          return finish({ ...firstCutover.result, daemon: state.current, cutoverDeclined: true }, lc);
+        }
+        // Original gone: fall through to the eligible LKG fallback below.
+      }
+      const opened = await reopenCutoverOwner(lc);
       if (opened.daemon) {
         return finish({ daemon: opened.daemon, refusal: null, refusalCode: null, fallback: null,
           attempted: true, launched: null, lkgEntry: opened.lkgEntry, lkgPackage: opened.lkgPackage,
           cutoverDeclined: true }, firstCutover.lc);
       }
+      // A background that appeared while the LKG launch failed is still a
+      // safe place to stay when declining; it is never stopped here.
+      const settledState = await this._cutoverState(lc);
+      if (settledState.current && atLeastCutover(settledState.current.version) && !isCutoverOwner(settledState.current.version)) {
+        return attachCurrent(settledState.current, lc);
+      }
+      if (settledState.current && isCutoverOwner(settledState.current.version)) {
+        return finish({ daemon: settledState.current,
+          refusal: firstCutover.result ? firstCutover.result.refusal : null,
+          refusalCode: firstCutover.result ? firstCutover.code : null, fallback: null,
+          attempted: true, launched: null, candidate: activeCandidate, cutoverDeclined: true }, lc);
+      }
       await this._quitCutover();
-      throw firstCutover.error;
+      throw firstCutover.error || Object.assign(
+        new ConnectionError(firstCutover.result ? firstCutover.result.refusal : CUTOVER_STILL_ACTIVE, { code: firstCutover.code }),
+        { candidate: activeCandidate, attempted: true });
     }
 
-    // Yes: revalidate floor/endpoint after consent, then Owner-first stop of
-    // the verified current 0.55.x daemon (never a stale pin).
+    // Yes: revalidate floor/endpoint after consent. Consent binds only to
+    // the daemon named by the original refusal, or to an explicitly
+    // reopened 0.55.x LKG owner — never to a replacement 0.55.x process
+    // that appeared in between.
     const afterConsent = await this._cutoverState(lc);
     if (afterConsent.current && atLeastCutover(afterConsent.current.version) && !isCutoverOwner(afterConsent.current.version)) {
       return attachCurrent(afterConsent.current, lc);
     }
-    if (!afterConsent.floorBelow) {
-      return abortCutover('The upgrade state changed before any session was stopped. Nothing was stopped; retry the connection.',
+    if (afterConsent.discoverFailed || afterConsent.floorUnreadable || !afterConsent.floorBelow) {
+      return abortCutover('The upgrade state changed or could not be read before any session was stopped. Nothing was stopped; retry the connection.',
         { lc, aliveResult: firstCutover.result });
     }
+    let expectedDaemon = null;
     let ownerLkg = null;
-    if (!afterConsent.current) {
-      if (firstCutover.result) {
-        return abortCutover('The previous background stopped before the upgrade could continue. Nothing was stopped by the upgrade.', { lc });
+    if (firstCutover.result) {
+      expectedDaemon = firstCutover.result.daemon;
+      if (!afterConsent.current || !sameDaemon(afterConsent.current, expectedDaemon)) {
+        return abortCutover('The previous background stopped or changed before the upgrade could continue. Nothing was stopped by the upgrade.',
+          { lc, aliveResult: firstCutover.result });
       }
+    } else {
+      if (afterConsent.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc });
       const opened = await reopenCutoverOwner(lc);
       if (!opened.eligible) return flagFallback();
       if (!opened.daemon) {
         return abortCutover('The last known good 0.55.x background could not be started, so the upgrade did not stop anything.', { lc });
       }
       ownerLkg = opened;
-      if (atLeastCutover(opened.daemon.version) && !isCutoverOwner(opened.daemon.version)) {
-        return attachCurrent(opened.daemon, lc);
-      }
-      if (!isCutoverOwner(opened.daemon.version)) {
-        return abortCutover('The running background is not the expected 0.55.x version, so nothing was stopped.', { lc, lkg: opened });
-      }
-    } else if (!isCutoverOwner(afterConsent.current.version)) {
-      return abortCutover('The running background is not the expected 0.55.x version, so nothing was stopped.',
-        { lc, aliveResult: firstCutover.result });
+      expectedDaemon = opened.daemon;
     }
 
-    this._cutoverStopContext = { lc };
-    let outcome;
-    try { outcome = await this.fullStop(); }
-    finally { this._cutoverStopContext = null; }
+    const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc });
     const ownerContext = { lc, aliveResult: firstCutover.result, lkg: ownerLkg };
     if (!outcome || outcome.kind !== 'stopped' || outcome.exited !== true) {
       const message = (outcome && outcome.message) || fullStopMessage(outcome || {});
       return abortCutover(message, ownerContext);
     }
 
-    // Confirmed stopped + exited: revalidate successor floor and endpoint before acting.
+    // Confirmed stopped + exited: revalidate successor floor and endpoint
+    // before acting. Any other successor — a replacement 0.55.x included —
+    // is an uncertain handoff: attach only a 0.56+ winner, flag nothing.
     const afterStop = await this._cutoverState(lc);
-    if (afterStop.floor.kind === 'unreadable') {
-      return abortCutover('The upgrade floor could not be read after stopping the background, so the upgrade was not started.', { lc });
+    if (afterStop.discoverFailed || afterStop.floorUnreadable) {
+      return abortCutover('The upgrade state could not be read after stopping the background, so the upgrade was not started.', { lc });
     }
     if (afterStop.current && atLeastCutover(afterStop.current.version) && !isCutoverOwner(afterStop.current.version)) {
       return attachCurrent(afterStop.current, lc);
     }
-    if (afterStop.current && !isCutoverOwner(afterStop.current.version)) {
-      return abortCutover('A different background is running after stopping the previous version, so the upgrade was not started.', { lc });
+    if (!afterStop.floorBelow) {
+      return abortCutover('The upgrade state changed after stopping the background, so the upgrade was not started.', { lc });
     }
-    const latePredecessor = !!afterStop.current;
+    if (afterStop.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc });
 
-    // Retry the same candidate normally at most once after the verified stop.
-    const normal = await raw(retryOptions, false);
+    // Exactly one unflagged retry after the verified stop, then at most one
+    // flagged attempt (flagFallback); neither retry launches implicitly.
+    const normal = await raw(retryOptions, false, true);
     const normalCutover = cutoverOf(normal);
     if (!normalCutover) return finish(normal.result, normal.lc);
     if (normalCutover.code === 'cutover-records-unresolved') return handleUnresolved(normalCutover);
     if (normalCutover.result) {
       return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, aliveResult: normal.result });
     }
-    if (latePredecessor) return abortCutover(CUTOVER_NO_HANDOFF, { lc: normal.lc });
     return flagFallback();
   }
 
@@ -535,26 +588,41 @@ class RuntimeManager extends EventEmitter {
 
   // endpoint.rs full_stop + wait_stopped + successor, with close.rs's report.
   // -> { kind, remaining?, exited, successor: { version } | null, message, error? }
-  // Cutover mode re-verifies the current endpoint, floor, and 0.55.x owner
-  // before stopping; ordinary Full Quit keeps its existing pinned behavior.
-  async fullStop(options = {}) {
-    const explicit = options && typeof options === 'object' && options.cutover === true ? options : null;
-    const cutoverContext = explicit || this._cutoverStopContext;
-    if (cutoverContext) return this._cutoverFullStop(cutoverContext === true ? {} : cutoverContext);
-    const pin = this._pinned;
-    if (!pin) {
-      return { kind: 'not-connected', exited: false, successor: null,
-        message: 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.' };
+  // Ordinary Full Quit (no argument) stops the pinned daemon. Cutover
+  // passes { daemon, lifecycle } explicitly: only that verified 0.55.x
+  // owner may be stopped, after rechecking floor and endpoint identity.
+  // No shared mutable context routes ordinary callers into cutover mode.
+  async fullStop(options = null) {
+    if (!options) {
+      const pin = this._pinned;
+      if (!pin) {
+        return { kind: 'not-connected', exited: false, successor: null,
+          message: 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.' };
+      }
+      return this._stopDaemon(pin.daemon, { stopWatch: true });
     }
-    const daemon = pin.daemon;
+    const expectedDaemon = options.daemon || null;
+    const lifecycle = options.lifecycle || null;
+    if (!expectedDaemon || !lifecycle) {
+      return { kind: 'error', exited: false, successor: null,
+        message: 'Nothing was stopped: the expected 0.55.x background was not identified.' };
+    }
+    return this._cutoverFullStop(expectedDaemon, lifecycle);
+  }
+
+  // The one authenticated stop/wait path shared by Full Quit and cutover:
+  // POST /shutdown/all, wait for exit, clear a pin naming this daemon, then
+  // report any successor. Full Quit also stops the watch; cutover leaves it
+  // running (the connect wrapper restores it on every exit regardless).
+  async _stopDaemon(daemon, { stopWatch = false } = {}) {
     let outcome;
     try { outcome = await daemon.fullStop(); } catch (error) {
       return { kind: 'error', exited: false, successor: null, error: error.message, message: `Nothing was stopped: ${error.message}.` };
     }
     if (outcome.kind !== 'stopped') return { ...outcome, exited: false, successor: null, message: fullStopMessage(outcome) };
-    this.stopWatch();
+    if (stopWatch) this.stopWatch();
     if (!(await daemon.waitStopped(WAIT_STOPPED_MS))) return { kind: 'stopped', exited: false, successor: null, message: STOPPED_BUT_RUNNING };
-    if (this._pinned === pin) this._pinned = null;
+    if (this._pinned && sameDaemon(this._pinned.daemon, daemon)) this._pinned = null;
     await delay(this.timers, SUCCESSOR_GRACE_MS);
     const successor = await daemon.successor();
     if (!successor) return { kind: 'stopped', exited: true, successor: null, message: null };
@@ -563,57 +631,33 @@ class RuntimeManager extends EventEmitter {
       message: `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${version}.` };
   }
 
-  async _cutoverFullStop(context) {
-    let lc = context && context.lc ? context.lc : null;
-    if (!lc) {
-      try { lc = this._lifecycle(); } catch (error) {
-        return { kind: 'error', exited: false, successor: null, error: error.message,
-          message: `Nothing was stopped: ${error.message}.` };
-      }
-    }
-    const checks = async () => {
+  async _cutoverFullStop(expectedDaemon, lc) {
+    const verify = async () => {
       let floor;
       try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-      if (!floorBelowCutover(floor)) return { ok: false, stale: !floor || floor.kind === 'absent' };
+      if (!floorBelowCutover(floor)) return { ok: false };
       let daemon = null;
-      try { daemon = await lc.discover(); } catch { daemon = null; }
+      try { daemon = await lc.discover(); } catch { return { ok: false }; }
       if (!daemon) return { ok: false, missing: true };
+      if (!sameDaemon(daemon, expectedDaemon)) return { ok: false };
       if (!isCutoverOwner(daemon.version)) return { ok: false, notOwner: true };
       return { ok: true, daemon };
     };
-    let verified = await checks();
-    if (!verified.ok) {
-      if (verified.missing) return { kind: 'not-connected', exited: false, successor: null,
-        message: 'Werkschaft is not connected to the background, so nothing was stopped. Retry the connection, then try the upgrade again.' };
-      return { kind: 'changed', exited: false, successor: null,
-        message: verified.notOwner
-          ? 'The running background is not the expected 0.55.x version, so nothing was stopped.'
-          : 'The upgrade state changed before the background was stopped. Nothing was stopped; retry the connection.' };
-    }
-    const daemon = verified.daemon;
-    // Recheck the floor after discovery and before the authenticated request;
-    // daemon.fullStop verifies the endpoint and daemon identity again.
-    let floor;
-    try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-    if (!floorBelowCutover(floor)) return { kind: 'changed', exited: false, successor: null,
-      message: 'The upgrade state changed before the background was stopped. Nothing was stopped; retry the connection.' };
-    let outcome;
-    try { outcome = await daemon.fullStop(); } catch (error) {
-      return { kind: 'error', exited: false, successor: null, error: error.message,
-        message: `Nothing was stopped: ${error.message}.` };
-    }
-    if (outcome.kind !== 'stopped') return { ...outcome, exited: false, successor: null, message: fullStopMessage(outcome) };
-    this.stopWatch();
-    if (!(await daemon.waitStopped(WAIT_STOPPED_MS))) {
-      return { kind: 'stopped', exited: false, successor: null, message: STOPPED_BUT_RUNNING };
-    }
-    if (this._pinned) this._pinned = null;
-    await delay(this.timers, SUCCESSOR_GRACE_MS);
-    const successor = await daemon.successor();
-    if (!successor) return { kind: 'stopped', exited: true, successor: null, message: null };
-    const version = successor.version ? ` (version ${successor.version})` : '';
-    return { kind: 'stopped', exited: true, successor: { version: successor.version },
-      message: `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${version}.` };
+    const fail = verified => verified.missing
+      ? { kind: 'not-connected', exited: false, successor: null,
+          message: 'Werkschaft is not connected to the background, so nothing was stopped. Retry the connection, then try the upgrade again.' }
+      : { kind: 'changed', exited: false, successor: null,
+          message: verified.notOwner
+            ? 'The running background is not the expected 0.55.x version, so nothing was stopped.'
+            : 'The upgrade state changed before the background was stopped. Nothing was stopped; retry the connection.' };
+    let verified = await verify();
+    if (!verified.ok) return fail(verified);
+    // Recheck immediately before the destructive POST: floor and endpoint
+    // identity bound to the expected owner (daemon.fullStop re-verifies its
+    // own identity again before sending anything).
+    verified = await verify();
+    if (!verified.ok) return fail(verified);
+    return this._stopDaemon(verified.daemon);
   }
 
   // ---- runtime update ----------------------------------------------------

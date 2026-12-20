@@ -752,7 +752,7 @@ async function tell(type, title, message) {
 // ---- first-crossing cutover dialogs ---------------------------------------
 
 const CUTOVER_STOP_TITLE = 'Stop sessions and upgrade?';
-const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade ends every running 0.55.x session, subagent, terminal, and background job those holders own, then starts 0.56.0. Some session records may still be unresolved after stopping; if so, Werkschaft reports what remains instead of claiming the upgrade succeeded.\n\nCancel keeps those sessions running: Werkschaft stays on 0.55.x when it is running, falls back to the last known good 0.55.x version when available, or quits.';
+const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade runs a full quit of 0.55.x, ending its sessions and jobs, then attempts the 0.56.0 upgrade. Unresolved session records may still block the upgrade.\n\nCancel keeps sessions running: Werkschaft stays on 0.55.x, falls back to the last known good 0.55.x when available, or quits.';
 let cutoverDialog = null;
 
 function revealForDialog() {
@@ -784,7 +784,7 @@ function confirmCutoverStopHolders() {
   return promise;
 }
 
-async function tellCutover(type, title, message) {
+async function cutoverNotice(type, title, message) {
   const parent = revealForDialog();
   try {
     const options = { type: type === 'warning' ? 'warning' : 'info', title, message,
@@ -875,7 +875,7 @@ async function start() {
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
       confirmCutoverStopHolders,
       quitNow,
-      cutoverNotice: tellCutover,
+      cutoverNotice,
     });
   }
   const closeModule = optional('close');

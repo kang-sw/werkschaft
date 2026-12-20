@@ -60,8 +60,17 @@ const sameDaemon = (a, b) => a === b || (!!a && !!b && (typeof a.equals === 'fun
 
 // Whether a candidate of `candidate` core replaces a daemon running `running`.
 // -> { replace: boolean } | { refuse: reason }
+// The version a candidate/package actually declares: its versionText, its
+// metadata version, or versionText of its core version array (the shapes
+// daemon-package.cjs produces), tolerating a plain version string.
 function candidateVersion(candidate) {
-  return candidate.versionText || candidate.metadata?.version || (Array.isArray(candidate) ? versionText(candidate) : versionText(candidate.version));
+  if (!candidate) return null;
+  if (typeof candidate === 'string') return candidate;
+  if (Array.isArray(candidate)) return versionText(candidate);
+  if (candidate.versionText) return candidate.versionText;
+  if (candidate.metadata?.version) return candidate.metadata.version;
+  if (Array.isArray(candidate.version)) return versionText(candidate.version);
+  return typeof candidate.version === 'string' ? candidate.version : null;
 }
 function replacement(candidate, running, intent) {
   const daemon = typeof running === 'string' ? { version: running } : running;
@@ -151,7 +160,7 @@ async function connectWith(lc, intent, options = {}) {
   if (!sameDaemon(current, running)) {
     await lc.discard(staged);
     if (current) {
-      if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
+      if (!options.replacementRetried && !options.cutoverRetry && replacement(selected, current, 'connect').replace) {
         if (options.cutoverStopHolders) return refuse(current, CUTOVER_HOLDERS_ACTIVE, { candidate: selected, attempted: true });
         return retryConnection(lc, options, current, { candidate: selected, attempted: true });
       }
@@ -180,7 +189,7 @@ async function connectWith(lc, intent, options = {}) {
     Object.assign(error, { attempted: true, candidate: selected, launched: launchedStage, launch });
     throw error;
   }
-  if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
+  if (settled && !sameDaemon(settled, running) && !options.replacementRetried && !options.cutoverRetry &&
       replacement(selected, settled, 'connect').replace && !options.cutoverStopHolders) {
     await lc.collect(stage ? stage.name : null, settled);
     return retryConnection(lc, options, settled, {
@@ -269,6 +278,11 @@ async function cutoverOwnerEntries(lc) {
 }
 
 // -> { eligible, daemon, lkgEntry, lkgPackage, launch }
+// Only a daemon provably from the reopened 0.55.x package is returned: the
+// package's own declared version must match the recorded entry, the floor
+// must still admit it immediately before launch, and the settled daemon's
+// version must match that entry after a started launch. Anything else is
+// an uncertain owner and is never handed to a caller as one to stop.
 async function reopenCutoverOwner(lc) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
   const entries = await cutoverOwnerEntries(lc);
@@ -280,12 +294,30 @@ async function reopenCutoverOwner(lc) {
       log(`Last known good stage ${entry.stage} (v${entry.version}) failed revalidation: ${error.message}`);
       continue;
     }
+    const actual = candidateVersion(pkg);
+    if (!actual || !isCutoverOwner(actual) || !sameCore(versionCore(actual), versionCore(entry.version))) {
+      log(`Last known good stage ${entry.stage} (v${entry.version}) reopened as v${actual || '?'}; not launching it as the 0.55.x owner`);
+      continue;
+    }
+    let floorNow;
+    try { floorNow = await lc.floor(); } catch { floorNow = Floor.UNREADABLE; }
+    if (!floorNow || !Floor.admits(floorNow, entry.version)) {
+      log(`The upgrade floor no longer admits the last known good v${entry.version}; not launching it as the 0.55.x owner`);
+      continue;
+    }
     log(`Starting last known good stage ${entry.stage} (v${entry.version})`);
     launch = await lc.launchKept(pkg);
     const daemon = await lc.settle();
-    if (daemon) return { eligible: true, daemon, lkgEntry: entry, lkgPackage: pkg, launch };
-    log(`Last known good v${entry.version} did not become healthy (exit code ${launch.exitCode})`);
-    break;
+    if (!daemon) {
+      log(`Last known good v${entry.version} did not become healthy (exit code ${launch && launch.exitCode})`);
+      break;
+    }
+    if ((launch && launch.started === false) ||
+        !sameCore(versionCore(daemon.version), versionCore(entry.version))) {
+      log(`The daemon after launching last known good v${entry.version} is not that package's process; not treating it as the 0.55.x owner`);
+      break;
+    }
+    return { eligible: true, daemon, lkgEntry: entry, lkgPackage: pkg, launch };
   }
   return { eligible: true, daemon: null, lkgEntry: null, lkgPackage: null, launch };
 }
