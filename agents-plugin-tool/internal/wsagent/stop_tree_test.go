@@ -262,6 +262,26 @@ func newTreeStopFixture(t *testing.T) *treeStopFixture {
 	return &treeStopFixture{h: h, exec: fake, tree: treeStopTree{lead: leadID, child: childID, grand: grandID, peer: peerID}, leadHolder: leadHolder}
 }
 
+// newLoneTreeStopFixture builds a settled lead with NO descendants,
+// plus an independent settled peer lead. Safe-only success cases use
+// it instead of sleeping a whole subtree: a descendant stopped
+// process-by-process can still deliver its completion report to the
+// lead after settleRoot's poll observes an idle lead (the report is
+// in flight outside the queues the poll inspects), which starts a
+// fresh turn and turns the expected stop into a 409. With no
+// descendants nothing can report to the lone lead after
+// settledLead's idle wait, so its self-safe idle state is stable.
+func newLoneTreeStopFixture(t *testing.T) *treeStopFixture {
+	t.Helper()
+	h, _ := configureHeldWorkerHarness(t)
+	fake := newFakeTreeExec()
+	h.execJobs = fake
+	h.start()
+	leadID, leadHolder := h.settledLead()
+	peerID, _ := h.settledLead()
+	return &treeStopFixture{h: h, exec: fake, tree: treeStopTree{lead: leadID, peer: peerID}, leadHolder: leadHolder}
+}
+
 func (fx *treeStopFixture) stopTreeAsync(id string, safeOnly bool) (chan StopTreeResult, chan error) {
 	resCh := make(chan StopTreeResult, 1)
 	errCh := make(chan error, 1)
@@ -308,6 +328,10 @@ func (fx *treeStopFixture) assertRunnerFencesReleased(t *testing.T) {
 // the lead, returning it to self-safe idle. A turn generation gets
 // exactly one end batch; the poll only passes when the loop has no
 // turn, held, queued, or signalled work left that could start one.
+// A report still in flight outside those queues can nevertheless
+// start a turn after the poll passes, so a caller expecting a
+// safe-only stop to SUCCEED must not rely on this poll alone: use
+// newLoneTreeStopFixture (no descendants, no reports) there.
 func (fx *treeStopFixture) settleRoot(t *testing.T) {
 	t.Helper()
 	wsKey := fx.h.record(fx.tree.lead).WSKey
@@ -619,11 +643,10 @@ func TestStopTreeRetainedSummaryReportedFailed(t *testing.T) {
 func TestStopTreeSafeOnlyConflictsAndSuccess(t *testing.T) {
 	t.Parallel()
 	t.Run("clean success", func(t *testing.T) {
-		fx := newTreeStopFixture(t)
-		// Sleep the whole subtree so only the root's own process remains.
-		fx.sleepProcess(t, fx.tree.grand)
-		fx.sleepProcess(t, fx.tree.child)
-		fx.settleRoot(t)
+		// A lone lead has no descendants whose completion reports
+		// could wake it between settling and the safe-only check, so
+		// the clean stop is deterministic (see newLoneTreeStopFixture).
+		fx := newLoneTreeStopFixture(t)
 		res, err := fx.awaitStopTree(fx.tree.lead, true)
 		if err != nil {
 			t.Fatal(err)
@@ -684,11 +707,12 @@ func TestStopTreeSafeOnlyConflictsAndSuccess(t *testing.T) {
 		}
 	})
 	t.Run("user exec alone does not conflict", func(t *testing.T) {
-		fx := newTreeStopFixture(t)
-		fx.sleepProcess(t, fx.tree.grand)
-		fx.sleepProcess(t, fx.tree.child)
-		fx.settleRoot(t)
-		fx.exec.setUser(fx.tree.child, 1)
+		// Lone-lead setup for the same reason as clean success: the
+		// user-origin job sits on the root itself (subtree user-origin
+		// exclusion is pinned by TestHasLiveTreeProjection), and no
+		// descendant report can wake the root before the check.
+		fx := newLoneTreeStopFixture(t)
+		fx.exec.setUser(fx.tree.lead, 1)
 		fx.h.runner.ExecJobsChanged()
 		res, err := fx.awaitStopTree(fx.tree.lead, true)
 		if err != nil {
@@ -696,6 +720,10 @@ func TestStopTreeSafeOnlyConflictsAndSuccess(t *testing.T) {
 		}
 		if want := []string{fx.tree.lead}; !slices.Equal(res.Stopped, want) {
 			t.Fatalf("Stopped = %v, want %v", res.Stopped, want)
+		}
+		_, user, _, _, _ := fx.exec.snapshot()
+		if user[fx.tree.lead] != 1 {
+			t.Fatalf("safe-only stop disturbed the user-origin job: %v", user)
 		}
 	})
 	t.Run("self busy conflicts", func(t *testing.T) {

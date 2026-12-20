@@ -132,10 +132,10 @@ func TestHTTPStopTreeMatrix(t *testing.T) {
 		}
 	})
 	t.Run("safe tree clean success", func(t *testing.T) {
-		fx := newTreeStopFixture(t)
-		fx.sleepProcess(t, fx.tree.grand)
-		fx.sleepProcess(t, fx.tree.child)
-		fx.settleRoot(t)
+		// Lone-lead setup: no descendants can deliver a completion
+		// report after settling and wake the root before the check
+		// (see newLoneTreeStopFixture in stop_tree_test.go).
+		fx := newLoneTreeStopFixture(t)
 		res := treeStopPost(t, fx, fx.tree.lead, map[string]any{"safe_only": true, "tree": true})
 		out := treeStopDecode(t, res)
 		if out["tree_stopped"] != true {
@@ -146,6 +146,9 @@ func TestHTTPStopTreeMatrix(t *testing.T) {
 		}
 		if fx.h.state(fx.tree.lead).Process {
 			t.Fatal("root process still live after safe+tree")
+		}
+		if !fx.h.state(fx.tree.peer).Process {
+			t.Fatal("safe+tree stopped the independent peer")
 		}
 	})
 	t.Run("safe tree self busy conflicts", func(t *testing.T) {
@@ -235,10 +238,11 @@ func TestHTTPStopTreePartialFailureShape(t *testing.T) {
 // with the failure in failed, never a claimed stop.
 func TestHTTPStopTreeSafeOnlyPartialProcessFailure(t *testing.T) {
 	t.Parallel()
-	fx := newTreeStopFixture(t)
-	fx.sleepProcess(t, fx.tree.grand)
-	fx.sleepProcess(t, fx.tree.child)
-	fx.settleRoot(t)
+	// Lone-lead setup: with no descendants there is no live tree and
+	// no completion report can wake the root between settling and
+	// the safe-only check, so the 200 partial-failure shape is
+	// deterministic (see newLoneTreeStopFixture).
+	fx := newLoneTreeStopFixture(t)
 	root := fx.h.runner.conv(fx.tree.lead)
 	boom := errors.New("root close wedged")
 	root.do(func() {
