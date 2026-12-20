@@ -541,6 +541,18 @@ async function measureRail(page) {
       await waitGroupOrder(ip, 'Alpha', ['boardsession']);
       assert.equal(await ip.locator('.vrow[data-vrid="livesession"]').count(), 0, 'sub-slop physical click must not assign');
 
+      // A classic physical row drop released before the queued virtual target
+      // read runs keeps the hovered insertion position instead of appending.
+      await ip.evaluate(() => { window.__railVirtualHold = window.wsLayoutScheduler.holdFrames(); });
+      const alphaBoardRow = ip.locator('.vgroup[data-vname="Alpha"] .vrow[data-vrid="boardsession"]');
+      await dragMouse(ip, await pointOf(rsLive.locator('.rid')), await pointOf(alphaBoardRow, 0.25));
+      await ip.evaluate(() => { window.__railVirtualHold(); delete window.__railVirtualHold; });
+      await waitGroupOrder(ip, 'Alpha', ['livesession', 'boardsession']);
+      await waitNoDropHighlights(ip, 'held-frame classic drop clears highlight');
+      await postOp(ip, { op: 'unassign', rid: 'livesession' });
+      await waitGroupOrder(ip, 'Alpha', ['boardsession']);
+      await waitUntil('livesession physical after held-frame drop', async () => ({ ok: await rsLive.isVisible(), detail: 'livesession row still hidden' }));
+
       // Sub-5px click on a virtual row link still navigates and keeps order.
       const vrowLink = ip.locator('.vrow[data-vrid="boardsession"] .vrow-label');
       await vrowLink.waitFor({ state: 'visible' });

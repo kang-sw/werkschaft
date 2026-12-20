@@ -693,9 +693,7 @@
     }
     rdVGApply();
   }
-  function rdVGReadTarget(d, group, gid, rid, x, y) {
-    if (rdrag !== d || !d.on || !d.vgroup || d.vgroup.gid !== gid || d.vgroup.rid !== rid) return false;
-    if (!group.isConnected || !railEl.contains(group)) return false;
+  function rdVGMeasure(group, rid, x, y) {
     var under = doc.elementFromPoint(x, y);
     var row = under && under.closest ? under.closest(".vrow[data-vrid]") : null;
     var ref = "", after = false;
@@ -711,11 +709,27 @@
     } else {
       row = null;
     }
+    return { ref: ref, after: after, row: row };
+  }
+  // rdVGResolveDrop finalizes the queued target read synchronously at a
+  // successful drop, so a release before the scheduled read still keeps the
+  // hovered insertion position instead of defaulting to an append.
+  function rdVGResolveDrop(d) {
+    var vg = d && d.vgroup;
+    if (!vg || !vg.gid || !vg.rid || !vg.el || !vg.el.isConnected || !railEl.contains(vg.el)) return;
+    var hit = rdVGMeasure(vg.el, vg.rid, d.x, d.y);
+    vg.ref = hit.ref;
+    vg.after = hit.after;
+  }
+  function rdVGReadTarget(d, group, gid, rid, x, y) {
     if (rdrag !== d || !d.on || !d.vgroup || d.vgroup.gid !== gid || d.vgroup.rid !== rid) return false;
-    d.vgroup = { rid: rid, gid: gid, ref: ref, after: after };
+    if (!group.isConnected || !railEl.contains(group)) return false;
+    var hit = rdVGMeasure(group, rid, x, y);
+    if (rdrag !== d || !d.on || !d.vgroup || d.vgroup.gid !== gid || d.vgroup.rid !== rid) return false;
+    d.vgroup = { rid: rid, gid: gid, ref: hit.ref, after: hit.after, el: group };
     rdVGNextEl = group;
-    rdVGNextRow = row || null;
-    rdVGNextCls = row ? (after ? "drop-after" : "drop-before") : "";
+    rdVGNextRow = hit.row;
+    rdVGNextCls = hit.row ? (hit.after ? "drop-after" : "drop-before") : "";
     return true;
   }
   function rdVGScheduleRead(d, group, gid, rid, x, y) {
@@ -760,9 +774,7 @@
       rdHintShow(wsT(key), false, x, y);
       return true;
     }
-    var prev = d.vgroup;
-    var same = prev && prev.gid === gid && prev.rid === rid;
-    d.vgroup = { rid: rid, gid: gid, ref: same ? prev.ref : "", after: same ? prev.after : false };
+    d.vgroup = { rid: rid, gid: gid, ref: "", after: false, el: group };
     d.z = null;
     d.noop = false;
     rdLine(null);
@@ -1059,8 +1071,10 @@
         else if (d.vgroup) {
           var V = window.WsRailVirtual;
           if (V && typeof V.assignDrop === "function") {
-            if (!V.busy()) V.assignDrop(d.vgroup.rid, d.vgroup.gid, d.vgroup.ref, d.vgroup.after);
-            else toast(wsT("js.rail.drag.pending", railName(d.item)));
+            if (!V.busy()) {
+              rdVGResolveDrop(d);
+              V.assignDrop(d.vgroup.rid, d.vgroup.gid, d.vgroup.ref, d.vgroup.after);
+            } else toast(wsT("js.rail.drag.pending", railName(d.item)));
           }
         }
         else if (d.life) rdDropLife(d.item, d.life);
