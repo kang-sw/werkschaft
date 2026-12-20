@@ -1172,6 +1172,16 @@
       // Records pending before this write come from other writers; records
       // after it are this pass's own replacements and are discarded below.
       var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;
+      // Hold planned restore HTML before eviction inserts can trim the
+      // droppable cache; get() only refreshes LRU, it does not pin the entry.
+      var restoreHTML = null;
+      if (restore.length && convoEntryHTML) {
+        restoreHTML = new Map();
+        for (var ri = 0; ri < restore.length; ri++) {
+          var rh = convoEntryHTML.get(restore[ri]);
+          if (typeof rh === "string") restoreHTML.set(restore[ri], rh);
+        }
+      }
       if (dateWork) dateWork.ops.forEach(function (op) {
         if (!convoDateApply(op.row, op.plan)) return;
         if (ledger) {
@@ -1206,15 +1216,23 @@
         rows.delete(item.k); convoLeased.delete(item.k);
         if (ledger) { ledger.deleteSurfaceItemNodes("conversation", item.k); ledger.disposeOwner(convoEntryOwner(item.k)); }
       });
-      var cold = null, overflowAnchor = pane.style.overflowAnchor, keys = entryKeys(box);
+      var cold = null, dateReconcile = false, overflowAnchor = pane.style.overflowAnchor, keys = entryKeys(box);
       var compensate = restore.length || (dateLayout && pass.anchor && top > 0);
       if (compensate) pane.style.overflowAnchor = "none";
       restore.forEach(function (k) {
-        var sp = keys[k], html = convoEntryHTML && convoEntryHTML.get(k);
-        if (!sp || !sp.wsRange || sp.parentNode !== box) return;
-        if (typeof html !== "string") { if (!cold) cold = { k: k, cursor: convoAfter(sp, k) }; return; }
+        var sp = keys[k], html = restoreHTML && restoreHTML.get(k);
+        // Only a key that was assigned a planned header needs a follow-up
+        // reconciliation pass when it cannot mount; cold entries excluded by
+        // the planner must not requeue residency.
+        var planned = !!(dateWork && dateWork.want[k]);
+        if (!sp || !sp.wsRange || sp.parentNode !== box) { if (planned) dateReconcile = true; return; }
+        if (typeof html !== "string") {
+          if (planned) dateReconcile = true;
+          if (!cold) cold = { k: k, cursor: convoAfter(sp, k) };
+          return;
+        }
         var row = entryRowNode(html, k);
-        if (!row || !(sp = convoIsolate(box, sp, k))) return;
+        if (!row || !(sp = convoIsolate(box, sp, k))) { if (planned) dateReconcile = true; return; }
         if (dateWork) convoDateApply(row, dateWork.want[k] || null);
         box.replaceChild(row, sp); convoSpacers.delete(sp); keys[k] = row;
         convoEntryHTML.delete(k);
@@ -1268,6 +1286,7 @@
         });
       }
       if (convoResidencyObserver) convoResidencyObserver.takeRecords();
+      if (dateReconcile && WsDateSep) { convoDateScan = true; queueConvoResidency(box); }
       if (external) { convoScan = true; queueConvoResidency(box); }
     });
   }

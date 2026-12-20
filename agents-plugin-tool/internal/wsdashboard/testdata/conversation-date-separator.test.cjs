@@ -373,6 +373,28 @@ test("cold/missing cached restore keys do not claim a header from resident rows"
   assert.equal(h.rowByKey(4).getAttribute("data-date-sep"), localDay(d1));
 });
 
+test("eviction-triggered byte-cap trimming still mounts planned restore entries with their header", () => {
+  const d1 = day(2026, 12, 20, 9);
+  const rows = [];
+  for (let i = 1; i <= 8; i++) rows.push({ key: i, at: iso(d1 + (i - 1) * 60000) });
+  const h = fixture({ rows, cap: 4, top: 800 });
+  assert.ok(hdr(h, 4), "resident first row owns the first-day header");
+  const initialBytes = h.cache.bytes();
+  assert.ok(h.cache.has("e0001"), "older cached row is planned for restoration");
+  // Budget fits the planning cache but overflows when the write pass caches
+  // the evicted rows, so trimming drops the freshly read restore entries.
+  h.win.wsResidencyLedger.configure({ cacheBytes: initialBytes + 100 });
+  assert.equal(h.cache.bytes(), initialBytes, "configuring the budget does not trim planning cache");
+  h.move(0);
+  assert.ok(h.cache.bytes() < initialBytes, "eviction-triggered byte-cap trim ran inside the write pass");
+  assert.equal(h.cache.has("e0008"), false, "the eviction batch trimmed older cached rows");
+  assert.deepEqual(h.mounted().slice(0, 4).map(n => n.getAttribute("data-entry")), ["e0001", "e0002", "e0003", "e0004"]);
+  assert.ok(hdr(h, 1), "restore uses the pre-eviction snapshot and keeps the first-day header");
+  assert.equal(h.headerLabel(h.rowByKey(1)), label(d1));
+  assert.equal(hdr(h, 4), null, "surviving same-day resident row does not duplicate the header");
+  assert.equal(h.mounted().filter(n => h.header(n)).length, 1);
+});
+
 test("date-layout changes preserve the reading anchor and cardref body wrapping stays reversible", () => {
   const d1 = day(2026, 12, 20, 9), d2 = day(2026, 12, 21, 9);
   const h = fixture({
