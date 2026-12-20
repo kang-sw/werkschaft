@@ -676,10 +676,15 @@ test("Pi OpenRouter reset metadata localizes and falls back across all eleven lo
     t.after(() => pirpc.destroy());
     const root = pirpc.element;
     const details = () => root.querySelector(".acc-pv-balance").textContent;
-    for (const cadence of ["daily", "weekly", "monthly"]) {
+    const cadenceKeys = {
+      daily: "js.usage.werk_reset_daily",
+      weekly: "js.usage.werk_reset_weekly",
+      monthly: "js.usage.werk_reset_monthly"
+    };
+    for (const cadence of Object.keys(cadenceKeys)) {
       summary.limit_reset = " " + cadence.toUpperCase() + " ";
       pirpc.render();
-      assert.equal(details(), base + tr("js.usage.werk_reset_" + cadence) + " · " +
+      assert.equal(details(), base + tr(cadenceKeys[cadence]) + " · " +
         tr("js.usage.tm_resets_at", stamp), loc + " " + cadence);
     }
     assert.doesNotMatch(root.textContent, /js\.(usage|settings)\./, loc);
