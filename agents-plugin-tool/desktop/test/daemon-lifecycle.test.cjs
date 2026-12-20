@@ -116,3 +116,22 @@ test('NativeLifecycle.launch preserves a typed cutover reason from the starter',
   assert.equal(launch.started, false);
   assert.equal(world.starts[0].args.includes('--cutover-stop-holders'), true);
 });
+
+test('NativeLifecycle.became binds the settled daemon to the stage digest, not just its core version', async t => {
+  const world = new World(t), clock = autoClock();
+  const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+  const ownerSha = 'a'.repeat(64);
+  const otherSha = 'b'.repeat(64);
+  const daemon = { version: '0.55.1' };
+  const stage = sha => ({ version: [0, 55, 1], binarySha256: sha });
+  // No running digest recorded: nothing is proven.
+  assert.equal(lc.became(daemon, stage(ownerSha)), false);
+  fs.writeFileSync(path.join(world.dashboard, 'last-running-executable.json'),
+    JSON.stringify({ binary_sha256: ownerSha }));
+  assert.equal(lc.became(daemon, stage(ownerSha)), true);
+  // Same 0.55.1 core, different build digest: not this stage's process.
+  assert.equal(lc.became(daemon, stage(otherSha)), false);
+  assert.equal(lc.became({ version: '0.55.2' }, stage(ownerSha)), false);
+});

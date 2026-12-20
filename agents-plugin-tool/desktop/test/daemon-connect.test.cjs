@@ -9,7 +9,8 @@ const { autoClock } = require('./runtime-harness.cjs');
 let nextId = 0;
 function daemon(version, extra = {}) {
   const id = ++nextId;
-  return { id, version, equals(other) { return !!other && other.id === id; },
+  return { id, version, endpoint: { pid: 4100 + id, port: 4200 + id },
+    equals(other) { return !!other && other.id === id; },
     predecessor() { if (extra.noToken) throw new Error('changed'); return { pid: id }; }, ...extra };
 }
 
@@ -66,7 +67,17 @@ class FakeLc {
     if (this.reopenFails.has(entry.stage)) throw new Error('HashMismatch');
     return { stageName: entry.stage, version: entry.version };
   }
-  launchKept(pkg) { this.events.push(['launchKept', pkg.stageName]); return { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0) }; }
+  launchKept(pkg) {
+    this.events.push(['launchKept', pkg.stageName]);
+    // A realistic starter: its 'started' JSON names the process it created,
+    // which is the next scripted settlement (the daemon this launch made).
+    const next = this.settles[0];
+    const settled = next && typeof next === 'object' ? next : null;
+    const evidence = settled && settled.endpoint
+      ? { outcome: 'started', pid: settled.endpoint.pid, port: settled.endpoint.port, version: settled.version }
+      : { outcome: 'started', pid: 4100, port: 4200, version: '0.55.1' };
+    return { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0), starterEvidence: evidence };
+  }
   collect(launched, running) { this.events.push(['collect', launched, running ? running.version : null]); }
   diagnostics(reason) { return require('../electron/diagnostics.cjs').createDiagnostics(reason, { home: '/Users/alice', platform: 'darwin' }); }
 }
@@ -529,4 +540,37 @@ test('reopenCutoverOwner: an unverified settled daemon is uncertain, and a faile
   const opened = await c.reopenCutoverOwner(lc);
   assert.equal(opened.daemon, good);
   assert.equal(opened.lkgEntry.stage, 'daemon-Good');
+});
+
+test('reopenCutoverOwner: starter evidence and package digest must prove the settled daemon', async () => {
+  const evidenceFor = (owner, patch = {}) => ({
+    spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0),
+    starterEvidence: { outcome: 'started', pid: owner.endpoint.pid, port: owner.endpoint.port, version: owner.version, ...patch },
+  });
+  const scenarios = [
+    ['missing starter evidence', (owner) => { const l = evidenceFor(owner); delete l.starterEvidence; return l; }, {}],
+    ['late winner reported running', (owner) => evidenceFor(owner, { outcome: 'running' }), {}],
+    ['changed pid', (owner) => evidenceFor(owner, { pid: owner.endpoint.pid + 1 }), {}],
+    ['changed port', (owner) => evidenceFor(owner, { port: owner.endpoint.port + 1 }), {}],
+    ['changed version', (owner) => evidenceFor(owner, { version: '0.55.9' }), {}],
+    ['non-positive pid', (owner) => evidenceFor(owner, { pid: 0 }), {}],
+    ['different digest at the same core', (owner) => evidenceFor(owner), { became: false }],
+  ];
+  for (const [label, makeLaunch, options] of scenarios) {
+    const owner = daemon('0.55.1');
+    const lc = new FakeLc({ recorded: ownerEntries(), settles: [owner], ...options });
+    const launch = makeLaunch(owner);
+    lc.launchKept = pkg => { lc.events.push(['launchKept', pkg.stageName]); return launch; };
+    const opened = await c.reopenCutoverOwner(lc);
+    assert.equal(opened.eligible, true, label);
+    assert.equal(opened.daemon, null, `${label}: never handed back as an owner to stop`);
+    assert.equal(lc.events.filter(e => Array.isArray(e) && e[0] === 'launchKept').length, 1, label);
+  }
+  { // A became() that cannot prove the digest fails closed too.
+    const owner = daemon('0.55.1');
+    const lc = new FakeLc({ recorded: ownerEntries(), settles: [owner] });
+    lc.became = () => { throw new Error('unreadable running digest'); };
+    lc.launchKept = () => evidenceFor(owner);
+    assert.equal((await c.reopenCutoverOwner(lc)).daemon, null);
+  }
 });

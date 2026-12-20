@@ -868,16 +868,45 @@ const cutoverMeta = ctx => JSON.parse(fs.readFileSync(path.join(ctx.env.WS_MCP_R
 const refused56 = reason => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0,
   version: '0.56.0', error: 'cutover refused', reason }) + '\n' });
 
-function script56(s, actions) {
+function script56(s, actions, options = {}) {
   let index = 0;
   s.cutoverStarts = [];
+  const evidenceLine = daemon => JSON.stringify({
+    outcome: 'started', pid: daemon.pid, port: daemon.port, version: daemon.version,
+  }) + '\n';
+  // A realistic starter finishes by naming the process it started; the
+  // World has already recorded that daemon as the singleton (endpoint and
+  // last-running digest), so the evidence, the settled daemon and the
+  // stage digest all describe the same process.
+  const startWithEvidence = (ctx, overrides = {}) => {
+    const result = s.world.startPackage(ctx, overrides);
+    return { ...result, stdout: evidenceLine(s.world.daemon) };
+  };
   s.world.onStart = ctx => {
     const meta = cutoverMeta(ctx);
     s.cutoverStarts.push([meta.version, ctx.args.includes('--cutover-stop-holders')]);
-    if (meta.version !== '0.56.0') return s.world.startPackage(ctx);
+    if (meta.version !== '0.56.0') {
+      // The reopened 0.55.x owner. Sabotage variants keep every other
+      // signal truthful so exactly one proof link is broken per scenario.
+      if (options.reopened === 'late-winner') {
+        const winner = s.world.run({ version: meta.version, binarySha256: meta.binary_sha256 });
+        return { code: 0, stdout: JSON.stringify({
+          outcome: 'running', pid: winner.pid, port: winner.port, version: winner.version,
+        }) + '\n' };
+      }
+      if (options.reopened === 'swapped-endpoint') {
+        const result = s.world.startPackage(ctx);
+        const launched = s.world.daemon;
+        s.world.run({ version: meta.version, binarySha256: meta.binary_sha256 });
+        return { ...result, stdout: evidenceLine(launched) };
+      }
+      if (options.reopened === 'missing-evidence') return s.world.startPackage(ctx);
+      if (options.reopened === 'different-digest') return startWithEvidence(ctx, { binarySha256: 'b'.repeat(64) });
+      return startWithEvidence(ctx);
+    }
     const action = actions[Math.min(index++, actions.length - 1)];
     if (typeof action === 'function') return action(ctx);
-    return action === 'success' ? s.world.startPackage(ctx) : refused56(action);
+    return action === 'success' ? startWithEvidence(ctx) : refused56(action);
   };
 }
 
@@ -1133,6 +1162,25 @@ test('cutover Yes (absence): an LKG owner that cannot start aborts with no flag 
   assert.equal(calls.notices.length, 1);
   assert.equal(calls.notices[0][0], 'warning');
   assertPendingKept(s, runtime);
+});
+
+test('cutover Yes (absence): an unproven reopened LKG owner aborts with no stop, flag or retry', async t => {
+  for (const reopened of ['late-winner', 'swapped-endpoint', 'missing-evidence', 'different-digest']) {
+    const { calls, options } = cutoverCallbacks(true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success'], { reopened });
+    const runtime = await offer56(s);
+    s.world.stop();
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, reopened);
+    assert.match(answer.error, /could not be started, so the upgrade did not stop anything/, reopened);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['warning', 'Upgrade to 0.56.0 stopped']], reopened);
+    assert.equal(shutdownAll(s), 0, `${reopened}: the unproven owner is never stopped`);
+    assert.deepEqual(starts56(s), [false], `${reopened}: no unflagged retry, no flagged fallback`);
+    assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0', '0.55.1'], reopened);
+    assert.equal(calls.quit, 0, reopened);
+    assertPendingKept(s, runtime);
+  }
 });
 
 test('cutover No (absence): eligible LKG relaunches and stays; without one the app quits cleanly', async t => {

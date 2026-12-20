@@ -228,6 +228,7 @@ test('launchCandidate forwards startup_progress to onProgress and falls back cle
     onProgress: (progress) => seen.push(progress),
   });
   assert.equal(newer.started, true);
+  assert.deepEqual(newer.starterEvidence, { outcome: 'started', pid: 10, port: 4200, version: '0.55.7' });
   assert.equal(calls[0].options.env.WS_MCP_DAEMON_START_PROGRESS, '1');
   assert.deepEqual(seen, [
     { stage: 'lock', seq: 1, total: 7 },
@@ -240,7 +241,18 @@ test('launchCandidate forwards startup_progress to onProgress and falls back cle
     onProgress: (progress) => olderSeen.push(progress),
   });
   assert.equal(older.started, true);
+  assert.equal(older.starterEvidence, undefined, "a 'running' winner carries no started evidence");
   assert.deepEqual(olderSeen, []);
+});
+
+test('launchCandidate: an exit-only starter carries no starter evidence but still starts', async () => {
+  const clock = autoClock();
+  const { spawn } = recorder([() => ({ code: 0 })]);
+  const result = await launch.launchCandidate({
+    candidate, cache: '/c', platform: 'darwin', env: {}, spawn, timers: clock.timers,
+  });
+  assert.equal(result.started, true);
+  assert.equal(result.starterEvidence, undefined);
 });
 
 const unavailable = extra => JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0, version: '0.56.0', ...extra }) + '\n';

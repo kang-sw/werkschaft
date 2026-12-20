@@ -18,6 +18,7 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
     let done = false, killed = false, wrote = true, exited = false, identity = false;
     let pending = '', stdoutDone = !child.stdout, stderrDone = !child.stderr, drain = null, exitCode = null;
     let unavailableReason = null;
+    let starterEvidence = null;
     const cleanup = () => {
       timers.clearTimeout(timer);
       if (drain !== null) timers.clearTimeout(drain);
@@ -40,6 +41,7 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       if (done) return;
       done = true; cleanup();
       const result = { spawned: true, started: started && wrote && !killed, exitCode: code, stderr: stderr.value() };
+      if (starterEvidence) result.starterEvidence = starterEvidence;
       // A typed cutover refusal is meaningful only on an unavailable result.
       if (unavailableReason) result.reason = unavailableReason;
       resolve(result);
@@ -72,6 +74,11 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
         return;
       }
       if (!msg || !['running', 'started', 'replaced', 'unavailable'].includes(msg.outcome)) return;
+      // Only a 'started' outcome is success evidence: it names the process
+      // this starter created. A 'running' winner was started by someone
+      // else, so it deliberately carries no evidence (and launch results
+      // keep their legacy shape for every other outcome).
+      if (msg.outcome === 'started') starterEvidence = { outcome: msg.outcome, pid: msg.pid, port: msg.port, version: msg.version };
       if (msg.outcome === 'unavailable' && typeof msg.reason === 'string' && msg.reason) unavailableReason = msg.reason;
       // Legacy binaries ignore expected-hash/serve env and emit no identity.
       // Their outcome is a safe terminal boundary for publisher ownership.

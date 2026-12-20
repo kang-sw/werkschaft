@@ -46,6 +46,23 @@ function isCutoverOwner(version) {
   return !!core && core[0] === CUTOVER_OWNER_CORE[0] && core[1] === CUTOVER_OWNER_CORE[1];
 }
 
+// The starter JSON line is the only launch-time proof of which process this
+// starter created: a positive pid/port and the version it started, under an
+// outcome of exactly 'started'. 'running' means Go found a winner someone
+// else started, and a starter that emitted no outcome line (legacy/exit-only
+// fakes) proves nothing. The settled daemon must be that same process and
+// version, or the evidence does not bind to it.
+function starterEvidenceMatches(launch, daemon) {
+  const evidence = launch && launch.starterEvidence;
+  if (!evidence || evidence.outcome !== 'started') return false;
+  if (!Number.isSafeInteger(evidence.pid) || evidence.pid <= 0) return false;
+  if (!Number.isSafeInteger(evidence.port) || evidence.port <= 0 || evidence.port > 65535) return false;
+  if (typeof evidence.version !== 'string' || !evidence.version) return false;
+  const endpoint = daemon && daemon.endpoint;
+  if (!endpoint || endpoint.pid !== evidence.pid || endpoint.port !== evidence.port) return false;
+  return evidence.version === daemon.version;
+}
+
 class ConnectionError extends Error {
   constructor(reason, { pythonRequired = false, diagnostics = null, code = 'connect-failed' } = {}) {
     super(reason);
@@ -280,9 +297,15 @@ async function cutoverOwnerEntries(lc) {
 // -> { eligible, daemon, lkgEntry, lkgPackage, launch }
 // Only a daemon provably from the reopened 0.55.x package is returned: the
 // package's own declared version must match the recorded entry, the floor
-// must still admit it immediately before launch, and the settled daemon's
-// version must match that entry after a started launch. Anything else is
-// an uncertain owner and is never handed to a caller as one to stop.
+// must still admit it immediately before launch, and after launch the
+// starter's own 'started' evidence (pid/port/version) must match the settled
+// daemon AND lc.became must bind that daemon to this package's binary digest
+// (sameCore version alone would also match a different build, or a late
+// winner another client started from the same version). Anything else is
+// an uncertain owner and is never handed to a caller as one to stop: in
+// particular a same-version late winner that Go merely reported as
+// 'running' is rejected, so an affirmative caller aborts instead of
+// stopping a process this launch never created.
 async function reopenCutoverOwner(lc) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
   const entries = await cutoverOwnerEntries(lc);
@@ -312,9 +335,15 @@ async function reopenCutoverOwner(lc) {
       log(`Last known good v${entry.version} did not become healthy (exit code ${launch && launch.exitCode})`);
       break;
     }
-    if ((launch && launch.started === false) ||
+    if ((launch && launch.started === false) || !starterEvidenceMatches(launch, daemon) ||
         !sameCore(versionCore(daemon.version), versionCore(entry.version))) {
-      log(`The daemon after launching last known good v${entry.version} is not that package's process; not treating it as the 0.55.x owner`);
+      log(`The daemon after launching last known good v${entry.version} is not proven to be that package's process; not treating it as the 0.55.x owner`);
+      break;
+    }
+    let became = false;
+    try { became = typeof lc.became === 'function' ? await lc.became(daemon, pkg) : false; } catch { became = false; }
+    if (!became) {
+      log(`The daemon after launching last known good v${entry.version} does not match that package's running digest; not treating it as the 0.55.x owner`);
       break;
     }
     return { eligible: true, daemon, lkgEntry: entry, lkgPackage: pkg, launch };
@@ -327,5 +356,5 @@ module.exports = {
   NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
   CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
-  cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner,
+  cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner, starterEvidenceMatches,
 };
