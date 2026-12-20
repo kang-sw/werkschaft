@@ -38,7 +38,15 @@ func (h *executeHost) RecordByReplyID(id string) (wsagent.Record, bool) {
 	return h.Runner.RecordByReplyID(id)
 }
 
+// BindBoardSidecar preserves the old calls as BindBoardSidecarPrompt with
+// no base: the stored digest is cleared with every key transfer.
 func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
+	return h.BindBoardSidecarPrompt(board, previous, child, "")
+}
+
+// BindBoardSidecarPrompt owns the synthetic lead (the embedded Runner has
+// no such lead record), so it updates the key and its bound digest here.
+func (h *executeHost) BindBoardSidecarPrompt(board, previous, child string, base wsagent.BoardSidecarPromptBase) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if board != h.lead.WSKey || previous != h.lead.BoardSidecarKey || !h.lead.BoardSidecarEnabled {
@@ -48,7 +56,10 @@ func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
 	if owner, ok := newSessionStore().boardSidecarBoardKey(child); child != "" && (!ok || owner != board) {
 		return errors.New("binding before marker")
 	}
-	h.lead.BoardSidecarKey = child
+	if child != previous {
+		h.lead.BoardSidecarKey = child
+		h.lead.BoardSidecarPromptDigest = base.BoundTo(child)
+	}
 	return nil
 }
 
@@ -588,11 +599,16 @@ func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 
 type failingExecuteHost struct {
 	*executeHost
-	successor string
-	admitted  string
+	successor      string
+	admitted       string
+	admittedDigest string
+	fail           bool
 }
 
 func (h *failingExecuteHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.AgentPlaybookSpawnRequest, render wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
+	if !h.fail {
+		return h.exploreTestHost.AgentSpawnPlaybook(c, req, render)
+	}
 	return h.Runner.AgentSpawnPlaybook(c, req, func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
 		pb, err := render(c, ref, resolve)
 		admit := pb.Admit
@@ -601,11 +617,12 @@ func (h *failingExecuteHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsage
 				return err
 			}
 			h.admitted = child
+			h.mu.Lock()
+			h.admittedDigest = h.lead.BoardSidecarPromptDigest
 			if h.successor != "" {
-				h.mu.Lock()
 				h.lead.BoardSidecarKey = h.successor
-				h.mu.Unlock()
 			}
+			h.mu.Unlock()
 			return errors.New("creation failed after admission")
 		}
 		return pb, err
@@ -616,17 +633,22 @@ func TestWhiteboardExecuteFailedAdmission(t *testing.T) {
 	for _, successor := range []string{"", "successor"} {
 		t.Run("binding="+successor, func(t *testing.T) {
 			f := newExecuteFixture(t)
-			h := &failingExecuteHost{executeHost: f.owner, successor: successor}
+			h := &failingExecuteHost{executeHost: f.owner, successor: successor, fail: true}
 			f.server.agents = h
+			f.server.boardSidecarPromptBase = promptTestBaseA
 			got := executeResult(t, f.execute(t, context.Background(), executeArgs()).await(t), true)
 			rec, ok := f.owner.RecordByReplyID(wsmailbox.ReplyID(f.key))
-			if !ok || rec.BoardSidecarKey != successor || h.admitted == "" || !strings.Contains(got.Error, "creation failed after admission") {
-				t.Fatalf("failed dispatch left wrong binding: %+v", got)
+			marked := promptTestBaseA.BoundTo(h.admitted)
+			if !ok || h.admitted == "" || marked == "" || h.admittedDigest != marked || rec.BoardSidecarKey != successor || !strings.Contains(got.Error, "creation failed after admission") {
+				t.Fatalf("failed dispatch left wrong binding=(%q,%q) admitted=(%q,%q): %+v", rec.BoardSidecarKey, rec.BoardSidecarPromptDigest, h.admitted, h.admittedDigest, got)
 			}
 			if successor != "" {
 				return
 			}
-			f.server.agents = f.owner
+			if rec.BoardSidecarPromptDigest != "" {
+				t.Fatalf("rollback left digest %q (admission marked %q)", rec.BoardSidecarPromptDigest, marked)
+			}
+			h.fail = false // disarm at the awaited boundary; never swap the stable host pointer
 			call := f.execute(t, context.Background(), executeArgs())
 			w := f.worker(t, call)
 			if w.key == h.admitted {

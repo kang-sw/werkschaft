@@ -683,7 +683,7 @@ func (c *conv) finishLine() {
 // idleNow reports whether the idle timer may stop the process. Read child
 // state here too: a spawn notification may still be queued when the timer fires.
 func (c *conv) idleNow() bool {
-	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() || c.degenerationFenced || c.degenerationTeardownActive() {
+	if c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() || c.degenerationFenced || c.degenerationTeardownActive() {
 		return false
 	}
 	kind := ParentConversation

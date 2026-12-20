@@ -609,7 +609,7 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 			return wsdashboard.AccountSlotSwitchResult{}, &requestError{status: http.StatusNotFound, msg: "account_slot_not_found"}
 		}
 	}
-	if c.turn || c.compacting || c.compactCommand {
+	if c.boardReplace.Load() != nil || c.turn || c.compacting || c.compactCommand {
 		return wsdashboard.AccountSlotSwitchResult{}, &requestError{status: http.StatusConflict, msg: "conversation_busy"}
 	}
 	// Capture the harness cursor at admission, but commit it only on a

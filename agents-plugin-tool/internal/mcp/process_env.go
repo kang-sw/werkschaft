@@ -340,6 +340,11 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.observeHarness("hello", opts.Harness)
 	}
 	s.agents = opts.Agents
+	if s.agents != nil {
+		// Only agent hosts can dispatch a sidecar. Keep package loading
+		// and its diagnostics out of standalone stdio startup.
+		s.boardSidecarPromptBase = processBoardSidecarPromptBase()
+	}
 	s.webResearch = opts.WebResearch
 	s.companion = opts.Companion
 	if s.companion == nil && opts.Live != nil {

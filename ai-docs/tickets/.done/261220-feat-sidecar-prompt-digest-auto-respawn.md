@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 61d14be85ca7154c
 sage-review-completeness-reviewed: 61d14be85ca7154c
+completed: 2026-12-20
 ---
 
 # Auto-Refresh Persistent Board Sidecar via Prompt-Digest Mismatch Retire/Respawn
@@ -118,3 +119,12 @@ Verified source boundaries (HEAD, 2026-12-20; sparse sources inspected with `git
      - Key and digest persist/clear in the same CAS, including first-spawn rollback; clearing an old predecessor must not clear a newer binding digest.
      - Record JSON round-trip preserves T0 `omitempty` compatibility, including new-writer to old-reader/rewriter to new-reader unknown-field retention, legacy empty-digest refresh, and an old writer changing the child key while retaining the old unknown digest: the new binary must reject that fingerprint and refresh the idle replacement child once.
    - Run `go -C agents-plugin-tool test -race -timeout 40m ./internal/wsagent/...` and `go -C agents-plugin-tool test -race -timeout 40m ./internal/mcp/...` as separate heavy-package runs through `ws/exec.locked` (following `testing.md`; full MCP race coverage exceeds Go’s default 10m timeout).
+
+### Result (b2f0c94b3f) - 2026-12-20
+
+- Agent hosts prepare one SHA-256 snapshot of the two daemon-selected canonical resources. An unavailable snapshot leaves ordinary continuation and recovery intact. The snapshot excludes caller-specific rendering and changes in the development checkout after initialization. Standalone stdio startup skips preparation so package diagnostics cannot precede its JSON response.
+- The lead's binding CAS stores or clears the optional T0 fingerprint with its executor key. Binding affinity makes legacy empty fingerprints and older writers' key transfers refresh once, while unchanged bindings retain their original identity. Existing unknown-field retention and reopen behavior are covered by the Record and SQLite tests.
+- An idle mismatch reserves the predecessor on its Runner loop through fresh admission, CAS and retirement. Competing work gets the usual busy conflict. Failed transfers release the guard and preserve the previous executor. Rollback after a successful transfer clears only the failed binding. Persistent admission drops the parent and durable holds before waiting on the lead and rechecks generation, permissions, slot revision and quota without another credential probe.
+- Verification passed for both packages' vet checks, gofmt, git diff --check, internal/wstestutil, focused sidecar and recovery tests and GOMAXPROCS=2 focused -race -count=5 in each package, including the final repair (wsagent 25.892s, mcp 110.644s, zero warnings). The MCP failure fixture now installs one stable host, resolving the initial race detector reports.
+- Full -race -timeout 40m attempts in separate nonexclusive jobs did not finish. Both wsagent attempts and the MCP suite including two complementary retry groups hit the macOS TSan Git subprocess failures documented in testing.md:540–553 (syscall.readlen inside forkExec). Per the lead-approved procedure, isolated GOMAXPROCS=2 -race -count=2 reruns passed for the affected wsagent groups (7 and 4 tests) and MCP groups (10, 8 and 3 tests). The standalone TestCompanionStdioHandoff regression was reproduced and fixed. No full-suite pass is claimed.
+- Full correctness, fit, test and performance review covered `991ec53831..b2f0c94b3f` with four independent large reviewers per round. Round 1 covered `991ec53831..5ace99defc`. The immediate account-switch path could start work on a reserved executor. The repair returns the existing busy conflict until release, with a regression that failed on the old behavior and passed after the fix. Round 2 verified `5ace99defc..b2f0c94b3f` and closed the finding. Two minor coverage limits remain. The wake test observes queued signals draining without a payload, and the quota recheck test calls the gate directly instead of changing quota during a real spawn.

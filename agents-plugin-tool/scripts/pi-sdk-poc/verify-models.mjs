@@ -618,8 +618,10 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   await host.close(native);
 
   // Credential-at-consumption identity: rotate the same slot's auth.json
-  // between turns, keep event stamps stable, and exclude stored OAuth and
-  // environment-only credentials from OpenRouter attribution.
+  // between turns, keep event stamps stable, attribute the OAuth access
+  // token the SDK resolves (auth.apiKey), and exclude environment-only
+  // credentials from OpenRouter attribution. Loopback fixture only: the
+  // listener asserts the bearer key, so no outbound call is made.
   fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
   expectedKey = key;
   open(managed, catalog.id, { modelMetadata: catalog, wsManagedCompaction: true });
@@ -641,7 +643,10 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   } }));
   expectedKey = oauthToken;
   const identityOAuth = await host.turn(managed, "identity-oauth");
-  checkUsage(identityOAuth, catalog, 100, undefined);
+  checkUsage(identityOAuth, catalog, 100, fingerprintOf(oauthToken));
+  const oauthAssistant = identityOAuth.find(e => e.type === "message_end" && e.message?.role === "assistant");
+  assert.ok(oauthAssistant?.wsOpenRouterFingerprint === fingerprintOf(oauthToken));
+  assert.ok(!JSON.stringify(identityOAuth).includes(oauthToken), "OAuth token leaked into identity events");
   const identityStats = await host.rpc(managed, "get_session_stats");
   const rawIdentity = fs.readFileSync(identityStats.sessionFile, "utf8");
   for (const [label, field] of [
@@ -673,7 +678,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
   expectedKey = key;
   checkDisk();
-  console.log("PASS credential-at-consumption fingerprint rotation, stable stamps, OAuth and environment exclusion");
+  console.log("PASS credential-at-consumption fingerprint rotation, stable stamps, OAuth fingerprint attribution and environment exclusion");
   console.log("PASS cold provisional ID, absent unknown costs and same-ID catalog recovery");
 
   // Terminal structured HTTP status over real bundled HTTP: Google reaches

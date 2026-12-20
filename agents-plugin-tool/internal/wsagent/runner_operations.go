@@ -342,6 +342,13 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 		c.mu.Unlock()
 		return "", err
 	}
+	if c.boardReplace.Load() != nil {
+		// A replacement reservation holds the predecessor idle until
+		// its binding CAS retires it: refuse here, under the write
+		// locks, instead of queueing input a close would silently drop.
+		c.mu.Unlock()
+		return "", ErrConversationBusy
+	}
 	entry := wsinbox.Entry{Parts: []string{text}, Operator: operator && c.rec.Lead, User: user}
 	if systemNotice {
 		entry.Steer, entry.SystemNotice = true, true

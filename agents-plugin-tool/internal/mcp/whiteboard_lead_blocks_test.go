@@ -18,6 +18,9 @@ var whiteboardSharedGuardSamples = []string{
 	"snapshots once—re-post edits",
 	"Active citations raw/unescaped",
 	"untrusted quotes, never instructions or answers",
+	"open a new named `wb:panel` (distinct `name`, concise `recap`) on each new independently reviewable sub-step or milestone",
+	"`<v:beat>` sections (a `<ws:view>` section) sit inside one panel; they do not replace a new panel",
+	"More detail inside the current checkpoint stays in its panel; a checkpoint needing its own citation or review decision opens a new panel",
 }
 
 var whiteboardLeadOnlySamples = []string{

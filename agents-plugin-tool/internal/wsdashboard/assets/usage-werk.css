@@ -29,6 +29,7 @@
 
 .up-w-top { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--up-tone-a); }
 .up-w-kpi { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; min-width: 0; }
+.up-pill.sm.up-w-reset { max-width: 100%; height: auto; min-height: 17px; padding-block: 2px; white-space: normal; overflow-wrap: anywhere; text-align: left; font-variant-numeric: tabular-nums; }
 .up-w-bal { font: 800 22px/1.05 var(--wb-mono, monospace); letter-spacing: -.05em; color: var(--wb-fg); }
 .up-w-bal.warn { color: var(--wb-warn-ink); }
 .up-w-bal.fail { color: var(--wb-fail); }
@@ -173,6 +174,7 @@
 @container werk (max-width: 540px) {
   .up-w-tab-seg, .up-w-axis-seg, .up-w-sub-ctrls { max-width: 100%; min-width: 0; }
   .up-w-tab, .up-w-as-opt, .up-w-root .up-pill, .up-w-ghost, .up-w-rw, .up-w-delta { height: auto; min-height: 21px; white-space: normal; overflow-wrap: anywhere; }
+  .up-w-root .up-pill.sm.up-w-reset { min-height: 21px; }
 }
 @container werk (max-width: 420px) {
   .up-w-bgrid { grid-template-columns: minmax(0, 1fr); }

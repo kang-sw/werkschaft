@@ -242,7 +242,7 @@ func TestPiNativeOpenRouterProvidersOAuthAndWarmReads(t *testing.T) {
 	decodePiOpenRouterRecheck(t, rec)
 
 	// GET /api/account/pi/providers preserves the legacy catalog/slots shape and
-	// adds non-secret OpenRouter summaries only for API-key entries.
+	// adds non-secret OpenRouter summaries for API-key and OAuth entries.
 	req := authRequest(http.MethodGet, accountPrefix+"pi/providers", "")
 	req.AddCookie(authCookie(t, f.d))
 	rec = authServe(f.d, req)
@@ -278,7 +278,8 @@ func TestPiNativeOpenRouterProvidersOAuthAndWarmReads(t *testing.T) {
 	oauthEntry := false
 	for _, provider := range providersWire.Slots["oauth"] {
 		if provider.ID == string(wscred.ProviderOpenRouter) {
-			oauthEntry = provider.Type == "oauth" && provider.OpenRouter == nil
+			oauthEntry = provider.Type == "oauth" && provider.OpenRouter != nil &&
+				provider.OpenRouter.Verification == "unverified" && provider.OpenRouter.Balance == nil
 		}
 	}
 	if !oauthEntry {
@@ -296,8 +297,19 @@ func TestPiNativeOpenRouterProvidersOAuthAndWarmReads(t *testing.T) {
 		if id, _ := json.Marshal(entry["id"]); string(id) != `"openrouter"` {
 			continue
 		}
-		if _, present := entry["openrouter"]; present {
-			t.Fatalf("OAuth OpenRouter entry carried a summary: %+v", entry)
+		rawSummary, present := entry["openrouter"]
+		if !present {
+			t.Fatalf("OAuth OpenRouter entry missing summary: %+v", entry)
+		}
+		var summary map[string]json.RawMessage
+		if err := json.Unmarshal(rawSummary, &summary); err != nil {
+			t.Fatal(err)
+		}
+		if string(summary["verification"]) != `"unverified"` {
+			t.Fatalf("OAuth summary verification = %s", summary["verification"])
+		}
+		if _, present := summary["balance"]; present {
+			t.Fatalf("unverified OAuth summary carried a balance: %+v", summary)
 		}
 	}
 
@@ -445,11 +457,15 @@ func TestPiNativeOpenRouterRecheckVerificationOnlyRefreshesAccountView(t *testin
 	openRouterWriteOAuth(t, oauthDir)
 	f.addSlot("missing")
 	asOf := f.clock.Load()
+	fpOAuth := wscred.OpenRouterFingerprint("fixture-access")
 	f.store.setPiFn(func(_ context.Context, gotDir, expected string) (wscred.OpenRouterUsageSnapshot, error) {
-		if gotDir != dir || expected != fp {
-			return wscred.OpenRouterUsageSnapshot{}, wscred.ErrOpenRouterFingerprintMismatch
+		if gotDir == dir && expected == fp {
+			return openRouterProbeSnapshot(asOf, 100, 20, 12), nil
 		}
-		return openRouterProbeSnapshot(asOf, 100, 20, 12), nil
+		if gotDir == oauthDir && expected == fpOAuth {
+			return openRouterProbeSnapshot(asOf, 100, 20, 12), nil
+		}
+		return wscred.OpenRouterUsageSnapshot{}, wscred.ErrOpenRouterFingerprintMismatch
 	})
 
 	invalidations := 0
@@ -475,7 +491,7 @@ func TestPiNativeOpenRouterRecheckVerificationOnlyRefreshesAccountView(t *testin
 	}
 	check("same-key success", `{"slot_id":"a"}`, http.StatusOK, "")
 	check("missing credential", `{"slot_id":"missing"}`, http.StatusNotFound, "credential_missing")
-	check("oauth credential", `{"slot_id":"oauth"}`, http.StatusNotFound, "credential_missing")
+	check("oauth credential", `{"slot_id":"oauth"}`, http.StatusOK, "")
 }
 
 func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testing.T) {
@@ -483,6 +499,7 @@ func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testi
 	const key1, key2 = "fixture-transition-key1", "fixture-transition-key2"
 	const access, refresh = "fixture-transition-access", "fixture-transition-refresh"
 	fp1, fp2 := wscred.OpenRouterFingerprint(key1), wscred.OpenRouterFingerprint(key2)
+	fpAccess := wscred.OpenRouterFingerprint(access)
 	dir := f.addSlot("a")
 	asOf := f.clock.Load()
 	f.store.setPiFn(func(_ context.Context, _ string, expected string) (wscred.OpenRouterUsageSnapshot, error) {
@@ -491,6 +508,8 @@ func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testi
 			return openRouterProbeSnapshot(asOf, 100, 30, 70), nil
 		case fp2:
 			return openRouterProbeSnapshot(asOf+1000, 100, 45, 55), nil
+		case fpAccess:
+			return openRouterProbeSnapshot(asOf+2000, 80, 30, 50), nil
 		default:
 			return wscred.OpenRouterUsageSnapshot{}, wscred.ErrOpenRouterFingerprintMismatch
 		}
@@ -509,20 +528,21 @@ func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testi
 	}
 	requireNoOpenRouterSecrets(t, "initial rail", railRaw, key1, fp1)
 
-	// Switching the slot credential to OAuth invalidates the old summary
-	// without probing the OAuth token.
+	// Switching the slot credential to OAuth probes the OAuth access token
+	// (no recorded expiry) and drops the old API-key identity.
 	openRouterWriteAuth(t, dir, map[string]any{
 		"openrouter": map[string]any{"type": "oauth", "access": access, "refresh": refresh},
 	})
 	_, callsBefore, _ := f.store.calls()
 	rec := piOpenRouterRoutePost(t, f.openRouterTestFixture, `{"slot_id":"a"}`)
-	if rec.Code != http.StatusNotFound || piOpenRouterErrorCode(t, rec) != "credential_missing" {
-		t.Fatalf("OAuth recheck = %d %s", rec.Code, rec.Body.String())
+	wire = decodePiOpenRouterRecheck(t, rec)
+	requireNoOpenRouterSecrets(t, "OAuth recheck", rec.Body.String(), key1, access, refresh)
+	if wire.OpenRouter.Verification != "verified" || wire.OpenRouter.Balance == nil || *wire.OpenRouter.Balance != 50 {
+		t.Fatalf("OAuth summary = %+v", wire.OpenRouter)
 	}
-	requireNoOpenRouterSecrets(t, "OAuth recheck error", rec.Body.String(), key1, access, refresh)
 	_, callsAfter, _ := f.store.calls()
-	if callsAfter != callsBefore {
-		t.Fatalf("OAuth recheck probed a secret: %d -> %d", callsBefore, callsAfter)
+	if callsAfter != callsBefore+1 {
+		t.Fatalf("OAuth recheck probe calls: %d -> %d, want +1", callsBefore, callsAfter)
 	}
 	railWire, _, railRaw = f.rail("")
 	if _, ok := openRouterSlotByFP(railWire, fp1); ok {
@@ -542,7 +562,9 @@ func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testi
 	oauthOK := false
 	for _, provider := range providersWire.Slots["a"] {
 		if provider.ID == string(wscred.ProviderOpenRouter) {
-			oauthOK = provider.Type == "oauth" && provider.OpenRouter == nil
+			oauthOK = provider.Type == "oauth" && provider.OpenRouter != nil &&
+				provider.OpenRouter.Verification == "verified" && provider.OpenRouter.Balance != nil &&
+				*provider.OpenRouter.Balance == 50
 		}
 	}
 	if !oauthOK {

@@ -113,6 +113,12 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sharedUsageKeys := map[string]struct{}{
+		"js.usage.tm_resets_at":       {},
+		"js.usage.werk_reset_daily":   {},
+		"js.usage.werk_reset_weekly":  {},
+		"js.usage.werk_reset_monthly": {},
+	}
 	for _, lang := range wsi18n.Languages() {
 		table := settingsClientTable(t, a, lang.Code)
 		got, want := table[key], wsi18n.T(lang.Code, key)
@@ -122,10 +128,17 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		if _, ok := table["js.settings.title"]; !ok {
 			t.Errorf("%s: Settings page table lost its js.settings.* strings", lang.Code)
 		}
+		for sharedKey := range sharedUsageKeys {
+			got, want := table[sharedKey], wsi18n.T(lang.Code, sharedKey)
+			if got == "" || got == sharedKey || got != want {
+				t.Errorf("%s: Settings page table has %q = %q, want the localized reset label %q", lang.Code, sharedKey, got, want)
+			}
+		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" {
+			_, isSharedUsageKey := sharedUsageKeys[k]
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

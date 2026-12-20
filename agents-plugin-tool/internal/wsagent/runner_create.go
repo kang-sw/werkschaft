@@ -350,28 +350,34 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
 	}
-	slot, releaseAdmission, err := r.holdCreateAdmission(rp.Definition, lead, spawn)
+	slot, releaseAdmission, reacquireAdmission, err := r.holdCreateAdmission(rp.Definition, lead, spawn)
 	if err != nil {
 		return State{}, err
 	}
-	defer releaseAdmission()
+	// Deferred closures over the release variables: the persistent
+	// Admit path below drops and reacquires both holds, and each defer
+	// must release whichever acquisition is current at return (the
+	// dropped ones are no-ops / already-spent OnceFuncs).
+	defer func() { releaseAdmission() }()
+	var candidate Record
 	if spawn != nil && spawn.owned.isPersistent() {
 		// Check the actual admitted account and route before minting a key.
-		candidate := Record{Model: rp.Definition.Model, Provider: rp.Definition.Provider}
+		candidate = Record{Model: rp.Definition.Model, Provider: rp.Definition.Provider}
 		spawn.apply(&candidate)
 		if err := r.checkBoardSidecarReplacement(spawn.owned.persistent.exhausted, rp.Definition.Backend, candidate.Provider, candidate.Model, storedAccountSlotID(slot.id)); err != nil {
 			return State{}, err
 		}
 	}
+	durableCreation := r.durableProcess(rp.Definition.Backend)
 	releaseDurableCreation := func() {}
-	if r.durableProcess(rp.Definition.Backend) {
+	if durableCreation {
 		release, err := r.admitDurableTransition()
 		if err != nil {
 			return State{}, err
 		}
 		releaseDurableCreation = sync.OnceFunc(release)
-		defer releaseDurableCreation()
 	}
+	defer func() { releaseDurableCreation() }()
 	var key string
 	var playbookCredential *PlaybookCredential
 	if lead != nil && lead.CompanionRole != "" {
@@ -449,7 +455,35 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		if admit := spawn.inlinePlaybook.Admit; admit != nil {
-			if err := admit(key); err != nil {
+			if spawn.owned.isPersistent() {
+				// Drop both holds so Admit's loop bind cannot deadlock
+				// against a permission writer needing the parent lock
+				// (or be fenced by a quit). Reacquire revalidates under
+				// the original order: parent generation/permission and
+				// pinned slot+revision, memory-only; the quota gate
+				// reruns below. Failure holds nothing and never reroutes.
+				releaseAdmission()
+				releaseAdmission = func() {}
+				releaseDurableCreation()
+				if err := admit(key); err != nil {
+					return State{}, fmt.Errorf("admit playbook child: %w", err)
+				}
+				newSlot, newRelease, err := reacquireAdmission()
+				if err != nil {
+					return State{}, err
+				}
+				slot, releaseAdmission = newSlot, newRelease
+				if durableCreation {
+					release, err := r.admitDurableTransition()
+					if err != nil {
+						return State{}, err
+					}
+					releaseDurableCreation = sync.OnceFunc(release)
+				}
+				if err := r.checkBoardSidecarReplacement(spawn.owned.persistent.exhausted, rp.Definition.Backend, candidate.Provider, candidate.Model, storedAccountSlotID(slot.id)); err != nil {
+					return State{}, err
+				}
+			} else if err := admit(key); err != nil {
 				return State{}, fmt.Errorf("admit playbook child: %w", err)
 			}
 		}

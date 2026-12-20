@@ -302,13 +302,27 @@ test("native cancel posts the attempt, closes the stream, and a cancel before th
   assert.deepEqual(slow.calls.find(c => c.path === "pi/native-login/cancel").body, { attempt: "att-1" });
 });
 
-function makePiGroup(env, status) {
+function makePiGroupWith(env, status, t, locale) {
+  if (locale) env.doc.documentElement.lang = locale;
   const nav = { status };
-  const ctx = Object.assign({ nav, refreshStatus: async () => { env.state.refreshed++; } }, { el: env.el, append: env.append, t: env.t, h: env.h, accountRequest: env.win.WsSettingsAccountShared.accountRequest });
+  const ctx = Object.assign({ nav, refreshStatus: async () => { env.state.refreshed++; } }, { el: env.el, append: env.append, t, h: env.h, accountRequest: env.win.WsSettingsAccountShared.accountRequest });
   const pirpc = env.win.WsSettingsAccountPiRPC.create(ctx);
   env.doc.body.append(pirpc.element);
   pirpc.render();
   return { nav, pirpc };
+}
+
+function makePiGroup(env, status) {
+  return makePiGroupWith(env, status, env.t);
+}
+
+function localeT(locale) {
+  const table = readLocale(locale);
+  return (key, ...args) => {
+    let raw = table[key] ?? key;
+    args.forEach((arg, i) => { raw = raw.replaceAll('{' + i + '}', String(arg)); });
+    return raw;
+  };
 }
 const piStatus = () => ({
   loopback_peer: true,
@@ -553,7 +567,7 @@ test("Pi OpenRouter failed recheck clears stale balance and offers retry after a
   assert.equal(retry.getAttribute("aria-disabled"), null);
 });
 
-test("Pi OpenRouter OAuth, old API-key payloads and other providers retain logout without key controls", t => {
+test("Pi OpenRouter OAuth renders key controls while old API-key payloads and other providers retain logout without key controls", t => {
   const env = makeEnv();
   const status = piStatus();
   const [primary, work] = status.slots["pi-rpc"];
@@ -566,9 +580,278 @@ test("Pi OpenRouter OAuth, old API-key payloads and other providers retain logou
   const { pirpc } = makePiGroup(env, status);
   t.after(() => pirpc.destroy());
   const root = pirpc.element;
-  assert.match(root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]').textContent, /OAuth/);
+  const oauthChip = root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]');
+  assert.match(oauthChip.textContent, /OAuth/);
+  assert.equal(oauthChip.dataset.verification, "verified");
+  assert.equal(oauthChip.querySelector(".acc-pv-balance").textContent, "Balance $19.00");
+  assert.ok(oauthChip.querySelector('[data-pi-recheck="default"]'));
+  for (const chip of [
+    root.querySelector('[data-pi-providers="default"] [data-pi-provider="deepseek"]'),
+    root.querySelector('[data-pi-providers="work"] [data-pi-provider="openrouter"]')
+  ]) {
+    assert.equal(chip.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
+  }
   assert.deepEqual(root.querySelectorAll("[data-pi-logout]").map(button => button.dataset.piLogout),
     ["default:openrouter", "default:deepseek", "work:openrouter"]);
-  assert.equal(root.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
   assert.deepEqual(env.calls, []);
+});
+
+test("Pi OpenRouter OAuth renders verified balance, restricted credits, unverified and rejected states with reset details", t => {
+  const env = makeEnv();
+  const status = piStatus();
+  const [primary, work] = status.slots["pi-rpc"];
+  const iso = "2026-12-21T06:30:00.000Z";
+  const checked = Date.UTC(2026, 11, 21, 6, 0);
+  primary.pi_providers = [{ id: "openrouter", name: "OpenRouter", type: "oauth", openrouter: {
+    verification: "verified", checked_at: checked, balance: 19, limit_remaining: 0.002,
+    limit_reset: "weekly", resets_at: iso
+  } }];
+  work.pi_providers = [{ id: "openrouter", name: "OpenRouter", type: "oauth", openrouter: {
+    verification: "verified", credits_restricted: true, balance: 99, limit_remaining: 3,
+    limit_reset: "monthly", resets_at: iso
+  } }];
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  const chip = slot => root.querySelector(`[data-pi-providers="${slot}"] [data-pi-provider="openrouter"]`);
+  const details = node => {
+    const d = node.querySelector(".acc-pv-balance");
+    return d ? d.textContent : null;
+  };
+  const verified = chip("default");
+  assert.equal(verified.querySelector(".acc-pv-type").textContent, "OAuth");
+  assert.equal(verified.dataset.verification, "verified");
+  assert.equal(verified.querySelector(".acc-pill .lbl").textContent, "Verified");
+  assert.equal(verified.querySelector(".acc-pill").title, "Last checked " + new Date(checked).toLocaleString("en"));
+  assert.equal(details(verified),
+    "Balance $19.00 · Key limit $0.0020 left · Weekly · Resets " + new Date(iso).toLocaleString("en"));
+  assert.ok(verified.querySelector('[data-pi-recheck="default"]'));
+  assert.ok(verified.querySelector('[data-pi-logout="default:openrouter"]'));
+
+  const restricted = chip("work");
+  assert.equal(restricted.dataset.verification, "verified");
+  assert.equal(details(restricted),
+    "Credits restricted · Key limit $3.00 left · Monthly · Resets " + new Date(iso).toLocaleString("en"));
+  assert.equal(restricted.textContent.includes("$99.00"), false);
+  assert.equal(restricted.querySelector('[data-pi-recheck="work"]').getAttribute("aria-label"),
+    "Check again · OpenRouter · Work Pi");
+
+  primary.pi_providers[0].openrouter = { verification: "unverified" };
+  pirpc.render();
+  const unverified = chip("default");
+  assert.equal(unverified.dataset.verification, "unverified");
+  assert.equal(unverified.querySelector(".acc-pill .lbl").textContent, "Unverified");
+  assert.equal(details(unverified), null);
+  assert.equal(unverified.querySelector('[data-pi-recheck="default"]').disabled, false);
+
+  primary.pi_providers[0].openrouter = {
+    verification: "rejected", balance: 5, limit_remaining: 1, limit_reset: "daily", resets_at: iso
+  };
+  pirpc.render();
+  const rejected = chip("default");
+  assert.equal(rejected.dataset.verification, "rejected");
+  assert.equal(rejected.querySelector(".acc-pill .lbl").textContent, "Key rejected");
+  assert.equal(details(rejected), null);
+  assert.equal(rejected.querySelector('[data-pi-recheck="default"]').disabled, false);
+  assert.deepEqual(env.calls, []);
+});
+
+test("Pi OpenRouter reset metadata localizes and falls back across all eleven locales", t => {
+  const iso = "2026-12-21T06:30:00.000Z";
+  const locales = fs.readdirSync(path.join(__dirname, "..", "wsi18n", "tables"))
+    .filter(name => name.endsWith(".json")).map(name => name.slice(0, -5));
+  assert.equal(locales.length, 11);
+  for (const loc of locales) {
+    const tr = localeT(loc);
+    const stamp = new Date(iso).toLocaleString(loc);
+    const base = tr("js.settings.account.pi_openrouter_balance", "$12.50") + " · " +
+      tr("js.settings.account.pi_openrouter_limit", "$0.50") + " · ";
+    const env = makeEnv();
+    const status = piStatus();
+    const summary = {
+      verification: "verified", balance: 12.5, limit_remaining: 0.5, limit_reset: "weekly", resets_at: iso
+    };
+    status.slots["pi-rpc"][0].pi_providers = [{ id: "openrouter", type: "oauth", openrouter: summary }];
+    const { pirpc } = makePiGroupWith(env, status, tr, loc);
+    t.after(() => pirpc.destroy());
+    const root = pirpc.element;
+    const details = () => root.querySelector(".acc-pv-balance").textContent;
+    const cadenceKeys = {
+      daily: "js.usage.werk_reset_daily",
+      weekly: "js.usage.werk_reset_weekly",
+      monthly: "js.usage.werk_reset_monthly"
+    };
+    for (const cadence of Object.keys(cadenceKeys)) {
+      summary.limit_reset = " " + cadence.toUpperCase() + " ";
+      pirpc.render();
+      assert.equal(details(), base + tr(cadenceKeys[cadence]) + " · " +
+        tr("js.usage.tm_resets_at", stamp), loc + " " + cadence);
+    }
+    assert.doesNotMatch(root.textContent, /js\.(usage|settings)\./, loc);
+
+    summary.limit_reset = "  every-3-hours  ";
+    pirpc.render();
+    assert.equal(details(), base + "every-3-hours · " + tr("js.usage.tm_resets_at", stamp), loc + " unknown");
+
+    // Empty locale lookup falls back to the trimmed provider cadence in every locale.
+    const fallbackEnv = makeEnv();
+    const fallbackStatus = piStatus();
+    fallbackStatus.slots["pi-rpc"][0].pi_providers = [{ id: "openrouter", type: "oauth", openrouter: {
+      verification: "verified", balance: 12.5, limit_remaining: 0.5, limit_reset: " Weekly ", resets_at: iso
+    } }];
+    const tFallback = (key, ...args) => key === "js.usage.werk_reset_weekly" ? "" : tr(key, ...args);
+    const fallback = makePiGroupWith(fallbackEnv, fallbackStatus, tFallback, loc);
+    t.after(() => fallback.pirpc.destroy());
+    assert.equal(fallback.pirpc.element.querySelector(".acc-pv-balance").textContent,
+      base + "Weekly · " + tr("js.usage.tm_resets_at", stamp), loc + " fallback");
+    assert.doesNotMatch(fallback.pirpc.element.textContent, /js\.(usage|settings)\./, loc + " fallback");
+  }
+});
+
+test("Pi OpenRouter summaries consume normalized snake_case fields and safely omit invalid or untrusted values", t => {
+  const env = makeEnv();
+  const status = piStatus();
+  const [primary, work] = status.slots["pi-rpc"];
+  const iso = "2026-12-21T06:30:00.000Z";
+  const stamp = new Date(iso).toLocaleString("en");
+  const summary = { verification: "verified", balance: 4.5 };
+  primary.pi_providers = [{ id: "openrouter", type: "oauth", openrouter: summary }];
+  work.pi_providers = [
+    { id: "openrouter", type: "oauth" },
+    { id: "deepseek", type: "api_key", openrouter: summary }
+  ];
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  const chip = () => root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]');
+  const details = () => {
+    const d = chip().querySelector(".acc-pv-balance");
+    return d ? d.textContent : null;
+  };
+  const renderSummary = patch => {
+    Object.keys(summary).forEach(key => delete summary[key]);
+    Object.assign(summary, { verification: "verified", balance: 4.5 }, patch);
+    pirpc.render();
+  };
+
+  assert.equal(details(), "Balance $4.50");
+  assert.ok(chip().querySelector('[data-pi-recheck="default"]'));
+  for (const node of [
+    root.querySelector('[data-pi-providers="work"] [data-pi-provider="openrouter"]'),
+    root.querySelector('[data-pi-providers="work"] [data-pi-provider="deepseek"]')
+  ]) {
+    assert.equal(node.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
+  }
+
+  // Only normalized snake_case Pi summary fields are consumed.
+  renderSummary({ limitReset: "weekly", resetsAt: iso, effective_budget: { reset_interval: "weekly", resets_at: iso } });
+  assert.equal(details(), "Balance $4.50");
+  renderSummary({ limit_reset: null, resets_at: null, limit_remaining: null, balance: null });
+  assert.equal(details(), null);
+  renderSummary({ limit_reset: 123, resets_at: 456, balance: 3 });
+  assert.equal(details(), "Balance $3.00");
+  renderSummary({ limit_reset: "   ", resets_at: "   ", balance: 3 });
+  assert.equal(details(), "Balance $3.00");
+  renderSummary({ limit_reset: "weekly", resets_at: "not-a-date", balance: 3 });
+  assert.equal(details(), "Balance $3.00 · Weekly");
+  renderSummary({ limit_reset: "weekly", resets_at: { at: iso }, balance: 3 });
+  assert.equal(details(), "Balance $3.00 · Weekly");
+  renderSummary({ limit_reset: 42, resets_at: iso, balance: 3 });
+  assert.equal(details(), "Balance $3.00 · Resets " + stamp);
+  renderSummary({ limit_reset: "  hourly  ", resets_at: iso, balance: 3 });
+  assert.equal(details(), "Balance $3.00 · hourly · Resets " + stamp);
+  renderSummary({ limit_reset: "DAILY", resets_at: " " + iso + " ", balance: 3 });
+  assert.equal(details(), "Balance $3.00 · Daily · Resets " + stamp);
+
+  const untrusted = '<img src=x onerror="window.__pwn=1">';
+  renderSummary({ limit_reset: untrusted, resets_at: iso, balance: 3 });
+  assert.equal(details(), "Balance $3.00 · " + untrusted + " · Resets " + stamp);
+  assert.equal(chip().querySelector(".acc-pv-balance").children.length, 0);
+  assert.equal(root.querySelector("img"), null);
+  assert.equal(env.win.__pwn, undefined);
+  renderSummary({ limit_reset: "weekly", resets_at: iso, balance: 3 });
+  assert.equal(details(), "Balance $3.00 · Weekly · Resets " + stamp);
+});
+
+test("Pi OpenRouter OAuth recheck posts only the slot, guards loopback/login, and ignores mismatched responses", async t => {
+  const replies = [];
+  const env = makeEnv({ routes: { "pi/openrouter/recheck": () => new Promise(resolve => replies.push(resolve)) } });
+  const status = piStatus();
+  const [primary, work] = status.slots["pi-rpc"];
+  const iso = "2026-12-21T06:30:00.000Z";
+  primary.pi_providers = [{ id: "openrouter", type: "oauth", openrouter: { verification: "verified", balance: 5 } }];
+  work.pi_providers = [{ id: "openrouter", type: "oauth", openrouter: { verification: "unverified" } }];
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  const chip = slot => root.querySelector(`[data-pi-providers="${slot}"] [data-pi-provider="openrouter"]`);
+  const recheck = slot => root.querySelector(`[data-pi-recheck="${slot}"]`);
+  const beforeDefault = chip("default").textContent;
+  assert.equal(chip("default").querySelector(".acc-pv-balance").textContent, "Balance $5.00");
+
+  recheck("work").click();
+  await tick();
+  assert.equal(recheck("work").getAttribute("aria-disabled"), "true");
+  assert.equal(recheck("default").disabled, true);
+  assert.deepEqual(env.calls.map(c => [c.path, c.method, c.body]),
+    [["pi/openrouter/recheck", "POST", { slot_id: "work" }]]);
+
+  // A response for another slot must not patch the requested provider.
+  replies[0]({ slot_id: "default", openrouter: { verification: "rejected" } });
+  await tick();
+  assert.equal(chip("work").dataset.verification, "unverified");
+  assert.equal(chip("default").textContent, beforeDefault);
+  assert.equal(env.state.refreshed, 1);
+
+  recheck("work").click();
+  await tick();
+  assert.deepEqual(env.calls.at(-1).body, { slot_id: "work" });
+  replies[1]({ slot_id: "work", openrouter: {
+    verification: "verified", balance: 12.5, limit_remaining: 0.002, limit_reset: "daily", resets_at: iso
+  } });
+  await tick();
+  assert.equal(chip("work").dataset.verification, "verified");
+  assert.equal(chip("work").querySelector(".acc-pv-balance").textContent,
+    "Balance $12.50 · Key limit $0.0020 left · Daily · Resets " + new Date(iso).toLocaleString("en"));
+  assert.equal(chip("default").textContent, beforeDefault);
+  assert.equal(env.state.refreshed, 2);
+
+  // Failed recheck clears stale OAuth balance/reset details and stays retryable.
+  const failed = makeEnv({ routes: { "pi/openrouter/recheck": () => ({ __error: "credential_changed", __status: 409 }) } });
+  const failedStatus = piStatus();
+  failedStatus.slots["pi-rpc"][0].pi_providers = [{ id: "openrouter", type: "oauth", openrouter: {
+    verification: "verified", balance: 7, limit_reset: "weekly", resets_at: iso
+  } }];
+  const failedGroup = makePiGroup(failed, failedStatus);
+  t.after(() => failedGroup.pirpc.destroy());
+  failedGroup.pirpc.element.querySelector('[data-pi-recheck="default"]').click();
+  await tick();
+  assert.ok(failedGroup.pirpc.element.querySelector('[data-pi-provider="openrouter"][data-verification="unverified"]'));
+  assert.equal(failedGroup.pirpc.element.querySelector(".acc-pv-balance"), null);
+  assert.equal(failedGroup.pirpc.element.querySelector('[data-pi-recheck="default"]').disabled, false);
+
+  // Loopback-disabled and login-active slots guard recheck with zero network calls.
+  const guarded = makeEnv({ routes: { "pi/openrouter/recheck": () => { throw new Error("must not be called"); } } });
+  const offlineStatus = piStatus();
+  offlineStatus.loopback_peer = false;
+  offlineStatus.slots["pi-rpc"][0].pi_providers = [{ id: "openrouter", type: "oauth", openrouter: { verification: "verified", balance: 5 } }];
+  const offline = makePiGroup(guarded, offlineStatus);
+  t.after(() => offline.pirpc.destroy());
+  const offlineBtn = offline.pirpc.element.querySelector('[data-pi-recheck="default"]');
+  assert.equal(offlineBtn.disabled, true);
+  offlineBtn.dispatchEvent({ type: "click" });
+  await tick();
+  assert.deepEqual(guarded.calls, []);
+
+  const loginEnv = makeEnv({ routes: { "pi/openrouter/recheck": () => { throw new Error("must not be called"); } } });
+  const loginStatus = piStatus();
+  loginStatus.pi_login = { state: "running", slot_id: "work", harness: "pi-rpc" };
+  loginStatus.slots["pi-rpc"][0].pi_providers = [{ id: "openrouter", type: "oauth", openrouter: { verification: "verified", balance: 5 } }];
+  const loginGroup = makePiGroup(loginEnv, loginStatus);
+  t.after(() => loginGroup.pirpc.destroy());
+  const loginBtn = loginGroup.pirpc.element.querySelector('[data-pi-recheck="default"]');
+  assert.equal(loginBtn.disabled, true);
+  loginBtn.dispatchEvent({ type: "click" });
+  await tick();
+  assert.deepEqual(loginEnv.calls, []);
 });
