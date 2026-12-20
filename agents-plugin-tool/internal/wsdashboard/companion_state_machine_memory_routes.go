@@ -64,6 +64,7 @@ func (h *companionSMMemoryHeap) Push(x any) {
 func (h *companionSMMemoryHeap) Pop() any {
 	old := *h
 	slot := old[len(old)-1]
+	old[len(old)-1] = nil // Release cleared snapshots from the heap's backing array.
 	slot.heapIndex = -1
 	*h = old[:len(old)-1]
 	return slot
