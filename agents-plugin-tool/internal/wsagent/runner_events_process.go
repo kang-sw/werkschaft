@@ -408,13 +408,13 @@ func compactStopProcessText(reason string) string {
 	return "agent process stopped during compaction (" + reason + ")"
 }
 
-// stopProcess ends the process, if any; a running turn ends with it. During a
-// retired-holder summary there is no process to end, and an incidental stop
-// (an error path or cleanup dropping a process that does not exist now) leaves
-// the summary, its result and its resume ownership intact; only requestStop
-// and checkInterrupt cut it short.
-// stopProcess ends the process, if any, ignoring whether the end
-// could be evidenced; tree stop uses stopProcessEvidence instead.
+// stopProcess ends the process, if any, ignoring whether the end could
+// be evidenced; tree stop uses stopProcessEvidence instead. A running
+// turn ends with it. During a retired-holder summary there is no process
+// to end, and an incidental stop (an error path or cleanup dropping a
+// process that does not exist now) leaves the summary, its result and
+// its resume ownership intact; only requestStop and checkInterrupt cut
+// it short.
 func (c *conv) stopProcess(reason string) {
 	_ = c.stopProcessEvidence(reason)
 }
@@ -518,6 +518,12 @@ func (c *conv) stopProcessEvidence(reason string) error {
 		if err := hp.StopError(); err != nil {
 			return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, err)
 		}
+	}
+	if c.rec.HolderID != "" {
+		// releaseHolder kept the holder's identity (an unscanned replay,
+		// a holder that vanished from a shard inventory): the process
+		// object ended, but its holder was not conclusively ended.
+		return fmt.Errorf("holder %s of %s still retained after its process ended", c.rec.HolderID, c.rec.ReplyID)
 	}
 	return closeErr
 }

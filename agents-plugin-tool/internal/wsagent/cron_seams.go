@@ -116,6 +116,10 @@ func (r *Runner) DeliverCron(id string, mark wsinbox.Cron, prompt string) (accep
 	c.held++
 	c.rec.Sends = c.sends
 	c.syncStateLocked()
+	// A scheduled prompt firing now is a genuine fresh delivery: under
+	// a tree-stop barrier it is marked fresh for the release wake,
+	// never dropped behind the latch.
+	c.noteTreeFreshInputLocked()
 	c.cancelModelWaitBackoffForInput()
 	c.mu.Unlock()
 	c.inboxMutated(1)

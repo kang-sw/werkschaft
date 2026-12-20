@@ -152,6 +152,13 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 			c.mu.Lock()
 			if committed && !c.closed {
 				c.pageInputs++
+				// A committed page write is a genuine fresh message, like
+				// Send's: it must never strand behind a tree-stop latch.
+				// Under a barrier it is marked fresh instead (the release
+				// wakes it); otherwise it clears the latch before the
+				// signalInbox below. Hidden sessions keep their async
+				// restore below, which wakes through the same latch.
+				c.noteTreeFreshInputLocked()
 				c.cancelModelWaitBackoffForInput()
 				c.cancelQuotaContinuationForInput()
 				if c.rec.Parent != nil || c.rec.Lead {

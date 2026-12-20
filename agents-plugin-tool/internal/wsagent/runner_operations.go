@@ -363,9 +363,13 @@ func (c *conv) enqueueInputLocked(text string, operator, user bool, sender strin
 		c.rec.Sends = c.sends
 		if !systemNotice {
 			// A fresh admitted message is the wake a tree stop waits
-			// for: it clears the wake latch before signaling below.
-			// System notices never wake a latched conversation.
-			c.treeWakeLatched.Store(false)
+			// for. System notices never wake a latched conversation.
+			// While a tree-stop barrier bars this conversation the
+			// message is kept and marked fresh instead: no processless
+			// start runs during the cascade, and the barrier release
+			// wakes it (see stop_tree.go). Without a barrier it clears
+			// the latch before signaling below.
+			c.noteTreeFreshInputLocked()
 		}
 		c.syncStateLocked()
 		c.cancelModelWaitBackoffForInput()

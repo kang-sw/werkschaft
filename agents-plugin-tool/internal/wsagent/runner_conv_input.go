@@ -143,12 +143,21 @@ func (c *conv) mailChanged() {
 		// the page.
 		c.r.notify(rec.ReplyID, rec.Root)
 	}
-	if len(mail) > 0 && c.treeWakeFreshMail() {
-		// Mail signaled after a tree stop latched this conversation is
-		// the fresh wake the stop preserves resumability for; mail
-		// claimed here that signaled before the latch stays held
-		// behind it (kick below then starts nothing).
-		c.treeWakeLatched.Store(false)
+	if len(mail) > 0 {
+		if c.treeBarrier.Load() > 0 {
+			// Claimed while a tree stop bars this conversation: seal
+			// the claim as fresh-barrier mail for the release wake
+			// instead of clearing the latch mid-cascade. The claimed
+			// mail stays in the record; the kick below starts nothing
+			// while barred.
+			c.treeMailFreshSeq.Store(c.mailSignal.Load())
+		} else if c.treeWakeFreshMail() {
+			// Mail signaled after a tree stop latched this conversation is
+			// the fresh wake the stop preserves resumability for; mail
+			// claimed here that signaled before the latch stays held
+			// behind it (kick below then starts nothing).
+			c.treeWakeLatched.Store(false)
+		}
 	}
 	if (len(mail) > 0 || len(c.rec.Mail) > 0) && c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
@@ -327,6 +336,13 @@ func (c *conv) canKick() bool {
 	if c.treeWakeLatched.Load() && c.proc == nil {
 		return false
 	}
+	// A tree-stop barrier bars processless starts for the whole cascade,
+	// including genuine input admitted (and marked fresh) meanwhile: it
+	// waits in the inbox for the barrier-release wake. A running process
+	// is unaffected; the cascade retires it in its loop.
+	if c.treeBarrier.Load() > 0 && c.proc == nil {
+		return false
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
@@ -468,7 +484,12 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 func (c *conv) kickInput() {
 	// Direct automatic callers (quota continuation) obey the same tree
 	// wake latch as canKick: held input waits for a fresh message/mail.
+	// The barrier behind the latch bars the same starts directly, so a
+	// direct caller cannot slip a processless start into a cascade.
 	if c.treeWakeLatched.Load() && c.proc == nil {
+		return
+	}
+	if c.treeBarrier.Load() > 0 && c.proc == nil {
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
@@ -574,6 +595,13 @@ func (c *conv) kickInput() {
 			return
 		}
 		if err := c.startProcess(); err != nil {
+			if errors.Is(err, errTreeWakeBarrier) {
+				// A tree stop barred this start after canKick passed:
+				// nothing was drained, so the input stays held and the
+				// barrier release re-signals it. Nothing settles.
+				c.flushRecord()
+				return
+			}
 			if c.holdPendingProcessStart(err) {
 				return
 			}
@@ -672,6 +700,10 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	// Barrier-fresh seals this drain covers, snapshotted at the drain:
+	// admissions racing the drain keep a higher seal and stay owed.
+	freshAtDrain := c.treeFreshSeq.Load()
+	mailFreshAtDrain := c.treeMailFreshSeq.Load()
 	from := c.drained
 	if !durable {
 		c.drained = covered
@@ -1027,6 +1059,16 @@ func (c *conv) kickInput() {
 			c.settleOrRetry(TurnFailed, c.lastError(), mark)
 		}
 		return
+	}
+	// This turn was delivered to the process: advance the barrier-fresh
+	// seals over exactly what was drained, and only when nothing drained
+	// waits behind it (rest). Input queued behind a leading command is
+	// not delivered yet, so its fresh seal stays owed a release wake.
+	if len(rest) == 0 {
+		c.treeFreshConsumed.Store(freshAtDrain)
+		if len(mail) > 0 {
+			c.treeMailConsumedSeq.Store(mailFreshAtDrain)
+		}
 	}
 	if !durable {
 		c.submittedRemoteMail(mail...)

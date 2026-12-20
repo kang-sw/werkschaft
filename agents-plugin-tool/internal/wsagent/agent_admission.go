@@ -299,15 +299,15 @@ func (r *Runner) reserveParentSlot(parent ParentRef, checkWidth bool) (claimLock
 			waited = true
 			continue
 		}
-		// A reversible tree stop fencing this parent delays the
-		// reservation (holding no lock) until its own fence lifts;
-		// the session stays resumable and settles normally after.
+		// A reversible tree stop fencing this parent refuses the spawn
+		// at once instead of parking the caller: the caller may be a
+		// turn callback whose completion a settling cascade awaits, so
+		// waiting here (even lock-free) can deadlock the stop. The
+		// refusal is clean: nothing is reserved, and a retry after the
+		// stop settles finds the parent resumable.
 		if r.treeFences[parent.ReplyID] > 0 {
-			wait := r.spawnChangeChanLocked()
 			r.mu.Unlock()
-			<-wait
-			waited = true
-			continue
+			return nil, nil, conflict("the session tree is stopping; spawning is refused until the stop settles, then retry")
 		}
 		if parent.Kind == ParentConversation && r.convs[parent.ReplyID] == nil && !r.parked[parent.ReplyID] {
 			_, closed := r.closedIndex[parent.ReplyID]

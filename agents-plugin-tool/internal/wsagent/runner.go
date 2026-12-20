@@ -621,10 +621,16 @@ type Runner struct {
 	// parent reply-id, under mu; independent of resumeMu and of each
 	// other, so overlapping stops lift only their own holds.
 	treeFences map[string]int
-	// spawnChangeC is closed and replaced under mu on every pendingSpawns
-	// or treeFences change; tree-stop settlement and fenced spawns wait
-	// on it without holding mu.
+	// treeBarriers refcounts reversible tree-stop wake barriers by
+	// conversation id, under mu; each StopTree operation releases only
+	// its own holds. The per-conv mirror (conv.treeBarrier) lets input
+	// admission and process starts check it without taking mu.
+	treeBarriers map[string]int
+	// spawnChangeC is closed and replaced under mu only while a tree-stop
+	// settlement waits (spawnWaiters > 0); ordinary spawn reservations do
+	// not allocate or broadcast on it.
 	spawnChangeC chan struct{}
+	spawnWaiters int // mu; live settleTreeSpawns waiters
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection

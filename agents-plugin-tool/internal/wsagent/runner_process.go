@@ -116,6 +116,14 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
 	}
+	// Defence in depth behind canKick/kickInput: no direct caller (router
+	// turn, ACP recovery, degeneration restore, a restart) may start a
+	// processless conversation while a tree stop bars it. The input it
+	// would serve stays held for the barrier-release wake. A restart of a
+	// just-ended process during a cascade is barred the same way.
+	if c.proc == nil && c.treeBarrier.Load() > 0 {
+		return errTreeWakeBarrier
+	}
 	if err := c.r.checkStoredHarness(c.rec.Backend); err != nil {
 		return err
 	}

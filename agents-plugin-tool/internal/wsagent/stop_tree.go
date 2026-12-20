@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // This file implements the reversible session-tree stop (ticket 261220,
@@ -26,9 +28,22 @@ import (
 //     keep each other's fences; the permanent all-origin close fence is
 //     untouched here.
 //   - Settlement waits (pendingSpawns reservations and a published
-//     child's spawnPending initial send) hold no lock at all and wake on
-//     the spawnChangeC broadcast, which every reservation change and
-//     fence change sends under r.mu.
+//     child's spawnPending initial send) hold no lock at all, wake on
+//     the spawnChangeC broadcast (allocated and broadcast only while a
+//     settlement waits), and abort on the runner's shutdown seams
+//     (quit / stopping / startCtx) so a stop never hangs a daemon close;
+//     the operation's fences release on that exit too. A spawn arriving
+//     while its parent is fenced is refused outright (reserveParentSlot)
+//     rather than parked: its caller may be a callback the cascade is
+//     settling, and parking it could deadlock the stop.
+//   - A wake barrier (Runner.treeBarriers, mirrored lock-free per conv)
+//     bars processless starts on the whole fenced subtree for the whole
+//     operation, not just from each node's retirement on: genuine input
+//     admitted meanwhile (Send, a committed page write, a scheduled
+//     prompt, fresh mailbox mail) is kept and sealed fresh, automatic
+//     work (exec notices, system notices, child reports) is not, and
+//     the release that drops the last hold wakes exactly the sealed
+//     deliveries after every other fence has lifted.
 //   - Process retirement runs in each conversation's loop (c.do) and
 //     reports honest evidence via stopProcessEvidence. The wake latch is
 //     set (atomically) before that request, so the loop's pre-request
@@ -46,8 +61,7 @@ import (
 // treeStopNode is one collected subtree member: a ParentRef descendant
 // (either edge kind, any harness) or the root itself.
 type treeStopNode struct {
-	id    string
-	depth int
+	id string
 }
 
 // errTreeExecUnsupported refuses a hold-to-stop whose bound exec source
@@ -90,7 +104,7 @@ func (r *Runner) treeSubtreeLocked(root string) []treeStopNode {
 		}
 		sort.Strings(kids)
 		for _, cid := range kids {
-			out = append(out, treeStopNode{id: cid, depth: cur.depth + 1})
+			out = append(out, treeStopNode{id: cid})
 		}
 	}
 	return out
@@ -101,14 +115,6 @@ func (r *Runner) treeNodes(root string) []treeStopNode {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.treeSubtreeLocked(root)
-}
-
-func treeNodeIDs(nodes []treeStopNode) []string {
-	ids := make([]string, len(nodes))
-	for i, n := range nodes {
-		ids[i] = n.id
-	}
-	return ids
 }
 
 // hasLiveTree reports the (6161) hold predicate from memory only: a
@@ -162,10 +168,15 @@ func (r *Runner) spawnChangeChanLocked() chan struct{} {
 	return r.spawnChangeC
 }
 
-// broadcastSpawnChangeLocked wakes every spawn-settlement and
-// fence waiter. Caller holds r.mu.
+// broadcastSpawnChangeLocked wakes spawn-settlement waiters. Caller
+// holds r.mu. With no waiter it is a no-op: ordinary reservations and
+// releases neither allocate the channel nor broadcast on it; the first
+// settlement waiter's capture creates it.
 func (r *Runner) broadcastSpawnChangeLocked() {
-	close(r.spawnChangeChanLocked())
+	if r.spawnWaiters == 0 || r.spawnChangeC == nil {
+		return
+	}
+	close(r.spawnChangeC)
 	r.spawnChangeC = make(chan struct{})
 }
 
@@ -203,14 +214,39 @@ func (r *Runner) unfenceTreeSpawn(ids []string) {
 	r.broadcastSpawnChangeLocked()
 }
 
+// errTreeWakeBarrier refuses a processless start while a tree stop bars
+// the conversation. Callers that retry on a later wake (the barrier
+// release re-signals) treat it like a shutdown deferral: the input stays
+// held and nothing settles.
+var errTreeWakeBarrier = errors.New("the session tree is stopping; a process start is deferred until it settles")
+
 // settleTreeSpawns waits until no spawn reservation is in flight under
 // root's subtree and no resident subtree conversation still owes its
 // spawnPending initial send. It holds no lock while waiting; a spawn
 // that reserved before the fence publishes or releases here, and one
-// that arrives after the fence waits in reserveParentSlot instead, so
-// the pending count always drains. The caller recollects afterwards.
-func (r *Runner) settleTreeSpawns(root string) {
+// that arrives after the fence is refused by reserveParentSlot instead,
+// so the pending count always drains. The caller recollects afterwards.
+// The wait registers as a spawnWaiter (the only path that allocates or
+// broadcasts spawnChangeC) and aborts on the runner's shutdown seams:
+// quit (Close), stopping (BeginShutdown) and the start context
+// BeginShutdown cancels. An abort returns errRunnerStopping and the
+// caller releases every fence it holds.
+func (r *Runner) settleTreeSpawns(root string) error {
+	r.mu.Lock()
+	r.spawnWaiters++
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.spawnWaiters--
+		if r.spawnWaiters == 0 {
+			r.spawnChangeC = nil
+		}
+		r.mu.Unlock()
+	}()
 	for {
+		if err := r.treeSettleInterrupted(); err != nil {
+			return err
+		}
 		r.mu.Lock()
 		nodes := r.treeSubtreeLocked(root)
 		pending := false
@@ -227,7 +263,9 @@ func (r *Runner) settleTreeSpawns(root string) {
 		wait := r.spawnChangeChanLocked()
 		r.mu.Unlock()
 		if pending {
-			<-wait
+			if err := r.waitSpawnChange(wait); err != nil {
+				return err
+			}
 			continue
 		}
 		sendPending := false
@@ -241,10 +279,155 @@ func (r *Runner) settleTreeSpawns(root string) {
 			}
 		}
 		if !sendPending {
-			return
+			return nil
 		}
-		<-wait
+		if err := r.waitSpawnChange(wait); err != nil {
+			return err
+		}
 	}
+}
+
+// treeSettleInterrupted reports the runner's shutdown seams without
+// blocking: BeginShutdown's stopping flag, Close's quit channel.
+func (r *Runner) treeSettleInterrupted() error {
+	if r.stopping.Load() {
+		return errRunnerStopping
+	}
+	if r.quit != nil {
+		select {
+		case <-r.quit:
+			return errRunnerStopping
+		default:
+		}
+	}
+	return nil
+}
+
+// waitSpawnChange waits for one settlement broadcast or a shutdown seam
+// (quit, or the start context BeginShutdown cancels; nil on runners
+// built without one, where that case never fires).
+func (r *Runner) waitSpawnChange(wait chan struct{}) error {
+	var startDone <-chan struct{}
+	if r.startCtx != nil {
+		startDone = r.startCtx.Done()
+	}
+	select {
+	case <-wait:
+		return nil
+	case <-r.quit:
+		return errRunnerStopping
+	case <-startDone:
+		return errRunnerStopping
+	}
+}
+
+// fenceTreeWakeLocked installs this operation's wake-barrier holds for
+// ids and their resident conversations' mirrors. Caller holds r.mu.
+func (r *Runner) fenceTreeWakeLocked(ids []string) {
+	if r.treeBarriers == nil {
+		r.treeBarriers = map[string]int{}
+	}
+	for _, id := range ids {
+		r.treeBarriers[id]++
+		if c := r.convs[id]; c != nil {
+			c.treeBarrier.Add(1)
+		}
+	}
+}
+
+// unfenceTreeWake lifts only this operation's barrier holds. The release
+// that drops an id's last hold wakes its sealed fresh deliveries (see
+// wakeAfterTreeBarrier) after r.mu is released; callers lift the spawn
+// and exec fences first so a woken conversation may spawn and run exec
+// at once.
+func (r *Runner) unfenceTreeWake(ids []string) {
+	var wake []*conv
+	r.mu.Lock()
+	for _, id := range ids {
+		n := r.treeBarriers[id]
+		if n <= 1 {
+			delete(r.treeBarriers, id)
+		} else {
+			r.treeBarriers[id] = n - 1
+		}
+		c := r.convs[id]
+		if c == nil {
+			continue
+		}
+		if c.treeBarrier.Add(-1) == 0 && n <= 1 {
+			wake = append(wake, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range wake {
+		c.wakeAfterTreeBarrier()
+	}
+}
+
+// noteTreeFreshInputLocked records a genuine input admission against the
+// tree-stop wake boundary. Caller holds c.mu (as every admission path
+// does). While a barrier bars this conversation the input is kept in the
+// inbox and sealed fresh for the release wake; without one it is the
+// fresh wake itself and clears the latch before the caller's signal.
+// Automatic work never calls this: exec completion notices, system
+// notices and child reports stay residual behind the latch.
+func (c *conv) noteTreeFreshInputLocked() {
+	if c.treeBarrier.Load() > 0 {
+		c.treeFreshSeq.Add(1)
+		return
+	}
+	c.treeWakeLatched.Store(false)
+}
+
+// wakeAfterTreeBarrier runs on the barrier release that dropped this
+// conversation's last hold (no lock held): if genuine work arrived
+// while barred, or after the latch, clear the latch and signal the loop
+// so the held input starts its process now. Residual held work (the
+// latch's whole purpose) is not woken.
+func (c *conv) wakeAfterTreeBarrier() {
+	if !c.treeWakeDue() {
+		return
+	}
+	c.treeWakeLatched.Store(false)
+	c.treeWakeFreshPending.Store(false)
+	c.signalInbox()
+}
+
+// treeWakeDue reports whether sealed fresh work is still pending: a
+// genuine inbox entry or queued input that no delivery consumed, or
+// claimed mail owed by a barrier/post-latch seal. The scan of what
+// actually remains keeps a consumed fresh delivery from resurrecting
+// residual notices behind it.
+func (c *conv) treeWakeDue() bool {
+	pendingAtLatch := c.treeWakeFreshPending.Load()
+	fresh := c.treeFreshSeq.Load()
+	inboxDue := fresh > c.treeFreshConsumed.Load() &&
+		(pendingAtLatch || fresh > c.treeFreshAtLatch.Load())
+	mailFresh := c.treeMailFreshSeq.Load()
+	mailDue := (c.treeWakeLatched.Load() && c.treeWakeFreshMail()) ||
+		(mailFresh > 0 && mailFresh > c.treeMailConsumedSeq.Load() &&
+			(pendingAtLatch || mailFresh > c.treeMailFreshAtLatch.Load()))
+	if !inboxDue && !mailDue {
+		return false
+	}
+	if held, err := wsinbox.Held(c.inbox); err == nil {
+		for _, rec := range held {
+			if rec.Entry.EventID == "" && !rec.Entry.SystemNotice {
+				return true
+			}
+		}
+	}
+	c.mu.Lock()
+	hasMail := len(c.rec.Mail) > 0
+	hasQueued := len(c.rec.Queued) > 0
+	c.mu.Unlock()
+	if mailDue && hasMail {
+		return true
+	}
+	// Queued inputs are drained genuine work waiting behind a command;
+	// the fresh seal above is what keeps a queued exec notice (never
+	// sealed) from waking alone here.
+	return inboxDue && hasQueued
 }
 
 // treeExecFence is one StopTree operation's agent-exec fence: the
@@ -289,6 +472,100 @@ func (r *Runner) fenceTreeExec(ids []string) *treeExecFence {
 	}
 	f.releases = append(f.releases, webRel)
 	return f
+}
+
+// treeStopOp is one StopTree operation's fenced topology: the spawn
+// fences, wake barriers and agent-exec fence it owns, installed per
+// recollection round and released exactly once (exec and spawn fences
+// first, wake barriers last so their release wakes run unfenced).
+type treeStopOp struct {
+	r        *Runner
+	fenced   map[string]bool
+	ids      []string
+	exec     *treeExecFence
+	released bool
+}
+
+func (r *Runner) newTreeStopOp() *treeStopOp {
+	return &treeStopOp{r: r, fenced: map[string]bool{}}
+}
+
+// fenceFresh installs this operation's spawn fence, wake barrier and
+// agent-exec fence for the collected ids it does not hold yet. Spawn and
+// barrier holds land under r.mu; the exec fence (its own locks and
+// callbacks) lands after r.mu is released, as in the original cascade.
+func (op *treeStopOp) fenceFresh(nodes []treeStopNode) {
+	var fresh []string
+	for _, n := range nodes {
+		if !op.fenced[n.id] {
+			op.fenced[n.id] = true
+			fresh = append(fresh, n.id)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	op.r.mu.Lock()
+	op.r.fenceTreeSpawnLocked(fresh)
+	op.r.fenceTreeWakeLocked(fresh)
+	op.r.mu.Unlock()
+	more := op.r.fenceTreeExec(fresh)
+	if op.exec == nil {
+		op.exec = more
+	} else {
+		for oid, n := range more.live {
+			op.exec.live[oid] += n
+		}
+		op.exec.releases = append(op.exec.releases, more.releases...)
+		if more.unsupported {
+			op.exec.unsupported = true
+		}
+	}
+	op.ids = append(op.ids, fresh...)
+}
+
+func (op *treeStopOp) allFenced(nodes []treeStopNode) bool {
+	for _, n := range nodes {
+		if !op.fenced[n.id] {
+			return false
+		}
+	}
+	return true
+}
+
+// settleFenced is the shared fence-settle-recollect loop: fence the
+// collected subtree, settle the spawns admitted before the fence, and
+// recollect until every published descendant is fenced. Comparing sets
+// (not walk lengths) is what keeps a same-size replacement — one node
+// gone, a new child published — from slipping past unfenced.
+func (op *treeStopOp) settleFenced(root string) ([]treeStopNode, error) {
+	for {
+		op.fenceFresh(op.r.treeNodes(root))
+		if err := op.r.settleTreeSpawns(root); err != nil {
+			return nil, err
+		}
+		nodes := op.r.treeNodes(root)
+		if op.allFenced(nodes) {
+			return nodes, nil
+		}
+	}
+}
+
+// release lifts this operation's fences exactly once, in wake-safe
+// order: exec fence, spawn fence, then wake barriers (whose release
+// wakes sealed fresh deliveries, which may spawn and run exec at once).
+func (op *treeStopOp) release() {
+	if op.released {
+		return
+	}
+	op.released = true
+	if op.exec != nil {
+		op.exec.release()
+	}
+	if len(op.ids) > 0 {
+		op.r.unfenceTreeSpawn(op.ids)
+		op.r.unfenceTreeWake(op.ids)
+	}
 }
 
 // agentExecLiveNow reads the running agent-job mirror for id (web
@@ -354,8 +631,16 @@ func (r *Runner) StopTree(id string, safeOnly bool) (State, StopTreeResult, erro
 
 // latchTreeWake sets the wake latch whose mailbox-signal snapshot
 // separates mail arriving after this stop from residual undrained mail.
+// It also snapshots the barrier-fresh seals, so the barrier release can
+// tell work owed a wake at retirement time from work sealed afterwards.
 func (c *conv) latchTreeWake() {
 	c.treeWakeMailSignal.Store(c.mailSignal.Load())
+	fresh := c.treeFreshSeq.Load()
+	mailFresh := c.treeMailFreshSeq.Load()
+	c.treeFreshAtLatch.Store(fresh)
+	c.treeMailFreshAtLatch.Store(mailFresh)
+	c.treeWakeFreshPending.Store(fresh > c.treeFreshConsumed.Load() ||
+		(mailFresh > 0 && mailFresh > c.treeMailConsumedSeq.Load()))
 	c.treeWakeLatched.Store(true)
 }
 
@@ -390,32 +675,33 @@ func (r *Runner) stopTreeSafeOnly(id string) (State, StopTreeResult, error) {
 	if err := r.awaitExecBound(); err != nil {
 		return State{}, StopTreeResult{}, fmt.Errorf("stop tree %s: %w", id, err)
 	}
-	nodes := r.treeNodes(id)
-	ids := treeNodeIDs(nodes)
-	r.mu.Lock()
-	r.fenceTreeSpawnLocked(ids)
-	r.mu.Unlock()
-	fence := r.fenceTreeExec(ids)
-	defer fence.release()
-	defer r.unfenceTreeSpawn(ids)
-
-	// Settle reservations admitted before the fence, then let the
-	// authoritative checks run: the fence live snapshot catches an
-	// agent job admitted before fencing, and hasLiveTree catches a
-	// child published during settlement. A conflict releases only the
-	// fences: no job was stopped and no notice touched, so deferred
-	// retries and accepted jobs survive the 409 intact.
-	r.settleTreeSpawns(id)
+	op := r.newTreeStopOp()
+	defer op.release()
+	// One shared fence-settle-recollect loop: spawn and wake admission
+	// are barred on the whole collected subtree from here until the
+	// deferred release, so neither a published child nor a wake of an
+	// already-asleep descendant can slip between the checks below and
+	// the retirement in the loop. Nothing is stopped on a conflict: the
+	// release lifts only this operation's fences, so accepted jobs and
+	// notices survive the 409 intact, and work sealed fresh meanwhile
+	// wakes on the release instead of stranding behind the latch.
+	if _, err := op.settleFenced(id); err != nil {
+		return State{}, StopTreeResult{}, err
+	}
 	conflict := false
-	for _, nid := range ids {
-		if fence.live[nid] > 0 {
-			conflict = true
-			break
+	if op.exec != nil {
+		for _, nid := range op.ids {
+			if op.exec.live[nid] > 0 {
+				conflict = true
+				break
+			}
 		}
 	}
 	if conflict || r.hasLiveTree(id) {
 		return State{}, StopTreeResult{}, errTreeStopConflict()
 	}
+	var procErr error
+	hadProc := false
 	st, err := r.act(id, func(c *conv) error {
 		if r.hasLiveTree(id) {
 			return errTreeStopConflict()
@@ -426,13 +712,27 @@ func (r *Runner) stopTreeSafeOnly(id string) (State, StopTreeResult, error) {
 		if !safe {
 			return errTreeStopConflict()
 		}
-		c.requestStop("")
+		c.latchTreeWake()
+		hadProc = c.proc != nil && !c.closed
+		if hadProc || c.retiredSummaryPending() || c.retiringHolder() {
+			// Honest retirement evidence inside the loop (6172): a
+			// failed Close, holder StopError or retained holder after
+			// the end is a failed node on a 200 tree response, never a
+			// claimed stop and never a bare error.
+			procErr = c.stopProcessEvidence("")
+		}
 		return nil
 	})
 	if err != nil {
 		return State{}, StopTreeResult{}, err
 	}
 	st.HasLiveTree = r.hasLiveTree(id)
+	if procErr != nil {
+		return st, StopTreeResult{Failed: []StopTreeFailure{{ID: id, Stage: "process", Error: procErr.Error()}}}, nil
+	}
+	if !hadProc {
+		return st, StopTreeResult{Skipped: []string{id}}, nil
+	}
 	return st, StopTreeResult{Stopped: []string{id}}, nil
 }
 
@@ -460,62 +760,17 @@ func (r *Runner) stopTreeCascade(id string) (State, StopTreeResult, error) {
 	}
 
 	var res StopTreeResult
-	fenced := map[string]bool{}
-	var fenceIDs []string
-	var fence *treeExecFence
-	released := false
-	releaseAll := func() {
-		if released {
-			return
-		}
-		released = true
-		if fence != nil {
-			fence.release()
-		}
-		if len(fenceIDs) > 0 {
-			r.unfenceTreeSpawn(fenceIDs)
-		}
+	op := r.newTreeStopOp()
+	defer op.release()
+	// Fence, settle, recollect (the shared loop): a spawn admitted
+	// before the fence publishes during settlement and joins the
+	// fences — its own exec admissions included — before retirement.
+	// The wake barrier rides the same holds, so no node can start a
+	// process between its own retirement and the root's.
+	nodes, err := op.settleFenced(id)
+	if err != nil {
+		return State{}, res, err
 	}
-	defer releaseAll()
-
-	// Fence, settle, recollect: a spawn admitted before the fence
-	// publishes during settlement and must join the fence (its own
-	// exec admissions included) before retirement, so repeat until
-	// the collected subtree is exactly the fenced set.
-	for {
-		nodes := r.treeNodes(id)
-		var fresh []string
-		for _, n := range nodes {
-			if !fenced[n.id] {
-				fenced[n.id] = true
-				fresh = append(fresh, n.id)
-			}
-		}
-		if len(fresh) > 0 {
-			r.mu.Lock()
-			r.fenceTreeSpawnLocked(fresh)
-			r.mu.Unlock()
-			if fence == nil {
-				fence = r.fenceTreeExec(fresh)
-			} else {
-				more := r.fenceTreeExec(fresh)
-				for oid, n := range more.live {
-					fence.live[oid] += n
-				}
-				fence.releases = append(fence.releases, more.releases...)
-				if more.unsupported {
-					fence.unsupported = true
-				}
-			}
-			fenceIDs = append(fenceIDs, fresh...)
-		}
-		before := len(r.treeNodes(id))
-		r.settleTreeSpawns(id)
-		if len(r.treeNodes(id)) == before && len(fresh) == 0 {
-			break
-		}
-	}
-	nodes := r.treeNodes(id)
 
 	// Leaf to root: settle each owner's agent jobs (hosted, then web
 	// research) with no runner/conversation lock held, then retire
@@ -524,18 +779,17 @@ func (r *Runner) stopTreeCascade(id string) (State, StopTreeResult, error) {
 	order := slices.Clone(nodes)
 	slices.Reverse(order)
 	for _, n := range order {
-		failed := r.stopTreeNode(n.id, fence, &res)
-		_ = failed
+		r.stopTreeNode(n.id, op.exec, &res)
 	}
 	// Release before the final state so its HasLiveTree projection
 	// reads the resumable tree, not the fenced one.
-	releaseAll()
+	op.release()
 	return r.treeRootState(id), res, nil
 }
 
 // stopTreeNode stops one node's agent jobs and process, recording its
-// outcome in res. It reports whether the node failed anything.
-func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResult) bool {
+// outcome in res.
+func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResult) {
 	hadExec := fence.live[id] > 0 || r.agentExecLiveNow(id) > 0
 	var execErr error
 	if fence.src != nil {
@@ -558,24 +812,35 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 		// Its process, if any ran, ended with the loop.
 		switch {
 		case execErr != nil:
-			return true
 		case hadExec:
 			res.Stopped = append(res.Stopped, id)
 		default:
 			res.Skipped = append(res.Skipped, id)
 		}
-		return execErr != nil
+		return
 	}
-	// Refresh the process mirror from the loop's own fields before
-	// judging presence (c.mu without r.mu).
+	// Snapshot for the loop-ended classification only; the authoritative
+	// hadProc is computed inside the loop below, where the retirement
+	// itself runs. Refresh the process mirror from the loop's own fields
+	// before judging presence (c.mu without r.mu).
 	c.mu.Lock()
-	hadProc := c.proc != nil && !c.closed
-	c.procMirror.Store(hadProc)
+	hadProcSnapshot := c.proc != nil && !c.closed
+	c.procMirror.Store(hadProcSnapshot)
 	c.mu.Unlock()
 	c.latchTreeWake()
+	hadProc := hadProcSnapshot
 	var procErr error
 	ran := c.do(func() {
 		c.latchTreeWake()
+		hadProc = c.proc != nil && !c.closed
+		if !hadProc && !c.retiredSummaryPending() && !c.retiringHolder() {
+			// Truly asleep: no process to retire. Skip the evidence
+			// call entirely so its compaction teardown (cut abandon,
+			// pending-resume clears, watchdog stops) never touches a
+			// sleeping node's held state; the latch above is the only
+			// mark this node needed.
+			return
+		}
 		procErr = c.stopProcessEvidence("")
 	})
 	if !ran {
@@ -584,28 +849,24 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 		// a process we believed live is an honest process failure.
 		switch {
 		case execErr != nil:
-			return true
 		case hadProc:
 			res.Failed = append(res.Failed, StopTreeFailure{ID: id, Stage: "process", Error: "conversation loop ended before its process could be stopped"})
-			return true
 		case hadExec:
 			res.Stopped = append(res.Stopped, id)
 		default:
 			res.Skipped = append(res.Skipped, id)
 		}
-		return false
+		return
 	}
-	procFailed := procErr != nil
-	if procFailed {
+	if procErr != nil {
 		res.Failed = append(res.Failed, StopTreeFailure{ID: id, Stage: "process", Error: procErr.Error()})
 	}
 	switch {
-	case execErr != nil || procFailed:
+	case execErr != nil || procErr != nil:
 		// Failed nodes are reported in failed, never as stopped.
 	case hadProc || hadExec:
 		res.Stopped = append(res.Stopped, id)
 	default:
 		res.Skipped = append(res.Skipped, id)
 	}
-	return execErr != nil || procFailed
 }

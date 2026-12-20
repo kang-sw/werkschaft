@@ -92,6 +92,30 @@ type conv struct {
 	// from residual undrained mail.
 	treeWakeLatched    atomic.Bool
 	treeWakeMailSignal atomic.Uint64
+	// treeBarrier mirrors this conversation's count in Runner.treeBarriers
+	// for lock-free checks on admission and start paths (which may hold
+	// c.mu, never r.mu). While it is positive and no process runs, no
+	// processless start is admitted; genuine input admitted meanwhile is
+	// kept and marked fresh (below) instead of clearing the latch, and
+	// the barrier release that reaches zero wakes it.
+	treeBarrier atomic.Int64
+	// treeFreshSeq counts genuine input admissions (Send, PageInput's
+	// committed write, a scheduled prompt) while the barrier was held;
+	// treeFreshConsumed is the loop's snapshot of it once such input was
+	// actually delivered to a process. The same pair for mailbox mail
+	// claimed while barred (treeMailFreshSeq / treeMailConsumedSeq, the
+	// seal being a mailSignal value). Automatic work (exec completion
+	// notices, system notices, child reports) never advances these.
+	treeFreshSeq        atomic.Uint64
+	treeFreshConsumed   atomic.Uint64
+	treeMailFreshSeq    atomic.Uint64
+	treeMailConsumedSeq atomic.Uint64
+	// Latch-time snapshots: what fresh work was already owed a wake when
+	// this conversation was retired, so the barrier release can tell a
+	// delivery that arrived during the cascade from residual held work.
+	treeFreshAtLatch     atomic.Uint64
+	treeMailFreshAtLatch atomic.Uint64
+	treeWakeFreshPending atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
