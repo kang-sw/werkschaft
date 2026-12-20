@@ -126,6 +126,12 @@ function switchMode(pop, mode) {
   btn.emit('click');
 }
 
+async function refreshUsage(env, payload) {
+  env.set(payload);
+  env.doc.events.visibilitychange();
+  await flush(); await flush(); await flush(); await flush();
+}
+
 test('progress mode plots a single shared weekly key as OR only on the 7D chart', async t => {
   const { env, pop } = await openUsage(t, fx.usagePayload(fx.sharedOnlySlots(fx.NOW), fx.NOW));
   const p7 = panel(pop, 'seven_day');
@@ -276,9 +282,9 @@ test('distinct keys render separate labelled OR curves; selecting a key focuses 
   const pins = orPins(pop);
   assert.equal(pins.length, 2);
   const byId = Object.fromEntries(pins.map(p => [p.attributes['data-chart-id'], p]));
-  assert.equal(pinText(byId['or:' + fx.ID_UNIFIED]), 'OR·' + UNIFIED_LABEL);
+  assert.equal(pinText(byId['or:' + fx.ID_UNIFIED]), 'OR·Werk + Pi · Default');
   assert.equal(byId['or:' + fx.ID_UNIFIED].attributes['aria-label'], 'OpenRouter · ' + UNIFIED_LABEL + ' 77% (−16%)');
-  assert.equal(pinText(byId['or:' + fx.ID_PI]), 'OR·' + PI_LABEL);
+  assert.equal(pinText(byId['or:' + fx.ID_PI]), 'OR·Pi · Work');
   assert.equal(byId['or:' + fx.ID_PI].attributes['aria-label'], 'OpenRouter · ' + PI_LABEL + ' 45% (−48%)');
   for (const pin of pins) {
     assert.equal(pin.children.find(c => c.tagName === 'title').textContent, pin.attributes['aria-label']);
@@ -391,7 +397,7 @@ test('chart hover, focus, keyboard, and lock expose full OR labels and preserve 
   assert.equal(laneUnified.attributes.title, 'OpenRouter · ' + UNIFIED_LABEL);
   assert.equal(lanePi.attributes['aria-label'], 'OpenRouter · ' + PI_LABEL + ' 45%');
   assert.equal(lanePi.attributes.title, 'OpenRouter · ' + PI_LABEL);
-  assert.equal(textChild(lanePi, 'up-gl-tag').textContent, 'OR·' + PI_LABEL);
+  assert.equal(textChild(lanePi, 'up-gl-tag').textContent, 'OR·Pi · Work');
   const laneSeries = Object.fromEntries(orSeries(pop).map(s => [s.attributes['data-chart-id'], s.className]));
   pop.el.emit('focusin', { target: lanePi });
   assert.ok(orSeries(pop).find(s => s.attributes['data-chart-id'] === 'or:' + fx.ID_PI).className.includes('is-focus'));
@@ -515,6 +521,191 @@ test('pacing and tooltip math follow elapsed weekly window and reuse 7D progress
     ['dim', '(0%)'],
     ['dim', RESET_HINT]
   ]);
+});
+
+test('delegated OR key hover coalesces on rAF, survives bubbling, and real focus updates highlight', async t => {
+  const { env, pop, fetches } = await openUsage(t, fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW));
+  const raf = [];
+  env.window.requestAnimationFrame = fn => { raf.push(fn); return raf.length; };
+  env.window.cancelAnimationFrame = () => {};
+  const flushRaf = () => { assert.equal(raf.length, 1, 'one coalesced frame scheduled'); raf.shift()(); };
+  const series = id => orSeries(pop).find(s => s.attributes['data-chart-id'] === 'or:' + id);
+  const callout = id => orCallouts(pop).find(c => c.attributes['data-chart-id'] === 'or:' + id);
+  const keys = () => nodes(pop.el, '.up-w-key');
+  const unified = keys().find(k => k.attributes['data-or-key'] === fx.ID_UNIFIED);
+  const pi = keys().find(k => k.attributes['data-or-key'] === fx.ID_PI);
+  for (const ev of ['mouseenter', 'mouseover', 'mouseleave', 'mouseout', 'focus', 'blur']) {
+    assert.equal((unified.events[ev] || []).length, 0, 'no per-button ' + ev + ' listeners');
+    assert.equal((pi.events[ev] || []).length, 0, 'no per-button ' + ev + ' listeners');
+  }
+  const fetchCount = fetches.length;
+  pop.el.emit('mouseover', { target: pi });
+  assert.equal(raf.length, 1);
+  pop.el.emit('mouseover', { target: unified });
+  assert.equal(raf.length, 1, 'mouseover coalesces to one pending frame');
+  flushRaf();
+  assert.ok(series(fx.ID_UNIFIED).className.includes('is-focus'));
+  assert.ok(series(fx.ID_PI).className.includes('is-dim'));
+  assert.equal(callout(fx.ID_UNIFIED).hidden, false);
+  // Same-target bubbled mouseover cannot undo the hovered focus on the next frame.
+  pop.el.emit('mouseover', { target: unified });
+  assert.equal(raf.length, 0);
+  assert.ok(series(fx.ID_UNIFIED).className.includes('is-focus'));
+  pop.el.emit('mouseover', { target: pi });
+  flushRaf();
+  assert.ok(series(fx.ID_PI).className.includes('is-focus'));
+  assert.ok(series(fx.ID_UNIFIED).className.includes('is-dim'));
+  // Real focusin/focusout delegates the same OR key hover without duplicate listeners.
+  pop.el.emit('focusin', { target: pi });
+  assert.ok(series(fx.ID_PI).className.includes('is-focus'));
+  pop.el.emit('focusout', { target: pi, relatedTarget: null });
+  assert.ok(orSeries(pop).every(s => !s.className.includes('is-focus') && !s.className.includes('is-dim')));
+  // Clicking the already-selected eligible key focuses and locks it.
+  assert.equal(keys().find(k => k.attributes['data-or-key'] === fx.ID_UNIFIED).attributes['aria-pressed'], 'true');
+  keys().find(k => k.attributes['data-or-key'] === fx.ID_UNIFIED).emit('click', { stopPropagation() {} });
+  assert.ok(series(fx.ID_UNIFIED).className.includes('is-focus'));
+  assert.equal(callout(fx.ID_UNIFIED).hidden, false);
+  pop.el.emit('mouseleave', {});
+  assert.equal(callout(fx.ID_UNIFIED).hidden, false, 'click lock survives mouseleave');
+  assert.equal(pop.back(), true);
+  assert.ok(orCallouts(pop).every(c => c.hidden));
+  assert.ok(orSeries(pop).every(s => !s.className.includes('is-focus') && !s.className.includes('is-dim')));
+  assert.deepEqual(fetches.slice(fetchCount), [], 'hover/focus/selection never fetch');
+});
+
+test('selecting an ineligible key while OR is locked clears the previous highlight without account switch', async t => {
+  const { pop, fetches } = await openUsage(t, fx.usagePayload(fx.mixedSlots(fx.NOW), fx.NOW));
+  const keys = () => nodes(pop.el, '.up-w-key');
+  const unified = keys().find(k => k.attributes['data-or-key'] === fx.ID_UNIFIED);
+  const ineligible = keys().find(k => k.attributes['data-or-key'] === fx.ID_NO_CAP);
+  assert.ok(unified && ineligible);
+  const fetchCount = fetches.length;
+  // Already-selected eligible key locks its OR highlight.
+  unified.emit('click', { stopPropagation() {} });
+  assert.ok(orSeries(pop).find(s => s.attributes['data-chart-id'] === 'or:' + fx.ID_UNIFIED).className.includes('is-focus'));
+  assert.equal(orCallouts(pop).find(c => c.attributes['data-chart-id'] === 'or:' + fx.ID_UNIFIED).hidden, false);
+  // Selecting an ineligible key while locked clears the previous OR highlight.
+  ineligible.emit('click', { stopPropagation() {} });
+  assert.ok(orSeries(pop).every(s => !s.className.includes('is-focus') && !s.className.includes('is-dim')), 'no stale OR highlight');
+  assert.ok(orCallouts(pop).every(c => c.hidden), 'no stale OR callout');
+  assert.deepEqual(keys().map(k => [k.attributes['data-or-key'], k.attributes['aria-pressed']]), [
+    [fx.ID_UNIFIED, 'false'], [fx.ID_NO_CAP, 'true']
+  ]);
+  assert.deepEqual(fetches.slice(fetchCount), [], 'selection performs no fetch');
+  assert.equal(fetches.filter(f => f.url.startsWith('/api/account/') && f.method !== 'GET').length, 0, 'never switches accounts');
+});
+
+test('open legend updates on redraw when keys rotate or expire', async t => {
+  const { env, pop } = await openUsage(t, fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW));
+  const btn = pop.el.querySelector('.up-legend-btn');
+  const box = pop.el.querySelector('.up-legend');
+  btn.emit('click', { stopPropagation() {} });
+  assert.equal(box.hidden, false);
+  assert.equal(btn.attributes['aria-expanded'], 'true');
+  let orLegend = legendItems(pop).filter(i => i.text.startsWith('OR'));
+  assert.deepEqual(orLegend.map(i => i.text), ['OR · ' + UNIFIED_LABEL, 'OR · ' + PI_LABEL]);
+  await refreshUsage(env, fx.usagePayload(fx.piOnlySlots(fx.NOW), fx.NOW));
+  assert.equal(box.hidden, false, 'legend stays open across redraw');
+  assert.equal(btn.attributes['aria-expanded'], 'true');
+  orLegend = legendItems(pop).filter(i => i.text.startsWith('OR'));
+  assert.deepEqual(orLegend.map(i => i.text), ['OR OpenRouter']);
+  await refreshUsage(env, fx.usagePayload(fx.ineligibleSlots(fx.NOW), fx.NOW));
+  assert.equal(box.hidden, false);
+  assert.deepEqual(legendItems(pop).filter(i => i.text.startsWith('OR')), []);
+  assert.ok(legendItems(pop).length >= 5, 'baseline legend entries remain');
+});
+
+test('collapsing into werk-only or no eligible quota refs clears stale OR focus lock', async t => {
+  const { env, pop } = await openUsage(t, fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW), { noSwitcher: true });
+  const keys = () => nodes(pop.el, '.up-w-key');
+  const lockUnified = () => {
+    keys().find(k => k.attributes['data-or-key'] === fx.ID_UNIFIED).emit('click', { stopPropagation() {} });
+    assert.ok(orSeries(pop).find(s => s.attributes['data-chart-id'] === 'or:' + fx.ID_UNIFIED).className.includes('is-focus'));
+  };
+  lockUnified();
+  await refreshUsage(env, {
+    entries: [{ harness: 'werk_openai', label: 'Werk (OpenAI)', werk: { totalInputTokens: 10, totalOutputTokens: 5 } }],
+    werkHistory: fx.werkHistory(fx.NOW),
+    history: { schema_version: 1, status: 'empty', samples: [] }
+  });
+  assert.equal(pop.el.attributes['data-layout'], 'werk-only');
+  assert.equal(pop.el.querySelector('.up-charts').hidden, true);
+  await refreshUsage(env, fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW));
+  assert.ok(orSeries(pop).every(s => !s.className.includes('is-focus') && !s.className.includes('is-dim')));
+  assert.ok(orCallouts(pop).every(c => c.hidden));
+  lockUnified();
+  await refreshUsage(env, {
+    entries: [{ harness: 'agy', label: 'Antigravity', status: 'sign-in required', windows: [] }],
+    openRouterSlots: fx.ineligibleSlots(fx.NOW),
+    werkHistory: fx.werkHistory(fx.NOW),
+    history: { schema_version: 1, status: 'empty', samples: [] }
+  });
+  assert.equal(orSeries(pop).length, 0);
+  await refreshUsage(env, fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW));
+  assert.ok(orSeries(pop).every(s => !s.className.includes('is-focus') && !s.className.includes('is-dim')));
+  assert.ok(orCallouts(pop).every(c => c.hidden));
+});
+
+test('pending summary with a fresh persisted weekly window still renders the OR series and legend', async t => {
+  const { pop } = await openUsage(t, fx.usagePayload(fx.pendingRecoverySlots(fx.NOW), fx.NOW));
+  const pins = orPins(pop);
+  assert.equal(pins.length, 1);
+  assert.equal(pins[0].attributes['data-chart-id'], 'or:' + fx.ID_PENDING);
+  assert.equal(pins[0].attributes['aria-label'], 'OpenRouter 55% (−38%)');
+  assert.equal(pinText(pins[0]), 'OR');
+  assertContinuousOrCurve(orSeries(pop)[0]);
+  assert.equal(orFocus(pop).length, 1);
+  assert.equal(orCallouts(pop).length, 1);
+  const legend = legendItems(pop).filter(i => i.text.startsWith('OR'));
+  assert.equal(legend.length, 1);
+  assertNoOpaqueIds(pop);
+  switchMode(pop, 'timeline');
+  assert.equal(orLanes(pop).length, 1);
+  assert.equal(orLanes(pop)[0].attributes['aria-label'], 'OpenRouter 55%');
+  assert.equal(nodes(panel(pop, 'five_hour'), '.up-clayer-ser').filter(n => hasK(n, 'or')).length, 0);
+});
+
+test('long multi-holder labels truncate with bounded distinguishing text while keeping full accessible labels', async t => {
+  const { pop } = await openUsage(t, fx.usagePayload(fx.longLabelSlots(fx.NOW), fx.NOW));
+  const pins = orPins(pop);
+  assert.equal(pins.length, 2);
+  const texts = pins.map(pinText);
+  assert.notEqual(texts[0], texts[1], 'long pin labels remain visually distinguishable');
+  for (const text of texts) {
+    assert.ok(text.startsWith('OR·Werk + Pi · Default'), text);
+    assert.ok(text.includes('…'), 'long label is truncated with ellipsis: ' + text);
+    assert.ok(text.endsWith('n-east') || text.endsWith('n-west'), 'tail keeps key suffix: ' + text);
+    assert.ok(Array.from(text).length <= 40, 'pin text is bounded: ' + text);
+  }
+  const arias = pins.map(p => p.attributes['aria-label']);
+  for (const [i, aria] of arias.entries()) {
+    assert.ok(aria.includes('OpenRouter · ' + 'Shared · Werk + Pi · Default'), aria);
+    assert.ok(aria.includes('alpha-release-channel') && aria.includes('gamma-release-channel'), aria);
+    assert.ok(aria.includes(i === 0 ? 'epsilon-east' : 'epsilon-west'), aria);
+    assert.equal(pins[i].children.find(c => c.tagName === 'title').textContent, aria);
+  }
+  const legend = legendItems(pop).filter(i => i.text.startsWith('OR'));
+  assert.equal(legend.length, 2);
+  assert.notEqual(legend[0].text, legend[1].text);
+  for (const item of legend) {
+    assert.ok(item.text.includes('alpha-release-channel'));
+    assert.ok(item.text.includes('epsilon-east') || item.text.includes('epsilon-west'));
+    assert.equal(item.fill, 'var(--k-or)');
+  }
+  const callouts = orCallouts(pop);
+  assert.equal(callouts.length, 2);
+  assert.notEqual(calloutTitle(callouts[0]), calloutTitle(callouts[1]));
+  assert.deepEqual(callouts.map(c => nodes(c, '.up-c-label')[0].textContent).sort(), [
+    'Shared · Werk + Pi · Default + Pi · alpha-release-channel + Pi · beta-release-channel + Pi · gamma-release-channel + Pi · epsilon-east',
+    'Shared · Werk + Pi · Default + Pi · alpha-release-channel + Pi · beta-release-channel + Pi · gamma-release-channel + Pi · epsilon-west'
+  ]);
+  switchMode(pop, 'timeline');
+  const lanes = orLanes(pop);
+  assert.equal(lanes.length, 2);
+  const tags = lanes.map(l => textChild(l, 'up-gl-tag').textContent);
+  assert.notEqual(tags[0], tags[1]);
+  assert.ok(lanes.every(l => l.attributes['aria-label'].includes('epsilon-east') || l.attributes['aria-label'].includes('epsilon-west')));
+  assertNoOpaqueIds(pop);
 });
 
 test('Pi-only fixture with no Group 1 entries keeps the OR chart, Group 2 key, and 5H empty state', async t => {

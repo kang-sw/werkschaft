@@ -212,10 +212,10 @@
 .up-clayer-preview .up-pin { pointer-events: none; cursor: default; }
 
 /* Floating callout (positioned via % inside .up-cp-body — zero layout read on hover) */
-.up-callout { position: absolute; z-index: 4; pointer-events: none; display: inline-flex; align-items: center; gap: 5px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; padding: 4px 8px; border-radius: 8px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; will-change: transform; transform: translate3d(-50%, calc(-100% - 8px), 0); }
-.up-callout.flip-x { transform: translate3d(-88%, calc(-100% - 8px), 0); }
+.up-callout { position: absolute; z-index: 4; pointer-events: none; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; padding: 4px 8px; border-radius: 8px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; will-change: transform; transform: translate3d(-50%, calc(-100% - 8px), 0); }
+.up-callout.flip-x { transform: translate3d(-100%, calc(-100% - 8px), 0); }
 .up-callout.flip-y { transform: translate3d(-50%, 10px, 0); }
-.up-callout.flip-x.flip-y { transform: translate3d(-88%, 10px, 0); }
+.up-callout.flip-x.flip-y { transform: translate3d(-100%, 10px, 0); }
 .up-callout.up-nocache-callout { transform: translate3d(-50%, 0, 0); }
 .up-callout b { font: 800 12px var(--wb-mono, monospace); letter-spacing: -.03em; color: var(--wb-fg); flex: none; }
 .up-callout .up-c-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

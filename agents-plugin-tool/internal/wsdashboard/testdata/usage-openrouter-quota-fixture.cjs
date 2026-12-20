@@ -214,10 +214,29 @@ function ineligibleSlots(now = NOW) {
     weeklySlot(ID_NON_WEEKLY, { shared: false, piSlots: ['work'], windows: [], view: openRouterView({ percent: 40, limitReset: 'daily' }) }),
     weeklySlot(ID_ELIGIBLE_2, { shared: false, piSlots: ['default'], windows: [fiveOnly] }),
     expired,
-    weeklySlot(ID_PENDING, { shared: false, piSlots: ['work'], pending: true, percent: 30 }),
+    weeklySlot(ID_PENDING, { shared: false, piSlots: ['work'], pending: true, windows: [] }),
     weeklySlot(ID_ELIGIBLE_2 + 'x', { shared: false, piSlots: ['work'], percent: 30, group: ID_MISMATCH }),
     weeklySlot(ID_MISMATCH, { shared: false, piSlots: ['work'], harness: 'claude', percent: 30 }),
     invalidHigh
+  ];
+}
+
+function pendingRecoverySlots(now = NOW) {
+  return [weeklySlot(ID_PENDING, { shared: false, piSlots: ['work'], pending: true, percent: 55, asOf: now, resetsAt: RESET })];
+}
+
+function mixedSlots(now = NOW) {
+  return [
+    weeklySlot(ID_UNIFIED, { shared: true, piSlots: ['default'], activePiSlot: 'default', percent: 77.331, usageWeekly: 38.6655, asOf: now, resetsAt: RESET }),
+    weeklySlot(ID_NO_CAP, { shared: false, piSlots: ['work'], windows: [], view: openRouterView({ limit: null, limitReset: 'weekly', percent: 0 }) })
+  ];
+}
+
+function longLabelSlots(now = NOW) {
+  const prefix = ['default', 'alpha-release-channel', 'beta-release-channel', 'gamma-release-channel'];
+  return [
+    weeklySlot(ID_ELIGIBLE_2, { shared: true, piSlots: prefix.concat('epsilon-east'), activePiSlot: 'default', percent: 52, asOf: now, resetsAt: RESET }),
+    weeklySlot(ID_INVALID, { shared: true, piSlots: prefix.concat('epsilon-west'), activePiSlot: 'default', percent: 68, asOf: now, resetsAt: RESET })
   ];
 }
 
@@ -257,5 +276,6 @@ module.exports = {
   iso, weeklyWindow, quotaSample, quotaHistory, openRouterView, werkHistory, weeklySlot,
   accountStatus, baselineEntries, usagePayload, multiSlots, multiHolderSlots,
   sharedOnlySlots, piOnlySlots, unifiedSlots, pacingSlots, ineligibleSlots,
+  pendingRecoverySlots, mixedSlots, longLabelSlots,
   expiredSlots, fiveHourExclusionSlots, zeroDeltaSlots
 };

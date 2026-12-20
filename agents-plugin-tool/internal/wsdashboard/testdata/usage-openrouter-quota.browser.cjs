@@ -13,7 +13,8 @@ const fx = require('./usage-openrouter-quota-fixture.cjs');
 
 const [base, outArg] = process.argv.slice(2);
 assert.ok(base, 'pass the fixture base URL');
-const OUT = outArg || process.env.WS_OPENROUTER_CAPTURE_DIR || '/private/tmp/ws-openrouter-7d-gents';
+assert.ok(outArg, 'pass the capture output directory');
+const OUT = outArg;
 mkdirSync(OUT, { recursive: true });
 
 const UNIFIED_LABEL = 'Shared · Werk + Pi · Default';
@@ -69,7 +70,7 @@ async function openPage(payload, { now = fx.NOW, width = 1440, height = 1200, ch
   });
   await page.route('**/rail/usage*', route => {
     record.api.push(route.request().method() + ' ' + route.request().url());
-    return route.fulfill({ json: payload });
+    return route.fulfill({ json: typeof payload === 'function' ? payload() : payload });
   });
   await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
 
@@ -327,8 +328,8 @@ async function capturePairedViews(width) {
     const orEntry = await openPage(fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW), { width: viewportW });
     if (mode === 'timeline') await setMode(orEntry.pop, 'timeline');
     await assertFiveHourExcluded(orEntry.pop, 'openrouter-' + size + '-' + mode);
-    await assertPin(orEntry.pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77% (−16%)', multi: true });
-    await assertPin(orEntry.pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45% (−48%)', multi: true });
+    await assertPin(orEntry.pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77% (−16%)', text: 'OR·Werk + Pi · Default', multi: true });
+    await assertPin(orEntry.pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45% (−48%)', text: 'OR·Pi · Work', multi: true });
     assert.equal(await orPins(orEntry.pop).count(), 2);
     if (mode === 'timeline') {
       await assertLane(orEntry.pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77%', title: 'OpenRouter · ' + UNIFIED_LABEL });
@@ -447,8 +448,8 @@ async function capturePairedViews(width) {
   {
     const entry = await openPage(fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW));
     const { page, pop, record } = entry;
-    await assertPin(pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77% (−16%)', text: 'OR·' + UNIFIED_LABEL, multi: true });
-    await assertPin(pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45% (−48%)', text: 'OR·' + PI_LABEL, multi: true });
+    await assertPin(pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77% (−16%)', text: 'OR·Werk + Pi · Default', multi: true });
+    await assertPin(pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45% (−48%)', text: 'OR·Pi · Work', multi: true });
     assert.equal(await orPins(pop).count(), 2);
     assert.equal(await panel(pop, 'seven_day').locator('.up-clayer-ser[data-chart-id^="or:"]').count(), 2);
     const legend = await legendOrItems(pop);
@@ -516,12 +517,13 @@ async function capturePairedViews(width) {
 
     // Timeline lane keyboard focus/aria uses the same full accessible identity.
     await setMode(pop, 'timeline');
-    await assertLane(pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77%', title: 'OpenRouter · ' + UNIFIED_LABEL, tag: 'OR·' + UNIFIED_LABEL });
-    await assertLane(pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45%', title: 'OpenRouter · ' + PI_LABEL, tag: 'OR·' + PI_LABEL });
+    await assertLane(pop, fx.ID_UNIFIED, { aria: 'OpenRouter · ' + UNIFIED_LABEL + ' 77%', title: 'OpenRouter · ' + UNIFIED_LABEL, tag: 'OR·Werk + Pi · Default' });
+    await assertLane(pop, fx.ID_PI, { aria: 'OpenRouter · ' + PI_LABEL + ' 45%', title: 'OpenRouter · ' + PI_LABEL, tag: 'OR·Pi · Work' });
     const lanePi = panel(pop, 'seven_day').locator('.up-gl[data-chart-id="or:' + fx.ID_PI + '"]');
     await lanePi.focus();
     await twoRafs(page);
-    assert.ok((await orSeries(pop, fx.ID_PI).getAttribute('class')).includes('is-focus'));
+    const laneFocusClass = await orSeries(pop, fx.ID_PI).getAttribute('class');
+    assert.ok(laneFocusClass.includes('is-focus'), 'lane focus reflects keyboard focus: ' + laneFocusClass);
     await page.keyboard.press('Enter');
     await page.mouse.move(5, 5);
     await twoRafs(page);
@@ -633,6 +635,146 @@ async function capturePairedViews(width) {
     assert.deepEqual(await c.locator('span').evaluateAll(els => els.map(e => [e.className, e.textContent])), [
       ['up-hb sm', 'OR'], ['dim', '(0%)'], ['dim', RESET_HINT]
     ]);
+    await assertNoOpaqueIds(pop);
+    await closePage(entry);
+  }
+
+  // 9. OR key button hover/focus, already-selected click lock, ineligible selection, open legend live refresh.
+  {
+    let current = fx.usagePayload(fx.multiSlots(fx.NOW), fx.NOW);
+    const entry = await openPage(() => current);
+    const { page, pop, record } = entry;
+    const keyUnified = pop.locator('.up-w-key[data-or-key="' + fx.ID_UNIFIED + '"]');
+    const keyPi = pop.locator('.up-w-key[data-or-key="' + fx.ID_PI + '"]');
+    const apiBefore = record.api.length;
+    await keyPi.hover();
+    await twoRafs(page);
+    assert.ok((await orSeries(pop, fx.ID_PI).getAttribute('class')).includes('is-focus'), 'hovered OR key button focuses its curve after rAF');
+    assert.ok((await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-dim'));
+    assert.equal(await orCallout(pop, fx.ID_PI).isVisible(), true);
+    await keyUnified.focus();
+    await twoRafs(page);
+    assert.ok((await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-focus'), 'real focus on OR key button focuses its curve');
+    await keyUnified.click();
+    await page.mouse.move(5, 5);
+    await twoRafs(page);
+    assert.ok((await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-focus'), 'clicking selected key locks focus');
+    assert.equal(await orCallout(pop, fx.ID_UNIFIED).isVisible(), true);
+    await page.keyboard.press('Escape');
+    assert.ok(!(await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-focus'));
+    assert.equal(record.api.length, apiBefore, 'OR key hover/focus/selection makes no requests');
+    assert.equal(record.blocked.length, 0);
+
+    await pop.locator('.up-legend-btn').click();
+    assert.equal(await pop.locator('.up-legend-btn').getAttribute('aria-expanded'), 'true');
+    assert.deepEqual((await legendOrItems(pop)).map(i => i.text), ['OR · ' + UNIFIED_LABEL, 'OR · ' + PI_LABEL]);
+    current = fx.usagePayload(fx.piOnlySlots(fx.NOW), fx.NOW);
+    await pop.locator('.up-refresh-btn').click();
+    await page.waitForFunction(id => {
+      const pins = document.querySelectorAll('.up-pin[data-k="or"]');
+      return document.querySelectorAll('.up-w-key').length === 1 && pins.length === 1 && pins[0].getAttribute('data-chart-id') === 'or:' + id;
+    }, fx.ID_PI);
+    assert.equal(await pop.locator('.up-legend').isVisible(), true, 'legend stays open across refresh');
+    assert.equal(await pop.locator('.up-legend-btn').getAttribute('aria-expanded'), 'true');
+    assert.deepEqual((await legendOrItems(pop)).map(i => i.text), ['OR OpenRouter']);
+    current = fx.usagePayload(fx.ineligibleSlots(fx.NOW), fx.NOW);
+    await pop.locator('.up-refresh-btn').click();
+    await page.waitForFunction(() => document.querySelectorAll('.up-pin[data-k="or"]').length === 0);
+    assert.equal(await pop.locator('.up-legend').isVisible(), true);
+    assert.deepEqual(await legendOrItems(pop), []);
+    assert.ok(await pop.locator('.up-legend > span').count() >= 5);
+    await closePage(entry);
+  }
+
+  // 10. Selecting an ineligible key while OR is locked clears the previous highlight; no account switch.
+  {
+    const entry = await openPage(fx.usagePayload(fx.mixedSlots(fx.NOW), fx.NOW));
+    const { pop, record } = entry;
+    const apiBefore = record.api.length;
+    await pop.locator('.up-w-key[data-or-key="' + fx.ID_UNIFIED + '"]').click();
+    assert.ok((await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-focus'));
+    assert.equal(await orCallout(pop, fx.ID_UNIFIED).isVisible(), true);
+    await pop.locator('.up-w-key[data-or-key="' + fx.ID_NO_CAP + '"]').click();
+    await twoRafs(entry.page);
+    assert.ok(!(await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-focus'), 'stale OR highlight cleared');
+    assert.ok(!(await orSeries(pop, fx.ID_UNIFIED).getAttribute('class')).includes('is-dim'));
+    assert.equal(await orCallout(pop, fx.ID_UNIFIED).isVisible(), false);
+    assert.deepEqual(await pop.locator('.up-w-key').evaluateAll(els => els.map(e => [e.getAttribute('data-or-key'), e.getAttribute('aria-pressed')])),
+      [[fx.ID_UNIFIED, 'false'], [fx.ID_NO_CAP, 'true']]);
+    assert.equal(record.api.length, apiBefore, 'ineligible selection makes no requests');
+    assert.equal(record.blocked.length, 0, 'never switches accounts');
+    await closePage(entry);
+  }
+
+  // 11. Pending summary with fresh persisted weekly quota still renders the OR series and callout.
+  {
+    const entry = await openPage(fx.usagePayload(fx.pendingRecoverySlots(fx.NOW), fx.NOW));
+    const { pop } = entry;
+    await assertPin(pop, fx.ID_PENDING, { aria: 'OpenRouter 55% (−38%)', text: 'OR', multi: false });
+    assert.equal(await panel(pop, 'seven_day').locator('.up-clayer-ser[data-chart-id="or:' + fx.ID_PENDING + '"] .usage-actual').count() >= 1, true);
+    assert.equal((await legendOrItems(pop)).length, 1);
+    await closeLegend(pop);
+    await setMode(pop, 'timeline');
+    await assertLane(pop, fx.ID_PENDING, { aria: 'OpenRouter 55%', title: 'OpenRouter', tag: 'OR' });
+    await assertChartLayout(pop, 'timeline', 'pending-recovery');
+    await assertNoOpaqueIds(pop);
+    await closePage(entry);
+  }
+
+  // 12. Long multi-holder labels: bounded distinguishable pins, unclipped callouts, full accessible text.
+  {
+    const entry = await openPage(fx.usagePayload(fx.longLabelSlots(fx.NOW), fx.NOW));
+    const { pop, page } = entry;
+    const pins = orPins(pop);
+    assert.equal(await pins.count(), 2);
+    const pinInfo = await pins.evaluateAll(els => els.map(el => {
+      const rect = el.querySelector('rect.up-pb').getBoundingClientRect();
+      const text = el.querySelector('text');
+      const tr = text.getBoundingClientRect();
+      return {
+        chartId: el.getAttribute('data-chart-id'), text: text.textContent, aria: el.getAttribute('aria-label'),
+        titleChild: el.querySelector('title') ? el.querySelector('title').textContent : '',
+        inside: tr.left >= rect.left - 1 && tr.right <= rect.right + 1 && tr.top >= rect.top - 1 && tr.bottom <= rect.bottom + 1,
+        fill: getComputedStyle(el.querySelector('rect.up-pb')).fill
+      };
+    }));
+    assert.notEqual(pinInfo[0].text, pinInfo[1].text, 'long pin labels visually distinguishable');
+    for (const info of pinInfo) {
+      assert.ok(info.text.includes('…'), 'long pin label truncates: ' + info.text);
+      assert.ok(info.text.endsWith('n-east') || info.text.endsWith('n-west'), 'tail distinguishes long labels: ' + info.text);
+      assert.equal(info.inside, true, 'pin text stays inside its chip: ' + info.text);
+      assert.equal(info.fill, OR_RGB, 'OR palette preserved');
+      assert.ok(info.aria.includes('alpha-release-channel') && (info.aria.includes('epsilon-east') || info.aria.includes('epsilon-west')));
+      assert.equal(info.titleChild, info.aria);
+    }
+    await assertChartLayout(pop, 'progress', 'long-labels');
+    captured.push(await screenshot(pop, 'or7d-long-labels-progress-wide.png'));
+    await pop.locator('.up-w-key[data-or-key="' + fx.ID_ELIGIBLE_2 + '"]').click();
+    const callout = orCallout(pop, fx.ID_ELIGIBLE_2);
+    assert.equal(await callout.isVisible(), true);
+    const calloutInfo = await callout.evaluate(el => {
+      const panel = el.closest('.up-cpanel').getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const label = el.querySelector('.up-c-label');
+      return {
+        inside: r.left >= panel.left - 1 && r.right <= panel.right + 1 && r.top >= panel.top - 1 && r.bottom <= panel.bottom + 1,
+        title: el.getAttribute('title'), labelText: label.textContent,
+        labelClipped: label.scrollWidth > label.clientWidth + 1 && !getComputedStyle(label).textOverflow.includes('ellipsis')
+      };
+    });
+    assert.equal(calloutInfo.inside, true, 'callout stays inside chart panel');
+    assert.equal(calloutInfo.labelClipped, false, 'callout label ellipsizes rather than hard-clipping');
+    assert.ok(calloutInfo.title.includes('alpha-release-channel') && calloutInfo.title.includes('epsilon-east'));
+    assert.ok(calloutInfo.labelText.includes('alpha-release-channel') && calloutInfo.labelText.includes('epsilon-east'));
+    await assertChartLayout(pop, 'progress', 'long-labels-focus');
+    captured.push(await screenshot(pop, 'or7d-long-labels-focus-wide.png'));
+    await setMode(pop, 'timeline');
+    assert.equal(await orLanes(pop).count(), 2);
+    const tags = await orLanes(pop).locator('.up-gl-tag').allTextContents();
+    assert.notEqual(tags[0], tags[1], 'long lane tags remain distinguishable');
+    assert.ok(tags.every(t => t.includes('…') || t.length < 40));
+    await assertChartLayout(pop, 'timeline', 'long-labels');
+    captured.push(await screenshot(pop, 'or7d-long-labels-timeline-wide.png'));
     await assertNoOpaqueIds(pop);
     await closePage(entry);
   }

@@ -14,13 +14,40 @@
     function seriesIdentity(s) { return (s && (s.chartId || chartIdentity(s.def))) || ""; }
     function itemIdentity(item) { return (item && (item.id || item.k)) || ""; }
     function chartNodeId(node) { return getAttr(node, "data-chart-id") || getAttr(node, "data-k"); }
+    function closestEl(target, matcher) {
+      var cur = target;
+      while (cur && cur !== popover) {
+        if (matcher(cur)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    function hasAnyClass(node, list) {
+      var cls = (node && node.className && typeof node.className === "string") ? node.className.split(/\s+/) :
+        (node && typeof node.getAttribute === "function" ? (node.getAttribute("class") || "").split(/\s+/) : []);
+      for (var i = 0; i < list.length; i++) {
+        if (cls.indexOf(list[i]) >= 0) return true;
+      }
+      return false;
+    }
+    function orKeyBtn(target) {
+      return closestEl(target, function (x) {
+        return x && x.tagName && String(x.tagName).toLowerCase() === "button" && !!getAttr(x, "data-or-key");
+      });
+    }
     function openRouterChartId(id) { return "or:" + id; }
+    function openRouterCompactLabel(slot) {
+      var parts = [], ids = slot.piSlots && slot.piSlots.length ? slot.piSlots : (slot.activePiSlot ? [slot.activePiSlot] : []);
+      if (slot.shared) parts.push("Werk");
+      ids.forEach(function (id) { parts.push(t("orPi", slotDisplayLabel("pi-rpc", id))); });
+      return parts.join(" + ");
+    }
     function openRouterSlotDef(slot, multi) {
       var label = openRouterLabel(slot, false) || t("openrouter");
       return {
         k: "or", short: "OR", name: "OpenRouter", harness: "openrouter", group: slot.entry.group || "",
         openRouter: true, chartId: openRouterChartId(slot.id), slot: slot, slotId: slot.id,
-        slotLabel: multi ? label : "", label: label, compactLabel: multi ? openRouterLabel(slot, true) : "", multi: !!multi
+        slotLabel: multi ? label : "", label: label, compactLabel: multi ? (openRouterCompactLabel(slot) || label) : "", multi: !!multi
       };
     }
     function openRouterWeeklyWindow(entry, now) {
@@ -36,7 +63,7 @@
       slots.forEach(function (slot) {
         if (!slot || typeof slot.id !== "string" || !slot.id || seenId[slot.id]) return;
         var e = slot.entry;
-        if (!e || e.pending || e.harness !== "openrouter" || !e.group || e.group !== slot.id || seenGroup[e.group]) return;
+        if (!e || e.harness !== "openrouter" || !e.group || e.group !== slot.id || seenGroup[e.group]) return;
         if (!openRouterWeeklyWindow(e, at)) return;
         seenId[slot.id] = true; seenGroup[e.group] = true;
         picked.push(slot);
@@ -80,7 +107,7 @@
       if (def.openRouter) {
         if (kind !== "seven_day") return null;
         var slot = def.slot, oe = slot && slot.entry;
-        if (!oe || oe.pending || oe.harness !== "openrouter" || oe.group !== slot.id) return null;
+        if (!oe || oe.harness !== "openrouter" || oe.group !== slot.id) return null;
         var orw = openRouterWeeklyWindow(oe, now);
         if (!orw) return null;
         return buildSeriesFromWindow(def, oe, orw, slot.quotaHistory, now, {
@@ -106,7 +133,7 @@
     }
     function chartPinRaw(def) {
       if (!def.openRouter) return def.short;
-      return def.multi ? def.short + "\u00b7" + (def.slotLabel || def.label || def.name) : def.short;
+      return def.multi ? def.short + "\u00b7" + (def.compactLabel || def.slotLabel || def.label || def.name) : def.short;
     }
     function previewRecord(harness, slotId, group) {
       var map = data.slotPreviews && data.slotPreviews[harness];
@@ -136,14 +163,24 @@
       });
       return out;
     }
-    function pinWidth(text) { return Math.ceil(measureText(text, "800 9px ui-rounded, system-ui")) + 10; }
+    var PIN_FONT = "800 9px ui-rounded, system-ui", PIN_PREFIX_MAX = 64, PIN_TAIL_MAX = 6;
+    function pinWidth(text) { return Math.ceil(measureText(text, PIN_FONT)) + 10; }
     function fitPinText(text, maxW) {
-      var font = "800 9px ui-rounded, system-ui";
+      var raw = String(text == null ? "" : text);
       var limit = Math.max(12, maxW - 10);
-      if (measureText(text, font) <= limit) return text;
-      var chars = Array.from(String(text));
-      while (chars.length > 1 && measureText(chars.join("") + "\u2026", font) > limit) chars.pop();
-      return chars.join("") + "\u2026";
+      if (measureText(raw, PIN_FONT) <= limit) return raw;
+      var chars = Array.from(raw);
+      var tailLen = chars.length > 2 ? Math.min(PIN_TAIL_MAX, chars.length - 1) : 0;
+      var tail = tailLen ? chars.slice(chars.length - tailLen).join("") : "";
+      var hi = Math.min(PIN_PREFIX_MAX, chars.length - tailLen), lo = 0, best = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (measureText(chars.slice(0, mid).join("") + "\u2026" + tail, PIN_FONT) <= limit) { best = mid; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      if (best >= 0) return chars.slice(0, best).join("") + "\u2026" + tail;
+      var fallback = "\u2026" + tail;
+      return measureText(fallback, PIN_FONT) <= limit ? fallback : "\u2026";
     }
     function pinGeometry(s, geom, W, x0) {
       var right = geom.dot.x + 8, left = geom.dot.x - 8;
@@ -355,8 +392,13 @@
       var c = el("div", cls);
       c.hidden = true;
       Object.keys(extraAttrs || {}).forEach(function (k) { c.setAttribute(k, extraAttrs[k]); });
-      c.style.left = s.isPreview ? "50%" : (Math.max(4, Math.min(96, xPct)).toFixed(1) + "%");
+      var leftPct = Math.max(4, Math.min(96, xPct));
+      c.style.left = s.isPreview ? "50%" : (leftPct.toFixed(1) + "%");
       c.style.top = Math.max(4, Math.min(92, yPct)).toFixed(1) + "%";
+      if (!s.isPreview) {
+        var maxPct = xPct > 62 ? leftPct : 2 * Math.min(leftPct, 100 - leftPct);
+        c.style.maxWidth = "calc(" + Math.max(20, maxPct * 0.96).toFixed(1) + "% - 4px)";
+      }
       if (s.def.openRouter) c.setAttribute("data-k", s.def.k);
       c.appendChild(hbadge(s.def, true, s.isPreview ? (s.def.short + "·" + s.slotLabel) : s.def.short));
       if (s.def.openRouter && s.def.multi) c.appendChild(el("span", "up-c-label", s.def.slotLabel || s.def.label));
@@ -667,10 +709,11 @@
       var box = popover.querySelector(".up-charts");
       if (!box) return;
       box.textContent = "";
-      chartCache = { focusLayers: [], seriesLayers: [], pinLayers: [], previewLayers: [], callouts: [] };
+      chartCache = { focusLayers: [], seriesLayers: [], pinLayers: [], previewLayers: [], callouts: [], openRouterReady: Object.create(null) };
       lastAppliedVisSig = null;
       var allDefs = activeGroupDefs(now);
-      if (!allDefs.length) { pruneFocus(); return; }
+      if (!allDefs.length) { pruneFocus(); if (legendOpen) renderLegend(); return; }
+      allDefs.forEach(function (d) { if (d.openRouter) chartCache.openRouterReady[chartIdentity(d)] = true; });
       var grid = el("div", "up-cgrid");
       box.appendChild(grid);
       var inactiveSlots = inactiveSlotsList();
@@ -713,6 +756,7 @@
         }
       });
       pruneFocus();
+      if (legendOpen) renderLegend();
     }
     // Zero-re-render, zero-querySelectorAll visual state: toggles ONLY compositor-only layer classes and hidden flags.
     function applyVisualState() {
@@ -801,13 +845,13 @@
     }
     function openRouterChartReady(id) {
       var cid = openRouterChartId(id);
-      return openRouterChartDefs(Date.now()).some(function (d) { return chartIdentity(d) === cid; });
+      return !!(chartCache && chartCache.openRouterReady && chartCache.openRouterReady[cid]);
     }
     function focusOpenRouterKey(id) {
       if (!id) return;
       var cid = openRouterChartId(id);
       if (!openRouterChartReady(id)) {
-        if (focusKey === cid) { clearFocusState(); applyVisualState(); }
+        if (focusKey && focusKey.indexOf("or:") === 0) { clearFocusState(); applyVisualState(); }
         return;
       }
       setFocus(cid, true);
@@ -816,7 +860,9 @@
       if (!id) return;
       var cid = openRouterChartId(id);
       if (on) {
-        if (!focusLocked && openRouterChartReady(id)) setFocus(cid);
+        if (focusLocked) return;
+        if (openRouterChartReady(id)) setFocus(cid);
+        else if (focusKey && focusKey.indexOf("or:") === 0) setFocus(null);
       } else if (!focusLocked && focusKey === cid) {
         setFocus(null);
       }

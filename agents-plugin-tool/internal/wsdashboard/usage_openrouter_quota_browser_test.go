@@ -14,8 +14,8 @@ import (
 
 // Requires Playwright.
 // Captures paired baseline/+OpenRouter 7D progress and timeline views (wide and
-// narrow) into /private/tmp/ws-openrouter-7d-gents (override with
-// WS_OPENROUTER_CAPTURE_DIR) and exercises synthetic OpenRouter quota scenarios.
+// narrow) into a temporary directory (or WS_OPENROUTER_CAPTURE_DIR when set)
+// and exercises synthetic OpenRouter quota scenarios.
 func TestUsageOpenRouterQuotaBrowser(t *testing.T) {
 	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
@@ -34,7 +34,7 @@ func TestUsageOpenRouterQuotaBrowser(t *testing.T) {
 
 	captureDir := os.Getenv("WS_OPENROUTER_CAPTURE_DIR")
 	if captureDir == "" {
-		captureDir = "/private/tmp/ws-openrouter-7d-gents"
+		captureDir = t.TempDir()
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()

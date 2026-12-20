@@ -103,22 +103,18 @@
     function openRouterButton(cls, id) {
       var button = tmButton(cls, "", function () {
         var slot = orSlots?.find(function (item) { return item.id === id; });
-        if (!slot || slot === orSelected) return;
-        setOpenRouterKey(slot);
-        queryAll(popover, "up-or-pi").forEach(function (pill) {
-          pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
-        });
-        drawGroup2(Date.now(), false);
+        if (!slot) return;
+        if (slot !== orSelected) {
+          setOpenRouterKey(slot);
+          queryAll(popover, "up-or-pi").forEach(function (pill) {
+            pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
+          });
+          drawGroup2(Date.now(), false);
+          place();
+        }
         focusOpenRouterKey(id);
-        place();
       });
       button.setAttribute("data-or-key", id);
-      button.addEventListener("mouseenter", function () { hoverOpenRouterKey(id, true); });
-      button.addEventListener("mouseover", function () { hoverOpenRouterKey(id, true); });
-      button.addEventListener("mouseleave", function () { hoverOpenRouterKey(id, false); });
-      button.addEventListener("mouseout", function () { hoverOpenRouterKey(id, false); });
-      button.addEventListener("focus", function () { hoverOpenRouterKey(id, true); });
-      button.addEventListener("blur", function () { hoverOpenRouterKey(id, false); });
       return button;
     }
     function piOpenRouterPill(id) {
