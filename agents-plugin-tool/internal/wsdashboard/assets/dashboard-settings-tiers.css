@@ -45,6 +45,12 @@
 .tr-card .tag.proj { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .tr-card .sz { flex: none; font: 700 9.5px var(--wb-mono); line-height: 15px; min-width: 20px; text-align: center; padding: 0 4px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); }
 .tr-card .sz.big { line-height: 22px; min-width: 26px; font-size: 11px; }
+/* Shared #agisland tier insignia spans: cards, strips, tooltips, inspector. */
+.tr-card .tier-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 12px; height: 12px; line-height: 0; vertical-align: middle; filter: drop-shadow(0 0 1px color-mix(in srgb, var(--wb-fg) 55%, transparent)); }
+.tr-card .tier-ico .tier-svg { display: block; width: 10px; height: 10px; overflow: visible; }
+.tr-card .sz.tier-sz { display: inline-flex; align-items: center; justify-content: center; }
+.tr-card .sz.tier-sz .tier-svg { width: 11px; height: 11px; }
+.tr-card .tr-tip dt.tier-dt { display: inline-flex; align-items: center; gap: 4px; }
 .tr-card .tr-scope-ident { display: inline-flex; align-items: center; gap: 5px; flex: none; border-radius: 5px; font-size: 12px; font-weight: 700; color: var(--wb-fg); white-space: nowrap; cursor: help; }
 .tr-card .tr-scope-ident:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 3px; }
 .tr-card .tr-prec-i { color: var(--wb-muted-fg); font-size: 11px; font-weight: 400; }
@@ -220,3 +226,10 @@
   .tr-card .skel i::after,
   .tr-card .pulse { animation-play-state: paused !important; }
 }
+
+/* Single-source inspector: resolved target summary, no size exceptions */
+.tr-card .insp .single-tag { font: 700 10px var(--wb-sans); padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
+.tr-card .insp .preview-tag { font: 700 10px var(--wb-sans); padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 10%, transparent); color: var(--wb-muted-fg); }
+.tr-card .tr-single-note { margin-top: 6px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card)); color: var(--wb-fg); font-size: 11.5px; line-height: 1.5; }
+.tr-card .tr-single-resolved { font: 600 11px var(--wb-mono); color: var(--wb-primary); margin-top: 4px; }
+.tr-card .tr-preview-note { margin-top: 6px; padding: 7px 10px; border-radius: 8px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 1.5; }

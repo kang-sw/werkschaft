@@ -81,7 +81,7 @@ func TestSettingsTierHarnessGridThreePlusTwo(t *testing.T) {
 	}
 }
 
-func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
+func TestTierRoutingGraphFixedTwoAxisViewport(t *testing.T) {
 	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
 	start := strings.Index(css, ".tr-card .gscroll {")
 	if start < 0 {
@@ -92,14 +92,28 @@ func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
 		t.Fatal("dashboard-settings-tiers-graph.css has unterminated .tr-card .gscroll rule")
 	}
 	rule := css[start : start+end+1]
-	for _, want := range []string{"overflow-x: auto;", "overflow-y: hidden;"} {
+	for _, want := range []string{"height: clamp(460px, calc(100dvh - 280px), 760px);", "overflow: auto;"} {
 		if !strings.Contains(rule, want) {
 			t.Errorf(".gscroll rule %q lacks %q", rule, want)
 		}
 	}
-	for _, forbid := range []string{"overflow: auto", "overflow-y: auto", "overflow-y: scroll", "max-height"} {
-		if strings.Contains(rule, forbid) {
-			t.Errorf(".gscroll rule %q must not contain %q", rule, forbid)
+	for _, forbid := range []string{"overflow-x: hidden", "overflow-y: hidden", "max-height"} {
+		if strings.Contains(css, forbid) {
+			t.Errorf("dashboard-settings-tiers-graph.css must not contain %q", forbid)
+		}
+	}
+	hdStart := strings.Index(css, ".tr-card .colhd {")
+	if hdStart < 0 {
+		t.Fatal("dashboard-settings-tiers-graph.css missing .tr-card .colhd rule")
+	}
+	hdEnd := strings.Index(css[hdStart:], "}")
+	if hdEnd < 0 {
+		t.Fatal("dashboard-settings-tiers-graph.css has unterminated .tr-card .colhd rule")
+	}
+	hdRule := css[hdStart : hdStart+hdEnd+1]
+	for _, want := range []string{"position: sticky;", "top: 0;", "z-index: 4;", "background: var(--tr-well);"} {
+		if !strings.Contains(hdRule, want) {
+			t.Errorf(".colhd rule %q lacks %q", hdRule, want)
 		}
 	}
 }
@@ -125,15 +139,15 @@ func TestTierRoutingOptionADestinationTokensAndColumnBudget(t *testing.T) {
 		}
 	}
 	graph := mustAsset(t, "dashboard-settings-tiers-graph.js")
-	for _, want := range []string{"minmax(232px, 1fr)", "plan.max * 232 + 200 + plan.max * 34 + 28"} {
+	for _, want := range []string{"minmax(248px, 1fr)", "(plan.max + 1) * 248 + plan.max * 34 + 28"} {
 		if !strings.Contains(graph, want) {
 			t.Errorf("Option A column budget lacks %q", want)
 		}
 	}
 	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
-	for _, want := range []string{"overflow-x: auto;", "overflow-y: hidden;", "gap: 0 34px;"} {
+	for _, want := range []string{"overflow: auto;", "gap: 0 34px;"} {
 		if !strings.Contains(css, want) {
-			t.Errorf("Option A horizontal canvas lacks %q", want)
+			t.Errorf("Option A graph canvas lacks %q", want)
 		}
 	}
 }

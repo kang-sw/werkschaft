@@ -420,7 +420,7 @@ test('pin displays filter palette, matrix and bare options while retaining a rea
   G.bareOptions(host, fallback, 'small');
   assert.ok(Array.from(fallback.options).some(o => o.value === 'ws-pin-one'));
   const fallbackMatrix = win.WsTierBundleMatrix.render(host, false);
-  assert.equal(fallbackMatrix.querySelector('.bm-count').textContent, '3');
+  assert.equal(fallbackMatrix.querySelector('[data-bundle-matrix="global"] .bm-count').textContent, '3');
 });
 
 test('disabled harness helpers distinguish single/multiple, retired pi->werk, and direct pi-rpc', () => {
@@ -562,4 +562,313 @@ test('evalDrop rejects disabled concrete bundle selectors while preserving mixed
   assert.equal(M.evalDrop(directOff, nodeSrc, 'bundle:single-pi').ok, true);
   const allOff = { max_hops: 8, nodes: [], disabled_harnesses: ['codex'], bundles: [{ name: 'all-off', slots: { small: { harness: 'codex' }, medium: { harness: 'codex' } } }] };
   assert.equal(M.evalDrop(allOff, { type: 'node', name: 'a', selector: '*' }, 'bundle:all-off').ok, false);
+});
+
+// ---- v1 multiplex graph: ports, wire plans, pin focus, and the 5-split drop matrix
+function mixedView() {
+  const v = {
+    max_hops: 8,
+    bundles: [
+      { name: 'muse-ember', slots: { small: { harness: 'codex', model: 's' }, medium: { harness: 'codex', model: 'm' }, large: { harness: 'codex', model: 'l' }, xlarge: { harness: 'codex', model: 'x' } } },
+      { name: 'solo', harness: 'codex', model: 'qwen4-35b-a3b' }
+    ],
+    nodes: [
+      node('decision', [edge('claude', 'harness')], { kind: 'role', size: 'small', depth: 2, single_slot: true, nominal_tier: 'small',
+        single_route: { token: 'decision:small', size: 'small', resolved: 'small', harness: 'claude', model: 'claude-model' } }),
+      node('ticket-impl', [edge('implement', 'node')], { kind: 'role', size: 'large', depth: 2 }),
+      node('review', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }, { selector: 'xlarge', kind: 'bundle', to: 'muse-ember', size: 'large' }], { kind: 'group', depth: 1 }),
+      node('explore', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }, { selector: 'medium', kind: 'harness', to: 'claude', size: 'large' }], { kind: 'group', depth: 1 }),
+      node('converge', [{ selector: '*', kind: 'harness', to: 'codex', size: 'small' }], { kind: 'group', depth: 1 }),
+      node('implement', [edge('caller', 'caller')], { kind: 'group', depth: 1 })
+    ]
+  };
+  v.nodes.forEach(n => { n.routes = []; });
+  return v;
+}
+
+test('tier port specs: single source 1 out, leaf and tunnel 4 out, 4-slot terminals, 1x1 bundle single', () => {
+  const v = mixedView();
+  const byName = name => v.nodes.find(n => n.name === name);
+  assert.deepEqual(plain(M.nodePortSpec(v, byName('decision'))), { input: 0, output: 1, singleIn: false, singleOut: true });
+  assert.equal(M.nodeIsSingleSource(byName('decision')), true);
+  assert.equal(M.nodeIsSingleSource(byName('ticket-impl')), false);
+  assert.deepEqual(plain(M.nodePortSpec(v, byName('ticket-impl'))), { input: 0, output: 4, singleIn: false, singleOut: false });
+  assert.deepEqual(plain(M.nodePortSpec(v, byName('review'))), { input: 4, output: 4, singleIn: false, singleOut: false });
+  for (const id of ['caller', '@lead', 'h:claude', 'b:muse-ember']) {
+    assert.deepEqual(plain(M.terminalPortSpec(v, id)), { input: 4, single: false }, id);
+  }
+  assert.deepEqual(plain(M.terminalPortSpec(v, 'b:solo')), { input: 1, single: true });
+  assert.deepEqual(plain(M.terminalPortSpec(v, 'b:missing')), { input: 4, single: false });
+});
+
+test('wirePlan v2: pure *->* collapses to one center fallback lane and no tier satellites', () => {
+  const v = {
+    max_hops: 8,
+    nodes: [
+      node('pure', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }]),
+      node('group', [{ selector: '*', kind: 'harness', to: 'codex', size: '*' }], { kind: 'group' }),
+      node('fixed', [{ selector: '*', kind: 'harness', to: 'codex', size: 'large' }], { kind: 'group' })
+    ]
+  };
+  for (const name of ['pure', 'group']) {
+    const n = v.nodes.find(x => x.name === name);
+    const plan = M.wirePlan(v, n);
+    assert.equal(plan.lanes.length, 1, name + ' draws one fallback lane, not four pass-through lanes');
+    assert.deepEqual(plain(plan.groups), [], name + ' has no ribbon/converge groups');
+    const lane = plan.lanes[0];
+    assert.equal(lane.id, name + '>h:codex>*');
+    assert.equal(lane.kind, 'fallback');
+    assert.equal(lane.neutral, true);
+    assert.equal(lane.exception, false);
+    assert.equal(lane.passThrough, true);
+    assert.equal(lane.sourceTier, '*');
+    assert.equal(lane.sourcePin, '*');
+    assert.equal(lane.targetTier, '*');
+    assert.equal(lane.tier, '*');
+    assert.deepEqual(plain(M.sourcePinState(v, n)), {}, name + ' has no visible wildcard output pin');
+  }
+  // Pure fallback adds no input pin; only the fixed slot adds its destination slot.
+  assert.deepEqual(plain(M.targetPinState(v, 'h:codex')), { large: true }, 'fixed slot adds only its destination slot');
+  const pureOnly = { max_hops: 8, nodes: [v.nodes[0], v.nodes[1]] };
+  assert.deepEqual(plain(M.targetPinState(pureOnly, 'h:codex')), {}, 'wildcard fallback lands on the card edge, not a star pin');
+  const st = M.sourcePinState(pureOnly, v.nodes[0]);
+  for (const tier of M.SIZES) assert.equal(st[tier], undefined, 'no idle ' + tier + ' output satellite');
+  // Single-source lanes stay calm neutral with one center pin.
+  const single = node('decision', [{ selector: '*', kind: 'harness', to: 'claude', size: '*' }], { kind: 'role', size: 'small', single_slot: true, nominal_tier: 'small',
+    single_route: { token: 'decision:small', size: 'small', resolved: 'small', harness: 'claude', model: 'claude-model' } });
+  const sv = { max_hops: 8, nodes: [single] };
+  assert.deepEqual(plain(M.sourcePinState(sv, single)), { single: true });
+  const slane = M.wirePlan(sv, single).lanes[0];
+  assert.equal(slane.kind, 'single');
+  assert.equal(slane.neutral, true);
+  assert.equal(slane.single, true);
+  assert.equal(slane.sourcePin, 'single');
+  assert.equal(slane.targetTier, 'small');
+});
+
+test('wirePlan v2: mixed fallback plus exceptions exposes only overridden tier satellites', () => {
+  const v = mixedView();
+  const byName = name => v.nodes.find(n => n.name === name);
+  // review: * -> codex.* (one neutral fallback) + xlarge -> muse-ember:large (one vivid exception).
+  const review = M.wirePlan(v, byName('review'));
+  assert.deepEqual(plain(review.lanes.map(l => l.id)), ['review>h:codex>*', 'review>b:muse-ember>xlarge']);
+  const fb = review.lanes[0];
+  assert.equal(fb.kind, 'fallback');
+  assert.ok(fb.neutral && fb.passThrough && !fb.exception);
+  assert.equal(fb.targetId, 'h:codex');
+  assert.equal(fb.targetTier, '*');
+  const exc = review.lanes[1];
+  assert.equal(exc.kind, 'exception');
+  assert.ok(!exc.neutral && exc.exception && !exc.passThrough);
+  assert.equal(exc.sourceTier, 'xlarge');
+  assert.equal(exc.sourcePin, 'xlarge');
+  assert.equal(exc.targetId, 'b:muse-ember');
+  assert.equal(exc.targetTier, 'large', 'cross-tier exception pins the destination slot');
+  assert.equal(exc.tier, 'xlarge', 'exception is colored by its source tier');
+  assert.deepEqual(plain(M.sourcePinState(v, byName('review'))), { xlarge: true });
+  // explore: fallback to codex + medium -> claude:large.
+  const explore = M.wirePlan(v, byName('explore'));
+  assert.deepEqual(plain(explore.lanes.map(l => l.id)), ['explore>h:codex>*', 'explore>h:claude>medium']);
+  assert.equal(explore.lanes[1].targetTier, 'large');
+  assert.equal(explore.lanes[1].tier, 'medium');
+  assert.deepEqual(plain(M.sourcePinState(v, byName('explore'))), { medium: true });
+  // Target pin state: only concrete incoming slots; wildcard fallbacks have no pin.
+  assert.deepEqual(plain(M.targetPinState(v, 'h:codex')), { small: true }, 'fixed slot only');
+  assert.deepEqual(plain(M.targetPinState(v, 'b:muse-ember')), { large: true });
+  assert.deepEqual(plain(M.targetPinState(v, 'h:claude')), { small: true, large: true }, 'single-source small + cross-tier large');
+  assert.deepEqual(plain(M.targetPinState(v, 'caller')), {}, 'caller fallback lands on the card edge');
+});
+
+test('wirePlan v2: *->slot fixed lanes and tierA->tierB lanes pin exact destination slots', () => {
+  const v = mixedView();
+  const byName = name => v.nodes.find(n => n.name === name);
+  // * -> slot: fixed lane from the center * pin to the target slot pin, vivid by slot.
+  const conv = M.wirePlan(v, byName('converge'));
+  assert.equal(conv.lanes.length, 1);
+  const fixed = conv.lanes[0];
+  assert.equal(fixed.id, 'converge>h:codex>*');
+  assert.equal(fixed.kind, 'fixed');
+  assert.equal(fixed.sourceTier, '*');
+  assert.equal(fixed.sourcePin, '*');
+  assert.equal(fixed.targetId, 'h:codex');
+  assert.equal(fixed.targetTier, 'small');
+  assert.equal(fixed.targetPin, 'small');
+  assert.equal(fixed.neutral, false);
+  assert.equal(fixed.exception, true);
+  assert.equal(fixed.tier, 'small', 'fixed slot is colored by the destination tier');
+  assert.deepEqual(plain(M.sourcePinState(v, byName('converge'))), {}, 'fixed *->slot drags from the outer card margin');
+  // tierA -> tierB: source medium pin crosses to destination large pin.
+  const cross = M.wirePlan(v, byName('explore')).lanes.find(l => l.sourceTier === 'medium');
+  assert.equal(cross.sourcePin, 'medium');
+  assert.equal(cross.targetPin, 'large');
+  assert.equal(cross.targetTier, 'large');
+  assert.equal(cross.kind, 'exception');
+  assert.deepEqual(plain(M.pinAnchor('small')), 0.25);
+  assert.deepEqual(plain(M.pinAnchor('medium')), 0.42);
+  assert.deepEqual(plain(M.pinAnchor('large')), 0.58);
+  assert.deepEqual(plain(M.pinAnchor('xlarge')), 0.75);
+  assert.equal(M.pinAnchor('single'), 0.5);
+  assert.equal(M.pinAnchor('*'), 0.5, 'wildcard has no pin; card edge center anchor');
+  assert.equal(M.pinAnchor('unknown'), 0.5);
+  // Caller fallthrough stays one neutral fallback lane with the dynamic dash flag.
+  const impl = M.wirePlan(v, byName('implement'));
+  assert.equal(impl.lanes.length, 1);
+  assert.equal(impl.lanes[0].id, 'implement>caller>*');
+  assert.equal(impl.lanes[0].targetId, 'caller');
+  assert.equal(impl.lanes[0].targetTier, '*');
+  assert.equal(impl.lanes[0].kind, 'fallback');
+  assert.ok(impl.lanes[0].dynamic && impl.lanes[0].neutral);
+});
+
+test('litFor pin focus isolates the exact output or input tier lane', () => {
+  const v = mixedView();
+  const unused = M.litFor(v, { type: 'pin', owner: 'n:review', tier: 'medium', io: 'out' });
+  assert.deepEqual(Object.keys(unused.lanes), [], 'no medium satellite when no explicit medium override');
+  const cross = M.litFor(v, { type: 'pin', owner: 'n:review', tier: 'xlarge', io: 'out' });
+  assert.deepEqual(Object.keys(cross.lanes), ['review>b:muse-ember>xlarge']);
+  assert.ok(cross.ids['b:muse-ember'] && !cross.ids['h:codex']);
+  assert.deepEqual(Object.keys(cross.keys), [], 'pin focus uses lanes, not whole-edge keys');
+  const inLarge = M.litFor(v, { type: 'pin', owner: 'b:muse-ember', tier: 'large', io: 'in' });
+  assert.deepEqual(Object.keys(inLarge.lanes), ['review>b:muse-ember>xlarge']);
+  const inSmall = M.litFor(v, { type: 'pin', owner: 'b:muse-ember', tier: 'small', io: 'in' });
+  assert.deepEqual(Object.keys(inSmall.lanes), [], 'no lane lands on the unused small pin');
+  const inCallerSmall = M.litFor(v, { type: 'pin', owner: 'caller', tier: 'small', io: 'in' });
+  assert.deepEqual(Object.keys(inCallerSmall.lanes), [], 'wildcard caller fallback has no concrete input pin');
+  const inCodexSmall = M.litFor(v, { type: 'pin', owner: 'h:codex', tier: 'small', io: 'in' });
+  assert.deepEqual(Object.keys(inCodexSmall.lanes), ['converge>h:codex>*'], 'fixed *->small lands on the small slot only');
+  const inCodexMedium = M.litFor(v, { type: 'pin', owner: 'h:codex', tier: 'medium', io: 'in' });
+  assert.deepEqual(Object.keys(inCodexMedium.lanes), [], 'wildcard fallbacks do not light any concrete input pin');
+  const singleOut = M.litFor(v, { type: 'pin', owner: 'n:decision', tier: 'single', io: 'out' });
+  assert.deepEqual(Object.keys(singleOut.lanes), ['decision>h:claude>small']);
+  const nodeFocus = M.litFor(v, { type: 'node', name: 'review' });
+  assert.ok(nodeFocus.keys['review>h:codex>*'], 'node hover still lights the wildcard fallback');
+  assert.ok(nodeFocus.keys['review>b:muse-ember>xlarge'], 'node hover lights explicit exceptions too');
+});
+
+test('evalDrop covers the full 4-split + outer-margin wildcard matrix: *->*, *->slot, tier->*, tier->slot', () => {
+  const v = mixedView();
+  const star = { type: 'node', name: 'review', selector: '*' };
+  const tier = { type: 'node', name: 'review', selector: 'medium' };
+  const dropPtr = (src, zone) => {
+    const r = M.evalDrop(v, src, zone);
+    assert.equal(r.ok, true, zone + ' ' + (r.reason || ''));
+    return r.ptr;
+  };
+  // * -> *: pass through to the target's wildcard pointer
+  assert.equal(dropPtr(star, 'harness:codex:*'), 'codex.*');
+  assert.equal(dropPtr(star, 'bundle:muse-ember:*'), 'muse-ember:*');
+  assert.equal(dropPtr(star, 'node:implement:*'), 'implement:*');
+  assert.equal(dropPtr(star, 'caller:*'), '@caller.*');
+  assert.equal(dropPtr(star, '@lead:*'), '@lead.*');
+  assert.equal(dropPtr(star, 'bundle:solo'), 'solo');
+  // * -> slot: converge every tier onto one fixed destination slot
+  assert.equal(dropPtr(star, 'harness:codex:large'), 'codex.large');
+  assert.equal(dropPtr(star, 'bundle:muse-ember:large'), 'muse-ember:large');
+  assert.equal(dropPtr(star, 'node:implement:large'), 'implement:large');
+  assert.equal(dropPtr(star, 'caller:large'), '@caller.large');
+  assert.equal(dropPtr(star, '@lead:large'), '@lead.large');
+  // tier -> *: override that exact source tier, preserving the requested tier
+  assert.equal(M.evalDrop(v, tier, 'harness:codex:*').ok, true);
+  assert.equal(dropPtr(tier, 'harness:codex:*'), 'codex.*');
+  assert.equal(dropPtr(tier, 'bundle:muse-ember:*'), 'muse-ember:*');
+  assert.equal(dropPtr(tier, 'node:implement:*'), 'implement:*');
+  assert.equal(dropPtr(tier, 'caller'), '@caller.*');
+  assert.equal(dropPtr(tier, 'caller:*'), '@caller.*');
+  assert.equal(dropPtr(tier, '@lead:*'), '@lead.*');
+  // tier -> slot: cross-tier exception mapping (source medium -> target large)
+  assert.equal(dropPtr(tier, 'harness:codex:large'), 'codex.large');
+  assert.equal(dropPtr(tier, 'bundle:muse-ember:large'), 'muse-ember:large');
+  assert.equal(dropPtr(tier, 'node:implement:large'), 'implement:large');
+  assert.equal(dropPtr(tier, 'caller:large'), '@caller.large');
+  assert.equal(dropPtr(tier, '@lead:small'), '@lead.small');
+  // stored keys follow the existing routing value shape
+  const routing = {};
+  M.setPtr(routing, 'review', '*', dropPtr(star, 'harness:codex:*'));
+  M.setPtr(routing, 'review', 'medium', dropPtr(tier, 'bundle:muse-ember:large'));
+  assert.deepEqual(plain(routing.nodes.review), { '*': 'codex.*', medium: 'muse-ember:large' });
+  // bare card zones are the outer-margin wildcard drop targets
+  assert.equal(M.evalDrop(v, star, 'node:implement').ptr, 'implement:*');
+  assert.equal(M.evalDrop(v, star, 'bundle:muse-ember').ptr, 'muse-ember:*');
+  assert.equal(M.evalDrop(v, tier, 'node:implement').ptr, 'implement:*');
+  // legacy zones keep their old meaning
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'ticket-impl' }, 'caller').ptr, '');
+  assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'node:implement').ok, false);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'review', selector: 'large' }, 'node:review:large').ok, false, 'self drop refused');
+});
+
+test('single-slot classification follows only single_slot DTO truth and never infers missing routes or role names', () => {
+  const legacy = node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  });
+  const explicitFalse = Object.assign(node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  }), { single_slot: false, nominal_tier: 'small' });
+  const view = { max_hops: 8, nodes: [legacy, explicitFalse] };
+  for (const item of [legacy, explicitFalse]) {
+    assert.equal(M.nodeIsSingleSource(item), false);
+    assert.equal(M.resolvedSingleRoute(item), null);
+    assert.deepEqual(plain(M.nodePortSpec(view, item)), { input: 0, output: 4, singleIn: false, singleOut: false });
+    assert.deepEqual(plain(M.sourcePinState(view, item)), { small: true }, 'legacy role keeps its explicit size pins');
+    assert.equal(M.primaryRoute(item).model, 'legacy-model');
+    assert.deepEqual(plain(M.routesFor(view, { type: 'node', name: 'decision' }).map(r => r.model)), ['legacy-model']);
+  }
+  // Missing single_route on a single_slot role stays unresolved and never falls
+  // back to legacy routes; qualified nominal_tier supplies the tier size.
+  const unresolved = node('decision', [edge('claude', 'harness'), Object.assign(edge('agy', 'harness'), { selector: 'small' })], {
+    kind: 'role', size: 'small', depth: 2, single_slot: true, nominal_tier: '@lead.medium',
+    routes: [{ size: 'small', harness: 'claude', model: 'legacy-model', token: 'decision:small' }]
+  });
+  const singleView = { max_hops: 8, nodes: [unresolved] };
+  assert.equal(M.nodeIsSingleSource(unresolved), true);
+  assert.equal(M.resolvedSingleRoute(unresolved), null);
+  assert.equal(M.singleSourceTier(unresolved), 'medium');
+  assert.equal(M.primaryRoute(unresolved), null, 'absent single_route is not replaced by a legacy route');
+  assert.deepEqual(plain(M.routesFor(singleView, { type: 'node', name: 'decision' })), []);
+  assert.deepEqual(plain(M.nodePortSpec(singleView, unresolved)), { input: 0, output: 1, singleIn: false, singleOut: true });
+  assert.deepEqual(plain(M.sourcePinState(singleView, unresolved)), { single: true });
+  const lanes = M.wirePlan(singleView, unresolved).lanes;
+  assert.equal(lanes.length, 1, 'legacy size edges do not add second lanes');
+  assert.equal(lanes[0].kind, 'single');
+  assert.equal(lanes[0].sourcePin, 'single');
+  assert.equal(lanes[0].sourceTier, 'medium');
+  assert.equal(lanes[0].targetTier, 'medium');
+  assert.equal(lanes[0].edge.selector, '*');
+  // Any role name is single-source when the DTO says so; no role table is inferred.
+  const customRoute = { token: 'custom-role:xlarge', size: 'xlarge', resolved: 'xlarge', harness: 'agy', model: 'custom-model' };
+  const custom = node('custom-role', [edge('agy', 'harness')], {
+    kind: 'role', size: 'small', single_slot: true, nominal_tier: 'xlarge', single_route: customRoute
+  });
+  const customView = { max_hops: 8, nodes: [custom] };
+  assert.equal(M.nodeIsSingleSource(custom), true);
+  assert.equal(M.singleSourceTier(custom), 'xlarge');
+  assert.equal(M.resolvedSingleRoute(custom), customRoute);
+  assert.equal(M.primaryRoute(custom), customRoute);
+  assert.deepEqual(plain(M.routesFor(customView, { type: 'node', name: 'custom-role' }).map(r => r.model)), ['custom-model']);
+  // Route error evidence is exposed verbatim; error routes never contribute a
+  // nominal size when nominal_tier is absent.
+  const errored = node('compaction-summary', [edge('codex', 'harness')], {
+    kind: 'role', size: 'large', single_slot: true, nominal_tier: 'small',
+    single_route: { token: 'compaction-summary:small', size: 'small', error: 'parse boom' }
+  });
+  const erroredView = { max_hops: 8, nodes: [errored] };
+  assert.equal(M.resolvedSingleRoute(errored).error, 'parse boom');
+  assert.equal(M.singleSourceTier(errored), 'small');
+  assert.equal(M.destOfNode(erroredView, errored), 'other');
+  const errorOnly = node('compaction-summary', [edge('codex', 'harness')], {
+    kind: 'role', size: 'large', single_slot: true,
+    single_route: { token: 'compaction-summary:small', size: 'small', error: 'parse boom' }
+  });
+  assert.equal(M.singleSourceTier(errorOnly), 'large', 'error route size is not trusted as nominal');
+});
+
+test('normalize preserves legacy non-* selectors on single-source roles and trims only default star overrides', () => {
+  const view = { max_hops: 8, nodes: [node('decision', [], {
+    kind: 'role', size: 'small', single_slot: true, nominal_tier: 'small', defaults: { '*': 'codex.*' }
+  })] };
+  const routing = { nodes: { decision: { '*': 'codex.*', small: 'agy.large', medium: 'claude.*' } } };
+  M.normalize(view, routing);
+  assert.deepEqual(plain(routing), { nodes: { decision: { small: 'agy.large', medium: 'claude.*' } } });
+  const customStar = { nodes: { decision: { '*': 'agy.*', small: 'claude.large' } } };
+  M.normalize(view, customStar);
+  assert.deepEqual(plain(customStar), { nodes: { decision: { '*': 'agy.*', small: 'claude.large' } } });
 });

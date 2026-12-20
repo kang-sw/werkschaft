@@ -154,7 +154,7 @@
   // tierRow is one tier pointer: a target select and, for a node or harness
   // slot, whether it passes the requested size (*) or pins one.
   function tierRow(host, node, selector, st) {
-    const view = host.S.view, primary = selector === "*";
+    const view = host.S.view, primary = selector === "*", single = M.nodeIsSingleSource(node);
     const d = M.decode(st.pointer, view);
     const row = el("div", "prow");
     const target = ctl(el("select", "sel mono"), selector + ":target");
@@ -180,7 +180,7 @@
     const harnesses = document.createElement("optgroup");
     harnesses.label = tr("js.settings.tier_routing.group.harnesses");
     const storedHarness = d.kind === "harness" ? d.name : "";
-    const currentRoute = (node.routes || []).find(function (r) { return r.size === selector; });
+    const currentRoute = selector === "*" && single ? M.resolvedSingleRoute(node) : (node.routes || []).find(function (r) { return r.size === selector; });
     const routeDisabled = currentRoute ? M.routeDisabledHarness(view, currentRoute) : "";
     const storedRouteDisabled = Boolean(routeDisabled && storedHarness &&
       (M.harnessTarget(routeDisabled) === M.harnessTarget(storedHarness) || routeDisabled === storedHarness));
@@ -448,7 +448,9 @@
     if (on) M.SIZES.forEach(function (size) {
       const st = pointerState(host, node, size), row = el("div", "erow"), line = el("div", "erow-hd");
       row.dataset.exception = size;
-      line.append(el("span", "sz big", M.SHORT[size]), modeControl(host, node, size, st));
+      const sz = el("span", "sz big tier-sz");
+      sz.append(G.tierIcon(size));
+      line.append(sz, modeControl(host, node, size, st));
       row.append(line, ...pointerRows(host, node, size, st));
       out.push(row);
     });
@@ -457,9 +459,19 @@
 
   function nodePanel(host, box, head, close, node) {
     const view = host.S.view;
-    const kindKey = node.kind === "role" ? "js.settings.tier_routing.kind.role" : node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group";
-    head.append(el("b", "mono iname", node.name), el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(kindKey)));
-    if (node.size) head.append(el("span", "sz", M.sh(node.size)));
+    const single = M.nodeIsSingleSource(node);
+    const kindKey = single ? "" : node.kind === "role" ? "js.settings.tier_routing.kind.role" : node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group";
+    head.append(el("b", "mono iname", single ? G.roleTitle(node) : node.name));
+    if (single) {
+      head.append(el("span", "tag single-tag", say("js.settings.tier_routing.single_source.tag", "Single source")));
+    } else {
+      head.append(el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(kindKey)));
+      if (node.size) {
+        const sz = el("span", "sz tier-sz");
+        sz.append(G.tierIcon(node.size));
+        head.append(sz);
+      }
+    }
     head.append(el("span", "sp"), close);
     box.append(head);
     const description = G.roleDescription(node);
@@ -476,7 +488,7 @@
       if (host.canEditGlobal) hint.append(ctl(btn("btn ghost tr-open-scope", tr("js.settings.tier_routing.open_scope", tr("js.settings.tier_routing.scope.global")), function () { host.editGlobal(""); }), "scope:global"));
       body.append(hint);
     }
-    if (star.mode !== "concrete") {
+    if (!single && star.mode !== "concrete") {
       const starDec = M.decode(star.pointer, view);
       const noneOk = node.kind === "user" || !(node.defaults && node.defaults["*"]);
       if (starDec.kind === "none" || starDec.kind === "caller") {
@@ -513,11 +525,31 @@
         )));
       }
     }
-    body.append(...exceptions(host, node));
+    if (single) {
+      const resolved = G.resolvedSummary(view, node);
+      const info = el("section", "tr-single-info");
+      info.setAttribute("aria-label", say("js.settings.tier_routing.single_source.section", "Single-source roles"));
+      info.append(
+        el("div", "sect-lbl", say("js.settings.tier_routing.single_source.section", "Single-source roles")),
+        el("p", "hint tr-single-note", say("js.settings.tier_routing.single_source.note", "Single-source role — one target only, no per-size exceptions.")));
+      const readout = el("p", "hint tr-single-resolved");
+      readout.setAttribute("role", "status");
+      readout.append(el("span", "sect-lbl", say("js.settings.tier_routing.single_source.resolved", "Resolved concrete model")));
+      if (resolved) readout.append(document.createTextNode(" " + resolved));
+      else readout.dataset.tierSingleUnresolved = "1";
+      info.append(readout);
+      body.append(info);
+    } else {
+      body.append(...exceptions(host, node));
+    }
     const trace = el("div", "itrace");
     trace.append(el("b", "", tr("js.settings.tier_routing.live_trace")));
     const lines = el("div", "tlines");
-    (node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes).forEach(function (route) {
+    const singleRoute = single ? M.resolvedSingleRoute(node) : null;
+    const traceRoutes = single
+      ? (singleRoute ? [singleRoute] : [])
+      : (node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes);
+    traceRoutes.forEach(function (route) {
       const line = el("div", "tline");
       line.append(G.routeChips(route, "", view));
       lines.append(line);

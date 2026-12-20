@@ -63,7 +63,8 @@
     grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
     copy: "M6 6h7v7H6zM3.5 10V3.5H10",
     paste: "M5.5 3.5h-2v10h9v-10h-2M6 2.5h4V5H6zM8 7.5v4M6 9.5l2 2 2-2",
-    remove: "M4.5 4.5l7 7M11.5 4.5l-7 7"
+    remove: "M4.5 4.5l7 7M11.5 4.5l-7 7",
+    reset: "M2.4 8a5.6 5.6 0 1 0 5.6-5.6 6.07 6.07 0 0 0-4.2 1.7L2.4 5.3M2.4 2.4v3h3"
   };
   function iconBtn(cls, icon, title, handler) {
     const node = btn(cls, "", handler, title), svg = G.svgEl("svg"), path = G.svgEl("path");
@@ -76,6 +77,14 @@
     return node;
   }
 
+  function copyTierLeaf(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    ["backend", "model", "effort", "provider"].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(raw, key) && typeof raw[key] === "string") out[key] = raw[key];
+    });
+    return out;
+  }
   // buildSlotControls edits `slot` in place and reports each change through
   // opts.onChange({ needsRebuild, slot, commit }). commit is false only while
   // the user is still typing a model; a pick or a finished edit reports true.
@@ -84,12 +93,15 @@
     const cb = window.WsSettingsCombobox;
     const size = opts.size || "";
     const readOnly = Boolean(opts.readOnly);
+    const busy = Boolean(opts.busy);
+    const inactive = readOnly || busy;
     const view = opts.view || (opts.host && opts.host.S && opts.host.S.view) || null;
     const disabled = typeof opts.isHarnessDisabled === "function"
       ? opts.isHarnessDisabled
       : function (h) { return viewDisabled(view, h); };
     const hasWerkCol = opts.hasWerkCol !== undefined ? Boolean(opts.hasWerkCol) : slot.harness === "werk";
     const sizeSuffix = size ? " " + M.sh(size) : "";
+    let providerExplicit = Boolean(opts.providerExplicit);
 
     const harnessSel = el("select", "sel mono tr-bundle-harness");
     const providerSel = el("select", "sel mono tr-bundle-provider");
@@ -102,8 +114,16 @@
     effortSel.setAttribute("aria-label", tr("js.settings.tier_routing.effort") + sizeSuffix);
 
     [harnessSel, providerSel, effortSel, modelInput].forEach(function (control) {
-      control.disabled = readOnly;
+      control.disabled = inactive;
     });
+    // Harness Mode locks each slot's harness selector to the built-in
+    // harness identity; model/effort (and werk provider) stay editable.
+    if (opts.lockHarness) {
+      harnessSel.disabled = true;
+      harnessSel.classList.add("locked");
+      harnessSel.dataset.harnessLocked = slot.harness || "";
+      harnessSel.title = G.text("js.settings.tier_routing.harness.locked", "Built-in harness — identity locked");
+    }
 
     const harnesses = M.PALETTE.filter(function (h) { return !disabled(h); });
     if (!slot.harness) harnessSel.append(option("", "—"));
@@ -146,13 +166,18 @@
     syncChoices(slot.provider || "", slot.effort || "");
 
     let unsubscribeChoices = null;
-    if (!readOnly) {
+    if (!inactive) {
       let seenConnected = false;
+      const anchorConnected = function () {
+        // harnessSel is intentionally not mounted in Harness Mode, so follow
+        // any mounted control instead to keep choices synced on the row.
+        return harnessSel.isConnected || modelInput.isConnected || providerSel.isConnected || effortSel.isConnected;
+      };
       unsubscribeChoices = cb.subscribe(function () {
-        if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
+        if (anchorConnected()) syncChoices(providerSel.value, effortSel.value);
       }, function () {
-        if (harnessSel.isConnected) seenConnected = true;
-        return seenConnected && !harnessSel.isConnected;
+        if (anchorConnected()) seenConnected = true;
+        return seenConnected && !anchorConnected();
       });
       cb.loadChoices();
     }
@@ -164,44 +189,54 @@
       if (modelCtl) modelCtl.dispose();
     }
 
-    function emitChange(needsRebuild, commit) {
+    function emitChange(needsRebuild, commit, detail) {
       if (typeof opts.onChange === "function") {
-        opts.onChange({ needsRebuild: Boolean(needsRebuild), slot: slot, commit: commit !== false });
+        opts.onChange(Object.assign({ needsRebuild: Boolean(needsRebuild), slot: slot, commit: commit !== false }, detail || {}));
       }
     }
 
     function syncFromModelInput(commit) {
+      if (inactive) return;
       const typed = modelInput.value.trim();
+      let detail = null;
       if (harnessSel.value === "werk" && cb) {
         const picked = cb.modelSelection(typed, providerSel.value);
         slot.model = picked.model;
-        slot.provider = picked.provider;
-        syncChoices(picked.provider, effortSel.value);
+        if (providerExplicit) {
+          slot.provider = providerSel.value;
+          syncChoices(slot.provider, effortSel.value);
+        } else {
+          slot.provider = picked.provider;
+          syncChoices(picked.provider, effortSel.value);
+        }
       } else {
         slot.model = typed;
         slot.provider = "";
         syncChoices("", effortSel.value);
       }
       slot.effort = effortSel.value;
-      emitChange(false, commit);
+      emitChange(false, commit, detail);
     }
 
     modelInput.addEventListener("input", function () { syncFromModelInput(false); });
     modelInput.addEventListener("change", function () { syncFromModelInput(true); });
 
     // Parse a typed provider before the picker filters this input event.
-    const modelCtl = !readOnly ? cb.attach(modelInput, {
+    const modelCtl = !inactive ? cb.attach(modelInput, {
       popupMinWidth: opts.popupMinWidth,
       modelHarness: function () { return harnessSel.value; },
       modelProvider: function () { return providerSel.value; }
     }) : null;
 
     effortSel.addEventListener("change", function () {
+      if (inactive) return;
       slot.effort = effortSel.value;
       emitChange(false);
     });
 
     providerSel.addEventListener("change", function () {
+      if (inactive) return;
+      providerExplicit = true;
       const nextProv = providerSel.value;
       if (cb && modelInput.value.trim()) {
         const parsed = cb.modelSelection(modelInput.value.trim(), "");
@@ -212,11 +247,12 @@
       syncChoices(nextProv, effortSel.value);
       slot.effort = effortSel.value;
       if (modelCtl) modelCtl.refresh();
-      emitChange(false);
+      emitChange(false, true, { providerIntent: true });
     });
 
     let prevHarness = harnessSel.value;
     harnessSel.addEventListener("change", function () {
+      if (inactive) return;
       if (harnessSel.value !== prevHarness && disabled(harnessSel.value)) {
         harnessSel.value = prevHarness;
         return;
@@ -228,10 +264,11 @@
       slot.provider = "";
       slot.model = "";
       slot.effort = "";
+      providerExplicit = false;
       modelInput.value = "";
       syncChoices("", "");
       if (modelCtl) modelCtl.refresh();
-      emitChange(prevWasWerk !== nowIsWerk);
+      emitChange(prevWasWerk !== nowIsWerk, true, { resetProviderIntent: true });
     });
 
     let providerWrap = null;
@@ -275,6 +312,9 @@
     // dispose callbacks of the row controls on screen; run whenever the rows are
     // rebuilt and when the modal closes, so no global hook outlives its row.
     let rowDisposers = [];
+    // Monotonic request fence: a completion from an older modal/draft must not
+    // repaint a later selection or a disposed host.
+    let requestSeq = 0;
 
     function disposeRows() {
       const list = rowDisposers;
@@ -395,6 +435,12 @@
 
     function validateState() {
       if (!state) return { ok: false, nameErrorCode: "", generalErrorCode: "", slotErrors: {} };
+      if (state.harnessMode) {
+        // Harness slots may legitimately stay unset (builtin default carries
+        // them); the daemon validates the saved agents.tier values.
+        const tbOk = !(TB && TB.editorOk && !TB.editorOk(state));
+        return { ok: tbOk, nameErrorCode: "", generalErrorCode: "", slotErrors: {} };
+      }
       const v = Ops.validate(state, validationCtx());
       if (TB && !TB.editorOk(state)) v.ok = false;
       return v;
@@ -613,6 +659,10 @@
 
     // Escape closes one layer at a time, innermost first.
     function handleEscapeStep(e) {
+      if (state && state.harnessMode && state.harnessPending) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        return;
+      }
       const cb = window.WsSettingsCombobox;
       if (cancelDrag() || (cb && cb.closeActive && cb.closeActive()) || closeBadgePopover(true)) {
         if (e) { e.preventDefault(); e.stopPropagation(); }
@@ -667,7 +717,10 @@
       // A row dropped over the backdrop ends in a click on the dialog itself.
       dialog.addEventListener("pointerdown", function () { swallowClick = false; }, true);
       dialog.addEventListener("click", function (e) {
-        if (e.target === dialog && !swallowClick) close();
+        if (e.target === dialog && !swallowClick) {
+          if (state && state.harnessMode && state.harnessPending) return;
+          close();
+        }
       });
 
       host.root.append(dialog);
@@ -704,14 +757,25 @@
       if (!state || !dialog) return;
       const v = validateState();
       const nameErr = nameErrorMessage(v.nameErrorCode, state.draftName);
-      const generalErr = generalErrorMessage(v.generalErrorCode);
+      const saveErr = state.harnessMode ? String(state.saveError || "") : "";
+      const generalErr = saveErr || generalErrorMessage(v.generalErrorCode);
 
       const applyBtn = footEl && footEl.querySelector(".bm-apply-btn");
       if (applyBtn) {
-        applyBtn.disabled = !v.ok;
+        const harnessBusy = Boolean(state.harnessMode && state.harnessPending);
+        const harnessUnsupported = Boolean(state.harnessMode && state.harnessUnsupported);
+        applyBtn.disabled = !v.ok || harnessBusy || harnessUnsupported;
         const firstSlotErr = Object.keys(v.slotErrors).length ? slotErrorMessage(v.slotErrors[Object.keys(v.slotErrors)[0]]) : "";
         const badgeErr = TB && TB.firstError ? TB.firstError(state) : "";
-        applyBtn.title = v.ok ? "" : (nameErr || generalErr || firstSlotErr || badgeErr);
+        applyBtn.title = harnessUnsupported ? tr("js.settings.error.upgrade_required") : v.ok ? "" : (nameErr || generalErr || firstSlotErr || badgeErr);
+      }
+      const cancelBtn = footEl && footEl.querySelector(".bm-cancel-btn");
+      if (cancelBtn) cancelBtn.disabled = Boolean(state.harnessMode && state.harnessPending);
+      if (closeBtn) closeBtn.disabled = Boolean(state.harnessMode && state.harnessPending);
+      if (dialog) {
+        const busy = Boolean(state.harnessMode && state.harnessPending);
+        dialog.setAttribute("aria-busy", busy ? "true" : "false");
+        dialog.classList.toggle("is-busy", busy);
       }
 
       const nameErrEl = titleWrap && titleWrap.querySelector(".bm-name-err");
@@ -726,6 +790,17 @@
       if (globalErrEl) {
         globalErrEl.textContent = generalErr;
         globalErrEl.hidden = !generalErr;
+      }
+
+      if (state.harnessMode) {
+        M.SIZES.forEach(function (size) {
+          const resetBtn = bodyEl && bodyEl.querySelector('[data-harness-reset="' + size + '"]');
+          if (!resetBtn) return;
+          const hasStored = Boolean(state.harnessStored && state.harnessStored[size]);
+          const resetInactive = Boolean(state.harnessReset[size]) || (!hasStored && !state.harnessEdited[size]);
+          resetBtn.disabled = Boolean(state.readOnly || state.harnessPending) || resetInactive;
+          resetBtn.classList.toggle("is-default", resetInactive);
+        });
       }
 
       if (state.mode === "multi") {
@@ -763,6 +838,33 @@
     function renderHeader() {
       titleWrap.replaceChildren();
       modeSeg.replaceChildren();
+      if (state.harnessMode) {
+        // Locked identity: no rename, no Single/Multi toggle. Clone/Delete
+        // are likewise absent from the footer in this mode.
+        dialog.setAttribute("aria-label", dispHarness(state.harness));
+        dialog.dataset.harnessMode = state.harness;
+        titleWrap.classList.add("is-harness-head");
+        const headRow = el("div", "bm-harness-head");
+        const mark = G.harnessIcon ? G.harnessIcon(state.harness, { size: "lg", title: dispHarness(state.harness) }) : harnessBadge(state.harness);
+        if (mark) headRow.append(mark);
+        headRow.append(
+          el("h2", "bm-modal-title mono", dispHarness(state.harness)),
+          el("span", "tag harness-mode-tag", G.text("js.settings.tier_routing.harness.builtin_badge", "Built-in Harness"))
+        );
+        if (state.readOnly) headRow.append(el("span", "tag", tr("js.settings.tier_routing.matrix.read_only")));
+        titleWrap.append(headRow);
+        const scopeName = host.S.scope === "project" ? tr("js.settings.tier_routing.prec.project") : tr("js.settings.tier_routing.scope.global");
+        const scopeRow = el("div", "bm-harness-meta");
+        scopeRow.append(
+          el("span", "bm-harness-chip", M.SIZES.map(M.sh).join(" / ")),
+          el("span", "bm-harness-chip bm-harness-chip-scope", scopeName)
+        );
+        scopeRow.title = G.text("js.settings.tier_routing.harness.scope_hint", "4 fixed slots (S/M/L/XL) · harness locked · scope: {0}", scopeName);
+        titleWrap.append(scopeRow);
+        return;
+      }
+      titleWrap.classList.remove("is-harness-head");
+      delete dialog.dataset.harnessMode;
       const isMulti = state.mode === "multi";
       const readOnly = state.readOnly;
 
@@ -994,15 +1096,18 @@
 
       const isMulti = state.mode === "multi";
       const readOnly = state.readOnly;
+      const busy = Boolean(state.harnessMode && state.harnessPending);
       const hasWerk = isMulti
         ? M.SIZES.some(function (s) { return state.slots[s] && state.slots[s].harness === "werk"; })
         : Boolean(state.single && state.single.harness === "werk");
 
       const scroll = el("div", "bm-edit-scroll");
-      const grid = el("div", "bm-grid " + (isMulti ? "is-multi" : "is-single") + (hasWerk ? " has-werk" : ""));
+      const grid = el("div", "bm-grid " + (isMulti ? "is-multi" : "is-single") + (hasWerk ? " has-werk has-provider" : "") + (state.harnessMode ? " is-harness" : ""));
 
       const headRow = el("div", "bm-grid-head");
-      const cols = isMulti
+      const cols = state.harnessMode
+        ? [tr("js.settings.tier_routing.matrix.tier")].concat(hasWerk ? [tr("js.settings.tier_routing.provider")] : [], [tr("js.settings.tier_routing.model"), tr("js.settings.tier_routing.effort"), tr("js.settings.tier_routing.matrix.action")])
+        : isMulti
         ? (hasWerk
           ? [tr("js.settings.tier_routing.matrix.tier"), tr("js.settings.tier_routing.harness"), tr("js.settings.tier_routing.provider"), tr("js.settings.tier_routing.model"), tr("js.settings.tier_routing.effort"), tr("js.settings.tier_routing.matrix.action")]
           : [tr("js.settings.tier_routing.matrix.tier"), tr("js.settings.tier_routing.harness"), tr("js.settings.tier_routing.model"), tr("js.settings.tier_routing.effort"), tr("js.settings.tier_routing.matrix.action")])
@@ -1047,8 +1152,14 @@
           const row = el("div", "bm-grid-row" + (slot ? "" : " is-unset") + (state.flashSizes[size] ? " row-flash" : ""));
           row.dataset.editorRow = size;
           const lead = el("div", "bm-row-lead");
-          if (!readOnly) lead.append(dragHandle(size));
+          if (!readOnly && !state.harnessMode) lead.append(dragHandle(size));
           lead.append(el("span", "bm-tier-badge", M.sh(size)));
+          if (state.harnessMode && state.harnessSources && state.harnessSources[size]) {
+            const prov = el("span", "bm-prov-dot src-" + state.harnessSources[size], "●");
+            prov.title = state.harnessSources[size];
+            prov.dataset.harnessSource = size;
+            lead.append(prov);
+          }
           row.append(lead);
 
           if (!slot) {
@@ -1074,21 +1185,57 @@
               size: size,
               hasWerkCol: hasWerk,
               readOnly: readOnly,
+              busy: busy,
+              lockHarness: Boolean(state.harnessMode),
               view: host.S.view,
               isHarnessDisabled: modalHarnessDisabled,
+              providerExplicit: Boolean(state.harnessProviderTouched && state.harnessProviderTouched[size]),
               onChange: function (info) {
+                if (state.harnessMode) {
+                  if (info && info.resetProviderIntent) state.harnessProviderTouched[size] = false;
+                  else if (info && info.providerIntent) state.harnessProviderTouched[size] = true;
+                  state.harnessReset[size] = false;
+                  state.harnessEdited[size] = true;
+                  if (!state.harnessUnsupported) state.saveError = "";
+                }
                 if (info && info.needsRebuild) renderBody();
                 updateLiveFeedback();
               }
             });
             rowDisposers.push(ctrls.dispose);
-            row.append(ctrls.harnessSel);
+            if (!state.harnessMode) row.append(ctrls.harnessSel);
             if (hasWerk) row.append(ctrls.providerWrap);
             row.append(ctrls.modelWrap, ctrls.effortSel);
-            if (TB && TB.mountSlot) TB.mountSlot(lead, host, state, size, updateLiveFeedback);
+            if (TB && TB.mountSlot && !state.harnessMode) TB.mountSlot(lead, host, state, size, updateLiveFeedback);
           }
 
-          row.append(rowActions(size, Boolean(slot)));
+          if (state.harnessMode) {
+            const resetLabel = G.text("js.settings.tier_routing.harness.reset_slot", "Reset to default");
+            const resetHint = G.text("js.settings.tier_routing.harness.reset_slot_hint", "Reset this slot to its built-in default");
+            const hasStored = Boolean(state.harnessStored && state.harnessStored[size]);
+            const resetInactive = Boolean(state.harnessReset[size]) || (!hasStored && !state.harnessEdited[size]);
+            const reset = iconBtn("bm-ibtn bm-harness-reset", "reset", resetLabel, function () {
+              if (!state || state.harnessPending || state.readOnly) return;
+              const d = state.harnessDefaults && state.harnessDefaults[size];
+              state.slots[size] = d ? Ops.cleanSlot(d) : { harness: state.harness, provider: "", model: "", effort: "" };
+              state.harnessReset[size] = true;
+              state.harnessEdited[size] = false;
+              state.harnessProviderTouched[size] = false;
+              if (!state.harnessUnsupported) state.saveError = "";
+              renderBody();
+              updateLiveFeedback();
+            });
+            reset.dataset.harnessReset = size;
+            reset.title = resetHint;
+            reset.setAttribute("aria-label", resetLabel);
+            reset.disabled = readOnly || busy || resetInactive;
+            reset.classList.toggle("is-default", resetInactive);
+            const cell = el("div", "bm-row-actions bm-harness-actions");
+            cell.append(reset);
+            row.append(cell);
+          } else {
+            row.append(rowActions(size, Boolean(slot)));
+          }
           grid.append(row);
         });
         state.flashSizes = {};
@@ -1096,12 +1243,15 @@
 
       scroll.append(grid);
       bodyEl.append(scroll);
+      if (state.harnessMode && state.harness === "werk") {
+        bodyEl.append(el("p", "hint bm-harness-werk-hint", G.text("js.settings.tier_routing.harness.werk_hint", "Werk: provider selector applies per slot; an openrouter/local route may need the account remedy from the tiers section.")));
+      }
 
       const globalErr = el("p", "ierr bm-global-err");
       globalErr.setAttribute("role", "alert");
       globalErr.hidden = true;
       bodyEl.append(globalErr);
-      if (TB) TB.mount(bodyEl, host, state, updateLiveFeedback);
+      if (TB && !state.harnessMode) TB.mount(bodyEl, host, state, updateLiveFeedback);
 
       if (!isMulti) {
         bodyEl.append(el("div", "bm-single-preview"));
@@ -1121,9 +1271,101 @@
       });
     }
 
+    function applyHarnessAuthoritative(opState, authoritative) {
+      if (!opState || !authoritative || typeof authoritative !== "object") return;
+      M.SIZES.forEach(function (size) {
+        const item = authoritative[size];
+        if (!item || typeof item !== "object") return;
+        opState.harnessStored[size] = item.stored && typeof item.stored === "object" ? copyTierLeaf(item.stored) : null;
+        if (item.source) opState.harnessSources[size] = item.source;
+        if (!opState.harnessReset[size] && !opState.harnessEdited[size]) {
+          const resolved = item.resolved && typeof item.resolved === "object" ? item.resolved : {};
+          opState.slots[size] = Ops.cleanSlot({
+            harness: opState.harness,
+            provider: resolved.provider || "",
+            model: resolved.model || "",
+            effort: resolved.effort || ""
+          });
+          opState.harnessProviderTouched[size] = false;
+        }
+      });
+    }
+
+    function applyHarnessSave() {
+      if (!state || !state.harnessMode || state.harnessPending || state.harnessUnsupported || state.readOnly || !host.editable) return;
+      if (typeof host.saveHarnessTiers !== "function") return;
+      const opState = state;
+      const op = ++requestSeq;
+      const harness = state.harness;
+      const slots = {}, resets = {}, edited = {}, providerTouched = {}, stored = {};
+      M.SIZES.forEach(function (size) {
+        const draft = Ops.cleanSlot(state.slots[size]) || { harness: harness, provider: "", model: "", effort: "" };
+        slots[size] = draft;
+        resets[size] = Boolean(state.harnessReset[size]);
+        edited[size] = Boolean(state.harnessEdited[size]);
+        providerTouched[size] = Boolean(state.harnessProviderTouched[size]);
+        stored[size] = state.harnessStored && state.harnessStored[size] ? copyTierLeaf(state.harnessStored[size]) : null;
+      });
+      state.harnessPending = true;
+      state.saveError = "";
+      renderModal();
+      let pending;
+      try {
+        pending = host.saveHarnessTiers(harness, {
+          slots: slots, resets: resets, edited: edited,
+          providerTouched: providerTouched, stored: stored
+        });
+      } catch (error) {
+        pending = Promise.resolve({ ok: false, error: String(error && error.message || error || "") });
+      }
+      Promise.resolve(pending).then(function (result) {
+        if (op !== requestSeq || state !== opState || !dialog) return;
+        state.harnessPending = false;
+        if (result && result.authoritative) applyHarnessAuthoritative(state, result.authoritative);
+        if (result && result.ok) {
+          state.saveError = "";
+          close(true);
+          return;
+        }
+        if (result && result.unsupported) {
+          state.harnessUnsupported = true;
+          state.saveError = result.error || tr("js.settings.error.upgrade_required");
+        } else {
+          state.saveError = result && result.error ? result.error : tr("js.settings.error.config_error");
+        }
+        if (op !== requestSeq || state !== opState || !dialog) return;
+        renderModal();
+      }, function (error) {
+        if (op !== requestSeq || state !== opState || !dialog) return;
+        state.harnessPending = false;
+        state.saveError = String(error && error.message || error || tr("js.settings.error.config_error"));
+        if (op !== requestSeq || state !== opState || !dialog) return;
+        renderModal();
+      });
+    }
+
     function renderFooter() {
       destroyHold();
       footEl.replaceChildren();
+      if (state && state.harnessMode) {
+        const busy = Boolean(state.harnessPending);
+        const refsWrap = el("div", "bm-foot-refs");
+        refsWrap.append(el("span", "", G.text("js.settings.tier_routing.harness.foot", "agents.tier · {0} · {1} slots", dispHarness(state.harness), host.S.scope === "project" ? tr("js.settings.tier_routing.prec.project") : tr("js.settings.tier_routing.scope.global"))));
+        const acts = el("div", "bm-foot-acts");
+        const cancelBtn = btn("btn ghost bm-cancel-btn", tr("js.settings.tier_routing.cancel"), function () { if (busy) return; close(); });
+        cancelBtn.disabled = busy;
+        acts.append(cancelBtn);
+        if (!state.readOnly) {
+          const applyBtn = btn("btn pri bm-apply-btn bm-harness-apply", tr("js.settings.tier_routing.modal.apply"), function () {
+            applyHarnessSave();
+          });
+          applyBtn.disabled = busy || Boolean(state.harnessUnsupported) || !validateState().ok;
+          if (state.harnessUnsupported) applyBtn.title = tr("js.settings.error.upgrade_required");
+          acts.append(applyBtn);
+        }
+        footEl.append(refsWrap, acts);
+        return;
+      }
 
       const view = host.S.view;
       const bundleMeta = state.isNew
@@ -1271,6 +1513,7 @@
       if (!raw) return;
 
       const parsed = Ops.fromPersisted(raw);
+      requestSeq++;
       const readOnly = Boolean(opts.readOnly) || !host.editable || host.S.scope === "project" || legacy || Boolean(bundleMeta && bundleMeta.read_only);
       state = {
         isNew: false,
@@ -1291,11 +1534,68 @@
       if (host.onModalStateChange) host.onModalStateChange();
     }
 
+    // Harness Mode: the unified modal with locked built-in identity and
+    // four fixed agents.tier slots hydrated from the live snapshot.
+    function openHarness(harness, opts) {
+      opts = opts || {};
+      const view = host.S.view;
+      if (!view || host.S.saving) return;
+      const h = String(harness || "").trim().toLowerCase();
+      if (!h || (M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(h) < 0)) return;
+      const snap = typeof host.harnessTierSnapshot === "function" ? (host.harnessTierSnapshot()[h] || {}) : {};
+      const slots = {}, defaults = {}, sources = {}, resets = {}, stored = {}, edited = {}, providerTouched = {};
+      M.SIZES.forEach(function (size) {
+        const cur = snap[size] || {};
+        const dflt = cur.default || {};
+        const curResolved = cur.resolved && typeof cur.resolved === "object" ? cur.resolved : cur;
+        stored[size] = cur.stored && typeof cur.stored === "object" ? copyTierLeaf(cur.stored) : null;
+        slots[size] = Ops.cleanSlot({ harness: h, provider: curResolved.provider || "", model: curResolved.model || "", effort: curResolved.effort || "" });
+        defaults[size] = Ops.cleanSlot({ harness: h, provider: dflt.provider || "", model: dflt.model || "", effort: dflt.effort || "" });
+        sources[size] = cur.source || "builtin";
+        resets[size] = false;
+        edited[size] = false;
+        providerTouched[size] = false;
+      });
+      const metadataAvailable = typeof host.harnessMetadataAvailable === "function" ? host.harnessMetadataAvailable() : true;
+      const unsupported = typeof host.harnessAtomicUnsupported === "function" ? host.harnessAtomicUnsupported() : false;
+      const readOnly = Boolean(opts.readOnly) || !host.editable || host.S.scope === "builtin" || !metadataAvailable;
+      requestSeq++;
+      state = {
+        isNew: false,
+        fromClone: false,
+        legacy: false,
+        readOnly: readOnly,
+        harnessMode: true,
+        harness: h,
+        harnessDefaults: defaults,
+        harnessSources: sources,
+        harnessReset: resets,
+        harnessStored: stored,
+        harnessEdited: edited,
+        harnessProviderTouched: providerTouched,
+        harnessPending: false,
+        harnessUnsupported: unsupported,
+        harnessMetadataMissing: !metadataAvailable,
+        saveError: unsupported ? tr("js.settings.error.upgrade_required") : "",
+        originalName: h,
+        draftName: h,
+        renamingInline: false,
+        selectNameOnFocus: false,
+        mode: "multi",
+        single: null,
+        slots: slots,
+        pendingModeSwitch: null,
+        flashSizes: {}
+      };
+      renderModal();
+    }
+
     function openNew(opts) {
       opts = opts || {};
       if (!host.editable || host.S.scope !== "global" || host.S.saving || !host.S.view) return;
       const mode = opts.mode === "multi" ? "multi" : "single";
       const h = seedHarness();
+      requestSeq++;
       state = {
         isNew: true,
         fromClone: false,
@@ -1319,6 +1619,7 @@
       if (!host.editable || host.S.scope !== "global" || host.S.saving || !host.S.view) return;
       const parsed = Ops.fromPersisted(persistedSource);
       const candidate = Ops.cloneName(baseName, isNameTaken);
+      requestSeq++;
       state = {
         isNew: true,
         fromClone: true,
@@ -1347,7 +1648,9 @@
       openCloneDraft(sourceName, raw);
     }
 
-    function close() {
+    function close(force) {
+      if (state && state.harnessMode && state.harnessPending && !force) return false;
+      requestSeq++;
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
       endDrag();
@@ -1363,6 +1666,7 @@
         else dialog.open = false;
       }
       if (wasOpen && host.onModalStateChange) host.onModalStateChange();
+      return true;
     }
 
     function isOpen() {
@@ -1370,14 +1674,14 @@
     }
 
     function activeBundle() {
-      return state && !state.isNew ? { name: state.originalName, legacy: state.legacy } : null;
+      return state && !state.isNew && !state.harnessMode ? { name: state.originalName, legacy: state.legacy } : null;
     }
 
     function dispose() {
       accountDocs.forEach(function (doc) {
         if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
       });
-      close();
+      close(true);
       if (dialog && dialog.parentNode) dialog.parentNode.removeChild(dialog);
       dialog = null;
     }
@@ -1386,6 +1690,7 @@
       openEdit: openEdit,
       openNew: openNew,
       openClone: openClone,
+      openHarness: openHarness,
       close: close,
       isOpen: isOpen,
       activeBundle: activeBundle,

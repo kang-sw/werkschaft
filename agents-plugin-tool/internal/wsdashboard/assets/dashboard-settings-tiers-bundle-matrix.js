@@ -129,6 +129,97 @@
     if (tip) tip.hidden = true;
   }
 
+  // Built-in Harnesses: one row per fixed-identity harness showing its four
+  // agents.tier slots at a glance. Clicking a row (or its Edit button) opens
+  // the unified bundle modal in locked Harness Mode. Data comes from the
+  // host's live agents.tier snapshot; empty slots read as unset.
+  function renderHarnesses(host) {
+    const S = host.S;
+    const snap = typeof host.harnessTierSnapshot === "function" ? host.harnessTierSnapshot() : null;
+    const card = el("section", "bm-card bm-harness-card");
+    card.setAttribute("data-builtin-harnesses", "1");
+    const head = el("div", "bm-hd");
+    const titleWrap = el("div", "bm-hd-title");
+    titleWrap.append(
+      el("b", "", G.text ? G.text("js.settings.tier_routing.harness.matrix_title", "Built-in Harnesses") : "Built-in Harnesses"),
+      el("span", "bm-count", String((M.BUILTIN_HARNESSES || []).length)),
+      el("span", "tag", G.text ? G.text("js.settings.tier_routing.harness.mode_badge", "Harness mode") : "Harness mode")
+    );
+    head.append(titleWrap, el("span", "hint", G.text ? G.text("js.settings.tier_routing.harness.matrix_hint", "Click a row to edit (fixed S/M/L/XL, identity locked)") : ""));
+    card.append(head);
+    const scroll = el("div", "bm-scroll"), table = el("table", "bm-tbl bm-harness-tbl");
+    const thead = el("thead"), header = el("tr"), tbody = el("tbody");
+    [tr("js.settings.tier_routing.harness")].concat(M.SIZES.map(M.sh), [tr("js.settings.tier_routing.matrix.action")]).forEach(function (label) {
+      const th = el("th", "", label);
+      th.scope = "col";
+      header.append(th);
+    });
+    thead.append(header);
+    table.append(thead, tbody);
+    (M.BUILTIN_HARNESSES || M.PALETTE).forEach(function (h) {
+      const slots = (snap && snap[h]) || {};
+      const disabled = M.harnessDisabled ? M.harnessDisabled(S.view, h) : false;
+      const row = el("tr", "bm-row bm-harness-row" + (disabled ? " tr-disabled" : ""));
+      row.tabIndex = 0;
+      row.dataset.harnessRow = h;
+      if (disabled) row.dataset.tierDisabled = h;
+      function openThis() { if (host.openHarnessModal) host.openHarnessModal(h); }
+      row.addEventListener("click", function (e) {
+        if (e.target && e.target.closest && e.target.closest("button")) return;
+        openThis();
+      });
+      row.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        if (e.target && e.target.closest && e.target.closest("button")) return;
+        e.preventDefault();
+        openThis();
+      });
+      const nameTd = el("td");
+      const nameCell = el("div", "bm-name-cell");
+      const idRow = el("div", "bm-harness-id");
+      const harnessMark = G.harnessIcon ? G.harnessIcon(h, { title: dispHarness(h) }) : null;
+      if (harnessMark) idRow.append(harnessMark);
+      const nameBtn = btn("bm-name-btn", dispHarness(h), function (e) { if (e) e.stopPropagation(); openThis(); });
+      nameBtn.dataset.harnessNameBtn = h;
+      idRow.append(nameBtn);
+      const tags = el("div", "bm-name-tags");
+      tags.append(el("span", "tag", G.text ? G.text("js.settings.tier_routing.harness.builtin_tag", "Built-in") : "Built-in"));
+      if (disabled) tags.append(el("span", "tag warn tr-warning", disabledText(h)));
+      nameCell.append(idRow, tags);
+      nameTd.append(nameCell);
+      row.append(nameTd);
+      M.SIZES.forEach(function (size) {
+        const slot = slots[size] || {};
+        const td = el("td", "bm-harness-cell");
+        const model = slot.model || providerText(slot);
+        const cell = el("div", "bm-harness-slot" + (model ? "" : " is-unset"));
+        cell.append(el("span", "bm-harness-model", model || "—"));
+        if (slot.effort) cell.append(el("span", "tag", slot.effort));
+        if (slot.source) {
+          const prov = el("span", "bm-prov-dot src-" + slot.source, "●");
+          prov.title = slot.source;
+          cell.append(prov);
+        }
+        td.append(cell);
+        row.append(td);
+      });
+      const actTd = el("td");
+      const acts = el("div", "bm-row-acts");
+      const editLabel = G.text ? G.text("js.settings.tier_routing.harness.edit", "Edit") : "Edit";
+      const editBtn = btn("bm-act-btn", editLabel, function (e) { if (e) e.stopPropagation(); openThis(); });
+      editBtn.title = G.text ? G.text("js.settings.tier_routing.harness.edit_hint", "Edit built-in harness tiers") : "Edit built-in harness tiers";
+      editBtn.setAttribute("aria-label", editLabel);
+      acts.append(editBtn);
+      actTd.append(acts);
+      row.append(actTd);
+      tbody.append(row);
+    });
+    scroll.append(table);
+    card.append(scroll);
+    return card;
+  }
+  function providerText(slot) { return slot && slot.provider ? slot.provider : ""; }
+
   function render(host, legacy) {
     const S = host.S, view = S.view, project = S.scope === "project";
     const bundles = legacy
@@ -351,6 +442,11 @@
 
     scroll.append(table);
     card.append(scroll);
+    if (!legacy) {
+      const wrap = el("div", "bm-stack");
+      wrap.append(renderHarnesses(host), card);
+      return wrap;
+    }
     return card;
   }
 

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { assetsDir, enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
+const { waitUntil: sharedWaitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 // Inspector controls by the name focus restore uses: "<selector>:<part>".
 const control = (card, key) => card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
@@ -398,6 +399,77 @@ test('terminal cards, size chips and bundles highlight upstream on hover and key
   }
 });
 
+test('depth-0 tier cubes show 2x2 configured quadrants for harnesses and bundles plus a 1x1 single-tier cube', async () => {
+  const entry = (h, size, model) => ({ key: 'agents.tier', selectors: { harness: h, tier: size }, value: { backend: h, model, effort: 'high' }, default: {}, layers: [] });
+  const slot = model => ({ harness: 'codex', model, effort: 'high' });
+  const snapshot = { entries: [
+    ...['small', 'medium', 'large', 'xlarge'].map(s => entry('claude', s, 'claude-' + s)),
+    entry('codex', 'small', 'luna'), entry('codex', 'large', 'sol'),
+    entry('werk', 'small', ''), entry('werk', 'large', '')
+  ] };
+  const f = await mountEditor({
+    snapshot,
+    storedGlobal: { bundles: {
+      allfour: { slots: { small: slot('s'), medium: slot('m'), large: slot('l'), xlarge: slot('x') } },
+      partial: { slots: { small: slot('s'), large: slot('l') } },
+      none: { slots: {} },
+      solo: { harness: 'codex', model: 'qwen4-35b-a3b', effort: 'low' },
+      solooff: { harness: '', model: '' }
+    } }
+  });
+  const cube = id => f.card.querySelector('[data-id="' + id + '"] .tcube');
+  const states = c => c.querySelectorAll('.tcq').map(q => q.dataset.size + ':' + (q.classList.contains('on') ? '1' : '0'));
+
+  // Built-in harnesses: all four lit, partial, and unset tiers.
+  const claude = cube('h:claude');
+  assert.equal(claude.dataset.tierCube, 'multi');
+  assert.deepEqual(states(claude), ['small:1', 'medium:1', 'large:1', 'xlarge:1']);
+  assert.equal(claude.dataset.lit, 'small,medium,large,xlarge');
+  assert.equal(claude.getAttribute('role'), 'img');
+  assert.match(claude.getAttribute('aria-label'), /Multi-tier/);
+  assert.match(claude.getAttribute('aria-label'), /S ✓ · M ✓ · L ✓ · XL ✓/);
+  assert.equal(claude.title, claude.getAttribute('aria-label'));
+  assert.equal(claude.textContent, '', 'cube carries no letter text');
+  const codex = cube('h:codex');
+  assert.deepEqual(states(codex), ['small:1', 'medium:0', 'large:1', 'xlarge:0']);
+  assert.equal(codex.dataset.lit, 'small,large');
+  assert.match(codex.getAttribute('aria-label'), /S ✓ · M ✕ · L ✓ · XL ✕/);
+  const agy = cube('h:agy');
+  assert.deepEqual(states(agy), ['small:0', 'medium:0', 'large:0', 'xlarge:0']);
+  assert.equal(agy.dataset.lit, '');
+  const werk = cube('h:werk');
+  assert.deepEqual(states(werk), ['small:0', 'medium:0', 'large:0', 'xlarge:0']);
+  assert.match(werk.getAttribute('aria-label'), /S ✕ · M ✕ · L ✕ · XL ✕/);
+  assert.equal(werk.title, werk.getAttribute('aria-label'));
+
+  // Bundles: all four slots, partial slots, empty slots; quadrants keep drop targets.
+  assert.deepEqual(states(cube('b:allfour')), ['small:1', 'medium:1', 'large:1', 'xlarge:1']);
+  assert.deepEqual(states(cube('b:partial')), ['small:1', 'medium:0', 'large:1', 'xlarge:0']);
+  assert.equal(cube('b:partial').dataset.lit, 'small,large');
+  assert.deepEqual(states(cube('b:none')), ['small:0', 'medium:0', 'large:0', 'xlarge:0']);
+  assert.equal(f.card.querySelector('[data-drop="harness:claude:small"]').dataset.size, 'small');
+  assert.equal(f.card.querySelector('[data-drop="harness:codex:small"]').title, 'Pin to codex.small');
+  assert.equal(f.card.querySelector('[data-drop="bundle:partial:medium"]').dataset.size, 'medium');
+
+  // Single-tier 1x1 cube: undivided same footprint, lit when configured.
+  const solo = cube('b:solo');
+  assert.equal(solo.dataset.tierCube, 'single');
+  assert.equal(solo.querySelectorAll('.tcq').length, 0);
+  assert.equal(solo.classList.contains('on'), true);
+  assert.equal(solo.classList.contains('off'), false);
+  assert.equal(solo.dataset.lit, 'small,medium,large,xlarge');
+  assert.equal(solo.textContent, '');
+  assert.equal(solo.getAttribute('role'), 'img');
+  assert.match(solo.getAttribute('aria-label'), /Single model/);
+  assert.match(solo.getAttribute('aria-label'), /S ✓ · M ✓ · L ✓ · XL ✓/);
+  assert.equal(solo.title, solo.getAttribute('aria-label'));
+  const soloOff = cube('b:solooff');
+  assert.equal(soloOff.dataset.tierCube, 'single');
+  assert.equal(soloOff.classList.contains('off'), true);
+  assert.equal(soloOff.dataset.lit, '');
+  assert.match(soloOff.getAttribute('aria-label'), /S ✕ · M ✕ · L ✕ · XL ✕/);
+});
+
 test('Add Group lives below depth-1 cards and retains the creation flow', async () => {
   for (const editable of [true, false]) {
     const { card } = await mountEditor({ editable });
@@ -651,7 +723,11 @@ test('supervisor roles use localized stage titles with stable inspectable slugs'
     for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
       const node = card.querySelector('[data-node="' + name + '"]');
       assert.equal(node.querySelector('.nm').textContent, table['js.settings.tier_routing.role.' + name.replaceAll('-', '_')]);
-      assert.equal(node.title, name);
+      assert.equal(node.title.split(' — ')[0], name === 'worker-supervisor-triage' || name === 'worker-supervisor-alert' ? node.querySelector('.nm').textContent : name);
+      assert.equal(node.dataset.singleSource, name);
+      assert.equal(node.querySelector('.szl').dataset.tierIcon, size);
+      assert.ok(node.querySelector('.szl svg.tier-svg'), 'tier insignia replaces the letter mark');
+      assert.equal(node.querySelector('.szl').textContent, '');
       selectNode(card, name);
       const primary = card.querySelector('[data-tier-inspector] .prow select');
       assert.ok(primary.options.some(o => o.value === 'caller:'), name + ' can return to Caller');
@@ -800,6 +876,7 @@ test('caller/lead names remain valid for groups and bundles while sigil names ar
 test('playbook help localizes shared hover and inspector text, positions once and suppresses ports/click/drag', async () => {
   const key = 'js.tiers.playbook.ticket-impl.description';
   const {card, win, doc} = await mountEditor({descriptions: {'ticket-impl': 'English fallback'},
+    storedGlobal: {nodes: {'ticket-impl': {'*': 'implement:*', small: 'claude.small'}}},
     table: {...enTable, [key]: 'Localized description'}});
   let role = card.querySelector('[data-node="ticket-impl"]');
   const tip = card.querySelector('.tr-tip');
@@ -809,7 +886,8 @@ test('playbook help localizes shared hover and inspector text, positions once an
   role.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, false);
   assert.match(tip.textContent, /ticket-impl/);
-  assert.equal(tip.querySelector('.sz').textContent, 'L');
+  assert.equal(tip.querySelector('.sz [data-tier-icon]').dataset.tierIcon, 'large');
+  assert.ok(tip.querySelector('.sz svg.tier-svg'));
   assert.equal(tip.querySelector('p').textContent, 'Localized description');
   assert.equal(tip.style.left, '54px');
   assert.equal(tip.style.top, '146px');
@@ -893,12 +971,20 @@ test('Option A resting anatomy preserves exception and operational warning signa
     const node = card.querySelector(`[data-node="${name}"]`);
     assert.ok(node.classList.contains('kind-' + kind));
     assert.ok(node.classList.contains('d-' + dest));
-    assert.ok(node.querySelector('.dot'));
+    if (kind === 'role') {
+      // Leaf role cards carry a person (or circuit for single-source) SVG icon;
+      // only non-leaf kinds keep the plain .dot marker.
+      assert.ok(node.querySelector('[data-node-icon="person"] svg') || node.querySelector('[data-node-icon="circuit"] svg'), name + ' role icon');
+      assert.ok(node.querySelector('[data-node-icon]'));
+    } else {
+      assert.ok(node.querySelector('.dot'));
+    }
     assert.equal(node.querySelector('.nm').textContent, name);
-    assert.ok(node.querySelector('[data-port]'));
+    if (name === 'review') assert.ok(node.querySelector('[data-port]'), 'explicit tier pins carry the port marker');
+    else assert.equal(node.querySelector('[data-port]'), null, 'wildcard-only cards keep no visible star port');
   }
   assert.equal(card.querySelector('[data-node="my-group"] .cnt').textContent, '1');
-  assert.equal(card.querySelector('[data-node="ticket-impl"] .szl').textContent, 'L');
+  assert.equal(card.querySelector('[data-node="ticket-impl"] .szl').dataset.tierIcon, 'large');
   const exception = card.querySelector('[data-node="review"] .pin[data-selector="small"]');
   assert.ok(exception.classList.contains('d-lead'));
   assert.match(exception.title, /S.*@lead.large/);
@@ -912,28 +998,17 @@ test('Option A resting anatomy preserves exception and operational warning signa
 
 const escape = win => win.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}});
 
-test('destination legend, wire and terminal hover/click share pin highlighting and layered Escape', async () => {
+test('destination legend removed; terminal hover previews, terminal click opens harness modal, wire pin and layered Escape still work', async () => {
   const {card, win} = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
   const legend = card.querySelector('.legend-bar');
-  for (const kind of ['g', 'u', 'r', 'e']) assert.ok(legend.querySelector('.kindkey .kk.' + kind));
-  const families = legend.querySelectorAll('.dlg[data-dest]');
-  assert.deepEqual(families.map(f => f.dataset.dest), ['caller', 'lead', 'codex']);
-  const caller = legend.querySelector('[data-dest="caller"]');
-  assert.equal(Number(caller.querySelector('.n').textContent), 6);
-  caller.dispatchEvent({type: 'mouseover', bubbles: true});
-  assert.ok(card.classList.contains('focusing'));
-  assert.ok(card.querySelector('[data-node="ticket-impl"]').classList.contains('lit'));
-  assert.equal(card.querySelector('[data-node="review"]').classList.contains('lit'), false);
-  caller.click();
-  legend.dispatchEvent({type: 'mouseleave'});
-  assert.equal(caller.getAttribute('aria-pressed'), 'true');
-  assert.ok(card.querySelector('[data-id="caller"]').classList.contains('pinned'));
-  selectNode(card, 'review');
-  escape(win);
-  assert.equal(card.querySelector('[data-tier-inspector]'), null);
-  assert.equal(card.querySelector('.dlg[data-dest="caller"]').getAttribute('aria-pressed'), 'true');
-  escape(win);
-  assert.equal(card.classList.contains('focusing'), false);
+  assert.equal(legend.hidden, true, 'legend row removed');
+  assert.equal(card.querySelectorAll('.dlg[data-dest]').length, 0);
+  const term = card.querySelector('[data-id="h:codex"]');
+  assert.ok(term);
+  assert.equal(card.querySelector('[data-harness-edit]'), null, 'no separate Depth-0 Edit button');
+  term.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.ok(card.querySelector('[data-node="review"]').classList.contains('lit'), 'hover previews connected edges');
+  card.querySelector('.body').dispatchEvent({type: 'mouseleave'});
   const hit = card.querySelector('.whit[data-key]');
   assert.ok(hit);
   hit.dispatchEvent({type: 'mouseover', bubbles: true});
@@ -947,14 +1022,12 @@ test('destination legend, wire and terminal hover/click share pin highlighting a
   assert.ok(wire().classList.contains('lit'), 'first Escape leaves edge pin');
   escape(win);
   assert.equal(card.classList.contains('focusing'), false);
-  const term = card.querySelector('[data-id="h:codex"]');
-  term.dispatchEvent({type: 'mouseover', bubbles: true});
-  assert.ok(card.querySelector('[data-node="review"]').classList.contains('lit'));
-  term.click();
-  card.querySelector('.body').dispatchEvent({type: 'mouseleave'});
-  assert.ok(term.classList.contains('pinned'));
-  escape(win);
-  assert.equal(term.classList.contains('pinned'), false);
+  card.querySelector('[data-id="h:codex"]').click();
+  const dialog = card.querySelector('dialog.bm-dialog[open]');
+  assert.ok(dialog, 'clicking Depth-0 harness card body opens Harness Mode');
+  assert.equal(dialog.dataset.harnessMode, 'codex');
+  dialog.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  assert.equal(card.querySelector('dialog.bm-dialog[open]'), null);
 });
 
 for (const name of ['review', 'my-group', 'ticket-impl']) {
@@ -1080,7 +1153,8 @@ test('project bare-remapped implicit edges retain concrete destination/model/cou
   node.dispatchEvent({type: 'mouseover', bubbles: true});
   assert.match(card.querySelector('.tr-tip').textContent, /codex.medium.*codex-model/);
   assert.match(card.querySelector('.trace').textContent, /codex-model/);
-  assert.equal(Number(card.querySelector('.dlg[data-dest="codex"] .n').textContent), 8);
+  assert.equal(card.querySelector('.legend-bar').hidden, true);
+  assert.equal(card.querySelectorAll('.dlg[data-dest]').length, 0);
   assert.ok(card.querySelector('[data-bare="large"].unavail'));
   for (const name of ['explicit', 'lead']) assert.equal(card.querySelector(`[data-node="${name}"]`).classList.contains('unavail'), false);
 });
@@ -1399,9 +1473,8 @@ test('Escape closes combobox, badge popover, inline rename, then modal while gra
   form.querySelector('input').value = 'draft-group';
   form.dispatchEvent({type: 'submit', bubbles: true});
   await tick();
-  f.card.querySelector('.legend-bar [data-dest="caller"]').click();
   const pinned = plain(f.state.pinDest), before = plain(f.state.scopes.global.cur);
-  assert.ok(pinned);
+  assert.equal(pinned, null, 'destination pinning removed');
   openBundle(f, 'a');
   rename(f, 'unapplied-rename');
   const d = modal(f);
@@ -2613,8 +2686,7 @@ test('graph, palette, tip, traces, and inspector display Pi, pi.*, retired pi, a
   for (const s of SIZES) {
     assert.equal(term.querySelector('[data-drop="harness:pi-rpc:' + s + '"]').title, 'Pin to pi.' + s);
   }
-  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('Pi'), true);
-  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('pi-rpc'), false);
+  assert.equal(f.card.querySelector('.legend-bar').hidden, true);
 
   const bTerm = f.card.querySelector('[data-id="b:pi-rpc-custom"]');
   assert.equal(bTerm.querySelector('.tn').textContent, 'pi-rpc-custom');
@@ -3283,4 +3355,2374 @@ test('inspector and group filter disabled bundle selectors, preserve stored bund
   target = control(f.card, '*:target');
   assert.equal(target.options.find(o => o.value === 'bundle:single-off').disabled, false);
   assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref'), null);
+});
+
+// ---- v2 live-source prototype: tier insignia, active-only pins, calm/vivid wires, 5-split drag matrix
+test('shared #agisland tier SVG insignia replaces letter marks on cards, strips, tooltips and inspector', async () => {
+  const f = await mountEditor({storedGlobal: {
+    nodes: {'ticket-impl': {'*': 'implement:*', small: 'claude.small'}, review: {'*': 'codex.*', xlarge: 'claude.large'}},
+    bundles: {muse: {slots: {small: {harness: 'codex', model: 's'}, medium: {harness: 'codex', model: 'm'}, large: {harness: 'codex', model: 'l'}, xlarge: {harness: 'codex', model: 'x'}}}}
+  }});
+  const G = f.win.WsTierGraph;
+  const shapes = size => G.tierBadgeSvg(size).children.map(c => [c.tagName.toLowerCase(), c.attrs]);
+  assert.equal(G.tierBadgeSvg('small').getAttribute('viewBox'), '0 0 10 10');
+  assert.deepEqual(shapes('small'), [['circle', {cx: '5', cy: '5', r: '1.5', fill: '#b9c0cb'}]]);
+  assert.deepEqual(shapes('medium'), [
+    ['circle', {cx: '3.4', cy: '5', r: '1.25', fill: '#6cbcf5'}],
+    ['circle', {cx: '6.6', cy: '5', r: '1.25', fill: '#6cbcf5'}]
+  ]);
+  assert.deepEqual(shapes('large'), [
+    ['circle', {cx: '5', cy: '3.1', r: '1.1', fill: '#f2bb4a'}],
+    ['circle', {cx: '3.2', cy: '6.2', r: '1.1', fill: '#f2bb4a'}],
+    ['circle', {cx: '6.8', cy: '6.2', r: '1.1', fill: '#f2bb4a'}]
+  ]);
+  assert.deepEqual(shapes('xlarge'), [
+    ['circle', {cx: '5', cy: '5', r: '4.2', fill: 'none', stroke: '#ffd36b', 'stroke-width': '.7', opacity: '.8'}],
+    ['path', {d: 'M5 1.4L6.08 3.92L8.6 5L6.08 6.08L5 8.6L3.92 6.08L1.4 5L3.92 3.92Z', fill: '#ffd36b'}]
+  ]);
+  const icon = G.tierIcon('medium');
+  assert.equal(icon.dataset.tierIcon, 'medium');
+  assert.ok(icon.classList.contains('tier-ico'));
+  assert.equal(icon.querySelector('svg.tier-svg').dataset.tierSvg, 'medium');
+  assert.equal(icon.getAttribute('aria-label'), 'Medium');
+
+  // Cards: glyph replaces the S/M/L/XL text on leaves and single sources.
+  const leaf = f.card.querySelector('[data-node="ticket-impl"] .szl');
+  assert.equal(leaf.dataset.tierIcon, 'large');
+  assert.equal(leaf.textContent, '');
+  assert.equal(leaf.querySelectorAll('circle').length, 3);
+  assert.equal(f.card.querySelector('[data-node="worker-supervisor-triage"] .szl').dataset.tierIcon, 'small');
+  assert.equal(f.card.querySelector('[data-node="worker-supervisor-triage"] .szl').querySelectorAll('circle').length, 1);
+  // Horizontal 4-split strips use the same glyphs for S/M/L/XL only; the outer
+  // card margin handles the wildcard "*" interaction without a star segment.
+  const segs = f.card.querySelectorAll('[data-node="review"] .tstrip.src .tseg');
+  assert.deepEqual(Array.from(segs).map(s => s.dataset.tierGrab), ['small', 'medium', 'large', 'xlarge']);
+  assert.equal(segs.length, 4);
+  for (let i = 0; i < 4; i++) assert.equal(segs[i].querySelector('[data-tier-icon]').dataset.tierIcon, ['small', 'medium', 'large', 'xlarge'][i]);
+  assert.equal(f.card.querySelector('[data-node="review"] .tstrip.src [data-tier-grab="*"]'), null);
+  // Tooltip: header size, requested size row, and exception label all carry glyphs.
+  const role = f.card.querySelector('[data-node="ticket-impl"]');
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  const tip = f.card.querySelector('.tr-tip');
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.querySelector('.sz [data-tier-icon]').dataset.tierIcon, 'large');
+  assert.ok(tip.querySelector('dd [data-tier-icon="large"]'), 'requested size row uses the glyph');
+  assert.equal(tip.querySelector('dt.tier-dt [data-tier-icon]').dataset.tierIcon, 'small');
+  // Inspector: header and every size-exception row use the glyph.
+  selectNode(f.card, 'ticket-impl');
+  const insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.sz [data-tier-icon]').dataset.tierIcon, 'large');
+  openExceptions(f.card);
+  for (const size of SIZES) {
+    const row = f.card.querySelector('[data-tier-inspector] [data-exception="' + size + '"]');
+    assert.equal(row.querySelector('.sz.big [data-tier-icon]').dataset.tierIcon, size);
+    assert.equal(row.querySelector('.sz.big').textContent, '');
+  }
+});
+
+test('v2 idle pins: four centered tier slots, active explicit output satellites, and outer-margin wildcard', async () => {
+  const slot = model => ({harness: 'codex', model});
+  const f = await mountEditor({storedGlobal: {
+    bundles: {
+      muse: {slots: {small: slot('s'), medium: slot('m'), large: slot('l'), xlarge: slot('x')}},
+      solo: {harness: 'codex', model: 'qwen4-35b-a3b', effort: 'low'}
+    },
+    nodes: {
+      review: {'*': 'codex.*', xlarge: 'claude.large'},
+      explore: {'*': 'codex.*', medium: 'claude.large'},
+      converge: {'*': 'codex.small'},
+      pure: {'*': 'codex.*'},
+      'to-bundle': {'*': 'codex.*', large: 'muse'},
+      'ticket-impl': {'*': 'implement:*', small: 'review:large'}
+    }
+  }});
+  const outs = sel => Array.from(f.card.querySelector(sel).querySelectorAll('[data-pin-out]')).map(p => p.dataset.pinOut);
+  const ins = sel => Array.from(f.card.querySelector(sel).querySelectorAll('[data-pin-in]')).map(p => p.dataset.pinIn);
+  const on = sel => Array.from(f.card.querySelector(sel).querySelectorAll('[data-pin-in].on')).map(p => p.dataset.pinIn);
+  const dimIns = sel => Array.from(f.card.querySelector(sel).querySelectorAll('[data-pin-in].dim')).map(p => p.dataset.pinIn);
+  const offIns = sel => Array.from(f.card.querySelector(sel).querySelectorAll('[data-pin-in].off')).map(p => p.dataset.pinIn);
+  const outStates = sel => SIZES.map(tier => {
+    const pin = f.card.querySelector(sel + ' [data-pin-out="' + tier + '"]');
+    return pin ? (pin.classList.contains('on') ? 'on' : pin.classList.contains('dim') ? 'dim' : 'plain') : 'missing';
+  });
+  const SHORT_TIER = {small: 'S', medium: 'M', large: 'L', xlarge: 'XL'};
+  // Single-tier-only sources: one centered solid pin, unified drag, no 5-split.
+  for (const name of ['worker-supervisor-triage', 'worker-supervisor-alert']) {
+    const sel = '[data-node="' + name + '"]';
+    assert.deepEqual(outs(sel), ['single'], name);
+    const single = f.card.querySelector(sel + ' [data-pin-out="single"]');
+    assert.equal(single.dataset.pinTier, 'single');
+    assert.ok(single.classList.contains('single') && single.classList.contains('on'));
+    assert.equal(f.card.querySelector(sel + ' .tstrip.src'), null, name + ' has no tier strip');
+    assert.equal(f.card.querySelectorAll(sel + ' .opins.single').length, 1);
+  }
+  // Pure fallback: no visible output pin at rest; the outer card margin carries
+  // the wildcard grab, and fallback wires anchor at the card edge center.
+  assert.deepEqual(outs('[data-node="pure"]'), []);
+  assert.equal(f.card.querySelector('[data-node="pure"] [data-pin-out="*"]'), null);
+  assert.equal(f.card.querySelectorAll('[data-node="pure"] .pin.star').length, 0);
+  assert.equal(f.card.querySelectorAll('[data-node="pure"] .pin.rec').length, 0);
+  for (const tier of SIZES) assert.equal(f.card.querySelector('[data-node="pure"] [data-pin-out="' + tier + '"]'), null, 'no idle ' + tier + ' output pin');
+  assert.deepEqual(outs('[data-node="converge"]'), [], 'fixed *->slot also has no visible output pin');
+  // Mixed nodes: an explicit tier override reveals the full four-tooth output
+  // comb in fixed S/M/L/XL order with mapped teeth vivid (.on) and unmapped
+  // teeth dim (.dim), all grabbable as explicit selectors.
+  assert.deepEqual(outs('[data-node="review"]'), SIZES);
+  assert.deepEqual(outs('[data-node="explore"]'), SIZES);
+  assert.deepEqual(outs('[data-node="ticket-impl"]'), SIZES);
+  assert.deepEqual(outStates('[data-node="review"]'), ['dim', 'dim', 'dim', 'on']);
+  assert.deepEqual(outStates('[data-node="explore"]'), ['dim', 'on', 'dim', 'dim']);
+  assert.deepEqual(outStates('[data-node="ticket-impl"]'), ['on', 'dim', 'dim', 'dim']);
+  for (const [name, mapped] of [['review', 'xlarge'], ['explore', 'medium'], ['ticket-impl', 'small']]) {
+    for (const tier of SIZES) {
+      const pin = f.card.querySelector('[data-node="' + name + '"] [data-pin-out="' + tier + '"]');
+      assert.ok(pin.classList.contains('sat') && !pin.classList.contains('rec'), name + ' ' + tier + ' comb tooth');
+      assert.equal(pin.dataset.selector, tier, name + ' ' + tier + ' drag selector');
+      assert.equal(pin.dataset.port, '1');
+      assert.equal(pin.dataset.pinTier, tier);
+      assert.equal(pin.dataset.pinOwner, 'n:' + name);
+      if (tier !== mapped) assert.equal(pin.title, SHORT_TIER[tier] + ' — ' + enTable['js.settings.tier_routing.drop.port']);
+    }
+  }
+  const sat = f.card.querySelector('[data-node="explore"] [data-pin-out="medium"]');
+  assert.ok(sat.classList.contains('sat') && sat.classList.contains('on'));
+  assert.equal(sat.dataset.pinTier, 'medium');
+  assert.equal(sat.dataset.pinOwner, 'n:explore');
+  assert.match(sat.title, /^M → claude.large/);
+  assert.ok(f.card.querySelector('[data-node="review"] [data-pin-out="xlarge"]').title.startsWith('XL → claude'));
+  assert.equal(f.card.querySelectorAll('[data-node="review"] .pin.rec').length, 0);
+  // Tunnels keep horizontal strips + 4 tier drop-slot pins [S,M,L,XL]; any
+  // mapped input slot shows the comb (mapped on, unmapped dim).
+  const tunnelSel = '[data-node="review"]';
+  assert.equal(f.card.querySelectorAll(tunnelSel + ' .tstrip.src').length, 1);
+  assert.deepEqual(Array.from(f.card.querySelector(tunnelSel + ' .tstrip.src').querySelectorAll('.tseg')).map(s => s.dataset.tierGrab), ['small', 'medium', 'large', 'xlarge']);
+  assert.deepEqual(ins(tunnelSel), ['small', 'medium', 'large', 'xlarge']);
+  assert.deepEqual(on(tunnelSel), ['large'], 'inbound cross-tier exception lands on the large slot only');
+  assert.deepEqual(dimIns(tunnelSel), ['small', 'medium', 'xlarge'], 'unmapped input slots stay visible but dim');
+  assert.deepEqual(offIns(tunnelSel), []);
+  assert.deepEqual(Array.from(f.card.querySelector(tunnelSel + ' .tstrip.drop').querySelectorAll('.tseg')).map(s => s.dataset.dropSlot), ['small', 'medium', 'large', 'xlarge'].map(s => 'node:review:' + s));
+  for (const tier of ['small', 'medium', 'large', 'xlarge']) {
+    assert.equal(f.card.querySelector(tunnelSel + ' [data-pin-in="' + tier + '"]').dataset.dropSlot, 'node:review:' + tier);
+  }
+  // 4-slot terminals: 4 pins in DOM; inactive pins sit off until drag bloom.
+  for (const [id, prefix] of [['h:claude', 'harness:claude'], ['h:codex', 'harness:codex'], ['caller', 'caller'], ['@lead', '@lead'], ['b:muse', 'bundle:muse']]) {
+    const sel = '[data-id="' + id + '"]';
+    assert.ok(f.card.querySelector(sel), id);
+    assert.deepEqual(ins(sel), ['small', 'medium', 'large', 'xlarge'], id);
+    assert.equal(f.card.querySelectorAll(sel + ' [data-pin-out]').length, 0, id);
+    assert.deepEqual(Array.from(f.card.querySelector(sel + ' .tstrip.drop').querySelectorAll('.tseg')).map(s => s.dataset.dropSlot), ['small', 'medium', 'large', 'xlarge'].map(s => prefix + ':' + s), id);
+    for (const tier of ['small', 'medium', 'large', 'xlarge']) {
+      const pin = f.card.querySelector(sel + ' [data-pin-in="' + tier + '"]');
+      assert.equal(pin.dataset.pinOwner, id);
+      assert.equal(pin.dataset.dropSlot, prefix + ':' + tier);
+    }
+  }
+  // Incoming lanes light only their exact concrete target satellite; wildcard fallbacks leave zero-mapped terminals clean (.off, no .dim comb).
+  assert.deepEqual(on('[data-id="h:codex"]'), ['small'], 'wildcard fallbacks leave all codex pins off; fixed converge lights small');
+  assert.deepEqual(dimIns('[data-id="h:codex"]'), ['medium', 'large', 'xlarge']);
+  assert.deepEqual(on('[data-id="h:claude"]'), ['large'], 'cross-tier large exception only');
+  assert.deepEqual(dimIns('[data-id="h:claude"]'), ['small', 'medium', 'xlarge']);
+  assert.deepEqual(on('[data-id="b:muse"]'), ['large'], 'explicit large -> muse lands on the bundle large satellite');
+  assert.deepEqual(dimIns('[data-id="b:muse"]'), ['small', 'medium', 'xlarge']);
+  assert.deepEqual(on('[data-id="@lead"]'), []);
+  assert.deepEqual(dimIns('[data-id="@lead"]'), [], 'zero-mapped targets have no dim comb');
+  assert.deepEqual(offIns('[data-id="@lead"]'), ['small', 'medium', 'large', 'xlarge'], 'zero-mapped targets keep hidden bloom pins');
+  // 1x1 single-model bundle: one centered input pin, no 5-split, unified card drop.
+  const solo = f.card.querySelector('[data-id="b:solo"]');
+  assert.equal(solo.querySelectorAll('[data-pin-in]').length, 1);
+  const soloPin = solo.querySelector('[data-pin-in="single"]');
+  assert.equal(soloPin.dataset.pinTier, 'single');
+  assert.equal(soloPin.dataset.pinOwner, 'b:solo');
+  assert.ok(soloPin.classList.contains('single') && soloPin.classList.contains('on'));
+  assert.equal(solo.querySelectorAll('.ipins.single').length, 1);
+  assert.equal(solo.querySelector('.tstrip'), null);
+  assert.equal(solo.dataset.drop, 'bundle:solo');
+});
+
+test('v2 wires: pure *->* is one calm neutral curve, vivid exceptions draw above it, and endpoints pin exact anchors', async () => {
+  const slot = model => ({harness: 'codex', model});
+  const f = await mountEditor({storedGlobal: {
+    bundles: {muse: {slots: {small: slot('s'), medium: slot('m'), large: slot('l'), xlarge: slot('x')}}},
+    nodes: {
+      review: {'*': 'codex.*', xlarge: 'claude.large'},
+      explore: {'*': 'codex.*', medium: 'claude.large'},
+      converge: {'*': 'codex.small'},
+      pure: {'*': 'codex.*'}
+    }
+  }});
+  const wires = Array.from(f.card.querySelectorAll('.wire'));
+  const wireByLane = id => wires.find(w => w.dataset.lane === id);
+  // Owner v2 tweak: neutral fallbacks stay thin solid lines; size exceptions are
+  // soft dashed tier-tinted curves at rest and brighten when lit.
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-graph.css'), 'utf8');
+  const cssRule = prefix => css.split('\n').find(l => l.startsWith(prefix)) || '';
+  const excRule = cssRule('.tr-card .wire.vivid, .tr-card .wire.fixed {');
+  assert.match(excRule, /stroke-width: 1\.5;/);
+  assert.match(excRule, /stroke-linecap: round;/);
+  assert.match(excRule, /stroke-dasharray: 1\.5 4;/);
+  assert.match(excRule, /opacity: \.68;/);
+  assert.doesNotMatch(cssRule('.tr-card .wire.neutral {'), /stroke-dasharray/);
+  assert.match(cssRule('.tr-card .wire.neutral.dash {'), /stroke-dasharray: none/);
+  assert.match(cssRule('.tr-card .wire.vivid.lit, .tr-card .wire.fixed.lit {'), /opacity: 1/);
+  assert.match(cssRule('.tr-card .wlabel {'), /opacity: \.58/);
+  // No ribbon sheath or pass-through strands exist in v2.
+  assert.equal(f.card.querySelectorAll('.wbus').length, 0);
+  assert.equal(wires.filter(w => w.classList.contains('lane')).length, 0);
+  for (const name of ['review', 'explore', 'pure']) {
+    const own = wires.filter(w => w.dataset.source === 'n:' + name);
+    assert.equal(own.length, name === 'pure' ? 1 : 2, name + ' has one fallback curve plus any exception');
+    const fb = own.find(w => w.dataset.kind === 'fallback');
+    assert.ok(fb, name + ' fallback');
+    assert.equal(fb.dataset.lane, name + '>h:codex>*');
+    assert.equal(fb.dataset.sourceTier, '*');
+    assert.equal(fb.dataset.targetTier, '*');
+    assert.equal(fb.dataset.tier, '*');
+    assert.ok(fb.classList.contains('neutral') && fb.classList.contains('fallback'));
+    assert.equal(fb.classList.contains('vivid') || fb.classList.contains('exc'), false);
+    assert.equal(fb.parentNode.getAttribute('class'), 'gcalm');
+  }
+  // No four-strand rainbow: review contributes exactly two paths.
+  assert.equal(wires.filter(w => w.dataset.source === 'n:review').length, 2);
+  const reviewExc = wireByLane('review>h:claude>xlarge');
+  assert.ok(reviewExc);
+  assert.equal(reviewExc.dataset.kind, 'exception');
+  assert.equal(reviewExc.dataset.sourceTier, 'xlarge');
+  assert.equal(reviewExc.dataset.targetTier, 'large');
+  assert.equal(reviewExc.dataset.tier, 'xlarge', 'exception colored by source tier');
+  assert.ok(reviewExc.classList.contains('vivid') && reviewExc.classList.contains('exc') && reviewExc.classList.contains('exception'));
+  assert.equal(reviewExc.parentNode.getAttribute('class'), 'gvivid');
+  const exploreExc = wireByLane('explore>h:claude>medium');
+  assert.ok(exploreExc);
+  assert.equal(exploreExc.dataset.sourceTier, 'medium');
+  assert.equal(exploreExc.dataset.targetTier, 'large', 'cross-tier exception lands on the large target pin');
+  assert.equal(exploreExc.dataset.tier, 'medium');
+  assert.ok(exploreExc.classList.contains('d-claude'));
+  // * -> slot fixed lane: center * pin to fixed target slot, vivid by destination tier.
+  const conv = wireByLane('converge>h:codex>*');
+  assert.ok(conv);
+  assert.equal(conv.dataset.kind, 'fixed');
+  assert.equal(conv.dataset.sourceTier, '*');
+  assert.equal(conv.dataset.targetTier, 'small');
+  assert.equal(conv.dataset.tier, 'small');
+  assert.ok(conv.classList.contains('vivid') && conv.classList.contains('exc') && conv.classList.contains('d-codex'));
+  assert.equal(conv.parentNode.getAttribute('class'), 'gvivid');
+  // SVG z-order: calm curves below vivid curves, then hit layer and glyph labels.
+  const svg = f.card.querySelector('.wires');
+  assert.deepEqual(Array.from(svg.children).map(g => g.getAttribute('class')), ['gcalm', 'gvivid', 'ghit', 'glbl']);
+  assert.ok(Array.from(svg.children[0].children).every(p => p.classList.contains('neutral')));
+  assert.ok(Array.from(svg.children[1].children).every(p => p.classList.contains('vivid')));
+  // Exception/fixed labels use tier glyphs and source/slot color.
+  const label = f.card.querySelector('.wlabel[data-lane="review>h:claude>xlarge"]');
+  assert.ok(label);
+  assert.equal(label.dataset.tier, 'xlarge');
+  assert.equal(label.textContent, '');
+  assert.ok(Array.from(label.children).some(c => c.tagName.toLowerCase() === 'path' && String(c.attrs.d).startsWith('M5 1.4')));
+  const medLabel = f.card.querySelector('.wlabel[data-lane="explore>h:claude>medium"]');
+  assert.ok(medLabel);
+  assert.equal(medLabel.dataset.tier, 'medium');
+  assert.equal(Array.from(medLabel.children).filter(c => c.tagName.toLowerCase() === 'circle' && c.attrs.r === '1.25').length, 2, 'medium glyph has two dots');
+  const fixedLabel = f.card.querySelector('.wlabel[data-lane="converge>h:codex>*"]');
+  assert.ok(fixedLabel);
+  assert.equal(fixedLabel.dataset.tier, 'small', 'fixed *->slot label shows destination slot glyph');
+  assert.ok(Array.from(fixedLabel.children).some(c => c.tagName.toLowerCase() === 'circle' && c.attrs.r === '1.5'));
+  // Endpoint anchoring: explicit tier wires start and end at their exact pin
+  // centers; wildcard fallbacks/fixed lanes anchor at the outer card edges.
+  const pinRect = (el, left, top) => { el._rect = {left, top, right: left + 4, bottom: top + 4, width: 4, height: 4}; };
+  const place = (sel, attr, tier, left, top) => {
+    const card = f.card.querySelector(sel);
+    assert.ok(card, sel);
+    const pin = card.querySelector('[' + attr + '="' + tier + '"]');
+    assert.ok(pin, sel + ' ' + attr + '=' + tier);
+    pinRect(pin, left, top);
+  };
+  const grid = f.card.querySelector('.graph');
+  grid._rect = {left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600};
+  f.card.querySelector('[data-node="explore"]')._rect = {left: 100, top: 100, right: 332, bottom: 136, width: 232, height: 36};
+  place('[data-node="explore"]', 'data-pin-out', 'small', 326, 103);
+  place('[data-node="explore"]', 'data-pin-out', 'medium', 330, 119);
+  place('[data-node="explore"]', 'data-pin-out', 'large', 326, 140);
+  place('[data-node="explore"]', 'data-pin-out', 'xlarge', 326, 152);
+  f.card.querySelector('[data-node="converge"]')._rect = {left: 100, top: 300, right: 332, bottom: 336, width: 232, height: 36};
+  f.card.querySelector('[data-id="h:codex"]')._rect = {left: 400, top: 200, right: 632, bottom: 236, width: 232, height: 36};
+  place('[data-id="h:codex"]', 'data-pin-in', 'small', 398, 220);
+  place('[data-id="h:codex"]', 'data-pin-in', 'medium', 390, 240);
+  place('[data-id="h:codex"]', 'data-pin-in', 'large', 390, 250);
+  place('[data-id="h:codex"]', 'data-pin-in', 'xlarge', 390, 260);
+  f.card.querySelector('[data-id="h:claude"]')._rect = {left: 400, top: 100, right: 632, bottom: 136, width: 232, height: 36};
+  place('[data-id="h:claude"]', 'data-pin-in', 'small', 390, 100);
+  place('[data-id="h:claude"]', 'data-pin-in', 'medium', 390, 102);
+  place('[data-id="h:claude"]', 'data-pin-in', 'large', 398, 112);
+  place('[data-id="h:claude"]', 'data-pin-in', 'xlarge', 390, 134);
+  f.win.WsTierGraph.drawWires({root: f.card, S: f.state});
+  const redrawn = Array.from(f.card.querySelectorAll('.wire'));
+  const wire = id => redrawn.find(w => w.dataset.lane === id);
+  const endsAt = (w, x1, y1, x2, y2) => {
+    assert.ok(w, 'wire exists');
+    const d = w.getAttribute('d');
+    assert.ok(d.startsWith('M' + x1 + ',' + y1 + ' C'), w.dataset.lane + ' starts at ' + x1 + ',' + y1 + ': ' + d);
+    assert.ok(d.endsWith(' ' + x2 + ',' + y2), w.dataset.lane + ' ends at ' + x2 + ',' + y2 + ': ' + d);
+  };
+  endsAt(wire('explore>h:codex>*'), 332, 118, 400, 218);
+  endsAt(wire('explore>h:claude>medium'), 332, 121, 400, 114);
+  endsAt(wire('converge>h:codex>*'), 332, 318, 400, 222);
+});
+
+test('v2 wire hit titles localize pin hints and prefix only size exceptions', async () => {
+  for (const [locale, table] of [['en', enTable], ['ko', koTable]]) {
+    const f = await mountEditor({table, storedGlobal: {nodes: {
+      review: {'*': 'codex.*', xlarge: 'claude.large'},
+      converge: {'*': 'codex.small'},
+      pure: {'*': 'codex.*'}
+    }}});
+    const hitTitle = lane => {
+      const hit = f.card.querySelector('.whit[data-lane="' + lane + '"]');
+      assert.ok(hit, locale + ' ' + lane + ' hit path');
+      const titles = Array.from(hit.children).filter(c => c.tagName.toLowerCase() === 'title');
+      assert.equal(titles.length, 1, locale + ' ' + lane + ' has one native SVG title');
+      return titles[0].textContent;
+    };
+    const hint = table['js.settings.tier_routing.legend.pin_hint'];
+    assert.equal(hitTitle('review>h:claude>xlarge'),
+      table['js.settings.tier_routing.legend.exception'] + ' XL — ' + hint, locale + ' size exception title');
+    assert.equal(hitTitle('review>h:codex>*'), hint, locale + ' ordinary fallback wire title');
+    assert.equal(hitTitle('converge>h:codex>*'), hint, locale + ' fixed *->slot wire is not prefixed as an exception');
+    assert.equal(hitTitle('pure>h:codex>*'), hint, locale + ' pure fallback wire title');
+  }
+});
+
+test('v2 horizontal 4-split + outer-margin drag matrix: all four quadrants, pin bloom, and exact-anchor live preview', async () => {
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-graph.css'), 'utf8');
+  assert.match(css, /\.tr-card \.pin\[data-pin-tier="small"\] \{ top: 25%/);
+  assert.match(css, /\.tr-card \.pin\[data-pin-tier="medium"\] \{ top: 42%/);
+  assert.match(css, /\.tr-card \.pin\[data-pin-tier="large"\] \{ top: 58%/);
+  assert.match(css, /\.tr-card \.pin\[data-pin-tier="xlarge"\] \{ top: 75%/);
+  assert.match(css, /\.tr-card \.tstrip \{ position: absolute; left: 16\.6%; right: 16\.6%;/);
+  assert.match(css, /\.tr-card:not\(\.dragging\) \.node:not\(\.single-source\):not\(\.sel\):hover:not\(:has\(\.tstrip\.src:hover\)\):not\(:has\(\.pin:hover\)\)/);
+  assert.match(css, /\.tr-card\.dragging \.node\.dz-hot\.dz-ok, \.tr-card\.dragging \.term\.dz-hot\.dz-ok \{ outline: 2px solid var\(--wb-primary\);/);
+  assert.match(css, /\.tr-card\.dragging \.node\.dz-hot-parent:not\(\.dz-hot\), \.tr-card\.dragging \.term\.dz-hot-parent:not\(\.dz-hot\)/);
+  assert.match(css, /\.tr-card\.dragging \.ipins \.pin \{ opacity: 1; pointer-events: auto; transform: translate\(-50%, -50%\);/);
+  assert.doesNotMatch(css, /\.wbus|\.rubber-lane|\.pin\.rec|data-pin-tier="\*"|\.pin\.star|\.tseg-star/);
+  const slot = model => ({harness: 'codex', model});
+  const stored = {bundles: {
+    muse: {slots: {small: slot('s'), medium: slot('m'), large: slot('l'), xlarge: slot('x')}},
+    solo: {harness: 'codex', model: 'qwen4-35b-a3b', effort: 'low'}
+  }};
+  const f = await mountEditor({storedGlobal: stored});
+  const curReview = () => plain((f.state.scopes.global.cur.nodes || {}).review || {});
+  const reviewCard = () => f.card.querySelector('[data-node="review"]');
+  const outerMargin = () => reviewCard();
+  const starSeg = () => f.card.querySelector('[data-node="review"] .tstrip.src [data-tier-grab="*"]');
+  const tierSeg = tier => f.card.querySelector('[data-node="review"] .tstrip.src [data-tier-grab="' + tier + '"]');
+  const outPins = () => Array.from(reviewCard().querySelectorAll('[data-pin-out]')).map(p => p.dataset.pinOut);
+  const outStates = () => SIZES.map(tier => {
+    const pin = reviewCard().querySelector('[data-pin-out="' + tier + '"]');
+    return pin && (pin.classList.contains('on') ? 'on' : pin.classList.contains('dim') ? 'dim' : 'plain');
+  });
+  const onPins = id => Array.from(f.card.querySelector('[data-id="' + id + '"]').querySelectorAll('[data-pin-in].on')).map(p => p.dataset.pinIn);
+  const dimPins = id => Array.from(f.card.querySelector('[data-id="' + id + '"]').querySelectorAll('[data-pin-in].dim')).map(p => p.dataset.pinIn);
+  const offPins = id => Array.from(f.card.querySelector('[data-id="' + id + '"]').querySelectorAll('[data-pin-in].off')).map(p => p.dataset.pinIn);
+  const pinRect = (el, left, top) => { el._rect = {left, top, right: left + 4, bottom: top + 4, width: 4, height: 4}; };
+  const placeReview = () => { reviewCard()._rect = {left: 100, top: 100, right: 332, bottom: 136, width: 232, height: 36}; };
+  const placeCard = (sel, left, top, width = 232, height = 36) => {
+    const el = f.card.querySelector(sel);
+    assert.ok(el, sel);
+    el._rect = {left, top, right: left + width, bottom: top + height, width, height};
+  };
+  const placePin = (sel, left, top) => { const el = f.card.querySelector(sel); assert.ok(el, sel); pinRect(el, left, top); };
+  async function drag(sourceFn, zoneFn, during) {
+    const src = sourceFn(), zone = zoneFn();
+    assert.ok(src && zone, 'drag source and drop zone exist');
+    f.doc.elementFromPoint = () => null;
+    src.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 10, bubbles: true});
+    f.win.dispatchEvent({type: 'pointermove', clientX: 10, clientY: 18});
+    assert.equal(f.card.classList.contains('dragging'), true, 'drag starts past the 5px threshold');
+    assert.equal(f.card.querySelector('.rubber.on') !== null, true);
+    assert.equal(f.card.querySelectorAll('.rubber-lane').length, 0, 'v2 drag preview is one snapped curve, not four lanes');
+    f.doc.elementFromPoint = () => zone;
+    f.win.dispatchEvent({type: 'pointermove', clientX: 120, clientY: 80});
+    assert.equal(zone.classList.contains('dz-ok'), true, 'drop zone judged valid');
+    assert.equal(zone.classList.contains('dz-hot'), true, 'hovered zone is hot');
+    if (during) during(src, zone);
+    f.win.dispatchEvent({type: 'pointerup', clientX: 120, clientY: 80});
+    await tick();
+    assert.equal(f.card.classList.contains('dragging'), false);
+  }
+  // Initial state: default caller fallback has no visible star pin or star strip segment.
+  assert.deepEqual(outPins(), []);
+  assert.equal(starSeg(), null, 'multi-tier strip has four S/M/L/XL segments only');
+  // * -> *: drag the surrounding review card margin onto the codex card's outer margin.
+  placeReview();
+  placeCard('[data-id="h:codex"]', 400, 200);
+  await drag(outerMargin, () => f.card.querySelector('[data-id="h:codex"]'), (src, zone) => {
+    assert.equal(f.card.dataset.dragTier, '*', 'outer margin drags the wildcard route');
+    assert.equal(f.card.querySelector('.drag-src'), reviewCard());
+    const pins = Array.from(zone.querySelectorAll('[data-pin-in]'));
+    assert.equal(pins.length, 4, 'four centered input pins');
+    assert.ok(pins.every(p => p.classList.contains('dz-ok')), 'all 4 target pins bloom as valid zones');
+    assert.equal(zone.querySelectorAll('[data-pin-in].off').length, 4, 'pins were off at rest before the drag');
+    assert.equal(zone.classList.contains('dz-hot-parent'), false, 'outer-margin hover hot-spots the card itself');
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,118 C'), 'preview starts at the source outer edge center: ' + d);
+    assert.ok(d.endsWith(' 400,218'), 'preview snaps to the target outer edge center: ' + d);
+  });
+  assert.equal(curReview()['*'], 'codex.*');
+  assert.deepEqual(onPins('h:codex'), [], 'wildcard fallback leaves all 4 codex pins off');
+  assert.deepEqual(outPins(), []);
+  // * -> slot: outer margin to the harness L drop segment = fixed target slot.
+  placeReview();
+  placeCard('[data-id="h:codex"]', 400, 200);
+  placePin('[data-id="h:codex"] [data-pin-in="large"]', 398, 218);
+  await drag(outerMargin, () => f.card.querySelector('[data-id="h:codex"] .tstrip.drop [data-drop-slot="harness:codex:large"]'), (src, zone) => {
+    const card = zone.closest('.term');
+    assert.equal(card.classList.contains('dz-hot-parent'), true, 'nested segment highlights its terminal card');
+    assert.equal(card.classList.contains('dz-hot'), false, 'segment hover is not whole-card wildcard hover');
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,118 C'));
+    assert.ok(d.endsWith(' 400,220'), 'preview snaps to the target large slot pin: ' + d);
+  });
+  assert.equal(curReview()['*'], 'codex.large');
+  assert.deepEqual(onPins('h:codex'), ['large'], 'fixed *->slot lights only the target slot pin');
+  assert.deepEqual(dimPins('h:codex'), ['small', 'medium', 'xlarge'], 'mapped target shows the full dim/on comb');
+  assert.deepEqual(offPins('h:codex'), []);
+  assert.deepEqual(outPins(), []);
+  // tier -> *: S segment to harness outer margin = override only S preserving tier.
+  placeReview();
+  placeCard('[data-id="h:codex"]', 400, 200);
+  placePin('[data-id="h:codex"] [data-pin-in="small"]', 398, 226);
+  await drag(() => tierSeg('small'), () => f.card.querySelector('[data-id="h:codex"]'), (src, zone) => {
+    assert.equal(f.card.dataset.dragTier, 'small');
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,109 C'), 'virtual small anchor on the card edge: ' + d);
+    assert.ok(d.endsWith(' 400,228'), 'outer margin previews the preserved small slot pin: ' + d);
+  });
+  assert.equal(curReview().small, 'codex.*');
+  assert.deepEqual(outPins(), SIZES, 'explicit small reveals the full four-tooth output comb');
+  assert.deepEqual(outStates(), ['on', 'dim', 'dim', 'dim']);
+  assert.deepEqual(onPins('h:codex'), ['small', 'large'], 'fixed large + exception small both stay active');
+  // tier -> slot: M segment to muse-ember L drop segment = cross-tier exception (M -> L).
+  placeReview();
+  placeCard('[data-id="b:muse"]', 400, 280);
+  placePin('[data-id="b:muse"] [data-pin-in="large"]', 398, 298);
+  placePin('[data-node="review"] [data-pin-out="medium"]', 330, 113.12);
+  await drag(() => tierSeg('medium'), () => f.card.querySelector('[data-id="b:muse"] .tstrip.drop [data-drop-slot="bundle:muse:large"]'), (src, zone) => {
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,115.12 C'), 'dim comb tooth anchors at the medium slot: ' + d);
+    assert.ok(d.endsWith(' 400,300'), 'preview snaps to muse large slot pin: ' + d);
+    assert.ok(f.card.querySelectorAll('.rubber-lane').length === 0, 'single-pin drag has one live curve');
+  });
+  assert.equal(curReview().medium, 'muse:large');
+  assert.deepEqual(outPins(), SIZES);
+  assert.deepEqual(outStates(), ['on', 'on', 'dim', 'dim']);
+  // tier -> @lead outer margin: XL segment overrides XL preserving tier (stored @lead.*).
+  placeReview();
+  placePin('[data-node="review"] [data-pin-out="xlarge"]', 330, 125);
+  placePin('[data-id="@lead"] [data-pin-in="xlarge"]', 398, 402);
+  await drag(() => tierSeg('xlarge'), () => f.card.querySelector('[data-id="@lead"]'), (src, zone) => {
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,127 C'), 'dim comb tooth anchors at the xlarge slot: ' + d);
+    assert.ok(d.endsWith(' 400,404'), 'preview snaps to @lead xlarge pin: ' + d);
+  });
+  assert.equal(curReview().xlarge, '@lead.*');
+  assert.deepEqual(outPins(), SIZES);
+  assert.deepEqual(outStates(), ['on', 'on', 'dim', 'on']);
+  assert.deepEqual(onPins('@lead'), ['xlarge']);
+  assert.deepEqual(dimPins('@lead'), ['small', 'medium', 'large']);
+  // * -> caller slot: outer margin to Caller L drop segment = explicit @caller.large fixed slot.
+  placeReview();
+  placePin('[data-id="caller"] [data-pin-in="large"]', 398, 504);
+  await drag(outerMargin, () => f.card.querySelector('[data-id="caller"] .tstrip.drop [data-drop-slot="caller:large"]'), (src, zone) => {
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,118 C'));
+    assert.ok(d.endsWith(' 400,506'), 'preview snaps to Caller large pin: ' + d);
+  });
+  assert.equal(curReview()['*'], '@caller.large');
+  assert.ok(onPins('caller').includes('large'), 'Caller large pin is active');
+  // 1x1 single-model bundle: single unified drop zone, no 4-split, snaps to its single pin.
+  placeReview();
+  placePin('[data-node="review"] [data-pin-out="large"]', 330, 118.88);
+  placePin('[data-id="b:solo"] [data-pin-in="single"]', 398, 604);
+  await drag(() => tierSeg('large'), () => f.card.querySelector('[data-id="b:solo"]'), (src, zone) => {
+    assert.equal(zone.querySelectorAll('[data-pin-in]').length, 1);
+    assert.equal(zone.classList.contains('dz-ok'), true, '1x1 bundle card is the unified drop zone');
+    assert.equal(zone.querySelector('[data-pin-in="single"]').classList.contains('on'), true, '1x1 single pin stays visible (no off state)');
+    assert.equal(zone.querySelector('.tstrip'), null, '1x1 bundle has no tier drop strip');
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,120.88 C'), 'dim comb tooth anchors at the large slot: ' + d);
+    assert.ok(d.endsWith(' 400,606'), 'preview snaps to the single bundle pin: ' + d);
+  });
+  assert.equal(curReview().large, 'solo');
+  assert.deepEqual(onPins('b:solo'), ['single']);
+  // outer-margin * -> 1x1 bundle maps directly to the bundle pointer.
+  placeReview();
+  placePin('[data-id="b:solo"] [data-pin-in="single"]', 398, 604);
+  await drag(outerMargin, () => f.card.querySelector('[data-id="b:solo"]'), (src, zone) => {
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,118 C'));
+    assert.ok(d.endsWith(' 400,606'), 'wildcard drag snaps to the single bundle pin: ' + d);
+  });
+  assert.equal(curReview()['*'], 'solo');
+  // tier -> * outer margin: concrete tier onto the target card body previews the preserved-tier pin.
+  placeReview();
+  placeCard('[data-id="h:codex"]', 400, 200);
+  placePin('[data-node="review"] [data-pin-out="medium"]', 330, 118);
+  placePin('[data-id="h:codex"] [data-pin-in="medium"]', 398, 240);
+  await drag(() => tierSeg('medium'), () => f.card.querySelector('[data-id="h:codex"]'), (src, zone) => {
+    assert.equal(zone.matches('[data-id="h:codex"]'), true, 'target card body is the outer-margin zone');
+    assert.equal(zone.querySelector('.tstrip.drop') !== null, true, 'target drop strip exists on the card');
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,120 C'), 'preview starts at the active medium satellite pin: ' + d);
+    assert.ok(d.endsWith(' 400,242'), 'wildcard margin drop previews the preserved medium pin, not center: ' + d);
+  });
+  assert.equal(curReview().medium, 'codex.*');
+  // active output pin -> target input pin: concrete tier pin as source and slot pin as drop zone.
+  placePin('[data-node="review"] [data-pin-out="medium"]', 330, 118);
+  placePin('[data-id="h:codex"] [data-pin-in="xlarge"]', 398, 238);
+  await drag(() => f.card.querySelector('[data-node="review"] [data-pin-out="medium"]'), () => f.card.querySelector('[data-id="h:codex"] [data-pin-in="xlarge"]'), (src, zone) => {
+    assert.ok(zone.classList.contains('dz-ok') && zone.classList.contains('dz-hot'));
+    const d = f.card.querySelector('.rubber-path').getAttribute('d');
+    assert.ok(d.startsWith('M332,120 C'), 'preview starts at the medium satellite pin: ' + d);
+    assert.ok(d.endsWith(' 400,240'), 'target xlarge pin drop previews that exact slot: ' + d);
+  });
+  assert.equal(curReview().medium, 'codex.xlarge');
+  assert.ok(onPins('h:codex').includes('xlarge'));
+});
+
+test('tooth pin comb: borderless geometry, dim-tooth drag creates a cross-tier override, and zero-mapped edges stay clean', async () => {
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-graph.css'), 'utf8');
+  const rule = prefix => css.split('\n').find(l => l.startsWith(prefix)) || '';
+  assert.match(rule('.tr-card .pin {'), /width: 10px; height: 4px; border-radius: 1\.25px;/);
+  assert.match(rule('.tr-card .pin {'), /box-shadow: none;/);
+  assert.doesNotMatch(rule('.tr-card .pin {'), /border-radius: 50%|box-shadow: 0 0 0/);
+  assert.match(rule('.tr-card .pin::before {'), /position: absolute; inset: -1px -3px;/);
+  assert.match(rule('.tr-card .pin.dim {'), /opacity: \.24;/);
+  assert.match(rule('.tr-card .pin.single {'), /width: 10px; height: 4px;/);
+  assert.match(rule('.tr-card .pin.single {'), /box-shadow: none;/);
+  assert.doesNotMatch(rule('.tr-card .pin.single {'), /border-radius: 50%/);
+  assert.match(rule('.tr-card .port {'), /width: 10px; height: 4px; margin-top: -2px; border-radius: 1\.25px;/);
+  assert.match(rule('.tr-card .port {'), /box-shadow: none;/);
+  assert.match(rule('.tr-card.dragging .pin.dz-ok {'), /box-shadow: none;/);
+  assert.match(rule('.tr-card.dragging .pin.dz-no {'), /box-shadow: none;/);
+  const slot = model => ({harness: 'codex', model});
+  const f = await mountEditor({storedGlobal: {
+    nodes: {
+      explore: {'*': 'codex.*', medium: 'claude.large'},
+      pure: {'*': 'codex.*'}
+    },
+    bundles: {muse: {slots: {small: slot('s'), medium: slot('m'), large: slot('l'), xlarge: slot('x')}}}
+  }});
+  const exploreCard = () => f.card.querySelector('[data-node="explore"]');
+  const curExplore = () => plain((f.state.scopes.global.cur.nodes || {}).explore || {});
+  const outs = () => Array.from(exploreCard().querySelectorAll('[data-pin-out]')).map(p => p.dataset.pinOut);
+  const state = tier => {
+    const p = exploreCard().querySelector('[data-pin-out="' + tier + '"]');
+    return p ? (p.classList.contains('on') ? 'on' : p.classList.contains('dim') ? 'dim' : 'plain') : 'missing';
+  };
+  assert.equal(f.card.querySelector('[data-node="pure"] [data-pin-out]'), null, 'zero-mapped output edge stays empty');
+  assert.equal(f.card.querySelectorAll('[data-id="h:codex"] [data-pin-in].off').length, 4, 'zero-mapped input edge keeps hidden bloom pins');
+  assert.equal(f.card.querySelectorAll('[data-id="h:codex"] [data-pin-in].dim').length, 0, 'zero-mapped input edge draws no dim comb');
+  assert.deepEqual(outs(), SIZES);
+  assert.deepEqual(SIZES.map(state), ['dim', 'on', 'dim', 'dim']);
+  const dimSmall = exploreCard().querySelector('[data-pin-out="small"]');
+  assert.equal(dimSmall.dataset.selector, 'small');
+  assert.equal(dimSmall.dataset.port, '1');
+  assert.ok(dimSmall.title.startsWith('S — '));
+  // Dragging a dim tooth grabs that exact tier selector and lands on the exact
+  // target slot, creating the cross-tier override while the preview anchors on
+  // the grabbed tooth itself.
+  const rect = (el, left, top) => { el._rect = {left, top, right: left + 10, bottom: top + 4, width: 10, height: 4}; };
+  exploreCard()._rect = {left: 100, top: 100, right: 332, bottom: 136, width: 232, height: 36};
+  rect(dimSmall, 327, 107);
+  const codex = f.card.querySelector('[data-id="h:codex"]');
+  codex._rect = {left: 400, top: 200, right: 632, bottom: 236, width: 232, height: 36};
+  const targetPin = codex.querySelector('[data-pin-in="xlarge"]');
+  rect(targetPin, 393, 246);
+  f.doc.elementFromPoint = () => null;
+  dimSmall.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 10, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 10, clientY: 18});
+  assert.equal(f.card.classList.contains('dragging'), true);
+  assert.equal(f.card.dataset.dragTier, 'small', 'dim tooth drags its explicit tier selector');
+  assert.equal(f.card.querySelector('.rubber.on') !== null, true);
+  f.doc.elementFromPoint = () => targetPin;
+  f.win.dispatchEvent({type: 'pointermove', clientX: 120, clientY: 80});
+  assert.equal(targetPin.classList.contains('dz-ok'), true);
+  assert.equal(targetPin.classList.contains('dz-hot'), true);
+  const d = f.card.querySelector('.rubber-path').getAttribute('d');
+  assert.ok(d.startsWith('M332,109 C'), 'preview starts at the dim small tooth center: ' + d);
+  assert.ok(d.endsWith(' 398,248'), 'preview snaps to the xlarge input slot: ' + d);
+  f.win.dispatchEvent({type: 'pointerup', clientX: 120, clientY: 80});
+  await tick();
+  assert.equal(f.card.classList.contains('dragging'), false);
+  assert.deepEqual(curExplore(), {'*': 'codex.*', medium: 'claude.large', small: 'codex.xlarge'});
+  assert.deepEqual(outs(), SIZES);
+  assert.deepEqual(SIZES.map(state), ['on', 'on', 'dim', 'dim']);
+  const codexStates = SIZES.map(tier => {
+    const p = f.card.querySelector('[data-id="h:codex"] [data-pin-in="' + tier + '"]');
+    return p.classList.contains('on') ? 'on' : p.classList.contains('dim') ? 'dim' : 'off';
+  });
+  assert.deepEqual(codexStates, ['dim', 'dim', 'dim', 'on'], 'codex shows the full input comb after the override lands');
+  f.win.WsTierGraph.drawWires({root: f.card, S: f.state});
+  const wires = Array.from(f.card.querySelectorAll('.wire'));
+  assert.ok(wires.some(w => w.dataset.lane === 'explore>h:codex>*' && w.classList.contains('neutral')));
+  assert.ok(wires.some(w => w.dataset.lane === 'explore>h:codex>small' && w.classList.contains('vivid')));
+  assert.ok(wires.some(w => w.dataset.lane === 'explore>h:claude>medium' && w.classList.contains('vivid')));
+});
+
+test('clicking the outer card margin, a tier strip segment, or an active pin without dragging past 5px still selects the card', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {
+    review: {'*': 'codex.*'},
+    explore: {'*': 'codex.*', medium: 'claude.large'}
+  }, bundles: {muse: {slots: {small: {harness: 'codex', model: 's'}}}}}});
+  f.doc.elementFromPoint = () => null;
+  assert.equal(f.card.querySelector('[data-node="review"] [data-pin-out="*"]'), null, 'no visible star pin');
+  const seg = f.card.querySelector('[data-node="review"] .tstrip.src [data-tier-grab="small"]');
+  assert.ok(seg);
+  seg.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 10, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 12, clientY: 12});
+  assert.equal(f.card.classList.contains('dragging'), false, '3px movement stays below the 5px threshold');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 12, clientY: 12});
+  await tick();
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'});
+  assert.ok(f.card.querySelector('[data-tier-inspector]'), 'inspector opens for the clicked segment');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.review), {'*': 'codex.*'}, 'click never edits the routing value');
+  // Pressing an active satellite output pin without moving selects that card.
+  const pin = f.card.querySelector('[data-node="explore"] [data-pin-out="medium"]');
+  assert.ok(pin);
+  pin.dispatchEvent({type: 'pointerdown', button: 0, clientX: 20, clientY: 20, bubbles: true});
+  f.win.dispatchEvent({type: 'pointerup', clientX: 20, clientY: 20});
+  await tick();
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'satellite pin click selects the node');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.explore), {'*': 'codex.*', medium: 'claude.large'});
+  assert.equal(f.card.querySelector('[data-tier-inspector]') !== null, true, 'pin click opens the inspector');
+  // Pressing a dim unmapped tooth in the comb selects that card without edits
+  // (select another card first so re-clicking does not toggle the selection off).
+  selectNode(f.card, 'review');
+  await tick();
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'});
+  const dimPin = f.card.querySelector('[data-node="explore"] [data-pin-out="small"]');
+  assert.ok(dimPin && dimPin.classList.contains('dim'));
+  dimPin.dispatchEvent({type: 'pointerdown', button: 0, clientX: 22, clientY: 22, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 24, clientY: 23});
+  assert.equal(f.card.classList.contains('dragging'), false, '2px dim-tooth movement stays below threshold');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 24, clientY: 23});
+  await tick();
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'dim tooth click selects the node');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.explore), {'*': 'codex.*', medium: 'claude.large'}, 'dim tooth click never edits');
+  // Pressing the outer card margin with a sub-threshold move selects the card
+  // cleanly without starting a wildcard drag or editing the routing value.
+  const body = f.card.querySelector('[data-node="review"]');
+  body.dispatchEvent({type: 'pointerdown', button: 0, clientX: 30, clientY: 30, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 32, clientY: 31});
+  assert.equal(f.card.classList.contains('dragging'), false, '2px margin movement stays below the 5px threshold');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 32, clientY: 31});
+  await tick();
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'}, 'outer-margin click selects the node');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.review), {'*': 'codex.*'}, 'outer-margin click never edits');
+});
+
+// A step-addressable Read -> Compute -> Write scheduler mirroring the page:
+// owner/key coalescing, cancellable handles, one read batch then one write
+// batch per frame, and reads queued by writes deferred to the next frame.
+function installFrameScheduler(f) {
+  let reads = new Map(), writes = new Map(), seq = 0, cancelled = 0;
+  const queue = (map, fn, opt) => {
+    const owner = opt && opt.owner ? opt.owner : '';
+    const key = owner + ':' + (opt && opt.key !== undefined ? opt.key : '');
+    const previous = map.get(key);
+    if (previous) previous.active = false;
+    const entry = {id: ++seq, fn, active: true};
+    map.set(key, entry);
+    return {
+      queued: true,
+      cancel() {
+        if (!entry.active) return;
+        entry.active = false;
+        cancelled += 1;
+        if (map.get(key) === entry) map.delete(key);
+      }
+    };
+  };
+  f.win.wsReadPhase = (fn, opt) => queue(reads, fn, opt);
+  f.win.wsWritePhase = (fn, opt) => queue(writes, fn, opt);
+  const step = () => {
+    const batchReads = [...reads.entries()];
+    reads = new Map();
+    for (const [, entry] of batchReads) {
+      if (!entry.active) continue;
+      entry.active = false;
+      entry.fn();
+    }
+    const batchWrites = [...writes.entries()];
+    writes = new Map();
+    for (const [, entry] of batchWrites) {
+      if (!entry.active) continue;
+      entry.active = false;
+      entry.fn();
+    }
+  };
+  return {
+    step,
+    flush(limit = 300) {
+      let count = 0;
+      while ((reads.size || writes.size) && count < limit) {
+        step();
+        count += 1;
+      }
+      assert.ok(count < limit, 'frame loop settles');
+      return count;
+    },
+    pendingReads: () => reads.size,
+    pendingWrites: () => writes.size,
+    pending: () => reads.size + writes.size,
+    cancelled: () => cancelled
+  };
+}
+
+const placeGraphPan = (f, metrics = {}) => {
+  const gscroll = f.card.querySelector('.gscroll');
+  Object.assign(gscroll, {
+    clientWidth: 400, clientHeight: 300, scrollWidth: 900, scrollHeight: 800,
+    scrollLeft: 100, scrollTop: 50, ...metrics
+  });
+  gscroll._rect = {left: 100, top: 50, right: 500, bottom: 350, width: 400, height: 300};
+  return gscroll;
+};
+
+test('renderBody preserves both horizontal and vertical graph scroll', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const before = f.card.querySelector('.gscroll');
+  before.scrollLeft = 170;
+  before.scrollTop = 220;
+  selectNode(f.card, 'review');
+  const after = f.card.querySelector('.gscroll');
+  assert.notEqual(after, before, 'selection rebuilt the graph viewport');
+  assert.equal(after.scrollLeft, 170, 'horizontal pan survives the rebuild');
+  assert.equal(after.scrollTop, 220, 'vertical pan survives the rebuild');
+});
+
+test('background drag pans both axes and activates on vertical-only overflow', async () => {
+  const f = await mountEditor();
+  const gscroll = placeGraphPan(f);
+  gscroll.dispatchEvent({type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 41, clientX: 350, clientY: 250, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', pointerId: 41, clientX: 320, clientY: 220});
+  assert.equal(gscroll.classList.contains('tr-gscroll-panning'), true);
+  assert.equal(gscroll.scrollLeft, 130, 'horizontal delta follows the pointer');
+  assert.equal(gscroll.scrollTop, 80, 'vertical delta follows the pointer');
+  f.win.dispatchEvent({type: 'pointerup', pointerId: 41, clientX: 320, clientY: 220});
+  assert.equal(gscroll.classList.contains('tr-gscroll-panning'), false);
+
+  const v = await mountEditor();
+  const gv = placeGraphPan(v, {scrollWidth: 400, clientWidth: 400, scrollLeft: 0, scrollTop: 100});
+  gv.dispatchEvent({type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 42, clientX: 350, clientY: 250, bubbles: true});
+  v.win.dispatchEvent({type: 'pointermove', pointerId: 42, clientX: 350, clientY: 220});
+  assert.equal(gv.classList.contains('tr-gscroll-panning'), true, 'vertical overflow alone enables background pan');
+  assert.equal(gv.scrollLeft, 0);
+  assert.equal(gv.scrollTop, 130);
+});
+
+test('auto-pan plan ramps velocity on all four edges and clamps to scroll bounds', async () => {
+  const f = await mountEditor();
+  const D = f.win.WsTierDrag;
+  assert.equal(D.HOTZONE, 52);
+  assert.equal(D.MAX_PAN_STEP, 18);
+  const box = {left: 100, top: 50, width: 400, height: 300, scrollWidth: 900, scrollHeight: 800, scrollLeft: 200, scrollTop: 200};
+  assert.deepEqual(plain(D.panPlan(box, 300, 200)), {dx: 0, dy: 0});
+  const nearLeft = D.panPlan(box, 104, 200), farLeft = D.panPlan(box, 145, 200);
+  assert.ok(nearLeft.dx < 0 && farLeft.dx < 0, 'left edge pans left');
+  assert.ok(-nearLeft.dx > -farLeft.dx, 'closer to the edge ramps faster');
+  assert.equal(D.panPlan(box, 100, 200).dx, -D.MAX_PAN_STEP, 'edge velocity is capped per frame');
+  assert.ok(D.panPlan(box, 497, 200).dx > 0, 'right edge pans right');
+  assert.ok(D.panPlan(box, 300, 54).dy < 0, 'top edge pans up');
+  assert.ok(D.panPlan(box, 300, 347).dy > 0, 'bottom edge pans down');
+  assert.equal(D.panPlan(box, 300, 350).dy, D.MAX_PAN_STEP, 'vertical cap matches horizontal');
+  const corner = D.panPlan(box, 103, 53);
+  assert.ok(corner.dx < 0 && corner.dy < 0, 'corner pans both axes at once');
+  const clamped = {...box, scrollWidth: 500, scrollHeight: 304, scrollLeft: 5, scrollTop: 4};
+  assert.deepEqual(plain(D.panPlan(clamped, 100, 50)), {dx: -5, dy: -4}, 'clamps at the low scroll bound');
+  const high = {...box, scrollLeft: 500, scrollTop: 500};
+  assert.deepEqual(plain(D.panPlan(high, 500, 350)), {dx: 0, dy: 0}, 'clamps at the high scroll bound');
+});
+
+test('wire drag auto-pans at an edge and re-evaluates a stationary pointer', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const scheduler = installFrameScheduler(f);
+  const gscroll = placeGraphPan(f);
+  const review = f.card.querySelector('[data-node="review"]');
+  review._rect = {left: 140, top: 160, right: 372, bottom: 196, width: 232, height: 36};
+  const codex = f.card.querySelector('[data-id="h:codex"]');
+  codex._rect = {left: 400, top: 300, right: 632, bottom: 336, width: 232, height: 36};
+  const probes = [];
+  f.doc.elementFromPoint = (x, y) => {
+    probes.push([x, y, gscroll.scrollTop]);
+    return gscroll.scrollTop >= 150 ? codex : null;
+  };
+  review.dispatchEvent({type: 'pointerdown', button: 0, clientX: 300, clientY: 180, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 300, clientY: 342});
+  assert.equal(f.card.classList.contains('dragging'), true);
+  assert.equal(scheduler.pendingReads() > 0, true, 'drag schedules a phased frame');
+  scheduler.step();
+  assert.equal(gscroll.scrollTop, 63, 'first frame advances the quadratic velocity step');
+  assert.equal(gscroll.scrollLeft, 100, 'center x does not pan horizontally');
+  assert.ok(scheduler.pendingReads() > 0, 'stationary pointer keeps the pan loop alive');
+  scheduler.flush();
+  assert.equal(gscroll.scrollTop, 500, 'auto-pan settles at the vertical scroll bound');
+  assert.equal(scheduler.pending(), 0, 'loop stops at the bound');
+  assert.ok(probes.length > 2 && probes.every(p => p[0] === 300 && p[1] === 342), 're-evaluation uses the stationary pointer position');
+  assert.ok(new Set(probes.map(p => p[2])).size > 1, 'probes run again after scrollTop changes');
+  assert.equal(codex.classList.contains('dz-ok'), true, 'scrolled-under card becomes a valid drop target');
+  assert.equal(codex.classList.contains('dz-hot'), true, 'stationary pointer now hovers it');
+  const d = f.card.querySelector('.rubber-path').getAttribute('d');
+  assert.ok(d.endsWith(' 400,318'), 'live SVG preview re-snaps to the scrolled-under card: ' + d);
+  f.win.dispatchEvent({type: 'pointerup', clientX: 300, clientY: 342});
+  scheduler.flush();
+});
+
+test('wire drag pan stops when leaving the hotzone', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const scheduler = installFrameScheduler(f);
+  const gscroll = placeGraphPan(f);
+  const review = f.card.querySelector('[data-node="review"]');
+  review._rect = {left: 140, top: 160, right: 372, bottom: 196, width: 232, height: 36};
+  f.doc.elementFromPoint = () => null;
+  review.dispatchEvent({type: 'pointerdown', button: 0, clientX: 300, clientY: 180, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 300, clientY: 342});
+  scheduler.step();
+  const moved = gscroll.scrollTop;
+  assert.ok(moved > 50);
+  f.win.dispatchEvent({type: 'pointermove', clientX: 300, clientY: 190});
+  scheduler.flush();
+  assert.equal(gscroll.scrollTop, moved, 'leaving the hotzone stops further scrolling');
+  assert.equal(scheduler.pending(), 0, 'no frame loop remains queued');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 300, clientY: 190});
+  scheduler.flush();
+  assert.equal(f.card.classList.contains('dragging'), false);
+});
+
+test('wire drag auto-pan cancels cleanly on pointerup, Escape, and dispose', async () => {
+  const setup = async () => {
+    const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+    const scheduler = installFrameScheduler(f);
+    const gscroll = placeGraphPan(f);
+    const review = f.card.querySelector('[data-node="review"]');
+    review._rect = {left: 140, top: 160, right: 372, bottom: 196, width: 232, height: 36};
+    f.doc.elementFromPoint = () => null;
+    review.dispatchEvent({type: 'pointerdown', button: 0, clientX: 300, clientY: 180, bubbles: true});
+    f.win.dispatchEvent({type: 'pointermove', clientX: 300, clientY: 342});
+    scheduler.step();
+    assert.ok(scheduler.pendingReads() > 0, 'auto-pan loop is live before cancellation');
+    return {f, scheduler, gscroll};
+  };
+  {
+    const {f, scheduler, gscroll} = await setup();
+    const before = scheduler.cancelled();
+    f.win.dispatchEvent({type: 'pointerup', clientX: 300, clientY: 342});
+    assert.ok(scheduler.cancelled() > before, 'pointerup cancels queued pan frames');
+    scheduler.flush();
+    assert.equal(f.card.classList.contains('dragging'), false);
+    const stopped = gscroll.scrollTop;
+    scheduler.flush();
+    assert.equal(gscroll.scrollTop, stopped, 'no pan continues after release');
+    assert.equal(scheduler.pending(), 0);
+  }
+  {
+    const {f, scheduler, gscroll} = await setup();
+    const before = scheduler.cancelled();
+    f.win.dispatchEvent({type: 'keydown', key: 'Escape'});
+    assert.equal(f.card.classList.contains('dragging'), false, 'Escape ends the drag immediately');
+    assert.ok(scheduler.cancelled() > before, 'Escape cancels queued pan frames');
+    assert.equal(scheduler.pending(), 0);
+    const stopped = gscroll.scrollTop;
+    scheduler.flush();
+    assert.equal(gscroll.scrollTop, stopped);
+  }
+  {
+    const {f, scheduler, gscroll} = await setup();
+    const before = scheduler.cancelled();
+    f.card.remove();
+    f.flushMutations();
+    assert.equal(f.card.classList.contains('dragging'), false, 'dispose tears the drag state down');
+    assert.ok(scheduler.cancelled() > before, 'dispose cancels queued pan frames');
+    assert.equal(scheduler.pending(), 0);
+    const stopped = gscroll.scrollTop;
+    scheduler.flush();
+    assert.equal(gscroll.scrollTop, stopped);
+  }
+});
+
+const tierSnapshotEntry = (harness, tier, selected, value, dflt = {}, opts = {}) => {
+  const layer = {scope: opts.scope || 'global', bucket: harness, evaluated: true, status: selected === undefined ? 'default' : 'override'};
+  if (selected !== undefined) layer.selected = selected;
+  if (opts.present !== undefined) layer.present = opts.present;
+  if (opts.legacy) layer.legacy = true;
+  const entry = {
+    key: 'agents.tier', selectors: {harness, tier}, default: dflt, value: value || {},
+    source_scope: opts.sourceScope || 'builtin', source_bucket: opts.sourceBucket || '', conditional: false, layers: opts.layers || [layer],
+    editable: true, disabled_reason: '', type: 'object'
+  };
+  if (opts.sourceInherited !== undefined) entry.source_inherited = opts.sourceInherited;
+  return entry;
+};
+const waitModalClosed = async f => {
+  for (let i = 0; i < 12 && f.card.querySelector('dialog.bm-dialog[open]'); i++) await tick();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+};
+
+test('Harness Mode atomic save sends one four-action POST and folds all stored/resolved pairs into the snapshot', async () => {
+  const storedSmall = {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'};
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', storedSmall, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {model: 'default-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', {backend: 'werk', model: 'stored-xl', provider: 'openrouter'}, {backend: 'werk', model: 'stored-xl', provider: 'openrouter'}, {})
+  ]};
+  const slotsResponse = {
+    small: {stored: storedSmall, resolved: {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}},
+    medium: {stored: null, resolved: {backend: 'werk', model: 'default-med', effort: 'high', provider: 'openrouter'}},
+    large: {stored: {backend: 'werk', model: 'new-large'}, resolved: {backend: 'werk', model: 'new-large'}},
+    xlarge: {stored: null, resolved: {backend: 'werk', model: 'default-xl', provider: 'openrouter'}}
+  };
+  const response = {scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk', slots: slotsResponse};
+  const f = await mountEditor({snapshot, harnessTiers: [response]});
+  const beforeGets = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  const largeModel = rowNode(f, 'large').querySelector('.tr-bundle-model');
+  assert.equal(largeModel.value, 'openrouter stored-large');
+  change(largeModel, 'new-large');
+  rowNode(f, 'xlarge').querySelector('[data-harness-reset="xlarge"]').click();
+  const apply = d.querySelector('.bm-harness-apply');
+  assert.equal(apply.disabled, false, apply.title);
+  apply.click();
+  assert.ok(modal(f), 'modal stays open while pending');
+  assert.equal(d.getAttribute('aria-busy'), 'true');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, true);
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  assert.ok(modal(f), 'pending Escape does not dismiss');
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1, 'exactly one atomic POST');
+  assert.equal(f.saves.length, 0, 'no legacy per-slot config writes');
+  assert.deepEqual(plain(f.harnessRequests[0]), {
+    scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk',
+    slots: {
+      small: {action: 'set', backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'},
+      medium: {action: 'reset'},
+      large: {action: 'set', backend: 'werk', model: 'new-large', effort: ''},
+      xlarge: {action: 'reset'}
+    }
+  });
+  assert.equal(f.savedResults.length, 1);
+  assert.equal(f.savedResults[0].written, 'global');
+  assert.equal(f.savedResults[0].result.entry.key, 'agents.tier');
+  assert.equal(f.savedResults[0].result.affected_entries.length, 4);
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.deepEqual(plain(byTier('small').layers.find(layer => layer.scope === 'global').selected), storedSmall);
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  assert.deepEqual(plain(byTier('medium').value), slotsResponse.medium.resolved);
+  assert.deepEqual(plain(byTier('large').layers.find(layer => layer.scope === 'global').selected), {backend: 'werk', model: 'new-large'});
+  assert.equal(Object.hasOwn(byTier('xlarge').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  assert.equal(f.requestUrls.length, beforeGets + 1, 'clean graph reloads authoritative resolution');
+  assert.equal(f.previews.length, 0, 'clean graph refresh does not reuse a stale preview');
+});
+
+test('Harness Mode omits Werk provider on model-only edits and preserves explicit empty provider selection', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-model', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => {
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = body.slots[size];
+      if (edit.action === 'reset') { slots[size] = {stored: null, resolved: {}}; return; }
+      const stored = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => { if (Object.hasOwn(edit, key)) stored[key] = edit[key]; });
+      slots[size] = {stored, resolved: Object.assign({provider: 'openrouter'}, stored)};
+    });
+    return {scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk', slots};
+  }});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'werk', model: 'new-model', effort: ''});
+  assert.equal(Object.hasOwn(f.harnessRequests[0].slots.small, 'provider'), false, 'model-only edit omits Werk provider');
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const provider = rowNode(f, 'small').querySelector('.tr-bundle-provider');
+  assert.equal(provider.value, 'openrouter');
+  provider.value = '';
+  provider.dispatchEvent({type: 'change', bubbles: true});
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'other-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'set', backend: 'werk', model: 'other-model', effort: '', provider: ''});
+  assert.equal(Object.hasOwn(f.harnessRequests[1].slots.small, 'provider'), true, 'intentional empty provider selection is explicit');
+});
+
+// Shared testwait budget (no file-local tick loop or per-call timeout): adapt
+// this file's predicate-first call sites to waitUntil(condition, predicate).
+const waitUntil = (predicate, what) => sharedWaitUntil(what, predicate);
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return {promise, resolve, reject};
+};
+const harnessReply = body => {
+  const slots = {};
+  SIZES.forEach(size => {
+    const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+    if (edit.action === 'reset') { slots[size] = {stored: null, resolved: {}}; return; }
+    const stored = {};
+    ['backend', 'model', 'effort', 'provider'].forEach(key => { if (Object.hasOwn(edit, key)) stored[key] = edit[key]; });
+    slots[size] = {stored, resolved: Object.assign({}, stored)};
+  });
+  return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+};
+
+test('decision supports wildcard drag and inspector edits while saving preserves legacy size selectors', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {decision: {small: 'agy.*', medium: 'codex.large'}}}});
+  const decisionCard = () => f.card.querySelector('[data-node="decision"]');
+  const card = decisionCard();
+  assert.ok(card.classList.contains('single-source'));
+  assert.equal(card.dataset.singleSource, 'decision');
+  assert.equal(card.querySelectorAll('[data-pin-out]').length, 1);
+  assert.equal(card.querySelector('[data-pin-out="single"]').dataset.pinTier, 'single');
+  assert.equal(card.querySelector('.tstrip.src'), null, 'single-source role has no size comb');
+  assert.equal(card.querySelector('[data-pin-out="small"]'), null);
+  assert.equal(card.querySelector('[data-pin-out="medium"]'), null);
+
+  // Wildcard drag from the decision card body onto the codex terminal writes only nodes.decision["*"].
+  card._rect = {left: 0, top: 100, right: 232, bottom: 136, width: 232, height: 36};
+  const zone = f.card.querySelector('[data-id="h:codex"]');
+  zone._rect = {left: 400, top: 200, right: 632, bottom: 236, width: 232, height: 36};
+  f.doc.elementFromPoint = () => null;
+  card.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 110, bubbles: true});
+  f.win.dispatchEvent({type: 'pointermove', clientX: 10, clientY: 118});
+  assert.equal(f.card.classList.contains('dragging'), true);
+  f.doc.elementFromPoint = () => zone;
+  f.win.dispatchEvent({type: 'pointermove', clientX: 120, clientY: 90});
+  assert.equal(zone.classList.contains('dz-ok'), true, 'codex terminal accepts a single-source wildcard drop');
+  assert.equal(f.card.dataset.dragTier, '*');
+  f.win.dispatchEvent({type: 'pointerup', clientX: 120, clientY: 90});
+  await waitUntil(() => f.previews.length === 1 && decisionCard().title.includes('codex-model'), 'first decision preview');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'codex.*'});
+  assert.deepEqual(plain(f.previews[0].value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'codex.*'});
+  assert.match(decisionCard().title, /codex-model/);
+  assert.match(decisionCard().title, /codex/i);
+
+  // The inspector exposes one wildcard pointer and no size exceptions; edits keep legacy sizes.
+  selectNode(f.card, 'decision');
+  let insp = f.card.querySelector('[data-tier-inspector]');
+  assert.ok(insp.querySelector('.tr-single-info'));
+  assert.ok(insp.querySelector('.tag.single-tag'));
+  assert.equal(insp.querySelector('[data-exception]'), null);
+  assert.equal(insp.querySelector('[data-tier-exceptions="1"]'), null);
+  const target = control(f.card, '*:target');
+  assert.equal(target.value, 'harness:codex');
+  target.value = 'harness:claude';
+  target.dispatchEvent({type: 'change', bubbles: true});
+  await waitUntil(() => f.previews.length === 2 && decisionCard().title.includes('claude-model'), 'inspector decision preview');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  assert.deepEqual(plain(f.previews[1].value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  assert.match(decisionCard().title, /claude-model/);
+
+  const request = await saveRouting(f);
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.harnessRequests.length, 0);
+  assert.deepEqual(plain(request.value.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  await waitUntil(() => Boolean(f.state.scopes.global.saved && f.state.scopes.global.saved.nodes && f.state.scopes.global.saved.nodes.decision), 'saved decision reloaded');
+  assert.deepEqual(plain(f.state.scopes.global.saved.nodes.decision), {small: 'agy.*', medium: 'codex.large', '*': 'claude.*'});
+  await waitUntil(() => decisionCard().title.includes('claude-model'), 'decision shows saved single route');
+  assert.ok(decisionCard().querySelector('[data-pin-out="single"]'));
+});
+
+test('decision readout follows the authoritative single_route after a Claude harness edit and reset', async () => {
+  // The harness POST flips the model the next authoritative graph GET returns
+  // as decision.single_route.model (adjustView runs inside that GET handler);
+  // the production card title/inspector must render it, not a local preview.
+  let decisionModel = 'haiku';
+  const snapshot = {entries: [
+    tierSnapshotEntry('claude', 'small', undefined, {backend: 'claude', model: 'haiku'}, {backend: 'claude', model: 'haiku'}),
+    tierSnapshotEntry('claude', 'medium', undefined, {backend: 'claude', model: 'claude-sonnet-4-6'}, {backend: 'claude', model: 'claude-sonnet-4-6'}),
+    tierSnapshotEntry('claude', 'large', undefined, {backend: 'claude', model: 'claude-opus-4-6'}, {backend: 'claude', model: 'claude-opus-4-6'}),
+    tierSnapshotEntry('claude', 'xlarge', undefined, {backend: 'claude', model: 'claude-opus-4-6'}, {backend: 'claude', model: 'claude-opus-4-6'})
+  ]};
+  const f = await mountEditor({
+    storedGlobal: {nodes: {decision: {'*': 'claude.*'}}},
+    snapshot,
+    adjustView: (view, {preview}) => {
+      if (preview) return;
+      const decision = view.nodes.find(n => n.name === 'decision');
+      if (decision && decision.single_route) decision.single_route = Object.assign({}, decision.single_route, {harness: 'claude', model: decisionModel});
+    },
+    harnessTiers: body => {
+      const reply = harnessReply(body);
+      const edit = body.slots.small;
+      decisionModel = edit.action === 'reset' ? 'haiku' : edit.model;
+      reply.slots.small = edit.action === 'reset'
+        ? {stored: null, resolved: {backend: 'claude', model: decisionModel}}
+        : {stored: {backend: 'claude', model: edit.model, effort: edit.effort || ''}, resolved: {backend: 'claude', model: edit.model, effort: edit.effort || ''}};
+      return reply;
+    }
+  });
+  const decisionCard = () => f.card.querySelector('[data-node="decision"]');
+  const inspectorResolved = () => {
+    selectNode(f.card, 'decision');
+    return f.card.querySelector('[data-tier-inspector]').querySelector('.tr-single-resolved');
+  };
+  assert.match(decisionCard().title, /haiku/, 'initial decision readout shows the Claude small default');
+  assert.doesNotMatch(decisionCard().title, /claude-sonnet-4-6/);
+  assert.match(inspectorResolved().textContent, /haiku/);
+
+  const getsBeforeEdit = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:claude"]').click();
+  assert.equal(modal(f).dataset.harnessMode, 'claude');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'haiku');
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'claude-sonnet-4-6');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  await waitUntil(() => decisionCard()?.title.includes('claude-sonnet-4-6'), 'decision readout shows edited Claude small model');
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.harnessRequests[0].harness, 'claude');
+  assert.equal(f.harnessRequests[0].slots.small.action, 'set');
+  assert.equal(f.harnessRequests[0].slots.small.model, 'claude-sonnet-4-6');
+  assert.ok(f.requestUrls.length > getsBeforeEdit, 'post-save graph GET supplied the new single_route');
+  assert.match(decisionCard().title, /claude-sonnet-4-6/, 'decision readout renders the GET single_route model');
+  assert.doesNotMatch(decisionCard().title, /haiku/);
+  assert.match(inspectorResolved().textContent, /claude-sonnet-4-6/);
+
+  const getsBeforeReset = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:claude"]').click();
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  await waitUntil(() => decisionCard()?.title.includes('haiku'), 'decision readout returns to haiku after reset');
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  assert.ok(f.requestUrls.length > getsBeforeReset, 'post-reset graph GET supplied the restored single_route');
+  assert.match(decisionCard().title, /haiku/, 'decision readout renders the restored GET single_route model');
+  assert.doesNotMatch(decisionCard().title, /claude-sonnet-4-6/);
+  assert.match(inspectorResolved().textContent, /haiku/);
+});
+
+test('absent single_slot metadata keeps legacy presentation and never synthesizes decision', async () => {
+  const f = await mountEditor({omitSingleSlotMetadata: true, storedGlobal: {nodes: {decision: {small: 'agy.*'}}}});
+  const legacy = f.card.querySelector('[data-node="decision"]');
+  assert.ok(legacy, 'backend-returned legacy role stays visible');
+  assert.equal(legacy.classList.contains('single-source'), false);
+  assert.equal(legacy.dataset.singleSource, undefined);
+  assert.equal(legacy.querySelector('[data-pin-out="single"]'), null);
+  assert.ok(legacy.querySelector('[data-pin-out="small"]'), 'legacy role keeps size pins from its edges');
+  assert.ok(legacy.querySelector('.szl'));
+  selectNode(f.card, 'decision');
+  const insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-info'), null);
+  assert.equal(insp.querySelector('.tr-single-resolved'), null);
+  assert.equal(insp.querySelector('.tag.single-tag'), null);
+  assert.ok(insp.querySelector('[data-tier-exceptions="1"]'), 'legacy presentation keeps size exceptions');
+
+  const missing = await mountEditor({
+    omitSingleSlotMetadata: true,
+    adjustView: view => { view.nodes = view.nodes.filter(n => n.name !== 'decision'); }
+  });
+  assert.equal(missing.card.querySelector('[data-node="decision"]'), null, 'missing decision is not synthesized');
+  assert.equal(missing.card.querySelectorAll('.single-source').length, 0, 'no role names are inferred as single-source');
+  assert.equal(missing.card.querySelectorAll('[data-pin-out="single"]').length, 0);
+});
+
+test('single_slot DTO truth drives single-source rendering, unresolved/error evidence, and explicit false', async () => {
+  const f = await mountEditor({
+    storedGlobal: {nodes: {decision: {'*': 'agy.*'}, 'ticket-impl': {'*': 'implement:*'}, 'compaction-summary': {'*': 'codex.*'}, 'whiteboard-executor': {'*': 'codex.*'}}},
+    adjustView: view => {
+      const decision = view.nodes.find(n => n.name === 'decision');
+      decision.single_slot = true;
+      decision.nominal_tier = '@lead.medium';
+      delete decision.single_route;
+      const impl = view.nodes.find(n => n.name === 'ticket-impl');
+      impl.single_slot = true;
+      impl.nominal_tier = 'xlarge';
+      impl.edges = [{selector: '*', kind: 'harness', to: 'agy', size: '*'}, {selector: 'small', kind: 'harness', to: 'codex', size: '*'}, {selector: 'kind', kind: 'caller', to: 'claude', size: '*'}];
+      impl.single_route = {token: 'ticket-impl:xlarge', size: 'xlarge', resolved: 'xlarge', harness: 'agy', model: 'custom-model', hops: [{from: 'ticket-impl:xlarge', to: 'agy.xlarge', via: 'harness'}]};
+      const comp = view.nodes.find(n => n.name === 'compaction-summary');
+      comp.single_slot = true;
+      comp.nominal_tier = 'small';
+      comp.single_route = {token: 'compaction-summary:small', size: 'small', error: 'route exploded'};
+      const exec = view.nodes.find(n => n.name === 'whiteboard-executor');
+      exec.single_slot = false;
+      delete exec.nominal_tier;
+      delete exec.single_route;
+    }
+  });
+  const decision = f.card.querySelector('[data-node="decision"]');
+  assert.ok(decision.classList.contains('single-source'));
+  assert.match(decision.title, /decision/);
+  assert.doesNotMatch(decision.title, /agy-model|codex-model/);
+  assert.equal(decision.querySelector('.single-szl').dataset.tierIcon, 'medium', 'qualified nominal_tier selects the DTO tier');
+  selectNode(f.card, 'decision');
+  let insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-resolved').dataset.tierSingleUnresolved, '1');
+  assert.equal(insp.querySelectorAll('.tlines .tline').length, 0, 'missing single_route never falls back to legacy routes');
+  assert.doesNotMatch(insp.textContent, /agy-model|codex-model/);
+
+  const impl = f.card.querySelector('[data-node="ticket-impl"]');
+  assert.ok(impl.classList.contains('single-source'), 'single_slot true is authoritative for any role name');
+  assert.equal(impl.dataset.singleSource, 'ticket-impl');
+  assert.equal(impl.querySelector('.single-szl').dataset.tierIcon, 'xlarge');
+  assert.match(impl.title, /custom-model/);
+  assert.equal(impl.querySelectorAll('[data-pin-out]').length, 1);
+  selectNode(f.card, 'ticket-impl');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.match(insp.querySelector('.tr-single-resolved').textContent, /custom-model/);
+  assert.equal(insp.querySelector('.tr-single-resolved').dataset.tierSingleUnresolved, undefined);
+  assert.equal(insp.querySelector('[data-exception]'), null);
+
+  const comp = f.card.querySelector('[data-node="compaction-summary"]');
+  assert.ok(comp.classList.contains('single-source'));
+  assert.match(comp.title, /route exploded/);
+  assert.doesNotMatch(comp.title, /codex-model/);
+  selectNode(f.card, 'compaction-summary');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.match(insp.querySelector('.tr-single-resolved').textContent, /route exploded/);
+  assert.doesNotMatch(insp.querySelector('.tr-single-resolved').textContent, /codex-model/);
+
+  const exec = f.card.querySelector('[data-node="whiteboard-executor"]');
+  assert.equal(exec.classList.contains('single-source'), false, 'single_slot false keeps legacy multi-tier presentation');
+  assert.equal(exec.querySelector('[data-pin-out="single"]'), null);
+  selectNode(f.card, 'whiteboard-executor');
+  insp = f.card.querySelector('[data-tier-inspector]');
+  assert.equal(insp.querySelector('.tr-single-info'), null);
+  assert.ok(insp.querySelector('[data-tier-exceptions="1"]'));
+});
+
+test('Harness Mode is read-only when single-slot metadata is absent', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, omitSingleSlotMetadata: true, harnessTiers: [harnessReply({slots: {}})]});
+  const row = f.card.querySelector('[data-harness-row="werk"]');
+  assert.ok(row);
+  row.click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  assert.equal(d.querySelector('.bm-harness-apply'), null, 'no submit control in read-only mode');
+  assert.equal(d.querySelector('.bm-modal-foot .bm-harness-apply'), null);
+  assert.match(d.textContent, new RegExp(enTable['js.settings.tier_routing.matrix.read_only']));
+  const model = rowNode(f, 'small').querySelector('.tr-bundle-model');
+  assert.equal(model.disabled, true);
+  assert.equal(model.value, 'old-small');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(f.harnessRequests.length, 0);
+  d.querySelector('.bm-cancel-btn').click();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.equal(f.harnessRequests.length, 0);
+  assert.equal(f.saves.length, 0);
+});
+
+test('Harness Mode pending save blocks duplicate submission and every dismissal path', async () => {
+  const gate = deferred();
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => body.slots.small.model === 'pending-model' ? gate.promise : harnessReply(body)});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'pending-model');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'first harness POST starts');
+  assert.ok(modal(f), 'modal stays open while pending');
+  assert.equal(d.getAttribute('aria-busy'), 'true');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, true);
+  assert.equal(d.querySelector('.bm-cancel-btn').disabled, true);
+  assert.equal(d.querySelector('.bm-modal-close').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  d.querySelector('.bm-harness-apply').dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(f.harnessRequests.length, 1, 'duplicate submit guarded');
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  assert.ok(modal(f), 'pending Escape does not dismiss');
+  d.dispatchEvent({type: 'cancel'});
+  assert.ok(modal(f), 'pending cancel event does not dismiss');
+  d.querySelector('.bm-cancel-btn').dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending Cancel button does not dismiss');
+  d.querySelector('.bm-modal-close').dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending close button does not dismiss');
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.ok(modal(f), 'pending backdrop click does not dismiss');
+  assert.equal(f.harnessRequests.length, 1);
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1, 'exactly one atomic POST');
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});
+
+for (const [status, code, message] of [
+  [400, 'invalid_request', '400 bad slots'],
+  [403, 'forbidden', '403 forbidden scope'],
+  [409, 'config_error', '409 conflict while writing'],
+  [500, 'config_error', '500 daemon failure']
+]) {
+  test('Harness Mode ' + status + ' error envelope preserves drafts/reset/provider intent and retries', async () => {
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+      tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+    ]};
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? {status, ok: false, body: {error: {code, message}}} : harnessReply(body)});
+    const snapBefore = plain(f.getSnapshot());
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-small');
+    rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+    const provider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+    provider.value = '';
+    provider.dispatchEvent({type: 'change', bubbles: true});
+    change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'new-large-model');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === message;
+    }, status + ' error envelope rendered');
+    const err = d.querySelector('.bm-global-err');
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.textContent, message);
+    assert.equal(f.card.querySelector('.toast').textContent, message);
+    assert.ok(modal(f), 'modal stays open after failure');
+    assert.equal(d.getAttribute('aria-busy'), 'false');
+    assert.equal(d.querySelector('.bm-harness-apply').disabled, false, 'retry is enabled');
+    assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').disabled, false);
+    assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /new-small/);
+    assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /new-large-model/);
+    assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-provider').value, '');
+    const reset = rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]');
+    assert.equal(reset.classList.contains('is-default'), true, 'reset intent survives the error');
+    assert.equal(reset.disabled, true);
+    assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /inherited-xl/);
+    assert.deepEqual(plain(f.getSnapshot()), snapBefore, 'no local snapshot mutation on failure');
+    assert.equal(f.savedResults.length, 0);
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savePaths.length, 0);
+    const firstPayload = plain(f.harnessRequests[0]);
+    assert.equal(firstPayload.slots.small.action, 'set');
+    assert.equal(firstPayload.slots.small.backend, 'werk');
+    assert.equal(firstPayload.slots.small.model, 'new-small');
+    assert.equal(Object.hasOwn(firstPayload.slots.small, 'provider'), false);
+    assert.deepEqual(firstPayload.slots.medium, {action: 'reset'});
+    assert.equal(firstPayload.slots.large.action, 'set');
+    assert.equal(firstPayload.slots.large.backend, 'werk');
+    assert.equal(firstPayload.slots.large.model, 'new-large-model');
+    assert.equal(firstPayload.slots.large.provider, '');
+    assert.deepEqual(firstPayload.slots.xlarge, {action: 'reset'});
+    d.querySelector('.bm-harness-apply').click();
+    await waitModalClosed(f);
+    assert.equal(f.harnessRequests.length, 2);
+    assert.deepEqual(plain(f.harnessRequests[1]), firstPayload, 'retry preserves exact draft, reset and provider intent');
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savedResults.length, 1);
+  });
+}
+
+for (const [status, responseBody, rawExpected] of [
+  [404, {}, 'js.settings.error.upgrade_required'],
+  [405, {error: {code: 'config_error', message: 'atomic endpoint not allowed'}}, 'atomic endpoint not allowed']
+]) {
+  test('Harness Mode ' + status + ' unsupported atomic save preserves draft, disables submission, and recovers after refresh', async () => {
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+    ]};
+    const expected = enTable[rawExpected] || rawExpected;
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? {status, ok: false, body: responseBody} : harnessReply(body)});
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'unsupported-draft');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === expected;
+    }, status + ' unsupported feedback');
+    assert.equal(d.querySelector('.bm-global-err').textContent, expected);
+    assert.equal(f.card.querySelector('.toast').textContent, expected);
+    assert.ok(modal(f));
+    const apply = d.querySelector('.bm-harness-apply');
+    assert.equal(apply.disabled, true, 'further atomic submission disabled for this context');
+    assert.equal(apply.title, enTable['js.settings.error.upgrade_required']);
+    apply.dispatchEvent({type: 'click', bubbles: true});
+    assert.equal(f.harnessRequests.length, 1);
+    assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /unsupported-draft/);
+    assert.equal(f.saves.length, 0, 'never falls back to legacy leaf writes');
+    assert.equal(f.savePaths.length, 0);
+    d.querySelector('.bm-cancel-btn').click();
+    assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+    await f.card.wsRefreshAfterTransfer(false);
+    assert.equal(f.harnessRequests.length, 1);
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'after-refresh');
+    const retry = modal(f).querySelector('.bm-harness-apply');
+    assert.equal(retry.disabled, false, 'refresh re-enables atomic submission');
+    retry.click();
+    await waitModalClosed(f);
+    assert.equal(f.harnessRequests.length, 2);
+    assert.match(plain(f.harnessRequests[1].slots.small).model, /after-refresh/);
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.savedResults.length, 1);
+  });
+}
+
+const harnessSnapshot = (harness, slots) => ({
+  entries: SIZES.map(size => {
+    const slot = slots[size] || {};
+    return tierSnapshotEntry(harness, size, slot.selected, slot.value || {}, slot.default || {});
+  })
+});
+
+test('Harness Mode transport retry requests a fresh snapshot before rewriting and preserves all draft actions', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+  ]};
+  const events = [];
+  let f;
+  f = await mountEditor({snapshot, harnessTiers: (body, {index}) => {
+    events.push({index, snapshots: f ? f.snapshotRequests.length : -1, payload: plain(body)});
+    return index === 0 ? 'throw' : harnessReply(body);
+  }});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'draft-small');
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  const provider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+  provider.value = '';
+  provider.dispatchEvent({type: 'change', bubbles: true});
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'draft-xl');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure surfaced');
+  assert.equal(f.snapshotRequests.length, 0, 'no snapshot refresh before the retry');
+  assert.ok(modal(f), 'modal stays open after transport failure');
+  assert.equal(d.getAttribute('aria-busy'), 'false');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, false);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /draft-small/);
+  assert.equal(rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').classList.contains('is-default'), true);
+  assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-provider').value, '');
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /draft-xl/);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.savedResults.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].index, 0);
+  assert.equal(events[0].snapshots, 0);
+  assert.equal(events[1].index, 1);
+  assert.equal(events[1].snapshots, 1, 'fresh snapshot was requested before the retried POST');
+  assert.deepEqual(events[1].payload, events[0].payload, 'all four actions survive the refresh');
+  assert.equal(f.harnessRequests.length, 2);
+  assert.equal(f.snapshotRequests.length, 1);
+  const snapUrl = new URL('http://localhost' + f.snapshotRequests[0]);
+  assert.equal(snapUrl.pathname, '/api/config/snapshot');
+  assert.equal(snapUrl.searchParams.get('scope'), 'global');
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1, 'snapshot synchronized on refresh and success');
+  assert.equal(f.savedResults.at(-1).written, 'global');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.equal(byTier('small').layers.find(layer => layer.scope === 'global').selected.model, 'draft-small');
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+});
+
+test('Harness Mode retry blocks the rewrite when the fresh snapshot fails and succeeds on the next attempt', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'inherited-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med'}, {model: 'def-med'}),
+    tierSnapshotEntry('werk', 'large', undefined, {backend: 'werk', model: 'inherited-large'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl'}, {model: 'def-xl'})
+  ]};
+  const f = await mountEditor({snapshot, snapshotFailures: [true, false], harnessTiers: (body, {index}) => index === 0 ? 'throw' : harnessReply(body)});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'draft-s');
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-l');
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'draft-xl');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'first transport failure');
+  const firstPayload = plain(f.harnessRequests[0]);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.snapshotRequests.length === 1 && d.getAttribute('aria-busy') === 'false' && !d.querySelector('.bm-global-err').hidden, 'snapshot failure settled');
+  assert.equal(d.querySelector('.bm-global-err').textContent, 'injected snapshot failure');
+  assert.equal(f.harnessRequests.length, 1, 'no rewrite when the authoritative snapshot refresh fails');
+  assert.equal(d.getAttribute('aria-busy'), 'false');
+  assert.equal(d.querySelector('.bm-harness-apply').disabled, false);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /draft-s/);
+  assert.equal(rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').classList.contains('is-default'), true);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-l/);
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /draft-xl/);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.savedResults.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 2);
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1]), firstPayload);
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1, 'snapshot synchronized on refresh and success');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+});
+
+test('Harness Mode successful save with failed refresh closes and reports saved-but-refresh-failed', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, {backend: 'werk', model: 'old-small'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const f = await mountEditor({snapshot, graphFailures: [false, true], harnessTiers: body => harnessReply(body)});
+  const beforeGraph = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'saved-model');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1, 'snapshot synchronized even when graph refresh fails');
+  assert.equal(f.card.querySelector('.toast').textContent, enTable['js.settings.transfer.refresh_error']);
+  assert.match(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, /saved-model/, 'matrix renders the synced snapshot even when graph refresh fails');
+  assert.equal(f.requestUrls.length, beforeGraph + 1, 'post-save graph reload was attempted and failed');
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.key === 'agents.tier' && entry.selectors.tier === tier);
+  assert.equal(byTier('small').layers.find(layer => layer.scope === 'global').selected.model, 'saved-model');
+  assert.equal(Object.hasOwn(byTier('medium').layers.find(layer => layer.scope === 'global'), 'selected'), false);
+  f.card.querySelector('[data-id="h:werk"]').click();
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /saved-model/);
+  modal(f).querySelector('.bm-cancel-btn').click();
+});
+
+test('Harness Mode project slots separate nullable selected layers from effective resolution and preserve leaf presence', async () => {
+  const projectEntry = (tier, stored, resolved, dflt) => {
+    const layers = [{scope: 'global', bucket: 'werk', evaluated: true, status: 'default'}];
+    if (stored !== undefined) layers.push({scope: 'project', bucket: 'werk', evaluated: true, status: 'override', selected: stored});
+    else layers.push({scope: 'project', bucket: 'werk', evaluated: true, status: 'default'});
+    return {
+      key: 'agents.tier', selectors: {harness: 'werk', tier}, default: dflt || {}, value: resolved || {},
+      source_scope: stored !== undefined ? 'project' : 'inherited', source_bucket: '', conditional: false, layers,
+      editable: true, disabled_reason: '', type: 'object'
+    };
+  };
+  const defaultMed = {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'};
+  const snapshot = {entries: [
+    projectEntry('small', undefined, {backend: 'werk', model: 'global-small', provider: 'openrouter'}, {}),
+    projectEntry('medium', {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}, defaultMed),
+    projectEntry('large', {backend: 'werk', model: 'partial'}, {backend: 'werk', model: 'partial', effort: 'high', provider: 'openrouter'}, {}),
+    projectEntry('xlarge', {backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''}, {backend: 'werk', model: 'empty-prov', effort: 'low', provider: 'openrouter'}, {})
+  ]};
+  const f = await mountEditor({scope: 'project', snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'werk');
+  assert.equal(d.querySelector('.bm-harness-chip-scope').textContent, enTable['js.settings.tier_routing.prec.project']);
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /global-small/);
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, false, 'stored leaf equal to default is still stored and actionable');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), false);
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.deepEqual(plain(f.harnessRequests[0]), {
+    scope: 'project', target: 'ws-1', context: {worktree: 'wt-1', session: ''}, harness: 'werk',
+    slots: {
+      small: {action: 'reset'},
+      medium: {action: 'set', backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'},
+      large: {action: 'set', backend: 'werk', model: 'partial'},
+      xlarge: {action: 'set', backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''}
+    }
+  });
+  const byTier = tier => f.getSnapshot().entries.find(entry => entry.selectors.harness === 'werk' && entry.selectors.tier === tier);
+  const projectLayer = tier => byTier(tier).layers.find(layer => layer.scope === 'project');
+  assert.equal(Object.hasOwn(projectLayer('small'), 'selected'), false, 'absent project selection stays null');
+  assert.deepEqual(plain(projectLayer('medium').selected), {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'});
+  assert.deepEqual(plain(projectLayer('large').selected), {backend: 'werk', model: 'partial'});
+  assert.deepEqual(plain(projectLayer('xlarge').selected), {backend: 'werk', model: 'empty-prov', effort: 'low', provider: ''});
+  assert.equal(projectLayer('xlarge').selected.provider, '', 'explicit empty provider presence survives');
+});
+
+test('Harness Mode without ctx.onSaved synchronizes the matrix and reopened modal from the atomic response', async () => {
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}, default: {model: 'def-med'}},
+    large: {value: {}},
+    xlarge: {value: {}, default: {model: 'def-xl'}}
+  });
+  const responseSlots = {
+    small: {stored: {backend: 'werk', model: 'new-small'}, resolved: {backend: 'werk', model: 'new-small'}},
+    medium: {stored: null, resolved: {backend: 'werk', model: 'def-med'}},
+    large: {stored: {backend: 'werk', model: 'new-large', effort: 'high'}, resolved: {backend: 'werk', model: 'new-large', effort: 'high'}},
+    xlarge: {stored: null, resolved: {backend: 'werk', model: 'def-xl'}}
+  };
+  const f = await mountEditor({snapshot, omitOnSaved: true, harnessTiers: body => ({scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots: responseSlots})});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'new-small');
+  rowNode(f, 'xlarge').querySelector('[data-harness-reset="xlarge"]').click();
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.savedResults.length, 0, 'no ctx.onSaved callback registered');
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore, 'fallback synchronization does not mutate the snapshot object');
+  const cells = () => Array.from(f.card.querySelectorAll('[data-harness-row="werk"] .bm-harness-model')).map(n => n.textContent);
+  await waitUntil(() => cells().join('|') === 'new-small|def-med|new-large|def-xl', 'matrix shows fallback saved slots');
+  assert.deepEqual(cells(), ['new-small', 'def-med', 'new-large', 'def-xl']);
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /new-small/);
+  assert.match(rowNode(f, 'medium').querySelector('.tr-bundle-model').value, /def-med/);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /new-large/);
+  assert.match(rowNode(f, 'xlarge').querySelector('.tr-bundle-model').value, /def-xl/);
+  modal(f).querySelector('.bm-cancel-btn').click();
+});
+
+test('pending Harness Mode save blocks switching modal selection and settles its own modal', async () => {
+  const gate = deferred();
+  const snapshot = {entries: [
+    ...SIZES.map(size => tierSnapshotEntry('werk', size, undefined, {backend: 'werk', model: 'werk-' + size}, {})),
+    ...SIZES.map(size => tierSnapshotEntry('codex', size, undefined, {backend: 'codex', model: 'codex-' + size}, {}))
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? gate.promise : harnessReply(body)});
+  const beforeGraph = f.requestUrls.length;
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'werk-draft');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'werk POST pending');
+  const codexRow = f.card.querySelector('[data-harness-row="codex"]');
+  assert.ok(codexRow);
+  codexRow.click();
+  assert.equal(modal(f).dataset.harnessMode, 'werk', 'another harness selection cannot open while pending');
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.savedResults.length, 1, 'successful werk save synchronizes the snapshot');
+  assert.equal(f.requestUrls.length, beforeGraph + 1);
+  f.card.querySelector('[data-harness-row="codex"]').click();
+  const d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'codex');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'codex-small', 'newer modal opens with fresh codex data');
+  d.querySelector('.bm-cancel-btn').click();
+});
+
+test('disposing while a Harness Mode save is pending ignores the late completion', async () => {
+  const gate = deferred();
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}},
+    large: {value: {}},
+    xlarge: {value: {}}
+  });
+  const f = await mountEditor({snapshot, harnessTiers: () => gate.promise});
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'late-draft');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.harnessRequests.length === 1, 'POST pending');
+  f.card.remove();
+  f.flushMutations();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null, 'disposed host closes its modal');
+  gate.resolve(harnessReply(f.harnessRequests[0]));
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(f.savedResults.length, 0);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.card.querySelector('.toast').textContent, '', 'disposed host emits no toast');
+});
+
+test('disposing during an ambiguous snapshot refresh cancels the retry write', async () => {
+  const gate = deferred();
+  const snapshot = harnessSnapshot('werk', {
+    small: {value: {backend: 'werk', model: 'old-small'}},
+    medium: {value: {}},
+    large: {value: {}},
+    xlarge: {value: {}}
+  });
+  const f = await mountEditor({
+    snapshot,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw' : harnessReply(body),
+    snapshotHandler: () => gate.promise
+  });
+  const snapBefore = plain(f.getSnapshot());
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'ambiguous-draft');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure settled');
+  assert.equal(f.snapshotRequests.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => f.snapshotRequests.length === 1, 'snapshot refresh pending');
+  f.card.remove();
+  f.flushMutations();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  gate.resolve({entries: plain(snapBefore.entries)});
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(f.harnessRequests.length, 1, 'no retry POST after dispose');
+  assert.equal(f.snapshotRequests.length, 1);
+  assert.equal(f.savedResults.length, 0);
+  assert.deepEqual(plain(f.getSnapshot()), snapBefore);
+  assert.equal(f.saves.length, 0);
+});
+
+test('Harness Mode clears stale reset and provider intent on edits and sends mixed reset/edit actions', async () => {
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-small', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'medium', undefined, {backend: 'werk', model: 'inherited-med', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'}),
+    tierSnapshotEntry('werk', 'large', {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {backend: 'werk', model: 'stored-large', effort: 'low', provider: 'openrouter'}, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {backend: 'werk', model: 'inherited-xl', effort: 'high', provider: 'openrouter'}, {backend: 'werk', model: 'def-xl', effort: 'high', provider: 'openrouter'})
+  ]};
+  const f = await mountEditor({snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-id="h:werk"]').click();
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'after-reset');
+  const largeProvider = rowNode(f, 'large').querySelector('.tr-bundle-provider');
+  largeProvider.value = '';
+  largeProvider.dispatchEvent({type: 'change', bubbles: true});
+  rowNode(f, 'large').querySelector('[data-harness-reset="large"]').click();
+  rowNode(f, 'medium').querySelector('[data-harness-reset="medium"]').click();
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited-xl');
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  const slots = plain(f.harnessRequests[0].slots);
+  assert.equal(slots.small.action, 'set', 'editing after Reset removes the stale reset action');
+  assert.equal(slots.small.backend, 'werk');
+  assert.equal(slots.small.model, 'after-reset');
+  assert.equal(Object.hasOwn(slots.small, 'provider'), false);
+  assert.deepEqual(slots.medium, {action: 'reset'});
+  assert.deepEqual(slots.large, {action: 'reset'}, 'Reset after provider clear sends reset without stale provider intent');
+  assert.equal(slots.xlarge.action, 'set');
+  assert.equal(slots.xlarge.backend, 'werk');
+  assert.equal(slots.xlarge.model, 'edited-xl');
+  assert.equal(Object.hasOwn(slots.xlarge, 'provider'), false);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});
+
+test('Harness Mode ambiguous retry refreshes untouched stored leaves and keeps that baseline after a 400', async () => {
+  const storedSmall = {backend: 'werk', model: 'stored-small', effort: 'low'};
+  const storedMedium = {backend: 'werk', model: 'stored-medium', effort: 'high'};
+  const storedLarge = {backend: 'werk', model: 'stored-large'};
+  const externalSmall = {backend: 'werk', model: 'external-small', effort: 'high'};
+  const externalMedium = {backend: 'werk', model: 'external-medium', effort: 'low'};
+  const initial = {entries: [
+    tierSnapshotEntry('werk', 'small', storedSmall, storedSmall, {}),
+    tierSnapshotEntry('werk', 'medium', storedMedium, storedMedium, {}),
+    tierSnapshotEntry('werk', 'large', storedLarge, storedLarge, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ]};
+  const refreshedEntries = [
+    tierSnapshotEntry('werk', 'small', externalSmall, externalSmall, {}),
+    tierSnapshotEntry('werk', 'medium', externalMedium, externalMedium, {}),
+    tierSnapshotEntry('werk', 'large', storedLarge, storedLarge, {}),
+    tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+  ];
+  const f = await mountEditor({
+    snapshot: initial,
+    snapshotHandler: (_url, {index}) => index === 0 ? {entries: plain(refreshedEntries)} : undefined,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw'
+      : index === 1 ? {status: 400, ok: false, body: {error: {code: 'invalid_request', message: '400 retry refused'}}}
+      : harnessReply(body)
+  });
+  f.card.querySelector('[data-id="h:werk"]').click();
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  const d = modal(f);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure surfaced');
+  assert.equal(f.snapshotRequests.length, 0);
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.snapshotRequests.length === 1 && f.harnessRequests.length === 2 && err && !err.hidden && err.textContent === '400 retry refused';
+  }, 'refreshed retry 400 rendered');
+  assert.ok(modal(f), 'modal stays open after the 400');
+  const refreshedPayload = plain(f.harnessRequests[1]);
+  assert.deepEqual(refreshedPayload.slots.small, {action: 'set', backend: 'werk', model: 'external-small', effort: 'high'}, 'untouched slot uses refreshed selected leaf');
+  assert.deepEqual(refreshedPayload.slots.medium, {action: 'set', backend: 'werk', model: 'external-medium', effort: 'low'});
+  assert.deepEqual(refreshedPayload.slots.large, {action: 'set', backend: 'werk', model: 'draft-large', effort: ''}, 'edited draft survives the authoritative refresh');
+  assert.deepEqual(refreshedPayload.slots.xlarge, {action: 'reset'});
+  assert.match(rowNode(f, 'small').querySelector('.tr-bundle-model').value, /external-small/);
+  assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-large/);
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 1, '400 clears ambiguity so the next retry reuses the refreshed baseline');
+  assert.equal(f.harnessRequests.length, 3);
+  assert.deepEqual(plain(f.harnessRequests[2]), refreshedPayload, 'no stale modal-opening action after 400 and retry');
+  assert.equal(f.saves.length, 0);
+  assert.ok(f.savedResults.length >= 1);
+  assert.equal(f.savedResults.at(-1).written, 'global');
+  assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+});
+
+for (const [label, firstReply] of [
+  ['truncated 2xx JSON', {status: 200, ok: true, rejectJson: true}],
+  ['2xx JSON with malformed slots', {status: 200, ok: true, body: {
+    scope: 'global', target: '', context: {worktree: '', session: ''}, harness: 'werk',
+    slots: {
+      small: {stored: null, resolved: {}},
+      medium: {stored: null},
+      large: {stored: null, resolved: {}},
+      xlarge: {stored: null, resolved: {}}
+    }
+  }}]
+]) {
+  test('Harness Mode treats ' + label + ' as ambiguous and refreshes before retry', async () => {
+    const storedSmall = {backend: 'werk', model: 'stored-small'};
+    const snapshot = {entries: [
+      tierSnapshotEntry('werk', 'small', storedSmall, storedSmall, {}),
+      tierSnapshotEntry('werk', 'medium', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'large', undefined, {}, {}),
+      tierSnapshotEntry('werk', 'xlarge', undefined, {}, {})
+    ]};
+    const f = await mountEditor({snapshot, harnessTiers: (body, {index}) => index === 0 ? firstReply : harnessReply(body)});
+    f.card.querySelector('[data-id="h:werk"]').click();
+    change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+    const d = modal(f);
+    d.querySelector('.bm-harness-apply').click();
+    await waitUntil(() => {
+      const err = d.querySelector('.bm-global-err');
+      return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === enTable['js.settings.error.config_error'];
+    }, 'ambiguous success surfaced');
+    assert.equal(f.snapshotRequests.length, 0);
+    assert.ok(modal(f));
+    assert.match(rowNode(f, 'large').querySelector('.tr-bundle-model').value, /draft-large/);
+    assert.equal(f.savedResults.length, 0);
+    const firstPayload = plain(f.harnessRequests[0]);
+    d.querySelector('.bm-harness-apply').click();
+    await waitModalClosed(f);
+    assert.equal(f.snapshotRequests.length, 1, 'ambiguous success refreshes the authoritative snapshot before retry');
+    assert.equal(f.harnessRequests.length, 2);
+    assert.deepEqual(plain(f.harnessRequests[1]), firstPayload);
+    assert.equal(f.saves.length, 0);
+    assert.ok(f.savedResults.length >= 1);
+    assert.equal(f.savedResults.at(-1).result.affected_entries.length, 4);
+  });
+}
+
+test('Harness Mode reset availability and source follow selected-layer presence, including stored-equal-default overrides', async () => {
+  const defSmall = {backend: 'werk', model: 'def-small', effort: 'low', provider: 'openrouter'};
+  const defMedium = {backend: 'werk', model: 'def-med', effort: 'high', provider: 'openrouter'};
+  const defLarge = {backend: 'werk', model: 'def-large', effort: 'high', provider: 'openrouter'};
+  const inheritedXlarge = {backend: 'werk', model: 'inherited-xl', effort: 'low', provider: 'openrouter'};
+  const projectLayers = (tier, selected, globalSelected, globalValue) => {
+    const layers = [{
+      scope: 'global', bucket: 'werk', evaluated: true,
+      status: globalSelected === undefined ? 'default' : 'override'
+    }];
+    if (globalSelected !== undefined) {
+      layers[0].selected = globalSelected;
+      layers[0].present = true;
+      layers[0].value = globalValue;
+    }
+    const projectLayer = {scope: 'project', bucket: 'werk', evaluated: true, status: selected === undefined ? 'default' : 'override'};
+    if (selected !== undefined) projectLayer.selected = selected;
+    layers.push(projectLayer);
+    return layers;
+  };
+  const snapshot = {entries: [
+    tierSnapshotEntry('werk', 'small', undefined, defSmall, defSmall, {
+      scope: 'project', sourceScope: 'global',
+      layers: projectLayers('small', undefined, defSmall, defSmall)
+    }),
+    tierSnapshotEntry('werk', 'medium', defMedium, defMedium, defMedium, {
+      scope: 'project', sourceScope: 'project',
+      layers: projectLayers('medium', defMedium, undefined, undefined)
+    }),
+    tierSnapshotEntry('werk', 'large', defLarge, defLarge, defLarge, {
+      scope: 'project', sourceScope: 'project',
+      layers: projectLayers('large', defLarge, undefined, undefined)
+    }),
+    tierSnapshotEntry('werk', 'xlarge', undefined, inheritedXlarge, {model: 'def-xl'}, {
+      scope: 'project', sourceScope: 'global',
+      layers: projectLayers('xlarge', undefined, inheritedXlarge, inheritedXlarge)
+    })
+  ]};
+  const f = await mountEditor({scope: 'project', snapshot, harnessTiers: body => harnessReply(body)});
+  f.card.querySelector('[data-harness-row="werk"]').click();
+  const sourceOf = size => rowNode(f, size).querySelector('.bm-prov-dot').title;
+  assert.equal(sourceOf('small'), 'inherited', 'inherited value matching default is not mislabeled builtin');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').classList.contains('is-default'), true);
+  assert.equal(sourceOf('medium'), 'project');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, false, 'stored override equal to default can reset');
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), false);
+  assert.equal(sourceOf('large'), 'project');
+  assert.equal(sourceOf('xlarge'), 'inherited');
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, true);
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited-xl');
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, false, 'editing an inherited slot makes Reset actionable');
+  rowNode(f, 'xlarge').querySelector('.bm-harness-reset').click();
+  assert.equal(rowNode(f, 'xlarge').querySelector('.bm-harness-reset').disabled, true, 'pending reset disables repeat');
+  rowNode(f, 'medium').querySelector('.bm-harness-reset').click();
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').disabled, true);
+  assert.equal(rowNode(f, 'medium').querySelector('.bm-harness-reset').classList.contains('is-default'), true);
+  modal(f).querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.deepEqual(plain(f.harnessRequests[0].slots), {
+    small: {action: 'reset'},
+    medium: {action: 'reset'},
+    large: {action: 'set', backend: 'werk', model: 'def-large', effort: 'high', provider: 'openrouter'},
+    xlarge: {action: 'reset'}
+  });
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.savedResults.length, 1);
+});
+
+// Realistic InspectTier/buildEntry shape for a Global selection carrying a
+// worktree context: entry.value/provenance follow Project precedence while the
+// layers keep each scope's own selected leaf and effective global value.
+const shadowWerkEntry = (tier, globalLeaf, projectLeaf) => {
+  const layers = [
+    {scope: 'project', evaluated: true, status: 'evaluated', present: Boolean(projectLeaf)},
+    {scope: 'global', evaluated: true, status: 'evaluated', present: Boolean(globalLeaf)},
+    {scope: 'builtin', evaluated: true, status: 'evaluated', present: false}
+  ];
+  if (projectLeaf) {
+    layers[0].bucket = 'werk';
+    layers[0].selected = projectLeaf;
+    layers[0].value = projectLeaf;
+  }
+  if (globalLeaf) {
+    layers[1].bucket = 'werk';
+    layers[1].selected = globalLeaf;
+    layers[1].value = globalLeaf;
+  }
+  return {
+    key: 'agents.tier', selectors: {harness: 'werk', tier}, default: {},
+    value: projectLeaf || globalLeaf || {},
+    source_scope: projectLeaf ? 'project' : (globalLeaf ? 'global' : 'builtin'),
+    source_bucket: projectLeaf || globalLeaf ? 'werk' : '',
+    conditional: false, layers, editable: true, disabled_reason: '', type: 'object'
+  };
+};
+const globalShadowSelection = {scope: 'global', target: '', context: {worktree: 'wt-1', session: ''}};
+const globalShadowMount = {scope: 'global', selection: globalShadowSelection, globalContextWorktree: 'wt-1'};
+const werkEffortChoices = {harnesses: [{harness: 'werk', efforts: ['low', 'high', 'max'], models: []}]};
+const shadowGlobalHandler = initial => {
+  const storedBySize = Object.assign({}, initial);
+  return body => {
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+      if (edit.action === 'reset') {
+        delete storedBySize[size];
+        slots[size] = {stored: null, resolved: {}};
+        return;
+      }
+      const fields = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => {
+        if (Object.hasOwn(edit, key) && edit[key] !== '') fields[key] = edit[key];
+      });
+      if (body.harness === 'werk' && !Object.hasOwn(fields, 'provider')) {
+        const prev = storedBySize[size];
+        if (prev && prev.provider) fields.provider = prev.provider;
+      }
+      storedBySize[size] = Object.assign({}, fields);
+      const resolved = Object.assign({}, fields);
+      if (body.harness === 'werk' && !resolved.provider) resolved.provider = 'openrouter';
+      slots[size] = {stored: Object.assign({}, fields), resolved};
+    });
+    return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+  };
+};
+const shadowFixtures = () => {
+  const G = {backend: 'werk', model: 'global-small', effort: 'low', provider: 'openrouter'};
+  const P = {backend: 'werk', model: 'project-small', effort: 'high', provider: 'openai'};
+  const M = {backend: 'werk', model: 'global-medium', effort: 'low', provider: 'openrouter'};
+  const L = {backend: 'werk', model: 'global-large', effort: 'high', provider: 'openrouter'};
+  const XL = {backend: 'werk', model: 'global-xlarge', effort: 'high', provider: 'openrouter'};
+  return {
+    G, P, M, L, XL,
+    entries: [
+      shadowWerkEntry('small', G, P),
+      shadowWerkEntry('medium', M, null),
+      shadowWerkEntry('large', L, null),
+      shadowWerkEntry('xlarge', XL, null)
+    ],
+    stored: {small: G, medium: M, large: L, xlarge: XL}
+  };
+};
+const smallSnapshotEntry = f => f.getSnapshot().entries.find(entry =>
+  entry.key === 'agents.tier' && entry.selectors.harness === 'werk' && entry.selectors.tier === 'small');
+const layerOf = (entry, scope) => entry.layers.find(layer => layer.scope === scope);
+
+test('Global Harness Mode reads Global layers through a project override and updates another slot without overwriting contextual provenance', async () => {
+  const fx = shadowFixtures();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler(fx.stored)
+  }));
+  assert.equal(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, 'global-small', 'matrix shows the Global leaf, not the Project override');
+  assert.ok(f.card.querySelector('[data-harness-row="werk"] .bm-prov-dot').classList.contains('src-global'));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  let d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small', 'Global modal hydrates the Global leaf');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'global-large-edited');
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.snapshotRequests.length, 0, 'no extra snapshot request for a Global edit');
+  const smallSent = plain(f.harnessRequests[0].slots.small);
+  assert.equal(smallSent.model, 'global-small');
+  assert.equal(smallSent.provider, 'openrouter');
+  const after = smallSnapshotEntry(f);
+  assert.deepEqual(plain(after.value), fx.P, 'contextual effective value remains the Project override');
+  assert.equal(after.source_scope, 'project');
+  assert.equal(after.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(after, 'project').selected), fx.P);
+  assert.deepEqual(plain(layerOf(after, 'global').selected), fx.G);
+  assert.equal(layerOf(after, 'global').present, true);
+  const largeAfter = f.getSnapshot().entries.find(entry => entry.selectors.tier === 'large');
+  assert.equal(largeAfter.value.model, 'global-large-edited');
+  assert.equal(largeAfter.source_scope, 'global');
+  const modelsAfter = Array.from(f.card.querySelectorAll('[data-harness-row="werk"] .bm-harness-model')).map(n => n.textContent);
+  assert.deepEqual(modelsAfter, ['global-small', 'global-medium', 'global-large-edited', 'global-xlarge']);
+  await tick();
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'large').querySelector('.tr-bundle-model').value, 'openrouter global-large-edited');
+  d.querySelector('.bm-cancel-btn').click();
+});
+
+test('Global effort-only edit and reset stay on the Global leaf while preserving contextual Project provenance and reloading blank', async () => {
+  const fx = shadowFixtures();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler(fx.stored)
+  }));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  let d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  const effort = rowNode(f, 'small').querySelector('.tr-bundle-effort');
+  effort.value = 'max';
+  effort.dispatchEvent({type: 'change', bubbles: true});
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 1);
+  assert.equal(f.snapshotRequests.length, 0);
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'werk', model: 'global-small', effort: 'max'});
+  assert.equal(Object.hasOwn(f.harnessRequests[0].slots.small, 'provider'), false, 'an untouched provider is not copied from the Project override');
+  let entry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(entry.value), fx.P);
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(entry, 'project').selected), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), {
+    backend: 'werk', model: 'global-small', effort: 'max', provider: 'openrouter'
+  });
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-effort').value, 'max');
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.harnessRequests.length, 2);
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  entry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(entry.value), fx.P, 'reset keeps the contextual Project effective value');
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'werk');
+  assert.deepEqual(plain(layerOf(entry, 'project').selected), fx.P);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'selected'), false);
+  assert.equal(layerOf(entry, 'global').present, false);
+  assert.equal(f.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, '—', 'Global matrix is blank after reset');
+  f.card.querySelector('[data-id="h:werk"]').click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, '', 'Global modal is blank after reset');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  d.querySelector('.bm-cancel-btn').click();
+  const reloaded = {
+    entries: [
+      shadowWerkEntry('small', null, fx.P),
+      shadowWerkEntry('medium', fx.M, null),
+      shadowWerkEntry('large', fx.L, null),
+      shadowWerkEntry('xlarge', fx.XL, null)
+    ]
+  };
+  const reloadedF = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: reloaded,
+    choices: werkEffortChoices,
+    harnessTiers: shadowGlobalHandler({medium: fx.M, large: fx.L, xlarge: fx.XL})
+  }));
+  const reloadedEntry = smallSnapshotEntry(reloadedF);
+  assert.deepEqual(plain(reloadedEntry.value), fx.P, 'fresh contextual snapshot still carries Project P');
+  assert.equal(reloadedEntry.source_scope, 'project');
+  assert.equal(reloadedF.card.querySelector('[data-harness-row="werk"] .bm-harness-model').textContent, '—', 'Global matrix stays blank after reload');
+  reloadedF.card.querySelector('[data-id="h:werk"]').click();
+  const reloadedModal = modal(reloadedF);
+  assert.equal(rowNode(reloadedF, 'small').querySelector('.tr-bundle-model').value, '', 'Global modal stays blank after reload');
+  assert.equal(rowNode(reloadedF, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  reloadedModal.querySelector('.bm-cancel-btn').click();
+});
+
+test('Global ambiguous retry baseline resolves through the Global layer instead of contextual Project P', async () => {
+  const fx = shadowFixtures();
+  const baseHandler = shadowGlobalHandler(fx.stored);
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    choices: werkEffortChoices,
+    harnessTiers: (body, {index}) => index === 0 ? 'throw'
+      : index === 1 ? {status: 400, ok: false, body: {error: {code: 'invalid_request', message: '400 retry refused'}}}
+      : baseHandler(body)
+  }));
+  f.card.querySelector('[data-id="h:werk"]').click();
+  const d = modal(f);
+  change(rowNode(f, 'large').querySelector('.tr-bundle-model'), 'draft-large');
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.harnessRequests.length === 1 && err && !err.hidden && err.textContent === 'injected harness-tiers transport failure';
+  }, 'transport failure surfaced');
+  d.querySelector('.bm-harness-apply').click();
+  await waitUntil(() => {
+    const err = d.querySelector('.bm-global-err');
+    return f.snapshotRequests.length === 1 && f.harnessRequests.length === 2 && err && !err.hidden && err.textContent === '400 retry refused';
+  }, 'refreshed retry 400 rendered');
+  assert.equal(f.snapshotRequests.length, 1);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'openrouter global-small', 'refreshed baseline keeps Global G, not context P');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-provider').value, 'openrouter');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  const snapAfterRefresh = smallSnapshotEntry(f);
+  assert.deepEqual(plain(snapAfterRefresh.value), fx.P, 'contextual snapshot still reports Project P');
+  assert.equal(snapAfterRefresh.source_scope, 'project');
+  const effort = rowNode(f, 'small').querySelector('.tr-bundle-effort');
+  effort.value = 'max';
+  effort.dispatchEvent({type: 'change', bubbles: true});
+  d.querySelector('.bm-harness-apply').click();
+  await waitModalClosed(f);
+  assert.equal(f.snapshotRequests.length, 1, '400 clears ambiguity so the next retry reuses the refreshed baseline');
+  assert.equal(f.harnessRequests.length, 3);
+  assert.deepEqual(plain(f.harnessRequests[2].slots.small), {action: 'set', backend: 'werk', model: 'global-small', effort: 'max'}, 'effort edit after retry never copies Project model/provider');
+  const finalEntry = smallSnapshotEntry(f);
+  assert.deepEqual(plain(finalEntry.value), fx.P);
+  assert.equal(finalEntry.source_scope, 'project');
+  assert.deepEqual(plain(layerOf(finalEntry, 'global').selected), {
+    backend: 'werk', model: 'global-small', effort: 'max', provider: 'openrouter'
+  });
+});
+
+// Backend InspectTier snapshot for harness codex: an explicit Global
+// model_aliases.<tier>.codex leaf overlays a Project legacy agents.tiers.<tier>
+// seed, so both layers are present while entry.value/source follow the winner.
+const codexDefaultTier = size => ({
+  small: {backend: 'codex', model: 'gpt-5.6-luna', effort: 'high'},
+  medium: {backend: 'codex', model: 'gpt-6.1-terra', effort: 'high'},
+  large: {backend: 'codex', model: 'gpt-6.2-sol', effort: 'high'},
+  xlarge: {backend: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh'}
+})[size];
+const codexShadowEntry = (size, globalLeaf, projectLegacy) => {
+  const dflt = codexDefaultTier(size);
+  const projectLayer = {
+    scope: 'project', bucket: projectLegacy ? 'tiers' : '', evaluated: true,
+    status: projectLegacy ? 'override' : 'default', present: Boolean(projectLegacy)
+  };
+  if (projectLegacy) {
+    projectLayer.value = projectLegacy;
+    projectLayer.legacy = true;
+  }
+  return {
+    key: 'agents.tier', selectors: {harness: 'codex', tier: size}, default: dflt,
+    value: globalLeaf, source_scope: 'global', source_bucket: 'codex',
+    conditional: false, editable: true, disabled_reason: '', type: 'object',
+    layers: [
+      projectLayer,
+      {scope: 'global', bucket: 'codex', evaluated: true, status: 'override', present: true, value: globalLeaf, selected: globalLeaf},
+      {scope: 'builtin', bucket: 'codex', evaluated: true, status: 'evaluated', present: true, value: dflt}
+    ]
+  };
+};
+const codexShadowFixture = () => {
+  const G = {backend: 'codex', model: 'global-small-g', effort: 'high'};
+  const G2 = {backend: 'codex', model: 'global-small-g2', effort: 'high'};
+  const G3 = {backend: 'codex', model: 'global-small-g3', effort: 'high'};
+  const P = {backend: 'codex', model: 'project-legacy-p', effort: 'high'};
+  const M = {backend: 'codex', model: 'global-medium-m', effort: 'high'};
+  const L = {backend: 'codex', model: 'global-large-l', effort: 'high'};
+  const XL = {backend: 'codex', model: 'global-xlarge-xl', effort: 'xhigh'};
+  return {
+    G, G2, G3, P, M, L, XL,
+    entries: [
+      codexShadowEntry('small', G, P),
+      codexShadowEntry('medium', M, null),
+      codexShadowEntry('large', L, null),
+      codexShadowEntry('xlarge', XL, null)
+    ],
+    stored: {small: G, medium: M, large: L, xlarge: XL}
+  };
+};
+// Global writes resolve against the Global layer alone (backend
+// WriteHarnessTiers reads inheritedCfg only for project writes), so a reset
+// resolves the builtin default while the contextual snapshot still inherits
+// the Project legacy seed.
+const codexGlobalHandler = initial => {
+  const storedBySize = Object.assign({}, initial);
+  return body => {
+    assert.equal(body.scope, 'global');
+    assert.equal(body.harness, 'codex');
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+      if (edit.action === 'reset') {
+        delete storedBySize[size];
+        slots[size] = {stored: null, resolved: Object.assign({}, codexDefaultTier(size))};
+        return;
+      }
+      const fields = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => {
+        if (Object.hasOwn(edit, key)) fields[key] = edit[key];
+      });
+      storedBySize[size] = Object.assign({}, fields);
+      slots[size] = {stored: Object.assign({}, fields), resolved: Object.assign({}, fields)};
+    });
+    return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+  };
+};
+
+test('Global explicit codex leaf overlays a Project legacy tier across edit, reset, and explicit restore', async () => {
+  const fx = codexShadowFixture();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    harnessTiers: codexGlobalHandler(fx.stored)
+  }));
+  const codexRow = () => f.card.querySelector('[data-harness-row="codex"]');
+  const cells = () => Array.from(codexRow().querySelectorAll('.bm-harness-cell'));
+  const matrixModel = size => cells()[SIZES.indexOf(size)].querySelector('.bm-harness-model').textContent;
+  const matrixSource = size => {
+    const dot = cells()[SIZES.indexOf(size)].querySelector('.bm-prov-dot');
+    return dot ? dot.title : '';
+  };
+  const codexEntry = size => f.getSnapshot().entries.find(item =>
+    item && item.key === 'agents.tier' && item.selectors &&
+    item.selectors.harness === 'codex' && item.selectors.tier === size);
+  const waitSettled = async (requestCount, what) => waitUntil(() =>
+    !f.card.querySelector('dialog.bm-dialog[open]') &&
+    f.harnessRequests.length === requestCount && f.savedResults.length === requestCount, what);
+
+  let entry = codexEntry('small');
+  assert.equal(matrixModel('small'), 'global-small-g');
+  assert.equal(matrixSource('small'), 'global');
+  assert.deepEqual(plain(entry.value), fx.G);
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(layerOf(entry, 'project').legacy, true, 'Project legacy layer is present');
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.equal(Object.hasOwn(layerOf(entry, 'project'), 'selected'), false, 'Project has no own codex leaf');
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G);
+
+  codexRow().click();
+  let d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'codex');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'global-small-g2');
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(1, 'Global edit to G2 settles');
+  assert.equal(f.snapshotRequests.length, 0, 'Global edit does not issue a snapshot request');
+  assert.equal(f.saves.length, 0, 'Global edit stays atomic');
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'codex', model: 'global-small-g2', effort: 'high'});
+  assert.equal(JSON.stringify(f.harnessRequests[0]).includes('project-legacy-p'), false, 'Global action never copies the Project legacy leaf');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.G2, 'contextual snapshot publishes the saved explicit Global leaf');
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(entry.source_inherited, false);
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P, 'Project legacy layer remains on the shared entry');
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G2);
+  assert.deepEqual(plain(layerOf(entry, 'global').value), fx.G2);
+  assert.equal(layerOf(entry, 'global').present, true);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'legacy'), false);
+  assert.equal(matrixModel('small'), 'global-small-g2', 'Global matrix shows G2');
+  assert.equal(matrixSource('small'), 'global');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g2', 'Global modal reopens on G2');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'global');
+
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(2, 'Global reset settles');
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  assert.equal(JSON.stringify(f.harnessRequests[1]).includes('project-legacy-p'), false, 'Global reset never copies the Project legacy leaf');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.P, 'contextual snapshot exposes Project legacy after Global reset');
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'codex', 'seeded legacy source bucket stays codex, not tiers');
+  assert.equal(entry.source_inherited, false);
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'selected'), false);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'value'), false);
+  assert.equal(layerOf(entry, 'global').present, false);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'legacy'), false);
+  assert.equal(matrixModel('small'), 'gpt-5.6-luna', 'Global matrix falls back to builtin default, not Project P');
+  assert.equal(matrixSource('small'), 'builtin');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'gpt-5.6-luna', 'Global modal hydrates builtin fallback, not Project P');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true, 'Global reset baseline has no stored leaf');
+
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'global-small-g3');
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(3, 'restoring an explicit Global leaf settles');
+  assert.deepEqual(plain(f.harnessRequests[2].slots.small), {action: 'set', backend: 'codex', model: 'global-small-g3', effort: 'high'});
+  assert.equal(JSON.stringify(f.harnessRequests[2]).includes('project-legacy-p'), false, 'restored Global action never copies Project legacy P');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.G3, 'restored explicit Global leaf wins contextual resolution again');
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G3);
+  assert.equal(layerOf(entry, 'global').present, true);
+  assert.equal(matrixModel('small'), 'global-small-g3');
+  assert.equal(matrixSource('small'), 'global');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g3', 'Global modal reopens on restored leaf');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  d.querySelector('.bm-cancel-btn').click();
 });

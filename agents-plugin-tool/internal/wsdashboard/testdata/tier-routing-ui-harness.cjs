@@ -348,6 +348,14 @@ function makeFakeDoc() {
 }
 
 function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness, unavailable = {}, globalRouting = routing, projectRouting = scope === 'project' ? routing : null) {
+  const SINGLE_SLOT_TIERS = {
+    decision: 'small',
+    'compaction-summary': 'small',
+    'worker-supervisor-triage': 'small',
+    'worker-supervisor-alert': 'medium',
+    'whiteboard-executor': '@lead.medium',
+    'whiteboard-explore': 'small'
+  };
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -365,7 +373,11 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     'ticket-impl': 'role',
     'ticket-explore': 'role',
     'worker-supervisor-triage': 'role',
-    'worker-supervisor-alert': 'role'
+    'worker-supervisor-alert': 'role',
+    decision: 'role',
+    'compaction-summary': 'role',
+    'whiteboard-executor': 'role',
+    'whiteboard-explore': 'role'
   };
   const allNames = [...Object.keys(kinds), ...Object.keys(storedNodes).filter(n => !(n in kinds))];
   const rawNodes = {};
@@ -373,10 +385,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     const def = defaultsByNode[name] || {};
     const ov = storedNodes[name];
     const ptrs = Object.assign({}, def, ov || {});
+    const singleTier = SINGLE_SLOT_TIERS[name];
+    const kind = kinds[name] || (singleTier ? 'role' : 'user');
     rawNodes[name] = {
       name,
-      kind: kinds[name] || 'user',
-      size: name === 'worker-supervisor-triage' ? 'small' : name === 'worker-supervisor-alert' ? 'medium' : kinds[name] === 'role' ? 'large' : '',
+      kind,
+      size: name === 'worker-supervisor-triage' ? 'small' : name === 'worker-supervisor-alert' ? 'medium' : kind === 'role' ? (singleTier ? singleTier.slice(singleTier.lastIndexOf('.') + 1) : 'large') : '',
       pointers: ptrs,
       defaults: def,
       overrides: ov
@@ -393,15 +407,16 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     ? [...globalBundles.filter(b => !legacyBundles.some(l => l.name === b.name)), ...legacyBundles]
     : globalBundles;
 
-  function resolve(name, size) {
+  function resolve(name, size, single) {
     let cur = name;
     let curSize = size;
     const hops = [];
     for (let i = 0; i < 8; i++) {
       const n = rawNodes[cur];
       if (!n) return { token: name + ':' + size, size, error: 'dangling node ' + cur, hops };
-      const exact = n.pointers[curSize];
-      const ptr = exact !== undefined ? exact : n.pointers['*'];
+      const singleNode = single && cur === name;
+      const exact = !singleNode && n.pointers[curSize] !== undefined ? n.pointers[curSize] : undefined;
+      const ptr = singleNode ? (n.pointers['*'] || '') : (exact !== undefined ? exact : n.pointers['*'] || '');
       const via = exact !== undefined ? 'exact' : 'default';
       if (!ptr) {
         hops.push({ from: cur + ':' + curSize, to: curSize, via: 'fallthrough' });
@@ -471,12 +486,16 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
         edges.push({ selector: sel, target: t, kind: 'bundle', to: t, dangling: !bundles.some(b => b.name === t) });
       }
     }
-    return {
+    const single = n.kind === 'role' && Boolean(SINGLE_SLOT_TIERS[n.name]);
+    const out = {
       name: n.name, kind: n.kind, size: n.size, pointers: n.pointers, defaults: n.defaults,
+      single_slot: single,
       shadows_global_bundle: bundles.some(b => b.name === n.name),
       overrides: n.overrides, edges, depth: n.kind === 'role' ? 2 : 1, inbound: [],
       routes: ['small', 'medium', 'large', 'xlarge'].map(s => resolve(name, s))
     };
+    if (single) out.nominal_tier = SINGLE_SLOT_TIERS[n.name];
+    return out;
   });
 
   const inbound = {};
@@ -493,7 +512,14 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     if (route && unavailable[route.harness]) route.unavailable = unavailable[route.harness];
     return route;
   }
-  nodes.forEach(n => n.routes.forEach(availability));
+  nodes.forEach(n => {
+    n.routes.forEach(availability);
+    if (n.single_slot) {
+      const nominal = SINGLE_SLOT_TIERS[n.name];
+      const size = nominal.slice(nominal.lastIndexOf('.') + 1);
+      n.single_route = availability(resolve(n.name, size, true));
+    }
+  });
   [...new Set([...bundles, ...globalBundles])].forEach(b => {
     const references = (value, refScope) => {
       const refs = [];
@@ -550,7 +576,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false, snapshot = null, harnessTiers = null, omitSingleSlotMetadata = false, adjustView = null, omitOnSaved = false, graphFailures = null, snapshotFailures = null, snapshotHandler = null } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -562,6 +588,15 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   const previews = [];
   const saves = [];
   const savePaths = [];
+  const harnessRequests = [];
+  const harnessSaves = [];
+  const savedResults = [];
+  const snapshotRequests = [];
+  const graphFailureQueue = Array.isArray(graphFailures) ? graphFailures.slice() : null;
+  const snapshotFailureQueue = Array.isArray(snapshotFailures) ? snapshotFailures.slice() : null;
+  const harnessQueue = Array.isArray(harnessTiers) ? harnessTiers.slice() : null;
+  let snapshotState = typeof snapshot === 'function' ? snapshot() : snapshot;
+  let harnessHandler = typeof harnessTiers === 'function' ? harnessTiers : null;
   const holdHandles = [];
   const scopeRequests = [];
   const leadRequests = [];
@@ -690,6 +725,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
       }
       if (url.startsWith('/api/config/tier-routing?')) {
         requestUrls.push(url);
+        if (graphFailureQueue && graphFailureQueue.length && graphFailureQueue.shift()) throw new Error('injected graph refresh failure');
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
         scopeRequests.push(sc);
@@ -709,6 +745,8 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         if (storedBadges) v.badges = JSON.parse(JSON.stringify(storedBadges));
         if (storedTierBadges) v.tier_badges = JSON.parse(JSON.stringify(storedTierBadges));
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
+        if (omitSingleSlotMetadata) v.nodes.forEach(n => { delete n.single_slot; delete n.nominal_tier; delete n.single_route; });
+        if (typeof adjustView === 'function') adjustView(v, {scope: sc, preview: false});
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
           v.inherits = true;
@@ -720,7 +758,83 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         previews.push(body);
         const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude', unavailable, body.scope === 'project' ? storedGlobal : body.value, body.scope === 'project' ? body.value : storedProject);
         v.path = viewPath || (body.scope === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
+        if (omitSingleSlotMetadata) v.nodes.forEach(n => { delete n.single_slot; delete n.nominal_tier; delete n.single_route; });
+        if (typeof adjustView === 'function') adjustView(v, {scope: body.scope, preview: true});
         return { ok: true, status: 200, json: async () => v };
+      }
+      if (url.startsWith('/api/config/snapshot')) {
+        snapshotRequests.push(url);
+        if (snapshotFailureQueue && snapshotFailureQueue.length && snapshotFailureQueue.shift()) throw new Error('injected snapshot failure');
+        const u = new URL('http://localhost' + url);
+        let payload = {
+          scope: u.searchParams.get('scope') || 'global', target: u.searchParams.get('target') || '',
+          context: {worktree: u.searchParams.get('worktree') || '', session: u.searchParams.get('session') || ''},
+          path: snapshotPath || '',
+          entries: snapshotState && Array.isArray(snapshotState.entries) ? JSON.parse(JSON.stringify(snapshotState.entries)) : []
+        };
+        if (typeof snapshotHandler === 'function') {
+          let spec = snapshotHandler(url, {index: snapshotRequests.length - 1, snapshot: snapshotState});
+          if (spec && typeof spec.then === 'function') spec = await spec;
+          if (spec instanceof Error) throw spec;
+          if (spec && typeof spec === 'object' && ('status' in spec || 'ok' in spec || 'json' in spec || 'body' in spec || 'throw' in spec)) {
+            if (spec.throw) { if (spec.throw instanceof Error) throw spec.throw; throw new Error(String(spec.throw)); }
+            const status = spec.status != null ? spec.status : (spec.ok === false ? 500 : 200);
+            const ok = spec.ok != null ? spec.ok : (status >= 200 && status < 300);
+            return { ok, status, json: async () => {
+              if (spec.rejectJson || spec.plain) throw new Error('not json');
+              if (typeof spec.json === 'function') return spec.json(url);
+              if (spec.json !== undefined) return spec.json;
+              if (spec.body !== undefined) return spec.body;
+              return {};
+            } };
+          }
+          if (spec && typeof spec === 'object') payload = Object.assign(payload, spec);
+        }
+        return { ok: true, status: 200, json: async () => payload };
+      }
+      if (url === '/api/config/harness-tiers') {
+        const body = JSON.parse(opts.body);
+        harnessRequests.push(body);
+        harnessSaves.push(body);
+        let spec;
+        if (harnessHandler) spec = harnessHandler(body, {index: harnessRequests.length - 1, snapshot: snapshotState, storedGlobal, storedProject});
+        else if (harnessQueue && harnessQueue.length) spec = harnessQueue.shift();
+        else {
+          const slots = {};
+          const entries = (snapshotState && Array.isArray(snapshotState.entries)) ? snapshotState.entries : [];
+          for (const size of ['small', 'medium', 'large', 'xlarge']) {
+            const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+            const existing = entries.find(e => e && e.key === 'agents.tier' && e.selectors && e.selectors.harness === body.harness && e.selectors.tier === size);
+            const dflt = (existing && existing.default) || {};
+            if (edit.action === 'reset') slots[size] = {stored: null, resolved: JSON.parse(JSON.stringify(dflt))};
+            else {
+              const stored = {};
+              ['backend', 'model', 'effort', 'provider'].forEach(k => { if (Object.prototype.hasOwnProperty.call(edit, k)) stored[k] = edit[k]; });
+              slots[size] = {stored, resolved: Object.assign({}, JSON.parse(JSON.stringify(dflt)), JSON.parse(JSON.stringify(stored)))};
+            }
+          }
+          spec = {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+        }
+        if (typeof spec === 'function') spec = spec(body);
+        if (spec && typeof spec.then === 'function') spec = await spec;
+        if (spec instanceof Error) throw spec;
+        if (spec === 'throw') throw new Error('injected harness-tiers transport failure');
+        if (spec && spec.throw) { if (spec.throw instanceof Error) throw spec.throw; throw new Error(String(spec.throw)); }
+        if (spec && typeof spec === 'object' && ('status' in spec || 'ok' in spec || 'json' in spec || 'body' in spec || 'plain' in spec || 'rejectJson' in spec)) {
+          const status = spec.status != null ? spec.status : (spec.ok === false ? 500 : 200);
+          const ok = spec.ok != null ? spec.ok : (status >= 200 && status < 300);
+          return {
+            ok, status,
+            json: async () => {
+              if (spec.rejectJson || spec.plain) throw new Error('not json');
+              if (typeof spec.json === 'function') return spec.json(body);
+              if (spec.json !== undefined) return spec.json;
+              if (spec.body !== undefined) return spec.body;
+              return {};
+            }
+          };
+        }
+        return { ok: true, status: 200, json: async () => spec };
       }
       throw new Error('unexpected fetch: ' + url);
     }
@@ -759,6 +873,16 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     workspaceName: workspaceName || (scope === 'project' ? 'Alpha' : ''),
     globalContextWorktree: globalContextWorktree || '',
     snapshotPath: snapshotPath || '',
+    snapshot: snapshotState ? () => snapshotState : undefined,
+    onSaved: omitOnSaved ? undefined : function (result, written) {
+      savedResults.push({result, written});
+      if (!result || !result.entry) return;
+      const snap = snapshotState;
+      if (!snap || !Array.isArray(snap.entries)) return;
+      const idOf = item => JSON.stringify([item.key, item.selectors && item.selectors.harness || '', item.selectors && item.selectors.tier || '']);
+      const affected = new Map((result.affected_entries || [result.entry]).map(item => [idOf(item), item]));
+      snap.entries = snap.entries.map(item => affected.get(idOf(item)) || item);
+    },
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,
@@ -770,6 +894,8 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   return { card, win, doc, state, saves, savePaths, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, choiceRefreshes, ioObservers,
+    harnessRequests, harnessSaves, savedResults, snapshotRequests,
+    getSnapshot: () => snapshotState,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     storedBadges: () => storedBadges,
     storedTierBadges: () => storedTierBadges,

@@ -16,11 +16,42 @@
   // worker-capable harness in the default palette). Any other harness (such as
   // retired pi) shows only while a stored route uses it.
   const PALETTE = ["claude", "codex", "agy", "werk", "pi-rpc"];
+  // The five built-in harnesses: fixed identity, four tier slots each. The
+  // Tier Routing harness matrix and Harness Mode edit these (agents.tier).
+  const BUILTIN_HARNESSES = PALETTE.slice();
+  // Single-slot roles are identified only by the daemon's DTO field
+  // single_slot === true; their nominal_tier (which may carry a qualified
+  // suffix such as @lead.medium) and authoritative single_route come from the
+  // same view. Legacy views without these fields keep the multi-tier
+  // presentation built from routes and size.
+  function nodeIsSingleSource(node) { return !!node && node.single_slot === true; }
+  function resolvedSingleRoute(node) {
+    return node && node.single_slot === true && node.single_route && typeof node.single_route === "object" ? node.single_route : null;
+  }
+  function nominalTierSize(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    const dot = raw.lastIndexOf(".");
+    const size = dot >= 0 ? raw.slice(dot + 1) : raw;
+    return SIZES.indexOf(size) >= 0 ? size : "";
+  }
+  function singleSourceTier(node) {
+    const nominal = nominalTierSize(node && node.nominal_tier);
+    if (nominal) return nominal;
+    const route = resolvedSingleRoute(node);
+    if (route && !route.error) {
+      const size = nominalTierSize(route.size) || nominalTierSize(route.resolved);
+      if (size) return size;
+    }
+    return nominalTierSize(node && node.size) || "small";
+  }
   const RESERVED_TIERS = ["small", "light", "haiku", "medium", "core", "sonnet", "large", "deep", "opus", "xlarge"];
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const KNOWN_DESTS = { caller: true, lead: true, codex: true, claude: true, agy: true, "pi-rpc": true, pi: true, werk: true, bundle: true };
 
-  function annotate(view) { return window.WsTierPins ? window.WsTierPins.annotateView(view) : view; }
+  function annotate(view) {
+    return window.WsTierPins ? window.WsTierPins.annotateView(view) : view;
+  }
   function visibleBundles(bundles) { return window.WsTierPins ? window.WsTierPins.visibleBundles(bundles) : (bundles || []); }
 
   // Stored legacy Pi redirects run on werk; explicit pi-rpc stays its own
@@ -155,7 +186,10 @@
     Object.keys(routing.nodes).forEach(function (name) {
       const node = findNode(view, name), own = routing.nodes[name];
       if (!node || node.kind === "user") return;
-      Object.keys(own).forEach(function (sel) { if (own[sel] === (node.defaults[sel] || "")) delete own[sel]; });
+      Object.keys(own).forEach(function (sel) {
+        if (nodeIsSingleSource(node) && sel !== "*") return;
+        if (own[sel] === (node.defaults[sel] || "")) delete own[sel];
+      });
       if (!Object.keys(own).length) delete routing.nodes[name];
     });
     if (!Object.keys(routing.nodes).length) delete routing.nodes;
@@ -219,6 +253,7 @@
     return "other";
   }
   function primaryRoute(node) {
+    if (nodeIsSingleSource(node)) return resolvedSingleRoute(node);
     const routes = (node && node.routes) || [];
     if (!routes.length) return null;
     if (node.size) {
@@ -234,6 +269,10 @@
   }
   function destOfNode(view, node, seen) {
     if (!node) return "caller";
+    if (nodeIsSingleSource(node)) {
+      const route = resolvedSingleRoute(node);
+      return route ? destOfRoute(route) : "other";
+    }
     const routes = node.routes || [];
     if (routes.length) {
       if (node.size) {
@@ -297,6 +336,136 @@
     return node.overrides && Object.prototype.hasOwnProperty.call(node.overrides, edge.selector) ? "user" : "default";
   }
 
+  // ---- tier ports and wire lanes: the v2 multiplex graph
+  // Single-source built-ins resolve to one concrete target (one centered
+  // output pin); multi-tier leaf roles and groups carry four centered tier
+  // slots. Active output satellites show explicit tier overrides only; the
+  // surrounding card margin is the wildcard "*" drag surface, and fallback
+  // wires anchor at the card edge center instead of a visible star pin.
+  // Multi-tier anchors top-to-bottom: S 25%, M 42%, L 58%, XL 75%.
+  const PIN_ANCHOR = { small: 0.25, medium: 0.42, large: 0.58, xlarge: 0.75, single: 0.5 };
+  function pinAnchor(tier) {
+    return Object.prototype.hasOwnProperty.call(PIN_ANCHOR, tier) ? PIN_ANCHOR[tier] : 0.5;
+  }
+  function effectiveEdges(node) {
+    if (!node) return [];
+    if (nodeIsSingleSource(node)) {
+      const star = (node.edges || []).find(function (e) { return e.selector === "*"; });
+      return star ? [star] : [];
+    }
+    return node.edges || [];
+  }
+  function nodePortSpec(view, node) {
+    if (!node) return { input: 0, output: 0, singleIn: false, singleOut: false };
+    if (nodeIsSingleSource(node)) return { input: 0, output: 1, singleIn: false, singleOut: true };
+    if (node.kind === "role") return { input: 0, output: 4, singleIn: false, singleOut: false };
+    return { input: 4, output: 4, singleIn: false, singleOut: false };
+  }
+  // Depth-0 terminals: harnesses, multi-slot bundles and the dynamic Caller /
+  // @lead cards carry tier slots; a 1x1 single-model bundle has one centered pin.
+  function terminalPortSpec(view, id) {
+    if (!id) return { input: 4, single: false };
+    if (id === "caller" || id === "@lead" || id.indexOf("h:") === 0) return { input: 4, single: false };
+    if (id.indexOf("b:") === 0) {
+      const bundle = findBundle(view, id.slice(2)) || findGlobalBundle(view, id.slice(2));
+      return bundle && !bundle.slots ? { input: 1, single: true } : { input: 4, single: false };
+    }
+    return { input: 4, single: false };
+  }
+  function ownerPortSpec(view, owner) {
+    if (!owner) return { singleIn: false, singleOut: false };
+    if (owner.indexOf("n:") === 0) {
+      const p = nodePortSpec(view, findNode(view, owner.slice(2)));
+      return { singleIn: p.singleIn, singleOut: p.singleOut };
+    }
+    const t = terminalPortSpec(view, owner);
+    return { singleIn: t.single, singleOut: false };
+  }
+  function edgeForTier(node, tier) {
+    const edges = (node && node.edges) || [];
+    return edges.find(function (e) { return e.selector === tier; }) || edges.find(function (e) { return e.selector === "*"; }) || null;
+  }
+  // edgeTargetSlot is the tier slot an edge lands on: a concrete pointer size
+  // pins it, otherwise the requested source tier is preserved.
+  function edgeTargetSlot(edge, sourceTier) {
+    if (!edge) return "";
+    if (edge.size && edge.size !== "*") return edge.size;
+    return sourceTier && sourceTier !== "*" ? sourceTier : "*";
+  }
+  function laneId(nodeName, sourceTier, targetId) { return nodeName + ">" + targetId + ">" + sourceTier; }
+  // sourcePinState lists the output pins a node shows at rest: one "single"
+  // pin for a single-source role, and S/M/L/XL satellites only for explicit
+  // tier selectors. Wildcard fallback routes use the outer card margin and
+  // card-edge anchor, so they never add a visible "*" pin.
+  function sourcePinState(view, node) {
+    const out = {};
+    if (!node) return out;
+    if (nodeIsSingleSource(node)) { out.single = true; return out; }
+    (node.edges || []).forEach(function (e) {
+      if (SIZES.indexOf(e.selector) >= 0) out[e.selector] = true;
+    });
+    return out;
+  }
+  // targetPinState lists the input pins a 4-slot target shows at rest: one
+  // satellite per concrete tier that any incoming lane targets. Wildcard
+  // fallbacks land at the card-edge center, so they add no "*" pin.
+  function targetPinState(view, targetId) {
+    const out = {};
+    if (!view || !targetId) return out;
+    (view.nodes || []).forEach(function (node) {
+      wirePlan(view, node).lanes.forEach(function (lane) {
+        if (lane.targetId !== targetId) return;
+        if (SIZES.indexOf(lane.targetTier) >= 0) out[lane.targetTier] = true;
+      });
+    });
+    return out;
+  }
+  // wirePlan turns a node's edges into drawable lanes. Kinds:
+  // - single: a single-source role's one concrete target (calm neutral curve)
+  // - fallback: the unoverridden "* -> target.*" route (one calm center curve)
+  // - fixed: "* -> target.<slot>" converging every tier on a target slot (vivid)
+  // - exception: explicit "<tier> -> target[.<slot>]" override (vivid, source
+  //   tier hue, crossing to the destination slot when the override pins one)
+  function wirePlan(view, node) {
+    const single = nodeIsSingleSource(node);
+    const edges = (node || {}).edges || [];
+    const lanes = [];
+    function addLane(tier, edge, kind, neutral) {
+      const targetId = edgeTargetId(edge);
+      const targetTier = edgeTargetSlot(edge, tier);
+      const colorTier = kind === "single" ? tier : kind === "fixed" ? targetTier : kind === "fallback" ? "*" : tier;
+      lanes.push({
+        id: laneId(node.name, tier, targetId),
+        sourceId: "n:" + node.name,
+        sourceTier: tier, sourcePin: single ? "single" : tier,
+        targetId: targetId, targetTier: targetTier, targetPin: targetTier,
+        edge: edge, key: edgeKey(node, edge),
+        kind: kind,
+        passThrough: kind === "single" || kind === "fallback",
+        exception: kind === "fixed" || kind === "exception",
+        neutral: neutral, single: single,
+        dynamic: isDynamicEdge(view, node, edge),
+        dest: destOfEdge(view, node, edge), dangling: !!edge.dangling,
+        colorTier: colorTier, tier: colorTier
+      });
+    }
+    if (single) {
+      const edge = effectiveEdges(node)[0];
+      if (edge) addLane(singleSourceTier(node), edge, "single", true);
+      return { lanes: lanes, groups: [] };
+    }
+    const star = edges.find(function (e) { return e.selector === "*"; });
+    if (star) {
+      const fixed = !!(star.size && star.size !== "*");
+      addLane("*", star, fixed ? "fixed" : "fallback", !fixed);
+    }
+    SIZES.forEach(function (tier) {
+      const edge = edges.find(function (e) { return e.selector === tier; });
+      if (edge) addLane(tier, edge, "exception", false);
+    });
+    return { lanes: lanes, groups: [] };
+  }
+
   // ---- drag validity, from the described edges
   function reachPath(view, from, to) {
     const prev = {}, queue = [from];
@@ -309,7 +478,7 @@
         return path;
       }
       const node = findNode(view, cur);
-      ((node && node.edges) || []).forEach(function (e) {
+      effectiveEdges(node).forEach(function (e) {
         if (e.kind === "node" && !(e.to in prev)) { prev[e.to] = cur; queue.push(e.to); }
       });
     }
@@ -335,7 +504,7 @@
     const from = findNode(view, src), to = findNode(view, target);
     if (!from || !to) return { ok: true };
     let other = 1;
-    from.edges.forEach(function (e) {
+    effectiveEdges(from).forEach(function (e) {
       if (e.selector !== (selector || "*") && e.kind === "node") {
         const peer = findNode(view, e.to);
         other = Math.max(other, 1 + (peer ? peer.depth : 0));
@@ -348,20 +517,23 @@
   }
   // evalDrop is what dropping a dragged source (a node, or a bare size of the
   // project) on a zone would store, and whether it is allowed. Zones are
-  // node:<name>, harness:<h>:<size|*>, bundle:<name>, caller (unified caller
-  // card), and @caller / @lead (explicit). A source may carry a size selector.
+  // node:<name>[:<size>], harness:<h>:<size|*>, bundle:<name>[:<size>], caller
+  // (unified caller card), and @caller / @lead (explicit). The bare card zones
+  // (no size suffix) are the outer card margins and mean wildcard "*". A
+  // source may carry a size selector.
   function evalDrop(view, src, zone) {
     const p = zone.split(":"), kind = p[0];
+    const callerSlot = kind === "caller" ? (p[1] || "") : "";
     let pointer = "", text = "";
     if (kind === "@caller" || kind === "@lead") pointer = kind + "." + (p[1] || "*");
-    else if (kind === "node") pointer = p[1] + ":*";
-    else if (kind === "harness") pointer = p[1] + "." + p[2];
+    else if (kind === "node") pointer = p[1] + ":" + (p[2] || "*");
+    else if (kind === "harness") pointer = p[1] + "." + (p[2] || "*");
     else if (kind === "bundle") {
       const bundle = findBundle(view, p[1]);
       pointer = p[2] ? p[1] + ":" + p[2] : bundle ? bundleTarget(bundle) : p[1];
-    }
-    if (kind === "caller") text = tr("js.settings.tier_routing.drop.caller");
-    else if (kind === "harness") text = tr(p[2] === "*" ? "js.settings.tier_routing.drop.keep_size" : "js.settings.tier_routing.drop.pin_size", pointer);
+    } else if (kind === "caller" && callerSlot) pointer = "@caller." + callerSlot;
+    if (kind === "caller") text = callerSlot ? pointer : tr("js.settings.tier_routing.drop.caller");
+    else if (kind === "harness") text = tr((p[2] || "*") === "*" ? "js.settings.tier_routing.drop.keep_size" : "js.settings.tier_routing.drop.pin_size", pointer);
     else if (kind === "node") {
       const to = findNode(view, p[1]);
       const toCaller = to && (to.edges || []).some(function (e) { return e.selector === "*" && (e.kind === "caller" || e.kind === "@caller"); });
@@ -373,7 +545,7 @@
     }
     if (kind === "bundle") {
       const sourceSize = src.type === "bare" ? src.size : (src.selector && src.selector !== "*" ? src.selector : "");
-      const size = p[2] || "";
+      const size = p[2] && p[2] !== "*" ? p[2] : "";
       const disabledHarness = bundleDisabledHarness(view, p[1], size, sourceSize);
       if (disabledHarness) {
         const target = harnessTarget(disabledHarness) || disabledHarness;
@@ -385,7 +557,7 @@
       return { ok: true, ptr: pointer, text: text };
     }
     if (kind === "node") return Object.assign({ ptr: pointer, text: text }, nodeTargetCheck(view, src.name, p[1], src.selector || "*"));
-    if (kind === "caller") {
+    if (kind === "caller" && !callerSlot) {
       // Size-exception drags onto unified Caller always store explicit @caller.*
       // (clearing an exception would inherit * instead of routing to Caller).
       // Primary * drags clear unless a built-in has a packaged * default.
@@ -402,7 +574,7 @@
   // ---- layout: columns by depth (deepest left), terminals on the right
   function terminalIds(view) {
     const ids = ["caller", "@lead"], used = {};
-    (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
+    (view.nodes || []).forEach(function (n) { effectiveEdges(n).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
     (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (b.pin) used[b.pin.harness] = true; else if (d.kind === "harness") used[d.name] = true; });
     const harnesses = (view.harnesses || []).filter(function (h) { return !harnessDisabled(view, h); });
     const selectable = PALETTE.filter(function (h) { return !harnessDisabled(view, h); });
@@ -420,7 +592,7 @@
       const d = destOfNode(view, n);
       counts[d] = (counts[d] || 0) + 1;
       used[d] = true;
-      (n.edges || []).forEach(function (e) {
+      effectiveEdges(n).forEach(function (e) {
         const ed = destOfEdge(view, n, e);
         if (ed) used[ed] = true;
       });
@@ -459,7 +631,7 @@
     for (let d = 1; d <= max; d++) {
       const list = view.nodes.filter(function (n) { return n.depth === d; }), score = {};
       list.forEach(function (n) {
-        const ys = n.edges.map(function (e) { return pos[edgeTargetId(e)]; }).filter(function (y) { return y !== undefined; });
+        const ys = effectiveEdges(n).map(function (e) { return pos[edgeTargetId(e)]; }).filter(function (y) { return y !== undefined; });
         score[n.name] = ys.length ? ys.reduce(function (a, b) { return a + b; }, 0) / ys.length : 0.5;
       });
       list.sort(function (a, b) {
@@ -495,15 +667,38 @@
     if (focus.type !== "node") return [];
     const node = findNode(view, focus.name);
     if (!node) return [];
+    if (nodeIsSingleSource(node)) {
+      const route = resolvedSingleRoute(node);
+      return route ? [route] : [];
+    }
     return node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes;
   }
   // litFor lists the card ids and wire keys on the focused routes' paths.
   function litFor(view, focus) {
-    const lit = { ids: {}, keys: {} };
+    const lit = { ids: {}, keys: {}, lanes: {} };
     if (!focus || !view) return lit;
+    if (focus.type === "pin") {
+      const owner = focus.owner || "", spec = ownerPortSpec(view, owner);
+      lit.ids[owner] = true;
+      (view.nodes || []).forEach(function (node) {
+        wirePlan(view, node).lanes.forEach(function (lane) {
+          let hit = false;
+          if (focus.io === "out") {
+            hit = lane.sourceId === owner && (spec.singleOut || focus.tier === "single" ? lane.single : lane.sourceTier === focus.tier);
+          } else if (lane.targetId === owner) {
+            hit = spec.singleIn || focus.tier === "single" ? true : lane.targetTier === focus.tier;
+          }
+          if (!hit) return;
+          lit.lanes[lane.id] = true;
+          lit.ids[lane.sourceId] = true;
+          lit.ids[lane.targetId] = true;
+        });
+      });
+      return lit;
+    }
     const outgoing = new Map(), incoming = new Map(), allLinks = [];
     (view.nodes || []).forEach(function (node) {
-      (node.edges || []).forEach(function (edge) {
+      effectiveEdges(node).forEach(function (edge) {
         const from = "n:" + node.name, to = edgeTargetId(edge);
         const link = { from: from, to: to, key: edgeKey(node, edge), node: node, edge: edge };
         allLinks.push(link);
@@ -535,7 +730,8 @@
         const from = decode(hop.from), key = from.kind === "node" ? from.name : "";
         const source = key ? findNode(view, key) : null;
         const size = key ? String(hop.from).slice(key.length + 1) : "";
-        const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
+        const edges = effectiveEdges(source);
+        const hopEdge = source && (edges.find(function (e) { return e.selector === size; }) || edges.find(function (e) { return e.selector === "*"; }));
         const sel = hopEdge ? hopEdge.selector : "*";
         if (hop.via === "fallthrough") {
           lit.ids["bare:" + hop.to] = true;
@@ -585,7 +781,8 @@
         if (destOfTerminal(tid) === want) lit.ids[tid] = true;
       });
       (view.nodes || []).forEach(function (node) {
-        const rs = node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
+        const singleRoute = nodeIsSingleSource(node) ? resolvedSingleRoute(node) : null;
+        const rs = nodeIsSingleSource(node) ? (singleRoute ? [singleRoute] : []) : node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
         if (rs.length) {
           rs.forEach(function (route) {
             if (destOfRoute(route) !== want) return;
@@ -626,7 +823,7 @@
       u.harness[h].total++;
     }
     (view.nodes || []).forEach(function (n) {
-      (n.edges || []).forEach(function (e) {
+      effectiveEdges(n).forEach(function (e) {
         if (e.pin) addH(e.pin.harness, e.selector || "*");
         else if (e.kind === "caller") u.caller++;
         else if (e.kind === "@caller") { u.caller++; u["@caller"]++; }
@@ -650,7 +847,8 @@
   }
 
   window.WsTierModel = {
-    SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
+    SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, BUILTIN_HARNESSES: BUILTIN_HARNESSES,
+    resolvedSingleRoute: resolvedSingleRoute, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
     annotate: annotate, visibleBundles: visibleBundles, clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
     findNode: findNode, findBundle: findBundle, findGlobalBundle: findGlobalBundle, bundleTarget: bundleTarget, refFrom: refFrom, refSel: refSel, refsText: refsText,
@@ -659,6 +857,10 @@
     destOfTerminal: destOfTerminal, primaryRoute: primaryRoute, destOfNode: destOfNode, destOfEdge: destOfEdge, isDynamicEdge: isDynamicEdge,
     destFamilies: destFamilies,
     nodeTargetCheck: nodeTargetCheck, evalDrop: evalDrop, layout: layout,
+    nodeIsSingleSource: nodeIsSingleSource, nodePortSpec: nodePortSpec, terminalPortSpec: terminalPortSpec,
+    ownerPortSpec: ownerPortSpec, edgeForTier: edgeForTier, edgeTargetSlot: edgeTargetSlot,
+    singleSourceTier: singleSourceTier, laneId: laneId, wirePlan: wirePlan,
+    pinAnchor: pinAnchor, sourcePinState: sourcePinState, targetPinState: targetPinState,
     harnessTarget: harnessTarget, harnessDisabled: harnessDisabled, bundleDisabledHarness: bundleDisabledHarness, routeDisabledHarness: routeDisabledHarness,
     routesFor: routesFor, litFor: litFor, usage: usage, termId: termId, bindText: bindText
   };

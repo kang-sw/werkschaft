@@ -52,15 +52,18 @@ func tierRoutingClientTable(t *testing.T, a *dashboardAssets, lang string) map[s
 	return out
 }
 
-// TestTierRoutingStringsCarrySingleSourceAndHarnessKeys: the 20
-// js.settings.tier_routing.harness.* / .single_source.* keys have no literal
-// FE call site yet (separate slice, another worktree), so the used-key sweep
-// counts them via its finite dynamic-delivery list. That contract is only
-// sound if every one actually ships: each locale's served Settings table
-// (js.settings.*) and lazy tier-routing merge table
-// (js.settings.tier_routing.* prefix) must both carry the localized value.
-// The set is re-derived from the two namespaces plus the count — never a
-// second copy of the 20-key list.
+// TestTierRoutingStringsCarrySingleSourceAndHarnessKeys: 18 of the 20
+// js.settings.tier_routing.harness.* / .single_source.* keys now have literal
+// FE call sites in the tier-routing assets, so the used-key sweep finds them
+// directly. The remaining two — single_source.preview and
+// single_source.preview_note — have no live consumer: their synthetic-preview
+// UI was retired, but decision 6252 retains them in all 11 shipped locale
+// tables as compatibility keys (the exact documented exceptions in
+// wsi18n.TestEveryEnglishKeyIsUsed). Every one of the 20 must still actually
+// ship: each locale's served Settings table (js.settings.*) and lazy
+// tier-routing merge table (js.settings.tier_routing.* prefix) must both
+// carry the localized value. The set is re-derived from the two namespaces
+// plus the count — never a second copy of the 20-key list.
 func TestTierRoutingStringsCarrySingleSourceAndHarnessKeys(t *testing.T) {
 	a, err := loadDashboardAssets()
 	if err != nil {

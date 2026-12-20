@@ -277,3 +277,55 @@
   .tr-card .bm-dialog .bm-choice-pill,
   .tr-card .bm-dialog .bm-grid-row { transition: none; }
 }
+
+/* Built-in Harnesses matrix + Harness Mode */
+.tr-card .bm-stack { display: flex; flex-direction: column; min-width: 0; }
+.tr-card .bm-harness-card { margin-top: 10px; }
+.tr-card .bm-harness-tbl th:nth-child(1) { width: 176px; }
+.tr-card .bm-harness-tbl th:nth-child(6) { width: 104px; text-align: right; }
+.tr-card .bm-harness-id { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.tr-card .bm-harness-tbl .harness-ico { width: 22px; height: 22px; border-radius: 6px; }
+.tr-card .bm-harness-tbl .harness-ico svg { width: 14px; height: 14px; }
+.tr-card .bm-harness-slot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tr-card .bm-harness-model { font: 600 11px var(--wb-mono); color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-card .bm-harness-slot.is-unset .bm-harness-model { color: var(--wb-muted-fg); }
+.tr-card .bm-prov-dot { font-size: 8px; line-height: 1; color: var(--wb-muted-fg); }
+.tr-card .bm-prov-dot.src-builtin { color: var(--wb-muted-fg); }
+.tr-card .bm-prov-dot.src-configured, .tr-card .bm-prov-dot.src-global, .tr-card .bm-prov-dot.src-project { color: var(--wb-primary); }
+.tr-card .bm-prov-dot.src-inherited { color: var(--wb-warn-ink); }
+.tr-card .harness-mode-tag { font: 700 10px var(--wb-sans); padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
+.tr-card .bm-harness-scope-hint { margin: 4px 0 0; font-size: 11px; color: var(--wb-muted-fg); }
+.tr-card .bm-harness-werk-hint { margin: 8px 2px 0; font-size: 11px; color: var(--wb-muted-fg); }
+.tr-card .bm-dialog .sel.locked { opacity: .75; background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); }
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness { gap: 8px; }
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness .bm-grid-head,
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness .bm-grid-row { gap: 8px; }
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness:not(.has-provider):not(.has-werk) .bm-grid-head,
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness:not(.has-provider):not(.has-werk) .bm-grid-row { grid-template-columns: 72px minmax(200px, 1fr) minmax(92px, 112px) 36px; }
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness.has-provider .bm-grid-head,
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness.has-provider .bm-grid-row,
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness.has-werk .bm-grid-head,
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness.has-werk .bm-grid-row { grid-template-columns: 72px minmax(150px, 176px) minmax(180px, 1fr) minmax(92px, 112px) 36px; }
+
+/* Harness Mode header hierarchy: accent mark + name + tonal badge, then a
+   quiet chip row so scope never crowds the title. */
+.tr-card .bm-dialog .bm-modal-title-wrap.is-harness-head { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 4px; }
+.tr-card .bm-dialog .bm-harness-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.tr-card .bm-dialog .bm-harness-head .harness-ico.lg { width: 26px; height: 26px; border-radius: 7px; background: color-mix(in srgb, var(--h) 15%, var(--wb-card)); }
+.tr-card .bm-dialog .bm-harness-head .harness-ico.lg svg { width: 16px; height: 16px; }
+.tr-card .bm-dialog .bm-harness-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.tr-card .bm-dialog .bm-harness-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--tr-well); color: var(--wb-muted-fg); font: 700 10px var(--wb-sans); letter-spacing: .01em; white-space: nowrap; }
+.tr-card .bm-dialog .bm-harness-chip-scope { background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); color: var(--wb-primary); }
+
+/* Harness Mode rows: every control shares the 28px rhythm and centers cleanly. */
+.tr-card .bm-dialog .bm-grid.is-multi.is-harness .bm-grid-row { min-height: 42px; padding: 7px 8px; }
+.tr-card .bm-dialog .bm-grid.is-harness .bm-row-lead { min-height: 28px; }
+.tr-card .bm-dialog .bm-grid.is-harness .bm-tier-badge { width: 32px; height: 28px; }
+.tr-card .bm-dialog .bm-grid.is-harness .bm-provider-na { height: 28px; }
+.tr-card .bm-dialog .bm-grid.is-harness .bm-row-actions { min-height: 28px; }
+.tr-card .bm-dialog .bm-harness-actions { display: flex; align-items: center; justify-content: flex-end; }
+.tr-card .bm-dialog .bm-ibtn.bm-harness-reset { width: 28px; height: 28px; padding: 0; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); }
+.tr-card .bm-dialog .bm-ibtn.bm-harness-reset .bm-ico { width: 16px; height: 16px; }
+.tr-card .bm-dialog .bm-ibtn.bm-harness-reset:hover:not(:disabled) { background: var(--wb-muted); color: var(--wb-fg); }
+.tr-card .bm-dialog .bm-ibtn.bm-harness-reset:active:not(:disabled) { background: color-mix(in srgb, var(--wb-fg) 12%, transparent); }
+.tr-card .bm-dialog .bm-ibtn.bm-harness-reset:disabled { opacity: .3; cursor: default; }

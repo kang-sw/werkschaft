@@ -2,9 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const nextFrames = target => target.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
-  const settle = ms => page.waitForTimeout(ms || 250);
   const badge = async () => {
     const attention = card.locator('[data-tier-attention]').first();
     return await attention.count() ? attention.getAttribute('data-tier-attention') : null;
@@ -15,33 +15,158 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
 
   async function setScope(scope) {
     if (await card.locator('[data-tier-inspector]').count()) await card.locator('[data-tier-inspector] .close').click();
-    await frame.locator(`[data-settings-precedence] [data-settings-scope=${scope}]`).click();
+    // Clicking the active scope reloads the iframe while its old graph still matches.
+    const button = frame.locator(`[data-settings-precedence] [data-settings-scope=${scope}]`);
+    if (await button.getAttribute('aria-current') !== 'page') await button.click();
     if (scope === 'global' || scope === 'project') {
       await card.locator(`[data-tier-scope-ident=${scope}]`).waitFor();
       await card.locator('.node').first().waitFor();
+      await card.locator('.skel').waitFor({ state: 'detached' });
+      await nextFrames(card);
     }
-    await settle(300);
+  }
+
+  const centerInGraph = locator => locator.evaluate(el => {
+    const content = el.closest('.scontent');
+    if (content) {
+      const box = el.getBoundingClientRect(), view = content.getBoundingClientRect();
+      if (box.top < view.top + 8 || box.bottom > view.bottom - 8) {
+        content.scrollTop += box.top + box.height / 2 - (view.top + content.clientHeight / 2);
+      }
+    }
+    const scroller = el.closest('.gscroll');
+    if (!scroller) return true;
+    const er = el.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    scroller.scrollLeft += er.left + er.width / 2 - (sr.left + scroller.clientWidth / 2);
+    scroller.scrollTop += er.top + er.height / 2 - (sr.top + scroller.clientHeight / 2);
+    return true;
+  });
+  const hitTest = (locator, point) => locator.evaluate((el, p) => {
+    const win = el.ownerDocument.defaultView;
+    let left = 0, top = 0, w = win;
+    while (w && w.frameElement) {
+      const fr = w.frameElement.getBoundingClientRect();
+      left += fr.left;
+      top += fr.top;
+      w = w.parent;
+    }
+    const x = p.x - left, y = p.y - top;
+    const hit = el.ownerDocument.elementFromPoint(x, y);
+    const scroller = el.closest('.gscroll');
+    const sr = scroller ? scroller.getBoundingClientRect() : null;
+    const zone = hit && hit.closest ? hit.closest('[data-drop], [data-drop-slot]') : null;
+    return {
+      inside: Boolean(hit && (hit === el || el.contains(hit))),
+      zoneMatch: !el.matches('[data-drop], [data-drop-slot]') || zone === el,
+      inScroller: !sr || (x >= sr.left && x <= sr.right && y >= sr.top && y <= sr.bottom),
+      tag: hit ? hit.tagName.toLowerCase() : null,
+      cls: hit && typeof hit.className === 'string' ? hit.className : '',
+      x, y
+    };
+  }, point);
+  async function endpoint(locator, label) {
+    let point = null;
+    await waitUntil(label + ' endpoint is centered and hit-testable', async () => {
+      await centerInGraph(locator);
+      const box = await locator.boundingBox();
+      if (!box) return { ok: false, detail: 'no bounding box' };
+      const whole = await locator.evaluate(el => el.matches('.node, .term'));
+      const candidate = whole
+        ? { x: box.x + 8, y: box.y + box.height / 2 }
+        : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const hit = await hitTest(locator, candidate);
+      const ok = hit.inside && hit.zoneMatch && hit.inScroller;
+      if (ok) point = candidate;
+      return ok ? true : { ok: false, detail: JSON.stringify(hit) };
+    });
+    return point;
+  }
+  const gestureEnded = () => card.evaluate(el =>
+    !el.classList.contains('dragging') && !el.querySelector('.rubber.on') && !el.querySelector('.drag-src'));
+  async function waitGestureEnd(label) {
+    await waitUntil(label + ' drag gesture ends', async () => {
+      const ended = await gestureEnded();
+      return ended ? true : { ok: false, detail: 'drag classes or preview still active' };
+    });
+  }
+  async function waitPreview(target, point) {
+    await waitUntil('drag preview settles on the target', async () => {
+      const state = await target.evaluate(el => {
+        const zone = el.matches('[data-drop], [data-drop-slot]') ? el : el.closest('[data-drop], [data-drop-slot]');
+        const root = el.closest('[data-tier-routing]');
+        const tip = root && root.querySelector('.dragtip');
+        const rubber = root && root.querySelector('.rubber');
+        const path = root && root.querySelector('.rubber-path');
+        const cls = zone && zone.classList.contains('dz-ok') ? 'ok' : zone && zone.classList.contains('dz-no') ? 'no' : '';
+        return {
+          hot: Boolean(zone && zone.classList.contains('dz-hot')),
+          cls,
+          tip: Boolean(tip && cls && tip.classList.contains(cls)),
+          rubber: Boolean(rubber && rubber.classList.contains('on') && path && cls && path.classList.contains(cls))
+        };
+      });
+      const hit = await hitTest(target, point);
+      const ok = state.hot && state.cls && state.tip && state.rubber && hit.inside && hit.zoneMatch && hit.inScroller;
+      return ok ? true : { ok: false, detail: JSON.stringify({ state, hit }) };
+    });
   }
 
   async function drag(from, to, opts = {}) {
     const current = card.locator('[data-tier-inspector]');
     if (await current.count()) await current.locator('.close').click();
-    await from.evaluate((el, toHandle) => {
-      const box = el.closest('.scontent');
-      const a = el.getBoundingClientRect(), b = toHandle.getBoundingClientRect(), c = box.getBoundingClientRect();
-      box.scrollTop += (a.top + b.bottom) / 2 - (c.top + c.height / 2);
-    }, await to.elementHandle());
-    await settle(120);
-    const a = await from.boundingBox(), b = await to.boundingBox();
-    assert.ok(a && b, 'drag endpoints are on screen');
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    const start = await endpoint(from, 'drag source');
+    await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    await page.mouse.move(a.x + a.width / 2 + 9, a.y + a.height / 2 + 9, { steps: 3 });
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+    await page.mouse.move(start.x + 9, start.y + 9, { steps: 3 });
+    await waitUntil('drag gesture starts past the threshold', async () => {
+      const active = await card.evaluate(el =>
+        el.classList.contains('dragging') && !!el.querySelector('.rubber.on') && !!el.querySelector('.drag-src'));
+      return active ? true : { ok: false, detail: 'drag preview not active' };
+    });
+    const target = await endpoint(to, 'drop target');
+    await page.mouse.move(target.x, target.y, { steps: 14 });
+    await waitPreview(to, target);
     if (opts.hold) await opts.hold();
-    if (opts.cancel) { await page.keyboard.press('Escape'); await page.mouse.up(); return; }
+    if (opts.cancel) {
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await waitGestureEnd('cancelled');
+      return;
+    }
+    const verdict = await to.evaluate(el => {
+      const zone = el.matches('[data-drop], [data-drop-slot]') ? el : el.closest('[data-drop], [data-drop-slot]');
+      return zone ? { ok: zone.classList.contains('dz-ok'), no: zone.classList.contains('dz-no') } : null;
+    });
+    assert.ok(verdict && verdict.ok !== verdict.no, 'drop target is a judged zone');
+    const preview = verdict.ok && !opts.clean ? page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST') : null;
     await page.mouse.up();
-    await settle(300);
+    if (verdict.ok) {
+      if (opts.clean) {
+        await waitUntil('valid drop returns the draft to the stored baseline', async () => {
+          const state = await card.evaluate(el => ({
+            active: el.classList.contains('dragging') || !!el.querySelector('.rubber.on') || !!el.querySelector('.drag-src'),
+            dirty: !!el.querySelector('.dock .dirty.on'),
+            save: !!el.querySelector('.dock .tr-save:not(:disabled)')
+          }));
+          return (!state.active && !state.dirty && !state.save) ? true : { ok: false, detail: JSON.stringify(state) };
+        });
+        await nextFrames(card);
+      } else {
+        const res = await preview;
+        assert.equal(res.status(), 200, await res.text());
+        await waitUntil('valid drop commits a dirty draft', async () => {
+          const state = await card.evaluate(el => ({
+            active: el.classList.contains('dragging') || !!el.querySelector('.rubber.on') || !!el.querySelector('.drag-src'),
+            dirty: !!el.querySelector('.dock .dirty.on'),
+            save: !!el.querySelector('.dock .tr-save:not(:disabled)')
+          }));
+          return (!state.active && state.dirty && state.save) ? true : { ok: false, detail: JSON.stringify(state) };
+        });
+        await nextFrames(card);
+      }
+    } else {
+      await waitGestureEnd('invalid drop');
+    }
   }
 
   async function save() {
@@ -51,7 +176,14 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
     const res = await wrote;
     assert.equal(res.status(), 200, await res.text());
     await reread;
-    await settle(300);
+    await waitUntil('saved tier routing draft is clean after reread', async () => {
+      const state = await card.evaluate(el => ({
+        dirty: !!el.querySelector('.dock .dirty.on'),
+        saving: !!el.querySelector('.dock .tr-save:disabled') && /saving/i.test(el.querySelector('.dock .tr-save')?.textContent || ''),
+        cleanButton: !!el.querySelector('.dock .tr-save:disabled')
+      }));
+      return (!state.dirty && state.cleanButton && !state.saving) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
   }
 
   // pickTier opens a size's tier target in the open inspector: the size rows
@@ -67,7 +199,7 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
     return row.locator('select').first();
   }
 
-  return { view, settle, badge, setScope, drag, save, openExceptions, pickTier };
+  return { view, badge, setScope, drag, save, openExceptions, pickTier };
 }
 
 // checkPointerModes drives the inspector's exception switch and concrete
@@ -255,9 +387,10 @@ async function checkPointerModes(ctx) {
 }
 
 async function checkFloatingInspectors(ctx) {
-  const { page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot } = ctx;
-    // 7. Every editor/creator floats below its trigger without resizing the
-    // graph. Coordinates are measured within the Settings iframe viewport.
+  const { page, frame, card, panel, slot, openEditor, openSettings, theme, shot } = ctx;
+    // 7. Every editor/creator anchors to its trigger (below when it fits,
+    // flipped above otherwise) without resizing the graph. Coordinates are
+    // measured within the Settings iframe viewport.
     const insp = card.locator('[data-tier-inspector]');
     await frame.locator('body').evaluate(() => {
       const tracked = [];
@@ -308,21 +441,27 @@ async function checkFloatingInspectors(ctx) {
     });
     for (const width of [1440, 800]) {
       await page.setViewportSize({width, height:1800});
-      await settle(250);
+      await nextFrames(card);
       for (const selector of surfaces) {
         if (await insp.count()) await insp.locator('.close').click();
         await card.locator(selector).scrollIntoViewIfNeeded();
         await park(selector);
-        await settle(60);
+        await nextFrames(card);
         const before = await metrics(selector);
         await card.locator(selector).click();
         await insp.waitFor();
-        await settle(100);
+        await waitUntil('floating inspector is positioned', async () => {
+          const box = await metrics(selector);
+          return box.pop && box.position === 'fixed' && box.pop.width > 0 && box.pop.height > 0 ? true : { ok: false, detail: JSON.stringify(box) };
+        });
+        await nextFrames(card);
         const m = await metrics(selector);
         near(m.canvas.width, before.canvas.width, width + ' canvas width ' + selector);
         near(m.graph.width, before.graph.width, width + ' graph width ' + selector);
         near(m.stage.width, before.stage.width, width + ' stage width ' + selector);
-        near(m.pop.top, m.anchor.bottom + 6, 'below trigger ' + selector + ' ' + JSON.stringify(m));
+        const roomBelow = m.vh - 7 - (m.anchor.bottom + 6) >= m.pop.height - 1;
+        if (roomBelow) near(m.pop.top, m.anchor.bottom + 6, 'below trigger ' + selector + ' ' + JSON.stringify(m));
+        else near(m.pop.bottom, m.anchor.top - 6, 'flipped above trigger ' + selector + ' ' + JSON.stringify(m));
         near(m.pop.left, Math.max(8, Math.min(m.anchor.left, m.vw - m.pop.width - 8)), 'horizontal clamp');
         assert.equal(m.parent, true, 'popover stays inside card');
         assert.equal(m.position, 'fixed');
@@ -332,12 +471,19 @@ async function checkFloatingInspectors(ctx) {
           assert.equal(await card.locator('.tool-bar .grp-form').count(), 0);
           await insp.locator('input').fill('unsubmitted-draft');
           await frame.locator('.scontent').evaluate(el => { el.scrollTop += 12; });
-          await settle(60);
+          await waitUntil('floating inspector follows vertical scroll', async () => {
+            const box = await metrics(selector);
+            return box.pop && Math.abs(box.pop.top - (box.anchor.bottom + 6)) <= 2 ? true : { ok: false, detail: JSON.stringify(box) };
+          });
           assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'scroll patches position only');
           const scrolled = await metrics(selector);
           near(scrolled.pop.top, scrolled.anchor.bottom + 6, 'follows vertical scroll');
           await card.locator('.gscroll').evaluate(el => { el.scrollLeft = el.scrollLeft ? 0 : el.scrollWidth - el.clientWidth; });
-          await settle(60);
+          await waitUntil('floating inspector follows horizontal pan', async () => {
+            const box = await metrics(selector);
+            const want = Math.max(8, Math.min(box.anchor.left, box.vw - box.pop.width - 8));
+            return box.pop && Math.abs(box.pop.left - want) <= 2 ? true : { ok: false, detail: JSON.stringify(box) };
+          });
           const panned = await metrics(selector);
           near(panned.pop.left, Math.max(8, Math.min(panned.anchor.left, panned.vw - panned.pop.width - 8)), 'follows horizontal graph pan');
           assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'horizontal pan patches position only');
@@ -353,7 +499,10 @@ async function checkFloatingInspectors(ctx) {
     await openEditor('[data-node=review]');
     const tall = await metrics('[data-node=review]');
     await page.setViewportSize({width:800, height:Math.round(tall.anchor.bottom + 120)});
-    await settle(200);
+    await waitUntil('tall inspector flips above its trigger', async () => {
+      const box = await metrics('[data-node=review]');
+      return box.pop && box.pop.bottom <= box.anchor.top + 2 ? true : { ok: false, detail: JSON.stringify(box) };
+    });
     const flipped = await metrics('[data-node=review]');
     near(flipped.pop.bottom, flipped.anchor.top - 6, 'flips directly above');
     assert.ok(flipped.pop.top >= 7 && flipped.pop.bottom <= flipped.vh - 7, 'tall inspector is constrained inside viewport');
@@ -437,7 +586,10 @@ async function checkFloatingInspectors(ctx) {
     await park('[data-node=review]');
     const chatBefore = await metrics('[data-node=review]');
     await openEditor('[data-node=review]');
-    await settle(100);
+    await waitUntil('side chat inspector positions below its trigger', async () => {
+      const box = await metrics('[data-node=review]');
+      return box.pop && box.position === 'fixed' && Math.abs(box.pop.top - (box.anchor.bottom + 6)) <= 2 ? true : { ok: false, detail: JSON.stringify(box) };
+    });
     const chatAfter = await metrics('[data-node=review]');
     near(chatAfter.canvas.width, chatBefore.canvas.width, 'side chat canvas stays full width');
     near(chatAfter.pop.top, chatAfter.anchor.bottom + 6, 'side chat anchor');
@@ -457,7 +609,13 @@ async function checkFloatingInspectors(ctx) {
     await openSettings();
     await openEditor('.tr-add-group');
     await frame.locator('[data-settings-section=workflow]').click();
-    await settle(80);
+    await waitUntil('tier routing section unmounts cleanly', async () => {
+      const state = await frame.locator('body').evaluate(() => ({
+        card: !!document.querySelector('[data-tier-routing]'),
+        tracked: window.__tierListenerTrack.map(x => x.type + ':' + x.fn.name)
+      }));
+      return (!state.card && state.tracked.length === 0) ? true : { ok: false, detail: JSON.stringify(state) };
+    });
     assert.deepEqual(await frame.locator('body').evaluate(() =>
       window.__tierListenerTrack.map(x => x.type + ':' + x.fn.name)), [], 'section unmount releases all Tier Routing global listeners');
     await openSettings();
@@ -512,10 +670,24 @@ async function checkVisualGraph(ctx) {
     assert.equal(await card.locator('.term[data-id="@caller"]').count(), 0, 'caller has a single palette card');
     assert.match(await card.locator('.term[data-id=caller] .tsub').textContent(), /dynamic/i);
     assert.match(await card.locator('.term[data-id="@lead"] .tsub').textContent(), /dynamic/i);
-    assert.equal(await card.locator('.kindkey .kk').count(), 4);
+    const legendBar = card.locator('.legend-bar');
+    assert.equal(await legendBar.count(), 1);
+    assert.equal(await legendBar.evaluate(el => el.hidden && el.childElementCount === 0 && !el.textContent.trim()), true, 'legend bar hidden and empty');
+    assert.equal(await card.locator('.kindkey, .dlg').count(), 0, 'removed legend and destination filters are absent');
     assert.equal(await card.locator('.node .bdg, .node .tag.mine, .node .caller-pill').count(), 0);
-    assert.equal(await card.locator('[data-node=review] .pin[data-selector=xlarge]').count(), 1);
-    assert.match(await card.locator('[data-node=review] .pin').getAttribute('title'), /XL.*@caller/);
+    const reviewPins = card.locator('[data-node=review] .opins:not(.single) .pin[data-selector]');
+    assert.equal(await reviewPins.count(), 4, 'review renders the four-tooth output comb');
+    const reviewXlarge = card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge]');
+    assert.equal(await reviewXlarge.count(), 1);
+    assert.match(await reviewXlarge.getAttribute('title'), /XL.*@caller/);
+    assert.equal(await card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge].on').count(), 1, 'review xlarge tooth is mapped');
+    const decision = card.locator('[data-node=decision]');
+    assert.equal(await decision.locator('.pin[data-pin-tier="single"]').count(), 1, 'decision renders one single output pin');
+    assert.equal(await decision.locator('.opins.single .pin[data-pin-tier="single"]').count(), 1);
+    assert.equal(await decision.locator('.pin[data-pin-tier="small"], .pin[data-pin-tier="medium"], .pin[data-pin-tier="large"], .pin[data-pin-tier="xlarge"], .pin[data-selector]').count(), 0, 'decision has no per-tier exception pins');
+    const decisionTier = decision.locator('.single-szl');
+    assert.equal(await decisionTier.count(), 1, 'decision carries one nominal tier insignia');
+    assert.equal(await decisionTier.getAttribute('data-tier-icon'), 'small', 'decision nominal tier is small');
     assert.ok(await card.locator('.wire.exc.d-caller').count());
     assert.ok(await card.locator('.wire.d-lead.dash').count());
     assert.equal(await card.locator('[data-node=caller-fallthrough].unavail, [data-node=caller-bypass].unavail, [data-node=lead-pinned].unavail').count(), 0);
@@ -545,7 +717,7 @@ async function checkVisualGraph(ctx) {
         assert.ok(metrics.count >= initial.nodes.length, JSON.stringify(metrics));
         assert.ok(metrics.levels >= 4, 'expanded four-level fixture: ' + JSON.stringify(metrics));
         if (metrics.truncated.length) truncatedNames.push({ width, mode, names: metrics.truncated });
-        assert.ok(metrics.minColumn >= 232, JSON.stringify(metrics));
+        assert.ok(metrics.minColumn >= 248, JSON.stringify(metrics));
         assert.ok(metrics.overflow <= 1, 'overflow stays inside graph: ' + JSON.stringify(metrics));
         if (width === 780) assert.equal(metrics.scrolls, true);
         await page.mouse.move(0, 0);
@@ -569,58 +741,89 @@ async function checkVisualGraph(ctx) {
     assert.match(await tip.locator('.tt-path').textContent(), /@lead/);
     const bounds = await card.locator('[data-node=humanic]').evaluate(el => {
       const n = el.getBoundingClientRect(), t = el.closest('.tr-card').querySelector('.tr-tip').getBoundingClientRect();
-      return { node: { left:n.left, right:n.right, bottom:n.bottom }, tip: { left:t.left, top:t.top, width:t.width }, vw:innerWidth, pointer:getComputedStyle(el.closest('.tr-card').querySelector('.tr-tip')).pointerEvents };
+      return { node: { left:n.left, right:n.right, top:n.top, bottom:n.bottom }, tip: { left:t.left, top:t.top, width:t.width, height:t.height }, vw:innerWidth, vh:innerHeight, pointer:getComputedStyle(el.closest('.tr-card').querySelector('.tr-tip')).pointerEvents };
     });
     assert.ok(Math.abs(bounds.tip.left - Math.max(8, Math.min(bounds.node.left + 14, bounds.vw - bounds.tip.width - 8))) <= 1, JSON.stringify(bounds));
-    assert.ok(Math.abs(bounds.tip.top - bounds.node.bottom - 6) <= 1, JSON.stringify(bounds));
+    const below = bounds.node.bottom + 6;
+    const expectedTop = Math.max(8, Math.min(below + bounds.tip.height > bounds.vh - 8 ? bounds.node.top - bounds.tip.height - 6 : below, bounds.vh - bounds.tip.height - 8));
+    assert.ok(Math.abs(bounds.tip.top - expectedTop) <= 1, JSON.stringify(bounds));
     assert.equal(bounds.pointer, 'none');
     await neutral(card.locator('.trace'));
     assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'node hover includes full upstream chain');
     assert.equal(await card.locator('.term[data-id="@lead"].lit').count(), 1, 'node hover includes downstream terminal');
     await page.locator('#workflow-settings').screenshot({ path: shot('live-hover-tip-dark.png') });
 
-    const legend = card.locator('.dlg[data-dest=lead]');
-    await legend.hover();
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true);
-    assert.equal(await card.locator('.wire.d-lead:not(.lit)').count(), 0, 'destination hover includes every matching chain');
-    assert.ok(await card.locator('.node:not(.lit)').count(), 'unrelated chains stay dim');
-    await legend.click();
-    await card.locator('.skey').hover();
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
-    assert.equal(await card.locator('.term[data-id="@lead"].pinned').count(), 1);
-    await page.locator('#workflow-settings').screenshot({ path: shot('live-pinned-legend-dark.png') });
+    const skey = card.locator('.skey');
+    const leadTerm = card.locator('.term[data-id="@lead"]');
+    await leadTerm.hover();
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'terminal hover focuses chain');
+    assert.equal(await card.locator('[data-node=humanic].lit').count(), 1, 'terminal hover lights upstream chain');
+    assert.ok(await card.locator('.wire.d-lead.lit').count(), 'terminal hover lights destination wires');
+    await leadTerm.click();
+    await skey.hover();
+    assert.equal(await leadTerm.evaluate(el => el.classList.contains('pinned')), false, 'clicking @lead terminal no longer pins');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false, 'terminal click leaves no chain focus');
+
+    const wireKey = 'critique>n:humanic>*';
+    const wireHits = card.locator(`.whit[data-key="${wireKey}"]`);
+    const wireCount = await wireHits.count();
+    assert.ok(wireCount >= 1, 'critique wildcard lane has a wire hit path');
+    let point = null;
+    for (let i = 0; i < wireCount && !point; i++) {
+      point = await wireHits.nth(i).evaluate(el => {
+        const scroller = el.closest('.gscroll');
+        if (!scroller) return null;
+        const len = el.getTotalLength();
+        const center = el.getPointAtLength(len * 0.5);
+        const c = new DOMPoint(center.x, center.y).matrixTransform(el.getScreenCTM());
+        const before = scroller.getBoundingClientRect();
+        scroller.scrollLeft += c.x - (before.left + scroller.clientWidth / 2);
+        scroller.scrollTop += c.y - (before.top + scroller.clientHeight / 2);
+        const sr = scroller.getBoundingClientRect();
+        for (const ratio of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]) {
+          const p = el.getPointAtLength(len * ratio);
+          const screen = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
+          if (screen.x < sr.left || screen.x > sr.right || screen.y < sr.top || screen.y > sr.bottom) continue;
+          if (document.elementFromPoint(screen.x, screen.y) === el) return { x: screen.x, y: screen.y };
+        }
+        return null;
+      });
+    }
+    assert.ok(point, 'wire has a visible hit point inside .gscroll');
+    const iframe = await page.locator('#workflow-settings-card > iframe').boundingBox();
+    assert.ok(iframe, 'settings iframe is visible for wire pointer coordinates');
+    await page.mouse.move(iframe.x + point.x, iframe.y + point.y);
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'wire hover lights the edge');
+    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'wire hover lights the upstream chain');
+    await page.mouse.click(iframe.x + point.x, iframe.y + point.y);
+    await skey.hover();
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'pinned wire stays lit after hover clears');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'pinned wire keeps chain focus');
+    await page.locator('#workflow-settings').screenshot({ path: shot('live-pinned-wire-dark.png') });
+
     await openEditor('[data-node=caller-bypass]');
+    assert.equal(await card.locator('[data-tier-inspector]').count(), 1, 'node click opens inspector');
     await page.keyboard.press('Escape');
     assert.equal(await card.locator('[data-tier-inspector]').count(), 0, 'first Escape closes inspector');
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true', 'inspector Escape preserves the pin');
-    await card.locator('.skey').hover();
+    await skey.hover();
+    assert.ok(await card.locator(`.wire[data-key="${wireKey}"].lit`).count() >= 1, 'inspector Escape preserves pinned wire');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true, 'inspector Escape preserves pinned wire focus');
     await page.keyboard.press('Escape');
-    assert.equal(await legend.getAttribute('aria-pressed'), 'false');
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false, 'second Escape clears pinned edge focus');
     assert.equal(await page.locator('#workflow-settings[open]').count(), 1);
 
-    // Terminal and wire pinning use the same chain state and Escape contract.
-    await card.locator('.term[data-id="@lead"]').click();
-    await card.locator('.skey').hover();
-    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
+    await openEditor('[data-node=decision]');
+    const decisionInspector = card.locator('[data-tier-inspector]');
+    assert.equal(await decisionInspector.locator('.tr-single-info').count(), 1, 'decision inspector explains the single-source role');
+    assert.equal(await decisionInspector.locator('.tag.single-tag').count(), 1);
+    assert.equal(await decisionInspector.locator('.tr-single-resolved').count(), 1);
+    assert.equal(await decisionInspector.locator('[data-exception]').count(), 0, 'decision inspector has no per-tier exceptions');
+    const decisionTarget = decisionInspector.locator('[data-insp-ctl="*:target"]');
+    assert.equal(await decisionTarget.count(), 1);
+    assert.equal(await decisionTarget.isEnabled(), true, 'decision inspector remains editable');
+    assert.equal(await decisionInspector.locator('[data-insp-ctl="*:mode-tier"]').isEnabled(), true, 'decision inspector exposes editable tier mode');
     await page.keyboard.press('Escape');
-    const wire = card.locator('.whit[data-key="critique>n:humanic>*"]');
-    const point = await wire.evaluate(el => {
-      for (const ratio of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
-        const p = el.getPointAtLength(el.getTotalLength() * ratio);
-        const screen = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
-        if (document.elementFromPoint(screen.x, screen.y) === el) return { x:screen.x, y:screen.y };
-      }
-      throw new Error('wire has no visible hit point');
-    });
-    const iframe = await page.locator('#workflow-settings-card > iframe').boundingBox();
-    await page.mouse.move(iframe.x + point.x, iframe.y + point.y);
-    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1);
-    await page.mouse.click(iframe.x + point.x, iframe.y + point.y);
-    await card.locator('.skey').hover();
-    assert.equal(await card.locator('.wire[data-key="critique>n:humanic>*"].lit').count(), 1);
-    await page.keyboard.press('Escape');
-    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+    assert.equal(await card.locator('[data-tier-inspector]').count(), 0, 'decision inspector closes with Escape');
 
     await openEditor('[data-node=caller-bypass]');
     await neutral(card.locator('[data-tier-inspector] .tlines'));
@@ -650,7 +853,7 @@ async function checkVisualGraph(ctx) {
 }
 
 async function checkDynamicRouting(ctx) {
-  const { page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID } = ctx;
+  const { page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID } = ctx;
   const SIZES = ['small', 'medium', 'large', 'xlarge'];
   const plain = value => JSON.parse(JSON.stringify(value));
   const traceOf = (v, name, size) => v.nodes.find(n => n.name === name).routes.find(r => r.size === size).trace;
@@ -678,6 +881,7 @@ async function checkDynamicRouting(ctx) {
     await panel.locator('.prow select').first().selectOption('harness:claude');
     await primaryHarnessInput.waitForElementState('hidden');
     await drag(card.locator('[data-node=lead-explore]'), card.locator('[data-id=caller]'), {
+      clean: true,
       hold: async () => {
         assert.match(await card.locator('.dragtip').textContent(), /caller/i);
         assert.doesNotMatch(await card.locator('.dragtip').textContent(), /codex|claude|agy/i);
@@ -707,7 +911,7 @@ async function checkDynamicRouting(ctx) {
 
     const noDefault = proj.nodes.find(n => n.kind !== 'user' && !(n.defaults && n.defaults['*']));
     assert.ok(noDefault, 'fixture includes a builtin with no packaged primary pointer');
-    await drag(card.locator('[data-node="' + noDefault.name + '"]'), card.locator('[data-id=caller]'));
+    await drag(card.locator('[data-node="' + noDefault.name + '"]'), card.locator('[data-id=caller]'), { clean: true });
     await openEditor('[data-node="' + noDefault.name + '"]');
     assert.equal(await bypass().isChecked(), false, 'builtin without packaged default falls through');
     assert.equal(await bypass().isEnabled(), true);

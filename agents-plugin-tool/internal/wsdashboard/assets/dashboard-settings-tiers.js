@@ -27,17 +27,147 @@
   const EDIT_BUNDLE_KEY = "ws.settings.tierEditBundle";
   const MAX_UNDO = 50;
 
+  function transportMessage(error) {
+    return error && typeof error === "object" && error.message ? String(error.message) : "";
+  }
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
     if (body !== undefined) {
       Object.assign(opts, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }
     let response, json = null;
-    try { response = await fetch(path, opts); } catch (error) { return { ok: false, code: "config_error", error: "" }; }
+    try { response = await fetch(path, opts); } catch (error) {
+      return { ok: false, code: "config_error", error: transportMessage(error), transport: true };
+    }
     try { json = await response.json(); } catch (error) { /* an older daemon answers plain text */ }
-    if (response.ok && json) return { ok: true, json };
+    if (response.ok) {
+      if (json !== null && json !== undefined) return { ok: true, json, status: response.status };
+      return { ok: false, status: response.status, code: "config_error", error: "", transport: true };
+    }
     const failure = json && json.error;
-    return { ok: false, code: failure && failure.code || (response.status === 404 ? "upgrade_required" : "config_error"), error: failure && failure.message || "" };
+    return {
+      ok: false,
+      status: response.status,
+      code: failure && failure.code || (response.status === 404 ? "upgrade_required" : "config_error"),
+      error: failure && failure.message || ""
+    };
+  }
+  function tierField(value) { return typeof value === "string" ? value : ""; }
+  // tierLeaf keeps only the stored/resolved fields that were actually present,
+  // preserving presence of empty strings while a null leaf stays null.
+  function tierLeaf(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    ["backend", "model", "effort", "provider"].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(raw, key) && typeof raw[key] === "string") out[key] = raw[key];
+    });
+    return out;
+  }
+  function tierFields(raw) {
+    const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    return {
+      backend: tierField(src.backend), model: tierField(src.model),
+      effort: tierField(src.effort), provider: tierField(src.provider)
+    };
+  }
+  function cloneTier(raw) { return tierLeaf(raw); }
+  function hasSelectedLeaf(layer) {
+    return Boolean(layer && Object.prototype.hasOwnProperty.call(layer, "selected") &&
+      layer.selected !== null && layer.selected !== undefined);
+  }
+  function selectedLeafForScope(entry, scope) {
+    const layers = Array.isArray(entry && entry.layers) ? entry.layers : [];
+    const layer = layers.find(function (l) { return l && l.scope === scope; });
+    return hasSelectedLeaf(layer) ? tierLeaf(layer.selected) : null;
+  }
+  function layerForScope(entry, scope) {
+    const layers = Array.isArray(entry && entry.layers) ? entry.layers : [];
+    return layers.find(function (l) { return l && l.scope === scope; }) || null;
+  }
+  function layerContributes(layer) {
+    return Boolean(layer) && (hasSelectedLeaf(layer) || layer.legacy === true || layer.present === true);
+  }
+  // A legacy tier seed is a fallback bucket, not an explicit harness leaf: an
+  // explicit Global alias leaf overlays it (the backend resolver merges stored
+  // alias leaves over the seeded legacy tier). Only a selected Project alias or
+  // a non-legacy Project explicit leaf always outranks the Global layer.
+  function layerExplicitLeaf(layer) {
+    return Boolean(layer) && (hasSelectedLeaf(layer) || (layer.present === true && layer.legacy !== true));
+  }
+  // Contextual precedence mirrors the backend resolver: a Project selected own
+  // leaf (or explicit Project bucket leaf) wins; a legacy-only Project
+  // contributor wins only when no explicit Global leaf exists.
+  function projectWinsContextualTier(entry, scope) {
+    if (scope !== "global") return false;
+    const project = layerForScope(entry, "project");
+    if (!layerContributes(project)) return false;
+    if (hasSelectedLeaf(project)) return true;
+    if (project.legacy === true) return !layerExplicitLeaf(layerForScope(entry, "global"));
+    return true;
+  }
+  // A Global selection still carries the worktree context into the snapshot,
+  // so any contributing Project layer can change the contextual value and
+  // provenance. The Global editor, matrix, and atomic-save baselines must
+  // instead read the Global layer.
+  function globalReadsOwnTierLayer(entry, scope) {
+    return scope === "global" && layerContributes(layerForScope(entry, "project"));
+  }
+  function layerValueFields(layer) {
+    return layer && layer.value && typeof layer.value === "object" && !Array.isArray(layer.value)
+      ? tierFields(layer.value) : null;
+  }
+  function sameTierFields(a, b) {
+    return ["backend", "model", "effort", "provider"].every(function (key) {
+      return tierField(a && a[key]) === tierField(b && b[key]);
+    });
+  }
+  function healTierFields(harness, fields) {
+    const out = Object.assign({}, fields);
+    if (harness === "werk" && (out.backend === "" || out.backend === "werk") && out.provider === "") {
+      out.provider = "openrouter";
+    }
+    if (harness === "pi-rpc" && out.backend === "" && out.model !== "") out.backend = "pi-rpc";
+    return out;
+  }
+  // Global-only resolution from a contextual snapshot entry: own selected leaf,
+  // otherwise the layer's bucket/legacy fallback, otherwise the builtin default.
+  function globalTierSlot(entry, harness) {
+    const layer = layerForScope(entry, "global");
+    const stored = selectedLeafForScope(entry, "global");
+    const dflt = tierFields(entry && entry.default);
+    if (stored !== null) {
+      const effective = layerValueFields(layer) || stored;
+      return { stored: stored, resolved: healTierFields(harness, effective), source: "global", default: dflt };
+    }
+    if (harness !== "werk" && harness !== "pi-rpc" && layer && layer.present === true) {
+      const effective = layerValueFields(layer);
+      if (effective) return { stored: null, resolved: healTierFields(harness, effective), source: "global", default: dflt };
+    }
+    return { stored: null, resolved: dflt, source: "builtin", default: dflt };
+  }
+  // Source labels come from selected-layer presence and daemon provenance, never
+  // from comparing the effective value with the built-in default.
+  function inheritedOrigin(entry, scope) {
+    if (!entry) return "builtin";
+    if (entry.source_inherited) return "inherited";
+    if (entry.source_scope === "inherited") return "inherited";
+    if (entry.source_scope && entry.source_scope !== "builtin" && entry.source_scope !== scope) return entry.source_scope;
+    const layers = Array.isArray(entry.layers) ? entry.layers : [];
+    for (const layer of layers) {
+      if (!layer || layer.scope === "builtin" || layer.scope === scope) continue;
+      if (hasSelectedLeaf(layer) || layer.legacy || layer.present === true) return layer.scope;
+    }
+    const active = layers.find(function (l) { return l && l.scope === scope; });
+    if (active && !hasSelectedLeaf(active) && (active.legacy || active.present === true)) return "inherited";
+    return "builtin";
+  }
+  function slotSource(scope, stored, entry) {
+    if (stored !== null) return scope;
+    return inheritedOrigin(entry, scope) === "builtin" ? "builtin" : "inherited";
+  }
+  function selectionContextKey(selection) {
+    const sel = selection || {}, ctx = sel.context || {};
+    return [sel.scope || "", sel.target || "", ctx.worktree || "", ctx.session || ""].join("\u0001");
   }
   // The daemon's error codes the settings page has a message for; any other
   // code (a stale revision names itself in the daemon's message) reads as a
@@ -53,6 +183,9 @@
     const editable = !!ctx.editable && !unsupported && pageScope !== "builtin";
     const globalWorktree = ctx.globalContextWorktree || pageCtx.worktree || "";
     const blank = function () { return { saved: null, revision: "", cur: null, pendingRename: null, undo: [], label: "", base: null, notice: "" }; };
+    const harnessUnsupportedContexts = new Set();
+    const harnessAmbiguousRequests = new Set();
+    let harnessFallbackSaved = null;
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
@@ -95,7 +228,10 @@
           if (String(view.unavailable[key] || "").indexOf("disabled_harness") >= 0 && !M.harnessDisabled(policy, key)) delete view.unavailable[key];
         });
       }
-      (view.nodes || []).forEach(function (node) { (node.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
+      (view.nodes || []).forEach(function (node) {
+        scrubDisabledRoute(node.single_route, list);
+        (node.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); });
+      });
       (view.bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
       (view.global_bundles || []).forEach(function (bundle) { scrubDisabledRoute(bundle.route, list); (bundle.routes || []).forEach(function (route) { scrubDisabledRoute(route, list); }); });
       (view.bare || []).forEach(function (row) { scrubDisabledRoute(row.route, list); });
@@ -138,7 +274,7 @@
       const node = S.view && M.findNode(S.view, anchor.dataset.node);
       node ? tip.show(node, anchor) : tip.hide();
     }
-    let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0;
+    let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0, dragController = null;
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
@@ -270,13 +406,18 @@
         context: { worktree: globalWorktree, session: sameWorktree ? (pageCtx.session || "") : "" }
       };
     }
-    function query(targetScope) {
-      const sel = selectionFor(targetScope);
+    function selectionQuery(sel) {
       const params = new URLSearchParams({ scope: sel.scope });
       if (sel.scope === "project" && sel.target) params.set("target", sel.target);
-      if (sel.context.worktree) params.set("worktree", sel.context.worktree);
-      if (sel.context.session) params.set("session", sel.context.session);
-      return "/api/config/tier-routing?" + params.toString();
+      if (sel.context && sel.context.worktree) params.set("worktree", sel.context.worktree);
+      if (sel.context && sel.context.session) params.set("session", sel.context.session);
+      return params.toString();
+    }
+    function query(targetScope) {
+      return "/api/config/tier-routing?" + selectionQuery(selectionFor(targetScope));
+    }
+    function snapshotQuery(selection) {
+      return "/api/config/snapshot?" + selectionQuery(selection);
     }
     function activeScopes() { return S.scope === "project" ? ["global", "project"] : ["global"]; }
     // loadScope reads a scope's stored graph and its description; fresh also
@@ -285,6 +426,7 @@
       const result = await call(query(scope));
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
       if (stale && stale()) return null;
+      harnessUnsupportedContexts.delete(selectionContextKey(selectionFor(scope)));
       adoptViewPolicy(result.json);
       const s = S.scopes[scope];
       s.base = M.annotate(result.json);
@@ -475,6 +617,379 @@
     host.openBundleModal = function (name, opts) { select(null); bundleModal.openEdit(name, opts); };
     host.openBundleNew = function (opts) { select(null); bundleModal.openNew(opts); };
     host.openBundleClone = function (name) { select(null); bundleModal.openClone(name); };
+    host.openHarnessModal = function (harness) { select(null); bundleModal.openHarness(harness); };
+    // harnessTierSnapshot hydrates Harness Mode and the Built-in Harnesses
+    // matrix from the live agents.tier snapshot entries. Each slot keeps the
+    // selected-layer stored leaf (nullable) separate from the effective
+    // resolved leaf so untouched inherited values are never copied into saves.
+    host.harnessTierSnapshot = function () {
+      const snap = ctx.snapshot ? ctx.snapshot() : null;
+      const allEntries = (snap && snap.entries) || [];
+      const out = {};
+      allEntries.forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        const h = entry.selectors.harness, size = entry.selectors.tier;
+        if (!h || !size || M.SIZES.indexOf(size) < 0) return;
+        const ownLayer = globalReadsOwnTierLayer(entry, S.scope);
+        const global = ownLayer ? globalTierSlot(entry, h) : null;
+        const stored = ownLayer ? global.stored : selectedLeafForScope(entry, S.scope);
+        const resolved = ownLayer ? global.resolved : tierFields(entry.value);
+        const dflt = tierFields(entry.default);
+        out[h] = out[h] || {};
+        out[h][size] = {
+          model: resolved.model, effort: resolved.effort, provider: resolved.provider,
+          backend: resolved.backend || h, source: ownLayer ? global.source : slotSource(S.scope, stored, entry), default: dflt,
+          stored: stored, resolved: resolved
+        };
+      });
+      if (typeof ctx.onSaved !== "function" && harnessFallbackSaved) {
+        const key = selectionContextKey(selectionFor(S.scope));
+        if (harnessFallbackSaved.key === key) {
+          const h = harnessFallbackSaved.harness;
+          out[h] = out[h] || {};
+          M.SIZES.forEach(function (size) {
+            const slot = harnessFallbackSaved.slots[size] || {};
+            const resolved = tierFields(slot.resolved);
+            const stored = slot.stored === null || slot.stored === undefined ? null : tierLeaf(slot.stored);
+            const prev = out[h][size] || {};
+            const prevEntry = allEntries.find(function (entry) {
+              return entry && entry.key === "agents.tier" && entry.selectors &&
+                entry.selectors.harness === h && entry.selectors.tier === size;
+            }) || null;
+            const ownLayer = globalReadsOwnTierLayer(prevEntry, S.scope);
+            const fallbackSource = ownLayer
+              ? (stored !== null ? "global" : (h !== "werk" && h !== "pi-rpc" && !sameTierFields(tierFields(resolved), tierFields(prevEntry && prevEntry.default)) ? "global" : "builtin"))
+              : slotSource(S.scope, stored, prevEntry);
+            out[h][size] = Object.assign({}, prev, {
+              model: resolved.model, effort: resolved.effort, provider: resolved.provider,
+              backend: resolved.backend || h, source: fallbackSource,
+              default: prev.default || {}, stored: stored, resolved: resolved
+            });
+          });
+        }
+      }
+      return out;
+    };
+    host.harnessMetadataAvailable = function () {
+      const view = S.view;
+      return Boolean(view && Array.isArray(view.nodes) && view.nodes.some(function (node) {
+        return node && typeof node === "object" && Object.prototype.hasOwnProperty.call(node, "single_slot");
+      }));
+    };
+    host.harnessAtomicUnsupported = function () {
+      return harnessUnsupportedContexts.has(selectionContextKey(selectionFor(S.scope)));
+    };
+    function normalizeHarnessSlots(raw) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const out = {};
+      for (const size of M.SIZES) {
+        const slot = raw[size];
+        if (!slot || typeof slot !== "object" || Array.isArray(slot)) return null;
+        const stored = slot.stored === null || slot.stored === undefined ? null : cloneTier(slot.stored);
+        if (slot.stored !== null && slot.stored !== undefined && stored === null) return null;
+        const resolved = cloneTier(slot.resolved);
+        if (resolved === null) return null;
+        out[size] = { stored: stored, resolved: resolved };
+      }
+      return out;
+    }
+    function adaptHarnessEntries(harness, scope, slots) {
+      const snap = ctx.snapshot ? ctx.snapshot() : null;
+      const all = (snap && Array.isArray(snap.entries)) ? snap.entries : [];
+      const bySize = {};
+      all.forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        if (entry.selectors.harness !== harness) return;
+        const size = entry.selectors.tier;
+        if (M.SIZES.indexOf(size) >= 0) bySize[size] = entry;
+      });
+      return M.SIZES.map(function (size) {
+        const slot = slots[size];
+        const stored = slot.stored === null ? null : tierLeaf(slot.stored);
+        const resolved = tierLeaf(slot.resolved) || {};
+        const sourceEntry = bySize[size];
+        let entry;
+        if (sourceEntry) {
+          entry = Object.assign({}, sourceEntry, {
+            selectors: Object.assign({}, sourceEntry.selectors || {}),
+            layers: (Array.isArray(sourceEntry.layers) ? sourceEntry.layers : []).map(function (l) {
+              return l && typeof l === "object" ? Object.assign({}, l) : l;
+            })
+          });
+        } else {
+          entry = {
+            key: "agents.tier", selectors: { harness: harness, tier: size }, default: {}, value: {},
+            source_scope: "builtin", source_bucket: "", conditional: false, layers: [],
+            editable: true, disabled_reason: "", type: "object"
+          };
+        }
+        entry.key = "agents.tier";
+        entry.selectors = Object.assign({}, entry.selectors || {}, { harness: harness, tier: size });
+        if (!entry.default || typeof entry.default !== "object") entry.default = {};
+        if (!Array.isArray(entry.layers)) entry.layers = [];
+        const previousLayer = entry.layers.find(function (l) { return l && l.scope === scope; }) || null;
+        const wasLegacy = Boolean(previousLayer && previousLayer.legacy === true);
+        const wasSelected = hasSelectedLeaf(previousLayer);
+        const wasExplicitFallback = Boolean(previousLayer) && !wasLegacy && !wasSelected &&
+          previousLayer.present === true && previousLayer.bucket !== harness;
+        let layer = previousLayer;
+        if (!layer) {
+          layer = { scope: scope, bucket: harness, evaluated: true, status: stored !== null ? "override" : "default" };
+          entry.layers.push(layer);
+        }
+        const resolvedLeaf = tierLeaf(resolved);
+        if (stored !== null) {
+          layer.selected = tierLeaf(stored);
+          layer.value = resolvedLeaf || tierLeaf(stored);
+          layer.present = true;
+          layer.bucket = harness;
+          delete layer.legacy;
+        } else if (wasLegacy) {
+          delete layer.selected;
+          layer.value = (resolvedLeaf && Object.keys(resolvedLeaf).length ? resolvedLeaf : null) || tierLeaf(layer.value) || {};
+          layer.present = true;
+          layer.bucket = layer.bucket || "tiers";
+          layer.legacy = true;
+        } else if (wasExplicitFallback) {
+          delete layer.selected;
+          layer.value = (resolvedLeaf && Object.keys(resolvedLeaf).length ? resolvedLeaf : null) || tierLeaf(layer.value) || {};
+          layer.present = true;
+          delete layer.legacy;
+        } else {
+          delete layer.selected;
+          delete layer.value;
+          layer.present = false;
+          if (layer.bucket === undefined) layer.bucket = harness;
+          delete layer.legacy;
+        }
+        if (projectWinsContextualTier(entry, scope)) {
+          const projectLayer = layerForScope(entry, "project");
+          entry.value = tierLeaf(projectLayer && projectLayer.value) ||
+            tierLeaf(projectLayer && projectLayer.selected) ||
+            tierLeaf(sourceEntry && sourceEntry.value) || {};
+          entry.source_scope = "project";
+          entry.source_bucket = projectLayer && projectLayer.legacy === true
+            ? harness : ((projectLayer && projectLayer.bucket) || harness);
+          entry.source_inherited = false;
+        } else {
+          entry.value = resolved;
+          if (stored !== null) {
+            entry.source_scope = scope;
+            entry.source_bucket = harness;
+            entry.source_inherited = false;
+          } else {
+            const origin = inheritedOrigin(sourceEntry, scope);
+            entry.source_scope = origin;
+            const originScope = origin === "inherited" ? scope : origin;
+            const originLayer = entry.layers.find(function (l) {
+              return l && l.scope === originScope && (hasSelectedLeaf(l) || l.legacy || l.present === true);
+            });
+            entry.source_bucket = origin === "builtin" ? "" : (originLayer && originLayer.bucket) ||
+              (sourceEntry && sourceEntry.source_bucket) || (origin === "inherited" ? "" : harness);
+            entry.source_inherited = origin !== scope && origin !== "builtin";
+          }
+        }
+        return entry;
+      });
+    }
+    async function refreshAuthoritativeAfterAmbiguous(scope, selection, harness) {
+      const selectionKey = selectionContextKey(selection);
+      const stale = function () {
+        return disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey;
+      };
+      const snapResult = await call(snapshotQuery(selection));
+      if (stale()) return { ok: false, stale: true };
+      if (!snapResult.ok || !snapResult.json || !Array.isArray(snapResult.json.entries)) {
+        return { ok: false, code: snapResult.code || "config_error", error: snapResult.error || "" };
+      }
+      const bySize = {};
+      snapResult.json.entries.forEach(function (entry) {
+        if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
+        if (entry.selectors.harness !== harness || M.SIZES.indexOf(entry.selectors.tier) < 0) return;
+        bySize[entry.selectors.tier] = entry;
+      });
+      if (!M.SIZES.every(function (size) { return bySize[size]; })) {
+        return { ok: false, code: "config_error", error: "" };
+      }
+      const entries = M.SIZES.map(function (size) { return bySize[size]; });
+      const authoritative = {};
+      M.SIZES.forEach(function (size) {
+        const entry = bySize[size];
+        if (globalReadsOwnTierLayer(entry, scope)) {
+          const global = globalTierSlot(entry, harness);
+          authoritative[size] = { stored: global.stored, resolved: global.resolved, source: global.source };
+          return;
+        }
+        const stored = selectedLeafForScope(entry, scope);
+        authoritative[size] = {
+          stored: stored,
+          resolved: tierFields(entry.value),
+          source: slotSource(scope, stored, entry)
+        };
+      });
+      if (typeof ctx.onSaved === "function") {
+        try {
+          ctx.onSaved({ entry: entries[0], affected_entries: entries }, scope);
+        } catch (error) {
+          return { ok: false, code: "config_error", error: "" };
+        }
+      } else {
+        const fallbackSlots = {};
+        M.SIZES.forEach(function (size) {
+          const item = authoritative[size];
+          fallbackSlots[size] = {
+            stored: item.stored === null ? null : tierLeaf(item.stored),
+            resolved: tierFields(item.resolved)
+          };
+        });
+        harnessFallbackSaved = { key: selectionKey, harness: harness, slots: fallbackSlots };
+      }
+      try {
+        await loadScope(scope, false, stale);
+        if (stale()) return { ok: true, authoritative: authoritative };
+        await refresh();
+      } catch (error) {
+        return { ok: false, code: "config_error", error: transportMessage(error) };
+      }
+      return { ok: true, authoritative: authoritative };
+    }
+    // saveHarnessTiers sends ONE atomic POST /api/config/harness-tiers for the
+    // active scope from the modal's captured draft/reset/provider intent,
+    // adapts all four stored/resolved pairs to the settings snapshot contract,
+    // then reloads this graph's authoritative base so a clean scope updates.
+    host.saveHarnessTiers = async function (harness, intent) {
+      if (!editable) return { ok: false, error: tr("js.settings.error.forbidden") };
+      if (S.saving) return { ok: false, error: "" };
+      if (!intent || typeof intent !== "object") return { ok: false, error: tr("js.settings.error.invalid_request") };
+      const scope = S.scope;
+      const selection = selectionFor(scope);
+      const selectionKey = selectionContextKey(selection);
+      if (harnessUnsupportedContexts.has(selectionKey)) {
+        return { ok: false, unsupported: true, error: tr("js.settings.error.upgrade_required") };
+      }
+      const slotsMap = intent.slots || {}, resetsMap = intent.resets || {};
+      const editedMap = intent.edited || {}, providerMap = intent.providerTouched || {};
+      const storedMap = intent.stored || {};
+      const requestKey = selectionKey + "\u0002" + harness;
+      S.saving = true;
+      renderDock();
+      let authoritative = null;
+      const failResult = function (result) {
+        if (authoritative) result.authoritative = authoritative;
+        return result;
+      };
+      try {
+        if (harnessAmbiguousRequests.has(requestKey)) {
+          const refreshed = await refreshAuthoritativeAfterAmbiguous(scope, selection, harness);
+          if (refreshed.stale) return { ok: false, stale: true };
+          if (!refreshed.ok) {
+            const why = refreshed.error || tr(codeKey(refreshed.code || "config_error"));
+            toast(why, "bad");
+            return { ok: false, error: why, code: refreshed.code };
+          }
+          if (disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey) {
+            return { ok: false, stale: true };
+          }
+          authoritative = refreshed.authoritative || null;
+        }
+        if (disposed) return { ok: false, stale: true };
+        const slotsPayload = {};
+        for (const size of M.SIZES) {
+          const draft = slotsMap[size] || {};
+          let stored = null;
+          if (authoritative && authoritative[size]) {
+            stored = authoritative[size].stored === null ? null : tierLeaf(authoritative[size].stored);
+          } else if (Object.prototype.hasOwnProperty.call(storedMap, size)) {
+            const storedRaw = storedMap[size];
+            stored = storedRaw && typeof storedRaw === "object" ? tierLeaf(storedRaw) : null;
+          }
+          const reset = Boolean(resetsMap[size]);
+          const edited = Boolean(editedMap[size]);
+          if (reset || (stored === null && !edited)) {
+            slotsPayload[size] = { action: "reset" };
+          } else if (!edited) {
+            const action = { action: "set" };
+            ["backend", "model", "effort", "provider"].forEach(function (key) {
+              if (Object.prototype.hasOwnProperty.call(stored, key)) action[key] = stored[key];
+            });
+            slotsPayload[size] = action;
+          } else {
+            const action = {
+              action: "set", backend: harness,
+              model: String(draft.model == null ? "" : draft.model).trim(),
+              effort: String(draft.effort == null ? "" : draft.effort).trim()
+            };
+            if (harness === "werk" && providerMap[size]) action.provider = String(draft.provider == null ? "" : draft.provider).trim();
+            slotsPayload[size] = action;
+          }
+        }
+        const request = Object.assign({}, selection, { harness: harness, slots: slotsPayload });
+        const result = await call("/api/config/harness-tiers", request);
+        if (disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey) {
+          return { ok: false, stale: true };
+        }
+        if (!result.ok) {
+          if (result.transport) {
+            harnessAmbiguousRequests.add(requestKey);
+            const why = failText(result);
+            toast(why, "bad");
+            return failResult({ ok: false, transport: true, error: why, status: result.status });
+          }
+          if (result.status === 404 || result.status === 405) {
+            harnessUnsupportedContexts.add(selectionKey);
+            harnessAmbiguousRequests.delete(requestKey);
+            const why = result.error || tr("js.settings.error.upgrade_required");
+            toast(why, "bad");
+            return failResult({ ok: false, unsupported: true, status: result.status, error: why });
+          }
+          harnessAmbiguousRequests.delete(requestKey);
+          const why = failText(result);
+          toast(why, "bad");
+          return failResult({ ok: false, error: why, code: result.code, status: result.status });
+        }
+        const normalized = normalizeHarnessSlots(result.json && result.json.slots);
+        if (!normalized) {
+          harnessAmbiguousRequests.add(requestKey);
+          const why = tr("js.settings.error.config_error");
+          toast(why, "bad");
+          return failResult({ ok: false, error: why });
+        }
+        harnessAmbiguousRequests.delete(requestKey);
+        let refreshFailed = false;
+        if (typeof ctx.onSaved === "function") {
+          try {
+            const adapted = adaptHarnessEntries(harness, scope, normalized);
+            ctx.onSaved({ entry: adapted[0], affected_entries: adapted }, scope);
+          } catch (error) { refreshFailed = true; }
+        } else {
+          harnessFallbackSaved = { key: selectionKey, harness: harness, slots: normalized };
+        }
+        const staleAfterSave = function () {
+          return disposed || S.scope !== scope || selectionContextKey(selectionFor(S.scope)) !== selectionKey;
+        };
+        try {
+          await loadScope(scope, false, staleAfterSave);
+          if (staleAfterSave()) return { ok: true, savedButRefreshFailed: refreshFailed };
+          const refreshedView = await refresh();
+          if (!refreshedView) refreshFailed = true;
+        } catch (error) { refreshFailed = true; }
+        if (disposed) return { ok: true, savedButRefreshFailed: refreshFailed };
+        if (staleAfterSave()) return { ok: true, savedButRefreshFailed: refreshFailed };
+        if (refreshFailed) {
+          renderAll();
+          const why = tr("js.settings.transfer.refresh_error");
+          toast(why, "warn");
+          return { ok: true, savedButRefreshFailed: true, message: why };
+        }
+        toast(G.text("js.settings.tier_routing.harness.saved", "Built-in harness tiers saved ({0})", harness), "ok");
+        return { ok: true, savedButRefreshFailed: false };
+      } finally {
+        if (S.saving) {
+          S.saving = false;
+          if (!disposed) renderDock();
+        }
+      }
+    };
     host.isBundleEditing = function (name, legacy) {
       const active = bundleModal.activeBundle();
       return Boolean(active && active.name === name && Boolean(active.legacy) === Boolean(legacy));
@@ -494,7 +1009,7 @@
     // Keep the graph's native horizontal scroll contract while allowing a
     // mouse to pan its background. Foreground controls retain their own
     // pointer behavior, and touch remains the browser's native swipe path.
-    const panBlocked = ".node, .brow, .term, .tchip, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, .colhd, .sublbl, [role=\"listbox\"], [role=\"option\"]";
+    const panBlocked = ".node, .brow, .term, .tcube, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, .colhd, .sublbl, [role=\"listbox\"], [role=\"option\"]";
     let pan = null, suppressPanClickUntil = 0, suppressPanClickTarget = null;
     function clearPan(e) {
       if (!pan || (e && e.pointerId !== pan.pointerId)) return;
@@ -532,6 +1047,7 @@
       if (pan.active) {
         e.preventDefault();
         pan.gscroll.scrollLeft = pan.startScrollLeft - dx;
+        pan.gscroll.scrollTop = pan.startScrollTop - dy;
       }
     }
     function panDown(e) {
@@ -540,14 +1056,14 @@
         suppressPanClickUntil = 0;
         suppressPanClickTarget = null;
       }
-      if (e.button !== 0 || e.pointerType !== "mouse") return;
+      if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen")) return;
       const gscroll = e.target.closest && e.target.closest(".gscroll");
-      if (!gscroll || !body.contains(gscroll) || gscroll.scrollWidth <= gscroll.clientWidth || e.target.closest(panBlocked)) return;
+      if (!gscroll || !body.contains(gscroll) || (gscroll.scrollWidth <= gscroll.clientWidth && gscroll.scrollHeight <= gscroll.clientHeight) || e.target.closest(panBlocked)) return;
       if (e.target === gscroll) {
         const rect = gscroll.getBoundingClientRect();
         if (e.clientX < rect.left || e.clientX >= rect.left + gscroll.clientWidth || e.clientY < rect.top || e.clientY >= rect.top + gscroll.clientHeight) return;
       }
-      pan = { gscroll: gscroll, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startScrollLeft: gscroll.scrollLeft, active: false, moved: false };
+      pan = { gscroll: gscroll, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startScrollLeft: gscroll.scrollLeft, startScrollTop: gscroll.scrollTop, active: false, moved: false };
     }
     function panClick(e) {
       if (!suppressPanClickUntil) return;
@@ -696,32 +1212,11 @@
       }
     }
     function renderLegend() {
+      // Owner directive: the destination filter/legend row is removed.
+      // Hover preview still works via focusTarget on graph cards/terminals;
+      // clicking a terminal no longer pins a destination filter.
       legendBar.replaceChildren();
-      legendBar.hidden = unsupported || !S.view;
-      if (legendBar.hidden) return;
-      legendBar.append(el("span", "blbl", tr("js.settings.tier_routing.legend.dest")));
-      const legend = el("div", "dlegend");
-      M.destFamilies(S.view).forEach(function (f) {
-        const label = G.destLabel(f.key, f.harness);
-        const item = btn("dlg d-" + f.key + (f.dynamic ? " dash" : ""), "");
-        item.dataset.dest = f.key;
-        item.setAttribute("aria-pressed", String(S.pinDest === f.key));
-        item.title = label + " — " + tr("js.settings.tier_routing.legend.pin_hint");
-        item.append(el("i"), el("span", "", label), el("span", "n", String(f.count)));
-        legend.append(item);
-      });
-      const key = el("span", "kindkey");
-      [["g", "js.settings.tier_routing.kind.group", 1], ["u", "js.settings.tier_routing.kind.user", 2], ["r", "js.settings.tier_routing.kind.role", 1], ["e", "js.settings.tier_routing.legend.exception", 2]].forEach(function (entry) {
-        const item = el("span", "kk " + entry[0]);
-        for (let i = 0; i < entry[2]; i++) {
-          const glyph = el("i");
-          glyph.setAttribute("aria-hidden", "true");
-          item.append(glyph);
-        }
-        item.append(el("span", "", tr(entry[1])));
-        key.append(item);
-      });
-      legendBar.append(legend, key);
+      legendBar.hidden = true;
     }
     function note(text, cls, role) {
       const n = el("p", "note " + cls, text);
@@ -733,6 +1228,8 @@
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
+      const scrollTop = oldScroll ? oldScroll.scrollTop : 0;
+      if (dragController) { S.late = false; dragController.cancel(); }
       floating.close(true);
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
@@ -763,6 +1260,7 @@
       if (!editable) wrap.querySelectorAll(".bare select, .bare .x").forEach(function (c) { c.disabled = true; });
       body.append(wrap);
       scroller.scrollLeft = scrollLeft;
+      scroller.scrollTop = scrollTop;
       if (S.selected) floating.open();
       requestAnimationFrame(function () { if (disposed) return; G.drawWires({ root: card, S: S }); applyFocus(); flash(); floating.position(); });
       if (typeof ResizeObserver === "function") {
@@ -861,20 +1359,15 @@
     // ---- input
     function focusTarget(target) {
       if (!target || !target.closest) return null;
-      const dlg = target.closest(".dlg[data-dest]"), whit = target.closest(".whit[data-key]");
+      const whit = target.closest(".whit[data-key]");
+      const pin = target.closest("[data-tier-pin]");
       const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
       const term = target.closest(".term[data-id]");
-      return dlg ? { type: "dest", dest: dlg.dataset.dest }
-        : whit ? { type: "edge", key: whit.dataset.key }
+      return whit ? { type: "edge", key: whit.dataset.key }
+        : pin ? { type: "pin", owner: pin.dataset.pinOwner, tier: pin.dataset.pinTier, io: pin.dataset.pinIo }
         : n ? { type: "node", name: n.dataset.node }
         : r ? { type: "bare", size: r.dataset.bare }
         : term ? { type: "terminal", id: term.dataset.id } : null;
-    }
-    function togglePinDest(dest) {
-      if (!dest) return;
-      S.pinEdge = null;
-      S.pinDest = S.pinDest === dest ? null : dest;
-      applyFocus();
     }
     function togglePinEdge(key) {
       if (!key) return;
@@ -882,14 +1375,6 @@
       S.pinEdge = S.pinEdge === key ? null : key;
       applyFocus();
     }
-    legendBar.addEventListener("mouseover", function (e) { if (!S.drag) setHover(focusTarget(e.target)); });
-    legendBar.addEventListener("mouseleave", function () { setHover(null); });
-    legendBar.addEventListener("focusin", function (e) { if (!S.drag) setHover(focusTarget(e.target)); });
-    legendBar.addEventListener("focusout", function (e) { if (!S.drag) setHover(focusTarget(e.relatedTarget)); });
-    legendBar.addEventListener("click", function (e) {
-      const dlg = e.target.closest && e.target.closest(".dlg[data-dest]");
-      if (dlg && !S.drag) togglePinDest(dlg.dataset.dest);
-    });
     body.addEventListener("mouseover", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
       showTip(e);
@@ -914,7 +1399,10 @@
       const b = e.target.closest("[data-bundle]");
       if (b && !S.drag) { host.openBundleModal(b.dataset.bundle, { legacy: b.dataset.legacyProject === "1" }); return; }
       const term = e.target.closest(".term[data-id]");
-      if (term && !term.dataset.bundle && !S.drag) togglePinDest(M.destOfTerminal(term.dataset.id));
+      if (term && !term.dataset.bundle && !S.drag) {
+        const hid = term.dataset.id && term.dataset.id.indexOf("h:") === 0 ? term.dataset.id.slice(2) : "";
+        if (hid && M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(hid) >= 0) host.openHarnessModal(hid);
+      }
     });
     body.addEventListener("keydown", function (e) {
       if (S.drag || (e.key !== "Enter" && e.key !== " ")) return;
@@ -922,7 +1410,10 @@
       const b = e.target.closest && e.target.closest("[data-bundle]");
       const term = e.target.closest && e.target.closest(".term[data-id]");
       if (b && e.target === b) { e.preventDefault(); b.click(); }
-      else if (term && !term.dataset.bundle && e.target === term) { e.preventDefault(); togglePinDest(M.destOfTerminal(term.dataset.id)); }
+      else if (term && !term.dataset.bundle && e.target === term) {
+        const hid = term.dataset.id && term.dataset.id.indexOf("h:") === 0 ? term.dataset.id.slice(2) : "";
+        if (hid && M.BUILTIN_HARNESSES && M.BUILTIN_HARNESSES.indexOf(hid) >= 0) { e.preventDefault(); host.openHarnessModal(hid); }
+      }
       else if (n) { e.preventDefault(); toggleNode(n.dataset.node); }
     });
     function onKey(e) {
@@ -976,6 +1467,7 @@
       window.removeEventListener("pointercancel", cancelPan);
       body.removeEventListener("click", panClick, true);
       body.removeEventListener("lostpointercapture", lostPanCapture);
+      if (dragController) dragController.cancel();
       floating.close(true);
       bundleModal.dispose();
       if (observer) observer.disconnect();
@@ -1007,7 +1499,7 @@
       }, { root: card.closest(".scontent") || null, threshold: 0 });
       dockSentinel.observe(sentinelEl);
     }
-    window.WsTierDrag.attach(host);
+    dragController = window.WsTierDrag.attach(host);
     renderAll();
     init();
     return card;

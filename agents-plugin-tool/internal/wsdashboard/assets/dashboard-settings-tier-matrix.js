@@ -620,6 +620,7 @@
         workspaceName: ctx.workspaceName ? ctx.workspaceName() : "",
         globalContextWorktree: ctx.globalContextWorktree ? ctx.globalContextWorktree() : (sel && sel.context && sel.context.worktree) || "",
         snapshotPath: (snapshot && snapshot.path) || "",
+        snapshot: function () { return getSnapshot(); },
         scopeHref: ctx.scopeHref,
         label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
