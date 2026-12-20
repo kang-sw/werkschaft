@@ -6,7 +6,7 @@ package wsagent
 // Record.ActiveMs grows only in settleActivitySegment, once per segment.
 // TurnStartedAt stays turn-only and is never set for an idle wait; grace
 // timers, queued mail/reports/steers and compaction-resume holding of the
-// child itself are not union sources (see genuineResidentWorkLocked for the
+// child itself are not union sources (see holdingGenuine for the
 // parent-side view of a child).
 
 func openActivitySegment(rec *Record, now int64) {

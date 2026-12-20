@@ -614,6 +614,7 @@ func (c *conv) refreshHolding() bool {
 	if c.rec.Lead || c.closed || c.turn && c.rec.TurnOpen {
 		turnOpen := c.rec.TurnOpen && !c.rec.Lead
 		c.pendingDuringTurn = false
+		c.holdingGenuine = false
 		changed := c.holding || c.holdingShell
 		c.holding, c.holdingShell = false, false
 		if changed {
@@ -636,6 +637,12 @@ func (c *conv) refreshHolding() bool {
 	// resume intent directly. Caching those here could outlive cancellation.
 	shellHold := c.bgGraceTimer != nil
 	otherHold := len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing
+	// Genuine counterparts for holdingGenuine: the grace timer and the
+	// pre-bind exec sentinel are synthetic holding, never a real wait.
+	// The loop-owned steers/cutover sampled here publish only through
+	// holdingGenuine, so a parent scan never reads them off-loop.
+	shellGenuine := false
+	otherGenuine := otherHold
 	// The real exec sample is taken with the other cheap sources, under
 	// the same lock snapshot; the broad (sentinel-inclusive) ownsLiveExec
 	// below stays holding-only and never opens a union segment.
@@ -644,9 +651,11 @@ func (c *conv) refreshHolding() bool {
 		queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
 		// A cap-abort fence retains reports solely for future recovery.
 		hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
+		shellGenuine = bgTasks > 0 || execReal
 		shellHold = shellHold || bgTasks > 0 || c.ownsLiveExec()
 		otherHold = otherHold || c.cmpWillResume || hasReports ||
 			(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
+		otherGenuine = otherHold
 	}
 	c.mu.Unlock()
 
@@ -661,6 +670,7 @@ func (c *conv) refreshHolding() bool {
 		childReal, childBroad := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID})
 		unionActive = unionActive || childReal
 		otherHold = otherHold || childBroad
+		otherGenuine = otherGenuine || childReal
 	}
 	// A child can enqueue mail and wake this loop while we scan. Check the
 	// signal last, outside both locks. Only a successful empty peek proves
@@ -673,9 +683,11 @@ func (c *conv) refreshHolding() bool {
 				otherHold = err != nil || len(senders) > 0
 			}
 		}
+		otherGenuine = otherGenuine || otherHold
 	}
 
 	holding := shellHold || otherHold
+	genuineHold := shellGenuine || otherGenuine
 	shellOnly := shellHold && !otherHold
 
 	c.mu.Lock()
@@ -685,6 +697,9 @@ func (c *conv) refreshHolding() bool {
 	if c.rec.Lead || c.closed || c.turn {
 		holding, shellOnly = false, false
 	}
+	// Publish the genuine mirror of the surviving cached flags: idle
+	// holding, or the pending bridge that hides it during a turn.
+	c.holdingGenuine = genuineHold && (holding || pending)
 	changed := c.holding != holding || c.holdingShell != shellOnly
 	c.holding, c.holdingShell = holding, shellOnly
 	if changed {
@@ -708,7 +723,19 @@ func (c *conv) refreshHolding() bool {
 // includes promoted advisories and commands borrowing a task. A harness
 // turn alone can end silently. Only the owning loop reads compaction flags.
 func (c *conv) residentWorkLocked() bool {
-	if c.rec.TurnOpen || c.pendingDuringTurn || c.cmpWillResume || c.bgTasks > 0 || c.holding || c.spawnPending {
+	return c.residentWorkCachedLocked(c.pendingDuringTurn || c.holding)
+}
+
+// residentWorkCachedLocked is the one resident-work predicate, shared by
+// the broad and real parent scans; cached selects which holding cache it
+// trusts. Broad passes the raw holding/pending flags (the historical
+// predicate, sentinel and grace included); real passes holdingGenuine
+// gated on a surviving holding/pending flag, so sentinel-only or
+// grace-only cached holding never opens an ancestor segment while an
+// actual source published by refreshHolding does. Caller holds c.mu and
+// must not read loop-owned fields itself.
+func (c *conv) residentWorkCachedLocked(cached bool) bool {
+	if c.rec.TurnOpen || cached || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending {
 		return true
 	}
 	if c.wakeRefused {
@@ -720,40 +747,28 @@ func (c *conv) residentWorkLocked() bool {
 		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
 }
 
-// genuineResidentWorkLocked is residentWorkLocked re-derived from current
-// sources for an ancestor's union segment. The cached holding/pending
-// flags are excluded: they may reflect only the pre-bind exec sentinel (or
-// a bg grace timer), including stale state after BindExecJobs but before
-// this child's next refresh. A stored open segment counts, so a real wait
-// survives reload/holder replay before in-memory sources are restored.
-func (c *conv) genuineResidentWorkLocked() bool {
-	if c.rec.TurnOpen || c.rec.ActivityStartedAt != 0 || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending ||
-		len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing {
-		return true
-	}
-	if c.wakeRefused {
-		return false
-	}
-	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
-	return c.heldExec > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load() ||
-		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
-}
-
 // activeForParent never waits for the child's loop. A watch signal can
 // precede its next refresh, or already have been taken from mailC. Only
 // peek while the mailbox still owns the delivery.
 func (c *conv) activeForParent(ref ParentRef) bool {
-	_, broad := c.activeForParentBoth(ref)
+	_, broad := c.activeForParentBoth(ref, false)
 	return broad
 }
 
-// activeForParentBoth reports one child's activity in a single scan:
-// broad is the historical predicate (resident work or any ownsLiveExec,
-// including the pre-bind sentinel) for holding and the router board;
-// real additionally requires genuineResidentWorkLocked, a genuinely
-// observed exec job, or a proven/unproven mail signal. Sentinel-derived
-// or grace-only cached holding counts for broad only, never real.
-func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
+// activeForParentBoth reports one child's activity in a single scan,
+// preserving real and broad independently: broad is exactly the
+// historical predicate (residentWorkLocked or any ownsLiveExec,
+// including the pre-bind sentinel, or a mail signal) for holding and
+// the router board, so a stored segment alone never makes a child
+// broad-active. Real is the same shared predicate trusting only
+// holdingGenuine, plus a genuinely observed exec job or a
+// proven/unproven mail signal; sentinel-derived or grace-only cached
+// holding counts for broad only. segmentReal, set only by a scanning
+// parent that still awaits inventory/replay, additionally lets the
+// child's stored open segment count for real while its in-memory
+// sources may not be restored yet. The mail peek runs as before, and
+// only a scan with both results already true skips it.
+func (c *conv) activeForParentBoth(ref ParentRef, segmentReal bool) (real, broad bool) {
 	var peeked uint64
 	var empty bool
 	for {
@@ -762,26 +777,27 @@ func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 			c.mu.Unlock()
 			return false, false
 		}
-		if c.genuineResidentWorkLocked() {
-			c.mu.Unlock()
-			return true, true
-		}
 		broad = c.residentWorkLocked() || c.ownsLiveExec()
+		real = c.residentWorkCachedLocked(c.holdingGenuine && (c.holding || c.pendingDuringTurn)) ||
+			(segmentReal && c.rec.ActivityStartedAt != 0)
 		if c.realOwnedExec() {
+			real = true
+		}
+		if real && broad {
 			c.mu.Unlock()
 			return true, true
 		}
 		signal := c.mailSignal.Load()
 		if c.wakeRefused || signal == c.mailChecked {
 			c.mu.Unlock()
-			return false, broad
+			return real, broad
 		}
 		// Drain may itself have emptied the mailbox. Otherwise the peek
 		// proves only the generation captured before it began was stale.
 		if !c.mailDraining && empty && peeked == signal {
 			c.mailChecked = signal
 			c.mu.Unlock()
-			return false, broad
+			return real, broad
 		}
 		peeker, ok := c.r.opts.Mail.(MailPeeker)
 		if c.mailDraining || !ok || peeked != 0 {
@@ -834,16 +850,25 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 
 // childActivity scans resident children once for both consumers: real
 // (sentinel-free) activity for the union segment and broad activity for
-// holding. A real child implies broad, so the scan stops there.
+// holding. Real and broad accumulate independently (a segment-only real
+// child does not imply broad, and a sentinel-only broad child does not
+// imply real), so the scan stops only once both are already true. A
+// stored child segment counts for real only while this parent still
+// awaits inventory/replay.
 func (c *conv) childActivity(ref ParentRef) (real, broad bool) {
+	c.mu.Lock()
+	holderID, replaying := c.rec.HolderID, c.replaying
+	c.mu.Unlock()
+	segmentReal := !c.activityInventoryKnown(holderID, replaying)
 	for _, k := range c.residentKids(ref) {
-		kidReal, kidBroad := k.activeForParentBoth(ref)
+		kidReal, kidBroad := k.activeForParentBoth(ref, segmentReal)
+		real = real || kidReal
 		broad = broad || kidBroad
-		if kidReal {
+		if real && broad {
 			return true, true
 		}
 	}
-	return false, broad
+	return real, broad
 }
 
 // commitTurn records res as the conversation's live settled turn for Wait and

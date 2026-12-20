@@ -852,6 +852,16 @@ type conv struct {
 	// steerAnswers how many it answered.
 	holding      bool
 	holdingShell bool // protected by mu, refreshed by the loop
+	// holdingGenuine mirrors holding/pendingDuringTurn under mu, set only
+	// by refreshHolding on the loop: true when that cached holding came
+	// from an actual source (a real child/exec/bg wait, steers, cutover,
+	// reports, mail) rather than only the pre-bind exec sentinel or the
+	// bg grace timer. Parent scans read it under mu instead of the
+	// loop-owned sources refreshHolding sampled, and gate it on
+	// holding||pendingDuringTurn so a clear elsewhere cannot leave it
+	// live; beginTurn's pending bridge therefore keeps the genuineness
+	// of the holding it bridges.
+	holdingGenuine bool
 	// The loop publishes pending work hidden by a running internal turn and
 	// bridges a harness start until TurnOpen is published. Under mu.
 	pendingDuringTurn bool
