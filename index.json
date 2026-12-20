@@ -481,7 +481,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T11:07:08Z"
+        "touched_at": "2026-12-20T11:07:41Z",
+        "impl": {
+          "branch": "impl/develop/scam-watch-both"
+        }
       }
     }
   }
