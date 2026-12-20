@@ -119,9 +119,11 @@ async function checkUsageBridge() {
     { total: 0.00001126, totalFromProvider: true }, undefined,
   ]);
 
-  // Credential-at-consumption identity: stamp only the stored OpenRouter key
-  // actually consumed by the request, never OAuth/env or caller overrides, and
-  // keep repeated event stamps stable after rotation.
+  // Credential-at-consumption identity: stamp only the OpenRouter credential
+  // actually consumed by the request — a stored literal key or the already-
+  // resolved OAuth access token (source "OAuth", auth.apiKey) — never
+  // env-only credentials or caller overrides, and keep repeated event
+  // stamps stable after rotation. Offline fakes only; no live calls.
   const digest = key => createHash("sha256").update(key.trim()).digest("hex");
   let authState = { source: "stored credential", key: "  stored-key-fixture  " };
   const runtime = {
@@ -148,6 +150,21 @@ async function checkUsageBridge() {
     },
   };
   installOpenRouterIdentity(runtime, identitySession);
+  // Split-turn compaction whose two requests consume different tokens
+  // (OAuth first, stored second): the combined usage must stay unattributed.
+  const mixedSession = {
+    async _runDefaultCompaction() {
+      authState = { source: "OAuth", key: "mixed-first-fixture" };
+      const first = await runtime.streamSimple(identityModel, {}, {}).result();
+      authState = { source: "stored credential", key: "mixed-second-fixture" };
+      const second = await runtime.streamSimple(identityModel, {}, {}).result();
+      return { summary: "mixed", usage: {
+        input: first.usage.input + second.usage.input, output: first.usage.output + second.usage.output,
+        cacheRead: 0, cacheWrite: 0, totalTokens: first.usage.totalTokens + second.usage.totalTokens,
+      } };
+    },
+  };
+  installOpenRouterIdentity(runtime, mixedSession);
   const stampedIdentity = async (options = {}) => {
     const message = await runtime.streamSimple(identityModel, {}, options).result();
     return stampUsageEvent({ type: "message_end", message });
@@ -164,9 +181,34 @@ async function checkUsageBridge() {
   const rotatedEvent = await stampedIdentity();
   assert.equal(rotatedEvent.wsOpenRouterFingerprint, digest(authState.key));
   assert.notEqual(rotatedEvent.wsUsageID, storedEvent.wsUsageID);
+  // OAuth: the pinned SDK resolves a stored OAuth credential to
+  // { source: "OAuth", auth: { apiKey: <access token> } } before getAuth
+  // returns (its own refresh path runs first). Capture that resolved
+  // apiKey's fingerprint only — no auth.json reread, no refresh here.
+  authState = { source: "OAuth", key: "  oauth-token-fixture  " };
+  const oauthEvent = await stampedIdentity();
+  assert.equal(oauthEvent.wsOpenRouterFingerprint, digest(authState.key));
+  assert.deepEqual(Object.keys(oauthEvent).sort(), ["message", "type", "wsObservedAt", "wsOpenRouterFingerprint", "wsUsageID"]);
+  assert.ok(!JSON.stringify(oauthEvent).includes(authState.key.trim()));
+  assert.ok(!JSON.stringify(oauthEvent).includes(authState.key));
+  assert.ok(!("wsOpenRouterFingerprint" in oauthEvent.message));
+  // Rotation + delayed emission: re-stamping the consumed OAuth message
+  // after rotation keeps its original stamp; later requests use the new token.
+  authState = { source: "OAuth", key: "oauth-rotated-fixture" };
+  const delayedOAuth = stampUsageEvent({ type: "message_end", message: oauthEvent.message });
+  assert.equal(delayedOAuth.wsUsageID, oauthEvent.wsUsageID);
+  assert.equal(delayedOAuth.wsOpenRouterFingerprint, oauthEvent.wsOpenRouterFingerprint);
+  const rotatedOAuthEvent = await stampedIdentity();
+  assert.equal(rotatedOAuthEvent.wsOpenRouterFingerprint, digest(authState.key));
+  assert.notEqual(rotatedOAuthEvent.wsUsageID, oauthEvent.wsUsageID);
+  assert.ok(!JSON.stringify(rotatedOAuthEvent).includes(authState.key));
+  // A blank resolved OAuth token is never attributed.
+  authState = { source: "OAuth", key: "   " };
+  assert.ok(!("wsOpenRouterFingerprint" in await stampedIdentity()));
+  // Env-only sources stay excluded for both credential shapes.
   for (const excluded of [
-    { source: "OAuth", key: "oauth-token-fixture" },
     { source: "OPENROUTER_API_KEY", key: "env-key-fixture" },
+    { source: "environment", key: "env-key-fixture-2" },
   ]) {
     authState = excluded;
     const event = await stampedIdentity();
@@ -175,14 +217,40 @@ async function checkUsageBridge() {
   }
   authState = { source: "stored credential", key: "stored-key-fixture" };
   assert.ok(!("wsOpenRouterFingerprint" in await stampedIdentity({ apiKey: "caller-supplied" })));
+  authState = { source: "OAuth", key: "oauth-token-fixture" };
+  assert.ok(!("wsOpenRouterFingerprint" in await stampedIdentity({ apiKey: "caller-supplied" })));
   const otherModel = { provider: "openai", id: "fixture/other" };
-  const otherMessage = await runtime.streamSimple(otherModel, {}, {}).result();
-  assert.ok(!("wsOpenRouterFingerprint" in stampUsageEvent({ type: "message_end", message: otherMessage })));
+  for (const nonOpenRouter of [
+    { source: "stored credential", key: "stored-key-fixture" },
+    { source: "OAuth", key: "oauth-token-fixture" },
+  ]) {
+    authState = nonOpenRouter;
+    const otherMessage = await runtime.streamSimple(otherModel, {}, {}).result();
+    const otherEvent = stampUsageEvent({ type: "message_end", message: otherMessage });
+    assert.ok(!("wsOpenRouterFingerprint" in otherEvent));
+    assert.ok(!JSON.stringify(otherEvent).includes(nonOpenRouter.key));
+  }
+  authState = { source: "stored credential", key: "stored-key-fixture" };
   const combinedResult = await identitySession._runDefaultCompaction();
   assert.equal(stampUsageEvent({ type: "compaction_end", result: combinedResult }).wsOpenRouterFingerprint, digest(authState.key));
+  // OAuth compaction consuming one token for both requests attributes like
+  // the stored shape, and a delayed compaction stamp survives rotation.
   authState = { source: "OAuth", key: "oauth-compaction" };
-  const excludedResult = await identitySession._runDefaultCompaction();
-  assert.ok(!("wsOpenRouterFingerprint" in stampUsageEvent({ type: "compaction_end", result: excludedResult })));
+  const oauthCompactionResult = await identitySession._runDefaultCompaction();
+  const oauthCompactionEvent = stampUsageEvent({ type: "compaction_end", result: oauthCompactionResult });
+  assert.equal(oauthCompactionEvent.wsOpenRouterFingerprint, digest(authState.key));
+  assert.ok(!JSON.stringify(oauthCompactionEvent).includes("oauth-compaction"));
+  authState = { source: "OAuth", key: "oauth-compaction-rotated" };
+  const delayedCompaction = stampUsageEvent({ type: "compaction_end", result: oauthCompactionResult });
+  assert.equal(delayedCompaction.wsUsageID, oauthCompactionEvent.wsUsageID);
+  assert.equal(delayedCompaction.wsOpenRouterFingerprint, oauthCompactionEvent.wsOpenRouterFingerprint);
+  // Mixed-token split compaction (OAuth token, then a different stored key)
+  // stays unattributed and leaks neither token.
+  const mixedResult = await mixedSession._runDefaultCompaction();
+  const mixedEvent = stampUsageEvent({ type: "compaction_end", result: mixedResult });
+  assert.ok(!("wsOpenRouterFingerprint" in mixedEvent));
+  assert.ok(!JSON.stringify(mixedEvent).includes("mixed-first-fixture"));
+  assert.ok(!JSON.stringify(mixedEvent).includes("mixed-second-fixture"));
   console.log("PASS bridge usage stamps, WeakMap identity and provisional provider-cost projection");
 }
 await checkUsageBridge();

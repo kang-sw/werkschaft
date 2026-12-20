@@ -28,6 +28,8 @@ type openRouterUsageView struct {
 	Balance           *float64            `json:"balance,omitempty"`
 	Limit             *float64            `json:"limit,omitempty"`
 	LimitRemaining    *float64            `json:"limitRemaining,omitempty"`
+	LimitReset        string              `json:"limitReset,omitempty"`
+	ResetsAt          string              `json:"resetsAt,omitempty"`
 	Usage             *float64            `json:"usage,omitempty"`
 	UsageDaily        *float64            `json:"usageDaily,omitempty"`
 	UsageWeekly       *float64            `json:"usageWeekly,omitempty"`
@@ -268,6 +270,8 @@ func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked s
 		if k := s.openRouterSnap.Key; k != nil {
 			view.Limit = k.Limit
 			view.LimitRemaining = k.LimitRemaining
+			view.LimitReset = k.LimitReset
+			view.ResetsAt = k.ResetsAt
 			view.Usage = k.Usage
 			view.UsageDaily = k.UsageDaily
 			view.UsageWeekly = k.UsageWeekly

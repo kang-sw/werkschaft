@@ -70,6 +70,33 @@
       if (entry.pending) return t("pending");
       return entry.openrouter?.creditsRestricted ? t("werkCreditsRestricted") : t("unavailable");
     }
+    function openRouterResetCadence(value) {
+      if (typeof value !== "string") return "";
+      var trimmed = value.trim();
+      if (!trimmed) return "";
+      var known = trimmed.toLowerCase();
+      var key = known === "daily" ? "js.usage.werk_reset_daily" :
+        known === "weekly" ? "js.usage.werk_reset_weekly" :
+          known === "monthly" ? "js.usage.werk_reset_monthly" : "";
+      if (!key) return trimmed;
+      var label = typeof window.wsT === "function" ? window.wsT(key) : "";
+      return label || trimmed;
+    }
+    function openRouterResetTimestamp(value) {
+      if (typeof value !== "string") return "";
+      var trimmed = value.trim();
+      if (!trimmed) return "";
+      var date = new Date(trimmed);
+      if (!Number.isFinite(date.getTime())) return "";
+      try { return date.toLocaleString(locale()); } catch (_) { return date.toLocaleString(); }
+    }
+    function openRouterResetText(or) {
+      if (!or) return "";
+      var parts = [], cadence = openRouterResetCadence(or.limitReset), resetAt = openRouterResetTimestamp(or.resetsAt);
+      if (cadence) parts.push(cadence);
+      if (resetAt) parts.push(t("tmResetsAt", resetAt));
+      return parts.join(" \u00b7 ");
+    }
     function showPiSlots(slots) {
       return slots.length > 1 || (slots.length === 1 && (accountData?.pi_runtime?.installed || orByPi.has(slots[0].id)));
     }
@@ -1016,6 +1043,7 @@
       card.oai = sc.oai;
       var key = JSON.stringify([sc.orEntry?.status, sc.hasOpenRouter, !!sc.orEntry, sc.keyRejected,
         sc.keyPending, sc.creditsRestricted, sc.balance, sc.totalCredits, sc.limitRemaining, sc.total.known,
+        sc.orEntry?.openrouter?.limitReset, sc.orEntry?.openrouter?.resetsAt,
         !!sc.total.unpriced, sc.weeklyCost, sc.totalTopup7d, sc.oai && sc.oai.paused, sc.oai && sc.oai.tokens]);
       if (key === card.topKey) return;
       card.topKey = key;
@@ -1057,6 +1085,8 @@
         if (sc.hasLiveBalance && sc.runway !== null) kpi.appendChild(el("span", "up-w-rw" + (sc.tone !== "ok" ? " " + sc.tone : ""), t("werkRunway", werkUsd(sc.avgDaily), werkRunwayText(sc))));
         kpi.appendChild(el("span", "up-rsp"));
         if (sc.orEntry && !sc.keyRejected && !sc.keyPending && (sc.limitRemaining !== null || !sc.orEntry.status)) kpi.appendChild(el("span", "up-pill sm", sc.limitRemaining === null ? t("werkNoLimit") : t("werkLimitRem", werkUsd(sc.limitRemaining))));
+        var resetText = sc.orEntry && !sc.keyRejected && !sc.keyPending ? openRouterResetText(sc.orEntry.openrouter) : "";
+        if (resetText) kpi.appendChild(el("span", "up-pill sm up-w-reset", resetText));
       } else if (sc.oai) {
         var woB = el("span", "up-w-hb", "WO"); woB.setAttribute("data-k", "wo"); kpi.appendChild(woB);
         kpi.appendChild(el("span", "up-w-oai-hd", t("werkOpenai")));

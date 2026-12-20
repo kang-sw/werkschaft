@@ -10,6 +10,7 @@ related:
   261216-feat-pirpc-openrouter-actual-cost-ledger: related - established Pi-RPC provider_actual cost ledger in harness_cost_events
 sage-review-design-reviewed: 49e51269feab32e8
 sage-review-completeness-reviewed: 49e51269feab32e8
+completed: 2026-12-20
 ---
 
 # Enable OpenRouter Balance/Limit Probing, Key-Fingerprint Attribution, and Reset Metadata for Pi OAuth Slots
@@ -136,3 +137,20 @@ Implement (6223)–(6225) across credential, SDK, dashboard and tests; the requi
    - Add/update frontend unit tests covering (6223) casing, direct/nested/partial/conflicting reset metadata, absent/null/invalid timestamps, unknown cadence, localized timestamp rendering and OAuth slot verification/recheck, including expired and restricted states. Follow the existing frontend build/verify, asset-sync, frontend-contract and all-locale parity gates in the declared manuals.
    - Carry forward (5458)=a UI reuse from 261217; no separate approved mockup exists. Capture Usage and Pi Accounts OAuth valid/expired/rejected/restricted states and compare side by side with the existing `usage-werk.js` OpenRouter key-limit readout and `dashboard-settings-account-pirpc.js` badge/recheck layout; record capture paths and comparison in Result. Link any subsequently approved visual reference by tracked path and compare against it.
    - Run targeted Go/Node checks and heavy `-race` package runs (`./internal/wscred/...`, `./internal/wsdashboard/...`, `./internal/wsagent/...`) separately via `ws/exec.locked`.
+
+### Result (0b912c5619) - 2026-12-20
+
+Pi OAuth OpenRouter credentials now support viewer-driven balance, key limits, reset metadata and guarded recheck. The probe reads Pi credentials without writing or refreshing them. It checks expiry separately from identity, rechecks eligibility after in-flight work and isolates slots sharing a fingerprint. The discovery worker checks for external replacements on the next viewer read after one minute. It preserves the ten-minute network debounce and avoids network activity on idle invalidation.
+
+The pinned SDK captures the resolved OAuth access fingerprint at consumption (`scripts/pi-sdk-poc/model-metadata.mjs:72`). The existing Go validator accepts that identity for delayed messages and compactions. Localized reset metadata updates and removals repaint the Usage card. Pi Accounts reuses its verification states and controls.
+
+**T0 compatibility.** Under `agents-plugin-tool/internal/`, the optional fields in `wscred/openrouter_usage.go:42-43`, `wscred/pi_providers.go:22-23` and `wsdashboard/plan_usage_openrouter.go:31-32` preserve the existing casing. The base reader at `d32bfd6875:agents-plugin-tool/internal/wsdashboard/assets/usage-werk.js:1045-1059` reads only known metrics. `wsmeta/harness_cost_write.go:276` and `wsmeta/openrouter_usage.go:49,57` retain the encoded-kind mapping and joins. The old-client decode and SQLite reopen tests verified that persisted identities survive and a fresh probe recovers reset metadata. Pi auth bytes remained unchanged.
+
+**Verification**
+
+- SDK rebuild and parity, offline verification under Node 25.9 and Electron 45.3.2, and the Go SDK/bundle checks passed. The decompressed hash matches the manifest. Tests used synthetic credentials and local fixtures only.
+- Focused Go, wait and OS guards, 46 UI tests, frontend build and verify (7,148 passed, six unrelated optional skips), generated package parity, frontend contracts and all 11 locales passed. Final checks emitted zero warnings except the expected agent compaction diagnostics below.
+- Separate race runs covered wscred, wsagent and wsdashboard. After a Git process startup timeout, the 39 wsagent batches covered all 3,503 tests with seven opt-in/helper skips and 33 expected compaction warning messages. A mailbox wait timeout passed alone and in its repeated 91-test batch. After repairing the shared Settings label check, the final dashboard batches covered all 3,900 default tests (3,892 passed and eight skipped). After the test-only repair, both affected tests and the isolated idle-invalidation case passed five times under the race detector. The static guards passed again.
+- The shard runner additionally enabled heavy and browser tags. Its extra lane failed on absent Playwright configuration and two migration fixtures outside the change. The unchanged `dashboard-stream.js:1365` reads a flag missing from `frontend-rail-row-signals.test.js:52-69`. Its second request at lines 1522–1547 exceeds the stub in `stream_page_browser_test.go:164-170`. With isolated Chromium configured, Usage passed and Accounts passed on repeat after a response disposal during harness teardown.
+- Compared `/private/tmp/pi-oauth-usage.wKwq8t/comparison.png` (Pi OAuth, right) vs the existing API-key readout and controls at `d32bfd6875` (left, original capture `/private/tmp/pi-oauth-usage.wKwq8t/before.png`). The valid, expired, rejected and restricted states match the existing layout. `/private/tmp/pi-oauth-usage.wKwq8t/long.png` confirmed the repaired long cadence wraps without clipping. No live daemon, live-source or provider call was needed.
+- Full independent review of `d32bfd6875..379d2b81ff` covered correctness, fit, tests and performance. Round 2 confirmed the epoch-aware discovery barrier in `379d2b81ff..0b912c5619` closes the idle-invalidation test gap. All four read-only reviewers recorded clean receipts for `d32bfd6875..0b912c5619` with no escalation. The two independently loaded UI scripts retain local reset formatters with locale parity tests, a minor maintenance tradeoff.

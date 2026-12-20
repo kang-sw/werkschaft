@@ -8,16 +8,19 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // PiOpenRouterSummary is the non-secret OpenRouter verification and balance
-// summary for one Pi slot's API-key credential. It is rendered from daemon
+// summary for one Pi slot's credential. It is rendered from daemon
 // memory only and never carries key material.
 type PiOpenRouterSummary struct {
 	Verification      string   `json:"verification"`
 	CheckedAt         int64    `json:"checked_at,omitempty"`
 	Balance           *float64 `json:"balance,omitempty"`
 	LimitRemaining    *float64 `json:"limit_remaining,omitempty"`
+	LimitReset        string   `json:"limit_reset,omitempty"`
+	ResetsAt          string   `json:"resets_at,omitempty"`
 	CreditsRestricted bool     `json:"credits_restricted,omitempty"`
 }
 
@@ -27,16 +30,31 @@ type PiSlotProvider struct {
 	Type string `json:"type"`
 	// Name is the catalog display name, filled by the dashboard (never read from auth.json).
 	Name string `json:"name,omitempty"`
-	// OpenRouter is the additive API-key verification/balance summary filled by
-	// the dashboard from memory. OAuth credentials never set it.
+	// OpenRouter is the additive verification/balance summary filled by
+	// the dashboard from memory.
 	OpenRouter *PiOpenRouterSummary `json:"openrouter,omitempty"`
 }
 
-// PiSlotSnapshot is the non-secret provider list plus the openrouter api-key
-// fingerprint of one Pi slot's auth.json. The fingerprint stays server-side.
+// PiSlotSnapshot is the non-secret provider list plus the OpenRouter
+// identity and expiry of one Pi slot's auth.json. The fingerprint stays server-side.
 type PiSlotSnapshot struct {
-	Providers   []PiSlotProvider
-	Fingerprint string
+	Providers        []PiSlotProvider
+	Fingerprint      string
+	OpenRouterExpiry PiOpenRouterExpiry `json:"-"`
+}
+
+// PiOpenRouterExpiry keeps the credential's probe window separate from its
+// fingerprint. The zero value permits probing a key with no recorded expiry.
+type PiOpenRouterExpiry struct {
+	millis  int64
+	present bool
+	invalid bool
+}
+
+// Allows reports whether a literal credential may be probed at now. Callers
+// must also require a nonempty fingerprint, even when expiry is absent.
+func (e PiOpenRouterExpiry) Allows(now time.Time) bool {
+	return !e.invalid && (!e.present || e.millis > now.UnixMilli())
 }
 
 // piStoredCredentialType decodes only the "type" discriminator of an auth.json
@@ -59,8 +77,11 @@ func ReadPiSlotProviders(dir string) ([]PiSlotProvider, error) {
 }
 
 // ReadPiSlotSnapshot reads the provider summary and the literal OpenRouter
-// api-key fingerprint from <dir>/auth.json. Missing files yield an empty
-// snapshot; errors remain sanitized.
+// credential fingerprint and expiry from <dir>/auth.json. The fingerprint
+// covers both api_key values and OAuth access tokens and is preserved even
+// when the OAuth expiry is elapsed or malformed; OpenRouterExpiry reports
+// probe eligibility separately. Missing files yield an empty snapshot;
+// errors remain sanitized.
 func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	if strings.TrimSpace(dir) == "" {
 		return PiSlotSnapshot{}, nil
@@ -96,13 +117,15 @@ func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	}
 	sort.Slice(providers, func(i, j int) bool { return providers[i].ID < providers[j].ID })
 	// Provider listing preserves the pre-existing contract for every stored
-	// credential type; an unreadable or non-literal OpenRouter key simply
-	// yields an empty fingerprint instead of hiding unrelated providers. Parse
-	// the literal OpenRouter entry from the already-decoded document so one
-	// snapshot never pairs two auth.json revisions.
+	// credential type; an unreadable or non-literal OpenRouter credential
+	// simply yields an empty fingerprint instead of hiding unrelated
+	// providers. Parse the literal OpenRouter entry from the already-decoded
+	// document so one snapshot never pairs two auth.json revisions.
 	fingerprint := ""
-	if key, err := piOpenRouterLiteralKeyFromDoc(doc); err == nil {
-		fingerprint = OpenRouterFingerprint(key)
+	var expiry PiOpenRouterExpiry
+	if cred, err := piOpenRouterCredentialFromDoc(doc); err == nil {
+		fingerprint = OpenRouterFingerprint(cred.literal)
+		expiry = cred.expiry
 	}
-	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint}, nil
+	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint, OpenRouterExpiry: expiry}, nil
 }
