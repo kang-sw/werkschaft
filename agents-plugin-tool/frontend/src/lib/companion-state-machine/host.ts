@@ -44,18 +44,6 @@
 
 import { buildContext, sanitizeEvent } from "./dto.ts";
 import { validateIntent } from "./intent.ts";
-// Validation surface for the dashboard memory mirror/bootstrap wiring.
-export {
-  MEMORY_DEPTH_MAX, MEMORY_EXPIRES_AT_HEADER, MEMORY_INVALID_WARNING, MEMORY_MAX_BYTES,
-  MEMORY_SAVED_AT_HEADER, MEMORY_SCHEMA, MEMORY_TTL_DEFAULT_MS, MEMORY_TTL_MAX_MS,
-  formatMemoryEpochHeader, isMemorySnapshot, isMemoryWrite, isValidMemoryEpochMs, isValidMemoryTtlMs,
-  memoryJsonByteLength, parseMemoryEpochHeader, stampMemoryWrite, validateMemoryBootstrapSnapshot,
-  validateMemorySnapshot, validateMemoryTimestampPair, validateMemoryValue, validateMemoryWrite,
-} from "./memory.ts";
-export type {
-  MemoryBootstrapValidation, MemorySnapshotValidation, MemoryTimestampPairValidation,
-  MemoryValueValidation, MemoryWriteValidation,
-} from "./memory.ts";
 import { createUpdateController } from "./update-host.ts";
 import type { SandboxUpdateStep } from "./update-host.ts";
 export type { SandboxUpdateStep } from "./update-host.ts";

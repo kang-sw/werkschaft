@@ -17,11 +17,9 @@
 
 import type { MemoryCommit, MemorySnapshot, MemoryWrite } from "./types.ts";
 
-export const MEMORY_SCHEMA = 1;
-/** Maximum UTF-8 JSON byte length of either memory envelope. */
-export const MEMORY_MAX_BYTES = 1024;
-/** Maximum container nesting depth of `value` (its root object is depth 1). */
-export const MEMORY_DEPTH_MAX = 4;
+const MEMORY_SCHEMA = 1;
+const MEMORY_MAX_BYTES = 1024;
+const MEMORY_DEPTH_MAX = 4;
 /** Default write lifetime when `ttlMs` is omitted (30 minutes). */
 export const MEMORY_TTL_DEFAULT_MS = 1800000;
 /** Maximum accepted `ttlMs` when provided. */
@@ -31,10 +29,11 @@ export const MEMORY_INVALID_WARNING = "companion state machine memory write drop
 export const MEMORY_SAVED_AT_HEADER = "X-Companion-Memory-Saved-At-Ms";
 export const MEMORY_EXPIRES_AT_HEADER = "X-Companion-Memory-Expires-At-Ms";
 
+const textEncoder = new TextEncoder();
+
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const INVALID = Symbol("invalid-memory-value");
 
-export type MemoryValueValidation = { ok: true; value: Record<string, unknown> } | { ok: false };
 export type MemoryWriteValidation = { ok: true; value: MemoryWrite } | { ok: false };
 export type MemorySnapshotValidation = { ok: true; value: MemorySnapshot } | { ok: false };
 export type MemoryTimestampPairValidation =
@@ -151,37 +150,19 @@ function sanitizeMemoryValue(value: unknown): Record<string, unknown> | null {
   return cloned as Record<string, unknown>;
 }
 
-/** UTF-8 byte length of a string, counted per code point (surrogates included). */
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i++;
-      } else bytes += 3;
-    } else bytes += 3;
-  }
-  return bytes;
-}
-
 /**
  * Exact UTF-8 length of the `JSON.stringify` form of a value (Infinity when
  * the value is not stringifiable). Callers pass already-validated, bounded
  * clones; this never stringifies an unvalidated pack payload.
  */
-export function memoryJsonByteLength(value: unknown): number {
+function memoryJsonByteLength(value: unknown): number {
   let json: string | undefined;
   try {
     json = JSON.stringify(value);
   } catch {
     return Number.POSITIVE_INFINITY;
   }
-  return json === undefined ? Number.POSITIVE_INFINITY : utf8ByteLength(json);
+  return json === undefined ? Number.POSITIVE_INFINITY : textEncoder.encode(json).length;
 }
 
 function withinByteBudget(value: unknown): boolean {
@@ -210,19 +191,8 @@ function envelopeEntries(
 }
 
 /** A provided `ttlMs` must be a finite number in `(0, 1800000]`; never clamped. */
-export function isValidMemoryTtlMs(value: unknown): value is number {
+function isValidMemoryTtlMs(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= MEMORY_TTL_MAX_MS;
-}
-
-/** Validates a memory `value`, returning a fresh plain clone when accepted. */
-export function validateMemoryValue(value: unknown): MemoryValueValidation {
-  try {
-    const cloned = sanitizeMemoryValue(value);
-    if (!cloned || !withinByteBudget(cloned)) return { ok: false };
-    return { ok: true, value: cloned };
-  } catch {
-    return { ok: false };
-  }
 }
 
 const WRITE_KEYS = new Set(["schema", "value", "ttlMs"]);
@@ -258,7 +228,7 @@ export function validateMemoryWrite(payload: unknown): MemoryWriteValidation {
 }
 
 /** Epoch milliseconds: a non-negative safe integer. */
-export function isValidMemoryEpochMs(value: unknown): value is number {
+function isValidMemoryEpochMs(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
@@ -283,27 +253,14 @@ export function validateMemorySnapshot(payload: unknown): MemorySnapshotValidati
   }
 }
 
-export function isMemoryWrite(value: unknown): value is MemoryWrite {
-  return validateMemoryWrite(value).ok;
-}
-
-export function isMemorySnapshot(value: unknown): value is MemorySnapshot {
-  return validateMemorySnapshot(value).ok;
-}
-
 /** Parses an epoch-millisecond header value; null unless a safe integer string/number. */
-export function parseMemoryEpochHeader(value: unknown): number | null {
+function parseMemoryEpochHeader(value: unknown): number | null {
   if (typeof value === "number") return isValidMemoryEpochMs(value) ? value : null;
   if (typeof value !== "string") return null;
   const text = value.trim();
   if (!/^(0|[1-9]\d*)$/.test(text)) return null;
   const parsed = Number(text);
   return isValidMemoryEpochMs(parsed) ? parsed : null;
-}
-
-/** Formats a safe-integer epoch millisecond value for a header; null when invalid. */
-export function formatMemoryEpochHeader(value: unknown): string | null {
-  return isValidMemoryEpochMs(value) ? String(value) : null;
 }
 
 /** `savedAtMs < expiresAtMs <= savedAtMs + MEMORY_TTL_MAX_MS`, both safe integers. */
@@ -355,10 +312,11 @@ function cloneValidatedValue(value: unknown): unknown {
 /**
  * Stamps a validated write once: `expiresAtMs = savedAtMs + (ttlMs ??
  * MEMORY_TTL_DEFAULT_MS)`, with no clamping or extension of a provided TTL.
- * Returns null when the write or stamp is invalid, when the resulting
- * deadline is not a safe-integer epoch millisecond value (a fractional TTL
- * cannot be stamped without rounding), or when the stamped snapshot exceeds
- * the byte budget even though the write envelope fit. The returned write and
+ * A positive fractional `ttlMs` stays exact in the in-page deadline; only
+ * the daemon transport floors it to a safe-integer header. Returns null
+ * when the write or stamp is invalid, when the deadline overflows the
+ * safe-integer epoch range, or when the stamped snapshot exceeds the byte
+ * budget even though the write envelope fit. The returned write and
  * snapshot hold independent clones of the value.
  */
 export function stampMemoryWrite(write: unknown, savedAtMs: unknown): MemoryCommit {
@@ -367,7 +325,8 @@ export function stampMemoryWrite(write: unknown, savedAtMs: unknown): MemoryComm
     if (!checked.ok || !isValidMemoryEpochMs(savedAtMs)) return null;
     const ttlMs = checked.value.ttlMs ?? MEMORY_TTL_DEFAULT_MS;
     const expiresAtMs = savedAtMs + ttlMs;
-    if (!validateMemoryTimestampPair(savedAtMs, expiresAtMs).ok) return null;
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs > Number.MAX_SAFE_INTEGER
+      || expiresAtMs <= savedAtMs || expiresAtMs - savedAtMs > MEMORY_TTL_MAX_MS) return null;
     const snapshot: MemorySnapshot = {
       schema: 1,
       value: cloneValidatedValue(checked.value.value) as Record<string, unknown>,

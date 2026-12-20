@@ -19,7 +19,7 @@ async function worker(exports: Record<string, unknown>) {
   const context = vm.createContext({
     __exports: exports, postMessage: (reply: Record<string, unknown>) => replies.push(structuredClone(reply)),
     addEventListener: (_type: string, fn: (event: unknown) => void) => { listener = fn; },
-    performance: { now: () => clock }, structuredClone, URL: { createObjectURL: () => "blob:test" }, Blob,
+    performance: { now: () => clock }, structuredClone, URL: { createObjectURL: () => "blob:test" }, Blob, TextEncoder,
     origin: "null",
   });
   vm.runInContext(bundled, context);
