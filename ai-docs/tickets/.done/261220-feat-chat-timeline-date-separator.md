@@ -3,6 +3,7 @@ title: "채팅 타임라인 날짜 구분선(date separator) 추가"
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 69ebb6c1229555b8
+completed: 2026-12-20
 ---
 
 # Add Quiet Horizontal Date Separators to the Chat Timeline
