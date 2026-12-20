@@ -241,19 +241,19 @@ type activityState struct {
 
 type agentState struct {
 	activityState
-	id, parentID, label, replyID, status string
-	kind, harness                        string
-	tierBundle                           string
-	tierBundleTier                       string
-	startedAt, endedAt, touched          int64
-	activeMs, turnStartedAt              int64
-	model, effort                        string
-	contextTokens                        int64
-	contextWindow                        int64
-	contextCompaction                    *UsageCompaction
-	outputTps                            float64
-	bgTasks                              int
-	holding, holdingShell, alive         bool
+	id, parentID, label, replyID, status       string
+	kind, harness                              string
+	tierBundle                                 string
+	tierBundleTier                             string
+	startedAt, endedAt, touched                int64
+	activityStartedAt, activeMs, turnStartedAt int64
+	model, effort                              string
+	contextTokens                              int64
+	contextWindow                              int64
+	contextCompaction                          *UsageCompaction
+	outputTps                                  float64
+	bgTasks                                    int
+	holding, holdingShell, alive               bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
 	compacting         bool

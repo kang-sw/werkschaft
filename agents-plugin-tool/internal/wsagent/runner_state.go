@@ -316,6 +316,15 @@ func (rec Record) bundleTier() string {
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
 	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	// A true-terminal record carries no open segment: its union settled
+	// (or was force-closed) at close, so a retained start must never tick
+	// from a closed presentation. Open records keep the start alongside
+	// ActiveMs; a resident conv re-derives it under its Parent/!closed
+	// guard in runner_conv_state.go, and TurnStartedAt stays unset here
+	// because a closed presentation has no real turn.
+	if rec.ClosedAt == "" {
+		st.ActivityStartedAt = rec.ActivityStartedAt
+	}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion

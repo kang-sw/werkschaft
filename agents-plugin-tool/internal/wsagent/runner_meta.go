@@ -312,7 +312,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		TierBundle:           rec.TierBundle,
 		TierBundleTier:       rec.bundleTier(),
 	}
-	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
+	snap.Cwd, snap.ActiveMs, snap.ActivityStartedAt = rec.Cwd, rec.ActiveMs, rec.ActivityStartedAt
 	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	snap.LastActiveAt, _ = time.Parse(time.RFC3339Nano, rec.LastActiveAt)
 	snap.UnreadMail = len(rec.Mail)
@@ -351,8 +351,10 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 	snap.Authority = r.projectedAuthority(rec, residentLevel)
 	if rec.ClosedAt != "" {
 		snap.Status, snap.Alive, snap.Holding = StatusClosed, false, false
+		snap.ActivityStartedAt = 0
 	} else if rec.handedOff() {
 		snap.Status, snap.Alive, snap.Holding = StatusHandedOff, false, false
+		snap.ActivityStartedAt = 0
 	}
 	if rec.ResolvedDefinition != nil {
 		if raw, err := json.Marshal(rec.ResolvedDefinition); err == nil {
