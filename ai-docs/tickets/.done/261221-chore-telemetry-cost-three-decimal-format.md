@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 611e073b0e73944e
 sage-review-completeness-reviewed: 611e073b0e73944e
+completed: 2026-12-21
 ---
 
 # Cap Telemetry Summary and Price Breakdown USD Display to 3 Decimal Places
@@ -87,3 +88,10 @@ Owner directive (2026-12-21 06:52 KST, screenshot capture on `.d-price-breakdown
 - Superseded display call sites: `agents-plugin-tool/internal/wsdashboard/assets/usage-token-view-d.js#L198-L205` passes summary through the exact flag; `#L223-L225` formats source USD exactly. These are the sites to replace for visible output; the exact formatter itself remains required by hover titles, View C, and Werk (`usage-token-view-c.js#L202`, `usage-werk.js#L856-L916`). No whole obsolete component was identified.
 - The Session Usage modal calls the shared `table.patchPrice(ui.price, view.totals, true)` (`agents-plugin-tool/frontend/src/lib/session-usage-modal.ts#L344`) and mounts its breakdown at `#L165`; no separate formatter is needed there.
 - Existing breakdown refresh has no amount hover title (`agents-plugin-tool/internal/wsdashboard/assets/usage-token-view-d.js#L214-L229`).
+
+### Result (ea33b7a) - 2026-12-21
+
+- Landed: 3-decimal USD display mode in `tmCostFormatter()` (`usage-token-matrix.js`, `currency(3, 2)`: min 2/max 3, `0<usd<0.001` → `<$0.001`, `0` → `$0.00`); `patchPrice` summary visible text and `.d-price-breakdown` USD `.d-price-amount` rows use it (`usage-token-view-d.js`), with exact max-12 hover `title`s preserved on summary/breakdown amounts and stale titles cleared when a source becomes unavailable. Compact cells, View C, Werk, and backend payloads unchanged. Tests/fixtures updated: `usage-token-matrix.test.js` (en/ko loop incl. tiny, partitions, cost-only zero/tiny/`$28.723` rounding, title refresh/clear), `session-usage-modal.test.ts` (same transitions incl. refresh clear), `testdata/usage-token-fixture.cjs` (shared browser visible-cost assertion + exact title), `testdata/usage-token-matrix.browser.cjs` (`$0.025011261234` → `$0.025`, Decision 6360).
+- Verification: `node --test internal/wsdashboard/usage-token-matrix.test.js frontend/src/lib/session-usage-modal.test.ts` → 24 pass; `npm run typecheck` (frontend) → exit 0; `node frontend/build.mjs` (95 bundles) + `go test -tags browser ./internal/wsdashboard -run '^(TestUsageTokenMatrixBrowser|TestSessionUsageModalBrowser)$'` with Playwright env → `ok 23.664s`.
+- Review: lead-approved `lite` scope over `0f9308b5bfaa874d79e345b6540b40f505d1235d..ea33b7ae1764edb53393f33f42585c3f479be8e2` — `code-review-lite:medium` and `code-review-performance:medium` both clean, no `escalation:` signal, clean review receipts recorded.
+- Decisions: reused existing `currency()` helper with `locale()` + `narrowSymbol` + `minimumFractionDigits: 2` for display3 instead of Decision 6345's literal `Intl.NumberFormat("en-US", ...)`; verified en/ko/en-US produce identical strings (`$0.00`, `$0.001`, `$0.525`, `$28.723`) so output matches the Decision while staying locale-consistent with compact/exact (rationale also in commit `## AI Context`). `tmCostFormatter` gains a third `threeDecimal` argument; existing `(usd, exact)` View C/Werk callers unchanged. A `TestElement.title` accessor in `frontend/src/ws-view/test-dom.ts` was tried and reverted (broke `overview-agents.test.ts` typecheck: subclass declares `title` as instance field); the session test uses a local typed `titleOf` cast instead, no test-dom change lands.
