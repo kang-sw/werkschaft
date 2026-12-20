@@ -476,19 +476,6 @@
           "branch": "impl/develop/probe-dill-print"
         }
       }
-    },
-    "261220-feat-ws-canary-direct-develop-publish": {
-      "registered_at": "2026-12-20T10:42:41Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-20T11:07:41Z",
-        "impl": {
-          "branch": "impl/develop/scam-watch-both"
-        }
-      }
     }
   }
 }
