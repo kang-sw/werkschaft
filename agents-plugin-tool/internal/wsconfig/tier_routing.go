@@ -500,7 +500,7 @@ func (g *TierGraph) validate() error {
 	}
 	for _, name := range names {
 		for _, size := range TierSizes {
-			if _, err := g.walk(name, size, "", "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walkMode(name, size, "", "", false, true, false); err != nil && !errors.Is(err, errTierTargetMissing) {
 				return err
 			}
 		}
@@ -849,11 +849,23 @@ func (r *TierResolution) addHop(from, to, via string) error {
 // walk follows pointers from node at size. useAliases applies exact legacy
 // aliases at each node (resolution); validation walks without them.
 func (g *TierGraph) walk(name, size, callerHarness, leadHarness string, useAliases bool) (TierResolution, error) {
+	return g.walkMode(name, size, callerHarness, leadHarness, useAliases, false, false)
+}
+
+// walkMode is walk with validation and decision-entry modes. Validation
+// keeps respecting every stored selector (old graph validation, for
+// rollback); runtime resolution ignores per-size selectors of packaged
+// single-slot roles, using only their "*" pointer while alias, bundle and
+// caller-fallthrough precedence are unchanged. decisionStarOnly (used only
+// by ResolveDecision) additionally enters the first node through its "*"
+// pointer alone, without that node's alias.
+func (g *TierGraph) walkMode(name, size, callerHarness, leadHarness string, useAliases, validation, decisionStarOnly bool) (TierResolution, error) {
 	res := TierResolution{Token: name + ":" + size}
 	hop := res.addHop
+	first := true
 	for {
 		here := name + ":" + size
-		if useAliases {
+		if useAliases && !(decisionStarOnly && first) {
 			if target, ok := g.aliases[here]; ok {
 				if err := RefuseDynamicTierToken(target); err != nil {
 					return res, err
@@ -867,10 +879,19 @@ func (g *TierGraph) walk(name, size, callerHarness, leadHarness string, useAlias
 			}
 		}
 		node := g.nodes[name]
-		pointer, via := node.pointers[size], "exact"
-		if pointer == "" {
-			pointer, via = node.pointers[tierSelectorAll], "default"
+		if node == nil {
+			return res, fmt.Errorf("%s: node %q: %w", ItemAgentTierRouting, name, g.missingTarget(tierTarget{kind: tierTargetNode, name: name}))
 		}
+		var pointer, via string
+		if (decisionStarOnly && first) || (!validation && node.packagedSingleSlot(name)) {
+			pointer, via = node.pointers[tierSelectorAll], "default"
+		} else {
+			pointer, via = node.pointers[size], "exact"
+			if pointer == "" {
+				pointer, via = node.pointers[tierSelectorAll], "default"
+			}
+		}
+		first = false
 		if pointer == "" {
 			if err := hop(here, size, "fallthrough"); err != nil {
 				return res, err
@@ -1082,9 +1103,21 @@ func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []Tie
 	prior, _ := ParseTierRouting(current.StructuredOverrides[ItemAgentTierRouting])
 	// Removing a stored target can strand an otherwise unchanged pointer.
 	// The effective graph includes inherited Global bundles.
-	if prior.ShadowsBundle(executorTierRole) && !graph.routing.ShadowsBundle(executorTierRole) &&
-		len(routing.BundleReferences(ScopeProject, executorTierRole)) != 0 {
-		return missingExecutorTargetError()
+	for _, role := range tierRolesAfterBundleMissingTargetGuard {
+		if prior.ShadowsBundle(role) && !graph.routing.ShadowsBundle(role) &&
+			len(routing.BundleReferences(ScopeProject, role)) != 0 {
+			return missingGuardedTargetError(role)
+		}
+	}
+	// Single-slot roles author only "*"; unchanged legacy per-size selectors
+	// survive. A first Project edit copies the inherited Global value, so
+	// its effective prior is Global when Project stores nothing yet.
+	effectivePrior := prior
+	if _, stored := current.StructuredOverrides[ItemAgentTierRouting]; !stored {
+		effectivePrior = global
+	}
+	if err := ValidateSingleSlotPointers(routing, effectivePrior); err != nil {
+		return err
 	}
 	for _, name := range sortedKeys(routing.Nodes) {
 		if err := graph.checkChangedPointers(routing.Nodes[name], prior.Nodes[name]); err != nil {

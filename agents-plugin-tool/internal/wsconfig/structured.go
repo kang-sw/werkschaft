@@ -172,8 +172,10 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			return nil
 		})
 	}
+	var globalPath string
 	if itemKey == ItemAgentTierRouting && scope == ScopeProject {
-		globalPath, err := GlobalPath(r.opts)
+		var err error
+		globalPath, err = GlobalPath(r.opts)
 		if err != nil {
 			return err
 		}
@@ -197,6 +199,20 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 				if old, ok := prior.Bundles[name]; !ok || !reflect.DeepEqual(old, tierRouting.Bundles[name]) {
 					return fmt.Errorf("%w: %s: bundle %q can only be added or changed in Global scope", ErrTierRoutingWrite, itemKey, name)
 				}
+			}
+		}
+		if itemKey == ItemAgentTierRouting && scope == ScopeProject {
+			// Under both locks: single-slot roles author only "*", retaining
+			// unchanged legacy selectors. A first Project edit copies the
+			// inherited Global value, so that is its effective prior.
+			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
+			if _, stored := cfg.StructuredOverrides[itemKey]; !stored {
+				if fresh, err := readConfigFresh(globalPath); err == nil {
+					prior, _ = ParseTierRouting(fresh.StructuredOverrides[itemKey])
+				}
+			}
+			if err := ValidateSingleSlotPointers(tierRouting, prior); err != nil {
+				return err
 			}
 		}
 		if cfg.StructuredOverrides == nil {

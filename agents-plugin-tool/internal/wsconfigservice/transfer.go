@@ -394,6 +394,22 @@ func checkTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw json.
 	if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
 		return ErrInvalid
 	}
+	// Single-slot roles author only "*" on transfer too, under the same
+	// changed-selector rule as the structured writers: unchanged legacy
+	// per-size selectors against the destination prior are retained. A
+	// Project destination storing nothing inherits Global, so Global is
+	// its effective prior (first-edit copying).
+	priorForPointers, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+	if scope == wsconfig.ScopeProject {
+		if _, stored := current.StructuredOverrides[wsconfig.ItemAgentTierRouting]; !stored {
+			if global, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal); err == nil {
+				priorForPointers, _ = wsconfig.ParseTierRouting(global.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+			}
+		}
+	}
+	if err := wsconfig.ValidateSingleSlotPointers(routing, priorForPointers); err != nil {
+		return err
+	}
 	if scope == wsconfig.ScopeProject {
 		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
 		for name, bundle := range routing.Bundles {
@@ -501,7 +517,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 				if r.Key == wsconfig.ItemAgentTierRouting {
 					err = checkTransferRouting(opts, scope, r.Value, cfg)
 					if err == nil && m.checkObject != nil {
-						err = m.checkObject(opts, scope, r.Value, wsconfig.Config{})
+						err = m.checkObject(opts, scope, r.Value, cfg)
 					}
 				}
 				if err != nil {
@@ -653,7 +669,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 					return err
 				}
 				if m.checkObject != nil {
-					if err := m.checkObject(opts, scope, r.Value, wsconfig.Config{}); err != nil {
+					if err := m.checkObject(opts, scope, r.Value, *current); err != nil {
 						return err
 					}
 				}

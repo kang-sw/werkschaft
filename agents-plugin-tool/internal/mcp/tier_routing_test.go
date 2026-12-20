@@ -294,7 +294,7 @@ func TestPackagedTierRolesFromAResourceTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(roles) != 1 || roles[0] != (wsconfig.TierRole{Name: "ticket-worker", Parent: "implement:*", Size: "medium"}) {
+	if len(roles) != 2 || roles[0] != (wsconfig.TierRole{Name: "ticket-worker", Parent: "implement:*", Size: "medium"}) || roles[1] != (wsconfig.TierRole{Name: wsconfig.DecisionTierRole, Size: "small"}) {
 		t.Fatalf("roles = %+v", roles)
 	}
 }

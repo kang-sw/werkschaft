@@ -22,9 +22,19 @@ func packagedTierRoles(root fs.FS) ([]wsconfig.TierRole, error) {
 }
 
 func tierRolesFromDeclarations(declared []wsrsrc.PlaybookTierRole) []wsconfig.TierRole {
-	roles := make([]wsconfig.TierRole, 0, len(declared))
+	roles := make([]wsconfig.TierRole, 0, len(declared)+1)
+	seenDecision := false
 	for _, d := range declared {
+		if d.Role == wsconfig.DecisionTierRole {
+			seenDecision = true
+		}
 		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size)})
+	}
+	// The shared lightweight decision role has no playbook; register it once
+	// synthetically (wsrsrc inventory stays playbook-only). Its size is the
+	// single-slot nominal tier, so listings show it at that one size.
+	if !seenDecision {
+		roles = append(roles, wsconfig.TierRole{Name: wsconfig.DecisionTierRole, Size: wsconfig.SingleSlotNominalTier(wsconfig.DecisionTierRole)})
 	}
 	return roles
 }

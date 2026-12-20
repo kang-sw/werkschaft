@@ -325,6 +325,15 @@ func TestWhiteboardExecutorPreservesStoredRoutes(t *testing.T) {
 						t.Fatal(err)
 					}
 					got, err := g.Resolve(token, "codex", "claude")
+					// Single-slot (6181): a packaged executor ignores the legacy
+					// per-size selector and falls through; the pre-role user node
+					// (nil inventory) keeps it. Stored text is unchanged either way.
+					if label == "partial node" && token == name+":small" && inventory != nil {
+						if err != nil || got.Harness != "codex" || got.Size != "small" || got.Bundle != "" || !got.CallerFallthrough {
+							t.Errorf("%s packaged resolved to %+v, %v, want caller fallthrough", token, got, err)
+						}
+						continue
+					}
 					if err != nil || got.Trace() != want.Trace() || got.Bundle != want.Bundle || got.Model != want.Model || got.Harness != want.Harness || got.Size != want.Size {
 						t.Errorf("%s resolved to %+v, %v, want %+v", token, got, err, want)
 					}

@@ -75,6 +75,16 @@ func (r *Resolver) SetGlobalTierRoutingWithBadgesIf(value, badges, tierBadges js
 			cfg.StructuredOverrides = map[string]json.RawMessage{}
 		}
 		prior := cfg.StructuredOverrides[ItemAgentTierRouting]
+		// Single-slot roles author only "*" under this lock; unchanged legacy
+		// per-size selectors in the stored value are retained verbatim.
+		candidate, err := ParseTierRouting(value)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrTierRoutingWrite, err)
+		}
+		priorRouting, _ := ParseTierRouting(prior)
+		if err := ValidateSingleSlotPointers(candidate, priorRouting); err != nil {
+			return err
+		}
 		cfg.StructuredOverrides[ItemAgentTierRouting] = value
 		if err := GuardCompanionWorkRouting(cfg, prior, rename); err != nil {
 			return err

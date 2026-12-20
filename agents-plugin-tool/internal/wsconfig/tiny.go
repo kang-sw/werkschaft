@@ -82,6 +82,17 @@ func ResolveTiny(opts Options, harness string) (AgentTier, bool, error) {
 		}
 		return AgentTier{Backend: slot.Harness, Model: slot.Model, Effort: slot.Effort}, true, nil
 	}
+	tier, found := tinyDefaultTier(harness)
+	if !found {
+		return AgentTier{}, false, nil
+	}
+	return tier, true, nil
+}
+
+// tinyDefaultTier maps a harness to its lightweight decision default. It is
+// the shared default mapping behind ResolveTiny (retained for legacy
+// callers until the runtime leaf) and TierGraph.ResolveDecision.
+func tinyDefaultTier(harness string) (AgentTier, bool) {
 	tier := AgentTier{Backend: normalizedHarness(harness), Effort: "low"}
 	switch tier.Backend {
 	case "claude":
@@ -91,7 +102,7 @@ func ResolveTiny(opts Options, harness string) (AgentTier, bool, error) {
 	case "agy":
 		tier.Model = "gemini-4-hydrogen"
 	default:
-		return AgentTier{}, false, nil
+		return AgentTier{}, false
 	}
-	return tier, true, nil
+	return tier, true
 }
