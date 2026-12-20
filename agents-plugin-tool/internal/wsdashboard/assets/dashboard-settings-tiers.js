@@ -87,10 +87,29 @@
   function layerContributes(layer) {
     return Boolean(layer) && (hasSelectedLeaf(layer) || layer.legacy === true || layer.present === true);
   }
+  // A legacy tier seed is a fallback bucket, not an explicit harness leaf: an
+  // explicit Global alias leaf overlays it (the backend resolver merges stored
+  // alias leaves over the seeded legacy tier). Only a selected Project alias or
+  // a non-legacy Project explicit leaf always outranks the Global layer.
+  function layerExplicitLeaf(layer) {
+    return Boolean(layer) && (hasSelectedLeaf(layer) || (layer.present === true && layer.legacy !== true));
+  }
+  // Contextual precedence mirrors the backend resolver: a Project selected own
+  // leaf (or explicit Project bucket leaf) wins; a legacy-only Project
+  // contributor wins only when no explicit Global leaf exists.
+  function projectWinsContextualTier(entry, scope) {
+    if (scope !== "global") return false;
+    const project = layerForScope(entry, "project");
+    if (!layerContributes(project)) return false;
+    if (hasSelectedLeaf(project)) return true;
+    if (project.legacy === true) return !layerExplicitLeaf(layerForScope(entry, "global"));
+    return true;
+  }
   // A Global selection still carries the worktree context into the snapshot,
-  // so a Project override may shadow the effective value and provenance. The
-  // Global editor and its atomic saves must instead read the Global layer.
-  function projectShadowsTier(entry, scope) {
+  // so any contributing Project layer can change the contextual value and
+  // provenance. The Global editor, matrix, and atomic-save baselines must
+  // instead read the Global layer.
+  function globalReadsOwnTierLayer(entry, scope) {
     return scope === "global" && layerContributes(layerForScope(entry, "project"));
   }
   function layerValueFields(layer) {
@@ -611,15 +630,15 @@
         if (!entry || entry.key !== "agents.tier" || !entry.selectors) return;
         const h = entry.selectors.harness, size = entry.selectors.tier;
         if (!h || !size || M.SIZES.indexOf(size) < 0) return;
-        const shadowed = projectShadowsTier(entry, S.scope);
-        const global = shadowed ? globalTierSlot(entry, h) : null;
-        const stored = shadowed ? global.stored : selectedLeafForScope(entry, S.scope);
-        const resolved = shadowed ? global.resolved : tierFields(entry.value);
+        const ownLayer = globalReadsOwnTierLayer(entry, S.scope);
+        const global = ownLayer ? globalTierSlot(entry, h) : null;
+        const stored = ownLayer ? global.stored : selectedLeafForScope(entry, S.scope);
+        const resolved = ownLayer ? global.resolved : tierFields(entry.value);
         const dflt = tierFields(entry.default);
         out[h] = out[h] || {};
         out[h][size] = {
           model: resolved.model, effort: resolved.effort, provider: resolved.provider,
-          backend: resolved.backend || h, source: shadowed ? global.source : slotSource(S.scope, stored, entry), default: dflt,
+          backend: resolved.backend || h, source: ownLayer ? global.source : slotSource(S.scope, stored, entry), default: dflt,
           stored: stored, resolved: resolved
         };
       });
@@ -637,8 +656,8 @@
               return entry && entry.key === "agents.tier" && entry.selectors &&
                 entry.selectors.harness === h && entry.selectors.tier === size;
             }) || null;
-            const shadowed = projectShadowsTier(prevEntry, S.scope);
-            const fallbackSource = shadowed
+            const ownLayer = globalReadsOwnTierLayer(prevEntry, S.scope);
+            const fallbackSource = ownLayer
               ? (stored !== null ? "global" : (h !== "werk" && h !== "pi-rpc" && !sameTierFields(tierFields(resolved), tierFields(prevEntry && prevEntry.default)) ? "global" : "builtin"))
               : slotSource(S.scope, stored, prevEntry);
             out[h][size] = Object.assign({}, prev, {
@@ -689,7 +708,6 @@
         const stored = slot.stored === null ? null : tierLeaf(slot.stored);
         const resolved = tierLeaf(slot.resolved) || {};
         const sourceEntry = bySize[size];
-        const shadowed = projectShadowsTier(sourceEntry, scope);
         let entry;
         if (sourceEntry) {
           entry = Object.assign({}, sourceEntry, {
@@ -709,35 +727,51 @@
         entry.selectors = Object.assign({}, entry.selectors || {}, { harness: harness, tier: size });
         if (!entry.default || typeof entry.default !== "object") entry.default = {};
         if (!Array.isArray(entry.layers)) entry.layers = [];
-        let layer = entry.layers.find(function (l) { return l && l.scope === scope; });
+        const previousLayer = entry.layers.find(function (l) { return l && l.scope === scope; }) || null;
+        const wasLegacy = Boolean(previousLayer && previousLayer.legacy === true);
+        const wasSelected = hasSelectedLeaf(previousLayer);
+        const wasExplicitFallback = Boolean(previousLayer) && !wasLegacy && !wasSelected &&
+          previousLayer.present === true && previousLayer.bucket !== harness;
+        let layer = previousLayer;
         if (!layer) {
           layer = { scope: scope, bucket: harness, evaluated: true, status: stored !== null ? "override" : "default" };
           entry.layers.push(layer);
         }
+        const resolvedLeaf = tierLeaf(resolved);
         if (stored !== null) {
           layer.selected = tierLeaf(stored);
-          layer.value = tierLeaf(resolved) || tierLeaf(stored);
+          layer.value = resolvedLeaf || tierLeaf(stored);
           layer.present = true;
           layer.bucket = harness;
+          delete layer.legacy;
+        } else if (wasLegacy) {
+          delete layer.selected;
+          layer.value = (resolvedLeaf && Object.keys(resolvedLeaf).length ? resolvedLeaf : null) || tierLeaf(layer.value) || {};
+          layer.present = true;
+          layer.bucket = layer.bucket || "tiers";
+          layer.legacy = true;
+        } else if (wasExplicitFallback) {
+          delete layer.selected;
+          layer.value = (resolvedLeaf && Object.keys(resolvedLeaf).length ? resolvedLeaf : null) || tierLeaf(layer.value) || {};
+          layer.present = true;
           delete layer.legacy;
         } else {
           delete layer.selected;
           delete layer.value;
           layer.present = false;
           if (layer.bucket === undefined) layer.bucket = harness;
-          if (shadowed) {
-            if (harness !== "werk" && harness !== "pi-rpc" &&
-                (layer.legacy === true || !sameTierFields(tierFields(resolved), tierFields(entry.default)))) {
-              layer.value = tierLeaf(resolved);
-              layer.present = true;
-              layer.bucket = "tiers";
-              layer.legacy = true;
-            } else {
-              delete layer.legacy;
-            }
-          }
+          delete layer.legacy;
         }
-        if (!shadowed) {
+        if (projectWinsContextualTier(entry, scope)) {
+          const projectLayer = layerForScope(entry, "project");
+          entry.value = tierLeaf(projectLayer && projectLayer.value) ||
+            tierLeaf(projectLayer && projectLayer.selected) ||
+            tierLeaf(sourceEntry && sourceEntry.value) || {};
+          entry.source_scope = "project";
+          entry.source_bucket = projectLayer && projectLayer.legacy === true
+            ? harness : ((projectLayer && projectLayer.bucket) || harness);
+          entry.source_inherited = false;
+        } else {
           entry.value = resolved;
           if (stored !== null) {
             entry.source_scope = scope;
@@ -781,7 +815,7 @@
       const authoritative = {};
       M.SIZES.forEach(function (size) {
         const entry = bySize[size];
-        if (projectShadowsTier(entry, scope)) {
+        if (globalReadsOwnTierLayer(entry, scope)) {
           const global = globalTierSlot(entry, harness);
           authoritative[size] = { stored: global.stored, resolved: global.resolved, source: global.source };
           return;

@@ -5538,3 +5538,191 @@ test('Global ambiguous retry baseline resolves through the Global layer instead 
     backend: 'werk', model: 'global-small', effort: 'max', provider: 'openrouter'
   });
 });
+
+// Backend InspectTier snapshot for harness codex: an explicit Global
+// model_aliases.<tier>.codex leaf overlays a Project legacy agents.tiers.<tier>
+// seed, so both layers are present while entry.value/source follow the winner.
+const codexDefaultTier = size => ({
+  small: {backend: 'codex', model: 'gpt-5.6-luna', effort: 'high'},
+  medium: {backend: 'codex', model: 'gpt-6.1-terra', effort: 'high'},
+  large: {backend: 'codex', model: 'gpt-6.2-sol', effort: 'high'},
+  xlarge: {backend: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh'}
+})[size];
+const codexShadowEntry = (size, globalLeaf, projectLegacy) => {
+  const dflt = codexDefaultTier(size);
+  const projectLayer = {
+    scope: 'project', bucket: projectLegacy ? 'tiers' : '', evaluated: true,
+    status: projectLegacy ? 'override' : 'default', present: Boolean(projectLegacy)
+  };
+  if (projectLegacy) {
+    projectLayer.value = projectLegacy;
+    projectLayer.legacy = true;
+  }
+  return {
+    key: 'agents.tier', selectors: {harness: 'codex', tier: size}, default: dflt,
+    value: globalLeaf, source_scope: 'global', source_bucket: 'codex',
+    conditional: false, editable: true, disabled_reason: '', type: 'object',
+    layers: [
+      projectLayer,
+      {scope: 'global', bucket: 'codex', evaluated: true, status: 'override', present: true, value: globalLeaf, selected: globalLeaf},
+      {scope: 'builtin', bucket: 'codex', evaluated: true, status: 'evaluated', present: true, value: dflt}
+    ]
+  };
+};
+const codexShadowFixture = () => {
+  const G = {backend: 'codex', model: 'global-small-g', effort: 'high'};
+  const G2 = {backend: 'codex', model: 'global-small-g2', effort: 'high'};
+  const G3 = {backend: 'codex', model: 'global-small-g3', effort: 'high'};
+  const P = {backend: 'codex', model: 'project-legacy-p', effort: 'high'};
+  const M = {backend: 'codex', model: 'global-medium-m', effort: 'high'};
+  const L = {backend: 'codex', model: 'global-large-l', effort: 'high'};
+  const XL = {backend: 'codex', model: 'global-xlarge-xl', effort: 'xhigh'};
+  return {
+    G, G2, G3, P, M, L, XL,
+    entries: [
+      codexShadowEntry('small', G, P),
+      codexShadowEntry('medium', M, null),
+      codexShadowEntry('large', L, null),
+      codexShadowEntry('xlarge', XL, null)
+    ],
+    stored: {small: G, medium: M, large: L, xlarge: XL}
+  };
+};
+// Global writes resolve against the Global layer alone (backend
+// WriteHarnessTiers reads inheritedCfg only for project writes), so a reset
+// resolves the builtin default while the contextual snapshot still inherits
+// the Project legacy seed.
+const codexGlobalHandler = initial => {
+  const storedBySize = Object.assign({}, initial);
+  return body => {
+    assert.equal(body.scope, 'global');
+    assert.equal(body.harness, 'codex');
+    const slots = {};
+    SIZES.forEach(size => {
+      const edit = (body.slots && body.slots[size]) || {action: 'reset'};
+      if (edit.action === 'reset') {
+        delete storedBySize[size];
+        slots[size] = {stored: null, resolved: Object.assign({}, codexDefaultTier(size))};
+        return;
+      }
+      const fields = {};
+      ['backend', 'model', 'effort', 'provider'].forEach(key => {
+        if (Object.hasOwn(edit, key)) fields[key] = edit[key];
+      });
+      storedBySize[size] = Object.assign({}, fields);
+      slots[size] = {stored: Object.assign({}, fields), resolved: Object.assign({}, fields)};
+    });
+    return {scope: body.scope, target: body.target, context: body.context, harness: body.harness, slots};
+  };
+};
+
+test('Global explicit codex leaf overlays a Project legacy tier across edit, reset, and explicit restore', async () => {
+  const fx = codexShadowFixture();
+  const f = await mountEditor(Object.assign({}, globalShadowMount, {
+    snapshot: {entries: fx.entries},
+    harnessTiers: codexGlobalHandler(fx.stored)
+  }));
+  const codexRow = () => f.card.querySelector('[data-harness-row="codex"]');
+  const cells = () => Array.from(codexRow().querySelectorAll('.bm-harness-cell'));
+  const matrixModel = size => cells()[SIZES.indexOf(size)].querySelector('.bm-harness-model').textContent;
+  const matrixSource = size => {
+    const dot = cells()[SIZES.indexOf(size)].querySelector('.bm-prov-dot');
+    return dot ? dot.title : '';
+  };
+  const codexEntry = size => f.getSnapshot().entries.find(item =>
+    item && item.key === 'agents.tier' && item.selectors &&
+    item.selectors.harness === 'codex' && item.selectors.tier === size);
+  const waitSettled = async (requestCount, what) => waitUntil(() =>
+    !f.card.querySelector('dialog.bm-dialog[open]') &&
+    f.harnessRequests.length === requestCount && f.savedResults.length === requestCount, what);
+
+  let entry = codexEntry('small');
+  assert.equal(matrixModel('small'), 'global-small-g');
+  assert.equal(matrixSource('small'), 'global');
+  assert.deepEqual(plain(entry.value), fx.G);
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(layerOf(entry, 'project').legacy, true, 'Project legacy layer is present');
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.equal(Object.hasOwn(layerOf(entry, 'project'), 'selected'), false, 'Project has no own codex leaf');
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G);
+
+  codexRow().click();
+  let d = modal(f);
+  assert.equal(d.dataset.harnessMode, 'codex');
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'global-small-g2');
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(1, 'Global edit to G2 settles');
+  assert.equal(f.snapshotRequests.length, 0, 'Global edit does not issue a snapshot request');
+  assert.equal(f.saves.length, 0, 'Global edit stays atomic');
+  assert.deepEqual(plain(f.harnessRequests[0].slots.small), {action: 'set', backend: 'codex', model: 'global-small-g2', effort: 'high'});
+  assert.equal(JSON.stringify(f.harnessRequests[0]).includes('project-legacy-p'), false, 'Global action never copies the Project legacy leaf');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.G2, 'contextual snapshot publishes the saved explicit Global leaf');
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(entry.source_inherited, false);
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P, 'Project legacy layer remains on the shared entry');
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G2);
+  assert.deepEqual(plain(layerOf(entry, 'global').value), fx.G2);
+  assert.equal(layerOf(entry, 'global').present, true);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'legacy'), false);
+  assert.equal(matrixModel('small'), 'global-small-g2', 'Global matrix shows G2');
+  assert.equal(matrixSource('small'), 'global');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g2', 'Global modal reopens on G2');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'global');
+
+  rowNode(f, 'small').querySelector('[data-harness-reset="small"]').click();
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(2, 'Global reset settles');
+  assert.deepEqual(plain(f.harnessRequests[1].slots.small), {action: 'reset'});
+  assert.equal(JSON.stringify(f.harnessRequests[1]).includes('project-legacy-p'), false, 'Global reset never copies the Project legacy leaf');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.P, 'contextual snapshot exposes Project legacy after Global reset');
+  assert.equal(entry.source_scope, 'project');
+  assert.equal(entry.source_bucket, 'codex', 'seeded legacy source bucket stays codex, not tiers');
+  assert.equal(entry.source_inherited, false);
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.equal(layerOf(entry, 'project').bucket, 'tiers');
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'selected'), false);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'value'), false);
+  assert.equal(layerOf(entry, 'global').present, false);
+  assert.equal(Object.hasOwn(layerOf(entry, 'global'), 'legacy'), false);
+  assert.equal(matrixModel('small'), 'gpt-5.6-luna', 'Global matrix falls back to builtin default, not Project P');
+  assert.equal(matrixSource('small'), 'builtin');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'gpt-5.6-luna', 'Global modal hydrates builtin fallback, not Project P');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-prov-dot').title, 'builtin');
+  assert.equal(rowNode(f, 'small').querySelector('.bm-harness-reset').disabled, true, 'Global reset baseline has no stored leaf');
+
+  change(rowNode(f, 'small').querySelector('.tr-bundle-model'), 'global-small-g3');
+  d.querySelector('.bm-harness-apply').click();
+  await waitSettled(3, 'restoring an explicit Global leaf settles');
+  assert.deepEqual(plain(f.harnessRequests[2].slots.small), {action: 'set', backend: 'codex', model: 'global-small-g3', effort: 'high'});
+  assert.equal(JSON.stringify(f.harnessRequests[2]).includes('project-legacy-p'), false, 'restored Global action never copies Project legacy P');
+  entry = codexEntry('small');
+  assert.deepEqual(plain(entry.value), fx.G3, 'restored explicit Global leaf wins contextual resolution again');
+  assert.equal(entry.source_scope, 'global');
+  assert.equal(entry.source_bucket, 'codex');
+  assert.equal(layerOf(entry, 'project').legacy, true);
+  assert.deepEqual(plain(layerOf(entry, 'project').value), fx.P);
+  assert.deepEqual(plain(layerOf(entry, 'global').selected), fx.G3);
+  assert.equal(layerOf(entry, 'global').present, true);
+  assert.equal(matrixModel('small'), 'global-small-g3');
+  assert.equal(matrixSource('small'), 'global');
+  codexRow().click();
+  d = modal(f);
+  assert.equal(rowNode(f, 'small').querySelector('.tr-bundle-model').value, 'global-small-g3', 'Global modal reopens on restored leaf');
+  assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
+  d.querySelector('.bm-cancel-btn').click();
+});
