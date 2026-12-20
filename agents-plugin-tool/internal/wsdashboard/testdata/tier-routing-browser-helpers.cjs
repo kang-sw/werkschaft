@@ -15,7 +15,9 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
 
   async function setScope(scope) {
     if (await card.locator('[data-tier-inspector]').count()) await card.locator('[data-tier-inspector] .close').click();
-    await frame.locator(`[data-settings-precedence] [data-settings-scope=${scope}]`).click();
+    // Clicking the active scope reloads the iframe while its old graph still matches.
+    const button = frame.locator(`[data-settings-precedence] [data-settings-scope=${scope}]`);
+    if (await button.getAttribute('aria-current') !== 'page') await button.click();
     if (scope === 'global' || scope === 'project') {
       await card.locator(`[data-tier-scope-ident=${scope}]`).waitFor();
       await card.locator('.node').first().waitFor();
