@@ -474,6 +474,9 @@
         }
       }
     },
+    "261221-feat-companion-sm-ephemeral-memory": {
+      "registered_at": "2026-12-20T15:42:21Z"
+    },
     "261221-feat-subagent-active-time-include-wait-union": {
       "registered_at": "2026-12-20T15:17:05Z"
     }
