@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-20T10:08:43Z"
+        "touched_at": "2026-12-20T10:09:36Z",
+        "impl": {
+          "branch": "impl/develop/hula-twins-stunt"
+        }
       }
     },
     "261220-feat-wb-sidecar-reply-panel-rule-and-prompt-compression": {
