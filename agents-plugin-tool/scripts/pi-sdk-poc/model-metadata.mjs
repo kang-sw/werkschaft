@@ -48,10 +48,14 @@ function rememberFingerprint(value, fingerprint) {
   if (object(value.usage)) openRouterFingerprints.set(value.usage, fingerprint);
 }
 
-// Capture the OpenRouter stored API key actually resolved by the SDK for each
-// request. Provider metadata and current auth.json are never consulted at
-// event serialization time, and OAuth or ambient env-only credentials are not
-// attributed. Only the non-reversible SHA-256 fingerprint leaves this module.
+// Capture the OpenRouter credential actually resolved by the SDK for each
+// request. Two resolved shapes carry the consumed credential as
+// auth.apiKey: "stored credential" (literal API key) and "OAuth" (the SDK
+// has already resolved/refreshed the OAuth access token before getAuth
+// returns it — this wrapper never rereads auth.json or refreshes anything).
+// Provider metadata and current auth.json are never consulted at event
+// serialization time, and ambient env-only credentials are not attributed.
+// Only the non-reversible SHA-256 fingerprint leaves this module.
 export function installOpenRouterIdentity(modelRuntime, session) {
   if (!modelRuntime || typeof modelRuntime.getAuth !== "function" || typeof modelRuntime.streamSimple !== "function") {
     throw Error("Unsupported SDK credential capture");
@@ -65,7 +69,8 @@ export function installOpenRouterIdentity(modelRuntime, session) {
       const scope = requestScopes.getStore();
       if (scope && !scope.fingerprint && providerOrModel && typeof providerOrModel === "object" &&
           providerOrModel.provider === "openrouter" && overrides?.apiKey === undefined &&
-          result?.source === "stored credential" && typeof result.auth?.apiKey === "string") {
+          (result?.source === "stored credential" || result?.source === "OAuth") &&
+          typeof result.auth?.apiKey === "string") {
         scope.fingerprint = openRouterFingerprint(result.auth.apiKey);
       }
       return result;
