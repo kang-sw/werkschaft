@@ -18,8 +18,8 @@ type holderCutoverStartHooks struct {
 	preflight func(context.Context, string) error
 	// stopPriorMinorHolders is the opt-in (--cutover-stop-holders) stop routine
 	// run under dashboard.lock before the post-stop re-preflight. Production
-	// uses the fail-closed stub stopPriorMinorHolders until the proof-gated
-	// stop implementation replaces it.
+	// uses stopPriorMinorHolders (holder_cutover_stop.go), which never issues
+	// Ack and retires a holder only after observed original-consumer Ack.
 	stopPriorMinorHolders func(context.Context, string) error
 	updateFloor           func(dir, candidateVersion string, floor MinorVersion, hasFloor bool, belowFloor bool) error
 	readFloor             func(dir string) (MinorVersion, bool, error)
@@ -106,23 +106,15 @@ func verifyDurableMinorFloor(readFloor func(string) (MinorVersion, bool, error),
 // census runs, so it never reuses that context.
 const holderCutoverClassificationTimeout = 45 * time.Second
 
-// stopPriorMinorHolders is the opt-in stop routine run under dashboard.lock
-// on a first crossing when CutoverStopHolders is set, before the fail-closed
-// re-preflight and any minor-floor advancement.
-//
-// This leaf intentionally lands the fail-closed stub only: durable
-// owner/consumer consumption proof for every affected exit is not
-// established here, so it always refuses as ErrCutoverRecordsUnresolved
-// without stopping, retiring, or acknowledging any holder. The next leaf
-// replaces this body with the real proof-gated stop implementation.
-func stopPriorMinorHolders(context.Context, string) error {
-	return fmt.Errorf("%w: stopping prior-minor holders requires durable owner/consumer consumption proof for every affected exit", ErrCutoverRecordsUnresolved)
-}
+// cutoverStopHoldersHint is the exact actionable suffix appended at the end
+// of non-opt-in holders-active refusals. It is shared so the hint text lives
+// in one place and never repeats inside a single message.
+const cutoverStopHoldersHint = "; or re-run with --cutover-stop-holders to stop prior-minor holders first"
 
 func holderCutoverPreliminaryError(err error) error {
 	err = classifyCutoverError(err)
 	if errors.Is(err, ErrCutoverHoldersActive) {
-		return fmt.Errorf("dashboard: holder cutover preflight before predecessor replacement failed; predecessor, minor floor, and original data are unchanged; finish or complete outstanding old-owner work and retry; or re-run with --cutover-stop-holders to stop prior-minor holders first: %w", err)
+		return fmt.Errorf("dashboard: holder cutover preflight before predecessor replacement failed; predecessor, minor floor, and original data are unchanged; finish or complete outstanding old-owner work and retry: %w%s", err, cutoverStopHoldersHint)
 	}
 	return fmt.Errorf("dashboard: holder cutover preflight before predecessor replacement failed; predecessor, minor floor, and original data are unchanged; finish or complete outstanding old-owner work and retry: %w", err)
 }
@@ -130,7 +122,7 @@ func holderCutoverPreliminaryError(err error) error {
 func holderCutoverLockedRecheckError(err error) error {
 	err = classifyCutoverError(err)
 	if errors.Is(err, ErrCutoverHoldersActive) {
-		return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade; or re-run with --cutover-stop-holders to stop prior-minor holders first: %w", lockFileName, err)
+		return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w%s", lockFileName, err, cutoverStopHoldersHint)
 	}
 	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, err)
 }
@@ -142,7 +134,7 @@ func holderCutoverLockedRecheckError(err error) error {
 // to ErrCutoverRecordsUnresolved so it never re-opens the confirmation modal.
 func holderCutoverOptInError(err error) error {
 	classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; prior-minor holders were not stopped without durable owner/consumer consumption proof for every affected exit; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
+	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
 }
 
 func holderCutoverPrecommitWaitError() error {
@@ -162,15 +154,9 @@ func holderCutoverDetachedWaitError(err error, cutoverStopHolders bool) error {
 	}
 	classified := classifyCutoverError(err)
 	if errors.Is(classified, ErrCutoverHoldersActive) {
-		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade; or re-run with --cutover-stop-holders to stop prior-minor holders first: %w", MinorFloorFile, holderCutoverFloor, classified)
+		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w%s", MinorFloorFile, holderCutoverFloor, classified, cutoverStopHoldersHint)
 	}
 	return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w", MinorFloorFile, holderCutoverFloor, classified)
-}
-
-// ensurePrecommitWaitGuidance returns guidance only when candidate is a first
-// crossing and re-reading the durable floor confirms the fence was not advanced.
-func (h holderCutoverStartHooks) ensurePrecommitWaitGuidance(dir, candidateVersion string) error {
-	return h.ensurePrecommitWaitGuidanceFor(dir, candidateVersion, false)
 }
 
 // ensurePrecommitWaitGuidanceFor additionally runs the bounded, read-only

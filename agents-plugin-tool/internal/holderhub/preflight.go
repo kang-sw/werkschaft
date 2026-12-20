@@ -29,6 +29,20 @@ const (
 	holderPreflightLiveCacheRoot = "live"
 )
 
+type holderPreflightRoot struct {
+	name     string
+	cacheDir string
+}
+
+// holderPreflightRoots are the two cache roots scanned by cutover census and
+// the consented stop: the live <dir>/live root and the pre-cutover <dir> root.
+func holderPreflightRoots(abs string) []holderPreflightRoot {
+	return []holderPreflightRoot{
+		{holderPreflightLiveCacheRoot, filepath.Join(abs, holderPreflightLiveCacheRoot)},
+		{"legacy", abs},
+	}
+}
+
 // PreflightGoHolders verifies every Go holder namespace under the dashboard
 // state directory dir: the live <dir>/live root and the pre-cutover <dir> root,
 // each for Core, PTY, and shard kinds. It only discovers, authenticates, and
@@ -47,14 +61,7 @@ func PreflightGoHolders(ctx context.Context, dir string) error {
 	if err != nil {
 		return fmt.Errorf("holderhub: resolve dashboard directory: %w", err)
 	}
-	roots := []struct {
-		name     string
-		cacheDir string
-	}{
-		{holderPreflightLiveCacheRoot, filepath.Join(abs, holderPreflightLiveCacheRoot)},
-		{"legacy", abs},
-	}
-	for _, root := range roots {
+	for _, root := range holderPreflightRoots(abs) {
 		for _, kind := range []string{"core", "pty", "shard"} {
 			if err := PreflightGoHolderNamespace(ctx, root.cacheDir, kind); err != nil {
 				return fmt.Errorf("holderhub: %s %s namespace: %w", root.name, kind, err)
@@ -199,6 +206,19 @@ func ValidateHolderClient(ctx context.Context, c *core.Client) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	children, err := collectHolderInventory(ctx, c)
+	if err != nil {
+		return err
+	}
+	return validateHolderChildren(children)
+}
+
+// collectHolderInventory returns the complete holder child inventory:
+// tenant-capable Core holders use the shared correlated Core/tenant
+// inventory, every other holder walks all List pages. It validates paging,
+// service-state consistency, and child cursor ordering, but not lifecycle
+// eligibility; callers classify each returned child themselves.
+func collectHolderInventory(ctx context.Context, c *core.Client) ([]core.Status, error) {
 	kind := c.Endpoint().Kind
 	if kind == "" {
 		kind = "core"
@@ -206,70 +226,69 @@ func ValidateHolderClient(ctx context.Context, c *core.Client) error {
 	if kind == "core" && tenantCapable(c) {
 		inv, _, err := correlatedCoreInventory(ctx, c)
 		if err != nil {
-			return fmt.Errorf("Core tenant inventory is incomplete: %w", err)
+			return nil, fmt.Errorf("Core tenant inventory is incomplete: %w", err)
 		}
 		if !validHolderServiceState(inv.State) {
-			return errors.New("Core holder inventory has an invalid service state")
+			return nil, errors.New("Core holder inventory has an invalid service state")
 		}
-		return validateHolderChildren(inv.Children)
+		return inv.Children, nil
 	}
-	return validateListedHolderInventory(ctx, c)
+	return collectListedHolderInventory(ctx, c)
 }
 
-func validateListedHolderInventory(ctx context.Context, c *core.Client) error {
+func collectListedHolderInventory(ctx context.Context, c *core.Client) ([]core.Status, error) {
 	state := ""
 	after := ""
 	last := ""
 	count := 0
+	var children []core.Status
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		page, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if page.Children == nil {
-			return errors.New("holder inventory page has no children field")
+			return nil, errors.New("holder inventory page has no children field")
 		}
 		if !validHolderServiceState(page.State) {
-			return errors.New("holder inventory has an invalid service state")
+			return nil, errors.New("holder inventory has an invalid service state")
 		}
 		if state == "" {
 			state = page.State
 		} else if page.State != state {
-			return errors.New("holder inventory service state changed between pages")
+			return nil, errors.New("holder inventory service state changed between pages")
 		}
 		if len(page.Children) == 0 {
 			if page.Next != "" {
-				return errors.New("empty holder inventory page carries a next cursor")
+				return nil, errors.New("empty holder inventory page carries a next cursor")
 			}
 			if after != "" {
-				return errors.New("holder inventory is missing its continuation terminal page")
+				return nil, errors.New("holder inventory is missing its continuation terminal page")
 			}
-			return nil
+			return children, nil
 		}
 		for _, st := range page.Children {
 			if st.ChildID == "" || st.ChildID <= last || (after != "" && st.ChildID <= after) {
-				return errors.New("holder inventory child cursor is not strictly increasing")
+				return nil, errors.New("holder inventory child cursor is not strictly increasing")
 			}
 			last = st.ChildID
 			count++
 			if count > maxHolderPreflightChildren {
-				return errors.New("holder inventory exceeds the preflight bound")
+				return nil, errors.New("holder inventory exceeds the preflight bound")
 			}
-			if err := validateHolderChild(st); err != nil {
-				return err
-			}
+			children = append(children, st)
 		}
 		if page.Next == "" {
-			return nil
+			return children, nil
 		}
 		if page.Next != last {
-			return errors.New("holder inventory next cursor does not match the last child")
+			return nil, errors.New("holder inventory next cursor does not match the last child")
 		}
 		if page.Next <= after {
-			return errors.New("holder inventory next cursor does not advance")
+			return nil, errors.New("holder inventory next cursor does not advance")
 		}
 		after = page.Next
 	}
