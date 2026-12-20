@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a6405ed803d4c810
 sage-review-completeness-reviewed: a6405ed803d4c810
+completed: 2026-12-20
 ---
 
 # Whiteboard Sidecar Reply-to-Panel Promotion Rule, Soft Validator Warning, and Telegraphic Prompt Compression
@@ -157,3 +158,49 @@ Render-path facts for the (6195) follow-up (source at HEAD; confirmed policy rem
      - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
      - `python3 agents-plugin-tool/scripts/generate-package-assets.py --inventory`
      - `python3 -m unittest discover agents-plugin-wsflow/tests`
+
+### Result (974465f4b8) - 2026-12-20
+
+T0. The board now warns once per new structured or over-450-rune reply, independently capped at 16 per update. It identifies newly appended entries by their monotonic IDs, so adopting a topic stem cannot replay warnings from immutable history. `whiteboard.update` reports the accepted write and a recommendation for future content. The executor leaves that reply intact, reports unresolved warnings in `## Issues`, and reserves corrective actions for editable view errors and correctable refusals. The executor and sidecar lead now direct longer explanations to a panel with a brief reply citing it.
+
+The shared renderer keeps delimiters until the authenticated read hook can select content, before knob injection and syntax/view appendices. Direct and keyless paths retain lead text. Neither the persisted board shape nor MCP arguments changed. Regenerated only the three affected resource hashes.
+
+**Guard inventory.** Compared the restored whiteboard source at `54bf7529eb` to the shipped source. Line numbers map old to new. Direct reads, file renders and embedded manuals keep both sets. Authenticated public and private reads keep only the shared set.
+
+| Old lines | New lines | Shared instructions retained in both outputs |
+|---|---|---|
+| 6, 10, 17, 21 | 6, 10, 21, 25, 29, 33–52 | Board objects, headline, states, one decision per ask, language and stable tokens, stem/label, topic grouping, reopen on content, answers and log before close/withdrawal |
+| 23–48, 50 | 31–56 | XML examples and optional fields for every command, state/wait targets and ETA, one relation target and no role on tickets, answer IDs/quote/assumed, patch/clear, floor |
+| 52–56 | 62–73 | Log folding and headline, expanded one-shot reply and reopening, tighter reply/panel threshold and recap, trimmed attribute and UTF-8 body limits, escaping, forbidden syntax and inert exceptions, pending names, adjacency, card order, chronological jump and cross-topic link |
+| 58–59 | 75–82 | Classes, option lettering and recommendation, minting, policy letter/note/comment and re-ask, other values, patch status and conversion, panel versioning, exact change/delete, snapshot and full HTML rules, block/inline Markdown, local images, HTML boundaries and angle brackets |
+| 60 | 83–86 | Structured view default, fallback, raw column-zero syntax, six reference forms and target rules, invalid, literal and escaped examples |
+| 66, 68 | 97–100 | URL, direct latest/exact and entry selectors, stream and item fields, mutual exclusion, open default, settled counts/reads and unfiltered text |
+| 76–77, 79 | 117–120, 124 | User/job distinction and processing order, ranges, original lines, escapes, notes and topic comments, untrusted mentions/picks/console, selection/comment input and entry lookup |
+
+The ten lead-only blocks preserve routing, next action, merge/check and direct-close exceptions, ready/waiting, deliverables, mockups, ticket persistence, key expiry and update cadence (10–17 → 12–19), topic matching (21 → 27), relation lifecycle (50 → 59), explore routing, pre-ask lookup, held deferrals and paging/byte caps (64–68 → 91, 95, 102, 106), board watching/chat (70–72 → 110–112), assumed answers and explicit approvals (78 → 122), and close requests and zip recovery (80–81 → 126–127).
+
+**Fresh-reader audits.** Three independent readers each received only their target at `079dd5ba5d`. The follow-up edits landed in `2fc11ba592`, `ad2775c363` and `b9959ca27b`.
+
+- Executor (six findings). Clarified dispatch framing, current intent authority, authorized quotation of untrusted inputs, skipped intent keys versus credentials, targeted confirmation and recovery. Kept the direct-read rule because the API refuses a byte limit there. The advisory applies to unsent content. Accepted replies stay immutable even when an issue must be reported.
+- Whiteboard (ten findings). Addressed the two syntax concerns by separating reply validation from authoring, clarifying patch clearing and the ID floor, and retaining explicit XML grouping. Eight concerns about closure exceptions and negative checks, idle proposals, routing, broad and pre-ask searches, exhaustive paging, watching signals and approvals concern existing lead policies. Kept those policies under (6195).
+- Execute guide (eight findings). Clarified the brief reply's role as a pointer. Kept the 12 rules and exact citation line under (6188)/(6194), including the replay warning for inline and mailed results. The executor owns the full citation grammar. Left existing rules for watching, idle proposals, closure/check exceptions, unavailable quotes and policy-note re-asks unchanged within the approved one-clause edit.
+
+**Measurements.** Measured UTF-8 bytes with `wc -lc` and a temporary Go test overlay on `TestWhiteboardSidecarPreferDiagramUsesParent` at the base and after manifest regeneration. The authenticated `ws` reader split the returned text before the exact command syntax and view appendices. Parent diagram and caller emoji used identical settings on both revisions.
+
+| Surface | Before | After |
+|---|---:|---:|
+| Executor source, bytes / lines | 7,219 / 100 | 6,117 / 60 |
+| Whiteboard source, bytes / lines | 12,275 / 81 | 11,610 / 128 |
+| Lead execute guide, bytes / lines | 2,634 / 14 | 2,816 / 14 |
+| Selected whiteboard, both off | 12,055 | 6,729 |
+| Full response, both off | 17,782 | 12,456 |
+| Selected whiteboard, both on | 12,734 | 7,408 |
+| Full response, both on | 18,461 | 13,135 |
+
+Both responses append 1,226 bytes of command syntax, 4,500 of view grammar (including separators), and a final LF. The selected body saves 5,326 bytes (44.2% with both off). The 229 bytes above the advisory upper target with both off retain explicit XML alternatives, policy values, patch rules and view placement. The executor keeps dispatch and quote safeguards above its aspirational size. The lead guide adds the panel cue within the existing 12 bullets.
+
+**Verification.** The focused MCP and board tests, Go vet, unified wait and Windows static guards, manifest regeneration, `generate-package-assets.py --check` and `--inventory`, and `git diff --check` passed. Python discovery ran 271 tests with 5 platform or opt-in skips. No warnings. Authenticated public and private tests exercise real reads, including omitted `session_key` on the private connection, diagram inheritance, caller-local emoji, command syntax and the full view convention. The private key cannot hold a session override, so its test sets both parent knobs and verifies only the diagram setting carries over. A public dispatch completes after one labelled advisory. Persistence and follow-up tests verify the accepted reply stays unchanged and does not warn again.
+
+The required package run passed `wswhiteboard`, `wsrsrc` and `mcp/toolgen`. MCP exceeded Go's default 10-minute package timeout. The `-timeout 40m` rerun finished with only `TestAlarmBoardSnapshotNoActivityIO` failing. A focused `go -C agents-plugin-tool test -run '^TestAlarmBoardSnapshotNoActivityIO$' -count=20 ./internal/mcp` reproduced the intermittent storage assertion at `whiteboard_audit_version_test.go:223,234` on an unmodified archive of `54bf7529eb` (3/20) and on `974465f4b8` (4/20). The lead is tracking this separately.
+
+**Review.** Full review of `54bf7529eb..974465f4b8` returned clean independent large-tier receipts for correctness, fit, test and performance. All four covered all 15 changed files. No repair round was needed.
