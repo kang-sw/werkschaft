@@ -336,10 +336,59 @@ func validResetTimestamp(raw json.RawMessage, redactionSecrets []string) string 
 	if !ok {
 		return ""
 	}
+	if !strictRFC3339Timestamp(value) {
+		return ""
+	}
 	if _, err := time.Parse(time.RFC3339Nano, value); err != nil {
 		return ""
 	}
 	return value
+}
+
+func strictRFC3339Timestamp(value string) bool {
+	if len(value) < len("2006-01-02T15:04:05Z") ||
+		value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
+		value[13] != ':' || value[16] != ':' {
+		return false
+	}
+	for _, index := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if !isASCIIDigit(value[index]) {
+			return false
+		}
+	}
+
+	suffix := 19
+	if value[suffix] == '.' {
+		suffix++
+		fractionStart := suffix
+		for suffix < len(value) && isASCIIDigit(value[suffix]) {
+			suffix++
+		}
+		if suffix == fractionStart {
+			return false
+		}
+	}
+	if suffix >= len(value) {
+		return false
+	}
+	if value[suffix] == 'Z' {
+		return suffix == len(value)-1
+	}
+	if value[suffix] != '+' && value[suffix] != '-' {
+		return false
+	}
+	if len(value)-suffix != len("+00:00") || value[suffix+3] != ':' ||
+		!isASCIIDigit(value[suffix+1]) || !isASCIIDigit(value[suffix+2]) ||
+		!isASCIIDigit(value[suffix+4]) || !isASCIIDigit(value[suffix+5]) {
+		return false
+	}
+	hour := int(value[suffix+1]-'0')*10 + int(value[suffix+2]-'0')
+	minute := int(value[suffix+4]-'0')*10 + int(value[suffix+5]-'0')
+	return hour <= 23 && minute <= 59
+}
+
+func isASCIIDigit(value byte) bool {
+	return value >= '0' && value <= '9'
 }
 
 func parseOpenRouterCredits(raw []byte) (*OpenRouterCredits, bool) {

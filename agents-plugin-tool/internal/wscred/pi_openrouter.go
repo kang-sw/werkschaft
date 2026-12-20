@@ -40,21 +40,13 @@ func (c piOpenRouterCredential) redactionSecrets() []string {
 	return secrets
 }
 
-// readPiOpenRouterLiteralKey reads only the literal OpenRouter credential
+// readPiOpenRouterCredential reads only the literal OpenRouter credential
 // stored in <dir>/auth.json: the api_key entry's "key" for type "api_key",
 // or the access token for type "oauth". Missing fields and non-literal
 // values (Pi "!command" or "$ENV" interpolation) yield an empty key: this
 // reader never executes commands, expands environment variables, follows
 // provider aliases, writes auth.json, or attempts an OAuth refresh.
 // Errors never include the credential file contents.
-func readPiOpenRouterLiteralKey(dir string) (string, error) {
-	cred, err := readPiOpenRouterCredential(dir)
-	if err != nil {
-		return "", err
-	}
-	return cred.literal, nil
-}
-
 func readPiOpenRouterCredential(dir string) (piOpenRouterCredential, error) {
 	if strings.TrimSpace(dir) == "" {
 		return piOpenRouterCredential{}, nil
@@ -71,18 +63,6 @@ func readPiOpenRouterCredential(dir string) (piOpenRouterCredential, error) {
 		return piOpenRouterCredential{}, errors.New("parse pi auth.json: invalid credential file")
 	}
 	return piOpenRouterCredentialFromDoc(doc)
-}
-
-// piOpenRouterLiteralKeyFromDoc extracts only the literal OpenRouter
-// credential from an already-decoded auth.json document. It shares the
-// literal-credential rules with readPiOpenRouterLiteralKey without opening
-// the credential file again.
-func piOpenRouterLiteralKeyFromDoc(doc map[string]json.RawMessage) (string, error) {
-	cred, err := piOpenRouterCredentialFromDoc(doc)
-	if err != nil {
-		return "", err
-	}
-	return cred.literal, nil
 }
 
 // piOpenRouterCredentialFromDoc decodes the literal OpenRouter credential
