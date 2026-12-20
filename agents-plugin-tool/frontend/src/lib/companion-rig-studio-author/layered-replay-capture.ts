@@ -15,8 +15,12 @@
 // runSequence except atMs/clockMs are rebased to the UTC epoch. Custom
 // layered_events are delivered at the first grid tick at or after at_sec
 // (at_sec == 0 on the initial dt=0 tick, so a 30 s horizon spends at most
-// 600 positive ticks). clip:mark events fired by the mixer are recorded at
-// the end of the sub-step that fired them and fed back into the next SM tick.
+// 600 positive ticks); inputs still pending at a non-grid horizon are
+// flushed by one partial final tick ending at the horizon. All sim times
+// are exact floats (never rounded to whole milliseconds), so sub-ms
+// stamps such as 0.0005s keep their fractional position. clip:mark events
+// fired by the mixer are recorded at the end of the sub-step that fired
+// them and fed back into the next SM tick.
 
 import type { StudioBridge, SpawnLifecycleEvent } from "./bridge.ts";
 import { sanitizeEvent } from "../companion-state-machine/dto.ts";
@@ -94,6 +98,16 @@ function mergeNote(base: string | undefined, extra: string): string {
   return [base, extra].filter(Boolean).join("; ");
 }
 
+const noteEncoder = new TextEncoder();
+
+/** Bounds a result note to 512 chars and 1024 UTF-8 bytes (whichever cuts
+ * first), by codepoints so multi-byte characters are never split. */
+function boundNote(text: string): string {
+  let out = [...text].slice(0, 512).join("");
+  while (out && (out.length > 512 || noteEncoder.encode(out).length > 1024)) out = [...out].slice(0, -1).join("");
+  return out;
+}
+
 function anchorText(anchor: SpawnLifecycleEvent["anchor"]): string | undefined {
   if (typeof anchor === "string" && anchor) return anchor;
   if (Array.isArray(anchor) && anchor.length === 3 && anchor[0] === "midpoint") return `midpoint:${anchor[1]}:${anchor[2]}`;
@@ -117,36 +131,6 @@ export async function captureLayeredReplay(
   guard?: LayeredReplayGuard,
 ): Promise<LayeredReplayResult> {
   const { signal: guardSignal, deadlineMs: guardDeadline, now: guardNow } = normalizeGuard(guard);
-  const throwIfGuard = () => {
-    if (guardSignal?.aborted) throw abortError("layered replay aborted");
-    if (guardDeadline !== undefined && guardNow() >= guardDeadline) throw abortError("layered replay deadline exceeded");
-  };
-  const awaitGuard = <T>(p: Promise<T>): Promise<T> => {
-    throwIfGuard();
-    if (!guardSignal && guardDeadline === undefined) return p;
-    return new Promise<T>((resolve, reject) => {
-      let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const onAbort = () => finish(() => reject(abortError(guardSignal?.aborted ? "layered replay aborted" : "layered replay deadline exceeded")));
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        if (timer !== undefined) clearTimeout(timer);
-        try { guardSignal?.removeEventListener?.("abort", onAbort); } catch { /* fake signals */ }
-        fn();
-      };
-      if (guardSignal) {
-        if (guardSignal.aborted) { reject(abortError("layered replay aborted")); return; }
-        try { guardSignal.addEventListener?.("abort", onAbort, { once: true }); } catch { /* deadline timer still applies */ }
-      }
-      if (guardDeadline !== undefined) {
-        const remain = guardDeadline - guardNow();
-        if (remain <= 0) { finish(() => reject(abortError("layered replay deadline exceeded"))); return; }
-        timer = setTimeout(onAbort, remain);
-      }
-      p.then(v => finish(() => resolve(v)), e => finish(() => reject(e)));
-    });
-  };
 
   // Validation before any hold, so bad input never touches live state.
   if (options.overlay === "skeletal_trace") throw new Error("layered replay: skeletal_trace is mutually exclusive with layered");
@@ -164,15 +148,56 @@ export async function captureLayeredReplay(
     throw new Error("layered replay: duration must be finite and within 0..30");
   }
   if (times?.length && horizonSec < times[times.length - 1]!) throw new Error("layered replay: layered_duration_sec must be >= max(times_sec)");
-  const horizonMs = Math.round(horizonSec * 1000);
+  const horizonMs = horizonSec * 1000;
   const customs = (options.layered_events ?? []).map(e => {
     if (!Number.isFinite(e.at_sec) || e.at_sec < 0 || e.at_sec > horizonSec) throw new Error("layered replay: layered_events at_sec must be within the horizon");
     const kind = typeof e.kind === "string" ? e.kind.trim() : "";
-    if (!kind || kind.length > 64) throw new Error("layered replay: layered_events kind must be a non-empty string of at most 64 chars");
+    if (!kind || [...kind].length > 64) throw new Error("layered replay: layered_events kind must be a non-empty string of at most 64 chars");
     if (e.payload !== undefined && !isRec(e.payload)) throw new Error("layered replay: layered_events payload must be an object");
-    return { atMs: Math.round(e.at_sec * 1000), kind, payload: e.payload };
+    return { atMs: e.at_sec * 1000, kind, payload: e.payload };
   }).sort((a, b) => a.atMs - b.atMs);
   const smokes = options.layered_preset === "smoke" ? buildSmokeSchedule() : [];
+
+  // One bundled guard for the whole replay: the caller's signal (when it
+  // has no deadline) is used directly; with a deadline, a single
+  // controller + single timer cover the entire capture, so inner awaits
+  // only register a signal listener (no timer per step). The timer and
+  // any forwarding listener are released in the `finally` below.
+  let guardAbortSignal: AbortSignal | undefined = guardSignal;
+  let guardTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleanupGuardLink: (() => void) | undefined;
+  if (guardDeadline !== undefined) {
+    const bundled = new AbortController();
+    guardAbortSignal = bundled.signal;
+    const onGuardAbort = () => { try { bundled.abort(); } catch { /* already aborted */ } };
+    try { guardSignal?.addEventListener?.("abort", onGuardAbort, { once: true }); } catch { /* deadline timer still applies */ }
+    cleanupGuardLink = () => { try { guardSignal?.removeEventListener?.("abort", onGuardAbort); } catch { /* fake signals */ } };
+    guardTimer = setTimeout(onGuardAbort, Math.max(0, guardDeadline - guardNow()));
+  }
+  const guardAbortMessage = () => guardDeadline !== undefined && guardNow() >= guardDeadline
+    ? "layered replay deadline exceeded" : "layered replay aborted";
+  const throwIfGuard = () => {
+    if (guardDeadline !== undefined && guardNow() >= guardDeadline) throw abortError("layered replay deadline exceeded");
+    if (guardAbortSignal?.aborted || guardSignal?.aborted) throw abortError("layered replay aborted");
+  };
+  const awaitGuard = <T>(p: Promise<T>): Promise<T> => {
+    throwIfGuard();
+    const sig = guardAbortSignal;
+    if (!sig) return p;
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => finish(() => reject(abortError(guardAbortMessage())));
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        try { sig.removeEventListener?.("abort", onAbort); } catch { /* fake signals */ }
+        fn();
+      };
+      if (sig.aborted) { reject(abortError(guardAbortMessage())); return; }
+      try { sig.addEventListener?.("abort", onAbort, { once: true }); } catch { /* flag-only signal: boundary checks still apply */ }
+      p.then(v => finish(() => resolve(v)), e => finish(() => reject(e)));
+    });
+  };
 
   const stage = S.stage;
   const collector = new LayeredEventCollector(horizonSec);
@@ -184,6 +209,14 @@ export async function captureLayeredReplay(
   let recording = false;
   let initialized = false;
   let simMs = 0;
+  let lastTickMs = 0;
+  let nextTickMs = LAYERED_REPLAY_TICK_MS;
+  let positiveTicks = 0;
+  let stageAcquired = false;
+  let sourcePackId = "";
+  let sourceEtag = "";
+  let bridgePackIdAtStart: string | undefined;
+  let bridgeRevAtStart: string | undefined;
   let eventClockSec = 0;
   let engine: SimReplayEngine | null = null;
   let engineHandedOff = false;
@@ -205,12 +238,32 @@ export async function captureLayeredReplay(
   const localSeqByInstance = new Map<number, number>();
   let localSeqCounter = 0;
   const releasedInstances = new Set<number>();
-  let pendingTextures = new Set<string>();
+  const pendingTextures = new Set<string>();
   const diagnostics: string[] = [];
   let sessionResume: (() => void) | undefined;
   let liveResume: (() => void) | undefined;
   const liveWasActive = liveDriver.active();
   const replayOwnerGetter = () => replayOwnerToken;
+
+  /** Fences a pack/rev change that landed while an await was pending:
+   * either seam (the session's loaded source or the bridge's bound
+   * pack/rev) moving away from its capture-time value aborts the replay
+   * instead of sampling the new pack under the old replay's timeline.
+   * A null replaySource (session busy/loading) is not by itself a change;
+   * the bridge values captured with the source still guard that window. */
+  const assertCurrent = () => {
+    if (!sourcePackId) return;
+    const cur = session.replaySource();
+    if (cur && (cur.packId !== sourcePackId || cur.etag !== sourceEtag)) {
+      throw new Error("layered replay: pack changed during replay");
+    }
+    if (bridgePackIdAtStart && S.state?.packInfo?.id !== bridgePackIdAtStart) {
+      throw new Error("layered replay: pack changed during replay");
+    }
+    if (bridgeRevAtStart && S.state?.rev !== bridgeRevAtStart) {
+      throw new Error("layered replay: pack changed during replay");
+    }
+  };
 
   const localSeqFor = (instanceSeq: number): number => {
     let seq = localSeqByInstance.get(instanceSeq);
@@ -279,10 +332,11 @@ export async function captureLayeredReplay(
       if (resolved) {
         const ok = await awaitGuard(m.deps.playBeat(beat, resolved, ++legacySeq));
         if (fenced) return;
+        throwIfGuard(); assertCurrent();
         if (ok) diffLayers(atMs);
       }
     }
-    throwIfGuard();
+    throwIfGuard(); assertCurrent();
     if (topSpawn?.length) stage?.spawn?.(topSpawn as CompanionSpawn[], replayOwnerGetter);
     if (beat.spawn?.length) stage?.spawn?.(beat.spawn, replayOwnerGetter);
   }
@@ -299,7 +353,7 @@ export async function captureLayeredReplay(
     for (let i = 0; i < beats.length; i++) {
       const beat = beats[i]!;
       const at = atMs + acc;
-      acc += Math.round(beat.ms);
+      acc += beat.ms;
       if (i === 0) await applyBeat(beat, at, intent.spawn);
       else pendingBeats.push({ atMs: at, beat });
     }
@@ -313,7 +367,16 @@ export async function captureLayeredReplay(
     }
     while (intentEnds.length && intentEnds[0]!.atMs <= atMs) {
       const end = intentEnds.shift()!;
-      if (end.intentId === legacyIntentId) { legacyIntentId = 0; replayOwnerToken = null; }
+      if (end.intentId === legacyIntentId) {
+        legacyIntentId = 0; replayOwnerToken = null;
+        // The hold is over: halt the manual mixer exactly as the live
+        // IntentPlayer halts at intent end, instead of leaving the last
+        // beat's base clip running on. The diff records its fade/exit
+        // pair at the end time.
+        eventClockSec = end.atMs / 1000;
+        manual?.stop();
+        diffLayers(end.atMs);
+      }
     }
   }
 
@@ -324,9 +387,16 @@ export async function captureLayeredReplay(
     replayOwnerToken = state.base
       ? [state.base.clip, state.base.section ?? "", state.base.startSec ?? "", state.base.endSec ?? "", state.base.seq ?? ""].join("|")
       : null;
-    manual?.setMixerState(state);
-    if (clips.length && manual) await awaitGuard(manual.ready(clips));
+    // Await clip readiness BEFORE applying the state: a cold program
+    // would otherwise activate late (when its load settles mid-step) and
+    // the enter/crossfade diff would be stamped at the wrong time.
+    if (clips.length && manual) {
+      await awaitGuard(manual.ready(clips));
+      if (fenced) return;
+      throwIfGuard(); assertCurrent();
+    }
     if (fenced) return;
+    manual?.setMixerState(state);
     diffLayers(atMs);
   }
 
@@ -339,43 +409,56 @@ export async function captureLayeredReplay(
     while (customIdx < customs.length && customs[customIdx]!.atMs <= atMs) customDue.push(customs[customIdx++]!);
     const marks = markQueue.splice(0, markQueue.length);
     const eng = engine!;
+    // One ordered event batch for both contracts: queued clip marks,
+    // then due smoke actions (their ctx patches merge as they are
+    // collected), then due custom inputs. The update contract consumes
+    // the batch in a single stepUpdate; the legacy contract delivers it
+    // event by event ahead of its tick.
+    const events: StateMachineEvent[] = [];
+    for (const m of marks) { const ev = makeEvent("clip:mark", { clip: m.clip, mark: m.mark, timeSec: m.timeSec }, atMs); if (ev) events.push(ev); }
+    for (const a of smokeDue) {
+      if (a.ctx) replayCtxRaw = mergeCtx(replayCtxRaw, a.ctx);
+      if (a.event) { const ev = makeEvent(a.event.kind, a.event.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
+    }
+    for (const c of customDue) { const ev = makeEvent(c.kind, c.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
     if (contract === "update") {
-      const events: StateMachineEvent[] = [];
-      for (const m of marks) { const ev = makeEvent("clip:mark", { clip: m.clip, mark: m.mark, timeSec: m.timeSec }, atMs); if (ev) events.push(ev); }
-      for (const a of smokeDue) {
-        if (a.ctx) replayCtxRaw = mergeCtx(replayCtxRaw, a.ctx);
-        if (a.event) { const ev = makeEvent(a.event.kind, a.event.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
-      }
-      for (const c of customDue) { const ev = makeEvent(c.kind, c.payload, atMs); if (ev) { noteSessionSwitch(ev); events.push(ev); } }
       const stepResult = await awaitGuard(eng.stepUpdate!(dtMs, events, buildCtx(atMs), pendingSwap ? swapEpoch : undefined, { replay: true }));
       if (fenced) return;
+      throwIfGuard(); assertCurrent();
+      // A fallen-back worker has no pose opinion: fail the capture
+      // instead of silently sampling the stale mixer pose as success.
+      if (stepResult.fallback || (stepResult.state && "fallback" in stepResult.state)) {
+        throw new Error("layered replay: update engine fell back");
+      }
       if (stepResult.swapLaptop) pendingSwap = false;
       const state = stepResult.state;
       if (state && !("fallback" in state)) await applyMixerState(state, atMs);
     } else {
-      const deliver = async (ev: StateMachineEvent) => {
-        noteSessionSwitch(ev);
+      for (const ev of events) {
         const r = await awaitGuard(eng.onEvent(ev, buildCtx(atMs)));
         if (fenced) return;
+        throwIfGuard(); assertCurrent();
+        if (r.fallback) throw new Error("layered replay: legacy engine fell back");
         if (r.intent) await applyIntent(r.intent, atMs);
-      };
-      for (const m of marks) { const ev = makeEvent("clip:mark", { clip: m.clip, mark: m.mark, timeSec: m.timeSec }, atMs); if (ev) await deliver(ev); }
-      for (const a of smokeDue) {
-        if (a.ctx) replayCtxRaw = mergeCtx(replayCtxRaw, a.ctx);
-        if (a.event) { const ev = makeEvent(a.event.kind, a.event.payload, atMs); if (ev) await deliver(ev); }
       }
-      for (const c of customDue) { const ev = makeEvent(c.kind, c.payload, atMs); if (ev) await deliver(ev); }
       const r = await awaitGuard(eng.tick(dtMs, buildCtx(atMs)));
-      if (!fenced && r.intent) await applyIntent(r.intent, atMs);
+      if (fenced) return;
+      throwIfGuard(); assertCurrent();
+      if (r.fallback) throw new Error("layered replay: legacy engine fell back");
+      if (r.intent) await applyIntent(r.intent, atMs);
     }
   }
 
-  async function advanceTo(targetMs: number): Promise<void> {
+  async function advanceTo(targetMs: number, final = false): Promise<void> {
     throwIfGuard();
-    if (!initialized) { initialized = true; await runTickAt(0, 0); }
-    while (simMs < targetMs) {
+    if (!initialized) { initialized = true; await runTickAt(0, 0); lastTickMs = 0; }
+    while (simMs < targetMs - 1e-9) {
       throwIfGuard();
-      let stopMs = Math.min(targetMs, (Math.floor(simMs / LAYERED_REPLAY_TICK_MS) + 1) * LAYERED_REPLAY_TICK_MS);
+      let stopMs = Math.min(targetMs, nextTickMs);
+      // Snap a target that lands within a nanosecond-scale epsilon of
+      // the grid onto the grid so float products (t * 1000) neither skip
+      // nor double-run the tick at that boundary.
+      if (Math.abs(stopMs - nextTickMs) <= 1e-6) stopMs = nextTickMs;
       const nb = pendingBeats[0]?.atMs;
       if (nb !== undefined && nb > simMs && nb < stopMs) stopMs = nb;
       const ne = intentEnds[0]?.atMs;
@@ -386,49 +469,72 @@ export async function captureLayeredReplay(
       simMs = stopMs;
       diffLayers(simMs);
       await applyDueBeats(simMs);
-      if (simMs % LAYERED_REPLAY_TICK_MS === 0) await runTickAt(simMs, LAYERED_REPLAY_TICK_MS);
+      if (Math.abs(simMs - nextTickMs) <= 1e-6) {
+        await runTickAt(simMs, simMs - lastTickMs);
+        lastTickMs = simMs;
+        nextTickMs += LAYERED_REPLAY_TICK_MS;
+        positiveTicks++;
+        if (positiveTicks > 600) throw new Error("layered replay: positive tick budget exceeded");
+      }
       if (fenced) throw abortError("layered replay aborted");
+    }
+    // Terminal flush: inputs (custom/smoke due, or queued clip marks)
+    // still pending at a non-grid horizon run in one partial final tick
+    // ending at the horizon. Grid ticks to a <=30s horizon number at
+    // most 599 before this point, so the partial tick is at most the
+    // 600th positive step.
+    if (final && lastTickMs < simMs - 1e-9) {
+      const hasDue = markQueue.length > 0
+        || (customIdx < customs.length && customs[customIdx]!.atMs <= simMs + 1e-9)
+        || (smokeIdx < smokes.length && smokes[smokeIdx]!.atMs <= simMs + 1e-9);
+      if (hasDue) {
+        if (positiveTicks >= 600) throw new Error("layered replay: positive tick budget exceeded");
+        await runTickAt(simMs, simMs - lastTickMs);
+        lastTickMs = simMs;
+        positiveTicks++;
+      }
     }
   }
 
   async function awaitSpawnsReady(): Promise<void> {
     if (!stage?.spawnsReady) return;
     throwIfGuard();
-    let signal = guardSignal;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let controller: AbortController | undefined;
-    if (!signal && guardDeadline !== undefined) {
-      controller = new AbortController();
-      signal = controller.signal;
-      timer = setTimeout(() => controller?.abort(), Math.max(0, guardDeadline - guardNow()));
-    }
     const timeoutMs = guardDeadline !== undefined ? Math.min(2000, Math.max(0, guardDeadline - guardNow())) : 2000;
     try {
-      const ready = await awaitGuard(stage.spawnsReady({ signal, timeoutMs }));
-      pendingTextures = new Set(ready.pending);
-      if (ready.pending.length === 0 && ready.ready.length > 0) {
-        eventClockSec = simMs / 1000;
-        stage.frameSpawns?.(0);
+      const ready = await awaitGuard(stage.spawnsReady({ signal: guardAbortSignal, timeoutMs }));
+      assertCurrent();
+      // Union, never replace: a texture still loading at any sampled
+      // tile is recorded in the note even if it becomes ready later.
+      // No frameSpawns here: the caller frames spawns at zero (after
+      // sampleZero) so the sampled pose and spawn visibility agree.
+      for (const p of ready.pending) {
+        if (typeof p === "string" && p && pendingTextures.size < 128) pendingTextures.add(p);
       }
     } catch (e) {
-      if (guardSignal?.aborted || (e instanceof Error && e.name === "AbortError")) throwIfGuard();
+      if (e instanceof Error && e.message.startsWith("layered replay: pack changed")) throw e;
+      if (guardAbortSignal?.aborted || guardSignal?.aborted || (e instanceof Error && e.name === "AbortError")) throwIfGuard();
       // spawnsReady classifying as pending instead of throwing is the
       // contract; a throwing stage seam leaves textures unrecorded.
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
   const sample = async (t: number): Promise<void> => {
     if (fenced) throw abortError("layered replay aborted");
     throwIfGuard();
-    const targetMs = Math.min(horizonMs, Math.max(0, Math.round(t * 1000)));
-    if (targetMs >= simMs) await advanceTo(targetMs);
-    else if (!initialized) { initialized = true; await runTickAt(0, 0); }
+    const targetMs = Number.isFinite(t) ? Math.min(horizonMs, Math.max(0, t * 1000)) : simMs;
+    if (targetMs >= simMs) await advanceTo(targetMs, targetMs >= horizonMs - 1e-9);
+    else if (!initialized) { initialized = true; await runTickAt(0, 0); lastTickMs = 0; }
     await awaitSpawnsReady();
-    throwIfGuard();
+    throwIfGuard(); assertCurrent();
+    if (fenced) throw abortError("layered replay aborted");
     eventClockSec = simMs / 1000;
+    // Zero/duplicate stamps and post-update samples alike: frame the
+    // current mixer pose first (sampleZero), then frame spawns at zero
+    // delta (particles + just-readied sticker textures), so the tile
+    // the caller renders next shows pose and spawn visibility from the
+    // same instant. Neither call advances replay time.
     manual?.sampleZero();
+    stage?.frameSpawns?.(0);
     diffLayers(simMs);
   };
 
@@ -438,31 +544,25 @@ export async function captureLayeredReplay(
     liveResume = liveDriver.hold();
     const source = session.replaySource();
     if (!source) throw new Error("layered replay: state machine is not ready (still loading or unavailable)");
+    sourcePackId = source.packId;
+    sourceEtag = source.etag;
+    bridgePackIdAtStart = S.state?.packInfo?.id;
+    bridgeRevAtStart = typeof S.state?.rev === "string" && S.state.rev ? S.state.rev : undefined;
     replayCtxRaw = { ...source.baseCtx };
     delete replayCtxRaw["memory"];
     replayCtxRaw["catalog"] = source.catalog;
     // Engine handoff: the creation is handed off only when awaitGuard
-    // resolves it. A rejection (abort/deadline) aborts the stalled fresh
-    // load promptly via the signal and registers a one-time late dispose
-    // for a creation that settles anyway; a resolved engine is never
-    // disposed by that handler, and the unwind dispose stays the single
-    // owner once handed off.
-    const creationAbort = new AbortController();
-    let creationTimer: ReturnType<typeof setTimeout> | undefined;
-    const abortCreation = () => { try { creationAbort.abort(); } catch { /* already aborted */ } };
-    const cleanupCreationWatch = () => {
-      if (creationTimer !== undefined) clearTimeout(creationTimer);
-      try { guardSignal?.removeEventListener?.("abort", abortCreation); } catch { /* fake signals */ }
-    };
-    try { guardSignal?.addEventListener?.("abort", abortCreation, { once: true }); } catch { /* deadline timer still applies */ }
-    if (guardDeadline !== undefined) creationTimer = setTimeout(abortCreation, Math.max(0, guardDeadline - guardNow()));
+    // resolves it, and the fresh load itself receives the bundled guard
+    // signal so a stalled load aborts promptly. A rejection (abort/
+    // deadline) registers a one-time late dispose for a creation that
+    // settles anyway; a resolved engine is never disposed by that
+    // handler, and the unwind dispose stays the single owner once
+    // handed off (marked immediately, before any further check).
     let creation: Promise<SimReplayEngine | null>;
     try {
-      creation = session.createReplayEngine({ source, signal: creationAbort.signal });
-    } catch (abortErr) {
-      abortCreation();
-      cleanupCreationWatch();
-      throw abortErr;
+      creation = session.createReplayEngine({ source, signal: guardAbortSignal });
+    } catch (creationErr) {
+      throw creationErr;
     }
     const disposeLateCreation = () => {
       let disposed = false;
@@ -473,13 +573,11 @@ export async function captureLayeredReplay(
     try {
       engine = await awaitGuard(creation);
     } catch (creationErr) {
-      abortCreation();
       disposeLateCreation();
       throw creationErr;
-    } finally {
-      cleanupCreationWatch();
     }
     engineHandedOff = engine !== null;
+    throwIfGuard(); assertCurrent();
     if (!engine) { disposeLateCreation(); throw new Error("layered replay: isolated replay engine unavailable"); }
     contract = engine.contract?.() ?? "legacy";
     if (contract === "update" && typeof engine.stepUpdate !== "function") {
@@ -490,6 +588,11 @@ export async function captureLayeredReplay(
       onSpawn: entry => { if (!fenced) stage?.spawnFromMixer?.(entry); },
       onDiagnostic: message => { if (!fenced && diagnostics.length < 4) diagnostics.push(message.slice(0, 200)); },
     });
+    // The stage is acquired only here, once the manual driver exists:
+    // until this flag is set the unwind must not clear live spawns or
+    // alter any live guard (a creation/source failure never touched
+    // the stage, so it must not reset it either).
+    stageAcquired = true;
     stage?.setLiveRenderGuarded?.(true);
     stage?.setSpawnsSuspended?.(true);
     stage?.setSpawnLifecycle?.(onLifecycle);
@@ -498,46 +601,59 @@ export async function captureLayeredReplay(
     stage?.clearSpawns?.("reset");
     recording = true;
     eventClockSec = 0;
-    const captured = await awaitGuard(captureSequence(input, {
+    // Await captureSequence directly — never race it with awaitGuard:
+    // an outer race could reject (and unwind/resume live) while its
+    // inner sample await is still settling, letting captureSequence's
+    // renderer restore run after live rendering resumed. Cancellation
+    // reaches the inner awaits through the bundled guard signal (each
+    // raced individually), captureSequence checks the same signal
+    // before rendering any tile and bounds its PNG encode with it, and
+    // its `finally` restores the renderer before this await settles.
+    const captured = await captureSequence(input, {
       packId: options.packId, view: options.view, timesSec: options.timesSec, frames: options.frames,
       startSec: options.startSec, endSec: options.endSec, background: options.background,
       foreground: options.foreground, hideProps: options.hideProps, clipKey: options.clipKey,
       playheadS: options.playheadS, labels: options.labels, document: options.document,
-      maxFrames: options.maxFrames, replay: { durationSec: horizonSec, sample },
-    }));
-    throwIfGuard();
-    await advanceTo(horizonMs);
+      maxFrames: options.maxFrames, replay: { durationSec: horizonSec, sample, ...(guardAbortSignal ? { signal: guardAbortSignal } : {}) },
+    });
+    throwIfGuard(); assertCurrent();
+    await advanceTo(horizonMs, true);
     await awaitSpawnsReady();
-    throwIfGuard();
-    const notes = [captured.note,
+    throwIfGuard(); assertCurrent();
+    const stickerNote = pendingTextures.size ? "sticker textures still loading: " + [...pendingTextures].join(", ") : "";
+    const notes = boundNote([captured.note, stickerNote,
       diagnostics.length ? "mixer: " + diagnostics.join("; ") : "",
-      pendingTextures.size ? "sticker textures still loading: " + [...pendingTextures].join(", ") : "",
-    ].filter(Boolean).join("; ");
+    ].filter(Boolean).join("; "));
     result = { ...captured, ...(notes ? { note: notes } : {}), layered: true,
       layered_events: collector.events, layered_events_truncated: collector.truncated };
   } catch (e) {
     failure = e;
+  } finally {
+    // Unwind in every outcome; each step is guarded so one failure cannot
+    // skip the rest. Cleanup despawns are fenced out of the timeline.
+    // Stage guard/spawn resets run only when the stage was acquired.
+    if (guardTimer !== undefined) clearTimeout(guardTimer);
+    cleanupGuardLink?.();
+    fenced = true;
+    recording = false;
+    const unwind = (label: string, fn: () => void) => { try { fn(); } catch (e) { restoreErrors.push(label + ": " + errText(e)); } };
+    unwind("manual stop", () => manual?.stop());
+    unwind("engine dispose", () => { if (engineHandedOff) engine?.dispose(); });
+    if (stageAcquired) {
+      unwind("clear spawns", () => stage?.clearSpawns?.("reset"));
+      unwind("spawn lifecycle", () => stage?.setSpawnLifecycle?.(null));
+      unwind("replay spawn context", () => stage?.setReplaySpawnContext?.(null));
+      unwind("spawns suspended", () => stage?.setSpawnsSuspended?.(false));
+      if (!liveWasActive) unwind("pose restore", () => S.evaluateCurrentPose?.());
+    }
+    unwind("live driver resume", () => liveResume?.());
+    unwind("session resume", () => sessionResume?.());
+    if (stageAcquired) unwind("live render guard", () => stage?.setLiveRenderGuarded?.(false));
   }
-
-  // Unwind in every outcome; each step is guarded so one failure cannot
-  // skip the rest. Cleanup despawns are fenced out of the timeline.
-  fenced = true;
-  recording = false;
-  const unwind = (label: string, fn: () => void) => { try { fn(); } catch (e) { restoreErrors.push(label + ": " + errText(e)); } };
-  unwind("manual stop", () => manual?.stop());
-  unwind("engine dispose", () => engine?.dispose());
-  unwind("clear spawns", () => stage?.clearSpawns?.("reset"));
-  unwind("spawn lifecycle", () => stage?.setSpawnLifecycle?.(null));
-  unwind("replay spawn context", () => stage?.setReplaySpawnContext?.(null));
-  unwind("spawns suspended", () => stage?.setSpawnsSuspended?.(false));
-  if (!liveWasActive) unwind("pose restore", () => S.evaluateCurrentPose?.());
-  unwind("live driver resume", () => liveResume?.());
-  unwind("session resume", () => sessionResume?.());
-  unwind("live render guard", () => stage?.setLiveRenderGuarded?.(false));
 
   if (failure) throw failure;
   if (result && restoreErrors.length) {
-    result = { ...result, note: mergeNote(result.note, "restore failed: " + restoreErrors.join("; ")) };
+    result = { ...result, note: boundNote(mergeNote(result.note, "restore failed: " + restoreErrors.join("; "))) };
   }
   if (!result) throw abortError("layered replay aborted");
   return result;

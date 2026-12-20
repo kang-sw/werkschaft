@@ -33,7 +33,10 @@ export class LayeredEventCollector {
 
   add(event: CompanionStudioLayeredEvent): void {
     if (this.truncated) return;
-    const t = Math.min(Math.round(Math.min(Math.max(event.t_sec, this.lastT), this.horizonSec) * 1000) / 1000, this.horizonSec);
+    // Exact (unrounded) clamp: sub-millisecond stamps such as 0.0005s keep
+    // their fractional time instead of snapping to whole milliseconds.
+    const raw = Number.isFinite(event.t_sec) ? event.t_sec : this.lastT;
+    const t = Math.min(Math.max(raw, this.lastT), this.horizonSec);
     const stamped = t === event.t_sec ? event : { ...event, t_sec: t };
     const json = JSON.stringify(stamped);
     const cost = encoder.encode(json).length + (this.events.length ? 1 : 0);
@@ -70,7 +73,11 @@ const EPS = 0.001;
  * `crossfade` when the previous weight was positive and the new one is
  * still fading in); reaching full weight is `fade in` at weight 1;
  * reaching zero weight (or vanishing while positive) is `fade out` at
- * weight 0, followed by `exit` when the lane is gone.
+ * weight 0, followed by `exit` when the lane is gone. A `finished` layer
+ * is already gone (its tombstone snapshot lingers at weight 0), so the
+ * transition into `finished` emits that fade-out/exit pair exactly once
+ * and later finished snapshots stay silent; a lane reviving after a
+ * finished tombstone enters afresh.
  */
 export function diffLayerSnapshots(
   prev: ReadonlyMap<string, LayerSnap>,
@@ -81,8 +88,18 @@ export function diffLayerSnapshots(
   const seen = new Set<string>();
   for (const layer of next) {
     seen.add(layer.id);
-    const before = prev.get(layer.id);
+    const beforeSnap = prev.get(layer.id);
+    const before = beforeSnap?.finished ? undefined : beforeSnap;
     const weight = clampWeight(layer.weight);
+    if (layer.finished) {
+      if (before) {
+        if (before.weight > EPS) {
+          emit({ t_sec: tSec, type: "fade", lane: layer.id, clip: before.clip, phase: "out", weight: 0 });
+        }
+        emit({ t_sec: tSec, type: "layer", lane: layer.id, clip: before.clip, action: "exit" });
+      }
+      continue;
+    }
     if (!before) {
       emit({ t_sec: tSec, type: "layer", lane: layer.id, clip: layer.clip, action: "enter" });
       if (weight < 1 - EPS) emit({ t_sec: tSec, type: "fade", lane: layer.id, clip: layer.clip, phase: "in", weight });
@@ -102,7 +119,7 @@ export function diffLayerSnapshots(
     }
   }
   for (const before of prev.values()) {
-    if (seen.has(before.id)) continue;
+    if (seen.has(before.id) || before.finished) continue;
     if (before.weight > EPS) {
       emit({ t_sec: tSec, type: "fade", lane: before.id, clip: before.clip, phase: "out", weight: 0 });
     }

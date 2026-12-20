@@ -25,10 +25,17 @@ export interface SequenceEvaluator {
  * not advance replay time) and resolves once the pose, spawns, and clip /
  * sticker readiness for that tile are rendered. When present it replaces
  * evaluator seeking while reusing the same framing/tile/restore pipeline;
- * the synchronous evaluator path is otherwise unchanged. */
+ * the synchronous evaluator path is otherwise unchanged. `signal`, when
+ * supplied, bounds the whole replay capture: it is checked before and
+ * after every sample (so no tile renders after an abort) and races the
+ * final PNG encode. The renderer's capture state is restored in
+ * `finally` before this promise settles in every outcome, so a caller
+ * that awaits the promise (rather than racing it) can safely resume
+ * live rendering only after restoration has happened. */
 export interface SequenceReplay {
   durationSec: number;
   sample(t: number): Promise<void>;
+  signal?: AbortSignal;
 }
 export function computeSequenceLayout(view: SequenceView, frameCount: number, maxFrames?: number) {
   const cap = view === "quad" ? 4 : view === "front_side" ? Math.min(TIMELINE_RANGE_MAX_SPLITS, Math.max(6, maxFrames ?? 6)) : 12;
@@ -59,7 +66,7 @@ export function resolveSequenceTimes(options: SequenceTiming) {
   return { times, frameTimesS: times.map(t => Math.round(t * 1000) / 1000),
     note: [clamped ? "timestamps clamped to clip duration" : "", adjusted ? "loop-end samples adjusted to pre-wrap pose" : ""].filter(Boolean).join("; ") || undefined };
 }
-export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator; replay?: SequenceReplay; maxFrames?: number }): Promise<SequenceResult> {
+export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator; replay?: SequenceReplay; maxFrames?: number; signal?: AbortSignal }): Promise<SequenceResult> {
   const requested = options.frames ?? options.timesSec?.length ?? 1;
   const view = options.view ?? (requested > 1 ? "front_side" : "quad");
   const count = requested > 1 && (options.evaluator || options.replay) ? requested : 1;
@@ -85,9 +92,18 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   // matrix/prop reconciliation the synchronous evaluator uses. Called for
   // every tile including duplicates; the replay itself owns zero-advance
   // semantics for repeated timestamps.
+  const replaySignal = options.replay?.signal ?? options.signal;
+  const throwIfReplayAborted = () => {
+    if (replaySignal?.aborted) { const e = new Error("layered replay aborted"); e.name = "AbortError"; throw e; }
+  };
   const evaluateReplay = async (t: number) => {
+    throwIfReplayAborted();
     renderer.setRenderTarget(null);
     await options.replay!.sample(t);
+    // An abort that landed while the sample awaited must not render:
+    // the caller's await of this promise rejects only after the
+    // restore in `finally` below has run.
+    throwIfReplayAborted();
     input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
     if (reconcileProps) reconcileProps();
     else for (const object of input.helpers) object.visible = false;
@@ -166,6 +182,23 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
       try { restoreRenderer?.(); } finally { restoreWorkspace?.(); }
     }
   }
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
+  // The renderer state is already restored by the `finally` above;
+  // bound only the encode wait itself against the replay signal.
+  throwIfReplayAborted();
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      try { replaySignal?.removeEventListener?.("abort", onAbort); } catch { /* fake signals */ }
+      fn();
+    };
+    const onAbort = () => finish(() => { const e = new Error("layered replay aborted"); e.name = "AbortError"; reject(e); });
+    if (replaySignal?.aborted) { onAbort(); return; }
+    try { replaySignal?.addEventListener?.("abort", onAbort, { once: true }); } catch { /* flag-only signal */ }
+    try {
+      canvas.toBlob(value => finish(() => value ? resolve(value) : reject(new Error("PNG encoding failed"))), "image/png");
+    } catch (e) { finish(() => reject(e)); }
+  });
   return { blob, width: canvas.width, height: canvas.height, hideProps: !!options.hideProps, focusSource, ...metadata };
 }
