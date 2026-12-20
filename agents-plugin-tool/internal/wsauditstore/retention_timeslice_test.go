@@ -731,7 +731,11 @@ func TestRefreshRetentionMetadataKeyGuardsDormancyTransition(t *testing.T) {
 }
 
 func TestRetentionPassRecomputesAfterCacheInvalidationMidSlice(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)}
+	// Anchor to wall clock: rotated fake-clock seals must stay in the same
+	// clock domain as real unrotated tail ModTimes, otherwise activity (tail
+	// mtime) jumps Now past Retention vs the fixed fake seals and Age evicts
+	// freshly frozen segments on future dates.
+	clock := &fakeClock{now: time.Now().UTC().Truncate(time.Second)}
 	root := tempRoot(t)
 
 	s, _ := openTest(t, root, func(o *Options) {
