@@ -601,6 +601,7 @@
       });
       syncPairedToolRows(box);
       flushCallDetailsUpdated(updated);
+      if (added.length) convoDateScan = true;
       if (box === entriesBox()) queueConvoResidency(box);
       return added;
     } finally {
@@ -617,6 +618,190 @@
   function gappedKey(box, oldest) {
     var last = lastEntryEl(box);
     return !!(last && oldest && oldest > (last.getAttribute("data-last") || last.getAttribute("data-entry")));
+  }
+
+  // --- row-owned quiet date separators ---------------------------------------
+  // Pure local-calendar boundary planning lives in the generated classic
+  // module conv-date-separator-classic.mjs (WsConvDateSeparator), loaded ahead
+  // of this fragment. Rows stay the only direct children of .centries: the
+  // header is the row's first child (never a spacer or unkeyed .centries
+  // child), its text stays accessible, and its hairlines are presentational.
+  // Timeline mutations set convoDateScan; the residency read/write pass plans
+  // headers from resident rows and applies them in the write phase using the
+  // same geometry snapshot, retaining logical timestamps and measured
+  // separator height in scalar range items.
+  var WsDateSep = (function () {
+    var c = typeof WsConvDateSeparator !== "undefined" ? WsConvDateSeparator
+      : (typeof window !== "undefined" ? window.WsConvDateSeparator : null);
+    return c && typeof c.planDateHeaders === "function" && typeof c.parseTimestamp === "function" ? c : null;
+  })();
+  var convoDateScan = true;
+  var CONVO_DATE_CLASS = "conv-date-sep";
+  var CONVO_DATE_BODY_CLASS = "conv-date-body";
+  function convoDateRowTime(row) {
+    if (!WsDateSep || !row) return null;
+    var time = row.querySelector ? row.querySelector("time[data-ms]") : null;
+    return WsDateSep.parseTimestamp(row.getAttribute ? row.getAttribute("data-at") : "", time ? time.getAttribute("data-ms") : null);
+  }
+  function convoDateRowHidden(row) {
+    if (!row) return true;
+    if (row.hidden || (row.hasAttribute && row.hasAttribute("hidden"))) return true;
+    var style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(row) : null;
+    return !!(style && style.display === "none");
+  }
+  function convoDateHeaderOf(row) {
+    for (var c = row && row.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.classList && c.classList.contains(CONVO_DATE_CLASS)) return c;
+    }
+    return null;
+  }
+  function convoDateHeaderMake(day, label) {
+    var box = doc.createElement("div");
+    box.className = CONVO_DATE_CLASS;
+    box.setAttribute("data-conv-date", day);
+    var left = doc.createElement("span");
+    left.className = "conv-date-rule";
+    left.setAttribute("aria-hidden", "true");
+    var text = doc.createElement("span");
+    text.className = "conv-date-label";
+    text.textContent = label;
+    var right = doc.createElement("span");
+    right.className = "conv-date-rule";
+    right.setAttribute("aria-hidden", "true");
+    box.appendChild(left); box.appendChild(text); box.appendChild(right);
+    return box;
+  }
+  // Cardref roots paint card chrome and lay children in a flex row; with a
+  // header the original children move into a body wrapper that keeps the card
+  // while the row root stacks header above it vertically.
+  function convoDateWrapBody(row) {
+    if (childByClass(row, CONVO_DATE_BODY_CLASS)) return;
+    var hdr = convoDateHeaderOf(row);
+    var body = doc.createElement("div");
+    body.className = CONVO_DATE_BODY_CLASS;
+    var nodes = [];
+    for (var c = row.firstChild; c; c = c.nextSibling) if (c !== hdr) nodes.push(c);
+    for (var i = 0; i < nodes.length; i++) body.appendChild(nodes[i]);
+    row.appendChild(body);
+  }
+  function convoDateUnwrapBody(row) {
+    var body = childByClass(row, CONVO_DATE_BODY_CLASS);
+    if (!body) return;
+    while (body.firstChild) row.insertBefore(body.firstChild, body);
+    row.removeChild(body);
+  }
+  function convoDateApply(row, plan) {
+    var hdr = convoDateHeaderOf(row), changed = false;
+    var body = childByClass(row, CONVO_DATE_BODY_CLASS);
+    var isCard = row.classList && row.classList.contains("cardref");
+    if (!plan) {
+      if (hdr) { row.removeChild(hdr); changed = true; }
+      if (row.hasAttribute && row.hasAttribute("data-date-sep")) { row.removeAttribute("data-date-sep"); changed = true; }
+      if (body) { convoDateUnwrapBody(row); changed = true; }
+      return changed;
+    }
+    if (row.getAttribute("data-date-sep") !== plan.day) { row.setAttribute("data-date-sep", plan.day); changed = true; }
+    if (!hdr) {
+      if (isCard && !body) { convoDateWrapBody(row); body = childByClass(row, CONVO_DATE_BODY_CLASS); changed = true; }
+      hdr = convoDateHeaderMake(plan.day, plan.label);
+      row.insertBefore(hdr, row.firstChild);
+      changed = true;
+    } else {
+      if (hdr.getAttribute("data-conv-date") !== plan.day) { hdr.setAttribute("data-conv-date", plan.day); changed = true; }
+      var label = hdr.querySelector ? hdr.querySelector(".conv-date-label") : null;
+      if (label && label.textContent !== plan.label) { label.textContent = plan.label; changed = true; }
+      if (isCard && !body) { convoDateWrapBody(row); changed = true; }
+      else if (!isCard && body) { convoDateUnwrapBody(row); changed = true; }
+    }
+    return changed;
+  }
+  function convoDateFormat(ms) {
+    if (typeof wsDtf !== "function") return "";
+    var f = wsDtf("d");
+    return f && typeof f.format === "function" ? f.format(ms) : "";
+  }
+  // Header flow height inside row (margin + box + row gap), measured only in
+  // read phases. Zero when no header is present. Gap applies only when the
+  // row is actually a column flex or grid container: block rows can retain a
+  // computed row-gap that creates no spacing.
+  function convoDateFlowGap(style) {
+    if (!style) return 0;
+    var display = style.display || "";
+    if (display !== "grid" && display !== "inline-grid") {
+      if (display !== "flex" && display !== "inline-flex") return 0;
+      var dir = style.flexDirection || "row";
+      if (dir === "row" || dir === "row-reverse") return 0;
+    }
+    return parseFloat(style.rowGap) || 0;
+  }
+  function convoDateHeaderFlow(row) {
+    var hdr = convoDateHeaderOf(row);
+    if (!hdr) return 0;
+    var hs = window.getComputedStyle(hdr), hr = hdr.getBoundingClientRect();
+    var rs = window.getComputedStyle(row);
+    return hr.height + (parseFloat(hs.marginTop) || 0) + (parseFloat(hs.marginBottom) || 0) + convoDateFlowGap(rs);
+  }
+  function convoDateAnchor(box, view) {
+    for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.wsRange || !c.getAttribute("data-entry")) continue;
+      var r = c.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      if (r.bottom > view.top) return { node: c, rect: r };
+    }
+    return null;
+  }
+  // Plan headers for the resident sequence after this pass's evictions and
+  // restorations. Restored rows take their logical timestamp from the range
+  // item scalar metadata; spacers themselves never stand in for a day.
+  function convoDatePlan(box, evict, restoreKeys) {
+    var want = Object.create(null), ops = [], layoutChange = false;
+    if (!WsDateSep) return { want: want, ops: ops, layoutChange: false };
+    var evicted = Object.create(null), restoring = Object.create(null);
+    for (var i = 0; i < evict.length; i++) evicted[evict[i].k] = true;
+    for (var r = 0; r < restoreKeys.length; r++) restoring[restoreKeys[r]] = true;
+    var items = [];
+    for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.wsRange) {
+        var its = c.wsRange.items;
+        for (var j = 0; j < its.length; j++) {
+          var it = its[j];
+          if (!restoring[it.k]) continue;
+          var rts = typeof it.ts === "number" && isFinite(it.ts) && it.ts > 0
+            ? it.ts : WsDateSep.parseTimestamp(it.at, null);
+          items.push({ key: it.k, ts: rts, hidden: it.v === 0, virtual: true });
+        }
+        continue;
+      }
+      var k = c.getAttribute("data-entry");
+      if (!k || evicted[k]) continue;
+      var ts = convoDateRowTime(c);
+      if (ts === null) { items.push({ key: k, ts: null, hidden: false, row: c }); continue; }
+      items.push({ key: k, ts: ts, hidden: convoDateRowHidden(c), row: c });
+    }
+    var plan = WsDateSep.planDateHeaders(items.map(function (x) {
+      return { key: x.key, at: x.ts === null ? "" : x.ts, hidden: x.hidden };
+    }), convoDateFormat);
+    plan.forEach(function (p) { want[p.key] = p; });
+    items.forEach(function (x) {
+      if (x.virtual) { if (want[x.key]) layoutChange = true; return; }
+      var p = want[x.key] || null;
+      var hdr = convoDateHeaderOf(x.row);
+      var body = childByClass(x.row, CONVO_DATE_BODY_CLASS);
+      var rowDay = x.row.getAttribute("data-date-sep") || "";
+      var lbl = hdr && hdr.querySelector ? hdr.querySelector(".conv-date-label") : null;
+      var changed;
+      if (p) {
+        changed = !hdr || rowDay !== p.day || (hdr.getAttribute("data-conv-date") || "") !== p.day ||
+          !lbl || lbl.textContent !== p.label ||
+          (x.row.classList && x.row.classList.contains("cardref") && !body);
+        if (changed && !hdr) layoutChange = true;
+      } else {
+        changed = !!hdr || !!rowDay || !!body;
+        if (changed && hdr) layoutChange = true;
+      }
+      if (changed) ops.push({ row: x.row, key: x.key, plan: p });
+    });
+    return { want: want, ops: ops, layoutChange: layoutChange };
   }
 
   // Off-screen entries fold into scalar range spacers; no detached row survives.
@@ -655,7 +840,7 @@
       convoResidencyLedger.deleteSurfaceItemNodes("conversation", "~spacers");
     }
     convoResidencyRows.clear(); convoSpacers.clear(); convoDirty.clear(); convoLeased.clear();
-    convoScan = true; convoSpacerNodes = 0;
+    convoScan = true; convoSpacerNodes = 0; convoDateScan = true;
   }
   // sel, when given, is the read pass's set of selected rows.
   function convoEntryProtection(row, sel) {
@@ -815,7 +1000,7 @@
         var k = c.getAttribute("data-entry");
         if (!k || c.wsRange || held.has(k)) continue;
         var row = c, r = row.getBoundingClientRect();
-        if (!r.width && !r.height) { hid.push({ node: row, k: k, down: down, item: { k: k, at: row.getAttribute("data-at") || "", s: 0, m: 0, v: 0 } }); continue; }
+        if (!r.width && !r.height) { hid.push({ node: row, k: k, down: down, item: { k: k, at: row.getAttribute("data-at") || "", ts: convoDateRowTime(row), s: 0, m: 0, v: 0, sep: 0 } }); continue; }
         if (down ? r.bottom > view.top : r.top < view.bottom) {
           if (down && r.top < view.bottom) pass.anchor = { node: row, rect: r };
           c = null; return null;
@@ -912,8 +1097,17 @@
         var far = t && (!b || t.d >= b.d) ? t : b, near = convoNearest(cursors, view);
         if (far && (M > cap || near && M >= cap && near.d < far.d)) {
           var style = window.getComputedStyle(far.node), v = style.display === "none" ? 0 : 1, m = v ? parseFloat(style.marginTop) || 0 : 0;
-          far.item = { k: far.k, at: far.node.getAttribute("data-at") || "", v: v, m: m,
-            s: v ? far.rect.height + m + (parseFloat(style.marginBottom) || 0) : 0 };
+          var item = { k: far.k, at: far.node.getAttribute("data-at") || "", ts: convoDateRowTime(far.node), v: v, m: m,
+            s: v ? far.rect.height + m + (parseFloat(style.marginBottom) || 0) : 0, sep: 0 };
+          if (v) {
+            var eh = convoDateHeaderOf(far.node);
+            if (eh) {
+              var ehs = window.getComputedStyle(eh), ehr = eh.getBoundingClientRect();
+              var sep = ehr.height + (parseFloat(ehs.marginTop) || 0) + (parseFloat(ehs.marginBottom) || 0) + convoDateFlowGap(style);
+              if (sep > 0) { item.sep = sep; item.s = Math.max(0, item.s - sep); }
+            }
+          }
+          far.item = item;
           Array.prototype.push.apply(evict, far.hid); evict.push(far); M -= far.hid.length + 1;
           if (far === t) t = nextTop(); else b = nextBot();
         } else if (near && M < cap) {
@@ -922,11 +1116,29 @@
           if (near.up) { cur.up--; cur.ub -= step; } else { cur.dn++; cur.dt += step; }
         } else break;
       }
-      if (restore.length) { while (t) t = nextTop(); top = pane.scrollTop; }
       var gap = evict.length ? parseFloat(window.getComputedStyle(box).rowGap) || 0 : 0;
+    }
+    var dateWork = null, dateLayout = false;
+    if (WsDateSep && (convoDateScan || acct.length || gone.length || evict.length || restore.length)) {
+      dateWork = convoDatePlan(box, evict, restore);
+      convoDateScan = false;
+      dateLayout = dateWork.layoutChange;
+      for (var ei = 0; ei < evict.length; ei++) if (evict[ei].item && evict[ei].item.sep > 0) dateLayout = true;
+    } else if (convoDateScan) {
+      convoDateScan = false;
+    }
+    if (restore.length || dateLayout) {
+      if (restore.length) while (t) t = nextTop();
+      top = pane.scrollTop;
+      if (dateLayout && top > 0 && !pass.anchor) {
+        if (!view) view = pane.getBoundingClientRect();
+        if (view && view.bottom > view.top) pass.anchor = convoDateAnchor(box, view);
+      }
+      if (pass.anchor) pass.anchor.offset = convoDateHeaderFlow(pass.anchor.node);
     }
     var exhausted = !!ledger && !ledger.canAutoExpand("conversation");
     if (!acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
+        !(dateWork && dateWork.ops.length) &&
         exhausted === !!convoManualLoad && convoSpacers.size === convoSpacerNodes) return;
     // Evict in document order so runs append to their neighbouring spacer.
     evict = evict.filter(function (x) { return x.down; }).concat(evict.filter(function (x) { return !x.down; }).reverse());
@@ -936,6 +1148,16 @@
       // Records pending before this write come from other writers; records
       // after it are this pass's own replacements and are discarded below.
       var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;
+      if (dateWork) dateWork.ops.forEach(function (op) {
+        if (!convoDateApply(op.row, op.plan)) return;
+        if (ledger) {
+          var de = rows.get(op.key);
+          if (de && de.node === op.row) {
+            de.count = ledger.countDomNodes(op.row);
+            ledger.setSurfaceItemNodes("conversation", op.key, de.count);
+          }
+        }
+      });
       function lease(k, reasons, sig) {
         var e = rows.get(k);
         if (!e) return;
@@ -953,6 +1175,7 @@
       evict.forEach(function (item) {
         var row = item.node;
         if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row, writeSel).length) return;
+        convoDateApply(row, null);
         var html = row.outerHTML;
         convoEntryHTML.set(item.k, html, { bytes: html.length * 2 });
         convoEvictInto(box, row, item.item, gap);
@@ -960,13 +1183,15 @@
         if (ledger) { ledger.deleteSurfaceItemNodes("conversation", item.k); ledger.disposeOwner(convoEntryOwner(item.k)); }
       });
       var cold = null, overflowAnchor = pane.style.overflowAnchor, keys = entryKeys(box);
-      if (restore.length) pane.style.overflowAnchor = "none";
+      var compensate = restore.length || (dateLayout && pass.anchor && top > 0);
+      if (compensate) pane.style.overflowAnchor = "none";
       restore.forEach(function (k) {
         var sp = keys[k], html = convoEntryHTML && convoEntryHTML.get(k);
         if (!sp || !sp.wsRange || sp.parentNode !== box) return;
         if (typeof html !== "string") { if (!cold) cold = { k: k, cursor: convoAfter(sp, k) }; return; }
         var row = entryRowNode(html, k);
         if (!row || !(sp = convoIsolate(box, sp, k))) return;
+        if (dateWork) convoDateApply(row, dateWork.want[k] || null);
         box.replaceChild(row, sp); convoSpacers.delete(sp); keys[k] = row;
         convoEntryHTML.delete(k);
         rows.set(k, { node: row, count: ledger ? ledger.countDomNodes(row) : 0, sig: "" });
@@ -982,14 +1207,18 @@
         convoSpacerNodes = convoSpacers.size;
         ledger.setSurfaceItemNodes("conversation", "~spacers", convoSpacerNodes);
       }
-      if (restore.length) {
-        // Read after the restored HTML lays out; never measure in the write.
+      if (compensate) {
+        // Read after the restored/date-adjusted HTML lays out; never measure in the write.
         wsReadPhase(function () {
           if (epoch !== convoResidencyEpoch) return;
-          var current = pane.scrollTop, delta = anchor && anchor.node.parentNode === box ? anchor.node.getBoundingClientRect().top - anchor.rect.top : 0;
+          var current = pane.scrollTop, delta = 0;
+          if (anchor && anchor.node.parentNode === box) {
+            var after = anchor.node.getBoundingClientRect();
+            delta = after.top + convoDateHeaderFlow(anchor.node) - (anchor.rect.top + (anchor.offset || 0));
+          }
           wsWritePhase(function () {
             if (epoch !== convoResidencyEpoch) return;
-            if (delta && current === top) pane.scrollTop = current + delta;
+            if (delta && current === top && (top > 0 || restore.length)) pane.scrollTop = current + delta;
             pane.style.overflowAnchor = overflowAnchor;
           });
         });
@@ -1148,6 +1377,8 @@
       if (!box || !nbox) {
         el.replaceChildren.apply(el, Array.from(src.childNodes)); restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); hydrateRestoreBundles(el); syncPairedToolRows(entriesBox()); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
+        convoDateScan = true;
+        if (freshBox) queueConvoResidency(freshBox);
         if (typeof convMotionEngine !== "undefined" && convMotionEngine) convMotionEngine.syncEntries([freshBox], false);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;
