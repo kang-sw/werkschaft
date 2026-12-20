@@ -64,23 +64,31 @@ test("session tree ranges paint the shared cost breakdown and distinguish missin
   const summary = () => kpi.querySelector(".d-price-value")!.textContent;
   const rows = () => content.querySelector(".d-price-breakdown")!.querySelectorAll(".d-price-row");
   const values = (selector: string) => rows().map(row => row.querySelector(selector)!.textContent);
+  const titleOf = (el: TestElement) => (el as unknown as { title?: string }).title ?? "";
+  const titles = () => rows().map(row => titleOf(row.querySelector(".d-price-amount")!));
   assert.deepEqual(rows().map(row => row.getAttribute("data-source")),
     ["provider_actual", "pi_estimate", "pricing_catalog_estimate", "unmatched"]);
   assert.deepEqual(values(".d-price-label"), ["Provider actual", "Pi estimate", "Pricing-catalog estimate", "Unmatched · Tokens"]);
-  assert.equal(summary(), "$0.525011261234 · Partial");
+  assert.equal(summary(), "$0.525 · Partial");
+  assert.ok(titleOf(kpi.querySelector(".d-price-value")!).includes("$0.525011261234 · Partial"));
   assert.equal(kpi.querySelector("small")!.textContent, "cover 60.0%");
-  assert.deepEqual(values(".d-price-amount"), ["$0.000011261234", "$0.025", "$0.50", "4,000"]);
+  assert.deepEqual(values(".d-price-amount"), ["<$0.001", "$0.025", "$0.50", "4,000"]);
+  assert.deepEqual(titles(), ["$0.000011261234", "$0.025", "$0.50", ""]);
   assert.deepEqual(values(".d-price-rate"), ["10.0%", "20.0%", "30.0%", "40.0%"]);
   range("5h");
   assert.equal(summary(), "$0.00");
   assert.equal(kpi.querySelector("small")!.textContent, "cover —");
   assert.deepEqual(values(".d-price-amount"), ["$0.00", "—", "—", "0"]);
+  assert.deepEqual(titles(), ["$0.00", "", "", ""]);
   assert.deepEqual(values(".d-price-rate"), ["—", "—", "—", "—"]);
   range("24h");
-  assert.equal(summary(), "$0.025011261234");
+  assert.equal(summary(), "$0.025");
+  assert.ok(titleOf(kpi.querySelector(".d-price-value")!).includes("$0.025011261234"));
+  assert.deepEqual(titles(), ["$0.000011261234", "$0.025", "", ""]);
   assert.deepEqual(values(".d-price-rate"), ["33.3%", "66.6%", "0.0%", "0.0%"]);
   range("all");
-  assert.equal(summary(), "$0.525011261234 · Partial");
+  assert.equal(summary(), "$0.525 · Partial");
+  assert.deepEqual(titles(), ["$0.000011261234", "$0.025", "$0.50", ""]);
   assert.deepEqual(requests, ["/s/livesession/usage"]);
 
   // Refresh with a pre-split response and then a wholly unpriced one.
@@ -90,11 +98,13 @@ test("session tree ranges paint the shared cost breakdown and distinguish missin
   doc.querySelector(".ssu-refresh")!.emit("click");
   await loaded();
   assert.deepEqual(values(".d-price-amount"), ["—", "—", "$0.50", "4,000"]);
+  assert.deepEqual(titles(), ["", "", "$0.50", ""]);
   Object.assign(legacy, { pricedTokens: 0, pricedUSD: 0, unpricedTokens: 7000 });
   doc.querySelector(".ssu-refresh")!.emit("click");
   await loaded();
   assert.equal(summary(), "—");
   assert.deepEqual(values(".d-price-amount"), ["—", "—", "—", "7,000"]);
+  assert.deepEqual(titles(), ["", "", "", ""]);
   assert.deepEqual(values(".d-price-rate"), ["0.0%", "0.0%", "0.0%", "100.0%"]);
 });
 

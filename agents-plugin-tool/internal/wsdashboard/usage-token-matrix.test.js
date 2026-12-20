@@ -340,6 +340,11 @@ test('all eleven locales render all token views and headers', async () => {
 const usd = (locale, value, exact = false) => new Intl.NumberFormat(locale, {
   style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: exact ? 12 : 2
 }).format(value);
+const usd3 = (locale, value) => new Intl.NumberFormat(locale, {
+  style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol',
+  minimumFractionDigits: 2, maximumFractionDigits: 3
+}).format(value);
+const usdDisplay = (locale, value) => value > 0 && value < 0.001 ? '<' + usd3(locale, 0.001) : usd3(locale, value);
 const coverage = (locale, totals) => new Intl.NumberFormat(locale, {
   style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1
 }).format(Math.floor(totals.pricedTokens / (totals.pricedTokens + totals.unpricedTokens) * 1000) / 1000);
@@ -384,15 +389,21 @@ for (const locale of ['en', 'ko']) {
         const expectedPrice = !totals.pricedTokens || variant === 'legacy' ? '—' :
           variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, totals.pricedUSD);
         assert.equal(price.textContent, expectedPrice, variant + ' ' + range);
-        const expectedSummary = expectedPrice === '—' ? '—' : usd(locale, totals.pricedUSD, true) +
+        const expectedSummary = expectedPrice === '—' ? '—' : usdDisplay(locale, totals.pricedUSD) +
           (totals.unpricedTokens ? ' · ' + translated('partial') : '');
         assert.equal(pinned.querySelector('.d-price-value').textContent, expectedSummary);
+        if (expectedPrice !== '—') {
+          assert.ok(pinned.querySelector('.d-price-value').title.includes(usd(locale, totals.pricedUSD, true)),
+            variant + ' ' + range + ' exact summary title');
+        }
         const expectedCoverage = variant === 'legacy' || variant === 'empty' ? '—' : coverage(locale, totals);
         const split = nodes(pinned.querySelector('.d-price-breakdown'), '.d-price-row');
         const available = variant !== 'legacy' && variant !== 'empty';
         assert.deepEqual(split.map(row => row.querySelector('.d-price-amount').textContent),
-          ['—', '—', totals.pricedTokens ? usd(locale, totals.pricedUSD, true) : '—',
+          ['—', '—', totals.pricedTokens ? usdDisplay(locale, totals.pricedUSD) : '—',
             variant === 'legacy' ? '—' : totals.unpricedTokens.toLocaleString(locale)]);
+        assert.deepEqual(split.map(row => row.querySelector('.d-price-amount').title),
+          ['', '', totals.pricedTokens ? usd(locale, totals.pricedUSD, true) : '', '']);
         assert.deepEqual(split.map(row => row.querySelector('.d-price-rate').textContent), available ?
           ['0.0%', '0.0%', expectedCoverage, coverage(locale, { pricedTokens: totals.unpricedTokens, unpricedTokens: totals.pricedTokens })] :
           ['—', '—', '—', '—']);
@@ -464,33 +475,42 @@ test('telemetry partitions cost and token coverage as the range changes', async 
   const rows = nodes(pinned.querySelector('.d-price-breakdown'), '.d-price-row');
   const range = key => nodes(pinned, '.up-tv-control').find(b => b.getAttribute('data-range') === key).emit('click');
   const summary = () => pinned.querySelector('.d-price-value').textContent;
+  const amountTitles = () => rows.map(row => row.querySelector('.d-price-amount').title);
   const values = cls => rows.map(row => row.querySelector(cls).textContent);
   assert.deepEqual(rows.map(row => row.getAttribute('data-source')),
     ['provider_actual', 'pi_estimate', 'pricing_catalog_estimate', 'unmatched']);
   assert.deepEqual(values('.d-price-label'), ['Provider actual', 'Pi estimate', 'Pricing-catalog estimate', 'Unmatched · Tokens']);
-  assert.equal(summary(), '$0.525011261234 · Partial');
+  assert.equal(summary(), '$0.525 · Partial');
+  assert.ok(pinned.querySelector('.d-price-value').title.includes('$0.525011261234 · Partial'));
   assert.equal(pinned.querySelector('.d-price-coverage').textContent, '60.0%');
-  assert.deepEqual(values('.d-price-amount'), ['$0.000011261234', '$0.025', '$0.50', '4,000']);
+  assert.deepEqual(values('.d-price-amount'), ['<$0.001', '$0.025', '$0.50', '4,000']);
+  assert.deepEqual(amountTitles(), ['$0.000011261234', '$0.025', '$0.50', '']);
   assert.deepEqual(values('.d-price-rate'), ['10.0%', '20.0%', '30.0%', '40.0%']);
 
   range('24h');
-  assert.equal(summary(), '$0.025011261234');
+  assert.equal(summary(), '$0.025');
+  assert.ok(pinned.querySelector('.d-price-value').title.includes('$0.025011261234'));
+  assert.deepEqual(amountTitles(), ['$0.000011261234', '$0.025', '', '']);
   assert.deepEqual(values('.d-price-rate'), ['33.3%', '66.6%', '0.0%', '0.0%']);
   range('3h');
   assert.equal(summary(), '$0.00');
   assert.equal(pinned.querySelector('.d-price-coverage').textContent, '—');
   assert.deepEqual(values('.d-price-amount'), ['$0.00', '—', '—', '0']);
+  assert.deepEqual(amountTitles(), ['$0.00', '', '', '']);
   assert.deepEqual(values('.d-price-rate'), ['—', '—', '—', '—']);
   const zero = pinned.querySelector('.up-tv-d-showZero');
   zero.checked = false;
   zero.emit('change');
   assert.deepEqual(nodes(pop.el, '.up-tv-d-row').map(row => row.getAttribute('data-harness')), ['pi-rpc']);
   range('7d');
-  assert.equal(summary(), '$0.525011261234 · Partial');
+  assert.equal(summary(), '$0.525 · Partial');
+  assert.deepEqual(amountTitles(), ['$0.000011261234', '$0.025', '$0.50', '']);
 });
 
 test('telemetry opens on cost-only history with unavailable coverage', async () => {
-  for (const usd of [0, 0.00001126]) {
+  for (const [usd, visible, exact] of [
+    [0, '$0.00', '$0.00'], [0.00001126, '<$0.001', '$0.00001126'], [28.72297814964, '$28.723', '$28.72297814964']
+  ]) {
     const { tokenMatrix } = costFixture(now);
     const pi = tokenMatrix.harnesses['pi-rpc'];
     const totals = { ...pi.rolling['3h'].totals, pricedUSD: usd,
@@ -499,7 +519,10 @@ test('telemetry opens on cost-only history with unavailable coverage', async () 
     const pop = await open(makeEnv({ now }), [], tokenMatrix);
     modeButton(pop, 'telemetry').emit('click');
     const pinned = pop.el.querySelector('.up-pinned');
-    assert.equal(pinned.querySelector('.d-price-value').textContent, usd ? '$0.00001126' : '$0.00');
+    assert.equal(pinned.querySelector('.d-price-value').textContent, visible);
+    assert.ok(pinned.querySelector('.d-price-value').title.includes(exact));
+    assert.equal(nodes(pinned, '.d-price-row')[0].querySelector('.d-price-amount').textContent, visible);
+    assert.equal(nodes(pinned, '.d-price-row')[0].querySelector('.d-price-amount').title, exact);
     assert.equal(pinned.querySelector('.d-price-coverage').textContent, '—');
     assert.deepEqual(nodes(pinned, '.d-price-rate').map(rate => rate.textContent), ['—', '—', '—', '—']);
   }
