@@ -472,7 +472,14 @@
       }
     },
     "261220-feat-rail-virtual-groups-icon-toggle-dnd-and-density": {
-      "registered_at": "2026-12-20T14:10:31Z"
+      "registered_at": "2026-12-20T14:10:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T14:22:09Z"
+      }
     },
     "261220-feat-tier-routing-single-source-fe-integration": {
       "registered_at": "2026-12-20T11:31:34Z",
