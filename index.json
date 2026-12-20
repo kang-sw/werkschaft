@@ -433,7 +433,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261220-bug-clip-v2-phone-hide-eye-fade-and-outgoing-handoff-stage": {
-      "registered_at": "2026-12-20T13:55:23Z"
+      "registered_at": "2026-12-20T13:55:23Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-20T14:08:05Z"
+      }
     },
     "261220-bug-wb-sidecar-compact-tool-and-lead-parity-compaction": {
       "registered_at": "2026-12-20T13:28:50Z",
