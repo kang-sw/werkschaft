@@ -14,8 +14,14 @@ import (
 // board access. MCP checks the daemon-issued marker and current binding.
 const PlaybookBoardSidecarMarker = "<!-- ws:playbook board-sidecar=true -->"
 
-// BoardSidecarWSTools is the executor’s complete ws tool surface.
-var BoardSidecarWSTools = []string{"whiteboard.update", "whiteboard.query", "whiteboard.explore", "playbook.read", "transcript.search", "transcript.read"}
+// boardSidecarPrivateWSTools is the exact launch surface of the private
+// silent.board single-shot workers. They are always busy and must never
+// gain "compact" (see routerTool in internal/mcp).
+var boardSidecarPrivateWSTools = []string{"whiteboard.update", "whiteboard.query", "whiteboard.explore", "playbook.read", "transcript.search", "transcript.read"}
+
+// BoardSidecarWSTools is the public persistent executor’s complete ws tool
+// surface: the private six plus self-compaction.
+var BoardSidecarWSTools = append(slices.Clone(boardSidecarPrivateWSTools), "compact")
 
 // boardSidecarDispatchNotice is the inert inbox entry for an owned dispatch.
 // The literal prompt stays in persistentTurn until this entry's owned ID is

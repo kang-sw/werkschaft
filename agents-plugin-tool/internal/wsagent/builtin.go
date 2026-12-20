@@ -130,11 +130,12 @@ var ChildSafeWSTools = []string{
 }
 
 // childSafeWSToolsFor projects the read-only harness approvals. The executor
-// profile needs its exact tools, including board updates. Only MCP can admit
-// them against the daemon-issued marker and current binding.
+// profiles need their exact tools, including board updates. Only MCP can admit
+// them against the daemon-issued marker and current binding. The private
+// silent.board profile (without "compact") keeps its exact six tools too.
 func childSafeWSToolsFor(p Profile) []string {
-	if slices.Equal(p.WSTools, BoardSidecarWSTools) {
-		return slices.Clone(BoardSidecarWSTools)
+	if slices.Equal(p.WSTools, BoardSidecarWSTools) || slices.Equal(p.WSTools, boardSidecarPrivateWSTools) {
+		return slices.Clone(p.WSTools)
 	}
 	if len(p.WSTools) == 0 {
 		return slices.Clone(ChildSafeWSTools)

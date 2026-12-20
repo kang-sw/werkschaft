@@ -257,14 +257,47 @@ func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpda
 	return ops, nil
 }
 
+// livePublicBoardExecutor resolves the authenticated public persistent
+// executor: caller gate plus the live daemon-bound marker proof. A marked
+// but unbound (or private-router) connection is not an executor here.
+func (s *Server) livePublicBoardExecutor() (string, bool) {
+	if s.routerExplore {
+		return "", false
+	}
+	key, entry, found := s.connectionSessionEntry()
+	if !found || !s.boardSidecarCaller(key) {
+		return "", false
+	}
+	if _, ok := s.boardSidecarFor(key, entry); !ok {
+		return "", false
+	}
+	return key, true
+}
+
 func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	key, _ := args["session_key"].(string)
 	key = strings.TrimSpace(key)
+	target, _ := args["target"].(string)
+	target = strings.TrimSpace(target)
+	// The authenticated public executor may compact only itself, and never
+	// through the hidden agenda_updates write. Deny before any runner or
+	// agenda side effect; an omitted key pins to its own connection key
+	// (routerExploreRefusal does the same at dispatch).
+	if executorKey, ok := s.livePublicBoardExecutor(); ok {
+		if key != "" && key != executorKey {
+			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor may compact only itself"))
+		}
+		key = executorKey
+		if target != "" && target != key {
+			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor may compact only itself"))
+		}
+		if raw, present := args["agenda_updates"]; present && raw != nil {
+			return toolTextResponse(id, "", fmt.Errorf("compact: whiteboard executor may not update agenda"))
+		}
+	}
 	if _, ok := s.lookupSession(key); !ok {
 		return toolTextResponse(id, "", fmt.Errorf("compact: unknown_session"))
 	}
-	target, _ := args["target"].(string)
-	target = strings.TrimSpace(target)
 	if s.sessionEntryForArgs(args).companionRole == CompanionRoleRigStudio && target != "" && target != key {
 		return toolTextResponse(id, "", fmt.Errorf("compact: Rig Studio sessions may compact only themselves"))
 	}

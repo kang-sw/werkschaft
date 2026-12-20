@@ -80,7 +80,7 @@ func (s *Server) routerTool(name string) bool {
 		if name == "whiteboard.update" && s.routerBoard.route.readOnly {
 			return false
 		}
-		return name != whiteboardExploreTool && isBoardSidecarTool(name)
+		return name != whiteboardExploreTool && name != "compact" && isBoardSidecarTool(name)
 	}
 	return wsagent.IsRouterExploreTool(name)
 }
@@ -92,8 +92,11 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 	key, valid := raw.(string)
 	key = strings.TrimSpace(key)
 	if !s.routerExplore {
-		if isTranscriptTool(name) && s.publicExecutorConnection() {
+		if (isTranscriptTool(name) || name == "compact") && s.publicExecutorConnection() {
 			if raw != nil && (!valid || key != "" && key != s.connectionSessionKey()) {
+				if name == "compact" {
+					return "compact: target must be this session"
+				}
 				return transcriptNotOwnedRefusal(name)
 			}
 			args["session_key"] = s.connectionSessionKey()

@@ -80,7 +80,7 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
 	enableCatalogMode(t, w.Server, w.key)
-	want := map[string]bool{"playbook.read": true, "whiteboard.update": true, "whiteboard.query": true, whiteboardExploreTool: true}
+	want := map[string]bool{"playbook.read": true, "whiteboard.update": true, "whiteboard.query": true, whiteboardExploreTool: true, "compact": true}
 	if names := sidecarListed(t, w.Server); !reflect.DeepEqual(names, want) {
 		t.Fatalf("executor wire=%v", names)
 	}
