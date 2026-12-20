@@ -352,6 +352,10 @@
       if (!objs) return;
       const both = activePropId === "both";
       for (const o of objs) {
+        // Clip-owned props keep clip-driven visibility (shown or explicitly
+        // hidden) across every selector mode; the mask only governs
+        // props no clip currently owns.
+        if (o.userData?.wsClipOwned === true) continue;
         if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || both;
         else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || both;
       }
@@ -753,8 +757,12 @@
       },
       getCaptureInputs() {
         if (!vrm || !renderer || !scene || !camera || !orbit || disposed) return;
+        // Fresh on every call: the clip-rig coffee cup is created lazily
+        // during evaluation, so captures re-read this inventory after
+        // each evaluator/trace sample instead of trusting the snapshot.
+        const captureProps = () => [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || []), ...(clipPreview?.getPropObjects?.() || [])];
         return { quadCameras: cameras.getCaptureCameras(), THREE: runtime.THREE, renderer, scene, camera: cameras.perspective().camera, orbit: cameras.perspective().orbit, model: vrm.scene, humanoid: vrm.humanoid,
-          props: [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || [])],
+          props: captureProps(), getProps: captureProps,
           helpers: [grid, onionRoot, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,

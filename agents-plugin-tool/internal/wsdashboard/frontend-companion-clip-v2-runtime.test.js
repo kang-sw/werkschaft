@@ -426,6 +426,42 @@ test("lazy coffee creation releases its original rest before a fresh detach", en
   }
 });
 
+test("clip-rig prop inventory exposes only the scene-mounted coffee cup, lazily", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
+  const text = JSON.stringify({ schema, key: "coffee", dur: 2, steps: [["prop", "coffee", ["world", ["add", ["pos_of", "desk#surface"], [1, 2, 3]]], { show: true }]] });
+  const program = engine.compileClosure(await engine.loadClipClosure("coffee", () => text));
+  const vrmFor = root => ({ scene: root, meta: { metaVersion: "1" }, update() {}, lookAt: {}, expressionManager: { expressions: [], setValue() {}, update() {} }, humanoid: { humanBones: {}, getNormalizedBoneNode() {} } });
+  {
+    const scene = new THREE.Scene(), root = new THREE.Group(); scene.add(root);
+    const rig = C.createClipRig(engine, { THREE, scene, vrm: vrmFor(root) });
+    assert.equal(rig.getPropObjects().length, 0, "no inventory before lazy creation");
+    assert.equal(scene.getObjectByName("ws-clip-coffee"), undefined, "inventory must not force cup creation or expose replayCup");
+    rig.frame(host => engine.createPlayback(program).eval(0, host, { scrub: true }).sources, { total: 0, dt: 0, scrub: true });
+    const cup = scene.getObjectByName("ws-clip-coffee");
+    assert.ok(cup);
+    assert.equal(rig.getPropObjects().length, 1);
+    assert.equal(rig.getPropObjects()[0], cup);
+    assert.ok(rig.getPropObjects().every(object => object.name === "ws-clip-coffee" && object.parent === scene));
+    scene.remove(cup);
+    assert.equal(rig.getPropObjects().length, 0, "detached cup is not a renderable capture prop");
+    rig.dispose();
+  }
+  {
+    const scene = new THREE.Scene(), root = new THREE.Group(); scene.add(root);
+    const preview = C.rigStudioPreview.createClip({ THREE, scene, vrm: vrmFor(root) });
+    assert.equal(preview.getPropObjects().length, 0, "preview forwards an empty inventory before sampling");
+    preview.sample({ document: { schema }, engine, program }, 0, 0);
+    const cup = scene.getObjectByName("ws-clip-coffee");
+    assert.ok(cup);
+    assert.equal(preview.getPropObjects().length, 1, "preview forwards only the real cup (never replayCup)");
+    assert.equal(preview.getPropObjects()[0], cup);
+    preview.dispose();
+    assert.equal(preview.getPropObjects().length, 0);
+  }
+});
+
 test("frames without prop tracks never capture prop rest snapshots", engineReady, async () => {
   const C = loadModules();
   const engine = await import(pathToFileURL(generated).href);

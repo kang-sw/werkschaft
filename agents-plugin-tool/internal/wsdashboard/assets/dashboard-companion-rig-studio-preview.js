@@ -223,6 +223,9 @@
         vrm.scene.updateMatrixWorld(true);
       },
       anchorInto: (name, pos, quat) => rig?.anchorInto(name, pos, quat) || false,
+      // Scene-mounted clip-rig props only (ws-clip-coffee when created);
+      // forwards the rig getter without forcing lazy creation.
+      getPropObjects: () => rig?.getPropObjects?.() || [],
       ownsPhone: () => phoneOwned,
       authorFrame() { return rig?.authorFrame(); },
       dispose() { rig?.dispose(); rig = null; breakoutActuator = null; loaded = undefined; playback = null; eyeSmile.length = 0; }

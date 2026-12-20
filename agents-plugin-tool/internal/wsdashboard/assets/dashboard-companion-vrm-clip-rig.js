@@ -753,6 +753,11 @@
 
     return {
       anchorInto,
+      // Only the real scene-mounted coffee cup: created lazily by
+      // cupModel(), never the off-scene replayCup stand-in, and only
+      // while parented (mirrors the badge parent guard). Must not call
+      // cupModel() here or inventory reads would force creation.
+      getPropObjects() { return cup && cup.parent ? [cup] : []; },
       authorFrame() { return { host, total: time?.total || 0 }; },
       frame(evaluate, config) {
         time = config;
