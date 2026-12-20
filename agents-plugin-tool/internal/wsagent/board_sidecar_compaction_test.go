@@ -684,3 +684,104 @@ func TestBoardSidecarCompactionRestoreWorkerPrompt(t *testing.T) {
 		}
 	})
 }
+
+// Serialized-guard regression (261220-bug-wb-sidecar-compact-tool-and-
+// lead-parity-compaction × prompt-digest replacement): a held replacement
+// reservation refuses self-compaction instead of queueing it, and the
+// reverse admissions (reserve/continue) refuse while a standalone
+// compaction nudge turn or a rotation owns the predecessor. The busy
+// states below are the exact loop fields those paths publish
+// (sendCompactionNudge: compactInternalTurn + beginTurn's turn; rotation:
+// compacting + a queued rotate request), set and restored on the loop;
+// running a real nudge/rotation needs a live harness process.
+func bsReplacementAssertBusyAdmission(t *testing.T, f *boardReplacementFixture, label string) {
+	t.Helper()
+	if release, err := f.reserve(t, "req-"+label, nil); release != nil || err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("%s: reserve release=%v err=%v, want busy conflict", label, release != nil, err)
+	}
+	if err := f.r.ContinueBoardSidecar(f.caller(), f.childKey, "dispatch", replacementTurn("req-cont-"+label, nil)); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("%s: continue err=%v, want busy conflict", label, err)
+	}
+	var guarded bool
+	f.child.do(func() { guarded = f.child.boardReplace.Load() != nil })
+	if guarded {
+		t.Fatalf("%s: refused admission published a replacement guard", label)
+	}
+}
+
+func TestBoardSidecarCompactionReplacementRefusesSelfCompact(t *testing.T) {
+	f := newBoardReplacementFixture(t, nil)
+	release, err := f.reserve(t, "req-held", nil)
+	if err != nil || release == nil {
+		t.Fatalf("reserve idle predecessor: release=%v err=%v", release != nil, err)
+	}
+	defer release()
+	var guarded bool
+	f.child.do(func() { guarded = f.child.boardReplace.Load() != nil })
+	if !guarded {
+		t.Fatal("reserve did not publish the replacement guard")
+	}
+	// Self-compact must refuse (not queue) while the guard is held: the
+	// boardReplace check in compactSession precedes the queued branch.
+	if res := f.r.Compact(f.childKey, "", nil); res.Status != "error" || res.Reason != ErrConversationBusy.Error() {
+		t.Fatalf("self-compact while guarded: %+v, want error/%q", res, ErrConversationBusy.Error())
+	}
+	var queued bool
+	f.child.do(func() {
+		queued = f.child.compactPending != nil || f.child.compacting || f.child.compactCommand
+		guarded = f.child.boardReplace.Load() != nil
+	})
+	if queued {
+		t.Fatal("refused self-compact queued a compaction")
+	}
+	if !guarded {
+		t.Fatal("refused self-compact cleared the replacement guard")
+	}
+	release()
+	f.settleChild()
+	f.child.do(func() { guarded = f.child.boardReplace.Load() != nil })
+	if guarded {
+		t.Fatal("release left the guard published")
+	}
+}
+
+func TestBoardSidecarCompactionReplacementBlockedByNudgeAndRotation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		busy    func(c *conv)
+		restore func(c *conv)
+	}{
+		{"standalone compaction nudge turn", func(c *conv) {
+			c.turn, c.compactInternalTurn = true, true
+		}, func(c *conv) {
+			c.turn, c.compactInternalTurn = false, false
+		}},
+		{"rotation", func(c *conv) {
+			c.compacting = true
+			c.compactPending = &compactRequest{rotate: true, triggerPath: "auto_hard_cap"}
+		}, func(c *conv) {
+			c.compacting, c.compactPending = false, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBoardReplacementFixture(t, nil)
+			f.child.do(func() { tc.busy(f.child) })
+			defer f.child.do(func() { tc.restore(f.child) })
+			var busy bool
+			f.child.do(func() { busy = boardSidecarBusy(f.child, f.child.record()) })
+			if !busy {
+				t.Fatalf("%s: precondition boardSidecarBusy=false", tc.name)
+			}
+			bsReplacementAssertBusyAdmission(t, f, tc.name)
+			f.child.do(func() { tc.restore(f.child) })
+			f.settleChild()
+			// Idle again: the same reservation now guards the predecessor.
+			release, err := f.reserve(t, "req-idle", nil)
+			if err != nil || release == nil {
+				t.Fatalf("%s: reserve at idle: release=%v err=%v", tc.name, release != nil, err)
+			}
+			release()
+			f.settleChild()
+		})
+	}
+}
