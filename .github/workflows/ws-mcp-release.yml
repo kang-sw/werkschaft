@@ -424,7 +424,7 @@ jobs:
           $capabilitiesOutput = (& .\dist\ws-mcp-windows-amd64.exe runtime capabilities) -join "`n"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ([string]::IsNullOrWhiteSpace($capabilitiesOutput)) { throw "ws-mcp runtime capabilities produced no output" }
-          $capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop
+          $capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop -NoEnumerate
           if ($null -eq $capabilities) { throw "ws-mcp runtime capabilities returned null" }
           if ($capabilities -isnot [PSCustomObject]) { throw "ws-mcp runtime capabilities must be a JSON object" }
           if (@($capabilities.PSObject.Properties).Count -eq 0) { throw "ws-mcp runtime capabilities returned an empty JSON object" }

@@ -2638,16 +2638,16 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 			"$smokeCommand = @'\n$ErrorActionPreference = \"Stop\"\n",
 			"$versionOutput = (& .\\dist\\ws-mcp-windows-amd64.exe version) -join \"" + "`n" + "\"\n" +
 				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n" +
-				"if ([string]::IsNullOrWhiteSpace($versionOutput))",
+				"if ([string]::IsNullOrWhiteSpace($versionOutput)) { throw \"ws-mcp version produced no output\" }",
 			"& .\\dist\\ws-mcp-windows-amd64.exe doctor --root ..\n" +
 				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
 			"$capabilitiesOutput = (& .\\dist\\ws-mcp-windows-amd64.exe runtime capabilities) -join \"" + "`n" + "\"\n" +
 				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n" +
-				"if ([string]::IsNullOrWhiteSpace($capabilitiesOutput))",
-			"$capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop\n" +
-				"if ($null -eq $capabilities)",
-			"if ($capabilities -isnot [PSCustomObject])",
-			"if (@($capabilities.PSObject.Properties).Count -eq 0)",
+				"if ([string]::IsNullOrWhiteSpace($capabilitiesOutput)) { throw \"ws-mcp runtime capabilities produced no output\" }",
+			"$capabilities = $capabilitiesOutput | ConvertFrom-Json -ErrorAction Stop -NoEnumerate\n" +
+				"if ($null -eq $capabilities) { throw \"ws-mcp runtime capabilities returned null\" }",
+			"if ($capabilities -isnot [PSCustomObject]) { throw \"ws-mcp runtime capabilities must be a JSON object\" }",
+			"if (@($capabilities.PSObject.Properties).Count -eq 0) { throw \"ws-mcp runtime capabilities returned an empty JSON object\" }",
 			"exit 0\n'@\n",
 			"run native-smoke -- pwsh -NoProfile -Command $smokeCommand\n" +
 				"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
