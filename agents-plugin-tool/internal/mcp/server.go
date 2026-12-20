@@ -100,11 +100,14 @@ type Server struct {
 	// (dashboard_sessions.go).
 	dashboard dashboardLink
 	// tracker is this process's tracker host (tracker_host.go).
-	tracker            trackerLink
-	whiteboardSeen     *WhiteboardSeen
-	leadDelegationGate *LeadDelegationGate
-	leadGateIdentity   leadGateIdentity
-	leadGateArtifacts  leadGateArtifacts
+	tracker        trackerLink
+	whiteboardSeen *WhiteboardSeen
+	// boardSidecarPromptBase is the prepared process snapshot
+	// (whiteboard_prompt_digest.go); empty fails open to continuation.
+	boardSidecarPromptBase wsagent.BoardSidecarPromptBase
+	leadDelegationGate     *LeadDelegationGate
+	leadGateIdentity       leadGateIdentity
+	leadGateArtifacts      leadGateArtifacts
 	// Inject the synchronous windows for deterministic tests.
 	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
 	whiteboardExecuteTimer func(time.Duration) (<-chan time.Time, func())

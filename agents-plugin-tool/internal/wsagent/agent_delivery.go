@@ -48,6 +48,12 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	if target.boardReplace.Load() != nil {
+		// A replacement reservation holds the predecessor idle until
+		// its binding CAS retires it; the enqueue below refuses under
+		// the write locks as the authoritative backstop.
+		return State{}, ErrConversationBusy
+	}
 	checkout, dead, refusal := r.deliveryAdmission(target)
 	sender := d.From
 	if refusal != nil {
@@ -356,7 +362,7 @@ func (c *conv) hasFreshDiskHeldLocked() bool {
 // expiryPermittedLocked reports whether c still matches its snapshotted quiet
 // incarnation and expiry age under c.wmu+c.mu.
 func (c *conv) expiryPermittedLocked(isRoot bool, snap expiryIncarnation, checkAge bool, rootLastActive time.Time) bool {
-	if c.closed || c.parkedOut {
+	if c.closed || c.parkedOut || c.boardReplace.Load() != nil {
 		return false
 	}
 	if len(c.inboxC) != 0 || c.mailWaitingLocked() || c.r.execLive(c.id) > 0 {

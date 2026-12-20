@@ -135,6 +135,13 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 				c.mu.Unlock()
 				return false, false, false, err
 			}
+			if c.boardReplace.Load() != nil {
+				// A replacement reservation holds the predecessor idle
+				// until its binding CAS retires it: refuse the page
+				// write instead of queueing input a close would drop.
+				c.mu.Unlock()
+				return false, false, false, ErrConversationBusy
+			}
 			select {
 			case <-c.done:
 				c.mu.Unlock()

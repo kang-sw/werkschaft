@@ -21,6 +21,13 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake. The loop masks mailC
+		// while the guard is held, so the token stays queued until
+		// release re-enables it.
+		c.signalMail()
+		return
+	}
 	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
 		if c.mailDebounce.bypass {
 			c.stopMailDebounce()
@@ -287,6 +294,11 @@ func (c *conv) inboxChanged() {
 		c.signalInbox()
 		return
 	}
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
+		return
+	}
 	c.refreshHeld()
 	c.cutoverInstructionGone()
 	c.mu.Lock()
@@ -356,7 +368,7 @@ func (c *conv) canKick() bool {
 		c.deferTreeWake()
 		return false
 	}
-	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.boardReplace.Load() != nil || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
 	if c.r.checkStoredHarness(c.record().Backend) != nil {
@@ -393,7 +405,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
-	return c.boardRoute.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
+	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
 		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
@@ -419,6 +431,11 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
+		return
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
@@ -511,6 +528,11 @@ func (c *conv) kickInput() {
 		return
 	}
 	c.retrySteerClaims()
+	if c.boardReplace.Load() != nil {
+		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
+		return
+	}
 	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
 		return
 	}

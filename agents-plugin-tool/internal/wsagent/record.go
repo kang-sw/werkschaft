@@ -106,6 +106,9 @@ type Record struct {
 	// lead's binding and the child's immutable marker together grant access.
 	BoardSidecarEnabled bool   `json:"board_sidecar_enabled,omitempty"`
 	BoardSidecarKey     string `json:"board_sidecar_key,omitempty"`
+	// BoardSidecarPromptDigest binds the base prompts to this exact child.
+	// Older writers retain it even when they replace BoardSidecarKey (T0).
+	BoardSidecarPromptDigest string `json:"board_sidecar_prompt_digest,omitempty"`
 	// Worker-only dispatch boundary. Keep these additive members top-level
 	// so older record writers retain them. The interruption report contains
 	// only keyed commit evidence, never instructions or authored content.

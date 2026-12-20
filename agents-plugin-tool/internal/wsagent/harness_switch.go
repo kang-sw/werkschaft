@@ -275,7 +275,7 @@ func mayRaisePermission(sourceLevel, targetLevel PermissionLevel) bool {
 }
 
 func (c *conv) switchBusy(rec Record) bool {
-	if c.boardRoute.Load() != nil || c.turn || c.compacting || c.compactCommand {
+	if c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || c.turn || c.compacting || c.compactCommand {
 		return true
 	}
 	if c.quotaCancelFence.Load() == quotaFenceFiring {

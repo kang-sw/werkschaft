@@ -513,7 +513,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			if dest.quitting {
 				return
 			}
-			if dest.boardRoute.Load() != nil {
+			if dest.boardRoute.Load() != nil || dest.boardReplace.Load() != nil {
 				out = CompactResult{"error", ErrConversationBusy.Error()}
 				return
 			}

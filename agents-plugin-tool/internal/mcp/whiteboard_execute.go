@@ -326,19 +326,39 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 		p.mu.Lock()
 		p.childKey = child
 		p.mu.Unlock()
-		runner, ok := s.agents.(interface {
-			ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
-		})
-		if !ok {
-			return errors.New("whiteboard executor continuation unavailable")
-		}
-		err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
-		if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
-			return err
+		// A digest mismatch (including a legacy empty digest) on an
+		// available snapshot replaces the sidecar instead of continuing
+		// it; an empty base or a match keeps ordinary continuation.
+		if base := s.boardSidecarPromptBase; base != "" && lead.BoardSidecarPromptDigest != base.BoundTo(child) {
+			reserver, ok := s.agents.(interface {
+				ReserveBoardSidecarReplacement(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) (func(), error)
+			})
+			if !ok {
+				return errors.New("whiteboard executor continuation unavailable")
+			}
+			release, err := reserver.ReserveBoardSidecarReplacement(caller, child, prompt, turn)
+			if release != nil {
+				// Held through spawn, binding CAS and retirement.
+				defer release()
+			}
+			if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+				return err
+			}
+		} else {
+			runner, ok := s.agents.(interface {
+				ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
+			})
+			if !ok {
+				return errors.New("whiteboard executor continuation unavailable")
+			}
+			err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
+			if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+				return err
+			}
 		}
 	}
 	binder, ok := s.agents.(interface {
-		BindBoardSidecar(boardKey, previousKey, childKey string) error
+		BindBoardSidecarPrompt(boardKey, previousKey, childKey string, base wsagent.BoardSidecarPromptBase) error
 	})
 	if !ok {
 		return errors.New("whiteboard executor binding unavailable")
@@ -367,7 +387,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			p.mu.Lock()
 			p.childKey = child
 			p.mu.Unlock()
-			if err := binder.BindBoardSidecar(p.boardKey, lead.BoardSidecarKey, child); err != nil {
+			if err := binder.BindBoardSidecarPrompt(p.boardKey, lead.BoardSidecarKey, child, s.boardSidecarPromptBase); err != nil {
 				return err
 			}
 			admitted = child
@@ -384,9 +404,10 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	}, render)
 	if err != nil && admitted != "" {
 		// A committed transfer revoked the predecessor. Clear only our
-		// own failed admission, never reauthorize the old key.
-		if rollback := binder.BindBoardSidecar(p.boardKey, admitted, ""); rollback != nil {
-			return errors.Join(err, rollback)
+		// own failed admission, never reauthorize the old key; a rollback
+		// failure must not bypass retiring that predecessor below.
+		if rollback := binder.BindBoardSidecarPrompt(p.boardKey, admitted, "", s.boardSidecarPromptBase); rollback != nil {
+			err = errors.Join(err, rollback)
 		}
 	}
 	if err == nil && admitted == "" {

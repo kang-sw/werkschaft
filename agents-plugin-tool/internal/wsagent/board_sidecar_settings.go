@@ -111,7 +111,12 @@ func (r *Runner) withWhiteboardSidecarBusy(st State) State {
 func (c *conv) boardModeBusy() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.boardRoute.Load() != nil || c.turn || c.starting || c.expiring || c.cmpActive || c.loopBusy.Load() || c.holding ||
+	return c.boardModeBusyLocked()
+}
+
+// boardModeBusyLocked is boardModeBusy for callers already holding mu.
+func (c *conv) boardModeBusyLocked() bool {
+	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || c.turn || c.starting || c.expiring || c.cmpActive || c.loopBusy.Load() || c.holding ||
 		c.bgTasks > 0 || len(c.approvals) > 0 || c.ownsLiveExec() || c.live.hasRunningNativeAgents() ||
 		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.rec.DurableTurn != nil ||
 		c.held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 ||

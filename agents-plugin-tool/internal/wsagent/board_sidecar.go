@@ -26,50 +26,46 @@ const boardSidecarDispatchNotice = "Whiteboard executor dispatch notice."
 // Busy, mismatched and temporarily inaccessible children retain their binding.
 var ErrBoardSidecarUnavailable = errors.New("whiteboard executor is closed or missing")
 
-// ContinueBoardSidecar admits one follow-up using ordinary delivery. The
-// caller has already checked the board binding. Verify the actual child key
-// too, since a mailbox reply ID is only a routing handle.
-func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt string, turn *OwnedTurn) error {
+// boardSidecarOpen validates a continuation/replacement request and
+// opens the predecessor. A nil error returns the live conversation and
+// its lineage check; every cold path is a terminal error here.
+func (r *Runner) boardSidecarOpen(caller AgentCaller, childKey, prompt string, turn *OwnedTurn) (*conv, func(Record, bool) error, error) {
 	if caller.Parent.Kind != ParentLead || caller.Parent.ReplyID == "" || strings.TrimSpace(childKey) == "" ||
 		strings.TrimSpace(prompt) == "" || !turn.isPersistent() {
-		return badRequest("whiteboard executor requires a lead, child key, prompt and persistent turn")
+		return nil, nil, badRequest("whiteboard executor requires a lead, child key, prompt and persistent turn")
 	}
 	p := turn.persistent
 	if p.resolve == nil || p.validate == nil || p.recoverKey == nil || caller.Parent.ReplyID != wsmailbox.ReplyID(caller.PolicyKey) {
-		return badRequest("invalid whiteboard executor request")
+		return nil, nil, badRequest("invalid whiteboard executor request")
 	}
 	if err := p.validate(childKey); err != nil {
-		return err
+		return nil, nil, err
 	}
-	check := func(rec Record, exists bool) error {
-		if exists && (!rec.BoardSidecarFor(caller.PolicyKey, childKey) || *rec.Parent != caller.Parent) {
-			return badRequest("whiteboard executor does not match this lead")
-		}
-		if exists && r.sidecarExhausted(rec) {
-			p.exhausted = &rec
-		}
-		if err := p.recoverKey(rec); err != nil {
-			return err
-		}
-		if !exists || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
-			return ErrBoardSidecarUnavailable
-		}
-		return nil
-	}
+	check := r.boardSidecarCheck(caller, childKey, turn)
 	id := wsmailbox.ReplyID(childKey)
 	c, err := r.open(id)
 	if err != nil {
 		if (err == errUnknown || err == errClosed || err == errPiRetired) && !r.isParked(id) && !r.stopping.Load() {
 			old, exists := r.recordOf(id)
 			if !exists && err != errUnknown {
-				return err // transient read of a known, cold record
+				return nil, nil, err // transient read of a known, cold record
 			}
 			if checkErr := check(old, exists); checkErr != nil {
-				return checkErr
+				return nil, nil, checkErr
 			}
-			// A concurrent reopen published a live record. Don't replace it.
-			return conflict("whiteboard executor is transitioning")
+			return nil, nil, conflict("whiteboard executor is transitioning")
 		}
+		return nil, nil, err
+	}
+	return c, check, nil
+}
+
+// ContinueBoardSidecar admits one follow-up using ordinary delivery. The
+// caller has already checked the board binding. Verify the actual child key
+// too, since a mailbox reply ID is only a routing handle.
+func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt string, turn *OwnedTurn) error {
+	c, check, err := r.boardSidecarOpen(caller, childKey, prompt, turn)
+	if err != nil {
 		return err
 	}
 	if !c.do(func() {
@@ -78,10 +74,7 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 			err = check(rec, true)
 			return
 		}
-		if c.owned != nil || c.recoveringBoardSidecar || rec.BoardSidecarRequest != "" ||
-			!c.canKick() || c.hasPendingKick() || c.compacting || c.compactCommand ||
-			c.compactPending != nil || c.compactResume || c.summaryPending != nil || c.wrapHold ||
-			c.modelWaitBackoffC != nil || c.hasQuotaContinuation() || len(c.approvals) != 0 {
+		if boardSidecarBusy(c, rec) {
 			err = conflict("whiteboard executor is busy")
 			return
 		}
@@ -137,7 +130,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	c.mu.Lock()
 	// Codex and Pi report -1 when the task count is unknown. As in
 	// idleNow, only a positive count represents known background work.
-	if c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
+	if c.boardReplace.Load() != nil || c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
 		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.held != 0 ||
 		c.sends > max(c.settled.mark, c.voided) || len(c.rec.Mail)+len(c.rec.Reports)+len(c.rec.Queued) != 0 ||
 		(sender != "" && c.spawnPending) || !owner.persistent.bound.CompareAndSwap(false, true) {
