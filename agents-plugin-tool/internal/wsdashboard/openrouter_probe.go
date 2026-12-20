@@ -60,6 +60,9 @@ type openRouterProbeTarget struct {
 }
 
 type openRouterKeyState struct {
+	// A successful probe can advance quota.AsOf without a weekly window.
+	// Keep this source clock independent of summary and local cost timestamps.
+	quota        planUsageWindow
 	snap         *wscred.OpenRouterUsageSnapshot
 	status       string
 	verification string
