@@ -54,18 +54,18 @@ func assertOwnerOnlyProtectedDACL(t *testing.T, path string) {
 }
 
 func TestStorePrivateWindowsOwnerOnlyDACL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), DefaultDBName)
-	if err := makePrivate(path); err != nil {
+	privatePath := filepath.Join(t.TempDir(), DefaultDBName)
+	if err := makePrivate(privatePath); err != nil {
 		t.Fatalf("makePrivate: %v", err)
 	}
-	assertOwnerOnlyProtectedDACL(t, path)
+	assertOwnerOnlyProtectedDACL(t, privatePath)
 	// makePrivate pre-creates both side files owner-only before SQLite ever
 	// opens them.
-	assertOwnerOnlyProtectedDACL(t, path+"-wal")
-	assertOwnerOnlyProtectedDACL(t, path+"-journal")
+	assertOwnerOnlyProtectedDACL(t, privatePath+"-wal")
+	assertOwnerOnlyProtectedDACL(t, privatePath+"-journal")
 
-	// Open re-applies the restriction, including after SQLite creates the
-	// WAL side file.
+	// Open secures the SQLite-created database and WAL side file.
+	path := filepath.Join(t.TempDir(), DefaultDBName)
 	s := mustOpen(t, "", path)
 	assertOwnerOnlyProtectedDACL(t, path)
 	if _, err := s.PutBlob(context.Background(),
