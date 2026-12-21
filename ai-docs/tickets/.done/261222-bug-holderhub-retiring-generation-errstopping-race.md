@@ -3,6 +3,7 @@ title: "holderhub 재기동 정리 중 retiring 세대 선택으로 인한 일�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: f5cb0dc1a37084ff
+completed: 2026-12-22
 ---
 
 # Fix Transient `wsholder.ErrStopping` Race Against Retiring Core Holder Generations on Reload
@@ -116,3 +117,11 @@ Historical timing, PIDs and settings above are incident context reported by the 
    - `go test -count=1 ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
    - `go test -count=1 ./cmd/ws-mcp -run 'TestThreeProcessLiveGuard|TestSelfSpawnGuard'`.
    - `GOOS=windows GOARCH=amd64 go test -c ./internal/holderhub ./internal/wsholdergo` (verify Windows cross-compilation).
+
+### Result (59b33e855207) - 2026-12-22
+
+- `LaunchShard` and unpinned `LaunchWith` / PTY launches reselect when retirement or a generation identity change wins before admission. Retries use the existing serialized selection path and call context. The delay starts at 5 ms and doubles to 200 ms. Waiting releases generation pins and keeps the launch counted for Stop and Close.
+- A still-accepting cached Core excluded only by retirement now signals a retry inside the hub. The selector still rejects missing capabilities and uncertain inventory, and prefers the expected hash over a verified compatible fallback. Pinned instances retain their drain errors. The retirement fence and the single `Reserve` or `ShardLaunch` mutation boundary are unchanged. T0 applies because only in-memory selection changed (`holderhub/core_shards.go:137-159,468-500`, `holderhub/hub.go:287-313,604-658`). Neither version has new wire fields or persistent records to read on reopen.
+- Nine regression tests use selection barriers, controlled retry ticks and real fixture clients. Two concurrent callers landed on one expected generation with no tenants on the retiring service. The tests also cover repeated cached selections, cancellation, shutdown, replacement, pinned errors and exactly one launch after a post-RPC rejection.
+- All Phase 1 verification commands passed. The holderhub race suite passed 201 top-level tests and the two-CPU stress run (`GOMAXPROCS=2 go test -race -count=5 ./internal/holderhub`) passed 1,005. All 55 wstestutil tests and both process guards passed, with zero leaked direct children in the process suite. No skips or warnings. Both Windows amd64 test binaries cross-compiled to a temporary directory. Focused tests, vet, gofmt and diff checks passed. No live multiplexer activation or Windows runtime testing.
+- Full independent review of `d6709d29fa35..59b33e855207` cleared correctness, fit, tests and performance in Round 1. All four large reviewers recorded clean receipts. No open findings.
