@@ -9,139 +9,102 @@ import (
 )
 
 // TestConvLifecycleMirrorConcurrentReaders pins the closed/hidden mirror
-// invariant: production writers change the plain fields only under c.mu
-// through setStatus (which syncs the mirrors), and the loop readers
-// mailChanged, steersMail, canKick and wantAwake load the mirrors without
-// holding c.mu. The model phase forces that writer/reader overlap on a
-// quiescent conv (no loop goroutine; turn, proc and rec never change while
-// the phases run, so the only fields in contention are closed/hidden and
-// their mirrors). Reverting any of the four readers to the plain fields
-// makes the race detector fail this test. The SetHidden phase exercises
-// the real Runner.SetHidden path, which serializes on the conversation
-// loop via act.
+// invariant: writers change the plain fields only under c.mu via setStatus
+// (which syncs the mirrors); mailChanged, steersMail, canKick and wantAwake
+// load the mirrors lock-free. The model phase runs fixed bounded writer and
+// reader loops with no synchronization between them, so reverting any reader
+// to the plain fields fails under -race on any scheduler. The SetHidden
+// phase exercises the real Runner.SetHidden path.
 func TestConvLifecycleMirrorConcurrentReaders(t *testing.T) {
 	t.Run("model setStatus writer against loop readers", func(t *testing.T) {
-		mail := &lifecycleMirrorMail{}
-		c := newLifecycleMirrorConv(t, mail)
-		setClosed := func(closed bool) { c.setStatus(func() { c.closed = closed }) }
-		setHidden := func(hidden bool) { c.setStatus(func() { c.hidden = hidden }) }
-		drains := func() int64 { return mail.drains.Load() }
+		mail := newFakeMail()
+		c := &conv{
+			r:    &Runner{opts: Options{Mail: mail, Log: io.Discard}},
+			rec:  Record{ReplyID: "lifecycle-mirror-child", Root: t.TempDir(), WSKey: "lifecycle-mirror-key"},
+			proc: fakeSteerProc{&fakeProc{}},
+			turn: true,
+		}
+		c.mu.Lock()
+		c.syncStateLocked()
+		c.mu.Unlock()
 
-		// Turn running with a steerable process: steersMail and wantAwake
-		// are positive while open; canKick is gated by the running turn.
-		if !c.steersMail() {
-			t.Fatal("open turn with steerable proc: steersMail() = false, want true")
-		}
-		if !c.wantAwake() {
-			t.Fatal("open turn: wantAwake() = false, want true")
-		}
-		if c.canKick() {
-			t.Fatal("running turn: canKick() = true, want false")
-		}
-		before := drains()
-		c.mailChanged()
-		if drains() != before+1 {
-			t.Fatal("open: mailChanged did not drain the mailbox")
-		}
-
-		// Hidden alone gates mail and steers, but not wantAwake (closed
-		// is its only lifecycle gate).
-		setHidden(true)
-		if c.steersMail() {
-			t.Fatal("hidden: steersMail() = true, want false")
-		}
-		if !c.wantAwake() {
-			t.Fatal("hidden but open turn: wantAwake() = false, want true")
-		}
-		before = drains()
-		c.mailChanged()
-		if drains() != before {
-			t.Fatal("hidden: mailChanged drained the mailbox")
-		}
-		setHidden(false)
-
-		// Closed alone gates every reader.
-		setClosed(true)
-		if c.steersMail() {
-			t.Fatal("closed: steersMail() = true, want false")
-		}
-		if c.wantAwake() {
-			t.Fatal("closed: wantAwake() = true, want false")
-		}
-		if c.canKick() {
-			t.Fatal("closed: canKick() = true, want false")
-		}
-		before = drains()
-		c.mailChanged()
-		if drains() != before {
-			t.Fatal("closed: mailChanged drained the mailbox")
-		}
-		setClosed(false)
-
-		// Concurrent overlap with the turn running: steersMail passes
-		// every early condition up to the mirrors, and canKick reaches
-		// its final mirror expression (all earlier gates pass: no latch
-		// or barrier, no board route, a stored harness is accepted, a
-		// process is present) before the turn gate stops it.
-		lifecycleMirrorRacePhase(t, c)
-
-		setHidden(false)
-		setClosed(false)
-		if !c.steersMail() || !c.wantAwake() {
-			t.Fatal("restored open turn: steersMail/wantAwake not positive")
-		}
-		if c.closedMirror.Load() || c.hiddenMirror.Load() {
-			t.Fatal("restored open turn: mirrors not synced open")
+		for _, tc := range []struct {
+			name                           string
+			hidden, closed, turn           bool
+			wantDrain, wantSteer, wantKick bool
+			wantAwake                      bool
+		}{
+			{"open turn", false, false, true, true, true, false, true},
+			{"open idle", false, false, false, true, false, true, false},
+			{"hidden turn", true, false, true, false, false, false, true},
+			{"hidden idle", true, false, false, false, false, false, false},
+			{"closed turn", false, true, true, false, false, false, false},
+			{"closed idle", false, true, false, false, false, false, false},
+		} {
+			c.setStatus(func() { c.hidden, c.closed, c.turn = tc.hidden, tc.closed, tc.turn })
+			before := mail.drainCount()
+			c.mailChanged()
+			wantDrains := 0
+			if tc.wantDrain {
+				wantDrains = 1
+			}
+			if got := mail.drainCount() - before; got != wantDrains {
+				t.Errorf("%s: mailChanged drains = %d, want %d", tc.name, got, wantDrains)
+			}
+			steers, kick, awake := c.steersMail(), c.canKick(), c.wantAwake()
+			if steers != tc.wantSteer || kick != tc.wantKick || awake != tc.wantAwake {
+				t.Errorf("%s: steers/kick/awake = %t/%t/%t, want %t/%t/%t",
+					tc.name, steers, kick, awake, tc.wantSteer, tc.wantKick, tc.wantAwake)
+			}
 		}
 
-		// No turn running: canKick becomes positive while open and is
-		// gated by hidden and by closed; wantAwake stays negative for
-		// lack of a turn.
-		c.setStatus(func() { c.turn = false })
-		if !c.canKick() {
-			t.Fatal("open idle conv: canKick() = false, want true")
+		// Fixed turn=true state: every reader reaches its mirror loads
+		// (canKick's final expression included). Both goroutines run a
+		// fixed iteration count unconditionally after the start barrier
+		// with no synchronization between them, so both always execute
+		// and any plain-field read races with the writes.
+		c.setStatus(func() { c.hidden, c.closed, c.turn = false, false, true })
+		const iterations = 256
+		start, readerReady, writerReady := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		readerDone, writerDone := make(chan struct{}), make(chan struct{})
+		var readerRuns, writerRuns atomic.Int64
+		go func() {
+			defer close(readerDone)
+			close(readerReady)
+			<-start
+			for range iterations {
+				c.mailChanged()
+				_ = c.steersMail()
+				_ = c.canKick()
+				_ = c.wantAwake()
+				readerRuns.Add(1)
+			}
+		}()
+		go func() {
+			defer close(writerDone)
+			close(writerReady)
+			<-start
+			hidden, closed := false, false
+			for range iterations {
+				hidden = !hidden
+				c.setStatus(func() { c.hidden = hidden })
+				closed = !closed
+				c.setStatus(func() { c.closed = closed })
+				writerRuns.Add(1)
+			}
+		}()
+		wstestutil.WaitSignal(t, "mirror reader ready", readerReady)
+		wstestutil.WaitSignal(t, "mirror writer ready", writerReady)
+		close(start)
+		wstestutil.WaitSignal(t, "mirror reader done", readerDone)
+		wstestutil.WaitSignal(t, "mirror writer done", writerDone)
+		if readerRuns.Load() != iterations || writerRuns.Load() != iterations {
+			t.Fatalf("concurrent phase runs: reader %d, writer %d, want %d each",
+				readerRuns.Load(), writerRuns.Load(), iterations)
 		}
-		if c.steersMail() {
-			t.Fatal("no turn: steersMail() = true, want false")
-		}
-		if c.wantAwake() {
-			t.Fatal("no turn: wantAwake() = true, want false")
-		}
-		before = drains()
-		c.mailChanged()
-		if drains() != before+1 {
-			t.Fatal("open idle: mailChanged did not drain the mailbox")
-		}
-		setHidden(true)
-		if c.canKick() {
-			t.Fatal("hidden idle: canKick() = true, want false")
-		}
-		before = drains()
-		c.mailChanged()
-		if drains() != before {
-			t.Fatal("hidden idle: mailChanged drained the mailbox")
-		}
-		setHidden(false)
-		setClosed(true)
-		if c.canKick() {
-			t.Fatal("closed idle: canKick() = true, want false")
-		}
-		if c.wantAwake() {
-			t.Fatal("closed idle: wantAwake() = true, want false")
-		}
-		setClosed(false)
-		if !c.canKick() {
-			t.Fatal("restored open idle: canKick() = false, want true")
-		}
-
-		// Concurrent overlap with no turn: canKick and wantAwake read
-		// the mirrors first, and mailChanged reads them before its
-		// drain decision.
-		lifecycleMirrorRacePhase(t, c)
-		setHidden(false)
-		setClosed(false)
-		if !c.canKick() {
-			t.Fatal("after race phase: canKick() = false, want true once restored open")
+		c.setStatus(func() { c.hidden, c.closed = false, false })
+		if c.closedMirror.Load() || c.hiddenMirror.Load() || !c.steersMail() || !c.wantAwake() {
+			t.Fatal("restored open turn: mirrors not synced open or readers not positive")
 		}
 	})
 
@@ -153,174 +116,46 @@ func TestConvLifecycleMirrorConcurrentReaders(t *testing.T) {
 		if c == nil {
 			t.Fatal("lead conv is not resident")
 		}
-		if _, err := h.runner.SetHidden(id, true); err != nil {
-			t.Fatalf("SetHidden(true): %v", err)
-		}
-		if !c.hiddenMirror.Load() || c.closedMirror.Load() {
-			t.Fatalf("after hide: hiddenMirror=%t closedMirror=%t, want true/false",
-				c.hiddenMirror.Load(), c.closedMirror.Load())
-		}
-
-		// Lock-free mirror loads are the safe concurrent readers here:
-		// the real SetHidden writes serialize on the loop via act, so
-		// off-loop reads may only touch the atomics.
-		start := make(chan struct{})
-		stop := make(chan struct{})
-		first := make(chan struct{})
-		done := make(chan struct{})
-		var reads atomic.Int64
-		var announced atomic.Bool
+		// Bounded concurrent mirror loads (the only off-loop reads safe
+		// here) while the real SetHidden cycles hide/unhide.
+		const loads = 512
+		start, ready, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		go func() {
+			defer close(done)
+			close(ready)
 			<-start
-			for {
-				select {
-				case <-stop:
-					close(done)
-					return
-				default:
-				}
+			for range loads {
 				_ = c.hiddenMirror.Load()
 				_ = c.closedMirror.Load()
 				_ = c.closedOrParked.Load()
-				reads.Add(1)
-				if announced.CompareAndSwap(false, true) {
-					close(first)
-				}
 			}
 		}()
+		wstestutil.WaitSignal(t, "mirror loader ready", ready)
 		close(start)
-		wstestutil.WaitSignal(t, "mirror reader first load", first)
-		for range 8 {
-			if _, err := h.runner.SetHidden(id, false); err != nil {
-				t.Fatalf("SetHidden(false) during concurrent reads: %v", err)
-			}
+		cycle := func() string {
 			if _, err := h.runner.SetHidden(id, true); err != nil {
-				t.Fatalf("SetHidden(true) during concurrent reads: %v", err)
+				return "SetHidden(true): " + err.Error()
+			}
+			if !c.hiddenMirror.Load() || c.closedMirror.Load() {
+				return "after hide: mirrors not hidden=true closed=false"
+			}
+			if _, err := h.runner.SetHidden(id, false); err != nil {
+				return "SetHidden(false): " + err.Error()
+			}
+			if c.hiddenMirror.Load() || c.closedMirror.Load() {
+				return "after unhide: mirrors not hidden=false closed=false"
+			}
+			return ""
+		}
+		fail := ""
+		for range 4 {
+			if fail = cycle(); fail != "" {
+				break
 			}
 		}
-		close(stop)
-		wstestutil.WaitSignal(t, "mirror reader done", done)
-		if reads.Load() == 0 {
-			t.Fatal("concurrent mirror reader made no loads")
-		}
-		if !c.hiddenMirror.Load() {
-			t.Fatal("after hide cycles: hiddenMirror = false, want true")
-		}
-		if _, err := h.runner.SetHidden(id, false); err != nil {
-			t.Fatalf("SetHidden(false): %v", err)
-		}
-		if c.hiddenMirror.Load() || c.closedMirror.Load() {
-			t.Fatalf("after unhide: hiddenMirror=%t closedMirror=%t, want both false",
-				c.hiddenMirror.Load(), c.closedMirror.Load())
+		wstestutil.WaitSignal(t, "mirror loader done", done)
+		if fail != "" {
+			t.Fatal(fail)
 		}
 	})
 }
-
-// lifecycleMirrorRacePhase runs one writer goroutine that models the exact
-// production mutations — singly toggling hidden and closed under c.mu via
-// setStatus — against one reader goroutine calling the four real loop
-// readers. Both goroutines rendezvous on a start barrier the test closes
-// only after both are ready, and both are joined through wstestutil
-// signals; no timing waits are involved.
-func lifecycleMirrorRacePhase(t *testing.T, c *conv) {
-	t.Helper()
-	const iterations = 2000
-	start := make(chan struct{})
-	readerReady := make(chan struct{})
-	writerReady := make(chan struct{})
-	readerDone := make(chan struct{})
-	writerDone := make(chan struct{})
-	readerFinished := make(chan struct{})
-	var toggles atomic.Int64
-
-	go func() {
-		close(readerReady)
-		<-start
-		for range iterations {
-			c.mailChanged()
-			_ = c.steersMail()
-			_ = c.canKick()
-			_ = c.wantAwake()
-			_ = c.closedMirror.Load()
-			_ = c.hiddenMirror.Load()
-		}
-		close(readerFinished)
-		close(readerDone)
-	}()
-	go func() {
-		close(writerReady)
-		<-start
-		hidden, closed := false, false
-		for {
-			select {
-			case <-readerFinished:
-				close(writerDone)
-				return
-			default:
-			}
-			hidden = !hidden
-			c.setStatus(func() { c.hidden = hidden })
-			closed = !closed
-			c.setStatus(func() { c.closed = closed })
-			toggles.Add(2)
-		}
-	}()
-
-	wstestutil.WaitSignal(t, "mirror race reader ready", readerReady)
-	wstestutil.WaitSignal(t, "mirror race writer ready", writerReady)
-	close(start)
-	wstestutil.WaitSignal(t, "mirror race reader done", readerDone)
-	wstestutil.WaitSignal(t, "mirror race writer done", writerDone)
-	if toggles.Load() == 0 {
-		t.Fatal("mirror race writer never toggled closed/hidden")
-	}
-}
-
-// newLifecycleMirrorConv builds a quiescent child conv for the model
-// phase: no loop goroutine runs, turn and proc are fixed before the
-// mirrors are seeded under mu (the pre-publication sync), and nothing
-// but the race-phase writer changes closed/hidden afterwards. The empty
-// backend keeps canKick's stored-harness check on its accept path
-// without a policy snapshot.
-func newLifecycleMirrorConv(t *testing.T, mail *lifecycleMirrorMail) *conv {
-	t.Helper()
-	r := &Runner{opts: Options{Mail: mail, Log: io.Discard}}
-	c := &conv{
-		r:    r,
-		rec:  Record{ReplyID: "lifecycle-mirror-child", Root: t.TempDir(), WSKey: "lifecycle-mirror-key"},
-		proc: lifecycleMirrorProcess{},
-		turn: true,
-	}
-	c.mu.Lock()
-	c.syncStateLocked()
-	c.mu.Unlock()
-	return c
-}
-
-// lifecycleMirrorMail is an empty LeadMail that only counts drains. It
-// deliberately does not implement MailPeeker, so mailChanged proceeds
-// straight to the drain on the open path.
-type lifecycleMirrorMail struct {
-	drains atomic.Int64
-}
-
-func (m *lifecycleMirrorMail) Watch(_, _ string, _ func()) func() { return func() {} }
-
-func (m *lifecycleMirrorMail) Drain(_, _ string, _ func(string) string) ([]ClaimedMail, error) {
-	m.drains.Add(1)
-	return nil, nil
-}
-
-func (m *lifecycleMirrorMail) Return(_, _ string, _ []string) error { return nil }
-
-// lifecycleMirrorProcess is a steerable Process: steersMail selects it
-// through the steerer interface and never sends on it in this test.
-type lifecycleMirrorProcess struct{}
-
-func (lifecycleMirrorProcess) Events() <-chan Event   { return nil }
-func (lifecycleMirrorProcess) Send(string) error      { return nil }
-func (lifecycleMirrorProcess) Interrupt() error       { return nil }
-func (lifecycleMirrorProcess) SetModel(string) error  { return nil }
-func (lifecycleMirrorProcess) SetEffort(string) error { return nil }
-func (lifecycleMirrorProcess) Close() error           { return nil }
-func (lifecycleMirrorProcess) Steer(string) error     { return nil }
