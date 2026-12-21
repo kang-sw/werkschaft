@@ -464,19 +464,6 @@
     },
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
-    },
-    "261222-bug-whiteboard-first-pre-router-explore-admission": {
-      "registered_at": "2026-12-21T22:20:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T22:52:30Z",
-        "impl": {
-          "branch": "impl/develop/smith-iron-curse"
-        }
-      }
     }
   }
 }
