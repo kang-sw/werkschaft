@@ -19,7 +19,9 @@ type holderCutoverStartHooks struct {
 	// stopPriorMinorHolders is the opt-in (--cutover-stop-holders) stop routine
 	// run under dashboard.lock before the post-stop re-preflight. Production
 	// uses stopPriorMinorHolders (holder_cutover_stop.go), which never issues
-	// Ack and retires a holder only after observed original-consumer Ack.
+	// Ack and retires a holder only after observed original-consumer Ack,
+	// except a holder retired under validated dead-owner proof with an
+	// exclusively exited, fully detached inventory.
 	stopPriorMinorHolders func(context.Context, string) error
 	updateFloor           func(dir, candidateVersion string, floor MinorVersion, hasFloor bool, belowFloor bool) error
 	readFloor             func(dir string) (MinorVersion, bool, error)
@@ -134,7 +136,7 @@ func holderCutoverLockedRecheckError(err error) error {
 // to ErrCutoverRecordsUnresolved so it never re-opens the confirmation modal.
 func holderCutoverOptInError(err error) error {
 	classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
+	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit, except an exclusively exited holder retired under validated dead-owner proof with no foreign attachment; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
 }
 
 func holderCutoverPrecommitWaitError() error {

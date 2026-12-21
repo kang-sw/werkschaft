@@ -405,3 +405,24 @@ func classifyIdentity(r Record, identity processIdentity, err error, platform st
 	t, _ := time.Parse(time.RFC3339Nano, r.StartedAt)
 	return !identity.started.Equal(t), nil
 }
+
+// ProcessExited reports positive OS proof that pid no longer names a live
+// process: queryProcessIdentity resolved it as absent (os.ErrNotExist,
+// including an exited-but-not-reaped identity on platforms that report one
+// that way). A live process yields (false, nil). Any other query failure is
+// indeterminate and yields (false, err): callers must never treat an unknown
+// identity as death. The PID range mirrors Record.Validate; out-of-range
+// values are refused instead of being truncated into a different process.
+func ProcessExited(pid int) (bool, error) {
+	if pid <= 0 || int64(pid) > int64(1<<32-1) {
+		return false, refusal("invalid_pid", "process id out of range")
+	}
+	_, err := queryProcessIdentity(pid)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
+}

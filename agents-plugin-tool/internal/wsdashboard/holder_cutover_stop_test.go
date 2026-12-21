@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/holderhub"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -371,4 +373,187 @@ func TestHolderCutoverStopLegacyRecordsRefuseWithoutMutation(t *testing.T) {
 	if err := stopPriorMinorHolders(ctx2, dir); !errors.Is(err, ErrCutoverRecordsUnresolved) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("pre-canceled stop = %v, want records-unresolved wrapping context canceled before any scan", err)
 	}
+}
+
+func cutoverOwnerProofJSON(t *testing.T, proof holderhub.DeadOwnerProof) string {
+	t.Helper()
+	raw, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// spawnExitedOrphanCutoverChild leaves one detached child exited-unacked:
+// the spawner connection is closed before the process finishes, so no
+// consumer holds it and its exit awaits an Ack nobody can issue.
+func spawnExitedOrphanCutoverChild(t *testing.T, fixture *cutoverHolderFixture) string {
+	t.Helper()
+	raw := spawnOrphanCutoverChild(t, fixture)
+	fixture.finishLatest()
+	fixture.waitChild(func(st core.Status) bool {
+		return st.ChildID == raw && st.State == "exited" && !st.Acked
+	}, "orphaned exited-unacked child")
+	return raw
+}
+
+func requireCutoverOwnerEnvConsumed(t *testing.T) {
+	t.Helper()
+	if _, ok := os.LookupEnv(cutoverOwnerEnv); ok {
+		t.Fatalf("%s still present in environment after explicit stop", cutoverOwnerEnv)
+	}
+}
+
+func TestHolderCutoverStopDeadOwnerProofParsesStrictly(t *testing.T) {
+	hash := strings.Repeat("2", 64)
+	valid := cutoverOwnerProofJSON(t, holderhub.DeadOwnerProof{PID: 2147483647, Version: "0.55.12", ContentHash: hash})
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{"valid", valid, false},
+		{"unknown field", `{"pid":1,"version":"0.55.12","content_hash":"` + hash + `","token":"x"}`, true},
+		{"trailing data", valid + ` {}`, true},
+		{"float pid", `{"pid":1.5,"version":"0.55.12","content_hash":"` + hash + `"}`, true},
+		{"uppercase hash", `{"pid":1,"version":"0.55.12","content_hash":"` + strings.Repeat("A", 64) + `"}`, true},
+		{"version 0.56", `{"pid":1,"version":"0.56.0","content_hash":"` + hash + `"}`, true},
+		{"version prerelease", `{"pid":1,"version":"0.55.12-dev","content_hash":"` + hash + `"}`, true},
+		{"missing hash", `{"pid":1,"version":"0.55.12"}`, true},
+		{"pid zero", `{"pid":0,"version":"0.55.12","content_hash":"` + hash + `"}`, true},
+		{"not json", "{not json", true},
+		{"empty", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(cutoverOwnerEnv, tc.raw)
+			proof, present, err := consumeCutoverOwnerProof()
+			if !present {
+				t.Fatal("present proof reported absent")
+			}
+			if tc.wantErr && err == nil {
+				t.Fatalf("consume(%q) accepted proof %+v, want error", tc.raw, proof)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("consume(valid) = %v, want nil", err)
+			}
+			if !tc.wantErr && (proof.PID != 2147483647 || proof.Version != "0.55.12" || proof.ContentHash != hash) {
+				t.Fatalf("proof = %+v, want decoded fields", proof)
+			}
+			requireCutoverOwnerEnvConsumed(t)
+		})
+	}
+
+	t.Run("absent is ordinary path", func(t *testing.T) {
+		t.Setenv(cutoverOwnerEnv, "present-then-unset")
+		if err := os.Unsetenv(cutoverOwnerEnv); err != nil {
+			t.Fatal(err)
+		}
+		proof, present, err := consumeCutoverOwnerProof()
+		if present || err != nil || proof != (holderhub.DeadOwnerProof{}) {
+			t.Fatalf("absent consume = (%+v, %v, %v), want zero proof, false, nil", proof, present, err)
+		}
+	})
+}
+
+func TestHolderCutoverStopDeadOwnerRetiresExitedUnacked(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	fixture := startCutoverHolderFixture(t, dir)
+	spawnExitedOrphanCutoverChild(t, fixture)
+
+	// 2147483647 cannot name a live process (the same impossible-pid
+	// convention as the holderhub dead-record helper), and the fixture
+	// record's BinaryHash is the proof hash.
+	t.Setenv(cutoverOwnerEnv, cutoverOwnerProofJSON(t, holderhub.DeadOwnerProof{
+		PID: 2147483647, Version: "0.55.12", ContentHash: fixture.record.BinaryHash,
+	}))
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := stopPriorMinorHolders(ctx, dir); err != nil {
+		t.Fatalf("dead-owner stop: %v", err)
+	}
+	requireCutoverRecordGone(t, fixture)
+	requireCutoverOwnerEnvConsumed(t)
+	if got := fixture.exits.Load(); got != 0 {
+		t.Fatalf("durable exits = %d, want 0 (starter must not fabricate consumption)", got)
+	}
+	if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+		t.Fatalf("floor advanced by stop alone = %q, want 0.55\\n", got)
+	}
+}
+
+func TestHolderCutoverStopDeadOwnerLiveOwnerRefusesAndConsumesEnv(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	fixture := startCutoverHolderFixture(t, dir)
+	raw := spawnExitedOrphanCutoverChild(t, fixture)
+
+	t.Setenv(cutoverOwnerEnv, cutoverOwnerProofJSON(t, holderhub.DeadOwnerProof{
+		PID: os.Getpid(), Version: "0.55.12", ContentHash: fixture.record.BinaryHash,
+	}))
+	runCtx, runCancel := wstestutil.WaitContext(t)
+	defer runCancel()
+	ctx, cancel := context.WithCancel(runCtx)
+	defer cancel()
+	run := launchCutoverStop(ctx, dir)
+	// Causal barrier: env consumption happens at explicit-stop entry,
+	// immediately before the bounded dead-owner wait begins.
+	wstestutil.Wait(t, "cutover owner proof consumed", func() (bool, string) {
+		_, ok := os.LookupEnv(cutoverOwnerEnv)
+		return !ok, "proof env still present"
+	})
+	cancel()
+	err := waitCutoverStop(t, run)
+	requireCutoverStopRefusal(t, err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("live-owner stop = %v, want context canceled in chain", err)
+	}
+	requireCutoverRecordPresent(t, fixture)
+	requireCutoverOwnerEnvConsumed(t)
+	fixture.waitChild(func(st core.Status) bool {
+		return st.ChildID == raw && st.State == "exited" && !st.Acked
+	}, "preserved unacked exit after live-owner refusal")
+}
+
+func TestHolderCutoverStopInvalidProofEnvRefusesAndConsumes(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	fixture := startCutoverHolderFixture(t, dir)
+	spawnExitedOrphanCutoverChild(t, fixture)
+
+	t.Setenv(cutoverOwnerEnv, "{not json")
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	err := stopPriorMinorHolders(ctx, dir)
+	requireCutoverStopRefusal(t, err)
+	if !strings.Contains(err.Error(), "cutover owner proof") {
+		t.Fatalf("invalid-proof refusal = %v, want proof evidence", err)
+	}
+	requireCutoverRecordPresent(t, fixture)
+	requireCutoverOwnerEnvConsumed(t)
+}
+
+func TestHolderCutoverStartDeadOwnerProofConsumedAndCrosses(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	fixture := startCutoverHolderFixture(t, dir)
+	spawnExitedOrphanCutoverChild(t, fixture)
+
+	t.Setenv(cutoverOwnerEnv, cutoverOwnerProofJSON(t, holderhub.DeadOwnerProof{
+		PID: 2147483647, Version: "0.55.12", ContentHash: fixture.record.BinaryHash,
+	}))
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+		CutoverStopHolders: true, Harnesses: testHarnessTraits(),
+	})
+	if err != nil {
+		t.Fatalf("StartDaemon with dead-owner proof: %v", err)
+	}
+	requireCutoverRecordGone(t, fixture)
+	requireCutoverOwnerEnvConsumed(t)
+	if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+		t.Fatalf("floor after StartDaemon = %q, want 0.56\\n", got)
+	}
+	d.Close()
+	waitDone(t, d)
 }

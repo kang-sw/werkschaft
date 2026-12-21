@@ -1,8 +1,12 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/holderhub"
@@ -15,15 +19,62 @@ import (
 // wins through context composition.
 const holderCutoverStopTimeout = 45 * time.Second
 
+// cutoverOwnerEnv carries the consented legacy-rescue dead-owner proof from
+// the desktop starter into the staged daemon's launch environment. It is
+// read and consumed only here, in the production opt-in stop that runs under
+// dashboard.lock on the first 0.56 crossing; the --cutover-stop-holders flag
+// alone never suffices. The value is JSON of holderhub.DeadOwnerProof
+// ({"pid":123,"version":"0.55.12","content_hash":"<64 lowercase hex>"})
+// captured from the authenticated prior-minor daemon's /health before it
+// was drained. No credential is ever logged from it.
+const cutoverOwnerEnv = "WS_DASHBOARD_CUTOVER_OWNER"
+
+// consumeCutoverOwnerProof reads and immediately unsets cutoverOwnerEnv so
+// the proof is neither left in the active daemon's environment nor
+// propagated to holder generations spawned later. Absence is the ordinary
+// path (present=false). A present value must decode as exactly one strict
+// JSON DeadOwnerProof object (unknown fields, trailing data, and wrong
+// types refused) and pass holderhub's format validation; anything else is
+// an error and the caller fails closed before touching holder state.
+func consumeCutoverOwnerProof() (proof holderhub.DeadOwnerProof, present bool, err error) {
+	raw, ok := os.LookupEnv(cutoverOwnerEnv)
+	if !ok {
+		return holderhub.DeadOwnerProof{}, false, nil
+	}
+	if err := os.Unsetenv(cutoverOwnerEnv); err != nil {
+		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("consume cutover owner proof: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&proof); err != nil {
+		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("decode cutover owner proof: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return holderhub.DeadOwnerProof{}, true, fmt.Errorf("decode cutover owner proof: trailing data")
+		}
+		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("decode cutover owner proof: %w", err)
+	}
+	if err := holderhub.ValidateDeadOwnerProof(proof); err != nil {
+		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("invalid cutover owner proof: %w", err)
+	}
+	return proof, true, nil
+}
+
 // stopPriorMinorHolders is the production opt-in (--cutover-stop-holders)
 // stop routine run under dashboard.lock on a first crossing, before the
-// fail-closed re-preflight and any minor-floor advancement. Legacy Python
-// holder remains refuse as the non-modal unresolved class without any stop
-// attempt; Go holders delegate to holderhub.StopPriorMinorHolders, which
+// fail-closed re-preflight and any minor-floor advancement. Its only
+// production caller is the crossing+opt-in gate in daemon start, which is
+// what scopes the env proof read below to an explicit stop on a first 0.56
+// crossing. Legacy Python holder remains refuse as the non-modal unresolved
+// class without any stop attempt; Go holders delegate to holderhub, which
 // never issues Ack: retirement requires Ack already observed from the
-// original consumer for every affected exit. Every failure is classified
-// ErrCutoverRecordsUnresolved so a refused opt-in attempt never re-opens
-// the confirmation modal.
+// original consumer for every affected exit, except a holder whose owner
+// is OS-proven dead under the env proof and whose complete inventory is
+// exclusively exited with every unacked child detached from any other
+// consumer. Every failure is classified ErrCutoverRecordsUnresolved so a
+// refused opt-in attempt never re-opens the confirmation modal.
 func stopPriorMinorHolders(ctx context.Context, dir string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -34,10 +85,20 @@ func stopPriorMinorHolders(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("%w: holder cutover stop requires a dashboard directory", ErrCutoverRecordsUnresolved)
 	}
+	proof, hasProof, err := consumeCutoverOwnerProof()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, holderCutoverStopTimeout)
 	defer cancel()
 	if err := wsholder.PreflightLegacyHolders(ctx, dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
+	}
+	if hasProof {
+		if err := holderhub.StopPriorMinorHoldersForDeadOwner(ctx, dir, proof); err != nil {
+			return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
+		}
+		return nil
 	}
 	if err := holderhub.StopPriorMinorHolders(ctx, dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)

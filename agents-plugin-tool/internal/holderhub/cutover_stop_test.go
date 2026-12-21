@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -253,4 +254,236 @@ func TestStopPriorMinorChildAckedClassification(t *testing.T) {
 	if got := nextCutoverStopPollInterval(2 * time.Second); got != time.Second {
 		t.Fatalf("poll backoff clamp = %v, want 1s", got)
 	}
+}
+
+// stubCutoverProcessExited swaps the OS death seam for one test.
+func stubCutoverProcessExited(t *testing.T, fn func(int) (bool, error)) {
+	t.Helper()
+	prev := cutoverProcessExited
+	cutoverProcessExited = fn
+	t.Cleanup(func() { cutoverProcessExited = prev })
+}
+
+func finishHolderPreflightProc(t *testing.T, h *holderPreflightService, index int) {
+	t.Helper()
+	h.mu.Lock()
+	if index >= len(h.procs) {
+		h.mu.Unlock()
+		t.Fatalf("holder proc %d missing (have %d)", index, len(h.procs))
+	}
+	p := h.procs[index]
+	h.mu.Unlock()
+	p.finish()
+}
+
+// spawnCutoverOrphanExited spawns a child on a short-lived connection,
+// closes that connection so no consumer holds it, finishes the process,
+// and returns its ID once it is exited-unacked.
+func spawnCutoverOrphanExited(t *testing.T, holder *holderPreflightService, observer *core.Client) string {
+	t.Helper()
+	spawner := holderPreflightDial(t, holder.svc)
+	raw := holderPreflightSpawn(t, spawner, "core")
+	holderPreflightWaitStatus(t, spawner, raw, "running", false)
+	if err := spawner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	holder.mu.Lock()
+	index := len(holder.procs) - 1
+	holder.mu.Unlock()
+	finishHolderPreflightProc(t, holder, index)
+	holderPreflightWaitStatus(t, observer, raw, "exited", false)
+	return raw
+}
+
+func TestCutoverOwnerProofValidation(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name  string
+		proof DeadOwnerProof
+		want  bool
+	}{
+		{"valid 0.55.12", DeadOwnerProof{PID: 123, Version: "0.55.12", ContentHash: hash}, true},
+		{"valid patch zero", DeadOwnerProof{PID: 1, Version: "0.55.0", ContentHash: hash}, true},
+		{"valid max pid", DeadOwnerProof{PID: 4294967295, Version: "0.55.9", ContentHash: hash}, true},
+		{"pid zero", DeadOwnerProof{PID: 0, Version: "0.55.12", ContentHash: hash}, false},
+		{"pid negative", DeadOwnerProof{PID: -1, Version: "0.55.12", ContentHash: hash}, false},
+		{"pid beyond uint32", DeadOwnerProof{PID: 4294967296, Version: "0.55.12", ContentHash: hash}, false},
+		{"version 0.56", DeadOwnerProof{PID: 123, Version: "0.56.0", ContentHash: hash}, false},
+		{"version 0.54", DeadOwnerProof{PID: 123, Version: "0.54.9", ContentHash: hash}, false},
+		{"version missing patch", DeadOwnerProof{PID: 123, Version: "0.55", ContentHash: hash}, false},
+		{"version prerelease", DeadOwnerProof{PID: 123, Version: "0.55.12-dev", ContentHash: hash}, false},
+		{"version v prefix", DeadOwnerProof{PID: 123, Version: "v0.55.12", ContentHash: hash}, false},
+		{"version leading zero patch", DeadOwnerProof{PID: 123, Version: "0.55.09", ContentHash: hash}, false},
+		{"version empty", DeadOwnerProof{PID: 123, Version: "", ContentHash: hash}, false},
+		{"hash uppercase", DeadOwnerProof{PID: 123, Version: "0.55.12", ContentHash: strings.Repeat("A", 64)}, false},
+		{"hash short", DeadOwnerProof{PID: 123, Version: "0.55.12", ContentHash: strings.Repeat("a", 63)}, false},
+		{"hash nonhex", DeadOwnerProof{PID: 123, Version: "0.55.12", ContentHash: strings.Repeat("g", 64)}, false},
+		{"hash mixed digits", DeadOwnerProof{PID: 123, Version: "0.55.12", ContentHash: strings.Repeat("0123456789abcdef", 4)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateDeadOwnerProof(tc.proof)
+			if tc.want && err != nil {
+				t.Fatalf("ValidateDeadOwnerProof(%+v) = %v, want nil", tc.proof, err)
+			}
+			if !tc.want && err == nil {
+				t.Fatalf("ValidateDeadOwnerProof(%+v) = nil, want error", tc.proof)
+			}
+		})
+	}
+}
+
+func TestCutoverOwnerProcessExitedRealOS(t *testing.T) {
+	if exited, err := core.ProcessExited(os.Getpid()); exited || err != nil {
+		t.Fatalf("ProcessExited(self) = (%v, %v), want (false, nil)", exited, err)
+	}
+	if _, err := core.ProcessExited(0); err == nil {
+		t.Fatal("ProcessExited(0) accepted, want range error")
+	}
+	// 2147483647 cannot name a live process on supported OSes; the dead
+	// holder-record helper above relies on the same fact.
+	if exited, err := core.ProcessExited(2147483647); !exited || err != nil {
+		t.Fatalf("ProcessExited(impossible pid) = (%v, %v), want (true, nil)", exited, err)
+	}
+}
+
+func TestStopPriorMinorHoldersForDeadOwnerRetiresExitedUnacked(t *testing.T) {
+	state := t.TempDir()
+	holder := startHolderPreflightService(t, state, "c", "d", "core")
+	observer := holderPreflightDial(t, holder.svc)
+	raw := spawnCutoverOrphanExited(t, holder, observer)
+	if st := holderPreflightWaitStatus(t, observer, raw, "exited", false); st.Acked {
+		t.Fatalf("child acked before stop: %+v", st)
+	}
+	stubCutoverProcessExited(t, func(int) (bool, error) { return true, nil })
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+
+	// The default API is unchanged by the exception's existence.
+	err := StopPriorMinorHolders(ctx, state)
+	holderPreflightRequireError(t, err, "pre-existing unacked exit")
+	if _, err := os.Stat(holder.recordPath); err != nil {
+		t.Fatalf("default stop retired the holder: %v", err)
+	}
+
+	proof := DeadOwnerProof{PID: 424242, Version: "0.55.12", ContentHash: strings.Repeat("d", 64)}
+	if err := StopPriorMinorHoldersForDeadOwner(ctx, state, proof); err != nil {
+		t.Fatalf("dead-owner stop: %v", err)
+	}
+	if _, err := os.Stat(holder.recordPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("holder record remains after dead-owner stop: %v", err)
+	}
+}
+
+func TestStopPriorMinorHoldersForDeadOwnerRefusals(t *testing.T) {
+	proofFor := func(hashDigit string) DeadOwnerProof {
+		return DeadOwnerProof{PID: 424242, Version: "0.55.12", ContentHash: strings.Repeat(hashDigit, 64)}
+	}
+
+	t.Run("hash mismatch preserves ordinary refusal", func(t *testing.T) {
+		state := t.TempDir()
+		holder := startHolderPreflightService(t, state, "c", "d", "core")
+		observer := holderPreflightDial(t, holder.svc)
+		spawnCutoverOrphanExited(t, holder, observer)
+		stubCutoverProcessExited(t, func(int) (bool, error) { return true, nil })
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		err := StopPriorMinorHoldersForDeadOwner(ctx, state, proofFor("e"))
+		holderPreflightRequireError(t, err, "pre-existing unacked exit")
+		if _, err := os.Stat(holder.recordPath); err != nil {
+			t.Fatalf("hash-mismatch stop retired the holder: %v", err)
+		}
+	})
+
+	t.Run("running sibling breaks exclusively exited inventory", func(t *testing.T) {
+		state := t.TempDir()
+		holder := startHolderPreflightService(t, state, "c", "d", "core")
+		observer := holderPreflightDial(t, holder.svc)
+		spawnCutoverOrphanExited(t, holder, observer)
+		runningSpawner := holderPreflightDial(t, holder.svc)
+		runningRaw := holderPreflightSpawn(t, runningSpawner, "core")
+		holderPreflightWaitStatus(t, observer, runningRaw, "running", false)
+		if err := runningSpawner.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stubCutoverProcessExited(t, func(int) (bool, error) { return true, nil })
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		err := StopPriorMinorHoldersForDeadOwner(ctx, state, proofFor("d"))
+		holderPreflightRequireError(t, err, "exclusively exited")
+		if _, err := os.Stat(holder.recordPath); err != nil {
+			t.Fatalf("mixed-inventory stop retired the holder: %v", err)
+		}
+		holderPreflightWaitStatus(t, observer, runningRaw, "running", false)
+	})
+
+	t.Run("foreign attachment is not provably detached", func(t *testing.T) {
+		state := t.TempDir()
+		holder := startHolderPreflightService(t, state, "c", "d", "core")
+		observer := holderPreflightDial(t, holder.svc)
+		// The spawner stays open, so its connection still holds the child
+		// after the child exits: AttachOrphan must refuse pre-admission.
+		foreign := holderPreflightDial(t, holder.svc)
+		raw := holderPreflightSpawn(t, foreign, "core")
+		holderPreflightWaitStatus(t, foreign, raw, "running", false)
+		finishHolderPreflightProc(t, holder, 0)
+		holderPreflightWaitStatus(t, observer, raw, "exited", false)
+		stubCutoverProcessExited(t, func(int) (bool, error) { return true, nil })
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		err := StopPriorMinorHoldersForDeadOwner(ctx, state, proofFor("d"))
+		holderPreflightRequireError(t, err, "not provably detached")
+		if _, err := os.Stat(holder.recordPath); err != nil {
+			t.Fatalf("foreign-attached stop retired the holder: %v", err)
+		}
+		if st := holderPreflightWaitStatus(t, observer, raw, "exited", false); st.Acked {
+			t.Fatalf("refused stop acked the child: %+v", st)
+		}
+	})
+
+	t.Run("indeterminate owner identity refuses", func(t *testing.T) {
+		state := t.TempDir()
+		holder := startHolderPreflightService(t, state, "c", "d", "core")
+		observer := holderPreflightDial(t, holder.svc)
+		spawnCutoverOrphanExited(t, holder, observer)
+		stubCutoverProcessExited(t, func(int) (bool, error) { return false, errors.New("identity query unavailable") })
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		err := StopPriorMinorHoldersForDeadOwner(ctx, state, proofFor("d"))
+		holderPreflightRequireError(t, err, "indeterminate")
+		if _, err := os.Stat(holder.recordPath); err != nil {
+			t.Fatalf("indeterminate-owner stop retired the holder: %v", err)
+		}
+	})
+
+	t.Run("live owner waits boundedly and refuses on cancel", func(t *testing.T) {
+		state := t.TempDir()
+		holder := startHolderPreflightService(t, state, "c", "d", "core")
+		observer := holderPreflightDial(t, holder.svc)
+		spawnCutoverOrphanExited(t, holder, observer)
+		entered := make(chan struct{})
+		var once sync.Once
+		stubCutoverProcessExited(t, func(int) (bool, error) {
+			once.Do(func() { close(entered) })
+			return false, nil
+		})
+		runCtx, runCancel := wstestutil.WaitContext(t)
+		defer runCancel()
+		ctx, cancel := context.WithCancel(runCtx)
+		defer cancel()
+		done := make(chan struct{})
+		var stopErr error
+		go func() {
+			defer close(done)
+			stopErr = StopPriorMinorHoldersForDeadOwner(ctx, state, proofFor("d"))
+		}()
+		wstestutil.WaitSignal(t, "dead-owner wait entered", entered)
+		cancel()
+		wstestutil.WaitSignal(t, "dead-owner stop returned after cancellation", done)
+		if !errors.Is(stopErr, context.Canceled) {
+			t.Fatalf("canceled dead-owner stop = %v, want context canceled", stopErr)
+		}
+		if _, err := os.Stat(holder.recordPath); err != nil {
+			t.Fatalf("live-owner stop retired the holder: %v", err)
+		}
+	})
 }
