@@ -618,7 +618,7 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.",
+    "description": "Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy builds/tests: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -689,7 +689,7 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run exe and args. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run exe and args (default for light commands and thin remote waits like ssh). Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Local/offloaded heavy builds or tests: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Heavy jobs only. Use exec.shell or exec.run for light work. Choose cmd (Bash on any OS) or exe with args. SSH profile (exec.lock_profiles) required for sync, fetch or hold (remote slot, local run). Pass sync_dirs to upload changes. Hold forbids sync, fetch and job_breakaway. See ws/doc for limits.",
+    "description": "Local/profile-offloaded heavy jobs only (builds, tests, installs). Use exec.shell/exec.run for light commands or thin remote waits (ssh, curl). Pass cmd (Bash) or exe+args. SSH profile (exec.lock_profiles) required for sync, fetch, or hold (remote slot, local run); sync_dirs uploads. Hold forbids sync, fetch, job_breakaway. See ws/doc.",
     "inputSchema": {
       "properties": {
         "args": {

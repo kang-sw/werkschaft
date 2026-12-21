@@ -150,6 +150,9 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	}
 	path := h.opts.LockProfileFile
 	var notices []string
+	if notice := thinSSHPayloadNotice(spec.Profile, spec.Mode, req.Argv, req.Command); notice != "" {
+		notices = append(notices, notice)
+	}
 	if spec.Notice != "" {
 		notices = append(notices, spec.Notice)
 	}

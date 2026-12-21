@@ -23,7 +23,14 @@ func TestExecAsyncTurnEndContract(t *testing.T) {
 			continue
 		}
 		text := tool["description"].(string)
-		for _, want := range []string{"Async completion wakes you", "end your turn without polling"} {
+		// exec.shell carries the compact async wording; exec.run retains
+		// the long form. Both must tell the caller completion wakes it
+		// and not to poll.
+		wants := map[string][]string{
+			"exec.shell": {"Async wakes you", "do not poll"},
+			"exec.run":   {"Async completion wakes you", "end your turn without polling"},
+		}[tool["name"].(string)]
+		for _, want := range wants {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s missing %q", tool["name"], want)
 			}

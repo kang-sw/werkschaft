@@ -21,6 +21,7 @@ is the governing contract; the rules below are the floor.
   failures, skips, or warnings; on large or truncated logs, inspect the
   tail/summary and filter for errors or warnings instead of reading verbose
   passing output in full.
+- Default to `exec.shell` or `exec.run` for ordinary commands and thin local clients waiting on another host (for example, plain `ssh`, `curl`, or remote polling). Use `exec.locked` only for CPU/RAM/disk-heavy builds, tests, installs, or configured remote-profile offload; never hold a local lock slot while waiting on remote-only work.
 - Never mask a command's exit status with a trailing `echo`, `true`, `|| true`,
   or unguarded `;` or pipeline: invoke commands directly when possible, or for
   compound shell runs use `set -euo pipefail` or capture `rc=$?` and `exit "$rc"`
