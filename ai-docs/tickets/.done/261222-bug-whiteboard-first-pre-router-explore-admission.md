@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 923603d9c1a8e009
+completed: 2026-12-22
 ---
 
 # Fix `WhiteboardFirst` conflation blocking Explore and `sidecar-direct` pre-router admission on `whiteboard_only` sessions
@@ -137,3 +138,21 @@ From `agents-plugin-tool/`:
 - `go test -race ./internal/wsdashboard/ -run 'TestRouter|TestInbox|TestCommitPageMessage|TestWhiteboard'` — must PASS cleanly.
 - `go test ./internal/wstestutil/ -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` — must PASS cleanly.
 - `go vet ./internal/wsagent/ ./internal/wsdashboard/` — must PASS cleanly.
+
+### Result (32bb94e3) - 2026-12-22
+
+Phase 1 landed in commit `32bb94e3df82` on `impl/develop/smith-iron-curse` (base `5abe72167d3b`):
+
+- `wsagent/router.go` `routerInput`: structured board input is now only Chips/Topics/CloseRequests/Mentions/`<wb:`; bare `WhiteboardFirst=true` plain text returns `explore=true` ((6475)).
+- `wsdashboard/router_http.go` `commitPageMessage`: `CommitBoard`+`AdmitBoard` only for `Journaled()`/`boardLinks()`/`<wb:`; bare `WhiteboardFirst` uses generic `Commit`+`Admit` for `sidecar-pre`, `sidecar-direct`, `explore_new`, `explore_reuse` ((6476)). Declined admission falls back to the Lead inbox with `Entry.WhiteboardFirst` preserved; journal-only normalized-away inputs retain `CommitBoard` and refuse auxiliary admission ((6478)).
+- `dashboard-composer-delivery.js`, `boardIdle()`/`boardModeBusy()`, and `(*pageRoute).AdmitBoard` untouched; `(5430)=a` idle-only sidecar ownership preserved. T0: no wire/interface/store/config change.
+- Tests: updated `TestRouterBypass` (bare flag no longer bypasses; structured fields/tags still bypass); added wsagent regression coverage (idle generic admission for all three fresh targets, busy `explore_new`, busy `explore_reuse` on the warm process, `BoardSidecarEnabled=false`, structured busy bypass with 0 classifier calls + idle chips `boardPre`-only, fallback preserving the flag) and wsdashboard coverage (bare accepted/declined generic admission, structured accepted via board admission, journal-only normalized-away fallback with the flag preserved, bare `whiteboard_first` removed from board-only forward references).
+
+Verification (from `agents-plugin-tool/`, no warnings emitted):
+
+- `go vet ./internal/wsagent/ ./internal/wsdashboard/` — PASS
+- `go test -race ./internal/wsagent/ -run 'TestRouter'` — PASS (exec.locked, 15.161s)
+- `go test -race ./internal/wsdashboard/ -run 'TestRouter|TestInbox|TestCommitPageMessage|TestWhiteboard'` — PASS (exec.locked, 27.144s)
+- `go test ./internal/wstestutil/ -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` — PASS
+
+Review: lead-approved `full` scope — 4/4 fresh read-only `:large` lenses (correctness, fit, test, performance) clean over `5abe72167d3b..32bb94e3df82`, no `escalation:` signals, authenticated receipts recorded.
