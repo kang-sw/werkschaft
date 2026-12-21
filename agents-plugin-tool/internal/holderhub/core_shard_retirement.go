@@ -15,6 +15,10 @@ import (
 func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision uint64, err error) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// current requires g.inflight == 0. A pendingSpawn reservation holds a
+	// transferred inflight pin, so no entry retired in this loop can ever
+	// release such a pin (retireEntryLocked always reports no drain here)
+	// and no post-unlock retirement signal is owed from this path.
 	current := !h.closed && !h.stopping && h.generations[g.record.ID] == g &&
 		g.liveClientLocked() == c && g.shard.revision == revision && g.setupUsers == 0 && g.inflight == 0
 	if current && err == nil {
@@ -98,20 +102,48 @@ func (h *Hub) retryCoreShardExitLocked(e *entry) {
 	e.coreShardRetry = timer
 }
 
-// Serialize local cancellation with the entire Spawn admission, including
-// validation and its reply. Stop never forgets a reservation while Spawn owns it.
-func (h *Hub) cancelCoreShardReservation(e *entry) bool {
-	e.transportMu.Lock()
-	defer e.transportMu.Unlock()
+// cancelReservedReservation locally cancels a never-attempted reservation
+// (Core tenant, native or PTY) under transportMu -> Hub.mu, serialized with
+// the entire Spawn admission: Spawn holds transportMu across validation and
+// its reply, so acquiring it here waits out any in-progress Spawn, after
+// which state, attempt flag and entry identity are rechecked authoritatively.
+// A merely peeked snapshot never suffices, because Spawn may start between
+// the peek and the lock. Only a reserved entry is worth locking transportMu
+// for; other entries (running/exited) skip the wait entirely. The peek never
+// holds Hub.mu while waiting on transportMu, so a Spawn finishing its RPC
+// can still take Hub.mu to record its status. An attempted reservation is
+// never cancelled here: its remote outcome may be ambiguous, and only the
+// Stop RPC (or census) can prove it. waited reports that transportMu was
+// locked, i.e. an in-progress Spawn may have changed the entry's client or
+// epoch since the caller snapshotted them and the caller must recheck.
+// The caller must not hold Hub.mu; retirement is signalled only after both
+// locks are released, and transportMu is never held into any RPC.
+func (h *Hub) cancelReservedReservation(e *entry) (cancelled bool, waited bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.entries[e.id] == e && e.status.State == "reserved" && !e.spawnAttempted {
-		h.retireEntryLocked(e)
-		h.dirtyShardLocked(e.generation)
-		h.requestRetirement()
-		return true
+	reserved := h.entries[e.id] == e && e.status.State == "reserved"
+	h.mu.Unlock()
+	if !reserved {
+		return false, false
 	}
-	return false
+	e.transportMu.Lock()
+	h.mu.Lock()
+	cancelled = h.entries[e.id] == e && e.status.State == "reserved" && !e.spawnAttempted
+	wake := false
+	if cancelled {
+		wake = h.retireEntryLocked(e)
+		if e.coreShard {
+			h.dirtyShardLocked(e.generation)
+		}
+	}
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	// Core tenant cancellation always dirties its shard revision; a native
+	// cancellation signals only when releasing the transferred pin drained
+	// the generation.
+	if cancelled && (e.coreShard || wake) {
+		h.requestRetirement()
+	}
+	return cancelled, true
 }
 
 func finalCoreShardInventory(ctx context.Context, c *core.Client) error {

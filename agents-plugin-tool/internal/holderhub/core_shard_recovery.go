@@ -195,6 +195,10 @@ func (h *Hub) correlateCoreShardEntries(g *generation, c *core.Client, inv core.
 			return errCoreShardInventory
 		}
 	}
+	// The inflight == 0 gate also proves no pendingSpawn reservation exists
+	// on g (each holds a transferred inflight pin), so retiring expired
+	// reservations here can never release such a pin and owes no
+	// post-unlock retirement signal.
 	if g.inflight == 0 {
 		for _, e := range h.entries {
 			if e.generation == g && e.coreShard && e.status.State == "reserved" && !seen[e.raw] {

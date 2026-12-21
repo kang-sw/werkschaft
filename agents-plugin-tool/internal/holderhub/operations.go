@@ -44,7 +44,10 @@ func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
 	}
 	c := e.clientLocked()
 	if c == nil || c.Err() != nil {
-		return nil, nil, 0, wsholder.ErrDetached
+		// Keep the exact entry (with its epoch) alongside the error so
+		// Stop can still cancel a never-attempted reservation locally;
+		// callers that only RPC must keep treating err as fatal.
+		return e, nil, e.status.AttachmentEpoch, wsholder.ErrDetached
 	}
 	return e, c, e.status.AttachmentEpoch, nil
 }
@@ -61,8 +64,11 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 			h.mu.Unlock()
 			return wsholder.ErrUnknownHolderIncomplete
 		}
-		h.retireEntryLocked(e)
+		wake := h.retireEntryLocked(e)
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 		return wsholder.ErrUnknownHolder
 	}
 	// An authenticated terminal refusal from the current physical owner proves
@@ -86,8 +92,9 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 	}
 	h.retireEntryLocked(e)
 	h.dirtyShardLocked(e.generation)
-	h.requestRetirement()
 	h.mu.Unlock()
+	// One post-unlock signal covers both the dirty revision and any drained wake.
+	h.requestRetirement()
 	return nil
 }
 
@@ -345,6 +352,17 @@ func (h *Hub) Stop(id string) error {
 	}
 	e, c, epoch, err := h.stopTarget(id)
 	if err != nil {
+		// A never-spawned reservation can be cancelled locally even when
+		// its client is disconnected; no remote Stop is needed before
+		// expiry. Operate only on the exact entry stopTarget captured:
+		// the helper rechecks identity under transportMu -> Hub.mu, so an
+		// unrelated replacement under the same ID is never cancelled, and
+		// no fresh entries lookup is made after the error.
+		if e != nil {
+			if cancelled, _ := h.cancelReservedReservation(e); cancelled {
+				return nil
+			}
+		}
 		return err
 	}
 	if IsPTYID(id) {
@@ -352,18 +370,37 @@ func (h *Hub) Stop(id string) error {
 		e.replayMu.Lock()
 		defer e.replayMu.Unlock()
 	}
-	if e.coreShard && h.cancelCoreShardReservation(e) {
+	cancelled, waited := h.cancelReservedReservation(e)
+	if cancelled {
 		return nil
 	}
-	h.mu.Lock()
-	reserved := e.status.State == "reserved" && !e.coreShard
-	h.mu.Unlock()
-	if reserved {
+	if waited {
+		// The cancellation wait on transportMu may have spanned a whole
+		// Spawn admission, which can replace the client/epoch snapshot
+		// (or retire the entry on a definitive pre-admission refusal).
+		// Recheck the exact entry before the RPC; never act on a stale
+		// snapshot or on an unrelated replacement. transportMu itself is
+		// not held into the RPC below.
 		h.mu.Lock()
-		h.retireEntryLocked(e)
+		if h.entries[id] != e {
+			incomplete := h.incompleteForLocked(id)
+			h.mu.Unlock()
+			if incomplete {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return wsholder.ErrUnknownHolder
+		}
+		nc := e.clientLocked()
+		if nc == nil || nc.Err() != nil {
+			h.mu.Unlock()
+			return wsholder.ErrDetached
+		}
+		c, epoch = nc, e.status.AttachmentEpoch
 		h.mu.Unlock()
-		return nil
-	} // No owned process; the remote reservation expires.
+	}
+	// An attempted (possibly admitted) reservation reaches the Stop RPC
+	// exactly like a Core tenant one: only an authenticated refusal or
+	// census may retire it, never a local forget.
 	ctx, cancel := h.callContext()
 	defer cancel()
 	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
@@ -531,8 +568,14 @@ func (h *Hub) stopAllFenced(ignoreUnverifiedRemote bool) (wsholder.StopAllResult
 	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
 	h.stopping = true
+	// Release abandoned reservation pins immediately, before the admission
+	// wait below: a Launch* caller may never call Spawn or Stop.
+	wake := h.sweepPendingSpawnLocked()
 	h.waitAdmissionsLocked()
 	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
 	result, releaseLegacy := h.opts.Legacy.StopAllFenced()
 	release := func() { releaseLegacy(); h.mu.Lock(); h.stopping = false; h.mu.Unlock() }
 	h.Scan()
@@ -727,15 +770,16 @@ func (h *Hub) stopReclaiming(id string, e *entry) error {
 // Keep a shard's last client slot and undelivered or unpersisted exits
 // reachable. The delivery worker or a List retry retires them after OnExit.
 // Once retirement is proven, no remote Ack is needed for a durable exit.
-func (h *Hub) forgetGenerationLocked(id string, g *generation) {
+func (h *Hub) forgetGenerationLocked(id string, g *generation) bool {
 	if h.generations[id] != g {
-		return
+		return false
 	}
 	delete(h.generations, id)
 	delete(h.drainOnly, id)
 	h.clearCoreGenerationVerifiedLocked(g)
 	g.shard.cancelRetry()
 	g.wakeReclaimLocked()
+	wake := false
 	for _, e := range h.entries {
 		if e.generation != g {
 			continue
@@ -755,8 +799,11 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 				continue
 			}
 		}
-		h.retireEntryLocked(e)
+		if h.retireEntryLocked(e) {
+			wake = true
+		}
 	}
+	return wake
 }
 
 // retireGeneration drops an authoritatively shut-down generation and closes
@@ -764,6 +811,7 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 // races remote socket teardown (EOF in finalInventory or a spurious reconnect).
 func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 	h.mu.Lock()
+	wake := false
 	var clients [roleCount]*core.Client
 	if h.generations[id] == g && (g.clients[harnessRole] == c || g.clients[execRole] == c) {
 		clients = g.clients
@@ -772,9 +820,12 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 		if g.record.Kind != "shard" && !g.coreShardCapable {
 			g.clients = [roleCount]*core.Client{}
 		}
-		h.forgetGenerationLocked(id, g)
+		wake = h.forgetGenerationLocked(id, g)
 	}
 	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
 	for _, slot := range clients {
 		if slot != nil {
 			_ = slot.Close()

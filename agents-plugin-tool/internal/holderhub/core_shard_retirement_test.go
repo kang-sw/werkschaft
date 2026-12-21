@@ -206,8 +206,10 @@ func TestCoreShardPendingSpawnPinsGenerationThroughExpiryAndCancel(t *testing.T)
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			if mode == "tenant" && f.h.cancelCoreShardReservation(e) {
-				t.Fatal("reservation cancellation forgot an admitted Spawn")
+			if mode == "tenant" {
+				if cancelled, _ := f.h.cancelReservedReservation(e); cancelled {
+					t.Fatal("reservation cancellation forgot an admitted Spawn")
+				}
 			}
 			st, err := f.c.Status(ctx, e.raw)
 			if err != nil || st.State != "running" {

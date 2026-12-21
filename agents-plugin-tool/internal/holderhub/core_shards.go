@@ -224,7 +224,12 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 			continue
 		}
 	}
-	defer h.endAdmission(g)
+	transferred := false
+	defer func() {
+		if !transferred {
+			h.endAdmission(g)
+		}
+	}()
 	defer h.endCoreShardCandidate(sequence)
 	raw, err := c.ShardLaunch(ctx, core.ShardLaunchOptions{
 		ShardKey:            core.ShardKey{Harness: key.Harness, Slot: key.Slot, Profile: key.Profile, CredGen: key.CredGen},
@@ -254,6 +259,8 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		return "", errCoreShardInventory
 	}
 	e.launch = spec
+	e.pendingSpawn = true
+	transferred = true
 	return e.id, nil
 }
 
