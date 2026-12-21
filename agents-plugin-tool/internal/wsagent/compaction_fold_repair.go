@@ -120,6 +120,14 @@ func foldBoundaryAfterQuote(s string, quote int) (foldBoundary, int) {
 	return foldBoundaryNone, 0
 }
 
+// foldObjectAfterClose reports whether the byte after the non-final } at
+// close, past optional whitespace, opens another object. It scans only that
+// following whitespace run, so value scanning stays linear.
+func foldObjectAfterClose(s string, close int) bool {
+	j := foldSkipWS(s, close+1)
+	return j < len(s) && s[j] == '{'
+}
+
 // foldKeyField names a key for scanner-originated diagnostics only when its
 // raw interior is exactly a canonical key. The interior is a substring (no
 // copy), so a bad key cannot force an unbounded allocation; escaped keys
@@ -138,8 +146,9 @@ func foldKeyField(s string, start, end int) string {
 // start and returns the index just past its terminator. A raw quote is a
 // terminator only at a final } or a field-shaped boundary; before a
 // non-final } it is content only when a { earlier in this value opened the
-// brace pair that } closes, and otherwise fails closed as trailing data so
-// a second object is never absorbed. An escaped quote right before a
+// brace pair that } closes and that } is not followed by another object,
+// and otherwise fails closed as trailing data so a second object is never
+// absorbed. An escaped quote right before a
 // field-shaped boundary is ambiguous (escaped content or lone backslash
 // plus terminator) and also fails closed.
 func scanFoldValueString(s string, start int, field string, emit func(string), telemetry *foldRepairTelemetry) (int, error) {
@@ -154,7 +163,7 @@ func scanFoldValueString(s string, start int, field string, emit func(string), t
 			case kind == foldBoundaryFinal || kind == foldBoundaryField:
 				emit("\"")
 				return i + 1, nil
-			case kind == foldBoundaryClose && braces == 0:
+			case kind == foldBoundaryClose && (braces == 0 || foldObjectAfterClose(s, pos)):
 				return 0, rejectFold("trailing_data", field, int64(pos+1))
 			}
 			emit(`\"`)
@@ -216,9 +225,10 @@ func scanFoldValueString(s string, start int, field string, emit func(string), t
 // decoder diagnoses wrong types and bad structure with the decoded key.
 // Every write goes through emit, the single size check: it latches overflow
 // and writes nothing past MaxLeadSummaryBytes on any chunk, trailing bytes
-// included, so the builder never allocates beyond the bound and a
-// normalized-size shrink cannot excuse oversized wire bytes. Success and
-// delegate returns check the latch; error returns fail closed regardless.
+// included, so emitted bytes never exceed the bound (the builder's capacity
+// may round up past the emitted length) and a normalized-size shrink cannot
+// excuse oversized wire bytes. Success and delegate returns share the latch
+// check in delegate; error returns fail closed regardless.
 func scanFoldRepair(s string) (string, foldRepairTelemetry, error) {
 	var out strings.Builder
 	out.Grow(min(len(s), wscompact.MaxLeadSummaryBytes))
@@ -325,9 +335,5 @@ func scanFoldRepair(s string) (string, foldRepairTelemetry, error) {
 			return delegateRest()
 		}
 	}
-	if overflow {
-		return "", foldRepairTelemetry{}, rejectFold("oversized", overflowField, int64(len(s)))
-	}
-	telemetry.repaired = true
-	return out.String(), telemetry, nil
+	return delegate()
 }
