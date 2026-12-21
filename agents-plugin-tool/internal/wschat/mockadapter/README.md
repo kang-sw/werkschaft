@@ -19,7 +19,7 @@ host method; the ephemeral interval repeats notifications after initial sync.
 | lv1-basic | Minimal chat/DM, send and history |
 | lv2-standard | Channels, directory, threads, quoted replies, edits, reactions, attachments |
 | lv3-full-org | Adds org tree, presence, typing, read receipts and remote search |
-| lv4-chat-mail | Adds Inbox, Sent, Drafts, Trash roles plus a folder with empty role |
+| lv4-chat-mail | Adds Inbox, Sent, Drafts, Trash, Archive, Junk and project folders, HTML/attachment/backfill threads, `mail/*` triage RPCs and `host_capabilities`-negotiated `mail_archive_stream` staging (omitting >25 MiB fixtures on legacy hosts) |
 | group-chat-only | DM and MPIM capabilities, MPIM room, no channels |
 | fault-rate-limit | First send for each client_msg_id returns RATE_LIMITED with retry_after_ms=1; same-ID retry succeeds |
 | fault-reauth | Sync stages challenge PNG, requests reauth, then two code submissions complete auth |
