@@ -439,7 +439,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T11:44:08Z"
+        "touched_at": "2026-12-21T11:44:41Z",
+        "impl": {
+          "branch": "impl/develop/lemon-romp-giddy"
+        }
       }
     },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
