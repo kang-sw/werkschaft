@@ -41,14 +41,22 @@ type Options struct {
 	Log io.Writer
 }
 type Hub struct {
-	opts             Options
-	domainSurvivors  func() []wsholder.StopFailure
-	mu               sync.Mutex
-	ensureMu         sync.Mutex
-	lifecycleMu      sync.Mutex // serializes full Stop and Close, never admissions
-	drained          *sync.Cond // uses mu
-	selecting        int
-	admissionWait    func() // test seam, called with mu before waiting
+	opts            Options
+	domainSurvivors func() []wsholder.StopFailure
+	mu              sync.Mutex
+	ensureMu        sync.Mutex
+	lifecycleMu     sync.Mutex // serializes full Stop and Close, never admissions
+	drained         *sync.Cond // uses mu
+	selecting       int
+	admissionWait   func() // test seam, called with mu before waiting
+	// launchSelected, when non-nil, is called on each successful launch
+	// selection (LaunchShard and launchManaged) after ensure locks are
+	// released and before the admission lock is taken. Nil in production.
+	launchSelected func(*generation)
+	// launchRetryAfter, when non-nil, supplies the paced-retry timer for
+	// transient pre-RPC retiring/replaced generation races. Nil uses a real
+	// timer with the same durations. Production is nil.
+	launchRetryAfter func(time.Duration) <-chan time.Time
 	scanMu           sync.Mutex
 	startupMu        sync.Mutex
 	initialScanned   bool
@@ -266,6 +274,93 @@ func mappedKind(kind, raw string) string {
 }
 func (h *Hub) callContext() (context.Context, context.CancelFunc) {
 	return h.scanContext(30 * time.Second)
+}
+
+// errRetiringGenerationRetry is an internal selection signal, consumed only
+// by CoreShardHost.LaunchShard's paced retry. ensureCoreShardGeneration
+// returns it (promptly, never after a long internal loop) when its slow path
+// ensured a generation that pick excluded solely because it is retiring,
+// while the generation is otherwise eligible (not drain-only, not incapable,
+// authenticated and verified). A real lack of support still returns
+// unsupported_feature, and inventory uncertainty still fails closed.
+var errRetiringGenerationRetry = errors.New("holderhub: selected Core generation is retiring; retry selection")
+
+// launchRetryDelay is the capped exponential pace for repeated no-progress
+// transient pre-RPC retries: 5ms, 10ms, 20ms, 40ms, 80ms, 160ms, then 200ms.
+// Keeping the first retry cheap preserves fast admissions while bounding
+// repeated Ensure/Discover work on repeated misses.
+func launchRetryDelay(failures int) time.Duration {
+	const base = 5 * time.Millisecond
+	const ceiling = 200 * time.Millisecond
+	if failures <= 0 {
+		return base
+	}
+	if failures >= 6 {
+		return ceiling
+	}
+	d := base << uint(failures)
+	if d > ceiling {
+		return ceiling
+	}
+	return d
+}
+
+// waitLaunchRetry paces one transient pre-RPC retry (a retiring or replaced
+// generation observed before Reserve/ShardLaunch). It must be called with no
+// Hub lock and no generation pin held; the caller keeps only its selecting
+// count. h.stopping/h.closed take priority over ctx expiry, including when
+// Close cancelled ctx, so a stopping Hub reports wsholder.ErrStopping rather
+// than ctx.Err(). progress, when non-nil, is an in-memory recheck called with
+// no locks held (the closure takes mu itself); when it reports progress the
+// wait is skipped and the failure count resets, so an already-eligible
+// alternate generation is not starved behind the timer. Otherwise the wait
+// selects on ctx.Done and the launchRetryAfter timer (real timer in
+// production); stopping is therefore observed on entry, on progress recheck,
+// and on wake. It returns the next failure count: reset to 0 on in-memory
+// progress, incremented after a timed wait. A non-nil error is terminal for
+// the caller: wsholder.ErrStopping when stopping/closed wins, else ctx.Err().
+func (h *Hub) waitLaunchRetry(ctx context.Context, failures int, progress func() bool) (int, error) {
+	h.mu.Lock()
+	stopped := h.stopping || h.closed
+	h.mu.Unlock()
+	if stopped {
+		return failures, wsholder.ErrStopping
+	}
+	if err := ctx.Err(); err != nil {
+		return failures, err
+	}
+	if progress != nil && progress() {
+		h.mu.Lock()
+		stopped := h.stopping || h.closed
+		h.mu.Unlock()
+		if stopped {
+			return failures, wsholder.ErrStopping
+		}
+		if err := ctx.Err(); err != nil {
+			return failures, err
+		}
+		return 0, nil
+	}
+	var timer <-chan time.Time
+	if h.launchRetryAfter != nil {
+		timer = h.launchRetryAfter(launchRetryDelay(failures))
+	} else {
+		timer = time.After(launchRetryDelay(failures))
+	}
+	select {
+	case <-ctx.Done():
+	case <-timer:
+	}
+	h.mu.Lock()
+	stopped = h.stopping || h.closed
+	h.mu.Unlock()
+	if stopped {
+		return failures + 1, wsholder.ErrStopping
+	}
+	if err := ctx.Err(); err != nil {
+		return failures + 1, err
+	}
+	return failures + 1, nil
 }
 func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
 	if budget <= 0 {
@@ -556,26 +651,60 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	if shard != nil {
 		ensureMu = &shard.ensureMu
 	}
-	g, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
-	if err != nil {
-		return "", err
-	}
-	h.mu.Lock()
-	if shard != nil {
-		shard.adopted = true
-	}
-	if h.stopping || h.closed || g.retiring {
+	// Selection/admission loop, entered only before Reserve. A retiring or
+	// replaced generation is a transient race for unpinned calls while the
+	// Hub is live; it is never retried past Reserve below.
+	var g *generation
+	launchFailures := 0
+	for {
+		selected, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
+		if err != nil {
+			return "", err
+		}
+		g = selected
+		if h.launchSelected != nil {
+			h.launchSelected(g)
+		}
+		h.mu.Lock()
+		if shard != nil {
+			shard.adopted = true
+		}
+		if h.stopping || h.closed {
+			h.mu.Unlock()
+			return "", wsholder.ErrStopping
+		}
+		if shard != nil && g.retiring {
+			// Pinned standalone shards keep their retiring-only rejection.
+			h.mu.Unlock()
+			return "", wsholder.ErrStopping
+		}
+		if shard == nil && (g.retiring || h.generations[g.record.ID] != g) {
+			h.mu.Unlock()
+			next, waitErr := h.waitLaunchRetry(ctx, launchFailures, func() bool {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				if h.stopping || h.closed {
+					return false
+				}
+				replacement := h.generations[g.record.ID]
+				return replacement != nil && !replacement.retiring
+			})
+			launchFailures = next
+			if waitErr != nil {
+				return "", waitErr
+			}
+			continue
+		}
+		// Retirement may have won the gap between setup and admission. Never
+		// recreate an empty generation via beginSetup for the retired identity.
+		if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
+			h.mu.Unlock()
+			return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
+		}
+		g.inflight++
 		h.mu.Unlock()
-		return "", wsholder.ErrStopping
+		break
 	}
-	// Retirement may have won the gap between setup and admission. Never
-	// recreate an empty generation via beginSetup for the retired identity.
-	if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
-		h.mu.Unlock()
-		return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
-	}
-	g.inflight++
-	h.mu.Unlock()
 	defer h.endAdmission(g)
 	setup := h.beginSetup(g.record)
 	c, err := h.roleClient(ctx, setup, childRole(kind, spec.Session))
