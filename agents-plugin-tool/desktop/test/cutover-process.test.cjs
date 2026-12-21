@@ -9,7 +9,10 @@ const { classifyFullStop } = require('../electron/daemon-endpoint.cjs');
 const { ownerProofFromHealth } = require('../electron/remote-lock-rescue.cjs');
 const {
   normalizeSnapshot, snapshotMatches, parsePsStartToken, parseLsofTxt,
-  parseWindowsProbeJson, createCutoverProcessTools, stopPriorDaemonDirect,
+  parseWindowsProbeJson, parseWindowsListenerPids, parseLsofListenerPid,
+  parseSsListenerPid, createCutoverProcessTools, stopPriorDaemonDirect,
+  WINDOWS_SCRIPT, windowsListenerScript,
+  WINDOWS_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_WAIT_MS,
 } = require('../electron/cutover-process.cjs');
 
 const SECRET = 'SECRET_TOKEN';
@@ -360,4 +363,186 @@ test('POSIX tools: start token is re-probed immediately before the signal', asyn
   token = 'Mon Dec 21 23:59:59 2026';
   assert.deepEqual(await tools.terminate(snapshot, { force: true }), { ok: false, mismatch: true });
   assert.deepEqual(kills, [[4242, 'SIGTERM']], 'a changed instance is never signalled, even forced');
+});
+
+// ---- single-owner listener rule ---------------------------------------------
+
+test('listener parsers require one distinct owner across all listeners (no first-row-wins)', async () => {
+  const lsofTwo = ['p4242', 'n127.0.0.1:41000 (LISTEN)',
+    'p9999', 'n127.0.0.1:41000 (LISTEN)'].join('\n');
+  assert.equal(parseLsofListenerPid(lsofTwo, 41000), null, 'two lsof owners prove nothing');
+  const lsofSame = ['p4242', 'n127.0.0.1:41000 (LISTEN)',
+    'p4242', 'n[::1]:41000 (LISTEN)'].join('\n');
+  assert.equal(parseLsofListenerPid(lsofSame, 41000), 4242, 'the same owner twice is unambiguous');
+  const ssTwo = [
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:* users:(("ws-mcp",pid=4242,fd=3))',
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:* users:(("other",pid=9999,fd=3))',
+  ].join('\n');
+  assert.equal(parseSsListenerPid(ssTwo, 41000), null, 'two ss owners prove nothing');
+  assert.equal(parseSsListenerPid(
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:*', 41000), null,
+    'a matching ss line without a readable pid proves nothing');
+  const ssSame = [
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:* users:(("ws-mcp",pid=4242,fd=3))',
+    'LISTEN 0 4096 [::1]:41000 [::]:* users:(("ws-mcp",pid=4242,fd=4))',
+  ].join('\n');
+  assert.equal(parseSsListenerPid(ssSame, 41000), 4242);
+  assert.deepEqual(parseWindowsListenerPids('4242\n4242\n'), [4242]);
+  assert.deepEqual(parseWindowsListenerPids('4242\n9999\n'), [4242, 9999]);
+  assert.equal(parseWindowsListenerPids('not-a-pid\n'), null);
+  const script = windowsListenerScript(41000);
+  assert.ok(!script.includes('-First'), 'the Windows listener script selects no first row');
+  assert.ok(script.includes('OwningProcess'));
+});
+
+// ---- Windows script validation (fake answers only, no real pids) ------------
+
+test('Windows seams: exit-check SYNCHRONIZE, immediate Win32 error, checked terminate, exec budget', async () => {
+  assert.ok(WINDOWS_SCRIPT.includes('Marshal.GetLastWin32Error()'),
+    'the error is captured immediately inside the C# wrapper');
+  assert.ok(WINDOWS_SCRIPT.includes('OpenProcessChecked'));
+  assert.ok(WINDOWS_SCRIPT.includes('[DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess'),
+    'OpenProcess is declared SetLastError=true');
+  assert.ok(!WINDOWS_SCRIPT.includes('[WsCutoverProcessNative]::GetLastError()'),
+    'PowerShell never calls the raw GetLastError P/Invoke');
+  assert.ok(WINDOWS_SCRIPT.includes("if ($mode -eq 'exit-check') { $access = [uint32](0x1000 -bor 0x00100000) }"),
+    'exit-check requests SYNCHRONIZE (0x00100000) for WaitForSingleObject');
+  assert.ok(WINDOWS_SCRIPT.includes('$terminated = [WsCutoverProcessNative]::TerminateProcess($handle, 1)'));
+  assert.ok(WINDOWS_SCRIPT.includes('if (-not $terminated)'),
+    'a failed TerminateProcess stops before the wait/verdict');
+  assert.ok(WINDOWS_SCRIPT.includes('start_mismatch = $startMismatch'),
+    'creation-time mismatch is reported separately from image/hash mismatch');
+  assert.equal(WINDOWS_TERMINATE_EXEC_TIMEOUT_MS,
+    WINDOWS_EXEC_TIMEOUT_MS + WINDOWS_TERMINATE_WAIT_MS,
+    'the terminate exec budget covers startup/hash plus the in-script wait');
+
+  const calls = [];
+  let exitAnswer = { found: true, exited: false };
+  let termAnswer = { found: true, terminated: true, exited: true };
+  let listenerAnswer = '4242\n';
+  const execFileImpl = async (file, args, options) => {
+    calls.push({ file, args, options });
+    if (args.join(' ').includes('Get-NetTCPConnection')) return { stdout: listenerAnswer, stderr: '' };
+    const mode = options.env.WS_CUTOVER_MODE;
+    const answer = mode === 'terminate' ? termAnswer
+      : mode === 'exit-check' ? exitAnswer
+      : { found: true, pid: 4242, start_token: '133000000000000000',
+        image_path: 'C:\\cache\\ws-mcp.exe', image_hash: HASH_12 };
+    return { stdout: JSON.stringify(answer) + '\n', stderr: '' };
+  };
+  const tools = createCutoverProcessTools({ platform: 'win32', execFileImpl, ownPid: 999999 });
+  const snapshot = await tools.probe(4242);
+  const probeCall = calls.find(call => call.options.env.WS_CUTOVER_MODE === 'probe');
+  assert.equal(probeCall.options.timeout, WINDOWS_EXEC_TIMEOUT_MS,
+    'probe exec budget covers PowerShell startup and hashing');
+  assert.deepEqual(await tools.terminate(snapshot), { ok: true, exited: true });
+  const termCall = calls.find(call => call.options.env.WS_CUTOVER_MODE === 'terminate');
+  assert.equal(termCall.options.timeout, WINDOWS_TERMINATE_EXEC_TIMEOUT_MS);
+  assert.ok(termCall.options.timeout > WINDOWS_TERMINATE_WAIT_MS,
+    'the 10s in-script wait fits inside the exec budget with startup room');
+  termAnswer = { found: true, terminated: false, exited: false };
+  assert.deepEqual(await tools.terminate(snapshot), { ok: false, exited: false },
+    'TerminateProcess failure is not an issued termination');
+  termAnswer = { found: true, terminated: false, exited: true };
+  assert.deepEqual(await tools.terminate(snapshot), { ok: false, exited: false },
+    'exited requires a successful TerminateProcess first');
+
+  exitAnswer = { found: true, mismatch: true, start_mismatch: true, exited: false };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: true, mismatch: true },
+    'only a creation-time mismatch proves the captured instance is gone');
+  exitAnswer = { found: true, mismatch: true, start_mismatch: false, exited: false };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: false },
+    'a file-hash/path mismatch alone is never process death');
+  exitAnswer = { found: false, error: 'invalid_parameter' };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: true },
+    'an explicit invalid-parameter open proves there is no such pid');
+  exitAnswer = { found: true, exited: true };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: true },
+    'a signalled handle (WAIT_OBJECT_0) proves death');
+  exitAnswer = { found: true, exited: false };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: false });
+
+  listenerAnswer = '4242\n9999\n';
+  assert.equal(await tools.listenerPid(41000), null, 'two Windows owners prove nothing');
+  listenerAnswer = '4242\n4242\n';
+  assert.equal(await tools.listenerPid(41000), 4242, 'one Windows owner across sockets is unambiguous');
+});
+
+// ---- endpoint replacement during the wait -----------------------------------
+
+test('endpoint replaced during the exit wait is not trusted while the captured instance lives', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: true, exitOnUpgrade: true });
+  let alive = true;
+  let replaced = false;
+  daemon.endpointReplaced = () => replaced;
+  // The endpoint wait itself reports success, but the record is
+  // replaced underneath it (a successor took over the endpoint).
+  daemon.waitStopped = async () => { replaced = true; return true; };
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    onTerminate: () => { alive = false; daemon.exited = true; return { ok: true }; } });
+  tools.exitStatus = async () => ({ gone: !alive });
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: () => {},
+    verifyOwner: async () => daemon,
+  });
+  assert.equal(outcome.kind, 'stopped');
+  assert.equal(daemon.calls.shutdown.length, 1,
+    'the graceful endpoint wait was refused, so the upgrade fallback ran');
+  assert.equal(tools.calls.terminates.length, 1,
+    'a successful endpoint wait over a living captured instance is never trusted');
+});
+
+// ---- reproof after slow OS rechecks -----------------------------------------
+
+test('reproof flipping during the slow listener recheck refuses the first signal', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242) });
+  let flipped = false;
+  let listenerCalls = 0;
+  const originalListener = tools.listenerPid;
+  tools.listenerPid = async port => {
+    listenerCalls++;
+    const pid = await originalListener(port);
+    if (listenerCalls >= 2) flipped = true;
+    return pid;
+  };
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => null,
+    reproveOwner: async () => !flipped,
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'the floor/endpoint reproof is rechecked after the slow listener query, immediately before the signal');
+  assert.ok(logs.includes('cutover direct stop step=owner-reproof result=refused'));
+});
+
+test('escalation: reproof flipping during the fresh-instance recheck blocks the forced retry', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    onTerminate: () => ({ ok: true }) });
+  let flipped = false;
+  let listenerCalls = 0;
+  const originalListener = tools.listenerPid;
+  tools.listenerPid = async port => {
+    listenerCalls++;
+    const pid = await originalListener(port);
+    if (listenerCalls >= 3) flipped = true;
+    return pid;
+  };
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: () => {},
+    verifyOwner: async () => null,
+    reproveOwner: async () => !flipped,
+  });
+  assert.equal(outcome.exited, false);
+  assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }],
+    'only the first signal was issued; the forced retry needs a post-recheck reproof');
 });

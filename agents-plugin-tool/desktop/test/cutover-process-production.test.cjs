@@ -13,7 +13,9 @@ const ep = require('../electron/daemon-endpoint.cjs');
 const {
   normalizeSnapshot, captureCutoverOwnerProof, stopPriorDaemonDirect,
   createCutoverProcessTools, parseLsofListenerPid, parseSsListenerPid,
+  parseWindowsListenerPids,
   WINDOWS_SCRIPT, windowsListenerScript,
+  WINDOWS_TERMINATE_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_WAIT_MS,
 } = require('../electron/cutover-process.cjs');
 const { tmp, json } = require('./runtime-harness.cjs');
 
@@ -329,25 +331,58 @@ test('listener parsers map exactly the expected port to its pid', async () => {
   ].join('\n');
   assert.equal(parseSsListenerPid(ss, 41000), 4242);
   assert.equal(parseSsListenerPid(ss, 41002), null);
+  // Single-owner rule: several distinct owners on the port prove
+  // nothing (never first-row-wins); the same owner twice is fine.
+  const lsofTwo = ['p4242', 'n127.0.0.1:41000 (LISTEN)',
+    'p9999', 'n127.0.0.1:41000 (LISTEN)'].join('\n');
+  assert.equal(parseLsofListenerPid(lsofTwo, 41000), null, 'two lsof owners: ambiguous');
+  const lsofSame = ['p4242', 'n127.0.0.1:41000 (LISTEN)',
+    'p4242', 'n[::1]:41000 (LISTEN)'].join('\n');
+  assert.equal(parseLsofListenerPid(lsofSame, 41000), 4242, 'same lsof owner twice: unambiguous');
+  const ssTwo = [
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:* users:(("ws-mcp",pid=4242,fd=3))',
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:* users:(("other",pid=9999,fd=3))',
+  ].join('\n');
+  assert.equal(parseSsListenerPid(ssTwo, 41000), null, 'two ss owners: ambiguous');
+  assert.equal(parseSsListenerPid(
+    'LISTEN 0 4096 127.0.0.1:41000 0.0.0.0:*', 41000), null,
+    'a matching ss line without a readable pid proves nothing');
+  assert.deepEqual(parseWindowsListenerPids('4242\n4242\n'), [4242]);
+  assert.deepEqual(parseWindowsListenerPids('4242\n9999\n'), [4242, 9999]);
 });
 
 test('Windows seams: canonical image probe, same-handle exit, access-denied is not gone', async () => {
-  assert.ok(WINDOWS_SCRIPT.includes('GetLastError'), 'open failures are classified');
+  assert.ok(WINDOWS_SCRIPT.includes('Marshal.GetLastWin32Error()'),
+    'the Win32 error is captured immediately in the C# OpenProcess wrapper');
+  assert.ok(WINDOWS_SCRIPT.includes('OpenProcessChecked'), 'OpenProcess goes through the checked wrapper');
+  assert.ok(!WINDOWS_SCRIPT.includes('[WsCutoverProcessNative]::GetLastError()'),
+    'raw GetLastError from PowerShell is unreliable and unused');
+  assert.ok(WINDOWS_SCRIPT.includes("if ($mode -eq 'exit-check') { $access = [uint32](0x1000 -bor 0x00100000) }"),
+    'exit-check requests SYNCHRONIZE so WaitForSingleObject is valid');
+  assert.ok(WINDOWS_SCRIPT.includes('$terminated = [WsCutoverProcessNative]::TerminateProcess($handle, 1)'),
+    'the TerminateProcess return value is captured');
+  assert.ok(WINDOWS_SCRIPT.includes('if (-not $terminated)'),
+    'a failed TerminateProcess is never reported as issued');
   assert.ok(WINDOWS_SCRIPT.includes('WaitForSingleObject($handle, 0)'), 'exit-check waits on the same handle');
   assert.ok(windowsListenerScript(41000).includes('Get-NetTCPConnection -LocalPort 41000'),
     'listener ownership comes from the OS connection table');
+  assert.ok(!windowsListenerScript(41000).includes('-First'), 'no first-row-wins listener selection');
+  assert.ok(WINDOWS_TERMINATE_EXEC_TIMEOUT_MS > WINDOWS_TERMINATE_WAIT_MS,
+    'the exec budget covers the in-script wait plus startup/hash');
 
   const scripted = new Map([
     ['probe', { found: true, pid: 4242, start_token: '133000000000000000',
       image_path: 'C:\\cache\\dashboard\\bin\\ws-mcp-dashboard.exe', image_hash: HASH_A }],
-    ['terminate', { found: true, terminated: true, exited: true }],
   ]);
   let exitAnswer = { found: false, error: 'access_denied' };
+  let termAnswer = { found: true, terminated: true, exited: true };
+  let listenerAnswer = '4242\n';
   const execFileImpl = async (file, args, options) => {
     const joined = args.join(' ');
-    if (joined.includes('Get-NetTCPConnection')) return { stdout: '4242\n', stderr: '' };
+    if (joined.includes('Get-NetTCPConnection')) return { stdout: listenerAnswer, stderr: '' };
     const mode = options.env.WS_CUTOVER_MODE;
-    const answer = mode === 'exit-check' ? exitAnswer : scripted.get(mode);
+    const answer = mode === 'exit-check' ? exitAnswer
+      : mode === 'terminate' ? termAnswer : scripted.get(mode);
     return { stdout: JSON.stringify(answer) + '\n', stderr: '' };
   };
   const tools = createCutoverProcessTools({ platform: 'win32', execFileImpl, ownPid: 999999 });
@@ -355,16 +390,29 @@ test('Windows seams: canonical image probe, same-handle exit, access-denied is n
   assert.equal(snapshot.imagePath, 'C:\\cache\\dashboard\\bin\\ws-mcp-dashboard.exe',
     'the published canonical winner is a valid daemon image');
   assert.deepEqual(await tools.terminate(snapshot), { ok: true, exited: true });
+  termAnswer = { found: true, terminated: false, exited: false };
+  assert.deepEqual(await tools.terminate(snapshot), { ok: false, exited: false },
+    'TerminateProcess failure is checked, never reported as issued');
+  termAnswer = { found: true, terminated: false, exited: true };
+  assert.deepEqual(await tools.terminate(snapshot), { ok: false, exited: false },
+    'exited without a successful TerminateProcess proves nothing');
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: false },
     'access denied is unknown, never death');
   exitAnswer = { found: false, error: 'invalid_parameter' };
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: true });
   exitAnswer = { found: true, exited: true };
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: true });
-  exitAnswer = { found: true, mismatch: true, exited: false };
+  exitAnswer = { found: true, mismatch: true, start_mismatch: true, exited: false };
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: true, mismatch: true },
-    'a reused pid proves the captured instance is gone (and is never signalled)');
+    'a creation-time mismatch (reused pid) proves the captured instance is gone');
+  exitAnswer = { found: true, mismatch: true, start_mismatch: false, exited: false };
+  assert.deepEqual(await tools.exitStatus(snapshot), { gone: false },
+    'a file-hash/path mismatch alone never proves process death');
   assert.equal(await tools.listenerPid(41000), 4242);
+  listenerAnswer = '4242\n4242\n';
+  assert.equal(await tools.listenerPid(41000), 4242, 'same owner on two sockets is unambiguous');
+  listenerAnswer = '4242\n9999\n';
+  assert.equal(await tools.listenerPid(41000), null, 'two distinct Windows owners prove nothing');
   assert.equal(await tools.listenerPid(0), null);
   assert.equal(await tools.listenerPid('41000; rm'), null);
 });

@@ -42,6 +42,15 @@ const DAEMON_IMAGE_BASENAMES = new Set([
 ]);
 const DEFAULT_EXIT_WAIT_MS = 20 * 1000;
 const PROBE_TIMEOUT_MS = 10 * 1000;
+// The terminate-mode PowerShell script waits up to this long inside
+// WaitForSingleObject on the verified handle. The exec budget for a
+// Windows invocation must cover that wait PLUS PowerShell startup,
+// Add-Type compilation and the image hash — a flat 10s exec timeout
+// would kill the script mid-wait and lose its verdict on a cold host.
+const WINDOWS_TERMINATE_WAIT_MS = 10 * 1000;
+const WINDOWS_EXEC_TIMEOUT_MS = 20 * 1000;
+const WINDOWS_TERMINATE_EXEC_TIMEOUT_MS =
+  WINDOWS_EXEC_TIMEOUT_MS + WINDOWS_TERMINATE_WAIT_MS;
 const CONTENT_HASH = /^[0-9a-f]{64}$/;
 const FAILURE_KINDS = new Set([
   'incomplete', 'unsupported', 'unauthorized', 'already-stopping',
@@ -125,48 +134,118 @@ function parseWindowsProbeJson(stdout) {
   return value;
 }
 
-// `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pn` prints p<pid> / n<addr:port>
-// pairs. The listener pid for exactly the expected port is the OS
-// ownership proof /health alone cannot give (health is
-// unauthenticated): a health answer naming a pid that does not own
-// the recorded listening socket is never a killable proof.
-function parseLsofListenerPid(stdout, expectedPort) {
-  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+// Trimmed non-empty lines of numbers (a pid per line) -> distinct
+// values in first-seen order; null when any line is not a safe pid
+// (unprovable output is ambiguous, never first-row-wins).
+function parseWindowsListenerPids(stdout) {
+  if (typeof stdout !== 'string') return null;
+  const pids = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value <= 0) return null;
+    if (!pids.includes(value)) pids.push(value);
+  }
+  return pids;
+}
+
+// Single-owner projection: exactly one distinct owning pid across ALL
+// listeners on the port (the same pid on several sockets is still
+// unambiguous); zero or several distinct owners prove nothing.
+function soleListenerPid(pids) {
+  return Array.isArray(pids) && pids.length === 1 ? pids[0] : null;
+}
+
+// Scan helper for lsof: collects every distinct pid owning a listener
+// on exactly the expected port. `ambiguous` marks a matching listener
+// whose owning pid could not be read (fail closed, no fallback).
+function scanLsofListenerPids(stdout, expectedPort) {
+  const pids = [];
+  let matched = false;
+  let ambiguous = false;
   let pid = null;
   for (const line of stdout.split(/\r?\n/)) {
     if (line.startsWith('p')) {
       const value = Number(line.slice(1));
       pid = Number.isSafeInteger(value) && value > 0 ? value : null;
-    } else if (line.startsWith('n') && pid !== null) {
+    } else if (line.startsWith('n')) {
       const name = line.slice(1).trim();
       const match = /:(\d+)(?:\s|\(|$)/.exec(name) || /:(\d+)$/.exec(name);
-      if (match && Number(match[1]) === expectedPort) return pid;
+      if (match && Number(match[1]) === expectedPort) {
+        matched = true;
+        if (pid === null) ambiguous = true;
+        else if (!pids.includes(pid)) pids.push(pid);
+      }
     }
   }
-  return null;
+  return { matched, ambiguous, pids };
+}
+
+// `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pn` prints p<pid> / n<addr:port>
+// pairs. The listener pid for exactly the expected port is the OS
+// ownership proof /health alone cannot give (health is
+// unauthenticated): a health answer naming a pid that does not own
+// the recorded listening socket is never a killable proof. Only a
+// single distinct owning pid across all matching listeners counts —
+// never the first matching row.
+function parseLsofListenerPid(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+  const scan = scanLsofListenerPids(stdout, expectedPort);
+  return !scan.ambiguous ? soleListenerPid(scan.pids) : null;
+}
+
+function parseLsofListenerPids(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+  const scan = scanLsofListenerPids(stdout, expectedPort);
+  return scan.ambiguous ? null : scan.pids;
+}
+
+// Scan helper for `ss -tlnp`: collects every distinct pid= on lines
+// listening on exactly the expected port. A matching line without a
+// readable pid is ambiguous (unprovable), never skipped.
+function scanSsListenerPids(stdout, expectedPort) {
+  const pids = [];
+  let matched = false;
+  let ambiguous = false;
+  const portPattern = new RegExp(`:${expectedPort}(?:\\s|$)`);
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!portPattern.test(line)) continue;
+    matched = true;
+    const matches = [...line.matchAll(/pid=(\d+)/g)];
+    if (!matches.length) { ambiguous = true; continue; }
+    for (const match of matches) {
+      const pid = Number(match[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 0) ambiguous = true;
+      else if (!pids.includes(pid)) pids.push(pid);
+    }
+  }
+  return { matched, ambiguous, pids };
 }
 
 // Linux fallback: `ss -tlnp` prints the owning pid as pid=<n> on the
-// listening line for the port.
+// listening line for the port. Same single-owner rule as lsof:
+// several distinct owners (or an unreadable one) prove nothing.
 function parseSsListenerPid(stdout, expectedPort) {
   if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.includes(`:${expectedPort} `) && !line.endsWith(`:${expectedPort}`)) continue;
-    const match = /pid=(\d+)/.exec(line);
-    if (match) {
-      const pid = Number(match[1]);
-      if (Number.isSafeInteger(pid) && pid > 0) return pid;
-    }
-  }
-  return null;
+  const scan = scanSsListenerPids(stdout, expectedPort);
+  return !scan.ambiguous ? soleListenerPid(scan.pids) : null;
+}
+
+function parseSsListenerPids(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+  const scan = scanSsListenerPids(stdout, expectedPort);
+  return scan.ambiguous ? null : scan.pids;
 }
 
 const isPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
 
-// Windows listener ownership: the owning pid of the listening socket
-// on the recorded port (validated integer interpolation only).
+// Windows listener ownership: the owning pid of EVERY listening
+// socket on the recorded port (validated integer interpolation only).
+// No first-row selection: the JS side requires exactly one distinct
+// owner across all rows before anything is trusted.
 function windowsListenerScript(port) {
-  return `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop | Select-Object -First 1; if ($c) { $c.OwningProcess }`;
+  return `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop; if ($c) { @($c) | ForEach-Object { $_.OwningProcess } }`;
 }
 
 const WINDOWS_SCRIPT = [
@@ -179,19 +258,25 @@ const WINDOWS_SCRIPT = [
   '  [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(UInt32 access, bool inheritHandle, UInt32 processId);',
   '  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetProcessTimes(IntPtr handle, out long creation, out long exitTime, out long kernelTime, out long userTime);',
   '  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr handle, UInt32 flags, StringBuilder text, ref UInt32 size);',
-  '  [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr handle, UInt32 exitCode);',
-  '  [DllImport("kernel32.dll")] public static extern UInt32 WaitForSingleObject(IntPtr handle, UInt32 milliseconds);',
-  '  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);',
-  '  [DllImport("kernel32.dll")] public static extern UInt32 GetLastError();',
+  '  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool TerminateProcess(IntPtr handle, UInt32 exitCode);',
+  '  [DllImport("kernel32.dll", SetLastError=true)] public static extern UInt32 WaitForSingleObject(IntPtr handle, UInt32 milliseconds);',
+  '  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);',
+  '  public static IntPtr OpenProcessChecked(UInt32 access, bool inheritHandle, UInt32 processId, out int win32Error) {',
+  '    IntPtr handle = OpenProcess(access, inheritHandle, processId);',
+  '    win32Error = handle == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;',
+  '    return handle;',
+  '  }',
   '}',
   "'@",
   "$mode = $env:WS_CUTOVER_MODE",
   "$targetPid = [uint32]$env:WS_CUTOVER_PID",
   '$access = [uint32]0x1000',
   "if ($mode -eq 'terminate') { $access = [uint32](0x0001 -bor 0x1000 -bor 0x00100000) }",
-  '$handle = [WsCutoverProcessNative]::OpenProcess($access, $false, $targetPid)',
+  "if ($mode -eq 'exit-check') { $access = [uint32](0x1000 -bor 0x00100000) }",
+  '$openError = 0',
+  '$handle = [WsCutoverProcessNative]::OpenProcessChecked($access, $false, $targetPid, [ref]$openError)',
   'if ($handle -eq [IntPtr]::Zero) {',
-  '  $err = [WsCutoverProcessNative]::GetLastError()',
+  '  $err = $openError',
   "  if ($err -eq 5) { Write-Output '{\"found\":false,\"error\":\"access_denied\"}'; exit 0 }",
   "  if ($err -eq 87) { Write-Output '{\"found\":false,\"error\":\"invalid_parameter\"}'; exit 0 }",
   "  Write-Output '{\"found\":false,\"error\":\"open_failed\"}'; exit 0 }",
@@ -209,9 +294,12 @@ const WINDOWS_SCRIPT = [
   '    $expectedStart = [string]$env:WS_CUTOVER_EXPECTED_START_TOKEN',
   '    $expectedImage = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_PATH',
   '    $expectedHash = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_HASH',
-  '    if ($creation.ToString() -ne $expectedStart -or $image.ToLowerInvariant() -ne $expectedImage.ToLowerInvariant() -or $hash -ne $expectedHash) {',
-  "      Write-Output '{\"found\":true,\"terminated\":false,\"mismatch\":true}'; exit 0 }",
-  '    $null = [WsCutoverProcessNative]::TerminateProcess($handle, 1)',
+  '    $startMismatch = ($creation.ToString() -ne $expectedStart)',
+  '    if ($startMismatch -or $image.ToLowerInvariant() -ne $expectedImage.ToLowerInvariant() -or $hash -ne $expectedHash) {',
+  "      Write-Output (@{ found = $true; terminated = $false; mismatch = $true; start_mismatch = $startMismatch } | ConvertTo-Json -Compress); exit 0 }",
+  '    $terminated = [WsCutoverProcessNative]::TerminateProcess($handle, 1)',
+  '    if (-not $terminated) {',
+  "      Write-Output (@{ found = $true; terminated = $false; exited = $false } | ConvertTo-Json -Compress); exit 0 }",
   '    $wait = [WsCutoverProcessNative]::WaitForSingleObject($handle, 10000)',
   '    $exited = ($wait -eq 0)',
   '    Write-Output (@{ found = $true; terminated = $true; exited = $exited } | ConvertTo-Json -Compress); exit 0 }',
@@ -219,8 +307,9 @@ const WINDOWS_SCRIPT = [
   '    $expectedStart = [string]$env:WS_CUTOVER_EXPECTED_START_TOKEN',
   '    $expectedImage = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_PATH',
   '    $expectedHash = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_HASH',
-  '    if ($creation.ToString() -ne $expectedStart -or $image.ToLowerInvariant() -ne $expectedImage.ToLowerInvariant() -or $hash -ne $expectedHash) {',
-  "      Write-Output '{\"found\":true,\"mismatch\":true,\"exited\":false}'; exit 0 }",
+  '    $startMismatch = ($creation.ToString() -ne $expectedStart)',
+  '    if ($startMismatch -or $image.ToLowerInvariant() -ne $expectedImage.ToLowerInvariant() -or $hash -ne $expectedHash) {',
+  "      Write-Output (@{ found = $true; mismatch = $true; start_mismatch = $startMismatch; exited = $false } | ConvertTo-Json -Compress); exit 0 }",
   '    $wait = [WsCutoverProcessNative]::WaitForSingleObject($handle, 0)',
   '    $exited = ($wait -eq 0)',
   '    Write-Output (@{ found = $true; exited = $exited } | ConvertTo-Json -Compress); exit 0 }',
@@ -271,6 +360,11 @@ function createCutoverProcessTools({
     const stdout = await run('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', WINDOWS_SCRIPT,
     ], {
+      // Terminate mode waits up to WINDOWS_TERMINATE_WAIT_MS inside the
+      // script; the exec budget must cover that wait plus startup and
+      // hashing, so a cold host cannot lose the verdict to a timeout.
+      timeout: mode === 'terminate'
+        ? WINDOWS_TERMINATE_EXEC_TIMEOUT_MS : WINDOWS_EXEC_TIMEOUT_MS,
       env: {
         ...process.env, WS_CUTOVER_MODE: mode, WS_CUTOVER_PID: String(pidValue), ...extraEnv,
       },
@@ -331,12 +425,15 @@ function createCutoverProcessTools({
   // Positive OS death of the captured instance (direct cutover only;
   // Full Quit keeps its endpoint-based wait). Windows: the same
   // OpenProcess handle that verified creation/image/hash must report
-  // signalled via WaitForSingleObject(handle, 0); access-denied is
-  // unknown, never gone, and an invalid-parameter open (no such pid)
-  // or a creation/image/hash mismatch (pid reused by a new instance)
-  // proves the captured instance is gone. POSIX: ESRCH from signal 0,
-  // or a verified start-token mismatch against the captured token.
-  // Every other outcome is not-gone: failure is never success here.
+  // signalled via WaitForSingleObject(handle, 0) on a SYNCHRONIZE
+  // handle; access-denied is unknown, never gone, and an
+  // invalid-parameter open (no such pid) or a creation-time mismatch
+  // (pid reused by a new instance) proves the captured instance is
+  // gone. An image-path or file-hash mismatch alone never proves
+  // death: the image may have been replaced under a living process.
+  // POSIX: ESRCH from signal 0, or a verified start-token mismatch
+  // against the captured token. Every other outcome is not-gone:
+  // failure is never success here.
   async function exitStatus(snapshotValue) {
     const snapshot = normalizeSnapshot(snapshotValue);
     if (!snapshot || snapshot.pid === ownPid) return { gone: false };
@@ -351,7 +448,11 @@ function createCutoverProcessTools({
         return value.error === 'invalid_parameter' ? { gone: true } : { gone: false };
       }
       if (value.found !== true) return { gone: false };
-      if (value.mismatch === true) return { gone: true, mismatch: true };
+      if (value.mismatch === true) {
+        const startMismatch = value.start_mismatch === true ||
+          value.creation_mismatch === true || value.creationMismatch === true;
+        return startMismatch ? { gone: true, mismatch: true } : { gone: false };
+      }
       return { gone: value.exited === true };
     }
     let exists = true;
@@ -366,23 +467,25 @@ function createCutoverProcessTools({
   }
 
   // The pid actually owning the listening socket on `port`, or null
-  // when unprovable. This is the OS listener-ownership half of the
-  // owner binding: /health is unauthenticated, so the proof pid must
-  // also own the recorded port.
+  // when unprovable or when several distinct pids own listeners on
+  // the port (no first-row-wins). This is the OS listener-ownership
+  // half of the owner binding: /health is unauthenticated, so the
+  // proof pid must also own the recorded port.
   async function listenerPid(port) {
     if (!isPort(port)) return null;
     if (isWindows) {
       const stdout = await run('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', windowsListenerScript(port),
-      ]);
+      ], { timeout: WINDOWS_EXEC_TIMEOUT_MS });
       if (stdout === null) return null;
-      const line = stdout.split(/\r?\n/).map(text => text.trim()).find(Boolean);
-      const pid = line === undefined ? NaN : Number(line);
-      return isPid(pid) ? pid : null;
+      return soleListenerPid(parseWindowsListenerPids(stdout));
     }
-    const lsofPid = parseLsofListenerPid(
-      await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn']), port);
-    if (lsofPid !== null) return lsofPid;
+    const lsofStdout = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn']);
+    if (lsofStdout !== null) {
+      const scan = scanLsofListenerPids(lsofStdout, port);
+      if (scan.pids.length) return !scan.ambiguous ? soleListenerPid(scan.pids) : null;
+      if (scan.matched) return null;
+    }
     return parseSsListenerPid(await run('ss', ['-tlnp']), port);
   }
 
@@ -401,7 +504,10 @@ function createCutoverProcessTools({
           ? { ok: false, gone: true } : { ok: false };
       }
       if (value.mismatch === true) return { ok: false, mismatch: true };
-      return { ok: value.terminated === true, exited: value.exited === true };
+      return {
+        ok: value.terminated === true,
+        exited: value.terminated === true && value.exited === true,
+      };
     }
     try { return await terminatePosix(snapshot, force); } catch { return { ok: false }; }
   }
@@ -553,18 +659,30 @@ async function stopPriorDaemonDirect({
       // instance is being tracked, that shortcut alone is not
       // trusted — a hijacked/replaced record over a still-living
       // captured process would otherwise read as exited — so the
-      // positive OS death check below must prove it. Without a
-      // captured instance (no proof/snapshot) or an exitStatus seam,
-      // the daemon's own wait keeps its original semantics (a
-      // successor replacing the record after a verified stop is the
-      // caller's revalidation to handle).
-      const replaced = typeof daemon.endpointReplaced === 'function' &&
-        daemon.endpointReplaced() === true;
+      // positive OS death check below must prove it. The replacement
+      // check runs again AFTER the (potentially long) endpoint wait:
+      // a record replaced during the wait must not retroactively
+      // validate that wait while the captured instance still lives.
+      // Without a captured instance (no proof/snapshot) or an
+      // exitStatus seam, the daemon's own wait keeps its original
+      // semantics (a successor replacing the record after a verified
+      // stop is the caller's revalidation to handle).
+      const replacedNow = () => {
+        try {
+          return typeof daemon.endpointReplaced === 'function' &&
+            daemon.endpointReplaced() === true;
+        } catch { return false; }
+      };
+      const replacedBefore = replacedNow();
       const osTracked = !!normalizedProof && !!capturedSnapshot &&
         typeof processTools.exitStatus === 'function';
-      if ((!replaced || !osTracked) && await waitExited(daemon)) {
-        step('exit-wait', 'exited');
-        return stoppedOutcome(normalizedProof);
+      const endpointGone = await waitExited(daemon);
+      if (endpointGone) {
+        const replaced = replacedBefore || replacedNow();
+        if (!replaced || !osTracked) {
+          step('exit-wait', 'exited');
+          return stoppedOutcome(normalizedProof);
+        }
       }
       if (normalizedProof && capturedSnapshot &&
           typeof processTools.exitStatus === 'function') {
@@ -668,28 +786,42 @@ async function stopPriorDaemonDirect({
       try { listener = await processTools.listenerPid(expectedPort); } catch { listener = null; }
       return listener === normalizedProof.pid ? current : null;
     };
-    const bound = await reverify();
-    if (bound) {
-      const boundPid = ownValue(bound, 'endpoint')
-        ? ownValue(ownValue(bound, 'endpoint'), 'pid') : undefined;
-      if (boundPid !== normalizedProof.pid) {
-        step('process-terminate', 'unverified');
-        return fail(failureKind, failureBase);
+    // Owner authorization for a termination signal: a fresh-health
+    // binding for the proof pid when health answers, and — whenever
+    // the caller supplies it — the reproof (floor still below the
+    // cutover + private endpoint record unchanged). This runs before
+    // the OS rechecks AND again immediately before the signal: the
+    // probe/listener queries inside freshInstance can be slow
+    // (PowerShell startup, image hashing), and a floor commit or
+    // endpoint change landing during them must refuse the kill.
+    const authorizeOwner = async () => {
+      const bound = await reverify();
+      if (bound) {
+        const boundPid = ownValue(bound, 'endpoint')
+          ? ownValue(ownValue(bound, 'endpoint'), 'pid') : undefined;
+        if (boundPid !== normalizedProof.pid) return false;
+      } else if (typeof reproveOwner !== 'function') {
+        return false;
       }
-    } else if (typeof reproveOwner === 'function') {
-      let reproved = false;
-      try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
-      step('owner-reproof', reproved ? 'verified' : 'refused');
-      if (!reproved) {
-        step('process-terminate', 'unverified');
-        return fail(failureKind, failureBase);
+      if (typeof reproveOwner === 'function') {
+        let reproved = false;
+        try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
+        step('owner-reproof', reproved ? 'verified' : 'refused');
+        if (!reproved) return false;
       }
-    } else {
+      return true;
+    };
+    if (!(await authorizeOwner())) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
     let current = await freshInstance();
     if (!current) {
+      step('process-terminate', 'unverified');
+      return fail(failureKind, failureBase);
+    }
+    if (!(await authorizeOwner())) {
+      step('process-verify', 'changed');
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
@@ -712,18 +844,19 @@ async function stopPriorDaemonDirect({
       if (force) break;
       // Escalation reproof: floor + endpoint (caller), fresh instance
       // and listener ownership (OS) must all still bind the captured
-      // instance before the forced retry may be issued.
-      if (typeof reproveOwner === 'function') {
-        let reproved = false;
-        try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
-        if (!reproved) {
-          step('owner-reproof', 'refused');
-          step('process-verify', 'changed');
-          break;
-        }
+      // instance before the forced retry may be issued — including a
+      // final authorization after the slow fresh-instance recheck,
+      // immediately before the forced signal.
+      if (!(await authorizeOwner())) {
+        step('process-verify', 'changed');
+        break;
       }
       const again = await freshInstance();
       if (!again) {
+        step('process-verify', 'changed');
+        break;
+      }
+      if (!(await authorizeOwner())) {
         step('process-verify', 'changed');
         break;
       }
@@ -737,8 +870,9 @@ async function stopPriorDaemonDirect({
 
 module.exports = {
   DAEMON_IMAGE_BASENAMES, DEFAULT_EXIT_WAIT_MS, WINDOWS_SCRIPT, windowsListenerScript,
+  WINDOWS_TERMINATE_WAIT_MS, WINDOWS_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_EXEC_TIMEOUT_MS,
   normalizeSnapshot, snapshotMatches,
-  parsePsStartToken, parseLsofTxt, parseWindowsProbeJson,
-  parseLsofListenerPid, parseSsListenerPid,
+  parsePsStartToken, parseLsofTxt, parseWindowsProbeJson, parseWindowsListenerPids,
+  parseLsofListenerPid, parseLsofListenerPids, parseSsListenerPid, parseSsListenerPids,
   createCutoverProcessTools, captureCutoverOwnerProof, stopPriorDaemonDirect,
 };
