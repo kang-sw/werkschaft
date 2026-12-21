@@ -735,10 +735,10 @@ Function ${UN}WSAcquireLock
     ; GENERIC_READ|GENERIC_WRITE|DELETE (0xC0010000 as signed -1073676288,
     ; so the delete disposition below is permitted), share mode 0,
     ; OPEN_ALWAYS (4; 3 would be OPEN_EXISTING and could not create the
-    ; lock), FILE_ATTRIBUTE_NORMAL|OPEN_REPARSE_POINT (0x02000080): a
+    ; lock), FILE_FLAG_OPEN_REPARSE_POINT|FILE_ATTRIBUTE_NORMAL (0x00200080): a
     ; reparse lock opens as the link itself and is refused below, never
     ; followed to its target.
-    System::Call 'kernel32::CreateFileW(w "$WSLockPath", i -1073676288, i 0, p 0, i 4, i 33554560, p 0) p .r4'
+    System::Call 'kernel32::CreateFileW(w "$WSLockPath", i -1073676288, i 0, p 0, i 4, i 2097280, p 0) p .r4'
     ${If} $4 == "-1"
     ${OrIf} $4 == "4294967295"
     ${OrIf} $4 == "0"

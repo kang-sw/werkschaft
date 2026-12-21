@@ -186,8 +186,8 @@ test('build inputs: required defines and a single generated uninstall list', () 
 test('transaction lock: share-0 OPEN_ALWAYS, empty-only disposition, held across all mutation', () => {
   const acquire = section('!macro WS_LOCK_FUNCTIONS', '!macroend');
   assert.ok(acquire.some(line => line.includes('StrCpy $WSLockPath "$INSTDIR\\.werkschaft-install.lock"')));
-  assert.ok(acquire.some(line => line.includes('kernel32::CreateFileW(w "$WSLockPath", i -1073676288, i 0, p 0, i 4, i 33554560, p 0) p .r4')),
-    'CreateFileW OPEN_ALWAYS (4, not OPEN_EXISTING 3) with DELETE access, share mode 0 and OPEN_REPARSE_POINT also rejects a sweep-held lock');
+  assert.ok(acquire.some(line => line.includes('kernel32::CreateFileW(w "$WSLockPath", i -1073676288, i 0, p 0, i 4, i 2097280, p 0) p .r4')),
+    'CreateFileW OPEN_ALWAYS (4, not OPEN_EXISTING 3) with DELETE access, share mode 0 and FILE_FLAG_OPEN_REPARSE_POINT|FILE_ATTRIBUTE_NORMAL (0x00200080), with no FILE_FLAG_BACKUP_SEMANTICS, also rejects a sweep-held lock');
   assert.ok(!acquire.some(line => line.includes('CreateFileW') && line.includes('i 3, i 128, p 0')), 'no OPEN_EXISTING lock open');
   assert.ok(acquire.some(line => line.includes('kernel32::GetFileSizeEx(p $WSLockHandle, *l .r5)')), 'empty check before disposal');
   assert.ok(acquire.filter(line => line === '${If} $6 != 0').length >= 2,
