@@ -33,6 +33,8 @@
       historical: "js.usage.tm_d_historical",
       unified: "js.usage.tm_d_unified",
       reset: "js.usage.tm_d_reset",
+      reset7d: "js.usage.tm_d_reset_7d",
+      resetWindow: "js.usage.tm_d_reset_window",
       missing: "js.usage.tm_d_missing",
       all: "js.usage.tm_d_all",
       loading: "js.usage.tm_d_loading",
@@ -401,6 +403,7 @@
 
     var TM_D_RETENTION = 35 * 86400000;
     var TM_D_FIVE_HOURS = 5 * 3600000;
+    var TM_D_SEVEN_DAYS = 7 * 24 * 3600000;
 
     function tmDLocal(ms) {
       var date = new Date(ms);
@@ -488,6 +491,7 @@
     function tmDMenus(toolbar, slots, change) {
       var filters = toolbar.appendChild(el("div", "up-tv-d-filters"));
       var bySlot = new Map(), byReset = new Map(), extraReset = null;
+      var resetGroups = {}, resetPlaceholder = null;
       var dateTime = new Intl.DateTimeFormat(locale(), { month: "short", day: "numeric",
         hour: "2-digit", minute: "2-digit", second: "2-digit" });
       function option(menu, key, text) {
@@ -503,19 +507,78 @@
         return select;
       }
       var slot = menu("slot", tmDTr("slots"));
-      var reset = menu("reset", tmDTr("reset"));
+      var reset = menu("reset", tmDTr("resetWindow"));
+      resetPlaceholder = reset.children[0] || null;
       var scope = filters.appendChild(el("label", "up-tv-d-check"));
       var all = scope.appendChild(el("input", "up-tv-d-all"));
       all.type = "checkbox";
       scope.appendChild(el("span", "", tmDTr("all")));
+      function resetWindowLabel(window) {
+        return window === "seven_day" ? tmDTr("reset7d") : tmDTr("reset");
+      }
+      function resetGroupFor(window) {
+        var group = resetGroups[window];
+        if (group) return group;
+        group = el("optgroup");
+        var label = resetWindowLabel(window);
+        group.label = label;
+        group.setAttribute("label", label);
+        resetGroups[window] = group;
+        var later = window === "five_hour" ? resetGroups.seven_day : null;
+        if (later) reset.insertBefore(group, later);
+        else reset.appendChild(group);
+        return group;
+      }
+      function resetOptions() {
+        var found = [];
+        (function walk(node) {
+          (node.children || []).forEach(function (child) {
+            if (child.tagName === "option") found.push(child);
+            walk(child);
+          });
+        })(reset);
+        return found;
+      }
+      // Only entries carrying a valid reset clock become options: prefer the
+      // additive resetWindows list, falling back to legacy resets (5H).
+      function slotResetChoices(choice) {
+        var list = [], seen = new Set();
+        function push(window, group, raw) {
+          if (window !== "five_hour" && window !== "seven_day") return;
+          if (choice.harness === "agy") {
+            if (group !== "gemini" && group !== "claude_gpt") return;
+          } else group = "";
+          var at = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+          if (!at) return;
+          var dedupe = window + ":" + group;
+          if (seen.has(dedupe)) return;
+          seen.add(dedupe);
+          list.push({ window: window, group: group, resetsAt: at });
+        }
+        if (Array.isArray(choice.resetWindows)) {
+          choice.resetWindows.forEach(function (rw) { if (rw) push(rw.window, rw.group || "", rw.resetsAt); });
+        } else if (choice.resets) {
+          if (choice.harness === "agy") ["gemini", "claude_gpt"].forEach(function (g) { push("five_hour", g, choice.resets[g]); });
+          else push("five_hour", "", choice.resets.five_hour);
+        }
+        var rank = { five_hour: 0, seven_day: 1 }, grank = { gemini: 0, claude_gpt: 1 };
+        function groupRank(g) { return g in grank ? grank[g] : 2; }
+        list.sort(function (a, b) { return (rank[a.window] - rank[b.window]) || (groupRank(a.group) - groupRank(b.group)); });
+        return list;
+      }
       function resetItem(choice, before) {
         var stamp = choice.resetsAt > 0 ? dateTime.format(choice.resetsAt) : tmDTr("missing");
         var item = el("option", "", choice.label + " · " + stamp);
         item.value = choice.id;
         item.setAttribute("data-slot", choice.slot);
         item.setAttribute("data-group", choice.key);
-        reset.insertBefore(item, before || null);
+        item.setAttribute("data-window", choice.window || "five_hour");
+        item.disabled = false;
+        var group = resetGroupFor(choice.window || "five_hour");
+        if (before && before.parentNode === group) group.insertBefore(item, before);
+        else group.appendChild(item);
         var entry = { id: choice.id, slot: choice.slot, group: choice.group, key: choice.key,
+          window: choice.window || "five_hour",
           resetsAt: choice.resetsAt, label: choice.label, item: item };
         byReset.set(choice.id, entry);
         return entry;
@@ -527,23 +590,18 @@
         if (choice.unified) suffix += " · " + tmDTr("unified");
         if (choice.historical) suffix += " · " + tmDTr("historical");
         bySlot.set(choice.id, { item: option(slot, choice.id, name + suffix), choice: choice });
-        function addReset(key, family) {
-          var raw = choice.resets && choice.resets[key];
-          var at = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
-          var entry = resetItem({
-            id: choice.id + ":" + key + ":" + at,
+        slotResetChoices(choice).forEach(function (planned) {
+          var family = choice.harness === "agy" ? (planned.group === "gemini" ? "Gemini" : "Claude/GPT") : "";
+          resetItem({
+            id: choice.id + ":" + (planned.group ? planned.window + ":" + planned.group : planned.window) + ":" + planned.resetsAt,
             slot: choice.id,
-            group: family ? key : "",
-            key: key,
-            resetsAt: at,
+            group: planned.group,
+            key: planned.group || planned.window,
+            window: planned.window,
+            resetsAt: planned.resetsAt,
             label: name + (family ? " · " + family : "") + suffix
           });
-          entry.item.disabled = !at;
-        }
-        if (choice.harness === "agy") {
-          addReset("gemini", "Gemini");
-          addReset("claude_gpt", "Claude/GPT");
-        } else addReset("five_hour", "");
+        });
       }
       slots.forEach(addSlot);
       slot.addEventListener("change", function () { change("slot", slot.value); });
@@ -556,14 +614,20 @@
       // clock until the user changes it, even if a refresh changes or drops it.
       function sync(id, windowChoice, both) {
         if (extraReset && (!windowChoice || extraReset.id !== windowChoice.id)) {
-          if (extraReset.item.parentNode === reset) reset.removeChild(extraReset.item);
+          var extraParent = extraReset.item.parentNode;
+          if (extraParent) extraParent.removeChild(extraReset.item);
+          if (extraParent && extraParent.tagName === "optgroup" && !extraParent.children.length) {
+            if (extraParent.parentNode) extraParent.parentNode.removeChild(extraParent);
+            delete resetGroups[extraReset.window || "five_hour"];
+          }
           byReset.delete(extraReset.id);
           extraReset = null;
         }
         if (windowChoice && !byReset.has(windowChoice.id)) {
-          var anchor = Array.from(reset.children).find(function (node) {
+          var anchor = resetOptions().find(function (node) {
             return node.getAttribute("data-slot") === windowChoice.slot &&
-              node.getAttribute("data-group") === windowChoice.key;
+              node.getAttribute("data-group") === windowChoice.key &&
+              node.getAttribute("data-window") === (windowChoice.window || "five_hour");
           });
           extraReset = resetItem(windowChoice, anchor);
         }
@@ -572,11 +636,18 @@
         slot.title = current ? current.item.textContent : tmDTr("slots");
         reset.value = windowChoice ? windowChoice.id : "";
         var selected = byReset.get(reset.value);
-        reset.title = selected ? tmDTr("reset") + " · " + selected.item.textContent : tmDTr("reset");
+        reset.title = selected ? resetWindowLabel(selected.window) + " · " + selected.item.textContent : tmDTr("resetWindow");
         slot.classList.toggle("is-active", !!current);
         reset.classList.toggle("is-active", !!windowChoice);
         scope.hidden = !windowChoice || !windowChoice.group;
         all.checked = both;
+        if (resetPlaceholder) {
+          var hasResets = byReset.size > 0;
+          resetPlaceholder.disabled = !hasResets;
+          resetPlaceholder.textContent = hasResets ? tmDTr("resetWindow") : tmDTr("missing");
+        }
+        if (!byReset.size) reset.disabled = true;
+        else if (bySlot.size) reset.disabled = false;
         return selected ? selected.label + (both ? " · " + tmDTr("all") : "") : slot.title;
       }
       sync.refresh = function (next, id, windowChoice, both) {
@@ -588,10 +659,12 @@
         byReset.clear();
         extraReset = null;
         option(slot, "", tmDTr("slots"));
-        option(reset, "", tmDTr("reset"));
+        option(reset, "", tmDTr("resetWindow"));
+        resetPlaceholder = reset.children[0] || null;
+        resetGroups = {};
         slots.forEach(addSlot);
         if (previous && !bySlot.has(id)) {
-          addSlot(Object.assign({}, previous.choice, { historical: true, resets: null }));
+          addSlot(Object.assign({}, previous.choice, { historical: true, resets: null, resetWindows: null }));
           bySlot.get(id).item.disabled = true;
         }
         slot.disabled = reset.disabled = !bySlot.size;
@@ -683,7 +756,7 @@
             both = false;
           } else if (key === "reset") {
             reset = value ? { id: value.id, slot: value.slot, group: value.group,
-              key: value.key, resetsAt: value.resetsAt, label: value.label } : null;
+              key: value.key, window: value.window, resetsAt: value.resetsAt, label: value.label } : null;
             if (reset) slot = reset.slot;
             custom = null;
             both = false;
@@ -748,7 +821,8 @@
           if (disposed || dismiss) return;
           stopRequest();
           var key = reset ? "reset" : custom ? "custom" : range;
-          var label = reset || custom ? tmDTr(key) : range.toUpperCase();
+          var label = reset ? tmDTr(reset.window === "seven_day" ? "reset7d" : "reset") :
+            custom ? tmDTr(key) : range.toUpperCase();
           var context = syncMenus(slot, reset, both);
           rangeButtons.forEach(function (button, name) { button.setAttribute("aria-pressed", String(name === key)); });
           if (!custom && !slot) {
@@ -758,7 +832,7 @@
           }
 
           var query = custom ? "startMs=" + custom.startMs + "&endMs=" + custom.endMs :
-            reset ? "reset=1" : "preset=" + range;
+            reset ? "reset=1&window=" + (reset.window === "seven_day" ? "seven_day" : "five_hour") : "preset=" + range;
           if (reset && reset.group) query += "&group=" + reset.group + (both ? "&scope=all" : "");
           if (slot) query += "&slot=" + encodeURIComponent(slot);
           var controller = new window.AbortController();
@@ -773,12 +847,13 @@
           }).then(function (result) {
             if (controller !== request) return;
             if (!result || !result.harnesses || !Number.isSafeInteger(result.startMs) ||
-                !Number.isSafeInteger(result.endMs) || result.startMs >= result.endMs) throw new Error("invalid telemetry");
+                !Number.isSafeInteger(result.endMs) || result.startMs > result.endMs ||
+                (!reset && result.startMs >= result.endMs)) throw new Error("invalid telemetry");
             if (reset) {
-              var at = result.startMs + TM_D_FIVE_HOURS;
+              var at = result.startMs + (reset.window === "seven_day" ? TM_D_SEVEN_DAYS : TM_D_FIVE_HOURS);
               if (Number.isSafeInteger(at) && at > 0 && at !== reset.resetsAt) {
-                reset = { id: reset.slot + ":" + reset.key + ":" + at, slot: reset.slot,
-                  group: reset.group, key: reset.key, resetsAt: at, label: reset.label };
+                reset = { id: reset.slot + ":" + (reset.group ? (reset.window || "five_hour") + ":" + reset.group : (reset.window || "five_hour")) + ":" + at, slot: reset.slot,
+                  group: reset.group, key: reset.key, window: reset.window, resetsAt: at, label: reset.label };
                 context = syncMenus(slot, reset, both);
               }
             }

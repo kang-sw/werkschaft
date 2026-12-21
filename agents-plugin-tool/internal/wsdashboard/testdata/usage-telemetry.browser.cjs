@@ -16,7 +16,7 @@ async function exerciseTelemetry(page, pop, now, out) {
   const agy = slots.find(item => item.id === slotIDs.agy);
   const first = agy.resets.gemini;
   const next = first + hour;
-  const geminiID = at => agy.id + ':gemini:' + at;
+  const geminiID = at => agy.id + ':five_hour:gemini:' + at;
   const option = at => reset.locator('option[value="' + geminiID(at) + '"]');
   // This page uses Asia/Seoul, so both endpoints are on the same local day.
   const date = new Date(now - 48 * hour).toISOString().slice(0, 10);
@@ -27,9 +27,14 @@ async function exerciseTelemetry(page, pop, now, out) {
     const params = new URL(request.url()).searchParams;
     requests.push([request.method(), [...params].sort()]);
     const group = params.get('group');
-    const result = group
-      ? telemetryResult(agy.resets[group] - 5 * hour, now, { agy: group === 'gemini' ? 'gemini-3' : 'claude-4' })
-      : telemetryResult(startMs, endMs);
+    const win = params.get('window') || 'five_hour';
+    const dur = win === 'seven_day' ? 7 * 24 * hour : 5 * hour;
+    let result;
+    if (params.get('reset') === '1') {
+      const owner = slots.find(item => item.id === params.get('slot'));
+      const rw = (owner.resetWindows || []).find(item => item.window === win && (item.group || '') === (group || ''));
+      result = telemetryResult(rw.resetsAt - dur, now, group ? { agy: group === 'gemini' ? 'gemini-3' : 'claude-4' } : {});
+    } else result = telemetryResult(startMs, endMs);
     if (params.get('scope') === 'all') {
       const { totals, models } = result.harnesses.agy;
       models.push({ ...models[0], model: 'claude-4' });
@@ -68,8 +73,9 @@ async function exerciseTelemetry(page, pop, now, out) {
   }
   async function refresh(gemini) {
     agy.resets.gemini = gemini;
+    agy.resetWindows = agy.resetWindows.map(rw => rw.window === 'five_hour' && rw.group === 'gemini' ? { ...rw, resetsAt: gemini } : rw);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await option(gemini || 0).waitFor({ state: 'attached' });
+    await option(gemini || next).waitFor({ state: 'attached' });
   }
 
   assert.equal(await custom.textContent(), '직접 지정');
@@ -111,11 +117,15 @@ async function exerciseTelemetry(page, pop, now, out) {
 
   await slot.selectOption(slotIDs.unified);
   await checkRequest(2, { startMs, endMs, slot: slotIDs.unified });
-  for (const id of [slotIDs.idle, slotIDs.router, slotIDs.pi, slotIDs.historical]) {
-    assert.ok(await reset.locator('option[value="' + id + ':five_hour:0"]').isDisabled());
+  for (const id of [slotIDs.idle, slotIDs.pi, slotIDs.historical]) {
+    assert.equal(await reset.locator('option[data-slot="' + id + '"]').count(), 0);
   }
+  assert.equal(await reset.locator('optgroup[label="5시간 리셋"] option').count(), 4);
+  assert.equal(await reset.locator('optgroup[label="7일 리셋"] option').count(), 4);
+  assert.equal(await reset.locator('option[value="' + slotIDs.router + ':seven_day:' + (now + 2 * 24 * hour) + '"]').count(), 1);
+  assert.equal(await reset.locator('option[value="' + slotIDs.router + ':five_hour:0"]').count(), 0);
   assert.equal(await all.isVisible(), false);
-  const query = { reset: 1, group: 'gemini', slot: agy.id };
+  const query = { reset: 1, window: 'five_hour', group: 'gemini', slot: agy.id };
   await reset.selectOption(geminiID(first));
   await checkRequest(3, query);
   assert.equal(await slot.inputValue(), agy.id);
@@ -141,22 +151,25 @@ async function exerciseTelemetry(page, pop, now, out) {
     await checkApplied(next, '1,000', 5, 'replacement');
 
     await refresh();
-    assert.ok(await option(0).isDisabled());
-    assert.match(await option(0).textContent(), /리셋 정보 없음/);
+    assert.equal(await option(0).count(), 0);
     await checkApplied(next, '1,000', 5, 'missing');
   } finally {
     await page.unroute(history, serveHistory);
   }
 
-  await reset.selectOption(agy.id + ':claude_gpt:' + agy.resets.claude_gpt);
-  await checkRequest(6, { reset: 1, group: 'claude_gpt', slot: agy.id });
+  await reset.selectOption(agy.id + ':five_hour:claude_gpt:' + agy.resets.claude_gpt);
+  await checkRequest(6, { reset: 1, window: 'five_hour', group: 'claude_gpt', slot: agy.id });
   assert.equal(await all.isChecked(), false);
   assert.equal(await pop.locator('.up-tv-d-model[data-model="claude-4"]').count(), 1);
+  const routerSeven = slotIDs.router + ':seven_day:' + (now + 2 * 24 * hour);
+  await reset.selectOption(routerSeven);
+  await checkRequest(7, { reset: 1, window: 'seven_day', slot: slotIDs.router });
+  assert.equal(await reset.inputValue(), routerSeven);
   await slot.selectOption({ value: '' });
   assert.equal(await all.isVisible(), false);
   assert.equal(await status.isVisible(), false);
   assert.equal(await pinned.locator('[data-range="7d"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 7);
 }
 
 module.exports = { exerciseTelemetry };

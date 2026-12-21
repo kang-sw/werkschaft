@@ -5,8 +5,23 @@ const { hour, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResu
 
 const now = Date.UTC(2026, 2, 9, 12, 34, 56);
 
-function resetID(slot, group) {
-  return slot.id + ':' + group + ':' + (slot.resets?.[group] || 0);
+function resetAt(slot, window, group = '') {
+  const rw = (slot.resetWindows || []).find(r => r.window === window && (r.group || '') === group);
+  if (rw) return rw.resetsAt;
+  if (window === 'five_hour') return slot.resets?.[group || 'five_hour'] || 0;
+  return 0;
+}
+function resetID(slot, window, group = '') {
+  return slot.id + ':' + (group ? window + ':' + group : window) + ':' + resetAt(slot, window, group);
+}
+function resetOptionsOf(reset) {
+  const out = [];
+  (function walk(node) { (node.children || []).forEach(child => { if (child.tagName === 'option') out.push(child); walk(child); }); })(reset);
+  return out;
+}
+function withGeminiReset(slot, at) {
+  return { ...slot, resets: { ...slot.resets, gemini: at },
+    resetWindows: (slot.resetWindows || []).map(rw => rw.window === 'five_hour' && rw.group === 'gemini' ? { ...rw, resetsAt: at } : rw) };
 }
 
 function resetClock(at) {
@@ -16,8 +31,8 @@ function resetClock(at) {
 
 function assertGeminiResult(pop, field, at, total) {
   const reset = field('reset');
-  assert.equal(reset.value, slotIDs.agy + ':gemini:' + at);
-  const selected = reset.children.find(item => item.value === reset.value);
+  assert.equal(reset.value, slotIDs.agy + ':five_hour:gemini:' + at);
+  const selected = resetOptionsOf(reset).find(item => item.value === reset.value);
   assert.ok(selected && !selected.disabled);
   assert.ok(selected.textContent.endsWith(resetClock(at)));
   assert.ok(reset.title.endsWith(selected.textContent));
@@ -215,22 +230,34 @@ test('reset options preserve opaque slot identity, family and availability', asy
   assert.match(choices.get(slotIDs.unified), /Codex \/ OpenAI.*work.*Unified/);
   assert.match(choices.get(slotIDs.router), /OpenRouter/);
   assert.match(choices.get(slotIDs.historical), /#f9cfe3f8.*Historical/);
-  const options = reset.children.slice(1);
-  assert.equal(options.length, slots.length + 1);
+  const groups = reset.children.filter(item => item.tagName === 'optgroup');
+  assert.deepEqual(groups.map(g => g.label ?? g.getAttribute('label')), ['5H reset', '7D reset']);
+  const options = resetOptionsOf(reset).filter(item => item.value !== '');
   const agy = slots.find(item => item.id === slotIDs.agy);
+  // Only slots/groups with a valid clock appear: claude 5H, unified 5H+7D,
+  // AgY both groups x both windows, router 7D-only. Idle/Pi/historical and
+  // router 5H produce no disabled noise rows.
+  const planned = [];
   for (const item of slots) {
-    for (const group of item === agy ? ['gemini', 'claude_gpt'] : ['five_hour']) {
-      const option = options.find(el => el.value === resetID(item, group));
-      assert.equal(option.getAttribute('data-slot'), item.id);
-      assert.equal(option.getAttribute('data-group'), group);
-      assert.equal(option.disabled, !item.resets?.[group]);
-      if (option.disabled) assert.match(option.textContent, /Reset unavailable/);
-      if (item === agy) {
-        assert.match(option.textContent, group === 'gemini' ? /Gemini/ : /Claude\/GPT/);
-        assert.ok(option.textContent.includes(resetClock(item.resets[group])));
-      }
-    }
+    for (const rw of item.resetWindows || []) planned.push({ item, window: rw.window, group: rw.group || '', at: rw.resetsAt });
   }
+  assert.equal(options.length, planned.length);
+  assert.equal(groups[0].children.length, planned.filter(p => p.window === 'five_hour').length);
+  assert.equal(groups[1].children.length, planned.filter(p => p.window === 'seven_day').length);
+  for (const p of planned) {
+    const option = options.find(el => el.value === resetID(p.item, p.window, p.group));
+    assert.ok(option, resetID(p.item, p.window, p.group));
+    assert.equal(option.getAttribute('data-slot'), p.item.id);
+    assert.equal(option.getAttribute('data-window'), p.window);
+    assert.equal(option.getAttribute('data-group'), p.group || p.window);
+    assert.equal(option.disabled, false);
+    assert.ok(option.textContent.includes(resetClock(p.at)));
+    if (p.item === agy) assert.match(option.textContent, p.group === 'gemini' ? /Gemini/ : /Claude\/GPT/);
+  }
+  for (const noisy of [slotIDs.idle, slotIDs.pi, slotIDs.historical]) {
+    assert.ok(!options.some(el => el.getAttribute('data-slot') === noisy), noisy);
+  }
+  assert.ok(!options.some(el => el.value.endsWith(':0')));
   assert.equal(requests.length, 0);
   change('slot', slotIDs.historical);
   await request(1, { preset: '7d', slot: slotIDs.historical })
@@ -244,11 +271,11 @@ test('reset options preserve opaque slot identity, family and availability', asy
   assert.equal(slot.value, slotIDs.unified);
   assert.equal(all.parentNode.hidden, true);
   const at = unified.resets.five_hour;
-  await request(3, { reset: 1, slot: slotIDs.unified }).reply(telemetryResult(at - 5 * hour, now));
+  await request(3, { reset: 1, window: 'five_hour', slot: slotIDs.unified }).reply(telemetryResult(at - 5 * hour, now));
   assert.match(field('status').textContent, /\.215, /);
-  const gemini = { reset: 1, slot: agy.id, group: 'gemini' };
+  const gemini = { reset: 1, window: 'five_hour', slot: agy.id, group: 'gemini' };
   const geminiStart = agy.resets.gemini - 5 * hour;
-  change('reset', resetID(agy, 'gemini'));
+  change('reset', resetID(agy, 'five_hour', 'gemini'));
   assert.equal(slot.value, agy.id);
   assert.equal(all.parentNode.hidden, false);
   assert.equal(all.checked, false);
@@ -259,14 +286,14 @@ test('reset options preserve opaque slot identity, family and availability', asy
   await request(5, { ...gemini, scope: 'all' }).reply(resolved);
   const resolvedAt = resolved.startMs + 5 * hour;
   assertGeminiResult(pop, field, resolvedAt, '1,000');
-  await poll(slots.map(item => item === agy ? { ...item, resets: { ...item.resets, gemini: resolvedAt + hour } } : item));
+  await poll(slots.map(item => item === agy ? withGeminiReset(item, resolvedAt + hour) : item));
   assert.equal(requests.length, 5);
   assert.equal(all.checked, true);
   assert.match(field('status').textContent, /All AgY models/);
   assertGeminiResult(pop, field, resolvedAt, '1,000');
-  change('reset', resetID(agy, 'claude_gpt'));
+  change('reset', resetID(agy, 'five_hour', 'claude_gpt'));
   assert.equal(all.checked, false);
-  await request(6, { reset: 1, slot: agy.id, group: 'claude_gpt' })
+  await request(6, { reset: 1, window: 'five_hour', slot: agy.id, group: 'claude_gpt' })
     .reply(telemetryResult(agy.resets.claude_gpt - 5 * hour, now, { agy: 'claude-4' }));
   change('slot', slotIDs.router);
   assert.equal(reset.value, '');
@@ -284,12 +311,11 @@ test('history offers new reset clocks without changing the applied interval or t
   const { pop, requests, request, field, change, poll } = await view(slots);
   const first = agy.resets.gemini;
   const next = first + hour;
-  const query = { reset: 1, group: 'gemini', slot: agy.id };
-  const option = at => field('reset').children.find(item => item.value === agy.id + ':gemini:' + at);
-  const refresh = gemini => poll(slots.map(item => item === agy
-    ? { ...agy, resets: { claude_gpt: agy.resets.claude_gpt, gemini } } : item));
+  const query = { reset: 1, window: 'five_hour', group: 'gemini', slot: agy.id };
+  const option = at => resetOptionsOf(field('reset')).find(item => item.value === agy.id + ':five_hour:gemini:' + at);
+  const refresh = gemini => poll(slots.map(item => item === agy ? withGeminiReset(item, gemini) : item));
 
-  change('reset', resetID(agy, 'gemini'));
+  change('reset', resetID(agy, 'five_hour', 'gemini'));
   await request(1, query).reply(telemetryResult(first - 5 * hour, now, { agy: 'gemini-3' }));
   assertGeminiResult(pop, field, first, '1,000');
 
@@ -305,10 +331,102 @@ test('history offers new reset clocks without changing the applied interval or t
   assertGeminiResult(pop, field, next, '0');
 
   await refresh();
-  assert.equal(option(0).disabled, true);
-  assert.match(option(0).textContent, /Reset unavailable/);
+  // No disabled :0 noise row is synthesized; the applied clock is retained
+  // as the single extra option until the user switches away.
+  assert.equal(option(0), undefined);
+  assert.ok(option(next) && !option(next).disabled);
+  assert.ok(option(next).textContent.endsWith(resetClock(next)));
   assertGeminiResult(pop, field, next, '0');
   assert.equal(requests.length, 2);
+});
+
+test('seven-day resets group under 7D, legacy resets fall back, absent AgY groups stay absent', async () => {
+  const custom = [
+    { id: 'agy7', harness: 'agy', label: 'default', resetWindows: [
+      { window: 'seven_day', group: 'gemini', resetsAt: now + 2 * 24 * hour },
+      { window: 'five_hour', group: 'gemini', resetsAt: now + hour }] },
+    { id: 'codex7', harness: 'codex', label: 'work', resetWindows: [{ window: 'seven_day', resetsAt: now + 3 * 24 * hour }] },
+    { id: 'legacy', harness: 'claude', label: 'default', resets: { five_hour: now + 2 * hour } },
+    { id: 'empty', harness: 'pi-rpc', label: 'default' }
+  ];
+  const { field, request, change } = await view(custom);
+  const reset = field('reset');
+  const groups = reset.children.filter(item => item.tagName === 'optgroup');
+  assert.deepEqual(groups.map(g => g.label ?? g.getAttribute('label')), ['5H reset', '7D reset']);
+  const options = resetOptionsOf(reset).filter(item => item.value !== '');
+  assert.deepEqual(options.map(item => item.value), [
+    'agy7:five_hour:gemini:' + (now + hour),
+    'legacy:five_hour:' + (now + 2 * hour),
+    'agy7:seven_day:gemini:' + (now + 2 * 24 * hour),
+    'codex7:seven_day:' + (now + 3 * 24 * hour)
+  ]);
+  assert.ok(!options.some(item => item.value.includes('claude_gpt')));
+  assert.ok(!options.some(item => item.getAttribute('data-slot') === 'empty'));
+  change('reset', 'codex7:seven_day:' + (now + 3 * 24 * hour));
+  await request(1, { reset: 1, window: 'seven_day', slot: 'codex7' })
+    .reply(telemetryResult(now + 3 * 24 * hour - 7 * 24 * hour, now, {}));
+  assert.equal(field('status').getAttribute('data-state'), 'ready');
+  assert.equal(reset.value, 'codex7:seven_day:' + (now + 3 * 24 * hour));
+  change('reset', 'agy7:seven_day:gemini:' + (now + 2 * 24 * hour));
+  await request(2, { reset: 1, window: 'seven_day', slot: 'agy7', group: 'gemini' })
+    .reply(telemetryResult(now + 2 * 24 * hour - 7 * 24 * hour, now, { agy: 'gemini-3' }));
+  assert.equal(field('status').getAttribute('data-state'), 'ready');
+  assert.equal(field('all').parentNode.hidden, false);
+});
+
+test('zero resets show a single disabled missing placeholder', async () => {
+  const { field } = await view([
+    { id: 'x1', harness: 'claude', label: 'default' },
+    { id: 'x2', harness: 'pi-rpc', label: 'default' }
+  ]);
+  const reset = field('reset');
+  assert.equal(reset.disabled, true);
+  assert.equal(reset.children.filter(item => item.tagName === 'optgroup').length, 0);
+  const options = resetOptionsOf(reset);
+  assert.equal(options.length, 1);
+  assert.equal(options[0].value, '');
+  assert.equal(options[0].disabled, true);
+  assert.equal(options[0].textContent, 'Reset unavailable');
+});
+
+test('bounded empty reset intervals render zero totals with the exact clock; reversed and non-reset equality error', async () => {
+  const skew4 = 4 * 60 * 1000;
+  const cases = [
+    { id: 'e5', window: 'five_hour', at: now + 5 * hour, anchor: now },
+    { id: 'e5s', window: 'five_hour', at: now + 5 * hour + skew4, anchor: now + skew4 },
+    { id: 'e7', window: 'seven_day', at: now + 7 * 24 * hour, anchor: now },
+    { id: 'e7s', window: 'seven_day', at: now + 7 * 24 * hour + skew4, anchor: now + skew4 }
+  ];
+  const slots = cases.map(c => ({ id: c.id, harness: 'codex', label: c.id,
+    resetWindows: [{ window: c.window, resetsAt: c.at }] }));
+  const { field, request, change } = await view(slots);
+  let count = 0;
+  for (const c of cases) {
+    const id = c.id + ':' + c.window + ':' + c.at;
+    change('reset', id);
+    await request(++count, { reset: 1, window: c.window, slot: c.id })
+      .reply(telemetryResult(c.anchor, c.anchor, {}));
+    assert.equal(field('status').getAttribute('data-state'), 'ready', c.id);
+    assert.equal(field('reset').value, id, c.id);
+    assert.equal(field('stat').querySelector('b').title, '0', c.id);
+    const selected = resetOptionsOf(field('reset')).find(item => item.value === id);
+    assert.ok(selected.textContent.endsWith(resetClock(c.at)), c.id);
+    assert.equal(c.anchor + (c.window === 'seven_day' ? 7 * 24 * hour : 5 * hour), c.at);
+  }
+  // Reversed bounds error in reset mode.
+  change('reset', cases[3].id + ':seven_day:' + cases[3].at);
+  await request(++count, { reset: 1, window: 'seven_day', slot: 'e7s' })
+    .reply(telemetryResult(cases[2].anchor + 1, cases[2].anchor, {}));
+  assert.equal(field('status').getAttribute('data-state'), 'error');
+  // Non-finite bounds error in reset mode.
+  change('reset', cases[0].id + ':five_hour:' + cases[0].at);
+  await request(++count, { reset: 1, window: 'five_hour', slot: 'e5' })
+    .reply(telemetryResult(Infinity, Infinity, {}));
+  assert.equal(field('status').getAttribute('data-state'), 'error');
+  // Equality still errors outside reset mode (preset).
+  change('slot', 'e5');
+  await request(++count, { preset: '7d', slot: 'e5' }).reply(telemetryResult(now, now, {}));
+  assert.equal(field('status').getAttribute('data-state'), 'error');
 });
 
 test('a rejected selection waits for explicit retry and a late reply cannot replace newer totals', async () => {
@@ -344,8 +462,8 @@ for (const action of ['switch', 'close']) {
   test('telemetry ' + action + ' aborts pending work and clears exact selection and dialog', async () => {
     const { pop, requests, request, change, field, click, range } = await view();
     const agy = telemetrySlots(now).find(item => item.id === slotIDs.agy);
-    change('reset', resetID(agy, 'gemini'));
-    const req = request(1, { reset: 1, group: 'gemini', slot: slotIDs.agy });
+    change('reset', resetID(agy, 'five_hour', 'gemini'));
+    const req = request(1, { reset: 1, window: 'five_hour', group: 'gemini', slot: slotIDs.agy });
     click('custom');
     const dialog = field('dialog');
     if (action === 'switch') modeButton(pop, 'matrix').emit('click');
