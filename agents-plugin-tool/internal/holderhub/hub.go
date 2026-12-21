@@ -53,6 +53,10 @@ type Hub struct {
 	// selection (LaunchShard and launchManaged) after ensure locks are
 	// released and before the admission lock is taken. Nil in production.
 	launchSelected func(*generation)
+	// launchReserved, when non-nil, is called immediately after a successful
+	// managed Reserve and before the reserved entry is published, outside all
+	// locks. Nil in production.
+	launchReserved func()
 	// launchRetryAfter, when non-nil, supplies the paced-retry timer for
 	// transient pre-RPC retiring/replaced generation races. Nil uses a real
 	// timer with the same durations. Production is nil.
@@ -164,6 +168,11 @@ type entry struct {
 	// refreshes must never clear it.
 	needsReattach  bool
 	spawnAttempted bool
+	// pendingSpawn transfers the launching generation admission pin to this
+	// reserved entry at publication. Spawn consumes it without incrementing
+	// inflight again; retireEntryLocked releases it exactly once. Protected
+	// by Hub.mu.
+	pendingSpawn   bool
 	generation     *generation
 	role           connectionRole
 	raw            string
@@ -389,6 +398,9 @@ func (h *Hub) Close() {
 	for _, e := range h.entries {
 		h.cancelCoreShardRetryLocked(e)
 	}
+	// Release abandoned reservation pins before any admission wait: a
+	// Launch* caller may never call Spawn or Stop.
+	wake := h.sweepPendingSpawnLocked()
 	var clients []*core.Client
 	for _, g := range h.generations {
 		g.shard.cancelRetry()
@@ -399,6 +411,9 @@ func (h *Hub) Close() {
 		}
 	}
 	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
 	for _, c := range clients {
 		c.Close()
 	}
@@ -539,9 +554,11 @@ func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 }
 
 // The caller holds Hub.mu. Durable exits have drained through their sinks.
-func (h *Hub) retireEntryLocked(e *entry) {
+// It reports whether releasing a transferred pendingSpawn pin drained the
+// generation; the caller signals retirement only after unlocking.
+func (h *Hub) retireEntryLocked(e *entry) bool {
 	if h.entries[e.id] != e {
-		return
+		return false
 	}
 	if e.status.Acked || e.coreShardExpired {
 		h.dirtyShardLocked(e.generation)
@@ -550,6 +567,24 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	delete(h.entries, e.id)
 	delete(h.rawIDs, e.raw)
 	close(e.done)
+	if e.pendingSpawn {
+		e.pendingSpawn = false
+		return h.endAdmissionLocked(e.generation)
+	}
+	return false
+}
+
+// The caller holds Hub.mu. Retiring every pendingSpawn reservation releases
+// each transferred pin exactly once, so an abandoned Launch* reservation can
+// never deadlock Close or a fenced stop. The caller signals after unlocking.
+func (h *Hub) sweepPendingSpawnLocked() bool {
+	wake := false
+	for _, e := range h.entries {
+		if e.pendingSpawn && h.retireEntryLocked(e) {
+			wake = true
+		}
+	}
+	return wake
 }
 func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	return h.launch(spec, h.opts.Core, "core")
@@ -646,7 +681,12 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 		h.mu.Unlock()
 		break
 	}
-	defer h.endAdmission(g)
+	transferred := false
+	defer func() {
+		if !transferred {
+			h.endAdmission(g)
+		}
+	}()
 	setup := h.beginSetup(g.record)
 	c, err := h.roleClient(ctx, setup, childRole(kind, spec.Session))
 	h.endSetup(setup)
@@ -657,13 +697,22 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	if err != nil {
 		return "", err
 	}
+	if h.launchReserved != nil {
+		h.launchReserved()
+	}
 	h.mu.Lock()
+	if h.stopping || h.closed {
+		h.mu.Unlock()
+		return "", wsholder.ErrStopping
+	}
 	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
 	if e == nil {
 		h.mu.Unlock()
 		return "", errCoreShardInventory
 	}
 	e.launch = spec
+	e.pendingSpawn = true
+	transferred = true
 	h.mu.Unlock()
 	return e.id, nil
 }
@@ -704,7 +753,14 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	}
 	h.mu.Lock()
 	if h.stopping || h.closed {
+		wake := false
+		if e := h.entries[id]; e != nil && e.pendingSpawn {
+			wake = h.retireEntryLocked(e)
+		}
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 		return wsholder.ChildStatus{}, wsholder.ErrStopping
 	}
 	e := h.entries[id]
@@ -724,11 +780,41 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		}
 	}()
 	h.mu.Lock()
-	if h.stopping || h.closed || h.entries[id] != e || h.generations[e.generation.record.ID] != e.generation || e.generation.retiring {
+	if h.stopping || h.closed {
+		wake := false
+		if e.pendingSpawn {
+			wake = h.retireEntryLocked(e)
+		}
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 		return wsholder.ChildStatus{}, wsholder.ErrStopping
 	}
-	e.generation.inflight++
+	if h.entries[id] != e {
+		h.mu.Unlock()
+		if IsPTYID(id) {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
+		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
+	}
+	if e.generation.retiring || h.generations[e.generation.record.ID] != e.generation {
+		if !e.spawnAttempted {
+			wake := h.retireEntryLocked(e)
+			h.mu.Unlock()
+			if wake {
+				h.requestRetirement()
+			}
+			return wsholder.ChildStatus{}, &core.ErrHolderDraining{HolderID: e.raw}
+		}
+		h.mu.Unlock()
+		return wsholder.ChildStatus{}, &core.ErrHolderDraining{HolderID: e.raw}
+	}
+	if e.pendingSpawn {
+		e.pendingSpawn = false
+	} else {
+		e.generation.inflight++
+	}
 	defer h.endAdmission(e.generation)
 	launch, c := e.launch, e.clientLocked()
 	firstAttempt := !e.spawnAttempted
@@ -746,10 +832,14 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 			return
 		}
 		h.mu.Lock()
+		wake := false
 		if e.status.State == "reserved" {
-			h.retireEntryLocked(e)
+			wake = h.retireEntryLocked(e)
 		}
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 	}()
 	if c == nil {
 		return wsholder.ChildStatus{}, wsholder.ErrDetached
@@ -890,14 +980,21 @@ func (h *Hub) waitAdmissionsLocked() {
 	}
 }
 
-func (h *Hub) endAdmission(g *generation) {
-	h.mu.Lock()
+// The caller holds Hub.mu and reports drained so it can signal retirement
+// only after unlocking.
+func (h *Hub) endAdmissionLocked(g *generation) bool {
 	g.inflight--
 	drained := g.inflight == 0
 	if drained && g.coreShardCapable {
 		h.dirtyShardLocked(g)
 	}
 	h.drained.Broadcast()
+	return drained
+}
+
+func (h *Hub) endAdmission(g *generation) {
+	h.mu.Lock()
+	drained := h.endAdmissionLocked(g)
 	h.mu.Unlock()
 	if drained {
 		h.requestRetirement()
@@ -923,8 +1020,9 @@ func (h *Hub) endSetup(g *generation) {
 	g.setupMu.Unlock()
 	h.mu.Lock()
 	g.setupUsers--
-	if g.setupUsers == 0 && g.shard.pending() {
+	wake := g.setupUsers == 0 && g.shard.pending()
+	h.mu.Unlock()
+	if wake {
 		h.requestRetirement()
 	}
-	h.mu.Unlock()
 }

@@ -14,7 +14,7 @@ import (
 // separately from consumption. A missing result alone never sets Acked.
 func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision uint64, err error) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	wake := false
 	current := !h.closed && !h.stopping && h.generations[g.record.ID] == g &&
 		g.liveClientLocked() == c && g.shard.revision == revision && g.setupUsers == 0 && g.inflight == 0
 	if current && err == nil {
@@ -25,13 +25,19 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 			if e.status.State == "reserved" {
 				// The final correlated inventory contains no reservations and
 				// g.retiring prevents a waiting Spawn from entering admission.
-				h.retireEntryLocked(e)
+				if h.retireEntryLocked(e) {
+					wake = true
+				}
 			} else if !e.shardDurable {
 				err = errInventoryUnacked
 				break
 			}
 		}
 		if err == nil {
+			h.mu.Unlock()
+			if wake {
+				h.requestRetirement()
+			}
 			return true
 		}
 	}
@@ -44,6 +50,10 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 		} else {
 			h.retryShardLocked(g, c)
 		}
+	}
+	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
 	}
 	return false
 }
@@ -102,16 +112,38 @@ func (h *Hub) retryCoreShardExitLocked(e *entry) {
 // validation and its reply. Stop never forgets a reservation while Spawn owns it.
 func (h *Hub) cancelCoreShardReservation(e *entry) bool {
 	e.transportMu.Lock()
-	defer e.transportMu.Unlock()
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.entries[e.id] == e && e.status.State == "reserved" && !e.spawnAttempted {
-		h.retireEntryLocked(e)
+	cancelled := h.entries[e.id] == e && e.status.State == "reserved" && !e.spawnAttempted
+	wake := false
+	if cancelled {
+		wake = h.retireEntryLocked(e)
 		h.dirtyShardLocked(e.generation)
-		h.requestRetirement()
-		return true
 	}
-	return false
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	if cancelled || wake {
+		h.requestRetirement()
+	}
+	return cancelled
+}
+
+// cancelNativeReservedReservation is the native/PTY counterpart: serialize
+// with an in-flight Spawn admission so a reserved entry is only forgotten
+// before Spawn consumes it. A disconnected client cannot block release.
+func (h *Hub) cancelNativeReservedReservation(e *entry) bool {
+	e.transportMu.Lock()
+	h.mu.Lock()
+	cancelled := h.entries[e.id] == e && e.status.State == "reserved" && !e.spawnAttempted
+	wake := false
+	if cancelled {
+		wake = h.retireEntryLocked(e)
+	}
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
+	return cancelled
 }
 
 func finalCoreShardInventory(ctx context.Context, c *core.Client) error {

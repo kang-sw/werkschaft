@@ -64,8 +64,13 @@ func TestRetirementRPCDoesNotFenceCurrentAdmission(t *testing.T) {
 			armed.Store(true)
 			go func() { defer close(done); h.retireOtherHashes() }()
 			wstestutil.WaitSignal(t, "retirement reply parked", entered)
-			if _, err := h.Spawn(oldID, wsholder.SpawnSpec{}); !errors.Is(err, wsholder.ErrStopping) {
-				t.Fatalf("retiring generation admitted Spawn: %v", err)
+			_, spawnErr := h.Spawn(oldID, wsholder.SpawnSpec{})
+			var draining *core.ErrHolderDraining
+			if !errors.As(spawnErr, &draining) {
+				t.Fatalf("retiring generation Spawn: %v, want ErrHolderDraining", spawnErr)
+			}
+			if errors.Is(spawnErr, wsholder.ErrStopping) {
+				t.Fatalf("retiring generation Spawn conflated ErrStopping: %v", spawnErr)
 			}
 			id, err := h.LaunchWith(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)})
 			if err != nil {

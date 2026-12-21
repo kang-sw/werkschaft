@@ -161,8 +161,9 @@ func (h *Hub) attachRPC(ctx context.Context, e *entry, c *core.Client, orphanOnl
 	// Another owner persisted and acknowledged the exit while this hub was
 	// displaced: nothing remains to deliver or acknowledge here.
 	retire := displaced && f.Status.Acked
+	wake := false
 	if retire {
-		h.retireEntryLocked(e)
+		wake = h.retireEntryLocked(e)
 	}
 	h.mu.Unlock()
 	if displaced {
@@ -174,6 +175,8 @@ func (h *Hub) attachRPC(ctx context.Context, e *entry, c *core.Client, orphanOnl
 	}
 	if retire {
 		h.logf("%s: exit was acknowledged by another owner; retired", e.id)
+		h.requestRetirement()
+	} else if wake {
 		h.requestRetirement()
 	}
 	return nil

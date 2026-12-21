@@ -61,8 +61,11 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 			h.mu.Unlock()
 			return wsholder.ErrUnknownHolderIncomplete
 		}
-		h.retireEntryLocked(e)
+		wake := h.retireEntryLocked(e)
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 		return wsholder.ErrUnknownHolder
 	}
 	// An authenticated terminal refusal from the current physical owner proves
@@ -86,8 +89,9 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 	}
 	h.retireEntryLocked(e)
 	h.dirtyShardLocked(e.generation)
-	h.requestRetirement()
 	h.mu.Unlock()
+	// One post-unlock signal covers both the dirty revision and any drained wake.
+	h.requestRetirement()
 	return nil
 }
 
@@ -345,6 +349,19 @@ func (h *Hub) Stop(id string) error {
 	}
 	e, c, epoch, err := h.stopTarget(id)
 	if err != nil {
+		// A never-spawned reservation can be cancelled locally even when its
+		// client is disconnected; no remote Stop is needed before expiry.
+		h.mu.Lock()
+		candidate := h.entries[id]
+		h.mu.Unlock()
+		if candidate != nil {
+			if candidate.coreShard && h.cancelCoreShardReservation(candidate) {
+				return nil
+			}
+			if !candidate.coreShard && h.cancelNativeReservedReservation(candidate) {
+				return nil
+			}
+		}
 		return err
 	}
 	if IsPTYID(id) {
@@ -355,13 +372,19 @@ func (h *Hub) Stop(id string) error {
 	if e.coreShard && h.cancelCoreShardReservation(e) {
 		return nil
 	}
+	if !e.coreShard && h.cancelNativeReservedReservation(e) {
+		return nil
+	}
 	h.mu.Lock()
 	reserved := e.status.State == "reserved" && !e.coreShard
 	h.mu.Unlock()
 	if reserved {
 		h.mu.Lock()
-		h.retireEntryLocked(e)
+		wake := h.retireEntryLocked(e)
 		h.mu.Unlock()
+		if wake {
+			h.requestRetirement()
+		}
 		return nil
 	} // No owned process; the remote reservation expires.
 	ctx, cancel := h.callContext()
@@ -531,8 +554,14 @@ func (h *Hub) stopAllFenced(ignoreUnverifiedRemote bool) (wsholder.StopAllResult
 	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
 	h.stopping = true
+	// Release abandoned reservation pins immediately, before the admission
+	// wait below: a Launch* caller may never call Spawn or Stop.
+	wake := h.sweepPendingSpawnLocked()
 	h.waitAdmissionsLocked()
 	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
 	result, releaseLegacy := h.opts.Legacy.StopAllFenced()
 	release := func() { releaseLegacy(); h.mu.Lock(); h.stopping = false; h.mu.Unlock() }
 	h.Scan()
@@ -727,15 +756,16 @@ func (h *Hub) stopReclaiming(id string, e *entry) error {
 // Keep a shard's last client slot and undelivered or unpersisted exits
 // reachable. The delivery worker or a List retry retires them after OnExit.
 // Once retirement is proven, no remote Ack is needed for a durable exit.
-func (h *Hub) forgetGenerationLocked(id string, g *generation) {
+func (h *Hub) forgetGenerationLocked(id string, g *generation) bool {
 	if h.generations[id] != g {
-		return
+		return false
 	}
 	delete(h.generations, id)
 	delete(h.drainOnly, id)
 	h.clearCoreGenerationVerifiedLocked(g)
 	g.shard.cancelRetry()
 	g.wakeReclaimLocked()
+	wake := false
 	for _, e := range h.entries {
 		if e.generation != g {
 			continue
@@ -755,8 +785,11 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 				continue
 			}
 		}
-		h.retireEntryLocked(e)
+		if h.retireEntryLocked(e) {
+			wake = true
+		}
 	}
+	return wake
 }
 
 // retireGeneration drops an authoritatively shut-down generation and closes
@@ -764,6 +797,7 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 // races remote socket teardown (EOF in finalInventory or a spurious reconnect).
 func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 	h.mu.Lock()
+	wake := false
 	var clients [roleCount]*core.Client
 	if h.generations[id] == g && (g.clients[harnessRole] == c || g.clients[execRole] == c) {
 		clients = g.clients
@@ -772,9 +806,12 @@ func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
 		if g.record.Kind != "shard" && !g.coreShardCapable {
 			g.clients = [roleCount]*core.Client{}
 		}
-		h.forgetGenerationLocked(id, g)
+		wake = h.forgetGenerationLocked(id, g)
 	}
 	h.mu.Unlock()
+	if wake {
+		h.requestRetirement()
+	}
 	for _, slot := range clients {
 		if slot != nil {
 			_ = slot.Close()

@@ -343,12 +343,16 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			}
 			if st.Acked {
 				h.mu.Lock()
+				wake := false
 				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen &&
 					(only == nil || e.role == *only) && (g.record.Kind == "shard" || (e.coreShard && e.shardDurable) || (!e.coreShard && e.needsReattach)) {
 					e.status.Acked = true
-					h.retireEntryLocked(e)
+					wake = h.retireEntryLocked(e)
 				}
 				h.mu.Unlock()
+				if wake {
+					h.requestRetirement()
+				}
 				continue
 			}
 			h.mu.Lock()
@@ -872,6 +876,7 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Lock()
+	wakeRetirement := false
 	if ev.Seq > e.seq {
 		e.seq = ev.Seq
 	}
@@ -886,7 +891,7 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			e.exitSeen = true
 			h.dirtyShardLocked(e.generation)
 			if e.generation.shard.pending() {
-				h.requestRetirement()
+				wakeRetirement = true
 			}
 			close(e.exitDelivered)
 		}
@@ -906,6 +911,9 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
+	if wakeRetirement {
+		h.requestRetirement()
+	}
 	if recovery == nil && ev.Op == "replay_done" && payloadPID > 0 {
 		// A census attach can precede ReplayRestored. Refresh identity without
 		// releasing the restored job's output and exit barrier.
@@ -1049,6 +1057,7 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 		cancel()
 	}
 	h.mu.Lock()
+	wake := false
 	if persisted && e.coreShard {
 		e.shardDurable = true
 		if h.generations[e.generation.record.ID] == nil {
@@ -1074,10 +1083,10 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 	}
 	if err == nil {
 		e.status.Acked = true
-		h.retireEntryLocked(e)
+		wake = h.retireEntryLocked(e)
 	}
 	h.mu.Unlock()
-	if err == nil {
+	if err == nil || wake {
 		h.requestRetirement()
 	}
 	return err

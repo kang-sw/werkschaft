@@ -52,9 +52,13 @@ func (h *Hub) retryShardLocked(g *generation, c *core.Client) {
 	var timer *time.Timer
 	timer = time.AfterFunc(s.backoff, func() {
 		h.mu.Lock()
-		defer h.mu.Unlock()
+		wake := false
 		if s.retry == timer {
 			s.retry = nil
+			wake = true
+		}
+		h.mu.Unlock()
+		if wake {
 			h.requestRetirement()
 		}
 	})
