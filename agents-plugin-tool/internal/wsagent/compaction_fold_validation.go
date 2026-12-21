@@ -11,48 +11,78 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
+// decodeFoldUpdate runs Tier 1 (unchanged extraction plus the strict token
+// decoder). Only an extraction failure may enter Tier 2 escape repair; a
+// candidate that is valid JSON but schema-invalid is never repaired. Tier 2
+// output is re-validated by the same strict decoder without re-extraction.
+func decodeFoldUpdate(raw, secret string) (*wscompact.LeadDraft, foldRepairTelemetry, error) {
+	if len(raw) > wscompact.MaxLeadSummaryBytes {
+		return nil, foldRepairTelemetry{}, rejectFold("oversized", "", 0)
+	}
+	if !utf8.ValidString(raw) {
+		return nil, foldRepairTelemetry{}, rejectFold("invalid_utf8", "", 0)
+	}
+	candidate, err := extractJSONReply(raw)
+	if err == nil {
+		draft, derr := decodeFoldUpdateStrict(candidate, secret)
+		if derr != nil {
+			return nil, foldRepairTelemetry{}, derr
+		}
+		return draft, foldRepairTelemetry{}, nil
+	}
+	repaired, telemetry, rerr := repairFoldCandidate(raw)
+	if rerr != nil {
+		return nil, foldRepairTelemetry{}, rerr
+	}
+	draft, derr := decodeFoldUpdateStrict(repaired, secret)
+	if derr != nil {
+		return nil, foldRepairTelemetry{}, derr
+	}
+	return draft, telemetry, nil
+}
+
 // Decode a single object directly into a draft. Consume each exact schema key
 // once, including null omissions, so a second value cannot hide a bad first one.
-func decodeFoldUpdate(raw, secret string) *wscompact.LeadDraft {
-	if len(raw) > wscompact.MaxLeadSummaryBytes || !utf8.ValidString(raw) {
-		return nil
-	}
-	raw, err := extractJSONReply(raw)
-	if err != nil {
-		return nil
-	}
-	dec := json.NewDecoder(strings.NewReader(raw))
+func decodeFoldUpdateStrict(candidate, secret string) (*wscompact.LeadDraft, error) {
+	dec := json.NewDecoder(strings.NewReader(candidate))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil
+		return nil, rejectFold("syntax_error", "", dec.InputOffset())
 	}
 	fields := wscompact.ProseFields()
 	remaining := make(map[string]int, len(fields))
+	canonical := make(map[string]bool, len(fields))
 	for i, field := range fields {
 		remaining[field.Key] = i
+		canonical[field.Key] = true
 	}
 	draft := wscompact.NewLeadDraft()
 	size := len("{}")
+	currentField := ""
 	for dec.More() {
 		token, err := dec.Token()
 		key, ok := token.(string)
 		if err != nil || !ok {
-			return nil
+			return nil, rejectFold("syntax_error", currentField, dec.InputOffset())
 		}
+		currentField = key
 		i, known := remaining[key]
 		if !known {
-			return nil
+			if canonical[key] {
+				return nil, rejectFold("duplicate_key", key, dec.InputOffset())
+			}
+			return nil, rejectFold("unknown_key", key, dec.InputOffset())
 		}
 		delete(remaining, key)
 		value, err := dec.Token()
 		if err != nil {
-			return nil
+			return nil, rejectFold("syntax_error", key, dec.InputOffset())
 		}
 		if value == nil {
 			continue
 		}
 		text, ok := value.(string)
 		if !ok {
-			return nil
+			return nil, rejectFold("wrong_type", key, dec.InputOffset())
 		}
 		text = strings.TrimSpace(summaryField(text, secret))
 		// Scrubbing and escaping can expand a reply. Charge its normalized
@@ -62,17 +92,17 @@ func decodeFoldUpdate(raw, secret string) *wscompact.LeadDraft {
 		}
 		size += len(key) + len(`"":""`) + wscompact.SummaryTextBytes(text)
 		if size > wscompact.MaxLeadSummaryBytes {
-			return nil
+			return nil, rejectFold("oversized", key, dec.InputOffset())
 		}
 		draft.Prose[i], draft.Has[i] = text, true
 	}
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return nil
+		return nil, rejectFold("syntax_error", currentField, dec.InputOffset())
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil
+		return nil, rejectFold("trailing_data", "", dec.InputOffset())
 	}
-	return draft
+	return draft, nil
 }
 
 // Keep the full transcript, pool and logging closure out of the per-request
@@ -84,18 +114,18 @@ type foldValidator struct {
 	substantive     bool
 }
 
-func (v foldValidator) validate(ctx context.Context, raw string) (*wscompact.LeadSummary, string) {
+func (v foldValidator) validate(ctx context.Context, raw string) (*wscompact.LeadSummary, string, foldRepairTelemetry, error) {
 	if !v.substantive {
 		summary, ok, class := classifyPooledSummary(ctx, raw, nil, nil, v.prior)
 		if !ok {
-			return nil, class
+			return nil, class, foldRepairTelemetry{}, errRejectedSummary
 		}
-		return mergePooledWorkerSummary(summary, v.explicit, v.resolved), class
+		return mergePooledWorkerSummary(summary, v.explicit, v.resolved), class, foldRepairTelemetry{}, nil
 	}
 
-	update := decodeFoldUpdate(raw, v.secret)
-	if update == nil {
-		return nil, EphemeralErrRejectedSummary
+	update, telemetry, err := decodeFoldUpdate(raw, v.secret)
+	if err != nil {
+		return nil, EphemeralErrRejectedSummary, foldRepairTelemetry{}, err
 	}
 	// The prompt snapshot already contains scrubbed, escaped prior prose.
 	// Compare both sides under the same worker constraints. A caller's own
@@ -105,10 +135,18 @@ func (v foldValidator) validate(ctx context.Context, raw string) (*wscompact.Lea
 	after := mergePooledWorkerSummary(update.Overlay(base).Summary(), v.explicit, v.resolved)
 	for i, text := range after.Prose {
 		if update.Has[i] && text != "" && text != before.Prose[i] {
-			return after, "succeeded"
+			return after, "succeeded", telemetry, nil
 		}
 	}
-	return nil, EphemeralErrRejectedSummary
+	reason, field := "empty_update", ""
+	for i, text := range update.Prose {
+		if update.Has[i] && text != "" {
+			reason = "unchanged_echo"
+			field = wscompact.ProseFields()[i].Key
+			break
+		}
+	}
+	return nil, EphemeralErrRejectedSummary, foldRepairTelemetry{}, rejectFold(reason, field, 0)
 }
 
 // The pool runs the validator synchronously before publishing success. Other
@@ -117,6 +155,8 @@ func (f summaryFold) validatedAttempt(ctx context.Context, prompt string, prior 
 	var summary *wscompact.LeadSummary
 	var class string
 	var usage *EphemeralCallUsage
+	var validationErr error
+	var repairs foldRepairTelemetry
 	validator := foldValidator{
 		prior: prior, resolved: f.Resolved, explicit: f.Explicit,
 		secret: f.Input.Secret, substantive: substantive,
@@ -124,7 +164,10 @@ func (f summaryFold) validatedAttempt(ctx context.Context, prompt string, prior 
 	f.Request.fold = &diag
 	f.Request.captureUsage = func(u *EphemeralCallUsage) { usage = u }
 	f.Request.validateReply = func(raw string) error {
-		summary, class = validator.validate(ctx, raw)
+		summary, class, repairs, validationErr = validator.validate(ctx, raw)
+		if validationErr != nil {
+			return validationErr
+		}
 		if summary == nil {
 			return errRejectedSummary
 		}
@@ -138,7 +181,7 @@ func (f summaryFold) validatedAttempt(ctx context.Context, prompt string, prior 
 		summary, class = nil, failure
 	}
 	if f.Log != nil {
-		f.Log("attempt", foldAttemptDetail(diag, class, usage))
+		f.Log("attempt", foldAttemptDetail(diag, class, usage, validationErr, repairs))
 	}
 	return summary, class, err
 }
@@ -147,7 +190,7 @@ func summaryRejected(class string) bool {
 	return class == EphemeralErrRejectedSummary || class == EphemeralErrInvalidJSON || class == EphemeralErrSchemaViolation
 }
 
-func foldAttemptDetail(d EphemeralFoldDiagnostics, class string, usage *EphemeralCallUsage) string {
+func foldAttemptDetail(d EphemeralFoldDiagnostics, class string, usage *EphemeralCallUsage, validationErr error, repairs foldRepairTelemetry) string {
 	rejected := summaryRejected(class)
 	switch {
 	case rejected:
@@ -165,6 +208,22 @@ func foldAttemptDetail(d EphemeralFoldDiagnostics, class string, usage *Ephemera
 		}
 		if usage.VisibleOutputTokens != nil {
 			detail += fmt.Sprintf(" visible_output_tokens=%d", *usage.VisibleOutputTokens)
+		}
+	}
+	if rejected {
+		if diagnostic := foldDiagnostic(validationErr); diagnostic != "" {
+			detail += fmt.Sprintf(" diagnostic=%q", diagnostic)
+		}
+	} else if repairs.repaired && (class == "succeeded" || strings.HasPrefix(class, "pooled_salvaged")) {
+		detail += " repaired=true"
+		if repairs.unescapedQuote > 0 {
+			detail += fmt.Sprintf(" unescaped_quote=%d", repairs.unescapedQuote)
+		}
+		if repairs.invalidBackslash > 0 {
+			detail += fmt.Sprintf(" invalid_backslash=%d", repairs.invalidBackslash)
+		}
+		if repairs.rawNewline > 0 {
+			detail += fmt.Sprintf(" raw_newline=%d", repairs.rawNewline)
 		}
 	}
 	return detail

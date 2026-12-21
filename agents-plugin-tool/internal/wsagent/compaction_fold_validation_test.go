@@ -140,14 +140,14 @@ func TestSummaryFoldEffectiveWorkerUpdate(t *testing.T) {
 		"over limit":      `{"residual_details":"` + strings.Repeat("x", wscompact.MaxLeadSummaryBytes) + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, class := v.validate(context.Background(), raw); got != nil || class != "rejected_summary" {
+			if got, class, _, _ := v.validate(context.Background(), raw); got != nil || class != "rejected_summary" {
 				t.Fatalf("ineffective reply produced class=%q summary=%v", class, got != nil)
 			}
 		})
 	}
 	for _, change := range []string{"x", long + " updated"} {
 		raw := `{"user_preferences":null,"current_work":"masked","next_step":"masked","residual_details":"` + change + `","mood_rapport":""}`
-		got, class := v.validate(context.Background(), raw)
+		got, class, _, _ := v.validate(context.Background(), raw)
 		if class != "succeeded" || got == nil || !slices.Equal(got.Paths, resolved.Paths) ||
 			!slices.Equal(got.Prose, []string{"keep", "", "", "caller task", "", "", change}) {
 			t.Fatalf("mixed update with %d changed bytes lost prose or caller fields: class=%s", len(change), class)
