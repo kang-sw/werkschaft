@@ -819,19 +819,23 @@ func (r *Runner) closeAtStart(rec Record) bool {
 // It reports whether the record write succeeded; rec is stamped either way.
 func (r *Runner) persistClosedAtStart(rec *Record) bool {
 	now := r.opts.Now()
-	// A protected cutover candidate keeps its UnansweredInputs journal
-	// even when startup closes it terminally (orphan close): stampClosed
-	// clears the journal as an ordinary close disposition, but cutover
-	// retention never discards candidate payloads. Queued, Mail and
-	// Reports already survive stampClosed unchanged.
-	var retained *unansweredJournal
 	if r.cutoverProtects(rec.ReplyID) {
-		retained = rec.UnansweredInputs
-	}
-	// An orphan's cut-off turn ends here, as close ends a running one.
-	stampClosed(rec, now)
-	if retained != nil {
-		rec.UnansweredInputs = retained
+		// A protected cutover candidate keeps its UnansweredInputs
+		// journal even when startup closes it terminally (orphan
+		// close): stampClosed clears the journal as an ordinary close
+		// disposition, so stamp the close here without that clear and
+		// let the single persist below carry journal and close
+		// together. Queued, Mail and Reports already survive unchanged.
+		// (The dead-binding close path is distinct and keeps its
+		// ordinary clearing.)
+		rec.ClosedAt = now.UTC().Format(time.RFC3339)
+		rec.OpenGen++ // completion fence, as closeIf
+		rec.PendingCompaction = nil
+		finishActiveTurn(rec, now.UnixMilli())
+		rec.TurnOpen = false
+	} else {
+		// An orphan's cut-off turn ends here, as close ends a running one.
+		stampClosed(rec, now)
 	}
 	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
 		if r.opts.Holders == nil {

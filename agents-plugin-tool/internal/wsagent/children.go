@@ -907,9 +907,18 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 		c.parkedReports = 0
 	}
 	err := c.update(func(rec *Record) {
+		// Inside the cutover window the journal survives this requeue
+		// write verbatim instead of being candidate-discarded here and
+		// restored by a later write: the requeued texts ride
+		// Queued/Mail/Reports below and applySteeredRecord clears the
+		// persisted Steered list in this same write, so a crash after
+		// it neither loses the journal nor requeues twice on restart.
+		// Ordinary process loss discards candidates exactly as before.
 		if len(c.steered) == 0 {
-			rec.discardCandidates()
-		} else {
+			if !c.cutoverProtected() {
+				rec.discardCandidates()
+			}
+		} else if !c.cutoverProtected() {
 			// A single refusal leaves the other receipts in flight.
 			rec.settleUnanswered(rec.UnansweredInputs.nativeCandidate(entries[0].Seq), 1, 0)
 		}

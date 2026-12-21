@@ -75,6 +75,18 @@ func (c *conv) recoverUnanswered() bool {
 	durable := c.r.durableProcess(rec.Backend)
 	current := !c.recoveringBoardSidecar && rec.currentUnanswered(durable)
 	if !current {
+		if c.cutoverProtected() && !c.recoveringBoardSidecar {
+			// A protected candidate keeps its journal (and a claimed
+			// handoff's PendingCompaction) verbatim through this
+			// recovery instead of persisting its removal here and
+			// restoring it later: an identityless crash restart (the
+			// dead binding already cleared) re-derives the same
+			// retention, associated transfers already persisted ride
+			// Queued/Mail/Reports, and recovery performs no transfer
+			// in this branch, so nothing replays twice. Ordinary
+			// starts discard the stale journal exactly as before.
+			return true
+		}
 		if rec.matchesUnanswered() {
 			rec.PendingCompaction = nil
 		}
@@ -106,6 +118,25 @@ func (c *conv) recoverUnanswered() bool {
 		rec.Mail = slices.Concat(fresh, rec.Mail)
 	}
 	if rec.HolderID == "" {
+		if c.cutoverProtected() {
+			// Identityless protected restart: the fresh entries above
+			// transferred to Mail in this same in-memory recovery, so
+			// prune exactly those Seq-less unaccepted entries (the
+			// holder branch below keeps the same prune) instead of
+			// nil-ing the whole journal. The recovery persist writes
+			// Mail and the pruned journal atomically; a crash before
+			// it redoes the transfer once from the untouched disk
+			// journal, and a crash after it cannot prepend twice.
+			// Remaining (Seq-carrying) entries stay verbatim.
+			next := *j
+			next.Entries = slices.DeleteFunc(slices.Clone(j.Entries), func(in unansweredInput) bool { return in.Accepted == 0 && in.Seq == 0 })
+			if len(next.Entries) == 0 {
+				rec.UnansweredInputs = nil
+			} else {
+				rec.UnansweredInputs = &next
+			}
+			return true
+		}
 		rec.UnansweredInputs = nil
 		return true
 	}

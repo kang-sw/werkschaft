@@ -7,8 +7,21 @@ import (
 )
 
 // stageDurableSettlement folds pending steers and a cut handoff into the
-// same checkpoint that retires the durable input.
+// same checkpoint that retires the durable input. Inside the consented
+// cutover window (cutoverProtected) the journal is retained in this same
+// write instead of being cleared after the steers requeue: the requeued
+// texts already ride Reports/Queued in this checkpoint and DurableSteers
+// is cleared here, so a crash after this write loses nothing and a
+// restart requeues nothing twice. A cut still
+// freezes the accepted prefix into the stable claimed handoff (RequestID
+// fenced to the new PendingCompaction); only when freeze had no accepted
+// prefix to claim does the verbatim journal survive instead.
 func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
+	protected := c.cutoverProtected()
+	var retained *unansweredJournal
+	if protected {
+		retained = rec.UnansweredInputs
+	}
 	requeueDurableSteers(rec)
 	if cut {
 		hint := ""
@@ -21,6 +34,11 @@ func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
 		}
 		rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: origin, Hint: hint}
 		rec.freezeUnanswered()
+		if protected && rec.UnansweredInputs == nil {
+			rec.UnansweredInputs = retained
+		}
+	} else if protected {
+		rec.UnansweredInputs = retained
 	} else {
 		rec.UnansweredInputs = nil
 	}
@@ -101,6 +119,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	stageTurnSettlement(&next, answer, now, answerInterim)
 	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsInactive)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
+	protectedRetained := false
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume && res.Status == TurnDone)
 		if inject := c.r.opts.beforeDurableWrite; inject != nil {
@@ -109,12 +128,25 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 			}
 		}
 	} else if j := next.UnansweredInputs; j != nil && (!interim || j.RequestID == "") {
-		if next.matchesUnanswered() {
-			next.PendingCompaction = nil
+		if c.cutoverProtected() {
+			// Retain the journal verbatim in this settlement write (and
+			// its PendingCompaction when it is a claimed handoff) instead
+			// of persisting its removal and restoring it afterwards: a
+			// crash immediately after this write keeps the journal, and
+			// its stale Progress keeps restart recovery from treating
+			// the settled turn as current again. Ordinary starts clear
+			// the journal here exactly as before.
+			protectedRetained = true
+		} else {
+			if next.matchesUnanswered() {
+				next.PendingCompaction = nil
+			}
+			next.UnansweredInputs = nil
 		}
-		next.UnansweredInputs = nil
 	}
-	next.checkpointUnanswered()
+	if !protectedRetained {
+		next.checkpointUnanswered()
+	}
 	if err := c.writeRecord(next); err != nil {
 		return err
 	}

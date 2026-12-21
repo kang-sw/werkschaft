@@ -126,26 +126,6 @@ func (c *conv) cutoverProtected() bool {
 	return c != nil && c.r != nil && c.r.cutoverProtects(c.rec.ReplyID)
 }
 
-// retainCutoverUnanswered restores a journal snapshot taken before a
-// lifecycle settlement step when that step retired the journal as an
-// ordinary process-loss disposition (terminal settlement checkpoint,
-// steered-candidate discard) while this conversation is retention-
-// protected. It is a no-op outside the cutover window, when no snapshot
-// was taken, when the journal survived on its own, or after close.
-// Payloads the step requeued (steered reports) stay requeued; the
-// restored journal is cleared again by the ordinary lifecycle once the
-// protection lapses at serving.
-func (c *conv) retainCutoverUnanswered(journal *unansweredJournal) {
-	if journal == nil || c.closed || c.rec.UnansweredInputs != nil || !c.cutoverProtected() {
-		return
-	}
-	c.update(func(rec *Record) {
-		if rec.UnansweredInputs == nil {
-			rec.UnansweredInputs = journal
-		}
-	})
-}
-
 // awaitCutoverBarriers waits for the non-shard rejoin barrier and, when a
 // candidate actually needs the shard pass, for that pass. The shard pass
 // retries incomplete inventories indefinitely in the background (ordinary
@@ -293,10 +273,6 @@ func (c *conv) settleCutoverLocked() error {
 		c.writeRegistration()
 	}
 	durable := c.rec.DurableTurn != nil
-	// Snapshot before settlement: interrupted()'s checkpoint and
-	// requeueSteered's candidate discard retire the journal as ordinary
-	// terminal dispositions (see retainCutoverUnanswered).
-	retainedJournal := c.rec.UnansweredInputs
 	if !durable && c.rec.TurnOpen {
 		// Ordinary open turn: interrupted() settles it (child mail to a
 		// surviving parent, or the startup orphan close already applied)
@@ -304,16 +280,18 @@ func (c *conv) settleCutoverLocked() error {
 		// journaled input resumes after serving.
 		c.interrupted()
 	}
-	// Retained UnansweredInputs survive cutover settlement verbatim: the
-	// ordinary processEnded settleNativeUnanswered(false) clearing is a
-	// process-loss disposition, not a migration one, and discarding the
-	// journal here would lose unconfirmed steers the lifecycle must
-	// requeue or resume after serving. Queued/Mail/Reports likewise stay
-	// in the record; only the dead binding above was cleared.
+	// Retained UnansweredInputs survive cutover settlement verbatim at
+	// each persistence source (interrupted()'s checkpoint and
+	// requeueSteer's candidate discard both honor cutoverProtected in
+	// their own write): the ordinary processEnded
+	// settleNativeUnanswered(false) clearing is a process-loss
+	// disposition, not a migration one, and discarding the journal here
+	// would lose unconfirmed steers the lifecycle must requeue or resume
+	// after serving. Queued/Mail/Reports likewise stay in the record;
+	// only the dead binding above was cleared.
 	if c.requeueSteered() && !c.closed && !c.quitting {
 		c.signalInbox()
 	}
-	c.retainCutoverUnanswered(retainedJournal)
 	if err := c.cutoverSettlementErr(); err != nil {
 		return err
 	}

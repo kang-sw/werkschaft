@@ -1079,13 +1079,11 @@ func (r *Runner) worktreeNudge(rec Record) string {
 // terminal result or discard the journaled input, which resumes through
 // resumeDurableTurn after serving instead (the processEnded TurnFailed
 // guard makes the same distinction). Outside that window — same-minor
-// starts and non-candidates — settlement is exactly as before.
+// starts and non-candidates — settlement is exactly as before. The
+// settlement checkpoint itself (checkpointChildTurn /
+// stageDurableSettlement) retains the journal in the same write while
+// protected, so no snapshot-and-restore wraps this call.
 func (c *conv) interrupted() {
-	// A protected candidate's settlement checkpoint retires the journal
-	// as an ordinary terminal disposition; restore it on exit (scoped
-	// by retainCutoverUnanswered, a no-op outside the cutover window).
-	retainedJournal := c.rec.UnansweredInputs
-	defer c.retainCutoverUnanswered(retainedJournal)
 	c.clearReplayTurn()
 	if c.closed || !c.rec.TurnOpen || (c.rec.DurableTurn != nil && c.cutoverProtected()) {
 		return

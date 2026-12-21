@@ -203,14 +203,14 @@ func (c *conv) reattach() {
 				c.compactCutResume = false
 			}
 			// A protected cutover candidate retains its journal verbatim
-			// through this failure disposition (see
-			// retainCutoverUnanswered); ordinary leads settle as before.
-			retainedJournal := c.rec.UnansweredInputs
+			// through this failure disposition at each source
+			// (settleNativeUnanswered's gate and requeueSteerEntries'
+			// candidate discard both honor cutoverProtected in their
+			// own writes); ordinary leads settle as before.
 			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
-			c.retainCutoverUnanswered(retainedJournal)
 			c.settleQuotaInFlightAfterReplay()
 			// No replay will fold the recovery file's evidence: fold it
 			// now (rows it showed running end unknown at its write time)

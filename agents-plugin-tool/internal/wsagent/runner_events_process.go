@@ -189,11 +189,6 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
-	// A protected candidate's settlement checkpoint retires the journal
-	// as an ordinary terminal disposition; restore it on exit (scoped
-	// by retainCutoverUnanswered, a no-op outside the cutover window).
-	retainedJournal := c.rec.UnansweredInputs
-	defer c.retainCutoverUnanswered(retainedJournal)
 	degenerationEnded := false
 	if d := c.degeneration; d != nil {
 		diagnostic := piDegenerationDiagnostic(d.trip)
