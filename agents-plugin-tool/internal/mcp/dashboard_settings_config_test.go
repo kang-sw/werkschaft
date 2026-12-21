@@ -16,7 +16,7 @@ import (
 
 func TestDashboardSettingsCatalog(t *testing.T) {
 	t.Setenv(wspackage.EnvDevCheckout, "")
-	var namespaces = map[string]int{"claude": 13, "agy": 7, "dashboard": 55}
+	var namespaces = map[string]int{"claude": 13, "agy": 7, "dashboard": 56}
 	for _, pkg := range []string{"ws", "wsflow"} {
 		t.Run(pkg, func(t *testing.T) {
 			catalog, err := DashboardConfigCatalog(pkg)
@@ -165,6 +165,7 @@ func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
 		// resolver itself skips the session, project and repo layers.
 		{"dashboard.companion_body_tier", false, false},
 		{"dashboard.companion_work_tier", false, false},
+		{wsdashboard.ExtMailArchiveDBPathKey, false, false},
 		{"claude.some_unlisted_key", true, true},
 		{"unrelated.key", false, false},
 	} {

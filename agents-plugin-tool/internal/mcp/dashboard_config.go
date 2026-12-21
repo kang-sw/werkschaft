@@ -93,6 +93,9 @@ var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.CompanionAgentCooldownKey: {}, wsdashboard.CompanionAgentHourlyCapKey: {},
 	wsdashboard.CompanionSourcesKey: {},
 	wsdashboard.CompanionSoulKey:    {}, wsdashboard.CompanionSoulDirKey: {},
+	// The mail archive path names a machine-local file the daemon opens at
+	// startup, so only the global value applies.
+	wsdashboard.ExtMailArchiveDBPathKey: {},
 	// The companion tiers are launch settings of a daemon-wide session that
 	// starts outside any repository or session ((1792)=a).
 	wsdashboard.CompanionBodyTierKey: {}, wsdashboard.CompanionWorkTierKey: {},

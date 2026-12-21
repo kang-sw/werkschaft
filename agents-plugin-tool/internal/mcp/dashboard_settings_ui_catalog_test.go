@@ -44,6 +44,9 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 		if row.Key == "dashboard.lang_seeded" && (row.Section != "dashboard" || row.Subgroup != "dash-notify" || row.Surface != "") {
 			t.Error("lang_seeded must remain visible in dash-notify")
 		}
+		if row.Key == "dashboard.ext_mail_archive_db_path" && (row.Section != "dashboard" || row.Control != "text" || row.Surface != "" || len(row.Selectors) != 0) {
+			t.Errorf("ext_mail_archive_db_path must be a plain dashboard text row: %+v", row)
+		}
 		if row.Key == "compaction.native_fallback_percent" && row.Section != "compaction" {
 			t.Error("native fallback must remain in compaction")
 		}

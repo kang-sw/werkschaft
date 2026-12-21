@@ -158,6 +158,37 @@ func TestRPCContractLimitsAndArguments(t *testing.T) {
 	}
 }
 
+func TestRPCContractMailArchiveStreamNegotiation(t *testing.T) {
+	if !slices.Contains(CapabilityNames(), wsext.CapabilityMailArchiveStream) {
+		t.Fatal("CapabilityNames missing mail_archive_stream")
+	}
+	both, err := ParseCapabilities([]string{"mail", wsext.CapabilityMailArchiveStream}, wsext.AdapterLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := both.Require("mail", "mail_archive_stream"); err != nil {
+		t.Fatalf("mail+mail_archive_stream rejected: %v", err)
+	}
+	legacy, err := ParseCapabilities([]string{"mail"}, wsext.AdapterLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcContractCode(t, legacy.Require("mail", "mail_archive_stream"), wsext.JSONRPCMethodNotFound)
+	streamOnly, err := ParseCapabilities([]string{wsext.CapabilityMailArchiveStream}, wsext.AdapterLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcContractCode(t, streamOnly.Require("mail", "mail_archive_stream"), wsext.JSONRPCMethodNotFound)
+	// The wire capability constants agree with the names the service gates on.
+	if wsext.CapabilityMail != "mail" || wsext.CapabilityMailArchiveStream != "mail_archive_stream" {
+		t.Fatalf("capability constants drifted: %q %q", wsext.CapabilityMail, wsext.CapabilityMailArchiveStream)
+	}
+	if wsext.MethodMailArchiveBlobPrepare != "mail/archive_blob_prepare" ||
+		wsext.MethodMailArchiveBlobCommit != "mail/archive_blob_commit" {
+		t.Fatal("mail archive method names drifted")
+	}
+}
+
 func TestRPCContractDirectoryClampingAndCaching(t *testing.T) {
 	s, r := serviceFixture(t)
 	ctx := context.Background()
