@@ -126,6 +126,7 @@ Var WSTickFmt
 !define MUI_ABORTWARNING
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassiveOrUpdate
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE InstfilesLeaveOnPassiveAbort
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_FINISHPAGE_RUN
@@ -215,6 +216,28 @@ Function SkipIfPassiveOrUpdate
   ${If} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
     Abort
+  ${EndIf}
+FunctionEnd
+
+; A fatal engine error (a File/decompression failure) aborts the section
+; without running the script that follows it, so ws_fail_release never
+; runs. On abort the instfiles page does not auto-close - passive mode
+; would sit on its Cancel button - so this LEAVE hook reports and quits
+; instead, but only when the abort flag is set in passive mode. Success
+; and interactive aborts return untouched, and silent /S installs have
+; no instfiles page to call it. Quit exits the process: the lock
+; handle's delete disposition (set when the lock was acquired) then
+; deletes the lock file on close, so no release call precedes the Quit -
+; and no relaunch can follow a failure (.onInstSuccess runs only on
+; success).
+Function InstfilesLeaveOnPassiveAbort
+  IfAbort ws_instfiles_abort
+  Return
+  ws_instfiles_abort:
+  ${If} $PassiveMode = 1
+    DetailPrint "Werkschaft: installation failed; the recoverable backup and incomplete staging are retained at $WSBackupDir"
+    SetErrorLevel 2
+    Quit
   ${EndIf}
 FunctionEnd
 
@@ -1020,7 +1043,7 @@ Function ${UN}WSSweepCommittedBackups
         StrCpy $R9 0
       ${Else}
         ClearErrors
-        FileSeek $R7 0 2 $R4
+        FileSeek $R7 0 END $R4
         ${If} ${Errors}
           StrCpy $R9 0
         ${EndIf}
@@ -1031,7 +1054,7 @@ Function ${UN}WSSweepCommittedBackups
         ${EndIf}
         ${If} $R9 = 1
           ClearErrors
-          FileSeek $R7 0 0 $R4
+          FileSeek $R7 0 SET $R4
           ${If} ${Errors}
             StrCpy $R9 0
           ${EndIf}
@@ -1139,9 +1162,11 @@ Section "Install"
   ; error flag is checked after every step, passive/silent included.
   ClearErrors
   ; Passive (/P) keeps its progress UI, but staging runs silent and
-  ; with SetOverwrite try, so a fatal File/decompression error can
-  ; never raise a Retry dialog or wait for a manual close; every
-  ; step's error flag is checked explicitly instead.
+  ; with SetOverwrite try, so a File write error sets the error flag
+  ; for the explicit checks below instead of raising a Retry dialog.
+  ; A fatal engine File error is different: it bypasses the script
+  ; that follows entirely, with abort set, so the instfiles LEAVE
+  ; hook (InstfilesLeaveOnPassiveAbort) is what reports and quits.
   SetOverwrite try
   ${If} $PassiveMode = 1
     SetSilent silent

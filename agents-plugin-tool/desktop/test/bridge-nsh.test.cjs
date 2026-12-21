@@ -426,7 +426,7 @@ test('restore: access denied is a failure, never mistaken for absence', () => {
   assert.ok(backup.includes('${If} $WSCheckErr != "2"'), 'backup shares the same absence distinction');
 });
 
-test('passive /P: progress retained, staging silent with SetOverwrite try, explicit failures quit with error level 2', () => {
+test('passive /P: progress retained, staging silent with SetOverwrite try, explicit failures and engine abort quit with error level 2', () => {
   const init = section('Function .onInit', 'FunctionEnd');
   assert.ok(!init.some(line => line.startsWith('SetSilent')), 'no global silent in .onInit: /P keeps its progress UI');
   assert.ok(init.includes('SetAutoClose true'));
@@ -452,6 +452,28 @@ test('passive /P: progress retained, staging silent with SetOverwrite try, expli
   assert.ok(close.includes('Abort "$WSFailMsg"'), 'close-running-app interactive Abort retained');
   assert.ok(install.some(line => line.startsWith('StrCpy $WSFailMsg "Another installer or cleanup holds')), 'lock failure routes through the passive-safe release path');
   assert.ok(install.includes('Goto ws_fail_release'));
+  assert.doesNotMatch(SOURCE, /never raise a Retry dialog or wait for a manual close/, 'staging comment must not claim a fatal File error cannot wait for manual close');
+  // A fatal engine File error bypasses ws_fail_release entirely (abort
+  // set, no following script runs), and the instfiles page will not
+  // auto-close on abort - so the LEAVE hook is the only passive exit
+  // on that path.
+  const instfilesAt = LINES.indexOf('!insertmacro MUI_PAGE_INSTFILES');
+  assert.ok(instfilesAt > 0 && LINES[instfilesAt - 1] === '!define MUI_PAGE_CUSTOMFUNCTION_LEAVE InstfilesLeaveOnPassiveAbort',
+    'instfiles LEAVE hook registered directly before the instfiles page macro');
+  assert.equal(LINES.filter(line => line.startsWith('!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ')).length, 1,
+    'exactly one instfiles LEAVE hook (uninstall instfiles page untouched)');
+  assert.ok(LINES.includes('!define MUI_ABORTWARNING'), 'interactive abort warning retained');
+  const leave = section('Function InstfilesLeaveOnPassiveAbort', 'FunctionEnd');
+  const abortAt = leave.indexOf('IfAbort ws_instfiles_abort');
+  assert.ok(abortAt >= 0 && leave[abortAt + 1] === 'Return' && leave[abortAt + 2] === 'ws_instfiles_abort:',
+    'non-abort leave returns untouched (success and interactive paths preserved)');
+  const leavePassiveAt = leave.indexOf('${If} $PassiveMode = 1');
+  assert.ok(leavePassiveAt > abortAt, 'passive guard is inside the abort branch only: /S and interactive aborts are not quit here');
+  assert.ok(leave[leavePassiveAt + 1] === 'DetailPrint "Werkschaft: installation failed; the recoverable backup and incomplete staging are retained at $WSBackupDir"'
+    && leave[leavePassiveAt + 2] === 'SetErrorLevel 2' && leave[leavePassiveAt + 3] === 'Quit',
+    'engine abort in /P logs the failure path, sets error level 2 and quits instead of hanging on Cancel');
+  assert.ok(!leave.some(line => line.includes('LaunchApp') || line.startsWith('Exec ')), 'no relaunch on engine-abort failure');
+  assert.ok(!leave.some(line => line.includes('WSReleaseLock')), 'no lock release before Quit: delete-on-close by process exit');
 });
 
 test('staging guards: SetOutPath checked before File, bundle read-back, WriteUninstaller retries', () => {
@@ -514,8 +536,9 @@ test('sweep: .stage absence via typed check (only err 2/3), marker FileSeek leng
     '.stage present disqualifies; only absence errors 2/3 are allowed');
   assert.ok(sweep.filter(line => line === '${If} ${Errors}').length >= 5, 'marker open/FileSeek x2/read/close errors checked');
   const lenAt = sweep.indexOf('StrLen $R3 $R1');
-  const seekEndAt = sweep.indexOf('FileSeek $R7 0 2 $R4');
-  const seekStartAt = sweep.indexOf('FileSeek $R7 0 0 $R4');
+  const seekEndAt = sweep.indexOf('FileSeek $R7 0 END $R4');
+  const seekStartAt = sweep.indexOf('FileSeek $R7 0 SET $R4');
+  assert.ok(!sweep.some(line => /^FileSeek \$R7 0 \d+ \$R4$/.test(line)), 'no numeric FileSeek origin remains (compiler accepts only SET|CUR|END)');
   const readAt = sweep.indexOf('FileRead $R7 $R8');
   const closeAt = sweep.indexOf('FileClose $R7', readAt);
   assert.ok(lenAt > 0 && seekEndAt > lenAt && seekStartAt > seekEndAt && readAt > seekStartAt && closeAt > readAt,
