@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: cb0f54ae9230ffa2
+completed: 2026-12-22
 ---
 
 # Fix holderhub Launch-to-Spawn Retiring-Generation ErrStopping Gap
@@ -164,3 +165,26 @@ All new/modified Go tests must comply with `ai-docs/manuals/testing.md` (`wstest
    - `go test ./cmd/ws-mcp -run 'TestSelfSpawnGuard|TestThreeProcessLiveGuard'`
    - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` (definitions: internal/wstestutil/testwait_guard_test.go#L98 and wstestutil_test.go#L206)
    - `GOOS=windows GOARCH=amd64 go test -c -o <existing-temp-directory>/ ./internal/holderhub ./internal/wsagent` (Windows cross-compile check)
+
+### Result (dc49d3a79096) - 2026-12-22
+
+- Shard, native Core and PTY reservations hold their launch admission until Spawn consumes it or the hub retires the entry. Both stopping checks in Spawn release the pin even without a later Stop. Fenced stop also waits for admissions, so it shares Close's pre-wait sweep. Managed launches recheck shutdown after Reserve.
+- Stop serializes cancellation of unattempted reservations with Spawn and refreshes client and epoch after a wait. Attempted reservations stay available for census or authenticated Stop. Retirement signals run after unlocking the hub, retaining the transport-before-hub order and the existing persistExit retry.
+- Fresh starts share one three-attempt loop. Non-shard starts retry only confirmed draining refusals. The runner supplies cancellation between attempts. The shutdown join, shard-only expiry handling and direct terminal, login and execjob callers remain intact. This is T0 with no wire, store or configuration change.
+- Full review of `b539bb41f2d1..dc49d3a79096` produced four clean uncapped large-tier receipts and zero escalations. One minor test gap remains. The cancellation test injects the hook directly, so it does not independently cover its assignment in `runner_create.go`.
+
+Verification from `agents-plugin-tool/`
+
+- `GOMAXPROCS=2 go test -race -count=5` passed for holderhub including Part 1, the new handoff tests and post-RPC rejection. The same settings passed the focused wsagent holder admission, Core routing, AGY shard and permission recovery tests.
+- Non-race holderhub and execjob passed. Dashboard passed in 881s with a 30m timeout (4,046 passed, 8 opt-in or fixture skips). The wsagent rerun passed with only #261 excluded (3,571 passed, 6 opt-in or helper skips and 7 compaction fixture warnings). Permission recovery passed after one initial incomplete-census failure.
+- Builds for cmd/ws-mcp and wsdashboard, Windows amd64 test compilation, go vet for holderhub and wsagent, gofmt, diff checks, TestTestwaitRatchet, TestWindowsTestStaticGuards, TestSelfSpawnGuard and TestThreeProcessLiveGuard passed with zero warnings. The process audit found no leaked direct children. No live multiplexer was activated.
+- Initial broad runs hit Go's 10m limit in dashboard and wsagent race testing. The initial non-race run logged 7 fixture warnings and the race run logged those 7 plus #262. Base `b539bb41f2d1` reproduced both exclusions, #261 TestCommonCodeHasNoHarnessNameBranch in unchanged dashboard plan usage files and #262 TestStopTreeGuardPerNodeRecheck at `stop_tree_guard_test.go:232,236` against `keep_awake.go:80` and `runner_conv_input.go:31` (3 race warnings).
+- At the lead's direction the extended five-pass wsagent run was stopped with TestCapabilityGrantCascadeRecursiveWriteReach unfinished, 7 fixture warnings and a false positive at `restore_bundle_test.go:530` from a random reply ID ending in "bundle". Both tests passed in the replacement run.
+- The replacement wsagent race run (`-count=1 -parallel 8 -timeout 25m`, excluding #261 and #262) passed 3,568 tests with 6 standard skips, 7 fixture warnings and no race report. TestStopTreeWakeOldPreBarrierMailStaysResidual failed at `stop_tree_wake_test.go:269` and TestWorkerResumeCompactionSurvivesDaemonRestart timed out in Git identity lookup (`wsstate/paths.go:466`) during fixture setup. Both passed in the prior race log and again in the final 15-test race confirmation (exit 0, no warnings or skips), including permission recovery, capability cascade, restore bundle and the changed admission paths.
+- No single full wsagent race run exited cleanly. The lead accepted combined coverage on unchanged `dc49d3a79096`. Matching top-level names across replacement and confirmation logs yielded 3,576 total, 3,570 passed, 6 standard skips, 0 missing and 0 race warnings.
+
+Local verification logs
+
+- Extended run at `/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/ws-handoff-raceextended.XXXXXX.YSRHtfQGjJ`
+- Replacement at `/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/ws-handoff-raceclean.yaUjTHAVmn`
+- Confirmation at `/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/ws-handoff-confirm.6L5DGP8If3`
