@@ -87,6 +87,8 @@ type peer struct {
 	sent          map[string]object
 	attempts      map[string]bool
 	caps          []string
+	hostCaps      []string
+	mail          *mailState
 }
 
 // Run serves a bidirectional NDJSON connection. Host responses are read while
@@ -279,7 +281,7 @@ func capabilities(s string) []string {
 		base += " org_tree presence typing read_receipts thread_broadcast pin search_remote"
 	}
 	if s == "lv4-chat-mail" {
-		base += " mail"
+		base += " mail mail_triage mail_folders mail_html mail_archive_stream"
 	}
 	if s == "fault-reauth" {
 		base += " interactive_auth"
@@ -338,20 +340,48 @@ func (p *peer) seed() error {
 		data["attachments"] = []any{object{"ext_ref": AttachmentRef, "filename": "fixture.txt", "mime": "text/plain", "size_bytes": len("mock attachment\n"), "thumb_ext_ref": ThumbnailRef}}
 	}
 	rs = append(rs, record("chat.message", msgKey(ConversationID, MessageID), data))
+	var mailDelivered []*mailMessageState
 	if p.has("mail") {
-		for _, role := range []string{"inbox", "sent", "drafts", "trash", ""} {
-			id := "mock-" + role
-			if role == "" {
-				id = "mock-other"
+		if p.mail == nil {
+			p.mail = newMailState(p.timestamp(), p.opts.Seed)
+		}
+		// Oversized regular payloads are committed through the scoped
+		// archive staging path before any record references them, and
+		// only when the host negotiated mail_archive_stream. Legacy
+		// hosts never receive staging calls; the large fixture is then
+		// simply not part of the seeded mailbox.
+		for _, msg := range p.mail.msgs {
+			if msg.Delivered || msg.Deleted || msg.HistoryOnly || !msg.requiresStream() || !p.hostHasStream() {
+				continue
 			}
-			rs = append(rs, record("chat.conversation", convKey(id), object{"kind": "mail_folder", "display_name": "Mail " + role, "folder_role": role}))
-			if role == "inbox" {
-				rs = append(rs, record("chat.message", msgKey(id, "mock-mail-1"), object{"ts_ms": p.timestamp(), "text_md": "Mock mail body", "mail_meta": object{"subject": "Mock mail subject", "to": []string{"reader@example.invalid"}}}))
+			for i := range msg.Attachments {
+				if msg.Attachments[i].RequiresStream {
+					if err := p.stageLargeMailAttachment(msg.ID, &msg.Attachments[i]); err != nil {
+						return err
+					}
+				}
 			}
+		}
+		rs = append(rs, record("chat.user", object{"workspace_id": WorkspaceID, "ext_user_id": colleagueUserID}, object{"display_name": "Riley Chen", "handle": "riley", "email": "riley.chen@example.invalid", "department": "Program Management", "is_self": false}))
+		for _, folder := range p.mail.folders {
+			rs = append(rs, folderRecord(folder))
+		}
+		for _, msg := range p.mail.msgs {
+			if msg.Delivered || msg.Deleted || msg.HistoryOnly || msg.PendingEcho {
+				continue
+			}
+			if msg.requiresStream() && !p.hostHasStream() {
+				continue
+			}
+			rs = append(rs, mailMessageRecord(msg))
+			mailDelivered = append(mailDelivered, msg)
 		}
 	}
 	if err := p.upsert(rs...); err != nil {
 		return err
+	}
+	for _, msg := range mailDelivered {
+		msg.Delivered = true
 	}
 	p.seeded = true
 	return nil
@@ -382,6 +412,16 @@ func (p *peer) blob(ref, purpose string) (string, error) {
 		data = []byte("mock attachment\n")
 		mime = "text/plain"
 		name = "fixture.txt"
+	case smallReportRef:
+		data = mockSmallMailAttachmentBytes(p.opts.Seed)
+		mime = "text/plain"
+		name = "q3-operations-report.txt"
+	case smallOlderRef:
+		data = mockOlderMailAttachmentBytes(p.opts.Seed)
+		mime = "text/plain"
+		name = "prior-week-notes.txt"
+	case largeRef:
+		return "", errMailStreamUpgrade
 	default:
 		return "", &wsext.RPCError{Code: -32602, Message: "unknown mock blob ref"}
 	}
@@ -430,6 +470,16 @@ func (p *peer) handle(f frame) (any, error) {
 	case "ext/initialize":
 		if str(m, "protocol") != wsext.ProtocolV1 {
 			return nil, &wsext.RPCError{Code: -32602, Message: "unsupported protocol"}
+		}
+		// Host capabilities are additive: hosts that omit host_capabilities
+		// (or omit mail_archive_stream) simply never receive staging calls.
+		p.hostCaps = nil
+		if list, ok := m["host_capabilities"].([]any); ok {
+			for _, item := range list {
+				if name, ok := item.(string); ok && name != "" {
+					p.hostCaps = append(p.hostCaps, name)
+				}
+			}
 		}
 		auth := "authenticated"
 		if !p.authenticated {
@@ -505,6 +555,14 @@ func (p *peer) handle(f frame) (any, error) {
 		id, err := p.blob(str(m, "ext_ref"), str(m, "purpose"))
 		return object{"blob_id": id}, err
 	case "history/fetch":
+		if p.has("mail") {
+			if err := p.seed(); err != nil {
+				return nil, err
+			}
+			if p.mail != nil && p.mail.folder(str(m, "conversation_ext_id")) != nil {
+				return p.mailHistory(m)
+			}
+		}
 		if str(m, "cursor") != "" {
 			return object{"next_cursor": nil, "fetched": 0}, nil
 		}
@@ -512,6 +570,9 @@ func (p *peer) handle(f frame) (any, error) {
 		conv := str(m, "conversation_ext_id")
 		err := p.upsert(record("chat.message", msgKey(conv, id), object{"ts_ms": p.timestamp() - 1000, "text_md": "Older deterministic history", "sender_ext_id": UserID}))
 		return object{"next_cursor": "mock-end", "fetched": 1}, err
+	case methodMailMarkRead, methodMailStar, methodMailMove, methodMailDelete, methodMailSpam,
+		methodMailFolderCreate, methodMailFolderEmpty:
+		return p.mailRPC(f.Method, f.Params)
 	}
 	return p.chat(f.Method, m)
 }
@@ -563,6 +624,45 @@ func (p *peer) chat(method string, m object) (any, error) {
 		id = fmt.Sprintf("mock-sent-%d", p.seq)
 		ts := p.timestamp() + p.seq
 		result := object{"ext_msg_id": id, "client_msg_id": client, "ts_ms": ts, "seq": p.seq}
+		// Streamed mail attachments arrive as SHA-256 + host-staged Path
+		// with no BlobID. Consume the bytes incrementally, verify hash and
+		// size, and commit the result in demo state without an immediate
+		// reverse upsert: the host Send performs the authoritative upsert
+		// itself under its per-Send attachment authorization. The staging
+		// path is never stored or emitted. Chat sends keep the immediate
+		// echo below unchanged.
+		streamedAttachments, streamed, serr := p.streamedSendAttachments(attachments)
+		if serr != nil {
+			return nil, serr
+		}
+		if streamed {
+			msg := &mailMessageState{ID: id, FolderID: conv, TS: ts, Seq: p.seq, SenderID: UserID, Text: text,
+				ThreadRootID: str(m, "thread_root_id"), InReplyTo: str(m, "reply_to_ext_msg_id"),
+				PendingEcho: true, Attachments: streamedAttachments}
+			if meta, ok := m["mail_meta"].(map[string]any); ok {
+				msg.Subject = str(meta, "subject")
+				msg.To = mailMetaStringList(meta, "to")
+				msg.CC = mailMetaStringList(meta, "cc")
+				msg.BCC = mailMetaStringList(meta, "bcc")
+				if v := str(meta, "in_reply_to"); v != "" {
+					msg.InReplyTo = v
+				}
+				msg.References = mailMetaStringList(meta, "references")
+				msg.BodyHTML = str(meta, "body_html")
+				if v, ok := meta["is_starred"].(bool); ok {
+					msg.IsStarred = v
+				}
+				if v, ok := meta["is_unread"].(bool); ok {
+					msg.IsUnread = v
+				}
+				if msg.ThreadRootID == "" {
+					msg.ThreadRootID = str(meta, "reply_thread_id")
+				}
+			}
+			p.streamedSentMessage(msg)
+			p.sent[client] = result
+			return result, nil
+		}
 		data := object{"client_msg_id": client, "ts_ms": ts, "seq": p.seq, "sender_ext_id": UserID, "text_md": text}
 		for _, key := range []string{"thread_root_id", "thread_broadcast", "reply_to_ext_msg_id", "mentions", "mail_meta"} {
 			if v, ok := m[key]; ok {
