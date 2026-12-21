@@ -283,6 +283,90 @@ func TestMailDraftAIByIDAndOptionalFilters(t *testing.T) {
 	}
 }
 
+func TestMailDraftAIBeforeCommitLiveRevocation(t *testing.T) {
+	// The trusted BeforeCommit hook is the live session-allowlist
+	// recheck threaded into the archive commit callback (and, for
+	// list/get, at return time). Revoking it mid-flight must deny
+	// create/propose/get/list indistinguishably — same sentinel and
+	// message as every other denial, with no hook detail leaked and
+	// no draft/revision written.
+	svc, _, _, _, _ := mailDraftFixture(t)
+	ctx := context.Background()
+	revoked := false
+	var seenPlugins []string
+	hook := func(pluginID string) error {
+		seenPlugins = append(seenPlugins, pluginID)
+		if revoked {
+			return errors.New("live allowlist revoked (detail must not leak)")
+		}
+		return nil
+	}
+	allowed := []string{mailTestPlugin}
+
+	created, err := svc.CreateLinkedMailDraft(ctx, CreateLinkedMailDraftInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, PluginID: mailTestPlugin,
+		WorkspaceID: "w", SessionKey: "sess-1", Body: "live body",
+	})
+	if err != nil {
+		t.Fatalf("create with live hook: %v", err)
+	}
+	id := created.Draft.DraftID
+	if len(seenPlugins) == 0 || seenPlugins[len(seenPlugins)-1] != mailTestPlugin {
+		t.Fatalf("hook plugins = %v, want commit with %s", seenPlugins, mailTestPlugin)
+	}
+
+	revoked = true
+	_, foreignErr := svc.GetLinkedMailDraft(ctx, GetLinkedMailDraftInput{
+		AllowedPlugins: allowed, SessionKey: "sess-other", DraftID: id,
+	})
+	denied := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrMailDraftAccessDenied) {
+			t.Fatalf("%s after live revoke = %v, want denied", name, err)
+		}
+		if err.Error() != foreignErr.Error() || strings.Contains(err.Error(), "detail must not leak") {
+			t.Fatalf("%s denial distinguishable/leaky: %q vs foreign %q", name, err, foreignErr)
+		}
+	}
+	if _, err := svc.CreateLinkedMailDraft(ctx, CreateLinkedMailDraftInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, PluginID: mailTestPlugin,
+		WorkspaceID: "w", SessionKey: "sess-1", Body: "revoked create",
+	}); true {
+		denied("create", err)
+	}
+	if _, err := svc.ProposeMailDraftEdit(ctx, ProposeMailDraftEditInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, SessionKey: "sess-1",
+		DraftID: id, ExpectedRevision: 1, Body: strPtrForTest("revoked edit"),
+	}); true {
+		denied("propose", err)
+	}
+	if _, err := svc.GetLinkedMailDraft(ctx, GetLinkedMailDraftInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, SessionKey: "sess-1", DraftID: id,
+	}); true {
+		denied("get", err)
+	}
+	if _, err := svc.ListLinkedMailDrafts(ctx, ListLinkedMailDraftsInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, PluginID: mailTestPlugin,
+		WorkspaceID: "w", SessionKey: "sess-1", Limit: 10,
+	}); true {
+		denied("list", err)
+	}
+	if rev := revOfOwnerDraft(t, svc, id); rev != 1 {
+		t.Fatalf("revoked operations bumped revision to %d, want 1", rev)
+	}
+	if rows, err := svc.ListMailDrafts(ctx, mailTestPlugin, "w", 10); err != nil || len(rows) != 1 {
+		t.Fatalf("revoked create wrote drafts: %v err=%v, want only the first", rows, err)
+	}
+
+	// Restoring the live allowlist restores access at the same revision.
+	revoked = false
+	if _, err := svc.GetLinkedMailDraft(ctx, GetLinkedMailDraftInput{
+		AllowedPlugins: allowed, BeforeCommit: hook, SessionKey: "sess-1", DraftID: id,
+	}); err != nil {
+		t.Fatalf("get after restore: %v", err)
+	}
+}
+
 func TestMailDraftAICreateDeniedAfterOptOut(t *testing.T) {
 	svc, _, cache, archive, _ := mailDraftFixture(t)
 	ctx := context.Background()

@@ -14,7 +14,14 @@ var ErrAgentReadNotOptedIn = errors.New("conversation is not opted in for agent 
 type CreateProposalInput struct {
 	RequireAgentReadOptIn bool `json:"-"`
 	// BeforeCommit must use RAM only: the cache transaction lock is held.
-	BeforeCommit       func() error    `json:"-"`
+	// For a mail_folder target the same hook is threaded into the mail
+	// draft commit callback (CreateLinkedMailDraftInput.BeforeCommit)
+	// as the live allowlist recheck; MCP supplies it there too.
+	BeforeCommit func() error `json:"-"`
+	// FocusMode is mail-only ("requested" | "background", default
+	// requested): the tab posture of the linked draft created for a
+	// mail_folder target. Ignored for chat targets.
+	FocusMode          string          `json:"-"`
 	PluginID           string          `json:"plugin_id"`
 	WorkspaceID        string          `json:"workspace_id"`
 	ConversationExtID  string          `json:"conversation_ext_id"`
@@ -25,7 +32,11 @@ type CreateProposalInput struct {
 	ProposerLabel      string          `json:"proposer_label"`
 }
 type Proposal struct {
-	ProposalID         string          `json:"proposal_id"`
+	ProposalID string `json:"proposal_id"`
+	// DraftID is set only for the legacy mail alias (proposal_id ==
+	// draft_id, mode "manual"): the local mail draft this alias
+	// resolves to. Empty for chat proposals.
+	DraftID            string          `json:"draft_id,omitempty"`
 	PluginID           string          `json:"plugin_id"`
 	WorkspaceExtID     string          `json:"workspace_ext_id"`
 	ConversationExtID  string          `json:"conversation_ext_id"`
@@ -125,6 +136,20 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 	if err != nil {
 		return Proposal{}, err
 	}
+	// Mail alias routing: a message proposal whose live target is a
+	// mail_folder creates a linked AI mail draft instead of a
+	// chat_proposals row (see mail_proposal.go). Detection reads only
+	// the ext-cache conversation kind, so non-mail chat proposals
+	// never touch the mail archive.
+	if in.Kind == "message" {
+		_, isMail, merr := s.mailFolderRole(ctx, in.PluginID, in.WorkspaceID, in.ConversationExtID)
+		if merr != nil {
+			return Proposal{}, merr
+		}
+		if isMail {
+			return s.createMailProposal(ctx, in, payload)
+		}
+	}
 	now := s.opts.Now().UnixMilli()
 	p := Proposal{ProposalID: "proposal_" + uuid.NewString(), PluginID: in.PluginID, WorkspaceExtID: in.WorkspaceID, ConversationExtID: in.ConversationExtID, Kind: in.Kind, Mode: in.Mode, Status: "draft_saved", ProposerSessionKey: in.ProposerSessionKey, ProposerLabel: in.ProposerLabel, Payload: payload, CreatedAtMS: now, UpdatedAtMS: now}
 	if p.Mode == "approval" {
@@ -156,7 +181,32 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 	}
 	return p, err
 }
+
+// Proposal resolves a chat proposal id, or a known mail alias id
+// (proposal_id == draft_id) to its alias projection (see
+// mail_proposal.go). Unknown ids keep the chat_proposals miss.
 func (s *Service) Proposal(ctx context.Context, id string) (Proposal, error) {
+	p, err := s.chatProposalOnly(ctx, id)
+	if err == nil {
+		return p, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return p, err
+	}
+	info, view, known, aerr := s.mailAliasLookup(ctx, id, err)
+	if !known {
+		if aerr != nil {
+			return Proposal{}, aerr
+		}
+		return p, err
+	}
+	return mailProposalFromDraft(info, view)
+}
+
+// chatProposalOnly is the original chat_proposals lookup, used by the
+// legacy mutators so alias resolution happens exactly once at their
+// entry points.
+func (s *Service) chatProposalOnly(ctx context.Context, id string) (Proposal, error) {
 	var p Proposal
 	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
@@ -168,6 +218,12 @@ func (s *Service) Proposal(ctx context.Context, id string) (Proposal, error) {
 
 type ProposalQuery struct{ PluginID, WorkspaceID, ConversationExtID, Status string }
 
+// Proposals lists chat proposals only. Mail aliases (draft-backed,
+// proposal_id == draft_id) deliberately never appear here: they live
+// in the Mail draft surface, and surfacing a raw draft payload or any
+// linked-session metadata in the Chat tray would break the privacy
+// boundary. Alias ids resolve only through Proposal/Edit/Dismiss/
+// Approve by exact id (mail_proposal.go).
 func (s *Service) Proposals(ctx context.Context, q ProposalQuery) ([]Proposal, error) {
 	out := []Proposal{}
 	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
@@ -193,9 +249,21 @@ func pendingProposal(p Proposal) bool {
 }
 
 func (s *Service) EditProposal(ctx context.Context, id string, payload json.RawMessage) (Proposal, error) {
+	if _, err := s.chatProposalOnly(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		info, view, known, aerr := s.mailAliasLookup(ctx, id, err)
+		if !known {
+			if aerr != nil {
+				return Proposal{}, aerr
+			}
+			return Proposal{}, err
+		}
+		return s.editMailAlias(ctx, info, view, payload)
+	} else if err != nil {
+		return Proposal{}, err
+	}
 	s.proposalMu.Lock()
 	defer s.proposalMu.Unlock()
-	p, err := s.Proposal(ctx, id)
+	p, err := s.chatProposalOnly(ctx, id)
 	if err != nil {
 		return p, err
 	}
@@ -236,9 +304,21 @@ func (s *Service) EditProposal(ctx context.Context, id string, payload json.RawM
 	return p, err
 }
 func (s *Service) DismissProposal(ctx context.Context, id string) (Proposal, error) {
+	if _, err := s.chatProposalOnly(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		info, view, known, aerr := s.mailAliasLookup(ctx, id, err)
+		if !known {
+			if aerr != nil {
+				return Proposal{}, aerr
+			}
+			return Proposal{}, err
+		}
+		return s.dismissMailAlias(ctx, info, view)
+	} else if err != nil {
+		return Proposal{}, err
+	}
 	s.proposalMu.Lock()
 	defer s.proposalMu.Unlock()
-	p, err := s.Proposal(ctx, id)
+	p, err := s.chatProposalOnly(ctx, id)
 	if err != nil {
 		return p, err
 	}
@@ -264,9 +344,21 @@ func (s *Service) saveProposalResult(ctx context.Context, p Proposal) error {
 // ApproveProposal is the explicit owner-send seam; it is never called by
 // CreateProposal. The mutex serializes competing approvals through RPC completion.
 func (s *Service) ApproveProposal(ctx context.Context, id string) (Proposal, error) {
+	if _, err := s.chatProposalOnly(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		info, view, known, aerr := s.mailAliasLookup(ctx, id, err)
+		if !known {
+			if aerr != nil {
+				return Proposal{}, aerr
+			}
+			return Proposal{}, err
+		}
+		return s.approveMailAlias(ctx, info, view)
+	} else if err != nil {
+		return Proposal{}, err
+	}
 	s.proposalMu.Lock()
 	defer s.proposalMu.Unlock()
-	p, err := s.Proposal(ctx, id)
+	p, err := s.chatProposalOnly(ctx, id)
 	if err != nil {
 		return p, err
 	}

@@ -226,10 +226,25 @@ func (s *Service) mailDraftFolderGrantsOK(ctx context.Context, pluginID, workspa
 // never calls back into the archive store, so it cannot invert
 // against paths that hold the cache lock (batch hooks run outside
 // the cache mutex by contract).
-func (s *Service) mailDraftCommitCheck(ctx context.Context, allowedPlugins []string, pluginID, workspaceID, sessionKey string) wsmailarchive.DraftCommitCheck {
+//
+// beforeCommit, when non-nil, is the caller's trusted RAM-only live
+// recheck (the CreateProposalInput.BeforeCommit pattern): MCP passes
+// a closure that re-reads the LIVE session allowlist at commit time,
+// closing the window in which AllowedPlugins (a caller snapshot) was
+// captured. It receives the plugin being committed (known in this
+// closure, and to the store via the transaction-resolved folders)
+// and must use RAM only — no file I/O, no archive/cache calls. Any
+// error it returns denies indistinguishably (ErrMailDraftAccessDenied);
+// the hook's own error text is never propagated to callers.
+func (s *Service) mailDraftCommitCheck(ctx context.Context, allowedPlugins []string, pluginID, workspaceID, sessionKey string, beforeCommit func(pluginID string) error) wsmailarchive.DraftCommitCheck {
 	return func(sourceFolderIDs []string) error {
 		if err := s.mailDraftAIChecksRAM(allowedPlugins, pluginID, sessionKey); err != nil {
 			return err
+		}
+		if beforeCommit != nil {
+			if err := beforeCommit(pluginID); err != nil {
+				return errMailDraftDenied()
+			}
 		}
 		return s.mailDraftFolderGrantsOK(ctx, pluginID, workspaceID, sourceFolderIDs)
 	}
@@ -253,7 +268,12 @@ func (s *Service) mailDraftStillLinked(ctx context.Context, store *wsmailarchive
 // CreateLinkedMailDraftInput creates an AI-origin draft linked to exactly
 // SessionKey. FocusMode is "requested" (default) or "background".
 type CreateLinkedMailDraftInput struct {
-	AllowedPlugins          []string
+	AllowedPlugins []string
+	// BeforeCommit is an optional trusted RAM-only live recheck invoked
+	// inside the archive transaction (see mailDraftCommitCheck). MCP
+	// supplies the live session-allowlist check here; nil keeps only
+	// the AllowedPlugins snapshot + snapshot/folder-grant rechecks.
+	BeforeCommit            func(pluginID string) error
 	PluginID                string
 	WorkspaceID             string
 	SessionKey              string
@@ -310,7 +330,7 @@ func (s *Service) CreateLinkedMailDraft(ctx context.Context, in CreateLinkedMail
 		ReplyThreadID: in.ReplyThreadID, InReplyTo: in.InReplyTo,
 		To: in.To, CC: in.CC, BCC: in.BCC, Subject: in.Subject, Body: in.Body,
 		Attachments: in.Attachments, SourceConversationExtID: in.SourceConversationExtID,
-	}, s.mailDraftCommitCheck(ctx, in.AllowedPlugins, in.PluginID, in.WorkspaceID, in.SessionKey))
+	}, s.mailDraftCommitCheck(ctx, in.AllowedPlugins, in.PluginID, in.WorkspaceID, in.SessionKey, in.BeforeCommit))
 	if err != nil {
 		if errors.Is(err, ErrMailDraftAccessDenied) {
 			return CreateLinkedMailDraftResult{}, errMailDraftDenied()
@@ -343,10 +363,17 @@ func (s *Service) CreateLinkedMailDraft(ctx context.Context, in CreateLinkedMail
 // workspace; a supplied filter narrows (never widens) the listing.
 type ListLinkedMailDraftsInput struct {
 	AllowedPlugins []string
-	PluginID       string // optional
-	WorkspaceID    string // optional
-	SessionKey     string
-	Limit          int
+	// BeforeCommit is an optional trusted RAM-only live recheck (see
+	// CreateLinkedMailDraftInput.BeforeCommit). When set, it runs for
+	// every listed plugin after filtering, immediately before the
+	// summaries are returned, so MCP can re-verify the LIVE session
+	// allowlist at return time; any error denies the whole list
+	// indistinguishably.
+	BeforeCommit func(pluginID string) error
+	PluginID     string // optional
+	WorkspaceID  string // optional
+	SessionKey   string
+	Limit        int
 }
 
 // ListLinkedMailDrafts returns bounded metadata summaries for drafts
@@ -437,6 +464,13 @@ func (s *Service) ListLinkedMailDrafts(ctx context.Context, in ListLinkedMailDra
 			}
 		}
 		kept = still
+	}
+	if in.BeforeCommit != nil {
+		for _, pluginID := range plugins {
+			if err := in.BeforeCommit(pluginID); err != nil {
+				return nil, errMailDraftDenied()
+			}
+		}
 	}
 	out := make([]MailDraftSummary, 0, len(kept))
 	for _, row := range kept {
@@ -534,10 +568,16 @@ func (s *Service) filterLinkedSummariesBySourceGrants(ctx context.Context, store
 // the row's scope. MCP get-by-id uses the all-empty form.
 type GetLinkedMailDraftInput struct {
 	AllowedPlugins []string
-	PluginID       string // optional
-	WorkspaceID    string // optional
-	SessionKey     string
-	DraftID        string
+	// BeforeCommit is an optional trusted RAM-only live recheck (see
+	// CreateLinkedMailDraftInput.BeforeCommit). When set, it runs with
+	// the resolved draft's plugin immediately before the view is
+	// returned, so MCP can re-verify the LIVE session allowlist at
+	// return time; any error denies indistinguishably.
+	BeforeCommit func(pluginID string) error
+	PluginID     string // optional
+	WorkspaceID  string // optional
+	SessionKey   string
+	DraftID      string
 }
 
 // resolveLinkedDraftForAI resolves the draft an AI get/propose may
@@ -604,6 +644,11 @@ func (s *Service) GetLinkedMailDraft(ctx context.Context, in GetLinkedMailDraftI
 	if err := s.mailDraftStillLinked(ctx, store, in.DraftID, in.SessionKey, got.Draft.Revision); err != nil {
 		return LinkedMailDraftView{}, err
 	}
+	if in.BeforeCommit != nil {
+		if err := in.BeforeCommit(pluginID); err != nil {
+			return LinkedMailDraftView{}, errMailDraftDenied()
+		}
+	}
 	return linkedMailDraftView(got)
 }
 
@@ -612,7 +657,11 @@ func (s *Service) GetLinkedMailDraft(ctx context.Context, in GetLinkedMailDraftI
 // atomically with the session link at commit. PluginID/WorkspaceID
 // are optional filters (see GetLinkedMailDraftInput).
 type ProposeMailDraftEditInput struct {
-	AllowedPlugins   []string
+	AllowedPlugins []string
+	// BeforeCommit is an optional trusted RAM-only live recheck invoked
+	// inside the archive transaction (see mailDraftCommitCheck). MCP
+	// supplies the live session-allowlist check here.
+	BeforeCommit     func(pluginID string) error
 	PluginID         string // optional
 	WorkspaceID      string // optional
 	SessionKey       string
@@ -666,7 +715,7 @@ func (s *Service) ProposeMailDraftEdit(ctx context.Context, in ProposeMailDraftE
 			Summary: in.Summary, Subject: in.Subject, Body: in.Body,
 			To: in.To, CC: in.CC, BCC: in.BCC,
 		},
-		s.mailDraftCommitCheck(ctx, in.AllowedPlugins, pluginID, workspaceID, in.SessionKey))
+		s.mailDraftCommitCheck(ctx, in.AllowedPlugins, pluginID, workspaceID, in.SessionKey, in.BeforeCommit))
 	if err != nil {
 		if errors.Is(err, ErrMailDraftAccessDenied) {
 			return ProposeMailDraftEditResult{}, errMailDraftDenied()
