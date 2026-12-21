@@ -104,53 +104,89 @@ test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name 
 
 test('process command sites: exactly three stubbable lines carry the process literals', () => {
   // The native fixture harness stubs a variant by replacing these three
-  // single command lines (pushing fake stack lines plus an exit token in
-  // their place); every other executable line - diagnostic vars, dialog
-  // texts, log writes - must stay free of the process literals so the
-  // stubbed variants pass the isolation guard unchanged.
+  // single command lines (pushing one fake combined output string plus
+  // an exit token in their place); every other executable line -
+  // diagnostic vars, dialog texts, log writes - must stay free of the
+  // process literals so the stubbed variants pass the isolation guard
+  // unchanged.
   const sites = LINES.filter(line => /nsExec::|taskkill|tasklist/.test(line));
   assert.equal(sites.length, 3);
   for (const line of sites) assert.ok(line.startsWith('nsExec::ExecToStack /TIMEOUT='), line);
   assert.ok(sites[0].includes('tasklist.exe') && sites[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference site first');
   assert.ok(sites[1].includes('tasklist.exe') && sites[1].includes('${MAINBINARYNAME}'), 'main check site second');
   assert.ok(sites[2].includes('taskkill.exe') && sites[2].includes('/F /IM ${MAINBINARYNAME}'), 'force-close site third, no tree flag');
+  for (const line of sites) {
+    assert.equal(LINES[LINES.indexOf(line) + 1], 'Call ${UN}WSReadExecFrame',
+      'the shared frame reader runs immediately after every process command: ' + line);
+  }
 });
 
-test('AppRunning fail-closed: $R9=0 only on exit-0, single-line, reference-equal absence', () => {
+test('WSReadExecFrame: plugin errors preserved first, sentinel positions guarded, extra fields drained, stack balanced', () => {
+  const frame = section('Function ${UN}WSReadExecFrame', 'FunctionEnd');
+  const errCaptureAt = frame.indexOf('${If} ${Errors}');
+  const firstClearAt = frame.indexOf('ClearErrors');
+  assert.ok(errCaptureAt >= 0 && errCaptureAt < firstClearAt, 'plugin error flag is preserved before errors are cleared');
+  assert.ok(frame.slice(errCaptureAt, firstClearAt).includes('StrCpy $WSFrameErr 1'));
+  const pops = frame.map((line, i) => line === 'Pop $3' ? i : -1).filter(i => i >= 0);
+  assert.equal(pops.length, 4, 'exit, output, sentinel and drain pops only');
+  for (const at of pops) assert.equal(frame[at + 1], '${If} ${Errors}', 'every pop is underflow-checked before its value is trusted');
+  assert.equal(frame.filter(line => line === '${If} $3 == "__WS_SENTINEL__"').length, 2,
+    'the sentinel in place of the exit token or of the output is rejected');
+  const extraAt = frame.indexOf('${If} $3 != "__WS_SENTINEL__"');
+  assert.ok(extraAt > pops[2], 'a non-sentinel third field is an extra field, not the sentinel');
+  assert.ok(frame.slice(extraAt).some(line => line.startsWith('StrCmp $3 "__WS_SENTINEL__"')), 'extra fields drain to the sentinel');
+  const okAt = frame.indexOf('StrCpy $WSFrameOk 1');
+  assert.ok(okAt > extraAt, 'frame acceptance is decided only after the sentinel is found in place');
+  assert.deepEqual(frame.slice(okAt - 2, okAt), ['${If} $WSFrameErr = 0', '${AndIf} $WSFrameExit != ""'],
+    'acceptance requires no plugin error and a real exit token');
+  assert.equal(frame.at(-2), 'Push $5', 'the return address is restored on top of a balanced stack');
+  const macro = section('!macro APP_PROCESS_FUNCTIONS UN', '!macroend');
+  for (const stale of ['Pop $WSChkExit', 'Pop $WSChkLine', 'Pop $WSKillExit', 'Pop $R7']) {
+    assert.ok(!macro.some(line => line.startsWith(stale)), 'callers never pop frame fields directly: ' + stale);
+  }
+});
+
+test('AppRunning fail-closed: $R9=0 only on a validated frame, exit 0, and exact reference equality', () => {
   const fn = section('Function ${UN}AppRunning', 'FunctionEnd');
   const refAt = fn.findIndex(line => line.includes('tasklist.exe') && line.includes('__ws_no_such_image'));
   const mainAt = fn.findIndex(line => line.includes('tasklist.exe') && line.includes('${MAINBINARYNAME}'));
   assert.ok(refAt >= 0 && mainAt > refAt, 'reference is learned before the main check');
   for (const at of [refAt, mainAt]) {
-    assert.equal(fn[at + 1], 'Pop $WSChkExit', 'exit token is popped first, independently of any output line');
+    assert.equal(fn[at + 1], 'Call ${UN}WSReadExecFrame', 'the frame reader consumes the command frame immediately');
     assert.equal(fn[at - 1], 'ClearErrors', 'errors cleared before the bounded command');
     assert.equal(fn[at - 2], 'Push "__WS_SENTINEL__"', 'sentinel pushed before the bounded command');
   }
-  assert.equal(fn.filter(line => line === 'Push "__WS_SENTINEL__"').length, 2, 'both checks drain to a sentinel');
-  assert.ok(fn.includes('StrCmp $WSChkLine "__WS_SENTINEL__" ws_chk_ref_done'));
-  assert.ok(fn.includes('StrCmp $WSChkLine "__WS_SENTINEL__" ws_chk_main_done'));
-  const refSetAt = fn.indexOf('StrCpy $WSChkRef $4');
-  assert.ok(refSetAt > refAt && fn[refSetAt + 1] === 'StrCpy $WSChkRefOk 1');
-  assert.ok(fn.slice(refAt, refSetAt).includes('${AndIf} $0 = 1'), 'reference requires exactly one line');
-  assert.ok(fn.slice(refAt, refSetAt).some(line => line.includes('ws_chk_ref_bad')), 'CSV-shaped reference line rejected');
-  assert.ok(fn.includes('StrCmp $WSChkLine $WSChkRef ws_chk_refhit'), 'main absence is proven by equality with the cached reference');
-  assert.ok(fn.some(line => line.startsWith('StrLen $4') && line.includes('${MAINBINARYNAME}","'))
-    && fn.some(line => line.startsWith('StrCmp $5') && line.includes('${MAINBINARYNAME}","') && line.includes('ws_chk_csv')),
-    'running lines must carry the exact quoted CSV image field');
+  assert.equal(fn.filter(line => line === 'Push "__WS_SENTINEL__"').length, 2, 'both checks push a sentinel for the reader');
+  assert.ok(!fn.some(line => line.startsWith('Pop $WS')), 'AppRunning never pops frame fields itself');
+  const mainPushAt = fn.indexOf('Push "__WS_SENTINEL__"', refAt + 1);
+  const refSetAt = fn.indexOf('StrCpy $WSChkRef $0');
+  assert.ok(refSetAt > refAt && refSetAt < mainPushAt && fn[refSetAt + 1] === 'StrCpy $WSChkRefOk 1',
+    'the reference is cached only inside the reference check');
+  const refGateAt = fn.indexOf('${If} $WSFrameOk = 1', refAt);
+  assert.ok(refGateAt >= 0 && refGateAt < refSetAt && fn[refGateAt + 1] === '${AndIf} $WSFrameExit == "0"',
+    'reference learned only from a validated exit-0 frame');
+  const refGates = fn.slice(refGateAt, refSetAt);
+  assert.ok(refGates.includes('${If} $0 != ""'), 'empty post-trim output is never a reference');
+  assert.ok(refGates.some(line => line.startsWith('StrCmp $5')), 'CSV-shaped output is never a reference');
+  assert.ok(refGates.includes('${AndIf} $4 = 0'), 'the CSV flag blocks caching the reference');
+  assert.ok(refGates.includes('${AndIf} $2 = 0'), 'multiline output is never a reference');
+  assert.ok(refGates.includes('${AndIf} $3 = 1'), 'whitespace-only output is never a reference');
+  assert.equal(fn.filter(line => line.startsWith('${While} $0 != ""')).length, 4,
+    'leading and trailing CRLF are trimmed for both reference and main output');
   assert.ok(!fn.some(line => line.includes('INFO:') || line.includes('No tasks are running')), 'localized wording is never matched literally');
-  assert.equal(fn.filter(line => line === 'StrCpy $R9 2').length, 2, 'unknown default and unknown reset');
-  assert.equal(fn.filter(line => line === 'StrCpy $1 1').length, 2, 'stack underflow and malformed line both poison the result');
+  assert.equal(fn.filter(line => line === 'StrCpy $R9 2').length, 1, 'unknown is the single default verdict');
+  assert.equal(fn[1], 'StrCpy $R9 2', 'unknown is set before any check can prove running or absence');
   assert.equal(fn.filter(line => line === 'StrCpy $R9 0').length, 1, 'exactly one absence assignment');
   assert.equal(fn.filter(line => line === 'StrCpy $R9 1').length, 1, 'exactly one running assignment');
   const absentAt = fn.indexOf('StrCpy $R9 0');
-  assert.deepEqual(fn.slice(absentAt - 3, absentAt), ['${If} $0 = 0', '${AndIf} $2 = 1', '${AndIf} $3 = 1'],
-    'absence needs zero CSV lines, one reference hit and exactly one output line');
+  assert.deepEqual(fn.slice(absentAt - 2, absentAt), ['${If} $WSChkRefOk == "1"', '${If} $0 == $WSChkRef'],
+    'absence needs a valid cached reference and exact, case-sensitive equality with it');
   const runningAt = fn.indexOf('StrCpy $R9 1');
-  assert.deepEqual(fn.slice(runningAt - 3, runningAt), ['${If} $0 > 0', '${AndIf} $2 = 0', '${AndIf} $3 = $0'],
-    'running needs only exact CSV lines, every line accounted for');
-  const exitGateAt = fn.indexOf('${If} $WSChkExit == "0"', refSetAt);
-  assert.ok(exitGateAt > 0 && exitGateAt < absentAt && exitGateAt < runningAt, 'both verdicts sit behind the independent exit-0 gate');
-  assert.ok(fn.slice(exitGateAt, fn.indexOf('Pop $5')).includes('${If} $1 = 0'), 'any malformed line blocks both verdicts');
+  assert.ok(fn.slice(mainAt, runningAt).some(line => line.startsWith('StrCmp $2') && line.includes('${MAINBINARYNAME}')),
+    'a real quoted CSV image prefix is sufficient for running');
+  const gateAt = fn.indexOf('${If} $WSFrameOk = 1', mainAt);
+  assert.ok(gateAt > mainAt && gateAt < absentAt && gateAt < runningAt && fn[gateAt + 1] === '${AndIf} $WSFrameExit == "0"',
+    'both verdicts sit behind the validated-frame and exit-0 gates');
 });
 
 test('CloseRunningApp: grace, one shared retry prompt, one extra batch, bounded capture, diagnostic log', () => {
@@ -180,21 +216,32 @@ test('CloseRunningApp: grace, one shared retry prompt, one extra batch, bounded 
     'retry prompt re-checks silent/passive mode');
   assert.ok(fn.indexOf('StrCpy $WSCloseBatch 1') > loopEndAt && fn.indexOf('StrCpy $WSCloseBatch 1') < retryTextAt);
   const killAt = fn.findIndex(line => line.includes('taskkill.exe'));
-  assert.ok(killAt >= 0 && fn[killAt + 1] === 'Pop $WSKillExit' && fn[killAt - 1] === 'ClearErrors' && fn[killAt - 2] === 'Push "__WS_SENTINEL__"');
-  assert.ok(fn.includes('StrCmp $R7 "__WS_SENTINEL__" ws_kill_drained'));
-  assert.ok(fn.includes('${If} $1 < 1024'), 'captured output bounded during drain');
-  const drainedAt = fn.indexOf('ws_kill_drained:');
-  assert.ok(drainedAt > killAt && fn[drainedAt + 1] === 'Sleep 1000' && fn[drainedAt + 2] === 'Call ${UN}AppRunning',
-    'diagnostics saved before AppRunning runs');
-  const diagAt = fn.findIndex(line => line === 'FileOpen $R0 "$TEMP\\werkschaft-install-close.log" w');
-  assert.ok(diagAt > loopEndAt, 'diagnostic written only after the batches are exhausted');
-  assert.ok(fn.includes('StrCpy $R2 $WSKillOut 1024') && fn.includes('StrCpy $R2 $WSChkOut 1024'), 'diagnostic outputs truncated to 1024');
+  assert.ok(killAt >= 0 && fn[killAt - 1] === 'ClearErrors' && fn[killAt - 2] === 'Push "__WS_SENTINEL__"', 'force close runs inside the sentinel frame');
+  assert.equal(fn[killAt + 1], 'Call ${UN}WSReadExecFrame', 'the frame reader consumes the force-close frame immediately');
+  const sleepAt = fn.indexOf('Sleep 1000', killAt);
+  assert.ok(sleepAt > killAt && fn[sleepAt + 1] === 'Call ${UN}AppRunning', 'diagnostics saved before AppRunning runs');
+  const closedGotos = fn.map((line, i) => line === 'Goto closed' ? i : -1).filter(i => i >= 0);
+  assert.equal(closedGotos.length, 2, 'closed is reachable only from the two AppRunning checks');
+  for (const at of closedGotos) assert.equal(fn[at - 1], '${If} $R9 = 0', 'closed is never taken except on confirmed absence');
+  const logCalls = fn.map((line, i) => line === 'Call ${UN}WSWriteCloseLog' ? i : -1).filter(i => i >= 0);
+  assert.equal(logCalls.length, 2, 'failure is logged before the retry offer and again on final failure');
+  assert.ok(logCalls[0] > loopEndAt && logCalls[0] < retryTextAt && promptAt < logCalls[0],
+    'a failed batch is logged before the retry prompt, so Cancel there still leaves diagnostics; the initial consent prompt writes none');
+  assert.ok(logCalls[0] > retryGateAt && fn.indexOf('StrCpy $WSCloseBatch 1') > logCalls[0], 'the retry flag is set only after that diagnostic');
+  assert.ok(logCalls[1] > logCalls[0] && logCalls[1] > loopEndAt, 'final failure logs again with cumulative state');
+  assert.ok(fn.includes('IntOp $WSCloseAttempts $WSCloseAttempts + 1'), 'every failed kill attempt is counted');
+  assert.equal(fn.filter(line => line === 'StrCpy $WSCloseAttempts 0').length, 1, 'cumulative attempts are initialised once and never reset per batch');
+  const logFn = section('Function ${UN}WSWriteCloseLog', 'FunctionEnd');
+  const diagAt = logFn.findIndex(line => line.startsWith('FileOpen $R0 "$TEMP'));
+  assert.ok(diagAt >= 0, 'the diagnostic log opens the TEMP log file (its exact path is pinned by the blanket TEMP test)');
+  assert.ok(logFn.includes('StrCpy $R2 $WSKillOut 1024') && logFn.includes('StrCpy $R2 $WSChkOut 1024'), 'diagnostic outputs truncated to 1024');
   for (const field of ['image=', 'mode=', 'grace=', 'kill_attempts=', 'retry_used=', 'kill_exit=', 'kill_output=', 'chk_exit=', 'chk_output=']) {
-    assert.ok(fn.some(line => line.startsWith('FileWrite $R0 "' + field)), 'diagnostic field ' + field);
+    assert.ok(logFn.some(line => line.startsWith('FileWrite $R0 "' + field)), 'diagnostic field ' + field);
   }
-  assert.ok(fn.indexOf('FileClose $R0') > diagAt);
+  assert.ok(logFn.some(line => line.startsWith('FileWrite $R0 "kill_attempts=$WSCloseAttempts')), 'the log reports cumulative kill attempts');
+  assert.ok(logFn.indexOf('FileClose $R0') > diagAt);
   const detailAt = fn.indexOf('DetailPrint "$WSFailMsg"');
-  assert.ok(detailAt > diagAt && fn[detailAt + 1] === 'SetErrorLevel 2' && fn[detailAt + 2] === 'Quit', 'passive failure pin preserved after the diagnostic');
+  assert.ok(detailAt > logCalls[1] && fn[detailAt + 1] === 'SetErrorLevel 2' && fn[detailAt + 2] === 'Quit', 'passive failure pin preserved after the diagnostic');
   assert.ok(fn.indexOf('Abort "$WSFailMsg"') > detailAt, 'interactive/silent failure still aborts with the failure text');
 });
 
