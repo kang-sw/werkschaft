@@ -483,7 +483,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T15:07:08Z"
+        "touched_at": "2026-12-21T15:07:33Z",
+        "impl": {
+          "branch": "impl/develop/nest-mango-think"
+        }
       }
     },
     "261221-feat-ws-interact-authoring-playbook-and-pilot1-validation": {
