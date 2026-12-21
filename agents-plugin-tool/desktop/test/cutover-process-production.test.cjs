@@ -35,7 +35,7 @@ async function world(t, overrides = {}) {
     pid: 4242, port: 41000, version: '0.55.12', hash: HASH_A,
     started_at: '2026-12-21T00:00:00Z',
     token: crypto.randomBytes(32).toString('hex'),
-    pidAlive: true, healthDown: false, exited: false,
+    pidAlive: true, healthDown: false, exited: false, listenerClosed: false,
     shutdownAllMode: 'graceful', upgradeDies: true, staleEndpoint: false,
     onShutdownAll: null, requests: [],
     ...overrides,
@@ -109,7 +109,19 @@ function fakeOs(state, overrides = {}) {
     async listenerPid(port) {
       calls.listeners.push(port);
       if (overrides.listenerPid) return overrides.listenerPid(port);
-      return state.pidAlive && port === state.port ? state.pid : null;
+      if (state.listenerClosed || !state.pidAlive || port !== state.port) return null;
+      return state.pid;
+    },
+    async listenerStatus(port) {
+      calls.listeners.push(port);
+      if (overrides.listenerStatus) return overrides.listenerStatus(port);
+      if (overrides.listenerPid) {
+        const pid = await overrides.listenerPid(port);
+        return pid ? { state: 'owner', pid } : { state: 'unknown' };
+      }
+      if (port !== state.port) return { state: 'unknown' };
+      if (state.listenerClosed) return state.pidAlive ? { state: 'vacant' } : { state: 'unknown' };
+      return state.pidAlive ? { state: 'owner', pid: state.pid } : { state: 'vacant' };
     },
     async exitStatus() {
       calls.exits++;
@@ -361,9 +373,13 @@ test('Windows seams: canonical image probe, same-handle exit, access-denied is n
   assert.ok(WINDOWS_SCRIPT.includes('if (-not $terminated)'),
     'a failed TerminateProcess is never reported as issued');
   assert.ok(WINDOWS_SCRIPT.includes('WaitForSingleObject($handle, 0)'), 'exit-check waits on the same handle');
-  assert.ok(windowsListenerScript(41000).includes('Get-NetTCPConnection -LocalPort 41000'),
-    'listener ownership comes from the OS connection table');
-  assert.ok(!windowsListenerScript(41000).includes('-First'), 'no first-row-wins listener selection');
+  assert.ok(windowsListenerScript().includes('Get-NetTCPConnection -State Listen'),
+    'listener ownership comes from a full OS connection-table enumeration');
+  assert.ok(!windowsListenerScript().includes('-LocalPort'),
+    'the port filter happens in JS on the enumerated rows, never in the enumerator');
+  assert.ok(!windowsListenerScript().includes('-First'), 'no first-row-wins listener selection');
+  assert.ok(windowsListenerScript().includes('WS_LISTEN_SCAN_OK'),
+    'the enumeration reports its own success before any vacant verdict');
   assert.ok(WINDOWS_TERMINATE_EXEC_TIMEOUT_MS > WINDOWS_TERMINATE_WAIT_MS,
     'the exec budget covers the in-script wait plus startup/hash');
 
@@ -373,7 +389,7 @@ test('Windows seams: canonical image probe, same-handle exit, access-denied is n
   ]);
   let exitAnswer = { found: false, error: 'access_denied' };
   let termAnswer = { found: true, terminated: true, exited: true };
-  let listenerAnswer = '4242\n';
+  let listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n41001 9999\n';
   const execFileImpl = async (file, args, options) => {
     const joined = args.join(' ');
     if (joined.includes('Get-NetTCPConnection')) return { stdout: listenerAnswer, stderr: '' };
@@ -406,10 +422,17 @@ test('Windows seams: canonical image probe, same-handle exit, access-denied is n
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: false },
     'a file-hash/path mismatch alone never proves process death');
   assert.equal(await tools.listenerPid(41000), 4242);
-  listenerAnswer = '4242\n4242\n';
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n41000 4242\n41001 9999\n';
   assert.equal(await tools.listenerPid(41000), 4242, 'same owner on two sockets is unambiguous');
-  listenerAnswer = '4242\n9999\n';
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n41000 9999\n';
   assert.equal(await tools.listenerPid(41000), null, 'two distinct Windows owners prove nothing');
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'unknown' });
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41001 9999\n';
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'vacant' },
+    'a successful enumeration without the port is positive vacancy');
+  listenerAnswer = '';
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'unknown' },
+    'empty Windows output is never vacancy proof');
   assert.equal(await tools.listenerPid(0), null);
   assert.equal(await tools.listenerPid('41000; rm'), null);
 });
@@ -452,4 +475,129 @@ test('POSIX seams: ESRCH or verified start mismatch is death; failures are not',
     'an empty ps answer is failure, never death');
   assert.deepEqual(await tools.terminate(snapshot), { ok: false },
     'a missing ps line without ESRCH is not a gone proof either');
+});
+
+// ---- closed-listener stall (real Daemon, fake OS) ---------------------------
+// daemon_runtime.go closes the listener as soon as graceful shutdown
+// begins, then spends the teardown budget in agents/index/SQLite
+// before removing the endpoint record (removeEndpointIfOwned runs
+// near the end). A stall there presents exactly: graceful accepted,
+// health gone, endpoint record unchanged, process alive, port vacant.
+
+test('closed-listener stall: real Daemon graceful stop, listener closed, unchanged proof terminates the captured instance', async t => {
+  const { state, daemon } = await world(t, { shutdownAllMode: 'stall', staleEndpoint: true });
+  // The daemon accepted /shutdown/all: it closes its listener at
+  // once (healthDown is set by the stall handler) but stays alive
+  // in teardown with its endpoint record still in place.
+  state.onShutdownAll = () => { state.listenerClosed = true; };
+  const tools = fakeOs(state);
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon),
+  });
+  assert.equal(outcome.kind, 'stopped');
+  assert.equal(outcome.exited, true);
+  assert.deepEqual(outcome.cutoverOwnerProof,
+    { pid: 4242, version: '0.55.12', content_hash: HASH_A },
+    'capture happened while the listener was still positively owned');
+  assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }]);
+  assert.equal(state.requests.filter(r => r.path === '/shutdown').length, 0,
+    'no authenticated upgrade request is invented without fresh health');
+  assert.ok(logs.includes('cutover direct stop step=listener result=vacant'));
+  assert.ok(logs.includes('cutover direct stop step=owner-reproof result=verified'));
+  assert.ok(logs.includes('cutover direct stop step=process-verify result=verified'));
+  assertNoSecrets(logs.join('\n'), state, 'closed-listener logs');
+  assertNoSecrets(JSON.stringify(outcome), state, 'closed-listener outcome');
+});
+
+test('closed-listener stall with an endpoint change: reproof fails closed and nothing is terminated', async t => {
+  const { state, daemon, record } = await world(t, { shutdownAllMode: 'stall' });
+  state.onShutdownAll = () => { state.listenerClosed = true; record({ token: 'e'.repeat(64) }); };
+  const tools = fakeOs(state);
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: () => {},
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon),
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'vacancy never substitutes for the unchanged private endpoint record');
+});
+
+test('closed-listener stall with a floor commit: reproof fails closed and nothing is terminated', async t => {
+  const { state, daemon } = await world(t, { shutdownAllMode: 'stall' });
+  const floor = { committed: false };
+  state.onShutdownAll = () => { state.listenerClosed = true; floor.committed = true; };
+  const tools = fakeOs(state);
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: () => {},
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon, floor),
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'vacancy never substitutes for the pre-cutover floor');
+});
+
+test('foreign rebind during the closed-listener stall: nothing is terminated', async t => {
+  const { state, daemon } = await world(t, { shutdownAllMode: 'stall' });
+  state.onShutdownAll = () => { state.listenerClosed = true; };
+  const tools = fakeOs(state, {
+    listenerStatus: async () => state.listenerClosed
+      ? { state: 'owner', pid: 7777 } : { state: 'owner', pid: state.pid },
+  });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon),
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0, 'a foreign process now owns the port: no kill');
+  assert.ok(logs.includes('cutover direct stop step=listener result=foreign'));
+  assertNoSecrets(logs.join('\n'), state, 'foreign rebind logs');
+});
+
+test('listener probe error during the closed-listener stall: nothing is terminated', async t => {
+  const { state, daemon } = await world(t, { shutdownAllMode: 'stall', staleEndpoint: true });
+  state.onShutdownAll = () => { state.listenerClosed = true; };
+  const tools = fakeOs(state, {
+    listenerStatus: async () => {
+      if (state.listenerClosed) throw new Error('Bearer ' + state.token);
+      return { state: 'owner', pid: state.pid };
+    },
+  });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon),
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'a failed listener probe is unknown, never read as vacancy');
+  assert.ok(logs.includes('cutover direct stop step=listener result=unproven'));
+  assertNoSecrets(logs.join('\n'), state, 'probe-error logs');
+});
+
+test('closed-listener escalation: endpoint changes after the first signal, the forced retry is never issued', async t => {
+  const { state, daemon, record } = await world(t, { shutdownAllMode: 'stall', staleEndpoint: true });
+  state.onShutdownAll = () => { state.listenerClosed = true; };
+  const tools = fakeOs(state, {
+    terminate: () => { record({ token: 'd'.repeat(64) }); return { ok: true }; },
+  });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => (state.healthDown ? null : daemon),
+    reproveOwner: reproofFor(state, daemon),
+  });
+  assert.equal(outcome.exited, false);
+  assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }],
+    'only the first, pre-change termination was issued under the vacant allowance');
+  assert.ok(logs.includes('cutover direct stop step=listener result=vacant'));
+  assert.ok(logs.includes('cutover direct stop step=owner-reproof result=refused'));
+  assertNoSecrets(logs.join('\n'), state, 'vacant escalation logs');
 });

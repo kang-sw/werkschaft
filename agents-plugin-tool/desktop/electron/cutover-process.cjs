@@ -14,7 +14,17 @@
 // stall, termination may still proceed only on positive capture plus
 // a fresh same-instance OS reproof (probe + listener), the endpoint
 // record still unchanged (compared inside the Daemon), and the floor
-// still below the cutover — never on a bare pid. Any failed
+// still below the cutover — never on a bare pid. One stall shape
+// needs the listener itself to be positively vacant: a daemon that
+// accepted graceful shutdown closes its listener at once (before
+// agent/index/SQLite teardown, long before it removes its endpoint
+// record), so a still-living captured instance can stall with health
+// gone and no listener on the recorded port. Only then — graceful
+// shutdown observed, health loss observed, unchanged endpoint plus
+// pre-cutover floor reproved, identical OS instance reproved, and a
+// positive vacant-port enumeration — may that same-instance
+// termination proceed. A failed/ambiguous/malformed listener probe,
+// multiple owners, or a foreign rebind always refuses. Any failed
 // verification fails safe: nothing is killed. Exit after a kill is
 // verified positively against the OS (same-handle wait on Windows,
 // ESRCH / verified start mismatch on POSIX), never inferred from a
@@ -165,6 +175,12 @@ function scanLsofListenerPids(stdout, expectedPort) {
   let matched = false;
   let ambiguous = false;
   let pid = null;
+  // Positive-enumeration evidence for the vacant-port verdict: a
+  // listener name carrying any port was actually seen, and no
+  // listener name was malformed. An empty or malformed scan proves
+  // nothing (it is indistinguishable from a failed enumeration).
+  let sawPortListener = false;
+  let malformedName = false;
   for (const line of stdout.split(/\r?\n/)) {
     if (line.startsWith('p')) {
       const value = Number(line.slice(1));
@@ -172,17 +188,19 @@ function scanLsofListenerPids(stdout, expectedPort) {
     } else if (line.startsWith('n')) {
       const name = line.slice(1).trim();
       const match = /:(\d+)(?:\s|\(|$)/.exec(name) || /:(\d+)$/.exec(name);
-      if (match && Number(match[1]) === expectedPort) {
+      if (!match) { if (name) malformedName = true; continue; }
+      sawPortListener = true;
+      if (Number(match[1]) === expectedPort) {
         matched = true;
         if (pid === null) ambiguous = true;
         else if (!pids.includes(pid)) pids.push(pid);
       }
     }
   }
-  return { matched, ambiguous, pids };
+  return { matched, ambiguous, pids, sawPortListener, malformedName };
 }
 
-// `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pn` prints p<pid> / n<addr:port>
+// `lsof -nP -iTCP -sTCP:LISTEN -F pn` prints p<pid> / n<addr:port>
 // pairs. The listener pid for exactly the expected port is the OS
 // ownership proof /health alone cannot give (health is
 // unauthenticated): a health answer naming a pid that does not own
@@ -240,12 +258,134 @@ function parseSsListenerPids(stdout, expectedPort) {
 
 const isPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
 
-// Windows listener ownership: the owning pid of EVERY listening
-// socket on the recorded port (validated integer interpolation only).
-// No first-row selection: the JS side requires exactly one distinct
-// owner across all rows before anything is trusted.
-function windowsListenerScript(port) {
-  return `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop; if ($c) { @($c) | ForEach-Object { $_.OwningProcess } }`;
+// Closed-set listener verdicts. 'owner' (exactly one distinct owning
+// pid across every listener on the port) and 'vacant' (a successful
+// full enumeration saw listeners but none on the port) are the only
+// positive answers; everything else — probe failure, malformed or
+// empty output, an unreadable owning pid, or several distinct
+// owners — is 'unknown' and proves nothing. In particular 'vacant'
+// is never derived from a null/error result: the enumerating command
+// must have succeeded and produced a well-formed scan (see the
+// per-format parsers below, including the Windows scan sentinel).
+const LISTENER_UNKNOWN = Object.freeze({ state: 'unknown' });
+const LISTENER_VACANT = Object.freeze({ state: 'vacant' });
+
+function listenerOwner(pid) {
+  return Number.isSafeInteger(pid) && pid > 0
+    ? Object.freeze({ state: 'owner', pid }) : LISTENER_UNKNOWN;
+}
+
+// Shape-check a listenerStatus answer from any tools seam; anything
+// outside the closed set normalizes to unknown (fail closed).
+function normalizeListenerStatus(raw) {
+  try {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return LISTENER_UNKNOWN;
+    if (ownValue(raw, 'state') === 'vacant') return LISTENER_VACANT;
+    if (ownValue(raw, 'state') === 'owner') return listenerOwner(ownValue(raw, 'pid'));
+    return LISTENER_UNKNOWN;
+  } catch { return LISTENER_UNKNOWN; }
+}
+
+function lsofListenerStatusFromScan(scan) {
+  if (scan.ambiguous || scan.pids.length > 1) return LISTENER_UNKNOWN;
+  if (scan.pids.length === 1) return listenerOwner(scan.pids[0]);
+  if (scan.matched || scan.malformedName || !scan.sawPortListener) return LISTENER_UNKNOWN;
+  return LISTENER_VACANT;
+}
+
+function parseLsofListenerStatus(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !isPort(expectedPort)) return LISTENER_UNKNOWN;
+  return lsofListenerStatusFromScan(scanLsofListenerPids(stdout, expectedPort));
+}
+
+function parseSsListenerStatus(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !isPort(expectedPort)) return LISTENER_UNKNOWN;
+  const lines = stdout.split(/\r?\n/).map(text => text.trim()).filter(Boolean);
+  // ss prints a header row on success; without it the output is
+  // empty/malformed evidence, never an enumeration proof.
+  if (!lines.length || !(lines[0].startsWith('State') || lines[0].includes('Address:Port'))) {
+    return LISTENER_UNKNOWN;
+  }
+  const scan = scanSsListenerPids(stdout, expectedPort);
+  if (scan.ambiguous || scan.pids.length > 1) return LISTENER_UNKNOWN;
+  if (scan.pids.length === 1) return listenerOwner(scan.pids[0]);
+  return scan.matched ? LISTENER_UNKNOWN : LISTENER_VACANT;
+}
+
+// Windows full-enumeration rows: one '<LocalPort> <OwningProcess>'
+// line per listening socket, preceded by the WS_LISTEN_SCAN_OK
+// sentinel the script emits only after Get-NetTCPConnection itself
+// succeeded. No sentinel, a duplicate sentinel, or any malformed
+// row is unprovable (null) — never an empty-scan vacant verdict.
+const WINDOWS_LISTENER_SCAN_OK = 'WS_LISTEN_SCAN_OK';
+const LISTENER_SCAN_MAX_BUFFER_BYTES = 1024 * 1024;
+
+function parseWindowsListenerRows(stdout) {
+  if (typeof stdout !== 'string') return null;
+  const rows = [];
+  let scanOk = false;
+  for (const line of stdout.split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    if (text === WINDOWS_LISTENER_SCAN_OK) {
+      if (scanOk) return null;
+      scanOk = true;
+      continue;
+    }
+    const parts = text.split(/\s+/);
+    if (parts.length !== 2) return null;
+    const port = Number(parts[0]);
+    const pid = Number(parts[1]);
+    if (!isPort(port) || !Number.isSafeInteger(pid) || pid <= 0) return null;
+    rows.push({ port, pid });
+  }
+  return scanOk ? rows : null;
+}
+
+function parseWindowsListenerStatus(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !isPort(expectedPort)) return LISTENER_UNKNOWN;
+  // Per-row verdict: a malformed row for ANOTHER port cannot poison
+  // a sole well-formed owner for this port, but it does poison a
+  // vacant verdict (the scan as a whole must be well-formed to
+  // prove absence). A malformed row FOR this port always refuses.
+  let scanOk = false;
+  let malformed = false;
+  const pids = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    if (text === WINDOWS_LISTENER_SCAN_OK) {
+      if (scanOk) return LISTENER_UNKNOWN;
+      scanOk = true;
+      continue;
+    }
+    const parts = text.split(/\s+/);
+    const port = parts.length === 2 ? Number(parts[0]) : NaN;
+    const pid = parts.length === 2 ? Number(parts[1]) : NaN;
+    if (!Number.isSafeInteger(pid) || pid <= 0) {
+      if (port === expectedPort) return LISTENER_UNKNOWN;
+      malformed = true;
+      continue;
+    }
+    if (!isPort(port)) { malformed = true; continue; }
+    if (port === expectedPort && !pids.includes(pid)) pids.push(pid);
+  }
+  if (!scanOk || pids.length > 1) return LISTENER_UNKNOWN;
+  if (pids.length === 1) return listenerOwner(pids[0]);
+  return malformed ? LISTENER_UNKNOWN : LISTENER_VACANT;
+}
+
+// Windows listener ownership: enumerate EVERY listening socket
+// (port + owning pid per row) and let the JS side filter by port.
+// Filtering inside PowerShell (-LocalPort) would make "no rows" the
+// answer for both a vacant port and a failed query, so the script
+// reports WS_LISTEN_SCAN_OK only after its own enumeration succeeded
+// (ErrorAction Stop turns a cmdlet failure into a failed command,
+// never a vacant verdict). No first-row selection: the JS side
+// requires exactly one distinct owner across all rows for the port
+// before anything is trusted.
+function windowsListenerScript() {
+  return `$c = Get-NetTCPConnection -State Listen -ErrorAction Stop; Write-Output '${WINDOWS_LISTENER_SCAN_OK}'; if ($c) { @($c) | ForEach-Object { "$($_.LocalPort) $($_.OwningProcess)" } }`;
 }
 
 const WINDOWS_SCRIPT = [
@@ -466,27 +606,52 @@ function createCutoverProcessTools({
     return { gone: false };
   }
 
-  // The pid actually owning the listening socket on `port`, or null
-  // when unprovable or when several distinct pids own listeners on
-  // the port (no first-row-wins). This is the OS listener-ownership
-  // half of the owner binding: /health is unauthenticated, so the
-  // proof pid must also own the recorded port.
-  async function listenerPid(port) {
-    if (!isPort(port)) return null;
+  // The closed-set listener verdict for `port`: sole owner,
+  // positively vacant, or unknown (see the status parsers). Every
+  // enumerator runs UNFILTERED and the port filter happens in JS,
+  // so a command failure (run -> null) can never masquerade as a
+  // vacant port: vacancy requires a successful, well-formed full
+  // scan that simply contains no listener on this port. POSIX tries
+  // the full lsof LISTEN scan first (the only enumerator macOS
+  // ships) and falls back to ss only when lsof produced no
+  // definitive port verdict (failed, empty, or malformed scan); a
+  // matched-but-ambiguous or multi-owner lsof result is definitive
+  // and never second-guessed by ss. The full scans get a larger
+  // buffer than the default probe cap so a busy host's listener
+  // table cannot truncate the enumeration into an unknown verdict.
+  async function listenerStatus(port) {
+    if (!isPort(port)) return LISTENER_UNKNOWN;
     if (isWindows) {
       const stdout = await run('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', windowsListenerScript(port),
-      ], { timeout: WINDOWS_EXEC_TIMEOUT_MS });
-      if (stdout === null) return null;
-      return soleListenerPid(parseWindowsListenerPids(stdout));
+        '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', windowsListenerScript(),
+      ], { timeout: WINDOWS_EXEC_TIMEOUT_MS, maxBuffer: LISTENER_SCAN_MAX_BUFFER_BYTES });
+      return stdout === null ? LISTENER_UNKNOWN : parseWindowsListenerStatus(stdout, port);
     }
-    const lsofStdout = await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn']);
+    const lsofStdout = await run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pn'],
+      { maxBuffer: LISTENER_SCAN_MAX_BUFFER_BYTES });
     if (lsofStdout !== null) {
       const scan = scanLsofListenerPids(lsofStdout, port);
-      if (scan.pids.length) return !scan.ambiguous ? soleListenerPid(scan.pids) : null;
-      if (scan.matched) return null;
+      const status = lsofListenerStatusFromScan(scan);
+      if (status.state !== 'unknown') return status;
+      // A matched port with an unreadable/several owners is a
+      // definitive unknown: never let ss contradict it. Only an
+      // empty/malformed lsof scan falls through to ss.
+      if (scan.matched) return LISTENER_UNKNOWN;
     }
-    return parseSsListenerPid(await run('ss', ['-tlnp']), port);
+    const ssStdout = await run('ss', ['-tlnp'], { maxBuffer: LISTENER_SCAN_MAX_BUFFER_BYTES });
+    return ssStdout === null ? LISTENER_UNKNOWN : parseSsListenerStatus(ssStdout, port);
+  }
+
+  // The pid actually owning the listening socket on `port`, or null
+  // when unprovable, vacant, or when several distinct pids own
+  // listeners on the port (no first-row-wins). This is the OS
+  // listener-ownership half of the owner binding: /health is
+  // unauthenticated, so the proof pid must also own the recorded
+  // port. (Direct cutover additionally consults listenerStatus so a
+  // positively vacant port is never conflated with this null.)
+  async function listenerPid(port) {
+    const status = await listenerStatus(port);
+    return status.state === 'owner' ? status.pid : null;
   }
 
   async function terminate(snapshotValue, { force = false } = {}) {
@@ -512,7 +677,7 @@ function createCutoverProcessTools({
     try { return await terminatePosix(snapshot, force); } catch { return { ok: false }; }
   }
 
-  return { probe, terminate, exitStatus, listenerPid, ownPid };
+  return { probe, terminate, exitStatus, listenerPid, listenerStatus, ownPid };
 }
 
 // The normalized dead-owner proof for a verified prior-minor daemon.
@@ -525,8 +690,31 @@ function createCutoverProcessTools({
 // actual OS listener ownership: the pid owning the listening socket
 // on the recorded port must be the proof pid, checked through the
 // process tools at capture time. The bearer token never leaves the
-// Daemon methods. A tools object without listenerPid proves nothing
+// Daemon methods. A tools object without a listener verdict proves nothing
 // (fail closed); callers that pass no tools get the real OS tools.
+// The listener verdict from any tools seam, normalized closed-set.
+// Real tools answer listenerStatus directly; a seam exposing only
+// listenerPid (the pre-vacant contract) can prove ownership but can
+// NEVER prove vacancy — its null conflates vacant with failed,
+// ambiguous, and multi-owner scans, so it maps to owner-or-unknown
+// here. A throwing or malformed seam answer is unknown. Callers
+// must treat anything but the exact verdict they need as refusal.
+async function queryListenerStatus(processTools, port) {
+  if (!isPort(port) || !processTools ||
+      (typeof processTools !== 'object' && typeof processTools !== 'function')) {
+    return LISTENER_UNKNOWN;
+  }
+  try {
+    if (typeof processTools.listenerStatus === 'function') {
+      return normalizeListenerStatus(await processTools.listenerStatus(port));
+    }
+    if (typeof processTools.listenerPid === 'function') {
+      return listenerOwner(await processTools.listenerPid(port));
+    }
+    return LISTENER_UNKNOWN;
+  } catch { return LISTENER_UNKNOWN; }
+}
+
 async function captureCutoverOwnerProof(daemon, tools = null) {
   try {
     if (!daemon || (typeof daemon !== 'object' && typeof daemon !== 'function')) return null;
@@ -534,11 +722,17 @@ async function captureCutoverOwnerProof(daemon, tools = null) {
     const proof = normalizeCutoverOwnerProof(await daemon.cutoverOwnerProof());
     if (!proof) return null;
     const processTools = tools || createCutoverProcessTools({});
-    if (typeof processTools.listenerPid !== 'function') return null;
+    if (typeof processTools.listenerStatus !== 'function' &&
+        typeof processTools.listenerPid !== 'function') return null;
     const endpoint = daemon.endpoint;
     const port = endpoint && typeof endpoint === 'object' ? endpoint.port : undefined;
-    const listener = await processTools.listenerPid(port);
-    return listener === proof.pid ? proof : null;
+    // Positive prior ownership only: the recorded port's sole
+    // listener must be the proof pid at capture time. A vacant or
+    // unknown verdict here captures nothing (the closed-listener
+    // allowance below is earned by shutdown observations that have
+    // not happened yet at capture).
+    const status = await queryListenerStatus(processTools, port);
+    return status.state === 'owner' && status.pid === proof.pid ? proof : null;
   } catch { return null; }
 }
 
@@ -697,7 +891,14 @@ async function stopPriorDaemonDirect({
       return null;
     };
 
-    // 2. Best-effort graceful full stop.
+    // 2. Best-effort graceful full stop. Two observations gate the
+    // closed-listener allowance in step 4: a graceful shutdown was
+    // actually observed (/shutdown/all stopped, the daemon itself
+    // reporting already-stopping, or an accepted /shutdown upgrade),
+    // and fresh health was later observed lost. Neither is inferred
+    // from a bare failure kind or a missing process answer.
+    let gracefulShutdownObserved = false;
+    let healthLostObserved = false;
     let failureKind = 'unknown';
     let failureBase = {};
     let allOutcome = null;
@@ -708,6 +909,7 @@ async function stopPriorDaemonDirect({
       allOutcome = { kind: 'unknown' };
     }
     if (ownValue(allOutcome, 'kind') === 'stopped') {
+      gracefulShutdownObserved = true;
       step('shutdown-all', 'stopped');
       const done = await finishIfExited();
       if (done) return done;
@@ -716,6 +918,7 @@ async function stopPriorDaemonDirect({
     } else {
       failureKind = safeKind(ownValue(allOutcome, 'kind'));
       failureBase = allOutcome;
+      if (failureKind === 'already-stopping') gracefulShutdownObserved = true;
       step('shutdown-all', failureKind);
       // Preserve the sanitized 409 evidence (projected remaining
       // items only) exactly once before the fallback replaces the
@@ -734,6 +937,7 @@ async function stopPriorDaemonDirect({
     // reproveOwner; without a reproof path this still fails closed.
     const stillVerified = await reverify();
     if (!stillVerified) {
+      healthLostObserved = true;
       const done = await finishIfExited();
       if (done) return done;
       if (typeof reproveOwner !== 'function') {
@@ -747,6 +951,7 @@ async function stopPriorDaemonDirect({
         if (typeof stillVerified.shutdown !== 'function') throw new Error('unavailable');
         await stillVerified.shutdown({ callerVersion, intent: 'upgrade' });
         upgradeAccepted = true;
+        gracefulShutdownObserved = true;
         step('shutdown-upgrade', 'accepted');
       } catch {
         step('shutdown-upgrade', 'refused');
@@ -765,26 +970,53 @@ async function stopPriorDaemonDirect({
     // path: positive capture + caller reproof (floor + unchanged
     // endpoint record) + a fresh probe matching the captured instance
     // exactly (start token + image hash = proof) + the recorded port
-    // still owned by the proof pid at the OS listener. An endpoint
-    // owner change, a wrong-role or non-daemon listener, pid reuse,
-    // or a floor change refuses termination outright. The same
-    // reproof runs again before any escalation retry.
+    // still owned by the proof pid at the OS listener. The one
+    // exception to "still owned": after an observed graceful
+    // shutdown and observed health loss, the reproof path may accept
+    // a POSITIVELY VACANT port (the daemon closes its listener before
+    // its long teardown finishes) — never an unknown/ambiguous/
+    // multi-owner/foreign listener verdict. An endpoint owner change,
+    // a wrong-role or non-daemon listener, pid reuse, or a floor
+    // change refuses termination outright. The same reproof runs
+    // again before any escalation retry.
     if (!normalizedProof || !capturedSnapshot || normalizedProof.pid === ownPid) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
     const expectedPort = daemon.endpoint && typeof daemon.endpoint === 'object'
       ? daemon.endpoint.port : undefined;
+    // The authorization mode of the most recent authorizeOwner():
+    // 'health' (fresh-health binding answered for the proof pid) or
+    // 'reproof' (health unanswered, caller reproof passed). The
+    // vacant-port allowance requires 'reproof' both when the port
+    // is sampled and again at the post-sample authorization, so a
+    // health answer returning between the two refuses the kill.
+    let lastAuthorizeMode = null;
     const freshInstance = async () => {
       let current = null;
       try { current = normalizeSnapshot(await processTools.probe(normalizedProof.pid)); }
       catch { current = null; }
       if (!snapshotMatches(capturedSnapshot, current) ||
           !current || current.imageHash !== normalizedProof.content_hash) return null;
-      if (typeof processTools.listenerPid !== 'function') return null;
-      let listener = null;
-      try { listener = await processTools.listenerPid(expectedPort); } catch { listener = null; }
-      return listener === normalizedProof.pid ? current : null;
+      const status = await queryListenerStatus(processTools, expectedPort);
+      if (status.state === 'owner' && status.pid === normalizedProof.pid) {
+        step('listener', 'owner');
+        return { snapshot: current, vacant: false };
+      }
+      if (status.state === 'owner') {
+        step('listener', 'foreign');
+        return null;
+      }
+      if (status.state === 'vacant') {
+        step('listener', 'vacant');
+        if (gracefulShutdownObserved && healthLostObserved &&
+            lastAuthorizeMode === 'reproof') {
+          return { snapshot: current, vacant: true };
+        }
+        return null;
+      }
+      step('listener', 'unproven');
+      return null;
     };
     // Owner authorization for a termination signal: a fresh-health
     // binding for the proof pid when health answers, and — whenever
@@ -796,35 +1028,42 @@ async function stopPriorDaemonDirect({
     // endpoint change landing during them must refuse the kill.
     const authorizeOwner = async () => {
       const bound = await reverify();
+      let mode;
       if (bound) {
         const boundPid = ownValue(bound, 'endpoint')
           ? ownValue(ownValue(bound, 'endpoint'), 'pid') : undefined;
-        if (boundPid !== normalizedProof.pid) return false;
-      } else if (typeof reproveOwner !== 'function') {
-        return false;
+        if (boundPid !== normalizedProof.pid) { lastAuthorizeMode = null; return null; }
+        mode = 'health';
+      } else {
+        healthLostObserved = true;
+        if (typeof reproveOwner !== 'function') { lastAuthorizeMode = null; return null; }
+        mode = 'reproof';
       }
       if (typeof reproveOwner === 'function') {
         let reproved = false;
         try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
         step('owner-reproof', reproved ? 'verified' : 'refused');
-        if (!reproved) return false;
+        if (!reproved) { lastAuthorizeMode = null; return null; }
       }
-      return true;
+      lastAuthorizeMode = mode;
+      return mode;
     };
     if (!(await authorizeOwner())) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
-    let current = await freshInstance();
-    if (!current) {
+    const fresh = await freshInstance();
+    if (!fresh) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
-    if (!(await authorizeOwner())) {
+    const modeAfterFresh = await authorizeOwner();
+    if (!modeAfterFresh || (fresh.vacant && modeAfterFresh !== 'reproof')) {
       step('process-verify', 'changed');
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
+    let current = fresh.snapshot;
     step('process-verify', 'verified');
     for (const force of [false, true]) {
       let result = null;
@@ -846,7 +1085,9 @@ async function stopPriorDaemonDirect({
       // and listener ownership (OS) must all still bind the captured
       // instance before the forced retry may be issued — including a
       // final authorization after the slow fresh-instance recheck,
-      // immediately before the forced signal.
+      // immediately before the forced signal. A vacant-port first
+      // signal additionally needs the final authorization to still
+      // be in reproof (health-lost) mode.
       if (!(await authorizeOwner())) {
         step('process-verify', 'changed');
         break;
@@ -856,11 +1097,12 @@ async function stopPriorDaemonDirect({
         step('process-verify', 'changed');
         break;
       }
-      if (!(await authorizeOwner())) {
+      const escalateMode = await authorizeOwner();
+      if (!escalateMode || (again.vacant && escalateMode !== 'reproof')) {
         step('process-verify', 'changed');
         break;
       }
-      current = again;
+      current = again.snapshot;
     }
     return fail(failureKind, failureBase);
   } catch {
@@ -874,5 +1116,7 @@ module.exports = {
   normalizeSnapshot, snapshotMatches,
   parsePsStartToken, parseLsofTxt, parseWindowsProbeJson, parseWindowsListenerPids,
   parseLsofListenerPid, parseLsofListenerPids, parseSsListenerPid, parseSsListenerPids,
+  parseLsofListenerStatus, parseSsListenerStatus, parseWindowsListenerRows,
+  parseWindowsListenerStatus, normalizeListenerStatus,
   createCutoverProcessTools, captureCutoverOwnerProof, stopPriorDaemonDirect,
 };

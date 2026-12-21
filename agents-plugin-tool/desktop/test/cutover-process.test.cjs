@@ -10,7 +10,9 @@ const { ownerProofFromHealth } = require('../electron/remote-lock-rescue.cjs');
 const {
   normalizeSnapshot, snapshotMatches, parsePsStartToken, parseLsofTxt,
   parseWindowsProbeJson, parseWindowsListenerPids, parseLsofListenerPid,
-  parseSsListenerPid, createCutoverProcessTools, stopPriorDaemonDirect,
+  parseSsListenerPid, parseLsofListenerStatus, parseSsListenerStatus,
+  parseWindowsListenerRows, parseWindowsListenerStatus, normalizeListenerStatus,
+  createCutoverProcessTools, stopPriorDaemonDirect,
   WINDOWS_SCRIPT, windowsListenerScript,
   WINDOWS_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_WAIT_MS,
 } = require('../electron/cutover-process.cjs');
@@ -66,10 +68,11 @@ function frozenDaemon({ pid = 4242, version, contentHash, allStatus, allBody, ex
   return daemon;
 }
 
-function fakeTools({ snapshot = null, probeQueue = null, onTerminate = null, ownPid = 999999 } = {}) {
+function fakeTools({ snapshot = null, probeQueue = null, onTerminate = null, ownPid = 999999,
+  listenerStatus = null } = {}) {
   const calls = { probes: [], terminates: [], listeners: [] };
   const queue = probeQueue ? [...probeQueue] : null;
-  return {
+  const tools = {
     ownPid,
     calls,
     async probe(pid) {
@@ -88,6 +91,28 @@ function fakeTools({ snapshot = null, probeQueue = null, onTerminate = null, own
       if (onTerminate) return onTerminate(snap, opts);
       return { ok: true };
     },
+  };
+  // Only seams that opt in expose listenerStatus; the rest keep the
+  // listenerPid-only contract (which can prove ownership but never
+  // vacancy) exactly like the older fake worlds in sibling suites.
+  if (listenerStatus) {
+    tools.listenerStatus = async port => {
+      calls.listeners.push(port);
+      return listenerStatus(port);
+    };
+  }
+  return tools;
+}
+
+// A listenerStatus seam answering owner at capture (first call) and
+// then the given verdict (or verdict factory) on every later call.
+function listenerAfterCapture(verdict) {
+  let calls = 0;
+  return async port => {
+    calls++;
+    assert.equal(port, 41000);
+    if (calls === 1) return { state: 'owner', pid: 4242 };
+    return typeof verdict === 'function' ? verdict() : verdict;
   };
 }
 
@@ -365,6 +390,66 @@ test('POSIX tools: start token is re-probed immediately before the signal', asyn
   assert.deepEqual(kills, [[4242, 'SIGTERM']], 'a changed instance is never signalled, even forced');
 });
 
+test('POSIX tools: full-scan listenerStatus distinguishes vacant from failed probes', async () => {
+  const calls = [];
+  let lsofAnswer = 'p9999\nn127.0.0.1:41001 (LISTEN)\n';
+  let ssAnswer = null;
+  const execFileImpl = async (file, args) => {
+    calls.push({ file, args });
+    if (file === 'lsof') {
+      if (lsofAnswer === null) throw new Error('lsof failed');
+      return { stdout: lsofAnswer, stderr: '' };
+    }
+    if (file === 'ss') {
+      if (ssAnswer === null) throw new Error('ss failed');
+      return { stdout: ssAnswer, stderr: '' };
+    }
+    throw new Error('unexpected');
+  };
+  const ssHeader = 'State Recv-Q Send-Q Local Address:Port Peer Address:Port Process';
+
+  const mac = createCutoverProcessTools({
+    platform: 'darwin', execFileImpl,
+    hashOfFile: () => HASH_12,
+    fsImpl: { realpathSync: { native: p => p } },
+    killImpl: () => {}, ownPid: 999999,
+  });
+  assert.deepEqual(await mac.listenerStatus(41000), { state: 'vacant' },
+    'mac: a successful full lsof LISTEN scan without the port');
+  const lsofCall = calls.find(call => call.file === 'lsof');
+  assert.ok(lsofCall.args.includes('-iTCP') && !lsofCall.args.some(arg => String(arg).includes(':41000')),
+    'the lsof scan is unfiltered; JS does the port filtering');
+  lsofAnswer = 'p4242\nn127.0.0.1:41000 (LISTEN)\n';
+  assert.deepEqual(await mac.listenerStatus(41000), { state: 'owner', pid: 4242 });
+  assert.equal(await mac.listenerPid(41000), 4242);
+  lsofAnswer = '';
+  assert.deepEqual(await mac.listenerStatus(41000), { state: 'unknown' },
+    'mac: an empty lsof scan (and no ss) is failure-shaped, never vacancy');
+  lsofAnswer = null;
+  assert.deepEqual(await mac.listenerStatus(41000), { state: 'unknown' },
+    'mac: a failed lsof scan with no ss fallback is unknown');
+
+  const linux = createCutoverProcessTools({
+    platform: 'linux', execFileImpl,
+    hashOfFile: () => HASH_12,
+    fsImpl: { readlinkSync: () => { throw new Error('no proc'); },
+      realpathSync: { native: p => p } },
+    killImpl: () => {}, ownPid: 999999,
+  });
+  ssAnswer = ssHeader + '\nLISTEN 0 4096 127.0.0.1:41001 0.0.0.0:* users:(("x",pid=9999,fd=3))\n';
+  assert.deepEqual(await linux.listenerStatus(41000), { state: 'vacant' },
+    'linux: ss enumerates listeners, JS finds none on the port');
+  ssAnswer = '';
+  assert.deepEqual(await linux.listenerStatus(41000), { state: 'unknown' },
+    'linux: empty ss output proves nothing');
+  lsofAnswer = 'p4242\nn127.0.0.1:41000 (LISTEN)\np9999\nn127.0.0.1:41000 (LISTEN)\n';
+  ssAnswer = ssHeader + '\nLISTEN 0 4096 127.0.0.1:41001 0.0.0.0:* users:(("x",pid=9999,fd=3))\n';
+  assert.deepEqual(await linux.listenerStatus(41000), { state: 'unknown' },
+    'a matched-but-ambiguous lsof scan is definitive; ss never contradicts it');
+  assert.deepEqual(await linux.listenerStatus(0), { state: 'unknown' });
+  assert.deepEqual(await linux.listenerStatus('41000; rm'), { state: 'unknown' });
+});
+
 // ---- single-owner listener rule ---------------------------------------------
 
 test('listener parsers require one distinct owner across all listeners (no first-row-wins)', async () => {
@@ -390,9 +475,75 @@ test('listener parsers require one distinct owner across all listeners (no first
   assert.deepEqual(parseWindowsListenerPids('4242\n4242\n'), [4242]);
   assert.deepEqual(parseWindowsListenerPids('4242\n9999\n'), [4242, 9999]);
   assert.equal(parseWindowsListenerPids('not-a-pid\n'), null);
-  const script = windowsListenerScript(41000);
+  const script = windowsListenerScript();
   assert.ok(!script.includes('-First'), 'the Windows listener script selects no first row');
-  assert.ok(script.includes('OwningProcess'));
+  assert.ok(!script.includes('-LocalPort'), 'filtering happens in JS, never in the enumerator');
+  assert.ok(script.includes('Get-NetTCPConnection -State Listen'), 'full listener enumeration');
+  assert.ok(script.includes('$_.LocalPort') && script.includes('$_.OwningProcess'));
+  assert.ok(script.includes('WS_LISTEN_SCAN_OK'), 'the scan reports its own success');
+});
+
+test('listener status parsers: positive vacancy only from a well-formed full scan', async () => {
+  const otherLsof = ['p9999', 'n127.0.0.1:41001 (LISTEN)'].join('\n');
+  assert.deepEqual(parseLsofListenerStatus(otherLsof, 41000), { state: 'vacant' },
+    'a successful lsof scan naming other listeners but not this port');
+  assert.deepEqual(parseLsofListenerStatus('', 41000), { state: 'unknown' },
+    'an empty scan is never vacancy proof');
+  assert.deepEqual(parseLsofListenerStatus('p4242\nn127.0.0.1:41000 (LISTEN)', 41000),
+    { state: 'owner', pid: 4242 });
+  assert.deepEqual(parseLsofListenerStatus(
+    'n127.0.0.1:41000 (LISTEN)', 41000), { state: 'unknown' },
+    'a matching listener without a readable pid is ambiguous');
+  assert.deepEqual(parseLsofListenerStatus(
+    ['p4242', 'n127.0.0.1:41000 (LISTEN)', 'p9999', 'n127.0.0.1:41000 (LISTEN)'].join('\n'), 41000),
+    { state: 'unknown' }, 'several owners are unknown, never vacant');
+  assert.deepEqual(parseLsofListenerStatus(
+    ['p9999', 'nnot-a-listener-name'].join('\n'), 41000), { state: 'unknown' },
+    'a malformed scan is never vacancy proof');
+
+  const ssHeader = 'State Recv-Q Send-Q Local Address:Port Peer Address:Port Process';
+  assert.deepEqual(parseSsListenerStatus(ssHeader + '\nLISTEN 0 4096 127.0.0.1:41001 0.0.0.0:* users:(("x",pid=9999,fd=3))', 41000),
+    { state: 'vacant' }, 'a successful ss scan naming other listeners but not this port');
+  assert.deepEqual(parseSsListenerStatus(ssHeader, 41000), { state: 'vacant' },
+    'the ss header itself proves the enumeration ran');
+  assert.deepEqual(parseSsListenerStatus('', 41000), { state: 'unknown' }, 'empty ss output proves nothing');
+  assert.deepEqual(parseSsListenerStatus(
+    'LISTEN 0 4096 127.0.0.1:41001 0.0.0.0:*', 41000), { state: 'unknown' },
+    'ss output without its header is malformed evidence');
+  assert.deepEqual(parseSsListenerStatus(
+    ssHeader + '\nLISTEN 0 4096 127.0.0.1:41000 0.0.0.0:*', 41000), { state: 'unknown' },
+    'a matching ss line without a readable pid is ambiguous');
+
+  assert.deepEqual(parseWindowsListenerRows('WS_LISTEN_SCAN_OK\n41001 9999\n'),
+    [{ port: 41001, pid: 9999 }]);
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41001 9999\n', 41000),
+    { state: 'vacant' }, 'a successful Windows enumeration naming other ports');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n', 41000),
+    { state: 'vacant' }, 'the sentinel proves the enumeration even with zero listeners');
+  assert.deepEqual(parseWindowsListenerStatus('', 41000), { state: 'unknown' },
+    'empty Windows output has no scan proof');
+  assert.deepEqual(parseWindowsListenerStatus('41001 9999\n', 41000), { state: 'unknown' },
+    'rows without the scan sentinel prove nothing');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\ngarbage\n', 41000),
+    { state: 'unknown' }, 'a malformed row poisons the scan');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\nWS_LISTEN_SCAN_OK\n', 41000),
+    { state: 'unknown' }, 'a duplicated sentinel is malformed');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41000 4242\n41000 4242\n', 41000),
+    { state: 'owner', pid: 4242 }, 'the same owner twice is unambiguous');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41000 4242\n41000 9999\n', 41000),
+    { state: 'unknown' }, 'several owners are unknown, never vacant');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41000 4242\n41001 garbage\n', 41000),
+    { state: 'owner', pid: 4242 },
+    'a malformed row for another port cannot poison a sole well-formed owner');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41001 garbage\n', 41000),
+    { state: 'unknown' }, '...but it does poison a vacant verdict');
+  assert.deepEqual(parseWindowsListenerStatus('WS_LISTEN_SCAN_OK\n41000 garbage\n', 41000),
+    { state: 'unknown' }, 'a malformed row for this port always refuses');
+  assert.deepEqual(normalizeListenerStatus({ state: 'owner', pid: 4242 }), { state: 'owner', pid: 4242 });
+  assert.deepEqual(normalizeListenerStatus({ state: 'vacant' }), { state: 'vacant' });
+  assert.deepEqual(normalizeListenerStatus(null), { state: 'unknown' });
+  assert.deepEqual(normalizeListenerStatus({ state: 'owner', pid: '4242' }), { state: 'unknown' });
+  assert.deepEqual(normalizeListenerStatus('vacant'), { state: 'unknown' });
 });
 
 // ---- Windows script validation (fake answers only, no real pids) ------------
@@ -419,7 +570,7 @@ test('Windows seams: exit-check SYNCHRONIZE, immediate Win32 error, checked term
   const calls = [];
   let exitAnswer = { found: true, exited: false };
   let termAnswer = { found: true, terminated: true, exited: true };
-  let listenerAnswer = '4242\n';
+  let listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n';
   const execFileImpl = async (file, args, options) => {
     calls.push({ file, args, options });
     if (args.join(' ').includes('Get-NetTCPConnection')) return { stdout: listenerAnswer, stderr: '' };
@@ -462,10 +613,18 @@ test('Windows seams: exit-check SYNCHRONIZE, immediate Win32 error, checked term
   exitAnswer = { found: true, exited: false };
   assert.deepEqual(await tools.exitStatus(snapshot), { gone: false });
 
-  listenerAnswer = '4242\n9999\n';
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n41000 9999\n';
   assert.equal(await tools.listenerPid(41000), null, 'two Windows owners prove nothing');
-  listenerAnswer = '4242\n4242\n';
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'unknown' });
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41000 4242\n41000 4242\n';
   assert.equal(await tools.listenerPid(41000), 4242, 'one Windows owner across sockets is unambiguous');
+  listenerAnswer = 'WS_LISTEN_SCAN_OK\n41001 9999\n';
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'vacant' },
+    'a successful full enumeration without this port is positive vacancy');
+  assert.equal(await tools.listenerPid(41000), null, 'vacant still yields no owner pid');
+  listenerAnswer = 'garbage-without-a-scan\n';
+  assert.deepEqual(await tools.listenerStatus(41000), { state: 'unknown' },
+    'malformed Windows output is never vacancy');
 });
 
 // ---- endpoint replacement during the wait -----------------------------------
@@ -546,3 +705,128 @@ test('escalation: reproof flipping during the fresh-instance recheck blocks the 
   assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }],
     'only the first signal was issued; the forced retry needs a post-recheck reproof');
 });
+// ---- closed-listener stall: positive vacancy allowance -----------------------
+// The daemon closes its listener when graceful shutdown begins, long
+// before agent/index/SQLite teardown (or endpoint removal) finishes.
+// A stall in that window has health gone and NO listener, while the
+// captured process instance is still alive and reprovable. Only the
+// full observation chain may authorize the verified termination.
+
+test('closed-listener stall: graceful + health loss + reproof + vacant port terminates the captured instance', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture({ state: 'vacant' }),
+    onTerminate: () => { daemon.exited = true; return { ok: true }; } });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => null,
+    reproveOwner: async () => true,
+  });
+  assert.equal(outcome.kind, 'stopped');
+  assert.equal(outcome.exited, true);
+  assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }],
+    'the vacant port alone never widens the target: the captured instance only');
+  assert.equal(daemon.calls.shutdown.length, 0, 'no invented upgrade request without fresh health');
+  assert.ok(logs.includes('cutover direct stop step=shutdown-all result=stopped'));
+  assert.ok(logs.includes('cutover direct stop step=owner-recheck result=unproven'));
+  assert.ok(logs.includes('cutover direct stop step=listener result=vacant'));
+  assert.ok(logs.includes('cutover direct stop step=process-verify result=verified'));
+  assertNoSecrets(logs.join('\n'), 'vacant logs');
+});
+
+test('vacant port without an observed graceful shutdown refuses termination', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 500, allBody: { error: 'boom' }, exitOnUpgrade: false,
+    upgradeError: new Error('Bearer ' + SECRET) });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture({ state: 'vacant' }) });
+  let verifies = 0;
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => (++verifies === 1 ? daemon : null),
+    reproveOwner: async () => true,
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'health loss after only refused shutdowns never earns the vacant allowance');
+  assert.ok(logs.includes('cutover direct stop step=listener result=vacant'));
+  assert.ok(logs.includes('cutover direct stop step=process-terminate result=unverified'));
+  assertNoSecrets(logs.join('\n'), 'no-graceful vacant logs');
+});
+
+test('vacant port while fresh health still binds refuses termination', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture({ state: 'vacant' }) });
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: () => {},
+    verifyOwner: async () => daemon,
+    reproveOwner: async () => true,
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0,
+    'a healthy daemon must own its listener; vacant + healthy is contradictory');
+});
+
+test('foreign rebind after the graceful stall refuses termination', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture({ state: 'owner', pid: 7777 }) });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => null,
+    reproveOwner: async () => true,
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0, 'a foreign listener on the port is never signalled over');
+  assert.ok(logs.includes('cutover direct stop step=listener result=foreign'));
+});
+
+test('listener probe error after the graceful stall refuses termination (never read as vacant)', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture(() => { throw new Error('Bearer ' + SECRET); }) });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => null,
+    reproveOwner: async () => true,
+  });
+  assert.equal(outcome.exited, false);
+  assert.equal(tools.calls.terminates.length, 0, 'a failed listener probe proves nothing');
+  assert.ok(logs.includes('cutover direct stop step=listener result=unproven'));
+  assertNoSecrets(logs.join('\n'), 'probe-error logs');
+});
+
+test('vacant escalation: reproof flipping after the first signal blocks the forced retry', async () => {
+  const daemon = frozenDaemon({ version: '0.55.12', contentHash: HASH_12,
+    allStatus: 202, allBody: { shutting_down: true, stopped: [], remaining: [] },
+    exitOnAll: false, exitOnUpgrade: false });
+  let reproved = true;
+  const tools = fakeTools({ snapshot: SNAPSHOT(4242),
+    listenerStatus: listenerAfterCapture({ state: 'vacant' }),
+    onTerminate: () => { reproved = false; return { ok: true }; } });
+  const logs = [];
+  const outcome = await stopPriorDaemonDirect({
+    daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
+    verifyOwner: async () => null,
+    reproveOwner: async () => reproved,
+  });
+  assert.equal(outcome.exited, false);
+  assert.deepEqual(tools.calls.terminates.map(([, opts]) => opts), [{ force: false }],
+    'only the pre-change signal was issued; escalation rechecks floor + endpoint first');
+  assert.ok(logs.includes('cutover direct stop step=owner-reproof result=refused'));
+  assert.ok(logs.includes('cutover direct stop step=process-verify result=changed'));
+});
+
