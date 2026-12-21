@@ -1,26 +1,41 @@
 ---
 title: "로컬 exec.locked 얇은 SSH 점유 방지 문구 보강 및 비차단 lock_notice 경고"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 6e0a043599835b7a
+sage-review-completeness-reviewed: 6e0a043599835b7a
 ---
 
 # Local exec.locked thin-SSH guard: shipped wording and non-blocking lock_notice advisory
 
 ## Background
 
-Dogfood incident (2026-12-21): an `ops-runner:medium` worker held a local `ws/exec.locked` slot (`profile` omitted) for about 61 minutes across two calls while running a thin local `ssh` client waiting on remote Docker pulls and large downloads on another server. Local CPU, RAM, and disk usage stayed at 0%, and the held local lock blocked local builds and tests on the host.
+Owner-reported dogfood incident (2026-12-21; historical duration and utilization telemetry are not available in this tree): an `ops-runner:medium` worker held a local `ws/exec.locked` slot (`profile` omitted) for about 61 minutes across two calls while running a thin local `ssh` client waiting on remote Docker pulls and large downloads on another server. Local CPU, RAM, and disk usage stayed at 0%, and the held local lock blocked local builds and tests on the host.
 
-Root cause in the shipped surfaces: the `ws/exec.locked`, `ws/exec.shell`, and `ws/exec.run` descriptions, the harness shell preambles, `ops-runner.md`, and `exec-locked-setup.md` said "heavy jobs" without specifying local CPU/RAM/disk contention or clarifying that thin clients waiting on another host belong on `exec.shell` / `exec.run`. A host-local machine note mitigation was already applied separately; this ticket fixes the shipped surfaces and adds a runtime guard.
+The shipped tool descriptions and harness shell preambles use broad heavy-work guidance, while `exec-locked-setup.md` describes "heavy builds, tests, and contending jobs"; none of those cited passages distinguishes thin remote waits from local CPU/RAM/disk contention (`agents-plugin-tool/internal/mcp/toolsot/02_execution.d.ts#L41-L43`, `#L81-L83`, `#L117-L120`; `agents-plugin-tool/internal/werk/agent.go#L1158`; `agents-plugin-wsflow/rsrc/exec-locked-setup.md#L3`). `ops-runner.md` contains no heavy-job selection rule at present (`agents-plugin-wsflow/rsrc/ops-runner/ops-runner.md#L17-L41`). A host-local machine note mitigation was already applied separately; this ticket fixes the shipped surfaces and adds a runtime guard.
 
 ## Decisions
 
 - **Scope (decision (6396)=a):** Land BOTH (1) shipped prompt / tool-description / playbook wording clarity defining `exec.locked` as local or profile-offloaded CPU/RAM/disk-heavy work (not thin remote-wait clients such as plain `ssh`, `curl`, or remote monitors), AND (2) a non-blocking runtime `lock_notice` advisory when local `exec.locked` (`profile == ""`) is invoked with a plain `ssh` / `ssh.exe` client.
   - Rejected: wording-only. It misses runtime call-time drift when prompts are overridden or overlooked.
   - Rejected: hard refusal of local `ssh`. It risks breaking rare intentional lock-around-ssh edge cases.
-- **Prose and notice wording (decision (6397)=a):** The owner-approved verbatim English prose below applies across all shipped surfaces and the runtime `lock_notice`. Shipped text stays downstream-neutral: no `lane`, `w5090`, `libhbs`, `devenv`, `agents-plugin-`, internal host name, or ticket stem leaks. Respect the `agents-plugin-tool/internal/mcp/tool_catalog_test.go` byte caps and preserve all test-pinned substrings.
+- **Prose and notice wording (decision (6397)=a, reconfirmed after schema-cap review):** The owner-approved verbatim English prose below applies across all shipped surfaces and the runtime `lock_notice`. Shipped text stays downstream-neutral: no `lane`, `w5090`, `libhbs`, `devenv`, `agents-plugin-`, internal host name, or ticket stem leaks. Respect the `agents-plugin-tool/internal/mcp/tool_catalog_test.go` byte caps and preserve all test-pinned substrings. Owner approved replacing only the exec.shell and exec.locked @wireDesc blocks with the compact verbatim strings below: 329 B / 1427 B total for shell and 337 B / 1431 B total for locked, within the 1450 B schema cap (`tool_schema_size_test.go:16-21`). All other approved prose remains verbatim unchanged.
+  - Rejected: retaining the 412 B / 450 B descriptions and trimming inputSchema property descriptions (option b); Owner selected the two compact wire descriptions instead. Raising the cap would not resolve the documented agy drop threshold.
 - **Compatibility: T0 (transparent, additive).** Verified against `ai-docs/manuals/release-compatibility.md`:
   - Tool-description wording edits change no wire schema, tool names, or arguments.
-  - The runtime `lock_notice` reuses the existing `LockSpec.Notice` -> `row.LockNotice` -> SQLite `lock_notice TEXT` column (`agents-plugin-tool/internal/execjob/hosted_store.go:77`) -> `lock_notice:` reply line (`agents-plugin-tool/internal/mcp/server_exec_locked.go:258-260`, documented as reply line 11 in `ai-docs/manuals/ws-mcp.md:3763`), async completion notice (`agents-plugin-tool/internal/execjob/hosted_notice.go:118`), and HUD (`frontend/src/exec-hud-model.ts:37`). Zero schema or wire changes; old callers ignore the extra text.
+  - The runtime `lock_notice` reuses the existing `LockSpec.Notice` -> `row.LockNotice` -> SQLite `lock_notice TEXT` column (`agents-plugin-tool/internal/execjob/hosted_store.go:77`) -> `lock_notice:` reply line (`agents-plugin-tool/internal/mcp/server_exec_locked.go:258-260`, documented as reply line 11 in `ai-docs/manuals/ws-mcp.md:3763`), async completion notice (`agents-plugin-tool/internal/execjob/hosted_notice.go:118`), and HUD (`agents-plugin-tool/frontend/src/exec-hud-model.ts:37`). Zero schema or wire changes; old callers ignore the extra text.
+
+- **Detector placement (6400), technical, auto-confirmed from the populator decision gap:** Use a package-private `thinSSHPayloadNotice` helper in `internal/execjob/hosted_thin_ssh_notice.go`, with pure detector tests in `hosted_thin_ssh_notice_test.go` and hosted-launch assertions in the existing execjob integration suite. Keep request interpretation next to its sole hosted caller; the wslock helper is a purity precedent, not a required API boundary. Rejected: exporting a new helper from `internal/wslock`, which would enlarge its API for a single hosted request consumer.
 
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin-wsflow/rsrc/, agents-plugin-wsflow/skills/, agents-plugin-tool/internal/wsdoc/conventions/)
+- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 
 - Manuals that govern the touched trees:
   - `agents-plugin-wsflow/`, `agents-plugin-tool/` -> `ai-docs/manuals/shipped-surface-boundary.md`
@@ -40,6 +55,29 @@ Root cause in the shipped surfaces: the `ws/exec.locked`, `ws/exec.shell`, and `
 - `agents-plugin-tool/internal/wslock/breakaway_notice.go` is the precedent for a pure advisory helper: it takes the payload shape and returns a `wslock: ...` notice string without probing the filesystem or starting a process.
 - `agents-plugin-tool/internal/execjob/hosted_lock.go:350-365` `mergeLockNotice` and the `"; "` join at `hosted_lock.go:171` define how runtime notices combine into `LockSpec.Notice` without duplicating `"; "`-joined segments.
 
+## Prior Decisions
+
+- 261216-feat-exec-locked-exclusive-yield-and-wait-nudge (2026-12-17, commit): "Ticket: 261216-feat-exec-locked-exclusive-yield-and-wait-nudge (strict T0, zero MCP schema/HostedJobRow/wslockremote wire changes)." — bearing: constrains
+- 261214-bug-exec-locked-empty-sync-dirs-guard (2026-12-14, Result): "Hosted runs show the notice in both `lock_notice:` and the controller stderr line. This follows the `noticeHostedLockSyncDriver` precedent." — bearing: supports
+- 261208-feat-ws-exec-locked-wave2a-nslots-qos-priority-and-job-compat (2026-12-08, commit): "Use target-host profiles as capacity/QoS source of truth and additive SQLite columns for T0 hosted-row readers." — bearing: constrains
+- 261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui (2026-12-07, commit): "Authorize and approve the original payload before wrapping only the spawn argv." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names toolsot/02_execution.d.ts, hosted_lock.go, harness instructions, shipped resources, generated artifacts, and ws-mcp.md. |
+| scope.surface | public-interface | Shipped exec.locked/shell/run descriptions and agent instructions; existing lock_notice reply text. |
+| scope.new_public_symbol | no | Decision (6400) keeps the helper package-private in execjob; no new MCP tool is planned. |
+| scope.new_type_contract | no | Phase 1 reuses HostedLaunch, LockSpec.Notice and HostedJobRow.LockNotice; no new wire/store type is planned. |
+| scope.test_surface | new-files | Decision (6400) adds hosted_thin_ssh_notice_test.go; existing catalog, golden, and hosted launch tests also apply. |
+| complexity.reuse_points | confirmed | wslock/breakaway_notice.go#L5-L18 pure helper precedent; execjob/hosted_lock.go#L151-L173 notice assembly and #L350-L365 mergeLockNotice. |
+| complexity.side_effect_risk | moderate | Launch-path detection adds user-visible advisory text; profile and hold exclusions must preserve execution and existing notices. |
+| risk.correctness | moderate | Conservative shell token and heredoc handling must avoid compound-script and substring false positives across Windows/POSIX argv. |
+| risk.fit | moderate | Approved wording spans multiple harnesses and shipped resources with pinned strings and catalog byte caps. |
+| risk.test | moderate | Detector matrix and hosted-launch integration are required; existing static guards constrain new test waits. |
+| risk.security_or_contract | moderate | Read-only authorization must remain unchanged; existing notice storage/replies are reused without schema changes under the recorded T0 decision. |
+
 ## Phases
 
 ### Phase 1: Shipped wording, regeneration, and non-blocking thin-SSH lock_notice guard
@@ -57,7 +95,7 @@ Run one CPU/RAM/disk-heavy command under a local or remote lock. Do not wrap thi
 `exec.locked` `@wireDesc` (line 118):
 
 ```text
-Local or profile-offloaded CPU/RAM/disk-heavy jobs only (builds, tests, heavy installs). Use exec.shell or exec.run for light commands and thin clients waiting on another host (plain ssh, curl, remote monitors). Choose cmd (Bash on any OS) or exe with args. SSH profile (exec.lock_profiles) required for sync, fetch or hold (remote slot, local run). Pass sync_dirs to upload changes. Hold forbids sync, fetch and job_breakaway. See ws/doc for limits.
+Local/profile-offloaded heavy jobs only (builds, tests, installs). Use exec.shell/exec.run for light commands or thin remote waits (ssh, curl). Pass cmd (Bash) or exe+args. SSH profile (exec.lock_profiles) required for sync, fetch, or hold (remote slot, local run); sync_dirs uploads. Hold forbids sync, fetch, job_breakaway. See ws/doc.
 ```
 
 `exec.locked` `@brief` (line 120):
@@ -69,7 +107,7 @@ Queue CPU/RAM/disk-heavy jobs. Use exec.shell or exec.run for light work or thin
 `exec.shell` `@wireDesc` (line 41):
 
 ```text
-Run Bash via cmd (default for light commands and thin remote waits like ssh). profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Local/offloaded heavy builds or tests: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
+Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy builds/tests: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.
 ```
 
 `exec.run` `@wireDesc` (line 81):
@@ -126,7 +164,7 @@ Regenerate `agents-plugin-wsflow/rsrc/manifest.json` via `WS_REGEN_MANIFEST=1 go
 
 #### 4. Runtime non-blocking thin-SSH `lock_notice` guard (T0 additive)
 
-Implement a pure helper following the `internal/wslock/breakaway_notice.go` precedent (for example `ThinSSHPayloadNotice` in `internal/wslock/` or `internal/execjob/`; no filesystem probing and no process start) and wire it into the local (`profile == ""`) launch branch of `prepareLock` in `agents-plugin-tool/internal/execjob/hosted_lock.go:151-173` before `notices` is joined into `spec.Notice`, so it prepends/merges cleanly via the existing `"; "` join / `mergeLockNotice` (`hosted_lock.go:352-365`).
+Implement the package-private `thinSSHPayloadNotice` helper in `internal/execjob/hosted_thin_ssh_notice.go` following the purity precedent of `internal/wslock/breakaway_notice.go` (decision (6400); no filesystem probing and no process start) and wire it into the local (`profile == ""`) launch branch of `prepareLock` in `agents-plugin-tool/internal/execjob/hosted_lock.go:151-173` before `notices` is joined into `spec.Notice`, so it prepends/merges cleanly via the existing `"; "` join / `mergeLockNotice` (`hosted_lock.go:352-365`).
 
 Exact notice text:
 
@@ -143,6 +181,8 @@ Detection rules and edge cases (strictly non-blocking, high-precision, zero fals
 - Read-only workers remain gated by the existing allowlist unchanged.
 
 #### 5. Verification
+
+Run the Go regeneration and test commands below from `agents-plugin-tool/` (module-relative package paths; generator: `agents-plugin-tool/internal/mcp/server_schemas.go#L6`).
 
 Regeneration gates:
 
