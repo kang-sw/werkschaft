@@ -286,9 +286,13 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   const src = fs.readFileSync(path.join(__dirname, 'bridge-native.cjs'), 'utf8');
   assert.ok(src.includes('require.main === module'), 'standalone entry point only');
   // Verbatim arguments exactly once (uninstall); makensis/setup use
-  // Node default quoting, with argv0 quoted manually for the uninstall copy.
+  // Node default quoting. For the uninstall copy the spawn FILE stays
+  // unquoted (a quoted filename is looked up literally and fails ENOENT
+  // on Windows) and only argv0 is manually quoted, with `/S` and the
+  // raw `_?=` argument passed through verbatim.
   assert.equal(src.split('windowsVerbatimArguments: true').length - 1, 1);
-  assert.match(src, /spawnCollect\('"' \+ exe \+ '"',/, 'uninstall argv0 quoted for its path');
+  assert.match(src, /spawnCollect\(exe, args, \{\s*argv0: '"' \+ exe \+ '"', windowsVerbatimArguments: true/, 'uninstall: unquoted spawn file, quoted argv0 only');
+  assert.ok(!/spawnCollect\('"/.test(src), 'regression: spawn filename never quoted');
   assert.ok(src.includes("path.join(h.base, 'uninstall-under-test.exe')"), 'uninstaller copy outside install root');
   assert.ok(src.includes("'_?=' + h.installRoot"), 'final raw _?= root argument');
   assert.ok(!src.includes('must have no spaces'), 'no space-free fixture assumption');
@@ -303,4 +307,20 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   assert.ok(src.includes("'ipc'"), 'IPC channel spawned');
   assert.ok(src.includes('expectLockedBackupRetained'), 'locked backup retention assertions');
   assert.ok(src.includes('spawnLockHolder'), 'handle-held lock fixture reused');
+  // Both holders share the same causal IPC ready wait (exit/error cleanup
+  // inside waitForMessage) and carry the suite-budget spawn timeout; no
+  // manual timer wrapper remains anywhere in the harness.
+  assert.equal(src.split("process.send('ready')").length - 1, 2, 'both holders signal IPC ready');
+  assert.equal(src.split("'ipc'").length - 1, 2, 'both holders spawn an IPC channel');
+  assert.ok(src.includes("await waitForMessage(holder, 'lock holder')"), 'lock holder IPC ready wait');
+  assert.ok(src.includes("await waitForMessage(child, 'locked backup exe')"), 'locked backup IPC ready wait');
+  assert.ok(!src.includes('process.stdout.write('), 'lock holder has no stdout ready line');
+  assert.ok(!src.includes('bounded('), 'no bounded() timer wrapper remains');
+  assert.ok(!/setTimeout\s*\(/.test(src), 'no manual timer in native harness');
+  assert.ok(!src.includes('clearTimeout'), 'no manual timer cleanup in native harness');
+  assert.equal(src.split('timeout: PROCESS_TIMEOUT_MS').length - 1, 4, 'runProcess, uninstall and both holders carry the suite-budget spawn timeout');
+  // stopChild: skip a child that already signalled exit, and attach the
+  // 'close' listener BEFORE kill so a racing exit cannot be missed.
+  assert.match(src, /if \(child\.exitCode !== null \|\| child\.signalCode !== null\)/, 'stopChild skips already-signalled exit');
+  assert.match(src, /const closed = once\(child, 'close'\);\s*child\.kill\(\);\s*await closed;/, 'stopChild attaches close listener before kill');
 });

@@ -240,27 +240,29 @@ function runProcess(exe, args) {
 // Uninstall only: NSIS `_?=` must remain the final raw, unquoted
 // remainder of the command line (it consumes everything after it,
 // spaces included), so this copy runs with windowsVerbatimArguments and
-// a manually quoted argv0 for its own possibly-spaced path.
+// a manually quoted argv0 for its own possibly-spaced path. The spawn
+// file itself stays unquoted: a quoted filename passed to spawn is
+// looked up literally by libuv and fails ENOENT on Windows, so only
+// argv0 carries the quotes and `args` stay raw (final `_?=` intact).
 function runUninstallProcess(exe, args) {
-  return spawnCollect('"' + exe + '"', args,
-    { windowsVerbatimArguments: true, timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE });
-}
-
-async function bounded(promise, label) {
-  let timer = null;
-  const killer = new Promise((unused, reject) => {
-    timer = setTimeout(() => reject(new Error(label + ': exceeded the suiteBudgetMs process bound')), PROCESS_TIMEOUT_MS);
+  return spawnCollect(exe, args, {
+    argv0: '"' + exe + '"', windowsVerbatimArguments: true,
+    timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE,
   });
-  try { return await Promise.race([promise, killer]); } finally { clearTimeout(timer); }
 }
 
-// Bounded cleanup for every fixture holder process, on success and on
-// assertion failure alike (callers invoke this from `finally`).
-async function stopChild(child, label) {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill();
-    await bounded(once(child, 'close'), label);
+// Cleanup for every fixture holder process, on success and on
+// assertion failure alike (callers invoke this from `finally`). The
+// 'close' listener is attached before kill so an exit racing the kill
+// cannot be missed, and a child that already signalled exit
+// (exitCode/signalCode set) is not waited on.
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return;
   }
+  const closed = once(child, 'close');
+  child.kill();
+  await closed;
 }
 
 // Causal IPC ready wait: resolves only on the child's actual message and
@@ -285,19 +287,21 @@ function waitForMessage(child, label) {
 }
 
 // Handle-held install lock: an empty lock file kept open by a live child
-// whose stdout 'ready' line is the causal barrier before the installer runs.
+// whose IPC 'ready' message is the causal barrier before the installer runs.
 async function spawnLockHolder(lockPath) {
   fs.writeFileSync(lockPath, '');
   const script = "const fs=require('fs'); fs.openSync(process.env.WS_BRIDGE_FIXTURE_LOCK,'r+');" +
-    "process.stdout.write('ready\\n'); process.stdin.resume();";
+    "process.send('ready'); process.stdin.resume();";
   const holder = spawn(process.execPath, ['-e', script], {
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+    timeout: PROCESS_TIMEOUT_MS,
     env: { ...process.env, WS_BRIDGE_FIXTURE_LOCK: lockPath },
   });
   try {
-    await bounded(once(holder.stdout, 'data'), 'lock holder ready');
+    const message = await waitForMessage(holder, 'lock holder');
+    assert.equal(message, 'ready');
   } catch (err) {
-    await stopChild(holder, 'lock holder cleanup').catch(() => {});
+    await stopChild(holder);
     throw err;
   }
   return holder;
@@ -314,12 +318,13 @@ async function spawnLockedBackupExe(ctx, backupName) {
   fs.copyFileSync(process.execPath, exePath);
   const child = spawn(exePath, ['-e', "process.send('ready');process.stdin.resume();"], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+    timeout: PROCESS_TIMEOUT_MS,
   });
   try {
-    const message = await bounded(waitForMessage(child, 'locked backup exe'), 'locked backup exe ready');
+    const message = await waitForMessage(child, 'locked backup exe');
     assert.equal(message, 'ready');
   } catch (err) {
-    await stopChild(child, 'locked backup exe cleanup').catch(() => {});
+    await stopChild(child);
     throw err;
   }
   return { child, exePath, size, dir: path.join(ctx.root, backupName) };
@@ -511,7 +516,7 @@ const runners = {
       expectOldIntact(ctx.root);
       assert.deepEqual(backupDirs(ctx.root), []);
     } finally {
-      await stopChild(holder, 'lock holder exit');
+      await stopChild(holder);
     }
     assert.ok(fs.existsSync(lockPath), 'held lock file preserved');
   },
@@ -533,7 +538,7 @@ const runners = {
       expectText(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
       expectText(ctx.root, LOCK_NAME, '');
     } finally {
-      await stopChild(holder, 'lock holder exit');
+      await stopChild(holder);
     }
     assert.ok(fs.existsSync(lockPath), 'held lock file preserved');
   },
@@ -586,7 +591,7 @@ const runners = {
       expectLockedBackupRetained(locked, '.old-222-333-0');
       expectNoLock(ctx.root);
     } finally {
-      await stopChild(locked.child, 'locked backup exe exit');
+      await stopChild(locked.child);
     }
   },
   'committed-locked-uninstall': async (ctx) => {
@@ -604,7 +609,7 @@ const runners = {
       assert.ok(fs.existsSync(ctx.root), 'root kept for unknown content');
       expectNoLock(ctx.root);
     } finally {
-      await stopChild(locked.child, 'locked backup exe exit');
+      await stopChild(locked.child);
     }
   },
 };
