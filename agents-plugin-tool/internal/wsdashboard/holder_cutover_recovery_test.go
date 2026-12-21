@@ -202,8 +202,8 @@ func TestHolderCutoverRecoveryFreshOptInOrderAndClear(t *testing.T) {
 		writeIntent: func(gotDir string, intent holderCutoverIntent) error {
 			record("writeIntent")
 			assertFloor("0.55\n")
-			if !reflect.DeepEqual(intent.AgentIDs, []string{"alpha"}) || !reflect.DeepEqual(intent.ExecJobIDs, []string{"exec_dead"}) {
-				t.Errorf("intent = %+v, want alpha + exec_dead", intent)
+			if !reflect.DeepEqual(intent.AgentIDs, []string{"alpha"}) {
+				t.Errorf("intent = %+v, want alpha only (repair/exec ids are recomputed, never persisted)", intent)
 			}
 			return writeHolderCutoverIntent(gotDir, intent)
 		},
@@ -523,8 +523,8 @@ func TestHolderCutoverPreFloorIntentCleanedNotHonored(t *testing.T) {
 	seedDeadCutoverSession(t, dir, "alpha")
 	if err := writeHolderCutoverIntent(dir, holderCutoverIntent{
 		SchemaVersion: holderCutoverIntentSchemaVersion,
-		Candidate:     "0.56.0-dev", Floor: "0.56",
-		AgentIDs: []string{"alpha"}, RepairIDs: []string{"alpha"},
+		Floor:         "0.56",
+		AgentIDs:      []string{"alpha"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -621,7 +621,7 @@ func TestHolderCutoverPendingQuiescenceRefusalRetainsIntent(t *testing.T) {
 	seedDeadCutoverSession(t, dir, "alpha")
 	if err := writeHolderCutoverIntent(dir, holderCutoverIntent{
 		SchemaVersion: holderCutoverIntentSchemaVersion,
-		Candidate:     "0.56.0-dev", Floor: "0.56", AgentIDs: []string{"alpha"},
+		Floor:         "0.56", AgentIDs: []string{"alpha"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -656,57 +656,69 @@ func TestHolderCutoverPendingQuiescenceRefusalRetainsIntent(t *testing.T) {
 	}
 }
 
-// TestHolderCutoverIntentCorruptionGuards proves malformed, oversized,
+// TestHolderCutoverIntentCorruptionGuards proves malformed, truncated,
 // future-schema, mismatched and duplicate markers fail closed with the
 // marker retained and no cutover hook compensation running.
 func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
-	valid := `{"schema_version":1,"candidate":"0.56.0-dev","floor":"0.56","agent_ids":["alpha"]}` + "\n"
+	valid := "ws-cutover-intent 1 0.56\nalpha\n#end 1\n"
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, dir string)
 	}{
-		{"malformed json", func(t *testing.T, dir string) {
-			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte("{bad"), 0o600); err != nil {
+		{"malformed header", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte("{bad\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"trailing data", func(t *testing.T, dir string) {
-			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(valid+"{}\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(valid+"extra\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"future schema", func(t *testing.T, dir string) {
-			body := strings.Replace(valid, `"schema_version":1`, `"schema_version":99`, 1)
+			body := strings.Replace(valid, "intent 1 ", "intent 99 ", 1)
 			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"floor mismatch", func(t *testing.T, dir string) {
-			body := strings.Replace(valid, `"floor":"0.56"`, `"floor":"0.57"`, 1)
+		{"floor below cutover", func(t *testing.T, dir string) {
+			body := strings.Replace(valid, "intent 1 0.56", "intent 1 0.55", 1)
 			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"duplicate ids", func(t *testing.T, dir string) {
-			body := `{"schema_version":1,"candidate":"0.56.0-dev","floor":"0.56","agent_ids":["alpha","alpha"]}` + "\n"
+			body := "ws-cutover-intent 1 0.56\nalpha\nalpha\n#end 2\n"
 			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"unknown field", func(t *testing.T, dir string) {
-			body := strings.Replace(valid, `"agent_ids"`, `"token":"secret","agent_ids"`, 1)
+		{"invalid id line", func(t *testing.T, dir string) {
+			body := strings.Replace(valid, "alpha\n", "bad-id\n", 1)
 			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"oversized", func(t *testing.T, dir string) {
-			body := strings.Repeat("x", holderCutoverIntentMaxBytes+1)
+		{"truncated mid-line", func(t *testing.T, dir string) {
+			body := valid[:len(valid)-3] // cuts the sentinel line
+			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"truncated before sentinel", func(t *testing.T, dir string) {
+			body := "ws-cutover-intent 1 0.56\nalpha\n"
+			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"overlong record", func(t *testing.T, dir string) {
+			body := "ws-cutover-intent 1 0.56\n" + strings.Repeat("x", holderCutoverIntentMaxLineBytes+1) + "\n#end 1\n"
 			if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"symlink marker", func(t *testing.T, dir string) {
-			target := filepath.Join(dir, "intent-target.json")
+			target := filepath.Join(dir, "intent-target.txt")
 			if err := os.WriteFile(target, []byte(valid), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -756,9 +768,8 @@ func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 func TestHolderCutoverIntentRoundTripBounds(t *testing.T) {
 	dir := t.TempDir()
 	intent := holderCutoverIntent{
-		SchemaVersion: 1, Candidate: "0.56.0-dev", Floor: "0.56",
-		AgentIDs: []string{"beta", "alpha"}, RepairIDs: []string{"beta"},
-		ExecJobIDs: []string{"exec_b", "exec_a"},
+		SchemaVersion: 1, Floor: "0.56",
+		AgentIDs: []string{"beta", "alpha"},
 	}
 	if err := writeHolderCutoverIntent(dir, intent); err != nil {
 		t.Fatal(err)
@@ -774,8 +785,8 @@ func TestHolderCutoverIntentRoundTripBounds(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read = (%+v,%v,%v)", got, ok, err)
 	}
-	if !reflect.DeepEqual(got.AgentIDs, []string{"alpha", "beta"}) || !reflect.DeepEqual(got.ExecJobIDs, []string{"exec_a", "exec_b"}) {
-		t.Fatalf("round trip = %+v, want sorted ids", got)
+	if !reflect.DeepEqual(got.AgentIDs, []string{"alpha", "beta"}) || got.Floor != "0.56" || got.SchemaVersion != 1 {
+		t.Fatalf("round trip = %+v, want sorted ids at floor 0.56", got)
 	}
 	union, err := unionCutoverAgentIDs(got.AgentIDs, []string{"beta", "gamma"})
 	if err != nil {

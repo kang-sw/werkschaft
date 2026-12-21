@@ -1,54 +1,76 @@
 package wsdashboard
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
-// holderCutoverIntentFile is the private bounded crash-recovery marker
-// written beside daemon-minor-floor (storage type 5: a small owner-only
-// file replaced atomically). It is part of the floor commit: written after
-// the read-only consented stage and before the atomic floor advance, and
+// holderCutoverIntentFile is the private crash-recovery marker written
+// beside daemon-minor-floor (storage type 5: a small owner-only file
+// replaced atomically). It is part of the floor commit: written after the
+// read-only consented stage and before the atomic floor advance, and
 // honored only on a later start whose committed floor already reaches the
-// cutover floor. A marker found before that floor commits is a pre-floor
+// marker floor. A marker found before that floor commits is a pre-floor
 // crash remnant — it is cleaned without being honored, so it can never
 // authorize a later unconsented crossing.
+//
+// Wire format (v1, line-oriented and streamable; no legacy compatibility):
+//
+//	ws-cutover-intent 1 <floor>\n
+//	<agent-id>\n            (sorted, strictly ascending, one per line)
+//	#end <count>\n
+//
+// There is deliberately no total-size or total-count cutoff: a consented
+// valid candidate set of any size must round-trip, or recovery would fail
+// closed forever on exactly the data it exists to settle. Reads stream
+// line by line, never allocate from the untrusted file size, and require
+// the #end sentinel with a matching count plus clean EOF, so a truncated
+// file (mid-line or at a line boundary) is detected rather than silently
+// honored with a partial candidate set. Only the original agent ids are
+// persisted: restart recomputes registration repairs and hosted-exec rows
+// from the staged plan, so repair/exec ids were never read for recovery
+// and persisting them only added bounds that valid data could exceed.
 const holderCutoverIntentFile = "daemon-cutover-intent"
 
 const (
 	holderCutoverIntentSchemaVersion = 1
-	holderCutoverIntentMaxBytes      = 1 << 20
-	holderCutoverIntentMaxIDs        = 4096
-	holderCutoverIntentMaxJobIDLen   = 128
+	holderCutoverIntentHeaderPrefix  = "ws-cutover-intent"
+	holderCutoverIntentEndPrefix     = "#end"
+	// holderCutoverIntentMaxLineBytes bounds a single record, never the
+	// file. The longest legal line is a 64-char reply id plus '\n' (65);
+	// header and sentinel carry at most two int64 decimals and are
+	// shorter. 128 covers every legal line with margin.
+	holderCutoverIntentMaxLineBytes = 128
 )
 
-// errHolderCutoverIntentCorrupt marks a malformed, oversized, future-schema
-// or otherwise uninterpretable cutover intent marker. Startup fails closed
-// and retains the marker for inspection; it is never silently dropped.
+// errHolderCutoverIntentCorrupt marks a malformed, truncated,
+// future-schema or otherwise uninterpretable cutover intent marker.
+// Startup fails closed and retains the marker for inspection; it is never
+// silently dropped. Errors wrapping it carry only static class words,
+// never raw marker content (ids, floors or versions from the file).
 var errHolderCutoverIntentCorrupt = errors.New("holder cutover intent is corrupt or unreadable")
 
-// holderCutoverIntent is the persisted pending-recovery set. AgentIDs are
-// the original consented candidates: after a partial repair or a partially
+// holderCutoverIntent is the persisted pending-recovery set. Floor is the
+// canonical candidate minor the consent was staged for. AgentIDs are the
+// original consented candidates: after a partial repair or a partially
 // settled crash they may no longer recompute as candidates (registration
 // stopped, binding cleared, turn settled), so a restart unions them with
 // the recomputed plan to keep their lifecycle settlement protected.
 type holderCutoverIntent struct {
-	SchemaVersion int      `json:"schema_version"`
-	Candidate     string   `json:"candidate"`
-	Floor         string   `json:"floor"`
-	AgentIDs      []string `json:"agent_ids,omitempty"`
-	RepairIDs     []string `json:"repair_ids,omitempty"`
-	ExecJobIDs    []string `json:"exec_job_ids,omitempty"`
+	SchemaVersion int
+	Floor         string
+	AgentIDs      []string
 }
 
 // holderCutoverStage is the read-only staged cutover plan: record
@@ -66,15 +88,6 @@ func (s holderCutoverStage) agentIDs() []string {
 
 func (s holderCutoverStage) hasWork() bool {
 	return len(s.records.agentIDs) > 0 || len(s.records.repairs) > 0 || len(s.hosted.RunningIDs()) > 0
-}
-
-func (s holderCutoverStage) repairIDs() []string {
-	ids := make([]string, 0, len(s.records.repairs))
-	for _, rep := range s.records.repairs {
-		ids = append(ids, rep.id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 // stageHolderCutover builds the consented read-only plan under
@@ -114,15 +127,16 @@ func stageHolderCutover(ctx context.Context, dir string) (holderCutoverStage, er
 }
 
 // holderCutoverIntentFromStage snapshots a stage into the persisted intent.
+// Only the original agent ids persist; registration repairs and hosted-exec
+// rows are recomputed from the staged plan on restart.
 func holderCutoverIntentFromStage(candidate string, stage holderCutoverStage) holderCutoverIntent {
 	candidateMinor, _ := parseMinorFromVersion(candidate)
+	ids := stage.agentIDs()
+	sort.Strings(ids)
 	return holderCutoverIntent{
 		SchemaVersion: holderCutoverIntentSchemaVersion,
-		Candidate:     candidate,
 		Floor:         candidateMinor.String(),
-		AgentIDs:      stage.agentIDs(),
-		RepairIDs:     stage.repairIDs(),
-		ExecJobIDs:    stage.hosted.RunningIDs(),
+		AgentIDs:      ids,
 	}
 }
 
@@ -131,18 +145,15 @@ func holderCutoverIntentFromStage(candidate string, stage holderCutoverStage) ho
 // repairs/settlement made them recompute as settled; recomputed-only IDs
 // (work staged before the crash that only now surfaces) join them.
 func unionCutoverAgentIDs(original, recomputed []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(original)+len(recomputed))
-	union := make([]string, 0, len(original)+len(recomputed))
+	seen := make(map[string]struct{})
+	var union []string
 	add := func(ids []string) error {
 		for _, id := range ids {
 			if !ValidReplyID(id) {
-				return fmt.Errorf("%w: invalid candidate id %q", errHolderCutoverIntentCorrupt, id)
+				return fmt.Errorf("%w: invalid candidate id", errHolderCutoverIntentCorrupt)
 			}
 			if _, dup := seen[id]; dup {
 				continue
-			}
-			if len(union) >= holderCutoverIntentMaxIDs {
-				return fmt.Errorf("%w: candidate set exceeds %d ids", errHolderCutoverIntentCorrupt, holderCutoverIntentMaxIDs)
 			}
 			seen[id] = struct{}{}
 			union = append(union, id)
@@ -159,123 +170,199 @@ func unionCutoverAgentIDs(original, recomputed []string) ([]string, error) {
 	return union, nil
 }
 
-func normalizeCutoverIntentIDs(ids []string, what string) ([]string, error) {
-	if len(ids) > holderCutoverIntentMaxIDs {
-		return nil, fmt.Errorf("%w: %s exceeds %d ids", errHolderCutoverIntentCorrupt, what, holderCutoverIntentMaxIDs)
+// intentFloorMinor parses and canonicalizes a marker floor. The wrapped
+// parse error is discarded: it echoes raw file content, which must never
+// reach diagnostics.
+func intentFloorMinor(intent holderCutoverIntent) (MinorVersion, error) {
+	floor, err := ParseMinorFloor(intent.Floor)
+	if err != nil || floor.String() != intent.Floor {
+		return MinorVersion{}, fmt.Errorf("%w: malformed floor", errHolderCutoverIntentCorrupt)
 	}
-	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		if what == "exec_job_ids" {
-			if id == "" || len(id) > holderCutoverIntentMaxJobIDLen {
-				return nil, fmt.Errorf("%w: invalid exec job id", errHolderCutoverIntentCorrupt)
-			}
-		} else if !ValidReplyID(id) {
-			return nil, fmt.Errorf("%w: invalid %s id %q", errHolderCutoverIntentCorrupt, what, id)
-		}
-		if _, dup := seen[id]; dup {
-			return nil, fmt.Errorf("%w: duplicate %s id %q", errHolderCutoverIntentCorrupt, what, id)
-		}
-		seen[id] = struct{}{}
+	if floor.Compare(holderCutoverFloor) < 0 {
+		return MinorVersion{}, fmt.Errorf("%w: floor below the cutover floor", errHolderCutoverIntentCorrupt)
 	}
-	out := append([]string(nil), ids...)
-	sort.Strings(out)
-	return out, nil
+	return floor, nil
 }
 
+// validateHolderCutoverIntent normalizes an intent for writing: canonical
+// floor and a sorted, deduplicated, valid agent set of any size. Reads
+// additionally enforce strict ascending order while streaming (see
+// readHolderCutoverIntent), so duplicate detection there is not masked by
+// this write-side normalization.
 func validateHolderCutoverIntent(intent holderCutoverIntent) (holderCutoverIntent, error) {
 	if intent.SchemaVersion != holderCutoverIntentSchemaVersion {
-		return holderCutoverIntent{}, fmt.Errorf("%w: schema_version %d", errHolderCutoverIntentCorrupt, intent.SchemaVersion)
+		return holderCutoverIntent{}, fmt.Errorf("%w: unsupported schema", errHolderCutoverIntentCorrupt)
 	}
-	candidate, ok := parseMinorFromVersion(intent.Candidate)
-	if !ok {
-		return holderCutoverIntent{}, fmt.Errorf("%w: unparseable candidate %q", errHolderCutoverIntentCorrupt, intent.Candidate)
-	}
-	if candidate.Compare(holderCutoverFloor) < 0 {
-		return holderCutoverIntent{}, fmt.Errorf("%w: candidate %q is below the cutover floor", errHolderCutoverIntentCorrupt, intent.Candidate)
-	}
-	floor, err := ParseMinorFloor(intent.Floor)
+	floor, err := intentFloorMinor(intent)
 	if err != nil {
-		return holderCutoverIntent{}, fmt.Errorf("%w: %v", errHolderCutoverIntentCorrupt, err)
+		return holderCutoverIntent{}, err
 	}
-	if floor.Compare(candidate) != 0 {
-		return holderCutoverIntent{}, fmt.Errorf("%w: floor %s does not match candidate %s", errHolderCutoverIntentCorrupt, floor, candidate)
+	seen := make(map[string]struct{})
+	var ids []string
+	for _, id := range intent.AgentIDs {
+		if !ValidReplyID(id) {
+			return holderCutoverIntent{}, fmt.Errorf("%w: invalid candidate id", errHolderCutoverIntentCorrupt)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
 	}
-	var err2 error
-	if intent.AgentIDs, err2 = normalizeCutoverIntentIDs(intent.AgentIDs, "agent_ids"); err2 != nil {
-		return holderCutoverIntent{}, err2
-	}
-	if intent.RepairIDs, err2 = normalizeCutoverIntentIDs(intent.RepairIDs, "repair_ids"); err2 != nil {
-		return holderCutoverIntent{}, err2
-	}
-	if intent.ExecJobIDs, err2 = normalizeCutoverIntentIDs(intent.ExecJobIDs, "exec_job_ids"); err2 != nil {
-		return holderCutoverIntent{}, err2
-	}
-	return intent, nil
+	sort.Strings(ids)
+	return holderCutoverIntent{
+		SchemaVersion: holderCutoverIntentSchemaVersion,
+		Floor:         floor.String(),
+		AgentIDs:      ids,
+	}, nil
 }
 
-// writeHolderCutoverIntent persists the bounded intent atomically (owner-
-// only) beside the minor floor. Callers invoke it only after the read-only
-// stage and before the floor advance, under dashboard.lock.
+// writeHolderCutoverIntent persists the intent atomically (owner-only)
+// beside the minor floor. Callers invoke it only after the read-only stage
+// and before the floor advance, under dashboard.lock. The encoded buffer
+// is built from the already-validated in-memory candidate set; there is no
+// total-size cutoff, so a large consented set is never refused here.
 func writeHolderCutoverIntent(dir string, intent holderCutoverIntent) error {
 	normalized, err := validateHolderCutoverIntent(intent)
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(normalized)
-	if err != nil {
-		return fmt.Errorf("marshal holder cutover intent: %w", err)
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "%s %d %s\n", holderCutoverIntentHeaderPrefix, holderCutoverIntentSchemaVersion, normalized.Floor)
+	for _, id := range normalized.AgentIDs {
+		buf.WriteString(id)
+		buf.WriteByte('\n')
 	}
-	if len(raw) > holderCutoverIntentMaxBytes {
-		return fmt.Errorf("%w: intent exceeds %d bytes", errHolderCutoverIntentCorrupt, holderCutoverIntentMaxBytes)
-	}
-	return writePrivateFile(dir, holderCutoverIntentFile, append(raw, '\n'))
+	fmt.Fprintf(&buf, "%s %d\n", holderCutoverIntentEndPrefix, len(normalized.AgentIDs))
+	return writePrivateFile(dir, holderCutoverIntentFile, buf.Bytes())
 }
 
-// readHolderCutoverIntent reads the bounded intent marker. Absent reads
-// (zero, false, nil). A symlink, non-regular, oversized, malformed,
-// future-schema or changed-while-reading marker is corruption and fails
-// closed with the marker retained.
+// readHolderCutoverIntentLine reads one newline-terminated record bounded
+// by holderCutoverIntentMaxLineBytes, without allocating from any untrusted
+// size. cleanEOF reports EOF exactly at a record boundary; a partial line
+// at EOF is truncation corruption, as is an overlong line.
+func readHolderCutoverIntentLine(r *bufio.Reader) (line string, cleanEOF bool, err error) {
+	var buf []byte
+	for {
+		frag, readErr := r.ReadSlice('\n')
+		if len(frag) > 0 {
+			if len(buf)+len(frag) > holderCutoverIntentMaxLineBytes {
+				return "", false, fmt.Errorf("%w: record too long", errHolderCutoverIntentCorrupt)
+			}
+			buf = append(buf, frag...)
+		}
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			continue
+		}
+		if readErr != nil {
+			if len(buf) == 0 && errors.Is(readErr, io.EOF) {
+				return "", true, nil
+			}
+			return "", false, fmt.Errorf("%w: truncated or unreadable record", errHolderCutoverIntentCorrupt)
+		}
+		return strings.TrimSuffix(string(buf), "\n"), false, nil
+	}
+}
+
+// readHolderCutoverIntent reads the intent marker by streaming records.
+// Absent reads (zero, false, nil). A symlink, non-regular, malformed,
+// truncated (missing sentinel, count mismatch, partial last line, or
+// trailing data after the sentinel), future-schema or changed-while-reading
+// marker is corruption and fails closed with the marker retained. No total
+// size/count cap applies; ids accumulate only as validated records arrive.
 func readHolderCutoverIntent(dir string) (holderCutoverIntent, bool, error) {
+	corrupt := func(err error) (holderCutoverIntent, bool, error) {
+		return holderCutoverIntent{}, true, err
+	}
 	path := filepath.Join(dir, holderCutoverIntentFile)
 	before, exists, err := statHolderCutoverRegular(path)
 	if err != nil {
-		return holderCutoverIntent{}, false, fmt.Errorf("%w: %v", errHolderCutoverIntentCorrupt, err)
+		return holderCutoverIntent{}, false, fmt.Errorf("%w: unreadable marker", errHolderCutoverIntentCorrupt)
 	}
 	if !exists {
 		return holderCutoverIntent{}, false, nil
 	}
-	if before.size > holderCutoverIntentMaxBytes {
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: intent exceeds %d bytes", errHolderCutoverIntentCorrupt, holderCutoverIntentMaxBytes)
-	}
-	raw, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: unreadable: %v", errHolderCutoverIntentCorrupt, err)
+		return corrupt(fmt.Errorf("%w: unreadable marker", errHolderCutoverIntentCorrupt))
 	}
+	reader := bufio.NewReaderSize(file, 4096)
+	header, cleanEOF, err := readHolderCutoverIntentLine(reader)
+	if err != nil {
+		_ = file.Close()
+		return corrupt(err)
+	}
+	if cleanEOF {
+		_ = file.Close()
+		return corrupt(fmt.Errorf("%w: truncated marker", errHolderCutoverIntentCorrupt))
+	}
+	fields := strings.Split(header, " ")
+	if len(fields) != 3 || fields[0] != holderCutoverIntentHeaderPrefix {
+		_ = file.Close()
+		return corrupt(fmt.Errorf("%w: malformed header", errHolderCutoverIntentCorrupt))
+	}
+	if fields[1] != fmt.Sprintf("%d", holderCutoverIntentSchemaVersion) {
+		_ = file.Close()
+		return corrupt(fmt.Errorf("%w: unsupported schema", errHolderCutoverIntentCorrupt))
+	}
+	floorText := fields[2]
+	if _, err := intentFloorMinor(holderCutoverIntent{Floor: floorText}); err != nil {
+		_ = file.Close()
+		return corrupt(err)
+	}
+	var ids []string
+	for {
+		line, cleanEOF, err := readHolderCutoverIntentLine(reader)
+		if err != nil {
+			_ = file.Close()
+			return corrupt(err)
+		}
+		if cleanEOF {
+			_ = file.Close()
+			return corrupt(fmt.Errorf("%w: truncated marker", errHolderCutoverIntentCorrupt))
+		}
+		if strings.HasPrefix(line, holderCutoverIntentEndPrefix) {
+			end := strings.Split(line, " ")
+			count, ok := 0, false
+			if len(end) == 2 && end[0] == holderCutoverIntentEndPrefix {
+				count, ok = parseUnsignedDecimal(end[1])
+			}
+			if !ok || count != len(ids) {
+				_ = file.Close()
+				return corrupt(fmt.Errorf("%w: end count mismatch", errHolderCutoverIntentCorrupt))
+			}
+			break
+		}
+		if !ValidReplyID(line) {
+			_ = file.Close()
+			return corrupt(fmt.Errorf("%w: invalid candidate id", errHolderCutoverIntentCorrupt))
+		}
+		if n := len(ids); n > 0 && !(ids[n-1] < line) {
+			_ = file.Close()
+			return corrupt(fmt.Errorf("%w: candidate ids not strictly ascending", errHolderCutoverIntentCorrupt))
+		}
+		ids = append(ids, line)
+	}
+	if _, cleanEOF, err := readHolderCutoverIntentLine(reader); err != nil {
+		_ = file.Close()
+		return corrupt(err)
+	} else if !cleanEOF {
+		_ = file.Close()
+		return corrupt(fmt.Errorf("%w: trailing data", errHolderCutoverIntentCorrupt))
+	}
+	_ = file.Close()
 	after, existsAfter, err := statHolderCutoverRegular(path)
 	if err != nil {
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: %v", errHolderCutoverIntentCorrupt, err)
+		return corrupt(fmt.Errorf("%w: unreadable marker", errHolderCutoverIntentCorrupt))
 	}
 	if !existsAfter || !sameHolderCutoverStamp(before, after) {
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: intent changed while reading", errHolderCutoverIntentCorrupt)
+		return corrupt(fmt.Errorf("%w: intent changed while reading", errHolderCutoverIntentCorrupt))
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	var intent holderCutoverIntent
-	if err := dec.Decode(&intent); err != nil {
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: malformed", errHolderCutoverIntentCorrupt)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return holderCutoverIntent{}, true, fmt.Errorf("%w: trailing data", errHolderCutoverIntentCorrupt)
-		}
-		return holderCutoverIntent{}, true, fmt.Errorf("%w: malformed", errHolderCutoverIntentCorrupt)
-	}
-	normalized, err := validateHolderCutoverIntent(intent)
-	if err != nil {
-		return holderCutoverIntent{}, true, err
-	}
-	return normalized, true, nil
+	return holderCutoverIntent{
+		SchemaVersion: holderCutoverIntentSchemaVersion,
+		Floor:         floorText,
+		AgentIDs:      ids,
+	}, true, nil
 }
 
 // clearHolderCutoverIntent removes the marker. A missing marker is success
