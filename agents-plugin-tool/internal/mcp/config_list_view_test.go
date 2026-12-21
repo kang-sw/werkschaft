@@ -249,8 +249,18 @@ func TestConfigListRetiredPiKeysHiddenButPreserved(t *testing.T) {
 		if err := r.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
 		}
+		// Also seed the project scope: View.Config is loaded from the
+		// project file, so the Config-map filtering branches need project
+		// entries to be exercised (global entries only reach
+		// ResolvedOverrides).
+		if err := r.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := r.SetStructured("pi.structured_sample", json.RawMessage(`{"retired":true}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetStructured("pi.structured_sample", json.RawMessage(`{"retired":true}`), wsconfig.ScopeProject); err != nil {
 		t.Fatal(err)
 	}
 	globalPath, err := wsconfig.GlobalPath(opts)

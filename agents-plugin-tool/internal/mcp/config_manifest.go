@@ -230,12 +230,12 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 	seen := map[string]struct{}{}
 	keys := make([]declaredConfigKey, 0, len(file.Keys))
 	for _, raw := range file.Keys {
-		if isRetiredConfigKey(raw.Key) {
-			continue
-		}
 		key, err := validateManifestKey(raw, namespace)
 		if err != nil {
 			return "", nil, err
+		}
+		if isRetiredConfigKey(key.Key) {
+			continue
 		}
 		if _, builtin := builtinKeys[key.Key]; builtin {
 			return "", nil, fmt.Errorf("key %q is reserved for built-in keys", key.Key)
