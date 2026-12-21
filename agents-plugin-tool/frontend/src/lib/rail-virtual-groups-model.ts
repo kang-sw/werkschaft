@@ -4,6 +4,7 @@
 
 export const VIRTUAL_VIEW_STORAGE_KEY = "ws.dashboard.railVirtualView";
 export const VIRTUAL_HOLD_MS = 600;
+export const VIRTUAL_GROUP_DELETE_HOLD_MS = 1000;
 export const VIRTUAL_GROUP_NAME_MAX = 28;
 
 export type VirtualRefusal =

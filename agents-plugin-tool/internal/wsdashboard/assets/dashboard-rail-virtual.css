@@ -22,9 +22,19 @@
 .rail .vg-name { font-size: 12.5px; font-weight: 750; color: var(--wb-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail .vg-count { font-size: 10.5px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: rgb(127 127 127/.24); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
 .rail .vg-head .vg-sp { flex: 1; }
-.rail .vg-act { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: .55; }
-.rail .vg-head:hover .vg-act, .rail .vg-act:focus-visible { opacity: 1; }
+.rail .vg-act { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: .55; }
+.rail .vg-act .i { position: relative; z-index: 1; }
+.rail .vg-head:hover .vg-act, .rail .vg-act:focus-visible, .rail .vgroup.d-holding .vg-act[data-vgroup-delete] { opacity: 1; }
 .rail .vg-act:hover { color: var(--wb-primary); background: var(--wb-muted); }
+.rail .vg-act:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rail .vg-act[data-vgroup-delete] { overflow: hidden; isolation: isolate; touch-action: none; user-select: none; }
+.rail .vg-act[data-vgroup-delete]:hover, .rail .vg-act[data-vgroup-delete]:focus-visible { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent); }
+.rail .vg-act[data-vgroup-delete]:focus-visible { outline-color: var(--wb-fail); }
+.rail .vg-act[data-vgroup-delete]::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 34%, transparent); transform: scale(0); transform-origin: center; opacity: 0; pointer-events: none; z-index: 0; }
+.rail .vg-act[data-vgroup-delete].d-hold-active, .rail .vg-act[data-vgroup-delete].d-hold-ready { opacity: 1; color: var(--wb-fail); }
+.rail .vg-act[data-vgroup-delete].d-hold-active::before { opacity: 1; animation: d-hold-radial var(--d-hold-dur, 1000ms) linear forwards; }
+.rail .vg-act[data-vgroup-delete].d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
+.rail .vg-act[data-vgroup-delete].d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 .rail .vg-empty { padding: 4px 10px; font-size: 11.5px; color: var(--wb-muted-fg); font-style: italic; }
 .rail .vg-none { padding: 8px 6px; font-size: 11.5px; color: var(--wb-muted-fg); font-style: italic; }
 .rail .vg-body { padding: 2px 4px 3px; display: flex; flex-direction: column; gap: 2px; min-height: 14px; }
@@ -119,5 +129,7 @@
   .rail .holdbtn, .rail .vtoggle, .rail .vrow, .rail .kidtog .i { transition: none !important; }
   .rail .holdbtn.d-hold-active::after { animation: none; background: conic-gradient(var(--wb-primary) 1turn, var(--wb-primary) 0); }
   .rail .holdbtn.d-hold-ready::after { background: conic-gradient(var(--wb-primary) 1turn, var(--wb-primary) 0); }
+  .rail .vg-act[data-vgroup-delete].d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
+  .rail .vg-act[data-vgroup-delete].d-hold-ready::before { animation: none; transform: scale(1); opacity: 1; }
   .rail .vrow-dot.live { animation: none; }
 }

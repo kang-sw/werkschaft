@@ -1,4 +1,5 @@
 import {
+  VIRTUAL_GROUP_DELETE_HOLD_MS,
   VIRTUAL_GROUP_NAME_MAX,
   VIRTUAL_HOLD_MS,
   VIRTUAL_VIEW_STORAGE_KEY,
@@ -129,6 +130,7 @@ function postOp(body: Record<string, unknown>): Promise<{ status: number; reply:
 let viewOn = false;
 let posting = 0;
 let holdDelegate: HoldDelegate | null = null;
+let deleteHoldDelegate: HoldDelegate | null = null;
 let drag: VirtualDrag | null = null;
 let dragClickSuppress = false;
 let initialized = false;
@@ -519,6 +521,7 @@ function reapply(): void {
   if (!viewOn) {
     pendingSync = false;
     holdDelegate?.cancel();
+    deleteHoldDelegate?.cancel();
     return;
   }
   if (document.hidden || !railIsVisible()) {
@@ -534,7 +537,10 @@ function setViewMode(on: boolean): void {
   if (viewOn === on) return;
   viewOn = on;
   storeMode(on);
-  if (!on) holdDelegate?.cancel();
+  if (!on) {
+    holdDelegate?.cancel();
+    deleteHoldDelegate?.cancel();
+  }
   reapply();
 }
 
@@ -628,41 +634,17 @@ function openGroupForm(p: HTMLElement, opts: { mode: "create" | "rename"; id?: s
 }
 
 function deleteGroup(p: HTMLElement, id: string): void {
-  const group = groupElement(p, id);
-  if (!group) return;
-  const count = group.querySelectorAll<HTMLElement>(".vrow[data-vrid]").length;
-  const ask = (): Promise<boolean> => {
-    const message = t("js.rail.virtual.delete_confirm");
-    const opts = {
-      accept: t("js.rail.virtual.delete"),
-      cancel: t("js.rail.virtual.cancel"),
-      tone: "danger" as const,
-    };
-    if (typeof window.wsConfirm === "function") {
-      return window.wsConfirm(message, opts).then((ok) => !!ok, () => false);
-    }
-    return Promise.resolve(window.confirm(message));
-  };
-  const finish = (confirmed: boolean): void => {
-    postBusy({ op: "delete", id, confirm: confirmed }, ({ status, reply }) => {
-      if (reply.applied === true && status === 200) {
-        toast(t("js.rail.virtual.saved"));
-      } else if (!confirmed && reply.reason === "confirm") {
-        ask().then((ok) => {
-          if (ok) finish(true);
-        });
-      } else {
-        toast(refusalText(reply.reason, status), "warn");
-      }
-    });
-  };
-  if (count > 0) {
-    ask().then((ok) => {
-      if (ok) finish(true);
-    });
+  if (!groupElement(p, id)) {
+    releaseRail();
     return;
   }
-  finish(false);
+  postBusy({ op: "delete", id, confirm: true }, ({ status, reply }) => {
+    if (reply.applied === true && status === 200) {
+      toast(t("js.rail.virtual.saved"));
+    } else {
+      toast(refusalText(reply.reason, status), "warn");
+    }
+  });
 }
 
 function startGroupEdit(p: HTMLElement, id: string): void {
@@ -1068,12 +1050,6 @@ function onClick(e: MouseEvent): void {
     startGroupEdit(p, rename.getAttribute("data-vgroup-rename") || "");
     return;
   }
-  const del = target.closest<HTMLElement>("[data-vgroup-delete]");
-  if (del) {
-    e.preventDefault();
-    deleteGroup(p, del.getAttribute("data-vgroup-delete") || "");
-    return;
-  }
   const kid = target.closest<HTMLElement>("[data-vkids-toggle]");
   if (kid) {
     e.preventDefault();
@@ -1107,6 +1083,23 @@ function setupHold(): void {
       releaseRail();
     },
   });
+  deleteHoldDelegate?.destroy();
+  deleteHoldDelegate = api.delegate(root, ".vg-act[data-vgroup-delete]", {
+    duration: VIRTUAL_GROUP_DELETE_HOLD_MS,
+    mode: "radial",
+    onConfirm(el) {
+      const p = panel();
+      const id = el.getAttribute("data-vgroup-delete") || "";
+      if (!p || !id) {
+        releaseRail();
+        return;
+      }
+      deleteGroup(p, id);
+    },
+    onCancel() {
+      releaseRail();
+    },
+  });
 }
 
 function init(): void {
@@ -1120,8 +1113,12 @@ function init(): void {
   root.addEventListener("pointerdown", onPointerDown, true);
   setupHold();
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) holdDelegate?.cancel();
-    else if (viewOn) reapply();
+    if (document.hidden) {
+      holdDelegate?.cancel();
+      deleteHoldDelegate?.cancel();
+    } else if (viewOn) {
+      reapply();
+    }
   });
   const syncPending = (): void => {
     if (pendingSync && viewOn) reapply();

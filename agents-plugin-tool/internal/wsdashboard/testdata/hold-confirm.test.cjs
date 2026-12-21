@@ -1245,3 +1245,30 @@ test('secondary pointerdown preserves the sync-canceled primary gesture', () => 
     assert.equal(confirms, 1, 'fresh primary gesture remains usable');
   }
 });
+
+test('hold sets d-holding on .vgroup and prefers nested .vrow over .vgroup', () => {
+  const h = makeHarness();
+  const group = h.makeEl('section', 'vgroup');
+  const head = group.appendChild(h.makeEl('div', 'vg-head'));
+  const delBtn = head.appendChild(h.makeEl('button', 'vg-act'));
+  const vrow = group.appendChild(h.makeEl('div', 'vrow'));
+  const returnBtn = vrow.appendChild(h.makeEl('button', 'holdbtn'));
+  let delConfirms = 0;
+
+  h.api.attach(delBtn, { mode: 'radial', duration: 1000, onConfirm: () => delConfirms++ });
+  h.api.attach(returnBtn, { mode: 'radial', duration: 600 });
+
+  h.fire(delBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 1 });
+  assert.equal(group.classList.contains('d-holding'), true);
+  assert.equal(delBtn.style.getPropertyValue('--d-hold-dur'), '1000ms');
+  h.advance(1000);
+  h.fire(h.window, 'pointerup', { pointerId: 1, clientX: 50, clientY: 20 });
+  assert.equal(delConfirms, 1);
+  assert.equal(group.classList.contains('d-holding'), false);
+
+  h.fire(returnBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 2 });
+  assert.equal(vrow.classList.contains('d-holding'), true);
+  assert.equal(group.classList.contains('d-holding'), false);
+  h.fire(h.window, 'pointercancel', { pointerId: 2 });
+  assert.equal(vrow.classList.contains('d-holding'), false);
+});

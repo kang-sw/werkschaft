@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  VIRTUAL_GROUP_DELETE_HOLD_MS,
   VIRTUAL_GROUP_NAME_MAX,
   VIRTUAL_HOLD_MS,
   VIRTUAL_VIEW_STORAGE_KEY,
@@ -130,6 +131,7 @@ test("600ms radial hold confirms only after ready, cancels early release and res
   const hold = new VirtualHoldModel(clock.timers);
   assert.equal(hold.duration, 600);
   assert.equal(VIRTUAL_HOLD_MS, 600);
+  assert.equal(VIRTUAL_GROUP_DELETE_HOLD_MS, 1000);
   assert.equal(hold.snapshot().state, "idle");
   assert.equal(hold.start(), true);
   assert.equal(hold.start(), false);

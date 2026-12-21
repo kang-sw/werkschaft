@@ -159,7 +159,7 @@
     cancelActive(false, "replaced");
     clearRejection();
     var dur = durationFor(el, opts.duration);
-    var row = el.closest ? (el.closest(".rs") || el.closest(".vrow")) : null;
+    var row = el.closest ? (el.closest(".rs") || el.closest(".vrow") || el.closest(".vgroup")) : null;
     var h = {
       el: el,
       opts: opts,
