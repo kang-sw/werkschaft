@@ -445,17 +445,7 @@
       "registered_at": "2026-12-21T08:24:36Z"
     },
     "261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo": {
-      "registered_at": "2026-12-21T08:24:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T12:48:25Z",
-        "impl": {
-          "branch": "impl/develop/slit-crux-gave"
-        }
-      }
+      "registered_at": "2026-12-21T08:24:16Z"
     },
     "261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics": {
       "registered_at": "2026-12-21T11:31:20Z"
