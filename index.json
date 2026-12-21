@@ -433,7 +433,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261221-bug-desktop-canary-update-feed-and-cutover-409-observability": {
-      "registered_at": "2026-12-21T01:02:14Z"
+      "registered_at": "2026-12-21T01:02:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-21T01:43:56Z"
+      }
     },
     "261221-bug-win-nsis-infallible-rename-aside-install": {
       "registered_at": "2026-12-21T01:02:12Z",
