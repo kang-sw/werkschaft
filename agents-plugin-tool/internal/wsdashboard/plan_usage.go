@@ -1008,28 +1008,36 @@ func (s *planUsageStore) usageDetection(keychain, fresh bool, generation uint64)
 // ChatGPT-account reader "codex" (agy labels its own in plan_usage_agy.go).
 // These are persisted names, not behavior branches (1881 survivor).
 func (s *planUsageStore) entriesLocked(creds planUsageCredentials, now int64) []planUsageEntry {
+	return s.entriesLockedCutoff(creds, now, now)
+}
+
+// entriesLockedCutoff is entriesLocked with an earlier expiry cutoff for
+// window retention; telemetry slot choices pass now-skew so resets that
+// passed within the skew tolerance still reach admission. Live views keep
+// cutoff == now.
+func (s *planUsageStore) entriesLockedCutoff(creds planUsageCredentials, now, cutoff int64) []planUsageEntry {
 	out := []planUsageEntry{}
 	if creds.plan != "" || len(s.claude.Windows) > 0 {
 		c := s.claude
 		c.Harness = "claude"
 		c.Plan = creds.plan
-		out = append(out, currentUsage(c, now))
+		out = append(out, currentUsageCutoff(c, now, cutoff))
 	}
 	werkID := creds.werkID
 	if matchesCodexAndWerkOpenAI(creds.codex, creds.codexMatch, werkID) {
-		out = append(out, s.unifiedCodexOpenAIEntryLocked(now, werkID))
+		out = append(out, s.unifiedCodexOpenAIEntryLockedCutoff(now, werkID, cutoff))
 	} else {
 		if creds.codex {
-			x := s.currentCodexUsageLocked(now)
+			x := s.currentCodexUsageLockedCutoff(now, cutoff)
 			x.Harness = "codex"
 			out = append(out, x)
 		}
 		if werkID.Configured {
-			out = append(out, s.werkOpenAIEntryLocked(now, werkID))
+			out = append(out, s.werkOpenAIEntryLockedCutoff(now, werkID, cutoff))
 		}
 	}
-	out = append(out, s.agyEntriesLocked(now)...)
-	if orEntry, ok := s.openRouterEntryWithMetaLocked(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen, now); ok {
+	out = append(out, s.agyEntriesLockedCutoff(now, cutoff)...)
+	if orEntry, ok := s.openRouterEntryWithMetaLockedCutoff(creds.orConfigured, creds.orMasked, creds.orRejected, creds.orGen, now, cutoff); ok {
 		out = append(out, orEntry)
 	}
 	return out

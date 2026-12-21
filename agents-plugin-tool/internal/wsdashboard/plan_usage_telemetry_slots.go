@@ -267,7 +267,13 @@ func (s *planUsageStore) telemetrySnapshot(now int64) telemetrySnapshot {
 		return telemetrySnapshot{now: now, entries: []planUsageEntry{}}
 	}
 	entries := s.entriesLocked(creds, now)
-	return telemetrySnapshot{now: now, entries: entries, slots: s.telemetrySlotsLocked(entries, piSlot, now)}
+	// Slot choices admit resets that passed within the shared skew tolerance
+	// (now-skew < resetsAt), which live entries above drop as expired. Build
+	// choices from skew-tolerant entries; snapshot.entries keeps the live
+	// expiry filtering its history/matrix consumers rely on. Both builds are
+	// RAM-only over the same bounded entry set.
+	slotEntries := s.entriesLockedCutoff(creds, now, now-tokenMatrixResetSkewTolerance)
+	return telemetrySnapshot{now: now, entries: entries, slots: s.telemetrySlotsLocked(slotEntries, piSlot, now)}
 }
 
 func (s *planUsageStore) resolveTelemetrySlot(id string, now int64) (slotKey, slotKey, *telemetrySlot) {

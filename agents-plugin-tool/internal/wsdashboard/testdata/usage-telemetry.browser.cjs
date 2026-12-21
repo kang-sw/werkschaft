@@ -48,16 +48,17 @@ async function exerciseTelemetry(page, pop, now, out) {
     assert.deepEqual(requests.at(-1), ['GET', [...new URLSearchParams(expected)].sort()]);
   }
 
-  async function checkClock(at) {
-    assert.ok(await option(at).isEnabled());
+  async function checkClock(at, retained = false) {
+    // A retained applied option whose clock disappeared stays visible but disabled.
+    assert.equal(await option(at).isEnabled(), !retained);
     const expected = await page.evaluate(ms => new Intl.DateTimeFormat('ko', {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
     }).format(ms), at);
     assert.ok((await option(at).textContent()).endsWith(expected));
   }
-  async function checkApplied(at, total, count, capture) {
+  async function checkApplied(at, total, count, capture, retained = false) {
     assert.equal(await reset.inputValue(), geminiID(at));
-    await checkClock(at);
+    await checkClock(at, retained);
     const label = await reset.locator('option:checked').textContent();
     assert.match(label, /Gemini/);
     assert.doesNotMatch(label, /리셋 정보 없음/);
@@ -146,7 +147,7 @@ async function exerciseTelemetry(page, pop, now, out) {
     await refresh(next);
     await checkClock(next);
     assert.ok(await all.isChecked());
-    await checkApplied(first, '2,000', 4, 'applied-refresh');
+    await checkApplied(first, '2,000', 4, 'applied-refresh', true);
 
     await reset.selectOption(geminiID(next));
     await checkRequest(5, query);
@@ -156,7 +157,7 @@ async function exerciseTelemetry(page, pop, now, out) {
 
     await refresh();
     assert.equal(await option(0).count(), 0);
-    await checkApplied(next, '1,000', 5, 'missing');
+    await checkApplied(next, '1,000', 5, 'missing', true);
   } finally {
     await page.unroute(history, serveHistory);
   }

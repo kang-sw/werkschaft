@@ -29,11 +29,12 @@ function resetClock(at) {
     hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(at);
 }
 
-function assertGeminiResult(pop, field, at, total) {
+function assertGeminiResult(pop, field, at, total, retained = false) {
   const reset = field('reset');
   assert.equal(reset.value, slotIDs.agy + ':five_hour:gemini:' + at);
   const selected = resetOptionsOf(reset).find(item => item.value === reset.value);
-  assert.ok(selected && !selected.disabled);
+  // A retained applied option whose clock disappeared stays visible but disabled.
+  assert.ok(selected && selected.disabled === retained);
   assert.ok(selected.textContent.endsWith(resetClock(at)));
   assert.ok(reset.title.endsWith(selected.textContent));
   const local = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000)
@@ -290,7 +291,7 @@ test('reset options preserve opaque slot identity, family and availability', asy
   assert.equal(requests.length, 5);
   assert.equal(all.checked, true);
   assert.match(field('status').textContent, /All AgY models/);
-  assertGeminiResult(pop, field, resolvedAt, '1,000');
+  assertGeminiResult(pop, field, resolvedAt, '1,000', true);
   change('reset', resetID(agy, 'five_hour', 'claude_gpt'));
   assert.equal(all.checked, false);
   await request(6, { reset: 1, window: 'five_hour', slot: agy.id, group: 'claude_gpt' })
@@ -321,7 +322,7 @@ test('history offers new reset clocks without changing the applied interval or t
 
   await refresh(next);
   assert.equal(requests.length, 1);
-  assertGeminiResult(pop, field, first, '1,000');
+  assertGeminiResult(pop, field, first, '1,000', true);
   assert.equal(option(next).disabled, false);
   assert.ok(option(next).textContent.endsWith(resetClock(next)));
 
@@ -332,11 +333,11 @@ test('history offers new reset clocks without changing the applied interval or t
 
   await refresh();
   // No disabled :0 noise row is synthesized; the applied clock is retained
-  // as the single extra option until the user switches away.
+  // as the single disabled extra option until the user switches away.
   assert.equal(option(0), undefined);
-  assert.ok(option(next) && !option(next).disabled);
+  assert.ok(option(next) && option(next).disabled);
   assert.ok(option(next).textContent.endsWith(resetClock(next)));
-  assertGeminiResult(pop, field, next, '0');
+  assertGeminiResult(pop, field, next, '0', true);
   assert.equal(requests.length, 2);
 });
 

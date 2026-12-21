@@ -533,7 +533,7 @@
         var found = [];
         (function walk(node) {
           Array.from(node.children || []).forEach(function (child) {
-            if (child.tagName === "option") found.push(child);
+            if (String(child.tagName || "").toLowerCase() === "option") found.push(child);
             walk(child);
           });
         })(reset);
@@ -616,7 +616,7 @@
         if (extraReset && (!windowChoice || extraReset.id !== windowChoice.id)) {
           var extraParent = extraReset.item.parentNode;
           if (extraParent) extraParent.removeChild(extraReset.item);
-          if (extraParent && extraParent.tagName === "optgroup" && !extraParent.children.length) {
+          if (extraParent && String(extraParent.tagName || "").toLowerCase() === "optgroup" && !extraParent.children.length) {
             if (extraParent.parentNode) extraParent.parentNode.removeChild(extraParent);
             delete resetGroups[extraReset.window || "five_hour"];
           }
@@ -669,6 +669,10 @@
         }
         slot.disabled = reset.disabled = !bySlot.size;
         sync(id, windowChoice, both);
+        // An applied selection retained across a refresh stays visible with
+        // its clock but disabled, so it cannot be re-applied once the user
+        // switches away. (The server-resolved clock extra stays enabled.)
+        if (extraReset) extraReset.item.disabled = true;
       };
       return sync;
     }
