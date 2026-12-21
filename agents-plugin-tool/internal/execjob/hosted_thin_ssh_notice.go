@@ -22,10 +22,12 @@ const thinSSHLockNotice = "wslock: local exec.locked invoked with a plain ssh cl
 // only when argv[0]'s basename is exactly ssh or ssh.exe, and a shell
 // payload matches only when its first command word (after leading blank or
 // comment lines, KEY=VAL assignments, and an exec/command prefix) is ssh
-// or ssh.exe and the first logical line carries no top-level &&, ||, or ;
-// chain. Compound scripts and substrings such as core.sshCommand=ssh
-// never match; the heredoc body after a plain ssh first line is not
-// inspected.
+// or ssh.exe, the first logical line carries no top-level &&, ||, or ;
+// chain, and no later executable line follows the first command. Heredoc
+// bodies declared on the first line are not inspected, but a local command
+// after the heredoc terminator suppresses the advisory like any other
+// later line. Compound scripts and substrings such as core.sshCommand=ssh
+// never match.
 func thinSSHPayloadNotice(profile, mode string, argv []string, command string) string {
 	if profile != "" || mode == wslockremote.ModeHold {
 		return ""
@@ -58,20 +60,62 @@ func thinSSHIsProgram(name string) bool {
 	return false
 }
 
-// thinSSHShellIsPlainSSH inspects the first logical line of a shell command.
+// thinSSHShellIsPlainSSH inspects a shell command: the first logical line
+// must be a plain ssh invocation, heredoc bodies declared on that line are
+// skipped, and no executable line may remain afterward.
 func thinSSHShellIsPlainSSH(command string) bool {
-	line := thinSSHFirstLine(command)
-	if line == "" || thinSSHHasTopLevelSeparator(line) {
+	lines := strings.Split(command, "\n")
+	start := -1
+	for i, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		start = i
+		break
+	}
+	if start < 0 {
 		return false
 	}
-	rest := strings.TrimLeft(line, " \t")
+	line, next := thinSSHLogicalLine(lines, start)
+	if strings.TrimSpace(line) == "" || thinSSHHasTopLevelSeparator(line) || !thinSSHLeadingIsSSH(line) {
+		return false
+	}
+	for _, delim := range thinSSHHeredocDelimiters(line) {
+		found := false
+		for next < len(lines) {
+			text := strings.TrimSpace(strings.TrimSuffix(lines[next], "\r"))
+			next++
+			if text == delim {
+				found = true
+				break
+			}
+		}
+		if !found {
+			// The heredoc body runs to end of command; nothing follows it.
+			return true
+		}
+	}
+	for ; next < len(lines); next++ {
+		trimmed := strings.TrimSpace(lines[next])
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			return false
+		}
+	}
+	return true
+}
+
+// thinSSHLeadingIsSSH reports whether the first command word of the line,
+// after optional KEY=VAL assignments and an exec/command prefix, is ssh.
+func thinSSHLeadingIsSSH(line string) bool {
+	rest := strings.TrimLeft(line, " \t\r\n")
 	for {
 		word, next := thinSSHShellWord(rest)
 		if word == "" {
 			return false
 		}
 		if thinSSHIsEnvAssignment(word) {
-			rest = strings.TrimLeft(rest[next:], " \t")
+			rest = strings.TrimLeft(rest[next:], " \t\r\n")
 			if rest == "" {
 				return false
 			}
@@ -79,7 +123,7 @@ func thinSSHShellIsPlainSSH(command string) bool {
 		}
 		switch strings.Trim(word, `"'`) {
 		case "exec", "command":
-			rest = strings.TrimLeft(rest[next:], " \t")
+			rest = strings.TrimLeft(rest[next:], " \t\r\n")
 			if rest == "" {
 				return false
 			}
@@ -89,30 +133,136 @@ func thinSSHShellIsPlainSSH(command string) bool {
 	}
 }
 
-// thinSSHFirstLine returns the first non-blank, non-comment logical line,
-// joining backslash-newline continuations. Later lines (including a
-// heredoc body) are not inspected, so a plain ssh heredoc invocation
-// matches on its first line alone.
-func thinSSHFirstLine(command string) string {
-	lines := strings.Split(command, "\n")
-	for i, raw := range lines {
-		line := strings.TrimSuffix(raw, "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+// thinSSHLogicalLine returns the logical line starting at lines[start]
+// plus the index of the first unconsumed line. Backslash-newline
+// continuations and lines joined by a still-open single or double quote
+// belong to the same command; later lines are separate commands.
+func thinSSHLogicalLine(lines []string, start int) (string, int) {
+	logical := strings.TrimSuffix(lines[start], "\r")
+	next := start + 1
+	for next < len(lines) {
+		trimmedRight := strings.TrimRight(logical, " \t")
+		switch {
+		case strings.HasSuffix(trimmedRight, `\`) && !strings.HasSuffix(trimmedRight, `\\`):
+			logical = strings.TrimSuffix(trimmedRight, `\`) + strings.TrimSuffix(lines[next], "\r")
+		case thinSSHQuoteOpen(logical):
+			logical += "\n" + strings.TrimSuffix(lines[next], "\r")
+		default:
+			return logical, next
+		}
+		next++
+	}
+	return logical, next
+}
+
+// thinSSHQuoteOpen reports whether scanning s ends inside a single or
+// double quote (a trailing comment does not open a quote).
+func thinSSHQuoteOpen(s string) bool {
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
 			continue
 		}
-		logical := line
-		for i+1 < len(lines) {
-			trimmedRight := strings.TrimRight(logical, " \t")
-			if !strings.HasSuffix(trimmedRight, `\`) || strings.HasSuffix(trimmedRight, `\\`) {
-				break
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
 			}
-			i++
-			logical = strings.TrimSuffix(trimmedRight, `\`) + strings.TrimSuffix(lines[i], "\r")
+			continue
 		}
-		return logical
+		switch c {
+		case '\\':
+			escaped = true
+		case '\'':
+			if !inDouble {
+				inSingle = true
+			}
+		case '"':
+			inDouble = !inDouble
+		case '#':
+			if !inDouble && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '\n') {
+				return inSingle || inDouble
+			}
+		}
 	}
-	return ""
+	return inSingle || inDouble
+}
+
+// thinSSHHeredocDelimiters lists, in order, the heredoc terminators
+// declared by << operators outside quotes on one logical line. Herestrings
+// (<<<) declare no body lines and are skipped.
+func thinSSHHeredocDelimiters(line string) []string {
+	var delims []string
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			escaped = true
+		case '\'':
+			if !inDouble {
+				inSingle = true
+			}
+		case '"':
+			inDouble = !inDouble
+		case '#':
+			if !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == '\n') {
+				return delims
+			}
+		case '<':
+			if inDouble || i+1 >= len(line) || line[i+1] != '<' {
+				continue
+			}
+			j := i + 2
+			if j < len(line) && line[j] == '<' {
+				i = j
+				continue
+			}
+			if j < len(line) && line[j] == '-' {
+				j++
+			}
+			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+				j++
+			}
+			if j >= len(line) {
+				i = j - 1
+				continue
+			}
+			if line[j] == '\'' || line[j] == '"' {
+				quote := line[j]
+				j++
+				wordStart := j
+				for j < len(line) && line[j] != quote {
+					j++
+				}
+				if wordStart < j {
+					delims = append(delims, line[wordStart:j])
+				}
+				i = j
+				continue
+			}
+			wordStart := j
+			for j < len(line) && !strings.ContainsRune(" \t\r\n;&|()<>", rune(line[j])) {
+				j++
+			}
+			if wordStart < j {
+				delims = append(delims, line[wordStart:j])
+			}
+			i = j - 1
+		}
+	}
+	return delims
 }
 
 // thinSSHHasTopLevelSeparator reports whether the line chains commands
@@ -155,7 +305,7 @@ func thinSSHHasTopLevelSeparator(line string) bool {
 				return true
 			}
 		case '#':
-			if !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			if !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == '\n') {
 				return false
 			}
 		}

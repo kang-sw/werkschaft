@@ -30,7 +30,11 @@ func TestThinSSHPayloadNotice(t *testing.T) {
 
 		// Shell form: plain ssh first command.
 		{name: "cmd ssh", command: "ssh host 'cmd'", want: true},
-		{name: "cmd ssh heredoc", command: "ssh host 'bash -se' <<'REMOTE'\necho hi\nREMOTE", want: true},
+		{name: "cmd ssh heredoc", command: "ssh host 'bash -se' <<'REMOTE'\necho a && echo b; echo c || echo d\nREMOTE", want: true},
+		{name: "cmd ssh heredoc dash terminator", command: "ssh host 'bash -se' <<-REMOTE\necho hi\n\tREMOTE", want: true},
+		{name: "cmd ssh heredoc trailing comment", command: "ssh host 'bash -se' <<'REMOTE'\necho hi\nREMOTE\n# done", want: true},
+		{name: "cmd ssh multiline quoted", command: "ssh host 'echo a\necho b'", want: true},
+		{name: "cmd ssh trailing comment line", command: "ssh host true\n# note", want: true},
 		{name: "cmd ssh env prefix", command: "FOO=1 ssh -o ServerAliveInterval=30 host", want: true},
 		{name: "cmd ssh exec prefix", command: "exec ssh host", want: true},
 		{name: "cmd ssh command prefix", command: "command ssh host", want: true},
@@ -48,6 +52,8 @@ func TestThinSSHPayloadNotice(t *testing.T) {
 		{name: "cmd ssh then or chain", command: "ssh host true || echo done"},
 		{name: "cmd ssh then semicolon chain", command: "ssh host true; echo done"},
 		{name: "cmd local then ssh chain", command: "echo start; ssh host true"},
+		{name: "cmd ssh then local line", command: "ssh host true\ngo test ./..."},
+		{name: "cmd ssh heredoc then local line", command: "ssh host 'bash -se' <<'REMOTE'\necho a && echo b\nREMOTE\ngo test ./..."},
 
 		// Gates: remote profiles and hold mode never fire.
 		{name: "remote profile argv", profile: "builder", argv: []string{"ssh", "host"}},
