@@ -277,75 +277,28 @@ func (h *Hub) callContext() (context.Context, context.CancelFunc) {
 }
 
 // errRetiringGenerationRetry is an internal selection signal, consumed only
-// by CoreShardHost.LaunchShard's paced retry. ensureCoreShardGeneration
-// returns it (promptly, never after a long internal loop) when its slow path
-// ensured a generation that pick excluded solely because it is retiring,
-// while the generation is otherwise eligible (not drain-only, not incapable,
-// authenticated and verified). A real lack of support still returns
-// unsupported_feature, and inventory uncertainty still fails closed.
+// by CoreShardHost.LaunchShard's paced retry, when the ensured generation
+// was excluded solely for retiring or lost map identity before re-lock.
+// Real lack of support still returns unsupported_feature.
 var errRetiringGenerationRetry = errors.New("holderhub: selected Core generation is retiring; retry selection")
 
-// launchRetryDelay is the capped exponential pace for repeated no-progress
-// transient pre-RPC retries: 5ms, 10ms, 20ms, 40ms, 80ms, 160ms, then 200ms.
-// Keeping the first retry cheap preserves fast admissions while bounding
-// repeated Ensure/Discover work on repeated misses.
-func launchRetryDelay(failures int) time.Duration {
-	const base = 5 * time.Millisecond
-	const ceiling = 200 * time.Millisecond
-	if failures <= 0 {
-		return base
-	}
-	if failures >= 6 {
-		return ceiling
-	}
-	d := base << uint(failures)
-	if d > ceiling {
-		return ceiling
-	}
-	return d
-}
-
-// waitLaunchRetry paces one transient pre-RPC retry (a retiring or replaced
-// generation observed before Reserve/ShardLaunch). It must be called with no
-// Hub lock and no generation pin held; the caller keeps only its selecting
-// count. h.stopping/h.closed take priority over ctx expiry, including when
-// Close cancelled ctx, so a stopping Hub reports wsholder.ErrStopping rather
-// than ctx.Err(). progress, when non-nil, is an in-memory recheck called with
-// no locks held (the closure takes mu itself); when it reports progress the
-// wait is skipped and the failure count resets, so an already-eligible
-// alternate generation is not starved behind the timer. Otherwise the wait
-// selects on ctx.Done and the launchRetryAfter timer (real timer in
-// production); stopping is therefore observed on entry, on progress recheck,
-// and on wake. It returns the next failure count: reset to 0 on in-memory
-// progress, incremented after a timed wait. A non-nil error is terminal for
-// the caller: wsholder.ErrStopping when stopping/closed wins, else ctx.Err().
-func (h *Hub) waitLaunchRetry(ctx context.Context, failures int, progress func() bool) (int, error) {
+// waitLaunchRetry paces one transient pre-RPC retry with no lock or
+// generation pin held. Stopping wins over ctx expiry, on entry and on wake.
+func (h *Hub) waitLaunchRetry(ctx context.Context, delay time.Duration) error {
 	h.mu.Lock()
 	stopped := h.stopping || h.closed
 	h.mu.Unlock()
 	if stopped {
-		return failures, wsholder.ErrStopping
+		return wsholder.ErrStopping
 	}
 	if err := ctx.Err(); err != nil {
-		return failures, err
-	}
-	if progress != nil && progress() {
-		h.mu.Lock()
-		stopped := h.stopping || h.closed
-		h.mu.Unlock()
-		if stopped {
-			return failures, wsholder.ErrStopping
-		}
-		if err := ctx.Err(); err != nil {
-			return failures, err
-		}
-		return 0, nil
+		return err
 	}
 	var timer <-chan time.Time
 	if h.launchRetryAfter != nil {
-		timer = h.launchRetryAfter(launchRetryDelay(failures))
+		timer = h.launchRetryAfter(delay)
 	} else {
-		timer = time.After(launchRetryDelay(failures))
+		timer = time.After(delay)
 	}
 	select {
 	case <-ctx.Done():
@@ -355,12 +308,9 @@ func (h *Hub) waitLaunchRetry(ctx context.Context, failures int, progress func()
 	stopped = h.stopping || h.closed
 	h.mu.Unlock()
 	if stopped {
-		return failures + 1, wsholder.ErrStopping
+		return wsholder.ErrStopping
 	}
-	if err := ctx.Err(); err != nil {
-		return failures + 1, err
-	}
-	return failures + 1, nil
+	return ctx.Err()
 }
 func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
 	if budget <= 0 {
@@ -655,8 +605,12 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	// replaced generation is a transient race for unpinned calls while the
 	// Hub is live; it is never retried past Reserve below.
 	var g *generation
-	launchFailures := 0
-	for {
+	for backoff := time.Duration(0); ; backoff = min(max(backoff*2, 5*time.Millisecond), 200*time.Millisecond) {
+		if backoff > 0 {
+			if err := h.waitLaunchRetry(ctx, backoff); err != nil {
+				return "", err
+			}
+		}
 		selected, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
 		if err != nil {
 			return "", err
@@ -680,19 +634,6 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 		}
 		if shard == nil && (g.retiring || h.generations[g.record.ID] != g) {
 			h.mu.Unlock()
-			next, waitErr := h.waitLaunchRetry(ctx, launchFailures, func() bool {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				if h.stopping || h.closed {
-					return false
-				}
-				replacement := h.generations[g.record.ID]
-				return replacement != nil && !replacement.retiring
-			})
-			launchFailures = next
-			if waitErr != nil {
-				return "", waitErr
-			}
 			continue
 		}
 		// Retirement may have won the gap between setup and admission. Never

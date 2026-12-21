@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -133,15 +134,14 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 	var sequence uint64
 	var candidate string
 	var pending *coreShardAdmission
-	launchFailures := 0
-	for {
+	for backoff := time.Duration(0); ; backoff = min(max(backoff*2, 5*time.Millisecond), 200*time.Millisecond) {
+		if backoff > 0 {
+			if err := h.waitLaunchRetry(ctx, backoff); err != nil {
+				return "", err
+			}
+		}
 		selected, ensureErr := h.ensureCoreShardGeneration(ctx)
 		if errors.Is(ensureErr, errRetiringGenerationRetry) {
-			next, waitErr := h.waitLaunchRetry(ctx, launchFailures, h.coreShardLaunchProgress(g))
-			launchFailures = next
-			if waitErr != nil {
-				return "", waitErr
-			}
 			continue
 		}
 		if ensureErr != nil {
@@ -158,11 +158,6 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		}
 		if g.retiring || h.generations[g.record.ID] != g {
 			h.mu.Unlock()
-			next, waitErr := h.waitLaunchRetry(ctx, launchFailures, h.coreShardLaunchProgress(g))
-			launchFailures = next
-			if waitErr != nil {
-				return "", waitErr
-			}
 			continue
 		}
 		g.inflight++
@@ -193,15 +188,6 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 			if !h.coreShardSelectionReadyLocked(g) || !h.coreShardClientReadyLocked(g, role, c) {
 				h.mu.Unlock()
 				h.endAdmission(g)
-				if ctx.Err() != nil {
-					return "", ctx.Err()
-				}
-				h.mu.Lock()
-				stopped := h.stopping || h.closed
-				h.mu.Unlock()
-				if stopped {
-					return "", wsholder.ErrStopping
-				}
 				continue
 			}
 			if floor := h.coreShardFloors[shardSlotKey{harness: key.Harness, slot: key.Slot}]; floor > key.CredGen {
@@ -217,9 +203,6 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		}
 		h.endAdmission(g)
 		if err != nil {
-			if ctx.Err() != nil {
-				return "", err
-			}
 			h.mu.Lock()
 			stopped := h.stopping || h.closed
 			transient := g.retiring || h.generations[g.record.ID] != g
@@ -230,26 +213,15 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 				return "", wsholder.ErrStopping
 			}
 			if transient {
-				next, waitErr := h.waitLaunchRetry(ctx, launchFailures, h.coreShardLaunchProgress(g))
-				launchFailures = next
-				if waitErr != nil {
-					return "", waitErr
-				}
 				continue
 			}
 			if stillReady && (c == nil || roleCurrent) {
 				return "", err
 			}
+			if ctx.Err() != nil {
+				return "", err
+			}
 			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		h.mu.Lock()
-		stopped := h.stopping || h.closed
-		h.mu.Unlock()
-		if stopped {
-			return "", wsholder.ErrStopping
 		}
 	}
 	defer h.endAdmission(g)
@@ -516,19 +488,11 @@ func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error
 		return nil, errCoreShardInventory
 	}
 	// Manager.Ensure may return the still-accepting cached generation that
-	// pick just excluded solely for retiring. That retirement-only miss is
-	// transient for LaunchShard (retirement may reset retiring, finish, or
-	// be replaced by a fresh generation), so signal a paced retry instead of
-	// unsupported_feature. Direct callers get the prompt internal signal;
-	// this function never loops here. A replaced ensured pointer resolves to
-	// its current map entry for the same check. Drain-only, incapable,
-	// unverified or otherwise ineligible generations keep unsupported_feature.
-	candidate := ensured
-	if candidate != nil && h.generations[candidate.record.ID] != candidate {
-		candidate = h.generations[candidate.record.ID]
-	}
-	retirementOnly := candidate != nil && candidate.retiring &&
-		h.coreShardGenerationEligibleIgnoringRetiringLocked(candidate)
+	// pick excluded solely for retiring, or that generation may lose map
+	// identity before this re-lock. Both are transient for LaunchShard;
+	// genuine lack of support still fails closed below.
+	retirementOnly := h.generations[ensured.record.ID] != ensured ||
+		(ensured.retiring && h.coreShardGenerationEligibleIgnoringRetiringLocked(ensured))
 	h.mu.Unlock()
 	if retirementOnly {
 		return nil, errRetiringGenerationRetry
@@ -655,43 +619,6 @@ func (h *Hub) coreShardGenerationEligibleIgnoringRetiringLocked(g *generation) b
 	}
 	c := g.clients[harnessRole]
 	return c != nil && c.Err() == nil && c.Endpoint().ID == g.record.ID && tenantCapable(c)
-}
-
-// coreShardLaunchProgress returns the in-memory recheck for paced LaunchShard
-// retries: the previously selected generation healed, or (in Core-required
-// mode) any eligible generation is now pickable — expected hash first via
-// pick's own ordering, then any authenticated capable compatible generation.
-// Checking this before a timed wait means an alternate generation that is
-// already in memory is retried immediately instead of starving behind the
-// timer; the next ensure fast path then picks it without Discover work. The
-// returned closure takes mu itself and must be called with no lock held.
-func (h *Hub) coreShardLaunchProgress(old *generation) func() bool {
-	return func() bool {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.stopping || h.closed {
-			return false
-		}
-		if old != nil && !old.retiring && h.generations[old.record.ID] == old &&
-			h.coreShardSelectionReadyLocked(old) {
-			return true
-		}
-		if h.opts.RequireCoreShards {
-			return h.pickCoreShardGenerationLocked("") != nil
-		}
-		for _, cand := range h.generations {
-			if cand.retiring || h.generations[cand.record.ID] != cand {
-				continue
-			}
-			if cand.record.Kind != "" && cand.record.Kind != "core" {
-				continue
-			}
-			if cand.liveClientLocked() != nil {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 // Caller holds Hub.mu. Prefer the expected binary hash, then any supported
