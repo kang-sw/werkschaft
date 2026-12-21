@@ -421,7 +421,7 @@ func (s *mailArchiveStaging) commit(ctx context.Context, r *pluginRunner, req Ma
 	// Identity is settled: the slot is consumed exactly once from here, and
 	// every failure path removes the staging file (retry requires a fresh
 	// prepare, matching the single-pass stream contract).
-	if !s.forceConsumeSlot(slot) {
+	if !s.consumeSlot(slot) {
 		return MailArchiveBlobCommitResult{}, mailArchiveInvalid("unknown blob_token")
 	}
 	cleanup := func() { _ = os.Remove(slot.path) }
@@ -458,16 +458,6 @@ func (s *mailArchiveStaging) commit(ctx context.Context, r *pluginRunner, req Ma
 		return MailArchiveBlobCommitResult{}, mailCommitRPCError(putErr)
 	}
 	return MailArchiveBlobCommitResult{SHA256: blob.SHA256, SizeBytes: blob.SizeBytes, MIME: blob.MIME}, nil
-}
-
-func (s *mailArchiveStaging) forceConsumeSlot(slot *mailArchiveSlot) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.slots[slot.token]; !ok {
-		return false
-	}
-	delete(s.slots, slot.token)
-	return true
 }
 
 func (s *mailArchiveStaging) discard(slot *mailArchiveSlot) {
