@@ -3,6 +3,7 @@ title: "가상 그룹 삭제 버튼 1초 홀드(radial hold-to-delete) 적용"
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: a0d89183d580bf98
+completed: 2026-12-22
 ---
 
 # Virtual Group Delete Button 1-Second Radial Hold
@@ -107,3 +108,33 @@ This one-shot behavior makes accidental deletion too easy compared to other dest
      - Keyboard hold (Enter/Space) completes deletion and Escape cancels cleanly.
    - Capture the implemented delete button in idle, holding, and ready states in dark and light themes. Compare the result side by side with `ai-docs/assets/mockups/261218/rail-virtual-groups-view/index.html` for surrounding rail layout and the existing radial reference at `agents-plugin-tool/internal/wsdashboard/assets/dashboard-rail-virtual.css:61-71` / `dashboard-composer-ucmd.css:719-776` for hold feedback; record the confirmed (6453) gesture change and any accepted deviations.
    - Run `go test ./internal/wsi18n/...` and `go test ./internal/wsdashboard -run TestRailVirtualGroups` separately from `agents-plugin-tool/` (the rail filter does not select i18n tests), then `go test -tags browser ./internal/wsdashboard -run '^TestRailVirtualGroupsBrowser$'` (`agents-plugin-tool/internal/wsdashboard/rail_virtual_groups_browser_test.go#L1-L17`) with Playwright env (`NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`, `WS_REQUIRE_FRONTEND_BUILD=1`), confirming 0 console/page errors and reviewing the expected ticket implementation diff with `git diff --check`.
+
+### Result (759e84fce3dc) - 2026-12-22
+
+Converted `[data-vgroup-delete]` on the session rail virtual-group header from a single-click / `window.wsConfirm` flow to a `1000ms` radial hold via the existing `window.WsHoldConfirm.delegate` controller, with immediate deletion (`POST {op: "delete", id, confirm: true}`) on completion and release inside the button (or via keyboard `Enter`/`Space`).
+
+- **What landed (`2975999dd6a1..759e84fce3dc`, 18 files, +317 / -87):**
+  - `agents-plugin-tool/frontend/src/lib/rail-virtual-groups-model.ts` & `.test.ts`: added `VIRTUAL_GROUP_DELETE_HOLD_MS = 1000` and asserted it in unit tests.
+  - `agents-plugin-tool/frontend/src/rail-virtual-groups.ts`: delegated `.vg-act[data-vgroup-delete]` through `WsHoldConfirm.delegate` (`mode: "radial"`, `duration: VIRTUAL_GROUP_DELETE_HOLD_MS`), wired cancellation on `reapply(!viewOn)`, `setViewMode(false)`, and `visibilitychange(hidden)` alongside `holdDelegate`, removed plain click dispatch in `onClick`, and simplified `deleteGroup` to immediately post `{op: "delete", id, confirm: true}` without `window.wsConfirm` / `window.confirm`.
+  - `agents-plugin-tool/internal/wsdashboard/assets/hold-confirm.js` & `testdata/hold-confirm.test.cjs`: extended `startHold` row fallback from `.rs || .vrow` to `.rs || .vrow || .vgroup` so `.vgroup` gets/clears `.d-holding` during delete holds while nested `.vrow` holds keep scoping to `.vrow`; added fake-clock unit test verifying `.vgroup` holding cleanup and `.vrow` precedence.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-rail-virtual.css`: added `position: relative`, `overflow: hidden`, `isolation: isolate`, `touch-action: none`, `user-select: none`, and `opacity: 1` while holding/ready on `.vg-act[data-vgroup-delete]`, reusing the existing danger-toned `--wb-fail` / `d-hold-radial` compositor animation pattern from `.rail .rforget` and `.rail .drstop.d-stop-unsafe` with `prefers-reduced-motion: reduce` static fallback.
+  - `agents-plugin-tool/internal/wsi18n/tables/*.json` (all 11 locales): updated `rail.virtual.delete` across all 11 locale tables (`en`: `"Delete virtual group (hold 1s)"`, `ko`: `"가상 그룹 삭제 (1초 길게 누르기)"`, plus localized `ja`, `de`, `es`, `fr`, `it`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`), and removed unused `js.rail.virtual.delete_confirm` and `js.rail.virtual.delete` keys across all 11 locales (only referenced by the removed `ask()` modal, and enforced by `wsi18n/keys_test.go`).
+  - `agents-plugin-tool/internal/wsdashboard/testdata/rail-virtual-groups.browser.cjs`: replaced the modal delete assertions with full acceptance covering tooltip/`aria-label` in `en` and `ko`, CSS geometry/visibility (`position: relative`, `touch-action: none`, `overflow: hidden`, `opacity: 1`), plain click / early release / pointer-leave cancellation sending zero delete POSTs on both empty and non-empty groups, full 1000ms pointer hold deleting both empty and non-empty groups with `{op: "delete", id, confirm: true}` and no `.ws-confirm` modal (returning `boardsession` to the physical rail), keyboard `Escape` cancel and `Enter`/`Space` completion, and `prefers-reduced-motion: reduce` disabling the radial animation.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && node build.mjs && npm run verify`: pass (exit 0; typecheck, unit tests, node suites incl. `hold-confirm.test.cjs`, `TestFrontendSourceContract*`, `TestJSTestwaitRatchet`).
+  - `cd agents-plugin-tool && go test -count=1 ./internal/wsi18n/...`: pass (`12.050s`).
+  - `cd agents-plugin-tool && go test -count=1 ./internal/wsdashboard -run TestRailVirtualGroups`: pass (`2.491s`).
+  - `WS_REQUIRE_FRONTEND_BUILD=1 WS_RAIL_VIRTUAL_SHOTS=... go test -count=1 -v -tags browser ./internal/wsdashboard -run '^TestRailVirtualGroupsBrowser$'`: pass (`34.12s`, 0 console/page errors).
+  - `git diff --check`: clean.
+  - Visual comparison: inspected `delete-{idle,holding,ready}-{dark,light}.png` and `rail-virtual-dark.png` (captured under `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/cardiacboundlessdiametergoldmine/vgroup-del-shots`) against `ai-docs/assets/mockups/261218/rail-virtual-groups-view/index.html` and `.rforget`/`.drstop.d-stop-unsafe` radial fill — match, zero clipping or flicker, clear danger contrast in both dark and light themes; confirmed (6453) hold gesture replaces prior single-click/modal behavior.
+- **Review (`full`, range `2975999dd6a1d8ff283ff1f0bb0bc3da74567f64..759e84fce3dc4d984f01ce7743174c0883b182ec`, 0 findings, 0 unresolved escalations):**
+  - R1 `fit:medium` (clean): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/86691b17-01-findings.md`
+  - R1 `test:medium` (clean): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/b8d98ada-01-findings.md`
+  - R1 `correctness:medium` (clean, emitted escalation cleared below): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/cce8b732-01-findings.md`
+  - R1 `performance:medium` (clean, emitted escalation cleared below): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/e39fb2c3-01-findings.md`
+  - Uncapped `:large` selective escalation clearance (`outcome: clear`, consolidated `id:unwantedstylusfreightfootpath`): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/46977ebb-01-findings.md`
+    - `correctness:large` clean (`coilpuggardenunquote`, `2026-12-21T15:26:20Z`): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/0ca8b983-01-findings.md`
+    - `performance:large` clean (`nearlysaucinesswheneveruniformed`, `2026-12-21T15:25:54Z`): `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/ea6a4d54-01-findings.md`
+- **Decisions:**
+  - Compatibility tier `T0` transparent (existing `POST /rail/virtual-groups` `{op: "delete", id, confirm: true}` contract unchanged).
+  - Removed both `js.rail.virtual.delete` and `js.rail.virtual.delete_confirm` across all 11 locale tables because neither remained referenced after removing the `wsConfirm` modal and `wsi18n/keys_test.go` forbids unused English keys.
