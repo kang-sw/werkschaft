@@ -2880,7 +2880,7 @@ authenticated-health owner proof plus OS listener ownership, best-effort
 verified prior-PID termination only after stall reproof, closed-set step tokens
 and positive OS death verification
 (`desktop/electron/runtime-manager.cjs:382-621,985-1060`,
-`cutover-process.cjs:1-24,470-736`, `main.cjs:755-786`); ordinary Full Quit
+`cutover-process.cjs:1-24,576-869`, `main.cjs:755-786`); ordinary Full Quit
 keeps its separate remote-lock rescue unchanged
 (`runtime-manager.cjs:754-794,812-884`). Do **not** run
 `daemon-start --below-floor`, delete `daemon-minor-floor`, or open
