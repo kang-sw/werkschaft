@@ -449,7 +449,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T01:43:47Z"
+        "touched_at": "2026-12-21T01:45:09Z",
+        "impl": {
+          "branch": "impl/develop/pushy-shawl-empty"
+        }
       }
     }
   }
