@@ -117,6 +117,40 @@ func mailMetaOf(data map[string]any) map[string]any {
 	return nil
 }
 
+// mailMetaStringList reads a string-list field (today: references) from a
+// normalized mail_meta object, dropping non-string and empty entries.
+func mailMetaStringList(meta map[string]any, field string) []string {
+	arr, ok := meta[field].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if text := stringData(item); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// strippedMailMetaJSON marshals mail_meta for the archive without the raw
+// body_html: the sanitized body lives in its own column, and raw adapter
+// HTML must never be retained inside archived metadata (Decision 3).
+// references and is_unread are retained verbatim for thread grouping.
+func strippedMailMetaJSON(meta map[string]any) string {
+	if meta == nil {
+		return "{}"
+	}
+	clean := make(map[string]any, len(meta))
+	for k, v := range meta {
+		if k == "body_html" {
+			continue
+		}
+		clean[k] = v
+	}
+	return jsonData(clean, "{}")
+}
+
 // reconcileCommittedMailArchive drives any pending post-commit archive
 // work for one committed sent message before Service.Send may report
 // success for it. A committed shared row alone is not completion: the
@@ -514,16 +548,22 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	}
 	recipients := []string{}
 	isStarred := false
+	isUnread := false
 	subject := ""
 	inReplyTo := stringData(data["reply_to_ext_msg_id"])
+	var references []string
 	if meta != nil {
 		subject = stringData(meta["subject"])
 		if v, ok := meta["is_starred"].(bool); ok {
 			isStarred = v
 		}
+		if v, ok := meta["is_unread"].(bool); ok {
+			isUnread = v
+		}
 		if v := stringData(meta["in_reply_to"]); v != "" {
 			inReplyTo = v
 		}
+		references = mailMetaStringList(meta, "references")
 		for _, field := range []string{"to", "cc", "bcc"} {
 			if arr, ok := meta[field].([]any); ok {
 				for _, item := range arr {
@@ -534,6 +574,11 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 			}
 		}
 	}
+	if inReplyTo == "" && len(references) > 0 {
+		// No explicit parent: the last References entry is the immediate
+		// ancestor in the References chain (RFC 5322 §3.6.5).
+		inReplyTo = references[len(references)-1]
+	}
 	var sizeBytes int64
 	for _, ref := range refs {
 		sizeBytes += ref.SizeBytes
@@ -541,6 +586,22 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	serverDeletedAt := ""
 	if deletedMS := int64Data(data["deleted_at_ms"]); deletedMS > 0 {
 		serverDeletedAt = formatMailArchiveTime(time.UnixMilli(deletedMS).UTC())
+	}
+	// Adapter HTML is untrusted: sanitize on ingest (Decision 3) and
+	// stamp the stripped metadata. Raw body_html never reaches the
+	// archive in any column; the sanitized body and blocked-image list
+	// are a pair generated together, so a replacement body always
+	// replaces its blocked list (an empty list clears the old one).
+	rawHTML := ""
+	if meta != nil {
+		rawHTML = stringData(meta["body_html"])
+	}
+	sanitizedHTML, blockedImages := SanitizeMailHTML(rawHTML)
+	blockedImagesJSON := "[]"
+	if len(blockedImages) > 0 {
+		if encoded, err := json.Marshal(blockedImages); err == nil {
+			blockedImagesJSON = string(encoded)
+		}
 	}
 	msg := wsmailarchive.Message{
 		PluginID: pluginID, WorkspaceExtID: workspace, ExtMsgID: msgID,
@@ -551,15 +612,13 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 		SenderExtID: stringData(data["sender_ext_id"]), SenderName: sender.name, SenderEmail: sender.email,
 		Subject: subject, RecipientsText: strings.Join(recipients, ", "),
 		PlainFallback: plainFallback, TextMD: textMD,
-		// No sanitizer runs in this leaf: raw adapter HTML (mail_meta.body_html,
-		// retained verbatim inside MailMetaJSON below) is never copied into
-		// the sanitized column.
-		BodyHTMLSanitized: "",
-		BlockedImagesJSON: "[]",
-		MailMetaJSON:      jsonData(meta, "{}"),
+		BodyHTMLSanitized: sanitizedHTML,
+		BlockedImagesJSON: blockedImagesJSON,
+		MailMetaJSON:      strippedMailMetaJSON(meta),
 		Attachments:       refs,
 		SizeBytes:         sizeBytes,
 		IsStarred:         isStarred,
+		IsUnread:          isUnread,
 		ServerDeletedAt:   serverDeletedAt,
 	}
 	if err := s.archive.PutMessage(ctx, msg); err != nil {

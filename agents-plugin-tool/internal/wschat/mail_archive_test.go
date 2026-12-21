@@ -3,6 +3,7 @@ package wschat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -892,5 +893,140 @@ func TestMailArchiveSpacedFolderIngestExact(t *testing.T) {
 	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-space")
 	if err != nil || !found || got.ServerState != wsmailarchive.ServerStateDeleted {
 		t.Fatalf("spaced-folder tombstone = %+v found=%v err=%v, want deleted_on_server", got, found, err)
+	}
+}
+
+// TestMailArchiveHTMLIngestionSanitizesAndPropagatesMeta covers Decision 3
+// ingestion: raw body_html is sanitized into its own column and stripped
+// from archived metadata, external images become blocked placeholders,
+// mail_meta.is_unread propagates, and the last References entry supplies
+// the parent when no in_reply_to (or reply_to_ext_msg_id) is present.
+func TestMailArchiveHTMLIngestionSanitizesAndPropagatesMeta(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	htmlMeta := map[string]any{
+		"subject":    "HTML report",
+		"to":         []any{"reader@example.invalid"},
+		"is_unread":  true,
+		"references": []any{"root@example.invalid", "parent@example.invalid"},
+		"body_html":  `<p>hi</p><script>alert(1)</script><img src="https://tracker.example.invalid/pixel.gif" alt="px" onerror="alert(2)"><img src="cid:inline@example.invalid" alt="inline">`,
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m-html", map[string]any{"mail_meta": htmlMeta}),
+	)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-html")
+	if err != nil || !found {
+		t.Fatalf("archived found=%v err=%v", found, err)
+	}
+	if !got.IsUnread {
+		t.Fatalf("is_unread not propagated: %+v", got)
+	}
+	if got.InReplyTo != "parent@example.invalid" {
+		t.Fatalf("in_reply_to fallback = %q, want last reference parent@example.invalid", got.InReplyTo)
+	}
+	for _, want := range []string{
+		"<p>hi</p>",
+		`data-blocked-src="https://tracker.example.invalid/pixel.gif"`,
+		`data-blocked-image-id="img-1"`,
+		`src="cid:inline@example.invalid"`,
+	} {
+		if !strings.Contains(got.BodyHTMLSanitized, want) {
+			t.Fatalf("body_html_sanitized %q missing %q", got.BodyHTMLSanitized, want)
+		}
+	}
+	for _, unwanted := range []string{"<script", "alert(1)", "alert(2)", "onerror", ` src="https://tracker`} {
+		if strings.Contains(got.BodyHTMLSanitized, unwanted) {
+			t.Fatalf("body_html_sanitized %q still contains %q", got.BodyHTMLSanitized, unwanted)
+		}
+	}
+	var blocked []BlockedImage
+	if err := json.Unmarshal([]byte(got.BlockedImagesJSON), &blocked); err != nil {
+		t.Fatalf("blocked_images_json %q: %v", got.BlockedImagesJSON, err)
+	}
+	if len(blocked) != 1 || blocked[0].ID != "img-1" || blocked[0].OriginalURL != "https://tracker.example.invalid/pixel.gif" || blocked[0].Alt != "px" {
+		t.Fatalf("blocked = %+v", blocked)
+	}
+	// Raw HTML must not survive anywhere in archived metadata; references
+	// and is_unread are retained for thread grouping.
+	for _, unwanted := range []string{"body_html", "<script>", "alert(1)", "tracker.example.invalid/pixel.gif"} {
+		if strings.Contains(got.MailMetaJSON, unwanted) {
+			t.Fatalf("mail_meta_json %q still contains raw %q", got.MailMetaJSON, unwanted)
+		}
+	}
+	for _, want := range []string{`"parent@example.invalid"`, `"root@example.invalid"`, `"is_unread":true`} {
+		if !strings.Contains(got.MailMetaJSON, want) {
+			t.Fatalf("mail_meta_json %q missing %q", got.MailMetaJSON, want)
+		}
+	}
+
+	// An explicit in_reply_to wins over the References fallback.
+	directMeta := map[string]any{
+		"subject":     "Direct reply",
+		"to":          []any{"reader@example.invalid"},
+		"in_reply_to": "direct@example.invalid",
+		"references":  []any{"root@example.invalid", "parent@example.invalid"},
+		"body_html":   `<p>plain</p>`,
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailMessageRecord("inbox", "m-direct", map[string]any{"mail_meta": directMeta}),
+	)
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-direct")
+	if err != nil || !found {
+		t.Fatalf("direct archived found=%v err=%v", found, err)
+	}
+	if got.InReplyTo != "direct@example.invalid" {
+		t.Fatalf("in_reply_to = %q, want explicit direct@example.invalid", got.InReplyTo)
+	}
+	if got.BodyHTMLSanitized != "<p>plain</p>" || got.BlockedImagesJSON != "[]" {
+		t.Fatalf("direct body sanitized=%q blocked=%q", got.BodyHTMLSanitized, got.BlockedImagesJSON)
+	}
+
+	// Tombstone retains the archived sanitized body and blocked list.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.message", Tombstone: true,
+		Key: map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "m-html"},
+	})
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-html")
+	if err != nil || !found {
+		t.Fatalf("tombstoned found=%v err=%v", found, err)
+	}
+	if got.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("server_state = %q, want deleted_on_server", got.ServerState)
+	}
+	if !strings.Contains(got.BodyHTMLSanitized, "data-blocked-src=") || !strings.Contains(got.BlockedImagesJSON, "pixel.gif") {
+		t.Fatalf("tombstone wiped HTML pair: sanitized=%q blocked=%q", got.BodyHTMLSanitized, got.BlockedImagesJSON)
+	}
+
+	// A live replacement body replaces the pair: the blocked list clears.
+	replacedMeta := map[string]any{
+		"subject":    "HTML report",
+		"to":         []any{"reader@example.invalid"},
+		"is_unread":  false,
+		"references": []any{"root@example.invalid", "parent@example.invalid"},
+		"body_html":  `<p>replaced</p>`,
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailMessageRecord("inbox", "m-html", map[string]any{"mail_meta": replacedMeta}),
+	)
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-html")
+	if err != nil || !found {
+		t.Fatalf("replaced found=%v err=%v", found, err)
+	}
+	if got.ServerState != wsmailarchive.ServerStateLive {
+		t.Fatalf("server_state after replacement = %q, want live", got.ServerState)
+	}
+	if got.BodyHTMLSanitized != "<p>replaced</p>" {
+		t.Fatalf("body after replacement = %q", got.BodyHTMLSanitized)
+	}
+	if got.BlockedImagesJSON != "[]" {
+		t.Fatalf("blocked after replacement = %q, want [] cleared", got.BlockedImagesJSON)
+	}
+	if got.IsUnread {
+		t.Fatalf("is_unread after replacement = true, want false")
+	}
+	if got.InReplyTo != "parent@example.invalid" {
+		t.Fatalf("in_reply_to after replacement = %q, want references fallback", got.InReplyTo)
 	}
 }
