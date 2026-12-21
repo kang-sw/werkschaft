@@ -100,13 +100,13 @@ func unresolvedReplyRefError(inReplyTo, replyThreadID string) error {
 }
 
 // SourceFoldersByReplyBatch resolves many reply references in one
-// plugin/workspace scope with a single fallback-map population and a
-// single membership scan, returning one lookup per reference in input
-// order. A reference that does not resolve (missing parent/thread, or
-// blank after trimming) yields Resolved=false for that entry only —
-// the batch itself does not fail — so list paths can exclude the
-// affected draft without denying unrelated drafts. Infrastructure
-// errors (query failures) abort the batch.
+// plugin/workspace scope with one targeted membership resolution for
+// the union of their target roots, returning one lookup per reference
+// in input order. A reference that does not resolve (missing
+// parent/thread, or blank after trimming) yields Resolved=false for
+// that entry only — the batch itself does not fail — so list paths
+// can exclude the affected draft without denying unrelated drafts.
+// Infrastructure errors (query failures) abort the batch.
 func (s *Store) SourceFoldersByReplyBatch(ctx context.Context, pluginID, workspaceExtID string, refs []ReplyRef) ([]SourceFoldersLookup, error) {
 	if !validID(pluginID) || !validID(workspaceExtID) {
 		return nil, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidThreadQuery)
@@ -128,11 +128,13 @@ func (s *Store) SourceFoldersByReplyBatch(ctx context.Context, pluginID, workspa
 
 // sourceFoldersTx is the shared resolve core bound to an existing
 // transaction (used by the public lookups and by draft commit-time
-// checks inside a mutation transaction). It populates the thread
-// fallback map once, resolves every reference's target roots, then
-// keeps each folder holding a member of any referenced thread; per
-// reference it reports only that reference's folders. The temp
-// fallback map is dropped before returning.
+// checks inside a mutation transaction). It resolves every
+// reference's target roots, then resolves membership for the union
+// of those targets with the targeted traversal in
+// thread_membership.go and keeps each folder holding a member of any
+// referenced thread; per reference it reports only that reference's
+// folders. No TEMP fallback map is built on this path, so a scoped
+// authorization check never materializes unrelated retained history.
 func sourceFoldersTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID string, refs []ReplyRef) ([]SourceFoldersLookup, error) {
 	lookups := make([]SourceFoldersLookup, len(refs))
 	for i := range lookups {
@@ -141,21 +143,7 @@ func sourceFoldersTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID s
 	if len(refs) == 0 {
 		return lookups, nil
 	}
-	workspaceWhere, workspaceArgs := threadWorkspaceScope(pluginID, workspaceExtID)
-	resolver, err := populateThreadFallbackMap(ctx, tx, pluginID, workspaceExtID,
-		"mail_archive_messages m", workspaceWhere, workspaceArgs)
-	if err != nil {
-		return nil, err
-	}
-	dropped := false
-	dropTemp := func() {
-		if dropped {
-			return
-		}
-		dropped = true
-		_, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS `+threadFallbackMapTable)
-	}
-	defer dropTemp()
+	resolver := newThreadResolver(ctx, tx, pluginID, workspaceExtID)
 
 	type refState struct {
 		targets           map[string]struct{}
@@ -222,7 +210,8 @@ func sourceFoldersTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID s
 		}
 	}
 
-	// One membership scan for every target root across all references.
+	// One targeted membership resolution for every target root across
+	// all references: only accepted members contribute hits/folders.
 	foldersByThread := map[string]map[string]struct{}{}
 	hits := map[string]bool{}
 	if len(unionTargets) > 0 {
@@ -231,25 +220,13 @@ func sourceFoldersTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID s
 			targets = append(targets, target)
 		}
 		sort.Strings(targets)
-		memberArgs := append([]any{}, workspaceArgs...)
-		for _, target := range targets {
-			memberArgs = append(memberArgs, target)
-		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT (`+threadIDExprSQL+`) AS tid, m.folder_ext_id
-			FROM mail_archive_messages m
-			WHERE `+workspaceWhere+` AND (`+threadIDExprSQL+`) IN (`+placeholders(len(targets))+`)`,
-			memberArgs...)
+		membership, err := resolveThreadMembership(ctx, tx, pluginID, workspaceExtID, targets, resolver)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var tid, folder string
-			if err := rows.Scan(&tid, &folder); err != nil {
-				rows.Close()
-				return nil, err
-			}
+		for id, tid := range membership.rootByID {
 			hits[tid] = true
+			folder := membership.folderByID[id]
 			if validID(folder) {
 				set := foldersByThread[tid]
 				if set == nil {
@@ -258,13 +235,6 @@ func sourceFoldersTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID s
 				}
 				set[folder] = struct{}{}
 			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if err := rows.Close(); err != nil {
-			return nil, err
 		}
 	}
 

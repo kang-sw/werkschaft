@@ -45,10 +45,12 @@ import (
 //     resolver calls and no per-message reads, and a large folder is
 //     never copied, mapped, or sorted in Go.
 //   - GetThreadMessages and SourceFoldersByReply resolve membership
-//     the same way: one workspace-wide streamed mapping of the linked
-//     fallback candidates, then a single linear threadIDExprSQL
-//     filter over the workspace scope (thread_resolver.go) — never a
-//     reverse scan per thread member.
+//     for their named target threads only (thread_membership.go):
+//     indexed explicit probes, target-as-message probes, and a
+//     reverse mention search that retains only accepted members.
+//     No workspace-wide Go or TEMP mapping is built for a scoped
+//     read; the thread list above remains the only TEMP-map caller
+//     because it groups a whole folder scope by design.
 //   - Summaries never select body columns (plain_fallback, text_md,
 //     body_html_sanitized, recipients, attachment lists).
 
@@ -455,10 +457,11 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 //
 // Membership is the threadIDExprSQL identity (explicit thread_root_id,
 // singleton self, or resolver-mapped linked root — explicit, inferred,
-// cycle-minimum and missing-parent roots alike) evaluated in one linear
-// pass: the linked fallback candidates of the whole workspace are
-// streamed once into the temp fallback map, then the scoped fetch
-// keeps exactly the rows whose resolved thread ID is threadID.
+// cycle-minimum and missing-parent roots alike) resolved for this one
+// thread by the targeted traversal in thread_membership.go. Only
+// accepted members are retained; the scoped fetch then reads full
+// rows for those member IDs in bounded batches under the exact
+// folder/filter scope. No TEMP fallback map is built on this path.
 func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID string) ([]Message, error) {
 	if !validID(threadID) {
 		return []Message{}, fmt.Errorf("%w: thread_id is required", ErrInvalidThreadQuery)
@@ -476,33 +479,42 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 	out := []Message{}
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		out = []Message{}
-		workspaceWhere, workspaceArgs := threadWorkspaceScope(q.PluginID, q.WorkspaceExtID)
-		if _, err := populateThreadFallbackMap(shielded, tx, q.PluginID, q.WorkspaceExtID,
-			"mail_archive_messages m", workspaceWhere, workspaceArgs); err != nil {
-			return err
-		}
-		fetchArgs := append(append([]any{}, args...), threadID)
-		rows, err := tx.QueryContext(shielded,
-			`SELECT `+messageColumns+` FROM `+from+`
-			WHERE `+where+` AND (`+threadIDExprSQL+`) = ?`,
-			fetchArgs...)
+		resolver := newThreadResolver(shielded, tx, q.PluginID, q.WorkspaceExtID)
+		membership, err := resolveThreadMembership(shielded, tx, q.PluginID, q.WorkspaceExtID,
+			[]string{threadID}, resolver)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			m, err := scanMessageRow(rows)
+		memberIDs := membership.memberIDs()
+		for start := 0; start < len(memberIDs); start += threadFallbackBatchSize {
+			end := min(start+threadFallbackBatchSize, len(memberIDs))
+			batch := memberIDs[start:end]
+			fetchArgs := append([]any{}, args...)
+			for _, id := range batch {
+				fetchArgs = append(fetchArgs, id)
+			}
+			rows, err := tx.QueryContext(shielded,
+				`SELECT `+messageColumns+` FROM `+from+`
+				WHERE `+where+` AND m.ext_msg_id IN (`+placeholders(len(batch))+`)`,
+				fetchArgs...)
 			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				m, err := scanMessageRow(rows)
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				out = append(out, m)
+			}
+			if err := rows.Err(); err != nil {
 				rows.Close()
 				return err
 			}
-			out = append(out, m)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
+			if err := rows.Close(); err != nil {
+				return err
+			}
 		}
 		sort.Slice(out, func(i, j int) bool {
 			a, b := out[i].CanonicalSortKeyText(), out[j].CanonicalSortKeyText()
@@ -511,7 +523,6 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 			}
 			return out[i].ExtMsgID < out[j].ExtMsgID
 		})
-		_, _ = tx.ExecContext(shielded, `DROP TABLE IF EXISTS `+threadFallbackMapTable)
 		return nil
 	})
 	if err != nil {

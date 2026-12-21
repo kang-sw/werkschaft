@@ -13,11 +13,15 @@ import (
 // Fallback thread resolution over in_reply_to / References edges (the
 // thread_root_id='' rows), shared by the thread list, thread detail and
 // the reply-source folder lookup. Explicit thread_root_id rows and
-// parentless singleton rows never reach this resolver in bulk: every
-// caller streams only the linked fallback candidates of its scope
-// through populateThreadFallbackMap (bounded batches) and then selects
-// members in SQL via threadIDExprSQL, so membership costs one linear
-// pass over the scope, never a reverse scan per thread member.
+// parentless singleton rows never reach this resolver in bulk: the
+// folder-scoped thread list streams only its own linked fallback
+// candidates through populateThreadFallbackMap (bounded batches) and
+// then selects members in SQL via threadIDExprSQL, while the
+// single-thread and reply-source lookups resolve membership with the
+// targeted traversal in thread_membership.go (indexed explicit probes
+// plus a reverse mention search that materializes only accepted
+// members). Membership therefore never builds a workspace-wide map in
+// Go or in a TEMP table for a scoped read.
 //
 // Resolution semantics (unchanged from the original chain walk):
 //  1. a node with a valid stored thread_root_id resolves to it;
@@ -115,6 +119,10 @@ type threadResolver struct {
 	workspaceExtID string
 	nodes          map[string]threadNode
 	roots          map[string]string
+	// nodeLookups counts point lookups actually issued to SQL (cache
+	// misses). Tests use it to prove a scoped lookup pays no per-row
+	// SQL for unrelated retained history.
+	nodeLookups int
 }
 
 func newThreadResolver(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID string) *threadResolver {
@@ -144,6 +152,7 @@ func (r *threadResolver) node(extMsgID string) (threadNode, error) {
 	}
 	node := threadNode{}
 	var refsText string
+	r.nodeLookups++
 	err := r.tx.QueryRowContext(r.ctx,
 		`SELECT m.folder_ext_id, m.thread_root_id, m.in_reply_to,
 			`+threadRefsTextSQL+`
@@ -187,14 +196,34 @@ func priorityParents(node threadNode, selfID string) []string {
 	return out
 }
 
+// threadPathNode is one existing message visited by a chain walk, in
+// walk order. Every visited node shares the walk's resolved root, so
+// a targeted membership lookup may accept the whole path at once
+// (including folders) without re-probing those rows.
+type threadPathNode struct {
+	id   string
+	node threadNode
+}
+
 // walk follows chosen parents from startID, shortcutting through the
 // resolved-root cache, and caches the root for every node on the walked
 // path once it is known.
 func (r *threadResolver) walk(startID string, start threadNode) (string, error) {
+	root, _, err := r.walkPath(startID, start)
+	return root, err
+}
+
+// walkPath is walk plus the visited existing nodes. The visited slice
+// ends at the terminal node (explicit root, missing-parent node,
+// parentless node, the cached node that short-circuited the walk, or
+// the last cycle node reached before the repeat was detected); cycle
+// members are each visited exactly once before the repeat.
+func (r *threadResolver) walkPath(startID string, start threadNode) (string, []threadPathNode, error) {
 	if root, ok := r.roots[startID]; ok {
-		return root, nil
+		return root, []threadPathNode{{id: startID, node: start}}, nil
 	}
 	var path []string
+	var visited []threadPathNode
 	index := map[string]int{}
 	curID, cur := startID, start
 	var root string
@@ -204,6 +233,7 @@ walk:
 		case validID(cur.threadRootID):
 			root = cur.threadRootID
 			path = append(path, curID)
+			visited = append(visited, threadPathNode{id: curID, node: cur})
 			break walk
 		case indexOf(index, curID) >= 0:
 			root = minID(path[index[curID]:])
@@ -211,16 +241,18 @@ walk:
 		}
 		if cached, ok := r.roots[curID]; ok {
 			root = cached
+			visited = append(visited, threadPathNode{id: curID, node: cur})
 			break walk
 		}
 		index[curID] = len(path)
 		path = append(path, curID)
+		visited = append(visited, threadPathNode{id: curID, node: cur})
 		candidates := priorityParents(cur, curID)
 		foundNext := false
 		for _, candidate := range candidates {
 			next, err := r.node(candidate)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			if next.found {
 				curID, cur, foundNext = candidate, next, true
@@ -241,7 +273,7 @@ walk:
 	for _, id := range path {
 		r.cacheRoot(id, root)
 	}
-	return root, nil
+	return root, visited, nil
 }
 
 // resolve returns the thread root for startID (whose node the caller may
@@ -265,15 +297,6 @@ func minID(ids []string) string {
 		}
 	}
 	return min
-}
-
-// threadWorkspaceScope is the folder-agnostic scope (alias m) detail
-// and reply-source membership resolve over: thread roots may walk
-// parents archived in any folder, so linked candidates are mapped
-// workspace-wide even though callers narrow the final rows back to
-// their exact folder/filter scope.
-func threadWorkspaceScope(pluginID, workspaceExtID string) (string, []any) {
-	return "m.plugin_id = ? AND m.workspace_ext_id = ?", []any{pluginID, workspaceExtID}
 }
 
 // populateThreadFallbackMap streams the linked fallback candidates of
