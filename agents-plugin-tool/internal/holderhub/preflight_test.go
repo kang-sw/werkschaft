@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -797,5 +798,44 @@ func TestPreflightGoHoldersAGYOptInIsolatedConfig(t *testing.T) {
 				t.Fatalf("preflight changed isolated codex flag: %v %v", afterCodex, err)
 			}
 		})
+	}
+}
+
+func lstatCountDelta(before, after map[string]int64) int64 {
+	var delta int64
+	for site, value := range after {
+		if strings.HasSuffix(site, ":lstat") {
+			delta += value - before[site]
+		}
+	}
+	return delta
+}
+
+// Stale inert coordination locks must not cost an lstat per namespace
+// scan: the census reads their names and directory-entry types only.
+// The only lstats allowed are the three optional-directory probes.
+func TestPreflightHolderNamespaceSkipsInertLockStats(t *testing.T) {
+	state := t.TempDir()
+	dir := filepath.Join(state, "holders-go")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const locks = 60
+	for i := 0; i < locks; i++ {
+		for _, suffix := range []string{".owner.lock", ".start.lock"} {
+			name := filepath.Join(dir, fmt.Sprintf("core-v1-%03d%s", i, suffix))
+			if err := os.WriteFile(name, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	before := wsstate.FileIOCounters()
+	if err := PreflightGoHolderNamespace(ctx, state, "core"); err != nil {
+		t.Fatalf("preflight over inert locks: %v", err)
+	}
+	if delta := lstatCountDelta(before, wsstate.FileIOCounters()); delta > 3 {
+		t.Fatalf("lstat delta = %d for %d inert lock files, want at most the 3 directory probes", delta, 2*locks)
 	}
 }
