@@ -314,25 +314,36 @@ func TestCutoverDurableTurnPreservedAndResumedAfterServing(t *testing.T) {
 	backend.mu.Lock()
 	proc := backend.procs[0]
 	backend.mu.Unlock()
+	// backend.mu only protects publication of proc; proc.turnID/prompt/
+	// replayed are written by queuedMailProc.submitTurn on the conv loop,
+	// so copy a consistent snapshot inside c.do and use only the copy
+	// for diagnostics and assertions outside it.
+	var snapTurnID, snapPrompt string
+	var snapReplayed []durableSteer
 	wstestutil.Wait(t, "durable turn submitted", func() (bool, string) {
-		if proc.turnID == "turn-1" {
-			return true, ""
-		}
 		c := r.conv(childID)
 		if c == nil {
 			return false, "conv missing"
 		}
 		var diag string
-		c.do(func() {
-			diag = fmt.Sprintf("turnID=%q lastErr=%q wakeRefused=%v proc=%v turn=%v", proc.turnID, c.lastErr, c.wakeRefused, c.proc != nil, c.turn)
-		})
+		if !c.do(func() {
+			snapTurnID = proc.turnID
+			snapPrompt = proc.prompt
+			snapReplayed = slices.Clone(proc.replayed)
+			diag = fmt.Sprintf("turnID=%q lastErr=%q wakeRefused=%v proc=%v turn=%v", snapTurnID, c.lastErr, c.wakeRefused, c.proc != nil, c.turn)
+		}) {
+			return false, "conv exited"
+		}
+		if snapTurnID == "turn-1" {
+			return true, ""
+		}
 		return false, diag
 	})
-	if proc.prompt != "durable work" {
-		t.Fatalf("resumed durable input = %q, want original text", proc.prompt)
+	if snapPrompt != "durable work" {
+		t.Fatalf("resumed durable input = %q, want original text", snapPrompt)
 	}
-	if proc.turnID != "turn-1" || len(proc.replayed) != 1 || proc.replayed[0].ID != "steer-1" {
-		t.Fatalf("resumed durable identity lost: id=%q replayed=%+v", proc.turnID, proc.replayed)
+	if snapTurnID != "turn-1" || len(snapReplayed) != 1 || snapReplayed[0].ID != "steer-1" {
+		t.Fatalf("resumed durable identity lost: id=%q replayed=%+v", snapTurnID, snapReplayed)
 	}
 }
 
