@@ -226,7 +226,7 @@ func TestMailArchiveAttachmentImportLegacyAndExternal(t *testing.T) {
 	env := newMailArchiveTestEnv(t, true)
 	ctx := context.Background()
 	payload := []byte("attachment-bytes")
-	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-1", "text/plain", "note.txt", "attachment", payload)
+	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-1", "text/plain", "note.txt", wsext.BlobPurposeFull, payload)
 	if err != nil {
 		t.Fatalf("StageDirect: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestMailArchiveMissingAndOversizeAttachmentFailClosed(t *testing.T) {
 	// Once the payload is cached under its full ext_ref, replay succeeds and
 	// the streamed SHA/size are recorded.
 	payload := []byte("now-cached")
-	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-missing", "application/octet-stream", "a.bin", "attachment", payload)
+	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-missing", "application/octet-stream", "a.bin", wsext.BlobPurposeFull, payload)
 	if err != nil {
 		t.Fatalf("StageDirect: %v", err)
 	}
@@ -473,5 +473,381 @@ func TestMailArchiveNonMailChatUntouched(t *testing.T) {
 	list, err := env.archive.ListMessages(ctx, mailTestPlugin, "w", "general", 10)
 	if err != nil || len(list) != 0 {
 		t.Fatalf("chat folder archive list = %+v err=%v", list, err)
+	}
+}
+
+func plainChatMessageRecord(convID, msgID string, extra map[string]any) wsext.CacheUpsertRecord {
+	data := map[string]any{"ts_ms": int64(1700000000000), "seq": int64(1), "text_md": "chat text"}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return wsext.CacheUpsertRecord{
+		Type: "chat.message",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": convID, "ext_msg_id": msgID},
+		Data: data,
+	}
+}
+
+func plainConvRecord(convID string) wsext.CacheUpsertRecord {
+	return wsext.CacheUpsertRecord{
+		Type: "chat.conversation",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": convID},
+		Data: map[string]any{"kind": "channel_public", "display_name": "Chat " + convID},
+	}
+}
+
+func TestMailArchiveSnapshotReplayAfterLateFailure(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+		mailMessageRecord("inbox", "m2", nil),
+	)
+	params := wsext.CacheUpsertParams{
+		Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+		Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "inbox"},
+		Records: []wsext.CacheUpsertRecord{
+			mailMessageRecord("inbox", "m2", nil),
+			mailMessageRecord("inbox", "m3", map[string]any{
+				"attachments": []any{
+					map[string]any{"ext_ref": "mail:att-snap", "filename": "s.bin", "mime": "application/octet-stream", "size_bytes": int64(4)},
+				},
+			}),
+		},
+	}
+	// Late-point failure: m3's attachment is missing, so the hook fails
+	// after m2 archived but before the swept m1 could be marked. The
+	// shared snapshot committed (m1 tombstoned there); replaying it must
+	// still mark the archive-only omission via scope reconciliation —
+	// Absent is empty on replay.
+	if _, err := env.cache.Upsert(ctx, mailTestPlugin, params); !errors.Is(err, ErrMailAttachmentUnavailable) {
+		t.Fatalf("snapshot with missing attachment err = %v", err)
+	}
+	m1, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || m1.ServerState != wsmailarchive.ServerStateLive {
+		t.Fatalf("m1 before replay = %+v found=%v, want still live (late failure withheld marking)", m1, found)
+	}
+	if _, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-snap", "application/octet-stream", "s.bin", wsext.BlobPurposeFull, []byte("snap")); err != nil {
+		t.Fatalf("StageDirect: %v", err)
+	}
+	result, err := env.cache.Upsert(ctx, mailTestPlugin, params)
+	if err != nil || len(result.Rejected) != 0 || result.Applied != 2 {
+		t.Fatalf("snapshot replay result=%+v err=%v", result, err)
+	}
+	m1, found, _ = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || m1.ServerState != wsmailarchive.ServerStateDeleted || m1.Subject != "Quarterly report" {
+		t.Fatalf("m1 after replay = %+v found=%v, want deleted_on_server retained", m1, found)
+	}
+	if _, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m3"); !found {
+		t.Fatalf("m3 must be archived after replay")
+	}
+}
+
+func TestMailArchiveSnapshotAfterReinstallMarksArchiveOnlyRows(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+		mailMessageRecord("inbox", "m2", nil),
+	)
+	if err := env.cache.DeletePluginData(ctx, mailTestPlugin); err != nil {
+		t.Fatalf("DeletePluginData: %v", err)
+	}
+	if err := env.blobs.RemovePlugin(mailTestPlugin); err != nil {
+		t.Fatalf("RemovePlugin: %v", err)
+	}
+	// Fresh snapshot after reinstall lists only m2. No Absent can be
+	// computed (shared cache was wiped); scope reconciliation must mark
+	// the archive-only m1 deleted_on_server without erasing it.
+	result, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{
+		Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+		Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "inbox"},
+		Records: []wsext.CacheUpsertRecord{
+			mailConvRecord("inbox", "inbox"),
+			mailMessageRecord("inbox", "m2", nil),
+		},
+	})
+	if err != nil || len(result.Rejected) != 0 {
+		t.Fatalf("post-reinstall snapshot result=%+v err=%v", result, err)
+	}
+	m1, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || m1.ServerState != wsmailarchive.ServerStateDeleted || m1.Subject != "Quarterly report" {
+		t.Fatalf("archive-only m1 = %+v found=%v, want deleted_on_server retained", m1, found)
+	}
+	m2, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m2")
+	if !found || m2.ServerState != wsmailarchive.ServerStateLive {
+		t.Fatalf("listed m2 = %+v found=%v, want live", m2, found)
+	}
+}
+
+func TestMailArchiveSnapshotRejectedListedKeyStaysLive(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+		mailMessageRecord("inbox", "m2", nil),
+	)
+	// m1 is listed with a valid key but invalid data: rejected by the
+	// shared cache, yet present in the snapshot listing. Reconciliation
+	// must not mark it deleted.
+	result, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{
+		Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+		Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "inbox"},
+		Records: []wsext.CacheUpsertRecord{
+			mailMessageRecord("inbox", "m2", nil),
+			{
+				Type: "chat.message",
+				Key:  map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "m1"},
+				Data: map[string]any{"unknown_column": "bad"},
+			},
+		},
+	})
+	if err != nil || result.Applied != 1 || len(result.Rejected) != 1 {
+		t.Fatalf("snapshot result=%+v err=%v, want applied=1 rejected=1", result, err)
+	}
+	m1, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || m1.ServerState != wsmailarchive.ServerStateLive {
+		t.Fatalf("rejected-but-listed m1 = %+v found=%v, want live", m1, found)
+	}
+}
+
+func TestMailArchiveLateTombstoneDoesNotDeleteMovedMessage(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+	)
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("proj-a", "archive"),
+		mailMessageRecord("proj-a", "m1", nil),
+	)
+	tombstone := func(conv string) wsext.CacheUpsertRecord {
+		return wsext.CacheUpsertRecord{
+			Type:      "chat.message",
+			Tombstone: true,
+			Key:       map[string]any{"workspace_id": "w", "conv_id": conv, "ext_msg_id": "m1"},
+		}
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, tombstone("inbox"))
+	got, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || got.ServerState != wsmailarchive.ServerStateLive || got.FolderExtID != "proj-a" {
+		t.Fatalf("late prior-folder tombstone = %+v found=%v, want live in proj-a", got, found)
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, tombstone("proj-a"))
+	got, found, _ = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || got.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("current-folder tombstone = %+v found=%v, want deleted_on_server", got, found)
+	}
+}
+
+func TestMailArchiveUnknownTombstoneWritesNothing(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, plainConvRecord("general"))
+	tombstone := func(conv, msg string) wsext.CacheUpsertRecord {
+		return wsext.CacheUpsertRecord{
+			Type:      "chat.message",
+			Tombstone: true,
+			Key:       map[string]any{"workspace_id": "w", "conv_id": conv, "ext_msg_id": msg},
+		}
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, tombstone("general", "ghost-chat"))
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, tombstone("never-declared", "ghost-unknown"))
+	for _, id := range []string{"ghost-chat", "ghost-unknown"} {
+		if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", id); err != nil || found {
+			t.Fatalf("unknown Chat tombstone %s wrote archive row: found=%v err=%v", id, found, err)
+		}
+	}
+}
+
+func TestMailArchiveDeletedAtPayloadPreservesContent(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+	)
+	// Fresh snapshot-mode payload carrying only the delete marker: the
+	// server omits body/meta, which must not wipe the archived copy.
+	result, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{
+		Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+		Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "inbox"},
+		Records: []wsext.CacheUpsertRecord{
+			{
+				Type: "chat.message",
+				Key:  map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "m1"},
+				Data: map[string]any{"ts_ms": int64(1700000000000), "deleted_at_ms": int64(1700000001000)},
+			},
+		},
+	})
+	if err != nil || len(result.Rejected) != 0 {
+		t.Fatalf("deleted snapshot result=%+v err=%v", result, err)
+	}
+	got, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || got.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("deleted_at envelope = %+v found=%v", got, found)
+	}
+	if got.Subject != "Quarterly report" || got.TextMD == "" {
+		t.Fatalf("deleted_at payload wiped archived content: %+v", got)
+	}
+}
+
+func TestMailArchiveRetroactivePartialFailureResumes(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		plainConvRecord("later"),
+		plainChatMessageRecord("later", "a-first", nil),
+		plainChatMessageRecord("later", "b-second", map[string]any{
+			"attachments": []any{
+				map[string]any{"ext_ref": "mail:att-retro", "filename": "b.bin", "mime": "application/octet-stream", "size_bytes": int64(5)},
+			},
+		}),
+	)
+	// First declaration fails partway (b-second's payload missing): the
+	// batch is not acknowledged and no scan marker is recorded.
+	if _, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{mailConvRecord("later", "archive")}}); err == nil {
+		t.Fatalf("retroactive declaration with missing attachment must fail")
+	}
+	first, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "a-first")
+	if !found {
+		t.Fatalf("a-first must be archived before the failure point")
+	}
+	if _, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "b-second"); found {
+		t.Fatalf("b-second must not be archived while its payload is missing")
+	}
+	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-retro", "application/octet-stream", "b.bin", wsext.BlobPurposeFull, []byte("retro"))
+	if err != nil {
+		t.Fatalf("StageDirect: %v", err)
+	}
+	// Retry resumes the missed row without rewriting a-first.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("later", "archive"))
+	again, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "a-first")
+	if !found || again.UpdatedAt != first.UpdatedAt {
+		t.Fatalf("a-first rewritten on retry: first=%+v again=%+v", first, again)
+	}
+	second, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "b-second")
+	if !found || second.FolderRole != "archive" || len(second.Attachments) != 1 || second.Attachments[0].SHA256 != meta.SHA256 {
+		t.Fatalf("b-second after retry = %+v found=%v", second, found)
+	}
+	// Move b-second to inbox, then refresh the old folder's metadata:
+	// the durable scan marker prevents rehoming it back.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "b-second", nil),
+	)
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("later", "archive"))
+	moved, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "b-second")
+	if !found || moved.FolderExtID != "inbox" {
+		t.Fatalf("ordinary folder refresh rehomed moved row: %+v found=%v", moved, found)
+	}
+}
+
+func TestMailArchiveRetroactiveSkipsMovedTombstonedPending(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		plainConvRecord("later2"),
+		plainChatMessageRecord("later2", "m-live", nil),
+		plainChatMessageRecord("later2", "m-pend", nil),
+		plainChatMessageRecord("later2", "m-tomb", nil),
+		plainChatMessageRecord("later2", "mx", nil),
+	)
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type:      "chat.message",
+		Tombstone: true,
+		Key:       map[string]any{"workspace_id": "w", "conv_id": "later2", "ext_msg_id": "m-tomb"},
+	})
+	if err := env.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE chat_messages SET delivery_state='sending' WHERE plugin_id=? AND workspace_ext_id='w' AND conversation_ext_id='later2' AND ext_msg_id='m-pend'`, mailTestPlugin)
+		return err
+	}); err != nil {
+		t.Fatalf("mark pending: %v", err)
+	}
+	// mx moves into the mail inbox (archived there) before later2 is
+	// declared a mail folder.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailMessageRecord("inbox", "mx", nil))
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("later2", "archive"))
+
+	mx, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "mx")
+	if !found || mx.FolderExtID != "inbox" {
+		t.Fatalf("moved mx rehomed by retroactive scan: %+v found=%v", mx, found)
+	}
+	live, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-live")
+	if !found || live.FolderExtID != "later2" || live.FolderRole != "archive" {
+		t.Fatalf("retroactively archived m-live = %+v found=%v", live, found)
+	}
+	for _, id := range []string{"m-tomb", "m-pend"} {
+		if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", id); err != nil || found {
+			t.Fatalf("%s must be excluded from retroactive scan: found=%v err=%v", id, found, err)
+		}
+	}
+}
+
+func TestMailArchiveLegacyThumbnailRejectedReuseAndExternalString(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+
+	thumb, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-thumb", "image/png", "t.png", wsext.BlobPurposeThumbnail, []byte("thumb"))
+	if err != nil {
+		t.Fatalf("StageDirect thumb: %v", err)
+	}
+	_, err = env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{
+		mailMessageRecord("inbox", "m-thumb", map[string]any{
+			"attachments": []any{
+				map[string]any{"ext_ref": "blob:" + thumb.BlobID, "blob_id": thumb.BlobID, "filename": "t.png", "mime": "image/png", "size_bytes": int64(5)},
+			},
+		}),
+	}})
+	if !errors.Is(err, ErrMailAttachmentUnavailable) {
+		t.Fatalf("thumbnail legacy import err = %v, want ErrMailAttachmentUnavailable", err)
+	}
+	if _, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-thumb"); found {
+		t.Fatalf("thumbnail import must retain no envelope")
+	}
+
+	// external_link carrying the actual URL as a string.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailMessageRecord("inbox", "m-ext", map[string]any{
+			"attachments": []any{
+				map[string]any{"ext_ref": "mail:big1", "filename": "big.zip", "mime": "application/zip", "size_bytes": int64(999), "external_link": "https://files.example.invalid/big.zip"},
+			},
+		}),
+	)
+	ext, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-ext")
+	if !found || len(ext.Attachments) != 1 || !ext.Attachments[0].ExternalLink || ext.Attachments[0].URL != "https://files.example.invalid/big.zip" {
+		t.Fatalf("external string-link ref = %+v found=%v", ext.Attachments, found)
+	}
+
+	// Legacy full import, then the ext-blobs payload is deleted: a later
+	// metadata update reuses the already-archived reference.
+	full, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-reuse", "text/plain", "r.txt", wsext.BlobPurposeFull, []byte("reuse-me"))
+	if err != nil {
+		t.Fatalf("StageDirect full: %v", err)
+	}
+	att := []any{
+		map[string]any{"ext_ref": "blob:" + full.BlobID, "blob_id": full.BlobID, "filename": "r.txt", "mime": "text/plain", "size_bytes": full.SizeBytes},
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailMessageRecord("inbox", "m-reuse", map[string]any{"attachments": att}),
+	)
+	if err := env.blobs.DeleteBlob(ctx, mailTestPlugin, full.BlobID); err != nil {
+		t.Fatalf("DeleteBlob: %v", err)
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailMessageRecord("inbox", "m-reuse", map[string]any{
+			"attachments": att,
+			"mail_meta":   map[string]any{"subject": "Quarterly report", "is_starred": true},
+		}),
+	)
+	reused, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-reuse")
+	if !found || !reused.IsStarred || len(reused.Attachments) != 1 || reused.Attachments[0].SHA256 != full.SHA256 {
+		t.Fatalf("reused legacy envelope = %+v found=%v", reused, found)
 	}
 }

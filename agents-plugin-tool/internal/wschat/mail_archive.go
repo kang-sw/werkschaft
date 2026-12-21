@@ -106,7 +106,9 @@ func (s *mailArchiveSink) folderInfo(ctx context.Context, plugin, workspace, con
 			if err != nil {
 				return err
 			}
-			info = mailFolderInfo{kind: kind, role: role, found: true}
+			if tombstone == 0 {
+				info = mailFolderInfo{kind: kind, role: role, found: true}
+			}
 			return nil
 		})
 		if err != nil {
@@ -149,9 +151,6 @@ func (s *mailArchiveSink) senderInfo(ctx context.Context, plugin, workspace, sen
 func (s *mailArchiveSink) AfterUpsertBatch(ctx context.Context, pluginID string, batch wsext.Batch) error {
 	folders := map[string]mailFolderInfo{}
 	senders := map[string]mailSenderInfo{}
-	// Same-envelope metadata first: conversations/users in this batch
-	// describe the messages that follow (and may also arrive out of order
-	// in later batches, handled by the cache lookups below).
 	for _, rec := range batch.Records {
 		switch rec.Type {
 		case "chat.conversation":
@@ -166,27 +165,33 @@ func (s *mailArchiveSink) AfterUpsertBatch(ctx context.Context, pluginID string,
 			senders[rec.Key["workspace_id"]+"\x00"+rec.Key["ext_user_id"]] = mailSenderInfo{name: stringData(rec.Data["display_name"]), email: stringData(rec.Data["email"])}
 		}
 	}
-
+	// Messages first: a mail folder declared in the same batch already
+	// contributed its kind/role via the seed map above, so its messages
+	// archive (once) here; the retroactive scan in the conversation pass
+	// below then skips those same-batch rows instead of importing their
+	// attachments a second time. Any failure returns immediately — no
+	// acknowledgement is silently skipped past a late-point error.
 	for _, rec := range batch.Records {
-		switch rec.Type {
-		case "chat.conversation":
-			if rec.Tombstone || stringData(rec.Data["kind"]) != "mail_folder" || s.archive == nil {
-				continue
-			}
-			workspace, conv := rec.Key["workspace_id"], rec.Key["conv_id"]
-			if err := s.archive.SetFolderRole(ctx, pluginID, workspace, conv, stringData(rec.Data["folder_role"])); err != nil {
-				return fmt.Errorf("wschat: archive folder role %s/%s: %w", workspace, conv, err)
-			}
-			// A folder can be declared after its messages arrived; archive
-			// any not-yet-archived projection rows for it (once, guarded by
-			// an existence check on the archive side).
-			if err := s.retroactiveFolder(ctx, pluginID, workspace, conv, senders); err != nil {
-				return err
-			}
-		case "chat.message":
+		if rec.Type == "chat.message" {
 			if err := s.handleMessage(ctx, pluginID, rec, folders, senders); err != nil {
 				return err
 			}
+		}
+	}
+	for _, rec := range batch.Records {
+		if rec.Type != "chat.conversation" || rec.Tombstone || stringData(rec.Data["kind"]) != "mail_folder" {
+			continue
+		}
+		workspace, conv := rec.Key["workspace_id"], rec.Key["conv_id"]
+		if s.archive == nil {
+			return fmt.Errorf("%w: plugin %s mail folder %s/%s", ErrMailArchiveUnavailable, pluginID, workspace, conv)
+		}
+		role := stringData(rec.Data["folder_role"])
+		if err := s.archive.SetFolderRole(ctx, pluginID, workspace, conv, role); err != nil {
+			return fmt.Errorf("wschat: archive folder role %s/%s: %w", workspace, conv, err)
+		}
+		if err := s.retroactiveFolder(ctx, pluginID, workspace, conv, role, senders); err != nil {
+			return err
 		}
 	}
 	for _, rec := range batch.Absent {
@@ -197,7 +202,85 @@ func (s *mailArchiveSink) AfterUpsertBatch(ctx context.Context, pluginID string,
 			return err
 		}
 	}
+	if batch.Scope != nil {
+		if err := s.reconcileSnapshotScope(ctx, pluginID, batch, folders); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+const reconcileSnapshotPageSize = 256
+
+// reconcileSnapshotScope marks live archive rows in a replace_snapshot
+// chat.message scope that the snapshot did not list as deleted_on_server.
+// batch.Absent alone cannot do this: it is computed from shared-cache live
+// rows in the committing transaction, so replaying the same snapshot after
+// a late hook failure (Absent already swept), or after a reinstall wiped
+// the shared cache (archive-only rows), leaves omitted rows live forever.
+// The authoritative listing is the union of SnapshotListedKeys (valid keys,
+// including records rejected for data/projector validation) and applied
+// Records keys. Work is bounded: live archive IDs are paged by keyset and
+// only omissions are written; already-deleted rows rewrite nothing.
+func (s *mailArchiveSink) reconcileSnapshotScope(ctx context.Context, pluginID string, batch wsext.Batch, folders map[string]mailFolderInfo) error {
+	scope := batch.Scope
+	if scope.Type != "chat.message" {
+		return nil
+	}
+	workspace, folder := scope.Scope["workspace_id"], scope.Scope["conv_id"]
+	if workspace == "" || folder == "" {
+		return fmt.Errorf("wschat: chat.message snapshot scope missing workspace_id/conv_id")
+	}
+	info, err := s.folderInfo(ctx, pluginID, workspace, folder, folders)
+	if err != nil {
+		return fmt.Errorf("wschat: archive snapshot folder lookup %s/%s: %w", workspace, folder, err)
+	}
+	if info.found && info.kind != "mail_folder" {
+		return nil
+	}
+	if s.archive == nil {
+		if info.kind == "mail_folder" {
+			return fmt.Errorf("%w: plugin %s mail folder %s/%s", ErrMailArchiveUnavailable, pluginID, workspace, folder)
+		}
+		return nil
+	}
+	listed := map[string]struct{}{}
+	addKey := func(key map[string]string) {
+		if key["workspace_id"] == workspace && key["conv_id"] == folder && key["ext_msg_id"] != "" {
+			listed[key["ext_msg_id"]] = struct{}{}
+		}
+	}
+	for _, key := range batch.SnapshotListedKeys {
+		addKey(key)
+	}
+	for _, rec := range batch.Records {
+		if rec.Type == "chat.message" {
+			addKey(rec.Key)
+		}
+	}
+	at := time.Now().UTC()
+	after := ""
+	for {
+		ids, err := s.archive.ListLiveMessageIDsInFolder(ctx, pluginID, workspace, folder, after, reconcileSnapshotPageSize)
+		if err != nil {
+			return fmt.Errorf("wschat: archive snapshot reconcile %s/%s: %w", workspace, folder, err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		for _, id := range ids {
+			after = id
+			if _, present := listed[id]; present {
+				continue
+			}
+			if err := s.archive.MarkMessageServerDeleted(ctx, pluginID, workspace, id, folder, at); err != nil {
+				return fmt.Errorf("wschat: archive snapshot reconcile %s/%s: %w", workspace, id, err)
+			}
+		}
+		if len(ids) < reconcileSnapshotPageSize {
+			return nil
+		}
+	}
 }
 
 func (s *mailArchiveSink) handleMessage(ctx context.Context, pluginID string, rec wsext.BatchRecord, folders map[string]mailFolderInfo, senders map[string]mailSenderInfo) error {
@@ -231,19 +314,23 @@ func (s *mailArchiveSink) handleTombstone(ctx context.Context, pluginID, workspa
 		}
 		return nil
 	}
-	archived := false
-	if _, found, err := s.archive.GetMessage(ctx, pluginID, workspace, msgID); err != nil {
+	existing, found, err := s.archive.GetMessage(ctx, pluginID, workspace, msgID)
+	if err != nil {
 		return fmt.Errorf("wschat: archive lookup %s/%s: %w", workspace, msgID, err)
-	} else {
-		archived = found
-	}
-	// A known non-mail folder with no archive row is plain chat: skip.
-	// Unknown folders still capture an archive-only deleted placeholder so
-	// an out-of-order tombstone is never lost.
-	if info.found && info.kind != "mail_folder" && !archived {
-		return nil
 	}
 	at := time.UnixMilli(updatedAtMS).UTC()
+	if found {
+		if existing.FolderExtID != "" && existing.FolderExtID != conv {
+			return nil
+		}
+		if err := s.archive.MarkMessageServerDeleted(ctx, pluginID, workspace, msgID, conv, at); err != nil {
+			return fmt.Errorf("wschat: archive tombstone %s/%s: %w", workspace, msgID, err)
+		}
+		return nil
+	}
+	if !info.found || info.kind != "mail_folder" {
+		return nil
+	}
 	if err := s.archive.MarkMessageServerDeleted(ctx, pluginID, workspace, msgID, conv, at); err != nil {
 		return fmt.Errorf("wschat: archive tombstone %s/%s: %w", workspace, msgID, err)
 	}
@@ -338,82 +425,120 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	return nil
 }
 
-// retroactiveFolder archives projection rows of a newly declared mail folder
-// that predated the folder record (out-of-order metadata). It is guarded by
-// an archive existence check, so repeat conversation upserts stay O(1)-ish
-// once the folder has any archived row. Projection text fields are already
-// normalized, and tombstoned/deleted rows are marked deleted_on_server.
-func (s *mailArchiveSink) retroactiveFolder(ctx context.Context, pluginID, workspace, conv string, senders map[string]mailSenderInfo) error {
-	existing, err := s.archive.ListMessages(ctx, pluginID, workspace, conv, 1)
-	if err != nil {
-		return fmt.Errorf("wschat: archive folder scan %s/%s: %w", workspace, conv, err)
-	}
-	if len(existing) > 0 || s.cache == nil {
+// retroPageSize bounds each shared-cache read transaction during the
+// first-declaration retroactive folder scan.
+const retroPageSize = 128
+
+// isDeletedPlaceholder reports whether an archived row is the empty
+// placeholder MarkMessageServerDeleted creates for a never-archived
+// tombstone. A live projection row may still supersede such a placeholder;
+// a row with real content (or a live row) is never re-imported.
+func isDeletedPlaceholder(m wsmailarchive.Message) bool {
+	return m.ServerState == wsmailarchive.ServerStateDeleted && m.Subject == "" && m.TextMD == "" && m.PlainFallback == "" && len(m.Attachments) == 0
+}
+
+// retroactiveFolder archives projection rows of a newly declared mail
+// folder that predated the folder record (out-of-order metadata). It runs
+// only for the first successful declaration, gated by the durable
+// archive_meta marker (HasFolderRetroScan): rows archived before the
+// declaration do not suppress it, a partial failure leaves no marker so a
+// retry skips already-archived rows and resumes the missed ones, and after
+// success ordinary folder refreshes never re-scan — trimmed rows stay
+// trimmed and moved rows stay in their new folder.
+//
+// Rows are read in bounded keyset pages (ext_msg_id > last), each page in
+// its own short shared-cache read transaction and processed outside the
+// shared lock. Only committed live projection rows qualify: tombstoned
+// rows (empty projections) and pending/failed sends are excluded. Rows
+// already archived anywhere (same folder via mail_meta/same-batch, or a
+// new folder after a move) are skipped, so nothing is imported twice and
+// a stale row under this folder never rehomes a moved message.
+func (s *mailArchiveSink) retroactiveFolder(ctx context.Context, pluginID, workspace, conv, role string, senders map[string]mailSenderInfo) error {
+	if s.archive == nil || s.cache == nil {
 		return nil
 	}
-	type rowData struct {
-		key  map[string]string
-		data map[string]any
+	done, err := s.archive.HasFolderRetroScan(ctx, pluginID, workspace, conv)
+	if err != nil {
+		return fmt.Errorf("wschat: archive folder scan marker %s/%s: %w", workspace, conv, err)
 	}
-	var rows []rowData
-	err = s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		query := `SELECT ext_msg_id, ts_ms, seq, sort_key, sender_ext_id, thread_root_id, reply_to_ext_msg_id,
-			text_md, plain_fallback, attachments_json, mail_meta_json, deleted_at_ms, tombstone, updated_at_ms
-			FROM chat_messages WHERE plugin_id = ? AND workspace_ext_id = ? AND conversation_ext_id = ?
-			ORDER BY sort_key, ext_msg_id`
-		sqlRows, err := tx.QueryContext(ctx, query, pluginID, workspace, conv)
-		if err != nil {
-			return err
+	if done {
+		return nil
+	}
+	info := mailFolderInfo{kind: "mail_folder", role: role, found: true}
+	after := ""
+	for {
+		type rowData struct {
+			key  map[string]string
+			data map[string]any
 		}
-		defer sqlRows.Close()
-		for sqlRows.Next() {
-			var msgID, sortKey, senderID, threadRoot, replyTo, textMD, plain, attachmentsJSON, mailMetaJSON string
-			var tsMS, seq, deletedMS, updatedMS int64
-			var tombstone int64
-			if err := sqlRows.Scan(&msgID, &tsMS, &seq, &sortKey, &senderID, &threadRoot, &replyTo,
-				&textMD, &plain, &attachmentsJSON, &mailMetaJSON, &deletedMS, &tombstone, &updatedMS); err != nil {
+		var rows []rowData
+		err = s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			query := `SELECT ext_msg_id, ts_ms, seq, sort_key, sender_ext_id, thread_root_id, reply_to_ext_msg_id,
+				text_md, plain_fallback, attachments_json, mail_meta_json, deleted_at_ms
+				FROM chat_messages WHERE plugin_id = ? AND workspace_ext_id = ? AND conversation_ext_id = ?
+				AND tombstone = 0 AND delivery_state = 'committed' AND ext_msg_id > ?
+				ORDER BY ext_msg_id ASC LIMIT ?`
+			sqlRows, err := tx.QueryContext(ctx, query, pluginID, workspace, conv, after, retroPageSize)
+			if err != nil {
 				return err
 			}
-			data := map[string]any{
-				"ts_ms": tsMS, "seq": seq, "sort_key": sortKey, "sender_ext_id": senderID,
-				"thread_root_id": threadRoot, "reply_to_ext_msg_id": replyTo,
-				"text_md": textMD, "plain_fallback": plain, "deleted_at_ms": deletedMS,
-			}
-			if strings.TrimSpace(attachmentsJSON) != "" {
-				var decoded any
-				if err := json.Unmarshal([]byte(attachmentsJSON), &decoded); err == nil {
-					data["attachments"] = decoded
+			defer sqlRows.Close()
+			for sqlRows.Next() {
+				var msgID, sortKey, senderID, threadRoot, replyTo, textMD, plain, attachmentsJSON, mailMetaJSON string
+				var tsMS, seq, deletedMS int64
+				if err := sqlRows.Scan(&msgID, &tsMS, &seq, &sortKey, &senderID, &threadRoot, &replyTo,
+					&textMD, &plain, &attachmentsJSON, &mailMetaJSON, &deletedMS); err != nil {
+					return err
 				}
-			}
-			if strings.TrimSpace(mailMetaJSON) != "" {
-				var decoded any
-				if err := json.Unmarshal([]byte(mailMetaJSON), &decoded); err == nil {
-					data["mail_meta"] = decoded
+				data := map[string]any{
+					"ts_ms": tsMS, "seq": seq, "sort_key": sortKey, "sender_ext_id": senderID,
+					"thread_root_id": threadRoot, "reply_to_ext_msg_id": replyTo,
+					"text_md": textMD, "plain_fallback": plain, "deleted_at_ms": deletedMS,
 				}
+				if strings.TrimSpace(attachmentsJSON) != "" {
+					var decoded any
+					if err := json.Unmarshal([]byte(attachmentsJSON), &decoded); err == nil {
+						data["attachments"] = decoded
+					}
+				}
+				if strings.TrimSpace(mailMetaJSON) != "" {
+					var decoded any
+					if err := json.Unmarshal([]byte(mailMetaJSON), &decoded); err == nil {
+						data["mail_meta"] = decoded
+					}
+				}
+				rows = append(rows, rowData{
+					key:  map[string]string{"workspace_id": workspace, "conv_id": conv, "ext_msg_id": msgID},
+					data: data,
+				})
 			}
-			if tombstone != 0 && deletedMS == 0 {
-				data["deleted_at_ms"] = updatedMS
+			return sqlRows.Err()
+		})
+		if err != nil {
+			return fmt.Errorf("wschat: archive retroactive folder %s/%s: %w", workspace, conv, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			after = row.key["ext_msg_id"]
+			existing, found, err := s.archive.GetMessage(ctx, pluginID, workspace, row.key["ext_msg_id"])
+			if err != nil {
+				return fmt.Errorf("wschat: archive retroactive lookup %s/%s: %w", workspace, row.key["ext_msg_id"], err)
 			}
-			rows = append(rows, rowData{
-				key:  map[string]string{"workspace_id": workspace, "conv_id": conv, "ext_msg_id": msgID},
-				data: data,
-			})
+			if found && !isDeletedPlaceholder(existing) {
+				continue
+			}
+			if err := s.archiveMailMessage(ctx, pluginID, row.key, row.data, info, senders, true); err != nil {
+				return err
+			}
 		}
-		return sqlRows.Err()
-	})
-	if err != nil {
-		return fmt.Errorf("wschat: archive retroactive folder %s/%s: %w", workspace, conv, err)
-	}
-	info := mailFolderInfo{kind: "mail_folder", found: true}
-	// Folder role is re-read by the caller via SetFolderRole before rows are
-	// archived; resolve it lazily from the conversation row.
-	if roleInfo, err := s.folderInfo(ctx, pluginID, workspace, conv, map[string]mailFolderInfo{}); err == nil {
-		info.role = roleInfo.role
-	}
-	for _, row := range rows {
-		if err := s.archiveMailMessage(ctx, pluginID, row.key, row.data, info, senders, true); err != nil {
-			return err
+		if len(rows) < retroPageSize {
+			break
 		}
+	}
+	if err := s.archive.MarkFolderRetroScan(ctx, pluginID, workspace, conv); err != nil {
+		return fmt.Errorf("wschat: archive folder scan marker %s/%s: %w", workspace, conv, err)
 	}
 	return nil
 }
@@ -421,6 +546,16 @@ func (s *mailArchiveSink) retroactiveFolder(ctx context.Context, pluginID, works
 func isHTTPURL(value string) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+// externalLinkURL returns the actual URL when external_link carries it as
+// a string (some adapters send the link itself instead of a boolean flag
+// plus a separate url field). Non-URL strings (e.g. "true") yield "".
+func externalLinkURL(obj map[string]any) string {
+	if v, ok := obj["external_link"].(string); ok && isHTTPURL(v) {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 func externalLinkOf(obj map[string]any) bool {
@@ -431,6 +566,56 @@ func externalLinkOf(obj map[string]any) bool {
 		return strings.TrimSpace(v) != ""
 	}
 	return false
+}
+
+// archivedLegacyRef returns the already-archived attachment reference for
+// this exact owner when the same legacy blob (by blob_id, or by ext_ref
+// when no blob_id is known) was imported by an earlier batch. Repeated
+// metadata updates then reuse the archived bytes instead of re-streaming
+// the legacy file — and succeed even if the ext-blobs file/metadata has
+// since been removed — provided the owner reference still exists in the
+// archive and the declared size/hash still match.
+func (s *mailArchiveSink) archivedLegacyRef(ctx context.Context, owner wsmailarchive.Owner, blobID, extRef, filename, mime string, declaredSize int64, declaredSHA string) (wsmailarchive.AttachmentRef, bool, error) {
+	if s.archive == nil {
+		return wsmailarchive.AttachmentRef{}, false, nil
+	}
+	msg, found, err := s.archive.GetMessage(ctx, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+	if err != nil {
+		return wsmailarchive.AttachmentRef{}, false, fmt.Errorf("wschat: archive legacy reuse lookup %s: %w", owner.ExtMsgID, err)
+	}
+	if !found {
+		return wsmailarchive.AttachmentRef{}, false, nil
+	}
+	for _, ref := range msg.Attachments {
+		if ref.SHA256 == "" || ref.ExternalLink {
+			continue
+		}
+		if blobID != "" {
+			if ref.BlobID != blobID {
+				continue
+			}
+		} else if extRef == "" || ref.ExtRef != extRef {
+			continue
+		}
+		if declaredSize > 0 && declaredSize != ref.SizeBytes {
+			continue
+		}
+		if declaredSHA != "" && declaredSHA != ref.SHA256 {
+			continue
+		}
+		blob, owned, err := s.archive.LookupBlob(ctx, owner, ref.SHA256)
+		if err != nil {
+			return wsmailarchive.AttachmentRef{}, false, fmt.Errorf("wschat: archive legacy reuse blob %s: %w", ref.SHA256, err)
+		}
+		if !owned || blob.SizeBytes != ref.SizeBytes {
+			continue
+		}
+		out := ref
+		out.Filename = firstNonEmpty(filename, ref.Filename)
+		out.MIME = firstNonEmpty(mime, blob.MIME)
+		return out, true, nil
+	}
+	return wsmailarchive.AttachmentRef{}, false, nil
 }
 
 func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string, owner wsmailarchive.Owner, raw any) ([]wsmailarchive.AttachmentRef, error) {
@@ -463,7 +648,7 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	extRef := stringData(obj["ext_ref"])
 	blobID := stringData(obj["blob_id"])
 	declaredSHA := strings.ToLower(strings.TrimSpace(stringData(obj["sha256"])))
-	url := firstNonEmpty(stringData(obj["url"]), stringData(obj["external_url"]))
+	url := firstNonEmpty(stringData(obj["url"]), stringData(obj["external_url"]), externalLinkURL(obj))
 
 	// External large-file links: retained verbatim, never crawled/downloaded.
 	if externalLinkOf(obj) || url != "" || isHTTPURL(extRef) {
@@ -486,6 +671,11 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 		legacyID = extRef
 	}
 	if legacyID != "" {
+		if ref, reused, err := s.archivedLegacyRef(ctx, owner, legacyID, extRef, filename, mime, declaredSize, declaredSHA); err != nil {
+			return wsmailarchive.AttachmentRef{}, err
+		} else if reused {
+			return ref, nil
+		}
 		if s.blobs == nil {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q references blob %s but the legacy blob store is unavailable", ErrMailAttachmentUnavailable, filename, legacyID)
 		}
@@ -519,6 +709,11 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	}
 
 	// Already-cached full ext_ref from plugin-owned ext-blobs.
+	if ref, reused, err := s.archivedLegacyRef(ctx, owner, "", extRef, filename, mime, declaredSize, declaredSHA); err != nil {
+		return wsmailarchive.AttachmentRef{}, err
+	} else if reused {
+		return ref, nil
+	}
 	if extRef != "" && s.blobs != nil {
 		if meta, path, err := s.blobs.LookupByExtRef(ctx, pluginID, extRef); err == nil {
 			return s.importLegacyFile(ctx, owner, meta, path, filename, mime, extRef, declaredSize, declaredSHA)
@@ -540,6 +735,9 @@ func (s *mailArchiveSink) unavailableAttachment(filename, extRef string, declare
 }
 
 func (s *mailArchiveSink) importLegacyFile(ctx context.Context, owner wsmailarchive.Owner, meta wsext.BlobMeta, path, filename, mime, extRef string, declaredSize int64, declaredSHA string) (wsmailarchive.AttachmentRef, error) {
+	if meta.Purpose != "" && meta.Purpose != wsext.BlobPurposeFull {
+		return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q cached blob purpose %q is not a full payload", ErrMailAttachmentUnavailable, filename, meta.Purpose)
+	}
 	if declaredSize > 0 && declaredSize != meta.SizeBytes {
 		return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match cached blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, meta.SizeBytes)
 	}
@@ -549,6 +747,18 @@ func (s *mailArchiveSink) importLegacyFile(ctx context.Context, owner wsmailarch
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 does not match cached blob metadata", ErrMailAttachmentUnavailable, filename)
 		}
 		expectedSHA = declaredSHA
+	}
+	if s.archive != nil && expectedSHA != "" {
+		blob, owned, err := s.archive.LookupBlob(ctx, owner, expectedSHA)
+		if err != nil {
+			return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive legacy reuse blob %s: %w", expectedSHA, err)
+		}
+		if owned && blob.SizeBytes == meta.SizeBytes {
+			return wsmailarchive.AttachmentRef{
+				Filename: firstNonEmpty(filename, meta.Filename), MIME: firstNonEmpty(mime, blob.MIME), SizeBytes: blob.SizeBytes,
+				SHA256: blob.SHA256, ExtRef: extRef, BlobID: meta.BlobID,
+			}, nil
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {

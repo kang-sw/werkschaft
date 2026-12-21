@@ -127,7 +127,6 @@ func normalizeMessage(m Message) (Message, error) {
 		}
 	}
 	refs := make([]AttachmentRef, 0, len(m.Attachments))
-	seenSHA := map[string]struct{}{}
 	var totalSize int64
 	names := make([]string, 0, len(m.Attachments))
 	for _, ref := range m.Attachments {
@@ -140,15 +139,13 @@ func normalizeMessage(m Message) (Message, error) {
 		if ref.SizeBytes < 0 {
 			return Message{}, fmt.Errorf("%w: attachment %q has negative size_bytes", ErrInvalidMessage, ref.Filename)
 		}
-		if ref.SHA256 != "" {
-			if !isSHA256Hex(ref.SHA256) {
-				return Message{}, fmt.Errorf("%w: attachment %q has malformed sha256 %q", ErrInvalidMessage, ref.Filename, ref.SHA256)
-			}
-			if _, dup := seenSHA[ref.SHA256]; dup {
-				continue
-			}
-			seenSHA[ref.SHA256] = struct{}{}
+		if ref.SHA256 != "" && !isSHA256Hex(ref.SHA256) {
+			return Message{}, fmt.Errorf("%w: attachment %q has malformed sha256 %q", ErrInvalidMessage, ref.Filename, ref.SHA256)
 		}
+		// Multiple filenames may share identical bytes (same SHA-256): every
+		// attachment entry is retained verbatim. Deduplication applies only
+		// to the physical mail_message_blobs references inserted by
+		// PutMessage, never to the attachment list itself.
 		refs = append(refs, ref)
 		totalSize += ref.SizeBytes
 		if ref.Filename != "" {
@@ -171,17 +168,24 @@ func normalizeMessage(m Message) (Message, error) {
 // updates folder_ext_id. archived_at is preserved from the first write;
 // every other column follows the latest envelope. Attachment blob
 // references are replaced atomically with the envelope: each referenced
-// SHA-256 must name a committed blob or the whole write rolls back
-// (ErrMessageBlobMissing), so a visible envelope never retains an
-// incomplete reference.
+// SHA-256 must name a blob reference held by this exact owner (committed
+// via PutBlob for this plugin/workspace/message) or the whole write rolls
+// back (ErrMessageBlobMissing), so a visible envelope never retains an
+// incomplete reference and knowledge of a hash alone — for a blob owned by
+// another account/message, or trimmed after the caller's lookup — grants
+// nothing. Checking the owner reference inside this transaction (not mere
+// mail_blobs existence) closes the cross-account and trim races.
+//
+// A deleted-on-server write (ServerDeletedAt set) whose payload omits
+// previously archived content preserves that content: empty incoming
+// subject/body/sender/recipient/thread/mail-meta/attachment fields (and a
+// "{}" mail_meta placeholder) fall back to the existing row, and existing
+// attachment references are retained. Retention is the archive's purpose;
+// a server delete notice that carries no body must never wipe the copy.
 func (s *Store) PutMessage(ctx context.Context, m Message) error {
 	m, err := normalizeMessage(m)
 	if err != nil {
 		return err
-	}
-	attachmentsJSON, err := json.Marshal(m.Attachments)
-	if err != nil {
-		return fmt.Errorf("%w: marshal attachments: %v", ErrInvalidMessage, err)
 	}
 	serverState := ServerStateLive
 	if m.ServerDeletedAt != "" {
@@ -190,21 +194,64 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		now := formatArchiveTime(s.nowUTC())
 		sentAt := strings.TrimSpace(m.SentAt)
+
+		// Existing-row merge for deleted payloads that omit content. This
+		// runs before blob-owner checks so preserved attachment references
+		// are verified like incoming ones.
+		var existing Message
+		var existingFound bool
+		existingRow := tx.QueryRowContext(shielded,
+			`SELECT `+messageColumns+` FROM mail_archive_messages
+			WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ?`,
+			m.PluginID, m.WorkspaceExtID, m.ExtMsgID)
+		merged, scanErr := scanMessageRow(existingRow)
+		switch {
+		case scanErr == nil:
+			existing, existingFound = merged, true
+		case errors.Is(scanErr, sql.ErrNoRows):
+		default:
+			return scanErr
+		}
+		if existingFound && m.ServerDeletedAt != "" {
+			m = preserveDeletedContent(m, existing)
+			if sentAt == "" && existing.SentAt != "" {
+				sentAt = existing.SentAt
+			}
+		}
 		if sentAt == "" {
 			sentAt = now
 		}
+		attachmentsJSON, err := json.Marshal(m.Attachments)
+		if err != nil {
+			return fmt.Errorf("%w: marshal attachments: %v", ErrInvalidMessage, err)
+		}
+
+		// Exact-owner reference check, deduplicated by physical SHA-256:
+		// several attachment entries may share one blob, but the owner
+		// must hold that blob's reference.
+		seenSHA := map[string]struct{}{}
+		distinctSHAs := make([]string, 0, len(m.Attachments))
 		for _, ref := range m.Attachments {
 			if ref.SHA256 == "" {
 				continue
 			}
-			var exists int
+			if _, dup := seenSHA[ref.SHA256]; dup {
+				continue
+			}
+			seenSHA[ref.SHA256] = struct{}{}
+			distinctSHAs = append(distinctSHAs, ref.SHA256)
+		}
+		for _, sha256Value := range distinctSHAs {
+			var owned int
 			err := tx.QueryRowContext(shielded,
-				`SELECT EXISTS(SELECT 1 FROM mail_blobs WHERE sha256 = ?)`, ref.SHA256).Scan(&exists)
+				`SELECT EXISTS(SELECT 1 FROM mail_message_blobs
+				WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ? AND sha256 = ?)`,
+				m.PluginID, m.WorkspaceExtID, m.ExtMsgID, sha256Value).Scan(&owned)
 			if err != nil {
 				return err
 			}
-			if exists == 0 {
-				return fmt.Errorf("%w: sha256 %s (attachment %q)", ErrMessageBlobMissing, ref.SHA256, ref.Filename)
+			if owned == 0 {
+				return fmt.Errorf("%w: sha256 %s is not committed for exact owner %s/%s/%s", ErrMessageBlobMissing, sha256Value, m.PluginID, m.WorkspaceExtID, m.ExtMsgID)
 			}
 		}
 		if _, err := tx.ExecContext(shielded, `
@@ -250,13 +297,12 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 			m.PluginID, m.WorkspaceExtID, m.ExtMsgID); err != nil {
 			return err
 		}
-		for _, ref := range m.Attachments {
-			if ref.SHA256 == "" {
-				continue
-			}
+		// Physical references only: one mail_message_blobs row per distinct
+		// SHA-256, however many attachment entries share its bytes.
+		for _, sha256Value := range distinctSHAs {
 			if _, err := tx.ExecContext(shielded,
 				`INSERT INTO mail_message_blobs(plugin_id, workspace_ext_id, ext_msg_id, sha256) VALUES (?, ?, ?, ?)`,
-				m.PluginID, m.WorkspaceExtID, m.ExtMsgID, ref.SHA256); err != nil {
+				m.PluginID, m.WorkspaceExtID, m.ExtMsgID, sha256Value); err != nil {
 				return err
 			}
 		}
@@ -264,12 +310,81 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 	})
 }
 
+// preserveDeletedContent fills empty content fields of a deleted-on-server
+// write from the existing archived row. Identity/location fields (folder,
+// sort keys, flags, timestamps) always follow the incoming envelope; only
+// payload-bearing fields the delete notice omitted are retained.
+func preserveDeletedContent(m, existing Message) Message {
+	if strings.TrimSpace(m.FolderRole) == "" {
+		m.FolderRole = existing.FolderRole
+	}
+	if strings.TrimSpace(m.ThreadRootID) == "" {
+		m.ThreadRootID = existing.ThreadRootID
+	}
+	if strings.TrimSpace(m.InReplyTo) == "" {
+		m.InReplyTo = existing.InReplyTo
+	}
+	if strings.TrimSpace(m.SenderExtID) == "" {
+		m.SenderExtID = existing.SenderExtID
+	}
+	if strings.TrimSpace(m.SenderName) == "" {
+		m.SenderName = existing.SenderName
+	}
+	if strings.TrimSpace(m.SenderEmail) == "" {
+		m.SenderEmail = existing.SenderEmail
+	}
+	if strings.TrimSpace(m.Subject) == "" {
+		m.Subject = existing.Subject
+	}
+	if strings.TrimSpace(m.RecipientsText) == "" {
+		m.RecipientsText = existing.RecipientsText
+	}
+	if strings.TrimSpace(m.PlainFallback) == "" {
+		m.PlainFallback = existing.PlainFallback
+	}
+	if strings.TrimSpace(m.TextMD) == "" {
+		m.TextMD = existing.TextMD
+	}
+	if strings.TrimSpace(m.BodyHTMLSanitized) == "" {
+		m.BodyHTMLSanitized = existing.BodyHTMLSanitized
+	}
+	if strings.TrimSpace(m.BlockedImagesJSON) == "" || m.BlockedImagesJSON == "[]" {
+		if existing.BlockedImagesJSON != "" && existing.BlockedImagesJSON != "[]" {
+			m.BlockedImagesJSON = existing.BlockedImagesJSON
+		}
+	}
+	if meta := strings.TrimSpace(m.MailMetaJSON); meta == "" || meta == "{}" {
+		if existing.MailMetaJSON != "" && existing.MailMetaJSON != "{}" {
+			m.MailMetaJSON = existing.MailMetaJSON
+		}
+	}
+	if len(m.Attachments) == 0 && len(existing.Attachments) > 0 {
+		m.Attachments = existing.Attachments
+		m.AttachmentNames = existing.AttachmentNames
+		m.HasAttachments = true
+		if m.SizeBytes == 0 {
+			m.SizeBytes = existing.SizeBytes
+		}
+	} else if strings.TrimSpace(m.AttachmentNames) == "" {
+		m.AttachmentNames = existing.AttachmentNames
+	}
+	return m
+}
+
 // MarkMessageServerDeleted records a server-side absence (explicit
 // tombstone, deleted_at_ms, or replace_snapshot sweep) without erasing the
 // archived envelope: only server_state/server_deleted_at/updated_at change,
 // so the payload and FTS content stay searchable. A message never archived
 // gets a placeholder row (folderExtID may be empty) so a later out-of-order
-// live upsert revives it in place.
+// live upsert revives it in place; callers that must not create placeholders
+// for unknown tombstones gate on their own folder/owner knowledge before
+// calling.
+//
+// Folder guard: when folderExtID is non-empty and the archived row lives in
+// a different folder, the call is a no-op — a late tombstone addressed to a
+// prior folder must never mark a message that has since moved (and is live
+// in its new folder) as deleted. A row already deleted_on_server is likewise
+// left untouched, so replayed tombstones/snapshots rewrite nothing.
 func (s *Store) MarkMessageServerDeleted(ctx context.Context, pluginID, workspaceExtID, extMsgID, folderExtID string, at time.Time) error {
 	pluginID = strings.TrimSpace(pluginID)
 	workspaceExtID = strings.TrimSpace(workspaceExtID)
@@ -280,42 +395,144 @@ func (s *Store) MarkMessageServerDeleted(ctx context.Context, pluginID, workspac
 	}
 	deletedAt := formatArchiveTime(at.UTC())
 	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(shielded, `
-			UPDATE mail_archive_messages
-			SET server_state = ?, server_deleted_at = ?, updated_at = ?
+		var existingFolder, existingState string
+		err := tx.QueryRowContext(shielded, `
+			SELECT folder_ext_id, server_state FROM mail_archive_messages
 			WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ?`,
-			ServerStateDeleted, deletedAt, deletedAt, pluginID, workspaceExtID, extMsgID)
-		if err != nil {
+			pluginID, workspaceExtID, extMsgID).Scan(&existingFolder, &existingState)
+		switch {
+		case err == nil:
+			if existingState == ServerStateDeleted {
+				return nil
+			}
+			if folderExtID != "" && existingFolder != "" && existingFolder != folderExtID {
+				return nil
+			}
+			_, err = tx.ExecContext(shielded, `
+				UPDATE mail_archive_messages
+				SET server_state = ?, server_deleted_at = ?, updated_at = ?
+				WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ? AND server_state != ?`,
+				ServerStateDeleted, deletedAt, deletedAt, pluginID, workspaceExtID, extMsgID, ServerStateDeleted)
+			return err
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = tx.ExecContext(shielded, `
+				INSERT INTO mail_archive_messages(`+messageColumns+`)
+				VALUES (?, ?, ?, ?, '', '', '', 0, '', ?, '', '', '', '', '', '', '', '', '[]', '{}', '[]', '', 0, 0, 0, 0, ?, ?, ?, ?)`,
+				pluginID, workspaceExtID, extMsgID, folderExtID, deletedAt,
+				ServerStateDeleted, deletedAt, deletedAt, deletedAt)
+			return err
+		default:
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-		_, err = tx.ExecContext(shielded, `
-			INSERT INTO mail_archive_messages(`+messageColumns+`)
-			VALUES (?, ?, ?, ?, '', '', '', 0, '', ?, '', '', '', '', '', '', '', '', '[]', '{}', '[]', '', 0, 0, 0, 0, ?, ?, ?, ?)`,
-			pluginID, workspaceExtID, extMsgID, folderExtID, deletedAt,
-			ServerStateDeleted, deletedAt, deletedAt, deletedAt)
-		return err
 	})
 }
 
-// SetFolderRole updates folder_role for every archived message in one
-// folder. It runs when a mail_folder conversation arrives after some of its
-// messages were already archived (out-of-order metadata); indexed columns
-// keep their values, so FTS content is unchanged.
+// SetFolderRole updates folder_role for archived messages in one folder
+// whose role actually differs. It runs when a mail_folder conversation
+// arrives after some of its messages were already archived (out-of-order
+// metadata); repeated conversation upserts with an unchanged role rewrite
+// no rows (and no updated_at), keeping folder refreshes cheap and free of
+// archive churn. Indexed columns keep their values, so FTS content is
+// unchanged.
 func (s *Store) SetFolderRole(ctx context.Context, pluginID, workspaceExtID, folderExtID, folderRole string) error {
 	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(shielded, `
 			UPDATE mail_archive_messages SET folder_role = ?, updated_at = ?
-			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ?`,
-			folderRole, formatArchiveTime(s.nowUTC()), pluginID, workspaceExtID, folderExtID)
+			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND folder_role != ?`,
+			folderRole, formatArchiveTime(s.nowUTC()), pluginID, workspaceExtID, folderExtID, folderRole)
 		return err
 	})
+}
+
+// folderRetroScanMetaKey is the durable archive_meta key recording that the
+// one-time retroactive folder scan for (plugin, workspace, folder) has
+// completed successfully. The marker is independent of which rows happen to
+// be archived: messages archived before the folder declaration (via
+// mail_meta) do not suppress the scan, a failed scan leaves no marker so a
+// retry resumes the missed rows (already-archived rows are skipped by the
+// caller), and after success ordinary folder refreshes never re-scan — so
+// trimmed rows are never resurrected and moved rows are never rehomed by a
+// stale projection row.
+func folderRetroScanMetaKey(pluginID, workspaceExtID, folderExtID string) string {
+	encoded, _ := json.Marshal([]string{"mail_retro_folder_scan_done", pluginID, workspaceExtID, folderExtID})
+	return string(encoded)
+}
+
+// HasFolderRetroScan reports whether the retroactive folder scan for this
+// folder has completed successfully in a previous batch.
+func (s *Store) HasFolderRetroScan(ctx context.Context, pluginID, workspaceExtID, folderExtID string) (bool, error) {
+	var done bool
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		var value string
+		err := tx.QueryRowContext(shielded,
+			`SELECT value FROM mail_archive_meta WHERE key = ?`,
+			folderRetroScanMetaKey(pluginID, workspaceExtID, folderExtID)).Scan(&value)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		done = value != ""
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return done, nil
+}
+
+// MarkFolderRetroScan durably records successful completion of the
+// retroactive folder scan. Callers invoke it only after every page of the
+// scan has been processed without error.
+func (s *Store) MarkFolderRetroScan(ctx context.Context, pluginID, workspaceExtID, folderExtID string) error {
+	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(shielded, `
+			INSERT INTO mail_archive_meta(key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			folderRetroScanMetaKey(pluginID, workspaceExtID, folderExtID), formatArchiveTime(s.nowUTC()))
+		return err
+	})
+}
+
+// ListLiveMessageIDsInFolder returns one bounded keyset page of live
+// (server_state='live') message IDs in a folder, ascending by ext_msg_id
+// strictly after afterID ("" starts at the beginning). Snapshot
+// reconciliation pages through these IDs to mark omissions deleted without
+// ever loading envelopes or scanning the whole folder at once; already
+// deleted rows are excluded so replayed reconciliations rewrite nothing.
+func (s *Store) ListLiveMessageIDsInFolder(ctx context.Context, pluginID, workspaceExtID, folderExtID, afterID string, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = defaultListLimit
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+	out := []string{}
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(shielded, `
+			SELECT ext_msg_id FROM mail_archive_messages
+			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ?
+				AND server_state = ? AND ext_msg_id > ?
+			ORDER BY ext_msg_id ASC LIMIT ?`,
+			pluginID, workspaceExtID, folderExtID, ServerStateLive, afterID, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func scanMessageRow(row interface{ Scan(dest ...any) error }) (Message, error) {

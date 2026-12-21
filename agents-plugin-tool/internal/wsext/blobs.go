@@ -467,11 +467,13 @@ func (s *BlobStore) OpenBlob(ctx context.Context, pluginID, blobID string) (Blob
 	return meta, path, nil
 }
 
-// LookupByExtRef resolves the newest plugin-owned cached blob for an
-// adapter ext_ref to its metadata and committed file path. Ownership is
-// scoped to pluginID: another plugin's blob under the same ref is never
-// returned. A hash alone is not accepted here; callers must resolve the
-// ref through committed blob metadata (OpenBlob) and verify the bytes.
+// LookupByExtRef resolves the newest plugin-owned cached full-payload blob
+// (purpose 'full' or the empty legacy default; thumbnails and other
+// purposes never shadow the full payload) for an adapter ext_ref to its
+// metadata and committed file path. Ownership is scoped to pluginID:
+// another plugin's blob under the same ref is never returned. A hash alone
+// is not accepted here; callers must resolve the ref through committed blob
+// metadata (OpenBlob) and verify the bytes.
 func (s *BlobStore) LookupByExtRef(ctx context.Context, pluginID, extRef string) (BlobMeta, string, error) {
 	if err := ValidatePluginID(pluginID); err != nil {
 		return BlobMeta{}, "", err
@@ -490,7 +492,7 @@ func (s *BlobStore) LookupByExtRef(ctx context.Context, pluginID, extRef string)
 	} else {
 		s.mu.Lock()
 		for _, candidate := range s.memIdx {
-			if candidate.PluginID == pluginID && candidate.ExtRef == extRef && (!ok || candidate.CreatedAt > meta.CreatedAt || (candidate.CreatedAt == meta.CreatedAt && candidate.BlobID > meta.BlobID)) {
+			if candidate.PluginID == pluginID && candidate.ExtRef == extRef && (candidate.Purpose == "" || candidate.Purpose == BlobPurposeFull) && (!ok || candidate.CreatedAt > meta.CreatedAt || (candidate.CreatedAt == meta.CreatedAt && candidate.BlobID > meta.BlobID)) {
 				meta, ok = candidate, true
 			}
 		}

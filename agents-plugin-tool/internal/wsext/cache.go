@@ -620,6 +620,9 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 			// A listed, valid key is present even when its replacement data is rejected.
 			if scopeSpec != nil && rec.Type == scopeSpec.spec.Name && keyMatchesScope(normKey, scopePrefix) {
 				seenSnapshotKeys[keyCanon] = struct{}{}
+				if len(hooks) > 0 {
+					batch.SnapshotListedKeys = append(batch.SnapshotListedKeys, cloneStringMap(normKey))
+				}
 			}
 
 			if !rec.Tombstone {
@@ -651,7 +654,9 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 					}
 					events[j] = append(events[j], batchEvts...)
 				}
-				batch.Records = append(batch.Records, BatchRecord{Type: rec.Type, Key: cloneStringMap(normKey), Tombstone: true, UpdatedAt: nowMs})
+				if len(hooks) > 0 {
+					batch.Records = append(batch.Records, BatchRecord{Type: rec.Type, Key: cloneStringMap(normKey), Tombstone: true, UpdatedAt: nowMs})
+				}
 				res.Applied++
 				continue
 			}
@@ -717,7 +722,9 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 				}
 				events[j] = append(events[j], batchEvts...)
 			}
-			batch.Records = append(batch.Records, BatchRecord{Type: rec.Type, Key: cloneStringMap(normKey), Data: cloneBatchData(mergedData), UpdatedAt: nowMs})
+			if len(hooks) > 0 {
+				batch.Records = append(batch.Records, BatchRecord{Type: rec.Type, Key: cloneStringMap(normKey), Data: cloneBatchData(mergedData), UpdatedAt: nowMs})
+			}
 			res.Applied++
 		}
 
@@ -776,7 +783,9 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 					}
 					events[j] = append(events[j], batchEvts...)
 				}
-				batch.Absent = append(batch.Absent, BatchRecord{Type: scopeSpec.spec.Name, Key: cloneStringMap(swept.key), Tombstone: true, UpdatedAt: nowMs})
+				if len(hooks) > 0 {
+					batch.Absent = append(batch.Absent, BatchRecord{Type: scopeSpec.spec.Name, Key: cloneStringMap(swept.key), Tombstone: true, UpdatedAt: nowMs})
+				}
 			}
 		}
 
@@ -1168,10 +1177,13 @@ func (s *CacheStore) GetBlobMeta(ctx context.Context, pluginID, blobID string) (
 	return m, true, nil
 }
 
-// GetBlobMetaByExtRef returns the newest blob metadata for one
-// plugin-owned ext_ref. Ext refs are adapter-chosen and may be re-fetched;
-// created_at (then blob_id) makes the choice deterministic. Scope is the
-// plugin: another plugin's cached blob under the same ref is invisible.
+// GetBlobMetaByExtRef returns the newest full-payload blob metadata for one
+// plugin-owned ext_ref. Only purpose 'full' (or the empty legacy default)
+// qualifies: a thumbnail/avatar/challenge fetched later under the same ref
+// must never shadow the full payload (mail legacy import consumes this
+// resolution). Ext refs are adapter-chosen and may be re-fetched; created_at
+// (then blob_id) makes the choice deterministic. Scope is the plugin:
+// another plugin's cached blob under the same ref is invisible.
 func (s *CacheStore) GetBlobMetaByExtRef(ctx context.Context, pluginID, extRef string) (BlobMeta, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1186,7 +1198,7 @@ func (s *CacheStore) GetBlobMetaByExtRef(ctx context.Context, pluginID, extRef s
 	err = s.db.QueryRowContext(driverCtx, `
 		SELECT blob_id, plugin_id, ext_ref, mime, filename, purpose, sha256, size_bytes, created_at
 		FROM ext_blobs
-		WHERE plugin_id = ? AND ext_ref = ?
+		WHERE plugin_id = ? AND ext_ref = ? AND (purpose = '' OR purpose = 'full')
 		ORDER BY created_at DESC, blob_id DESC
 		LIMIT 1
 	`, pluginID, extRef).Scan(&m.BlobID, &m.PluginID, &m.ExtRef, &m.Mime, &m.Filename, &m.Purpose, &m.SHA256, &m.SizeBytes, &m.CreatedAt)

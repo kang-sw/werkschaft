@@ -55,11 +55,18 @@ type SnapshotScope struct {
 // acknowledgement an adapter supervisor may act on, e.g. to advance its
 // sync cursor). Records are the applied upserts and explicit tombstones in
 // submission order; Absent holds full keys swept by a replace_snapshot
-// scope that were not listed in the batch. Rejected records never appear.
+// scope that were not listed in the batch. Rejected records never appear
+// in Records or Absent. SnapshotListedKeys (replace_snapshot only) holds
+// the normalized full key of every valid record listed in scope — including
+// records later rejected for data/projector validation — so hooks can
+// reconcile a replayed snapshot (whose sweep already tombstoned the
+// omissions in the shared cache, leaving Absent empty) and archive-only
+// rows the shared cache no longer holds against the authoritative listing.
 type Batch struct {
-	Records []BatchRecord
-	Absent  []BatchRecord
-	Scope   *SnapshotScope
+	Records            []BatchRecord
+	Absent             []BatchRecord
+	Scope              *SnapshotScope
+	SnapshotListedKeys []map[string]string
 }
 
 // BatchHook observes committed upsert batches. Hooks run outside the shared
