@@ -5,6 +5,7 @@
 const { versionCore, versionText, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const { LkgState, starter } = require('./diagnostics.cjs');
 const { Floor, eligible } = require('./lkg.cjs');
+const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 
 const PYTHON_REQUIRED = 'Python 3 is required';
 const STAGING_FAILED = 'Could not prepare the replacement daemon. Retry later.';
@@ -188,7 +189,19 @@ async function connectWith(lc, intent, options = {}) {
   }
   const stage = await lc.stageRef(staged);
   const cutoverStopHolders = !!options.cutoverStopHolders && !running;
-  const cutoverOwnerProof = cutoverStopHolders ? (options.cutoverOwnerProof ?? null) : null;
+  // The flagged launch carries the normalized dead-owner proof (exact
+  // {pid, 0.55.<patch>, content_hash} shape Go validates) or none. A
+  // supplied but unnormalizable proof fails closed before any launch:
+  // it must never reach the starter env, and no implicit retry follows.
+  let cutoverOwnerProof = null;
+  if (cutoverStopHolders && options.cutoverOwnerProof != null) {
+    cutoverOwnerProof = normalizeCutoverOwnerProof(options.cutoverOwnerProof);
+    if (!cutoverOwnerProof) {
+      await lc.discard(staged);
+      throw Object.assign(new ConnectionError('Invalid cutover owner proof', { code: 'cutover-proof-invalid' }),
+        { attempted: true, candidate: selected });
+    }
+  }
   const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders, cutoverOwnerProof);
   const settled = await lc.settle();
   const cutover = cutoverReason(launch && launch.reason);

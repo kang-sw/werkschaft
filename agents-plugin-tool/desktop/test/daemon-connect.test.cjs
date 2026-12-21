@@ -467,6 +467,22 @@ test('a flagged launch is never handed to a running predecessor, and only absenc
   assert.deepEqual(unflagged.launchFlags, [false]);
   assert.deepEqual(unflagged.launchProofs, [null], 'unflagged launches ignore a supplied proof');
 
+  // A supplied but unnormalizable proof on the flagged path fails closed
+  // before any launch (discard + typed error), never reaching the starter.
+  for (const bad of [
+    { pid: 42, version: '0.55.12-dev', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.56.0', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.55.12', content_hash: 'not-a-hash' },
+    { pid: 0, version: '0.55.12', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.55.12', content_hash: 'e'.repeat(64), extra: 1 },
+  ]) {
+    const badLc = new FakeLc({ select: CUT56, settles: [daemon('0.56.0')] });
+    await assert.rejects(c.connectWith(badLc, 'connect', { ...opts, cutoverStopHolders: true, cutoverOwnerProof: bad }),
+      error => error.code === 'cutover-proof-invalid');
+    assert.deepEqual(badLc.launchFlags, [], 'no launch for an invalid proof');
+    assert.equal(badLc.events.includes('discard'), true, 'staged candidate discarded');
+  }
+
   // A daemon appearing between staging and launch also refuses flagged work.
   const appeared = daemon('0.55.1');
   const raced = new FakeLc({ select: CUT56, discoveries: [appeared] });

@@ -222,6 +222,21 @@ class Daemon {
     };
   }
 
+  // The normalized dead-owner proof for the one-step direct cutover
+  // stop: re-discovered through authenticated health (recorded endpoint
+  // and answering daemon must still be this one) and normalized by
+  // ownerProofFromHealth to {pid, 0.55.<patch>, content_hash}, or null
+  // when this daemon is not a provable 0.55.x owner. Never throws.
+  async cutoverOwnerProof() {
+    try {
+      const fresh = await this._freshVerified();
+      if (!fresh) return null;
+      return ownerProofFromHealth({
+        pid: fresh.endpoint.pid, version: fresh.version, contentHash: fresh.contentHash,
+      });
+    } catch { return null; }
+  }
+
   // The bearer, once the recorded and answering daemon are still this one.
   async verifiedToken() {
     const initial = readEndpoint(this.root);
