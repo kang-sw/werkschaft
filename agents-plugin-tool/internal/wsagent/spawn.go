@@ -1073,9 +1073,19 @@ func (r *Runner) worktreeNudge(rec Record) string {
 
 // interrupted settles the turn a daemon's exit cut off, which the record
 // still marks open; the loop calls it once, when the record is loaded.
+// The one deviation is scoped to cutover: for a consented candidate
+// whose serving gate is still open (cutoverProtected), a retained
+// DurableTurn is not settled here — process loss must not fabricate a
+// terminal result or discard the journaled input, which resumes through
+// resumeDurableTurn after serving instead (the processEnded TurnFailed
+// guard makes the same distinction). Outside that window — same-minor
+// starts and non-candidates — settlement is exactly as before. The
+// settlement checkpoint itself (checkpointChildTurn /
+// stageDurableSettlement) retains the journal in the same write while
+// protected, so no snapshot-and-restore wraps this call.
 func (c *conv) interrupted() {
 	c.clearReplayTurn()
-	if c.closed || !c.rec.TurnOpen {
+	if c.closed || !c.rec.TurnOpen || (c.rec.DurableTurn != nil && c.cutoverProtected()) {
 		return
 	}
 	status, reason := TurnInterrupted, "the dashboard daemon exited while the turn ran"

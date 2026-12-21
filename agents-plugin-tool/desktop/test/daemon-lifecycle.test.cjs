@@ -117,6 +117,38 @@ test('NativeLifecycle.launch preserves a typed cutover reason from the starter',
   assert.equal(world.starts[0].args.includes('--cutover-stop-holders'), true);
 });
 
+test('NativeLifecycle never spawns below the floor, including a floor committed after selection', async t => {
+  const world = new World(t), clock = autoClock();
+  const root = path.join(world.base, 'package');
+  fs.mkdirSync(root);
+  const binary = path.join(root, 'ws-mcp');
+  fs.writeFileSync(binary, 'fake starter');
+  world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' });
+  const logs = [];
+  const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => null, stages: { collect() {} }, log: m => logs.push(m) });
+  const candidate055 = { root, binary, configManifests: [], version: [0, 55, 6], versionText: '0.55.6' };
+  // The floor commits after the candidate was selected.
+  fs.writeFileSync(path.join(world.dashboard, 'daemon-minor-floor'), '0.56\n');
+  const kept = await lc.launchKept(candidate055);
+  assert.equal(kept.spawned, false);
+  assert.equal(kept.started, false);
+  assert.match(kept.stderr.toString(), /below the daemon-minor floor \(0\.56\)/);
+  assert.equal(world.starts.length, 0, 'no spawn below the floor');
+  let discarded = false;
+  const staged = { candidate: candidate055, kept: false, keep() { this.kept = true; }, discard() { discarded = true; } };
+  const launched = await lc.launch(staged, null, false);
+  assert.equal(launched.spawned, false);
+  assert.equal(discarded, true, 'a never-spawned below-floor stage is discarded');
+  assert.equal(world.starts.length, 0);
+  // A same-minor candidate at/above the floor still launches.
+  const candidate0561 = { ...candidate055, version: [0, 56, 1], versionText: '0.56.1' };
+  const above = await lc.launchKept(candidate0561);
+  assert.equal(above.spawned, true);
+  assert.equal(world.starts.length, 1);
+});
+
 test('NativeLifecycle.launch forwards a cutover owner proof only on a flagged start; launchKept never carries one', async t => {
   const world = new World(t), clock = autoClock();
   const root = path.join(world.base, 'package');

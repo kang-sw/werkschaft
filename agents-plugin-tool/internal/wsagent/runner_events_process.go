@@ -223,7 +223,11 @@ func (c *conv) processEnded() {
 	internal := c.compactInternalTurn
 	c.compactInternalTurn = false
 	c.clearAgyInternalPrompt()
-	if !c.quitting {
+	// A protected cutover candidate keeps its UnansweredInputs journal
+	// verbatim (settleNativeUnanswered's own gate enforces the same
+	// retention for every caller); ordinary process loss clears it here
+	// exactly as before the cutover path existed.
+	if !c.quitting && !c.cutoverProtected() {
 		c.settleNativeUnanswered(false)
 	}
 	if c.turn {

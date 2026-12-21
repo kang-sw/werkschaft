@@ -125,12 +125,18 @@ func (r *Runner) SetAuditSink(sink wsaudit.Sink) { r.opts.AuditSink = sink }
 // each write to a conversation's stores, so the daemon re-reads it. The
 // daemon calls Start once it holds its lock.
 func (r *Runner) Start(notify func(replyID, project string)) {
+	// Ordinary starts install no cutover retention protection.
+	r.setCutoverCandidates(nil)
 	r.startWithServing(notify, nil)
 }
 
 // StartForPublication waits for non-shard recovery before publication.
 // Shard recovery can continue while the daemon accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
+	// Ordinary publication installs no cutover retention protection;
+	// only StartForCutoverPublication scopes candidates, and only
+	// until its serving gate closes.
+	r.setCutoverCandidates(nil)
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
 	<-r.rejoined
@@ -163,6 +169,26 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	r.serving = serving
+	if r.shardStartupDone == nil {
+		r.shardStartupDone = make(chan struct{})
+	} else {
+		select {
+		case <-r.shardStartupDone:
+			r.shardStartupDone = make(chan struct{})
+		default:
+		}
+	}
+	shardStartupDone := r.shardStartupDone
+	if r.shardStartupIncomplete == nil {
+		r.shardStartupIncomplete = make(chan struct{})
+	} else {
+		select {
+		case <-r.shardStartupIncomplete:
+			r.shardStartupIncomplete = make(chan struct{})
+		default:
+		}
+	}
+	shardStartupIncomplete := r.shardStartupIncomplete
 	r.startupMu.Unlock()
 	if notify != nil {
 		r.notify = notify
@@ -450,6 +476,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// No holder to wait for.
 		r.markScanned()
 		r.finishMCPRejoin()
+		close(shardStartupDone)
 		return
 	}
 	r.wg.Add(1)
@@ -477,6 +504,12 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// Stay in the joined startup goroutine. A partial pass can restore
 		// attached workers, but cannot settle absent children. Retry only
 		// shard discovery, with backoff for inaccessible generations.
+		// Non-split hosts have no shard pass: the barrier is already met.
+		if shardsDone == nil {
+			close(shardStartupDone)
+			return
+		}
+		defer close(shardStartupDone)
 		for delay := time.Second; shardsDone != nil; delay = min(delay*2, 30*time.Second) {
 			select {
 			case <-r.quit:
@@ -488,6 +521,15 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			r.sendHeldNotices(heldNotices)
 			if !inventory.Incomplete {
 				return
+			}
+			// First incomplete proof: wake any cutover waiter so it can
+			// fail retryably (or proceed without shard candidates)
+			// instead of blocking on retries that may never complete.
+			// Ordinary publication never waits on this signal.
+			select {
+			case <-shardStartupIncomplete:
+			default:
+				close(shardStartupIncomplete)
 			}
 			retry, stop := r.opts.Timer(delay)
 			select {
@@ -777,8 +819,24 @@ func (r *Runner) closeAtStart(rec Record) bool {
 // It reports whether the record write succeeded; rec is stamped either way.
 func (r *Runner) persistClosedAtStart(rec *Record) bool {
 	now := r.opts.Now()
-	// An orphan's cut-off turn ends here, as close ends a running one.
-	stampClosed(rec, now)
+	if r.cutoverProtects(rec.ReplyID) {
+		// A protected cutover candidate keeps its UnansweredInputs
+		// journal even when startup closes it terminally (orphan
+		// close): stampClosed clears the journal as an ordinary close
+		// disposition, so stamp the close here without that clear and
+		// let the single persist below carry journal and close
+		// together. Queued, Mail and Reports already survive unchanged.
+		// (The dead-binding close path is distinct and keeps its
+		// ordinary clearing.)
+		rec.ClosedAt = now.UTC().Format(time.RFC3339)
+		rec.OpenGen++ // completion fence, as closeIf
+		rec.PendingCompaction = nil
+		finishActiveTurn(rec, now.UnixMilli())
+		rec.TurnOpen = false
+	} else {
+		// An orphan's cut-off turn ends here, as close ends a running one.
+		stampClosed(rec, now)
+	}
 	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
 		if r.opts.Holders == nil {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

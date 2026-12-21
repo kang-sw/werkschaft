@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -38,6 +39,24 @@ const (
 // endpoint file after predecessor handoff. Replacement drain has its own
 // SuccessorLockWait budget.
 const DefaultStartWait = SuccessorLockWait + 15*time.Second
+
+// CutoverPhaseWait bounds the distinct first-crossing / committed-restart
+// stop-reconcile-settle phase of a successor wait. It is measured from the
+// successor's "cutover" progress stage until "cutover-recovered", and is
+// separate from both the predecessor-handoff (draining) window and the
+// post-handoff readiness (StartWait) window, so stop/reconcile duration
+// never consumes the readiness budget. Same-minor successors emit neither
+// stage and are unaffected.
+const CutoverPhaseWait = SuccessorLockWait
+
+// Startup progress stage names emitted by StartDaemon around holder
+// cutover work: "cutover" immediately before the stop/stage/reconcile
+// work under dashboard.lock, "cutover-recovered" right after settlement
+// and intent clear (or after a no-work crossing), before publication.
+const (
+	successorStageCutover          = "cutover"
+	successorStageCutoverRecovered = "cutover-recovered"
+)
 
 // maxSpawns bounds the daemons one Ensure starts: the first, and one more to
 // replace an older daemon that a concurrent older ws-mcp started and that won
@@ -87,6 +106,19 @@ type EnsureOptions struct {
 	// LAN is the LAN mode this ws-mcp asks for, passed to a started daemon as
 	// its --lan flag; a running daemon as new in the other mode is replaced.
 	LAN bool
+	// SuccessorProgress, when non-nil, reports the latest startup stage
+	// emitted by an in-process successor. The successor wait uses the
+	// "cutover" / "cutover-recovered" transitions to delimit its distinct
+	// CutoverPhaseWait window; other stages change nothing. Nil (detached
+	// successors, whose progress has no channel back to the starter)
+	// earns the detached cutover budget when the spawn crosses the floor
+	// or resumes a pending intent (see waitForSuccessor).
+	SuccessorProgress func() (stage string, seq uint64)
+	// SuccessorFailure, when non-nil, returns the in-process successor's
+	// recorded startup failure once it has finished failing. A failed wait
+	// reuses that typed error for its guidance instead of repeating the
+	// classification census; nil keeps the census-based classification.
+	SuccessorFailure func() error
 	// Spawn starts a detached daemon process with the given ws-mcp
 	// arguments ("dashboard", "--port", N). It returns once the process is
 	// started; it does not wait for the daemon to serve.
@@ -248,11 +280,16 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 					return OutcomeUnavailable, err
 				}
 				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) && !opts.CutoverStopHolders {
-					if err := hooks.preflight(ctx, opts.Dir); err != nil {
-						guided := holderCutoverPreliminaryError(err)
-						fmt.Fprintf(logw, "dashboard: %v\n", guided)
-						return OutcomeUnavailable, guided
-					}
+					// A healthy predecessor is still running: never run the
+					// disk census against data it may concurrently rewrite,
+					// and never drain it on the unconsented path. Refuse as
+					// holders-active so the caller can request explicit
+					// --cutover-stop-holders consent; the successor's
+					// locked stop/stage under dashboard.lock owns the real
+					// classification after consent.
+					guided := holderCutoverPreliminaryError(fmt.Errorf("healthy prior-minor predecessor is running: %w", ErrCutoverHoldersActive))
+					fmt.Fprintf(logw, "dashboard: %v\n", guided)
+					return OutcomeUnavailable, guided
 				}
 				if opts.SpawnBeforeShutdown {
 					if err := replaceWithPreparedSuccessor(ctx, client, opts, previous, info, intent, logw); err != nil {
@@ -262,7 +299,7 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 						return OutcomeUnavailable, err
 					}
 					if !waitForSuccessor(ctx, client, opts, previous.Token, true, logw, true) {
-						return ensureWaitUnavailable(opts, hooks, logw)
+						return ensureWaitUnavailable(ctx, opts, hooks, logw)
 					}
 					return OutcomeReplaced, nil
 				}
@@ -300,7 +337,7 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 			return OutcomeUnavailable, fmt.Errorf("dashboard: start daemon: %w", err)
 		}
 		if !waitForSuccessor(ctx, client, opts, previous.Token, false, logw, drainToken != "") {
-			return ensureWaitUnavailable(opts, hooks, logw)
+			return ensureWaitUnavailable(ctx, opts, hooks, logw)
 		}
 		if opts.DesktopStart {
 			return OutcomeStarted, nil
@@ -308,8 +345,35 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 	}
 }
 
-func ensureWaitUnavailable(opts EnsureOptions, hooks holderCutoverStartHooks, logw io.Writer) (Outcome, error) {
-	if err := hooks.ensurePrecommitWaitGuidanceFor(opts.Dir, opts.Version, opts.CutoverStopHolders); err != nil {
+func ensureWaitUnavailable(ctx context.Context, opts EnsureOptions, hooks holderCutoverStartHooks, logw io.Writer) (Outcome, error) {
+	var knownErr error
+	if opts.SuccessorFailure != nil {
+		knownErr = opts.SuccessorFailure()
+	}
+	// A still-running successor must not be census-scanned a second time
+	// by the starter while its own locked cutover/preflight owns the
+	// data: that duplicates the sessions scan (the fallback path scans
+	// every registration) and races the successor's reconciliation
+	// writes, flipping the classification. Two in-flight signals cover
+	// it without a new callback: the latched "cutover" progress stage
+	// (an admitted in-process successor inside its cutover phase, with
+	// no typed failure recorded yet), and an expired observer context
+	// (the wait ended because the starter stopped watching, not because
+	// the successor finished). A recorded typed failure still wins and
+	// is reused below; a detached successor whose wait expired normally
+	// keeps the bounded census classification.
+	successorInFlight := false
+	if knownErr == nil {
+		switch {
+		case ctx != nil && ctx.Err() != nil:
+			successorInFlight = true
+		case opts.SuccessorProgress != nil:
+			if stage, _ := opts.SuccessorProgress(); stage == successorStageCutover {
+				successorInFlight = true
+			}
+		}
+	}
+	if err := hooks.ensurePrecommitWaitGuidanceWithFailure(opts.Dir, opts.Version, opts.CutoverStopHolders, knownErr, successorInFlight); err != nil {
 		fmt.Fprintf(logw, "dashboard: %v\n", err)
 		return OutcomeUnavailable, err
 	}
@@ -394,6 +458,47 @@ func keepRunning(info HealthInfo, opts EnsureOptions) bool {
 	return true
 }
 
+// detachedCutoverPhaseWaitForTest is a test-only linker-injected
+// budget override for binary-level detached-successor tests, set via
+// -X github.com/kang-sw/devenv/internal/wsdashboard.detachedCutoverPhaseWaitForTest=<duration>
+// at test-binary build time (buildDashboardTestBinLD). It is never
+// set from the environment or user input: empty (the production
+// default) keeps CutoverPhaseWait, and only a parsed duration in
+// (0, 2s] replaces it, so a test binary can expire a genuine detached
+// starter into census classification without waiting out the
+// production phase. Invalid or oversized values keep the production
+// phase, so the override can never widen a budget.
+var detachedCutoverPhaseWaitForTest string
+
+func detachedCutoverPhaseWait() time.Duration {
+	return parseDetachedCutoverPhaseWait(detachedCutoverPhaseWaitForTest)
+}
+
+func parseDetachedCutoverPhaseWait(raw string) time.Duration {
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 && d <= 2*time.Second {
+			return d
+		}
+	}
+	return CutoverPhaseWait
+}
+
+// successorCutoverPending reports whether a successor spawned for opts
+// is expected to run the holder-cutover work: the candidate crosses the
+// durable minor floor, or a committed cutover intent is still pending
+// recovery. It reads only the bounded floor marker and Lstat-s the
+// intent marker (never a sessions scan, and never the intent content,
+// which may be large): anything unreadable falls through to the intent
+// presence check, and a present-but-corrupt intent counts as pending so
+// the bounded distinct deadline stays fail-safe.
+func successorCutoverPending(opts EnsureOptions) bool {
+	if floor, hasFloor, err := ReadMinorFloor(opts.Dir); err == nil && firstHolderCutoverCrossing(opts.Version, floor, hasFloor) {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(opts.Dir, holderCutoverIntentFile))
+	return err == nil
+}
+
 // waitForSuccessor polls the endpoint file until it names a healthy daemon
 // other than the one carrying previousToken, or the start wait ends. A wait
 // that ends unmet logs its last endpoint-read and health errors: a daemon can
@@ -411,6 +516,19 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	budget := newSuccessorWaitBudget(time.Now(), wait, draining)
+	if opts.SuccessorProgress == nil && successorCutoverPending(opts) {
+		// A detached successor reports no progress back to the starter,
+		// so its cutover phase cannot be delimited by stages. When this
+		// spawn is known to cross the holder-cutover floor (or to resume
+		// a committed pending recovery), give the wait the phased
+		// detached budget instead of letting the plain startup window
+		// expire (and the starter re-scan) while the successor is still
+		// stopping/reconciling under dashboard.lock: the drain window
+		// first when draining, then cutover + startup from handoff.
+		// Every detached crossing earns this budget regardless of the
+		// requested startup wait.
+		budget = newSuccessorWaitBudgetDetachedCutover(time.Now(), wait, draining, detachedCutoverPhaseWait())
+	}
 	deadline := time.NewTimer(time.Until(budget.deadline))
 	defer deadline.Stop()
 	return waitForSuccessorObserved(ctx, client, opts, previousToken, prepared, logw,
@@ -432,6 +550,13 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 // Observations carry their clock so phase transitions can be exercised without
 // wall-clock delays; production retains the existing endpoint polling cadence.
 func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, budget successorWaitBudget, ticks <-chan time.Time, expired <-chan time.Time, arm func(time.Duration), observe func() (Endpoint, error, time.Time)) bool {
+	stageOf := func() string {
+		if opts.SuccessorProgress == nil {
+			return ""
+		}
+		stage, _ := opts.SuccessorProgress()
+		return stage
+	}
 	var readErr error
 	healthErr := errors.New("not attempted")
 	unmet := func(reason string) bool {
@@ -444,12 +569,11 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		// Close removes its owned endpoint after teardown, immediately before
 		// unlocking. A changed token also proves handoff if polling missed removal.
 		handoff := os.IsNotExist(err) || (err == nil && ep.Token != "" && ep.Token != previousToken)
-		wasDraining := budget.draining
-		if reason := budget.observe(now, handoff); reason != "" {
+		if reason := budget.observeStage(now, handoff, stageOf()); reason != "" {
 			return unmet(reason)
 		}
-		if wasDraining && !budget.draining {
-			arm(budget.startup)
+		if rearmed := budget.consumeRearm(); rearmed > 0 {
+			arm(rearmed)
 		}
 		switch {
 		case err != nil:
@@ -472,7 +596,17 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		case <-ctx.Done():
 			return unmet(ctx.Err().Error())
 		case <-expired:
-			return unmet(budget.observe(budget.deadline, false))
+			reason := budget.observeStage(budget.deadline, false, stageOf())
+			if reason == "" {
+				// The successor reported progress at the deadline: it
+				// earned the next phase window. Re-arm and keep waiting
+				// instead of declaring a timeout.
+				if rearmed := budget.consumeRearm(); rearmed > 0 {
+					arm(rearmed)
+				}
+				continue
+			}
+			return unmet(reason)
 		case <-ticks:
 		}
 	}
@@ -481,22 +615,104 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 // successorWaitBudget is process-local timer arithmetic; endpoint observations
 // never authorize writes or lock acquisition. Unreadable endpoints do not prove
 // handoff. The startup deadline is armed once and cannot be extended by churn.
+// A successor reporting the "cutover" stage enters a distinct cutover phase
+// (CutoverPhaseWait from that observation); "cutover-recovered" ends it and
+// arms the ordinary startup window from that observation. Each transition
+// arms exactly once; repeated observations of the same stage never extend a
+// deadline.
 type successorWaitBudget struct {
-	deadline time.Time
-	startup  time.Duration
-	draining bool
+	deadline    time.Time
+	startup     time.Duration
+	cutoverWait time.Duration
+	draining    bool
+	inCutover   bool
+	cutoverDone bool
+	// detachedCutover marks a no-progress-callback budget expected to
+	// run the cutover phase (see
+	// newSuccessorWaitBudgetDetachedCutover). It starts inCutover
+	// because the cutover phase is inside the covered span, and handoff
+	// re-arms the remaining cutover+startup span instead of startup
+	// alone.
+	detachedCutover bool
+	rearmed         time.Duration
 }
 
 func newSuccessorWaitBudget(now time.Time, startup time.Duration, draining bool) successorWaitBudget {
+	return newSuccessorWaitBudgetCutover(now, startup, draining, CutoverPhaseWait)
+}
+
+func newSuccessorWaitBudgetCutover(now time.Time, startup time.Duration, draining bool, cutoverWait time.Duration) successorWaitBudget {
 	phase := startup
 	if draining {
 		phase = SuccessorLockWait
 	}
-	return successorWaitBudget{now.Add(phase), startup, draining}
+	return successorWaitBudget{deadline: now.Add(phase), startup: startup, cutoverWait: cutoverWait, draining: draining}
+}
+
+// newSuccessorWaitBudgetDetachedCutover bounds a detached successor
+// (no progress callback) that is known to cross or resume holder
+// cutover. The initial deadline is the drain window alone when
+// replacing (SuccessorLockWait), otherwise the cutover phase plus the
+// ordinary startup window; handoff re-arms the remaining
+// cutover+startup span (see observeStage), so the drain window is
+// never double-counted against the later phases. Bounded like every
+// other phase; a healthy endpoint inside the span still succeeds
+// immediately, and expiry keeps the census-based typed classification.
+func newSuccessorWaitBudgetDetachedCutover(now time.Time, startup time.Duration, draining bool, cutoverWait time.Duration) successorWaitBudget {
+	total := cutoverWait + startup
+	if draining {
+		total = SuccessorLockWait
+	}
+	return successorWaitBudget{
+		deadline:        now.Add(total),
+		startup:         startup,
+		cutoverWait:     cutoverWait,
+		draining:        draining,
+		inCutover:       true,
+		detachedCutover: true,
+	}
+}
+
+func (b *successorWaitBudget) consumeRearm() time.Duration {
+	rearmed := b.rearmed
+	b.rearmed = 0
+	return rearmed
 }
 
 func (b *successorWaitBudget) observe(now time.Time, handoff bool) string {
+	return b.observeStage(now, handoff, "")
+}
+
+func (b *successorWaitBudget) observeStage(now time.Time, handoff bool, stage string) string {
+	// Progress transitions are processed before the deadline check: a
+	// successor that reports "cutover" (or "cutover-recovered") at the
+	// exact moment the previous window expires is progressing and earns
+	// the next phase's bounded window.
+	switch stage {
+	case successorStageCutover:
+		if !b.inCutover && !b.cutoverDone && b.cutoverWait > 0 {
+			b.inCutover = true
+			b.draining = false
+			b.deadline = now.Add(b.cutoverWait)
+			b.rearmed = b.cutoverWait
+		}
+	case successorStageCutoverRecovered:
+		if !b.cutoverDone {
+			b.cutoverDone = true
+			b.inCutover = false
+			b.detachedCutover = false
+			b.draining = false
+			b.deadline = now.Add(b.startup)
+			b.rearmed = b.startup
+		}
+	}
 	if !now.Before(b.deadline) {
+		if b.detachedCutover && b.draining {
+			return "predecessor handoff timeout " + SuccessorLockWait.String()
+		}
+		if b.inCutover {
+			return "cutover timeout " + b.cutoverWait.String()
+		}
 		if b.draining {
 			return "predecessor handoff timeout " + SuccessorLockWait.String()
 		}
@@ -504,7 +720,16 @@ func (b *successorWaitBudget) observe(now time.Time, handoff bool) string {
 	}
 	if b.draining && handoff {
 		b.draining = false
+		if b.detachedCutover {
+			// The remaining phases from handoff are cutover + startup;
+			// re-arming startup alone would let the observed predecessor
+			// exit consume the cutover reservation.
+			b.deadline = now.Add(b.cutoverWait + b.startup)
+			b.rearmed = b.cutoverWait + b.startup
+			return ""
+		}
 		b.deadline = now.Add(b.startup)
+		b.rearmed = b.startup
 	}
 	return ""
 }

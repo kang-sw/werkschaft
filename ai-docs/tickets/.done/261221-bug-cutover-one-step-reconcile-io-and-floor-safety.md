@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 66afb4928e92c3fc
 sage-review-completeness-reviewed: 66afb4928e92c3fc
+completed: 2026-12-22
 ---
 
 # 0.55 -> 0.56 Cutover: One-Step Direct Stop, Dead-Record Reconciliation, O(Active) SQLite Preflight, and Floor/Timeout Safety
@@ -129,3 +130,47 @@ Implement the unified Desktop + Go cutover overhaul atomically under confirmed (
    - **I/O scaling and fallback:** seed >= 5,000 inactive historical sessions plus complete SQLite; count registration reads and filesystem operations to prove O(active), including a crash-left orphan display registration absent from agent records/index without a full orphan census. Test absent SQLite AND incomplete import with exactly one safe scan and preserved sessions; no double scan. Record implementation-time before/after I/O counts and timings, including Windows/V3 evidence; caller-reported incident figures are not substitute measurements.
    - **Rollback/lifetime:** inject post-floor timeout and generic failure with only below-floor LKG (candidate retained, actionable forward retry, no downgrade); with eligible same-minor LKG (normal quarantine/rollback retained); and verify no starter self-kill during progressing post-floor boot.
    - **Continuity/durability/redaction:** prove ordinary same-minor reload leaves active sessions and locked jobs intact and does not run first-crossing reconciliation; preserve remote-fence ack durability and synchronous terminal wake success/failure behavior; ensure no capability/session token or cookie appears in diagnostics.
+
+### Result (da06f5637b) - 2026-12-22
+
+Desktop now requests one confirmation for the 0.55 to 0.56 upgrade, including
+active sessions and locked jobs. It attempts the remote fence and graceful
+shutdown before verified fallback. A listener closed during teardown requires
+positive evidence of vacancy plus the original process identity, endpoint and
+floor checks. The holder retry reconnects before reclaiming orphan attachments.
+Ordinary Full Quit keeps its separate rescue flow.
+
+The locked successor stages a read-only recovery plan, records intent and
+commits the T3 floor before writable reconciliation. A restart with committed
+intent resumes recovery before publication. Agent recovery preserves durable
+work and settles ordinary interrupted turns. Lost exec jobs retain pending
+notices. Recovery creates no acknowledgement. The startup observer budgets
+cutover separately and leaves admitted boot work running. Desktop rechecks the
+floor before launch and rollback, retaining the candidate for forward retry
+when no eligible fallback remains. Same-minor reloads keep the ordinary path.
+
+Verification on macOS arm64 with Go 1.23.12
+
+- Unit and race suites passed for holderhub, wsholdergo, wsholder, wsmeta,
+  execjob, wsagent, wsdashboard and cmd/ws-mcp. The agent unit rerun used
+  `-parallel=4`. Both agent suites emitted seven expected compaction warnings
+  each. Earlier intermittent expiry, stop-tree, ephemeral gate and AppImage
+  failures passed on rerun. After review repairs, holderhub passed both full
+  suites, and the affected agent, dashboard and CLI unit and race selectors
+  passed 788 checks. The durable replay test passed ten race runs.
+- Desktop `npm test` with Chromium passed 1,088 tests with five native Windows
+  skips. The three Go, JS and Windows static guards passed. All eight Go test
+  packages compiled for Windows amd64. Native Windows 11 and AhnLab V3
+  acceptance stays with the lead after merge and before v0.56.0-canary.5.
+- Warm Apple M3 Max, `BenchmarkPreflightHolderCutoverRecordsCompleteSQLite`
+  with `-tags timing -benchtime=1x`, 6,000 historical sessions and four
+  already-stopped associations. Baseline 4506cbbc7d measured 452.2 ms,
+  72,082 tracked file operations and 12,008 registration reads. The revised
+  path measured 85.4 ms, 30 operations and zero registration reads.
+  A separate 5,000-history fixture needed three fresh reads for three
+  candidates and no directory enumeration. SQLite still visits historical
+  rows. Absent and incomplete imports passed one-traversal preservation checks.
+- Full review covered 7286786df4..c42568b086 and the repairs through
+  da06f5637b. All four independent large reviewers recorded clean final
+  receipts. The optional merge-loop reuse suggestion remains a refactoring
+  opportunity.

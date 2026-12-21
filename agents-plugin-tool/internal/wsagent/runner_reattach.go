@@ -202,6 +202,11 @@ func (c *conv) reattach() {
 			} else if c.dropFailedRejoinLeadQueuedCompaction(true) {
 				c.compactCutResume = false
 			}
+			// A protected cutover candidate retains its journal verbatim
+			// through this failure disposition at each source
+			// (settleNativeUnanswered's gate and requeueSteerEntries'
+			// candidate discard both honor cutoverProtected in their
+			// own writes); ordinary leads settle as before.
 			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
@@ -654,7 +659,11 @@ func (c *conv) replayDone(lost bool) {
 func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
-	if c.rec.TurnOpen {
+	// Only inside the consented cutover window does a protected
+	// candidate's retained DurableTurn survive this failure (it resumes
+	// after serving instead of being failed here); every other start
+	// settles the open turn exactly as before.
+	if c.rec.TurnOpen && !(c.rec.DurableTurn != nil && c.cutoverProtected()) {
 		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil

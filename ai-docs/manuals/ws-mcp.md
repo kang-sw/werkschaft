@@ -2769,40 +2769,124 @@ downgrade) has the following disclosed residuals:
 Minor floor (`<daemon dir>/daemon-minor-floor`): a plain text file beside
 `dashboard.lock` and `last-port` holding one numeric `major.minor` (storage
 type 5 in `performance.md`, read raw by the Python launchers and Electron LKG).
-Under `dashboard.lock`, after `checkMinorFloorForIntent` and (on the first
-`0.56` crossing) the read-only `preflightHolderCutover` locked recheck
-(`daemon_start.go:115-127`, paired with `Ensure`'s preliminary preflight before
-predecessor replacement at `ensure.go:238-244`), `StartDaemon` advances and
-verifies `daemon-minor-floor` atomically (`updateMinorFloor` /
-`verifyDurableMinorFloor`, `daemon_start.go:128-135`) **before**
-`SessionKeys.BindSessions`, `wsmeta.Open`, `Cutover`, `startAgents`, or
-`writeEndpoint` (`daemon_start.go:140,154,171,601,646`; no write when equal). An
-absent file is legacy state and admits any candidate; an unreadable or
+Under `dashboard.lock` (`daemon_start.go:61`), `StartDaemon` checks
+`checkMinorFloorForIntent` (`:115`), computes the first `0.56` crossing
+(`holder_cutover_start.go:112-124`), and resolves any pending
+`daemon-cutover-intent` marker (`daemon_start.go:136-183`). A pre-floor marker
+remnant is cleaned unhonored; a marker whose floor committed is honored only by
+a compatible candidate (below-marker candidates refuse with the marker retained
+and floor untouched), and corrupt or truncated markers fail closed retained. On
+a fresh crossing, explicit CLI consent (`--cutover-stop-holders`, never
+env-implied) runs the bounded Go-holder stop (`holder_cutover_stop.go:16-111`,
+no fabricated Ack; legacy Python holders refuse), the read-only stage
+(`holder_cutover_records_plan.go:59-125`, `execjob/hosted_cutover.go:46-71`),
+and, when work is staged, the atomic streamed v1 marker write
+(`daemon_start.go:213-238`, `holder_cutover_recovery.go:19-54,220-366`).
+Without consent, the read-only `preflightHolderCutover` recheck
+(`daemon_start.go:239-243`, `holder_cutover.go:71-106`) refuses recoverable
+active/dead-holder/hosted-running cases as holders-active so the caller can ask
+for consent, and refuses corruption or unresolved evidence non-modally; it opens
+no writable store, writes nothing, and fabricates no acknowledgement.
+`StartDaemon` then atomically advances and verifies `daemon-minor-floor`
+(`updateMinorFloor` / `verifyDurableMinorFloor`, `daemon_start.go:245-252`; no
+write when equal) **before** post-floor idempotent registration repairs
+(`holder_cutover_records_plan.go:326-433`; never rewrites agent records) and
+hosted running-row settlement (`HostedLost`, pending owner notice only where
+owed, no fabricated Ack or changed exit/remote-cleanup evidence, terminal rows
+untouched; `execjob/hosted_cutover.go:73-129`), then `SessionKeys.BindSessions`
+(`daemon_start.go:272-282`), `wsmeta.Open` (`:288`), `Cutover` (`:305`),
+`startAgentsForCutover` settlement (`:781`,
+`wsagent/runner_cutover.go:54-77,186-329`), marker clear (`:792-801`), the
+`cutover-recovered` stage (`:803-810`), and `writeEndpoint` (`:817`). A restart
+of a committed pending intent verifies quiescence, recomputes the plan
+read-only, unions the original agent ids and settles without a fresh stop or
+consent; the marker clears only after settlement before publication.
+
+Preflight is read-only and scales with active state: `wsholder` legacy holders
+and Go holder generations are discovered without stopping,
+`wsmeta.VisitHolderCutoverCandidates` bounds only fresh registration file opens
+by active/candidate IDs with no `sessions/*` directory census and no
+orphan-display rejection when `metadata.sqlite` exists with
+`import_state=complete` (SQLite still streams historical records and looks up
+`session_index` per record,
+`wsmeta/holder_preflight_candidates.go:207-216,346-351`), and uses exactly one
+legacy `sessions/*` traversal when the database is absent or incomplete
+(`wsmeta/holder_preflight_candidates.go:47-112`). `holderhub` skips per-file
+stat for inert `.owner.lock`/`.start.lock` entries while still type-checking
+and stability-comparing them (`holderhub/preflight.go:394-450`), and hosted
+exec is read through the read-only WAL snapshot
+(`execjob/hosted_preflight.go:35-145`). `Ensure` never runs the census against
+a healthy predecessor that may still be rewriting data: without consent it
+refuses as holders-active with the consent hint, and with consent the locked
+successor owns stop/stage (`ensure.go:278-293`). An in-flight successor is not
+scanned a second time, a typed failure is reused, and only a detached wait
+failure runs one bounded classification census (`ensure.go:348-380`,
+`holder_cutover_start.go:216-260`). Cutover wait timing is phased and latched:
+`CutoverPhaseWait` equals `SuccessorLockWait` (180 s) and runs from `cutover`
+to `cutover-recovered`, separate from post-handoff readiness
+(`ensure.go:43-59,486-531,615-674`; `daemon_start_serve.go:76-83,174-213`),
+Desktop arms matching 180 s/195 s windows and defers a progressing
+post-handoff starter instead of killing it
+(`desktop/electron/daemon-starter.cjs:6-18,75-125`), and an admitted running
+successor blocks on its serve instead of `os.Exit(1)` over it
+(`cmd/ws-mcp/proxy.go:688-716`).
+
+An absent floor file is legacy state and admits any candidate; an unreadable or
 malformed existing file is a startup error, never an admit. Production commands
-reject unparseable versions (`ValidateCommandVersion`). Cold starts and
-replacements enforce the floor at four points, each refusing a lower minor with
-the "update this plugin" error shape: Go `Ensure` (before requesting any drain,
-so a refused successor never stops a running daemon, passing its `--start-intent`
-of `absence`, `upgrade`, or `replace` to the child), Go `StartDaemon` (under
-the singleton lock, before side effects, using that same intent), the Python
-launchers (after candidate selection and before staging, including the hosted
-launcher's `last-running-executable.json` restart, which on Windows publishes
-verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the twin
-directly), and Electron LKG (`desktop/electron/daemon-connect.cjs`, `lkg.cjs`).
-Live newer daemons are still protected by `keepRunning`. The floor also applies
-when no healthy daemon answers; on a pre-commit `0.56` cutover wait/preflight
-failure while the floor stays below `0.56`, no automatic old-version start or
-acknowledgement runs, and the original owner must be restarted to complete
-durable consumption before retrying the upgrade.
+reject unparseable versions (`ValidateCommandVersion`,
+`holder_cutover_start.go:126-135`). Cold starts and replacements enforce the
+floor at four points, each refusing a lower minor with the "update this plugin"
+error shape: Go `Ensure` (before requesting any drain, so a refused successor
+never stops a running daemon, passing its `--start-intent` of `absence`,
+`upgrade`, or `replace` to the child), Go `StartDaemon` (under the singleton
+lock, before side effects, using that same intent), the Python launchers (after
+candidate selection and before staging, including the hosted launcher's
+`last-running-executable.json` restart, which on Windows publishes verified
+bytes to `bin/ws-mcp-dashboard.exe` rather than running the twin directly), and
+Electron LKG (`desktop/electron/daemon-connect.cjs`, `lkg.cjs`). Live newer
+daemons are still protected by `keepRunning`. The floor also applies when no
+healthy daemon answers; on a pre-commit `0.56` cutover wait/preflight failure
+while the floor stays below `0.56`, no automatic old-version start or
+acknowledgement runs. Unconsented refusals leave the predecessor, floor and
+original data unchanged so the original owner can finish durable consumption;
+an explicitly consented stop may already have stopped holders and is guided to
+finish remaining old-owner work or restart that owner
+(`holder_cutover_start.go:168-214`), never with a fabricated acknowledgement.
 
 For `0.56.0` (Owner `(5792)=a`, **T3** boundary in `release-compatibility.md`
 Rows 62–63), post-commit recovery is **forward-only** once
-`daemon-minor-floor=0.56` is written: there is no supported rollback to `0.55.x`
-(later startup failures keep the `0.56` fence and recover forward with a
-`0.56`-compatible runtime). Ordinary `0.55.x` launchers, Electron LKG, and
-direct `StartDaemon` refuse before opening metadata/recovery, and cross-minor
-`/mcp` hellos are rejected (`"update this plugin and restart this session"`). Do
-**not** run `daemon-start --below-floor`, delete `daemon-minor-floor`, or open
+`daemon-minor-floor=0.56` is written: there is no supported rollback to `0.55.x`.
+Later startup failures keep the `0.56` fence, retain any pending
+`daemon-cutover-intent` marker, publish no endpoint, and finish idempotent
+recovery on the next compatible `0.56+` start
+(`daemon_start.go:258-268,781-817`; `holder_cutover_recovery.go:380-397`).
+Ordinary `0.55.x` launchers, Electron LKG and direct `StartDaemon` refuse
+before opening metadata/recovery, and cross-minor `/mcp` hellos are rejected
+(`wsdashboard/proxy.go:293-295`), while the `0.55.11` launcher refuses a healthy
+`0.56.0` endpoint with `"update this plugin and restart this session"`. Electron
+re-reads the floor at every launch and fallback decision and never launches a
+below-floor candidate (`daemon-connect.cjs:111-116,193-206,305-392`,
+`daemon-lifecycle.cjs:85-116,158-165`, `lkg.cjs:127-185`); `fallBack` revalidates each
+eligible LKG at/above the floor and re-reads the floor before launch, and a
+floor-blocked failure with a candidate at/above the floor reports
+`FORWARD_RETRY` (`below-floor-forward`). Before generic quarantine or
+rollback, `_postFloorRetainMessage` re-reads the floor and retains a failed
+at/above-floor candidate for forward retry when no re-open-validated LKG
+at/above the floor exists besides the candidate itself; an eligible same-minor
+LKG keeps ordinary rollback (`runtime-manager.cjs:1278-1326`), and cutover
+refusals keep the staged update pending (`runtime-manager.cjs:1229-1290`). On
+the Desktop first crossing, one explicit confirmation ("Stop Sessions &
+Upgrade") authorizes a single-step direct stop of the verified `0.55.x` owner:
+authenticated-health owner proof plus OS listener ownership at capture
+(post-authenticated teardown may accept a positively vacant listener),
+best-effort `POST /shutdown/all`, `POST /shutdown` fallback, bounded exit waits,
+and verified prior-PID termination only after stall reproof, closed-set step
+tokens and positive OS death verification
+(`desktop/electron/runtime-manager.cjs:382-621,985-1060`,
+`cutover-process.cjs:1-24,718-737,966-1015`, `main.cjs:755-786`); ordinary Full Quit
+keeps its separate remote-lock rescue unchanged
+(`runtime-manager.cjs:754-794,812-884`). Do **not** run
+`daemon-start --below-floor`, delete `daemon-minor-floor`, or open
 stores/holders directly with an older binary after `0.56` cutover: those forced
 bypasses are unsupported and carry no T2 recovery promise (`0.55.x` never opens
 `sessions.db` and loses post-cutover writes on re-upgrade, while `wsagent`
@@ -2916,22 +3000,31 @@ exception `(3794)=b` in
   standalone-selection rejection.
 - **`0.56.0` T3 compatibility boundary (`(5792)=a`).** See
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63
-  for full source-backed evidence. Under `dashboard.lock`, `StartDaemon`
-  completes read-only preflight and minor-floor checks before atomically
-  persisting `daemon-minor-floor=0.56`, ahead of writable metadata open, cutover,
-  agent startup, and endpoint publication. Pre-floor failure leaves original
-  data intact for original-owner recovery, while post-write failure retains
-  `0.56` for forward-compatible recovery. Once durable, `0.56` blocks direct
-  `0.55.11` `StartDaemon`, launcher fallback/reconnect, and Electron fallback
-  before metadata open or recovery. `0.55.11` callers receive cross-minor
-  proxy refusal or `"update this plugin and restart this session"` from the
-  launcher, while updated `0.56.0` callers connect normally and same-minor
-  restarts recover existing tenants directly. New readers reopen retained `v0.55.11`
-  (`d5135aba`) and dev (`48e01392`) histories free of T4 loss, keeping old
-  associations cold and wakeable after original-owner completion. Explicit
-  `--below-floor`, manual floor deletion, empty-version hellos, and direct
-  authenticated holder or store access bypass these cooperative guards, stay
-  unsupported, and carry zero T2 recovery guarantee.
+  for full source-backed evidence. Under `dashboard.lock`, `StartDaemon` checks
+  the floor, resolves any committed pending intent, and then runs either the
+  read-only preflight or the explicitly consented stop/stage and intent write
+  before atomically persisting and verifying `daemon-minor-floor=0.56`; only
+  after the floor commit does it run idempotent registration/hosted-exec
+  reconciliation, session and metadata stores, cutover and cutover agent
+  settlement, clear the intent, and publish the endpoint
+  (`daemon_start.go:115-305,781-817`). Pre-floor failure leaves the floor and
+  data unchanged for original-owner recovery (a consented stop may already have
+  stopped holders); post-write failure retains `0.56` and any pending intent
+  with no endpoint for forward-compatible recovery. Once durable, `0.56` blocks
+  direct `0.55.11` `StartDaemon`, launcher fallback/reconnect, and Electron
+  below-floor launch/fallback before metadata open or recovery, while
+  at/above-floor candidates recover forward or roll back only through a
+  revalidated eligible same-minor LKG
+  (`daemon-connect.cjs:193-206,305-392`, `runtime-manager.cjs:1278-1326`);
+  malformed or unreadable floors fail closed. `0.55.11` callers receive
+  cross-minor proxy refusal or `"update this plugin and restart this session"`
+  from the launcher, while updated `0.56.0` callers connect normally and
+  same-minor restarts recover existing tenants directly. New readers reopen
+  retained `v0.55.11` (`d5135aba`) and dev (`48e01392`) histories free of T4
+  loss, keeping old associations cold and wakeable after original-owner
+  completion. Explicit `--below-floor`, manual floor deletion, empty-version
+  hellos, and direct authenticated holder or store access bypass these
+  cooperative guards, stay unsupported, and carry zero T2 recovery guarantee.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash
@@ -4213,8 +4306,9 @@ and check that the mount is inactive. See `internal/wsdevassets/devassets.go`,
 
 ### 5. Recover a failed 0.55 → 0.56 T3 boot
 
-Inspect `D/daemon-minor-floor` and the failed start's log lines before any
-restart. With D set to the dashboard directory from step 1, use
+Inspect `D/daemon-minor-floor`, any `D/daemon-cutover-intent` marker, and the
+failed start's log lines before any restart. With D set to the dashboard
+directory from step 1, use
 `cat "$D/daemon-minor-floor"` and `tail -n 150 "$D/dashboard.log"`, or
 `Get-Content (Join-Path $D 'daemon-minor-floor')` and
 `Get-Content (Join-Path $D 'dashboard.log') -Tail 150`. Also check starter
@@ -4222,25 +4316,52 @@ stderr. A missing endpoint does not identify the commit point.
 
 - **Before commit** the old floor still reads `0.55` or the root is confirmed
   legacy with no prior floor. Look for `holder cutover preflight before predecessor replacement failed`
-  or `holder cutover recheck under dashboard.lock failed before minor floor advancement`.
-  `preflightHolderCutover` checks legacy holders, live and legacy Go holder
-  generations, durable records and hosted exec. Active or reserved children,
-  unacknowledged exits, incomplete discovery, unresolved turns, missing stopped
-  evidence and unreadable state can block the crossing. Leave the original
-  owner running or, if absent, restart its verified original 0.55 binary with
-  `dashboard` in the same environment. Let it finish and durably consume work
-  normally, then retry 0.56. Never fabricate acknowledgements.
+  (unconsented healthy predecessor or detached classification census),
+  `holder cutover recheck under dashboard.lock failed before minor floor advancement`
+  (unconsented locked preflight), or
+  `holder cutover recheck under dashboard.lock failed before minor floor advancement after --cutover-stop-holders was requested`
+  (consented path; this message makes no unchanged-data claim because holders
+  may already have been stopped). Strict read-only preflight checks legacy
+  holders, live and legacy Go holder generations, complete-SQLite (bounded fresh
+  registration opens, no `sessions/*` census) or single-traversal legacy records,
+  and hosted exec from a read-only WAL
+  snapshot. Recoverable active-holder, dead-holder record/association and
+  hosted-running refusals request `--cutover-stop-holders` consent; corruption,
+  unreadable state, unsupported schema and unresolved evidence refuse
+  non-modally. With consent, a bounded Go-holder stop must prove quiescence and
+  never fabricates an acknowledgement (legacy Python holders still refuse).
+  Unconsented refusal leaves the predecessor, floor and original data unchanged:
+  leave the original owner running or, if absent, restart its verified original
+  0.55 binary with `dashboard` in the same environment, let it finish and
+  durably consume work normally, then retry 0.56. On a consented or wait-failure
+  refusal, follow the message: finish remaining old-owner work or restart the
+  original owner; do not fabricate acknowledgements. A pre-floor
+  `daemon-cutover-intent` remnant is not consent and is cleaned unhonored on the
+  next start.
 - **After commit** the file contains `0.56` followed by a newline. Recovery is
   forward-only from this write, even when no listener ever appeared. The
-  singleton owner writes and verifies the floor before `SessionKeys.BindSessions`,
-  `wsmeta.Open`, migration and endpoint publication. Check `bind session store`
-  and `open metadata store` errors. Repair the cause, rebuild the compatible
-  0.56 owner and repeat step 2. Never delete or lower the floor, invoke
-  `--below-floor`, or open changed stores with 0.55.
+  singleton owner writes and verifies the floor before post-floor registration
+  repair, hosted-exec settlement, `SessionKeys.BindSessions`, `wsmeta.Open`,
+  migration and endpoint publication; a pending `daemon-cutover-intent` marker
+  is retained on failure with `holder cutover recovery under dashboard.lock failed after minor floor 0.56 was committed; pending cutover intent is retained and no endpoint was published`.
+  Restart the compatible 0.56 owner to resume idempotent recovery: it verifies
+  quiescence, recomputes the stage read-only, unions the original agent ids,
+  reconciles and settles, then clears the marker before publishing. Check
+  `bind session store`, `open metadata store`, `metadata cutover`,
+  `load metadata snapshot` and `holder cutover recovery` errors. Repair the
+  cause, rebuild the compatible 0.56 owner and repeat step 2. A corrupt,
+  truncated or unreadable intent marker fails closed retained. Never delete or
+  lower the floor, invoke `--below-floor`, or open changed stores with 0.55.
+  In Desktop, a post-floor update failure with no eligible revalidated LKG at
+  or above the floor keeps the staged update for a forward retry instead of
+  rolling back; an eligible same-minor LKG may still be used for ordinary
+  rollback.
 - **Uncertain state** includes `minor floor refused start`, `write minor floor`
-  or `verify minor floor` errors until the durable value is independently
-  verified. Stop if the floor is unexpectedly missing, malformed, unreadable or
-  newer than the proposed owner. Preserve the complete cache and logs for
+  or `verify minor floor` errors, and an unreadable, corrupt or truncated
+  `daemon-cutover-intent` marker, until the durable floor and marker state are
+  independently verified. Stop if the floor is unexpectedly missing, malformed,
+  unreadable or newer than the proposed owner, or if a committed floor is below
+  the pending marker floor. Preserve the complete cache, marker and logs for
   recovery. Never infer downgrade safety from a failed boot.
 
 For an offline integrity check, first ensure the owner has exited and the
@@ -4255,7 +4376,10 @@ sqlite3 -readonly "$D/../sessions.db" 'PRAGMA quick_check;'
 sqlite3 -readonly "$D/metadata.sqlite" 'PRAGMA quick_check;'
 ```
 
-See `internal/wsdashboard/{ensure,daemon_start,minor_floor,holder_cutover,holder_cutover_start}.go`
+See `internal/wsdashboard/{ensure,daemon_start,minor_floor,holder_cutover,holder_cutover_start,holder_cutover_recovery,holder_cutover_records_plan,holder_cutover_stop}.go`,
+`internal/wsmeta/holder_preflight_candidates.go`,
+`internal/execjob/hosted_cutover.go`,
+`desktop/electron/{runtime-manager,cutover-process,daemon-connect,daemon-starter}.cjs`
 and [Release compatibility, row 63](release-compatibility.md#scenario-sheet).
 
 ## Troubleshooting

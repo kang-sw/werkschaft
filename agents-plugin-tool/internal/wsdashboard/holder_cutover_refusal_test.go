@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/execjob"
 )
 
 func TestHolderCutoverRefusalClassificationAndHints(t *testing.T) {
@@ -38,6 +40,20 @@ func TestHolderCutoverRefusalClassificationAndHints(t *testing.T) {
 	}
 	if got := classifyCutoverError(activeErr); !errors.Is(got, ErrCutoverHoldersActive) {
 		t.Fatalf("active error reclassified as %v", got)
+	}
+	// Hosted-exec running rows are the recoverable dead-holder case: they
+	// classify holders-active (consent-requesting), never unresolved.
+	execRunningErr := fmt.Errorf("hosted exec: %w", execjob.ErrCutoverRunning)
+	classifiedExec := classifyCutoverError(execRunningErr)
+	if !errors.Is(classifiedExec, ErrCutoverHoldersActive) || errors.Is(classifiedExec, ErrCutoverRecordsUnresolved) {
+		t.Fatalf("exec-running error classified as %v, want holders-active only", classifiedExec)
+	}
+	if got := CutoverReason(classifiedExec); got != "cutover_holders_active" {
+		t.Fatalf("exec-running reason = %q, want cutover_holders_active", got)
+	}
+	convertedExec := asCutoverRecordsUnresolved(classifiedExec)
+	if !errors.Is(convertedExec, ErrCutoverRecordsUnresolved) || errors.Is(convertedExec, ErrCutoverHoldersActive) || errors.Is(convertedExec, execjob.ErrCutoverRunning) {
+		t.Fatalf("exec-running opt-in conversion = %v, want records-unresolved without active/exec chains", convertedExec)
 	}
 	if got := classifyCutoverError(nil); got != nil {
 		t.Fatalf("nil classification = %v, want nil", got)

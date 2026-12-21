@@ -46,3 +46,17 @@ func queryProcessIdentity(pid int) (processIdentity, error) {
 	}
 	return processIdentity{started: time.Unix(boot+int64(ticks/100), int64(ticks%100)*int64(time.Second)/100).UTC(), ticks: ticks}, nil
 }
+
+// processImagePath returns the executable path of pid from /proc. A
+// deleted image (" (deleted)" suffix) is unverifiable: hashing whatever
+// now lives at the path would prove nothing about the running image.
+func processImagePath(pid int) (string, error) {
+	path, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	if err != nil {
+		return "", err
+	}
+	if strings.HasSuffix(path, " (deleted)") {
+		return "", errors.New("process image is deleted")
+	}
+	return path, nil
+}

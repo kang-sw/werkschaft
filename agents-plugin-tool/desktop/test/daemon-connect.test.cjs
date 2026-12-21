@@ -206,7 +206,7 @@ test('settle timeout after a fresh start falls back to LKG, then fails with diag
   });
 });
 
-test('LKG fallback: floor blocks, revalidation skips, a failed stage stops the walk', async () => {
+test('LKG fallback: floor blocks, revalidation skips, a failed stage tries the next eligible', async () => {
   const entries = [
     { stage: 'daemon-B', version: '0.49.0', binary_sha256: SHA, verified_at: 2 },
     { stage: 'daemon-A', version: '0.48.0', binary_sha256: SHA, verified_at: 1 },
@@ -223,11 +223,152 @@ test('LKG fallback: floor blocks, revalidation skips, a failed stage stops the w
   const lkgA = daemon('0.48.0');
   const skip = new FakeLc({ settles: [null, lkgA], recorded: entries, reopenFails: ['daemon-B'] });
   assert.equal((await c.connectWith(skip, 'connect', opts)).lkgEntry.stage, 'daemon-A');
-  const failed = new FakeLc({ settles: [null, null], recorded: entries });
-  await assert.rejects(c.connectWith(failed, 'connect', opts), error => error.diagnostics.lkg === 'failed');
-  assert.equal(failed.events.filter(e => e[0] === 'launchKept').length, 1);
+  const failed = new FakeLc({ settles: [null, null, null], recorded: entries });
+  await assert.rejects(c.connectWith(failed, 'connect', opts), error => error.diagnostics.lkg === 'failed' && error.diagnostics.lkgVersion === '0.48.0');
+  assert.equal(failed.events.filter(e => e[0] === 'launchKept').length, 2, 'every eligible entry is tried before giving up');
+  const recovered = new FakeLc({ settles: [null, null, lkgA], recorded: entries });
+  assert.equal((await c.connectWith(recovered, 'connect', opts)).lkgEntry.stage, 'daemon-A', 'a healthy launch failure on the newest stage falls through to the next eligible LKG');
   const invalid = new FakeLc({ settles: [null], recorded: entries, reopenFails: ['daemon-A', 'daemon-B'] });
   await assert.rejects(c.connectWith(invalid, 'connect', opts), error => error.diagnostics.lkg === 'invalid');
+});
+
+test('below-floor selection is never launched: bundled candidate blocked, eligible LKG used instead', async () => {
+  const entries = [
+    { stage: 'daemon-Old', version: '0.55.9', binary_sha256: SHA, verified_at: 2 },
+  ];
+  const blocked = new FakeLc({ recorded: entries, floor: Floor.at(0, 56) });
+  await assert.rejects(c.connectWith(blocked, 'connect', opts), error => {
+    assert.equal(error.diagnostics.lkg, 'blocked');
+    assert.equal(error.code, 'below-floor');
+    assert.match(error.reason, /below the daemon-minor floor/);
+    return true;
+  });
+  assert.equal(has(blocked, 'stage'), false, 'below-floor candidate is not even staged');
+  assert.equal(has(blocked, 'launch'), false);
+  assert.equal(has(blocked, 'launchKept'), false);
+
+  const lkg = daemon('0.56.0');
+  const eligible = new FakeLc({
+    select: { version: [0, 55, 9], versionText: '0.55.9', source: 'bundled' },
+    recorded: [{ stage: 'daemon-560', version: '0.56.0', binary_sha256: 'b'.repeat(64), verified_at: 1 }],
+    floor: Floor.at(0, 56), settles: [lkg],
+  });
+  const result = await c.connectWith(eligible, 'connect', opts);
+  assert.equal(result.daemon, lkg);
+  assert.equal(result.lkgEntry.stage, 'daemon-560');
+  assert.equal(has(eligible, 'launch'), false, 'the below-floor bundled candidate never launches');
+});
+
+test('below-floor selection with a running daemon keeps the connection and launches nothing', async () => {
+  const running = daemon('0.50.0');
+  const lc = new FakeLc({
+    running,
+    select: { version: [0, 55, 0], versionText: '0.55.0', source: 'bundled' },
+    floor: Floor.at(0, 56),
+  });
+  // 0.55.0 > running 0.50.0 would normally replace; the floor forbids it.
+  const result = await c.connectWith(lc, 'connect', opts);
+  assert.equal(result.daemon, running);
+  assert.equal(result.refusal, c.BELOW_FLOOR);
+  assert.equal(result.refusalCode, 'below-floor');
+  assert.equal(has(lc, 'launch'), false);
+});
+
+test('broken (unreadable) floor admits no launch and no LKG fallback', async () => {
+  const lc = new FakeLc({
+    recorded: [{ stage: 'daemon-A', version: '0.56.0', binary_sha256: SHA, verified_at: 1 }],
+    floor: Floor.UNREADABLE,
+  });
+  await assert.rejects(c.connectWith(lc, 'connect', opts), error => {
+    assert.equal(error.diagnostics.floorBlocked, true);
+    assert.equal(error.diagnostics.minorFloor, 'unreadable');
+    return true;
+  });
+  assert.equal(has(lc, 'launch'), false);
+  assert.equal(has(lc, 'launchKept'), false);
+});
+
+test('post-floor generic failure: same-minor LKG rolls back, below-floor-only forwards', async () => {
+  const sha560 = 'b'.repeat(64);
+  const daemon560 = daemon('0.56.0');
+  const rollback = new FakeLc({
+    select: { version: [0, 56, 1], versionText: '0.56.1', source: 'staged', binarySha256: 'c'.repeat(64) },
+    recorded: [
+      { stage: 'daemon-560', version: '0.56.0', binary_sha256: sha560, verified_at: 2 },
+      { stage: 'daemon-559', version: '0.55.9', binary_sha256: SHA, verified_at: 1 },
+    ],
+    floor: Floor.at(0, 56),
+    settles: [null, daemon560],
+  });
+  const rolled = await c.connectWith(rollback, 'connect', opts);
+  assert.equal(rolled.daemon, daemon560);
+  assert.equal(rolled.lkgEntry.stage, 'daemon-560', '0.56.1 -> 0.56.0 ordinary rollback is preserved');
+
+  const forward = new FakeLc({
+    select: { version: [0, 56, 0], versionText: '0.56.0', source: 'staged', binarySha256: 'c'.repeat(64) },
+    recorded: [{ stage: 'daemon-559', version: '0.55.9', binary_sha256: SHA, verified_at: 1 }],
+    floor: Floor.at(0, 56),
+    settles: [null],
+  });
+  await assert.rejects(c.connectWith(forward, 'connect', opts), error => {
+    assert.equal(error.diagnostics.floorBlocked, true);
+    assert.match(error.reason, /floor has already advanced/);
+    assert.match(error.reason, /Retry to finish/);
+    return true;
+  });
+  assert.equal(has(forward, 'launchKept'), false, 'below-floor LKG is never launched');
+});
+
+test('fallback excludes the just-launched stage itself, by stage name', async () => {
+  const selfSha = 'd'.repeat(64);
+  const lc = new FakeLc({
+    select: { version: [0, 56, 0], versionText: '0.56.0', source: 'staged', binarySha256: selfSha },
+    // FakeLc stages the selected candidate as 'daemon-New001'; a recorded
+    // entry for that very stage is the failed self, never its own fallback.
+    recorded: [{ stage: 'daemon-New001', version: '0.56.0', binary_sha256: selfSha, verified_at: 1 }],
+    floor: Floor.at(0, 56),
+    settles: [null],
+  });
+  await assert.rejects(c.connectWith(lc, 'connect', opts), error => {
+    assert.match(error.reason, /Retry to finish/);
+    return true;
+  });
+  assert.equal(has(lc, 'launchKept'), false, 'the failed binary is never its own fallback');
+});
+
+test('fallback re-reads the floor after reopen: a racing commitment stops the launch', async () => {
+  const lc = new FakeLc({
+    recorded: [{ stage: 'daemon-A', version: '0.55.9', binary_sha256: SHA, verified_at: 1 }],
+    settles: [null, daemon('0.55.9')],
+  });
+  let floorCalls = 0;
+  lc.floor = () => (++floorCalls <= 2 ? Floor.ABSENT : Floor.at(0, 56));
+  await assert.rejects(c.fallBack(lc, c.START_FAILED, lc.diagnostics(c.START_FAILED), null, 'launch-failed'), error => {
+    assert.equal(error.diagnostics.floorBlocked, true);
+    assert.equal(error.diagnostics.minorFloor, '0.56');
+    return true;
+  });
+  assert.equal(has(lc, 'launchKept'), false);
+});
+
+test('fallback skips a reopened stage whose version no longer matches its entry', async () => {
+  const good = daemon('0.56.0');
+  const lc = new FakeLc({
+    recorded: [
+      { stage: 'daemon-Bad', version: '0.56.1', binary_sha256: 'b'.repeat(64), verified_at: 2 },
+      { stage: 'daemon-Good', version: '0.56.0', binary_sha256: 'c'.repeat(64), verified_at: 1 },
+    ],
+    floor: Floor.at(0, 56),
+    settles: [good],
+  });
+  const originalReopen = lc.reopen.bind(lc);
+  lc.reopen = entry => {
+    if (entry.stage === 'daemon-Bad') return { stageName: entry.stage, versionText: '0.55.9' };
+    return originalReopen(entry);
+  };
+  const result = await c.fallBack(lc, c.START_FAILED, lc.diagnostics(c.START_FAILED), null, 'launch-failed');
+  assert.equal(result.lkgEntry.stage, 'daemon-Good');
+  assert.deepEqual(lc.events.filter(e => Array.isArray(e) && e[0] === 'launchKept'), [['launchKept', 'daemon-Good']]);
 });
 
 test('a staging failure: refusal with a daemon, fallback without', async () => {
@@ -466,6 +607,22 @@ test('a flagged launch is never handed to a running predecessor, and only absenc
   await c.connectWith(unflagged, 'replace', { ...opts, cutoverOwnerProof: proof });
   assert.deepEqual(unflagged.launchFlags, [false]);
   assert.deepEqual(unflagged.launchProofs, [null], 'unflagged launches ignore a supplied proof');
+
+  // A supplied but unnormalizable proof on the flagged path fails closed
+  // before any launch (discard + typed error), never reaching the starter.
+  for (const bad of [
+    { pid: 42, version: '0.55.12-dev', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.56.0', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.55.12', content_hash: 'not-a-hash' },
+    { pid: 0, version: '0.55.12', content_hash: 'e'.repeat(64) },
+    { pid: 42, version: '0.55.12', content_hash: 'e'.repeat(64), extra: 1 },
+  ]) {
+    const badLc = new FakeLc({ select: CUT56, settles: [daemon('0.56.0')] });
+    await assert.rejects(c.connectWith(badLc, 'connect', { ...opts, cutoverStopHolders: true, cutoverOwnerProof: bad }),
+      error => error.code === 'cutover-proof-invalid');
+    assert.deepEqual(badLc.launchFlags, [], 'no launch for an invalid proof');
+    assert.equal(badLc.events.includes('discard'), true, 'staged candidate discarded');
+  }
 
   // A daemon appearing between staging and launch also refuses flagged work.
   const appeared = daemon('0.55.1');

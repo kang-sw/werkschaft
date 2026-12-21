@@ -384,7 +384,15 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// restart restore.
 			stalePendingCompaction = true
 			c.compactCutResume = false
-			c.rec.PendingCompaction, c.rec.UnansweredInputs = nil, nil
+			c.rec.PendingCompaction = nil
+			if !c.cutoverProtected() {
+				c.rec.UnansweredInputs = nil
+			}
+			// A protected candidate keeps its journal in this same
+			// recovery mutation (persisted atomically with the dropped
+			// stale handoff below) instead of losing it here and having
+			// no snapshot left to restore later; ordinary starts clear
+			// it exactly as before.
 		} else {
 			if bound && !durable && rec.HolderID == "" && c.rec.retireMissingCutHolder() {
 				pc = c.rec.PendingCompaction

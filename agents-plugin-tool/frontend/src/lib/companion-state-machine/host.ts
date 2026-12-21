@@ -92,6 +92,8 @@ export type SandboxLoad = {
   builtinScenarios: BuiltinScenarioTable;
   /** Raw ctx input; rebuilt by buildContext. */
   ctx?: unknown;
+  /** Replay-only: deterministic Math.random seed forwarded to the Worker init; unset (live) loads keep the native random. */
+  rngSeed?: number;
 };
 
 export type SandboxResult = {
@@ -222,6 +224,7 @@ type Current = {
   scriptText: string;
   builtinScenarios: BuiltinScenarioTable;
   initialCtx: StateMachineContext;
+  rngSeed?: number;
 };
 
 function isRecord(value: unknown): value is { [key: string]: unknown } {
@@ -557,6 +560,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     frame.post({
       type: "init", generationId, scriptText: current.scriptText,
       initialCtx: current.initialCtx, builtinScenarios: current.builtinScenarios,
+      ...(current.rngSeed !== undefined ? { rngSeed: current.rngSeed } : {}),
     });
   }
 
@@ -758,6 +762,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         packId: spec.packId, etag: spec.etag, scriptText: spec.scriptText,
         builtinScenarios: isRecord(spec.builtinScenarios) ? spec.builtinScenarios as BuiltinScenarioTable : {},
         initialCtx: buildContext(spec.ctx),
+        rngSeed: typeof spec.rngSeed === "number" && Number.isFinite(spec.rngSeed) ? spec.rngSeed : undefined,
       };
       const remembered = failed.get(spec.packId);
       if (remembered && remembered.etag !== spec.etag) failed.delete(spec.packId);

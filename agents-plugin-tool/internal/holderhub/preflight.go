@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -401,6 +402,23 @@ func scanHolderPreflightNamespace(ctx context.Context, dir, kind string) (holder
 			return scan, err
 		}
 		name := entry.Name()
+		// Inert coordination locks need no per-file stat: hundreds of
+		// stale zero-byte .owner.lock/.start.lock files otherwise cost
+		// an lstat per scan, twice per namespace. The directory entry's
+		// own type still proves a lock is not a symlink or directory
+		// (POSIX lock opens additionally use O_NOFOLLOW), and the name
+		// still participates in the before/after stability compare.
+		if strings.HasSuffix(name, holderPreflightLockStart) || strings.HasSuffix(name, holderPreflightLockOwner) {
+			typ := entry.Type()
+			if typ&fs.ModeSymlink != 0 {
+				return scan, fmt.Errorf("holder namespace entry %s is unsafe: symbolic link", name)
+			}
+			if typ&fs.ModeDir != 0 || typ&fs.ModeNamedPipe != 0 || typ&fs.ModeSocket != 0 || typ&fs.ModeDevice != 0 {
+				return scan, fmt.Errorf("holder namespace has unexpected entry %s", name)
+			}
+			scan.names[name] = true
+			continue
+		}
 		info, err := wsstate.Lstat(filepath.Join(dir, name))
 		if err != nil {
 			return scan, fmt.Errorf("holder namespace entry is unreadable: %w", err)

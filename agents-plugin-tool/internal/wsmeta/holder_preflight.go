@@ -72,9 +72,12 @@ func VisitHolderRecords(ctx context.Context, dir string, visit func(replyID stri
 }
 
 type holderRecord struct {
-	id    string
-	raw   json.RawMessage
-	shape holderRecordShape
+	id              string
+	raw             json.RawMessage
+	shape           holderRecordShape
+	agentPresent    bool
+	registrationRaw []byte
+	hasRegistration bool
 }
 
 type holderRecordIter interface {
@@ -164,9 +167,18 @@ func mergeHolderIters(ctx context.Context, visit func(string, json.RawMessage) e
 				}
 			}
 		}
-		if !(hasDurable && chosen == 0) {
-			first := sources[matched[0]].rec.shape
-			for _, idx := range matched[1:] {
+		agentMatched := make([]int, 0, len(matched))
+		for _, idx := range matched {
+			if sources[idx].rec.agentPresent {
+				agentMatched = append(agentMatched, idx)
+			}
+		}
+		if chosen >= 0 && !sources[chosen].rec.agentPresent && len(agentMatched) > 0 {
+			chosen = agentMatched[0]
+		}
+		if !(hasDurable && chosen == 0) && len(agentMatched) > 1 {
+			first := sources[agentMatched[0]].rec.shape
+			for _, idx := range agentMatched[1:] {
 				if sources[idx].rec.shape != first {
 					return fmt.Errorf("wsmeta: holder record %s is ambiguous: authoritative sources disagree", minID)
 				}
@@ -188,6 +200,10 @@ type holderLegacyIter struct {
 	loaded  bool
 	entries []os.DirEntry
 	idx     int
+	// readRegistration makes the same single sessions/* traversal also read
+	// each session's registration.json (candidate mode). It is off for
+	// VisitHolderRecords, whose behavior and failures stay unchanged.
+	readRegistration bool
 }
 
 func (it *holderLegacyIter) load() error {
@@ -248,41 +264,104 @@ func (it *holderLegacyIter) next(ctx context.Context) (holderRecord, bool, error
 		if !sessionInfo.IsDir() {
 			continue
 		}
-		path := filepath.Join(sessionDir, "agent.json")
-		before, err := wsstate.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: %w", id, err)
-		}
-		if before.Mode()&fs.ModeSymlink != 0 {
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unsafe: symbolic link", id)
-		}
-		if !before.Mode().IsRegular() {
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: not a regular file", id)
-		}
-		raw, err := readRegularFile(path)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: disappeared while reading", id)
-			}
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: %w", id, err)
-		}
-		after, err := wsstate.Lstat(path)
-		if err != nil {
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: %w", id, err)
-		}
-		if after.Mode()&fs.ModeSymlink != 0 || !wsstate.SameFileMetadata(before, after) {
-			return holderRecord{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: changed while reading", id)
-		}
-		shape, err := validateHolderRecord(id, raw)
+		raw, shape, agentPresent, err := it.readAgent(ctx, sessionDir, id)
 		if err != nil {
 			return holderRecord{}, false, err
 		}
-		return holderRecord{id: id, raw: json.RawMessage(raw), shape: shape}, true, nil
+		var registrationRaw []byte
+		var hasRegistration bool
+		if it.readRegistration {
+			registrationRaw, hasRegistration, err = it.readRegistrationFile(sessionDir, id)
+			if err != nil {
+				return holderRecord{}, false, err
+			}
+		}
+		if !agentPresent && !hasRegistration {
+			continue
+		}
+		if !agentPresent && !it.readRegistration {
+			continue
+		}
+		return holderRecord{id: id, raw: json.RawMessage(raw), shape: shape, agentPresent: agentPresent, registrationRaw: registrationRaw, hasRegistration: hasRegistration}, true, nil
 	}
 	return holderRecord{}, false, nil
+}
+
+func (it *holderLegacyIter) readAgent(ctx context.Context, sessionDir, id string) ([]byte, holderRecordShape, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, holderRecordShape{}, false, err
+	}
+	path := filepath.Join(sessionDir, "agent.json")
+	before, err := wsstate.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, holderRecordShape{}, false, nil
+	}
+	if err != nil {
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: %w", id, err)
+	}
+	if before.Mode()&fs.ModeSymlink != 0 {
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unsafe: symbolic link", id)
+	}
+	if !before.Mode().IsRegular() {
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: not a regular file", id)
+	}
+	raw, err := readRegularFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: disappeared while reading", id)
+		}
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unreadable: %w", id, err)
+	}
+	after, err := wsstate.Lstat(path)
+	if err != nil {
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: %w", id, err)
+	}
+	if after.Mode()&fs.ModeSymlink != 0 || !wsstate.SameFileMetadata(before, after) {
+		return nil, holderRecordShape{}, false, fmt.Errorf("wsmeta: holder legacy record %s is unstable: changed while reading", id)
+	}
+	shape, err := validateHolderRecord(id, raw)
+	if err != nil {
+		return nil, holderRecordShape{}, false, err
+	}
+	return raw, shape, true, nil
+}
+
+func (it *holderLegacyIter) readRegistrationFile(sessionDir, id string) ([]byte, bool, error) {
+	path := filepath.Join(sessionDir, "registration.json")
+	before, err := wsstate.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unreadable: %w", id, err)
+	}
+	if before.Mode()&fs.ModeSymlink != 0 {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unsafe: symbolic link", id)
+	}
+	if !before.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unreadable: not a regular file", id)
+	}
+	if before.Size() > holderCandidateRegistrationLimit {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is malformed: exceeds size limit", id)
+	}
+	raw, err := readRegularFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unstable: disappeared while reading", id)
+		}
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unreadable: %w", id, err)
+	}
+	if len(raw) > holderCandidateRegistrationLimit {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is malformed: exceeds size limit", id)
+	}
+	after, err := wsstate.Lstat(path)
+	if err != nil {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unstable: %w", id, err)
+	}
+	if after.Mode()&fs.ModeSymlink != 0 || !wsstate.SameFileMetadata(before, after) {
+		return nil, false, fmt.Errorf("wsmeta: holder legacy registration %s is unstable: changed while reading", id)
+	}
+	return raw, true, nil
 }
 
 // holderRecordShape covers only the record's identity and the fields that

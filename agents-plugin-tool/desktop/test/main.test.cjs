@@ -1057,7 +1057,7 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(dialogOptions.cancelId, 0);
     assert.equal(dialogOptions.type, 'warning');
     assert.match(dialogOptions.message, /Active 0\.55\.x sessions must stop before 0\.56\.0 can start/);
-    assert.match(dialogOptions.message, /Stop Sessions & Upgrade runs a full quit of 0\.55\.x, ending its sessions and jobs/);
+    assert.match(dialogOptions.message, /Stop Sessions & Upgrade stops 0\.55\.x directly in one step, ending its sessions and jobs \(including exec\.locked jobs\)/);
     assert.match(dialogOptions.message, /Unresolved session records may still block the upgrade/);
     assert.match(dialogOptions.message, /Cancel keeps sessions running/);
 

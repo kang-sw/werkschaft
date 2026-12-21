@@ -71,9 +71,18 @@ function load(stages) {
   try { bytes = readSmall(path.join(stages, INDEX)); } catch { return []; }
   const index = parseIndex(bytes);
   if (!index || index.schema_version !== 1) return [];
-  return index.entries
+  const sorted = index.entries
     .filter(entry => validStageName(entry.stage) && versionCore(entry.version) && validSha(entry.binary_sha256))
     .sort(newestFirst);
+  // One entry per stage: a duplicated stage (hand-edited or raced index)
+  // keeps only its newest record, so fallback never retries one stage
+  // under two recorded identities.
+  const seenStages = new Set();
+  return sorted.filter(entry => {
+    if (seenStages.has(entry.stage)) return false;
+    seenStages.add(entry.stage);
+    return true;
+  });
 }
 
 const sameEntry = (a, b) => a.stage === b.stage && a.version === b.version &&
@@ -152,9 +161,27 @@ const Floor = Object.freeze({
   },
 });
 
-// The stages the fallback may try, newest first.
-function eligible(entries, floor) {
-  return entries.filter(entry => Floor.admits(floor, entry.version)).sort(newestFirst);
+// The stages the fallback may try, newest first. `excludeSha` (an iterable
+// of digests, case-insensitive) removes the just-failed candidate itself
+// so a stage that just failed is never offered as its own fallback.
+// Duplicate stages keep only their first (newest) record.
+function eligible(entries, floor, excludeSha = null) {
+  const excluded = new Set();
+  if (excludeSha) {
+    for (const value of excludeSha) {
+      if (typeof value === 'string' && value) excluded.add(value.toLowerCase());
+    }
+  }
+  const seenStages = new Set();
+  return (entries || [])
+    .filter(entry => entry && Floor.admits(floor, entry.version) &&
+      !excluded.has(String(entry.binary_sha256 || '').toLowerCase()))
+    .sort(newestFirst)
+    .filter(entry => {
+      if (seenStages.has(entry.stage)) return false;
+      seenStages.add(entry.stage);
+      return true;
+    });
 }
 
 // The singleton daemon's last-running-executable.json digest (lowercase).
