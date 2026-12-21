@@ -9,10 +9,18 @@ const crypto = require('node:crypto');
 const {
   FAILURE_CATEGORIES, isFailureCategory, projectRemainingItems, remainingDetails, logFullStopOutcome,
 } = require('./full-stop-diagnostics.cjs');
+const {
+  RESCUE_MAX_BYTES, classifyDaemonVersion, ownerProofFromHealth, sameOwnerProof,
+  extractRemainingSource, buildEvidence, locksViewConflicts,
+  summarizeHolderCensus, validatePlan, sameEvidence, sameResidualList, freezePlan,
+} = require('./remote-lock-rescue.cjs');
+const { parseVersion } = require('./daemon-version.cjs');
 
 const MAX_JSON = 64 * 1024;
 const FULL_STOP_ROUTE = '/shutdown/all';
 const FULL_STOP_TIMEOUT_MS = 150 * 1000;
+const RESCUE_READ_TIMEOUT_MS = 10 * 1000;
+const RESCUE_FLAG = 'ignore_unverified_remote=1';
 const CHANGED = 'Dashboard identity or credential changed; retry';
 
 function fail(message) { return Object.assign(new Error(message), { code: 'endpoint' }); }
@@ -346,21 +354,212 @@ class Daemon {
   // { kind: 'unknown', failureCategory } instead — the stop may
   // already have happened, so the outcome stays uncertain.
   async fullStop() {
-    let token, url;
     try {
-      token = await this.verifiedToken();
-      url = new URL(FULL_STOP_ROUTE, this.url).href;
+      return await this._postShutdownAll(FULL_STOP_ROUTE);
     } catch { throw requestNotSentError(); }
+  }
+
+  // One POST /shutdown/all attempt. Verification (verifiedToken) throws
+  // before anything is sent; an in-flight failure returns unknown.
+  async _postShutdownAll(route) {
+    const token = await this.verifiedToken();
+    const url = new URL(route, this.url).href;
     let answer;
     try {
       answer = await request(this.io.fetch, url, {
-        method: 'POST', timeoutMs: FULL_STOP_TIMEOUT_MS, limit: MAX_JSON * 16,
+        method: 'POST', timeoutMs: FULL_STOP_TIMEOUT_MS, limit: RESCUE_MAX_BYTES,
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch (error) {
       return { kind: 'unknown', failureCategory: failureCategoryOf(error) };
     }
     return classifyFullStop(answer.status, answer.bytes);
+  }
+
+  // --- guided remote-lock rescue -------------------------------------------
+  // inspectRemoteRescue(outcome, { legacyCutover }) builds a sanitized,
+  // comparable plan from a fullStop() 409 outcome without sending
+  // anything destructive, or returns null when the original remaining
+  // items are not strict remote-only evidence on this verified daemon.
+  // resumeRemoteRescue(plan, { legacyCutover, callerVersion }) runs only
+  // after the user consented to that plan: it re-verifies the same
+  // daemon, re-reads the holder census and current locks view read-only,
+  // stops verified PTY residuals in legacy cutover only (never via
+  // /holders on modern), rechecks with an unflagged
+  // /shutdown/all (modern daemons only then receive
+  // ?ignore_unverified_remote=1; legacy daemons are drained with
+  // POST /shutdown upgrade intent), and returns a standard fullStop
+  // outcome. A legacy success also carries rescuedLegacy:true and
+  // rescueOwnerProof {pid, version, content_hash} (normalized 0.55.x
+  // core) for the staged flagged launch. Resume never throws: a
+  // pre-destructive abort is an unknown/request-not-sent outcome and
+  // changed blockers return the recheck's incomplete outcome.
+
+  async _freshVerified() {
+    try {
+      const fresh = await discoverAt(this.root, this.io);
+      return fresh.equals(this) ? fresh : null;
+    } catch { return null; }
+  }
+
+  // The localhost cookie plus this daemon's own Origin: the credentials
+  // the 0.55.x locks/holders routes actually require (outer guard
+  // localhost cookie; handlers local-viewer / same-origin). Minted
+  // fresh through the bearer on every rescue read and stop.
+  async _rescueCookieHeaders() {
+    const cookie = await this.browserCookie();
+    if (!cookie) throw fail('Dashboard browser cookie unavailable');
+    return { Cookie: `${cookie.name}=${cookie.value}`, Origin: this.origin };
+  }
+
+  async _readRescueJson(route) {
+    const headers = await this._rescueCookieHeaders();
+    const answer = await request(this.io.fetch, new URL(route, this.url).href, {
+      timeoutMs: RESCUE_READ_TIMEOUT_MS, limit: RESCUE_MAX_BYTES, headers,
+    });
+    if (answer.status !== 200) throw fail('Dashboard evidence read refused');
+    let value;
+    try { value = parseJson(answer.bytes); } catch { throw fail('Invalid dashboard evidence response'); }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('Invalid dashboard evidence response');
+    return value;
+  }
+
+  // Every rescue locks read uses the literal ?history=0 route: the
+  // frozen 0.55.x route decodes any other history value (including a
+  // bare /api/locks) as include-history, whose snapshot can overflow
+  // the rescue read bound and is never consulted for eligibility
+  // ((6427)=a). Both legacy and modern daemons retain summary and the
+  // current active/queued lists on this route.
+  _locksRoute() {
+    return '/api/locks?history=0';
+  }
+
+  async _stopVerifiedHolder(id) {
+    const headers = await this._rescueCookieHeaders();
+    const answer = await request(this.io.fetch,
+      new URL(`/holders/${encodeURIComponent(id)}/stop`, this.url).href, {
+        method: 'POST', timeoutMs: RESCUE_READ_TIMEOUT_MS, limit: RESCUE_MAX_BYTES, headers,
+      });
+    return answer.status;
+  }
+
+  async inspectRemoteRescue(outcome, { legacyCutover = false } = {}) {
+    try {
+      if (ownField(outcome, 'kind') !== 'incomplete') return null;
+      const source = ownField(outcome, 'rescueSource');
+      if (!Array.isArray(source) || source.length === 0) return null;
+      const fresh = await this._freshVerified();
+      if (!fresh) return null;
+      const gate = classifyDaemonVersion(fresh.version);
+      if (!gate) return null;
+      const legacy = gate.kind === 'legacy';
+      if (legacy && legacyCutover !== true) return null;
+      const locksView = await this._readRescueJson(this._locksRoute());
+      const evidence = buildEvidence(source, { version: fresh.version, legacyCutover, locksView });
+      if (!evidence) return null;
+      const listing = await this._readRescueJson('/holders');
+      const census = summarizeHolderCensus(listing, new Set(evidence.holderIds), { allowResiduals: legacy });
+      if (!census) return null;
+      let ownerProof = null;
+      if (legacy) {
+        ownerProof = ownerProofFromHealth({
+          pid: fresh.endpoint.pid, version: fresh.version, contentHash: fresh.contentHash,
+        });
+        if (!ownerProof) return null;
+      }
+      return freezePlan({
+        version: fresh.version, legacy, count: evidence.count,
+        profiles: evidence.profiles, domains: evidence.domains,
+        holderIds: evidence.holderIds, entries: evidence.entries,
+        residuals: census.residuals, ownerProof,
+      });
+    } catch { return null; }
+  }
+
+  async resumeRemoteRescue(planInput, { legacyCutover = false, callerVersion } = {}) {
+    const notSent = () => ({ kind: 'unknown', failureCategory: FAILURE_CATEGORIES.REQUEST_NOT_SENT });
+    const failed = () => ({ kind: 'unknown', failureCategory: FAILURE_CATEGORIES.REQUEST_FAILED });
+    let plan = null;
+    try { plan = validatePlan(planInput); } catch { plan = null; }
+    if (!plan) return notSent();
+    if (plan.legacy && legacyCutover !== true) return notSent();
+    if (plan.legacy && !parseVersion(callerVersion)) return notSent();
+    try {
+      const fresh = await this._freshVerified();
+      if (!fresh || fresh.version !== plan.version) return notSent();
+      if (plan.legacy) {
+        const proof = ownerProofFromHealth({
+          pid: fresh.endpoint.pid, version: fresh.version, contentHash: fresh.contentHash,
+        });
+        if (!proof || !sameOwnerProof(proof, plan.ownerProof)) return notSent();
+      }
+      // Read-only revalidation of the same identity, census, and
+      // current locks view before any destructive POST (the unflagged
+      // /shutdown/all below stops holders itself).
+      let census;
+      try {
+        const listing = await this._readRescueJson('/holders');
+        census = summarizeHolderCensus(listing, new Set(plan.holderIds), { allowResiduals: plan.legacy });
+        if (!census || !sameResidualList(census.residuals, plan.residuals)) return notSent();
+        const locksView = await this._readRescueJson(this._locksRoute());
+        if (!locksViewMatchesPlan(plan, locksView)) return notSent();
+      } catch { return notSent(); }
+      // Verified PTY residuals are stopped via /holders in legacy
+      // cutover only; on modern the daemon's own full stop owns
+      // holder stops and desktop never stops a residual here.
+      if (plan.legacy) {
+        for (const residual of census.residuals) {
+          let status;
+          try { status = await this._stopVerifiedHolder(residual.id); } catch { return failed(); }
+          if (status !== 204) return failed();
+        }
+      }
+      if (census.residuals.length > 0) {
+        let after = null;
+        try {
+          const listing = await this._readRescueJson('/holders');
+          after = summarizeHolderCensus(listing, new Set(plan.holderIds), { allowResiduals: plan.legacy });
+        } catch { return notSent(); }
+        if (!after || after.residuals.length !== 0) return notSent();
+      }
+      let recheck;
+      try { recheck = await this._postShutdownAll(FULL_STOP_ROUTE); } catch { return notSent(); }
+      if (ownField(recheck, 'kind') === 'stopped') {
+        // The unflagged recheck stopped everything itself: the
+        // blockers disappeared, so this is a normal stop with no
+        // legacy rescue exception or dead-owner proof.
+        return recheck;
+      }
+      if (ownField(recheck, 'kind') !== 'incomplete') return recheck;
+      let evidence = null;
+      try {
+        const freshLocks = await this._readRescueJson(this._locksRoute());
+        evidence = buildEvidence(ownField(recheck, 'rescueSource'), {
+          version: plan.version, legacyCutover, locksView: freshLocks,
+        });
+      } catch { evidence = null; }
+      if (!evidence || !sameEvidence(evidence, plan)) return recheck;
+      if (!plan.legacy) {
+        try { return await this._postShutdownAll(`${FULL_STOP_ROUTE}?${RESCUE_FLAG}`); }
+        catch { return notSent(); }
+      }
+      let token;
+      try { token = await this.verifiedToken(); } catch { return notSent(); }
+      let answer;
+      try {
+        answer = await request(this.io.fetch, new URL('/shutdown', this.url).href, {
+          method: 'POST', timeoutMs: 5000, limit: MAX_JSON,
+          headers: { Authorization: `Bearer ${token}`,
+            'X-WS-Caller-Version': callerVersion, 'X-WS-Shutdown-Intent': 'upgrade' },
+        });
+      } catch (error) {
+        return { kind: 'unknown', failureCategory: failureCategoryOf(error) };
+      }
+      if (answer.status !== 202) return failed();
+      return { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { ...plan.ownerProof } };
+    } catch {
+      return failed();
+    }
   }
 
   // Until this daemon no longer answers and its endpoint is gone or replaced.
@@ -386,6 +585,23 @@ class Daemon {
   }
 }
 
+// Read one own field without a hostile getter escaping (mirrors the
+// diagnostics projection): a throwing accessor reads as absent.
+function ownField(item, key) {
+  try {
+    return (item !== null && (typeof item === 'object' || typeof item === 'function') &&
+      Object.prototype.hasOwnProperty.call(item, key)) ? item[key] : undefined;
+  } catch { return undefined; }
+}
+
+// Fresh locks-view agreement with a plan through the shared
+// classifier: legacy passes only the (6427)=a current-view check
+// (history never consulted); modern is unchanged - no domain may
+// have turned active/queued.
+function locksViewMatchesPlan(plan, locksView) {
+  return !locksViewConflicts(locksView, plan.domains, { legacy: plan.legacy === true });
+}
+
 // { kind: 'stopped' | 'incomplete' (remaining, remainingItems) |
 // 'unsupported' | 'unauthorized' | 'already-stopping' | 'unknown' }.
 // On 409, remaining is the original wire count and remainingItems the
@@ -400,7 +616,26 @@ function classifyFullStop(status, body) {
   const remaining = Array.isArray(answer?.remaining) ? answer.remaining : null;
   switch (status) {
     case 202: return answer && answer.shutting_down === true && remaining && remaining.length === 0 ? { kind: 'stopped' } : { kind: 'unknown' };
-    case 409: return remaining && remaining.length ? { kind: 'incomplete', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) } : { kind: 'unknown' };
+    case 409: {
+      if (!(remaining && remaining.length)) return { kind: 'unknown' };
+      // A 409 claiming shutting_down is contradictory (the daemon
+      // sets it only on a completed stop): fail closed as unknown
+      // with diagnostics preserved and no rescue evidence attached.
+      if (answer.shutting_down === true) {
+        return { kind: 'unknown', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) };
+      }
+      const outcome = { kind: 'incomplete', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) };
+      // The original-item evidence source for a later remote-rescue
+      // inspection rides along non-enumerably: it extracts only
+      // allowlisted own fields (never the session blob, never spread or
+      // stringified), and a copied outcome loses it fail-closed.
+      try {
+        Object.defineProperty(outcome, 'rescueSource', {
+          value: extractRemainingSource(remaining), enumerable: false,
+        });
+      } catch {}
+      return outcome;
+    }
     case 404: return { kind: 'unsupported' };
     case 401: return error === 'login_required' ? { kind: 'unsupported' } : { kind: 'unauthorized' };
     case 503: return error === 'shutting_down' ? { kind: 'already-stopping' } : { kind: 'unknown' };
@@ -420,7 +655,7 @@ async function discoverAt(root, io) {
 }
 
 module.exports = {
-  MAX_JSON, FULL_STOP_TIMEOUT_MS, cacheRoot, activeCacheRoot, readEndpoint, sameEndpoint, checkHealth,
+  MAX_JSON, FULL_STOP_TIMEOUT_MS, RESCUE_MAX_BYTES, cacheRoot, activeCacheRoot, readEndpoint, sameEndpoint, checkHealth,
   discoverAt, classifyFullStop, Daemon, delay, request,
   FAILURE_CATEGORIES, isFailureCategory, projectRemainingItems, remainingDetails, logFullStopOutcome,
 };

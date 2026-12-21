@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -158,5 +159,102 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 		return finish, err
 	}
 	h.mu.Unlock()
+	return nil, nil
+}
+
+// errRemoteLockFenceMismatch is the generic error for a fence whose
+// (profile, lane) does not match the retained hosted row for its domain.
+// It carries no profile or domain values; callers answer a sanitized
+// failure and never attribute a fence to the mismatched row.
+var errRemoteLockFenceMismatch = errors.New("remote lock fence does not match the retained hosted row")
+
+// CommitRemoteLockFence durably attributes a proven remote operator fence
+// (a successful fence or a confirmed remote not-found) to the single hosted
+// row bound to the exact (profile, lane, domain) triple. The fenced outcome
+// and the acked cleanup proof are committed in the same row snapshot.
+//
+// Running rows Put their proof transition through the same save revision
+// gate before the caller may answer 204 (mirroring
+// RecordRemoteCleanupDurable), so a later durable wake retry cannot dedup
+// against proof that never reached the store. The proof stays pending —
+// the projector sync publishes it blanked, never as durable evidence —
+// until the row's own terminal Put succeeds. A failed running Put reverts
+// the in-memory transition so an identical retry re-attempts the durable
+// write. Rows with any other profile, lane, or domain — including local
+// rows — are never marked.
+func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinish, error) {
+	if domain == "" {
+		return nil, nil
+	}
+	h.remoteCleanupMu.Lock()
+	defer h.remoteCleanupMu.Unlock()
+	h.mu.Lock()
+	sawDomain := false
+	for _, j := range h.hud.domains[domain] {
+		if j.row.LockDomain != domain {
+			continue
+		}
+		sawDomain = true
+		if j.row.LockLane != lane || j.row.LockProfile != profile {
+			continue
+		}
+		terminal := j.row.Terminal()
+		if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.remoteCleanupPending {
+			var finish *LockFinish
+			if terminal {
+				f := lockFinish(j.row, j.row.LockSync, j.row.LockFetch)
+				finish = &f
+			}
+			h.mu.Unlock()
+			return finish, nil
+		}
+		previousOutcome := j.row.LockOutcome
+		previousState := j.row.RemoteCleanupState
+		previousPending := j.remoteCleanupPending
+		j.row.LockOutcome = wslock.OutcomeFenced
+		j.row.RemoteCleanupState = RemoteCleanupAcked
+		j.remoteCleanupPending = true
+		h.hudProofChangedLocked(j)
+		h.hudAppendLocked(h.hudIdentityLocked(j))
+		// Both terminal and running rows snapshot for the durable gate: the
+		// running Put must land before the caller answers 204.
+		row, rev := h.snapLocked(j)
+		h.mu.Unlock()
+		// Publish the pending row before a durable Put can succeed, so the
+		// projector never exposes unproven ack as durable cleanup proof.
+		h.runningChanged()
+		if err := h.save(j, row, rev); err != nil {
+			if !terminal {
+				// Revert the running transition (mirroring
+				// RecordRemoteCleanupDurable) so a durable wake retry cannot
+				// dedup against state that never reached the store. Terminal
+				// rows instead retain the pending candidate for retry.
+				h.mu.Lock()
+				if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.row.Terminal() {
+					j.row.LockOutcome = previousOutcome
+					j.row.RemoteCleanupState = previousState
+					j.remoteCleanupPending = previousPending
+					h.hudProofChangedLocked(j)
+					h.hudAppendLocked(h.hudIdentityLocked(j))
+				}
+				h.mu.Unlock()
+				h.runningChanged()
+			}
+			return nil, err
+		}
+		if !terminal {
+			return nil, nil
+		}
+		f := lockFinish(row, row.LockSync, row.LockFetch)
+		return &f, nil
+	}
+	h.mu.Unlock()
+	if sawDomain {
+		// A retained row owns this domain under another profile/lane: the
+		// caller must not mistake the mismatch for a successful running-row
+		// commit (nil finish, nil error) or attribute the fence to it. An
+		// absent domain stays nil,nil (external/unknown domains).
+		return nil, errRemoteLockFenceMismatch
+	}
 	return nil, nil
 }

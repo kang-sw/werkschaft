@@ -130,6 +130,9 @@ func attemptRemoteInspect(ctx context.Context, p wslockremote.Profile, opts lock
 		if m.Code == "access_denied" {
 			return nil, false, fmt.Errorf("%w: %s", wslockremote.ErrAccessDenied, m.Text)
 		}
+		if request.Type == wslockremote.ControlFence && m.Code == remoteFenceNotFoundCode {
+			return nil, false, fmt.Errorf("%w: %s", wslockremote.ErrFenceNotFound, m.Text)
+		}
 		return nil, false, fmt.Errorf("remote worker %v: %s", m.Code, m.Text)
 	}
 	if request.Type == wslockremote.ControlFence && m.Type == wslockremote.ControlFenced {

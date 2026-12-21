@@ -23,8 +23,14 @@ import (
 // given Authorization header ("" sends none), as the desktop shell does:
 // no cookie and no Origin.
 func postFullStop(t *testing.T, d *Daemon, authorization string) (int, string) {
+	return postFullStopSuffix(t, d, authorization, "")
+}
+
+// postFullStopSuffix is postFullStop with a raw query suffix ("?k=v")
+// appended to the full-stop path, for the override-parameter cases.
+func postFullStopSuffix(t *testing.T, d *Daemon, authorization, suffix string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, endpointURL(d.Endpoint(), FullStopPath), nil)
+	req, err := http.NewRequest(http.MethodPost, endpointURL(d.Endpoint(), FullStopPath)+suffix, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,5 +563,238 @@ func TestFullStopErrorProjection(t *testing.T) {
 		if got := safeFullStopError(tc.in); got != tc.want {
 			t.Errorf("safeFullStopError(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// ignoreUnverifiedFullStopStub is a HolderHost offering the opt-in
+// unverified-remote full stop, answering a fixed result per method so a
+// route test can pin exactly which method the query selected.
+type ignoreUnverifiedFullStopStub struct {
+	mu            sync.Mutex
+	calls         []string
+	defaultResult wsholder.StopAllResult
+	ignoreResult  wsholder.StopAllResult
+}
+
+func (*ignoreUnverifiedFullStopStub) Run() {}
+
+func (s *ignoreUnverifiedFullStopStub) Close() {
+	s.mu.Lock()
+	s.calls = append(s.calls, "close")
+	s.mu.Unlock()
+}
+
+func (*ignoreUnverifiedFullStopStub) List() wsholder.Listing {
+	return wsholder.Listing{Holders: []wsholder.Info{}, Failures: []wsholder.StartFailure{}}
+}
+
+func (*ignoreUnverifiedFullStopStub) Stop(string) error { return wsholder.ErrUnknownHolder }
+
+func (s *ignoreUnverifiedFullStopStub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	s.mu.Lock()
+	s.calls = append(s.calls, "stopall")
+	s.mu.Unlock()
+	return s.defaultResult, func() {}
+}
+
+func (s *ignoreUnverifiedFullStopStub) StopAllFencedIgnoreUnverifiedRemote() (wsholder.StopAllResult, func()) {
+	s.mu.Lock()
+	s.calls = append(s.calls, "ignore-unverified")
+	s.mu.Unlock()
+	return s.ignoreResult, func() {}
+}
+
+func (s *ignoreUnverifiedFullStopStub) callOrder() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.calls...)
+}
+
+// TestFullStopIgnoreUnverifiedRemoteExactQueryOnly pins the override gate:
+// only the exact single ?ignore_unverified_remote=1 selects the opt-in
+// holder method; absent, duplicated, empty or differently valued
+// parameters all keep the fail-closed default stop.
+func TestFullStopIgnoreUnverifiedRemoteExactQueryOnly(t *testing.T) {
+	const uuidDomain = "3f8a1c2e-1234-4a5b-8c9d-0123456789ab"
+	marked := wsholder.StopFailure{
+		Info:                     wsholder.Info{ID: "ended-remote"},
+		LockDomain:               uuidDomain,
+		LockProfile:              "builder",
+		RemoteUnverifiedTerminal: true,
+		Error:                    "the locked job's containment domain is not proven empty",
+	}
+	for _, tc := range []struct {
+		name       string
+		suffix     string
+		wantIgnore bool
+	}{
+		{"absent", "", false},
+		{"exact", "?ignore_unverified_remote=1", true},
+		{"exact-with-other-param", "?other=1&ignore_unverified_remote=1", true},
+		{"duplicated-exact", "?ignore_unverified_remote=1&ignore_unverified_remote=1", false},
+		{"duplicated-mixed", "?ignore_unverified_remote=1&ignore_unverified_remote=0", false},
+		{"true-value", "?ignore_unverified_remote=true", false},
+		{"zero-value", "?ignore_unverified_remote=0", false},
+		{"empty-value", "?ignore_unverified_remote=", false},
+		{"bare-key", "?ignore_unverified_remote", false},
+		{"leading-zero", "?ignore_unverified_remote=01", false},
+		{"padded-value", "?ignore_unverified_remote=%201", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &ignoreUnverifiedFullStopStub{
+				defaultResult: fullStopResultWithFailure(marked),
+				ignoreResult:  wsholder.StopAllResult{Stopped: []string{}, Remaining: []wsholder.StopFailure{}},
+			}
+			f := startPageFixture(t, withHolders(stub))
+			code, body := postFullStopSuffix(t, f.d, "Bearer "+f.d.Endpoint().Token, tc.suffix)
+			wantCall := "stopall"
+			wantCode := http.StatusConflict
+			if tc.wantIgnore {
+				wantCall = "ignore-unverified"
+				wantCode = http.StatusAccepted
+			}
+			if code != wantCode {
+				t.Fatalf("full stop (%s) = %d %q, want %d", tc.suffix, code, strings.TrimSpace(body), wantCode)
+			}
+			if tc.wantIgnore {
+				waitDone(t, f.d)
+				if order := stub.callOrder(); !slices.Equal(order, []string{wantCall, "close"}) {
+					t.Fatalf("calls = %v, want [%s close]", order, wantCall)
+				}
+				return
+			}
+			assertRunning(t, f.d, "on a default full stop")
+			if order := stub.callOrder(); !slices.Equal(order, []string{wantCall}) {
+				t.Fatalf("calls = %v, want [%s]", order, wantCall)
+			}
+			got := decodeFullStop(t, body)
+			if len(got.Remaining) != 1 || !got.Remaining[0].RemoteUnverifiedTerminal || got.Remaining[0].LockProfile != "builder" {
+				t.Fatalf("default full stop answer = %+v, want the marked entry kept", got)
+			}
+		})
+	}
+}
+
+func fullStopResultWithFailure(failure wsholder.StopFailure) wsholder.StopAllResult {
+	return wsholder.StopAllResult{Stopped: []string{}, Remaining: []wsholder.StopFailure{failure}}
+}
+
+// TestFullStopIgnoreUnverifiedRemoteWithoutOptInHostStaysDefault pins that
+// a holder host without the opt-in method keeps the plain StopAllFenced
+// even for an exact override request (the override is never faked).
+func TestFullStopIgnoreUnverifiedRemoteWithoutOptInHostStaysDefault(t *testing.T) {
+	holders := newFakeHolders()
+	holders.listing = holderFixtureListing()
+	f := startPageFixture(t, withHolders(holders))
+
+	code, body := postFullStopSuffix(t, f.d, "Bearer "+f.d.Endpoint().Token, "?ignore_unverified_remote=1")
+	if code != http.StatusAccepted {
+		t.Fatalf("full stop = %d %q, want 202 via the default stop", code, strings.TrimSpace(body))
+	}
+	waitDone(t, f.d)
+	if order := holders.callOrder(); !slices.Equal(order, []string{"stopall", "close"}) {
+		t.Fatalf("calls = %v, want the default stopall then close", order)
+	}
+}
+
+// TestFullStopRemainingProjectionRemoteCleanup pins the remote-cleanup
+// log projection: a validated profile and an allowlisted cleanup value
+// (or the explicit unrecorded marker for remote-shaped entries) are kept,
+// secret-shaped values are never copied, and the unverified marker is
+// projected only for a consistent safe-profile/unrecorded entry.
+func TestFullStopRemainingProjectionRemoteCleanup(t *testing.T) {
+	const uuidDomain = "3f8a1c2e-1234-4a5b-8c9d-0123456789ab"
+	for _, tc := range []struct {
+		name    string
+		failure wsholder.StopFailure
+		want    fullStopRemainingDiagnostic
+	}{
+		{
+			name:    "marked remote unverified",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain, LockProfile: "builder-1", RemoteUnverifiedTerminal: true, Error: "the locked job's containment domain is not proven empty"},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain, LockProfile: "builder-1", RemoteCleanupState: "unrecorded", RemoteUnverifiedTerminal: true, Error: "the locked job's containment domain is not proven empty"},
+		},
+		{
+			name:    "unsafe profile never copied",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain, LockProfile: "bad SECRET_PROFILE", RemoteUnverifiedTerminal: true},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain, RemoteCleanupState: "unrecorded"},
+		},
+		{
+			name:    "acked cleanup allowlisted",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "acked", RemoteUnverifiedTerminal: true},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "acked"},
+		},
+		{
+			name:    "never_started cleanup allowlisted",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "never_started"},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "never_started"},
+		},
+		{
+			name:    "garbage cleanup reads unrecorded",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "SECRET_STATE"},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain, LockProfile: "builder", RemoteCleanupState: "unrecorded"},
+		},
+		{
+			name:    "local domain omits remote fields",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob"}, LockDomain: uuidDomain},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", LockDomain: uuidDomain},
+		},
+		{
+			name:    "non-remote failure omits remote fields",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob", PID: 7}},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", PID: 7},
+		},
+	} {
+		if got := projectFullStopRemaining(tc.failure); got != tc.want {
+			t.Errorf("%s: projection = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestFullStopLogsRemoteProfileAndUnrecordedCleanup pins the daemon-log
+// records end to end: bounded allowlisted lock_profile /
+// remote_cleanup_state fields appear (empty cleanup as unrecorded), and no
+// Session or secret-shaped profile/cleanup value reaches the log.
+func TestFullStopLogsRemoteProfileAndUnrecordedCleanup(t *testing.T) {
+	const uuidDomain = "3f8a1c2e-1234-4a5b-8c9d-0123456789ab"
+	logw := &syncBuffer{}
+	logFullStopRemaining(logw, 1, []wsholder.StopFailure{
+		{
+			Info:                     wsholder.Info{ID: "ended-remote", Session: json.RawMessage(`{"cancel_token":"SECRET_SESSION_TOKEN"}`)},
+			LockDomain:               uuidDomain,
+			LockProfile:              "builder-1",
+			RemoteUnverifiedTerminal: true,
+			Error:                    "the locked job's containment domain is not proven empty: dial https://user:SECRET_PW@remote.internal",
+		},
+		{
+			Info:                     wsholder.Info{ID: "ended-secret", Session: json.RawMessage(`{"cancel_token":"SECRET_SESSION_TOKEN_2"}`)},
+			LockDomain:               uuidDomain,
+			LockProfile:              "bad SECRET_PROFILE",
+			RemoteCleanupState:       "SECRET_STATE",
+			RemoteUnverifiedTerminal: true,
+			Error:                    "the locked job's containment domain is not proven empty",
+		},
+	})
+	rawLog := logw.String()
+	for _, leaked := range []string{"SECRET_SESSION_TOKEN", "SECRET_PROFILE", "SECRET_STATE", "SECRET_PW", "cancel_token"} {
+		if strings.Contains(rawLog, leaked) {
+			t.Errorf("daemon log leaked %q:\n%s", leaked, rawLog)
+		}
+	}
+	records, summary := fullStopLogRecords(t, rawLog)
+	if len(records) != 2 || !strings.Contains(summary, "1 session(s) stopped, 2 remain") {
+		t.Fatalf("records=%v summary=%q\n%s", records, summary, rawLog)
+	}
+	if records[0]["lock_profile"] != "builder-1" || records[0]["remote_cleanup_state"] != "unrecorded" || records[0]["remote_unverified_terminal"] != true {
+		t.Errorf("marked record = %v, want profile, unrecorded cleanup and marker", records[0])
+	}
+	if _, present := records[1]["lock_profile"]; present {
+		t.Errorf("secret-profile record carried lock_profile: %v", records[1])
+	}
+	if records[1]["remote_cleanup_state"] != "unrecorded" {
+		t.Errorf("secret record = %v, want explicit unrecorded cleanup", records[1])
+	}
+	if _, present := records[1]["remote_unverified_terminal"]; present {
+		t.Errorf("secret-profile record carried the marker: %v", records[1])
 	}
 }

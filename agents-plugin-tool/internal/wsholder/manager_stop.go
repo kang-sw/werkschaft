@@ -219,6 +219,11 @@ type StopFailure struct {
 	Error string `json:"error"`
 	// LockDomain identifies a surviving locked-job domain, even after its holder ended.
 	LockDomain string `json:"lock_domain,omitempty"`
+	// The hosted census alone can identify a durable, known terminal remote
+	// row with missing proof. Never infer eligibility from Error or Session.
+	LockProfile              string `json:"lock_profile,omitempty"`
+	RemoteCleanupState       string `json:"remote_cleanup_state,omitempty"`
+	RemoteUnverifiedTerminal bool   `json:"remote_unverified_terminal,omitempty"`
 }
 
 // StopAllResult is StopAll's outcome: the holders it ended, and every

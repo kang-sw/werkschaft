@@ -30,6 +30,7 @@ const crash = require('./crash-diagnostics.cjs');
 const { createCrashBreadcrumbs, isBreadcrumbSender } = require('./crash-breadcrumbs.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
+const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PRELOAD = nodePath.join(__dirname, 'preload.cjs');
@@ -784,6 +785,18 @@ function confirmCutoverStopHolders() {
   return promise;
 }
 
+async function confirmRemoteLockRescue(prompt) {
+  const parent = revealForDialog();
+  const options = { type: 'warning', title: REMOTE_LOCK_RESCUE_TITLE, message: remoteLockRescueMessage(prompt),
+    buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true };
+  try {
+    const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return !!answer && answer.response === 1;
+  } catch {
+    return false;
+  }
+}
+
 async function cutoverNotice(type, title, message) {
   const parent = revealForDialog();
   try {
@@ -874,6 +887,7 @@ async function start() {
       serviceFetch: (daemon, body) => daemon.runtimeFetch(body),
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
       confirmCutoverStopHolders,
+      confirmRemoteLockRescue,
       quitNow,
       cutoverNotice,
     });

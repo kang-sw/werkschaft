@@ -4,6 +4,7 @@ const path = require('node:path');
 const { hashFile, acquirePublisher, selectWindowsBinary } = require('./daemon-publish.cjs');
 const starter = require('./daemon-starter.cjs');
 const { STDERR_TAIL } = require('./diagnostics.cjs');
+const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 
 // Go may wait DefaultStartWait + 2*(SuccessorLockWait + startWait) (735s with the explicit 90s startWait below); allow diagnostics to exit.
 const STARTER_TIMEOUT_MS = 740 * 1000;
@@ -15,7 +16,19 @@ const SCRUBBED_ENV = [
   'WS_HOSTED_SESSION', 'WS_HOSTED_SESSION_KEY', 'WS_HOSTED_SESSION_ROW', 'WS_MCP_HARNESS_PID',
   'WS_MCP_PROJECT_ROOT', 'WS_MCP_DASHBOARD_DEV_SOURCE', 'WS_RSRC_DEV_CHECKOUT',
   'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD', 'WS_DESKTOP_ELECTRON_BINARY',
+  'WS_DASHBOARD_CUTOVER_OWNER',
 ];
+
+// The consented legacy-rescue dead-owner proof handed to one flagged
+// launch. Invalid non-null values fail before any spawn, with fixed text.
+// A proof is meaningful only together with --cutover-stop-holders: a
+// mismatched pair also fails closed before any spawn, so an unflagged
+// launch can never carry the proof env.
+function normalizedCutoverOwnerProof(proof) {
+  const normalized = normalizeCutoverOwnerProof(proof);
+  if (!normalized) throw new Error('Invalid cutover owner proof');
+  return normalized;
+}
 
 const emptyLaunch = () => ({ spawned: false, started: false, exitCode: null, stderr: Buffer.alloc(0) });
 
@@ -54,10 +67,14 @@ function runStarter(options) {
 
 // The full daemon-start invocation for one candidate package.
 async function launchCandidate({ candidate, cache, identity = null, replace = false, cutoverStopHolders = false,
-  platform = process.platform, env = process.env,
+  cutoverOwnerProof = null, platform = process.platform, env = process.env,
   spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
+  const hasOwnerProof = cutoverOwnerProof !== null && cutoverOwnerProof !== undefined;
+  if (hasOwnerProof && !cutoverStopHolders) throw new Error('Invalid cutover owner proof');
+  const ownerProof = hasOwnerProof ? normalizedCutoverOwnerProof(cutoverOwnerProof) : null;
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
+  if (ownerProof) childEnv.WS_DASHBOARD_CUTOVER_OWNER = JSON.stringify(ownerProof);
   Object.assign(childEnv, {
     WS_CACHE_HOME: cache,
     WS_DESKTOP_ELECTRON_BINARY: process.execPath,

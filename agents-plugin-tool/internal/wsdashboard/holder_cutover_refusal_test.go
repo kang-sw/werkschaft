@@ -78,7 +78,7 @@ func TestHolderCutoverRefusalClassificationAndHints(t *testing.T) {
 		strings.Contains(optIn.Error(), cutoverStopHoldersHint) {
 		t.Fatalf("opt-in active error = %v, want records-unresolved without active chain or hint", optIn)
 	}
-	for _, want := range []string{"after --cutover-stop-holders was requested", "no holder was retired or acknowledged without observed original-consumer Ack proof", "restart the original owner"} {
+	for _, want := range []string{"after --cutover-stop-holders was requested", "no holder was retired or acknowledged without observed original-consumer Ack proof", "except an exclusively exited holder retired under validated dead-owner proof", "restart the original owner"} {
 		if !strings.Contains(optIn.Error(), want) {
 			t.Fatalf("opt-in error = %q, want %q", optIn, want)
 		}

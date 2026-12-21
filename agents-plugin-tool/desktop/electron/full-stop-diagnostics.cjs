@@ -87,6 +87,35 @@ function safeCause(cause) {
   return typeof cause === 'string' && SAFE_CAUSES.has(cause) ? cause : '';
 }
 
+// Remote lock profile names follow wslockremote.ValidateProfileName:
+// a 1..64 character token and never the reserved local name. A profile
+// is an identity-like value, so anything outside that grammar is omitted
+// rather than copied.
+const PROFILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+
+function isValidProfileName(name) {
+  return typeof name === 'string' && PROFILE_NAME.test(name) && !/^local$/i.test(name);
+}
+
+// The exact remote containment sentences the daemon produces:
+//   the locked job's containment domain is not proven empty: remote
+//   profile %q cleanup is not durably recorded
+//   ... cleanup has not been acknowledged
+// Only the full exact sentence with a validated Go-quoted profile (for
+// this token alphabet %q is plain double quotes) preserves its reason;
+// any tail past the sentence falls back to the safe prefix alone.
+const REMOTE_CONTAINMENT = /^the locked job's containment domain is not proven empty: remote profile "([^"]*)" cleanup (is not durably recorded|has not been acknowledged)$/;
+
+function parseRemoteContainmentError(s) {
+  if (typeof s !== 'string') return null;
+  const match = REMOTE_CONTAINMENT.exec(s);
+  if (!match || !isValidProfileName(match[1])) return null;
+  return {
+    profile: match[1],
+    reason: match[2] === 'is not durably recorded' ? 'not_durably_recorded' : 'not_acknowledged',
+  };
+}
+
 function safeLockDomain(domain) {
   if (typeof domain !== 'string' || domain.length !== 36) return '';
   for (let i = 0; i < 36; i++) {
@@ -182,6 +211,9 @@ function decimalTemplate(s, prefix, suffix) {
 
 function knownError(s) {
   if (KNOWN_ERRORS.has(s)) return s;
+  // The exact remote containment sentence is a fixed point, so a
+  // projected record reprojects unchanged in both sinks.
+  if (parseRemoteContainmentError(s)) return s;
   for (const [prefix, suffix] of DECIMAL_TEMPLATES) {
     const matched = decimalTemplate(s, prefix, suffix);
     if (matched !== null) return matched;
@@ -270,6 +302,22 @@ function projectRemainingItem(item) {
   const domainRaw = hasOwn(item, 'lock_domain') ? own(item, 'lock_domain') : own(item, 'lockDomain');
   const lockDomain = safeLockDomain(domainRaw);
   if (lockDomain) record.lockDomain = boundString(lockDomain);
+  const profileRaw = hasOwn(item, 'lock_profile') ? own(item, 'lock_profile') : own(item, 'lockProfile');
+  const lockProfile = isValidProfileName(profileRaw) ? profileRaw : '';
+  if (lockProfile) record.lockProfile = boundString(lockProfile);
+  const stateRaw = hasOwn(item, 'remote_cleanup_state') ? own(item, 'remote_cleanup_state') : own(item, 'remoteCleanupState');
+  const unverifiedRaw = hasOwn(item, 'remote_unverified_terminal')
+    ? own(item, 'remote_unverified_terminal') : own(item, 'remoteUnverifiedTerminal');
+  // Mirrors the daemon projection: acked/never_started pass through, a
+  // remote-shaped entry with any other value reads as unrecorded, and
+  // non-remote failures omit the field entirely.
+  let remoteCleanupState = '';
+  if (stateRaw === 'acked' || stateRaw === 'never_started') remoteCleanupState = stateRaw;
+  else if ((typeof profileRaw === 'string' && profileRaw !== '') || unverifiedRaw === true) remoteCleanupState = 'unrecorded';
+  if (remoteCleanupState) record.remoteCleanupState = boundString(remoteCleanupState);
+  if (unverifiedRaw === true && lockProfile && lockDomain && remoteCleanupState === 'unrecorded') {
+    record.remoteUnverifiedTerminal = true;
+  }
   const error = safeError(own(item, 'error'));
   if (error) record.error = error;
   return Object.keys(record).length > 0 ? record : null;
@@ -277,7 +325,8 @@ function projectRemainingItem(item) {
 
 // Project a wire remaining array (or an already-projected one) into at
 // most MAX_REMAINING_ITEMS usable records with only allowlisted,
-// safely-valued fields: id, pid, attached, cause, lockDomain, error.
+// safely-valued fields: id, pid, attached, cause, lockDomain,
+// lockProfile, remoteCleanupState, remoteUnverifiedTerminal, error.
 // Non-array input projects to [].
 function projectRemainingItems(items) {
   if (!Array.isArray(items)) return [];
@@ -390,5 +439,6 @@ function logFullStopOutcome(log, outcome) {
 module.exports = {
   FAILURE_CATEGORIES, isFailureCategory,
   MAX_REMAINING_ITEMS, MAX_DIAGNOSTIC_STRING, MAX_DIALOG_LINES, MAX_DIALOG_LINE, ERROR_REDACTED,
+  isValidProfileName, parseRemoteContainmentError,
   projectRemainingItems, remainingDetails, logFullStopOutcome,
 };

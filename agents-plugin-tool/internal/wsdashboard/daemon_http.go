@@ -324,6 +324,21 @@ type FullStopResult struct {
 	wsholder.StopAllResult
 }
 
+// ignoreUnverifiedRemoteFullStop is the optional opt-in full-stop surface
+// a holder host may offer (*holderhub.Hub). Hosts without it keep the
+// fail-closed StopAllFenced default even for an exact override request.
+type ignoreUnverifiedRemoteFullStop interface {
+	StopAllFencedIgnoreUnverifiedRemote() (wsholder.StopAllResult, func())
+}
+
+// ignoreUnverifiedRemoteRequested reports whether the request carries the
+// exact single override parameter ?ignore_unverified_remote=1. Duplicated,
+// empty or differently valued parameters never enable the override.
+func ignoreUnverifiedRemoteRequested(r *http.Request) bool {
+	values := r.URL.Query()["ignore_unverified_remote"]
+	return len(values) == 1 && values[0] == "1"
+}
+
 // handleShutdownAll uses the endpoint bearer to stop both process holders
 // and durable sessions. A partial stop leaves the daemon serving and
 // reopens admission. A Close from another source can still cut the response
@@ -357,7 +372,15 @@ func (d *Daemon) handleShutdownAll(w http.ResponseWriter, r *http.Request) {
 		resumeDurable = host.FenceDurableStarts()
 	}
 	if d.holders != nil {
-		result.StopAllResult, resumeHolders = d.holders.StopAllFenced()
+		if ignoreUnverifiedRemoteRequested(r) {
+			if host, ok := d.holders.(ignoreUnverifiedRemoteFullStop); ok {
+				result.StopAllResult, resumeHolders = host.StopAllFencedIgnoreUnverifiedRemote()
+			} else {
+				result.StopAllResult, resumeHolders = d.holders.StopAllFenced()
+			}
+		} else {
+			result.StopAllResult, resumeHolders = d.holders.StopAllFenced()
+		}
 		if d.terminals != nil {
 			// The stopped terminals' viewers learn of it now.
 			d.terminals.sync()

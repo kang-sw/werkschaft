@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -22,11 +23,16 @@ type lockWakes struct {
 	done          chan struct{}
 	cancel        context.CancelFunc
 	closed, final bool
+	// terminalProof is set under mu when a remote terminal wake carrying
+	// cleanup proof is published and cleared by the pump only after the
+	// daemon confirms it (HTTP 204). close waits for the pump while it is
+	// set instead of cancelling delivery at the ordinary timer.
+	terminalProof bool
 	waiting       sync.Once
 }
 
 func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
-	return newLockWakesSender(opts, notice, func(ctx context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+	return newLockWakesWithErrSender(opts, notice, func(ctx context.Context) func(context.Context, wsdashboard.LockWakeBody) error {
 		transport := &http.Transport{Proxy: nil}
 		go func() { <-ctx.Done(); transport.CloseIdleConnections() }()
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -39,35 +45,51 @@ func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
 		}, func(ctx context.Context, ep wsdashboard.Endpoint, body wsdashboard.LockWakeBody) error {
 			return wsdashboard.SendLockWake(ctx, client, ep, body)
 		}, time.Now)
+	}, func() (<-chan time.Time, func()) {
+		ticker := time.NewTicker(10 * time.Second)
+		return ticker.C, ticker.Stop
 	})
 }
 
 // Only failed delivery invalidates the RAM endpoint. Unavailable daemons are
 // retried by replay, with discovery bounded independently of transition traffic.
-func cachedLockWakeSender(discover func() (wsdashboard.Endpoint, error), send func(context.Context, wsdashboard.Endpoint, wsdashboard.LockWakeBody) error, now func() time.Time) func(context.Context, wsdashboard.LockWakeBody) {
+// The returned error reports the failure that invalidated the endpoint (or a
+// discovery failure) so the pump can synchronously retry a terminal proof;
+// a non-terminal wake dropped by discovery backoff also reports an error,
+// which the pump ignores exactly as it ignored the silent drop before.
+func cachedLockWakeSender(discover func() (wsdashboard.Endpoint, error), send func(context.Context, wsdashboard.Endpoint, wsdashboard.LockWakeBody) error, now func() time.Time) func(context.Context, wsdashboard.LockWakeBody) error {
 	var ep wsdashboard.Endpoint
 	valid := false
 	var next time.Time
 	failures := 0
-	return func(ctx context.Context, body wsdashboard.LockWakeBody) {
+	return func(ctx context.Context, body wsdashboard.LockWakeBody) error {
 		if !valid {
 			// Terminal wakes are the last opportunity to record history and cleanup
-			// proof: allow their bounded send even during discovery backoff.
+			// proof: allow their bounded send even during discovery backoff. Each
+			// such attempt rediscovers, so a restarted daemon is picked up.
 			if now().Before(next) && body.Event != "released" && body.Event != "canceled" {
-				return
+				return fmt.Errorf("lock wake discovery backed off")
 			}
 			var err error
 			ep, err = discover()
 			valid = err == nil
+			if err != nil {
+				delays := [...]time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+				next = now().Add(delays[min(failures, len(delays)-1)])
+				failures++
+				return err
+			}
 		}
-		if valid && send(ctx, ep, body) == nil {
+		if err := send(ctx, ep, body); err == nil {
 			failures = 0
-			return
+			return nil
+		} else {
+			valid = false
+			delays := [...]time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+			next = now().Add(delays[min(failures, len(delays)-1)])
+			failures++
+			return err
 		}
-		valid = false
-		delays := [...]time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second}
-		next = now().Add(delays[min(failures, len(delays)-1)])
-		failures++
 	}
 }
 
@@ -79,6 +101,21 @@ func newLockWakesSender(opts lockControllerOptions, notice string, factory func(
 }
 
 func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody), ticks func() (<-chan time.Time, func())) *lockWakes {
+	// Legacy in-process senders report no outcome; they keep the previous
+	// fire-and-forget behavior for every wake, terminal proof included.
+	return newLockWakesWithErrSender(opts, notice, func(ctx context.Context) func(context.Context, wsdashboard.LockWakeBody) error {
+		send := factory(ctx)
+		if send == nil {
+			return nil
+		}
+		return func(ctx context.Context, body wsdashboard.LockWakeBody) error {
+			send(ctx, body)
+			return nil
+		}
+	}, ticks)
+}
+
+func newLockWakesWithErrSender(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody) error, ticks func() (<-chan time.Time, func())) *lockWakes {
 	ctx, cancel := context.WithCancel(context.Background())
 	cwd := opts.Cwd
 	if cwd == "" {
@@ -131,8 +168,12 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 				bodies = append(bodies, *body)
 			}
 			for _, body := range bodies {
+				if lockWakeTerminalProof(body) {
+					w.deliverTerminalProof(ctx, send, body)
+					continue
+				}
 				bounded, done := context.WithTimeout(ctx, 250*time.Millisecond)
-				send(bounded, body)
+				_ = send(bounded, body)
 				done()
 			}
 			if closed || body != nil && (body.Event == "released" || body.Event == "canceled") {
@@ -141,6 +182,65 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 		}
 	}()
 	return w
+}
+
+// lockWakeTerminalProof reports whether a remote wake carries cleanup proof
+// the daemon must durably record before it may answer 204: a ControlExit
+// acknowledgement or a never-started rejection on a terminal transition.
+// Non-terminal and local wakes are never proof, and a wake whose remote
+// snapshot carries no recognized proof field is never promoted to proof.
+func lockWakeTerminalProof(body wsdashboard.LockWakeBody) bool {
+	if body.Profile == "" || (body.Event != "released" && body.Event != "canceled") {
+		return false
+	}
+	var proof struct {
+		Acknowledged bool   `json:"cleanup_acknowledged"`
+		State        string `json:"cleanup_state"`
+	}
+	if json.Unmarshal(body.Remote, &proof) != nil {
+		return false
+	}
+	return proof.Acknowledged || proof.State == "never_started"
+}
+
+const (
+	terminalProofMaxAttempts = 6
+	terminalProofSendTimeout = time.Second
+	terminalProofRetryDelay  = 100 * time.Millisecond
+)
+
+// deliverTerminalProof runs on the pump goroutine, never on the controller
+// goroutine that published the wake: the controller may already be returning
+// its payload result, and it must not wait on its own exit path. Each attempt
+// is context-bounded and the cached sender rediscovers the endpoint after a
+// failure, so a restarted daemon is retried until the attempt budget ends.
+// Exhaustion writes nothing to the controller's stderr: that stream carries
+// payload output contiguous with the formatted result, so a pump warning
+// would corrupt it. It also fabricates no acknowledgement — terminalProof
+// stays set (unconfirmed) and the daemon remains fail-closed on the
+// missing cleanup proof.
+func (w *lockWakes) deliverTerminalProof(ctx context.Context, send func(context.Context, wsdashboard.LockWakeBody) error, body wsdashboard.LockWakeBody) {
+	for attempt := 1; attempt <= terminalProofMaxAttempts; attempt++ {
+		bounded, done := context.WithTimeout(ctx, terminalProofSendTimeout)
+		err := send(bounded, body)
+		done()
+		if err == nil {
+			w.mu.Lock()
+			w.terminalProof = false
+			w.mu.Unlock()
+			return
+		}
+		if attempt == terminalProofMaxAttempts {
+			break
+		}
+		timer := time.NewTimer(terminalProofRetryDelay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		}
+	}
 }
 
 func (w *lockWakes) event(e wslock.Event) {
@@ -182,6 +282,9 @@ func (w *lockWakes) publishLocked(event string) {
 	body := w.body
 	body.Slots = append([]int(nil), w.body.Slots...)
 	body.Event = event
+	if lockWakeTerminalProof(body) {
+		w.terminalProof = true
+	}
 	if w.body.Profile == "" {
 		// Phase 1 has at most three lifecycle messages and preserves each one.
 		if len(w.local) < 4 {
@@ -416,11 +519,22 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 func (w *lockWakes) close() {
 	w.mu.Lock()
 	w.closed = true
+	pendingProof := w.terminalProof
 	select {
 	case w.changed <- struct{}{}:
 	default:
 	}
 	w.mu.Unlock()
+	if pendingProof && w.done != nil {
+		// A terminal remote proof is the controller's last chance to record
+		// cleanup durability. The pump owns its bounded retry budget (each
+		// attempt context-bounded, attempts capped), so waiting for the pump
+		// here cannot hang on the transport and must not cancel delivery at
+		// the ordinary timer below. Local and non-proof wakes keep the timer.
+		<-w.done
+		w.cancel()
+		return
+	}
 	timer := time.NewTimer(800 * time.Millisecond)
 	defer timer.Stop()
 	defer w.cancel()

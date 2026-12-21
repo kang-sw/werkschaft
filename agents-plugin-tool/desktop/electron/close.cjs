@@ -14,6 +14,7 @@ const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isDashboardUrl, pinOrigin, currentUrl, logger } = require('./bridge-util.cjs');
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails } = require('./full-stop-diagnostics.cjs');
+const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 
 const EXIT = Object.freeze({ CLOSE: 'close', FULL_QUIT: 'full-quit' });
 const TITLE = 'Werkschaft';
@@ -293,7 +294,9 @@ function createExitController({
     let outcome;
     try {
       if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
-      outcome = normalizeOutcome(await runtime.fullStop());
+      outcome = normalizeOutcome(await runtime.fullStop({
+        confirmRemoteLockRescue: async prompt => confirm(REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage(prompt), 'Cancel', 'Continue'),
+      }));
     } catch (error) {
       // Pass the thrown value itself: fullStopReport reads only its
       // closed-set category, so error text never reaches the dialog.

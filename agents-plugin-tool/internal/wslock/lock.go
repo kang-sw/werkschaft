@@ -37,7 +37,24 @@ var (
 	// ErrLeaseAbandoned reports ReleaseContext on a lease whose local
 	// resources Abandon already closed; its lock record stays for reaping.
 	ErrLeaseAbandoned = errors.New("wslock: lease abandoned without release")
+	// ErrAttemptNotFound is the positive marker carried only by the explicit
+	// absent-attempt return from Lock.Fence. It preserves
+	// errors.Is(err, os.ErrNotExist) for existing callers, but a generic
+	// ENOENT from a raced record load, a snapshot/list failure, or a domain
+	// probe joined with ErrDomainNotEmpty never carries it.
+	ErrAttemptNotFound = errors.New("wslock: attempt not found")
 )
+
+// attemptNotFoundError is the sole source of ErrAttemptNotFound. Its text
+// matches the historical fmt.Errorf("wslock: attempt %s: %w", id,
+// os.ErrNotExist) exactly, and Unwrap preserves os.ErrNotExist matching.
+type attemptNotFoundError struct{ id string }
+
+func (e attemptNotFoundError) Error() string {
+	return fmt.Sprintf("wslock: attempt %s: %s", e.id, os.ErrNotExist)
+}
+func (e attemptNotFoundError) Is(target error) bool { return target == ErrAttemptNotFound }
+func (e attemptNotFoundError) Unwrap() error        { return os.ErrNotExist }
 
 // Workspace identifies an isolated remote workspace. Nil metadata means a legacy
 // or local attempt whose workspace cannot safely be inferred by a pruner.
@@ -1203,7 +1220,7 @@ func (l *Lock) Fence(ctx context.Context, id string) (result error) {
 				}
 			}
 			if p == nil {
-				return fmt.Errorf("wslock: attempt %s: %w", id, os.ErrNotExist)
+				return attemptNotFoundError{id: id}
 			}
 		}
 	}

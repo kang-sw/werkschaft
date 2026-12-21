@@ -372,3 +372,45 @@ test('Close and Full quit dialogs receive the native BrowserWindow and complete 
     assert.equal(options.defaultId, 0);
   }
 });
+
+test('ordinary Full Quit: a separate unverified remote-lock warning defaults to Cancel; Continue lets fullStop resume and exit', async () => {
+  const safe = 'The background has 2 unverified remote lock records whose cleanup cannot be proven.\nProfiles: builder-1.\n\nUnverified remote work may still run.';
+  let resumes = 0;
+  const runtime = {
+    runningSessions: async () => 0,
+    fullStop: async (options) => {
+      assert.equal(typeof options.confirmRemoteLockRescue, 'function');
+      const go = await options.confirmRemoteLockRescue({ message: safe });
+      if (!go) return { kind: 'incomplete', remaining: 2 };
+      resumes++;
+      return { kind: 'stopped', exited: true, successor: null };
+    },
+  };
+  const c = controller({ runtime, responses: [0, 0, 1] });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  const warning = c.dialog.shown[0];
+  assert.equal(warning.type, 'warning');
+  assert.equal(warning.title, 'Unverified remote locks');
+  assert.equal(warning.message, safe);
+  assert.deepEqual([...warning.buttons], ['Cancel', 'Continue']);
+  assert.equal(warning.defaultId, 0);
+  assert.equal(warning.cancelId, 0);
+  assert.equal(warning.noLink, true);
+  assert.equal(resumes, 0, 'Cancel never resumes the destructive rescue');
+  assert.ok(c.dialog.shown[1].message.includes('2 sessions or jobs could not be stopped'));
+  assert.equal(c.quits.length, 0);
+  assert.equal(c.exit.isClosing(), false);
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(resumes, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown[2].title, 'Unverified remote locks');
+  // A hostile prompt never leaks raw text into the warning.
+  const hostile = controller({ runtime: { runningSessions: async () => 0, fullStop: async options => {
+    await options.confirmRemoteLockRescue({ get message() { throw new Error('SECRET_RAW'); } });
+    return { kind: 'incomplete', remaining: 1 };
+  } }, responses: [0, 0] });
+  assert.equal(await hostile.run(hostile.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(hostile.dialog.shown[0].message.includes('SECRET_RAW'), false);
+  assert.ok(hostile.dialog.shown[0].message.includes('Unverified remote work may still run.'));
+  assert.equal(hostile.dialog.shown[0].message, 'Unverified remote work may still run.');
+});

@@ -110,19 +110,87 @@ func TestLockRemoteInspectionErrorsAndCancellation(t *testing.T) {
 	inspectFixtureEnv(t, f)
 	t.Setenv("LOCK_CONTROLLER_PROTOCOL", "access_denied")
 	_, err := remoteLockInspect(context.Background(), "build", wslockremote.Control{Type: wslockremote.ControlFence, Lane: "heavy", Attempt: uuid.NewString()}, f.opts.Remote)
-	if !errors.Is(err, wslockremote.ErrAccessDenied) {
+	if !errors.Is(err, wslockremote.ErrAccessDenied) || errors.Is(err, wslockremote.ErrFenceNotFound) {
 		t.Fatal(err)
 	}
 	t.Setenv("LOCK_CONTROLLER_PROTOCOL", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = remoteLockInspect(ctx, "build", wslockremote.Control{Type: wslockremote.ControlSnapshot}, f.opts.Remote)
-	if err == nil {
-		t.Fatal("canceled context accepted")
+	if err == nil || errors.Is(err, wslockremote.ErrFenceNotFound) {
+		t.Fatal("canceled context accepted or misclassified")
 	}
 	// Validate exported dashboard methods before opening any SSH session.
 	link := &hostedExecLink{}
 	if err = link.RemoteFence(context.Background(), "build", "heavy", "not-uuid"); err == nil {
 		t.Fatal("bad UUID accepted")
+	}
+}
+
+func TestLockRemoteInspectionFenceNotFound(t *testing.T) {
+	f := newControllerFixture(t)
+	if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":1}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inspectFixtureEnv(t, f)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	// The attempt never existed on the remote host: Lock.Fence reports the
+	// positive absent-attempt marker, which the worker surfaces as
+	// ErrFenceNotFound and nothing else.
+	_, err := remoteLockInspect(ctx, "build", wslockremote.Control{Type: wslockremote.ControlFence, Lane: "heavy", Attempt: uuid.NewString()}, f.opts.Remote)
+	if !errors.Is(err, wslockremote.ErrFenceNotFound) {
+		t.Fatalf("absent remote fence err=%v, want ErrFenceNotFound", err)
+	}
+	if errors.Is(err, wslockremote.ErrAccessDenied) {
+		t.Fatalf("absent remote fence misclassified as access denied: %v", err)
+	}
+}
+
+// Only the positive absent-attempt marker from Lock.Fence earns the
+// fence_not_found wire code. Generic ENOENT — a raced record load or a
+// domain probe joined with ErrDomainNotEmpty — must never be classified as
+// absent proof.
+func TestFenceAbsentProofRequiresPositiveMarker(t *testing.T) {
+	l, err := wslock.New(t.TempDir(), wslock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	genuine := l.Fence(context.Background(), uuid.NewString())
+	if genuine == nil || !errors.Is(genuine, os.ErrNotExist) {
+		t.Fatalf("genuine absent fence err=%v, want os.ErrNotExist", genuine)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"genuine_absent", genuine, true},
+		{"genuine_wrapped", fmt.Errorf("fence: %w", genuine), true},
+		{"generic_enoent", fmt.Errorf("open record: %w", os.ErrNotExist), false},
+		{"joined_domain_not_empty", errors.Join(wslock.ErrDomainNotEmpty, os.ErrNotExist), false},
+		{"joined_generic", errors.Join(errors.New("probe"), fmt.Errorf("stat: %w", os.ErrNotExist)), false},
+		{"nil", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fenceAbsentProof(tc.err); got != tc.want {
+				t.Fatalf("fenceAbsentProof(%v)=%v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// A generic worker error code on the wire never maps to ErrFenceNotFound:
+// only the explicit fence_not_found code does.
+func TestLockRemoteInspectionGenericWorkerErrorIsNotFenceNotFound(t *testing.T) {
+	f := newControllerFixture(t)
+	inspectFixtureEnv(t, f)
+	t.Setenv("LOCK_CONTROLLER_PROTOCOL", "lock")
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	_, err := remoteLockInspect(ctx, "build", wslockremote.Control{Type: wslockremote.ControlFence, Lane: "heavy", Attempt: uuid.NewString()}, f.opts.Remote)
+	if err == nil || errors.Is(err, wslockremote.ErrFenceNotFound) {
+		t.Fatalf("generic worker error err=%v, must not be fence-not-found proof", err)
 	}
 }

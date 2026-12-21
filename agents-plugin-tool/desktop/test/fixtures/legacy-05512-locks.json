@@ -1,0 +1,31 @@
+{
+  "rev": 42,
+  "can_fence": true,
+  "summary": { "active": 1, "remote_active": 0, "queued": 1, "has_suspect": false, "has_fencing": false },
+  "hosts": [
+    { "id": "local", "name": "local", "domain": "", "status": "", "slots": [] }
+  ],
+  "active": [
+    {
+      "attempt_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "host_id": "local",
+      "lane": "default",
+      "state": "running",
+      "profile": "",
+      "exec_id": "exec_local-active-one",
+      "started_at": 1760000000000
+    }
+  ],
+  "queued": [
+    {
+      "attempt_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "host_id": "local",
+      "lane": "default",
+      "state": "queued",
+      "profile": "",
+      "exec_id": "exec_local-queued-one",
+      "started_at": 0
+    }
+  ],
+  "history": []
+}

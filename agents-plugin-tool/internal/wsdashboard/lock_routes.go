@@ -22,6 +22,11 @@ type LockCanceler interface {
 	CancelQueuedLock(domain string) error
 }
 
+// errFenceCommitMismatch marks a remote fence commit whose returned finish
+// does not bind the exact requested (profile, lane, domain) triple. It is
+// never exposed to clients; the route answers a sanitized 500.
+var errFenceCommitMismatch = errors.New("remote fence commit finish mismatch")
+
 // Tests substitute the explicit local fence without changing projection reads.
 var localLockFence = func(ctx context.Context, p *wslockview.Projector, lane, domain string) error {
 	return p.Fence(ctx, lane, domain)
@@ -141,15 +146,58 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 			_ = p.Refresh()
 			d.drainExternalGone(p)
 		}
-		if err == nil && observed {
-			external.FinishedAt = time.Now().UnixMilli()
-			if recordErr := d.recordLockHistory(external); recordErr != nil && d.log != nil {
-				// Fencing already succeeded; preserve its response and report persistence.
-				fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
+		// A successful remote fence, or a confirmed remote not-found, proves
+		// the containment domain empty. Only the remote fence ControlError
+		// mapped to ErrFenceNotFound counts; transport errors never do.
+		proven := err == nil || body.Profile != "" && errors.Is(err, wslockremote.ErrFenceNotFound)
+		if body.Profile != "" {
+			// Remote path: the durable hosted proof commit gates every
+			// projector/history success attribution. finishLockFence(true)
+			// and the external history record run only after the exact
+			// (profile, lane, domain) commit succeeds; a failed or
+			// mismatched commit releases the fence as unsuccessful and
+			// exposes no raw store error in the 500 payload or log.
+			if !proven {
+				d.finishLockFence(body.Domain, false)
+				writeLockFenceError(w, err)
+				return
 			}
-		}
-		d.finishLockFence(body.Domain, err == nil)
-		if err == nil {
+			var finish *execjob.LockFinish
+			var commitErr error
+			if committer, ok := svc.(interface {
+				CommitRemoteLockFence(string, string, string) (*execjob.LockFinish, error)
+			}); ok {
+				finish, commitErr = committer.CommitRemoteLockFence(body.Profile, body.Lane, body.Domain)
+			}
+			if commitErr == nil && finish != nil && (finish.Profile != body.Profile || finish.Lane != body.Lane || finish.Domain != body.Domain) {
+				commitErr = errFenceCommitMismatch
+			}
+			if commitErr != nil {
+				d.finishLockFence(body.Domain, false)
+				if d.log != nil {
+					fmt.Fprintf(d.log, "dashboard: fenced hosted row persistence failed\n")
+				}
+				lockError(w, http.StatusInternalServerError, "fence_persistence_failed", "")
+				return
+			}
+			if observed {
+				external.FinishedAt = time.Now().UnixMilli()
+				if recordErr := d.recordLockHistory(external); recordErr != nil && d.log != nil {
+					fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
+				}
+			}
+			d.finishLockFence(body.Domain, true)
+			if finish != nil {
+				d.RecordLockFinished(*finish)
+			}
+		} else if proven {
+			if observed {
+				external.FinishedAt = time.Now().UnixMilli()
+				if recordErr := d.recordLockHistory(external); recordErr != nil && d.log != nil {
+					fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
+				}
+			}
+			d.finishLockFence(body.Domain, true)
 			if committer, ok := svc.(interface {
 				CommitLockFence(string) (*execjob.LockFinish, error)
 			}); ok {
@@ -161,8 +209,8 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 					fmt.Fprintf(d.log, "dashboard: fenced hosted row: %v\n", commitErr)
 				}
 			}
-		}
-		if err != nil {
+		} else {
+			d.finishLockFence(body.Domain, false)
 			writeLockFenceError(w, err)
 			return
 		}

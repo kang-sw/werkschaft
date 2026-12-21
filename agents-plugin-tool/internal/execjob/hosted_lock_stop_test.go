@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -311,5 +312,219 @@ func TestHostedLockedStopRetryClearsStaleFenceErrorAndBreakawayCaveat(t *testing
 				t.Fatalf("idempotent retry: err=%v view=%+v", err, again)
 			}
 		})
+	}
+}
+
+// TestHostedLockSurvivorRemoteUnverifiedTerminalMarker pins the positive
+// marker over restored (durably persisted) rows: only exact known-terminal
+// remote rows with empty cleanup, a safe profile and a domain are marked.
+// Unknown/empty states, running rows, unsafe or local profiles and proven
+// rows are never marked (proven rows are not survivors at all).
+func TestHostedLockSurvivorRemoteUnverifiedTerminalMarker(t *testing.T) {
+	store := newMemHostedStore()
+	add := func(id, state, domain, profile, cleanup string) {
+		store.rows[id] = HostedJobRow{ID: id, HolderID: "holder-" + id, State: state, LockDomain: domain, LockLane: "build", LockProfile: profile, RemoteCleanupState: cleanup}
+	}
+	for _, state := range []string{HostedExited, HostedStopped, HostedFailed, HostedLost, HostedTimedOut} {
+		add("exec-"+state, state, "dom-"+state, "builder", "")
+	}
+	add("exec-unknown", "mystery", "dom-unknown", "builder", "")
+	add("exec-empty-state", "", "dom-empty-state", "builder", "")
+	add("exec-running", HostedRunning, "dom-running", "builder", "")
+	add("exec-unsafe", HostedExited, "dom-unsafe", "bad profile!", "")
+	add("exec-local", HostedExited, "dom-local-profile", "local", "")
+	add("exec-no-profile", HostedExited, "dom-no-profile", "", "")
+	add("exec-acked", HostedExited, "dom-acked", "builder", RemoteCleanupAcked)
+	add("exec-never-started", HostedExited, "dom-never-started", "builder", RemoteCleanupNeverStarted)
+
+	holders := &survivorHolders{fakeExecHolders: newFakeExecHolders()}
+	h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), ExitDir: t.TempDir(), Locks: &survivorProjection{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if holders.probe == nil {
+		t.Fatal("full-stop hook was not installed")
+	}
+	byDomain := map[string]wsholder.StopFailure{}
+	for _, failure := range holders.probe() {
+		byDomain[failure.LockDomain] = failure
+	}
+	for _, state := range []string{HostedExited, HostedStopped, HostedFailed, HostedLost, HostedTimedOut} {
+		failure, ok := byDomain["dom-"+state]
+		if !ok {
+			t.Fatalf("known terminal %s missing from survivors: %+v", state, byDomain)
+		}
+		if !failure.RemoteUnverifiedTerminal || failure.LockProfile != "builder" || failure.RemoteCleanupState != "" || failure.ID != "holder-exec-"+state {
+			t.Fatalf("known terminal %s failure=%+v, want positive marker with safe profile and empty cleanup", state, failure)
+		}
+	}
+	for _, domain := range []string{"dom-unknown", "dom-empty-state", "dom-running", "dom-unsafe", "dom-local-profile", "dom-no-profile"} {
+		failure, ok := byDomain[domain]
+		if !ok {
+			t.Fatalf("%s missing from survivors: %+v", domain, byDomain)
+		}
+		if failure.RemoteUnverifiedTerminal {
+			t.Fatalf("%s marked remote-unverified: %+v", domain, failure)
+		}
+	}
+	for _, domain := range []string{"dom-acked", "dom-never-started"} {
+		if _, ok := byDomain[domain]; ok {
+			t.Fatalf("proven %s reported as survivor: %+v", domain, byDomain[domain])
+		}
+	}
+}
+
+// TestHostedLockSurvivorRemoteUnverifiedTerminalOrphan pins that an orphan
+// census entry is never marked, even when its (existing) orphan record
+// carries a safe profile: orphans are not durable job rows.
+func TestHostedLockSurvivorRemoteUnverifiedTerminalOrphan(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	fx.h.rememberOrphanLock(wsholder.Info{ID: "orphan", Session: []byte(`{"kind":"exec","exec_id":"gone-job","lock_domain":"dom-orphan","lock_lane":"build","lock_profile":"builder"}`)})
+	got := fx.h.LockSurvivors()
+	if len(got) != 1 || got[0].LockDomain != "dom-orphan" {
+		t.Fatalf("survivors=%+v, want the single orphan", got)
+	}
+	if got[0].RemoteUnverifiedTerminal {
+		t.Fatalf("orphan marked remote-unverified: %+v", got[0])
+	}
+}
+
+// TestHostedRemoteCleanupFailedRunningRollbackRestoresPending pins the
+// running-Put rollback: a failed durable running proof restores both the
+// previous cleanup state and the previous pending flag, so a later durable
+// terminal blank row can still earn the remote-unverified marker.
+func TestHostedRemoteCleanupFailedRunningRollbackRestoresPending(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := launchRemoteRunningJob(t, fx)
+
+	fx.store.mu.Lock()
+	fx.store.failPut = func(HostedJobRow) bool { return true }
+	fx.store.mu.Unlock()
+	if err := fx.h.RecordRemoteCleanupDurable("builder", "build", "remote", json.RawMessage(`{"cleanup_acknowledged":true}`)); err == nil {
+		t.Fatal("failed durable running Put accepted")
+	}
+	fx.h.mu.Lock()
+	j := fx.h.jobs[v.ID]
+	pendingAfterFailure := j.remoteCleanupPending
+	stateAfterFailure := j.row.RemoteCleanupState
+	fx.h.mu.Unlock()
+	if stateAfterFailure != "" || pendingAfterFailure {
+		t.Fatalf("running rollback state=%q pending=%v, want previous blank state and pending flag restored", stateAfterFailure, pendingAfterFailure)
+	}
+
+	fx.store.mu.Lock()
+	fx.store.failPut = nil
+	fx.store.mu.Unlock()
+	fx.holders.exit(v.HolderID, 0)
+	row, ok := fx.store.row(v.ID)
+	if !ok || row.State != HostedExited || row.RemoteCleanupState != "" {
+		t.Fatalf("terminal blank row=%+v ok=%v", row, ok)
+	}
+	got := fx.h.LockSurvivors()
+	if len(got) != 1 || !got[0].RemoteUnverifiedTerminal || got[0].LockProfile != "builder" || got[0].RemoteCleanupState != "" || got[0].LockDomain != "remote" {
+		t.Fatalf("survivors=%+v, want the durable terminal blank row marked", got)
+	}
+}
+
+// TestHostedRemoteLockFenceFailedRunningPutRestoresPending pins the same
+// pending-flag rollback for a running remote fence commit, followed by a
+// durable terminal blank row earning the marker.
+func TestHostedRemoteLockFenceFailedRunningPutRestoresPending(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := launchRemoteRunningJob(t, fx)
+
+	fx.store.mu.Lock()
+	fx.store.failPut = func(HostedJobRow) bool { return true }
+	fx.store.mu.Unlock()
+	if finish, err := fx.h.CommitRemoteLockFence("builder", "build", "remote"); err == nil || finish != nil {
+		t.Fatalf("failed running fence Put accepted: finish=%+v err=%v", finish, err)
+	}
+	fx.h.mu.Lock()
+	j := fx.h.jobs[v.ID]
+	outcome, state, pending := j.row.LockOutcome, j.row.RemoteCleanupState, j.remoteCleanupPending
+	fx.h.mu.Unlock()
+	if outcome != "" || state != "" || pending {
+		t.Fatalf("fence rollback outcome=%q state=%q pending=%v, want all previous values restored", outcome, state, pending)
+	}
+
+	fx.store.mu.Lock()
+	fx.store.failPut = nil
+	fx.store.mu.Unlock()
+	fx.holders.exit(v.HolderID, 0)
+	got := fx.h.LockSurvivors()
+	if len(got) != 1 || !got[0].RemoteUnverifiedTerminal {
+		t.Fatalf("survivors=%+v, want durable terminal blank row marked after fence rollback", got)
+	}
+}
+
+// TestHostedLockSurvivorRemoteUnverifiedTerminalFailedTerminalWrite pins
+// that the marker is published only by a successful terminal Put: a failed
+// terminal write leaves the survivor unmarked until a retry lands.
+func TestHostedLockSurvivorRemoteUnverifiedTerminalFailedTerminalWrite(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := launchRemoteRunningJob(t, fx)
+
+	fx.store.mu.Lock()
+	fx.store.failPut = func(row HostedJobRow) bool { return row.Terminal() }
+	fx.store.mu.Unlock()
+	fx.holders.exit(v.HolderID, 0)
+	got := fx.h.LockSurvivors()
+	if len(got) != 1 || got[0].RemoteUnverifiedTerminal {
+		t.Fatalf("survivors=%+v, want unmarked survivor after failed terminal Put", got)
+	}
+
+	fx.store.mu.Lock()
+	fx.store.failPut = nil
+	fx.store.mu.Unlock()
+	fx.h.mu.Lock()
+	j := fx.h.jobs[v.ID]
+	row, rev := fx.h.snapLocked(j)
+	fx.h.mu.Unlock()
+	if err := fx.h.save(j, row, rev); err != nil {
+		t.Fatal(err)
+	}
+	got = fx.h.LockSurvivors()
+	if len(got) != 1 || !got[0].RemoteUnverifiedTerminal || got[0].LockProfile != "builder" {
+		t.Fatalf("survivors=%+v, want marked survivor after successful terminal Put retry", got)
+	}
+}
+
+// TestHostedLockSurvivorRemoteUnverifiedTerminalPendingProof pins that a
+// pending (not yet durably terminal) ack defeats the marker even though the
+// census copy is blanked, and that the durable retry then proves the row.
+func TestHostedLockSurvivorRemoteUnverifiedTerminalPendingProof(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := launchRemoteRunningJob(t, fx)
+	fx.holders.exit(v.HolderID, 0)
+	if got := fx.h.LockSurvivors(); len(got) != 1 || !got[0].RemoteUnverifiedTerminal {
+		t.Fatalf("survivors=%+v, want marked durable terminal blank row", got)
+	}
+
+	fx.store.mu.Lock()
+	fx.store.failPut = func(HostedJobRow) bool { return true }
+	fx.store.mu.Unlock()
+	raw := json.RawMessage(`{"cleanup_acknowledged":true}`)
+	if err := fx.h.RecordRemoteCleanupDurable("builder", "build", "remote", raw); err == nil {
+		t.Fatal("failed terminal durable Put accepted")
+	}
+	got := fx.h.LockSurvivors()
+	if len(got) != 1 || got[0].RemoteUnverifiedTerminal || got[0].LockProfile != "builder" || got[0].RemoteCleanupState != "" {
+		t.Fatalf("pending proof survivors=%+v, want unmarked blanked census entry", got)
+	}
+
+	fx.store.mu.Lock()
+	fx.store.failPut = nil
+	fx.store.mu.Unlock()
+	if err := fx.h.RecordRemoteCleanupDurable("builder", "build", "remote", raw); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.h.LockSurvivors(); len(got) != 0 {
+		t.Fatalf("proven row still survivor: %+v", got)
 	}
 }

@@ -32,6 +32,7 @@ class FakeLc {
     this.reopenFails = new Set(options.reopenFails || []);
     this.events = [];
     this.launchFlags = [];
+    this.launchProofs = [];
     this.logs = [];
     this.discoverCalls = 0;
   }
@@ -52,7 +53,7 @@ class FakeLc {
   discard() { this.events.push('discard'); }
   stillHealthy() { return true; }
   stageRef(staged) { return { name: staged.name, version: staged.candidate.version, binarySha256: SHA }; }
-  launch(staged, identity, replace, cutoverStopHolders = false) { this.events.push(['launch', identity, replace]); this.launchFlags.push(!!cutoverStopHolders); return this.launchResult; }
+  launch(staged, identity, replace, cutoverStopHolders = false, cutoverOwnerProof = null) { this.events.push(['launch', identity, replace]); this.launchFlags.push(!!cutoverStopHolders); this.launchProofs.push(cutoverOwnerProof); return this.launchResult; }
   settle() {
     this.events.push('settle');
     const next = this.settles.length ? this.settles.shift() : null;
@@ -454,6 +455,17 @@ test('a flagged launch is never handed to a running predecessor, and only absenc
   const absent = new FakeLc({ select: CUT56, settles: [fresh] });
   assert.equal((await c.connectWith(absent, 'connect', { ...opts, cutoverStopHolders: true })).daemon, fresh);
   assert.deepEqual(absent.launchFlags, [true]);
+  assert.deepEqual(absent.launchProofs, [null]);
+
+  const proof = { pid: 42, version: '0.55.12', content_hash: 'e'.repeat(64) };
+  const rescued = new FakeLc({ select: CUT56, settles: [daemon('0.56.0')] });
+  assert.equal((await c.connectWith(rescued, 'connect', { ...opts, cutoverStopHolders: true, cutoverOwnerProof: proof })).daemon.version, '0.56.0');
+  assert.deepEqual(rescued.launchFlags, [true]);
+  assert.deepEqual(rescued.launchProofs, [proof]);
+  const unflagged = new FakeLc({ running: daemon('0.49.0'), settles: [daemon('0.50.1')] });
+  await c.connectWith(unflagged, 'replace', { ...opts, cutoverOwnerProof: proof });
+  assert.deepEqual(unflagged.launchFlags, [false]);
+  assert.deepEqual(unflagged.launchProofs, [null], 'unflagged launches ignore a supplied proof');
 
   // A daemon appearing between staging and launch also refuses flagged work.
   const appeared = daemon('0.55.1');

@@ -150,13 +150,27 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Profile != "" && wslockview.TerminalWake(body.Event) {
-		if recorder, ok := svc.(interface {
+		// Prefer the durable recorder: its Put must succeed before this route
+		// may answer 204, even for a still-running hosted row. Services with
+		// only the legacy recorder keep the previous contract.
+		type cleanupRecorder interface {
 			RecordRemoteCleanup(profile, lane, domain string, remote json.RawMessage) error
-		}); ok {
-			if err := recorder.RecordRemoteCleanup(body.Profile, body.Lane, body.Domain, body.Remote); err != nil {
-				http.Error(w, "remote cleanup proof unavailable", http.StatusServiceUnavailable)
-				return
-			}
+		}
+		type durableCleanupRecorder interface {
+			RecordRemoteCleanupDurable(profile, lane, domain string, remote json.RawMessage) error
+		}
+		var err error
+		handled := true
+		if durable, ok := svc.(durableCleanupRecorder); ok {
+			err = durable.RecordRemoteCleanupDurable(body.Profile, body.Lane, body.Domain, body.Remote)
+		} else if recorder, ok := svc.(cleanupRecorder); ok {
+			err = recorder.RecordRemoteCleanup(body.Profile, body.Lane, body.Domain, body.Remote)
+		} else {
+			handled = false
+		}
+		if handled && err != nil {
+			http.Error(w, "remote cleanup proof unavailable", http.StatusServiceUnavailable)
+			return
 		}
 	}
 

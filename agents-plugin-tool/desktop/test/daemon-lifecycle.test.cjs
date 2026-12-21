@@ -117,6 +117,36 @@ test('NativeLifecycle.launch preserves a typed cutover reason from the starter',
   assert.equal(world.starts[0].args.includes('--cutover-stop-holders'), true);
 });
 
+test('NativeLifecycle.launch forwards a cutover owner proof only on a flagged start; launchKept never carries one', async t => {
+  const world = new World(t), clock = autoClock();
+  const root = path.join(world.base, 'package');
+  fs.mkdirSync(root);
+  const binary = path.join(root, 'ws-mcp');
+  fs.writeFileSync(binary, 'fake starter');
+  world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' });
+  const hash = 'd'.repeat(64);
+  const proof = { pid: 321, version: '0.55.12', content_hash: hash };
+  const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin',
+    env: { WS_DASHBOARD_CUTOVER_OWNER: 'inherited' }, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+  const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
+  const staged = () => ({ candidate, kept: false, keep() { this.kept = true; }, discard() {} });
+  await lc.launch(staged(), null, false, true, proof);
+  await lc.launch(staged(), null, false, false, proof);
+  await lc.launch(staged(), null, false, true);
+  await lc.launchKept(candidate);
+  const starts = world.starts;
+  assert.equal(starts.length, 4);
+  assert.equal(starts[0].args.includes('--cutover-stop-holders'), true);
+  assert.equal(starts[0].env.WS_DASHBOARD_CUTOVER_OWNER, JSON.stringify(proof));
+  assert.equal(starts[1].args.includes('--cutover-stop-holders'), false);
+  assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in starts[1].env, false, 'unflagged launch drops the proof');
+  assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in starts[2].env, false, 'no proof, no env');
+  assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in starts[3].env, false, 'launchKept never carries the proof');
+  for (const start of starts) assert.notEqual(start.env.WS_DASHBOARD_CUTOVER_OWNER, 'inherited');
+});
+
 test('NativeLifecycle.became binds the settled daemon to the stage digest, not just its core version', async t => {
   const world = new World(t), clock = autoClock();
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
