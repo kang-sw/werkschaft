@@ -539,7 +539,7 @@ const cutoverEventPrefix = "exec-cutover:"
 
 // The turn-end redirect must carry the interrupted task forward: agy can
 // end a refused run_command turn with no reply or model-visible reason.
-const execCutoverContinuation = "Continue and complete the previous turn's task immediately, using `exec_shell` or `exec_run` for commands and `exec_locked` for heavy work. If `run_command` was refused, that refusal interrupted your previous turn; it did not cancel the task. Do not merely acknowledge these rules or wait for new instructions."
+const execCutoverContinuation = "Continue and complete the previous turn's task immediately, using `exec_shell` or `exec_run` for commands (including thin remote waits like ssh) and `exec_locked` only for CPU/RAM/disk-heavy work. If `run_command` was refused, that refusal interrupted your previous turn; it did not cancel the task. Do not merely acknowledge these rules or wait for new instructions."
 
 // signalSpawn wakes the conversation's loop via a nonblocking coalesced signal
 // on c.spawnC. Safe off-loop and when spawnC is nil.

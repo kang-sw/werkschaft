@@ -1,6 +1,6 @@
 ### exec.locked Setup
 
-`exec.locked` serializes heavy builds, tests, and contending jobs through a per-host lock pool. Every MCP `exec.locked` call runs in the `default` pool; the tool schema omits `lane`, and any legacy `lane` argument is accepted and ignored. Omit `profile` for local execution under the local host's `default` pool, or pass `profile` (a named SSH target in `exec.lock_profiles`) to sync files, run under the remote host's `default` pool, and optionally fetch artifacts.
+`exec.locked` serializes CPU/RAM/disk-heavy builds, tests, and locally contending jobs through a per-host lock pool. Do not wrap thin local clients waiting on another host (for example, plain `ssh`, `curl`, or remote monitors) in a local lock; run those with `exec.shell` or `exec.run` (or detach on the remote host). Every MCP `exec.locked` call runs in the `default` pool; the tool schema omits `lane`, and any legacy `lane` argument is accepted and ignored. Omit `profile` for local execution under the local host's `default` pool, or pass `profile` (a named SSH target in `exec.lock_profiles`) to sync files, run under the remote host's `default` pool, and optionally fetch artifacts.
 
 Configured profiles can be inspected via `ws/config.get` (`key: "exec.lock_profiles"`) or `ws/config.list`.
 

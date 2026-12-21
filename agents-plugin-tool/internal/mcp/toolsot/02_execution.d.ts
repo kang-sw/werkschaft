@@ -38,7 +38,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
+     * Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy builds/tests: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.
      * @tier 0
      * @brief Bash or remote probe. Use exec.locked for heavy work. End turn on async.
      */
@@ -78,7 +78,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run exe and args. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * Run exe and args (default for light commands and thin remote waits like ssh). Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Local/offloaded heavy builds or tests: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
      * @brief Literal argv or remote probe. Heavy jobs use exec.locked. End turn on async.
      */
@@ -114,10 +114,10 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run one heavy command under a local or remote lock. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
-     * @wireDesc Heavy jobs only. Use exec.shell or exec.run for light work. Choose cmd (Bash on any OS) or exe with args. SSH profile (exec.lock_profiles) required for sync, fetch or hold (remote slot, local run). Pass sync_dirs to upload changes. Hold forbids sync, fetch and job_breakaway. See ws/doc for limits.
+     * Run one CPU/RAM/disk-heavy command under a local or remote lock. Do not wrap thin local clients waiting on another host (plain ssh, curl, remote monitors) in a local lock; run them with exec.shell or exec.run instead. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
+     * @wireDesc Local/profile-offloaded heavy jobs only (builds, tests, installs). Use exec.shell/exec.run for light commands or thin remote waits (ssh, curl). Pass cmd (Bash) or exe+args. SSH profile (exec.lock_profiles) required for sync, fetch, or hold (remote slot, local run); sync_dirs uploads. Hold forbids sync, fetch, job_breakaway. See ws/doc.
      * @tier 0
-     * @brief Queue heavy jobs. Use exec.shell or exec.run for light work.
+     * @brief Queue CPU/RAM/disk-heavy jobs. Use exec.shell or exec.run for light work or thin ssh waits.
      */
     function locked(args: {
       /**

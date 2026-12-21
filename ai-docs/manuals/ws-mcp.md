@@ -3727,7 +3727,7 @@ across local rebuilds:
 
 ## Locked Execution (`ws-mcp lock` / `exec.locked`)
 
-Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and has no `lane` parameter) or `ws-mcp lock` from a terminal (across a configured lane) for heavy builds, tests, or remote-synced jobs.
+Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and has no `lane` parameter) or `ws-mcp lock` from a terminal (across a configured lane) for heavy builds, tests, or remote-synced jobs. Local `exec.locked` (`profile` omitted) is for local CPU/RAM/disk-heavy work only: do not wrap thin local clients waiting on another host (plain `ssh`, `curl`, or remote monitors) in a local lock; run those with `exec.shell` or `exec.run` (or detach on the remote host), or pass a configured `exec.lock_profiles` profile for managed remote offload.
 
 Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-mcp/holder_lock*.go`, `internal/wslock/anchor*.go`) with no extra `ws-mcp` controller or `lock-supervisor` process. Per-job containment uses a `/bin/sh` admission-pipe gate on POSIX and a never-resumed suspended `%SystemRoot%\System32\cmd.exe` plus nested kill-on-close sub-job on Windows (`AnchorExitCode` preserves `125` abort, `127` lookup failure, and `128+N` POSIX signal exit mapping). Dashboard lock rows display the Core holder PID while stopping by `gc-` child ID and omitting per-row CPU/RSS for shared holder PIDs.
 
@@ -3760,7 +3760,7 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 8. `eta: <duration>` (when set)
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
-11. `lock_notice: <notice>` (when non-empty)
+11. `lock_notice: <notice>` (when non-empty). This includes a T0 additive thin-SSH advisory when a local `exec.locked` launch (`profile` omitted, not `hold`) invokes a plain `ssh`/`ssh.exe` client: execution is not blocked, but the notice warns that holding the local slot while waiting on remote-only work blocks local builds and tests, and points to `exec.shell`/`exec.run`, a remote detach, or a configured profile instead.
 12. `exclusive_wait: <advice>` (T0 additive, launch reply only when `lock_state` is `queued`, `exclusive` is true, and `priority` is `"normal"` across immediate `async: true` or 30s sync-to-async conversion). It reports cached same-profile and effective-lane counts (`non-exclusive active=<n|unknown>, non-exclusive queued=<n|unknown>, exclusive ahead=<n|unknown>`) excluding self without blocking launch on a remote refresh, and advises `ws/exec.stop` plus a non-exclusive rerun. Counts include work beyond barriers and do not predict admission, and the line is omitted from `exec.tail`, `exec.stop`, `exec.list`, `priority: "user"`, admitted, and terminal replies.
 13. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty). It never replaces `lock_outcome`, `lock_notice`, or `exclusive_wait`, and is omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies.
 
