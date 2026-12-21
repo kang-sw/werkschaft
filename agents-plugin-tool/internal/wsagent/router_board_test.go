@@ -149,6 +149,26 @@ func (f *boardRunnerFixture) commit(route wsdashboard.PageRoute, m *wsinbox.Stag
 	return id, routed, errors.Join(err, pageErr)
 }
 
+// commitGeneric mirrors the HTTP bare-message path (staged.Commit +
+// PageRoute.Admit) rather than the journaled CommitBoard path.
+func (f *boardRunnerFixture) commitGeneric(route wsdashboard.PageRoute, m *wsinbox.StagedMessage) (id string, routed bool, err error) {
+	var admit func(wsinbox.Record) bool
+	if route != nil {
+		admit = route.Admit
+	}
+	pageErr := f.runner.PageInput(f.c.id, func() bool {
+		id, routed, err = m.Commit(f.c.inbox, true, admit)
+		return err == nil && !routed
+	})
+	return id, routed, errors.Join(err, pageErr)
+}
+
+func bareWhiteboardFirstQuestion(query string) wsinbox.Entry {
+	e := routerQuestion(query)
+	e.WhiteboardFirst = true
+	return e
+}
+
 func (f *boardRunnerFixture) admit(t *testing.T, target string, e wsinbox.Entry) (*boardRoute, wsdashboard.PageRoute) {
 	t.Helper()
 	route, m := f.candidate(t, target, e)

@@ -44,7 +44,12 @@ func TestRouterBypass(t *testing.T) {
 		func(e *wsinbox.Entry) { e.SystemNotice = true },
 		func(e *wsinbox.Entry) { e.Command = &wsinbox.Command{Name: "help"} },
 		func(e *wsinbox.Entry) { e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
-		func(e *wsinbox.Entry) { e.WhiteboardFirst = true },
+		func(e *wsinbox.Entry) { e.Topics = []wsinbox.TopicNote{{Topic: "plan", Note: "approved"}} },
+		func(e *wsinbox.Entry) { e.CloseRequests = []wsinbox.CloseRequest{{Topic: "plan", Reason: "resolved"}} },
+		func(e *wsinbox.Entry) {
+			e.Mentions = []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}}
+		},
+		func(e *wsinbox.Entry) { e.WhiteboardFirst = true; e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
 		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
 		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
 	} {

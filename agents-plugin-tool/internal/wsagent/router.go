@@ -143,7 +143,7 @@ func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) 
 		"네", "넵", "예", "응", "ㅇ", "ㅇㅇ", "아니", "아니요", "좋아", "좋아요", "좋습니다", "ㅇㅋ", "맞아", "맞아요", "확인", "승인", "진행", "진행해", "진행해줘", "진행해 줘", "진행하세요", "진행해 주세요", "진행해주세요", "계속", "취소", "오케이", "👍", "✅":
 		return "", false
 	}
-	if e.WhiteboardFirst || len(e.Chips)+len(e.Topics)+len(e.CloseRequests)+len(e.Mentions) != 0 || strings.Contains(text, "<wb:") {
+	if len(e.Chips)+len(e.Topics)+len(e.CloseRequests)+len(e.Mentions) != 0 || strings.Contains(text, "<wb:") {
 		if allowBoard {
 			if body := e.Text(); len(body) <= routerQueryMaxBytes {
 				return body, false

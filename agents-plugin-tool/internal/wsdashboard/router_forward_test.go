@@ -129,11 +129,14 @@ func TestRouterForwardPageAdmission(t *testing.T) {
 }
 
 func TestRouterForwardBoardReferences(t *testing.T) {
-	for _, tc := range []struct{ name, body string }{
-		{"close", `{"closeRequests":[{"topic":"plan","reason":"resolved"}]}`},
-		{"mention", `{"mentions":[{"topic":"plan","entry":"e5","text":"option A"}]}`},
-		{"board mode", `{"text":"summarize","whiteboard_first":true}`},
-		{"inline", `{"text":"<wb:answers>42=a</wb:answers>"}`},
+	for _, tc := range []struct {
+		name, body string
+		board      bool
+	}{
+		{"close", `{"closeRequests":[{"topic":"plan","reason":"resolved"}]}`, true},
+		{"mention", `{"mentions":[{"topic":"plan","entry":"e5","text":"option A"}]}`, true},
+		{"bare whiteboard_first", `{"text":"summarize","whiteboard_first":true}`, false},
+		{"inline", `{"text":"<wb:answers>42=a</wb:answers>"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &forwardPageHost{}
@@ -141,7 +144,11 @@ func TestRouterForwardBoardReferences(t *testing.T) {
 			f := routerStreamFixture(t, h, false)
 			h.dir = f.inbox("livesession")
 			res := routerPost(f.d, tc.body)
-			if res.Code != http.StatusOK || h.boardCalls != 1 || h.admissions != 0 || h.starts != 1 ||
+			wantBoard, wantAdmissions := 0, 1
+			if tc.board {
+				wantBoard, wantAdmissions = 1, 0
+			}
+			if res.Code != http.StatusOK || h.boardCalls != wantBoard || h.admissions != wantAdmissions || h.starts != 1 ||
 				h.stageErr != nil || h.wrongOrder || h.commits.Load() != 0 || h.wakes.Load() != 0 || len(f.held(t)) != 0 {
 				t.Fatalf("board input = %d %s board=%d ordinary=%d starts=%d stage=%v commits=%d wakes=%d",
 					res.Code, res.Body, h.boardCalls, h.admissions, h.starts, h.stageErr, h.commits.Load(), h.wakes.Load())
@@ -151,6 +158,62 @@ func TestRouterForwardBoardReferences(t *testing.T) {
 				return nil
 			}); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Bare whiteboard_first (the composer's sticky mode stamp with no structured
+// board fields) must use generic Commit+Admit, while structured payloads and
+// journal-only sends whose answers normalized away stay on CommitBoard and
+// fall back to the Lead with WhiteboardFirst preserved ((6475)-(6478)).
+func TestRouterHTTPWhiteboardFirstBareStructuredAndJournalOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		accept     bool
+		wantBoard  int
+		wantOrd    int
+		routed     bool
+	}{
+		{"bare accepted", `{"text":"Which items are open?","whiteboard_first":true}`, true, 0, 1, true},
+		{"bare declined", `{"text":"Which items are open?","whiteboard_first":true}`, false, 0, 1, false},
+		{"structured accepted", `{"text":"record this","whiteboard_first":true,"chips":[{"id":"42","answer":"a","sentAt":1}]}`, true, 1, 0, true},
+		{"journal only normalized away", `{"text":"record this","whiteboard_first":true,"topics":[{"topic":"plan","note":"  "}]}`, true, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &forwardPageHost{}
+			h.accept = tc.accept
+			f := routerStreamFixture(t, h, false)
+			h.dir = f.inbox("livesession")
+			res := routerPost(f.d, tc.body)
+			var ack struct {
+				ID     string
+				Routed bool
+			}
+			if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &ack) != nil || ack.ID == "" || ack.Routed != tc.routed {
+				t.Fatalf("send = %d %s ack=%+v", res.Code, res.Body, ack)
+			}
+			if h.classified.Load() != 1 || !h.classifiedEntry.WhiteboardFirst || h.boardCalls != tc.wantBoard ||
+				h.admissions != tc.wantOrd || h.wrongOrder || h.stageErr != nil {
+				t.Fatalf("classified=%d entry=%+v board=%d ordinary=%d wrongOrder=%v stage=%v",
+					h.classified.Load(), h.classifiedEntry, h.boardCalls, h.admissions, h.wrongOrder, h.stageErr)
+			}
+			held := f.held(t)
+			if tc.routed {
+				if h.starts != 1 || len(held) != 0 || h.commits.Load() != 0 || h.wakes.Load() != 0 {
+					t.Fatalf("routed starts=%d held=%v commits=%d wakes=%d", h.starts, held, h.commits.Load(), h.wakes.Load())
+				}
+				if !h.candidate.Entry.WhiteboardFirst || h.candidate.ID() != ack.ID {
+					t.Fatalf("candidate %+v ack=%s", h.candidate, ack.ID)
+				}
+			} else {
+				if h.starts != 0 || len(held) != 1 || held[0].ID() != ack.ID || !held[0].Entry.WhiteboardFirst ||
+					h.commits.Load() != 1 || h.wakes.Load() != 1 {
+					t.Fatalf("fallback starts=%d held=%+v commits=%d wakes=%d", h.starts, held, h.commits.Load(), h.wakes.Load())
+				}
+				if tc.wantBoard == 0 && tc.wantOrd == 0 && len(held[0].Entry.Topics) != 0 {
+					t.Fatalf("journal-only held entry retained normalized topics: %+v", held[0].Entry)
+				}
 			}
 		})
 	}
