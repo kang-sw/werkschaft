@@ -108,9 +108,7 @@ func (t Threshold) Point(window float64) float64 {
 }
 
 // Compaction resolves layer-major, unlike the older bucket-major knobs.
-// legacy is the descriptor's matching lead key, empty for workers. Builtin
-// legacy defaults are deliberately not migration reads.
-func (r *Resolver) Compaction(sessionKey, key, harness, legacy string) (ResolvedValue, string, error) {
+func (r *Resolver) Compaction(sessionKey, key, harness string) (ResolvedValue, string, error) {
 	def, ok := CompactionDefaults[key]
 	if !ok {
 		return ResolvedValue{}, "", fmt.Errorf("unknown compaction key %q", key)
@@ -120,9 +118,6 @@ func (r *Resolver) Compaction(sessionKey, key, harness, legacy string) (Resolved
 		keys = append(keys, key+"."+harness)
 	}
 	keys = append(keys, key)
-	if legacy != "" {
-		keys = append(keys, legacy)
-	}
 	if r.sessionR != nil && sessionKey != "" {
 		for _, k := range keys {
 			if v, ok := r.sessionR.GetOverride(sessionKey, k); ok && v != "" {

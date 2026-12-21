@@ -96,9 +96,6 @@ func TestCompactionDescriptors(t *testing.T) {
 			if tc.p.PromptPersists != tc.promptPersists {
 				t.Fatalf("appended prompt persistence = %v, want %v", tc.p.PromptPersists, tc.promptPersists)
 			}
-			if tc.p.LegacyKey("compaction.worker_advisory") != "" || tc.p.LegacyKey("compaction.worker_hard") != "" {
-				t.Fatal("lead legacy mapped to worker")
-			}
 		})
 	}
 	agy := AgyCatalog().Compaction

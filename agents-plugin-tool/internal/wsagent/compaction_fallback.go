@@ -28,7 +28,7 @@ func (c *conv) aboveNativeFallback() bool {
 }
 
 func (c *conv) loadNativeFallbackPercent(r *wsconfig.Resolver) {
-	v, _, err := r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionNativeFallbackPercent, c.rec.Backend, "")
+	v, _, err := r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionNativeFallbackPercent, c.rec.Backend)
 	if err == nil {
 		c.compactNativeFallbackPercent, err = wsconfig.ParseNativeFallbackPercent(v.Value)
 	}

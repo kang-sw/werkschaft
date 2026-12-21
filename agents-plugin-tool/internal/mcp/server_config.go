@@ -319,6 +319,40 @@ func hideConfigDiscovery(view *wsconfig.View, catalog *tuningCatalog) {
 	})
 }
 
+// hideRetiredConfigKeys omits retired keys from config.list display only.
+// Stored overrides are never rewritten here; resolver reads and refused
+// tunes leave the underlying files untouched. Maps are cloned lazily on
+// mutation so shared wsconfig RAM snapshots are never altered.
+func hideRetiredConfigKeys(view *wsconfig.View, catalog *tuningCatalog) {
+	var clonedOverrides, clonedStructured bool
+	for key := range view.Config.Overrides {
+		if !isRetiredConfigKey(key) {
+			continue
+		}
+		if !clonedOverrides {
+			view.Config.Overrides = maps.Clone(view.Config.Overrides)
+			clonedOverrides = true
+		}
+		delete(view.Config.Overrides, key)
+	}
+	for key := range view.Config.StructuredOverrides {
+		if !isRetiredConfigKey(key) {
+			continue
+		}
+		if !clonedStructured {
+			view.Config.StructuredOverrides = maps.Clone(view.Config.StructuredOverrides)
+			clonedStructured = true
+		}
+		delete(view.Config.StructuredOverrides, key)
+	}
+	view.ResolvedOverrides = slices.DeleteFunc(view.ResolvedOverrides, func(item wsconfig.ScopedItem) bool {
+		return isRetiredConfigKey(item.Key)
+	})
+	catalog.Knobs = slices.DeleteFunc(catalog.Knobs, func(knob tuningKnob) bool {
+		return isRetiredConfigKey(knob.ID)
+	})
+}
+
 // harness selects the bucket a harness-bucketed knob's current value is
 // resolved for (the session's detected harness; empty reads only all).
 type agentsTierTuneResult struct {

@@ -51,7 +51,7 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	set(key, "40%", ScopeProject)
 	check := func(want string, scope Scope) {
 		t.Helper()
-		got, _, err := r.Compaction("session", key, "pi", legacy)
+		got, _, err := r.Compaction("session", key, "pi")
 		if err != nil || got.Value != want || got.Scope != scope {
 			t.Fatalf("got %+v %v, want %s %s", got, err, want, scope)
 		}
@@ -62,7 +62,13 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	if err := r.Unset(key, SetOptions{ExplicitScope: ScopeProject}); err != nil {
 		t.Fatal(err)
 	}
-	check("35%", ScopeProject)
+	// Stored legacy values are preserved as ordinary entries but are no
+	// longer consulted as compaction fallbacks: the global per-harness
+	// scalar wins instead of the project legacy value.
+	if got, err := r.Get("", legacy); err != nil || got.Value != "35%" || got.Scope != ScopeProject {
+		t.Fatalf("legacy entry not preserved: %+v %v", got, err)
+	}
+	check("88%", ScopeGlobal)
 	set(key+".pi", "30%", ScopeProject)
 	check("30%", ScopeProject)
 	set(legacy, "25%", ScopeProject)
@@ -97,30 +103,33 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	}
 	r = NewResolver(opts, nil, compactionSession{}, nil)
 	check("30%", ScopeProject)
+	if got, err := r.Get("", legacy); err != nil || got.Value != "25%" || got.Scope != ScopeProject {
+		t.Fatalf("legacy entry lost in round-trip: %+v %v", got, err)
+	}
 	if err := r.Unset(key+".pi", SetOptions{ExplicitScope: ScopeProject}); err != nil {
 		t.Fatal(err)
 	}
-	check("25%", ScopeProject)
+	check("88%", ScopeGlobal)
 	if err := r.Unset(legacy, SetOptions{ExplicitScope: ScopeProject}); err != nil {
 		t.Fatal(err)
 	}
 	set(legacy, "20%", ScopeRepo)
-	check("20%", ScopeRepo)
+	check("88%", ScopeGlobal)
 	r.sessionR = compactionSession{key: "15%"}
 	check("15%", ScopeSession)
 	r.sessionR = compactionSession{legacy: "10%"}
-	check("10%", ScopeSession)
+	check("88%", ScopeGlobal)
 	r.sessionR = compactionSession{key + ".pi": "5%", key: "15%", legacy: "10%"}
 	check("5%", ScopeSession)
 	for key, def := range CompactionDefaults {
 		clean := NewResolver(Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}, nil, nil, nil)
-		got, _, err := clean.Compaction("", key, "pi", "")
+		got, _, err := clean.Compaction("", key, "pi")
 		if err != nil || got.Value != def || got.Scope != ScopeBuiltin {
 			t.Fatalf("default %s: %+v %v", key, got, err)
 		}
 	}
-	// Lead legacy values are not consulted for worker keys.
-	got, _, err := r.Compaction("session", "compaction.worker_advisory", "pi", "")
+	// Stored legacy values are not consulted for worker keys either.
+	got, _, err := r.Compaction("session", "compaction.worker_advisory", "pi")
 	if err != nil || got.Value != "70%|200k" {
 		t.Fatalf("worker inherited lead legacy: %+v %v", got, err)
 	}
@@ -163,7 +172,7 @@ func TestCompactionWorkerModeDefaultAndHarnessResolution(t *testing.T) {
 	if CompactionDefaults[ItemCompactionWorkerMode] != CompactionModeWS {
 		t.Fatalf("default = %q, want ws", CompactionDefaults[ItemCompactionWorkerMode])
 	}
-	got, _, err := r.Compaction("", ItemCompactionWorkerMode, "claude", "")
+	got, _, err := r.Compaction("", ItemCompactionWorkerMode, "claude")
 	if err != nil || got.Value != CompactionModeWS || got.Scope != ScopeBuiltin {
 		t.Fatalf("builtin = %+v %v", got, err)
 	}
@@ -176,19 +185,19 @@ func TestCompactionWorkerModeDefaultAndHarnessResolution(t *testing.T) {
 	set(ItemCompactionWorkerMode, CompactionModeNative, ScopeGlobal)
 	set(ItemCompactionWorkerMode+".claude", CompactionModeWS, ScopeGlobal)
 	for harness, want := range map[string]string{"claude": CompactionModeWS, "codex": CompactionModeNative, "": CompactionModeNative} {
-		got, _, err := r.Compaction("", ItemCompactionWorkerMode, harness, "")
+		got, _, err := r.Compaction("", ItemCompactionWorkerMode, harness)
 		if err != nil || got.Value != want {
 			t.Fatalf("harness %q = %+v %v, want %s", harness, got, err, want)
 		}
 	}
 	// Layer-major: a project wildcard shadows a global per-harness value.
 	set(ItemCompactionWorkerMode, CompactionModeNative, ScopeProject)
-	got, _, err = r.Compaction("", ItemCompactionWorkerMode, "claude", "")
+	got, _, err = r.Compaction("", ItemCompactionWorkerMode, "claude")
 	if err != nil || got.Value != CompactionModeNative || got.Scope != ScopeProject {
 		t.Fatalf("project wildcard = %+v %v", got, err)
 	}
 	// Independent of the lead key.
-	got, _, err = r.Compaction("", ItemCompactionLeadMode, "claude", "")
+	got, _, err = r.Compaction("", ItemCompactionLeadMode, "claude")
 	if err != nil || got.Value != CompactionModeWS {
 		t.Fatalf("lead mode leaked = %+v %v", got, err)
 	}
@@ -199,7 +208,7 @@ func TestCompactionSummaryModeLayerMajor(t *testing.T) {
 	r := NewResolver(opts, nil, nil, nil)
 	check := func(want string, scope Scope) {
 		t.Helper()
-		got, _, err := r.Compaction("session", ItemCompactionSummaryMode, "codex", "")
+		got, _, err := r.Compaction("session", ItemCompactionSummaryMode, "codex")
 		if err != nil || got.Value != want || got.Scope != scope {
 			t.Fatalf("mode = %+v, %v; want %s %s", got, err, want, scope)
 		}
@@ -255,7 +264,7 @@ func TestNativeFallbackPercent(t *testing.T) {
 		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := r.Compaction("", key, tc.harness, "")
+		got, _, err := r.Compaction("", key, tc.harness)
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
 		}
@@ -306,7 +315,7 @@ func TestIdleNudgeTokens(t *testing.T) {
 		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := r.Compaction("", key, tc.harness, "")
+		got, _, err := r.Compaction("", key, tc.harness)
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
 		}
@@ -348,7 +357,7 @@ func TestIdleNudgeSeconds(t *testing.T) {
 		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := r.Compaction("", key, tc.harness, "")
+		got, _, err := r.Compaction("", key, tc.harness)
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
 		}

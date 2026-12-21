@@ -80,14 +80,14 @@ type idleCompactionNudgeState struct {
 }
 
 func (c *conv) loadIdleCompactionNudgeConfig(r *wsconfig.Resolver) {
-	v, _, err := r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionIdleNudgeTokens, c.rec.Backend, "")
+	v, _, err := r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionIdleNudgeTokens, c.rec.Backend)
 	if err == nil {
 		c.idleNudge.tokensThreshold, err = wsconfig.ParseIdleNudgeTokens(v.Value)
 	}
 	if err != nil {
 		c.idleNudge.tokensThreshold = wsconfig.DefaultCompactionIdleNudgeTokens
 	}
-	v, _, err = r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionIdleNudgeSeconds, c.rec.Backend, "")
+	v, _, err = r.Compaction(c.rec.WSKey, wsconfig.ItemCompactionIdleNudgeSeconds, c.rec.Backend)
 	if err == nil {
 		c.idleNudge.delaySeconds, err = wsconfig.ParseIdleNudgeSeconds(v.Value)
 	}

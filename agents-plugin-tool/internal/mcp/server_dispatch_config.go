@@ -44,6 +44,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 	}
 	catalog.Knobs = append(catalog.Knobs, s.declared.knobs(&catalogResolver, sessionKey)...)
 	hideConfigDiscovery(&view, &catalog)
+	hideRetiredConfigKeys(&view, &catalog)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, configListView{View: view, Knobs: catalog.Knobs, ManifestErrors: s.declared.rejected}, nil)
 	}

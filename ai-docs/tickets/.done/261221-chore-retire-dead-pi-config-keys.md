@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 98e3d9e17981a31d
 sage-review-completeness-reviewed: 98e3d9e17981a31d
+completed: 2026-12-21
 ---
 
 # Retire dead legacy pi.* config key remnants and hide them from config.list
@@ -282,3 +283,55 @@ Verification expectations:
   retain retired entries/values while allowing existing JSON re-serialization.
 - Compatibility remains T0/T1 patch-safe on `0.56.x`; no stored config
   migration or rewrite is introduced.
+
+### Result (b4ed8bca) - 2026-12-21
+
+Phase 1 landed in `c0f0c746` + repair `b4ed8bca` on `impl/develop/mural-jury-poet`
+over base `403aff7307a9c4870c7849bfb53b1a56ee484fba`:
+
+- Deleted the unreachable `pi.compaction_advisory_percent` /
+  `pi.compaction_hard_percent` cases from `isCompactionTuneKey` together with
+  their `internal/wsagent/mcp_harness_names_test.go` allowlist rows (same commit).
+- Deleted `CompactionProtocol.LegacyAdvisory`/`LegacyHard`/`LegacyKey` and the
+  `Resolver.Compaction` `legacy` parameter; all 20 call sites updated
+  (`internal/mcp/compaction.go`, `internal/wsagent/{compaction,compaction_fallback,compaction_idle_nudge,pooled_compaction}.go`,
+  plus wsconfig/wsagent/wsconfigservice tests). `AdvisoryEnabled` and the generic
+  `wsconfigservice.Rule.LegacyKey` hook are unchanged. Stored legacy values remain
+  preserved as ordinary entries but are no longer consulted;
+  `TestCompactionLayerMajorAndLegacyRoundTrip` now asserts that removal (including
+  the eight additional `.Compaction(` sites in `internal/wsconfig/compaction_test.go`).
+- Single-source `isRetiredConfigKey` predicate in `internal/mcp/config_manifest.go`
+  (exactly one `pi.` prefix literal and one `dashboard.pi_spawn_enabled` literal,
+  with `Retained name check` comment for the harness scanner) drives manifest
+  discard (manifest keys validated before the retired skip) and the new
+  `hideRetiredConfigKeys` `config.list` display filter alongside
+  `hideConfigDiscovery` (lazy map cloning; JSON+text omit retired keys).
+  Retired keys are not registered in `config_registry.go`; `config.tune` refusal
+  and `config.get` reads are unchanged; reads/list/refused tunes leave file bytes
+  identical and unrelated accepted writes preserve retired entries/values.
+  `claude.*` and `agents.model_aliases` untouched.
+
+Verification (all passing):
+
+- `go test ./internal/wsconfig/ ./internal/wsconfigservice/` (full packages) ok.
+- `internal/mcp`: `TestRetiredPiManifestKeysAreIgnored`,
+  `TestConfigListRetiredPiKeysHiddenButPreserved` (new; JSON+text hidden,
+  bytes identical on list/refused tune, resolver reads preserved, unrelated-write
+  preservation, global+project seeding), `TestConfigListDeprecatedTinyAndClassifierHiddenButPreserved`,
+  `TestConfigListStructuredCloneViews`, `TestConfigListStructuredDiscoveryHidden`,
+  `TestConfigListHiddenDiscoveryPreservesRAMSnapshotUnderConcurrency`,
+  `TestDashboardSettingsCatalog`, `TestDashboardAdapterReadLimitsKeepHarnessKeyScopes` ok.
+- `internal/wsagent`: `TestCommonCodeHasNoHarnessNameBranch` (exercises the
+  `mcp_harness_names_test.go` allowlist) + `TestHarnessNameScan*`,
+  `TestCompactionDescriptors`, `TestCompactionHostedClaudeIgnoresLegacyAdvisory` ok;
+  `internal/wsconfigservice` `TestCompactionHostedClaudeProvenance` ok;
+  `internal/wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` ok.
+
+Review: lead-approved `full` (four lenses, medium-clamped, read-only). Round 1 over
+`403aff73..c0f0c746` clean with two minors, both repaired in `b4ed8bca`
+(manifest validation before retired skip; project-scope test seeding). Round 2 over
+`403aff73..b4ed8bca` clean in all four lenses (correctness carries one remaining
+non-blocking minor: a retired dashboard manifest entry with malformed metadata is
+now validated and can reject the whole manifest instead of being silently skipped;
+malformed-metadata-only edge, recorded unresolved in the handoff report).
+No reviewer emitted an `escalation:` signal.

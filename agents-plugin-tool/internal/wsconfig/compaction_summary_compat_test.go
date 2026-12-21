@@ -82,7 +82,7 @@ func TestCompactionSummaryDowngradeRewriteAndReopen(t *testing.T) {
 			// path otherwise keeps the pre-rewrite bytes until the watcher fires.
 			InvalidatePath(path)
 			reopened := NewResolver(opts, nil, nil, nil)
-			mode, _, err := reopened.Compaction("", ItemCompactionSummaryMode, "codex", "")
+			mode, _, err := reopened.Compaction("", ItemCompactionSummaryMode, "codex")
 			if err != nil || mode.Value != CompactionSummaryPooled || mode.Scope != scope {
 				t.Fatalf("reopened mode = %+v %v", mode, err)
 			}

@@ -61,7 +61,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	harnesses := TierHarnesses(c.r.opts.Backends)
 	anyPooled := false
 	for _, h := range harnesses {
-		v, _, err := resolver.Compaction(c.rec.WSKey, wsconfig.ItemCompactionSummaryMode, h, "")
+		v, _, err := resolver.Compaction(c.rec.WSKey, wsconfig.ItemCompactionSummaryMode, h)
 		// compaction.summary_mode is deprecated: stored "self" values remain
 		// readable, while runtime behavior treats both self and pooled as pooled.
 		cache.mode[h] = err == nil && (v.Value == wsconfig.CompactionSummaryPooled || v.Value == wsconfig.CompactionSummarySelf)

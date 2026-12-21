@@ -179,6 +179,13 @@ func parseConfigManifest(path string, builtinKeys map[string]struct{}, namespace
 	return parseConfigManifestBytes(path, data, builtinKeys, namespaces)
 }
 
+// isRetiredConfigKey reports whether a key belongs to a retired namespace
+// that must stay undiscoverable and cannot be tuned.
+// Retained name check: retired manifest keys from old packages (TestRetiredPiManifestKeysAreIgnored).
+func isRetiredConfigKey(key string) bool {
+	return strings.HasPrefix(key, "pi.") || key == "dashboard.pi_spawn_enabled"
+}
+
 // Retained name check: retired manifest keys from old packages (TestRetiredPiManifestKeysAreIgnored).
 func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]struct{}, namespaces map[string]string) (string, []declaredConfigKey, error) {
 	var file configManifestFile
@@ -195,7 +202,7 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 		return "", nil, fmt.Errorf("namespace %q must be one lowercase segment ending in a dot, e.g. \"example.\"", namespace)
 	}
 	// Older launchers can still supply the retired Pi manifest.
-	if namespace == "pi." {
+	if isRetiredConfigKey(namespace) {
 		return namespace, nil, nil
 	}
 	for _, reserved := range reservedConfigPrefixes {
@@ -223,12 +230,12 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 	seen := map[string]struct{}{}
 	keys := make([]declaredConfigKey, 0, len(file.Keys))
 	for _, raw := range file.Keys {
-		if namespace == "dashboard." && raw.Key == "dashboard.pi_spawn_enabled" {
-			continue
-		}
 		key, err := validateManifestKey(raw, namespace)
 		if err != nil {
 			return "", nil, err
+		}
+		if isRetiredConfigKey(key.Key) {
+			continue
 		}
 		if _, builtin := builtinKeys[key.Key]; builtin {
 			return "", nil, fmt.Errorf("key %q is reserved for built-in keys", key.Key)
