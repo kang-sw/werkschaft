@@ -47,7 +47,9 @@ RequestExecutionLevel user
 !define PRODUCTNAME "Werkschaft"
 !define BUNDLEID "dev.werkschaft.desktop"
 !define AUMID "${BUNDLEID}"
-!define MAINBINARYNAME "werkschaft-desktop.exe"
+!ifndef MAINBINARYNAME
+  !define MAINBINARYNAME "werkschaft-desktop.exe"
+!endif
 ; tauri-bundler's NSIS template names. MANUFACTURER is Tauri's default
 ; publisher, the identifier's second segment (UNCERTAIN: pin from v0.54.0).
 !define MANUFACTURER "werkschaft"
@@ -118,6 +120,23 @@ Var WSUninstOk
 Var WSCleanRebootOk
 Var WSPidFmt
 Var WSTickFmt
+; Close-running-app diagnostics: last force-close exit/output and last
+; process-check exit/output, saved before any clobbering check call so a
+; close failure can report them. The check reference caches the one
+; localized no-match line learned from a known-absent image filter.
+Var WSKillExit
+Var WSKillOut
+Var WSChkExit
+Var WSChkOut
+Var WSChkRef
+Var WSChkRefOk
+Var WSFrameExit
+Var WSFrameOut
+Var WSFrameOk
+Var WSFrameErr
+Var WSCloseBatch
+Var WSCloseAttempts
+Var WSGraceCount
 
 !ifdef ICON_FILE
   !define MUI_ICON "${ICON_FILE}"
@@ -260,23 +279,240 @@ FunctionEnd
 ; --- running app ------------------------------------------------------------
 
 ; The updater starts this installer and then quits, so first wait for that.
-; Anything still running is closed by image name, never with taskkill /T: the
-; daemon may be a child of the shell and must survive the update.
+; Anything still running is closed by image name only, never as a tree:
+; the daemon may be a child of the shell and must survive the update.
+; A bounded process command pushes one combined output string and then
+; its exit token above the caller's sentinel. WSReadExecFrame is called
+; immediately after such a command and is the only reader of that frame:
+; it preserves the plugin error flag before clearing errors, accepts
+; only exit-token/output/sentinel in that exact shape, drains any extra
+; fields to the sentinel, and restores a balanced stack. A missing exit
+; token, a missing output, extra fields, stack underflow, or a plugin
+; error leaves WSFrameOk = 0, so a malformed frame can never be read as
+; a successful command result.
+; AppRunning returns $R9 = 0 only on confirmed absence, 1 when running
+; and 2 when unknown (any command, spawn, timeout or malformed-output
+; failure), so detection can never fail open into live-app mutation.
+; Absence is proven against a cached reference: the single localized
+; no-match line learned, on first use, from a separately checked query
+; for a known-absent image name, so no locale wording is assumed. The
+; reference is the CRLF-trimmed known-absent output only when it is one
+; non-empty, non-CSV line containing real text.
+; All three process commands below run through one non-pipeline
+; "$SYSDIR\cmd.exe" /D /S /C wrapper under nsExec /OEM. When Node/libuv
+; launches this installer (the in-app updater), nsExec's GetStartupInfo
+; retains lpReserved2, so a directly exec'd tasklist/taskkill inherits
+; the CRT descriptor table: its stdout/stderr leak to the parent's
+; inherited descriptors and ExecToStack stays empty, /OEM alone
+; notwithstanding. cmd.exe gives its child fresh pipe handles and
+; returns the child's real exit code, so captured output (Korean
+; no-match text included, in the console codepage /OEM selects) and
+; the exit token both land on the ExecToStack frame.
 !macro APP_PROCESS_FUNCTIONS UN
-Function ${UN}AppRunning
-  nsExec::ExecToStack '"$SYSDIR\cmd.exe" /C $SYSDIR\tasklist.exe /NH /FI "IMAGENAME eq ${MAINBINARYNAME}" | $SYSDIR\find.exe /I "${MAINBINARYNAME}"'
-  Pop $R8
-  Pop $R7
-  ${If} $R8 == "0"
-    StrCpy $R9 1
+Function ${UN}WSReadExecFrame
+  ${If} ${Errors}
+    StrCpy $WSFrameErr 1
   ${Else}
-    StrCpy $R9 0
+    StrCpy $WSFrameErr 0
+  ${EndIf}
+  ; The exit token is already on top of the NSIS data stack at entry.
+  StrCpy $WSFrameOk 0
+  StrCpy $WSFrameExit ""
+  StrCpy $WSFrameOut ""
+  ClearErrors
+  Pop $3
+  ${If} ${Errors}
+    Goto ws_frame_ret
+  ${EndIf}
+  ${If} $3 == "__WS_SENTINEL__"
+    Goto ws_frame_ret
+  ${EndIf}
+  StrCpy $WSFrameExit $3
+  ClearErrors
+  Pop $3
+  ${If} ${Errors}
+    Goto ws_frame_ret
+  ${EndIf}
+  ${If} $3 == "__WS_SENTINEL__"
+    Goto ws_frame_ret
+  ${EndIf}
+  StrCpy $WSFrameOut $3
+  ClearErrors
+  Pop $3
+  ${If} ${Errors}
+    Goto ws_frame_ret
+  ${EndIf}
+  ${If} $3 != "__WS_SENTINEL__"
+    ws_frame_drain:
+    ClearErrors
+    Pop $3
+    ${If} ${Errors}
+      Goto ws_frame_ret
+    ${EndIf}
+    StrCmp $3 "__WS_SENTINEL__" ws_frame_ret
+    Goto ws_frame_drain
+  ${EndIf}
+  ${If} $WSFrameErr = 0
+  ${AndIf} $WSFrameExit != ""
+    StrCpy $WSFrameOk 1
+  ${EndIf}
+  ws_frame_ret:
+FunctionEnd
+
+Function ${UN}AppRunning
+  StrCpy $R9 2
+  StrCpy $WSChkExit ""
+  StrCpy $WSChkOut ""
+  ${If} $WSChkRefOk != "1"
+    StrCpy $WSChkRefOk 0
+    Push "__WS_SENTINEL__"
+    ClearErrors
+    nsExec::ExecToStack /OEM /TIMEOUT=5000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""'
+    Call ${UN}WSReadExecFrame
+    StrCpy $WSChkExit $WSFrameExit
+    StrCpy $WSChkOut $WSFrameOut
+    ${If} $WSFrameOk = 1
+    ${AndIf} $WSFrameExit == "0"
+      StrCpy $0 $WSFrameOut
+      ${While} $0 != ""
+        StrCpy $1 $0 1
+        ${If} $1 == "$\r"
+        ${OrIf} $1 == "$\n"
+          StrLen $2 $0
+          IntOp $2 $2 - 1
+          StrCpy $0 $0 $2 1
+        ${Else}
+          ${Break}
+        ${EndIf}
+      ${EndWhile}
+      ${While} $0 != ""
+        StrLen $2 $0
+        IntOp $2 $2 - 1
+        StrCpy $1 $0 1 $2
+        ${If} $1 == "$\r"
+        ${OrIf} $1 == "$\n"
+          StrCpy $0 $0 $2
+        ${Else}
+          ${Break}
+        ${EndIf}
+      ${EndWhile}
+      StrCpy $1 0
+      StrCpy $2 0
+      StrCpy $3 0
+      StrLen $4 $0
+      ${While} $1 < $4
+        StrCpy $5 $0 1 $1
+        ${If} $5 == "$\r"
+        ${OrIf} $5 == "$\n"
+          StrCpy $2 1
+        ${EndIf}
+        ${If} $5 != " "
+        ${AndIf} $5 != "$\t"
+        ${AndIf} $5 != "$\r"
+        ${AndIf} $5 != "$\n"
+          StrCpy $3 1
+        ${EndIf}
+        IntOp $1 $1 + 1
+      ${EndWhile}
+      StrCpy $5 $0 1
+      StrCpy $4 0
+      StrCmp $5 '"' ws_chk_ref_csv
+      Goto ws_chk_ref_gate
+      ws_chk_ref_csv:
+      StrCpy $4 1
+      ws_chk_ref_gate:
+      ${If} $0 != ""
+      ${AndIf} $4 = 0
+      ${AndIf} $2 = 0
+      ${AndIf} $3 = 1
+        StrCpy $WSChkRef $0
+        StrCpy $WSChkRefOk 1
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Push "__WS_SENTINEL__"
+  ClearErrors
+  nsExec::ExecToStack /OEM /TIMEOUT=5000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""'
+  Call ${UN}WSReadExecFrame
+  StrCpy $WSChkExit $WSFrameExit
+  StrCpy $WSChkOut $WSFrameOut
+  ${If} $WSFrameOk = 1
+  ${AndIf} $WSFrameExit == "0"
+    StrCpy $0 $WSFrameOut
+    ${While} $0 != ""
+      StrCpy $1 $0 1
+      ${If} $1 == "$\r"
+      ${OrIf} $1 == "$\n"
+        StrLen $2 $0
+        IntOp $2 $2 - 1
+        StrCpy $0 $0 $2 1
+      ${Else}
+        ${Break}
+      ${EndIf}
+    ${EndWhile}
+    ${While} $0 != ""
+      StrLen $2 $0
+      IntOp $2 $2 - 1
+      StrCpy $1 $0 1 $2
+      ${If} $1 == "$\r"
+      ${OrIf} $1 == "$\n"
+        StrCpy $0 $0 $2
+      ${Else}
+        ${Break}
+      ${EndIf}
+    ${EndWhile}
+    StrLen $1 '"${MAINBINARYNAME}","'
+    StrCpy $2 $0 $1
+    StrCmp $2 '"${MAINBINARYNAME}","' ws_chk_running
+    ${If} $WSChkRefOk == "1"
+      StrCmpS $0 $WSChkRef 0 ws_chk_done
+      StrCpy $R9 0
+    ${EndIf}
+    Goto ws_chk_done
+    ws_chk_running:
+    StrCpy $R9 1
+    ws_chk_done:
   ${EndIf}
 FunctionEnd
 
+Function ${UN}WSWriteCloseLog
+  ${If} ${Silent}
+    StrCpy $R1 "silent"
+  ${Else}
+    ${If} $PassiveMode = 1
+      StrCpy $R1 "passive"
+    ${Else}
+      StrCpy $R1 "interactive"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  FileOpen $R0 "$TEMP\werkschaft-install-close.log" w
+  ${IfNot} ${Errors}
+    StrCpy $R2 $WSKillOut 1024
+    FileWrite $R0 "image=${MAINBINARYNAME}$\r$\n"
+    FileWrite $R0 "mode=$R1$\r$\n"
+    FileWrite $R0 "grace=$WSGraceCount$\r$\n"
+    FileWrite $R0 "kill_attempts=$WSCloseAttempts$\r$\n"
+    FileWrite $R0 "retry_used=$WSCloseBatch$\r$\n"
+    FileWrite $R0 "kill_exit=$WSKillExit$\r$\n"
+    FileWrite $R0 "kill_output=$R2$\r$\n"
+    StrCpy $R2 $WSChkOut 1024
+    FileWrite $R0 "chk_exit=$WSChkExit$\r$\n"
+    FileWrite $R0 "chk_output=$R2$\r$\n"
+    FileClose $R0
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
 Function ${UN}CloseRunningApp
-  Push $R6
   StrCpy $R6 0
+  StrCpy $WSGraceCount 0
+  StrCpy $WSCloseBatch 0
+  StrCpy $WSCloseAttempts 0
+  StrCpy $WSKillExit ""
+  StrCpy $WSKillOut ""
+  StrCpy $WSChkExit ""
+  StrCpy $WSChkOut ""
   ${Do}
     Call ${UN}AppRunning
     ${If} $R9 = 0
@@ -288,23 +524,45 @@ Function ${UN}CloseRunningApp
     Sleep 500
     IntOp $R6 $R6 + 1
   ${Loop}
-  ${IfNot} ${Silent}
-  ${AndIf} $PassiveMode <> 1
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is running. Choose OK to close it (the background sessions keep running) or Cancel to stop." /SD IDOK IDOK kill
-    Abort "${PRODUCTNAME} is still running."
+  StrCpy $WSGraceCount $R6
+  ${If} ${Silent}
+  ${OrIf} $PassiveMode = 1
+    Goto ws_close_kill
   ${EndIf}
-  kill:
+  StrCpy $WSFailMsg "${PRODUCTNAME} is still running. Choose Retry to close it (background sessions keep running), or Cancel to stop setup."
+  Goto ws_close_prompt
+  ws_close_prompt:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$WSFailMsg" /SD IDCANCEL IDRETRY ws_close_retry IDCANCEL ws_close_cancel
+  ws_close_cancel:
+  Abort "${PRODUCTNAME} is still running."
+  ws_close_retry:
+  ws_close_kill:
   StrCpy $R6 0
   ${Do}
-    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM ${MAINBINARYNAME}'
-    Pop $R8
+    Push "__WS_SENTINEL__"
+    ClearErrors
+    nsExec::ExecToStack /OEM /TIMEOUT=10000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\taskkill.exe" /F /IM ${MAINBINARYNAME}"'
+    Call ${UN}WSReadExecFrame
+    StrCpy $WSKillExit $WSFrameExit
+    StrCpy $WSKillOut $WSFrameOut
     Sleep 1000
     Call ${UN}AppRunning
     ${If} $R9 = 0
       Goto closed
     ${EndIf}
     IntOp $R6 $R6 + 1
-  ${LoopUntil} $R6 >= 5
+    IntOp $WSCloseAttempts $WSCloseAttempts + 1
+  ${LoopUntil} $R6 >= 20
+  ${If} $WSCloseBatch = 0
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode <> 1
+      Call ${UN}WSWriteCloseLog
+      StrCpy $WSCloseBatch 1
+      StrCpy $WSFailMsg "${PRODUCTNAME} is still running. Choose Retry to try closing it again, or Cancel to stop setup."
+      Goto ws_close_prompt
+    ${EndIf}
+  ${EndIf}
+  Call ${UN}WSWriteCloseLog
   StrCpy $WSFailMsg "Could not close ${PRODUCTNAME}. Close it and run the installer again."
   ${If} $PassiveMode = 1
     DetailPrint "$WSFailMsg"
@@ -313,7 +571,6 @@ Function ${UN}CloseRunningApp
   ${EndIf}
   Abort "$WSFailMsg"
   closed:
-  Pop $R6
 FunctionEnd
 !macroend
 !insertmacro APP_PROCESS_FUNCTIONS ""

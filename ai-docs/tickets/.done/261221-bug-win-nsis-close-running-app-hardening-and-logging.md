@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5ee5e995d2602ff2
 sage-review-completeness-reviewed: 5ee5e995d2602ff2
+completed: 2026-12-21
 ---
 
 # Windows NSIS Installer App-Close (CloseRunningApp) Hardening, Failure Diagnostic Logging, and Real-Kill Tests
@@ -83,6 +84,37 @@ sage-review-completeness-reviewed: 5ee5e995d2602ff2
 ### Phase 1: Harden CloseRunningApp/AppRunning, add failure diagnostics, and add unstubbed real-kill Windows 11 coverage
 
 Harden `AppRunning` and `CloseRunningApp` in `bridge.nsi` per `## Decisions` (the `!ifndef MAINBINARYNAME` guard, the `ExecToStack` + sentinel-drain capture with saved last-`taskkill` diagnostics, the fail-closed `$R9=2` unknown state, the 20 x `Sleep 1000` kill loop with the unchanged 20 x `Sleep 500` grace wait, the bounded interactive `MB_RETRYCANCEL` retry flow, and the best-effort bounded `$TEMP\werkschaft-install-close.log` on failure), and add the unstubbed `real-kill` multi-process native scenario (test-image parent + child killed, different-image daemon sibling alive, uninstall `/S` close covered) with the matching static and isolation updates in `bridge-nsh.test.cjs` and `bridge-transaction.test.cjs`, all inside the self-contained scope above. Apply (6421)-(6424): narrow the TEMP assertions in both static test files to the diagnostic-log exception, update both native and transaction isolation guards, and retire the unchecked pipeline-only detection in favor of independently validated tasklist status.
+
+### Result (df4a1e19ca) - 2026-12-21
+
+The first review covered `df4a1e19ca`. Windows acceptance passed after two repairs, at `43449f2102a3a8d3c80be6f13e92eb8fff92f070`.
+
+The installer and uninstaller now accept absence only after a successful CSV query matches a validated, localized no-match response. The shared close routine drains command results to a sentinel, preserves the last kill diagnostics, and blocks mutation on unresolved detection errors. After the grace period it allows 20 image-only attempts per batch. Interactive users can authorize one more batch through the shared Retry/Cancel prompt. Passive and silent runs preserve exit 2 on failure without prompts. Failure logging overwrites only `$TEMP\werkschaft-install-close.log` and cannot change the outcome. The production image and `/P /UPDATE /R` contract remain unchanged (T0).
+
+The first Windows run passed 15 of 16 scenarios. Node's inherited descriptors let direct process commands bypass the NSIS capture pipes, and the fixture parent's Windows job killed its descendants on exit. Commit `7c518541e8` detached both fixture grandchildren while keeping their lifetime under harness socket control. Commit `43449f2102` applied `/OEM` and one system `cmd.exe /D /S /C` invocation per command to capture localized output and preserve each exit code. Only the `real-kill` fixture runs those commands, with a PID-specific test image.
+
+#### Acceptance on the repaired candidate
+
+All commands ran from `agents-plugin-tool/desktop`.
+
+- On macOS arm64 with Node v25.9.0, `node --check` passed for all three changed JavaScript files. The two focused test files passed 44/44. The locked `npm test` run exited 0 in 7.67 s with 965 passed, 0 failed and 6 skipped out of 971 (five Windows-only tests and the opt-in Chromium test). The copied-Node smoke test confirmed both descendants survived parent exit and all three processes exited during cleanup in each run. These checks emitted zero warnings.
+- The lead verified the exact repaired commit on the Korean Windows 11 ThinkPad, `ki608@192.168.33.6` in `C:\Users\ki608\ws-pre-ci-devenv`, using MakeNSIS v3.10. The checkout was clean before and after, with `PRE_DUMMY_PROCS=[]` and `POST_DUMMY_PROCS=[]`.
+- `node test/bridge-native.cjs` exited 0 in 88.56 s with 16 passed, 0 failed, 0 skipped and 0 MakeNSIS warnings. Both `real-kill` phases (passive `/P` install and silent `/S` uninstall with a fresh tree) terminated both target processes, left the different-image daemon alive and leaked no command output to stdout or stderr.
+- Windows `npm test` exited 0 in 29.69 s with 952 passed, 0 failed and 19 skipped out of 971. Skips covered unset `WS_PLAYWRIGHT_MODULE`, privileged symlink creation and POSIX/macOS/Linux-only tests.
+- Windows `node scripts/package.cjs --bundles nsis` with `WERKSCHAFT_EVALUATION=1` and staged `ws-mcp-windows-amd64.exe` 0.56.0 (`43449f2102a3`) exited 0 in 215.48 s with 0 MakeNSIS warnings. The output `Werkschaft-win32-x64-setup.exe` was 147,442,203 bytes with an MZ header and 30.0% compression.
+
+#### Review and coverage
+
+Full R2 review recorded four clean, authenticated, read-only `:large` receipts for `3f348677229e06570d790f8a4ed321ebe1d3d6a1..43449f2102a3a8d3c80be6f13e92eb8fff92f070`.
+
+| Lens | Reviewer |
+| --- | --- |
+| Correctness | `mutilatorvagabondthirstyentertain` |
+| Fit | `hulkbrokendarnrobe` |
+| Test | `reverbembodymutinydelegator` |
+| Performance | `relishspearheadnastilyunscented` |
+
+No Critical or Important findings remained. Interactive Retry/Cancel has static coverage. The remaining minor test gap concerns malformed command frames. Static checks and an earlier ad hoc simulation covered them, but the native harness has no committed fault-injection cases for these frames.
 
 ## Verification
 

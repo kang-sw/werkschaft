@@ -10,13 +10,27 @@
 // the production nsisArgs, and runs passive/silent installs plus a
 // synchronous uninstall against one fixture install root under mkdtemp.
 // Isolation: InstallDir is the fixture root (InstallDirRegKey dropped, no
-// /D ever passed), HKCU writes and shortcut creation/deletion are dropped
-// or stubbed, AppRunning/taskkill and LaunchApp are stubbed, the fixture
-// root is forced into $INSTDIR at the start of both sections, and
-// /REBOOTOK instructions are stripped, so nothing touches the real user
-// registry, shortcuts, shell or processes and no privileged (pending
-// reboot) registration can happen; the installer runs unelevated
-// (RequestExecutionLevel user, unchanged). Faults are injected only by
+// /D ever passed except the real-kill MAINBINARYNAME define below), HKCU
+// writes and shortcut creation/deletion are dropped or stubbed, the
+// fixture root is forced into $INSTDIR at the start of both sections,
+// TMP/TEMP point at a fixture temp dir, and /REBOOTOK instructions are
+// stripped, so nothing touches the real user registry, shortcuts, shell
+// or processes and no privileged (pending reboot) registration can happen;
+// the installer runs unelevated (RequestExecutionLevel user, unchanged).
+// The one approved filesystem exception is the close-failure diagnostic
+// overwrite-mode write to $TEMP\werkschaft-install-close.log (mode w);
+// with TMP/TEMP isolated that file lands in the fixture temp dir, never
+// the user's real temp profile. In every non-real variant only the three
+// nsExec::ExecToStack command lines are stubbed (Push "fixture-no-match"
+// then Push "0", so WSReadExecFrame, the sentinel drain and every
+// variable still run); the real-kill variant instead keeps all three
+// commands real against a pid-unique copied-node image
+// (werkschaft-close-test-<pid>.exe) whose compile-time guard rejects any
+// other MAINBINARYNAME, and the installer kills only that fixture tree.
+// The harness itself never terminates a process by a raw pid: cleanup
+// severs its own sockets (grandchildren exit on socket close/error),
+// stops the spawned parent through its handle, and uses reported pids
+// only for signal-0 liveness. Faults are
 // asserted substitutions: a file squatting on the staged resources
 // directory (real File write failure), an Abort before File (true NSIS
 // engine-abort control flow), and per-entry faults in the install and
@@ -33,18 +47,79 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const win = require('../scripts/package-win.cjs');
-const { suiteBudgetMs } = require('../../internal/wstestutil/js/testwait.cjs');
+const { suiteBudgetMs, waitUntil } = require('../../internal/wstestutil/js/testwait.cjs');
 
 const DESKTOP = path.resolve(__dirname, '..');
 const BRIDGE = path.join(DESKTOP, 'installer', 'bridge.nsi');
 const VERSION = '0.56.0-canary.3';
 const PROCESS_TIMEOUT_MS = suiteBudgetMs();
-const VARIANTS = ['base', 'obstacle', 'engine-abort', 'rollback', 'restore-fault'];
+const VARIANTS = ['base', 'obstacle', 'engine-abort', 'rollback', 'restore-fault', 'real-kill'];
 const LOCK_NAME = '.werkschaft-install.lock';
 const COMMIT_NAME = '.werkschaft-committed';
+const CLOSE_LOG_NAME = 'werkschaft-install-close.log';
+const FIXTURE_NO_MATCH = 'fixture-no-match';
+const REAL_KILL_IMAGE_RE = /^werkschaft-close-test-\d+\.exe$/;
+const REAL_KILL_DAEMON_IMAGE_RE = /^werkschaft-close-daemon-\d+\.exe$/;
+
+function realKillImageName(pid) {
+  return 'werkschaft-close-test-' + pid + '.exe';
+}
+
+function realKillDaemonImageName(pid) {
+  return 'werkschaft-close-daemon-' + pid + '.exe';
+}
+
+// The only process commands the real-kill variant may carry, verbatim:
+// two tasklist probes and one taskkill, all ExecToStack. Shared by the
+// transform guard below and bridge-transaction.test.cjs so the exact
+// strings live in exactly one place.
+const REAL_KILL_COMMANDS = [
+  'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""\'',
+  'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""\'',
+  'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\''
+];
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Build the stub/presence regex for one allowed command from the single
+// REAL_KILL_COMMANDS literal above, so the transform cannot drift from
+// the allowlist by carrying a second copy of each command line.
+function realKillLineRe(command, indent) {
+  return new RegExp(indent + escapeRegExp(command));
+}
+
+// Match EVERY process-command line (any nsExec/taskkill/tasklist text,
+// not just ExecToStack lines, so an injected Exec/nsExec variant is
+// caught too) against the three allowed commands.
+function assertRealKillCommands(lines) {
+  const found = lines.filter(line => /nsExec::|taskkill|tasklist|cmd\.exe/i.test(line));
+  assert.deepEqual(found, REAL_KILL_COMMANDS,
+    'real-kill may carry only the three exact process commands');
+}
+
+// A Node/libuv-launched installer inherits this harness's descriptors;
+// if a process command bypasses nsExec's pipes its output leaks onto
+// the installer's own stdout/stderr instead of staying captured.
+// The spawn stdio stays pipe-captured (never ignored) so such a leak
+// is observable here; on success both streams must be empty. Callers
+// assert the exit code first with the streams in the message, so a
+// failing run keeps its full diagnostics.
+function assertNoLeakedOutput(r, label) {
+  assert.equal(r.stdout, '', label + ': installer leaked stdout: ' + r.stdout);
+  assert.equal(r.stderr, '', label + ': installer leaked stderr: ' + r.stderr);
+}
+
+function fixtureEnv(h) {
+  assert.ok(h && typeof h.fixtureTemp === 'string' && h.fixtureTemp.length > 0,
+    'fixture harness requires fixtureTemp for TMP/TEMP isolation');
+  return { ...process.env, TMP: h.fixtureTemp, TEMP: h.fixtureTemp };
+}
 
 function codeLines(src) {
   return src.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith(';'));
@@ -67,6 +142,22 @@ function transformBridgeSource(source, opts) {
   const variant = opts.variant;
   const installRoot = opts.installRoot;
   assert.ok(VARIANTS.indexOf(variant) >= 0, 'unknown variant ' + variant);
+  // The real-kill image is pid-unique and never the production image:
+  // an explicit override must match the same shape, otherwise the
+  // harness derives it from this process, so a transformed real-kill
+  // source compiled by hand outside this process cannot silently fall
+  // back to werkschaft-desktop.exe (see the compile-time guard below).
+  let realKillImage = null;
+  if (variant === 'real-kill') {
+    if (opts.mainBinaryName !== undefined) {
+      assert.ok(REAL_KILL_IMAGE_RE.test(opts.mainBinaryName),
+        'real-kill image must be a pid-unique werkschaft-close-test-<pid>.exe, got ' + opts.mainBinaryName);
+      realKillImage = opts.mainBinaryName;
+    } else {
+      realKillImage = realKillImageName(process.pid);
+    }
+    assert.notEqual(realKillImage, 'werkschaft-desktop.exe', 'real-kill must never target the production image');
+  }
   assert.ok(typeof installRoot === 'string' && installRoot.length > 0 && !/["\r\n$]/.test(installRoot),
     'fixture install root must be a plain path without quotes, line breaks or $ (NSIS interpolation)');
   // Normalize CRLF/CR sources up front so every asserted substitution
@@ -93,9 +184,40 @@ function transformBridgeSource(source, opts) {
     '${If} ${FileExists} "$INSTDIR\\${PRODUCTNAME}.lnk"', 'fixture shortcut existence check');
   s = mustReplaceRe(s, /  Exec '"\$INSTDIR\\\$\{MAINBINARYNAME\}" \$LaunchArgs'/,
     '  DetailPrint "Werkschaft fixture: relaunch suppressed"', 'suppress app relaunch');
-  s = mustReplaceRe(s, /  nsExec::ExecToStack[^\n]*\n  Pop \$R8\n  Pop \$R7\n  \$\{If\} \$R8 == "0"\n    StrCpy \$R9 1\n  \$\{Else\}\n    StrCpy \$R9 0\n  \$\{EndIf\}/,
-    '  StrCpy $R9 0', 'stub AppRunning');
-  s = mustReplaceRe(s, /    nsExec::Exec[^\n]*\n    Pop \$R8/, '    StrCpy $R8 0', 'stub taskkill');
+  // Process-command handling. Non-real variants stub ONLY the three
+  // nsExec::ExecToStack command lines: Push the fixture output first,
+  // then the "0" exit token, so WSReadExecFrame still pops exit/output/
+  // sentinel in order and every caller variable is preserved. Both
+  // tasklist sites push the identical nonempty fixture string, so the
+  // known-absent reference learned in AppRunning matches the real-image
+  // query and confirms absence; the taskkill site pushes the same
+  // success shape. The real-kill variant keeps all three command lines
+  // byte-exact and instead arms the compile-time MAINBINARYNAME guard.
+  const tasklistKnownAbsentRe = realKillLineRe(REAL_KILL_COMMANDS[0], '    ');
+  const tasklistImageRe = realKillLineRe(REAL_KILL_COMMANDS[1], '  ');
+  const taskkillRe = realKillLineRe(REAL_KILL_COMMANDS[2], '    ');
+  if (variant === 'real-kill') {
+    for (const [re, label] of [[tasklistKnownAbsentRe, 'real tasklist known-absent'], [tasklistImageRe, 'real tasklist image'], [taskkillRe, 'real taskkill']]) {
+      const found = s.match(new RegExp(re.source, 'g'));
+      assert.equal(found ? found.length : 0, 1, 'transform ' + label + ': expected exactly 1 match');
+    }
+    assert.ok(!s.includes(FIXTURE_NO_MATCH), 'transform real-kill: fixture stub must be absent');
+    const guard = '!ifndef MAINBINARYNAME\n' +
+      '  !error "real-kill fixture requires /DMAINBINARYNAME=' + realKillImage + ' immediately before the script"\n' +
+      '!endif\n' +
+      '!if "${MAINBINARYNAME}" != "' + realKillImage + '"\n' +
+      '  !error "real-kill fixture requires /DMAINBINARYNAME=' + realKillImage + ' immediately before the script"\n' +
+      '!endif';
+    s = mustReplaceRe(s, /!ifndef MAINBINARYNAME\n  !define MAINBINARYNAME "werkschaft-desktop\.exe"\n!endif/,
+      guard, 'real-kill MAINBINARYNAME compile-time guard');
+  } else {
+    s = mustReplaceRe(s, tasklistKnownAbsentRe,
+      '    Push "' + FIXTURE_NO_MATCH + '"\n    Push "0"', 'stub tasklist known-absent');
+    s = mustReplaceRe(s, tasklistImageRe,
+      '  Push "' + FIXTURE_NO_MATCH + '"\n  Push "0"', 'stub tasklist image');
+    s = mustReplaceRe(s, taskkillRe,
+      '    Push "' + FIXTURE_NO_MATCH + '"\n    Push "0"', 'stub taskkill');
+  }
   s = mustReplaceRe(s, /      Delete \/REBOOTOK "\$WSCheckPath"/, '      Delete "$WSCheckPath"', 'strip Delete /REBOOTOK');
   s = mustReplaceRe(s, /          RMDir \/r \/REBOOTOK "\$WSCheckPath"/, '          RMDir /r "$WSCheckPath"', 'strip RMDir /REBOOTOK');
   const stagingRe = /  ClearErrors\n  File \/r "\$\{SOURCE_DIR\}\\\*"/;
@@ -135,9 +257,29 @@ function transformBridgeSource(source, opts) {
       '  StrCpy $WSCheckPath "$WSBackupDir\\${NAME}"', 'restore fault');
   }
   const code = codeLines(s).join('\n');
+  // Every variant stays registry/shortcut/reboot isolated. Only the
+  // real-kill variant may carry real process commands, and then only
+  // the three exact allowed lines among ALL process-command lines
+  // (assertRealKillCommands); every other variant must have no
+  // nsExec/taskkill/tasklist text at all.
   const forbidden = [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
-    /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m];
+    /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m];
+  if (variant !== 'real-kill') forbidden.push(/nsExec::/, /taskkill/, /tasklist/, /cmd\.exe/);
   for (const re of forbidden) assert.ok(!re.test(code), 'transformed source still contains ' + re);
+  if (variant === 'real-kill') {
+    assertRealKillCommands(codeLines(s));
+    assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
+      'real-kill must not carry the production image default');
+    assert.ok(code.includes('!if "${MAINBINARYNAME}" != "' + realKillImage + '"'),
+      'real-kill compile-time guard pins the pid-unique image');
+    assert.equal(codeLines(s).filter(line => line.includes('!error "real-kill fixture requires /DMAINBINARYNAME=' + realKillImage)).length, 2,
+      'real-kill guard errors on missing or wrong override');
+  } else {
+    const lines = codeLines(s);
+    const stubAt = lines.map((line, index) => line === 'Push "' + FIXTURE_NO_MATCH + '"' ? index : -1).filter(index => index >= 0);
+    assert.equal(stubAt.length, 3, 'exactly three fixture Push stubs in ' + variant);
+    for (const at of stubAt) assert.equal(lines[at + 1], 'Push "0"', 'each fixture stub pushes the 0 exit token next');
+  }
   assert.ok(code.indexOf('RequestExecutionLevel user') >= 0, 'installer must stay unelevated');
   assert.deepEqual(codeLines(s).filter(line => line.indexOf('!define TAURI_INSTDIR ') === 0),
     ['!define TAURI_INSTDIR "' + installRoot + '"'], 'exactly one fixture InstallDir define');
@@ -206,14 +348,23 @@ function buildHarness(base) {
   fs.writeFileSync(nshPath, win.uninstallListNsh(sourceDir), 'utf8');
   fs.writeFileSync(nshPath + '.json', win.uninstallListJson(sourceDir), 'utf8');
   const installRoot = path.join(base, 'install', 'Werkschaft');
+  const fixtureTemp = path.join(base, 'fixture-temp');
+  fs.mkdirSync(fixtureTemp, { recursive: true });
+  const realKillImage = realKillImageName(process.pid);
+  const realKillDaemonImage = realKillDaemonImageName(process.pid);
+  assert.ok(REAL_KILL_IMAGE_RE.test(realKillImage), 'real-kill image shape');
+  assert.ok(REAL_KILL_DAEMON_IMAGE_RE.test(realKillDaemonImage), 'real-kill daemon image shape');
+  assert.notEqual(realKillImage, 'werkschaft-desktop.exe', 'real-kill never targets production');
   const prod = fs.readFileSync(BRIDGE, 'utf8');
   const scripts = {};
   for (const variant of VARIANTS) {
     const scriptPath = path.join(base, 'bridge-' + variant + '.nsi');
-    fs.writeFileSync(scriptPath, transformBridgeSource(prod, { installRoot, variant }), 'utf8');
+    const opts = { installRoot, variant };
+    if (variant === 'real-kill') opts.mainBinaryName = realKillImage;
+    fs.writeFileSync(scriptPath, transformBridgeSource(prod, opts), 'utf8');
     scripts[variant] = scriptPath;
   }
-  return { base, sourceDir, entries, nshPath, jsonPath: nshPath + '.json', installRoot, scripts };
+  return { base, sourceDir, entries, nshPath, jsonPath: nshPath + '.json', installRoot, fixtureTemp, realKillImage, realKillDaemonImage, scripts };
 }
 
 function spawnCollect(file, args, spawnOpts) {
@@ -233,8 +384,11 @@ const STDIO_CAPTURE = ['ignore', 'pipe', 'pipe'];
 // makensis and the generated setup exes use Node's default quoting, so
 // paths with spaces (Program Files (x86), icon, source, fixture root)
 // survive verbatim in argv0 and every argument.
-function runProcess(exe, args) {
-  return spawnCollect(exe, args, { timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE });
+function runProcess(exe, args, opts) {
+  const o = opts || {};
+  const spawnOpts = { timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE };
+  if (o.env) spawnOpts.env = o.env;
+  return spawnCollect(exe, args, spawnOpts);
 }
 
 // Uninstall only: NSIS `_?=` must remain the final raw, unquoted
@@ -244,10 +398,12 @@ function runProcess(exe, args) {
 // file itself stays unquoted: a quoted filename passed to spawn is
 // looked up literally by libuv and fails ENOENT on Windows, so only
 // argv0 carries the quotes and `args` stay raw (final `_?=` intact).
-function runUninstallProcess(exe, args) {
+function runUninstallProcess(exe, args, opts) {
+  const o = opts || {};
   return spawnCollect(exe, args, {
     argv0: '"' + exe + '"', windowsVerbatimArguments: true,
     timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE,
+    ...(o.env ? { env: o.env } : {}),
   });
 }
 
@@ -330,12 +486,253 @@ async function spawnLockedBackupExe(ctx, backupName) {
   return { child, exePath, size, dir: path.join(ctx.root, backupName) };
 }
 
-async function compileVariant(h, variant, outFile) {
+function pidAlive(pid) {
+  if (typeof pid !== 'number' || !(pid > 0)) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+// Real-kill grandchildren keep themselves alive on a socket held by this
+// harness process, never on a parent-owned pipe: parent death closes no
+// pipe of theirs, so the daemon sibling staying connected after the
+// parent dies proves the installer used no tree kill. The same socket
+// gives causal ready (one ready line per role) and causal death (the
+// server-side close) for every process in the tree. Cleanup severs the
+// harness-owned sockets and every fixture process then exits itself on
+// socket close/error; identities come from the trusted spawn handle
+// (parent) and the parent's IPC channel (grandchildren) and are used
+// only for signal-0 liveness, never to terminate a raw pid.
+const REALKILL_CHILD_SCRIPT = "const net=require('net');" +
+  "const sock=net.connect(Number(process.env.WS_BRIDGE_KILL_PORT),'127.0.0.1',function(){" +
+  "sock.write('ready:'+process.env.WS_BRIDGE_KILL_ROLE+'\\n');});" +
+  "sock.on('close',function(){process.exit(0);});" +
+  "sock.on('error',function(){process.exit(0);});";
+
+// Windows trap: libuv assigns a JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE job
+// to non-detached spawns, so killing the parent by image name would
+// also kill its non-detached grandchildren and fake the daemon-
+// survival proof. spawnRole therefore spawns BOTH grandchildren
+// detached (stdio already ignored): detached on Windows still keeps
+// them in the parent's process tree (taskkill /T can reach them) but
+// not bound to the parent's job, so they survive parent death
+// independently. The fixture parent spawn itself stays non-detached.
+const REALKILL_PARENT_SCRIPT = "const net=require('net');const{spawn}=require('child_process');" +
+  "function spawnRole(file,role){const env=Object.assign({},process.env,{WS_BRIDGE_KILL_ROLE:role});" +
+  "const c=spawn(file,['-e',process.env.WS_BRIDGE_KILL_CHILD_SCRIPT],{stdio:'ignore',env:env,windowsHide:true,detached:true});" +
+  "c.on('error',function(){});return c;}" +
+  "const child=spawnRole(process.execPath,'child');" +
+  "const daemon=spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon');" +
+  "process.send({childPid:child.pid,daemonPid:daemon.pid});" +
+  "const sock=net.connect(Number(process.env.WS_BRIDGE_KILL_PORT),'127.0.0.1',function(){" +
+  "sock.write('ready:parent\\n');});" +
+  "sock.on('close',function(){process.exit(0);});" +
+  "sock.on('error',function(){process.exit(0);});";
+
+async function cleanupRealKillTree(tree) {
+  if (!tree) return;
+  // Sever harness-owned sockets first: every fixture process exits
+  // itself on its socket close/error (grandchildren included), so
+  // nothing is ever terminated by a raw pid reported over a socket.
+  if (tree.sockets) {
+    for (const sock of [...tree.sockets]) sock.destroy();
+  }
+  if (tree.server) {
+    await new Promise((resolve) => {
+      try { tree.server.close(() => resolve()); } catch (err) { resolve(); }
+    });
+  }
+  // Stop the parent only through its spawn handle, and only when it
+  // actually spawned: stopChild on a never-spawned handle waits for a
+  // 'close' that may never come and hangs cleanup.
+  if (tree.parentSpawned && tree.parent) {
+    await stopChild(tree.parent);
+  }
+  // Await real termination; a timeout here is a failure, not swallowed.
+  await waitUntil('real-kill cleanup: fixture processes exited', () => {
+    const livePids = [tree.parentPid, tree.childPid, tree.daemonPid].filter(pid => pid && pidAlive(pid));
+    const openRoles = ['parent', 'child', 'daemon'].filter(role => tree.ready[role] && !tree.closed[role]);
+    return livePids.length === 0 && openRoles.length === 0
+      ? { ok: true }
+      : { ok: false, detail: JSON.stringify({ livePids, openRoles }) };
+  });
+}
+
+// Spawn the three-process fixture tree: a copied node.exe named with the
+// pid-unique test image (the taskkill target), its same-image child
+// (spawned from its own process.execPath, so both share the test image
+// name), and a differently named daemon sibling. All three connect to
+// the harness-held loopback server while the parent reports grandchild
+// identities over its IPC channel; waitUntil resolves only when every
+// role has causally reported ready, is still open and alive (signal-0),
+// and no role has closed or died before ready.
+async function spawnRealKillTree(h) {
+  assert.ok(REAL_KILL_IMAGE_RE.test(h.realKillImage), 'test image shape');
+  assert.ok(REAL_KILL_DAEMON_IMAGE_RE.test(h.realKillDaemonImage), 'daemon image shape');
+  const dir = path.join(h.base, 'real-kill-tree');
+  fs.mkdirSync(dir, { recursive: true });
+  const testExe = path.join(dir, h.realKillImage);
+  const daemonExe = path.join(dir, h.realKillDaemonImage);
+  if (!fs.existsSync(testExe)) fs.copyFileSync(process.execPath, testExe);
+  if (!fs.existsSync(daemonExe)) fs.copyFileSync(process.execPath, daemonExe);
+  const tree = {
+    ready: {}, closed: {}, sockets: new Set(), sockRole: new Map(),
+    spawnError: null, server: null, parent: null, parentSpawned: false,
+    parentPid: 0, childPid: 0, daemonPid: 0,
+  };
+  const onLine = (line, sock) => {
+    if (line.startsWith('error:')) { tree.spawnError = line; return; }
+    const parts = line.split(':');
+    if (parts[0] !== 'ready') return;
+    const role = parts[1];
+    tree.ready[role] = true;
+    tree.sockRole.set(sock, role);
+  };
+  const server = net.createServer((sock) => {
+    tree.sockets.add(sock);
+    let buf = '';
+    sock.on('data', (chunk) => {
+      buf += chunk.toString();
+      let at = buf.indexOf('\n');
+      while (at >= 0) {
+        onLine(buf.slice(0, at).trim(), sock);
+        buf = buf.slice(at + 1);
+        at = buf.indexOf('\n');
+      }
+    });
+    sock.on('close', () => {
+      tree.sockets.delete(sock);
+      const role = tree.sockRole.get(sock);
+      if (role) tree.closed[role] = true;
+    });
+    sock.on('error', () => {});
+  });
+  tree.server = server;
+  try {
+    await new Promise((resolve, reject) => {
+      const onError = (err) => reject(err);
+      server.once('error', onError);
+      server.listen(0, '127.0.0.1', () => { server.off('error', onError); resolve(); });
+    });
+  } catch (err) {
+    await cleanupRealKillTree(tree);
+    throw err;
+  }
+  const port = server.address().port;
+  const env = {
+    ...process.env,
+    WS_BRIDGE_KILL_PORT: String(port),
+    WS_BRIDGE_KILL_CHILD_SCRIPT: REALKILL_CHILD_SCRIPT,
+    WS_BRIDGE_KILL_DAEMON_EXE: daemonExe,
+  };
+  let parent;
+  try {
+    parent = spawn(testExe, ['-e', REALKILL_PARENT_SCRIPT], {
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      timeout: PROCESS_TIMEOUT_MS,
+      env, windowsHide: true,
+    });
+  } catch (err) {
+    await cleanupRealKillTree(tree);
+    throw err;
+  }
+  tree.parent = parent;
+  let parentStderr = '';
+  parent.stdout.on('data', () => {});
+  parent.stderr.on('data', (chunk) => { parentStderr = (parentStderr + chunk).slice(-512); });
+  // 'spawn' is the causal proof the OS process started; cleanup stops
+  // the parent through this handle only once it fired, so a failed
+  // spawn can never hang stopChild waiting for 'close'.
+  parent.once('spawn', () => {
+    tree.parentSpawned = true;
+    tree.parentPid = parent.pid;
+  });
+  // Grandchild identities arrive only over the parent's IPC channel
+  // (trusted: only the spawned parent handle can send on it), never
+  // from socket reports, and are used solely for signal-0 liveness.
+  parent.on('message', (msg) => {
+    if (msg && msg.childPid > 0) tree.childPid = msg.childPid;
+    if (msg && msg.daemonPid > 0) tree.daemonPid = msg.daemonPid;
+    if (!tree.childPid || !tree.daemonPid) tree.spawnError = 'parent IPC missing grandchild pid';
+  });
+  parent.on('error', () => { if (!tree.spawnError) tree.spawnError = 'parent spawn error'; });
+  // Fail fast (instead of burning the whole wait budget) when the parent
+  // dies before every role reported ready; after ready, parent death is
+  // the installer's own doing and is observed via the socket closes.
+  parent.on('exit', (code, signal) => {
+    if (!tree.spawnError && !(tree.ready.parent && tree.ready.child && tree.ready.daemon)) {
+      tree.spawnError = 'parent exited before ready (code ' + code + ', signal ' + signal + ')' +
+        (parentStderr ? ': ' + parentStderr.trim() : '');
+    }
+  });
+  try {
+    await waitUntil('real-kill tree ready (parent, same-image child, daemon sibling)', () => {
+      if (tree.spawnError) throw new Error('real-kill spawn error: ' + tree.spawnError);
+      const pids = { parent: tree.parentPid, child: tree.childPid, daemon: tree.daemonPid };
+      const closedRole = Object.keys(pids).find(role => tree.closed[role]);
+      if (closedRole) throw new Error('real-kill role closed before ready: ' + closedRole);
+      const deadRole = Object.keys(pids).find(role => pids[role] > 0 && !pidAlive(pids[role]));
+      if (deadRole) throw new Error('real-kill role died before ready: ' + deadRole);
+      const ok = tree.parentSpawned && tree.ready.parent && tree.ready.child && tree.ready.daemon &&
+        tree.parentPid > 0 && tree.childPid > 0 && tree.daemonPid > 0;
+      return ok ? { ok: true } : { ok: false, detail: JSON.stringify({ ready: tree.ready, closed: tree.closed, parentSpawned: tree.parentSpawned, parentPid: tree.parentPid, childPid: tree.childPid, daemonPid: tree.daemonPid }) };
+    });
+    assert.equal(tree.parentPid, parent.pid, 'parent ready pid matches the spawned child');
+    assert.ok(tree.childPid !== tree.parentPid && tree.daemonPid !== tree.parentPid && tree.childPid !== tree.daemonPid,
+      'parent, child and daemon are three distinct processes');
+  } catch (err) {
+    await cleanupRealKillTree(tree);
+    throw err;
+  }
+  tree.waitClosed = (roles) => waitUntil('real-kill processes terminated: ' + roles.join(','), () =>
+    roles.every(role => tree.closed[role])
+      ? { ok: true }
+      : { ok: false, detail: JSON.stringify({ closed: tree.closed, ready: tree.ready }) });
+  tree.daemonAlive = () => !tree.closed.daemon && pidAlive(tree.daemonPid);
+  return tree;
+}
+
+// Makensis prints warnings to stdout as well as stderr; either stream
+// carrying a warning line fails the compile (zero-warning gate).
+function findMakensisWarning(text) {
+  const match = String(text || '').match(/[^\n]*\bwarning\b[^\n]*/i);
+  return match ? match[0] : null;
+}
+
+// Command safety for makensis, asserted before any compile runs: only
+// the real-kill variant carries a MAINBINARYNAME define, it is the
+// pid-unique fixture image (never the production name), and it sits
+// immediately before the script path so nothing can shadow it.
+function buildMakensisArgs(h, variant, outFile) {
+  assert.ok(VARIANTS.indexOf(variant) >= 0, 'unknown variant ' + variant);
   const args = win.nsisArgs({
     source: h.sourceDir, outFile, version: VERSION, uninstallList: h.nshPath,
     icon: path.join(DESKTOP, 'icons', 'icon.ico'), script: h.scripts[variant],
   });
-  const r = await runProcess(win.findMakensis(), args);
+  if (variant === 'real-kill') {
+    assert.ok(REAL_KILL_IMAGE_RE.test(h.realKillImage), 'real-kill image must be pid-unique');
+    assert.notEqual(h.realKillImage, 'werkschaft-desktop.exe', 'real-kill must never target production');
+    const define = '/DMAINBINARYNAME=' + h.realKillImage;
+    args.splice(args.length - 1, 0, define);
+    assert.equal(args[args.length - 2], define, 'real-kill define immediately before the script');
+    assert.equal(args[args.length - 1], h.scripts[variant], 'script path stays last');
+    assert.equal(args.filter(arg => arg.indexOf('/DMAINBINARYNAME=') === 0).length, 1,
+      'exactly one MAINBINARYNAME define');
+  } else {
+    assert.ok(!args.some(arg => arg.indexOf('/DMAINBINARYNAME=') === 0),
+      variant + ' must not override MAINBINARYNAME');
+  }
+  return args;
+}
+
+async function compileVariant(h, variant, outFile) {
+  const args = buildMakensisArgs(h, variant, outFile);
+  const r = await runProcess(win.findMakensis(), args, { env: fixtureEnv(h) });
+  const warning = findMakensisWarning((r.stdout || '') + '\n' + (r.stderr || ''));
+  assert.ok(!warning, 'makensis warning for ' + variant + ': ' + warning + '\n' + r.stdout + r.stderr);
   assert.equal(r.code, 0, 'makensis failed for ' + variant + ': ' + r.stdout + r.stderr);
   win.verifyInstaller(outFile, 'nsis');
 }
@@ -419,6 +816,7 @@ const SCENARIOS = [
   { name: 'committed-sweep-uninstall', variant: 'base', mode: 'silent' },
   { name: 'committed-locked-next-install', variant: 'base', mode: 'passive' },
   { name: 'committed-locked-uninstall', variant: 'base', mode: 'silent' },
+  { name: 'real-kill', variant: 'real-kill', mode: 'passive' },
 ];
 
 const runners = {
@@ -612,6 +1010,50 @@ const runners = {
       await stopChild(locked.child);
     }
   },
+  // Real unstubbed close path, exercised twice: /P install over a live
+  // pid-unique tree, then a fresh tree against the generated real-kill
+  // uninstaller under /S. In both phases the copied-node parent and its
+  // same-image child must die by image name while the differently named
+  // daemon sibling (also a descendant of the parent) stays alive on its
+  // harness socket, which no parent pipe can take down with the parent.
+  'real-kill': async (ctx) => {
+    ctx.reset();
+    seedOldInstall(ctx.root);
+    let installTree = null;
+    try {
+      installTree = await spawnRealKillTree(ctx.h);
+      const r = await ctx.install('real-kill', ['/P']);
+      assert.equal(r.code, 0, 'real-kill install exit: ' + r.stdout + r.stderr);
+      assertNoLeakedOutput(r, 'real-kill install');
+      expectNewInstall(ctx.root, ctx.h.entries);
+      await installTree.waitClosed(['parent', 'child']);
+      await waitUntil('real-kill same-image child pid exited', () => !pidAlive(installTree.childPid));
+      assert.ok(!pidAlive(installTree.parentPid), 'test-image parent terminated');
+      assert.ok(installTree.daemonAlive(),
+        'different-image daemon sibling survived parent death (no tree kill)');
+      assert.ok(!fs.existsSync(path.join(ctx.h.fixtureTemp, CLOSE_LOG_NAME)),
+        'no close diagnostic log in fixture temp on success');
+      expectNoLock(ctx.root);
+    } finally {
+      await cleanupRealKillTree(installTree);
+    }
+    let uninstallTree = null;
+    try {
+      uninstallTree = await spawnRealKillTree(ctx.h);
+      const r = await ctx.uninstall();
+      assert.equal(r.code, 0, 'real-kill uninstall exit: ' + r.stdout + r.stderr);
+      assertNoLeakedOutput(r, 'real-kill uninstall');
+      expectOwnedUninstalled(ctx.root);
+      await uninstallTree.waitClosed(['parent', 'child']);
+      await waitUntil('real-kill uninstall same-image child pid exited', () => !pidAlive(uninstallTree.childPid));
+      assert.ok(!pidAlive(uninstallTree.parentPid), 'test-image parent terminated by uninstall close');
+      assert.ok(uninstallTree.daemonAlive(),
+        'different-image daemon sibling survived uninstall close');
+      expectNoLock(ctx.root);
+    } finally {
+      await cleanupRealKillTree(uninstallTree);
+    }
+  },
 };
 
 async function runNative() {
@@ -642,7 +1084,7 @@ async function runNative() {
         fs.rmSync(h.installRoot, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(h.installRoot), { recursive: true });
       },
-      install(variant, args) { return runProcess(exes[variant], args); },
+      install(variant, args) { return runProcess(exes[variant], args, { env: fixtureEnv(h) }); },
       uninstall() {
         // Copy the generated uninstaller OUTSIDE the install root and run
         // the copy: an uninstaller running in place cannot delete itself.
@@ -652,7 +1094,7 @@ async function runNative() {
         assert.ok(fs.existsSync(generated), 'uninstaller present');
         const copy = path.join(h.base, 'uninstall-under-test.exe');
         fs.copyFileSync(generated, copy);
-        return runUninstallProcess(copy, ['/S', '_?=' + h.installRoot]);
+        return runUninstallProcess(copy, ['/S', '_?=' + h.installRoot], { env: fixtureEnv(h) });
       },
     };
     for (const scenario of SCENARIOS) {
@@ -674,6 +1116,9 @@ async function runNative() {
 module.exports = {
   VARIANTS, SCENARIOS, PROCESS_TIMEOUT_MS, VERSION,
   transformBridgeSource, buildHarness, makePayload, seedOldInstall, seedBackup, runNative,
+  buildMakensisArgs, findMakensisWarning, fixtureEnv,
+  realKillImageName, realKillDaemonImageName, spawnRealKillTree, cleanupRealKillTree,
+  REAL_KILL_COMMANDS, assertRealKillCommands, assertNoLeakedOutput,
 };
 
 if (require.main === module) {
