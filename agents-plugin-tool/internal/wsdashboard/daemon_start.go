@@ -154,7 +154,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		// No stopPriorMinorHolders and no consent flag: the persisted
 		// marker is the consent record. Quiescence first, so live or new
 		// holder work refuses instead of being settled as dead.
-		reportProgress("cutover")
+		reportProgress(successorStageCutover)
 		if err := hooks.verifyQuiescent(context.Background(), opts.Dir); err != nil {
 			guided := holderCutoverPendingError(err)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)
@@ -175,7 +175,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 		cutoverAgentIDs = union
 	} else if crossing {
-		reportProgress("cutover")
+		reportProgress(successorStageCutover)
 		if opts.CutoverStopHolders {
 			if err := hooks.stopPriorMinorHolders(context.Background(), opts.Dir); err != nil {
 				guided := holderCutoverOptInError(err)
@@ -721,7 +721,14 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)
 			return nil, guided
 		}
-		reportProgress("cutover-recovered")
+	}
+	if cutoverPending || crossing {
+		// A crossing with no pending work (strict preflight passed, or an
+		// opt-in stop whose staged plan was empty) emits the same recovery
+		// boundary: the starter stops measuring it as cutover work and the
+		// remaining publication tail is ordinary startup. Same-minor
+		// restarts emit neither cutover stage.
+		reportProgress(successorStageCutoverRecovered)
 	}
 	if opts.OnAgentsReady != nil {
 		opts.OnAgentsReady(d)

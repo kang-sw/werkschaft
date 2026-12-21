@@ -44,7 +44,7 @@ func TestDaemonStartReplaceFlagWiring(t *testing.T) {
 		daemonStartWithEnsure(args, func(ctx context.Context, opts wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
 			called = true
 			deadline, ok := ctx.Deadline()
-			want := wsdashboard.DefaultStartWait + 2*(wsdashboard.SuccessorLockWait+time.Second)
+			want := wsdashboard.DefaultStartWait + 2*(wsdashboard.SuccessorLockWait+wsdashboard.CutoverPhaseWait+time.Second)
 			if !ok || time.Until(deadline) > want || time.Until(deadline) < want-time.Minute {
 				t.Fatalf("outer startup budget does not cover both spawn rounds: %v", deadline)
 			}

@@ -221,6 +221,14 @@ func holderCutoverDetachedWaitError(err error, cutoverStopHolders bool) error {
 // context. A passing census (the successor failed for another reason before
 // advancing the floor) keeps the generic precommit guidance.
 func (h holderCutoverStartHooks) ensurePrecommitWaitGuidanceFor(dir, candidateVersion string, cutoverStopHolders bool) error {
+	return h.ensurePrecommitWaitGuidanceWithFailure(dir, candidateVersion, cutoverStopHolders, nil)
+}
+
+// ensurePrecommitWaitGuidanceWithFailure is ensurePrecommitWaitGuidanceFor
+// with an already-known successor failure (in-process serve): when one is
+// supplied, its typed classification is reused and the classification
+// census does not run again. A nil failure keeps the bounded census.
+func (h holderCutoverStartHooks) ensurePrecommitWaitGuidanceWithFailure(dir, candidateVersion string, cutoverStopHolders bool, knownErr error) error {
 	if candidateVersion == "" {
 		return nil
 	}
@@ -230,6 +238,9 @@ func (h holderCutoverStartHooks) ensurePrecommitWaitGuidanceFor(dir, candidateVe
 	}
 	if !firstHolderCutoverCrossing(candidateVersion, floor, hasFloor) {
 		return nil
+	}
+	if knownErr != nil {
+		return holderCutoverDetachedWaitError(knownErr, cutoverStopHolders)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), holderCutoverClassificationTimeout)
 	censusErr := h.preflight(ctx, dir)

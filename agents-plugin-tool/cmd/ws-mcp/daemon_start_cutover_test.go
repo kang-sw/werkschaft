@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -296,4 +298,123 @@ func filterDaemonServeEnvironment(env []string) []string {
 		}
 	}
 	return out
+}
+
+// The cutover boundary stages ride the same progress pipe as the
+// canonical stages (by name, with no canonical sequence), unknown stages
+// stay dropped, and every stage is recorded for the starter's own wait
+// budgeting even when pipe progress is disabled.
+func TestDaemonServeCutoverProgressForwardingAndRecording(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+
+	s := &daemonStartServe{progressEnabled: true, output: pw}
+	readDone := make(chan struct{})
+	var (
+		events  []wssplash.Event
+		result  daemonServeResult
+		readErr error
+	)
+	go func() {
+		defer close(readDone)
+		events, result, readErr = parseDaemonServeProgressStream(pr, "")
+	}()
+
+	for _, stage := range []string{
+		wssplash.StageLock,
+		daemonStartStageCutover,
+		"unknown_stage_ignored",
+		daemonStartStageCutoverRecovered,
+		wssplash.StageServer,
+	} {
+		s.writeProgress(stage)
+	}
+	if stage, seq := s.successorProgress(); stage != wssplash.StageServer || seq != 5 {
+		t.Fatalf("recorded progress = (%q, %d), want (%q, 5)", stage, seq, wssplash.StageServer)
+	}
+	s.writeOutcome(map[string]any{
+		"outcome": wsdashboard.OutcomeStarted,
+		"port":    4321,
+		"pid":     99,
+		"version": "0.56.0-dev",
+	})
+
+	wstestutil.WaitSignal(t, "cutover progress reader completed", readDone)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	wantEvents := []wssplash.Event{
+		{Stage: wssplash.StageLock, Seq: 1, Total: wssplash.TotalStages},
+		{Stage: daemonStartStageCutover},
+		{Stage: daemonStartStageCutoverRecovered},
+		{Stage: wssplash.StageServer, Seq: 5, Total: wssplash.TotalStages},
+	}
+	if !reflect.DeepEqual(events, wantEvents) {
+		t.Fatalf("forwarded events = %+v, want %+v", events, wantEvents)
+	}
+	if result.Outcome != wsdashboard.OutcomeStarted || result.Version != "0.56.0-dev" {
+		t.Fatalf("outcome = %+v", result)
+	}
+
+	// Recording is independent of pipe progress: the starter's phase
+	// budget needs the stages even when no caller consumes the pipe.
+	quiet := &daemonStartServe{}
+	quiet.writeProgress("")
+	if stage, seq := quiet.successorProgress(); stage != "" || seq != 0 {
+		t.Fatalf("empty stage recorded as (%q, %d), want no record", stage, seq)
+	}
+	quiet.writeProgress(daemonStartStageCutover)
+	quiet.writeProgress(daemonStartStageCutoverRecovered)
+	if stage, seq := quiet.successorProgress(); stage != daemonStartStageCutoverRecovered || seq != 2 {
+		t.Fatalf("quiet recorded progress = (%q, %d), want (%q, 2)", stage, seq, daemonStartStageCutoverRecovered)
+	}
+}
+
+// An admitted in-process serve that is still running keeps the starter
+// process alive past the observer deadline; a serve that was never
+// admitted, was denied, or already finished must not block the starter.
+func TestDaemonServeAdmittedRunningOutlivesObserver(t *testing.T) {
+	var nilServe *daemonStartServe
+	if done, ok := nilServe.admittedRunningDone(); ok || done != nil {
+		t.Fatalf("nil serve admittedRunningDone = (%v, %v), want (nil, false)", done, ok)
+	}
+
+	s := &daemonStartServe{done: make(chan int, 1)}
+	if _, ok := s.admittedRunningDone(); ok {
+		t.Fatal("never-admitted serve reported running")
+	}
+	s.admitted.Store(true)
+	done, ok := s.admittedRunningDone()
+	if !ok || done != s.done {
+		t.Fatalf("admitted running serve = (%v, %v), want (done, true)", done, ok)
+	}
+	// The completion channel is empty because this test is the only sender;
+	// the admitted serve owns the starter until it sends.
+	select {
+	case code := <-done:
+		t.Fatalf("received %d before the serve finished", code)
+	default:
+	}
+	s.done <- 7
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case code := <-done:
+		if code != 7 {
+			t.Fatalf("serve code = %d, want 7", code)
+		}
+	case <-ctx.Done():
+		t.Fatalf("admitted serve completion did not arrive: %v", ctx.Err())
+	}
+
+	finished := &daemonStartServe{done: make(chan int, 1)}
+	finished.admitted.Store(true)
+	finished.finished.Store(true)
+	finished.done <- 1
+	if _, ok := finished.admittedRunningDone(); ok {
+		t.Fatal("finished serve reported running; starter would block on a buffered code")
+	}
 }

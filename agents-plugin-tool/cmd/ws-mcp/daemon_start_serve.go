@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -19,6 +20,11 @@ import (
 const (
 	daemonStartServeEnvironment    = "WS_MCP_DAEMON_START_SERVE"
 	daemonStartProgressEnvironment = wssplash.EnvStartProgress
+
+	// Holder-cutover startup stage names forwarded to the desktop caller;
+	// they mirror wsdashboard's emitted stages and carry no canonical seq.
+	daemonStartStageCutover          = "cutover"
+	daemonStartStageCutoverRecovered = "cutover-recovered"
 
 	daemonServeProgressQueueCap = 16
 	daemonServeOutcomeTimeout   = 2 * time.Second
@@ -65,12 +71,21 @@ type daemonStartServe struct {
 	outputCloseRan bool
 	progressBroken bool
 	progressQueue  []wssplash.Event
+	lastStage      string
+	stageSeq       uint64
 	outcomePending []byte
 	writerStarted  bool
 	writerNotify   chan struct{}
 	writerDone     chan struct{}
 
 	done chan int
+
+	// admitted marks a successor the starter released to run (prepared
+	// admission granted, or an ungated spawn). finished marks its goroutine
+	// exit. Together they tell the starter whether the in-process serve
+	// still owns this process's lifetime after the observer wait ended.
+	admitted atomic.Bool
+	finished atomic.Bool
 
 	failureMu  sync.Mutex
 	startupErr error
@@ -143,17 +158,65 @@ func (s *daemonStartServe) ensureWriterLocked() {
 	go s.runOutputWriter(s.output, s.writerNotify, s.writerDone)
 }
 
+// noteProgress records the latest startup stage for the starter's own
+// wait budgeting, independent of whether progress lines are being piped
+// to the caller. The sequence increases once per recorded stage so the
+// waiter can tell a fresh report from a stale one.
+func (s *daemonStartServe) noteProgress(stage string) {
+	if s == nil || stage == "" {
+		return
+	}
+	s.outputMu.Lock()
+	s.lastStage = stage
+	s.stageSeq++
+	s.outputMu.Unlock()
+}
+
+// successorProgress reports the latest recorded startup stage and its
+// sequence, for wsdashboard.EnsureOptions.SuccessorProgress.
+func (s *daemonStartServe) successorProgress() (string, uint64) {
+	if s == nil {
+		return "", 0
+	}
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	return s.lastStage, s.stageSeq
+}
+
+// admittedRunningDone returns the serve completion channel while an
+// admitted successor is still running. It reports false for a serve that
+// was never launched, was denied admission, or already finished (its code
+// is already buffered on done), so a caller blocking on the channel can
+// never hang on a finished or abandoned spawn.
+func (s *daemonStartServe) admittedRunningDone() (<-chan int, bool) {
+	if s == nil || s.done == nil || !s.admitted.Load() || s.finished.Load() {
+		return nil, false
+	}
+	return s.done, true
+}
+
 // writeProgress enqueues a startup stage for asynchronous serialized delivery
 // onto the caller's duplicated stdout pipe. It is strictly non-blocking and
 // never holds outputMu across I/O so a stalled reader cannot block StartDaemon,
 // dashboard.lock, hasOutput, or writeOutcome.
 func (s *daemonStartServe) writeProgress(stage string) {
-	if s == nil || !s.progressEnabled {
+	if s == nil {
+		return
+	}
+	s.noteProgress(stage)
+	if !s.progressEnabled {
 		return
 	}
 	ev, ok := wssplash.EventForStage(stage)
 	if !ok {
-		return
+		// Forward the holder-cutover boundary stages to the caller by
+		// name (no canonical sequence): "cutover" before stop/reconcile
+		// work and "cutover-recovered" after settlement, before
+		// publication. Same-minor successors emit neither.
+		if stage != daemonStartStageCutover && stage != daemonStartStageCutoverRecovered {
+			return
+		}
+		ev = wssplash.Event{Stage: stage}
 	}
 	s.outputMu.Lock()
 	if s.output == nil || s.outputClosed || s.progressBroken {
@@ -335,13 +398,28 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	}
 	s.done = make(chan int, 1)
 	done := s.done
+	s.admitted.Store(false)
+	s.finished.Store(false)
+	serveAdmission := admission
+	if admission != nil {
+		serveAdmission = func() bool {
+			allowed := admission()
+			if allowed {
+				s.admitted.Store(true)
+			}
+			return allowed
+		}
+	} else {
+		// An ungated spawn is admitted by construction.
+		s.admitted.Store(true)
+	}
 	// Ensure owns only the starter lifetime; the daemon runs until its normal
 	// signal/shutdown path completes, independently of Ensure's context.
 	go func() {
 		code := dashboardServeCommand(
 			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
 			dashboardServeHooks{
-				admission:    admission,
+				admission:    serveAdmission,
 				onProgress:   s.writeProgress,
 				desktopStart: s.desktopStart,
 				onFailure:    s.recordFailure,
@@ -350,6 +428,7 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 		if code != 0 {
 			s.recordFailure(fmt.Errorf("dashboard: in-process serve exited with status %d", code))
 		}
+		s.finished.Store(true)
 		done <- code
 	}()
 	return nil

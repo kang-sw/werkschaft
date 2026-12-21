@@ -39,6 +39,24 @@ const (
 // SuccessorLockWait budget.
 const DefaultStartWait = SuccessorLockWait + 15*time.Second
 
+// CutoverPhaseWait bounds the distinct first-crossing / committed-restart
+// stop-reconcile-settle phase of a successor wait. It is measured from the
+// successor's "cutover" progress stage until "cutover-recovered", and is
+// separate from both the predecessor-handoff (draining) window and the
+// post-handoff readiness (StartWait) window, so stop/reconcile duration
+// never consumes the readiness budget. Same-minor successors emit neither
+// stage and are unaffected.
+const CutoverPhaseWait = SuccessorLockWait
+
+// Startup progress stage names emitted by StartDaemon around holder
+// cutover work: "cutover" immediately before the stop/stage/reconcile
+// work under dashboard.lock, "cutover-recovered" right after settlement
+// and intent clear (or after a no-work crossing), before publication.
+const (
+	successorStageCutover          = "cutover"
+	successorStageCutoverRecovered = "cutover-recovered"
+)
+
 // maxSpawns bounds the daemons one Ensure starts: the first, and one more to
 // replace an older daemon that a concurrent older ws-mcp started and that won
 // the lock race.
@@ -87,6 +105,18 @@ type EnsureOptions struct {
 	// LAN is the LAN mode this ws-mcp asks for, passed to a started daemon as
 	// its --lan flag; a running daemon as new in the other mode is replaced.
 	LAN bool
+	// SuccessorProgress, when non-nil, reports the latest startup stage
+	// emitted by an in-process successor. The successor wait uses the
+	// "cutover" / "cutover-recovered" transitions to delimit its distinct
+	// CutoverPhaseWait window; other stages change nothing. Nil (detached
+	// successors, whose progress has no channel back to the starter) keeps
+	// the drain/startup two-phase budget unchanged.
+	SuccessorProgress func() (stage string, seq uint64)
+	// SuccessorFailure, when non-nil, returns the in-process successor's
+	// recorded startup failure once it has finished failing. A failed wait
+	// reuses that typed error for its guidance instead of repeating the
+	// classification census; nil keeps the census-based classification.
+	SuccessorFailure func() error
 	// Spawn starts a detached daemon process with the given ws-mcp
 	// arguments ("dashboard", "--port", N). It returns once the process is
 	// started; it does not wait for the daemon to serve.
@@ -248,11 +278,16 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 					return OutcomeUnavailable, err
 				}
 				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) && !opts.CutoverStopHolders {
-					if err := hooks.preflight(ctx, opts.Dir); err != nil {
-						guided := holderCutoverPreliminaryError(err)
-						fmt.Fprintf(logw, "dashboard: %v\n", guided)
-						return OutcomeUnavailable, guided
-					}
+					// A healthy predecessor is still running: never run the
+					// disk census against data it may concurrently rewrite,
+					// and never drain it on the unconsented path. Refuse as
+					// holders-active so the caller can request explicit
+					// --cutover-stop-holders consent; the successor's
+					// locked stop/stage under dashboard.lock owns the real
+					// classification after consent.
+					guided := holderCutoverPreliminaryError(fmt.Errorf("healthy prior-minor predecessor is running: %w", ErrCutoverHoldersActive))
+					fmt.Fprintf(logw, "dashboard: %v\n", guided)
+					return OutcomeUnavailable, guided
 				}
 				if opts.SpawnBeforeShutdown {
 					if err := replaceWithPreparedSuccessor(ctx, client, opts, previous, info, intent, logw); err != nil {
@@ -309,7 +344,11 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 }
 
 func ensureWaitUnavailable(opts EnsureOptions, hooks holderCutoverStartHooks, logw io.Writer) (Outcome, error) {
-	if err := hooks.ensurePrecommitWaitGuidanceFor(opts.Dir, opts.Version, opts.CutoverStopHolders); err != nil {
+	var knownErr error
+	if opts.SuccessorFailure != nil {
+		knownErr = opts.SuccessorFailure()
+	}
+	if err := hooks.ensurePrecommitWaitGuidanceWithFailure(opts.Dir, opts.Version, opts.CutoverStopHolders, knownErr); err != nil {
 		fmt.Fprintf(logw, "dashboard: %v\n", err)
 		return OutcomeUnavailable, err
 	}
@@ -432,6 +471,13 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 // Observations carry their clock so phase transitions can be exercised without
 // wall-clock delays; production retains the existing endpoint polling cadence.
 func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts EnsureOptions, previousToken string, prepared bool, logw io.Writer, budget successorWaitBudget, ticks <-chan time.Time, expired <-chan time.Time, arm func(time.Duration), observe func() (Endpoint, error, time.Time)) bool {
+	stageOf := func() string {
+		if opts.SuccessorProgress == nil {
+			return ""
+		}
+		stage, _ := opts.SuccessorProgress()
+		return stage
+	}
 	var readErr error
 	healthErr := errors.New("not attempted")
 	unmet := func(reason string) bool {
@@ -444,12 +490,11 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		// Close removes its owned endpoint after teardown, immediately before
 		// unlocking. A changed token also proves handoff if polling missed removal.
 		handoff := os.IsNotExist(err) || (err == nil && ep.Token != "" && ep.Token != previousToken)
-		wasDraining := budget.draining
-		if reason := budget.observe(now, handoff); reason != "" {
+		if reason := budget.observeStage(now, handoff, stageOf()); reason != "" {
 			return unmet(reason)
 		}
-		if wasDraining && !budget.draining {
-			arm(budget.startup)
+		if rearmed := budget.consumeRearm(); rearmed > 0 {
+			arm(rearmed)
 		}
 		switch {
 		case err != nil:
@@ -472,7 +517,17 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		case <-ctx.Done():
 			return unmet(ctx.Err().Error())
 		case <-expired:
-			return unmet(budget.observe(budget.deadline, false))
+			reason := budget.observeStage(budget.deadline, false, stageOf())
+			if reason == "" {
+				// The successor reported progress at the deadline: it
+				// earned the next phase window. Re-arm and keep waiting
+				// instead of declaring a timeout.
+				if rearmed := budget.consumeRearm(); rearmed > 0 {
+					arm(rearmed)
+				}
+				continue
+			}
+			return unmet(reason)
 		case <-ticks:
 		}
 	}
@@ -481,22 +536,69 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 // successorWaitBudget is process-local timer arithmetic; endpoint observations
 // never authorize writes or lock acquisition. Unreadable endpoints do not prove
 // handoff. The startup deadline is armed once and cannot be extended by churn.
+// A successor reporting the "cutover" stage enters a distinct cutover phase
+// (CutoverPhaseWait from that observation); "cutover-recovered" ends it and
+// arms the ordinary startup window from that observation. Each transition
+// arms exactly once; repeated observations of the same stage never extend a
+// deadline.
 type successorWaitBudget struct {
-	deadline time.Time
-	startup  time.Duration
-	draining bool
+	deadline    time.Time
+	startup     time.Duration
+	cutoverWait time.Duration
+	draining    bool
+	inCutover   bool
+	cutoverDone bool
+	rearmed     time.Duration
 }
 
 func newSuccessorWaitBudget(now time.Time, startup time.Duration, draining bool) successorWaitBudget {
+	return newSuccessorWaitBudgetCutover(now, startup, draining, CutoverPhaseWait)
+}
+
+func newSuccessorWaitBudgetCutover(now time.Time, startup time.Duration, draining bool, cutoverWait time.Duration) successorWaitBudget {
 	phase := startup
 	if draining {
 		phase = SuccessorLockWait
 	}
-	return successorWaitBudget{now.Add(phase), startup, draining}
+	return successorWaitBudget{deadline: now.Add(phase), startup: startup, cutoverWait: cutoverWait, draining: draining}
+}
+
+func (b *successorWaitBudget) consumeRearm() time.Duration {
+	rearmed := b.rearmed
+	b.rearmed = 0
+	return rearmed
 }
 
 func (b *successorWaitBudget) observe(now time.Time, handoff bool) string {
+	return b.observeStage(now, handoff, "")
+}
+
+func (b *successorWaitBudget) observeStage(now time.Time, handoff bool, stage string) string {
+	// Progress transitions are processed before the deadline check: a
+	// successor that reports "cutover" (or "cutover-recovered") at the
+	// exact moment the previous window expires is progressing and earns
+	// the next phase's bounded window.
+	switch stage {
+	case successorStageCutover:
+		if !b.inCutover && !b.cutoverDone && b.cutoverWait > 0 {
+			b.inCutover = true
+			b.draining = false
+			b.deadline = now.Add(b.cutoverWait)
+			b.rearmed = b.cutoverWait
+		}
+	case successorStageCutoverRecovered:
+		if !b.cutoverDone {
+			b.cutoverDone = true
+			b.inCutover = false
+			b.draining = false
+			b.deadline = now.Add(b.startup)
+			b.rearmed = b.startup
+		}
+	}
 	if !now.Before(b.deadline) {
+		if b.inCutover {
+			return "cutover timeout " + b.cutoverWait.String()
+		}
 		if b.draining {
 			return "predecessor handoff timeout " + SuccessorLockWait.String()
 		}
@@ -505,6 +607,7 @@ func (b *successorWaitBudget) observe(now time.Time, handoff bool) string {
 	if b.draining && handoff {
 		b.draining = false
 		b.deadline = now.Add(b.startup)
+		b.rearmed = b.startup
 	}
 	return ""
 }

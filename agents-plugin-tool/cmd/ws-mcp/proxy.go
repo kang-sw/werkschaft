@@ -572,7 +572,11 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if effectiveStartWait <= 0 {
 		effectiveStartWait = wsdashboard.DefaultStartWait
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wsdashboard.DefaultStartWait+2*(wsdashboard.SuccessorLockWait+effectiveStartWait))
+	// The outer observer budget covers, per spawn round, the predecessor
+	// handoff window, the distinct cutover phase window, and the startup
+	// readiness window. An admitted in-process successor outlives even this
+	// budget (below); the budget only bounds the starter's own waiting.
+	ctx, cancel := context.WithTimeout(context.Background(), wsdashboard.DefaultStartWait+2*(wsdashboard.SuccessorLockWait+wsdashboard.CutoverPhaseWait+effectiveStartWait))
 	defer cancel()
 	lan := daemonStartLAN(server.DashboardApplies(), settings.LAN,
 		func() (bool, bool) {
@@ -632,6 +636,8 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		defer cancelServe()
 		ctx = serveCtx
 		serving = &daemonStartServe{ctx: serveCtx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested, cancel: cancelServe}
+		opts.SuccessorProgress = serving.successorProgress
+		opts.SuccessorFailure = serving.failure
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare
@@ -685,6 +691,15 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		printJSONOrFatal("daemon-start", result, nil)
 	}
 	if err != nil || outcome == wsdashboard.OutcomeUnavailable {
+		// An admitted in-process successor that is still running owns this
+		// process's lifetime: the observer deadline (including this
+		// context) expiring must not kill a progressing post-handoff daemon
+		// with os.Exit(1). Block until the serve goroutine itself finishes
+		// and exit with its code. A finished, denied, or never-launched
+		// spawn reports not-running here and keeps the normal exit(1).
+		if done, ok := serving.admittedRunningDone(); ok {
+			os.Exit(<-done)
+		}
 		os.Exit(1)
 	}
 }
