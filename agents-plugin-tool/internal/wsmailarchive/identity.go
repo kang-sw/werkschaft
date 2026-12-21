@@ -4,6 +4,16 @@ package wsmailarchive
 import "strings"
 
 // Folder is the complete scope of a backfill cursor or an agent read grant.
+//
+// Identity contract: every identifier in this package (plugin, workspace,
+// folder, message, draft, and backfill cursor values) is an opaque byte
+// string stored and compared verbatim. A valid ID is any non-blank value
+// (strings.TrimSpace(id) != ""), including one surrounded by spaces;
+// surrounding whitespace is part of the identity, never stripped. Trimming
+// a valid ID here would alias two distinct principals (for example an
+// opted-in " folder" and a denied "folder") and widen grants or retarget
+// deletes/trim. Non-ID fields (timestamps, JSON payloads, display text,
+// digests) keep their own canonicalisation at their own sites.
 type Folder struct {
 	PluginID       string `json:"plugin_id"`
 	WorkspaceExtID string `json:"workspace_ext_id"`
@@ -19,10 +29,16 @@ type Owner struct {
 	DraftID        string `json:"draft_id,omitempty"`
 }
 
+// validID reports whether id is a usable opaque identifier: non-blank
+// after trimming, with the original bytes preserved exactly.
+func validID(id string) bool {
+	return strings.TrimSpace(id) != ""
+}
+
 func (o Owner) Valid() bool {
-	return strings.TrimSpace(o.PluginID) != "" && strings.TrimSpace(o.WorkspaceExtID) != "" &&
-		((o.ExtMsgID == "" && strings.TrimSpace(o.DraftID) != "") ||
-			(o.DraftID == "" && strings.TrimSpace(o.ExtMsgID) != ""))
+	return validID(o.PluginID) && validID(o.WorkspaceExtID) &&
+		((o.ExtMsgID == "" && validID(o.DraftID)) ||
+			(o.DraftID == "" && validID(o.ExtMsgID)))
 }
 
 const ChunkSize = 128 << 10

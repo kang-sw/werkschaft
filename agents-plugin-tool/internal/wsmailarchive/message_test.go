@@ -388,3 +388,39 @@ func TestMessageFolderRetroScanMarkerAndLiveIDPaging(t *testing.T) {
 		t.Fatalf("live after delete = %v, %v", live, err)
 	}
 }
+
+// Message IDs are stored byte-exact: a spaced identity is a distinct
+// principal from its trimmed counterpart, and a server-delete addressed
+// to the plain folder must not touch the spaced-folder row.
+func TestMessageSpacedIDsExact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	spacedOwner := Owner{PluginID: " p1", WorkspaceExtID: " w1", ExtMsgID: " m1"}
+	spaced := testMessage(spacedOwner, " inbox", "Spaced")
+	if err := s.PutMessage(ctx, spaced); err != nil {
+		t.Fatalf("PutMessage spaced: %v", err)
+	}
+	got, found, err := s.GetMessage(ctx, " p1", " w1", " m1")
+	if err != nil || !found || got.PluginID != " p1" || got.WorkspaceExtID != " w1" || got.ExtMsgID != " m1" || got.FolderExtID != " inbox" {
+		t.Fatalf("GetMessage spaced = %+v found=%v err=%v, want byte-exact IDs", got, found, err)
+	}
+	if _, found, err := s.GetMessage(ctx, "p1", "w1", "m1"); err != nil || found {
+		t.Fatalf("GetMessage trimmed found=%v err=%v, want false/nil", found, err)
+	}
+	// Folder guard differs by one leading space: no-op, row stays live.
+	at := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err := s.MarkMessageServerDeleted(ctx, " p1", " w1", " m1", "inbox", at); err != nil {
+		t.Fatalf("MarkMessageServerDeleted plain guard: %v", err)
+	}
+	got, found, err = s.GetMessage(ctx, " p1", " w1", " m1")
+	if err != nil || !found || got.ServerState != ServerStateLive {
+		t.Fatalf("plain-guard tombstone touched spaced row: %+v found=%v err=%v", got, found, err)
+	}
+	if err := s.MarkMessageServerDeleted(ctx, " p1", " w1", " m1", " inbox", at); err != nil {
+		t.Fatalf("MarkMessageServerDeleted spaced guard: %v", err)
+	}
+	got, found, err = s.GetMessage(ctx, " p1", " w1", " m1")
+	if err != nil || !found || got.ServerState != ServerStateDeleted {
+		t.Fatalf("spaced-guard tombstone = %+v found=%v err=%v, want deleted_on_server", got, found, err)
+	}
+}

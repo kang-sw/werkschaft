@@ -697,3 +697,43 @@ func TestTrimBatchQueryPlanUsesScopeRowidIndex(t *testing.T) {
 		}
 	}
 }
+
+// Trim scope IDs are byte-exact: a spaced folder/plugin selector must
+// never retarget a trim onto the trimmed principal's messages.
+func TestTrimSpacedScopeIDsExact(t *testing.T) {
+	s := openTestStore(t)
+	putTrimMessage(t, s, Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "spaced"}, " inbox", "2023-01-01T00:00:00.000000000Z", nil, 0)
+	putTrimMessage(t, s, Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "plain"}, "inbox", "2023-01-01T00:00:00.000000000Z", nil, 0)
+
+	// A spaced plugin selector matches nothing in the plain-p1 scope.
+	res := mustTrim(t, s, MailArchiveTrimRequest{
+		PluginID: " p1", WorkspaceExtID: "w1", FolderExtIDs: []string{"inbox"}, DryRun: true,
+	})
+	if res.MatchedMessages != 0 {
+		t.Fatalf("spaced-plugin trim matched=%d, want 0", res.MatchedMessages)
+	}
+
+	// Trimming the spaced folder deletes only its own message.
+	res = mustTrim(t, s, MailArchiveTrimRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtIDs: []string{" inbox"},
+	})
+	if res.MatchedMessages != 1 || res.DeletedMessages != 1 {
+		t.Fatalf("spaced-folder trim = %+v, want matched=deleted=1", res)
+	}
+	if _, found := mustGetMessage(t, s, "p1", "w1", "spaced"); found {
+		t.Fatal("spaced-folder trim kept the spaced message")
+	}
+	if _, found := mustGetMessage(t, s, "p1", "w1", "plain"); !found {
+		t.Fatal("spaced-folder trim deleted the plain-folder message")
+	}
+	// And the plain selector now matches only the plain message.
+	res = mustTrim(t, s, MailArchiveTrimRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtIDs: []string{"inbox"},
+	})
+	if res.MatchedMessages != 1 || res.DeletedMessages != 1 {
+		t.Fatalf("plain-folder trim = %+v, want matched=deleted=1", res)
+	}
+	if _, found := mustGetMessage(t, s, "p1", "w1", "plain"); found {
+		t.Fatal("plain-folder trim kept the plain message")
+	}
+}

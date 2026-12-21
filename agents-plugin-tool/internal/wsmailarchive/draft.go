@@ -85,11 +85,10 @@ func scanDraftRow(row interface {
 }
 
 func normalizeDraft(d Draft) (Draft, error) {
-	d.PluginID = strings.TrimSpace(d.PluginID)
-	d.WorkspaceExtID = strings.TrimSpace(d.WorkspaceExtID)
-	d.DraftID = strings.TrimSpace(d.DraftID)
+	// Plugin/workspace/draft IDs are opaque and preserved byte-exact;
+	// Origin is a non-ID enum and keeps its canonicalisation.
 	d.Origin = strings.TrimSpace(d.Origin)
-	if d.PluginID == "" || d.WorkspaceExtID == "" {
+	if !validID(d.PluginID) || !validID(d.WorkspaceExtID) {
 		return d, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidDraft)
 	}
 	if d.Origin == "" {
@@ -194,7 +193,7 @@ func (s *Store) CreateDraft(ctx context.Context, d Draft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	if d.DraftID == "" {
+	if !validID(d.DraftID) {
 		d.DraftID = uuid.NewString()
 	}
 	shas, err := normalizeBlobs(d.BlobSHAs)
@@ -246,9 +245,6 @@ func (s *Store) CreateDraft(ctx context.Context, d Draft) (Draft, error) {
 // GetDraft returns the draft in the named scope, with its blob references.
 // A draft that exists only in another scope reports found=false.
 func (s *Store) GetDraft(ctx context.Context, pluginID, workspaceExtID, draftID string) (Draft, bool, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	workspaceExtID = strings.TrimSpace(workspaceExtID)
-	draftID = strings.TrimSpace(draftID)
 	var out Draft
 	found := false
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
@@ -276,8 +272,6 @@ func (s *Store) GetDraft(ctx context.Context, pluginID, workspaceExtID, draftID 
 // ListDrafts returns every draft in the scope, newest first, with blob
 // references populated per draft.
 func (s *Store) ListDrafts(ctx context.Context, pluginID, workspaceExtID string) ([]Draft, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	workspaceExtID = strings.TrimSpace(workspaceExtID)
 	out := []Draft{}
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		out = out[:0]
@@ -414,9 +408,6 @@ func (s *Store) UpdateDraftCAS(ctx context.Context, d Draft, expectedRevision in
 // draft) it held. Tab closing is not deletion: only this explicit delete
 // releases draft ownership. Reports whether a draft was removed.
 func (s *Store) DeleteDraft(ctx context.Context, pluginID, workspaceExtID, draftID string) (bool, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	workspaceExtID = strings.TrimSpace(workspaceExtID)
-	draftID = strings.TrimSpace(draftID)
 	deleted := false
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		deleted = false

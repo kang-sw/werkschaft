@@ -251,3 +251,38 @@ func TestBackfillStateSurvivesRestart(t *testing.T) {
 		t.Fatalf("after restart checkpoint = %+v, want cursor-43 fetched 9", st)
 	}
 }
+
+// Backfill folder state and cursors are byte-exact: " inbox"/" c1" and
+// "inbox"/"c1" are distinct scopes and CAS values.
+func TestBackfillSpacedFolderAndCursorExact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	spaced := Folder{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: " inbox"}
+	plain := Folder{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	mustStartBackfill(t, s, spaced)
+	mustStartBackfill(t, s, plain)
+
+	st, err := s.CheckpointBackfill(ctx, spaced, "", " c1", 1)
+	if err != nil || st.FolderExtID != " inbox" || st.OldestCursor != " c1" {
+		t.Fatalf("checkpoint spaced = %+v err=%v, want folder %q cursor %q", st, err, " inbox", " c1")
+	}
+	// The trimmed cursor does not CAS-match the spaced stored cursor.
+	if _, err := s.CheckpointBackfill(ctx, spaced, "c1", "c2", 1); !errors.Is(err, ErrBackfillStateConflict) {
+		t.Fatalf("checkpoint spaced with trimmed expected err = %v, want conflict", err)
+	}
+	st, err = s.CheckpointBackfill(ctx, plain, "", "c1", 2)
+	if err != nil || st.FolderExtID != "inbox" || st.OldestCursor != "c1" {
+		t.Fatalf("checkpoint plain = %+v err=%v, want folder inbox cursor c1", st, err)
+	}
+	got, found, err := s.GetBackfillState(ctx, spaced)
+	if err != nil || !found || got.OldestCursor != " c1" {
+		t.Fatalf("GetBackfillState spaced = %+v found=%v err=%v", got, found, err)
+	}
+	list, err := s.ListBackfillStates(ctx, "p1", "w1")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("ListBackfillStates = %v err=%v, want both folders", list, err)
+	}
+	if list, err := s.ListBackfillStates(ctx, " p1", "w1"); err != nil || len(list) != 0 {
+		t.Fatalf("ListBackfillStates spaced-plugin = %v err=%v, want empty", list, err)
+	}
+}

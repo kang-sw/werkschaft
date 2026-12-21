@@ -105,14 +105,17 @@ const (
 )
 
 func normalizeMessage(m Message) (Message, error) {
-	m.PluginID = strings.TrimSpace(m.PluginID)
-	m.WorkspaceExtID = strings.TrimSpace(m.WorkspaceExtID)
-	m.ExtMsgID = strings.TrimSpace(m.ExtMsgID)
-	m.FolderExtID = strings.TrimSpace(m.FolderExtID)
-	if !m.Owner().Valid() || m.FolderExtID == "" {
+	// IDs are opaque: validity is the only TrimSpace use (see identity.go).
+	// Valid IDs are stored byte-exact; surrounding whitespace distinguishes
+	// principals rather than being normalised away.
+	if !m.Owner().Valid() || !validID(m.FolderExtID) {
 		return Message{}, fmt.Errorf("%w: plugin_id, workspace_ext_id, ext_msg_id and folder_ext_id are required", ErrInvalidMessage)
 	}
-	m.SortKeyText = strings.TrimSpace(m.SortKeyText)
+	// SortKeyText is a cursor component: blank text falls back to the
+	// synthesised key downstream, valid text is preserved verbatim.
+	if !validID(m.SortKeyText) {
+		m.SortKeyText = ""
+	}
 	m.BlockedImagesJSON = strings.TrimSpace(m.BlockedImagesJSON)
 	if m.BlockedImagesJSON == "" {
 		m.BlockedImagesJSON = "[]"
@@ -132,9 +135,9 @@ func normalizeMessage(m Message) (Message, error) {
 	for _, ref := range m.Attachments {
 		ref.Filename = strings.TrimSpace(ref.Filename)
 		ref.MIME = strings.TrimSpace(ref.MIME)
-		ref.ExtRef = strings.TrimSpace(ref.ExtRef)
 		ref.URL = strings.TrimSpace(ref.URL)
-		ref.BlobID = strings.TrimSpace(ref.BlobID)
+		// ExtRef/BlobID are opaque IDs: preserved byte-exact (validity
+		// only). Only the SHA-256 digest is canonicalised (lowercase hex).
 		ref.SHA256 = strings.ToLower(strings.TrimSpace(ref.SHA256))
 		if ref.SizeBytes < 0 {
 			return Message{}, fmt.Errorf("%w: attachment %q has negative size_bytes", ErrInvalidMessage, ref.Filename)
@@ -386,12 +389,13 @@ func preserveDeletedContent(m, existing Message) Message {
 // in its new folder) as deleted. A row already deleted_on_server is likewise
 // left untouched, so replayed tombstones/snapshots rewrite nothing.
 func (s *Store) MarkMessageServerDeleted(ctx context.Context, pluginID, workspaceExtID, extMsgID, folderExtID string, at time.Time) error {
-	pluginID = strings.TrimSpace(pluginID)
-	workspaceExtID = strings.TrimSpace(workspaceExtID)
-	extMsgID = strings.TrimSpace(extMsgID)
-	folderExtID = strings.TrimSpace(folderExtID)
-	if pluginID == "" || workspaceExtID == "" || extMsgID == "" {
+	if !validID(pluginID) || !validID(workspaceExtID) || !validID(extMsgID) {
 		return fmt.Errorf("%w: plugin_id, workspace_ext_id and ext_msg_id are required", ErrInvalidMessage)
+	}
+	// A blank folder guard means "no folder addressed"; a valid guard ID
+	// is compared byte-exact below.
+	if !validID(folderExtID) {
+		folderExtID = ""
 	}
 	deletedAt := formatArchiveTime(at.UTC())
 	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {

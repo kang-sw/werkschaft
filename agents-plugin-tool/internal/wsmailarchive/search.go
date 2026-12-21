@@ -53,8 +53,8 @@ type SearchPage struct {
 // with ts_ms=<sort_key> and seq=0. Search ordering and cursors always use
 // this value so archive hits sort and paginate identically to live rows.
 func (m Message) CanonicalSortKeyText() string {
-	if text := strings.TrimSpace(m.SortKeyText); text != "" {
-		return text
+	if strings.TrimSpace(m.SortKeyText) != "" {
+		return m.SortKeyText
 	}
 	return fmt.Sprintf("%020d:%020d", max(m.SortKey, 0), 0)
 }
@@ -87,16 +87,15 @@ func ftsMatchQuery(query string) string {
 	return strings.Join(words, " ")
 }
 
-// cleanFolders normalises an explicit grant set: trims components, drops
-// incomplete tuples, and de-duplicates while preserving order.
+// cleanFolders validates an explicit grant set: drops tuples with a
+// blank (whitespace-only) component and de-duplicates while preserving
+// order. Valid components are opaque IDs kept byte-exact (see
+// identity.go), so a grant for " folder" never matches folder "folder".
 func cleanFolders(folders []Folder) []Folder {
 	out := make([]Folder, 0, len(folders))
 	seen := make(map[Folder]struct{}, len(folders))
 	for _, f := range folders {
-		f.PluginID = strings.TrimSpace(f.PluginID)
-		f.WorkspaceExtID = strings.TrimSpace(f.WorkspaceExtID)
-		f.FolderExtID = strings.TrimSpace(f.FolderExtID)
-		if f.PluginID == "" || f.WorkspaceExtID == "" || f.FolderExtID == "" {
+		if !validID(f.PluginID) || !validID(f.WorkspaceExtID) || !validID(f.FolderExtID) {
 			continue
 		}
 		if _, dup := seen[f]; dup {
@@ -187,9 +186,9 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 		args = append(args, string(grantsJSON))
 	}
 	for _, filter := range []struct{ column, value string }{
-		{"plugin_id", strings.TrimSpace(q.PluginID)},
-		{"workspace_ext_id", strings.TrimSpace(q.WorkspaceExtID)},
-		{"folder_ext_id", strings.TrimSpace(q.FolderExtID)},
+		{"plugin_id", q.PluginID},
+		{"workspace_ext_id", q.WorkspaceExtID},
+		{"folder_ext_id", q.FolderExtID},
 	} {
 		if filter.value != "" {
 			sb.WriteString(" AND m." + filter.column + " = ?")

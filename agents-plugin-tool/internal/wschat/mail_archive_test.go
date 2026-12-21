@@ -851,3 +851,46 @@ func TestMailArchiveLegacyThumbnailRejectedReuseAndExternalString(t *testing.T) 
 		t.Fatalf("reused legacy envelope = %+v found=%v", reused, found)
 	}
 }
+
+// Ingested folder IDs are stored byte-exact through the sink: " inbox"
+// and "inbox" stay distinct archive folders, and a tombstone addressed
+// to the plain folder never marks the spaced-folder row deleted.
+func TestMailArchiveSpacedFolderIngestExact(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord(" inbox", "inbox"),
+		mailMessageRecord(" inbox", "m-space", nil),
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m-plain", nil),
+	)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-space")
+	if err != nil || !found || got.FolderExtID != " inbox" {
+		t.Fatalf("spaced ingest = %+v found=%v err=%v, want folder %q", got, found, err, " inbox")
+	}
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-plain")
+	if err != nil || !found || got.FolderExtID != "inbox" {
+		t.Fatalf("plain ingest = %+v found=%v err=%v, want folder inbox", got, found, err)
+	}
+
+	// Tombstone addressed to the plain folder: spaced row is untouched.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.message", Tombstone: true,
+		Key: map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "m-space"},
+	})
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-space")
+	if err != nil || !found || got.ServerState != wsmailarchive.ServerStateLive {
+		t.Fatalf("plain-folder tombstone touched spaced row: %+v found=%v err=%v", got, found, err)
+	}
+
+	// Tombstone addressed to the exact spaced folder marks it deleted.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.message", Tombstone: true,
+		Key: map[string]any{"workspace_id": "w", "conv_id": " inbox", "ext_msg_id": "m-space"},
+	})
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-space")
+	if err != nil || !found || got.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("spaced-folder tombstone = %+v found=%v err=%v, want deleted_on_server", got, found, err)
+	}
+}

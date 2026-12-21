@@ -286,3 +286,37 @@ func TestDraftBlobRefsRequireScopeOwnership(t *testing.T) {
 		t.Fatalf("updated draft = %+v", updated)
 	}
 }
+
+// Draft owners are byte-exact: " d1" and "d1" are distinct drafts, and a
+// spaced scope never resolves to the plain scope's draft.
+func TestDraftSpacedIDsExact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	if _, err := s.CreateDraft(ctx, Draft{DraftID: " d1", PluginID: "p1", WorkspaceExtID: "w1", Subject: "spaced"}); err != nil {
+		t.Fatalf("CreateDraft spaced: %v", err)
+	}
+	if _, err := s.CreateDraft(ctx, Draft{DraftID: "d1", PluginID: "p1", WorkspaceExtID: "w1", Subject: "plain"}); err != nil {
+		t.Fatalf("CreateDraft plain: %v", err)
+	}
+	got, found, err := s.GetDraft(ctx, "p1", "w1", " d1")
+	if err != nil || !found || got.DraftID != " d1" || got.Subject != "spaced" {
+		t.Fatalf("GetDraft spaced = %+v found=%v err=%v", got, found, err)
+	}
+	got, found, err = s.GetDraft(ctx, "p1", "w1", "d1")
+	if err != nil || !found || got.DraftID != "d1" || got.Subject != "plain" {
+		t.Fatalf("GetDraft plain = %+v found=%v err=%v", got, found, err)
+	}
+	if _, found, err := s.GetDraft(ctx, " p1", "w1", " d1"); err != nil || found {
+		t.Fatalf("GetDraft spaced-plugin found=%v err=%v, want false/nil", found, err)
+	}
+	if list, err := s.ListDrafts(ctx, " p1", "w1"); err != nil || len(list) != 0 {
+		t.Fatalf("ListDrafts spaced-plugin = %v err=%v, want empty", list, err)
+	}
+	deleted, err := s.DeleteDraft(ctx, "p1", "w1", " d1")
+	if err != nil || !deleted {
+		t.Fatalf("DeleteDraft spaced = %v err=%v, want true/nil", deleted, err)
+	}
+	if _, found, err := s.GetDraft(ctx, "p1", "w1", "d1"); err != nil || !found {
+		t.Fatalf("DeleteDraft spaced removed plain draft: found=%v err=%v", found, err)
+	}
+}

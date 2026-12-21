@@ -261,3 +261,39 @@ func TestStoreSearchManyGrantTuples(t *testing.T) {
 		t.Fatalf("cursor=%q, want none", page.NextCursor)
 	}
 }
+
+// Grants and filters match IDs byte-exact: a grant (or filter) for
+// " folder" must not widen to folder "folder", and vice versa.
+func TestStoreSearchSpacedFolderGrantExact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	spaced := searchMessage("p1", "w1", " inbox", "space-mail", 100, "00000000000000000100:00000000000000000001")
+	spaced.PlainFallback = "needle spaced body"
+	putSearchMessage(t, s, spaced)
+	plain := searchMessage("p1", "w1", "inbox", "plain-mail", 200, "00000000000000000200:00000000000000000001")
+	plain.PlainFallback = "needle plain body"
+	putSearchMessage(t, s, plain)
+
+	for _, tc := range []struct{ grant, wantID string }{
+		{" inbox", "space-mail"},
+		{"inbox", "plain-mail"},
+	} {
+		page, err := s.Search(ctx, SearchQuery{
+			Folders: []Folder{{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: tc.grant}},
+			Query:   "needle", Limit: 10,
+		})
+		if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != tc.wantID || page.Hits[0].FolderExtID != tc.grant {
+			t.Fatalf("grant %q hits=%+v err=%v, want only %s", tc.grant, page.Hits, err, tc.wantID)
+		}
+	}
+	// Scalar filters are byte-exact too: a spaced plugin filter matches
+	// no row instead of being trimmed onto p1.
+	page, err := s.Search(ctx, SearchQuery{PluginID: " p1", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 0 {
+		t.Fatalf("spaced-plugin filter hits=%+v err=%v, want none", page.Hits, err)
+	}
+	page, err = s.Search(ctx, SearchQuery{FolderExtID: " inbox", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "space-mail" {
+		t.Fatalf("spaced-folder filter hits=%+v err=%v, want space-mail only", page.Hits, err)
+	}
+}

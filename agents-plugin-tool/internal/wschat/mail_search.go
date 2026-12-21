@@ -35,19 +35,19 @@ func candidateTuple(m Message) []string {
 // candidateIdentity is the exact canonical five-tuple
 // (sort_key, ext_msg_id, plugin_id, workspace_ext_id, conversation_ext_id)
 // as a comparable array key — no separator joining, so embedded NULs or
-// other bytes in IDs cannot alias distinct tuples. Components are trimmed
-// because archive ingestion trim-normalises IDs and sort text
-// (wsmailarchive.normalizeMessage / CanonicalSortKeyText) while the legacy
-// cache stores adapter keys verbatim: an untrimmed legacy copy and its
-// trimmed archive copy are the same canonical tuple, and only an exact
-// match may de-duplicate or borrow snippet/sender fields.
+// other bytes in IDs cannot alias distinct tuples. Components are
+// compared byte-exact: both stores preserve adapter IDs verbatim
+// (wsmailarchive keeps valid IDs untouched, see its identity contract),
+// so a leading-space ID is a distinct principal from its trimmed
+// counterpart and must never de-duplicate or borrow snippet/sender
+// fields across that boundary; only an exact match may do so.
 func candidateIdentity(m Message) [5]string {
 	return [5]string{
-		strings.TrimSpace(m.SortKey),
-		strings.TrimSpace(m.ExtMsgID),
-		strings.TrimSpace(m.PluginID),
-		strings.TrimSpace(m.WorkspaceExtID),
-		strings.TrimSpace(m.ConversationExtID),
+		m.SortKey,
+		m.ExtMsgID,
+		m.PluginID,
+		m.WorkspaceExtID,
+		m.ConversationExtID,
 	}
 }
 
@@ -113,11 +113,9 @@ const draftsFolderExclusion = `NOT EXISTS (SELECT 1 FROM chat_conversations dc W
 // by the query's workspace/conversation filters, minus workspace- and
 // conversation-tombstoned scopes. An empty result is a deny-all grant;
 // callers must not fall back to an unscoped archive search. Returned
-// components are trim-normalised to the archive store's canonical form
-// (its ingestion trims IDs and its Search trims grants): a leading-space
-// prefs ID would otherwise pass the archive SQL grant yet fail the
-// hitFolder re-check below and silently drop the archive copy. The legacy
-// side reads the prefs table directly, so its matching is unchanged.
+// components are the prefs IDs byte-exact, matching the archive store's
+// verbatim identity contract: a leading-space prefs ID grants only that
+// exact folder and no trimmed counterpart.
 func (s *Store) authorizedMailFolders(ctx context.Context, plugins []string, workspace, conversation string) ([]wsmailarchive.Folder, error) {
 	folders := []wsmailarchive.Folder{}
 	if len(plugins) == 0 {
@@ -137,9 +135,6 @@ func (s *Store) authorizedMailFolders(ctx context.Context, plugins []string, wor
 			if err := rows.Scan(&f.PluginID, &f.WorkspaceExtID, &f.FolderExtID); err != nil {
 				return err
 			}
-			f.PluginID = strings.TrimSpace(f.PluginID)
-			f.WorkspaceExtID = strings.TrimSpace(f.WorkspaceExtID)
-			f.FolderExtID = strings.TrimSpace(f.FolderExtID)
 			folders = append(folders, f)
 		}
 		return rows.Err()
@@ -169,9 +164,9 @@ func (s *Store) archiveSearchCandidates(ctx context.Context, q wsmailarchive.Sea
 
 func hitFolder(m wsmailarchive.Message) wsmailarchive.Folder {
 	return wsmailarchive.Folder{
-		PluginID:       strings.TrimSpace(m.PluginID),
-		WorkspaceExtID: strings.TrimSpace(m.WorkspaceExtID),
-		FolderExtID:    strings.TrimSpace(m.FolderExtID),
+		PluginID:       m.PluginID,
+		WorkspaceExtID: m.WorkspaceExtID,
+		FolderExtID:    m.FolderExtID,
 	}
 }
 

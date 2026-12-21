@@ -64,10 +64,7 @@ func (s MailBackfillState) Folder() Folder {
 const backfillColumns = `plugin_id, workspace_ext_id, folder_ext_id, oldest_cursor, status, fetched_count, last_error, updated_at`
 
 func normalizeFolder(f Folder) (Folder, error) {
-	f.PluginID = strings.TrimSpace(f.PluginID)
-	f.WorkspaceExtID = strings.TrimSpace(f.WorkspaceExtID)
-	f.FolderExtID = strings.TrimSpace(f.FolderExtID)
-	if f.PluginID == "" || f.WorkspaceExtID == "" || f.FolderExtID == "" {
+	if !validID(f.PluginID) || !validID(f.WorkspaceExtID) || !validID(f.FolderExtID) {
 		return Folder{}, fmt.Errorf("%w: plugin_id, workspace_ext_id and folder_ext_id are required", ErrInvalidBackfillState)
 	}
 	return f, nil
@@ -175,9 +172,7 @@ func (s *Store) GetBackfillState(ctx context.Context, folder Folder) (MailBackfi
 // all folders without scanning other scopes. Rows are per-Folder metadata
 // (never message payloads), so the result is bounded by the folder count.
 func (s *Store) ListBackfillStates(ctx context.Context, pluginID, workspaceExtID string) ([]MailBackfillState, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	workspaceExtID = strings.TrimSpace(workspaceExtID)
-	if pluginID == "" || workspaceExtID == "" {
+	if !validID(pluginID) || !validID(workspaceExtID) {
 		return nil, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidBackfillState)
 	}
 	out := []MailBackfillState{}
@@ -324,9 +319,9 @@ func (s *Store) CheckpointBackfill(ctx context.Context, folder Folder, expectedC
 	if err != nil {
 		return MailBackfillState{}, err
 	}
-	expectedCursor = strings.TrimSpace(expectedCursor)
-	nextCursor = strings.TrimSpace(nextCursor)
-	if nextCursor == "" {
+	// Cursors are opaque IDs: compared and stored byte-exact (see
+	// identity.go); only validity uses TrimSpace.
+	if !validID(nextCursor) {
 		return MailBackfillState{}, fmt.Errorf("%w: next cursor must be non-empty", ErrInvalidBackfillState)
 	}
 	if fetchedDelta < 0 {
@@ -356,7 +351,7 @@ func (s *Store) CompleteBackfill(ctx context.Context, folder Folder, expectedCur
 	if err != nil {
 		return MailBackfillState{}, err
 	}
-	expectedCursor = strings.TrimSpace(expectedCursor)
+	// expectedCursor is compared byte-exact (see identity.go).
 	var out MailBackfillState
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		var casErr error
@@ -382,7 +377,8 @@ func (s *Store) FailBackfill(ctx context.Context, folder Folder, expectedCursor,
 	if err != nil {
 		return MailBackfillState{}, err
 	}
-	expectedCursor = strings.TrimSpace(expectedCursor)
+	// expectedCursor is compared byte-exact (see identity.go); errorText
+	// is a non-ID diagnostic and keeps its trim below.
 	errorText = strings.TrimSpace(errorText)
 	if errorText == "" {
 		return MailBackfillState{}, fmt.Errorf("%w: error text is required", ErrInvalidBackfillState)

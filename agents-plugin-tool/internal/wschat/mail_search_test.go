@@ -480,10 +480,10 @@ func TestMailArchiveFederatedSearchSameExtMsgIDAcrossConversations(t *testing.T)
 	}
 }
 
-// Archive ingestion trim-normalises IDs (normalizeMessage) while the legacy
-// cache stores adapter keys verbatim, so a leading-space conversation ID
-// must still dedupe to the archive copy and pass the authorized grant
-// re-check — without widening the grant to any other folder.
+// Both stores preserve adapter IDs byte-exact (valid IDs are never
+// trimmed), so a leading-space conversation ID must still dedupe to the
+// archive copy and pass the authorized grant re-check under its exact
+// original ID — without widening the grant to any other folder.
 func TestMailArchiveFederatedSearchLeadingSpaceIDs(t *testing.T) {
 	ctx := context.Background()
 	cache := chatTestCache(t, NewProjector(nil, nil, nil))
@@ -499,14 +499,65 @@ func TestMailArchiveFederatedSearchLeadingSpaceIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
-	if len(page.Hits) != 1 || !page.Hits[0].Archived || page.Hits[0].ConversationExtID != "inbox" || page.Hits[0].Snippet != "needle spacedarchive" {
-		t.Fatalf("leading-space Search hits=%+v, want the single trimmed archive copy", page.Hits)
+	if len(page.Hits) != 1 || !page.Hits[0].Archived || page.Hits[0].ConversationExtID != " inbox" || page.Hits[0].Snippet != "needle spacedarchive" {
+		t.Fatalf("leading-space Search hits=%+v, want the single archive copy under its exact original ID %q", page.Hits, " inbox")
 	}
 	apage, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
 	if err != nil {
 		t.Fatalf("AuthorizedSearch: %v", err)
 	}
-	if len(apage.Hits) != 1 || !apage.Hits[0].Archived || apage.Hits[0].ConversationExtID != "inbox" || apage.Hits[0].Snippet != "needle spacedarchive" {
-		t.Fatalf("leading-space AuthorizedSearch hits=%+v, want the single trimmed archive copy (grant re-check must not drop it)", apage.Hits)
+	if len(apage.Hits) != 1 || !apage.Hits[0].Archived || apage.Hits[0].ConversationExtID != " inbox" || apage.Hits[0].Snippet != "needle spacedarchive" {
+		t.Fatalf("leading-space AuthorizedSearch hits=%+v, want the single archive copy under its exact original ID (grant re-check must not drop it)", apage.Hits)
+	}
+}
+
+// A grant for one folder must never widen to a folder whose ID differs
+// only by surrounding spaces, on either side of the federation: the
+// legacy (chat) side joins prefs by exact ID, and the archive side
+// matches grant tuples byte-exact. Each folder below carries one legacy
+// live hit and one retained archive-only (deleted-on-server) hit, so
+// both sides are exercised in both opt-in directions.
+func TestMailArchiveFederatedAuthorizedSearchSpacedFolderGrantsExact(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", " inbox", "inbox")
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u1", map[string]any{"display_name": "Legacy Sender"}))
+	mailSearchLegacy(t, cache, "plugin-a", "w", " inbox", "space-legacy", 100, 1, "needle spacelegacy")
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "plain-legacy", 200, 1, "needle plainlegacy")
+	spaceRetained := mailSearchArchiveMessage("plugin-a", "w", " inbox", "inbox", "space-retained", 300, 1, "needle spaceretained")
+	spaceRetained.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, archive, spaceRetained)
+	plainRetained := mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "plain-retained", 400, 1, "needle plainretained")
+	plainRetained.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, archive, plainRetained)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	for _, tc := range []struct {
+		opted, denied string
+		want          []string
+	}{
+		{" inbox", "inbox", []string{"plugin-a/w/ inbox/space-retained", "plugin-a/w/ inbox/space-legacy"}},
+		{"inbox", " inbox", []string{"plugin-a/w/inbox/plain-retained", "plugin-a/w/inbox/plain-legacy"}},
+	} {
+		authorizedTestPrefs(t, cache, "plugin-a", "w", tc.opted, true, false)
+		authorizedTestPrefs(t, cache, "plugin-a", "w", tc.denied, false, false)
+		page, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+		if err != nil {
+			t.Fatalf("AuthorizedSearch opted=%q: %v", tc.opted, err)
+		}
+		if got := authorizedHitIDs(page.Hits); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("AuthorizedSearch opted=%q hits=%v, want only the opted-in folder's legacy+retained hits %v", tc.opted, got, tc.want)
+		}
+		for _, hit := range page.Hits {
+			if hit.ConversationExtID != tc.opted {
+				t.Fatalf("AuthorizedSearch opted=%q leaked folder %q: %+v", tc.opted, hit.ConversationExtID, hit)
+			}
+		}
+		// Retained archive copy first (newer sort key), legacy copy second.
+		if !page.Hits[0].Archived || page.Hits[1].Archived {
+			t.Fatalf("AuthorizedSearch opted=%q archived flags = %v/%v, want retained archive hit then legacy hit", tc.opted, page.Hits[0].Archived, page.Hits[1].Archived)
+		}
 	}
 }

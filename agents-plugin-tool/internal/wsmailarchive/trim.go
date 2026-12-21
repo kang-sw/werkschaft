@@ -96,12 +96,15 @@ type trimFilter struct {
 
 func normalizeTrimRequest(req MailArchiveTrimRequest) (trimFilter, error) {
 	f := trimFilter{
-		pluginID:        strings.TrimSpace(req.PluginID),
-		workspaceExtID:  strings.TrimSpace(req.WorkspaceExtID),
+		// Scope IDs are opaque and matched byte-exact (see identity.go):
+		// a spaced plugin/workspace/folder selector must never retarget
+		// a trim onto the trimmed principal's messages.
+		pluginID:        req.PluginID,
+		workspaceExtID:  req.WorkspaceExtID,
 		deletedOnly:     req.DeletedOnServerOnly,
 		attachmentsOver: req.AttachmentsOverBytes,
 	}
-	if f.pluginID == "" || f.workspaceExtID == "" {
+	if !validID(f.pluginID) || !validID(f.workspaceExtID) {
 		return trimFilter{}, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidTrimRequest)
 	}
 	if f.attachmentsOver < 0 {
@@ -109,8 +112,7 @@ func normalizeTrimRequest(req MailArchiveTrimRequest) (trimFilter, error) {
 	}
 	seen := make(map[string]struct{}, len(req.FolderExtIDs))
 	for _, folder := range req.FolderExtIDs {
-		folder = strings.TrimSpace(folder)
-		if folder == "" {
+		if !validID(folder) {
 			return trimFilter{}, fmt.Errorf("%w: folder_ext_ids contains an empty entry", ErrInvalidTrimRequest)
 		}
 		if _, dup := seen[folder]; dup {

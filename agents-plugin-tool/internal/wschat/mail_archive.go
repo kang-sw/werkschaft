@@ -665,7 +665,10 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	// (size + SHA-256) by PutBlob; a hash is never taken as authority.
 	legacyID := blobID
 	if legacyID == "" && strings.HasPrefix(extRef, "blob:") {
-		legacyID = strings.TrimSpace(strings.TrimPrefix(extRef, "blob:"))
+		// Blob IDs are opaque: the extracted ID is compared byte-exact
+		// against archived references (stream validation rejects IDs
+		// outside the blob-ID alphabet downstream).
+		legacyID = strings.TrimPrefix(extRef, "blob:")
 	}
 	if legacyID == "" && wsext.ValidateBlobID(extRef) == nil {
 		legacyID = extRef
