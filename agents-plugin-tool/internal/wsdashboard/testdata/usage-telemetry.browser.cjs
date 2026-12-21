@@ -74,7 +74,11 @@ async function exerciseTelemetry(page, pop, now, out) {
   async function refresh(gemini) {
     agy.resets.gemini = gemini;
     agy.resetWindows = agy.resetWindows.map(rw => rw.window === 'five_hour' && rw.group === 'gemini' ? { ...rw, resetsAt: gemini } : rw);
+    // option(next) exists before and after a rebuild, so wait for the old
+    // option node to disconnect (the menus were rebuilt) before asserting.
+    const stale = await reset.locator('option[data-slot="' + slotIDs.claude + '"]').first().elementHandle();
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(el => !el.isConnected, stale);
     await option(gemini || next).waitFor({ state: 'attached' });
   }
 

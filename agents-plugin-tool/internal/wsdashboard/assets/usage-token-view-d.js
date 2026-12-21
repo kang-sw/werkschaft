@@ -532,7 +532,7 @@
       function resetOptions() {
         var found = [];
         (function walk(node) {
-          (node.children || []).forEach(function (child) {
+          Array.from(node.children || []).forEach(function (child) {
             if (child.tagName === "option") found.push(child);
             walk(child);
           });
