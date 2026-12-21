@@ -107,6 +107,10 @@ function wrapWorld(world, state, s) {
       }
       const modern = state.mode === 'rescueModern';
       const mixed = state.mode === 'mixed';
+      // On modern the daemon's own full stop stops the PTY holder
+      // itself; desktop never stops a residual via /holders there.
+      // Legacy leaves it for the consented desktop stop.
+      if (modern) state.stoppedHolders.add('term1');
       return json(409, { shutting_down: false, stopped: [], remaining: rescueItems(modern, mixed) });
     }
     if (target.pathname === '/shutdown' && method === 'POST') {
@@ -400,7 +404,7 @@ test('ordinary legacy Full Quit via close+RuntimeManager never offers rescue and
   assert.equal(s.manager.pinned().version, '0.55.12');
 });
 
-test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel, then Continue stops holders and flags /shutdown/all once', async t => {
+test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel, then Continue flags /shutdown/all once without holder stops', async t => {
   const s = setupWorld(t, { mode: 'rescueModern', refuseFirst56: false });
   await connectRunning(s, '0.56.0-canary.4');
   assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in s.starts[0].env, false, 'inherited env scrubbed on ordinary modern launch');
@@ -428,13 +432,13 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
   assert.deepEqual(c.quits, ['quit']);
   assert.equal(c.exit.isClosing(), true);
-  assert.deepEqual(s.state.stopIds, ['term1']);
+  assert.deepEqual(s.state.stopIds, [], 'modern never stops a residual via /holders');
   const flagged = s.state.shutdownAlls.filter(entry => entry.flagged);
   assert.equal(flagged.length, 1, 'the modern override fires exactly once');
   assert.equal(flagged[0].search, '?ignore_unverified_remote=1');
   assert.equal(s.state.shutdownAlls.filter(entry => !entry.flagged).length, 3);
   assert.equal(s.state.drains.length, 0, 'no legacy drain on 0.56');
-  assert.ok(s.state.events.indexOf('stop:term1') < s.state.events.lastIndexOf('shutdownAll:flagged'));
+  assert.equal(s.state.events.includes('stop:term1'), false);
   const logs = s.logs.join('\n');
   assertNoSecrets(logs, 'logs');
   assert.ok(s.logs.includes('remote-lock rescue cancelled'));

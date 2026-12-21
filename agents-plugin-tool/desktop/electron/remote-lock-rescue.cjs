@@ -37,6 +37,48 @@ function canonicalDomain(domain) {
   return typeof domain === 'string' && UUID_SHAPE.test(domain) ? domain.toLowerCase() : null;
 }
 
+// The exact domain string as received: case is preserved and never
+// folded, so a history attempt_id must match the 409 lock_domain
+// byte-for-byte. Inconsistent casing is failed evidence, not a match.
+function exactDomain(domain) {
+  return typeof domain === 'string' && domain !== '' && UUID_SHAPE.test(domain) ? domain : null;
+}
+
+// Go wsholder.ValidID: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ and not the
+// reserved script directory name. Only such an id is safely routable
+// to POST /holders/<id>/stop.
+const VALID_HOLDER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+function isValidHolderId(id) {
+  return typeof id === 'string' && id !== 'bin' && VALID_HOLDER_ID.test(id);
+}
+
+// Placeholder for a present field whose value is not a safe normalized
+// scalar: classification sees a present-but-invalid value (never
+// absent, never the original nested/secrecy-bearing data).
+const INVALID_FIELD = Object.freeze({});
+function normalizedField(value, predicate) {
+  if (value === undefined) return undefined;
+  return predicate(value) ? value : INVALID_FIELD;
+}
+const isStringValue = value => typeof value === 'string';
+const isBooleanValue = value => typeof value === 'boolean';
+const isNumberValue = value => typeof value === 'number';
+
+// Normalize a remaining item's error to the exact remote containment
+// sentence when it parses as one; anything else (free text, a tail
+// past the sentence, a non-string) becomes the invalid placeholder so
+// no raw tail is ever carried in the rescue source. Diagnostics use
+// their own projection and are unaffected.
+function normalizedError(error) {
+  if (error === undefined) return undefined;
+  if (typeof error !== 'string') return INVALID_FIELD;
+  const remote = parseRemoteContainmentError(error);
+  if (!remote) return INVALID_FIELD;
+  const reason = remote.reason === 'not_durably_recorded'
+    ? 'cleanup is not durably recorded' : 'cleanup has not been acknowledged';
+  return `the locked job's containment domain is not proven empty: remote profile "${remote.profile}" ${reason}`;
+}
+
 // A short printable identifier (holder id, exec id): never free text.
 function isBoundedId(value) {
   return typeof value === 'string' && value.length >= 1 && value.length <= 128 &&
@@ -82,31 +124,30 @@ function sameOwnerProof(a, b) {
 // ---- original 409 evidence ----------------------------------------------------
 
 // Extract the evidence source from raw remaining items: own allowlisted
-// fields only, never the session blob. Undefined means absent (the
-// frozen lock-failure wire omits zero fields), which the classifier
-// below distinguishes from a present value.
+// fields only, never the session blob, and only safe normalized scalars
+// (a present non-scalar becomes the invalid placeholder, never the
+// original nested value). Undefined means absent (the frozen
+// lock-failure wire omits zero fields), which the classifier below
+// distinguishes from a present value.
 function extractRemainingSource(items) {
   if (!Array.isArray(items)) return [];
   return items.map(item => {
     if (!isRecord(item)) return {};
     const child = own(item, 'child');
-    const error = own(item, 'error');
     return {
-      id: own(item, 'id'),
-      lockDomain: own(item, 'lock_domain'),
-      attached: own(item, 'attached'),
-      cause: own(item, 'cause'),
-      pid: own(item, 'pid'),
-      protocol: own(item, 'protocol'),
-      startedAt: own(item, 'started_at'),
-      restartSafe: own(item, 'restart_safe'),
+      id: normalizedField(own(item, 'id'), isStringValue),
+      lockDomain: normalizedField(own(item, 'lock_domain'), isStringValue),
+      attached: normalizedField(own(item, 'attached'), isBooleanValue),
+      cause: normalizedField(own(item, 'cause'), isStringValue),
+      pid: normalizedField(own(item, 'pid'), isNumberValue),
+      protocol: normalizedField(own(item, 'protocol'), isNumberValue),
+      startedAt: normalizedField(own(item, 'started_at'), isNumberValue),
+      restartSafe: normalizedField(own(item, 'restart_safe'), isBooleanValue),
       hasChild: child !== undefined && child !== null,
-      // Bounded: an exact remote sentence is well under this length, and
-      // an over-long error can never classify, so its tail is not kept.
-      error: typeof error === 'string' && error.length > 512 ? error.slice(0, 512) : error,
-      lockProfile: own(item, 'lock_profile'),
-      remoteCleanupState: own(item, 'remote_cleanup_state'),
-      remoteUnverifiedTerminal: own(item, 'remote_unverified_terminal'),
+      error: normalizedError(own(item, 'error')),
+      lockProfile: normalizedField(own(item, 'lock_profile'), isStringValue),
+      remoteCleanupState: normalizedField(own(item, 'remote_cleanup_state'), isStringValue),
+      remoteUnverifiedTerminal: normalizedField(own(item, 'remote_unverified_terminal'), isBooleanValue),
     };
   });
 }
@@ -124,29 +165,68 @@ function hasFrozenLockShape(source) {
     (source.cause === undefined || source.cause === '');
 }
 
+// Shared locks-view scan for correlateHistory and locksViewConflicts.
+// A view is usable evidence only when it carries no /api/locks error
+// (a present nonempty or non-string `error` fails closed), every
+// scanned item is a record with a well-formed attempt_id domain, and
+// no attempt_id is a case-variant of a wanted domain (inconsistent
+// casing is ambiguous evidence, never a match). Malformed or missing
+// attempt ids fail the whole view: no partial matching. Returns the
+// scanned lists, or null.
+function scanAttemptLists(view, wantedDomains, { requireHistory }) {
+  if (!isRecord(view)) return null;
+  const error = own(view, 'error');
+  if (error !== undefined && error !== '') return null;
+  const wanted = wantedDomains instanceof Set ? wantedDomains : new Set(wantedDomains || []);
+  const foldedWanted = new Map();
+  for (const domain of wanted) {
+    const folded = exactDomain(domain);
+    if (!folded) return null;
+    const key = folded.toLowerCase();
+    const prior = foldedWanted.get(key);
+    if (prior !== undefined && prior !== folded) return null;
+    foldedWanted.set(key, folded);
+  }
+  const lists = {};
+  const names = ['active', 'queued', 'history'];
+  for (const name of names) {
+    const list = own(view, name);
+    if (name === 'history' && !requireHistory && list === undefined) {
+      lists[name] = [];
+      continue;
+    }
+    if (!Array.isArray(list)) return null;
+    for (const item of list) {
+      if (!isRecord(item)) return null;
+      const attempt = own(item, 'attempt_id');
+      const exact = exactDomain(attempt);
+      if (!exact) return null;
+      const wantedExact = foldedWanted.get(exact.toLowerCase());
+      if (wantedExact !== undefined && wantedExact !== exact) return null;
+    }
+    lists[name] = list;
+  }
+  return lists;
+}
+
 // Correlate basic entries against one GET /api/locks answer. Every
 // domain must match exactly one history attempt with a consistent
 // accepted terminal outcome, and no active/queued item may name a
 // domain. Returns correlated entries sorted by domain, or null.
 function correlateHistory(basicEntries, locksView) {
-  if (!isRecord(locksView)) return null;
-  const active = own(locksView, 'active');
-  const queued = own(locksView, 'queued');
-  const history = own(locksView, 'history');
-  if (!Array.isArray(active) || !Array.isArray(queued) || !Array.isArray(history)) return null;
+  if (!Array.isArray(basicEntries)) return null;
   const domains = new Set(basicEntries.map(entry => entry.domain));
-  for (const list of [active, queued]) {
+  const scanned = scanAttemptLists(locksView, domains, { requireHistory: true });
+  if (!scanned) return null;
+  for (const list of [scanned.active, scanned.queued]) {
     for (const item of list) {
-      if (!isRecord(item)) return null;
-      const attempt = own(item, 'attempt_id');
-      if (typeof attempt === 'string' && domains.has(attempt)) return null;
+      if (domains.has(own(item, 'attempt_id'))) return null;
     }
   }
   const byAttempt = new Map();
-  for (const item of history) {
-    if (!isRecord(item)) return null;
+  for (const item of scanned.history) {
     const attempt = own(item, 'attempt_id');
-    if (typeof attempt !== 'string' || !domains.has(attempt)) continue;
+    if (!domains.has(attempt)) continue;
     const matches = byAttempt.get(attempt) || [];
     matches.push(item);
     byAttempt.set(attempt, matches);
@@ -165,6 +245,11 @@ function correlateHistory(basicEntries, locksView) {
     if (!isBoundedId(execId)) return null;
     if (!Number.isSafeInteger(finishedAt) || finishedAt <= 0) return null;
     if (own(item, 'profile') !== basic.profile) return null;
+    // When the history row names its host, it must be the remote
+    // profile exactly; an absent host_id (older projections) is the
+    // only tolerated omission.
+    const hostId = own(item, 'host_id');
+    if (hostId !== undefined && hostId !== basic.profile) return null;
     entries.push({
       domain: basic.domain, profile: basic.profile, reason: basic.reason,
       holderId: basic.holderId, execId, outcome, finishedAt,
@@ -177,15 +262,12 @@ function correlateHistory(basicEntries, locksView) {
 // True when a locks view names any of the domains as active/queued (or
 // the view is too malformed to prove it does not): fail closed.
 function locksViewConflicts(view, domains) {
-  if (!isRecord(view)) return true;
   const wanted = domains instanceof Set ? domains : new Set(domains);
-  for (const key of ['active', 'queued']) {
-    const list = own(view, key);
-    if (!Array.isArray(list)) return true;
+  const scanned = scanAttemptLists(view, wanted, { requireHistory: false });
+  if (!scanned) return true;
+  for (const list of [scanned.active, scanned.queued]) {
     for (const item of list) {
-      if (!isRecord(item)) return true;
-      const attempt = own(item, 'attempt_id');
-      if (typeof attempt === 'string' && wanted.has(attempt)) return true;
+      if (wanted.has(own(item, 'attempt_id'))) return true;
     }
   }
   return false;
@@ -207,7 +289,7 @@ function buildEvidence(sourceItems, { version, legacyCutover = false, locksView 
   const basic = [];
   for (const source of sourceItems) {
     if (!isRecord(source)) return null;
-    const domain = canonicalDomain(source.lockDomain);
+    const domain = exactDomain(source.lockDomain);
     if (!domain || domains.has(domain)) return null;
     domains.add(domain);
     if (!hasFrozenLockShape(source)) return null;
@@ -249,19 +331,27 @@ function buildEvidence(sourceItems, { version, legacyCutover = false, locksView 
 
 // ---- holder census ------------------------------------------------------------
 
-// Summarize one /holders entry from own fields only. A holder is a
-// verified live non-lock residual only when it is provably live (pid,
-// protocol and start all recorded) and provably not one of the 409 lock
-// failures: its id is absent from the lock holder set (an eligible 409
-// census contains no live holder, so a live process holder cannot be a
-// lock row), and any child it reports runs in a known mode. Anything
-// else is unknown evidence and refuses the census.
-function summarizeHolderCensus(listing, lockHolderIds) {
+// Summarize one /holders listing from own fields only. Post-409, a
+// live holder's absence of proof proves nothing: a new lock may have
+// arrived after the 409, and a pipe or childless holder cannot
+// positively prove it is not that lock. A non-lock residual is
+// therefore verified only as a RUNNING PTY child (locks are never
+// PTYs) with a known safe routable holder id (Go wsholder.ValidID),
+// can_stop permission, complete non-contradictory metadata and no
+// cause. Residuals are a legacy-cutover-only allowance: with
+// allowResiduals false (modern), any non-lock holder entry refuses
+// the census, so nothing is ever stopped via /holders on modern.
+// A 409 lock-id entry may still be listed only in its exact frozen
+// dead shape; attached, live-looking, or otherwise contradictory
+// lock-id entries refuse the census. Anything else unknown also
+// refuses: guessed stops are forbidden.
+function summarizeHolderCensus(listing, lockHolderIds, { allowResiduals = false } = {}) {
   if (!isRecord(listing)) return null;
   const incomplete = own(listing, 'incomplete');
   if (incomplete === true || (incomplete !== undefined && typeof incomplete !== 'boolean')) return null;
   const holders = own(listing, 'holders');
   if (!Array.isArray(holders)) return null;
+  const canStop = own(listing, 'can_stop') === true;
   const lockIds = lockHolderIds instanceof Set ? lockHolderIds : new Set(lockHolderIds || []);
   const seen = new Set();
   const residuals = [];
@@ -275,35 +365,39 @@ function summarizeHolderCensus(listing, lockHolderIds) {
     const startedAt = own(holder, 'started_at');
     const attached = own(holder, 'attached');
     const restartSafe = own(holder, 'restart_safe');
+    const cause = own(holder, 'cause');
+    const child = own(holder, 'child');
     if (lockIds.has(id)) {
-      // A 409 lock holder may still be listed, but only in its frozen
-      // dead shape; a live-looking entry contradicts the 409 census.
-      const live = (Number.isSafeInteger(pid) && pid > 0) ||
-        (Number.isSafeInteger(protocol) && protocol > 0) ||
-        (Number.isSafeInteger(startedAt) && startedAt > 0);
-      if (live) return null;
+      // Only the exact frozen dead shape corroborates the 409: not
+      // attached, no pid, zero protocol/start, not restart-safe, no
+      // cause, no child. Anything else contradicts it.
+      if (attached !== false || pid !== undefined ||
+          !(protocol === undefined || protocol === 0) ||
+          !(startedAt === undefined || startedAt === 0) ||
+          !(restartSafe === undefined || restartSafe === false) ||
+          !(cause === undefined || cause === '') ||
+          (child !== undefined && child !== null)) return null;
       continue;
     }
+    if (allowResiduals !== true) return null;
+    if (!isValidHolderId(id) || !canStop) return null;
     if (!Number.isSafeInteger(pid) || pid <= 0 ||
         !Number.isSafeInteger(protocol) || protocol < 1 ||
         !Number.isSafeInteger(startedAt) || startedAt <= 0 ||
         typeof attached !== 'boolean' ||
-        (restartSafe !== undefined && typeof restartSafe !== 'boolean')) return null;
-    let childMode = null;
-    let childState = null;
-    const child = own(holder, 'child');
-    if (child !== undefined && child !== null) {
-      if (!isRecord(child)) return null;
-      const mode = own(child, 'mode');
-      const state = own(child, 'state');
-      if (mode !== undefined && mode !== 'pty' && mode !== 'pipe') return null;
-      if (state !== undefined && typeof state !== 'string') return null;
-      childMode = typeof mode === 'string' ? mode : null;
-      childState = typeof state === 'string' ? state : null;
-    }
+        typeof restartSafe !== 'boolean') return null;
+    if (cause !== undefined && cause !== '') return null;
+    if (!isRecord(child)) return null;
+    // The daemon reports a child only for an attached holder and a
+    // cause only for an unattached one; the mirror image contradicts
+    // the listing's own construction.
+    if (attached !== true) return null;
+    const mode = own(child, 'mode');
+    const state = own(child, 'state');
+    if (mode !== 'pty' || state !== 'running') return null;
     residuals.push({
       id, pid, protocol, startedAt,
-      restartSafe: restartSafe === true, attached, childMode, childState,
+      restartSafe, attached, childMode: mode, childState: state,
     });
   }
   residuals.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -363,7 +457,7 @@ function validatePlan(plan) {
   if (!Number.isSafeInteger(count) || count <= 0) return null;
   if (!Array.isArray(entries) || entries.length !== count) return null;
   if (!sortedUniqueStrings(profiles) || !profiles.every(profile => isValidProfileName(profile))) return null;
-  if (!sortedUniqueStrings(domains) || !domains.every(domain => canonicalDomain(domain) === domain)) return null;
+  if (!sortedUniqueStrings(domains) || !domains.every(domain => exactDomain(domain) === domain)) return null;
   if (!sortedUniqueStrings(holderIds) || holderIds.length !== count || !holderIds.every(isBoundedId)) return null;
   const entryDomains = entries.map(entry => (isRecord(entry) ? own(entry, 'domain') : undefined));
   if (!entryDomains.every((domain, i) => domain === domains[i])) return null;
@@ -386,18 +480,20 @@ function validatePlan(plan) {
     }
   }
   if (!Array.isArray(residuals)) return null;
+  // Residuals are a legacy-cutover-only allowance: a modern plan
+  // carries none, and resume never stops a holder via /holders on
+  // modern (the daemon's own flagged full stop owns holder stops).
+  if (!legacy && residuals.length !== 0) return null;
   const residualIds = residuals.map(entry => (isRecord(entry) ? own(entry, 'id') : undefined));
   if (!residualIds.every(isBoundedId) || new Set(residualIds).size !== residualIds.length) return null;
   for (const residual of residuals) {
+    if (!isValidHolderId(own(residual, 'id'))) return null;
     if (!Number.isSafeInteger(own(residual, 'pid')) || own(residual, 'pid') <= 0) return null;
     if (!Number.isSafeInteger(own(residual, 'protocol')) || own(residual, 'protocol') < 1) return null;
     if (!Number.isSafeInteger(own(residual, 'startedAt')) || own(residual, 'startedAt') <= 0) return null;
-    if (typeof own(residual, 'attached') !== 'boolean') return null;
+    if (own(residual, 'attached') !== true) return null;
     if (typeof own(residual, 'restartSafe') !== 'boolean') return null;
-    const mode = own(residual, 'childMode');
-    if (mode !== null && mode !== 'pty' && mode !== 'pipe') return null;
-    const state = own(residual, 'childState');
-    if (state !== null && typeof state !== 'string') return null;
+    if (own(residual, 'childMode') !== 'pty' || own(residual, 'childState') !== 'running') return null;
   }
   let proof = null;
   if (legacy) {
@@ -453,7 +549,7 @@ function freezePlan(plan) {
 module.exports = {
   RESCUE_MAX_BYTES, ACCEPTED_HISTORY_OUTCOMES,
   classifyDaemonVersion, ownerProofFromHealth, sameOwnerProof,
-  canonicalDomain, extractRemainingSource, buildEvidence, correlateHistory,
+  canonicalDomain, exactDomain, isValidHolderId, extractRemainingSource, buildEvidence, correlateHistory,
   locksViewConflicts, summarizeHolderCensus,
   validatePlan, sameEvidence, sameEntryList, sameResidualList, freezePlan,
 };

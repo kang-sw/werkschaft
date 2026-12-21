@@ -384,7 +384,8 @@ class Daemon {
   // resumeRemoteRescue(plan, { legacyCutover, callerVersion }) runs only
   // after the user consented to that plan: it re-verifies the same
   // daemon, re-reads the holder census and lock history read-only,
-  // stops verified non-lock residuals, rechecks with an unflagged
+  // stops verified PTY residuals in legacy cutover only (never via
+  // /holders on modern), rechecks with an unflagged
   // /shutdown/all (modern daemons only then receive
   // ?ignore_unverified_remote=1; legacy daemons are drained with
   // POST /shutdown upgrade intent), and returns a standard fullStop
@@ -423,6 +424,15 @@ class Daemon {
     return value;
   }
 
+  // Modern daemons answer /api/locks?history=0 with the same active
+  // and queued lists but no cold history, so a large retained history
+  // cannot overflow the rescue read bound. Legacy daemons get the
+  // exact frozen /api/locks route, whose history the correlation
+  // needs.
+  _locksRoute(legacy) {
+    return legacy ? '/api/locks' : '/api/locks?history=0';
+  }
+
   async _stopVerifiedHolder(id) {
     const headers = await this._rescueCookieHeaders();
     const answer = await request(this.io.fetch,
@@ -443,11 +453,11 @@ class Daemon {
       if (!gate) return null;
       const legacy = gate.kind === 'legacy';
       if (legacy && legacyCutover !== true) return null;
-      const locksView = await this._readRescueJson('/api/locks');
+      const locksView = await this._readRescueJson(this._locksRoute(legacy));
       const evidence = buildEvidence(source, { version: fresh.version, legacyCutover, locksView });
       if (!evidence) return null;
       const listing = await this._readRescueJson('/holders');
-      const census = summarizeHolderCensus(listing, new Set(evidence.holderIds));
+      const census = summarizeHolderCensus(listing, new Set(evidence.holderIds), { allowResiduals: legacy });
       if (!census) return null;
       let ownerProof = null;
       if (legacy) {
@@ -488,35 +498,41 @@ class Daemon {
       let census;
       try {
         const listing = await this._readRescueJson('/holders');
-        census = summarizeHolderCensus(listing, new Set(plan.holderIds));
+        census = summarizeHolderCensus(listing, new Set(plan.holderIds), { allowResiduals: plan.legacy });
         if (!census || !sameResidualList(census.residuals, plan.residuals)) return notSent();
-        const locksView = await this._readRescueJson('/api/locks');
+        const locksView = await this._readRescueJson(this._locksRoute(plan.legacy));
         if (!historyMatchesPlan(plan, locksView)) return notSent();
       } catch { return notSent(); }
-      for (const residual of census.residuals) {
-        let status;
-        try { status = await this._stopVerifiedHolder(residual.id); } catch { return failed(); }
-        if (status !== 204) return failed();
+      // Verified PTY residuals are stopped via /holders in legacy
+      // cutover only; on modern the daemon's own full stop owns
+      // holder stops and desktop never stops a residual here.
+      if (plan.legacy) {
+        for (const residual of census.residuals) {
+          let status;
+          try { status = await this._stopVerifiedHolder(residual.id); } catch { return failed(); }
+          if (status !== 204) return failed();
+        }
       }
       if (census.residuals.length > 0) {
         let after = null;
         try {
           const listing = await this._readRescueJson('/holders');
-          after = summarizeHolderCensus(listing, new Set(plan.holderIds));
+          after = summarizeHolderCensus(listing, new Set(plan.holderIds), { allowResiduals: plan.legacy });
         } catch { return notSent(); }
         if (!after || after.residuals.length !== 0) return notSent();
       }
       let recheck;
       try { recheck = await this._postShutdownAll(FULL_STOP_ROUTE); } catch { return notSent(); }
       if (ownField(recheck, 'kind') === 'stopped') {
-        return plan.legacy
-          ? { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { ...plan.ownerProof } }
-          : recheck;
+        // The unflagged recheck stopped everything itself: the
+        // blockers disappeared, so this is a normal stop with no
+        // legacy rescue exception or dead-owner proof.
+        return recheck;
       }
       if (ownField(recheck, 'kind') !== 'incomplete') return recheck;
       let evidence = null;
       try {
-        const freshLocks = await this._readRescueJson('/api/locks');
+        const freshLocks = await this._readRescueJson(this._locksRoute(plan.legacy));
         evidence = buildEvidence(ownField(recheck, 'rescueSource'), {
           version: plan.version, legacyCutover, locksView: freshLocks,
         });
@@ -606,6 +622,12 @@ function classifyFullStop(status, body) {
     case 202: return answer && answer.shutting_down === true && remaining && remaining.length === 0 ? { kind: 'stopped' } : { kind: 'unknown' };
     case 409: {
       if (!(remaining && remaining.length)) return { kind: 'unknown' };
+      // A 409 claiming shutting_down is contradictory (the daemon
+      // sets it only on a completed stop): fail closed as unknown
+      // with diagnostics preserved and no rescue evidence attached.
+      if (answer.shutting_down === true) {
+        return { kind: 'unknown', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) };
+      }
       const outcome = { kind: 'incomplete', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) };
       // The original-item evidence source for a later remote-rescue
       // inspection rides along non-enumerably: it extracts only

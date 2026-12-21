@@ -230,41 +230,198 @@ test('modern evidence: spine fields required and matching, no cleanup proof', ()
   assert.equal(build(items, { locksView: view }), null);
 });
 
-test('census: verified live non-lock residuals, PTY and pipe; lock ids only in dead shape', () => {
+test('census: only a verified RUNNING PTY residual in legacy mode; lock ids only in exact dead shape', () => {
   const lockIds = new Set(['gc-pass1']);
-  const listing = holders => ({ holders, failures: [], can_stop: true });
+  const listing = (holders, extra = {}) => ({ holders, failures: [], can_stop: true, ...extra });
+  const legacy = { allowResiduals: true };
   const pty = { id: 'term1', pid: 4300, protocol: 1, started_at: 3000, restart_safe: true, attached: true, child: { state: 'running', mode: 'pty', pid: 4301 } };
   const pipe = { id: 'sess1', pid: 4400, protocol: 1, started_at: 3100, restart_safe: false, attached: false };
   const deadLock = { id: 'gc-pass1', protocol: 0, started_at: 0, restart_safe: false, attached: false };
-  const census = rescue.summarizeHolderCensus(listing([pty, pipe, deadLock]), lockIds);
-  assert.deepEqual(census.residuals.map(r => r.id), ['sess1', 'term1']);
-  assert.equal(census.residuals[1].childMode, 'pty');
-  // A live-looking lock-id holder contradicts the 409 census.
-  assert.equal(rescue.summarizeHolderCensus(listing([{ ...deadLock, pid: 5 }]), lockIds), null);
-  assert.equal(rescue.summarizeHolderCensus(listing([{ ...deadLock, protocol: 1 }]), lockIds), null);
-  // Unknown-shape non-lock holders refuse: guessed stops are forbidden.
+  const census = rescue.summarizeHolderCensus(listing([pty, deadLock]), lockIds, legacy);
+  assert.deepEqual(census.residuals.map(r => r.id), ['term1']);
+  assert.equal(census.residuals[0].childMode, 'pty');
+  assert.equal(census.residuals[0].childState, 'running');
+  // Dead lock entries alone are fine in either mode.
+  assert.deepEqual(rescue.summarizeHolderCensus(listing([deadLock]), lockIds).residuals, []);
+  assert.deepEqual(rescue.summarizeHolderCensus(listing([deadLock]), lockIds, legacy).residuals, []);
+  // Modern (no residual allowance) refuses any non-lock holder entry,
+  // even a verified PTY: nothing is stopped via /holders on modern.
+  assert.equal(rescue.summarizeHolderCensus(listing([pty]), lockIds), null);
+  assert.equal(rescue.summarizeHolderCensus(listing([pty]), lockIds, { allowResiduals: false }), null);
+  // Pipe, absent-child, and non-running PTY holders cannot positively
+  // prove they are not a lock that arrived after the 409.
+  for (const holder of [
+    pipe,
+    { id: 'sess1', pid: 4400, protocol: 1, started_at: 3100, restart_safe: false, attached: true, child: { state: 'running', mode: 'pipe', pid: 4401 } },
+    { ...pty, child: { state: 'exited', mode: 'pty' } },
+    { ...pty, child: { state: 'none', mode: 'pty' } },
+    { ...pty, child: { state: 'running' } },
+    { ...pty, child: { mode: 'pty' } },
+    { ...pty, child: { state: 'running', mode: 'weird' } },
+    { ...pty, child: 'running' },
+    { ...pty, cause: 'no_answer' },
+    { ...pty, attached: false },
+    { id: 'term9', pid: 4300, protocol: 1, started_at: 3000, attached: true, child: { state: 'running', mode: 'pty' } },
+    { ...pty, id: 'bin' },
+    { ...pty, id: 'bad id' },
+    { ...pty, id: 'durable.abc' },
+    { ...pty, id: 'a'.repeat(65) },
+    { ...pty, id: '-leading' },
+  ]) {
+    assert.equal(rescue.summarizeHolderCensus(listing([holder]), lockIds, legacy), null, JSON.stringify(holder));
+  }
+  // can_stop must be true for a residual to be stoppable evidence.
+  assert.equal(rescue.summarizeHolderCensus(listing([pty], { can_stop: false }), lockIds, legacy), null);
+  assert.equal(rescue.summarizeHolderCensus({ holders: [pty], failures: [] }, lockIds, legacy), null);
+  // A live-looking, attached, or otherwise contradictory lock-id
+  // holder contradicts the 409 census in either mode.
+  for (const holder of [
+    { ...deadLock, pid: 5 },
+    { ...deadLock, protocol: 1 },
+    { ...deadLock, started_at: 5 },
+    { ...deadLock, attached: true },
+    { ...deadLock, attached: 'no' },
+    { ...deadLock, restart_safe: true },
+    { ...deadLock, cause: 'token' },
+    { ...deadLock, child: { state: 'running', mode: 'pty' } },
+    { ...deadLock, pid: 'x' },
+  ]) {
+    assert.equal(rescue.summarizeHolderCensus(listing([holder]), lockIds, legacy), null, JSON.stringify(holder));
+    assert.equal(rescue.summarizeHolderCensus(listing([holder]), lockIds), null);
+  }
+  // Unknown-shape non-lock holders refuse in legacy mode too.
   for (const holder of [
     { id: 'h1', attached: true },
-    { id: 'h1', pid: 1, protocol: 1, started_at: 5, attached: 'yes' },
-    { id: 'h1', pid: 1, protocol: 0, started_at: 5, attached: true },
-    { id: 'h1', pid: 1, protocol: 1, started_at: 0, attached: true },
-    { id: 'h1', pid: 1, protocol: 1, started_at: 5, attached: true, child: { mode: 'weird' } },
-    { id: 'h1', pid: 1, protocol: 1, started_at: 5, attached: true, child: 'running' },
+    { id: 'h1', pid: 1, protocol: 1, started_at: 5, attached: 'yes', restart_safe: true, child: { state: 'running', mode: 'pty' } },
+    { id: 'h1', pid: 1, protocol: 0, started_at: 5, attached: true, restart_safe: true, child: { state: 'running', mode: 'pty' } },
+    { id: 'h1', pid: 1, protocol: 1, started_at: 0, attached: true, restart_safe: true, child: { state: 'running', mode: 'pty' } },
   ]) {
-    assert.equal(rescue.summarizeHolderCensus(listing([holder]), lockIds), null, JSON.stringify(holder.id) + String(holder.pid));
+    assert.equal(rescue.summarizeHolderCensus(listing([holder]), lockIds, legacy), null);
   }
   // Incomplete listing, duplicate ids, malformed shapes refuse.
-  assert.equal(rescue.summarizeHolderCensus({ holders: [], incomplete: true }, lockIds), null);
-  assert.equal(rescue.summarizeHolderCensus(listing([pty, { ...pty }]), lockIds), null);
-  assert.equal(rescue.summarizeHolderCensus({ holders: 'x' }, lockIds), null);
-  assert.equal(rescue.summarizeHolderCensus(null, lockIds), null);
+  assert.equal(rescue.summarizeHolderCensus({ holders: [], incomplete: true }, lockIds, legacy), null);
+  assert.equal(rescue.summarizeHolderCensus(listing([pty, { ...pty }]), lockIds, legacy), null);
+  assert.equal(rescue.summarizeHolderCensus({ holders: 'x' }, lockIds, legacy), null);
+  assert.equal(rescue.summarizeHolderCensus(null, lockIds, legacy), null);
   // Session getters on holder entries are never read.
   let reads = 0;
-  const trapped = { ...pipe, id: 'sess2' };
+  const trapped = { ...pty, id: 'term2' };
   Object.defineProperty(trapped, 'session', { enumerable: true, get() { reads++; throw new Error('SECRET'); } });
-  const trappedCensus = rescue.summarizeHolderCensus(listing([trapped]), lockIds);
+  const trappedCensus = rescue.summarizeHolderCensus(listing([trapped]), lockIds, legacy);
   assert.equal(trappedCensus.residuals.length, 1);
   assert.equal(reads, 0);
+});
+
+test('locks view: error field, malformed attempt ids, casing, and host_id fail closed without partial matches', () => {
+  const one = [CASES[0]];
+  const items = legacyItems(one);
+  // /api/locks error (lock_view.go) is failed evidence, as is a
+  // malformed non-string error value.
+  for (const error of ['lock state unavailable', 42, { message: 'x' }]) {
+    const view = freshLocks();
+    view.error = error;
+    assert.equal(legacyBuild(items, view), null, String(error));
+    assert.equal(rescue.locksViewConflicts(view, [CASES[0].domain]), true);
+  }
+  // Malformed or missing attempt ids anywhere fail the whole view,
+  // even on an unrelated history row (no partial matching).
+  for (const mutate of [
+    view => { view.history.push({ attempt_id: '', profile: 'builder-1' }); },
+    view => { view.history.push({ profile: 'builder-1' }); },
+    view => { view.history.push({ attempt_id: 42 }); },
+    view => { view.history.push({ attempt_id: 'not-a-domain' }); },
+    view => { view.active.push({ profile: 'builder-1' }); },
+    view => { view.queued.push({ attempt_id: null }); },
+  ]) {
+    const view = freshLocks();
+    mutate(view);
+    assert.equal(legacyBuild(items, view), null);
+  }
+  // Inconsistent casing is rejected, never silently folded: an
+  // uppercase 409 domain does not match a lowercase history attempt,
+  // and a case-variant duplicate makes an exact match ambiguous.
+  // (CASES domains are digit-only, so use a lettered domain here.)
+  const lettered = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+  const lowerItems = legacyItems([{ ...CASES[0], domain: lettered }]);
+  const upperItems = legacyItems([{ ...CASES[0], domain: lettered.toUpperCase() }]);
+  const letteredView = attempt => {
+    const view = freshLocks();
+    view.history[0].attempt_id = attempt;
+    return view;
+  };
+  assert.equal(legacyBuild(upperItems, letteredView(lettered)), null, 'upper 409 vs lower history');
+  const variantDup = letteredView(lettered);
+  variantDup.history.push({ ...variantDup.history[0], attempt_id: lettered.toUpperCase() });
+  assert.equal(legacyBuild(lowerItems, variantDup), null, 'case-variant duplicate');
+  const variantActive = letteredView(lettered);
+  variantActive.active.push({ attempt_id: lettered.toUpperCase() });
+  assert.equal(legacyBuild(lowerItems, variantActive), null, 'case-variant active');
+  assert.equal(rescue.locksViewConflicts(variantActive, [lettered]), true);
+  // Exact casing on both sides is preserved and still correlates.
+  const upperEvidence = legacyBuild(upperItems, letteredView(lettered.toUpperCase()));
+  assert.equal(upperEvidence.count, 1);
+  assert.equal(upperEvidence.domains[0], lettered.toUpperCase());
+  // host_id, when present on the matching row, must equal the profile
+  // exactly; absent host_id (older projections) is tolerated.
+  const badHost = freshLocks();
+  badHost.history[0].host_id = 'other-host';
+  assert.equal(legacyBuild(items, badHost), null, 'host_id mismatch');
+  const emptyHost = freshLocks();
+  emptyHost.history[0].host_id = '';
+  assert.equal(legacyBuild(items, emptyHost), null, 'empty host_id');
+  const noHost = freshLocks();
+  delete noHost.history[0].host_id;
+  assert.ok(legacyBuild(items, noHost), 'absent host_id tolerated');
+});
+
+test('extraction: only allowlisted normalized scalars, never the raw error tail or nested values', () => {
+  const item = legacyItem(CASES[0]);
+  item.error = `${suffix('builder-1', REASON_NOT_RECORDED)}: SECRET_TAIL`;
+  item.id = { secret: 'SECRET_ID' };
+  item.cause = ['SECRET_CAUSE'];
+  item.lock_profile = { secret: 'SECRET_PROFILE' };
+  const source = sourceOf([item]);
+  assert.equal(JSON.stringify(source).includes('SECRET'), false, 'no nested or tail secrecy carried');
+  assert.equal(typeof source[0].error, 'object', 'unparseable error is a present invalid placeholder');
+  assert.equal(legacyBuild([item]), null);
+  // A valid exact sentence is carried only as that exact sentence.
+  const good = sourceOf([legacyItem(CASES[0])]);
+  assert.equal(good[0].error, suffix('builder-1', REASON_NOT_RECORDED));
+  // Non-string scalars of the wrong type are present-invalid, not absent.
+  const wrongTypes = legacyItem(CASES[0]);
+  wrongTypes.pid = 'SECRET_PID';
+  wrongTypes.attached = 'false';
+  const wrongSource = sourceOf([wrongTypes]);
+  assert.equal(JSON.stringify(wrongSource).includes('SECRET'), false);
+  assert.equal(rescue.buildEvidence(wrongSource, {
+    version: '0.55.12', legacyCutover: true, locksView: freshLocks(),
+  }), null);
+});
+
+test('validatePlan: modern plans carry no residuals; legacy residuals are RUNNING PTY only', () => {
+  const domain = CASES[0].domain;
+  const ptyResidual = { id: 'term1', pid: 4300, protocol: 1, startedAt: 3000, restartSafe: true, attached: true, childMode: 'pty', childState: 'running' };
+  const modernPlan = residuals => ({
+    version: '0.56.0', legacy: false, count: 1, profiles: ['builder-1'], domains: [domain], holderIds: ['gc-pass1'],
+    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1', execId: null, outcome: null, finishedAt: null }],
+    residuals, ownerProof: null,
+  });
+  assert.ok(rescue.validatePlan(modernPlan([])));
+  assert.equal(rescue.validatePlan(modernPlan([ptyResidual])), null, 'modern residual refuses');
+  const hash = 'a'.repeat(64);
+  const legacyPlan = residuals => ({
+    version: '0.55.12', legacy: true, count: 1, profiles: ['builder-1'], domains: [domain], holderIds: ['gc-pass1'],
+    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1', execId: 'exec_alpha-beta-gamma', outcome: 'pass', finishedAt: 1760000060000 }],
+    residuals, ownerProof: { pid: 4242, version: '0.55.12', content_hash: hash },
+  });
+  assert.ok(rescue.validatePlan(legacyPlan([ptyResidual])));
+  assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childMode: 'pipe' }])), null);
+  assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childState: 'exited' }])), null);
+  assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childMode: null, childState: null }])), null);
+  assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, id: 'bin' }])), null);
+  const letteredUpper = 'ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF';
+  assert.ok(rescue.validatePlan({ ...legacyPlan([]), domains: [letteredUpper], entries: [{ ...legacyPlan([]).entries[0], domain: letteredUpper }] }),
+    'exact-cased plan domains validate');
 });
 
 test('owner proof projects the normalized 0.55.x core and requires a real hash', () => {

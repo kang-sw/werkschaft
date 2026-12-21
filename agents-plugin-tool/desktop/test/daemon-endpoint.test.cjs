@@ -146,6 +146,11 @@ test('full stop classification follows endpoint.rs', () => {
   assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: [] })), { kind: 'stopped' });
   assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: ['x'] })), { kind: 'unknown' });
   assert.deepEqual(ep.classifyFullStop(409, body({ remaining: ['a', 'b'] })), { kind: 'incomplete', remaining: 2, remainingItems: [] });
+  // A 409 claiming shutting_down is contradictory: unknown, with
+  // diagnostics preserved and no rescue evidence attached.
+  const shutting409 = ep.classifyFullStop(409, body({ shutting_down: true, remaining: ['a'] }));
+  assert.deepEqual(shutting409, { kind: 'unknown', remaining: 1, remainingItems: [] });
+  assert.equal('rescueSource' in shutting409, false);
   assert.deepEqual(ep.classifyFullStop(409, body({ remaining: [
     { id: 'hjob', pid: 4200, attached: true, cause: 'token', lock_domain: '3f8a1c2e-1234-4a5b-8c9d-0123456789ab', error: 'the holder still runs after the stop', session: { cancel_token: 'SECRET_SESSION' } },
     'not-a-record',
@@ -400,7 +405,7 @@ async function rescueDashboard(t, overrides = {}) {
   const state = {
     pid: 4242, version: '0.55.12', contentHash: RESCUE_HASH,
     started_at: '2026-11-29T00:00:00Z', token: crypto.randomBytes(32).toString('hex'),
-    cookieOk: true, locksRaw: null, locksRedirect: false, lockReads: 0,
+    cookieOk: true, locksRaw: null, locksRedirect: false, lockReads: 0, canStop: true,
     locks: rescueLocksView(), holders: [rescuePtyHolder(), rescueDeadLockHolder()],
     modern: false, remainingCalls: 0, remainingOverride: null, seen: [], ...overrides,
   };
@@ -436,7 +441,7 @@ async function rescueDashboard(t, overrides = {}) {
       }
       if (url.pathname === '/holders' && req.method === 'GET') {
         if (!cookieOk) return send(403, {});
-        return send(200, { holders: state.holders, failures: [], can_stop: true });
+        return send(200, { holders: state.holders, failures: [], can_stop: state.canStop });
       }
       const stopMatch = url.pathname.match(/^\/holders\/([^/]+)\/stop$/);
       if (stopMatch && req.method === 'POST') {
@@ -454,6 +459,9 @@ async function rescueDashboard(t, overrides = {}) {
         const remaining = state.remainingOverride
           ? state.remainingOverride(state.remainingCalls)
           : rescueRemaining({ modern: state.modern });
+        if (remaining === null) {
+          return send(202, { shutting_down: true, stopped: [], remaining: [] });
+        }
         return send(409, { shutting_down: false, stopped: [], remaining });
       }
       if (url.pathname === '/shutdown' && req.method === 'POST') {
@@ -497,6 +505,8 @@ test('rescue legacy: inspect builds the plan read-only, resume stops PTY then dr
   assert.equal(countSeen(s.state, 'POST /shutdown '), 0);
   // Cookie + Origin actually reached the cookie routes.
   const locksRead = s.state.seen.find(r => r.url === '/api/locks');
+  assert.ok(locksRead, 'legacy locks reads use the exact frozen route');
+  assert.ok(s.state.seen.filter(r => r.url.startsWith('/api/locks')).every(r => r.url === '/api/locks'));
   assert.equal(locksRead.headers.cookie, 'ws_session=cookie-val');
   assert.equal(locksRead.headers.origin, `http://127.0.0.1:${s.state.port}`);
   // A copied outcome loses the non-enumerable evidence source fail-closed.
@@ -535,7 +545,7 @@ test('rescue legacy dev: exact version retained, owner proof carries the normali
 });
 
 test('rescue modern: flagged shutdown/all only after the unflagged recheck matches', async (t) => {
-  const s = await rescueDashboard(t, { version: '0.56.0-canary.4', modern: true });
+  const s = await rescueDashboard(t, { version: '0.56.0-canary.4', modern: true, holders: [rescueDeadLockHolder()] });
   const daemon = await ep.discoverAt(s.root, s.io);
   const outcome = await daemon.fullStop();
   const plan = await daemon.inspectRemoteRescue(outcome);
@@ -548,6 +558,10 @@ test('rescue modern: flagged shutdown/all only after the unflagged recheck match
   const marked = s.state.seen.filter(r => r.method === 'POST' && r.url.startsWith('/shutdown/all'));
   assert.deepEqual(marked.map(r => r.url), ['/shutdown/all', '/shutdown/all', '/shutdown/all?ignore_unverified_remote=1']);
   assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no legacy drain on a modern daemon');
+  assert.equal(countSeen(s.state, 'POST /holders/'), 0, 'no holder stop via /holders on modern');
+  const locksReads = s.state.seen.filter(r => r.url.startsWith('/api/locks'));
+  assert.ok(locksReads.length > 0);
+  assert.ok(locksReads.every(r => r.url === '/api/locks?history=0'), 'modern locks reads omit cold history');
   assert.equal(seenPaths(s.state).some(p => p.includes('/locks/wake')), false);
 });
 
@@ -620,4 +634,56 @@ test('rescue modern refuses a legacy-shaped 409 and vice versa', async (t) => {
   const legacyDaemon = await ep.discoverAt(legacy.root, legacy.io);
   assert.equal(await legacyDaemon.inspectRemoteRescue(await legacyDaemon.fullStop(), { legacyCutover: true }), null,
     'spine fields contradict the frozen legacy wire');
+});
+
+test('rescue eligibility: pipe residual, can_stop false, and locks error refuse inspection with no stops', async (t) => {
+  const pipeHolder = { id: 'sess1', pid: 4400, protocol: 1, started_at: 3100, restart_safe: false, attached: true, child: { state: 'running', mode: 'pipe', pid: 4401 } };
+  for (const overrides of [
+    { holders: [pipeHolder, rescueDeadLockHolder()] },
+    { holders: [{ ...rescuePtyHolder(), child: undefined }], },
+    { canStop: false },
+    { locks: { ...rescueLocksView(), error: 'lock state unavailable' } },
+  ]) {
+    const s = await rescueDashboard(t, overrides);
+    const daemon = await ep.discoverAt(s.root, s.io);
+    const outcome = await daemon.fullStop();
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(await daemon.inspectRemoteRescue(outcome, { legacyCutover: true }), null);
+    assert.equal(countSeen(s.state, 'POST /holders/'), 0, 'no guessed pool stop');
+    assert.equal(countSeen(s.state, 'POST /shutdown '), 0);
+  }
+});
+
+test('rescue modern: a live PTY refuses inspection, and appearing before resume aborts pre-POST', async (t) => {
+  { // PTY present at inspect: no plan on modern.
+    const s = await rescueDashboard(t, { version: '0.56.0', modern: true });
+    const daemon = await ep.discoverAt(s.root, s.io);
+    assert.equal(await daemon.inspectRemoteRescue(await daemon.fullStop()), null);
+    assert.equal(countSeen(s.state, 'POST /holders/'), 0);
+  }
+  { // PTY appears between consent and resume: abort before any
+    // destructive POST (no /holders stop, no shutdown/all recheck).
+    const s = await rescueDashboard(t, { version: '0.56.0', modern: true, holders: [rescueDeadLockHolder()] });
+    const daemon = await ep.discoverAt(s.root, s.io);
+    const plan = await daemon.inspectRemoteRescue(await daemon.fullStop());
+    assert.ok(plan);
+    s.state.holders = [rescuePtyHolder(), rescueDeadLockHolder()];
+    const result = await daemon.resumeRemoteRescue(plan, {});
+    assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
+    assert.equal(countSeen(s.state, 'POST /holders/'), 0);
+    assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1, 'only the original fullStop');
+  }
+});
+
+test('rescue legacy: an unflagged recheck that succeeds returns plain stopped, no drain or proof', async (t) => {
+  const s = await rescueDashboard(t, {
+    remainingOverride: calls => calls === 1 ? rescueRemaining() : null,
+  });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const plan = await daemon.inspectRemoteRescue(await daemon.fullStop(), { legacyCutover: true });
+  assert.ok(plan);
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'stopped' }, 'no rescuedLegacy exception on changed evidence');
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no legacy drain after a successful recheck');
+  assert.equal(countSeen(s.state, 'POST /shutdown/all?'), 0, 'no modern flag on a legacy daemon');
 });
