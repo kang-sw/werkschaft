@@ -3,22 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Werkschaft · 메일 확장 (Mail Extension) 인터랙티브 목업</title>
+  <title>Werkschaft · 메일 확장 (Mail Extension) 인터랙티브 목업 v2</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="sim-root">
-    <!-- Top Viewport & Breakpoint Simulator Bar (outside simulated Werkschaft panel chrome) -->
-    <header class="sim-bar" aria-label="뷰포트 브레이크포인트 시뮬레이터">
+    <!-- Top Mockup Viewport & Simulation Control Strip -->
+    <header class="sim-bar" aria-label="뷰포트 브레이크포인트 및 AI 시뮬레이션 바">
       <div class="sim-brand">
         <span class="sim-brand-dot" aria-hidden="true"></span>
-        <span>Werkschaft 메일 확장 프로토타입</span>
+        <span>Werkschaft 메일 확장 v2</span>
       </div>
       <div class="sim-presets" role="group" aria-label="화면 폭 프리셋">
         <button type="button" class="sim-btn active" data-preset="full">전체폭 3단 (1280px+)</button>
         <button type="button" class="sim-btn" data-preset="drawer820">2단 드로어 (820px)</button>
         <button type="button" class="sim-btn" data-preset="dock640">도킹 카드 1단 (640px · 주 타겟)</button>
       </div>
+      <button type="button" class="sim-ai-btn" id="simBgAiDraftBtn" title="에이전트가 현재 포커스를 뺏지 않고 백그라운드에서 새 ✦ 초안 탭을 추가하는 동작 시뮬레이션">
+        <span>+ 백그라운드 AI 초안 시뮬레이션</span>
+      </button>
       <div class="sim-meta">
         <span class="sim-pill" id="simWidthPill" title="현재 렌더링된 패널 너비와 활성 브레이크포인트">
           <strong id="simWidthVal" class="num">--px</strong>
@@ -41,7 +44,7 @@
             <span class="ws-panel-sub" id="adapterAccount">kang.sw@hanbit-tech.co.kr</span>
           </div>
 
-          <!-- Compact tab switcher shown in 640px Docked mode (when vertical rail hides) -->
+          <!-- Compact tab switcher shown in 640px Docked mode -->
           <div class="ws-head-tabs" role="tablist" aria-label="도킹 모드 탭 전환">
             <button type="button" class="ibtn active" data-tab="mail" title="메일">
               <svg class="ico" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 5l9 7 9-7"/></svg>
@@ -58,11 +61,6 @@
             <button type="button" class="btn-primary btn-sm dock-compose-btn" id="dockComposeBtn" title="새 메일 쓰기">
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg>
               <span>쓰기</span>
-            </button>
-            <button type="button" class="ai-tray-trigger" id="aiTrayToggleBtn" title="AI 협업 및 초안 승인 트레이 열기/접기">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
-              <span>AI 협업</span>
-              <span class="ai-tray-count num" id="aiPendingCount" hidden>0</span>
             </button>
             <button type="button" class="ibtn" id="panelMaximizeBtn" title="전체폭 3단으로 확대 / 복원">
               <svg class="ico" viewBox="0 0 24 24"><path d="M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7"/></svg>
@@ -109,13 +107,13 @@
               </div>
             </aside>
 
-            <!-- Main Column: Header/Toolbar + AI Tray + List/Reader Split -->
+            <!-- Main Column: Header/Toolbar + List/Reader Split -->
             <div class="mail-main" id="mailMain" data-dock-pane="list">
               <!-- Folder Header + Search + Action Toolbar -->
               <div class="mail-chrome-card">
                 <div class="mail-header-row">
                   <div class="folder-heading-group">
-                    <button type="button" class="ibtn sidebar-toggle-btn" id="sidebarToggleBtn" title="메일함 사이드바 열기/접기">
+                    <button type="button" class="ibtn" id="sidebarToggleBtn" title="메일함 사이드바 열기/접기">
                       <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
                     </button>
                     <button type="button" class="folder-title-btn" id="folderDropdownBtn" title="메일함 선택">
@@ -183,11 +181,14 @@
                   </div>
 
                   <div class="tb-right">
+                    <button type="button" class="tb-collapse-all-pill" id="tbCollapseAllTreeBtn" hidden title="목록에 펼쳐진 모든 메일 본문 접기">
+                      <span>모두 접기</span>
+                    </button>
                     <button type="button" class="ibtn" id="tbRefreshBtn" title="메일 새로고침">
                       <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5"/></svg>
                     </button>
                     <div class="view-seg" role="group" aria-label="화면 분할 모드">
-                      <button type="button" class="ibtn" data-layout="list-only" title="목록만 보기">
+                      <button type="button" class="ibtn" data-layout="list-only" title="목록만 보기 (인-트리 펼침 지원)">
                         <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
                       </button>
                       <button type="button" class="ibtn active" data-layout="split-right" title="우측 분할 보기">
@@ -200,27 +201,13 @@
                   </div>
                 </div>
 
-                <!-- Active Filter Chips Strip -->
                 <div class="active-filter-bar" id="activeFilterBar" hidden></div>
               </div>
 
-              <!-- Collapsible AI Collaboration & Draft Approval Tray -->
-              <section class="ai-tray" id="aiTray" aria-label="AI 협업 및 초안 승인 트레이">
-                <div class="ai-tray-head">
-                  <svg class="ico ico-sm" style="color:var(--wb-primary)" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
-                  <strong>AI 협업 · 초안 승인 트레이</strong>
-                  <small id="aiTraySummary">AI가 작성한 초안은 Owner 확인 후 직접 발송됩니다</small>
-                  <button type="button" class="ibtn" id="aiTrayCloseBtn" title="트레이 접기" style="margin-inline-start:auto">
-                    <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>
-                  </button>
-                </div>
-                <div class="ai-tray-body" id="aiTrayBody"></div>
-              </section>
-
               <!-- Split Workspace: Mail List + Thread Reader -->
               <div class="mail-workspace" id="mailWorkspace" data-layout="split-right">
-                <!-- Mail List Pane -->
-                <section class="list-pane" aria-label="메일 목록">
+                <!-- Mail List Pane (supports In-Tree Indented Expansion with Sticky Header in 목록만 mode!) -->
+                <section class="list-pane" id="listPane" aria-label="메일 목록">
                   <div class="list-table-head" id="listTableHead" hidden>
                     <span></span>
                     <span></span>
@@ -232,9 +219,12 @@
                     <button type="button" class="sort-btn right" data-sort="size">크기 <span>▾</span></button>
                   </div>
                   <div class="list-scroll" id="mailListScroll"></div>
+                  <button type="button" class="jump-pill" id="listJumpPillBtn" hidden>
+                    <span>↓ 본문 끝 · 다음 메일로</span>
+                  </button>
                 </section>
 
-                <!-- Thread Reader Pane -->
+                <!-- Thread Reader Pane (Split Views & 640px Docked Card Drill-Down) -->
                 <section class="reader-pane" id="readerPane" aria-label="메일 스레드 본문">
                   <div class="reader-top-bar" id="readerTopBar"></div>
                   <div class="reader-scroll" id="readerScroll"></div>
@@ -281,47 +271,83 @@
           </div>
         </div>
 
-        <!-- Slide-Over Composer Overlay -->
-        <div class="composer-backdrop" id="composerBackdrop" hidden>
-          <section class="composer-sheet" role="dialog" aria-modal="true" aria-labelledby="composerTitle">
-            <div class="composer-head">
-              <h3 id="composerTitle">새 메일 쓰기</h3>
-              <span class="ai-draft-pill" id="composerAiPill" hidden>AI 작성 초안 · 확인 후 직접 발송</span>
-              <button type="button" class="ibtn" id="composerCloseBtn" title="작성 창 닫기" style="margin-inline-start:auto">
-                <svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18 M6 6l12 12"/></svg>
+        <!-- ==================== UNIFIED MULTI-DRAFT TABBED COMPOSER & BOTTOM DRAFT TAB STRIP ==================== -->
+        <div class="draft-dock-scrim" id="draftDockScrim" hidden></div>
+        <section class="draft-dock" id="draftDock" aria-label="통합 멀티 초안 작성기">
+          <!-- Slim Bottom Draft Tab Strip (always visible when >=1 draft tab exists) -->
+          <div class="draft-tab-strip" id="draftTabStrip">
+            <div class="draft-tabs-scroll" id="draftTabsScroll" role="tablist" aria-label="열려 있는 초안 탭"></div>
+            <button type="button" class="draft-overflow-btn" id="draftOverflowBtn" hidden title="열려 있는 모든 초안 탭 목록">+0 ▾</button>
+            <div class="draft-strip-actions">
+              <button type="button" class="ibtn" id="draftNewTabBtn" title="새 빈 초안 탭 열기 (+)">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg>
+              </button>
+              <button type="button" class="ibtn" id="draftExpandToggleBtn" title="작성기 펼치기 / 최소화">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>
               </button>
             </div>
-            <div class="composer-form">
+          </div>
+
+          <!-- Expanded Active Draft Composer Body -->
+          <div class="draft-composer-body" id="draftComposerBody" hidden>
+            <!-- Privacy Boundary & Undo Status Sub-Bar ((5468)=a) -->
+            <div class="comp-status-bar">
+              <button type="button" class="privacy-toggle-pill private" id="compPrivacyToggleBtn" title="현재 초안의 AI 공동 작성 접근 권한 전환">
+                <span>🔒 비공개 작성</span>
+              </button>
+              <span class="reader-chip ai-warn" id="compManualHandoffBadge" hidden>AI 제외 폴더 · 수동 1회 전달</span>
+              <button type="button" class="undo-pill-btn" id="compUndoBtn" hidden title="직전 AI 작성/수정 이전 내용으로 되돌리기">
+                <span>↺ 이전 내용으로 되돌리기</span>
+              </button>
+              <span class="comp-saved-hint" id="compSavedHint">임시보관함 자동 저장됨</span>
+            </div>
+
+            <div class="composer-form" id="composerForm">
               <div class="comp-field">
                 <label for="compTo">받는사람</label>
-                <input type="text" id="compTo" placeholder="이메일 주소 (쉼표로 구분)">
+                <input type="text" id="compTo" placeholder="이메일 주소 (쉼표로 구분)" autocomplete="off">
               </div>
               <div class="comp-field">
                 <label for="compCc">참조 (Cc)</label>
-                <input type="text" id="compCc" placeholder="참조 수신자 (선택)">
+                <input type="text" id="compCc" placeholder="참조 수신자 (선택)" autocomplete="off">
               </div>
               <div class="comp-field" id="compBccRow" hidden>
                 <label for="compBcc">숨은참조</label>
-                <input type="text" id="compBcc" placeholder="숨은참조 수신자 (선택)">
+                <input type="text" id="compBcc" placeholder="숨은참조 수신자 (선택)" autocomplete="off">
               </div>
               <div class="comp-field">
                 <label for="compSubject">제목</label>
-                <input type="text" id="compSubject" placeholder="메일 제목을 입력하세요">
+                <input type="text" id="compSubject" placeholder="메일 제목을 입력하세요" autocomplete="off">
               </div>
+
+              <!-- Quiet AI-Filled Banner with 1-Click Undo -->
+              <div class="ai-filled-banner" id="aiFilledBanner" hidden>
+                <span>✦ AI가 초안을 작성했습니다 · 내용을 확인한 뒤 직접 발송하세요.</span>
+                <button type="button" class="btn-tonal btn-sm" id="aiFilledUndoBtn">1클릭 되돌리기</button>
+              </div>
+
+              <!-- In-Place AI Co-Authoring Bar ((5467)=a) -->
+              <div class="ai-coauthor-bar" id="aiCoauthorBar"></div>
+
+              <!-- Inline AI Change / Diff Preview Card (never overwrites human edits silently!) -->
+              <div class="ai-diff-card" id="aiDiffCard" hidden></div>
+
               <div class="comp-attach-row" id="compAttachRow"></div>
               <textarea class="comp-body-area" id="compBody" placeholder="메일 본문을 작성하세요..."></textarea>
             </div>
+
             <div class="composer-foot">
               <button type="button" class="btn-tonal btn-sm" id="compAddAttachBtn">+ 파일 첨부 (데모)</button>
               <button type="button" class="btn-tonal btn-sm" id="compToggleBccBtn">숨은참조</button>
+              <button type="button" class="btn-danger-tonal" id="compDeleteDraftBtn" title="이 초안을 임시보관함과 탭에서 영구 삭제">초안 삭제</button>
               <span class="spacer"></span>
-              <button type="button" class="btn-tonal" id="compSaveDraftBtn">임시저장</button>
-              <button type="button" class="btn-primary" id="compSendBtn">발송</button>
+              <button type="button" class="btn-tonal btn-sm" id="compSaveDraftBtn">임시저장</button>
+              <button type="button" class="btn-primary btn-sm" id="compSendBtn">발송</button>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
 
-        <!-- Floating Popover Container (shared across menus, adv search, AI boundary) -->
+        <!-- Shared Floating Popover Container -->
         <div class="ws-popover" id="wsPopover" hidden></div>
 
         <!-- Calm Feedback Toast Container -->

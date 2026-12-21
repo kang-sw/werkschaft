@@ -1,5 +1,6 @@
-/* Werkschaft Mail Extension — Decoupled Mock API Adapter (ws-ext/v1 mail contract shape)
- * All state lives strictly in JS memory (no localStorage/sessionStorage/cookies, no late fetch()).
+/* Werkschaft Mail Extension — Decoupled Mock API Adapter v2 (ws-ext/v1 mail contract shape)
+ * Unified Multi-Draft model: all human & AI unsent drafts live in 임시보관함 and bind to the Draft Tab Strip.
+ * All state lives strictly in JS memory (zero browser storage, zero late network calls).
  */
 (function (global) {
   'use strict';
@@ -13,7 +14,6 @@
     initials: '강승'
   };
 
-  // Inline SVG data-URI diagrams revealed when user clicks "이미지 보기"
   function makeSvgDataUri(svgMarkup) {
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgMarkup.trim());
   }
@@ -31,19 +31,15 @@
           <rect x="74" y="64" width="38" height="86" rx="4" fill="#6cc39a"/>
           <text x="93" y="58" fill="#e7e7e4">94.2%</text>
           <text x="93" y="168">A라인</text>
-
           <rect x="166" y="88" width="38" height="62" rx="4" fill="#e0a36c"/>
           <text x="185" y="82" fill="#e0a36c">86.4%</text>
           <text x="185" y="168">B라인</text>
-
           <rect x="258" y="69" width="38" height="81" rx="4" fill="#6cc39a"/>
           <text x="277" y="63" fill="#e7e7e4">92.8%</text>
           <text x="277" y="168">C라인</text>
-
           <rect x="350" y="76" width="38" height="74" rx="4" fill="#7aa2ff"/>
           <text x="369" y="70" fill="#d3defb">90.5%</text>
           <text x="369" y="168">D라인</text>
-
           <rect x="442" y="60" width="38" height="90" rx="4" fill="#6cc39a"/>
           <text x="461" y="54" fill="#e7e7e4">95.1%</text>
           <text x="461" y="168">포장동</text>
@@ -57,7 +53,7 @@
         <rect x="24" y="48" width="118" height="66" rx="8" fill="#1e2024" stroke="#6cc39a" stroke-opacity="0.5"/>
         <text x="83" y="74" fill="#e7e7e4" font-family="system-ui,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle">1구간 · 투입부</text>
         <text x="83" y="94" fill="#6cc39a" font-family="system-ui,sans-serif" font-size="10" text-anchor="middle">정상 가동 유지</text>
-        <path d="M142 81 L170 81" stroke="#a2a6ad" stroke-width="2" marker-end="url(#arr)"/>
+        <path d="M142 81 L170 81" stroke="#a2a6ad" stroke-width="2"/>
         <rect x="172" y="42" width="176" height="78" rx="8" fill="#243457" stroke="#7aa2ff" stroke-opacity="0.7"/>
         <text x="260" y="68" fill="#d3defb" font-family="system-ui,sans-serif" font-size="12" font-weight="700" text-anchor="middle">2구간 · B-04 서보/PLC</text>
         <text x="260" y="88" fill="#e0a36c" font-family="system-ui,sans-serif" font-size="10.5" text-anchor="middle">전원 격리 · 12/26 09:00~17:00</text>
@@ -79,7 +75,6 @@
         <text x="150" y="78" fill="#f0797e" font-family="monospace" font-size="14" font-weight="700">68.4°C</text>
         <text x="150" y="96" fill="#e7e7e4" font-family="system-ui,sans-serif" font-size="11">인버터 단자 #2</text>
         <text x="150" y="114" fill="#a2a6ad" font-family="system-ui,sans-serif" font-size="10">권고 상한 60°C 초과</text>
-
         <rect x="288" y="44" width="248" height="92" rx="8" fill="#1e2024"/>
         <circle cx="360" cy="90" r="28" fill="#6cc39a" fill-opacity="0.22"/>
         <circle cx="360" cy="90" r="14" fill="#6cc39a" fill-opacity="0.52"/>
@@ -97,12 +92,10 @@
           <rect x="132" y="48" width="320" height="16" rx="4" fill="#2b2d32"/>
           <rect x="132" y="48" width="246" height="16" rx="4" fill="#7aa2ff"/>
           <text x="464" y="60" fill="#e7e7e4" font-family="monospace">76.8% (115 / 150)</text>
-
           <text x="24" y="94" fill="#a2a6ad">외주 엔지니어링</text>
           <rect x="132" y="82" width="320" height="16" rx="4" fill="#2b2d32"/>
           <rect x="132" y="82" width="198" height="16" rx="4" fill="#6cc39a"/>
           <text x="464" y="94" fill="#e7e7e4" font-family="monospace">61.9% (52 / 84)</text>
-
           <text x="24" y="128" fill="#a2a6ad">긴급 예비품</text>
           <rect x="132" y="116" width="320" height="16" rx="4" fill="#2b2d32"/>
           <rect x="132" y="116" width="284" height="16" rx="4" fill="#e0a36c"/>
@@ -112,7 +105,6 @@
     `)
   };
 
-  // Declarative adapter metadata (drives UI features without hardcoding groupware specifics)
   const ADAPTER_INFO = {
     plugin_id: 'hanbit-groupware-mail',
     plugin_name: '한빛 그룹웨어 메일',
@@ -131,18 +123,10 @@
       'read_receipt',
       'quick_attach',
       'folder_create',
-      'ai_handoff'
-    ],
-    quick_actions: [
-      { id: 'write-to-self', label: '내게 쓰기', folder_id: 'f-self', badge: '빠른첨부' }
-    ],
-    folder_badges: {
-      'f-sent': { label: '수신확인', tone: 'primary' },
-      'f-self': { label: '빠른첨부', tone: 'ok' }
-    }
+      'ai_coauthor'
+    ]
   };
 
-  // Corporate directory contacts
   const DIRECTORY = [
     { id: 'c1', name: '김도현', title: '팀장', dept: '생산기술본부 · 자동화설비팀', email: 'dh.kim@hanbit-tech.co.kr', ext: '3102', initials: '김도' },
     { id: 'c2', name: '박서연', title: '책임연구원', dept: '생산기술본부 · 자동화설비팀', email: 'sy.park@hanbit-tech.co.kr', ext: '3115', initials: '박서' },
@@ -156,7 +140,6 @@
     { id: 'c10', name: '임채원', title: '매니저', dept: '경영지원팀 · 사내커뮤니케이션', email: 'cw.lim@hanbit-tech.co.kr', ext: '1044', initials: '임채' }
   ];
 
-  // Folder definitions — groupware adapter folders declared via group: 'adapter'
   const initialFolders = [
     { id: 'f-all', name: '전체메일', group: 'virtual', role: 'all', icon: 'layers', ai_read_allowed: true, ai_configurable: false },
     { id: 'f-inbox', name: '받은메일함', group: 'core', role: 'inbox', icon: 'inbox', ai_read_allowed: true, ai_configurable: true },
@@ -173,7 +156,6 @@
     { id: 'f-trash', name: '휴지통', group: 'system', role: 'trash', icon: 'trash', ai_read_allowed: false, ai_configurable: true, can_empty: true }
   ];
 
-  // Rich HTML Email Bodies (designed for clean 600px readability in dark tonal surfaces)
   const LONG_HTML_MAINTENANCE_PLAN = `
     <div class="mh-doc">
       <div class="mh-banner">
@@ -182,59 +164,21 @@
       </div>
       <p>강승우 수석님, 안녕하세요. 생산기술본부 자동화설비팀 김도현입니다.</p>
       <p>다음 주 <strong>12월 26일(토) ~ 27일(일)</strong> 예정된 <strong>3공장 자동화 라인 Q4 정기 예방정비 및 B-04 서보모터·PLC 일괄 교체</strong> 최종 실행계획서와 소요 예산안을 송부드립니다. 지난 1차 검토에서 지적해 주신 <em>우회 컨베이어 부하 분산</em>과 <em>열화상 이상 개소(#2 인버터 단자) 동시 보수</em> 항목을 반영하였습니다.</p>
-
       <h4>1. 라인별 점검 일정 및 예상 정지시간</h4>
       <div class="mh-table-wrap">
         <table class="mh-table">
           <thead>
-            <tr>
-              <th>대상 구역</th>
-              <th>작업 일정</th>
-              <th>정지시간</th>
-              <th>담당 파트</th>
-              <th>리스크</th>
-            </tr>
+            <tr><th>대상 구역</th><th>작업 일정</th><th>정지시간</th><th>담당 파트</th><th>리스크</th></tr>
           </thead>
           <tbody>
-            <tr>
-              <td><strong>A라인</strong> · 고속 이송부</td>
-              <td class="num">12/26 08:00~12:00</td>
-              <td class="num">4.0h</td>
-              <td>설비보전 1파트</td>
-              <td><span class="mh-pill mh-ok">낮음</span></td>
-            </tr>
-            <tr>
-              <td><strong>B라인</strong> · B-04 서보/PLC</td>
-              <td class="num">12/26 09:00~17:00</td>
-              <td class="num">8.0h</td>
-              <td>자동화설비팀 + 외주</td>
-              <td><span class="mh-pill mh-warn">중점관리</span></td>
-            </tr>
-            <tr>
-              <td><strong>B라인</strong> · #2 인버터 단자</td>
-              <td class="num">12/26 13:00~15:30</td>
-              <td class="num">병행</td>
-              <td>전기계장파트</td>
-              <td><span class="mh-pill mh-fail">열화상 68.4°C</span></td>
-            </tr>
-            <tr>
-              <td><strong>C라인</strong> · 비전검사 캘리브레이션</td>
-              <td class="num">12/27 09:00~13:00</td>
-              <td class="num">4.0h</td>
-              <td>신뢰성검증팀</td>
-              <td><span class="mh-pill mh-ok">낮음</span></td>
-            </tr>
-            <tr>
-              <td><strong>포장동</strong> · 팔레타이저 펌웨어</td>
-              <td class="num">12/27 14:00~16:30</td>
-              <td class="num">2.5h</td>
-              <td>IT인프라·설비 합동</td>
-              <td><span class="mh-pill mh-info">사전백업</span></td>
-            </tr>
+            <tr><td><strong>A라인</strong> · 고속 이송부</td><td class="num">12/26 08:00~12:00</td><td class="num">4.0h</td><td>설비보전 1파트</td><td><span class="mh-pill mh-ok">낮음</span></td></tr>
+            <tr><td><strong>B라인</strong> · B-04 서보/PLC</td><td class="num">12/26 09:00~17:00</td><td class="num">8.0h</td><td>자동화설비팀 + 외주</td><td><span class="mh-pill mh-warn">중점관리</span></td></tr>
+            <tr><td><strong>B라인</strong> · #2 인버터 단자</td><td class="num">12/26 13:00~15:30</td><td class="num">병행</td><td>전기계장파트</td><td><span class="mh-pill mh-fail">열화상 68.4°C</span></td></tr>
+            <tr><td><strong>C라인</strong> · 비전검사 캘리브레이션</td><td class="num">12/27 09:00~13:00</td><td class="num">4.0h</td><td>신뢰성검증팀</td><td><span class="mh-pill mh-ok">낮음</span></td></tr>
+            <tr><td><strong>포장동</strong> · 팔레타이저 펌웨어</td><td class="num">12/27 14:00~16:30</td><td class="num">2.5h</td><td>IT인프라·설비 합동</td><td><span class="mh-pill mh-info">사전백업</span></td></tr>
           </tbody>
         </table>
       </div>
-
       <h4>2. 주요 기술 검토 확인사항</h4>
       <ul>
         <li><strong>LOTO(잠금·표지) 절차 준수:</strong> B-04 서보 제어반 전원 격리 후 환경안전팀 윤하늘 대리 입회 하에 잔류전압 0V 확인 서명을 완료해야 작업 개시합니다.</li>
@@ -242,7 +186,6 @@
         <li><strong>예비 부품 수급:</strong> 미쓰비시FA 측 서보 앰프(MR-J5-200G) 2대와 커넥터 하네스 세트는 어제 오후 3공장 자재창고 입고 검수를 마쳤습니다.</li>
         <li><strong>인버터 단자 발열 해소:</strong> 압착 단자 재시공 및 냉각팬 교체 후 48시간 부하 운전 시 열화상 재촬영 결과를 월요일 오전까지 공유합니다.</li>
       </ul>
-
       <h4>3. 소요 예산 요약 (단위: 만원)</h4>
       <div class="mh-kpi-row">
         <div class="mh-kpi"><span>교체 자재비</span><strong class="num">1,840</strong><small>승인 예산 내 (잔액 350)</small></div>
@@ -250,8 +193,7 @@
         <div class="mh-kpi"><span>긴급 예비품</span><strong class="num">380</strong><small>재고 2식 확보</small></div>
         <div class="mh-kpi"><span>합계</span><strong class="num accent">2,840</strong><small>전년 Q4 대비 -6.2%</small></div>
       </div>
-
-      <p>금일 <strong>오후 5시까지</strong> 검토 의견 및 일정 확정 회신 주시면, 내일 오전 본부장님 최종 결재 상신 후 현장 공지하겠습니다. 추가 확인이 필요한 사항은 편하게 회신 부탁드립니다.</p>
+      <p>금일 <strong>오후 5시까지</strong> 검토 의견 및 일정 확정 회신 주시면, 내일 오전 본부장님 최종 결재 상신 후 현장 공지하겠습니다.</p>
       <div class="mh-sig">
         <strong>김도현</strong> 팀장 · 생산기술본부 자동화설비팀<br>
         <span>Tel. 031-8040-3102 · dh.kim@hanbit-tech.co.kr</span>
@@ -263,15 +205,13 @@
     <div class="mh-doc">
       <p>강승우 수석님, 김도현 팀장님 안녕하세요. 3공장 설비보전파트 이정훈입니다.</p>
       <p>전달주신 계획서 기준 현장 사전점검을 완료했고, 아래 <strong>3가지 현장 보완 의견</strong>을 공유드립니다. 특히 B라인 인버터 단자 발열 건은 어제 야간 피크 부하 시 <strong>68.4°C</strong>까지 상승하여 이번 주말 교체 시 단자대 블록 자체를 신품으로 교체하는 것이 안전합니다.</p>
-      <div class="mh-callout mh-callout-warn">
+      <div class="mh-callout">
         <strong>현장 확인 포인트:</strong> B라인 우회 컨베이어(3구간 연계)는 12/25(금) 22:30 야간교대 직후 30분간 무부하 시운전을 마친 뒤, 토요일 08:30부터 실부하 40% 모드로 전환할 예정입니다.
       </div>
       <h4>현장 준비 체크리스트</h4>
       <div class="mh-table-wrap">
         <table class="mh-table">
-          <thead>
-            <tr><th>점검 항목</th><th>현재 상태</th><th>비고</th></tr>
-          </thead>
+          <thead><tr><th>점검 항목</th><th>현재 상태</th><th>비고</th></tr></thead>
           <tbody>
             <tr><td>서보 앰프 MR-J5-200G 2대 입고</td><td><span class="mh-pill mh-ok">완료</span></td><td>3공장 B창고 랙 #14 보관</td></tr>
             <tr><td>단자대 블록 예비품(60A) 추가 발주</td><td><span class="mh-pill mh-warn">금일 16시 도착</span></td><td>구매팀 정민수 과장님 긴급 배송 확인</td></tr>
@@ -295,9 +235,7 @@
       <h4>1. 버전별 검출 성능 비교</h4>
       <div class="mh-table-wrap">
         <table class="mh-table">
-          <thead>
-            <tr><th>지표</th><th>기존 v3.1</th><th>신규 v3.4</th><th>개선폭</th><th>판정</th></tr>
-          </thead>
+          <thead><tr><th>지표</th><th>기존 v3.1</th><th>신규 v3.4</th><th>개선폭</th><th>판정</th></tr></thead>
           <tbody>
             <tr><td>미검출률 (Escape Rate)</td><td class="num">0.042%</td><td class="num">0.008%</td><td class="num ok">-81.0%</td><td><span class="mh-pill mh-ok">적합</span></td></tr>
             <tr><td>과검출률 (False Reject)</td><td class="num">1.85%</td><td class="num">0.64%</td><td class="num ok">-65.4%</td><td><span class="mh-pill mh-ok">적합</span></td></tr>
@@ -312,7 +250,7 @@
         <li><strong>로그 보관 정책:</strong> 오검출 원본 이미지 보존 기간을 기존 14일에서 30일로 늘릴 경우 NAS 스토리지가 주당 180GB 추가 소요됩니다. IT인프라팀과 용량 증설 일정을 협의 중입니다.</li>
         <li><strong>전 라인 확대 일정:</strong> C라인 2주 안정화 후 2027년 1월 2주차에 A·D라인 순차 배포 예정입니다.</li>
       </ul>
-      <p>상세 Confusion Matrix와 불량 유형별 샘플 이미지는 첨부 PDF 7~14페이지를 참고해 주세요. 차광 후드 설치 일정에 이견 없으시면 이번 주 점검 목록에 포함하겠습니다.</p>
+      <p>차광 후드 설치 일정에 이견 없으시면 이번 주 점검 목록에 포함하겠습니다.</p>
     </div>
   `;
 
@@ -327,13 +265,11 @@
       <h4>1. 변경되는 메일 보안 정책 (12/23 00:00 적용)</h4>
       <div class="mh-table-wrap">
         <table class="mh-table">
-          <thead>
-            <tr><th>항목</th><th>기존 정책</th><th>변경 정책</th><th>영향도</th></tr>
-          </thead>
+          <thead><tr><th>항목</th><th>기존 정책</th><th>변경 정책</th><th>영향도</th></tr></thead>
           <tbody>
             <tr><td>외부 추적 픽셀·원격 이미지</td><td>일부 자동 로드</td><td><strong>전면 기본 차단</strong> (수동 보기 허용)</td><td><span class="mh-pill mh-info">권장</span></td></tr>
             <tr><td>실행 가능 첨부(.zip 내 .exe/.js)</td><td>경고 배너 표시</td><td>게이트웨이 자동 격리</td><td><span class="mh-pill mh-warn">검역 요청 필요</span></td></tr>
-            <tr><td>AI 에이전트 메일함 접근</td><td>미정의</td><td><strong>폴더 단위 opt-in + 승인함 기본 제외</strong></td><td><span class="mh-pill mh-ok">신규</span></td></tr>
+            <tr><td>AI 에이전트 메일함 접근</td><td>미정의</td><td><strong>폴더 단위 opt-in + 작성창 기본 비공개</strong></td><td><span class="mh-pill mh-ok">신규</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -347,7 +283,6 @@
     </div>
   `;
 
-  // Helper to build compact realistic Korean email HTML
   function simpleHtml(paragraphs, bullets) {
     let html = '<div class="mh-doc">';
     for (const p of paragraphs) html += `<p>${p}</p>`;
@@ -358,11 +293,124 @@
     return html;
   }
 
-  // Timestamps relative to 2026-12-21 15:50 KST
-  const BASE_NOW = new Date('2026-12-21T15:50:00+09:00').getTime();
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function plainTextToHtml(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return '<div class="mh-doc"><p style="color:var(--wb-muted-fg)">(본문 없음)</p></div>';
+    const blocks = clean.split(/\n{2,}/);
+    return '<div class="mh-doc">' + blocks.map(b => `<p>${escapeHtml(b).replace(/\n/g, '<br>')}</p>`).join('') + '</div>';
+  }
+
+  function parseAddrList(str) {
+    return String(str || '').split(',').map(s => s.trim()).filter(Boolean);
+  }
+
+  function computeAddrDiff(oldStr, newStr) {
+    const oldArr = parseAddrList(oldStr);
+    const newArr = parseAddrList(newStr);
+    const oldSet = new Set(oldArr);
+    const newSet = new Set(newArr);
+    return {
+      added: newArr.filter(x => !oldSet.has(x)),
+      removed: oldArr.filter(x => !newSet.has(x))
+    };
+  }
+
+  const BASE_NOW = new Date('2026-12-21T16:15:00+09:00').getTime();
   const MIN = 60 * 1000;
   const HOUR = 60 * MIN;
   const DAY = 24 * HOUR;
+
+  function makeDraftThread({
+    id,
+    origin = 'human',
+    aiLinked = false,
+    tabOpen = true,
+    hasNoticeDot = false,
+    aiGeneratedBanner = false,
+    aiExcludedManual = false,
+    replyThreadId = null,
+    isSelfMail = false,
+    to = '',
+    cc = '',
+    bcc = '',
+    subject = '',
+    body = '',
+    attachments = [],
+    undoStack = [],
+    pendingAiDiff = null,
+    ts = BASE_NOW
+  }) {
+    const subj = String(subject || '').trim() || '(제목 없음)';
+    const snippet = String(body || '').trim().replace(/\s+/g, ' ').slice(0, 100) || '(내용 없음)';
+    const toList = parseAddrList(to);
+    const ccList = parseAddrList(cc);
+    return {
+      id,
+      folderId: 'f-drafts',
+      labels: [],
+      subject: subj,
+      starred: false,
+      unread: false,
+      replied: false,
+      isDraft: true,
+      sizeKb: Math.max(12, Math.round(String(body || '').length / 36) + attachments.reduce((s, a) => s + a.sizeKb, 0)),
+      draftMeta: {
+        origin,
+        aiLinked,
+        tabOpen,
+        hasNoticeDot,
+        aiGeneratedBanner,
+        aiExcludedManual,
+        replyThreadId,
+        isSelfMail,
+        to,
+        cc,
+        bcc,
+        subject,
+        body,
+        attachments: JSON.parse(JSON.stringify(attachments)),
+        undoStack: JSON.parse(JSON.stringify(undoStack)),
+        pendingAiDiff: pendingAiDiff ? JSON.parse(JSON.stringify(pendingAiDiff)) : null,
+        updatedAt: ts
+      },
+      messages: [
+        {
+          id: 'm-' + id,
+          depth: 0,
+          from: { name: SELF_USER.name, email: SELF_USER.email, initials: SELF_USER.initials, dept: SELF_USER.dept },
+          to: toList.length ? toList : ['(수신자 미지정)'],
+          cc: ccList,
+          ts,
+          snippet,
+          html: plainTextToHtml(body),
+          attachments: JSON.parse(JSON.stringify(attachments)),
+          blockedImages: []
+        }
+      ]
+    };
+  }
+
+  function syncDraftThreadMessage(t) {
+    const dm = t.draftMeta;
+    t.subject = String(dm.subject || '').trim() || '(제목 없음)';
+    t.sizeKb = Math.max(12, Math.round(String(dm.body || '').length / 36) + (dm.attachments || []).reduce((s, a) => s + a.sizeKb, 0));
+    const m = t.messages[0];
+    const toList = parseAddrList(dm.to);
+    m.to = toList.length ? toList : ['(수신자 미지정)'];
+    m.cc = parseAddrList(dm.cc);
+    m.ts = dm.updatedAt;
+    m.snippet = String(dm.body || '').trim().replace(/\s+/g, ' ').slice(0, 100) || '(내용 없음)';
+    m.html = plainTextToHtml(dm.body);
+    m.attachments = JSON.parse(JSON.stringify(dm.attachments || []));
+  }
 
   function makeSeedThreads() {
     const threads = [
@@ -405,7 +453,7 @@
             snippet: '미쓰비시FA 기술지원팀과 주말 엔지니어 2명 투입 및 MR-J5-200G 2대 선입고 확약 받았습니다.',
             html: simpleHtml([
               '안녕하세요, 박서연입니다. 오태성 상무님 지시사항 기준으로 외주 파트너사 및 자재 수급 일정을 확인했습니다.',
-              '미쓰비시FA 송재원 매니저님과 통화 완료했으며, 토요일 09시 현장 투입 및 신규 펌웨어 v4.12 사전 테스트 시나리오 합의했습니다. 예산 집계표는 1차 반영하여 김도현 팀장님께 전달드렸습니다.'
+              '미쓰비시FA 송재원 매니저님과 통화 완료했으며, 토요일 09시 현장 투입 및 신규 펌웨어 v4.12 사전 테스트 시나리오 합의했습니다.'
             ]),
             quoted: '오태성 상무 (2026-12-19 10:50): 12/26~27 주말 기준으로 3공장 정기점검 및 B라인 서보 교체 일정을 재수립해 주세요...',
             attachments: [
@@ -441,7 +489,7 @@
             ts: BASE_NOW - 14 * MIN,
             snippet: '현장 사전점검 완료했습니다. B라인 인버터 단자대(68.4°C) 신품 교체 포함 3가지 보완 의견 공유드립니다.',
             html: LONG_HTML_REPLY_LEE,
-            quoted: '김도현 팀장 (오늘 13:32): 금일 오후 5시까지 검토 의견 및 일정 확정 회신 주시면, 내일 오전 본부장님 최종 결재 상신 후 현장 공지하겠습니다...',
+            quoted: '김도현 팀장 (오늘 13:57): 금일 오후 5시까지 검토 의견 및 일정 확정 회신 주시면, 내일 오전 본부장님 최종 결재 상신 후 현장 공지하겠습니다...',
             attachments: [
               { id: 'att-4', name: '열화상_진단결과_B라인.png', sizeKb: 840, mime: 'image/png' }
             ],
@@ -452,7 +500,7 @@
         ]
       },
 
-      // 2. Long Quality Audit Report thread (3 messages)
+      // 2. Long Quality Audit Report
       {
         id: 't-1002',
         folderId: 'f-inbox',
@@ -482,7 +530,7 @@
         ]
       },
 
-      // 3. Long Security Policy Notice thread
+      // 3. Long Security Policy Notice
       {
         id: 't-1003',
         folderId: 'f-inbox',
@@ -510,7 +558,7 @@
         ]
       },
 
-      // 4. Multi-message Vendor Support Thread
+      // 4. Multi-message Vendor Support
       {
         id: 't-1004',
         folderId: 'f-inbox',
@@ -546,10 +594,9 @@
             snippet: 'PB13~PB16 100% 하위 호환되며, 엔코더 노이즈 필터만 권장 기본값(3) 적용을 권고드립니다.',
             html: simpleHtml([
               '강승우 수석님 안녕하세요, 미쓰비시FA 송재원입니다.',
-              '문의주신 PB13~PB16 진동억제 파라미터는 v4.12에서 100% 하위 호환됩니다. 다만 고속 감속 구간 엔코더 지터 억제를 위해 <code>PF24</code> 값을 권장 기본값 <strong>3</strong>으로 설정하시면 안정성이 더욱 높아집니다.',
-              '토요일 현장 지원 시 전용 튜닝 툴(MR Configurator2) 최신본을 지참하여 백업·적용까지 함께 진행하겠습니다.'
+              '문의주신 PB13~PB16 진동억제 파라미터는 v4.12에서 100% 하위 호환됩니다. 다만 고속 감속 구간 엔코더 지터 억제를 위해 <code>PF24</code> 값을 권장 기본값 <strong>3</strong>으로 설정하시면 안정성이 더욱 높아집니다.'
             ]),
-            quoted: '강승우 (어제 09:50): v4.12 펌웨어 적용 시 기존 진동억제 필터 파라미터(PB13~PB16)를 그대로 마이그레이션할 수 있는지...',
+            quoted: '강승우 (어제 10:15): v4.12 펌웨어 적용 시 기존 진동억제 필터 파라미터(PB13~PB16)를 그대로 마이그레이션할 수 있는지...',
             attachments: [
               { id: 'att-7', name: 'MR-J5_v4.12_ReleaseNotes_KR.pdf', sizeKb: 396, mime: 'application/pdf' }
             ],
@@ -558,7 +605,7 @@
         ]
       },
 
-      // 5. Purchase / Budget thread
+      // 5. Purchase / Budget
       {
         id: 't-1005',
         folderId: 'f-inbox',
@@ -622,7 +669,7 @@
         ]
       },
 
-      // 7. Sent folder — with read receipt metadata!
+      // 7. Sent folder with read receipt
       {
         id: 't-2001',
         folderId: 'f-sent',
@@ -644,7 +691,7 @@
             snippet: '2027 Q1 설비 투자 후보 5건의 ROI 및 라인 정지 영향도 비교표를 정리하여 공유드립니다.',
             html: simpleHtml([
               '안녕하세요, 강승우입니다.',
-              '2027년 1분기 설비 투자 심의위원회 상정용 <strong>자동화 설비 투자 우선순위(안)</strong>을 공유드립니다. A·D라인 비전검사 확대와 2공장 협동로봇 팔레타이저 도입을 1순위로 배치했습니다.'
+              '2027년 1분기 설비 투자 심의위원회 상정용 <strong>자동화 설비 투자 우선순위(안)</strong>을 공유드립니다.'
             ], [
               '1순위: A·D라인 비전검사 v3.4 확대 적용 (ROI 9개월)',
               '2순위: 2공장 포장라인 협동로봇 2식 도입 (ROI 14개월)',
@@ -677,83 +724,82 @@
             cc: [],
             ts: BASE_NOW - 1 * DAY - 2 * HOUR,
             snippet: '회의록 3번 항목 납기 기준일을 12/28(월) 오전으로 수정 반영하면 좋겠습니다.',
-            html: simpleHtml([
-              '박서연 책임님, 회의록 깔끔하게 정리해 주셔서 감사합니다. 3번 항목(열화상 재측정 보고) 기한만 12/28(월) 오전 10시로 수정해 주시면 완벽합니다.'
-            ]),
+            html: simpleHtml(['박서연 책임님, 회의록 깔끔하게 정리해 주셔서 감사합니다. 3번 항목(열화상 재측정 보고) 기한만 12/28(월) 오전 10시로 수정해 주시면 완벽합니다.']),
             attachments: [],
             blockedImages: []
           }
         ]
       },
 
-      // 8. Drafts folder (2 drafts)
-      {
+      // 8. UNIFIED MULTI-DRAFTS (pre-seeded 2 OPEN tabs + 1 closed draft in 임시보관함)
+      // Open Tab #1: Human-started draft (✎, 🔒 비공개 작성 by default)
+      makeDraftThread({
         id: 't-3001',
-        folderId: 'f-drafts',
-        labels: [],
-        subject: '[임시] 2027년 상반기 협력사 기술 평가표 초안',
-        starred: false,
-        unread: false,
-        replied: false,
-        sizeKb: 28,
-        isDraft: true,
-        draftData: {
-          to: 'dh.kim@hanbit-tech.co.kr, ms.jung@hanbit-tech.co.kr',
-          cc: '',
-          bcc: '',
-          subject: '[임시] 2027년 상반기 협력사 기술 평가표 초안',
-          body: '김도현 팀장님, 정민수 과장님 안녕하세요.\n\n내년 상반기 자동화 설비 협력사 기술 평가 항목(납기 준수율 30%, 현장 대응력 35%, 단가 경쟁력 20%, 보안/안전 15%) 초안을 정리 중입니다.\n\n추가 반영할 지표가 있으시면 회신 부탁드립니다.'
-        },
-        messages: [
-          {
-            id: 'm-3001-1',
-            depth: 0,
-            from: { name: SELF_USER.name, email: SELF_USER.email, initials: SELF_USER.initials, dept: SELF_USER.dept },
-            to: ['김도현 <dh.kim@hanbit-tech.co.kr>', '정민수 <ms.jung@hanbit-tech.co.kr>'],
-            cc: [],
-            ts: BASE_NOW - 6 * HOUR,
-            snippet: '내년 상반기 자동화 설비 협력사 기술 평가 항목 초안을 정리 중입니다...',
-            html: simpleHtml(['내년 상반기 자동화 설비 협력사 기술 평가 항목(납기 준수율 30%, 현장 대응력 35%, 단가 경쟁력 20%, 보안/안전 15%) 초안을 정리 중입니다.']),
-            attachments: [],
-            blockedImages: []
-          }
-        ]
-      },
+        origin: 'human',
+        aiLinked: false,
+        tabOpen: true,
+        hasNoticeDot: false,
+        to: 'dh.kim@hanbit-tech.co.kr, ms.jung@hanbit-tech.co.kr',
+        cc: '',
+        bcc: '',
+        subject: '2027년 상반기 협력사 기술 평가표 초안',
+        body:
+          '김도현 팀장님, 정민수 과장님 안녕하세요.\n\n' +
+          '내년 상반기 자동화 설비 협력사 기술 평가 항목 초안을 정리 중입니다.\n' +
+          '현재 배점은 납기 준수율 30%, 현장 대응력 35%, 단가 경쟁력 20%, 보안/안전 15%로 잡았습니다.\n\n' +
+          '추가 반영할 지표나 조정 의견 있으시면 편하게 회신 부탁드립니다.',
+        ts: BASE_NOW - 42 * MIN
+      }),
 
-      {
+      // Open Tab #2: AI-initiated draft (✦, 🔗 현재 세션과 공동 작성 중, subtle dot)
+      makeDraftThread({
+        id: 't-3003',
+        origin: 'ai',
+        aiLinked: true,
+        tabOpen: true,
+        hasNoticeDot: true,
+        aiGeneratedBanner: true,
+        replyThreadId: 't-1001',
+        to: 'dh.kim@hanbit-tech.co.kr, jh.lee@hanbit-tech.co.kr',
+        cc: 'ts.oh@hanbit-tech.co.kr, sy.park@hanbit-tech.co.kr, ms.jung@hanbit-tech.co.kr, hn.yoon@hanbit-tech.co.kr',
+        bcc: '',
+        subject: 'Re: [긴급 검토] 2026 Q4 3공장 자동화 설비 정기점검 일정 및 예산 승인 요청',
+        body:
+          '김도현 팀장님, 이정훈 선임님 안녕하세요. 강승우입니다.\n\n' +
+          '송부주신 12/26(토)~27(일) 3공장 Q4 정기점검 실행계획 및 예산안(2,840만원) 검토 완료했으며, 아래와 같이 최종 승인 회신드립니다.\n\n' +
+          '1. 일정 및 예산: 12/26~27 주말 일정 및 총 예산 2,840만원 확정\n' +
+          '2. 현장 보완 반영: B라인 #2 인버터 단자대(68.4°C) 60A 세라믹 블록 신품 교체 포함\n' +
+          '3. 안전·품질 기준: 토요일 08:20 TBM 진행, LOTO(#B04-2612) 확인 후 작업 개시, PLC v4.12 드라이런 30사이클 기준 준수\n\n' +
+          '내일 오전 본부장님 최종 결재 상신 및 현장 교대 근무표 배포 진행 부탁드립니다.\n감사합니다.',
+        undoStack: [
+          {
+            to: 'dh.kim@hanbit-tech.co.kr, jh.lee@hanbit-tech.co.kr',
+            cc: 'ts.oh@hanbit-tech.co.kr, sy.park@hanbit-tech.co.kr',
+            bcc: '',
+            subject: 'Re: [긴급 검토] 2026 Q4 3공장 자동화 설비 정기점검 일정 및 예산 승인 요청',
+            body: '',
+            label: '초안 생성 전(빈 본문)'
+          }
+        ],
+        ts: BASE_NOW - 6 * MIN
+      }),
+
+      // Closed Draft in 임시보관함 (clicking inside 임시보관함 reopens it in the Bottom Draft Tab Strip!)
+      makeDraftThread({
         id: 't-3002',
-        folderId: 'f-drafts',
-        labels: [],
+        origin: 'human',
+        aiLinked: false,
+        tabOpen: false,
+        hasNoticeDot: false,
+        to: 'yj.choi@hanbit-tech.co.kr',
+        cc: 'jh.lee@hanbit-tech.co.kr',
+        bcc: '',
         subject: 'Re: 3공장 C라인 차광 후드 제작 사양 확인',
-        starred: false,
-        unread: false,
-        replied: false,
-        sizeKb: 19,
-        isDraft: true,
-        draftData: {
-          to: 'yj.choi@hanbit-tech.co.kr',
-          cc: 'jh.lee@hanbit-tech.co.kr',
-          bcc: '',
-          subject: 'Re: 3공장 C라인 차광 후드 제작 사양 확인',
-          body: '최유진 차장님 안녕하세요.\nC라인 북측 출입문 구간 차광 후드 치수(폭 620mm × 깊이 450mm, 무광 블랙 알루미늄 프로파일) 확인했습니다. 12/27 점검 시 설치 가능하도록 제작 요청하겠습니다.'
-        },
-        messages: [
-          {
-            id: 'm-3002-1',
-            depth: 0,
-            from: { name: SELF_USER.name, email: SELF_USER.email, initials: SELF_USER.initials, dept: SELF_USER.dept },
-            to: ['최유진 <yj.choi@hanbit-tech.co.kr>'],
-            cc: ['이정훈 <jh.lee@hanbit-tech.co.kr>'],
-            ts: BASE_NOW - 2 * DAY,
-            snippet: 'C라인 북측 출입문 구간 차광 후드 치수 확인했습니다. 12/27 점검 시 설치 가능하도록...',
-            html: simpleHtml(['C라인 북측 출입문 구간 차광 후드 치수(폭 620mm × 깊이 450mm, 무광 블랙 알루미늄 프로파일) 확인했습니다.']),
-            attachments: [],
-            blockedImages: []
-          }
-        ]
-      },
+        body: '최유진 차장님 안녕하세요.\nC라인 북측 출입문 구간 차광 후드 치수(폭 620mm × 깊이 450mm, 무광 블랙 알루미늄 프로파일) 확인했습니다. 12/27 점검 시 설치 가능하도록 제작 요청하겠습니다.',
+        ts: BASE_NOW - 2 * DAY
+      }),
 
-      // 9. Adapter-declared: 내게쓴메일함 (quick attach)
+      // 9. Adapter-declared: 내게쓴메일함
       {
         id: 't-4001',
         folderId: 'f-self',
@@ -772,18 +818,14 @@
             cc: [],
             ts: BASE_NOW - 1 * DAY - 1 * HOUR,
             snippet: 'B-04 서보 튜닝 전 원본 백업 해시 및 현장 촬영 메모 보관.',
-            html: simpleHtml([
-              '<strong>빠른 메모:</strong> 토요일 작업 전 B-04 서보 v4.08 원본 백업 해시 <code>e8f3a1c9...72b0</code> 확인 완료. 작업 직후 드라이런 30사이클 로그 별도 저장할 것.'
-            ]),
-            attachments: [
-              { id: 'att-11', name: 'B04_PLC_v4.08_checksum.txt', sizeKb: 4, mime: 'text/plain' }
-            ],
+            html: simpleHtml(['<strong>빠른 메모:</strong> 토요일 작업 전 B-04 서보 v4.08 원본 백업 해시 <code>e8f3a1c9...72b0</code> 확인 완료. 작업 직후 드라이런 30사이클 로그 별도 저장할 것.']),
+            attachments: [{ id: 'att-11', name: 'B04_PLC_v4.08_checksum.txt', sizeKb: 4, mime: 'text/plain' }],
             blockedImages: []
           }
         ]
       },
 
-      // 10. Adapter-declared: 보낸승인메일함 (AI excluded by default!)
+      // 10. Adapter-declared: 보낸승인메일함 (AI excluded by default)
       {
         id: 't-5001',
         folderId: 'f-approval',
@@ -804,12 +846,10 @@
             snippet: '미쓰비시FA 주말 현장 엔지니어링 외주 용역비 620만원(VAT 별도) 품의서 결재 상신 건입니다.',
             html: simpleHtml([
               '본 메일은 그룹웨어 <strong>보낸승인메일함</strong>(보안 결재 기안) 항목으로, 기본 정책상 <strong>AI 자동 읽기에서 제외</strong>되어 있습니다.',
-              '필요 시 상단의 <code>현재 세션에 넘기기</code> 버튼을 통해 현재 대화 세션에 1회 수동 전달할 수 있습니다.',
+              '필요 시 상단의 <code>현재 세션에 넘기기</code> 또는 <code>✦ AI 답장 초안</code> 버튼을 통해 1회 수동 전달 후 공동 작성 탭을 열 수 있습니다.',
               '결재 문서번호: <code>APR-2026-1219-044</code> · 상태: <strong>1차 결재 완료 (최종 대기)</strong>'
             ]),
-            attachments: [
-              { id: 'att-12', name: '외주용역_집행품의서_APR-044.pdf', sizeKb: 325, mime: 'application/pdf' }
-            ],
+            attachments: [{ id: 'att-12', name: '외주용역_집행품의서_APR-044.pdf', sizeKb: 325, mime: 'application/pdf' }],
             blockedImages: []
           }
         ]
@@ -865,7 +905,6 @@
           }
         ]
       },
-
       {
         id: 't-6002',
         folderId: 'f-spam',
@@ -890,7 +929,6 @@
           }
         ]
       },
-
       {
         id: 't-7001',
         folderId: 'f-trash',
@@ -917,7 +955,6 @@
       }
     ];
 
-    // Generate 24 additional realistic Korean corporate inbox/folder threads so total = ~38 threads (showcasing infinite scroll!)
     const extraTemplates = [
       { sender: DIRECTORY[1], subj: '2공장 협동로봇 그리퍼 내구시험 2차 데이터 정리', snip: '연속 50,000사이클 반복 정밀도 ±0.02mm 이내 유지 확인되었습니다.', label: 'f-proj', unread: true, star: false, att: '그리퍼_내구시험_2차.xlsx', kb: 295, hrs: 7 },
       { sender: DIRECTORY[9], subj: '[사내공지] 2026년 연말 종무식 및 1월 시무식 일정 안내', snip: '12월 31일(목) 오후 2시 본사 대강당 및 온라인 동시 생중계 예정입니다.', label: 'f-notice', unread: false, star: false, att: '', kb: 48, hrs: 11 },
@@ -972,7 +1009,6 @@
           blockedImages: []
         }
       ];
-      // Add a 2nd reply to every 5th extra thread for richer thread counts
       if (idx % 5 === 0) {
         msgs.push({
           id: 'm-' + id + '-2',
@@ -988,7 +1024,6 @@
           blockedImages: []
         });
       }
-
       threads.push({
         id,
         folderId: 'f-inbox',
@@ -1005,40 +1040,45 @@
     return threads;
   }
 
-  // Mutable in-memory store
+  // Background proactive AI draft presets for simulation button
+  const BG_AI_SCENARIOS = [
+    {
+      replyThreadId: 't-1002',
+      to: 'yj.choi@hanbit-tech.co.kr',
+      cc: 'dh.kim@hanbit-tech.co.kr, jh.lee@hanbit-tech.co.kr',
+      subject: 'Re: 3공장 C라인 비전검사 알고리즘 v3.4 필드 검증 결과 및 차광 후드 설치 요청',
+      body:
+        '최유진 차장님 안녕하세요, 강승우입니다.\n\n' +
+        'C라인 비전검사 v3.4 필드 검증 결과 확인했습니다. 미검출률(-81.0%)과 과검출률(-65.4%) 개선 수치가 매우 안정적이네요.\n\n' +
+        '1. 북측 출입문 차광 후드 2개소 설치: 12/27(일) 정기점검 목록에 포함하여 설비보전파트와 병행 설치하겠습니다.\n' +
+        '2. NAS 30일 로그 보관 증설: IT인프라팀 협의 결과 공유 주시면 1월 A·D라인 확대 일정에 맞춰 반영하겠습니다.\n\n감사합니다.'
+    },
+    {
+      replyThreadId: 't-1003',
+      to: 'jm.han@hanbit-tech.co.kr',
+      cc: 'dh.kim@hanbit-tech.co.kr, sy.park@hanbit-tech.co.kr',
+      subject: 'Re: [필독] 그룹웨어 외부 이미지 차단 강화 및 2027 VPN 인증서 갱신 안내',
+      body:
+        '한지민 파트장님 안녕하세요, 자동화설비팀 강승우입니다.\n\n' +
+        '안내해 주신 외부 이미지 차단 정책 및 2027 VPN 인증서 갱신 일정 확인했습니다.\n' +
+        '자동화설비팀 전원 12/29(화) 전까지 신규 인증서 발급 및 OT 점프호스트 2FA 재등록을 완료하도록 팀 내 공지하겠습니다.\n\n감사합니다.'
+    },
+    {
+      replyThreadId: 't-1005',
+      to: 'ms.jung@hanbit-tech.co.kr',
+      cc: 'jh.lee@hanbit-tech.co.kr, dh.kim@hanbit-tech.co.kr',
+      subject: 'Re: 3공장 B라인 단자대 블록(60A) 긴급 발주 입고 예정 안내',
+      body:
+        '정민수 과장님, 빠른 퀵배송 수배 감사합니다.\n\n' +
+        '금일 16:00 전 3공장 정문 도착 확인 즉시 이정훈 선임과 함께 수량·사양 검수 후 ERP 입고 번호(PO-2612-8841) 회신드리겠습니다.\n\n감사합니다.'
+    }
+  ];
+
   const state = {
     folders: initialFolders.map(f => ({ ...f })),
     threads: makeSeedThreads(),
-    handoffs: [
-      {
-        id: 'ho-init-1',
-        threadId: 't-1001',
-        subject: '[긴급 검토] 2026 Q4 3공장 자동화 설비 정기점검 일정 및 예산 승인 요청',
-        folderName: '받은메일함',
-        aiExcludedManual: false,
-        handedOffAt: BASE_NOW - 8 * MIN
-      }
-    ],
-    proposals: [
-      {
-        id: 'prop-init-1',
-        threadId: 't-1001',
-        status: 'awaiting_owner_approval',
-        proposerLabel: '현재 세션 에이전트 · AI 초안',
-        createdAt: BASE_NOW - 6 * MIN,
-        to: ['dh.kim@hanbit-tech.co.kr', 'jh.lee@hanbit-tech.co.kr'],
-        cc: ['ts.oh@hanbit-tech.co.kr', 'sy.park@hanbit-tech.co.kr', 'ms.jung@hanbit-tech.co.kr', 'hn.yoon@hanbit-tech.co.kr'],
-        bcc: [],
-        subject: 'Re: [긴급 검토] 2026 Q4 3공장 자동화 설비 정기점검 일정 및 예산 승인 요청',
-        body:
-          '김도현 팀장님, 이정훈 선임님 안녕하세요. 강승우입니다.\n\n' +
-          '송부주신 12/26(토)~27(일) 3공장 Q4 정기점검 실행계획 및 예산안(2,840만원) 검토 완료했으며, 아래와 같이 최종 승인 회신드립니다.\n\n' +
-          '1. 일정 및 예산: 12/26~27 주말 일정 및 총 예산 2,840만원 확정\n' +
-          '2. 현장 보완 반영: B라인 #2 인버터 단자대(68.4°C) 60A 세라믹 블록 신품 교체 포함\n' +
-          '3. 안전·품질 기준: 토요일 08:20 TBM 진행, LOTO(#B04-2612) 확인 후 작업 개시, PLC v4.12 드라이런 30사이클 기준 준수\n\n' +
-          '내일 오전 본부장님 최종 결재 상신 및 현장 교대 근무표 배포 진행 부탁드립니다.\n감사합니다.'
-      }
-    ],
+    openTabOrder: ['t-3001', 't-3003'],
+    bgScenarioIdx: 0,
     seq: 9000
   };
 
@@ -1081,6 +1121,8 @@
       unread: t.unread,
       replied: t.replied,
       isDraft: !!t.isDraft,
+      draftOrigin: t.draftMeta ? t.draftMeta.origin : null,
+      draftTabOpen: t.draftMeta ? Boolean(t.draftMeta.tabOpen) : false,
       sizeKb: t.sizeKb,
       messageCount: t.messages.length,
       hasAttachments: threadHasAttachments(t),
@@ -1095,20 +1137,145 @@
     };
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  function formatDraftDto(t) {
+    const dm = t.draftMeta;
+    return {
+      id: t.id,
+      origin: dm.origin,
+      aiLinked: dm.aiLinked,
+      tabOpen: dm.tabOpen,
+      hasNoticeDot: dm.hasNoticeDot,
+      aiGeneratedBanner: dm.aiGeneratedBanner,
+      aiExcludedManual: dm.aiExcludedManual,
+      replyThreadId: dm.replyThreadId,
+      isSelfMail: dm.isSelfMail,
+      to: dm.to,
+      cc: dm.cc,
+      bcc: dm.bcc,
+      subject: dm.subject,
+      body: dm.body,
+      attachments: JSON.parse(JSON.stringify(dm.attachments || [])),
+      undoStack: JSON.parse(JSON.stringify(dm.undoStack || [])),
+      pendingAiDiff: dm.pendingAiDiff ? JSON.parse(JSON.stringify(dm.pendingAiDiff)) : null,
+      updatedAt: dm.updatedAt
+    };
   }
 
-  function plainTextToHtml(text) {
-    const blocks = String(text || '').trim().split(/\n{2,}/);
-    return '<div class="mh-doc">' + blocks.map(b => `<p>${escapeHtml(b).replace(/\n/g, '<br>')}</p>`).join('') + '</div>';
+  function findDraftThread(draftId) {
+    return state.threads.find(t => t.id === draftId && t.isDraft && t.draftMeta) || null;
   }
 
-  // Public decoupled adapter API (mirrors ws-ext/v1 mail surface)
+  function generateContextualReplyBody(t) {
+    const last = t.messages[t.messages.length - 1];
+    if (t.id === 't-1001') {
+      return (
+        '김도현 팀장님, 이정훈 선임님 안녕하세요. 강승우입니다.\n\n' +
+        '12/26(토)~27(일) 3공장 Q4 정기점검 실행계획 및 예산안(2,840만원) 검토 완료했습니다.\n' +
+        'B라인 #2 인버터 단자대(68.4°C) 신품 교체 및 토요일 08:20 TBM 일정 포함하여 최종 승인 회신드립니다.\n\n' +
+        '내일 오전 본부장님 결재 상신 및 현장 공지 진행 부탁드립니다.\n감사합니다.'
+      );
+    }
+    if (t.id === 't-1002') {
+      return BG_AI_SCENARIOS[0].body;
+    }
+    if (t.id === 't-1003') {
+      return BG_AI_SCENARIOS[1].body;
+    }
+    if (t.id === 't-1005') {
+      return BG_AI_SCENARIOS[2].body;
+    }
+    return (
+      `${last.from.name}님 안녕하세요, 강승우입니다.\n\n` +
+      `전달주신 "${t.subject}" 내용 잘 확인했습니다.\n` +
+      `공유해 주신 일정 및 세부 항목에 이견 없으며, 예정대로 진행 부탁드립니다.\n\n` +
+      `현장 준비 중 추가 협의가 필요한 사항이 생기면 바로 공유 부탁드립니다.\n감사합니다.`
+    );
+  }
+
+  function buildAiRewriteProposal(dm, instruction) {
+    const instr = String(instruction || '').trim();
+    const curTo = dm.to || '';
+    const curCc = dm.cc || '';
+    const curBcc = dm.bcc || '';
+    const curSubj = dm.subject || '';
+    const curBody = dm.body || '';
+
+    let nextTo = curTo;
+    let nextCc = curCc;
+    let nextSubj = curSubj;
+    let nextBody = curBody;
+
+    if (instr.includes('참조') || instr.includes('팀장') || instr.toLowerCase().includes('cc')) {
+      const ccArr = parseAddrList(curCc);
+      const toArr = parseAddrList(curTo);
+      const candidate = !toArr.includes('dh.kim@hanbit-tech.co.kr') && !ccArr.includes('dh.kim@hanbit-tech.co.kr')
+        ? 'dh.kim@hanbit-tech.co.kr'
+        : (!ccArr.includes('ts.oh@hanbit-tech.co.kr') ? 'ts.oh@hanbit-tech.co.kr' : 'sy.park@hanbit-tech.co.kr');
+      if (!ccArr.includes(candidate)) ccArr.push(candidate);
+      nextCc = ccArr.join(', ');
+      if (curSubj && !curSubj.includes('[일정 공유]')) {
+        nextSubj = curSubj.startsWith('Re:') ? curSubj : `[일정 공유] ${curSubj}`;
+      }
+      const lines = curBody.trim().split('\n').filter(Boolean);
+      const greeting = lines[0] || '안녕하세요, 강승우입니다.';
+      const middle = lines.slice(1, -1).join('\n') || '관련 검토 사항 공유드립니다.';
+      nextBody =
+        `${greeting}\n\n` +
+        `${middle}\n\n` +
+        `[주요 일정 요약]\n` +
+        `- 사전 검토 및 의견 취합: 12/23(수) 17:00까지\n` +
+        `- 최종 확정 및 현장 공유: 12/24(목) 오전\n\n` +
+        `김도현 팀장님(참조)께서도 함께 검토하실 수 있도록 참조에 추가했습니다. 의견 부탁드립니다.\n감사합니다.`;
+    } else if (instr.includes('간결') || instr.includes('정중')) {
+      const lines = curBody.trim().split('\n').filter(l => l.trim());
+      const core = lines.slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 140);
+      nextBody =
+        `안녕하세요, 생산기술본부 강승우입니다.\n\n` +
+        `바쁘신 중 검토 감사드립니다. 전달드린 핵심 내용을 간결하게 정리해 공유드립니다.\n` +
+        `- 핵심 사항: ${core || '요청드린 일정 및 검토 항목 확인 요청'}\n` +
+        `- 회신 요청: 검토 후 이견 또는 보완 사항 회신 부탁드립니다.\n\n` +
+        `확인 감사드립니다.`;
+    } else if (instr.includes('불릿') || instr.includes('액션')) {
+      const paras = curBody.trim().split(/\n+/).map(s => s.trim()).filter(Boolean);
+      const first = paras[0] || '안녕하세요, 강승우입니다.';
+      const items = paras.slice(1).filter(p => !p.includes('감사합니다'));
+      const bullets = (items.length ? items : ['세부 일정 및 담당 파트 확정', '현장 안전점검 기준 확인']).map(x => `• ${x.replace(/^[-•\d.]+\s*/, '')}`);
+      nextBody =
+        `${first}\n\n` +
+        `핵심 액션 아이템을 항목별로 정리드립니다.\n` +
+        bullets.join('\n') +
+        `\n\n일정 및 담당 항목 확인 후 회신 부탁드립니다. 감사합니다.`;
+    } else {
+      const note = instr || '문장 다듬기';
+      nextBody =
+        `${curBody.trim()}\n\n` +
+        `[보완 반영 — ${note}]\n` +
+        `관련 일정 및 세부 검토 기준에 추가 확인이 필요하시면 편하게 회신 부탁드립니다.`;
+    }
+
+    const toDiff = computeAddrDiff(curTo, nextTo);
+    const ccDiff = computeAddrDiff(curCc, nextCc);
+    const hasRecipientChanges = toDiff.added.length > 0 || toDiff.removed.length > 0 || ccDiff.added.length > 0 || ccDiff.removed.length > 0;
+
+    return {
+      instruction: instr || 'AI 문장 다듬기',
+      proposedTo: nextTo,
+      proposedCc: nextCc,
+      proposedBcc: curBcc,
+      proposedSubject: nextSubj,
+      proposedBody: nextBody,
+      subjectChanged: nextSubj !== curSubj,
+      hasRecipientChanges,
+      recipientChanges: {
+        addedTo: toDiff.added,
+        removedTo: toDiff.removed,
+        addedCc: ccDiff.added,
+        removedCc: ccDiff.removed
+      }
+    };
+  }
+
+  // ---- Public Decoupled Adapter API ----
   const api = {
     selfUser: SELF_USER,
 
@@ -1140,7 +1307,6 @@
         ai_read_allowed: true,
         ai_configurable: true
       };
-      // Insert right before spam/trash
       const sysIdx = state.folders.findIndex(f => f.group === 'system');
       if (sysIdx >= 0) state.folders.splice(sysIdx, 0, folder);
       else state.folders.push(folder);
@@ -1168,16 +1334,9 @@
       } = opts;
 
       let list = state.threads.filter(t => threadMatchesFolder(t, folderId));
-
-      if (filterUnread || advanced.unreadOnly) {
-        list = list.filter(t => t.unread);
-      }
-      if (advanced.hasAttachment) {
-        list = list.filter(t => threadHasAttachments(t));
-      }
-      if (advanced.starredOnly) {
-        list = list.filter(t => t.starred);
-      }
+      if (filterUnread || advanced.unreadOnly) list = list.filter(t => t.unread);
+      if (advanced.hasAttachment) list = list.filter(t => threadHasAttachments(t));
+      if (advanced.starredOnly) list = list.filter(t => t.starred);
       if (advanced.aiAllowedOnly) {
         const allowedSet = new Set(state.folders.filter(f => f.ai_read_allowed).map(f => f.id));
         list = list.filter(t => allowedSet.has(t.folderId));
@@ -1212,12 +1371,8 @@
           const sb = b.messages[b.messages.length - 1].from.name;
           return sa.localeCompare(sb, 'ko') * dir;
         }
-        if (sortBy === 'subject') {
-          return a.subject.localeCompare(b.subject, 'ko') * dir;
-        }
-        if (sortBy === 'size') {
-          return (a.sizeKb - b.sizeKb) * dir;
-        }
+        if (sortBy === 'subject') return a.subject.localeCompare(b.subject, 'ko') * dir;
+        if (sortBy === 'size') return (a.sizeKb - b.sizeKb) * dir;
         return (threadLatestTs(a) - threadLatestTs(b)) * dir;
       });
 
@@ -1309,9 +1464,10 @@
     async deleteThreads(threadIds, activeFolderId) {
       const set = new Set(threadIds);
       let removed = 0;
-      if (activeFolderId === 'f-trash') {
+      if (activeFolderId === 'f-trash' || activeFolderId === 'f-drafts') {
         const before = state.threads.length;
         state.threads = state.threads.filter(t => !set.has(t.id));
+        state.openTabOrder = state.openTabOrder.filter(id => !set.has(id));
         removed = before - state.threads.length;
         return { removed, permanent: true };
       }
@@ -1347,107 +1503,299 @@
       return { removed: before - state.threads.length };
     },
 
-    async saveDraft({ draftThreadId, to, cc, bcc, subject, body, attachments = [], proposalId }) {
-      const now = Date.now();
-      const subj = String(subject || '').trim() || '(제목 없음)';
-      const snippet = String(body || '').trim().replace(/\s+/g, ' ').slice(0, 100) || '(내용 없음)';
-      const toList = String(to || '').split(',').map(s => s.trim()).filter(Boolean);
-      const ccList = String(cc || '').split(',').map(s => s.trim()).filter(Boolean);
-
-      if (proposalId) {
-        state.proposals = state.proposals.filter(p => p.id !== proposalId);
+    // ---- Unified Multi-Draft Tab APIs ----
+    async listOpenDraftTabs() {
+      const valid = [];
+      for (const id of state.openTabOrder) {
+        const t = findDraftThread(id);
+        if (t && t.draftMeta.tabOpen) valid.push(formatDraftDto(t));
       }
-
-      let existing = draftThreadId ? state.threads.find(t => t.id === draftThreadId && t.isDraft) : null;
-      if (existing) {
-        existing.subject = subj;
-        existing.draftData = { to: to || '', cc: cc || '', bcc: bcc || '', subject: subj, body: body || '' };
-        existing.messages[0].to = toList.length ? toList : ['(수신자 미지정)'];
-        existing.messages[0].cc = ccList;
-        existing.messages[0].ts = now;
-        existing.messages[0].snippet = snippet;
-        existing.messages[0].html = plainTextToHtml(body);
-        existing.messages[0].attachments = attachments;
-        return { thread: formatSummaryThread(existing), updated: true };
-      }
-
-      const id = nextId('t-draft');
-      const created = {
-        id,
-        folderId: 'f-drafts',
-        labels: [],
-        subject: subj,
-        starred: false,
-        unread: false,
-        replied: false,
-        isDraft: true,
-        sizeKb: Math.max(12, Math.round((String(body || '').length / 40) + attachments.reduce((s, a) => s + a.sizeKb, 0))),
-        draftData: { to: to || '', cc: cc || '', bcc: bcc || '', subject: subj, body: body || '' },
-        messages: [
-          {
-            id: nextId('m-draft'),
-            depth: 0,
-            from: { name: SELF_USER.name, email: SELF_USER.email, initials: SELF_USER.initials, dept: SELF_USER.dept },
-            to: toList.length ? toList : ['(수신자 미지정)'],
-            cc: ccList,
-            ts: now,
-            snippet,
-            html: plainTextToHtml(body),
-            attachments,
-            blockedImages: []
-          }
-        ]
-      };
-      state.threads.unshift(created);
-      return { thread: formatSummaryThread(created), updated: false };
+      return valid;
     },
 
-    async sendMessage({ to, cc, bcc, subject, body, attachments = [], replyThreadId, replyDepth, draftThreadId, proposalId, isSelfMail }) {
-      const toList = String(to || '').split(',').map(s => s.trim()).filter(Boolean);
-      if (!toList.length) throw new Error('받는사람을 한 명 이상 입력해 주세요.');
-      const subj = String(subject || '').trim() || '(제목 없음)';
-      const now = Date.now();
-      const snippet = String(body || '').trim().replace(/\s+/g, ' ').slice(0, 110) || '(본문 없음)';
-      const ccList = String(cc || '').split(',').map(s => s.trim()).filter(Boolean);
+    async getDraft(draftId) {
+      const t = findDraftThread(draftId);
+      return t ? formatDraftDto(t) : null;
+    },
 
-      if (draftThreadId) {
-        state.threads = state.threads.filter(t => t.id !== draftThreadId);
+    async openDraftTab(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('임시저장 초안을 찾을 수 없습니다.');
+      t.draftMeta.tabOpen = true;
+      if (!state.openTabOrder.includes(t.id)) {
+        state.openTabOrder.push(t.id);
       }
-      if (proposalId) {
-        state.proposals = state.proposals.filter(p => p.id !== proposalId);
+      return formatDraftDto(t);
+    },
+
+    async createDraftTab(opts = {}) {
+      const id = nextId('t-draft');
+      const origin = opts.origin === 'ai' ? 'ai' : 'human';
+      const aiLinked = typeof opts.aiLinked === 'boolean' ? opts.aiLinked : origin === 'ai';
+      const created = makeDraftThread({
+        id,
+        origin,
+        aiLinked,
+        tabOpen: true,
+        hasNoticeDot: Boolean(opts.background || opts.hasNoticeDot),
+        aiGeneratedBanner: Boolean(opts.aiGeneratedBanner),
+        aiExcludedManual: Boolean(opts.aiExcludedManual),
+        replyThreadId: opts.replyThreadId || null,
+        isSelfMail: Boolean(opts.isSelfMail),
+        to: opts.to || '',
+        cc: opts.cc || '',
+        bcc: opts.bcc || '',
+        subject: opts.subject || '',
+        body: opts.body || '',
+        attachments: opts.attachments || [],
+        undoStack: opts.undoStack || [],
+        ts: Date.now()
+      });
+      state.threads.unshift(created);
+      state.openTabOrder.push(id);
+      return formatDraftDto(created);
+    },
+
+    async updateDraft(draftId, patch = {}) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('초안을 찾을 수 없습니다.');
+      const dm = t.draftMeta;
+      for (const k of ['to', 'cc', 'bcc', 'subject', 'body', 'attachments', 'hasNoticeDot', 'aiGeneratedBanner']) {
+        if (Object.prototype.hasOwnProperty.call(patch, k)) {
+          dm[k] = k === 'attachments' ? JSON.parse(JSON.stringify(patch[k])) : patch[k];
+        }
       }
+      dm.updatedAt = Date.now();
+      syncDraftThreadMessage(t);
+      return formatDraftDto(t);
+    },
+
+    // Closing a tab via `×` keeps the draft safely in 임시보관함!
+    async closeDraftTab(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t) return { ok: false };
+      t.draftMeta.tabOpen = false;
+      t.draftMeta.hasNoticeDot = false;
+      state.openTabOrder = state.openTabOrder.filter(id => id !== draftId);
+      return { ok: true, retainedInDrafts: true };
+    },
+
+    // Permanent deletion via `초안 삭제` removes from 임시보관함 & tab strip
+    async deleteDraftPermanently(draftId) {
+      const before = state.threads.length;
+      state.threads = state.threads.filter(t => t.id !== draftId);
+      state.openTabOrder = state.openTabOrder.filter(id => id !== draftId);
+      return { deleted: state.threads.length < before };
+    },
+
+    async setDraftAiLinked(draftId, linked) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('초안을 찾을 수 없습니다.');
+      t.draftMeta.aiLinked = Boolean(linked);
+      if (!linked) {
+        t.draftMeta.pendingAiDiff = null;
+      }
+      return formatDraftDto(t);
+    },
+
+    async createAiDraftForThread(threadId, opts = {}) {
+      const t = state.threads.find(x => x.id === threadId);
+      if (!t) throw new Error('대상 스레드를 찾을 수 없습니다.');
+      const folder = state.folders.find(f => f.id === t.folderId);
+      const aiExcludedManual = folder ? !folder.ai_read_allowed : false;
+      const last = t.messages[t.messages.length - 1];
+      const replyTo = last.from.email === SELF_USER.email
+        ? (last.to[0] ? last.to[0].replace(/.*<([^>]+)>.*/, '$1') : 'dh.kim@hanbit-tech.co.kr')
+        : last.from.email;
+      const ccList = (last.cc || [])
+        .map(x => { const m = x.match(/<([^>]+)>/); return m ? m[1] : x.trim(); })
+        .filter(e => e && e !== SELF_USER.email && e !== replyTo);
+      const subj = t.subject.startsWith('Re:') ? t.subject : `Re: ${t.subject}`;
+      const body = generateContextualReplyBody(t);
+
+      return this.createDraftTab({
+        origin: 'ai',
+        aiLinked: true,
+        background: Boolean(opts.background),
+        aiGeneratedBanner: true,
+        aiExcludedManual,
+        replyThreadId: t.id,
+        to: replyTo,
+        cc: ccList.join(', '),
+        subject: subj,
+        body,
+        undoStack: [
+          {
+            to: replyTo,
+            cc: ccList.join(', '),
+            bcc: '',
+            subject: subj,
+            body: '',
+            label: 'AI 초안 생성 전(빈 본문)'
+          }
+        ]
+      });
+    },
+
+    async simulateBackgroundAiDraft() {
+      const scenario = BG_AI_SCENARIOS[state.bgScenarioIdx % BG_AI_SCENARIOS.length];
+      state.bgScenarioIdx += 1;
+      return this.createDraftTab({
+        origin: 'ai',
+        aiLinked: true,
+        background: true,
+        hasNoticeDot: true,
+        aiGeneratedBanner: true,
+        replyThreadId: scenario.replyThreadId,
+        to: scenario.to,
+        cc: scenario.cc,
+        subject: scenario.subject,
+        body: scenario.body,
+        undoStack: [
+          {
+            to: scenario.to,
+            cc: scenario.cc,
+            bcc: '',
+            subject: scenario.subject,
+            body: '',
+            label: 'AI 백그라운드 초안 생성 전'
+          }
+        ]
+      });
+    },
+
+    async requestAiRewrite(draftId, instruction) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('초안을 찾을 수 없습니다.');
+      const dm = t.draftMeta;
+      if (!dm.aiLinked) {
+        throw new Error('비공개 작성 모드입니다. 먼저 "현재 세션과 공동 작성"을 켜 주세요.');
+      }
+
+      // If empty draft -> fill immediately with 1-click undo!
+      if (!String(dm.body || '').trim()) {
+        dm.undoStack.push({
+          to: dm.to,
+          cc: dm.cc,
+          bcc: dm.bcc,
+          subject: dm.subject,
+          body: dm.body,
+          label: 'AI 초안 작성 전(빈 본문)'
+        });
+        const parentThread = dm.replyThreadId ? state.threads.find(x => x.id === dm.replyThreadId) : null;
+        dm.body = parentThread
+          ? generateContextualReplyBody(parentThread)
+          : `안녕하세요, 생산기술본부 강승우입니다.\n\n요청하신 "${instruction || dm.subject || '업무 협의'}" 건과 관련하여 주요 검토 내용을 정리해 공유드립니다.\n\n1. 현황 요약 및 검토 포인트\n2. 예정 일정 및 담당 파트 확인\n\n검토 후 의견 회신 부탁드립니다.\n감사합니다.`;
+        if (!dm.subject.trim() && instruction) {
+          dm.subject = `[검토 요청] ${instruction.slice(0, 28)}`;
+        }
+        dm.aiGeneratedBanner = true;
+        dm.pendingAiDiff = null;
+        dm.updatedAt = Date.now();
+        syncDraftThreadMessage(t);
+        return { mode: 'filled', draft: formatDraftDto(t) };
+      }
+
+      // Already has human-edited text -> NEVER overwrite! Produce inline diff preview!
+      dm.pendingAiDiff = buildAiRewriteProposal(dm, instruction);
+      dm.hasNoticeDot = true;
+      dm.updatedAt = Date.now();
+      return { mode: 'diff', draft: formatDraftDto(t) };
+    },
+
+    async applyPendingAiDiff(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t || !t.draftMeta.pendingAiDiff) throw new Error('반영할 AI 수정 제안이 없습니다.');
+      const dm = t.draftMeta;
+      const diff = dm.pendingAiDiff;
+      dm.undoStack.push({
+        to: dm.to,
+        cc: dm.cc,
+        bcc: dm.bcc,
+        subject: dm.subject,
+        body: dm.body,
+        label: `AI 수정 적용 전 (${diff.instruction})`
+      });
+      dm.to = diff.proposedTo;
+      dm.cc = diff.proposedCc;
+      dm.bcc = diff.proposedBcc;
+      dm.subject = diff.proposedSubject;
+      dm.body = diff.proposedBody;
+      dm.pendingAiDiff = null;
+      dm.hasNoticeDot = false;
+      dm.aiGeneratedBanner = false;
+      dm.updatedAt = Date.now();
+      syncDraftThreadMessage(t);
+      return formatDraftDto(t);
+    },
+
+    async discardPendingAiDiff(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('초안을 찾을 수 없습니다.');
+      t.draftMeta.pendingAiDiff = null;
+      t.draftMeta.hasNoticeDot = false;
+      return formatDraftDto(t);
+    },
+
+    async undoDraftAiEdit(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('초안을 찾을 수 없습니다.');
+      const dm = t.draftMeta;
+      const prev = dm.undoStack.pop();
+      if (!prev) throw new Error('되돌릴 이전 내용이 없습니다.');
+      dm.to = prev.to;
+      dm.cc = prev.cc;
+      dm.bcc = prev.bcc;
+      dm.subject = prev.subject;
+      dm.body = prev.body;
+      dm.aiGeneratedBanner = false;
+      dm.pendingAiDiff = null;
+      dm.updatedAt = Date.now();
+      syncDraftThreadMessage(t);
+      return { draft: formatDraftDto(t), restoredLabel: prev.label };
+    },
+
+    async sendDraft(draftId) {
+      const t = findDraftThread(draftId);
+      if (!t) throw new Error('발송할 초안을 찾을 수 없습니다.');
+      const dm = t.draftMeta;
+      const toList = parseAddrList(dm.to);
+      if (!toList.length) throw new Error('받는사람을 한 명 이상 입력해 주세요.');
+      const subj = String(dm.subject || '').trim() || '(제목 없음)';
+      const body = String(dm.body || '');
+      const now = Date.now();
+      const snippet = body.trim().replace(/\s+/g, ' ').slice(0, 110) || '(본문 없음)';
+      const ccList = parseAddrList(dm.cc);
 
       const newMsg = {
         id: nextId('m-sent'),
-        depth: Math.min(3, typeof replyDepth === 'number' ? replyDepth : 0),
+        depth: 0,
         from: { name: SELF_USER.name, email: SELF_USER.email, initials: SELF_USER.initials, dept: SELF_USER.dept },
         to: toList,
         cc: ccList,
-        bcc: String(bcc || '').split(',').map(s => s.trim()).filter(Boolean),
+        bcc: parseAddrList(dm.bcc),
         ts: now,
         snippet,
         html: plainTextToHtml(body),
-        attachments,
+        attachments: JSON.parse(JSON.stringify(dm.attachments || [])),
         blockedImages: []
       };
 
-      // If replying to an existing thread, append the reply card directly into that thread!
       let updatedThreadId = null;
-      if (replyThreadId) {
-        const parent = state.threads.find(t => t.id === replyThreadId);
+      if (dm.replyThreadId) {
+        const parent = state.threads.find(x => x.id === dm.replyThreadId);
         if (parent) {
           const lastDepth = parent.messages.length ? parent.messages[parent.messages.length - 1].depth : 0;
           newMsg.depth = Math.min(2, lastDepth + 1);
           parent.messages.push(newMsg);
           parent.replied = true;
           parent.unread = false;
-          parent.sizeKb += Math.max(8, Math.round(String(body || '').length / 30));
+          parent.sizeKb += Math.max(8, Math.round(body.length / 30));
           updatedThreadId = parent.id;
         }
       }
 
-      // Also record in 보낸메일함 (or 내게쓴메일함 when isSelfMail)
-      const targetFolder = isSelfMail ? 'f-self' : 'f-sent';
+      const targetFolder = dm.isSelfMail ? 'f-self' : 'f-sent';
       const sentEntry = {
         id: nextId('t-sent'),
         folderId: targetFolder,
@@ -1456,103 +1804,35 @@
         starred: false,
         unread: false,
         replied: false,
-        sizeKb: Math.max(14, Math.round(String(body || '').length / 30) + attachments.reduce((s, a) => s + a.sizeKb, 0)),
-        readReceipt: isSelfMail ? null : { read: 0, total: toList.length, details: `${toList[0]} 외 ${Math.max(0, toList.length - 1)}명 (수신 대기)` },
+        sizeKb: Math.max(14, Math.round(body.length / 30) + (dm.attachments || []).reduce((s, a) => s + a.sizeKb, 0)),
+        readReceipt: dm.isSelfMail ? null : { read: 0, total: toList.length, details: `${toList[0]} 외 ${Math.max(0, toList.length - 1)}명 (수신 대기)` },
         messages: [{ ...newMsg, id: nextId('m-copy'), depth: 0 }]
       };
       state.threads.unshift(sentEntry);
 
+      // Remove sent draft from 임시보관함 and tab strip
+      state.threads = state.threads.filter(x => x.id !== draftId);
+      state.openTabOrder = state.openTabOrder.filter(id => id !== draftId);
+
       return {
         sentThreadId: sentEntry.id,
         updatedThreadId,
+        isSelfMail: dm.isSelfMail,
         message: newMsg
       };
     },
 
-    async listAiCollaboration() {
-      return {
-        handoffs: JSON.parse(JSON.stringify(state.handoffs)),
-        proposals: JSON.parse(JSON.stringify(state.proposals))
-      };
-    },
-
-    async handoffToSession(threadId) {
-      const t = state.threads.find(x => x.id === threadId);
-      if (!t) throw new Error('스레드를 찾을 수 없습니다.');
-      const folder = state.folders.find(f => f.id === t.folderId);
-      const aiExcludedManual = folder ? !folder.ai_read_allowed : false;
-      const existing = state.handoffs.find(h => h.threadId === threadId);
-      if (existing) {
-        existing.handedOffAt = Date.now();
-        existing.aiExcludedManual = aiExcludedManual;
-        return { handoff: { ...existing }, duplicate: true };
-      }
-      const handoff = {
-        id: nextId('ho'),
-        threadId: t.id,
-        subject: t.subject,
-        folderName: folder ? folder.name : '받은메일함',
-        aiExcludedManual,
-        handedOffAt: Date.now()
-      };
-      state.handoffs.unshift(handoff);
-      return { handoff, duplicate: false };
-    },
-
-    async requestAiDraft(threadId) {
-      const t = state.threads.find(x => x.id === threadId);
-      if (!t) throw new Error('스레드를 찾을 수 없습니다.');
-      const last = t.messages[t.messages.length - 1];
-      const replyTo = last.from.email === SELF_USER.email
-        ? (last.to[0] || 'dh.kim@hanbit-tech.co.kr')
-        : last.from.email;
-      const cleanSubj = t.subject.startsWith('Re:') ? t.subject : `Re: ${t.subject}`;
-
-      let draftBody =
-        `${last.from.name}님 안녕하세요, 강승우입니다.\n\n` +
-        `전달주신 "${t.subject}" 내용 확인했습니다.\n` +
-        `제안해 주신 일정과 보완 항목에 이견 없으며, 예정된 일정대로 진행 부탁드립니다.\n\n` +
-        `추가로 현장 준비 과정에서 특이사항이 발생하면 즉시 공유 부탁드립니다.\n감사합니다.`;
-
-      if (t.id === 't-1002') {
-        draftBody =
-          '최유진 차장님 안녕하세요, 강승우입니다.\n\n' +
-          'C라인 비전검사 v3.4 필드 검증 결과 확인했습니다. 미검출률(-81%)과 과검출률(-65.4%) 개선 수치가 매우 고무적이네요.\n\n' +
-          '1. 북측 출입문 차광 후드 2개소 설치 건: 12/27(일) 정기점검 작업 목록에 포함하여 설비보전파트와 병행 설치하겠습니다.\n' +
-          '2. 오검출 이미지 30일 보관용 NAS 증설 건: IT인프라팀 협의 결과 공유 주시면 내년 1월 A·D라인 확대 일정과 맞춰 반영하겠습니다.\n\n감사합니다.';
-      } else if (t.id === 't-1003') {
-        draftBody =
-          '한지민 파트장님 안녕하세요, 강승우입니다.\n\n' +
-          '외부 이미지 기본 차단 및 VPN 인증서 갱신 일정 확인했습니다. 자동화설비팀 전원 12/29(화) 전까지 2027년 신규 인증서 갱신 및 OT 점프호스트 2FA 재등록 완료하도록 팀 내 공지하겠습니다.\n\n감사합니다.';
-      }
-
-      const proposal = {
-        id: nextId('prop'),
-        threadId: t.id,
-        status: 'awaiting_owner_approval',
-        proposerLabel: '현재 세션 에이전트 · AI 초안',
-        createdAt: Date.now(),
-        to: [replyTo],
-        cc: (last.cc || []).map(x => {
-          const m = x.match(/<([^>]+)>/);
-          return m ? m[1] : x;
-        }).filter(e => e !== SELF_USER.email),
-        bcc: [],
-        subject: cleanSubj,
-        body: draftBody
-      };
-      state.proposals.unshift(proposal);
-      return { proposal: JSON.parse(JSON.stringify(proposal)) };
-    },
-
-    async dismissProposal(proposalId) {
-      state.proposals = state.proposals.filter(p => p.id !== proposalId);
-      return { ok: true };
-    },
-
-    async dismissHandoff(handoffId) {
-      state.handoffs = state.handoffs.filter(h => h.id !== handoffId);
-      return { ok: true };
+    // Quick-reply direct send (from bottom of Thread Reader)
+    async sendQuickReply({ replyThreadId, to, subject, body }) {
+      const draft = await this.createDraftTab({
+        origin: 'human',
+        aiLinked: false,
+        replyThreadId,
+        to,
+        subject,
+        body
+      });
+      return this.sendDraft(draft.id);
     },
 
     async listDirectory(query = '') {
