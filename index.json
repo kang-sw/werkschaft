@@ -432,19 +432,6 @@
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
     },
-    "261221-bug-cutover-one-step-reconcile-io-and-floor-safety": {
-      "registered_at": "2026-12-21T10:51:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T11:44:41Z",
-        "impl": {
-          "branch": "impl/develop/lemon-romp-giddy"
-        }
-      }
-    },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
       "registered_at": "2026-12-21T04:53:47Z"
     },
