@@ -890,6 +890,7 @@ func TestEnsureWaitFalseSurfacesGuidanceOnlyPrecommit(t *testing.T) {
 		var logBuf bytes.Buffer
 		opts := ensureOpts(dir, "0.56.0-dev", func([]string) error { return nil })
 		opts.StartWait = time.Millisecond
+		opts.SuccessorProgress = zeroSuccessorProgress
 		opts.PollInterval = time.Hour
 		opts.Log = &logBuf
 		outcome, err := Ensure(context.Background(), opts)
