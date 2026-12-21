@@ -467,6 +467,41 @@ func (s *BlobStore) OpenBlob(ctx context.Context, pluginID, blobID string) (Blob
 	return meta, path, nil
 }
 
+// LookupByExtRef resolves the newest plugin-owned cached blob for an
+// adapter ext_ref to its metadata and committed file path. Ownership is
+// scoped to pluginID: another plugin's blob under the same ref is never
+// returned. A hash alone is not accepted here; callers must resolve the
+// ref through committed blob metadata (OpenBlob) and verify the bytes.
+func (s *BlobStore) LookupByExtRef(ctx context.Context, pluginID, extRef string) (BlobMeta, string, error) {
+	if err := ValidatePluginID(pluginID); err != nil {
+		return BlobMeta{}, "", err
+	}
+	if strings.TrimSpace(extRef) == "" {
+		return BlobMeta{}, "", ErrBlobNotFound
+	}
+	var meta BlobMeta
+	var ok bool
+	var err error
+	if s.cache != nil {
+		meta, ok, err = s.cache.GetBlobMetaByExtRef(ctx, pluginID, extRef)
+		if err != nil {
+			return BlobMeta{}, "", err
+		}
+	} else {
+		s.mu.Lock()
+		for _, candidate := range s.memIdx {
+			if candidate.PluginID == pluginID && candidate.ExtRef == extRef && (!ok || candidate.CreatedAt > meta.CreatedAt || (candidate.CreatedAt == meta.CreatedAt && candidate.BlobID > meta.BlobID)) {
+				meta, ok = candidate, true
+			}
+		}
+		s.mu.Unlock()
+	}
+	if !ok {
+		return BlobMeta{}, "", ErrBlobNotFound
+	}
+	return s.OpenBlob(ctx, pluginID, meta.BlobID)
+}
+
 // DeleteBlob removes a single committed blob file and its metadata entry.
 // Missing files or metadata rows are treated as already deleted.
 func (s *BlobStore) DeleteBlob(ctx context.Context, pluginID, blobID string) error {

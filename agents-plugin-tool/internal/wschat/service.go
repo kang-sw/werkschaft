@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 )
 
 // Options supplies clocks and committed event delivery without a UI dependency.
@@ -41,6 +42,10 @@ func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore
 }
 
 // Register installs the record registry and projection before any adapter runs.
+// It does not archive mail; hosts serving mail adapters should use
+// RegisterWithMailArchive so ingestion fails closed (no acknowledgement)
+// when the mail archive is unavailable instead of silently skipping the
+// durable local copy.
 func Register(ctx context.Context, cache *wsext.CacheStore, installed []string, logf func(string, ...any), publish func(string, []wsext.ProjectionEvent)) error {
 	for _, spec := range RecordTypes() {
 		if err := cache.RegisterRecordType(spec); err != nil {
@@ -48,6 +53,27 @@ func Register(ctx context.Context, cache *wsext.CacheStore, installed []string, 
 		}
 	}
 	return cache.RegisterProjector(ctx, NewProjector(installed, logf, publish))
+}
+
+// RegisterWithMailArchive is Register plus the copy-on-upsert mail archive
+// batch hook. It registers successfully even when archive (or blobs) is
+// nil: non-mail chat keeps working, while every mail record fails closed
+// with ErrMailArchiveUnavailable before the upsert is acknowledged. With a
+// live archive, accepted mail envelopes are committed to mail-archive.sqlite
+// (including streamed legacy-payload imports) before cache/upsert returns,
+// so a supervisor must not advance its sync cursor past a failed batch;
+// replaying the batch is idempotent.
+func RegisterWithMailArchive(ctx context.Context, cache *wsext.CacheStore, installed []string, logf func(string, ...any), publish func(string, []wsext.ProjectionEvent), archive *wsmailarchive.Store, blobs *wsext.BlobStore) error {
+	for _, spec := range RecordTypes() {
+		if err := cache.RegisterRecordType(spec); err != nil {
+			return err
+		}
+	}
+	if err := cache.RegisterProjector(ctx, NewProjector(installed, logf, publish)); err != nil {
+		return err
+	}
+	cache.RegisterBatchHook(newMailArchiveSink(cache, archive, blobs))
+	return nil
 }
 
 func (s *Service) publish(plugin, kind string, payload any) {

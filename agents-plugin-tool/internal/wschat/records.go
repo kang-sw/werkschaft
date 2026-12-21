@@ -149,6 +149,13 @@ type Attachment struct {
 	SizeBytes   int64  `json:"size_bytes"`
 	ThumbExtRef string `json:"thumb_ext_ref,omitempty"`
 	BlobID      string `json:"blob_id,omitempty"`
+	// SHA256 is the archive storage identity for streamed/cached payloads.
+	// It is never an access credential on its own.
+	SHA256 string `json:"sha256,omitempty"`
+	// ExternalLink marks an external large-file download link retained
+	// verbatim (never fetched by the daemon).
+	ExternalLink bool   `json:"external_link,omitempty"`
+	URL          string `json:"url,omitempty"`
 }
 
 type ReadReceipt struct {
@@ -164,4 +171,7 @@ type MailMeta struct {
 	BCC       []string `json:"bcc,omitempty"`
 	InReplyTo string   `json:"in_reply_to,omitempty"`
 	IsStarred bool     `json:"is_starred"`
+	// BodyHTML is raw adapter HTML. It is never trusted as sanitized;
+	// only a sanitizer may populate an archive's body_html_sanitized.
+	BodyHTML string `json:"body_html,omitempty"`
 }

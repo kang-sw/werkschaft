@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 )
 
 // ProjectedRecord is the merged adapter record inside the cache transaction.
@@ -30,6 +31,81 @@ type RecordProjector interface {
 	OnTombstone(context.Context, *sql.Tx, string, string, map[string]string, int64) ([]ProjectionEvent, error)
 	OnDeletePlugin(context.Context, *sql.Tx, string) error
 	AfterCommit(string, []ProjectionEvent)
+}
+
+// BatchRecord is one accepted record of a committed cache/upsert batch.
+// Data is the merged (delta-applied, normalized-validation) payload for
+// upserts and nil for tombstones. Key is the normalized key.
+type BatchRecord struct {
+	Type      string
+	Key       map[string]string
+	Data      map[string]any
+	Tombstone bool
+	UpdatedAt int64
+}
+
+// SnapshotScope describes a replace_snapshot batch's scope prefix.
+type SnapshotScope struct {
+	Type  string
+	Scope map[string]string
+}
+
+// Batch is the accepted outcome of one UpsertIf call, handed to batch hooks
+// after the shared transaction commits but before the call returns (the
+// acknowledgement an adapter supervisor may act on, e.g. to advance its
+// sync cursor). Records are the applied upserts and explicit tombstones in
+// submission order; Absent holds full keys swept by a replace_snapshot
+// scope that were not listed in the batch. Rejected records never appear.
+type Batch struct {
+	Records []BatchRecord
+	Absent  []BatchRecord
+	Scope   *SnapshotScope
+}
+
+// BatchHook observes committed upsert batches. Hooks run outside the shared
+// CacheStore mutex (heavy work such as streaming attachment bytes into a
+// second store is safe there), serialized per plugin in commit order, and
+// before projector AfterCommit events publish. A hook MUST NOT call
+// CacheStore.Upsert/UpsertIf for the same plugin (the per-plugin batch lock
+// is held); it may use WithTx/WithReadTx and blob/metadata reads. Returning
+// an error makes UpsertIf fail after the shared commit: the caller sees no
+// acknowledgement, records stay in the shared cache, and replaying the same
+// batch re-runs the hook idempotently. Hooks are not invoked for projector
+// Migrate replay at startup or for DeletePluginData.
+type BatchHook interface {
+	AfterUpsertBatch(ctx context.Context, pluginID string, batch Batch) error
+}
+
+// RegisterBatchHook adds a post-commit batch hook. Register before starting
+// adapter runners; hooks run in registration order.
+func (s *CacheStore) RegisterBatchHook(hook BatchHook) {
+	if hook == nil {
+		return
+	}
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	s.batchHooks = append(s.batchHooks, hook)
+}
+
+// batchHookLock returns the per-plugin serialization lock and a hooks
+// snapshot, or (nil, nil) when no hook is registered (the fast path keeps
+// the pre-hook locking behavior exactly).
+func (s *CacheStore) batchHookLock(pluginID string) (*sync.Mutex, []BatchHook) {
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	if len(s.batchHooks) == 0 {
+		return nil, nil
+	}
+	hooks := append([]BatchHook(nil), s.batchHooks...)
+	if s.batchLocks == nil {
+		s.batchLocks = map[string]*sync.Mutex{}
+	}
+	lock, ok := s.batchLocks[pluginID]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.batchLocks[pluginID] = lock
+	}
+	return lock, hooks
 }
 
 // RegisterProjector migrates atomically before making the projector active.

@@ -1,0 +1,477 @@
+package wschat
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
+)
+
+type mailArchiveTestEnv struct {
+	cache   *wsext.CacheStore
+	archive *wsmailarchive.Store
+	blobs   *wsext.BlobStore
+	dir     string
+}
+
+func newMailArchiveTestEnv(t *testing.T, withArchive bool) *mailArchiveTestEnv {
+	t.Helper()
+	ctx := context.Background()
+	cacheDir := t.TempDir()
+	cache, err := wsext.OpenCache(cacheDir, wsext.CacheOptions{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+
+	archiveDir := t.TempDir()
+	var archive *wsmailarchive.Store
+	if withArchive {
+		archive, err = wsmailarchive.Open(archiveDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = archive.Close() })
+	}
+	blobs, err := wsext.NewBlobStore(cacheDir, wsext.BlobStoreOptions{Cache: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { blobs.Close() })
+
+	if err := RegisterWithMailArchive(ctx, cache, nil, nil, nil, archive, blobs); err != nil {
+		t.Fatal(err)
+	}
+	return &mailArchiveTestEnv{cache: cache, archive: archive, blobs: blobs, dir: archiveDir}
+}
+
+func mailConvRecord(convID, role string) wsext.CacheUpsertRecord {
+	return wsext.CacheUpsertRecord{
+		Type: "chat.conversation",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": convID},
+		Data: map[string]any{"kind": "mail_folder", "display_name": "Folder " + convID, "folder_role": role},
+	}
+}
+
+func mailMessageRecord(convID, msgID string, extra map[string]any) wsext.CacheUpsertRecord {
+	data := map[string]any{
+		"ts_ms":     int64(1700000000000),
+		"seq":       int64(1),
+		"text_md":   "mail body",
+		"mail_meta": map[string]any{"subject": "Quarterly report", "to": []any{"reader@example.invalid"}},
+	}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return wsext.CacheUpsertRecord{
+		Type: "chat.message",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": convID, "ext_msg_id": msgID},
+		Data: data,
+	}
+}
+
+func upsertBatch(ctx context.Context, t *testing.T, cache *wsext.CacheStore, plugin string, records ...wsext.CacheUpsertRecord) {
+	t.Helper()
+	result, err := cache.Upsert(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: records})
+	if err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	if len(result.Rejected) > 0 || result.Applied != len(records) {
+		t.Fatalf("Upsert result=%+v want applied=%d", result, len(records))
+	}
+}
+
+const mailTestPlugin = "mail-test"
+
+func TestMailArchiveCopyOnUpsertAndFolderMove(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+	)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found {
+		t.Fatalf("archived message found=%v err=%v", found, err)
+	}
+	if got.Subject != "Quarterly report" || got.FolderExtID != "inbox" || got.FolderRole != "inbox" {
+		t.Fatalf("envelope = %+v", got)
+	}
+	if got.BodyHTMLSanitized != "" {
+		t.Fatalf("raw HTML must never be stored as sanitized: %q", got.BodyHTMLSanitized)
+	}
+	if !strings.Contains(got.MailMetaJSON, "Quarterly report") {
+		t.Fatalf("mail_meta_json = %q", got.MailMetaJSON)
+	}
+
+	// Folder move: same identity, new conv_id.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("proj-a", "archive"),
+		mailMessageRecord("proj-a", "m1", nil),
+	)
+	moved, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found || moved.FolderExtID != "proj-a" || moved.FolderRole != "archive" {
+		t.Fatalf("moved envelope = %+v found=%v err=%v", moved, found, err)
+	}
+	inboxList, err := env.archive.ListMessages(ctx, mailTestPlugin, "w", "inbox", 10)
+	if err != nil || len(inboxList) != 0 {
+		t.Fatalf("inbox list after move = %+v err=%v", inboxList, err)
+	}
+}
+
+func TestMailArchiveRetentionTombstoneSnapshotMoveAndUninstall(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+		mailMessageRecord("inbox", "m2", nil),
+	)
+
+	// Explicit tombstone: archive row retained and marked deleted_on_server.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.message", Tombstone: true,
+		Key: map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "m1"},
+	})
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found || got.ServerState != wsmailarchive.ServerStateDeleted || got.Subject != "Quarterly report" {
+		t.Fatalf("tombstoned envelope = %+v found=%v err=%v", got, found, err)
+	}
+
+	// deleted_at_ms payload also marks deleted_on_server (payload retained).
+	deletedPayload := mailMessageRecord("inbox", "m2", map[string]any{"deleted_at_ms": int64(1700000001000)})
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, deletedPayload)
+	got2, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m2")
+	if !found || got2.ServerState != wsmailarchive.ServerStateDeleted || got2.PlainFallback == "" {
+		t.Fatalf("deleted_at envelope = %+v found=%v", got2, found)
+	}
+
+	// Revive m1, then a replace_snapshot that omits m1 sweeps it again.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailMessageRecord("inbox", "m1", nil))
+	result, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{
+		Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+		Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "inbox"},
+		Records: []wsext.CacheUpsertRecord{
+			mailMessageRecord("inbox", "m2", nil),
+			mailMessageRecord("inbox", "m3", nil),
+		},
+	})
+	if err != nil || len(result.Rejected) > 0 {
+		t.Fatalf("snapshot Upsert result=%+v err=%v", result, err)
+	}
+	got1, found, _ := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if !found || got1.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("snapshot-swept envelope = %+v found=%v", got1, found)
+	}
+
+	// Tombstone for a never-seen message captures an archive-only row.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.message", Tombstone: true,
+		Key: map[string]any{"workspace_id": "w", "conv_id": "inbox", "ext_msg_id": "ghost"},
+	})
+	ghost, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "ghost")
+	if err != nil || !found || ghost.ServerState != wsmailarchive.ServerStateDeleted {
+		t.Fatalf("ghost envelope = %+v found=%v err=%v", ghost, found, err)
+	}
+
+	// Uninstall purges the shared cache (and legacy blobs) but never the archive.
+	if err := env.cache.DeletePluginData(ctx, mailTestPlugin); err != nil {
+		t.Fatalf("DeletePluginData: %v", err)
+	}
+	if err := env.blobs.RemovePlugin(mailTestPlugin); err != nil {
+		t.Fatalf("RemovePlugin: %v", err)
+	}
+	for _, id := range []string{"m1", "m2", "ghost"} {
+		if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", id); err != nil || !found {
+			t.Fatalf("post-uninstall %s found=%v err=%v", id, found, err)
+		}
+	}
+}
+
+func TestMailArchiveFailsClosedWithoutArchive(t *testing.T) {
+	env := newMailArchiveTestEnv(t, false)
+	ctx := context.Background()
+
+	// Non-mail chat keeps working.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		wsext.CacheUpsertRecord{
+			Type: "chat.conversation",
+			Key:  map[string]any{"workspace_id": "w", "conv_id": "general"},
+			Data: map[string]any{"kind": "channel_public", "display_name": "General"},
+		},
+		wsext.CacheUpsertRecord{
+			Type: "chat.message",
+			Key:  map[string]any{"workspace_id": "w", "conv_id": "general", "ext_msg_id": "c1"},
+			Data: map[string]any{"ts_ms": int64(1700000000000), "text_md": "hello"},
+		},
+	)
+
+	// Mail fails closed: upsert is not acknowledged.
+	_, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", nil),
+	}})
+	if !errors.Is(err, ErrMailArchiveUnavailable) {
+		t.Fatalf("mail upsert err = %v, want ErrMailArchiveUnavailable", err)
+	}
+}
+
+func TestMailArchiveAttachmentImportLegacyAndExternal(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	payload := []byte("attachment-bytes")
+	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-1", "text/plain", "note.txt", "attachment", payload)
+	if err != nil {
+		t.Fatalf("StageDirect: %v", err)
+	}
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m1", map[string]any{
+			"attachments": []any{
+				map[string]any{"ext_ref": "blob:" + meta.BlobID, "blob_id": meta.BlobID, "filename": "note.txt", "mime": "text/plain", "size_bytes": int64(len(payload))},
+				map[string]any{"ext_ref": "https://files.example.invalid/big.zip", "filename": "big.zip", "mime": "application/zip", "size_bytes": int64(999), "external_link": true},
+			},
+		}),
+	)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found {
+		t.Fatalf("GetMessage found=%v err=%v", found, err)
+	}
+	if len(got.Attachments) != 2 {
+		t.Fatalf("attachments = %+v", got.Attachments)
+	}
+	legacy := got.Attachments[0]
+	if legacy.SHA256 != meta.SHA256 || legacy.SizeBytes != meta.SizeBytes {
+		t.Fatalf("legacy ref = %+v want sha=%s size=%d", legacy, meta.SHA256, meta.SizeBytes)
+	}
+	// Streamed SHA is verified bytes, and ownership is scoped to this message.
+	owner := wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "m1"}
+	blob, found, err := env.archive.LookupBlob(ctx, owner, legacy.SHA256)
+	if err != nil || !found || blob.SizeBytes != int64(len(payload)) {
+		t.Fatalf("LookupBlob owner = %+v found=%v err=%v", blob, found, err)
+	}
+	other := wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "someone-else"}
+	if _, found, err := env.archive.LookupBlob(ctx, other, legacy.SHA256); err != nil || found {
+		t.Fatalf("LookupBlob other owner found=%v err=%v, want denial", found, err)
+	}
+	external := got.Attachments[1]
+	if !external.ExternalLink || external.SHA256 != "" || external.ExtRef != "https://files.example.invalid/big.zip" {
+		t.Fatalf("external ref = %+v", external)
+	}
+}
+
+func TestMailArchiveMissingAndOversizeAttachmentFailClosed(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+
+	missing := mailMessageRecord("inbox", "m-missing", map[string]any{
+		"attachments": []any{
+			map[string]any{"ext_ref": "mail:att-missing", "filename": "a.bin", "mime": "application/octet-stream", "size_bytes": int64(12)},
+		},
+	})
+	_, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{missing}})
+	if !errors.Is(err, ErrMailAttachmentUnavailable) {
+		t.Fatalf("missing attachment err = %v", err)
+	}
+	if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-missing"); err != nil || found {
+		t.Fatalf("failed ingest must retain no envelope: found=%v err=%v", found, err)
+	}
+
+	oversize := mailMessageRecord("inbox", "m-oversize", map[string]any{
+		"attachments": []any{
+			map[string]any{"ext_ref": "mail:att-big", "filename": "big.bin", "mime": "application/octet-stream", "size_bytes": int64(26 * 1024 * 1024)},
+		},
+	})
+	_, err = env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{oversize}})
+	if !errors.Is(err, ErrMailAttachmentUnavailable) || !strings.Contains(err.Error(), "mail_archive_stream") {
+		t.Fatalf("oversize err = %v, want retryable adapter-upgrade error", err)
+	}
+
+	// Once the payload is cached under its full ext_ref, replay succeeds and
+	// the streamed SHA/size are recorded.
+	payload := []byte("now-cached")
+	meta, err := env.blobs.StageDirect(ctx, mailTestPlugin, "mail:att-missing", "application/octet-stream", "a.bin", "attachment", payload)
+	if err != nil {
+		t.Fatalf("StageDirect: %v", err)
+	}
+	// Declared size must now match the cached bytes.
+	replay := mailMessageRecord("inbox", "m-missing", map[string]any{
+		"attachments": []any{
+			map[string]any{"ext_ref": "mail:att-missing", "filename": "a.bin", "mime": "application/octet-stream", "size_bytes": int64(len(payload))},
+		},
+	})
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, replay)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-missing")
+	if err != nil || !found || len(got.Attachments) != 1 || got.Attachments[0].SHA256 != meta.SHA256 {
+		t.Fatalf("replayed envelope = %+v found=%v err=%v", got, found, err)
+	}
+}
+
+func TestMailArchiveReplayAfterSharedCommitFailure(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+
+	// Force the shared transaction to abort after validation; the archive
+	// hook must not run, and replay after dropping the trigger succeeds.
+	failTrigger := `CREATE TRIGGER mail_archive_test_fail BEFORE INSERT ON ext_records BEGIN SELECT RAISE(ABORT, 'forced shared failure'); END`
+	if err := env.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, failTrigger)
+		return err
+	}); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	record := mailMessageRecord("inbox", "m1", nil)
+	if _, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{record}}); err == nil {
+		t.Fatalf("forced shared failure must error")
+	}
+	if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1"); err != nil || found {
+		t.Fatalf("archive must stay empty on shared failure: found=%v err=%v", found, err)
+	}
+	if err := env.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TRIGGER mail_archive_test_fail`)
+		return err
+	}); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, record)
+	if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1"); err != nil || !found {
+		t.Fatalf("replayed envelope found=%v err=%v", found, err)
+	}
+}
+
+func TestMailArchiveReplayAfterArchiveFailure(t *testing.T) {
+	ctx := context.Background()
+	cacheDir := t.TempDir()
+	cache, err := wsext.OpenCache(cacheDir, wsext.CacheOptions{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	blobs, err := wsext.NewBlobStore(cacheDir, wsext.BlobStoreOptions{Cache: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { blobs.Close() })
+
+	archiveDir := t.TempDir()
+	archive, err := wsmailarchive.Open(archiveDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := newMailArchiveSink(cache, archive, blobs)
+	for _, spec := range RecordTypes() {
+		if err := cache.RegisterRecordType(spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cache.RegisterProjector(ctx, NewProjector(nil, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	cache.RegisterBatchHook(sink)
+
+	upsertBatch(ctx, t, cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+
+	// Close the archive: the shared commit lands but the acknowledgement is
+	// withheld, and no envelope is visible.
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	record := mailMessageRecord("inbox", "m1", nil)
+	if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{record}}); err == nil {
+		t.Fatalf("closed archive must fail the batch")
+	}
+
+	// Repair the archive and replay the identical batch: idempotent success.
+	reopened, err := wsmailarchive.Open(archiveDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	sink.archive = reopened
+	upsertBatch(ctx, t, cache, mailTestPlugin, record)
+	got, found, err := reopened.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found || got.Subject != "Quarterly report" {
+		t.Fatalf("replayed envelope = %+v found=%v err=%v", got, found, err)
+	}
+	// Replay again: still one row, no duplication.
+	upsertBatch(ctx, t, cache, mailTestPlugin, record)
+	list, err := reopened.ListMessages(ctx, mailTestPlugin, "w", "inbox", 10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("idempotent replay list = %+v err=%v", list, err)
+	}
+}
+
+func TestMailArchiveOutOfOrderFolderMetadata(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	// Message with mail_meta arrives before its folder is declared.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailMessageRecord("inbox", "m1", nil))
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if err != nil || !found {
+		t.Fatalf("envelope before folder declaration found=%v err=%v", found, err)
+	}
+	if got.FolderRole != "" {
+		t.Fatalf("role before declaration = %q", got.FolderRole)
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+	got, _, _ = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m1")
+	if got.FolderRole != "inbox" {
+		t.Fatalf("role after declaration = %q", got.FolderRole)
+	}
+
+	// Plain chat message in a folder that later becomes a mail folder is
+	// retroactively archived.
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, wsext.CacheUpsertRecord{
+		Type: "chat.conversation",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": "later"},
+		Data: map[string]any{"kind": "channel_public", "display_name": "Later"},
+	}, wsext.CacheUpsertRecord{
+		Type: "chat.message",
+		Key:  map[string]any{"workspace_id": "w", "conv_id": "later", "ext_msg_id": "mx"},
+		Data: map[string]any{"ts_ms": int64(1700000000000), "text_md": "early text"},
+	})
+	if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "mx"); err != nil || found {
+		t.Fatalf("mx must not be archived as chat: found=%v err=%v", found, err)
+	}
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("later", "archive"))
+	gotX, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "mx")
+	if err != nil || !found || gotX.FolderRole != "archive" || gotX.PlainFallback == "" {
+		t.Fatalf("retroactively archived mx = %+v found=%v err=%v", gotX, found, err)
+	}
+}
+
+func TestMailArchiveNonMailChatUntouched(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		wsext.CacheUpsertRecord{
+			Type: "chat.conversation",
+			Key:  map[string]any{"workspace_id": "w", "conv_id": "general"},
+			Data: map[string]any{"kind": "channel_public", "display_name": "General"},
+		},
+		wsext.CacheUpsertRecord{
+			Type: "chat.message",
+			Key:  map[string]any{"workspace_id": "w", "conv_id": "general", "ext_msg_id": "c1"},
+			Data: map[string]any{"ts_ms": int64(1700000000000), "text_md": "hello"},
+		},
+	)
+	if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "c1"); err != nil || found {
+		t.Fatalf("chat message must not be archived: found=%v err=%v", found, err)
+	}
+	list, err := env.archive.ListMessages(ctx, mailTestPlugin, "w", "general", 10)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("chat folder archive list = %+v err=%v", list, err)
+	}
+}

@@ -213,10 +213,7 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 		if values["sort_key"] == "" {
 			values["sort_key"] = SynthesizeSortKey(int64Data(data["ts_ms"]), int64Data(data["seq"]))
 		}
-		markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
-		values["text_md"] = sanitizeMarkupText(stringData(data["text_md"]))
-		values["plain_fallback"] = markup.PlainFallback
-		values["ext_tags_json"] = markup.JSON()
+		values["text_md"], values["plain_fallback"], values["ext_tags_json"] = projectedMessageText(data)
 		names := []string{}
 		if arr, ok := data["attachments"].([]any); ok {
 			for _, v := range arr {
@@ -252,6 +249,16 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 		payload["client_msg_id"] = stringData(data["client_msg_id"])
 	}
 	return []wsext.ProjectionEvent{{Kind: kind, Payload: payload}}, nil
+}
+
+// projectedMessageText returns the display-normalized text fields for a
+// merged chat.message payload, exactly as the chat projection stores them.
+// The mail archive envelope reuses it so archived text matches live
+// display/search normalization. Retroactive archiving from existing
+// projection rows passes projectedText instead (already normalized).
+func projectedMessageText(data map[string]any) (textMD, plainFallback, extTagsJSON string) {
+	markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
+	return sanitizeMarkupText(stringData(data["text_md"])), markup.PlainFallback, markup.JSON()
 }
 
 func projectionValue(field string, value any) any {
