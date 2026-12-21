@@ -498,7 +498,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T20:53:52Z"
+        "touched_at": "2026-12-21T20:54:26Z",
+        "impl": {
+          "branch": "impl/develop/shown-wheat-payee"
+        }
       }
     }
   }
