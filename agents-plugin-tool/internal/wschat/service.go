@@ -37,6 +37,11 @@ type Service struct {
 	opts       Options
 	sendMu     sync.Mutex
 	proposalMu sync.Mutex
+	// mailActionMu serializes whole MailAction operations (validate,
+	// RPC, sync, archive update) so concurrent bulk actions cannot
+	// interleave archive writes or duplicate folder creation. It is a
+	// service-level mutex only; no cache lock is held across the RPC.
+	mailActionMu sync.Mutex
 }
 
 func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore, opts Options) *Service {

@@ -182,9 +182,10 @@ func archiveCandidate(m wsmailarchive.Message) mailSearchCandidate {
 // messageFromArchive projects one archive envelope back to the public
 // chat Message shape. Fields the archive does not store (client id,
 // mentions, reactions, reply preview, read receipt, raw meta) keep the
-// legacy column defaults; the retained MailMetaJSON restores subject,
-// recipients and the raw body HTML exactly as a live row would carry
-// them, while attachment references come from the archive copy so
+// legacy column defaults; the retained MailMetaJSON restores subject and
+// recipients through archiveMailMeta (which drops any raw body_html and
+// takes is_starred/is_unread from the authoritative archive columns),
+// while attachment references come from the archive copy so
 // SHA-256/blob references resolve. A deleted-on-server archive copy is
 // readable retained mail: DeletedAtMS records the server deletion and
 // Archived marks the provenance, but Tombstone stays false.
@@ -256,6 +257,18 @@ func archiveAttachments(m wsmailarchive.Message) []Attachment {
 	return attachments
 }
 
+// archiveMailMeta projects the retained mail_meta payload back to the
+// public MailMeta shape. Two stale-payload hazards are neutralized here:
+//
+//   - is_starred/is_unread: BulkTriage updates only the archive columns,
+//     so the ingest-time payload flags are stale after a toggle. The
+//     columns are authoritative and overwrite (never OR with) the payload.
+//   - body_html: rows archived before ingest stripping retain the raw
+//     adapter HTML in MailMetaJSON. It is dropped unconditionally — the
+//     sanitized body lives in its own column and search never loads it
+//     (wsmailarchive searchColumns blanks it), so the mere presence of a
+//     raw body is kept only as a boolean mail signal (hadBodyHTML) that
+//     keeps an otherwise-empty meta non-nil, without exposing the HTML.
 func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 	var meta MailMeta
 	raw := strings.TrimSpace(m.MailMetaJSON)
@@ -264,6 +277,8 @@ func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 			meta = MailMeta{}
 		}
 	}
+	hadBodyHTML := meta.BodyHTML != ""
+	meta.BodyHTML = ""
 	if meta.Subject == "" {
 		meta.Subject = m.Subject
 	}
@@ -276,8 +291,11 @@ func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 	if meta.InReplyTo == "" {
 		meta.InReplyTo = m.InReplyTo
 	}
-	meta.IsStarred = meta.IsStarred || m.IsStarred
-	if meta.Subject == "" && len(meta.To) == 0 && meta.InReplyTo == "" && !meta.IsStarred && meta.BodyHTML == "" {
+	meta.IsStarred = m.IsStarred
+	meta.IsUnread = m.IsUnread
+	if meta.Subject == "" && len(meta.To) == 0 && len(meta.CC) == 0 && len(meta.BCC) == 0 &&
+		meta.InReplyTo == "" && len(meta.References) == 0 && meta.ReplyThreadID == "" &&
+		!meta.IsStarred && !meta.IsUnread && !hadBodyHTML {
 		return nil
 	}
 	return &meta
