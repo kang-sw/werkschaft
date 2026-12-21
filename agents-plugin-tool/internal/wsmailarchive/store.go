@@ -32,7 +32,7 @@ const busyRetryBound = 2 * time.Second
 const busyRetryAttempts = 8
 
 // archiveJournalSizeLimit is the WAL size cap set via PRAGMA journal_size_limit
-// and handed to the read-only snapshot preflight as its exclusive-WAL
+// and handed to the read-only snapshot fallback as its exclusive-WAL
 // retained-bytes witness.
 const archiveJournalSizeLimit = 67108864
 
@@ -76,25 +76,38 @@ type Store struct {
 // phases, so a malformed or foreign pre-existing file is refused untouched
 // (bytes, mode/ACL and sidecar set unchanged):
 //
-//  1. Bounded metadata preflight over a read-only WAL snapshot
-//     (wssqlite.OpenReadOnlySnapshot): committed WAL pages are overlaid
-//     without creating or modifying any sidecar, and only existence probes
-//     (mail_archive_meta, schema_version, the required table/index/trigger
-//     inventory) run - no row scans, no integrity_check. An absent file is
+//  1. Bounded metadata preflight. The main file (which must be a regular
+//     file, never a symlink - sidecars likewise) is probed read-only and
+//     immutable via wssqlite.FileURI (mode=ro&immutable=1): SQLite reads
+//     the main file alone, overlays no WAL, creates no sidecars and mutates
+//     nothing, and only existence probes (mail_archive_meta, schema_version,
+//     the required table/index/trigger inventory) run - no row scans, no
+//     integrity_check, and no full scan of a potentially huge WAL. A main
+//     file that already identifies a valid version-1 archive (the normal
+//     case) is a known archive and preflight stops there. Only when the
+//     main file does not identify the archive but a WAL sidecar carries
+//     content does preflight fall back to the strict read-only WAL snapshot
+//     (wssqlite.OpenReadOnlySnapshot) for a valid WAL-only initialization
+//     whose schema lives solely in committed WAL frames. An absent file is
 //     fresh; a pre-existing zero-byte file (with no WAL content), a
 //     non-SQLite file, an unrelated empty SQLite file, a file whose
 //     mail_archive_meta lacks a valid version, and a version-1 file missing
 //     required objects are all refused before anything is chmodded or
-//     opened read-write.
+//     opened read-write. All preflight SQL runs on a shielded context.
 //  2. The accepted file (or a fresh absent path) is made owner-only along
 //     with its -wal/-journal sidecars (created owner-only when missing, so
 //     SQLite-created sidecars never carry a broader ACL than the database).
 //  3. One read-write connection takes PRAGMA locking_mode=EXCLUSIVE before
 //     journal_mode=WAL is touched, so WAL recovery runs under the exclusive
-//     lock. A fresh database gets auto_vacuum=INCREMENTAL plus the schema;
-//     a valid version-1 database is revalidated inside the transaction and
-//     adopted without redundant meta writes or DDL (the one exception is
-//     repairing a pre-UPDATE-OF FTS trigger definition).
+//     lock: SQLite itself replays committed WAL frames and discards an
+//     uncommitted tail left by a crash, with no upper bound on transaction
+//     size. A fresh database gets auto_vacuum=INCREMENTAL plus the schema;
+//     a known version-1 archive is revalidated live inside the transaction
+//     (version plus required objects, against recovery output and any file
+//     swapped in after preflight) and adopted without meta writes or DDL.
+//     A fresh or WAL-only-initialized archive is checkpointed into the
+//     main file before Open returns, so the main file always identifies
+//     the archive even while later writes spill into the WAL.
 //
 // A contended predecessor is retried until OpenRetryBound under an
 // independent OpenInitializationBound admission deadline.
@@ -162,6 +175,16 @@ func Open(dir, override string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsmailarchive: migrate %s: %w", path, err)
 	}
+	if class == archiveFresh || class == archiveValidV1WALOnly {
+		// Fold the schema into the main file before accepting writes, so the
+		// main file alone always identifies the archive - even while a later
+		// large transaction spills uncommitted frames into the WAL and the
+		// daemon crashes before any checkpoint.
+		if err := s.checkpointWAL(ctx); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("wsmailarchive: checkpoint schema into %s: %w", path, err)
+		}
+	}
 	return s, nil
 }
 
@@ -186,11 +209,21 @@ type archiveClass int
 const (
 	archiveFresh archiveClass = iota
 	archiveValidV1
+	// archiveValidV1WALOnly is a valid version-1 archive whose schema exists
+	// only in committed WAL frames (main file does not yet identify it).
+	// Open checkpoints it into the main file before accepting writes.
+	archiveValidV1WALOnly
 )
 
+// errMissingRequiredObject marks a required-object existence probe failure
+// (as opposed to a query failure) so the main-file probe can distinguish an
+// incomplete archive - which may be completed only in the WAL - from a
+// corrupt or non-SQLite file.
+var errMissingRequiredObject = errors.New("wsmailarchive: missing required object")
+
 // preflightArchive classifies the path without modifying anything. A source
-// changed mid-snapshot (a draining predecessor still writing) retries until
-// OpenRetryBound, like SQLITE_BUSY contention elsewhere in Open.
+// changed mid-probe (a draining predecessor still checkpointing) retries
+// until OpenRetryBound, like SQLITE_BUSY contention elsewhere in Open.
 func preflightArchive(ctx context.Context, path string) (archiveClass, error) {
 	retry := wssqlite.RetryPolicy{
 		BusyUntil: time.Now().Add(OpenRetryBound),
@@ -199,22 +232,23 @@ func preflightArchive(ctx context.Context, path string) (archiveClass, error) {
 		},
 	}
 	var class archiveClass
-	// The snapshot reads with the caller's timed ctx (not the shielded one)
-	// so a huge foreign WAL scan stays bounded by the admission deadline;
-	// RetryPolicy.Do still gates each attempt on ctx cancellation.
-	err := retry.Do(ctx, func(_ context.Context) error {
+	// SQL always runs on the shielded context RetryPolicy hands down. The
+	// admission ctx is passed separately only to bound the snapshot
+	// fallback's WAL scan (wssqlite file reads honour ctx.Err) in the rare
+	// WAL-only-initialization case; it never reaches a SQL driver call.
+	err := retry.Do(ctx, func(shielded context.Context) error {
 		var onceErr error
-		class, onceErr = preflightOnce(ctx, path)
+		class, onceErr = preflightOnce(ctx, shielded, path)
 		return onceErr
 	})
 	return class, err
 }
 
-func preflightOnce(ctx context.Context, path string) (archiveClass, error) {
+func preflightOnce(admission, shielded context.Context, path string) (archiveClass, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if walInfo, walErr := os.Lstat(path + "-wal"); walErr == nil {
-			if walInfo.Mode().IsRegular() && walInfo.Size() > 0 {
+			if walInfo.Size() > 0 {
 				return 0, fmt.Errorf("%w: WAL sidecar without database file", ErrCorruptArchive)
 			}
 		} else if !errors.Is(walErr, fs.ErrNotExist) {
@@ -225,33 +259,156 @@ func preflightOnce(ctx context.Context, path string) (archiveClass, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Lstat mode: a symlink (or directory, device, ...) is not a regular
+	// file. Refuse before any probe so a symlinked archive path is never
+	// followed, let alone opened read-write.
 	if !info.Mode().IsRegular() {
 		return 0, fmt.Errorf("%w: archive path is not a regular file", ErrCorruptArchive)
 	}
-	// A zero-byte main file is refused, except when a WAL carries content:
-	// after a crash during first creation the header and schema may exist
-	// only as WAL pages, which the snapshot overlay below recovers.
-	walHasContent := false
-	if walInfo, walErr := os.Lstat(path + "-wal"); walErr == nil {
-		walHasContent = walInfo.Mode().IsRegular() && walInfo.Size() > 0
-	} else if !errors.Is(walErr, fs.ErrNotExist) {
-		return 0, walErr
+	walHasContent, err := checkSidecarsRegular(path)
+	if err != nil {
+		return 0, err
 	}
 	if info.Size() == 0 && !walHasContent {
 		return 0, fmt.Errorf("%w: pre-existing empty archive file (remove it to create a fresh archive)", ErrCorruptArchive)
 	}
-	snap, err := wssqlite.OpenReadOnlySnapshot(ctx, path,
+	probe, probeErr := probeMainFile(shielded, path)
+	if mainStampChanged(path, info) {
+		// A draining predecessor checkpointed into the main file while the
+		// immutable probe read it; the verdict may be torn. Retry whole.
+		return 0, fmt.Errorf("%w: %s changed while probing", wssqlite.ErrSourceChanged, path)
+	}
+	switch probe {
+	case mainProbeValid:
+		// A fatal probe error also reports the zero verdict; only a clean
+		// probe identifies a known archive.
+		if probeErr != nil {
+			return 0, probeErr
+		}
+		return archiveValidV1, nil
+	case mainProbeNoMeta:
+		if !walHasContent {
+			if info.Size() == 0 {
+				return 0, fmt.Errorf("%w: empty archive file whose WAL carries no mail_archive_meta", ErrCorruptArchive)
+			}
+			return 0, fmt.Errorf("%w: no mail_archive_meta", ErrForeignDatabase)
+		}
+	case mainProbeIncomplete:
+		if !walHasContent {
+			return 0, probeErr
+		}
+	default:
+		return 0, probeErr
+	}
+	// The main file alone does not identify an archive but the WAL carries
+	// content: this is the WAL-only initialization case (or a foreign file
+	// with a WAL). Fall back to the strict read-only snapshot, which only
+	// reads, to decide - a valid committed overlay is adopted, anything
+	// else is refused with the file still untouched.
+	return preflightSnapshotFallback(admission, shielded, path, info.Size())
+}
+
+// checkSidecarsRegular verifies every present -wal/-shm/-journal sidecar is
+// a regular file (never a symlink SQLite would follow on recovery) and
+// reports whether the WAL carries content.
+func checkSidecarsRegular(path string) (walHasContent bool, err error) {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		sideInfo, lerr := os.Lstat(path + suffix)
+		if errors.Is(lerr, fs.ErrNotExist) {
+			continue
+		}
+		if lerr != nil {
+			return false, lerr
+		}
+		if !sideInfo.Mode().IsRegular() {
+			return false, fmt.Errorf("%w: archive sidecar %q is not a regular file", ErrCorruptArchive, suffix)
+		}
+		if suffix == "-wal" && sideInfo.Size() > 0 {
+			walHasContent = true
+		}
+	}
+	return walHasContent, nil
+}
+
+// mainStampChanged reports whether the main file's size or modification
+// time moved since info was taken (e.g. a predecessor checkpointed it).
+func mainStampChanged(path string, info fs.FileInfo) bool {
+	cur, err := os.Lstat(path)
+	if err != nil {
+		return true
+	}
+	return cur.Size() != info.Size() || !cur.ModTime().Equal(info.ModTime())
+}
+
+// mainProbe is the immutable main-file probe verdict.
+type mainProbe int
+
+const (
+	// mainProbeValid: mail_archive_meta at version 1 plus the full
+	// required-object inventory, all in the main file.
+	mainProbeValid mainProbe = iota
+	// mainProbeNoMeta: no mail_archive_meta table in the main file.
+	mainProbeNoMeta
+	// mainProbeIncomplete: version-1 meta in the main file but a required
+	// object is missing there; it may exist only in committed WAL frames.
+	mainProbeIncomplete
+)
+
+// probeMainFile classifies the main file alone through a read-only
+// immutable connection (wssqlite.FileURI + mode=ro&immutable=1): SQLite
+// ignores the WAL, takes no locks and creates no sidecars, so a foreign or
+// corrupt file is read but never mutated. Only bounded existence probes
+// run. ctx must be shielded (admitted by the caller). On mainProbeIncomplete
+// the returned error is the missing-object diagnosis; a fatal error is
+// returned with an undefined verdict and must be refused as-is.
+func probeMainFile(ctx context.Context, path string) (mainProbe, error) {
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path)+"?mode=ro&immutable=1")
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrCorruptArchive, err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+	var hasMeta int
+	if err := db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_archive_meta')`).Scan(&hasMeta); err != nil {
+		return 0, corruptWrap(err)
+	}
+	if hasMeta == 0 {
+		return mainProbeNoMeta, nil
+	}
+	s := &Store{}
+	if err := s.readSchemaVersion(ctx, db); err != nil {
+		return 0, corruptWrap(err)
+	}
+	if err := requiredObjectsExist(ctx, db); err != nil {
+		if errors.Is(err, errMissingRequiredObject) {
+			return mainProbeIncomplete, err
+		}
+		return 0, err
+	}
+	return mainProbeValid, nil
+}
+
+// preflightSnapshotFallback is the strict read-only snapshot path used only
+// when the main file does not identify an archive but a WAL sidecar carries
+// content (valid WAL-only initialization). The snapshot scan reads bounded
+// by the admission ctx; classifySnapshot SQL runs shielded.
+func preflightSnapshotFallback(admission, shielded context.Context, path string, mainSize int64) (archiveClass, error) {
+	snap, err := wssqlite.OpenReadOnlySnapshot(admission, path,
 		wssqlite.SnapshotOptions{ExclusiveWALRetainedBytes: archiveJournalSizeLimit})
 	if err != nil {
 		if errors.Is(err, wssqlite.ErrSourceChanged) {
 			return 0, err
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if ctxErr := admission.Err(); ctxErr != nil {
 			return 0, ctxErr
 		}
 		return 0, fmt.Errorf("%w: %v", ErrCorruptArchive, err)
 	}
-	class, qerr := classifySnapshot(ctx, snap.DB(), info.Size())
+	_, qerr := classifySnapshot(shielded, snap.DB(), mainSize)
 	cerr := snap.Close()
 	if cerr != nil && errors.Is(cerr, wssqlite.ErrSourceChanged) {
 		return 0, cerr
@@ -259,11 +416,12 @@ func preflightOnce(ctx context.Context, path string) (archiveClass, error) {
 	if qerr != nil {
 		return 0, qerr
 	}
-	return class, nil
+	return archiveValidV1WALOnly, nil
 }
 
 // classifySnapshot runs the bounded existence probes against a read-only
 // snapshot database: version-1 meta plus the full required-object inventory.
+// ctx must be shielded (admitted by the caller).
 func classifySnapshot(ctx context.Context, db *sql.DB, mainSize int64) (archiveClass, error) {
 	var hasMeta int
 	if err := db.QueryRowContext(ctx,
@@ -308,7 +466,7 @@ func requiredObjectsExist(ctx context.Context, q interface {
 				return corruptWrap(err)
 			}
 			if exists == 0 {
-				return fmt.Errorf("%w: missing required %s %q", ErrCorruptArchive, probe.kind, name)
+				return fmt.Errorf("%w: missing required %s %q: %w", ErrCorruptArchive, probe.kind, name, errMissingRequiredObject)
 			}
 		}
 	}
@@ -375,10 +533,12 @@ func classifyNotDB(err error) error {
 }
 
 // migrate runs inside one transaction on open. Fresh databases get the full
-// schema and version row. A valid version-1 database is revalidated (version
-// plus required objects, against a file swapped in after preflight) and
-// adopted without meta writes or DDL, except for repairing a pre-UPDATE-OF
-// FTS trigger definition.
+// schema and version row. A known version-1 database is revalidated (version
+// plus required objects, against the live post-recovery schema and any file
+// swapped in after preflight) and adopted without meta writes or DDL. This
+// branch is unshipped, so no speculative repairs of superseded object
+// definitions are carried: a database is adopted exactly as written by this
+// schema version or refused.
 func (s *Store) migrate(ctx context.Context, fresh bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -414,33 +574,7 @@ func (s *Store) migrate(ctx context.Context, fresh bool) error {
 	if err := requiredObjectsExist(ctx, tx); err != nil {
 		return err
 	}
-	if err := repairFTSTriggerTx(ctx, tx); err != nil {
-		return err
-	}
 	return tx.Commit()
-}
-
-// repairFTSTriggerTx replaces the FTS after-update trigger only when its
-// stored definition predates UPDATE OF; a current definition is left alone
-// (no DDL on the adopting open).
-func repairFTSTriggerTx(ctx context.Context, tx *sql.Tx) error {
-	var sqlText string
-	err := tx.QueryRowContext(ctx,
-		`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='mail_archive_fts_au'`).Scan(&sqlText)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: missing required trigger %q", ErrCorruptArchive, "mail_archive_fts_au")
-	}
-	if err != nil {
-		return classifyNotDB(err)
-	}
-	if strings.Contains(strings.ToUpper(sqlText), "UPDATE OF") {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `DROP TRIGGER mail_archive_fts_au`); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, ftsAfterUpdateTrigger)
-	return err
 }
 
 // Path returns the resolved mail-archive.sqlite path.

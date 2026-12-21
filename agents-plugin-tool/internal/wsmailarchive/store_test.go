@@ -333,27 +333,276 @@ func TestOpenValidV1ReopenDoesNotRewriteMeta(t *testing.T) {
 	}
 }
 
-func TestOpenRepairsPreUpdateOfFTSTrigger(t *testing.T) {
-	s := openTestStore(t)
+// copyLiveArchive copies the main file and WAL of a live archive into a
+// fresh directory - the file pair a crash would leave behind - and returns
+// the copied archive path and WAL size in bytes.
+func copyLiveArchive(t *testing.T, src string) (string, int64) {
+	t.Helper()
+	mainBytes, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walBytes, err := os.ReadFile(src + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), DefaultDBName)
+	if err := os.WriteFile(dst, mainBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst+"-wal", walBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dst, int64(len(walBytes))
+}
+
+// prepareCrashStore disables autocheckpoint and shrinks the page cache so a
+// large transaction deterministically spills frames into the WAL.
+func prepareCrashStore(t *testing.T, s *Store) {
+	t.Helper()
+	for _, stmt := range []string{
+		`PRAGMA wal_autocheckpoint=0`,
+		`PRAGMA cache_size=16`,
+		`PRAGMA cache_spill=ON`,
+	} {
+		if _, err := s.db.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatalf("crash fixture pragma %q: %v", stmt, err)
+		}
+	}
+}
+
+// beginUncommittedBlobTx inserts one blob row plus chunks of ChunkSize zero-
+// pattern bytes inside a still-open transaction, forcing WAL spill.
+func beginUncommittedBlobTx(t *testing.T, s *Store, sha string, chunks int) *sql.Tx {
+	t.Helper()
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(context.Background(),
+		`INSERT INTO mail_blobs(sha256, size_bytes, chunk_count, mime, created_at) VALUES (?, ?, ?, 'application/octet-stream', '2026-12-21T00:00:00.000000000Z')`,
+		sha, chunks*ChunkSize, chunks); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	chunk := make([]byte, ChunkSize)
+	for n := 0; n < chunks; n++ {
+		for i := range chunk {
+			chunk[i] = byte(n + 1)
+		}
+		if _, err := tx.ExecContext(context.Background(),
+			`INSERT INTO mail_blob_chunks(sha256, chunk_no, data) VALUES (?, ?, ?)`, sha, n, chunk); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	return tx
+}
+
+func countArchiveRows(t *testing.T, s *Store, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestOpenRecoversCrashBeforeCommitUncommittedWAL reproduces the crash that
+// permanently disabled startup: a large attachment transaction spills
+// uncommitted frames into the WAL and the process dies before commit. The
+// strict snapshot helper rejects the uncommitted tail, but Open must accept
+// the known archive (its schema is in the main file), let SQLite recovery
+// discard the tail, and expose none of the uncommitted blob.
+func TestOpenRecoversCrashBeforeCommitUncommittedWAL(t *testing.T) {
+	dir := t.TempDir()
+	s := mustOpen(t, dir, "")
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	oldBlob, err := s.PutBlob(context.Background(), owner, strings.NewReader("old-committed-data"), "text/plain", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := s.Path()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	rawExec(t, path, `DROP TRIGGER mail_archive_fts_au`)
-	rawExec(t, path, `CREATE TRIGGER mail_archive_fts_au AFTER UPDATE ON mail_archive_messages BEGIN
-		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
-		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
-		INSERT INTO mail_archive_fts(rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
-		VALUES (new.rowid, new.subject, new.sender_name, new.sender_email, new.recipients_text, new.plain_fallback, new.attachment_names);
-	END`)
-	reopened := mustOpen(t, "", path)
-	var sqlText string
-	if err := reopened.db.QueryRowContext(context.Background(),
-		`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='mail_archive_fts_au'`).Scan(&sqlText); err != nil {
+
+	s2 := mustOpen(t, dir, "")
+	prepareCrashStore(t, s2)
+	ghostSHA := strings.Repeat("ab", 32)
+	tx := beginUncommittedBlobTx(t, s2, ghostSHA, 32)
+	crashPath, walSize := copyLiveArchive(t, path)
+	if walSize < 1<<20 {
+		tx.Rollback()
+		t.Fatalf("crash fixture WAL = %d bytes, want >1MiB of spilled frames", walSize)
+	}
+	// Fixture sanity: the strict snapshot helper does reject this WAL (the
+	// original defect), so a passing Open below proves recovery no longer
+	// depends on it for a known archive.
+	if snap, snapErr := wssqlite.OpenReadOnlySnapshot(context.Background(), crashPath,
+		wssqlite.SnapshotOptions{ExclusiveWALRetainedBytes: archiveJournalSizeLimit}); snapErr == nil {
+		_ = snap.Close()
+		tx.Rollback()
+		t.Fatal("snapshot helper unexpectedly accepted an uncommitted WAL tail")
+	}
+	tx.Rollback() // the crashed writer never commits; the copy keeps the tail
+
+	reopened := mustOpen(t, "", crashPath)
+	if _, body := readBlobAll(t, reopened, owner, oldBlob.SHA256); string(body) != "old-committed-data" {
+		t.Fatalf("old committed blob after recovery = %q, want old-committed-data", body)
+	}
+	if n := countArchiveRows(t, reopened, `SELECT COUNT(*) FROM mail_blobs WHERE sha256 = ?`, ghostSHA); n != 0 {
+		t.Fatalf("uncommitted blob rows after recovery = %d, want 0 (no exposure)", n)
+	}
+	if n := countArchiveRows(t, reopened, `SELECT COUNT(*) FROM mail_blob_chunks WHERE sha256 = ?`, ghostSHA); n != 0 {
+		t.Fatalf("uncommitted chunk rows after recovery = %d, want 0 (no exposure)", n)
+	}
+	if n := countArchiveRows(t, reopened, `SELECT COUNT(*) FROM mail_blobs WHERE sha256 = ?`, oldBlob.SHA256); n != 1 {
+		t.Fatalf("old committed blob rows after recovery = %d, want 1", n)
+	}
+	if _, err := reopened.PutBlob(context.Background(), owner, strings.NewReader("after-recovery"), "", nil, ""); err != nil {
+		t.Fatalf("PutBlob after crash recovery: %v", err)
+	}
+}
+
+// TestOpenRecoversCommittedWALAfterCrash: committed WAL frames that were
+// never checkpointed before the crash must survive recovery intact.
+func TestOpenRecoversCommittedWALAfterCrash(t *testing.T) {
+	dir := t.TempDir()
+	s := mustOpen(t, dir, "")
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	oldBlob, err := s.PutBlob(context.Background(), owner, strings.NewReader("old-committed-data"), "text/plain", nil, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.ToUpper(sqlText), "UPDATE OF") {
-		t.Fatalf("fts_au trigger after reopen lacks UPDATE OF: %s", sqlText)
+	path := s.Path()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s2 := mustOpen(t, dir, "")
+	prepareCrashStore(t, s2)
+	committedBlob, err := s2.PutBlob(context.Background(), owner, strings.NewReader("committed-in-wal"), "text/plain", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashPath, walSize := copyLiveArchive(t, path)
+	if walSize == 0 {
+		t.Fatal("crash fixture WAL is empty, want committed frames")
+	}
+
+	reopened := mustOpen(t, "", crashPath)
+	if _, body := readBlobAll(t, reopened, owner, oldBlob.SHA256); string(body) != "old-committed-data" {
+		t.Fatalf("old blob after recovery = %q, want old-committed-data", body)
+	}
+	if _, body := readBlobAll(t, reopened, owner, committedBlob.SHA256); string(body) != "committed-in-wal" {
+		t.Fatalf("committed-in-WAL blob after recovery = %q, want committed-in-wal", body)
+	}
+}
+
+// TestOpenFreshSchemaCheckpointedInMain: a fresh Open folds the schema into
+// the main file before returning, so a copy of the main file alone (taken
+// while the store is still open) adopts as a valid archive.
+func TestOpenFreshSchemaCheckpointedInMain(t *testing.T) {
+	s := openTestStore(t)
+	mainBytes, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mainBytes) == 0 {
+		t.Fatal("fresh main file is empty before any checkpoint")
+	}
+	copyDir := t.TempDir()
+	copied := filepath.Join(copyDir, DefaultDBName)
+	if err := os.WriteFile(copied, mainBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(copyDir); err != nil || len(entries) != 1 {
+		t.Fatalf("main-only copy dir entries = %v, err=%v; want only the main file", entries, err)
+	}
+	reopened := mustOpen(t, "", copied)
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	blob, err := reopened.PutBlob(context.Background(), owner, strings.NewReader("fresh-main"), "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob on main-only adoption: %v", err)
+	}
+	if _, body := readBlobAll(t, reopened, owner, blob.SHA256); string(body) != "fresh-main" {
+		t.Fatalf("blob on main-only adoption = %q, want fresh-main", body)
+	}
+}
+
+// TestOpenAdoptsWALOnlyInitialization: an archive whose schema was committed
+// to the WAL but never checkpointed (crash during first creation) is
+// adopted via the strict snapshot fallback, and that Open checkpoints the
+// schema into the main file.
+func TestOpenAdoptsWALOnlyInitialization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DefaultDBName)
+	rawDB, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDB.SetMaxOpenConns(1)
+	for _, stmt := range []string{
+		`PRAGMA locking_mode=EXCLUSIVE`,
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA wal_autocheckpoint=0`,
+		`PRAGMA auto_vacuum=INCREMENTAL`,
+	} {
+		if _, err := rawDB.ExecContext(context.Background(), stmt); err != nil {
+			rawDB.Close()
+			t.Fatalf("WAL-only fixture pragma %q: %v", stmt, err)
+		}
+	}
+	tx, err := rawDB.BeginTx(context.Background(), nil)
+	if err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	for _, stmt := range archiveSchema {
+		if _, err := tx.ExecContext(context.Background(), stmt); err != nil {
+			tx.Rollback()
+			rawDB.Close()
+			t.Fatalf("WAL-only fixture schema: %v", err)
+		}
+	}
+	if _, err := tx.ExecContext(context.Background(),
+		`INSERT INTO mail_archive_meta(key, value) VALUES(?, ?)`, metaKeySchemaVersion, strconv.Itoa(SchemaVersion)); err != nil {
+		tx.Rollback()
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	crashPath, walSize := copyLiveArchive(t, path)
+	if walSize == 0 {
+		rawDB.Close()
+		t.Fatal("WAL-only fixture WAL is empty, want committed schema frames")
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := mustOpen(t, "", crashPath)
+	// The adopting Open must have checkpointed the schema into the main
+	// file: a main-only copy taken now adopts on its own.
+	mainBytes, err := os.ReadFile(crashPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainOnly := filepath.Join(t.TempDir(), DefaultDBName)
+	if err := os.WriteFile(mainOnly, mainBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustOpen(t, "", mainOnly)
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	blob, err := reopened.PutBlob(context.Background(), owner, strings.NewReader("wal-only-init"), "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob on WAL-only adoption: %v", err)
+	}
+	if _, body := readBlobAll(t, reopened, owner, blob.SHA256); string(body) != "wal-only-init" {
+		t.Fatalf("blob on WAL-only adoption = %q, want wal-only-init", body)
 	}
 }
 
