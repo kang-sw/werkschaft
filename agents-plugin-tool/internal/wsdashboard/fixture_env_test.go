@@ -34,7 +34,7 @@ func dashboardTestControlEnv(key string) bool {
 	case "WS_DASHBOARD_EXPECTED_HASH":
 		// Only the native canonical-image fixture opts in; runtime host state
 		// remains scrubbed for every other test process.
-		return os.Getenv("WS_CANONICAL_IMAGE_HELPER") == "1" || slices.Contains(os.Args, "desktop-preflight-child")
+		return os.Getenv("WS_CANONICAL_IMAGE_HELPER") == "1" || slices.Contains(os.Args, "desktop-preflight-child") || slices.Contains(os.Args, "successor-done-helper")
 	case "WS_PI_LOGIN_ACTION", "WS_PI_LOGIN_METHOD", "WS_PI_LOGIN_PROVIDER":
 		// The production bridge supplies these request fields to its child. Only
 		// the native test helper consumes them inside this Go test executable.

@@ -1121,13 +1121,27 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 
 var prepareDashboardSuccessor = wsdashboard.PrepareDetachedSuccessor
 
-func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {
+func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
+	// latestDone is the newest cold spawn's exit channel, replaced on every
+	// spawn (nil for launchd launches), so a wait never observes a stale
+	// exit from an earlier spawn.
+	var mu sync.Mutex
+	var latestDone <-chan error
 	spawn := func(args []string) error {
 		exe, err := candidate()
 		if err != nil {
 			return err
 		}
-		return wsdashboard.SpawnDetachedContext(ctx, exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir, strict)
+		done, err := wsdashboard.SpawnDetachedContextWithExit(ctx, exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir, strict)
+		mu.Lock()
+		latestDone = done
+		mu.Unlock()
+		return err
+	}
+	successorDone := func() <-chan error {
+		mu.Lock()
+		defer mu.Unlock()
+		return latestDone
 	}
 	prepare := func(args []string) (func(bool) error, error) {
 		exe, err := candidate()
@@ -1138,7 +1152,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		defer cancel()
 		return prepareDashboardSuccessor(preflight, exe, args, dir, strict)
 	}
-	return spawn, prepare
+	return spawn, prepare, successorDone
 }
 
 // startDashboard ensures a daemon at least as new as this ws-mcp runs, in the

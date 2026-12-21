@@ -1395,7 +1395,7 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 				}
 				if id, ok := x.X.(*ast.Ident); ok && f.imports[id.Name] == wsdashboardImp {
 					switch x.Sel.Name {
-					case "SpawnDetached", "SpawnDetachedStrict", "SpawnDetachedContext", "PrepareDetachedSuccessor":
+					case "SpawnDetached", "SpawnDetachedStrict", "SpawnDetachedContext", "SpawnDetachedContextWithExit", "PrepareDetachedSuccessor":
 						allowed := (f.rel == "internal/wsdashboard/spawn.go" && (m.inFunc(f, "SpawnDetached", x) || m.inFunc(f, "SpawnDetachedStrict", x))) || (f.rel == "cmd/ws-mcp/dashboard.go" && (m.inFunc(f, "dashboardStarters", x) || topLevelDecl(f, x)))
 						if !allowed {
 							add("%s: wsdashboard.%s outside classified dashboard starters", f.rel, x.Sel.Name)
@@ -1455,7 +1455,7 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 		spawn, prep := false, false
 		ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				if pkgCall(fn.f, call, selfSpawnModule+"/internal/wsdashboard", "SpawnDetachedContext") && len(call.Args) >= 5 && exprText(call.Args[1]) == "exe" && exprText(call.Args[3]) == "dir" && identIs(call.Args[4], "strict") && hasStr(call.Args[2], "--lock-wait") {
+				if (pkgCall(fn.f, call, selfSpawnModule+"/internal/wsdashboard", "SpawnDetachedContext") || pkgCall(fn.f, call, selfSpawnModule+"/internal/wsdashboard", "SpawnDetachedContextWithExit")) && len(call.Args) >= 5 && exprText(call.Args[1]) == "exe" && exprText(call.Args[3]) == "dir" && identIs(call.Args[4], "strict") && hasStr(call.Args[2], "--lock-wait") {
 					spawn = true
 				}
 				if identIs(call.Fun, "prepareDashboardSuccessor") && len(call.Args) >= 5 && exprText(call.Args[1]) == "exe" && exprText(call.Args[2]) == "args" && exprText(call.Args[3]) == "dir" && identIs(call.Args[4], "strict") {
@@ -1980,6 +1980,7 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		reject("aliased ShardManagerFor", map[string]string{"cmd/ws-mcp/rogue.go": `package main; func rogue(m *Manager) { sm := m.ShardManagerFor; _, _ = sm("i", "") }`})
 		reject("direct SpawnDetached", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import ws "github.com/kang-sw/devenv/internal/wsdashboard"; func rogue(exe string, args []string, dir string) { _ = ws.SpawnDetached(exe, args, dir) }`})
 		reject("direct SpawnDetachedContext", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import ws "github.com/kang-sw/devenv/internal/wsdashboard"; func rogue(ctx context.Context, exe string, args []string, dir string) { _ = ws.SpawnDetachedContext(ctx, exe, args, dir, true) }`})
+		reject("direct SpawnDetachedContextWithExit", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import ws "github.com/kang-sw/devenv/internal/wsdashboard"; func rogue(ctx context.Context, exe string, args []string, dir string) { _, _ = ws.SpawnDetachedContextWithExit(ctx, exe, args, dir, true) }`})
 		reject("RequireCoreShards reassigned", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/holderhub"; func rogue() { o := holderhub.Options{RequireCoreShards: true}; o.RequireCoreShards = false; _ = o }`})
 		reject("launchCore in ensure.go new function", map[string]string{"internal/wsholdergo/ensure.go": `package wsholdergo; func ensureLockedResult() {}; func rogue(ctx context.Context, dir string, o EnsureOptions) { _, _ = launchCore(ctx, dir, o) }`})
 		hub := `package holderhub; import "github.com/kang-sw/devenv/internal/wsholdergo"

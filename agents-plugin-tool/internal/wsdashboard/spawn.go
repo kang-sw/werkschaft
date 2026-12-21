@@ -52,8 +52,20 @@ func SpawnDetachedStrict(exe string, args []string, dir string) error {
 // SpawnDetachedContext bounds publication and early identity by the starter's
 // context. Full daemon readiness remains owned by Ensure.
 func SpawnDetachedContext(ctx context.Context, exe string, args []string, dir string, strict bool) error {
+	_, err := SpawnDetachedContextWithExit(ctx, exe, args, dir, strict)
+	return err
+}
+
+// SpawnDetachedContextWithExit is SpawnDetachedContext plus the child's exit
+// signal: on a live-cmd launch a single reaper goroutine calls cmd.Wait()
+// exactly once and sends its result (nil on exit code 0) on a cap-1 buffered
+// channel that is never closed, so a fast exit cannot be lost before the
+// caller starts watching and a later exit cannot block the reaper after the
+// caller has stopped watching. A launchd launch has no Cmd handle and
+// returns (nil, nil); callers fall back to readiness polling.
+func SpawnDetachedContextWithExit(ctx context.Context, exe string, args []string, dir string, strict bool) (<-chan error, error) {
 	if !strict && launchdSpawn(exe, args, dir) == nil {
-		return nil
+		return nil, nil
 	}
 	mode := detachCold
 	if strict {
@@ -61,10 +73,11 @@ func SpawnDetachedContext(ctx context.Context, exe string, args []string, dir st
 	}
 	cmd, err := startLaunchDetached(ctx, exe, args, dir, nil, nil, mode)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	return done, nil
 }
 
 // PrepareDetachedSuccessor launches a detached dashboard and waits for its

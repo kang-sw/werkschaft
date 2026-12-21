@@ -336,7 +336,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			}
 			return wsdashboard.LaunchCandidate(exe, h.dir)
 		}
-		spawn, prepare := dashboardStarters(ctx, h.dir, candidate, false)
+		spawn, prepare, successorDone := dashboardStarters(ctx, h.dir, candidate, false)
 		outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
 			Dir:                 h.dir,
 			Version:             version,
@@ -348,6 +348,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			SpawnBeforeShutdown: true,
 			JoinStarterLock:     true,
 			PrepareSuccessor:    prepare,
+			SuccessorDone:       successorDone,
 			Log:                 h.logw,
 		})
 		if err != nil || outcome == wsdashboard.OutcomeUnavailable {
@@ -609,7 +610,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		}
 		return wsdashboard.LaunchCandidate(exe, dir)
 	}
-	spawn, prepare := dashboardStarters(ctx, dir, candidate, strict)
+	spawn, prepare, successorDone := dashboardStarters(ctx, dir, candidate, strict)
 	opts := wsdashboard.EnsureOptions{
 		Dir:                 dir,
 		Version:             version,
@@ -621,6 +622,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		SpawnBeforeShutdown: true,
 		JoinStarterLock:     strict && !inherited,
 		PrepareSuccessor:    prepare,
+		SuccessorDone:       successorDone,
 		PreserveRunningLAN:  *independent || *desktop,
 		DesktopStart:        *desktop,
 		Predecessor:         predecessor,
@@ -638,6 +640,9 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		serving = &daemonStartServe{ctx: serveCtx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested, cancel: cancelServe}
 		opts.SuccessorProgress = serving.successorProgress
 		opts.SuccessorFailure = serving.failure
+		// In-process serve already fast-fails through SuccessorFailure;
+		// the detached exit hook must never compete with it.
+		opts.SuccessorDone = nil
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare

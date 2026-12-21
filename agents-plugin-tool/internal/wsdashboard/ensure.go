@@ -119,6 +119,14 @@ type EnsureOptions struct {
 	// reuses that typed error for its guidance instead of repeating the
 	// classification census; nil keeps the census-based classification.
 	SuccessorFailure func() error
+	// SuccessorDone, when non-nil, returns the latest cold spawn's detached
+	// exit channel (cap-1, never closed), or nil when no exit signal exists
+	// (launchd, in-process serve, prepared successor). A received exit before
+	// endpoint readiness ends the successor wait immediately — exit code 0
+	// before readiness is still failure-to-start — and the existing
+	// unavailable classification owns the outcome. Prepared waits never
+	// consult it.
+	SuccessorDone func() <-chan error
 	// Spawn starts a detached daemon process with the given ws-mcp
 	// arguments ("dashboard", "--port", N). It returns once the process is
 	// started; it does not wait for the daemon to serve.
@@ -557,6 +565,15 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 		stage, _ := opts.SuccessorProgress()
 		return stage
 	}
+	// The detached exit channel is sampled once per wait: a buffered early
+	// exit is already queued, and a consumed channel is never re-read
+	// (the local is nilled below), so its select arm cannot spin.
+	var doneCh <-chan error
+	if !prepared && opts.SuccessorDone != nil {
+		doneCh = opts.SuccessorDone()
+	}
+	childExited := false
+	var childExitErr error
 	var readErr error
 	healthErr := errors.New("not attempted")
 	unmet := func(reason string) bool {
@@ -592,7 +609,22 @@ func waitForSuccessorObserved(ctx context.Context, client *http.Client, opts Ens
 				healthErr = errors.New("healthy endpoint does not match the prepared successor")
 			}
 		}
+		if childExited {
+			// The loop-top check above was the one final readiness check
+			// after the exit observation; still not ready is an immediate
+			// failure-to-start, never a reason to burn the remaining
+			// detached budget. Classification stays with
+			// ensureWaitUnavailable (SuccessorFailure / bounded census).
+			if childExitErr != nil {
+				return unmet(fmt.Sprintf("detached successor exited before becoming ready: %v", childExitErr))
+			}
+			return unmet("detached successor exited before becoming ready")
+		}
 		select {
+		case exitErr := <-doneCh:
+			childExited = true
+			childExitErr = exitErr
+			doneCh = nil
 		case <-ctx.Done():
 			return unmet(ctx.Err().Error())
 		case <-expired:
