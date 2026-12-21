@@ -5,7 +5,9 @@
 // build every harness variant from the REAL bridge.nsi, and pin the
 // production mutation boundaries and step ordering statically. Actual
 // installer execution is Windows-only (makensis + NSIS runtime) and is
-// skipped elsewhere; the native test at the end runs it on win32.
+// deliberately NOT invoked here: run `node test/bridge-native.cjs` as a
+// standalone Windows-only harness, so ordinary `npm test` on every host
+// needs no makensis or other native tools.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -63,8 +65,11 @@ function entryOf(entries, name) {
 }
 
 test('construction: real package list shapes the payload, nsh, json sidecar and every variant', (t) => {
-  const base = tmp(t);
+  // Fixture base (and therefore the baked install root) carries spaces.
+  const base = path.join(tmp(t), 'fixture base with spaces');
+  fs.mkdirSync(base, { recursive: true });
   const h = harness.buildHarness(base);
+  assert.ok(h.installRoot.includes(' '), 'fixture install root carries spaces');
   // Real generated owned set over the fixture payload (same code makensis
   // packaging uses), including the legacy daemon directory.
   assert.deepEqual(entryOf(h.entries, 'werkschaft-desktop.exe'), { name: 'werkschaft-desktop.exe', kind: 'file', source: 'current' });
@@ -81,9 +86,15 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
   // Every variant is fixture-isolated by asserted substitution.
   for (const variant of harness.VARIANTS) {
     const src = fs.readFileSync(h.scripts[variant], 'utf8');
-    const code = codeOf(src).join('\n');
-    assert.ok(codeOf(src).includes('!define TAURI_INSTDIR "' + h.installRoot + '"'), variant + ' InstallDir');
-    assert.ok(codeOf(src).includes('InstallDir "${TAURI_INSTDIR}"'), variant + ' InstallDir line');
+    const lines = codeOf(src);
+    const code = lines.join('\n');
+    assert.ok(lines.includes('!define TAURI_INSTDIR "' + h.installRoot + '"'), variant + ' InstallDir');
+    assert.ok(lines.includes('InstallDir "${TAURI_INSTDIR}"'), variant + ' InstallDir line');
+    const forced = 'StrCpy $INSTDIR "' + h.installRoot + '"';
+    assert.equal(section(lines, 'Section "Install"', 'SectionEnd')[1], forced,
+      variant + ' Install section forces exact baked root first');
+    assert.equal(section(lines, 'Section "Uninstall"', 'SectionEnd')[1], forced,
+      variant + ' Uninstall section forces exact baked root first');
     assert.ok(code.includes('RequestExecutionLevel user'), variant + ' stays unelevated');
     for (const re of [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
       /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m]) {
@@ -98,9 +109,16 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     assert.equal(src.includes('fixture rollback'), variant === 'rollback' || variant === 'restore-fault', variant + ' rollback marker');
     assert.equal(src.includes('fixture restore obstacle'), variant === 'restore-fault', variant + ' restore marker');
   }
-  // The same builder works from a Windows-shaped root string alone.
-  const fake = harness.transformBridgeSource(PROD, { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'base' });
-  assert.ok(codeOf(fake).includes('!define TAURI_INSTDIR "C:\\Fixture\\Werkschaft"'));
+  // Windows-shaped roots with spaces: the quoted define and both forced
+  // $INSTDIR assignments carry them, and CRLF source transforms
+  // identically to LF source.
+  const fakeRoot = 'C:\\Program Files (x86)\\Fixture Werkschaft';
+  const fake = harness.transformBridgeSource(PROD, { installRoot: fakeRoot, variant: 'base' });
+  assert.ok(codeOf(fake).includes('!define TAURI_INSTDIR "' + fakeRoot + '"'));
+  assert.equal(codeOf(fake).filter(line => line === 'StrCpy $INSTDIR "' + fakeRoot + '"').length, 2);
+  const crlfSource = PROD.replace(/\n/g, '\r\n');
+  assert.equal(harness.transformBridgeSource(crlfSource, { installRoot: fakeRoot, variant: 'base' }), fake,
+    'CRLF source transforms identically to LF source');
 });
 
 test('construction: asserted substitutions fail loud on drift, unknown variant or unsafe root', () => {
@@ -110,6 +128,9 @@ test('construction: asserted substitutions fail loud on drift, unknown variant o
     { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'nope' }), /unknown variant/);
   assert.throws(() => harness.transformBridgeSource(PROD,
     { installRoot: 'C:\\Bad"Root', variant: 'base' }), /fixture install root/);
+  // `$` would be NSIS-interpolated inside the quoted baked root.
+  assert.throws(() => harness.transformBridgeSource(PROD,
+    { installRoot: 'C:\\Fixture\\$INSTDIR', variant: 'base' }), /fixture install root/);
 });
 
 test('catalog: every native control and fault exists exactly once, bounded by suiteBudgetMs', () => {
@@ -117,8 +138,9 @@ test('catalog: every native control and fault exists exactly once, bounded by su
   assert.deepEqual(names, [
     'fresh-install', 'mixed-legacy-upgrade', 'obstacle-passive', 'obstacle-silent',
     'engine-abort-passive', 'engine-abort-silent', 'rollback-partial-move',
-    'failed-restore-retention', 'lock-nonempty', 'lock-held',
+    'failed-restore-retention', 'lock-nonempty', 'lock-held', 'lock-held-uninstall',
     'committed-sweep-next-install', 'committed-sweep-uninstall',
+    'committed-locked-next-install', 'committed-locked-uninstall',
   ]);
   for (const scenario of harness.SCENARIOS) {
     assert.ok(harness.VARIANTS.includes(scenario.variant), scenario.name + ' variant');
@@ -130,6 +152,12 @@ test('catalog: every native control and fault exists exactly once, bounded by su
   assert.equal(byName['engine-abort-passive'].variant, 'engine-abort');
   assert.equal(byName['rollback-partial-move'].variant, 'rollback');
   assert.equal(byName['failed-restore-retention'].variant, 'restore-fault');
+  assert.equal(byName['lock-held-uninstall'].variant, 'base');
+  assert.equal(byName['lock-held-uninstall'].mode, 'silent');
+  assert.equal(byName['committed-locked-next-install'].variant, 'base');
+  assert.equal(byName['committed-locked-next-install'].mode, 'passive');
+  assert.equal(byName['committed-locked-uninstall'].variant, 'base');
+  assert.equal(byName['committed-locked-uninstall'].mode, 'silent');
   // Process bounds come from the shared testwait suite budget, never literals.
   assert.equal(harness.PROCESS_TIMEOUT_MS, suiteBudgetMs());
 });
@@ -250,14 +278,29 @@ test('ordering: uninstall holds the lock across sweep, owned clean and registry 
   assert.equal(last, 'RMDir "$INSTDIR"');
 });
 
-test('native: bridge-native scenarios run only on Windows with makensis', async (t) => {
-  if (process.platform !== 'win32') {
-    t.skip('win32-only native NSIS harness (skipped on ' + process.platform +
-      '); construction, catalog, ordering and boundary checks above still ran');
-    return;
-  }
-  const result = await harness.runNative();
-  assert.equal(result.skipped, false);
-  assert.deepEqual(result.failures, []);
-  assert.equal(result.results.length, harness.SCENARIOS.length);
+// Native execution stays a standalone Windows-only harness
+// (`node test/bridge-native.cjs`); ordinary `npm test` must stay free of
+// makensis/native requirements, so this file never invokes it. These
+// cheap source pins cover the constraints only native runs can prove.
+test('native harness: external uninstall copy, raw _?=, quoting split and locked fixtures', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'bridge-native.cjs'), 'utf8');
+  assert.ok(src.includes('require.main === module'), 'standalone entry point only');
+  // Verbatim arguments exactly once (uninstall); makensis/setup use
+  // Node default quoting, with argv0 quoted manually for the uninstall copy.
+  assert.equal(src.split('windowsVerbatimArguments: true').length - 1, 1);
+  assert.match(src, /spawnCollect\('"' \+ exe \+ '"',/, 'uninstall argv0 quoted for its path');
+  assert.ok(src.includes("path.join(h.base, 'uninstall-under-test.exe')"), 'uninstaller copy outside install root');
+  assert.ok(src.includes("'_?=' + h.installRoot"), 'final raw _?= root argument');
+  assert.ok(!src.includes('must have no spaces'), 'no space-free fixture assumption');
+  assert.ok(src.includes("path.join(base, 'fixture base with spaces')"), 'native fixture base carries spaces');
+  // Failed restore: daemon back in the live root, absent from the backup.
+  assert.ok(src.includes("!fs.existsSync(path.join(ctx.root, dirs[0], 'daemon'))"),
+    'failed-restore daemon expectation corrected');
+  // Locked committed-backup fixtures: image-locked node.exe copy over IPC,
+  // retained marker/file assertions, and handle-held lock holders.
+  assert.ok(src.includes('fs.copyFileSync(process.execPath, exePath)'), 'temporary node.exe copy');
+  assert.ok(src.includes("process.send('ready')"), 'IPC causal ready');
+  assert.ok(src.includes("'ipc'"), 'IPC channel spawned');
+  assert.ok(src.includes('expectLockedBackupRetained'), 'locked backup retention assertions');
+  assert.ok(src.includes('spawnLockHolder'), 'handle-held lock fixture reused');
 });

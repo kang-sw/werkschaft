@@ -1,7 +1,9 @@
 'use strict';
-// Windows-only native harness for installer/bridge.nsi, runnable as
-// `node test/bridge-native.cjs` on Windows (makensis via
+// Windows-only native harness for installer/bridge.nsi, runnable only as
+// the standalone `node test/bridge-native.cjs` on Windows (makensis via
 // scripts/package-win.cjs findMakensis; suiteBudgetMs bounds every child).
+// It is deliberately not invoked by test/bridge-transaction.test.cjs or
+// `npm test`, which need no native tools on other hosts.
 // It generates each variant from the REAL bridge.nsi with narrow asserted
 // substitutions and the REAL generated owned-entry list (package-win.cjs
 // over a fixture payload shaped like the packaged tree), compiles it with
@@ -9,7 +11,8 @@
 // synchronous uninstall against one fixture install root under mkdtemp.
 // Isolation: InstallDir is the fixture root (InstallDirRegKey dropped, no
 // /D ever passed), HKCU writes and shortcut creation/deletion are dropped
-// or stubbed, AppRunning/taskkill and LaunchApp are stubbed, and
+// or stubbed, AppRunning/taskkill and LaunchApp are stubbed, the fixture
+// root is forced into $INSTDIR at the start of both sections, and
 // /REBOOTOK instructions are stripped, so nothing touches the real user
 // registry, shortcuts, shell or processes and no privileged (pending
 // reboot) registration can happen; the installer runs unelevated
@@ -20,8 +23,12 @@
 // restore macros. Limits: only the compile-plus-filesystem/exit-code
 // behaviour is exercised natively; production registry/shortcut and
 // /REBOOTOK paths are covered statically by bridge-transaction.test.cjs
-// and bridge-nsh.test.cjs, not here. On non-Windows hosts requiring this
-// module only exposes construction/catalog helpers and runs nothing.
+// and bridge-nsh.test.cjs, not here. Committed-backup lock contention is
+// exercised natively by running a copy of node.exe as the backup's
+// werkschaft-desktop.exe (image-locked) for next-install and uninstall
+// sweeps, plus a handle-held install lock during uninstall. On
+// non-Windows hosts requiring this module only exposes
+// construction/catalog helpers and runs nothing.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -60,11 +67,21 @@ function transformBridgeSource(source, opts) {
   const variant = opts.variant;
   const installRoot = opts.installRoot;
   assert.ok(VARIANTS.indexOf(variant) >= 0, 'unknown variant ' + variant);
-  assert.ok(typeof installRoot === 'string' && installRoot.length > 0 && !/["\r\n]/.test(installRoot),
-    'fixture install root must be a plain path');
-  let s = source;
+  assert.ok(typeof installRoot === 'string' && installRoot.length > 0 && !/["\r\n$]/.test(installRoot),
+    'fixture install root must be a plain path without quotes, line breaks or $ (NSIS interpolation)');
+  // Normalize CRLF/CR sources up front so every asserted substitution
+  // below sees LF text regardless of the checked-out line endings.
+  let s = source.replace(/\r\n?/g, '\n');
   s = mustReplaceRe(s, /!define TAURI_INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/,
     '!define TAURI_INSTDIR "' + installRoot + '"', 'fixture InstallDir');
+  // Force the exact baked root as the first statement of both sections:
+  // InstallDir alone is not enough once NSIS derives $INSTDIR from the
+  // uninstaller location or the `_?=` argument at runtime.
+  const forcedRoot = '  StrCpy $INSTDIR "' + installRoot + '"';
+  s = mustReplaceRe(s, /Section "Install"\n/, 'Section "Install"\n' + forcedRoot + '\n',
+    'force fixture root in Install section');
+  s = mustReplaceRe(s, /Section "Uninstall"\n/, 'Section "Uninstall"\n' + forcedRoot + '\n',
+    'force fixture root in Uninstall section');
   s = mustDropLines(s, /^\s*InstallDirRegKey\s/, 'drop InstallDirRegKey', 1);
   s = mustDropLines(s, /^\s*WriteReg(Str|DWORD)\s/, 'drop registry writes', 12);
   s = mustDropLines(s, /^\s*DeleteReg(Key|Value)\s/, 'drop registry deletes', 4);
@@ -126,6 +143,8 @@ function transformBridgeSource(source, opts) {
     ['!define TAURI_INSTDIR "' + installRoot + '"'], 'exactly one fixture InstallDir define');
   assert.deepEqual(codeLines(s).filter(line => line.indexOf('InstallDir "') === 0),
     ['InstallDir "${TAURI_INSTDIR}"'], 'InstallDir uses the fixture define');
+  assert.equal(codeLines(s).filter(line => line === forcedRoot.trim()).length, 2,
+    'both sections force the exact baked root');
   const macroAt = s.indexOf('!macro CreateAppShortcut LINK');
   assert.ok(macroAt >= 0 && !/CreateShortcut/.test(s.slice(macroAt, s.indexOf('!macroend', macroAt))),
     'CreateAppShortcut macro must be stubbed');
@@ -197,11 +216,9 @@ function buildHarness(base) {
   return { base, sourceDir, entries, nshPath, jsonPath: nshPath + '.json', installRoot, scripts };
 }
 
-function runProcess(exe, args) {
+function spawnCollect(file, args, spawnOpts) {
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, {
-      windowsVerbatimArguments: true, timeout: PROCESS_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(file, args, spawnOpts);
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
@@ -211,12 +228,101 @@ function runProcess(exe, args) {
   });
 }
 
+const STDIO_CAPTURE = ['ignore', 'pipe', 'pipe'];
+
+// makensis and the generated setup exes use Node's default quoting, so
+// paths with spaces (Program Files (x86), icon, source, fixture root)
+// survive verbatim in argv0 and every argument.
+function runProcess(exe, args) {
+  return spawnCollect(exe, args, { timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE });
+}
+
+// Uninstall only: NSIS `_?=` must remain the final raw, unquoted
+// remainder of the command line (it consumes everything after it,
+// spaces included), so this copy runs with windowsVerbatimArguments and
+// a manually quoted argv0 for its own possibly-spaced path.
+function runUninstallProcess(exe, args) {
+  return spawnCollect('"' + exe + '"', args,
+    { windowsVerbatimArguments: true, timeout: PROCESS_TIMEOUT_MS, stdio: STDIO_CAPTURE });
+}
+
 async function bounded(promise, label) {
   let timer = null;
   const killer = new Promise((unused, reject) => {
     timer = setTimeout(() => reject(new Error(label + ': exceeded the suiteBudgetMs process bound')), PROCESS_TIMEOUT_MS);
   });
   try { return await Promise.race([promise, killer]); } finally { clearTimeout(timer); }
+}
+
+// Bounded cleanup for every fixture holder process, on success and on
+// assertion failure alike (callers invoke this from `finally`).
+async function stopChild(child, label) {
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill();
+    await bounded(once(child, 'close'), label);
+  }
+}
+
+// Causal IPC ready wait: resolves only on the child's actual message and
+// rejects promptly if the child errors or exits first.
+function waitForMessage(child, label) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+      child.off('error', onError);
+    };
+    const onMessage = (message) => { cleanup(); resolve(message); };
+    const onExit = (code, signal) => {
+      cleanup();
+      reject(new Error(label + ': child exited before ready (code ' + code + ', signal ' + signal + ')'));
+    };
+    const onError = (err) => { cleanup(); reject(err); };
+    child.on('message', onMessage);
+    child.on('exit', onExit);
+    child.on('error', onError);
+  });
+}
+
+// Handle-held install lock: an empty lock file kept open by a live child
+// whose stdout 'ready' line is the causal barrier before the installer runs.
+async function spawnLockHolder(lockPath) {
+  fs.writeFileSync(lockPath, '');
+  const script = "const fs=require('fs'); fs.openSync(process.env.WS_BRIDGE_FIXTURE_LOCK,'r+');" +
+    "process.stdout.write('ready\\n'); process.stdin.resume();";
+  const holder = spawn(process.execPath, ['-e', script], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, WS_BRIDGE_FIXTURE_LOCK: lockPath },
+  });
+  try {
+    await bounded(once(holder.stdout, 'data'), 'lock holder ready');
+  } catch (err) {
+    await stopChild(holder, 'lock holder cleanup').catch(() => {});
+    throw err;
+  }
+  return holder;
+}
+
+// Image-locked owned file inside a committed backup: a temporary COPY of
+// node.exe named werkschaft-desktop.exe, run with an IPC 'ready' message
+// as the causal barrier, so NSIS Delete of that path must fail while it
+// runs. Returns the child plus the retained-file identity to assert on.
+async function spawnLockedBackupExe(ctx, backupName) {
+  seedBackup(ctx.root, backupName, {});
+  const exePath = path.join(ctx.root, backupName, 'werkschaft-desktop.exe');
+  const size = fs.statSync(process.execPath).size;
+  fs.copyFileSync(process.execPath, exePath);
+  const child = spawn(exePath, ['-e', "process.send('ready');process.stdin.resume();"], {
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+  });
+  try {
+    const message = await bounded(waitForMessage(child, 'locked backup exe'), 'locked backup exe ready');
+    assert.equal(message, 'ready');
+  } catch (err) {
+    await stopChild(child, 'locked backup exe cleanup').catch(() => {});
+    throw err;
+  }
+  return { child, exePath, size, dir: path.join(ctx.root, backupName) };
 }
 
 async function compileVariant(h, variant, outFile) {
@@ -276,6 +382,21 @@ function expectStagedFailure(ctx, r, passive) {
   expectStageRetained(ctx.root);
   expectNoLock(ctx.root);
 }
+function expectOwnedUninstalled(root) {
+  for (const rel of ['werkschaft-desktop.exe', 'ffmpeg.dll', 'version', 'uninstall.exe', 'resources', 'locales']) {
+    assert.ok(!fs.existsSync(path.join(root, rel)), rel + ' removed by uninstall');
+  }
+}
+// The image-locked exe and its commit marker survive the sweep (the
+// stripped /REBOOTOK registration is the failed-registration
+// approximation), while every unlocked owned sibling is actually gone.
+function expectLockedBackupRetained(locked, backupName) {
+  assert.ok(fs.existsSync(locked.exePath), 'locked owned exe retained');
+  assert.equal(fs.statSync(locked.exePath).size, locked.size, 'actual locked exe retained intact');
+  expectText(locked.dir, COMMIT_NAME, backupName);
+  assert.ok(!fs.existsSync(path.join(locked.dir, 'ffmpeg.dll')), 'unlocked owned dll swept from committed backup');
+  assert.ok(!fs.existsSync(path.join(locked.dir, 'resources')), 'unlocked owned resources swept from committed backup');
+}
 
 const SCENARIOS = [
   { name: 'fresh-install', variant: 'base', mode: 'passive' },
@@ -288,8 +409,11 @@ const SCENARIOS = [
   { name: 'failed-restore-retention', variant: 'restore-fault', mode: 'passive' },
   { name: 'lock-nonempty', variant: 'base', mode: 'passive' },
   { name: 'lock-held', variant: 'base', mode: 'passive' },
+  { name: 'lock-held-uninstall', variant: 'base', mode: 'silent' },
   { name: 'committed-sweep-next-install', variant: 'base', mode: 'passive' },
   { name: 'committed-sweep-uninstall', variant: 'base', mode: 'silent' },
+  { name: 'committed-locked-next-install', variant: 'base', mode: 'passive' },
+  { name: 'committed-locked-uninstall', variant: 'base', mode: 'silent' },
 ];
 
 const runners = {
@@ -351,7 +475,10 @@ const runners = {
     const dirs = backupDirs(ctx.root);
     assert.equal(dirs.length, 1, 'recoverable backup retained');
     expectText(path.join(ctx.root, dirs[0]), 'resources/app/main.txt', 'OLD-APP\n');
-    expectText(path.join(ctx.root, dirs[0]), 'daemon/legacy.txt', 'LEGACY-DAEMON\n');
+    // Only resources failed to restore: daemon was moved back to the live
+    // root, so it must be absent from the retained backup.
+    assert.ok(!fs.existsSync(path.join(ctx.root, dirs[0], 'daemon')),
+      'daemon restored to live root, not retained in backup');
     assert.ok(!fs.existsSync(path.join(ctx.root, dirs[0], COMMIT_NAME)), 'no commit marker');
     expectText(ctx.root, 'werkschaft-desktop.exe', 'OLD-EXE\n');
     expectText(ctx.root, 'ffmpeg.dll', 'OLD-DLL\n');
@@ -377,24 +504,36 @@ const runners = {
     ctx.reset();
     seedOldInstall(ctx.root);
     const lockPath = path.join(ctx.root, LOCK_NAME);
-    fs.writeFileSync(lockPath, '');
-    const script = "const fs=require('fs'); fs.openSync(process.env.WS_BRIDGE_FIXTURE_LOCK,'r+');" +
-      "process.stdout.write('ready\\n'); process.stdin.resume();";
-    const holder = spawn(process.execPath, ['-e', script], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, WS_BRIDGE_FIXTURE_LOCK: lockPath },
-    });
+    const holder = await spawnLockHolder(lockPath);
     try {
-      await bounded(once(holder.stdout, 'data'), 'lock holder ready');
       const r = await ctx.install('base', ['/P']);
       assert.equal(r.code, 2, 'handle-held lock exit');
       expectOldIntact(ctx.root);
       assert.deepEqual(backupDirs(ctx.root), []);
     } finally {
-      if (holder.exitCode === null && holder.signalCode === null) {
-        holder.kill();
-        await bounded(once(holder, 'close'), 'lock holder exit');
-      }
+      await stopChild(holder, 'lock holder exit');
+    }
+    assert.ok(fs.existsSync(lockPath), 'held lock file preserved');
+  },
+  'lock-held-uninstall': async (ctx) => {
+    ctx.reset();
+    const installed = await ctx.install('base', ['/S']);
+    assert.equal(installed.code, 0, 'setup install exit');
+    write(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
+    seedBackup(ctx.root, '.old-111-222-0', {});
+    const lockPath = path.join(ctx.root, LOCK_NAME);
+    const holder = await spawnLockHolder(lockPath);
+    try {
+      const r = await ctx.uninstall();
+      assert.ok(r.code !== null && r.code !== 0, 'handle-held lock uninstall exit (got ' + r.code + ')');
+      expectText(ctx.root, 'werkschaft-desktop.exe', 'NEW-EXE\n');
+      expectText(ctx.root, 'ffmpeg.dll', 'NEW-DLL\n');
+      expectText(ctx.root, '.old-111-222-0/ffmpeg.dll', 'STALE-DLL\n');
+      expectText(ctx.root, '.old-111-222-0/' + COMMIT_NAME, '.old-111-222-0');
+      expectText(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
+      expectText(ctx.root, LOCK_NAME, '');
+    } finally {
+      await stopChild(holder, 'lock holder exit');
     }
     assert.ok(fs.existsSync(lockPath), 'held lock file preserved');
   },
@@ -427,30 +566,65 @@ const runners = {
     write(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
     seedBackup(ctx.root, '.old-111-222-0', {});
     seedBackup(ctx.root, '.old-555-666-0', { marker: false });
-    const uninstaller = path.join(ctx.root, 'uninstall.exe');
-    assert.ok(fs.existsSync(uninstaller), 'uninstaller present');
-    const r = await runProcess(uninstaller, ['/S', '_?=' + ctx.root]);
+    const r = await ctx.uninstall();
     assert.equal(r.code, 0, 'uninstall exit');
-    for (const rel of ['werkschaft-desktop.exe', 'ffmpeg.dll', 'version', 'uninstall.exe', 'resources', 'locales']) {
-      assert.ok(!fs.existsSync(path.join(ctx.root, rel)), rel + ' removed by uninstall');
-    }
+    expectOwnedUninstalled(ctx.root);
     assert.ok(!fs.existsSync(path.join(ctx.root, '.old-111-222-0')), 'committed backup swept');
     expectText(ctx.root, '.old-555-666-0/ffmpeg.dll', 'STALE-DLL\n');
     expectText(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
     assert.ok(fs.existsSync(ctx.root), 'root kept for unknown content');
     expectNoLock(ctx.root);
   },
+  'committed-locked-next-install': async (ctx) => {
+    ctx.reset();
+    seedOldInstall(ctx.root);
+    const locked = await spawnLockedBackupExe(ctx, '.old-222-333-0');
+    try {
+      const r = await ctx.install('base', ['/P']);
+      assert.equal(r.code, 0, 'next install with locked committed backup exit');
+      expectNewInstall(ctx.root, ctx.h.entries);
+      expectLockedBackupRetained(locked, '.old-222-333-0');
+      expectNoLock(ctx.root);
+    } finally {
+      await stopChild(locked.child, 'locked backup exe exit');
+    }
+  },
+  'committed-locked-uninstall': async (ctx) => {
+    ctx.reset();
+    const installed = await ctx.install('base', ['/S']);
+    assert.equal(installed.code, 0, 'setup install exit');
+    write(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
+    const locked = await spawnLockedBackupExe(ctx, '.old-222-333-0');
+    try {
+      const r = await ctx.uninstall();
+      assert.equal(r.code, 0, 'uninstall with locked committed backup exit');
+      expectOwnedUninstalled(ctx.root);
+      expectLockedBackupRetained(locked, '.old-222-333-0');
+      expectText(ctx.root, 'user-notes.txt', 'KEEP-ME\n');
+      assert.ok(fs.existsSync(ctx.root), 'root kept for unknown content');
+      expectNoLock(ctx.root);
+    } finally {
+      await stopChild(locked.child, 'locked backup exe exit');
+    }
+  },
 };
 
 async function runNative() {
   if (process.platform !== 'win32') return { skipped: true, failures: [], results: [] };
+  // Spaces in the fixture base are supported end to end: makensis/setup
+  // use Node default quoting, the baked root is a quoted NSIS string,
+  // and `_?=` (uninstall only) is the final raw remainder. Only quotes,
+  // line breaks and `$` are rejected, by transformBridgeSource. The
+  // harness base itself therefore carries spaces, so every native
+  // compile/install/uninstall below runs with spaced paths.
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-bridge-native-'));
-  assert.ok(!/[\s"]/.test(base), 'fixture base must have no spaces or quotes for the unquoted _?= argument: ' + base);
+  const fixtureBase = path.join(base, 'fixture base with spaces');
+  fs.mkdirSync(fixtureBase, { recursive: true });
   const failures = [];
   const results = [];
   try {
-    const h = buildHarness(base);
-    const outDir = path.join(base, 'installers');
+    const h = buildHarness(fixtureBase);
+    const outDir = path.join(fixtureBase, 'installers');
     fs.mkdirSync(outDir, { recursive: true });
     const exes = {};
     for (const variant of VARIANTS) {
@@ -464,6 +638,17 @@ async function runNative() {
         fs.mkdirSync(path.dirname(h.installRoot), { recursive: true });
       },
       install(variant, args) { return runProcess(exes[variant], args); },
+      uninstall() {
+        // Copy the generated uninstaller OUTSIDE the install root and run
+        // the copy: an uninstaller running in place cannot delete itself.
+        // `_?=<root>` stays the final raw argument, so a root with spaces
+        // is consumed whole by NSIS.
+        const generated = path.join(h.installRoot, 'uninstall.exe');
+        assert.ok(fs.existsSync(generated), 'uninstaller present');
+        const copy = path.join(h.base, 'uninstall-under-test.exe');
+        fs.copyFileSync(generated, copy);
+        return runUninstallProcess(copy, ['/S', '_?=' + h.installRoot]);
+      },
     };
     for (const scenario of SCENARIOS) {
       try {
