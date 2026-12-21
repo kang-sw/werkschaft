@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 3154abcf978538f1
+completed: 2026-12-22
 ---
 
 # Restore `TestCommonCodeHasNoHarnessNameBranch` after telemetry 7D `plan_usage` merge
@@ -93,3 +94,27 @@ From `agents-plugin-tool/`:
 - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent/` — must PASS with zero unmarked or unclassified sites.
 - `go test -race ./internal/wsdashboard/ -run 'TestPlanUsage|TestTelemetry'` — must PASS.
 - `go vet ./internal/wsdashboard/ ./internal/wsagent/` — must PASS cleanly.
+
+### Result (634d113b) - 2026-12-22
+
+Phase 1 landed in commit `634d113b8c6b699663009d6a84b06f14b99b9ea7` on `impl/develop/lingo-slush-jeep`:
+
+- `plan_usage.go`: moved the `(1881)` persisted-name marker onto `entriesLockedCutoff` (the literal-owning declaration, referencing `TestPlanUsageHistoryValidatorsKeepPersistedNames`); `entriesLocked` is now a concise delegation comment.
+- `plan_usage_openai.go`: moved the `"Retained name check:"` marker onto `unifiedCodexOpenAIEntryLockedCutoff` (covering `"Codex / OpenAI"`); `unifiedCodexOpenAIEntryLocked` is now a concise delegation comment.
+- `plan_usage_telemetry_slots.go`: `telemetryGroupRank` now derives order from the adapter-owned `agyGroupByKey` map (fallback `2`), removing the common-code `"claude_gpt"` literal; ranks unchanged (`gemini` 0, `claude_gpt` 1, unknown 2).
+- `plan_usage_telemetry_test.go`: added `TestTelemetryGroupRankUsesAgyAdapterOrder` pinning ranks `0/1/2/2` for `gemini`/`claude_gpt`/empty/unknown.
+- `harness_name_scan_test.go` untouched; no wire fields, persisted names, display labels, or sort order changed (T0 transparent).
+
+Verification (from `agents-plugin-tool/`):
+
+- Pre-fix reproduction: `TestCommonCodeHasNoHarnessNameBranch` FAILED with exactly the 4 expected sites (`plan_usage.go` `"claude"`/`"codex"` unmarked, `plan_usage_openai.go` `"Codex / OpenAI"` unmarked, `plan_usage_telemetry_slots.go` `"claude_gpt"` unclassified).
+- Post-fix: `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent/` PASS.
+- `go test -count=1 -run TestTelemetryGroupRankUsesAgyAdapterOrder ./internal/wsdashboard/` PASS; `gofmt -l` clean on all 4 files.
+- `go vet ./internal/wsdashboard/ ./internal/wsagent/` PASS (vet_exit=0, no warnings emitted).
+- `go test -count=1 -run 'TestTestwaitRatchet$|TestWindowsTestStaticGuards$' ./internal/wstestutil/` PASS.
+- `GOOS=windows GOARCH=amd64 go build ./cmd/ws-mcp/...` PASS (build artifact removed, tree clean).
+- `go test -race -count=1 ./internal/wsdashboard/ -run 'TestPlanUsage|TestTelemetry'` PASS (25.182s, pipe_exit=0).
+
+Review: lead-selected `lite` scope over `e086f3ef4effe4ee473754f76d80a27922671a8e..634d113b8c6b699663009d6a84b06f14b99b9ea7` — fresh read-only `code-review-lite` (medium) and `code-review-performance:medium` reviewers both returned clean with no `escalation:` signal; no code change resulted, so the reviewed range is also the final code head.
+
+Decisions: wrapper comments reduced to delegation notes so the per-declaration marker semantics in `harness_name_scan_test.go` stay strict (no allowlist/scanner weakening).
