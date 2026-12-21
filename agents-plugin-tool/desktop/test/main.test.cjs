@@ -1098,3 +1098,60 @@ test('cutoverNotice reveals the window and maps types; quitNow exits through the
   assert.deepEqual(s.allowQuitCalls, [1]);
   assert.deepEqual(s.exits, [0]);
 });
+
+test('win32 startup fires the Layer 3 sweep fire-and-forget with no updater present', async t => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const s = await startApp(t, { platform: 'win32', startupSweep: {
+    runStartupSweep: () => gate.then(() => ({ removed: 2, skipped: 1, failed: 0 })),
+  } });
+  // startApp returned with its window while the sweep is still gated: the
+  // sweep was invoked from start() without being awaited, and no updater
+  // module exists in this strict vm for it to hide behind.
+  assert.equal(s.windows.length, 1);
+  assert.equal(s.startupSweepCalls.length, 1);
+  const options = s.startupSweepCalls[0];
+  assert.equal(options.fs, fs);
+  assert.equal(options.tmpdir, require('node:os').tmpdir());
+  assert.equal(options.execPath, s.mainProcess.execPath);
+  assert.equal(options.platform, 'win32');
+  assert.equal(typeof options.log, 'function');
+  assert.equal(s.logs.some(m => String(m).includes('Startup leftover sweep:')), false);
+  release();
+  const line = await s.waitForLog(m => String(m).includes('Startup leftover sweep: removed=2 skipped=1 failed=0'));
+  assert.ok(line);
+});
+
+test('win32 startup sweep failures are logged, never fatal', async t => {
+  for (const [label, runStartupSweep] of [
+    ['rejected', () => Promise.reject(new Error('sweepboom'))],
+    ['threw', () => { throw new Error('sweepboom'); }],
+  ]) {
+    const s = await startApp(t, { platform: 'win32', startupSweep: { runStartupSweep } });
+    assert.equal(s.windows.length, 1, label);
+    const line = await s.waitForLog(m => String(m).includes('Startup leftover sweep failed: sweepboom'));
+    assert.ok(line, label);
+  }
+});
+
+test('Layer 3 sweep stays off non-Windows and degrades via optional() when missing', async t => {
+  const darwin = await startApp(t, { platform: 'darwin', startupSweep: {
+    runStartupSweep: () => { assert.fail('must not run on darwin'); },
+  } });
+  assert.equal(darwin.windows.length, 1);
+  assert.deepEqual(darwin.startupSweepCalls, []);
+  assert.equal(darwin.logs.some(m => String(m).includes('startup-sweep')), false);
+
+  const win = await startApp(t, { platform: 'win32' });
+  assert.equal(win.windows.length, 1);
+  assert.deepEqual(win.startupSweepCalls, []);
+  const line = await win.waitForLog(m => String(m).includes('Shell module startup-sweep.cjs is missing'));
+  assert.ok(line);
+});
+
+test('win32 startup with a sweep module lacking runStartupSweep starts cleanly', async t => {
+  const s = await startApp(t, { platform: 'win32', startupSweep: {} });
+  assert.equal(s.windows.length, 1);
+  assert.deepEqual(s.startupSweepCalls, []);
+  assert.equal(s.logs.some(m => String(m).includes('Startup leftover sweep')), false);
+});

@@ -272,3 +272,105 @@ test('a spawn error rejects instead of quitting', async (t) => {
   };
   await assert.rejects(inst.installWindows({ bytes: Buffer.from('MZxx'), bundleType: 'nsis', version: '1.0.0', spawn, tmpdir: tmp(t) }), /nope/);
 });
+
+// Spawn double with a controllable pid; records unref so tests can prove the
+// detached child never holds the parent, even on later handoff failures.
+function pidSpawn(calls, pid) {
+  const children = [];
+  const spawn = (file, args, options) => {
+    calls.push({ file, args, options });
+    const child = new EventEmitter();
+    child.pid = pid;
+    child.unref = () => { child.unrefed = true; };
+    children.push(child);
+    setImmediate(() => { child.emit('spawn'); child.emit('exit', 0, null); });
+    return child;
+  };
+  return { spawn, children };
+}
+
+const fixedHex = () => Buffer.from('a1b2c3d4e5f6', 'hex');
+const mzBytes = () => Buffer.concat([Buffer.from('MZ'), Buffer.alloc(16)]);
+const onlyDir = (temp) => path.join(temp, fs.readdirSync(temp)[0]);
+
+test('NSIS handoff publishes updater metadata with the detached child pid before resolving', async (t) => {
+  const temp = tmp(t);
+  const calls = [];
+  const { spawn, children } = pidSpawn(calls, 424242);
+  const res = await inst.installWindows({ bytes: mzBytes(), bundleType: 'nsis', version: '0.56.0-canary.2',
+    spawn, tmpdir: temp, random: fixedHex });
+  const dir = path.dirname(res.file);
+  assert.equal(path.basename(res.file), 'Werkschaft-0.56.0-canary.2-installera1b2c3d4e5f6.exe');
+  assert.match(path.basename(dir), /^Werkschaft-0\.56\.0-canary\.2-updater-[A-Za-z0-9]{6}$/);
+  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.equal(children[0].unrefed, true);
+  // The recorded pid is the detached installer's own, never this process's:
+  // the parent quits right after installWindows resolves.
+  const raw = fs.readFileSync(path.join(dir, 'werkschaft-updater.json'), 'utf8');
+  assert.ok(raw.endsWith('\n'));
+  assert.deepEqual(JSON.parse(raw), { version: 1, pid: 424242,
+    installer: path.basename(res.file), directory: path.basename(dir) });
+  assert.deepEqual(fs.readdirSync(dir).sort(),
+    ['Werkschaft-0.56.0-canary.2-installera1b2c3d4e5f6.exe', 'werkschaft-updater.json'].sort());
+});
+
+test('NSIS handoff never resolves without a valid child pid and publishes no metadata', async (t) => {
+  for (const pid of [undefined, 0, -3, 1.5, 2147483648]) {
+    const temp = tmp(t);
+    const { spawn, children } = pidSpawn([], pid);
+    await assert.rejects(inst.installWindows({ bytes: mzBytes(), bundleType: 'nsis', version: '1.3.0',
+      spawn, tmpdir: temp, random: fixedHex }), /did not report a process id/, String(pid));
+    assert.equal(children[0].unrefed, true, String(pid));
+    assert.deepEqual(fs.readdirSync(onlyDir(temp)), ['Werkschaft-1.3.0-installera1b2c3d4e5f6.exe'], String(pid));
+  }
+});
+
+test('spawn failures publish no updater metadata', async (t) => {
+  const errorSpawn = () => {
+    const child = new EventEmitter();
+    child.pid = 424242;
+    child.unref = () => { child.unrefed = true; };
+    setImmediate(() => child.emit('error', Object.assign(new Error('nope'), { code: 'ENOENT' })));
+    return child;
+  };
+  const temp = tmp(t);
+  await assert.rejects(inst.installWindows({ bytes: mzBytes(), bundleType: 'nsis', version: '1.3.0',
+    spawn: errorSpawn, tmpdir: temp, random: fixedHex }), /nope/);
+  assert.deepEqual(fs.readdirSync(onlyDir(temp)), ['Werkschaft-1.3.0-installera1b2c3d4e5f6.exe']);
+  const syncTemp = tmp(t);
+  await assert.rejects(inst.installWindows({ bytes: mzBytes(), bundleType: 'nsis', version: '1.3.0',
+    spawn: () => { throw new Error('sync boom'); }, tmpdir: syncTemp, random: fixedHex }), /sync boom/);
+  assert.deepEqual(fs.readdirSync(onlyDir(syncTemp)), ['Werkschaft-1.3.0-installera1b2c3d4e5f6.exe']);
+});
+
+test('a failed metadata publish rejects, cleans its temp file, and still unrefs the child', async (t) => {
+  const temp = tmp(t);
+  const { spawn, children } = pidSpawn([], 424242);
+  const rename = async (from, to) => {
+    if (to.endsWith('werkschaft-updater.json')) throw Object.assign(new Error('meta denied'), { code: 'EPERM' });
+    return fs.promises.rename(from, to);
+  };
+  await assert.rejects(inst.installWindows({ bytes: mzBytes(), bundleType: 'nsis', version: '1.3.0',
+    spawn, tmpdir: temp, random: fixedHex, fs: fsWith({ rename }) }), /meta denied/);
+  assert.equal(children[0].unrefed, true);
+  assert.deepEqual(fs.readdirSync(onlyDir(temp)), ['Werkschaft-1.3.0-installera1b2c3d4e5f6.exe']);
+});
+
+test('MSI handoff publishes no updater metadata', async (t) => {
+  const temp = tmp(t);
+  const { spawn, children } = pidSpawn([], 424242);
+  const msiBytes = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(16)]);
+  const res = await inst.installWindows({ bytes: msiBytes, bundleType: 'msi', version: '1.3.0',
+    env: { SYSTEMROOT: 'C:\\Windows' }, spawn, tmpdir: temp, random: fixedHex });
+  assert.equal(children[0].unrefed, true);
+  assert.equal(path.basename(res.file), 'Werkschaft-1.3.0-installera1b2c3d4e5f6.msi');
+  assert.deepEqual(fs.readdirSync(path.dirname(res.file)), [path.basename(res.file)]);
+});
+
+test('bad installer magic creates no temp directory', async (t) => {
+  const temp = tmp(t);
+  const ole = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(16)]);
+  await assert.rejects(inst.installWindows({ bytes: ole, bundleType: 'nsis', version: '1.3.0',
+    spawn: fakeSpawn([]), tmpdir: temp }), /not a Windows installer/);
+  assert.deepEqual(fs.readdirSync(temp), []);
+});
