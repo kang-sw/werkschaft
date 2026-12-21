@@ -60,7 +60,7 @@ func (d *Daemon) commitPageMessage(dir, replyID string, req messageRequest, cand
 	commit := candidate.staged.Commit
 	var admit func(wsinbox.Record) bool
 	if candidate.target != nil && d.routerSessionOpen(replyID) {
-		if candidate.staged.Journaled() || req.boardLinks() || req.WhiteboardFirst || strings.Contains(strings.ToLower(req.Text), "<wb:") {
+		if candidate.staged.Journaled() || req.boardLinks() || strings.Contains(strings.ToLower(req.Text), "<wb:") {
 			if board, ok := candidate.target.(BoardPageRoute); ok {
 				commit, admit = candidate.staged.CommitBoard, board.AdmitBoard
 			}

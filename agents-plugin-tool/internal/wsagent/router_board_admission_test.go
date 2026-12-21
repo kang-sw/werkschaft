@@ -335,3 +335,212 @@ func TestRouterBoardRevocation(t *testing.T) {
 		})
 	}
 }
+
+// Frontend-shaped bare WhiteboardFirst=true plain questions (no structured
+// board fields or <wb:> tags) must regain Explore and generic admission on
+// whiteboard_only sessions, busy and idle, without weakening structured
+// board routing ((6475)-(6478)).
+func TestRouterWhiteboardFirstBareIdleGenericAdmission(t *testing.T) {
+	for _, target := range []string{boardPre, boardDirect, "explore_new"} {
+		t.Run(target, func(t *testing.T) {
+			f := newBoardRunner(t)
+			e := bareWhiteboardFirstQuestion(boardQuestion)
+			route, m := f.candidate(t, target, e)
+			checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new", boardPre, boardDirect)
+			if target != "explore_new" {
+				f.readyReceiver(t)
+			}
+			id, routed, err := f.commitGeneric(route, m)
+			if err != nil || !routed || id == "" {
+				t.Fatalf("generic admit %s: routed=%t err=%v", target, routed, err)
+			}
+			h := f.runner.RouterHistory(f.c.id)
+			if len(h.Cards) != 1 || h.Cards[0].ID != id || h.Cards[0].Route != target {
+				t.Fatalf("card %+v", h)
+			}
+			if target == "explore_new" {
+				route.Start()
+				p := f.backend.waitProc(t, 0)
+				if prompt := p.nextSent(t); !strings.Contains(prompt, boardQuestion) {
+					t.Fatalf("explorer prompt %q", prompt)
+				}
+				f.answer(t, h.Cards[0], p, "open in plan.go:42")
+				if f.spy.attempts != 0 {
+					t.Fatal("explore touched board executor")
+				}
+				return
+			}
+			b := f.c.boardRoute.Load()
+			if b == nil || !reflect.DeepEqual(f.spy.request.Input.Entry, m.Entry()) || !f.spy.request.Input.Entry.WhiteboardFirst {
+				t.Fatalf("board snapshot %+v", f.spy.request.Input.Entry)
+			}
+			if (f.spy.request.Checkpoint != nil) != (target == boardPre) {
+				t.Fatalf("checkpoint for %s", target)
+			}
+			w := f.launch(t, route)
+			w.p.reply("checked")
+			f.settled(t, b, TurnDone)
+			f.gone(t, w)
+		})
+	}
+}
+
+func TestRouterWhiteboardFirstBareBusyAndSidecarDisabled(t *testing.T) {
+	t.Run("busy explore_new", func(t *testing.T) {
+		f := newBoardRunner(t)
+		if _, err := f.runner.Send(f.c.id, "ongoing work"); err != nil {
+			t.Fatal(err)
+		}
+		lead := f.backend.waitProc(t, 0)
+		if !strings.Contains(lead.nextSent(t), "ongoing work") {
+			t.Fatal("missing Lead work")
+		}
+		route, m := f.candidate(t, "explore_new", bareWhiteboardFirstQuestion(boardQuestion))
+		checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new")
+		id, routed, err := m.Commit(f.c.inbox, true, route.Admit)
+		if err != nil || !routed {
+			t.Fatalf("busy generic admit routed=%t err=%v", routed, err)
+		}
+		route.Start()
+		p := f.backend.waitProc(t, 1)
+		if prompt := p.nextSent(t); !strings.Contains(prompt, boardQuestion) {
+			t.Fatalf("explorer prompt %q", prompt)
+		}
+		h := f.runner.RouterHistory(f.c.id)
+		if len(h.Cards) != 1 || h.Cards[0].ID != id {
+			t.Fatalf("cards %+v", h)
+		}
+		f.answer(t, h.Cards[0], p, "open in board.go:1")
+		if f.spy.attempts != 0 {
+			t.Fatal("busy explore touched board executor")
+		}
+	})
+
+	t.Run("sidecar disabled", func(t *testing.T) {
+		f := newBoardRunner(t)
+		if _, err := f.runner.SetWhiteboardSidecar(f.c.id, false); err != nil {
+			t.Fatal(err)
+		}
+		route, m := f.candidate(t, "explore_new", bareWhiteboardFirstQuestion(boardQuestion))
+		checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new")
+		id, routed, err := m.Commit(f.c.inbox, true, route.Admit)
+		if err != nil || !routed {
+			t.Fatalf("sidecar-off admit routed=%t err=%v", routed, err)
+		}
+		route.Start()
+		p := f.backend.waitProc(t, 0)
+		_ = p.nextSent(t)
+		h := f.runner.RouterHistory(f.c.id)
+		if len(h.Cards) != 1 || h.Cards[0].ID != id {
+			t.Fatalf("cards %+v", h)
+		}
+		f.answer(t, h.Cards[0], p, "open in board.go:2")
+	})
+
+	t.Run("busy reuse", func(t *testing.T) {
+		f := newBoardRunner(t)
+		route, m := f.candidate(t, "explore_new", bareWhiteboardFirstQuestion(boardQuestion))
+		if _, routed, err := m.Commit(f.c.inbox, true, route.Admit); err != nil || !routed {
+			t.Fatalf("first admit routed=%t err=%v", routed, err)
+		}
+		route.Start()
+		p := f.backend.waitProc(t, 0)
+		_ = p.nextSent(t)
+		card := f.runner.RouterHistory(f.c.id).Cards[0]
+		f.answer(t, card, p, "first answer")
+		if _, err := f.runner.Send(f.c.id, "ongoing work"); err != nil {
+			t.Fatal(err)
+		}
+		lead := f.backend.waitProc(t, 1)
+		if !strings.Contains(lead.nextSent(t), "ongoing work") {
+			t.Fatal("missing Lead work")
+		}
+		reuse := reuseRouterSlot(card.Agent)
+		route2, m2 := f.candidate(t, reuse, bareWhiteboardFirstQuestion("What is still open?"))
+		checkRouterSchema(t, f.pool.requests()[1], "lead", "explore_new", reuse)
+		if _, routed, err := m2.Commit(f.c.inbox, true, route2.Admit); err != nil || !routed {
+			t.Fatalf("reuse admit routed=%t err=%v", routed, err)
+		}
+		route2.Start()
+		// Reuse resumes the idle explorer's existing process (proc 0); the
+		// busy Lead is proc 1 and no new process starts.
+		if f.backend.startCount() != 2 {
+			t.Fatalf("reuse started a cold process: starts=%d", f.backend.startCount())
+		}
+		if prompt := p.nextSent(t); !strings.Contains(prompt, "What is still open?") {
+			t.Fatalf("reuse prompt %q", prompt)
+		}
+		cards := f.runner.RouterHistory(f.c.id).Cards
+		f.answer(t, cards[len(cards)-1], p, "second answer")
+		if f.backend.startCount() != 2 {
+			t.Fatalf("reuse started a cold process: starts=%d", f.backend.startCount())
+		}
+		if f.spy.attempts != 0 {
+			t.Fatal("busy reuse touched board executor")
+		}
+	})
+}
+
+func TestRouterWhiteboardFirstStructuredBusyBypassesAndIdleBoardPreOnly(t *testing.T) {
+	structured := func(name string, e wsinbox.Entry) wsinbox.Entry {
+		e.WhiteboardFirst = true
+		return e
+	}
+	cases := []struct {
+		name  string
+		entry wsinbox.Entry
+	}{
+		{"chips", structured("chips", wsinbox.Entry{User: true, Operator: true, Parts: []string{"Record it."}, Chips: []wsinbox.Chip{{ID: "42", Answer: "a"}}})},
+		{"topics", structured("topics", wsinbox.Entry{User: true, Operator: true, Parts: []string{"Record it."}, Topics: []wsinbox.TopicNote{{Topic: "plan", Note: "approved"}}})},
+		{"close", structured("close", wsinbox.Entry{User: true, Operator: true, Parts: []string{"Record it."}, CloseRequests: []wsinbox.CloseRequest{{Topic: "plan", Reason: "resolved"}}})},
+		{"mentions", structured("mentions", wsinbox.Entry{User: true, Operator: true, Parts: []string{"Record it."}, Mentions: []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}}})},
+		{"wb tag", structured("wb", routerQuestion("Record <wb:answers>42=a</wb:answers>"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" busy", func(t *testing.T) {
+			f := newBoardRunner(t)
+			if _, err := f.runner.Send(f.c.id, "ongoing work"); err != nil {
+				t.Fatal(err)
+			}
+			lead := f.backend.waitProc(t, 0)
+			_ = lead.nextSent(t)
+			f.pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+			if f.runner.ClassifyPageInput(context.Background(), f.c.id, tc.entry) != nil || len(f.pool.requests()) != 0 {
+				t.Fatalf("structured busy classified, calls=%d", len(f.pool.requests()))
+			}
+		})
+	}
+	// Idle structured input (chips retained in the normalized entry) offers
+	// only boardPre and admits through the existing journaled board path.
+	f := newBoardRunner(t)
+	e := wsinbox.Entry{User: true, Operator: true, WhiteboardFirst: true,
+		Parts: []string{"Record the decision."}, Chips: []wsinbox.Chip{{ID: "42", Answer: "a", SentAt: 1}}}
+	b, route := f.admit(t, boardPre, e)
+	w := f.launch(t, route)
+	w.p.reply("recorded")
+	f.settled(t, b, TurnDone)
+	f.gone(t, w)
+}
+
+func TestRouterWhiteboardFirstBareFallbackPreservesFlag(t *testing.T) {
+	f := newRouterFixture(t)
+	e := bareWhiteboardFirstQuestion("Where is the parser?")
+	staged, err := wsinbox.StageMessage(e, time.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	route := f.runner.ClassifyPageInput(context.Background(), f.c.id, staged.Entry())
+	if route == nil || len(f.pool.requests()) != 1 {
+		t.Fatal("bare WhiteboardFirst plain question was not classified")
+	}
+	// Declined admission after the route goes stale must publish the staged
+	// record unchanged, WhiteboardFirst included (asserted by
+	// checkRouterFallback's DeepEqual against the staged entry).
+	enableRouter(t, f.runner, f.c.id, false)
+	checkRouterFallback(t, route, staged)
+	if !staged.Entry().WhiteboardFirst {
+		t.Fatal("staged entry lost WhiteboardFirst")
+	}
+	f.quiet(t)
+}
