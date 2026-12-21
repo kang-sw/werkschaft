@@ -1,4 +1,4 @@
-conv.board T2 — Inspect a listed session's board and open asks without changing them.
+conv.board T2 — Inspect board and open asks.
 
 ws.conv.board(args: { session_id: string; format?: string; payload?: Record<string, unknown>; session_key?: string }): Record<string, unknown>;
 

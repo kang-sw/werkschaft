@@ -6057,7 +6057,7 @@
     "name": "ext.chat.search"
   },
   {
-    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.",
+    "description": "Saves a draft or approval request without sending. See ws/doc for details.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -6065,7 +6065,6 @@
           "type": "string"
         },
         "focus_mode": {
-          "description": "Mail-only tab posture for the linked draft: requested opens and focuses its tab, background opens a quiet tab with a notice dot. Ignored for non-mail targets.",
           "enum": [
             "requested",
             "background"
@@ -6073,7 +6072,6 @@
           "type": "string"
         },
         "mail_meta": {
-          "description": "Optional mail headers for a mail_folder target. Creates a session-linked local mail draft (the receipt then also carries draft_id, with proposal_id as its stable alias, mode manual and status pending) instead of a chat proposal. Ignored for non-mail targets, which keep the legacy chat proposal behavior and never persist mail_meta.",
           "properties": {
             "bcc": {
               "items": {
@@ -6106,7 +6104,6 @@
           "type": "object"
         },
         "mentions": {
-          "description": "User references requiring adapter mentions support.",
           "items": {
             "additionalProperties": false,
             "description": "One mentioned user.",
@@ -6132,7 +6129,6 @@
           "type": "array"
         },
         "mode": {
-          "description": "Default draft. Approval must be enabled for this conversation.",
           "enum": [
             "draft",
             "approval"
@@ -6152,7 +6148,6 @@
           "type": "string"
         },
         "thread_broadcast": {
-          "description": "Broadcast to the main conversation. Requires thread_root_id and adapter support.",
           "type": "boolean"
         },
         "thread_root_id": {
@@ -6261,7 +6256,7 @@
     "name": "ext.chat.get_linked_mail_draft"
   },
   {
-    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Proposes an AI edit checked against expected_revision: an untouched draft is filled immediately, a human-edited draft gains a pending diff for owner review. A stale revision fails with a structured conflict carrying the current revision and never overwrites human edits. Never sends mail.",
+    "description": "AI edit for a session-linked mail draft, checked against expected_revision. Untouched drafts fill immediately; human-edited drafts gain a pending diff; stale revisions conflict. Never sends mail.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

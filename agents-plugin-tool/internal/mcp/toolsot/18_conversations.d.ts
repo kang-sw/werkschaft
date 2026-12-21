@@ -436,6 +436,7 @@ declare namespace ws {
       /**
        * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.
        * @returnShape { proposal_id: string; mode: string; status: string; draft_id?: string }
+       * @wireDesc Saves a draft or approval request without sending. See ws/doc for details.
        * @tier 2
        * @brief Human review only. Never sends.
        * @additionalProperties false
@@ -453,6 +454,7 @@ declare namespace ws {
          * User references requiring adapter mentions support.
          * @itemDescription One mentioned user.
          * @itemAdditionalProperties false
+         * @wireOmit
          */
         mentions?: Array<{
           /**
@@ -470,14 +472,17 @@ declare namespace ws {
         }>;
         /**
          * Default draft. Approval must be enabled for this conversation.
+         * @wireOmit
          */
         mode?: "draft" | "approval";
         /**
          * Optional mail headers for a mail_folder target. Creates a session-linked local mail draft (the receipt then also carries draft_id, with proposal_id as its stable alias, mode manual and status pending) instead of a chat proposal. Ignored for non-mail targets, which keep the legacy chat proposal behavior and never persist mail_meta.
+         * @wireOmit
          */
         mail_meta?: { subject?: string; to?: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; reply_thread_id?: string };
         /**
          * Mail-only tab posture for the linked draft: requested opens and focuses its tab, background opens a quiet tab with a notice dot. Ignored for non-mail targets.
+         * @wireOmit
          */
         focus_mode?: "requested" | "background";
         /**
@@ -492,6 +497,7 @@ declare namespace ws {
         session_key?: string;
         /**
          * Broadcast to the main conversation. Requires thread_root_id and adapter support.
+         * @wireOmit
          */
         thread_broadcast?: boolean;
         /**
@@ -592,6 +598,7 @@ declare namespace ws {
       /**
        * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Proposes an AI edit checked against expected_revision: an untouched draft is filled immediately, a human-edited draft gains a pending diff for owner review. A stale revision fails with a structured conflict carrying the current revision and never overwrites human edits. Never sends mail.
        * @returnShape { draft: { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { sha256?: string; filename?: string; mime?: string; size_bytes?: number; external_link?: boolean; url?: string }[]; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; created_at: string; updated_at: string }; direct_fill: boolean }
+       * @wireDesc AI edit for a session-linked mail draft, checked against expected_revision. Untouched drafts fill immediately; human-edited drafts gain a pending diff; stale revisions conflict. Never sends mail.
        * @tier 2
        * @brief Propose a linked draft edit.
        * @additionalProperties false
