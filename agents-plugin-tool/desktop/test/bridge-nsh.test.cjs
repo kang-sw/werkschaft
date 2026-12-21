@@ -139,7 +139,8 @@ test('WSReadExecFrame: plugin errors preserved first, sentinel positions guarded
   assert.ok(okAt > extraAt, 'frame acceptance is decided only after the sentinel is found in place');
   assert.deepEqual(frame.slice(okAt - 2, okAt), ['${If} $WSFrameErr = 0', '${AndIf} $WSFrameExit != ""'],
     'acceptance requires no plugin error and a real exit token');
-  assert.equal(frame.at(-2), 'Push $5', 'the return address is restored on top of a balanced stack');
+  assert.deepEqual(frame.filter(line => /^(Push|Pop|Exch)\b/.test(line)), Array(4).fill('Pop $3'),
+    'Call leaves the exit token on top, with no return address on the data stack');
   const macro = section('!macro APP_PROCESS_FUNCTIONS UN', '!macroend');
   for (const stale of ['Pop $WSChkExit', 'Pop $WSChkLine', 'Pop $WSKillExit', 'Pop $R7']) {
     assert.ok(!macro.some(line => line.startsWith(stale)), 'callers never pop frame fields directly: ' + stale);
@@ -179,7 +180,7 @@ test('AppRunning fail-closed: $R9=0 only on a validated frame, exit 0, and exact
   assert.equal(fn.filter(line => line === 'StrCpy $R9 0').length, 1, 'exactly one absence assignment');
   assert.equal(fn.filter(line => line === 'StrCpy $R9 1').length, 1, 'exactly one running assignment');
   const absentAt = fn.indexOf('StrCpy $R9 0');
-  assert.deepEqual(fn.slice(absentAt - 2, absentAt), ['${If} $WSChkRefOk == "1"', '${If} $0 == $WSChkRef'],
+  assert.deepEqual(fn.slice(absentAt - 2, absentAt), ['${If} $WSChkRefOk == "1"', 'StrCmpS $0 $WSChkRef 0 ws_chk_done'],
     'absence needs a valid cached reference and exact, case-sensitive equality with it');
   const runningAt = fn.indexOf('StrCpy $R9 1');
   assert.ok(fn.slice(mainAt, runningAt).some(line => line.startsWith('StrCmp $2') && line.includes('${MAINBINARYNAME}')),

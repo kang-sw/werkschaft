@@ -305,8 +305,7 @@ Function ${UN}WSReadExecFrame
   ${Else}
     StrCpy $WSFrameErr 0
   ${EndIf}
-  Exch $5
-  Pop $4
+  ; The exit token is already on top of the NSIS data stack at entry.
   StrCpy $WSFrameOk 0
   StrCpy $WSFrameExit ""
   StrCpy $WSFrameOut ""
@@ -348,7 +347,6 @@ Function ${UN}WSReadExecFrame
     StrCpy $WSFrameOk 1
   ${EndIf}
   ws_frame_ret:
-  Push $5
 FunctionEnd
 
 Function ${UN}AppRunning
@@ -457,9 +455,8 @@ Function ${UN}AppRunning
     StrCpy $2 $0 $1
     StrCmp $2 '"${MAINBINARYNAME}","' ws_chk_running
     ${If} $WSChkRefOk == "1"
-      ${If} $0 == $WSChkRef
-        StrCpy $R9 0
-      ${EndIf}
+      StrCmpS $0 $WSChkRef 0 ws_chk_done
+      StrCpy $R9 0
     ${EndIf}
     Goto ws_chk_done
     ws_chk_running:
@@ -494,6 +491,7 @@ Function ${UN}WSWriteCloseLog
     FileWrite $R0 "chk_output=$R2$\r$\n"
     FileClose $R0
   ${EndIf}
+  ClearErrors
 FunctionEnd
 
 Function ${UN}CloseRunningApp
