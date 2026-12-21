@@ -1,0 +1,362 @@
+package wschat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
+)
+
+func mailSearchArchive(t *testing.T) *wsmailarchive.Store {
+	t.Helper()
+	archive, err := wsmailarchive.Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	return archive
+}
+
+func mailSearchFolder(t *testing.T, cache *wsext.CacheStore, plugin, workspace, conv, role string) {
+	t.Helper()
+	chatUpsert(t, cache, plugin, authorizedTestRecord("chat.conversation", workspace, "", conv, map[string]any{
+		"kind": "mail_folder", "folder_role": role, "display_name": conv,
+	}))
+}
+
+func mailSearchLegacy(t *testing.T, cache *wsext.CacheStore, plugin, workspace, conv, id string, tsMS, seq int64, text string) {
+	t.Helper()
+	chatUpsert(t, cache, plugin, authorizedTestRecord("chat.message", workspace, conv, id, map[string]any{
+		"ts_ms": tsMS, "seq": seq, "text_md": text, "sender_ext_id": "u1",
+		"mail_meta": map[string]any{"subject": "legacy subject", "to": []any{"reader@example.invalid"}},
+	}))
+}
+
+func mailSearchArchiveMessage(plugin, workspace, folder, role, id string, tsMS, seq int64, plain string) wsmailarchive.Message {
+	return wsmailarchive.Message{
+		PluginID: plugin, WorkspaceExtID: workspace, ExtMsgID: id,
+		FolderExtID: folder, FolderRole: role,
+		SortKey: tsMS, SortKeyText: fmt.Sprintf("%020d:%020d", tsMS, seq),
+		SentAt:      time.UnixMilli(tsMS).UTC().Format("2006-01-02T15:04:05.000000000Z"),
+		SenderExtID: "u1", SenderName: "Archive Sender", SenderEmail: "sender@example.invalid",
+		Subject:           "archive subject",
+		RecipientsText:    "reader@example.invalid",
+		PlainFallback:     plain,
+		TextMD:            plain,
+		MailMetaJSON:      `{"subject":"archive subject","to":["reader@example.invalid"]}`,
+		BlockedImagesJSON: "[]",
+		Attachments:       []wsmailarchive.AttachmentRef{{Filename: "archive-attachment.txt", MIME: "text/plain", SizeBytes: 4, BlobID: "archive-blob"}},
+	}
+}
+
+func putArchiveMail(t *testing.T, archive *wsmailarchive.Store, m wsmailarchive.Message) {
+	t.Helper()
+	if err := archive.PutMessage(context.Background(), m); err != nil {
+		t.Fatalf("archive PutMessage %s: %v", m.ExtMsgID, err)
+	}
+}
+
+func hitIDs(hits []SearchHit) []string {
+	ids := []string{}
+	for _, h := range hits {
+		ids = append(ids, h.PluginID+"/"+h.WorkspaceExtID+"/"+h.ConversationExtID+"/"+h.ExtMsgID)
+	}
+	return ids
+}
+
+func authorizedHitIDs(hits []AuthorizedSearchHit) []string {
+	ids := []string{}
+	for _, h := range hits {
+		ids = append(ids, h.PluginID+"/"+h.WorkspaceExtID+"/"+h.ConversationExtID+"/"+h.ExtMsgID)
+	}
+	return ids
+}
+
+func TestMailArchiveFederatedHumanSearchPrefersArchiveAndRetainsDeleted(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u1", map[string]any{"display_name": "Legacy Sender"}))
+	// Active duplicate: live legacy row and archive copy of the same mail.
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "dup", 200, 1, "needle legacyplain")
+	dup := mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "dup", 200, 1, "needle archiveplain")
+	putArchiveMail(t, archive, dup)
+	// Archive-only mail the server has since deleted (no live row at all).
+	gone := mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "gone", 300, 1, "needle retainedonly")
+	gone.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, archive, gone)
+	// Archive-only mail of a plugin with no ext-cache rows (uninstalled):
+	// the human owner still finds its retained copy.
+	uninstalled := mailSearchArchiveMessage("gone-plugin", "w9", "inbox", "inbox", "kept", 400, 1, "needle uninstalledkept")
+	putArchiveMail(t, archive, uninstalled)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	page, err := store.Search(ctx, SearchQuery{PluginID: "plugin-a", Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if got, want := hitIDs(page.Hits), []string{"plugin-a/w/inbox/gone", "plugin-a/w/inbox/dup"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("hits=%v want=%v", got, want)
+	}
+	dupHit := page.Hits[1]
+	if !dupHit.Archived || dupHit.Snippet != "needle archiveplain" || len(dupHit.Attachments) != 1 || dupHit.Attachments[0].BlobID != "archive-blob" {
+		t.Fatalf("duplicate must prefer the archive copy (attachment refs work): %+v snippet=%q", dupHit.Message, dupHit.Snippet)
+	}
+	if !page.Hits[0].Archived || page.Hits[0].DeletedAtMS == 0 || page.Hits[0].Tombstone {
+		t.Fatalf("retained deleted-on-server hit must stay readable: %+v", page.Hits[0].Message)
+	}
+
+	// Uninstalled plugin: scoped by plugin filter, no ext-cache rows needed.
+	page, err = store.Search(ctx, SearchQuery{PluginID: "gone-plugin", Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "kept" || !page.Hits[0].Archived {
+		t.Fatalf("uninstalled archive search hits=%+v err=%v", page.Hits, err)
+	}
+	// Domain chat never sees mail archive rows.
+	page, err = store.Search(ctx, SearchQuery{PluginID: "plugin-a", Domain: "chat", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 0 {
+		t.Fatalf("chat domain hits=%+v err=%v, want none", page.Hits, err)
+	}
+	// Without an archive attached, NewStore keeps the legacy-only behaviour.
+	page, err = NewStore(cache).Search(ctx, SearchQuery{PluginID: "plugin-a", Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "dup" || page.Hits[0].Archived {
+		t.Fatalf("legacy-only hits=%+v err=%v", page.Hits, err)
+	}
+}
+
+func TestMailArchiveFederatedSearchCursorPaginationAcrossPlugins(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	for _, tc := range []struct {
+		plugin, id string
+		seq        int64
+	}{
+		{"plugin-b", "bbb", 1},
+		{"plugin-a", "aaa", 1},
+		{"plugin-a", "ccc", 2},
+	} {
+		mailSearchFolder(t, cache, tc.plugin, "w", "inbox", "inbox")
+		putArchiveMail(t, archive, mailSearchArchiveMessage(tc.plugin, "w", "inbox", "inbox", tc.id, 100, tc.seq, "needle paged"))
+	}
+	store := NewStoreWithMailArchive(cache, archive)
+	want := []string{"plugin-a/w/inbox/ccc", "plugin-b/w/inbox/bbb", "plugin-a/w/inbox/aaa"}
+	got := []string{}
+	cursor := ""
+	for i := 0; i < 5; i++ {
+		page, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Limit: 1, Cursor: cursor})
+		if err != nil {
+			t.Fatalf("page %d: %v", i, err)
+		}
+		if len(page.Hits) != 1 {
+			t.Fatalf("page %d hits=%+v cursor=%q", i, page.Hits, page.NextCursor)
+		}
+		hit := page.Hits[0]
+		got = append(got, hit.PluginID+"/"+hit.WorkspaceExtID+"/"+hit.ConversationExtID+"/"+hit.ExtMsgID)
+		if page.NextCursor == "" {
+			break
+		}
+		var tuple []string
+		if err := json.Unmarshal([]byte(page.NextCursor), &tuple); err != nil {
+			t.Fatalf("cursor %q: %v", page.NextCursor, err)
+		}
+		// First component is the exact sort text including seq (ccc has seq 2).
+		if tuple[0] != hit.SortKey || tuple[1] != hit.ExtMsgID || tuple[2] != hit.PluginID {
+			t.Fatalf("cursor tuple=%v hit sort=%q id=%q plugin=%q", tuple, hit.SortKey, hit.ExtMsgID, hit.PluginID)
+		}
+		cursor = page.NextCursor
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("paged order=%v want=%v", got, want)
+	}
+	if _, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Cursor: "malformed"}); err == nil {
+		t.Fatal("malformed cursor must error on the federated path")
+	}
+}
+
+func TestMailArchiveAuthorizedSearchGrantsRevocationAndDeniedDuplicates(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	mailSearchFolder(t, cache, "plugin-a", "w", "secret", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u1", map[string]any{"display_name": "Legacy Sender"}))
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", true, false)
+	// secret folder: no opt-in row. plugin-b folder: opted in but not in the
+	// session allowlist below.
+	mailSearchFolder(t, cache, "plugin-b", "w", "inbox", "inbox")
+	authorizedTestPrefs(t, cache, "plugin-b", "w", "inbox", true, false)
+
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "allowed", 100, 1, "needle allowedtext")
+	// Denied archive-only hit, newer than the allowed one: it must be
+	// filtered before LIMIT so it neither appears nor consumes the slot.
+	denied := mailSearchArchiveMessage("plugin-a", "w", "secret", "inbox", "denied", 900, 1, "needle deniedtext")
+	putArchiveMail(t, archive, denied)
+	other := mailSearchArchiveMessage("plugin-b", "w", "inbox", "inbox", "other", 800, 1, "needle othertext")
+	putArchiveMail(t, archive, other)
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "allowed", 100, 1, "needle allowedtext"))
+
+	store := NewStoreWithMailArchive(cache, archive)
+	q := AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 1}
+	page, err := store.AuthorizedSearch(ctx, q)
+	if err != nil {
+		t.Fatalf("AuthorizedSearch: %v", err)
+	}
+	if len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "allowed" || page.NextCursor != "" {
+		t.Fatalf("filters-before-limit page=%+v cursor=%q, want only the allowed hit", page.Hits, page.NextCursor)
+	}
+	// Denied-only term: nothing, and no cursor a denied hit could move.
+	page, err = store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "deniedtext", Limit: 10})
+	if err != nil || len(page.Hits) != 0 || page.NextCursor != "" {
+		t.Fatalf("denied-only search hits=%+v cursor=%q err=%v", page.Hits, page.NextCursor, err)
+	}
+	// Empty grants (no opt-in prefs anywhere for plugin-a's secret folder,
+	// and an empty session allowlist) deny the archive side entirely.
+	page, err = store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, ConversationExtID: "secret", Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 0 {
+		t.Fatalf("ungranted folder search hits=%+v err=%v", page.Hits, err)
+	}
+
+	// Pagination then revocation: page 1 mints a cursor, revoking the
+	// opt-in must empty page 2 (grants are re-queried every call).
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "second", 50, 1, "needle secondtext")
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "second", 50, 1, "needle secondtext"))
+	page, err = store.AuthorizedSearch(ctx, q)
+	if err != nil || page.NextCursor == "" {
+		t.Fatalf("first page=%+v cursor=%q err=%v, want a cursor", page.Hits, page.NextCursor, err)
+	}
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", false, false)
+	page2, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 1, Cursor: page.NextCursor})
+	if err != nil || len(page2.Hits) != 0 || page2.NextCursor != "" {
+		t.Fatalf("post-revocation page hits=%+v cursor=%q err=%v, want empty", page2.Hits, page2.NextCursor, err)
+	}
+}
+
+func TestMailArchiveAuthorizedSearchDeniedDuplicateNeverLeaks(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	mailSearchFolder(t, cache, "plugin-a", "w", "secret", "inbox")
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", true, false)
+	// Same message identity exists as an allowed live row and as a stale
+	// archive copy parked in the denied folder carrying a unique term.
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "dup", 100, 1, "needle allowedtext")
+	stale := mailSearchArchiveMessage("plugin-a", "w", "secret", "inbox", "dup", 100, 1, "deniedterm stale body")
+	putArchiveMail(t, archive, stale)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	page, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "deniedterm", Limit: 10})
+	if err != nil || len(page.Hits) != 0 {
+		t.Fatalf("denied duplicate term hits=%+v err=%v, want none", page.Hits, err)
+	}
+	page, err = store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "allowedtext", Limit: 10})
+	if err != nil || len(page.Hits) != 1 {
+		t.Fatalf("allowed search hits=%+v err=%v", page.Hits, err)
+	}
+	hit := page.Hits[0]
+	if hit.ConversationExtID != "inbox" || hit.Archived {
+		t.Fatalf("hit must be the allowed live copy, got conv=%q archived=%v", hit.ConversationExtID, hit.Archived)
+	}
+}
+
+func TestMailArchiveAuthorizedSearchArchiveFTSFields(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u1", map[string]any{"display_name": "Legacy Sender"}))
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", true, false)
+	// Live row whose own text carries none of the archive-only tokens; only
+	// the archive copy's sender/recipients/attachment-name/subject FTS can
+	// match them.
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "m1", 100, 1, "ordinary greeting")
+	m := mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "m1", 100, 1, "ordinary greeting")
+	m.SenderName = "Zelda Sendername"
+	m.SenderEmail = "zelda@corp.invalid"
+	m.RecipientsText = "yusuf@corp.invalid"
+	m.Subject = "walnut subject"
+	m.Attachments = []wsmailarchive.AttachmentRef{{Filename: "violet-attachment.bin", MIME: "application/octet-stream", SizeBytes: 2, BlobID: "b1"}}
+	putArchiveMail(t, archive, m)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	for _, term := range []string{"Zelda", "zelda@corp", "yusuf@corp", "walnut", "violet"} {
+		page, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: term, Limit: 10})
+		if err != nil {
+			t.Fatalf("term %q: %v", term, err)
+		}
+		if len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "m1" {
+			t.Fatalf("term %q hits=%+v, want m1 via archive FTS", term, authorizedHitIDs(page.Hits))
+		}
+		if !page.Hits[0].Archived || page.Hits[0].SenderDisplayName != "Zelda Sendername" {
+			t.Fatalf("term %q hit must prefer archive copy: %+v", term, page.Hits[0])
+		}
+	}
+}
+
+func TestMailArchiveSearchNoDraftExposure(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	mailSearchFolder(t, cache, "plugin-a", "w", "drafts", "drafts")
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", true, false)
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "drafts", true, false)
+	mailSearchLegacy(t, cache, "plugin-a", "w", "inbox", "real", 100, 1, "needle realmail")
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "real", 100, 1, "needle realmail"))
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", "drafts", "drafts", "folderdraft", 200, 1, "needle folderdraft"))
+	mailSearchLegacy(t, cache, "plugin-a", "w", "drafts", "legacydraft", 300, 1, "needle legacydraft")
+	if _, err := archive.CreateDraft(ctx, wsmailarchive.Draft{
+		PluginID: "plugin-a", WorkspaceExtID: "w", Subject: "needle draftsubject", Body: "needle draftbody",
+	}); err != nil {
+		t.Fatalf("CreateDraft: %v", err)
+	}
+
+	store := NewStoreWithMailArchive(cache, archive)
+	page, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "real" {
+		t.Fatalf("authorized hits=%+v err=%v, want only real mail", authorizedHitIDs(page.Hits), err)
+	}
+	human, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil || len(human.Hits) != 1 || human.Hits[0].ExtMsgID != "real" {
+		t.Fatalf("human hits=%+v err=%v, want only real mail", hitIDs(human.Hits), err)
+	}
+	for _, query := range []string{"draftsubject", "draftbody", "folderdraft", "legacydraft"} {
+		page, err = store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: query, Limit: 10})
+		if err != nil || len(page.Hits) != 0 {
+			t.Fatalf("draft term %q hits=%+v err=%v, want none", query, page.Hits, err)
+		}
+	}
+}
+
+func TestMailArchiveOptionsWiringAndEmptyAllowlist(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "inbox", true, false)
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "kept", 100, 1, "needle wired"))
+
+	service := NewService(cache, nil, nil, Options{MailArchive: archive})
+	page, err := service.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "kept" {
+		t.Fatalf("Options.MailArchive wired search hits=%+v err=%v", page.Hits, err)
+	}
+	// A service without the option stays legacy-only (archive hit absent).
+	plain := NewService(cache, nil, nil, Options{})
+	page, err = plain.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+	if err != nil || len(page.Hits) != 0 {
+		t.Fatalf("unwired search hits=%+v err=%v, want none", page.Hits, err)
+	}
+	// Empty session allowlist denies before any store access, archive included.
+	bare := &Store{mailArchive: archive}
+	page, err = bare.AuthorizedSearch(ctx, AuthorizedSearchQuery{Query: "needle", Cursor: "malformed"})
+	if err != nil || len(page.Hits) != 0 || page.NextCursor != "" {
+		t.Fatalf("empty-allowlist search hits=%+v err=%v", page.Hits, err)
+	}
+}

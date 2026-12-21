@@ -91,7 +91,11 @@ type Message struct {
 	DeletedAtMS       int64         `json:"deleted_at_ms"`
 	RawMetaJSON       string        `json:"raw_meta_json"`
 	Tombstone         bool          `json:"tombstone"`
-	UpdatedAtMS       int64         `json:"updated_at_ms"`
+	// Archived marks a search hit served from the dedicated mail archive
+	// (mail-archive.sqlite) rather than a live ext-cache row, e.g. mail
+	// the server has since deleted. Content is the retained archive copy.
+	Archived    bool  `json:"archived,omitempty"`
+	UpdatedAtMS int64 `json:"updated_at_ms"`
 }
 
 type User struct {

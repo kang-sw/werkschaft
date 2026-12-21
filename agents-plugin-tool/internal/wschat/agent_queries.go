@@ -256,8 +256,31 @@ func (s *Store) AuthorizedMessages(ctx context.Context, q AuthorizedMessageQuery
 	return page, err
 }
 
+// authorizedLegacySearchQuery builds the ext-cache side of an authorized
+// search. cursor is the parsed canonical five-tuple (nil for the first
+// page); excludeDrafts additionally hides drafts-role mail folders (used
+// on the federated path). The caller appends the LIMIT argument.
+func authorizedLegacySearchQuery(q AuthorizedSearchQuery, plugins []string, terms string, cursor []string, excludeDrafts bool) (string, []any) {
+	where, args := authorizedWhere(plugins, q.WorkspaceID, q.ConversationExtID)
+	where += ` AND ` + authorizedConversationVisible + ` AND chat_messages_fts MATCH ? AND r.deleted_at_ms=0`
+	args = append(args, terms)
+	if excludeDrafts {
+		where += " AND " + draftsFolderExclusion
+	}
+	if cursor != nil {
+		where += ` AND (r.sort_key,r.ext_msg_id,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id)<(?,?,?,?,?)`
+		for _, value := range cursor {
+			args = append(args, value)
+		}
+	}
+	query := `SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name FROM chat_messages r JOIN chat_messages_fts ON chat_messages_fts.rowid=r.rowid` + authorizedMessageJoins + ` WHERE ` + where + ` ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?`
+	return query, args
+}
+
 // AuthorizedSearch filters the full intersection before LIMIT or cursor
 // computation, so private FTS matches cannot change visible pagination.
+// With a mail archive attached it additionally federates retained archive
+// rows under the same agent_read_opt_in grants (see mail_search.go).
 func (s *Store) AuthorizedSearch(ctx context.Context, q AuthorizedSearchQuery) (AuthorizedSearchPage, error) {
 	page := AuthorizedSearchPage{Hits: []AuthorizedSearchHit{}}
 	plugins := authorizedPlugins(q.AllowedPlugins, q.PluginID)
@@ -268,22 +291,20 @@ func (s *Store) AuthorizedSearch(ctx context.Context, q AuthorizedSearchQuery) (
 	if terms == "" {
 		return page, nil
 	}
-	where, args := authorizedWhere(plugins, q.WorkspaceID, q.ConversationExtID)
-	where += ` AND ` + authorizedConversationVisible + ` AND chat_messages_fts MATCH ? AND r.deleted_at_ms=0`
-	args = append(args, terms)
+	var cursor []string
 	if q.Cursor != "" {
-		cursor, err := authorizedCursor(q.Cursor, 5, "search")
+		var err error
+		cursor, err = authorizedCursor(q.Cursor, 5, "search")
 		if err != nil {
 			return page, err
 		}
-		where += ` AND (r.sort_key,r.ext_msg_id,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id)<(?,?,?,?,?)`
-		for _, value := range cursor {
-			args = append(args, value)
-		}
 	}
 	limit := queryLimit(q.Limit)
+	if s.mailArchive != nil {
+		return s.authorizedSearchFederated(ctx, q, plugins, terms, cursor, limit)
+	}
+	query, args := authorizedLegacySearchQuery(q, plugins, terms, cursor, false)
 	args = append(args, limit+1)
-	query := `SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name FROM chat_messages r JOIN chat_messages_fts ON chat_messages_fts.rowid=r.rowid` + authorizedMessageJoins + ` WHERE ` + where + ` ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?`
 	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		page = AuthorizedSearchPage{Hits: []AuthorizedSearchHit{}}
 		messages, err := readRows[AuthorizedMessage](ctx, tx, query, args...)

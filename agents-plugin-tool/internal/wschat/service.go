@@ -20,6 +20,11 @@ import (
 type Options struct {
 	Now     func() time.Time
 	Publish func(string, []wsext.ProjectionEvent)
+	// MailArchive, when non-nil, federates retained mail-archive rows
+	// into Store.Search and Store.AuthorizedSearch. Hosts should pass the
+	// same *wsmailarchive.Store they hand to RegisterWithMailArchive for
+	// copy-on-upsert ingestion; leaving it nil keeps search legacy-only.
+	MailArchive *wsmailarchive.Store
 }
 
 // Service owns host mutations and optional adapter RPCs. Structured history
@@ -38,7 +43,7 @@ func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Service{Store: NewStore(cache), runtime: runtime, blobs: blobs, opts: opts}
+	return &Service{Store: NewStoreWithMailArchive(cache, opts.MailArchive), runtime: runtime, blobs: blobs, opts: opts}
 }
 
 // Register installs the record registry and projection before any adapter runs.
