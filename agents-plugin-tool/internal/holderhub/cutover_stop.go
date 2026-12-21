@@ -603,6 +603,24 @@ func stopCutoverHolder(ctx context.Context, cacheDir, dir, kind string, entry co
 				// Graceful orphan stop failed after detachment was
 				// proven: the verified-termination fallback re-proves
 				// detachment and owner death before any signal.
+				// Reconnect first, mirroring the mixed dead-owner path
+				// above: this connection still holds the child from the
+				// AttachOrphan claim, so the fallback's fresh claim on
+				// the same connection would replace its own attachment
+				// and self-deliver a detached event for the old epoch,
+				// tripping isDisplaced and refusing an otherwise fully
+				// proven fallback. Closing releases the claim so the
+				// fallback claims are first claims on the fresh
+				// connection; installing the same event handler keeps
+				// the shared degraded/displaced evidence, so a genuine
+				// foreign displacement still refuses.
+				_ = client.Close()
+				fresh, err := attachCutoverHolder(ctx, record)
+				if err != nil {
+					return fmt.Errorf("holder %s authentication failed: %w", entry.Name, err)
+				}
+				client = fresh
+				client.SetEventHandler(eventHandler)
 				return forceTerminateCutoverHolder(ctx, client, cacheDir, dir, kind, entry, owner, isDegraded, guardChild, isDisplaced)
 			}
 			return fmt.Errorf("holder %s child %s orphan stop failed: %w", entry.Name, id, err)
@@ -971,13 +989,22 @@ func attachOrphanCutoverHolder(ctx context.Context, client *core.Client, id stri
 }
 
 func stopCutoverChild(ctx context.Context, client *core.Client, id string, epoch uint64) error {
-	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-	defer cancel()
-	return client.Stop(rpcCtx, id, epoch)
+	return cutoverStopChild(ctx, client, id, epoch)
 }
 
 func statusCutoverChild(ctx context.Context, client *core.Client, id string) (core.Status, error) {
 	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
 	defer cancel()
 	return client.Status(rpcCtx, id)
+}
+
+// cutoverStopChild is the child Stop RPC seam: production forwards to
+// Client.Stop under the holder preflight RPC timeout, while package tests
+// substitute an injected failure so the verified-termination fallback after
+// a failed orphan stop can be exercised without ever stopping (or
+// signalling) a real child process.
+var cutoverStopChild = func(ctx context.Context, client *core.Client, id string, epoch uint64) error {
+	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
+	defer cancel()
+	return client.Stop(rpcCtx, id, epoch)
 }
