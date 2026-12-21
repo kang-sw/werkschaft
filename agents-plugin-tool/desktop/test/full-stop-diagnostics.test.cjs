@@ -376,3 +376,115 @@ test('409 wire codes survive classifyFullStop into both dialogs and the log', ()
     assert.equal(text.includes('error_redacted'), false);
   }
 });
+
+// ---- remote profile/reason preservation ----------------------------------------
+
+const CONTAINMENT = "the locked job's containment domain is not proven empty";
+const remoteError = (profile, reason) => `${CONTAINMENT}: remote profile "${profile}" ${reason}`;
+
+test('projection preserves the exact remote containment sentence and reprojects as a fixed point', () => {
+  for (const reason of ['cleanup is not durably recorded', 'cleanup has not been acknowledged']) {
+    const error = remoteError('builder-1', reason);
+    const projected = projectRemainingItems([{ id: 'gc-abc', lock_domain: UUID, error }]);
+    assert.deepEqual(projected, [{ id: 'gc-abc', lockDomain: UUID, error }]);
+    assert.deepEqual(projectRemainingItems(projected), projected);
+  }
+});
+
+test('projection drops any tail past the remote sentence and invalid quoted profiles', () => {
+  const dropped = [
+    remoteError('builder-1', 'cleanup is not durably recorded') + ': SECRET_TAIL',
+    remoteError('builder-1', 'cleanup is not durably recorded') + '\nSECRET_LINE',
+    remoteError('local', 'cleanup is not durably recorded'),
+    remoteError('LOCAL', 'cleanup has not been acknowledged'),
+    remoteError('has space', 'cleanup is not durably recorded'),
+    remoteError('-leading', 'cleanup is not durably recorded'),
+    remoteError('a'.repeat(65), 'cleanup is not durably recorded'),
+    `${CONTAINMENT}: remote profile builder-1 cleanup is not durably recorded`,
+    `${CONTAINMENT}: remote profile "builder-1" cleanup is not durably recorded `,
+  ];
+  for (const error of dropped) {
+    assert.deepEqual(projectRemainingItems([{ error }]), [{ error: CONTAINMENT }], error);
+  }
+});
+
+test('projection keeps validated lockProfile and cleanup state with the daemon rules', () => {
+  const base = { id: 'gc-abc', lock_domain: UUID };
+  // Modern spine fields survive, in wire and projected spellings.
+  const wire = { ...base, lock_profile: 'builder-1', remote_unverified_terminal: true, error: 'unknown holder' };
+  const projected = projectRemainingItems([wire]);
+  assert.deepEqual(projected, [{
+    id: 'gc-abc', lockDomain: UUID, lockProfile: 'builder-1',
+    remoteCleanupState: 'unrecorded', remoteUnverifiedTerminal: true, error: 'unknown holder',
+  }]);
+  assert.deepEqual(projectRemainingItems(projected), projected, 'reprojection fixed point');
+  assert.deepEqual(projectRemainingItems([{
+    ...base, lockProfile: 'offload2', remoteCleanupState: 'acked', remoteUnverifiedTerminal: true,
+  }]), [{ id: 'gc-abc', lockDomain: UUID, lockProfile: 'offload2', remoteCleanupState: 'acked' }]);
+  assert.deepEqual(projectRemainingItems([{
+    ...base, lock_profile: 'offload2', remote_cleanup_state: 'never_started',
+  }]), [{ id: 'gc-abc', lockDomain: UUID, lockProfile: 'offload2', remoteCleanupState: 'never_started' }]);
+  // An invalid profile is omitted; a raw remote-shaped entry still reads unrecorded.
+  assert.deepEqual(projectRemainingItems([{
+    ...base, lock_profile: 'bad SECRET_PROFILE', remote_unverified_terminal: true,
+  }]), [{ id: 'gc-abc', lockDomain: UUID, remoteCleanupState: 'unrecorded' }]);
+  // The reserved local name never survives as a profile.
+  assert.deepEqual(projectRemainingItems([{ ...base, lock_profile: 'Local' }]),
+    [{ id: 'gc-abc', lockDomain: UUID, remoteCleanupState: 'unrecorded' }]);
+  // Non-remote failures omit both new fields, and an unknown state alone stays omitted.
+  assert.deepEqual(projectRemainingItems([{ id: 'hjob', remote_cleanup_state: 'SECRET_STATE' }]), [{ id: 'hjob' }]);
+  // The unverified flag needs profile, domain, and the unrecorded state.
+  assert.deepEqual(projectRemainingItems([{ lock_profile: 'builder-1', remote_unverified_terminal: true }]),
+    [{ lockProfile: 'builder-1', remoteCleanupState: 'unrecorded' }]);
+});
+
+test('remote profile and reason survive into both the dialog and the log, bounded', () => {
+  const error = remoteError('builder-1', 'cleanup has not been acknowledged');
+  const outcome = {
+    kind: 'incomplete', remaining: 1,
+    remainingItems: [{
+      id: 'gc-abc', lock_domain: UUID, lock_profile: 'builder-1',
+      remote_unverified_terminal: true, error: `${error}: SECRET_TAIL`,
+    }],
+  };
+  // The tailed wire error projects to the prefix in the raw record...
+  const projected = projectRemainingItems(outcome.remainingItems);
+  assert.equal(projected[0].error, CONTAINMENT);
+  // ...while the exact sentence is preserved through both sinks.
+  const exact = {
+    kind: 'incomplete', remaining: 1,
+    remainingItems: [{
+      id: 'gc-abc', lock_domain: UUID, lock_profile: 'builder-1',
+      remote_unverified_terminal: true, error,
+    }],
+  };
+  const dialog = remainingDetails(exact);
+  assert.ok(dialog.includes('builder-1'));
+  assert.ok(dialog.includes('cleanup has not been acknowledged'));
+  assert.ok(dialog.includes('error=' + error));
+  const lines = [];
+  logFullStopOutcome(line => lines.push(line), exact);
+  const record = JSON.parse(lines[0].slice('full-stop remaining '.length));
+  assert.deepEqual(record, {
+    id: 'gc-abc', lockDomain: UUID, lockProfile: 'builder-1',
+    remoteCleanupState: 'unrecorded', remoteUnverifiedTerminal: true, error,
+  });
+  assert.equal(lines.join('\n').includes('SECRET'), false);
+  assert.equal(dialog.includes('SECRET'), false);
+});
+
+test('projection never reads a session getter on remote-shaped items', () => {
+  let reads = 0;
+  const item = {
+    id: 'gc-abc', lock_domain: UUID, lock_profile: 'builder-1',
+    error: remoteError('builder-1', 'cleanup is not durably recorded'),
+  };
+  Object.defineProperty(item, 'session', {
+    enumerable: true,
+    get() { reads++; throw new Error('SECRET_GETTER'); },
+  });
+  const projected = projectRemainingItems([item]);
+  assert.equal(reads, 0);
+  assert.equal(projected[0].lockProfile, 'builder-1');
+  assert.equal(JSON.stringify(projected).includes('SECRET'), false);
+});

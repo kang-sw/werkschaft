@@ -348,3 +348,276 @@ test('runtime service falls back for refused connection, missing or changed endp
   fs.unlinkSync(path.join(s.root, 'dashboard', 'endpoint.json'));
   assert.equal(await daemon.runtimeFetch({}), null);
 });
+
+// ---- remote-lock rescue --------------------------------------------------------
+
+const RESCUE_HASH = 'b'.repeat(64);
+const RESCUE_DOMAINS = {
+  pass: '11111111-1111-4111-8111-111111111111',
+  fail: '22222222-2222-4222-8222-222222222222',
+};
+const rescueError = (profile, reason) =>
+  `the locked job's containment domain is not proven empty: remote profile "${profile}" ${reason}`;
+function rescueRemaining({ modern = false } = {}) {
+  const legacy = [
+    { id: 'gc-pass1', attached: false, protocol: 0, started_at: 0, restart_safe: false,
+      session: { kind: 'exec', cancel_token: 'SECRET_TOKEN' },
+      lock_domain: RESCUE_DOMAINS.pass, error: rescueError('builder-1', 'cleanup is not durably recorded') },
+    { id: 'gc-fail1', attached: false, protocol: 0, started_at: 0, restart_safe: false,
+      session: { kind: 'exec', cancel_token: 'SECRET_TOKEN' },
+      lock_domain: RESCUE_DOMAINS.fail, error: rescueError('offload2', 'cleanup has not been acknowledged') },
+  ];
+  return modern ? legacy.map((item, i) => ({
+    ...item, lock_profile: i === 0 ? 'builder-1' : 'offload2', remote_unverified_terminal: true,
+  })) : legacy;
+}
+function rescueLocksView() {
+  const history = entry => ({
+    lane: 'default', pid: 0, ...entry,
+  });
+  return {
+    rev: 7, can_fence: true, active: [], queued: [],
+    history: [
+      history({ attempt_id: RESCUE_DOMAINS.pass, state: 'pass', outcome: 'pass', profile: 'builder-1', exec_id: 'exec_alpha-beta-gamma', finished_at: 1760000060000 }),
+      history({ attempt_id: RESCUE_DOMAINS.fail, state: 'fail', outcome: 'fail', profile: 'offload2', exec_id: 'exec_delta-epsilon-zeta', finished_at: 1760000120000 }),
+    ],
+  };
+}
+const rescuePtyHolder = () => ({
+  id: 'term1', pid: 4300, protocol: 1, started_at: 3000, restart_safe: true, attached: true,
+  child: { state: 'running', mode: 'pty', pid: 4301 }, session: { cancel_token: 'SECRET_TOKEN' },
+});
+const rescueDeadLockHolder = () => ({
+  id: 'gc-pass1', protocol: 0, started_at: 0, restart_safe: false, attached: false,
+});
+
+// A dashboard stand-in enforcing the frozen server contracts: bearer for
+// /shutdown*, localhost cookie + own Origin for /api/locks, /holders and
+// holder stops. Records every request for order/auth assertions.
+async function rescueDashboard(t, overrides = {}) {
+  const root = tmp(t, 'werkschaft-rescue-');
+  fs.mkdirSync(path.join(root, 'dashboard'));
+  const state = {
+    pid: 4242, version: '0.55.12', contentHash: RESCUE_HASH,
+    started_at: '2026-11-29T00:00:00Z', token: crypto.randomBytes(32).toString('hex'),
+    cookieOk: true, locksRaw: null, locksRedirect: false, lockReads: 0,
+    locks: rescueLocksView(), holders: [rescuePtyHolder(), rescueDeadLockHolder()],
+    modern: false, remainingCalls: 0, remainingOverride: null, seen: [], ...overrides,
+  };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      state.seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const send = (status, value, raw) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(raw ?? JSON.stringify(value));
+      };
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const origin = `http://127.0.0.1:${state.port}`;
+      const cookieOk = req.headers.cookie === 'ws_session=cookie-val' && req.headers.origin === origin;
+      const bearerOk = req.headers.authorization === `Bearer ${state.token}`;
+      if (url.pathname === '/health') {
+        return send(200, { service: 'ws-dashboard', pid: state.pid, port: state.port,
+          version: state.version, started_at: state.started_at, content_hash: state.contentHash });
+      }
+      if (url.pathname === '/auth/cookie') {
+        return state.cookieOk && bearerOk
+          ? send(200, { name: 'ws_session', value: 'cookie-val', maxAge: 600 }) : send(401, {});
+      }
+      if (url.pathname === '/api/locks') {
+        if (!cookieOk) return send(403, {});
+        state.lockReads++;
+        if (state.locksRedirect) {
+          res.writeHead(302, { location: '/api/locks-elsewhere' });
+          return res.end();
+        }
+        return state.locksRaw !== null ? send(200, null, state.locksRaw) : send(200, state.locks);
+      }
+      if (url.pathname === '/holders' && req.method === 'GET') {
+        if (!cookieOk) return send(403, {});
+        return send(200, { holders: state.holders, failures: [], can_stop: true });
+      }
+      const stopMatch = url.pathname.match(/^\/holders\/([^/]+)\/stop$/);
+      if (stopMatch && req.method === 'POST') {
+        if (!cookieOk) return send(403, {});
+        const id = decodeURIComponent(stopMatch[1]);
+        state.holders = state.holders.filter(h => h.id !== id);
+        res.writeHead(204); return res.end();
+      }
+      if (url.pathname === '/shutdown/all' && req.method === 'POST') {
+        if (!bearerOk) return send(401, {});
+        if (url.searchParams.get('ignore_unverified_remote') === '1') {
+          return send(202, { shutting_down: true, stopped: [], remaining: [] });
+        }
+        state.remainingCalls++;
+        const remaining = state.remainingOverride
+          ? state.remainingOverride(state.remainingCalls)
+          : rescueRemaining({ modern: state.modern });
+        return send(409, { shutting_down: false, stopped: [], remaining });
+      }
+      if (url.pathname === '/shutdown' && req.method === 'POST') {
+        if (!bearerOk) return send(401, {});
+        return send(202, { shutting_down: true });
+      }
+      send(404, {});
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  state.port = server.address().port;
+  fs.writeFileSync(path.join(root, 'dashboard', 'endpoint.json'),
+    JSON.stringify({ port: state.port, pid: state.pid, token: state.token }));
+  return { root, state, io: { fetch: globalThis.fetch, timers: { setTimeout, clearTimeout }, now: Date.now } };
+}
+const seenPaths = state => state.seen.map(r => `${r.method} ${r.url}`);
+const countSeen = (state, prefix) => state.seen.filter(r => `${r.method} ${r.url}`.startsWith(prefix)).length;
+
+test('rescue legacy: inspect builds the plan read-only, resume stops PTY then drains with upgrade intent', async (t) => {
+  const s = await rescueDashboard(t);
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const outcome = await daemon.fullStop();
+  assert.equal(outcome.kind, 'incomplete');
+  assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1);
+  assert.equal(JSON.stringify(outcome).includes('SECRET'), false, 'no session in the outcome');
+  assert.equal(await daemon.inspectRemoteRescue(outcome), null, 'legacy needs explicit cutover');
+  const plan = await daemon.inspectRemoteRescue(outcome, { legacyCutover: true });
+  assert.ok(plan);
+  assert.equal(plan.version, '0.55.12');
+  assert.equal(plan.legacy, true);
+  assert.equal(plan.count, 2);
+  assert.deepEqual(plan.profiles, ['builder-1', 'offload2']);
+  assert.deepEqual(plan.domains, [RESCUE_DOMAINS.pass, RESCUE_DOMAINS.fail].sort());
+  assert.deepEqual(plan.residuals.map(r => r.id), ['term1']);
+  assert.deepEqual(plan.ownerProof, { pid: 4242, version: '0.55.12', content_hash: RESCUE_HASH });
+  assert.equal(JSON.stringify(plan).includes('SECRET'), false);
+  // Inspection is read-only: nothing destructive beyond the first fullStop.
+  assert.equal(countSeen(s.state, 'POST /holders/'), 0);
+  assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1);
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0);
+  // Cookie + Origin actually reached the cookie routes.
+  const locksRead = s.state.seen.find(r => r.url === '/api/locks');
+  assert.equal(locksRead.headers.cookie, 'ws_session=cookie-val');
+  assert.equal(locksRead.headers.origin, `http://127.0.0.1:${s.state.port}`);
+  // A copied outcome loses the non-enumerable evidence source fail-closed.
+  assert.equal(await daemon.inspectRemoteRescue({ ...outcome }, { legacyCutover: true }), null);
+
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'stopped', rescuedLegacy: true,
+    rescueOwnerProof: { pid: 4242, version: '0.55.12', content_hash: RESCUE_HASH } });
+  const paths = seenPaths(s.state);
+  const stopAt = paths.indexOf('POST /holders/term1/stop');
+  assert.ok(stopAt > 0, 'PTY residual stopped explicitly');
+  assert.equal(s.state.seen[stopAt].headers.cookie, 'ws_session=cookie-val');
+  assert.equal(s.state.seen[stopAt].headers.origin, `http://127.0.0.1:${s.state.port}`);
+  const shutdownAlls = paths.map((p, i) => [p, i]).filter(([p]) => p === 'POST /shutdown/all');
+  assert.equal(shutdownAlls.length, 2, 'one recheck');
+  assert.ok(stopAt < shutdownAlls[1][1], 'residual stop precedes the shutdown/all recheck');
+  const shutdown = s.state.seen.find(r => r.method === 'POST' && r.url === '/shutdown');
+  assert.equal(shutdown.headers['x-ws-shutdown-intent'], 'upgrade');
+  assert.equal(shutdown.headers['x-ws-caller-version'], '0.56.0');
+  assert.equal(shutdown.headers.authorization, `Bearer ${s.state.token}`);
+  assert.equal(countSeen(s.state, 'POST /shutdown/all?'), 0, 'no modern flag on a legacy daemon');
+  assert.equal(paths.some(p => p.includes('/locks/wake') || p.includes('fence')), false, 'no synthetic Ack routes');
+});
+
+test('rescue legacy dev: exact version retained, owner proof carries the normalized core', async (t) => {
+  const s = await rescueDashboard(t, { version: '0.55.13-dev' });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const outcome = await daemon.fullStop();
+  const plan = await daemon.inspectRemoteRescue(outcome, { legacyCutover: true });
+  assert.equal(plan.version, '0.55.13-dev');
+  assert.deepEqual(plan.ownerProof, { pid: 4242, version: '0.55.13', content_hash: RESCUE_HASH });
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0-canary.4' });
+  assert.equal(result.kind, 'stopped');
+  assert.equal(result.rescuedLegacy, true);
+  assert.equal(result.rescueOwnerProof.version, '0.55.13');
+});
+
+test('rescue modern: flagged shutdown/all only after the unflagged recheck matches', async (t) => {
+  const s = await rescueDashboard(t, { version: '0.56.0-canary.4', modern: true });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const outcome = await daemon.fullStop();
+  const plan = await daemon.inspectRemoteRescue(outcome);
+  assert.ok(plan);
+  assert.equal(plan.legacy, false);
+  assert.equal(plan.ownerProof, null);
+  assert.deepEqual(plan.entries.map(e => e.execId), [null, null]);
+  const result = await daemon.resumeRemoteRescue(plan, {});
+  assert.deepEqual(result, { kind: 'stopped' });
+  const marked = s.state.seen.filter(r => r.method === 'POST' && r.url.startsWith('/shutdown/all'));
+  assert.deepEqual(marked.map(r => r.url), ['/shutdown/all', '/shutdown/all', '/shutdown/all?ignore_unverified_remote=1']);
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no legacy drain on a modern daemon');
+  assert.equal(seenPaths(s.state).some(p => p.includes('/locks/wake')), false);
+});
+
+test('rescue aborts on a changed daemon or changed evidence before any destructive POST', async (t) => {
+  const s = await rescueDashboard(t);
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const outcome = await daemon.fullStop();
+  const plan = await daemon.inspectRemoteRescue(outcome, { legacyCutover: true });
+  // Changed daemon version.
+  s.state.version = '0.55.13';
+  let result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
+  s.state.version = '0.55.12';
+  // Changed history evidence.
+  s.state.locks.history[0].finished_at += 1;
+  const destructiveBefore = countSeen(s.state, 'POST /holders/') + countSeen(s.state, 'POST /shutdown');
+  result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
+  assert.equal(countSeen(s.state, 'POST /holders/') + countSeen(s.state, 'POST /shutdown'), destructiveBefore,
+    'no holder stop or shutdown call after evidence changed');
+  // Tampered plan.
+  s.state.locks.history[0].finished_at -= 1;
+  result = await daemon.resumeRemoteRescue({ ...plan, count: 99 }, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
+  // A JSON round-tripped plan is still comparable and resumes.
+  result = await daemon.resumeRemoteRescue(JSON.parse(JSON.stringify(plan)), { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.equal(result.kind, 'stopped');
+});
+
+test('rescue aborts with the recheck outcome when blockers change at recheck', async (t) => {
+  const s = await rescueDashboard(t, {
+    remainingOverride: calls => calls === 1
+      ? rescueRemaining()
+      : [{ ...rescueRemaining()[0], error: rescueError('other-host', 'cleanup has not been acknowledged'), lock_domain: '88888888-8888-4888-8888-888888888888' }],
+  });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const outcome = await daemon.fullStop();
+  const plan = await daemon.inspectRemoteRescue(outcome, { legacyCutover: true });
+  assert.ok(plan);
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.equal(result.kind, 'incomplete');
+  assert.equal(result.rescuedLegacy, undefined);
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no drain after changed blockers');
+  assert.equal(countSeen(s.state, 'POST /holders/term1/stop'), 1, 'consented residual stop already happened');
+});
+
+test('rescue fails closed on malformed, oversized, redirected, or unauthenticated evidence reads', async (t) => {
+  for (const overrides of [
+    { locksRaw: 'not-json' },
+    { locksRaw: 'x'.repeat(ep.RESCUE_MAX_BYTES + 1) },
+    { locksRedirect: true },
+    { cookieOk: false },
+  ]) {
+    const s = await rescueDashboard(t, overrides);
+    const daemon = await ep.discoverAt(s.root, s.io);
+    const outcome = await daemon.fullStop();
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(await daemon.inspectRemoteRescue(outcome, { legacyCutover: true }), null);
+    assert.equal(countSeen(s.state, 'POST /holders/'), 0);
+    assert.equal(s.state.seen.some(r => r.url === '/api/locks-elsewhere'), false, 'redirects never followed');
+  }
+});
+
+test('rescue modern refuses a legacy-shaped 409 and vice versa', async (t) => {
+  const modern = await rescueDashboard(t, { version: '0.56.0', modern: false });
+  const modernDaemon = await ep.discoverAt(modern.root, modern.io);
+  assert.equal(await modernDaemon.inspectRemoteRescue(await modernDaemon.fullStop()), null,
+    'no spine fields on a modern daemon');
+  const legacy = await rescueDashboard(t, { version: '0.55.12', modern: true });
+  const legacyDaemon = await ep.discoverAt(legacy.root, legacy.io);
+  assert.equal(await legacyDaemon.inspectRemoteRescue(await legacyDaemon.fullStop(), { legacyCutover: true }), null,
+    'spine fields contradict the frozen legacy wire');
+});
