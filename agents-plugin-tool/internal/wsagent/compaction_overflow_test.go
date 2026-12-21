@@ -161,9 +161,10 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 			if tc.calls == 2 {
 				// Untyped invalid_json/schema retries stay plain; the typed
 				// rejected_summary retry carries a diagnostic on the same base.
-				suffix, ok := foldRepairPromptSuffix(prompts[0], prompts[1])
+				base, suffix, found, valid := parseFoldRetrySuffix(prompts[1])
 				plain := tc.class == "invalid_json" || tc.class == "schema_violation"
-				if !ok || plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
+				if !found || !valid || base != prompts[0] ||
+					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
 					t.Fatal("repair changed input or suffix shape")
 				}
 			}

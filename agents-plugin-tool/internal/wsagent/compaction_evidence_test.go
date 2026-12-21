@@ -120,32 +120,14 @@ func stripFoldRetrySuffix(prompt string) string {
 	return prompt
 }
 
-// foldRepairPromptSuffix verifies prompt is exactly base plus one valid retry
-// suffix (plain or diagnostic-bearing) and returns that suffix. Base equality
-// is exact: prefix match plus a remainder that is nothing but a valid suffix.
-func foldRepairPromptSuffix(base, prompt string) (string, bool) {
-	if !strings.HasPrefix(prompt, base) {
-		return "", false
-	}
-	suffix := prompt[len(base):]
-	if suffix == summaryRepairSuffix {
-		return suffix, true
-	}
-	prefix := summaryRepairSuffix + foldDiagnosticSuffixPrefix
-	if !strings.HasPrefix(suffix, prefix) || !strings.HasSuffix(suffix, foldDiagnosticSuffixSuffix) || len(suffix) > foldRepairReserveBytes {
-		return "", false
-	}
-	diagnostic := strings.TrimSuffix(strings.TrimPrefix(suffix, prefix), foldDiagnosticSuffixSuffix)
-	if diagnostic == "" || len(diagnostic) > maxFoldDiagnosticBytes || !strings.HasPrefix(diagnostic, "reason=") || strings.ContainsAny(diagnostic, "\r\n\"") {
-		return "", false
-	}
-	return suffix, true
-}
-
+// assertFoldRepairPrompt verifies prompt is exactly base plus one valid retry
+// suffix (plain or diagnostic-bearing) and returns that suffix. The shared
+// parser anchors the suffix at the fold-window close, so exact base equality
+// plus its found/valid flags replace a second suffix parser.
 func assertFoldRepairPrompt(t *testing.T, base, prompt string) string {
 	t.Helper()
-	suffix, ok := foldRepairPromptSuffix(base, prompt)
-	if !ok {
+	parsedBase, suffix, found, valid := parseFoldRetrySuffix(prompt)
+	if !found || !valid || parsedBase != base {
 		t.Fatalf("retry prompt is not the exact %d-byte base plus a valid suffix (%d bytes)", len(base), len(prompt))
 	}
 	return suffix

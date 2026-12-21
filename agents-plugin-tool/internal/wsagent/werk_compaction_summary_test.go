@@ -142,9 +142,9 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			if expected == 2 {
 				// Untyped invalid-json/schema retries stay plain; typed empty/
 				// raw-json rejections carry a diagnostic on the exact same base.
-				suffix, ok := foldRepairPromptSuffix(first.Prompt, request.Prompt)
+				base, suffix, found, valid := parseFoldRetrySuffix(request.Prompt)
 				plain := mode == "invalid-json" || mode == "schema"
-				if request.Acquire != first.Acquire || request.Attribution != first.Attribution || !ok ||
+				if request.Acquire != first.Acquire || request.Attribution != first.Attribution || !found || !valid || base != first.Prompt ||
 					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
 					t.Fatal("repair changed primary tuple, window or suffix shape")
 				}
