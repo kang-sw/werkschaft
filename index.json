@@ -433,7 +433,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261221-bug-call-user-alert-jump-opens-misplaced-topic-note": {
-      "registered_at": "2026-12-21T07:32:54Z"
+      "registered_at": "2026-12-21T07:32:54Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-21T08:57:03Z"
+      }
     },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
       "registered_at": "2026-12-21T04:53:47Z"
