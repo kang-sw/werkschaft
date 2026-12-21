@@ -108,7 +108,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				// accepts any text; an invalid entry never fails the whole key.
 				{"dashboard.companion_sources", "string", "", "", nil, "https://example.invalid/packs.git http://bad", nil},
 				{"dashboard.extension_sources", "string", "", "", nil, "https://example.invalid/ext.git http://bad", nil},
-				{"dashboard.ext_mail_archive_db_path", "string", "", "", nil, `D:\mail archive\mail-archive.sqlite`, nil},
+				{wsdashboard.ExtMailArchiveDBPathKey, "string", "", "", nil, `D:\mail archive\mail-archive.sqlite`, nil},
 				{"dashboard.companion_soul", "string", "^([a-z0-9][a-z0-9_-]{0,63})?$", "", nil, "work_soul-1", []string{"Bad Soul", "-bad"}},
 				{"dashboard.companion_soul_dir", "string", "", "", nil, "~/companion-soul", nil},
 				{"dashboard.companion_body_tier", "string", companionTierPattern, "", nil, "claude.small", []string{"Claude.small", "a b", ".small", "claude."}},
@@ -197,16 +197,24 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatal("undelivered threshold accepted 0")
 			}
 			// The mail archive path applies at the next daemon start and is
-			// never copied automatically: relocation is a clean-shutdown
-			// manual move of the single .sqlite file, and only the global
-			// value applies.
-			archivePath, ok := declared.lookup("dashboard.ext_mail_archive_db_path")
+			// never copied automatically: relocation is a manual move of
+			// the single .sqlite file, safe only after a successful WAL
+			// checkpoint and a clean archive close are verified (daemon exit
+			// alone does not guarantee either), and only the global value
+			// applies.
+			archivePath, ok := declared.lookup(wsdashboard.ExtMailArchiveDBPathKey)
 			if !ok {
-				t.Fatal("dashboard.ext_mail_archive_db_path is not declared")
+				t.Fatal(wsdashboard.ExtMailArchiveDBPathKey + " is not declared")
 			}
-			for _, phrase := range []string{"mail-archive.sqlite", "next daemon start", "never copies", "cleanly stop the daemon", "verify it has exited", "Only the global value applies"} {
+			if _, registered := manifestGlobalOnlyKeys[wsdashboard.ExtMailArchiveDBPathKey]; !registered {
+				t.Errorf("%s must be registered in manifestGlobalOnlyKeys", wsdashboard.ExtMailArchiveDBPathKey)
+			}
+			if !wsconfig.GlobalOnly(wsdashboard.ExtMailArchiveDBPathKey) {
+				t.Errorf("%s must be registered global-only", wsdashboard.ExtMailArchiveDBPathKey)
+			}
+			for _, phrase := range []string{"mail-archive.sqlite", "next daemon start", "never copies", "successful WAL checkpoint", "clean archive close", "daemon exit alone does not guarantee", "sidecars", "reopen the original", "retry", "Only the global value applies"} {
 				if !strings.Contains(archivePath.Description, phrase) {
-					t.Errorf("dashboard.ext_mail_archive_db_path description must state %q: %q", phrase, archivePath.Description)
+					t.Errorf("%s description must state %q: %q", wsdashboard.ExtMailArchiveDBPathKey, phrase, archivePath.Description)
 				}
 			}
 			got := dashboardServer(t, list).DashboardSettings()

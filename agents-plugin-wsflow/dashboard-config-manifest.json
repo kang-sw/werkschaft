@@ -314,7 +314,7 @@
       "type": "string",
       "default": "",
       "default_scope": "global",
-      "description": "Optional absolute path to the dedicated local mail archive database file (mail-archive.sqlite). Empty uses mail-archive.sqlite in the dashboard state directory. Takes effect at the next daemon start; the daemon never copies the archive automatically, so to relocate existing history cleanly stop the daemon, verify it has exited, move the .sqlite file to the new path, and start the daemon again. Only the global value applies."
+      "description": "Optional absolute path to the dedicated local mail archive database file (mail-archive.sqlite). Empty uses mail-archive.sqlite in the dashboard state directory. Takes effect at the next daemon start; the daemon never copies the archive automatically. To relocate existing history, move only the .sqlite file after verifying a successful WAL checkpoint and a clean archive close — daemon exit alone does not guarantee either. If checkpoint or close fails, keep the original file and its -wal/-shm sidecars together, reopen the original database, and retry. Only the global value applies."
     },
     {
       "key": "dashboard.companion_soul",
