@@ -18,6 +18,13 @@ export type ReplayCatalog = StateMachineContext["catalog"];
 /** Replay-only fixed UTC epoch (2026-01-15T10:00:00Z); ordinary smoke runs keep the local-time SMOKE_CLOCK_MS. */
 export const REPLAY_UTC_MS = Date.UTC(2026, 0, 15, 10, 0, 0);
 
+/**
+ * Replay-only seed for the isolated replay Worker's Math.random (installed
+ * by worker-main at pack load; never sent for live loads). Derived from the
+ * fixed replay epoch so both constants pin the same deterministic replay.
+ */
+export const REPLAY_RNG_SEED = Math.floor(REPLAY_UTC_MS / 1000) >>> 0;
+
 /** Loaded-source snapshot for an isolated layered replay (see SimSession.replaySource). */
 export type SimReplaySource =
   | { kind: "host"; packId: string; etag: string; scriptText: string; builtinScenarios: BuiltinScenarioTable; catalog: ReplayCatalog; baseCtx: Rec }
@@ -69,7 +76,9 @@ export function cloneScenarioTable(table: BuiltinScenarioTable): BuiltinScenario
 /**
  * Loads a fresh replay host (the Studio factory, with NO memory sink, so
  * replay memory writes are dropped, never mirrored) seeded with the reset
- * context at the fixed replay UTC clock. `signal` aborts a stalled initial
+ * context at the fixed replay UTC clock and the fixed replay RNG seed, so
+ * pack Math.random draws (for example the default pack's idle-beat timing)
+ * replay deterministically. `signal` aborts a stalled initial
  * load promptly, disposing the fresh host exactly once; a load settling
  * after an abort win never surfaces as an unhandled rejection.
  */
@@ -90,7 +99,7 @@ export async function loadReplayHostEngine(
   let loadPromise: Promise<SandboxState>;
   try {
     loadPromise = fresh.load({ packId: src.packId, etag: src.etag, scriptText: src.scriptText,
-      builtinScenarios: src.builtinScenarios,
+      builtinScenarios: src.builtinScenarios, rngSeed: REPLAY_RNG_SEED,
       ctx: { ...src.baseCtx, catalog: src.catalog, pendingLaptopSwap: false,
         ui: { ...baseUi, clockMs: REPLAY_UTC_MS, utcClock: true } } });
   } catch {

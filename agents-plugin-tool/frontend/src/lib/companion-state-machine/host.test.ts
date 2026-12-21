@@ -141,6 +141,27 @@ test("init waits for the bridge hello and posts allowlisted ctx", async () => {
   assert.equal(host.state().status, "loading");
 });
 
+test("replay rngSeed is forwarded to the worker init; live loads omit it", async () => {
+  const initFor = (load: typeof LOAD & { rngSeed?: number }) => {
+    const fake = fakeEnv();
+    const host = createSandboxHost({ env: fake.env });
+    void host.load(load);
+    const frame = fake.frames[0]!;
+    fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+    const init = lastPost(frame);
+    assert.equal(init.type, "init");
+    host.dispose();
+    return init;
+  };
+  const seeded = initFor({ ...LOAD, rngSeed: 12345 });
+  if (seeded.type !== "init") return;
+  assert.equal(seeded.rngSeed, 12345);
+  const live = initFor(LOAD);
+  assert.equal("rngSeed" in live, false, "live loads never seed the worker random");
+  const bogus = initFor({ ...LOAD, rngSeed: Number.NaN });
+  assert.equal("rngSeed" in bogus, false, "a non-finite seed is dropped, never posted");
+});
+
 test("events and ctx are sanitized before postMessage", async () => {
   const { fake, host, frame } = await activeHost();
   const pending = track(host.onEvent({ ...EVENT, payload: { ...EVENT.payload, text: "prose" }, extra: 1 }, { ...CTX, lead: { model: "/etc/passwd" } }));

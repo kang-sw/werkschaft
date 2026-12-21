@@ -1653,34 +1653,28 @@
     "name": "studio.file_rename"
   },
   {
-    "description": "Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace and layered replay.",
+    "description": "Read-only Rig Studio PNG or Contact Sheet. See ws/doc for skeletal_trace and layered replay.",
     "inputSchema": {
       "properties": {
         "end_sec": {
-          "description": "After start_sec and at most 600 seconds. Requires frames.",
           "type": "number"
         },
         "format": {
           "type": "string"
         },
         "frames": {
-          "description": "Integer count of uniform samples, 2 to the view limit. Excludes times_sec.",
           "type": "integer"
         },
         "hide_props": {
-          "description": "Hide props for pose inspection (default false).",
           "type": "boolean"
         },
         "layered": {
-          "description": "Deterministic Mode D layered replay over times_sec (default false). Requires times_sec; excludes frames, start_sec, end_sec and skeletal_trace. Returns layered_events timeline instead of a plain sequence.",
           "type": "boolean"
         },
         "layered_duration_sec": {
-          "description": "Simulation horizon seconds: at least max(times_sec), at most 30. Requires layered.",
           "type": "number"
         },
         "layered_events": {
-          "description": "Injected replay events, at most 64. Requires layered. Excludes layered_preset. When both are omitted with layered, the reset state machine runs pure elapsed progression.",
           "items": {
             "properties": {
               "at_sec": {
@@ -1706,7 +1700,6 @@
           "type": "array"
         },
         "layered_preset": {
-          "description": "\"smoke\" runs the built-in smoke sequence. Requires layered. Excludes layered_events.",
           "enum": [
             "smoke"
           ],
@@ -1720,18 +1713,15 @@
           "type": "string"
         },
         "start_sec": {
-          "description": "0..600 seconds, default 0. Requires frames.",
           "type": "number"
         },
         "times_sec": {
-          "description": "Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. Layered replay requires non-decreasing values within 0..30 seconds.",
           "items": {
             "type": "number"
           },
           "type": "array"
         },
         "trace_bones": {
-          "description": "Default key. Requires skeletal_trace.",
           "enum": [
             "key",
             "full"
@@ -1739,11 +1729,9 @@
           "type": "string"
         },
         "trace_steps": {
-          "description": "Integer 4..24, default 12. Requires skeletal_trace.",
           "type": "integer"
         },
         "view": {
-          "description": "Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12.",
           "enum": [
             "quad",
             "front_side",
