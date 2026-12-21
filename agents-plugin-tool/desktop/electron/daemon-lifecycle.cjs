@@ -64,12 +64,49 @@ class NativeLifecycle {
     if (typeof this.onProgress === 'function') this.onProgress(null);
   }
 
+  // The candidate's [major, minor, patch] core from its package shapes
+  // (version array, versionText, metadata version, or version string).
+  _candidateCore(candidate) {
+    if (!candidate) return null;
+    if (Array.isArray(candidate.version) && candidate.version.length >= 2 &&
+        candidate.version.every(part => Number.isSafeInteger(part) && part >= 0)) {
+      return [candidate.version[0], candidate.version[1], candidate.version[2] || 0];
+    }
+    const text = candidate.versionText || candidate.metadata?.version ||
+      (typeof candidate.version === 'string' ? candidate.version : null);
+    return text ? versionCore(text) : null;
+  }
+
+  // Last-line floor gate, read at launch time (not selection time): a
+  // floor that committed while this candidate was being staged must
+  // never be launched under — neither a bundled/pending candidate nor
+  // a reopened LKG stage. Candidates with no readable version core are
+  // left to the connect layer's gate and Go's own floor check.
+  _admitsFloor(candidate) {
+    const core = this._candidateCore(candidate);
+    if (!core) return true;
+    let floor;
+    try { floor = this.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
+    return lkg.Floor.admits(floor, `${core[0]}.${core[1]}.${core[2]}`);
+  }
+
+  _belowFloorLaunch(candidate) {
+    const core = this._candidateCore(candidate);
+    const version = core ? `${core[0]}.${core[1]}.${core[2]}` : '?';
+    let floor;
+    try { floor = this.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
+    const message = `Daemon v${version} is below the daemon-minor floor (${lkg.Floor.label(floor) || 'unreadable'}) and was not started`;
+    if (typeof this.log === 'function') this.log(message);
+    return { ...emptyLaunch(), stderr: Buffer.from(message + '\n') };
+  }
+
   // The stage is kept once a starter process exists, even if that start later
   // fails: the process may already run from it. A refused spawn drops it.
   async launch(staged, identity, replace, cutoverStopHolders = false, cutoverOwnerProof = null) {
     this._clearProgress();
     let launch;
-    try {
+    if (!this._admitsFloor(staged.candidate)) launch = this._belowFloorLaunch(staged.candidate);
+    else try {
       launch = await launchCandidate({
         candidate: staged.candidate, cache: this.cache, identity, replace, cutoverStopHolders: !!cutoverStopHolders,
         cutoverOwnerProof: cutoverStopHolders ? cutoverOwnerProof : null,
@@ -123,7 +160,8 @@ class NativeLifecycle {
   async launchKept(candidate) {
     this._clearProgress();
     let launch;
-    try {
+    if (!this._admitsFloor(candidate)) launch = this._belowFloorLaunch(candidate);
+    else try {
       launch = await launchCandidate({
         candidate, cache: this.cache, identity: null, replace: false, cutoverStopHolders: false,
         platform: this.platform, env: this.env,

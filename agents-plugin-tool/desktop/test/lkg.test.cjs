@@ -59,6 +59,32 @@ test('a relaunch of a recorded stage writes nothing', (t) => {
   assert.equal(fs.statSync(path.join(stages, lkg.INDEX)).mtimeMs, 0);
 });
 
+test('eligible excludes the failed candidate digest and duplicate stages, newest first', () => {
+  const floor = lkg.Floor.at(0, 56);
+  const entries = [
+    entry('daemon-self', '0.56.1', 3, 'c'),
+    entry('daemon-560', '0.56.0', 2, 'b'),
+    entry('daemon-560', '0.56.0', 1, 'a'),
+    entry('daemon-559', '0.55.9', 4, 'd'),
+  ];
+  assert.deepEqual(
+    lkg.eligible(entries, floor, new Set([shaOf('c').toUpperCase()])).map(e => e.stage),
+    ['daemon-560'],
+    'the failed 0.56.1 self, the duplicate stage record, and the below-floor 0.55.9 all drop out');
+  assert.deepEqual(
+    lkg.eligible(entries, lkg.Floor.UNREADABLE).map(e => e.stage), [],
+    'a broken floor admits nothing');
+});
+
+test('load keeps one record per stage from a duplicated index', (t) => {
+  const stages = tmp(t, 'werkschaft-lkg-dup-');
+  fs.writeFileSync(path.join(stages, lkg.INDEX), JSON.stringify({
+    schema_version: 1,
+    entries: [entry('daemon-a', '0.50.0', 1), entry('daemon-a', '0.49.0', 99), entry('daemon-b', '0.48.0', 5)],
+  }));
+  assert.deepEqual(lkg.load(stages).map(e => [e.stage, e.version]), [['daemon-a', '0.50.0'], ['daemon-b', '0.48.0']]);
+});
+
 test('an unreadable index or entry is empty; invalid entries are dropped', (t) => {
   const stages = tmp(t, 'werkschaft-lkg-');
   const write = value => fs.writeFileSync(path.join(stages, lkg.INDEX), typeof value === 'string' ? value : JSON.stringify(value));

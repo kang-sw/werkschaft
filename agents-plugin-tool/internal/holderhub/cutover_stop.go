@@ -17,7 +17,6 @@ import (
 // are handled one at a time (individual backpressure); every RPC and every
 // wait stays inside the caller's context.
 const (
-	cutoverStopAckWait = 15 * time.Second
 	// cutoverDeadOwnerWait bounds how long the dead-owner variant waits for
 	// the drained prior-minor daemon to actually exit before refusing.
 	cutoverDeadOwnerWait = 15 * time.Second
@@ -27,6 +26,19 @@ const (
 	cutoverStopPollInterval    = 100 * time.Millisecond
 	cutoverStopPollMaxInterval = time.Second
 )
+
+// cutoverStopAckWait bounds the wait for the original consumer's Ack after
+// a non-retiring orphan stop. A variable seam so package tests can shrink
+// the stall case instead of waiting the production bound.
+var cutoverStopAckWait = 15 * time.Second
+
+// cutoverTerminateVerifiedHolder is the verified-termination seam of the
+// dead-owner force fallback. Production uses
+// wsholdergo.TerminateVerifiedHolderProcess, which re-proves the record's
+// OS start+image identity bound to the target before signalling and
+// verifies exit before reclaiming the record; package tests substitute a
+// fake so no real process is ever signalled by this package's tests.
+var cutoverTerminateVerifiedHolder = core.TerminateVerifiedHolderProcess
 
 func nextCutoverStopPollInterval(d time.Duration) time.Duration {
 	d *= 2
@@ -171,6 +183,14 @@ func validCutoverContentHash(hash string) bool {
 // is never issued and no result is fabricated; retirement still goes
 // through the same verified Shutdown and record-unlink wait, and every
 // namespace recheck and launch bound of the default form is unchanged.
+//
+// Residual live holders (running or mixed running/unacked inventories)
+// first go through the same graceful orphan stop; only when that fails
+// or stalls without the dead owner's Ack may the verified-termination
+// fallback fire (see forceTerminateCutoverHolder), which re-proves owner
+// death, hash match, record validity, a fresh detached claim for every
+// unacked child, and the holder's OS start+image identity before any
+// signal. The default StopPriorMinorHolders API never takes this path.
 func StopPriorMinorHoldersForDeadOwner(ctx context.Context, dir string, proof DeadOwnerProof) error {
 	if err := ValidateDeadOwnerProof(proof); err != nil {
 		return fmt.Errorf("holderhub: cutover dead-owner proof is invalid: %w", err)
@@ -367,7 +387,7 @@ func stopCutoverHolderNamespace(ctx context.Context, cacheDir, kind string, owne
 		if dead[entry.Name] {
 			continue
 		}
-		if err := stopCutoverHolder(ctx, dir, kind, entry, owner); err != nil {
+		if err := stopCutoverHolder(ctx, cacheDir, dir, kind, entry, owner); err != nil {
 			return err
 		}
 		retired[entry.Name] = true
@@ -402,7 +422,7 @@ func cutoverChildAcked(st core.Status) (acked, known bool) {
 	}
 }
 
-func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discovered, owner *cutoverDeadOwner) error {
+func stopCutoverHolder(ctx context.Context, cacheDir, dir, kind string, entry core.Discovered, owner *cutoverDeadOwner) error {
 	record := entry.Record
 	client, err := attachCutoverHolder(ctx, record)
 	if err != nil {
@@ -424,7 +444,7 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 	degraded := false
 	guarded := make(map[string]bool)
 	displaced := false
-	client.SetEventHandler(func(ev core.Event) {
+	eventHandler := func(ev core.Event) {
 		if ev.Dropped != 0 || ev.LostBefore != 0 {
 			degradedMu.Lock()
 			degraded = true
@@ -437,7 +457,8 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 			}
 			degradedMu.Unlock()
 		}
-	})
+	}
+	client.SetEventHandler(eventHandler)
 	isDegraded := func() bool {
 		degradedMu.Lock()
 		defer degradedMu.Unlock()
@@ -462,7 +483,6 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 	var running []string
 	var unackedExited []core.Status
 	firstUnacked := ""
-	firstNonExited := ""
 	var ordinaryRefusal error
 	for _, st := range children {
 		acked, known := cutoverChildAcked(st)
@@ -484,9 +504,6 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 				ordinaryRefusal = fmt.Errorf("holder %s child %s is %s; refusing cutover stop until the original owner settles it", entry.Name, st.ChildID, st.State)
 			}
 		}
-		if st.State != "exited" && firstNonExited == "" {
-			firstNonExited = st.ChildID
-		}
 	}
 	if firstUnacked != "" {
 		// A pre-existing unacked exit refuses the ordinary path intact: no
@@ -498,10 +515,67 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 		if owner == nil || record.BinaryHash != owner.proof.ContentHash {
 			return fmt.Errorf("holder %s child %s has a pre-existing unacked exit; refusing cutover stop until the original owner settles it", entry.Name, firstUnacked)
 		}
-		if firstNonExited != "" {
-			return fmt.Errorf("holder %s child %s is not exited; refusing dead-owner cutover stop without an exclusively exited inventory", entry.Name, firstNonExited)
+		if ordinaryRefusal != nil {
+			return ordinaryRefusal
 		}
-		return stopCutoverHolderForDeadOwner(ctx, client, dir, kind, entry, owner, children, unackedExited, isDegraded, guardChild, isDisplaced)
+		if len(running) == 0 {
+			return stopCutoverHolderForDeadOwner(ctx, client, dir, kind, entry, owner, children, unackedExited, isDegraded, guardChild, isDisplaced)
+		}
+		// Mixed dead-owner inventory: a pre-existing unacked exit plus
+		// running siblings. The retention-preservation rationale above
+		// protects the original owner's chance to settle, but the owner
+		// is OS-proven dead under a hash-matched proof, so no Ack can
+		// ever arrive. Orphan-stop each running sibling that is
+		// provably detached (AttachOrphan success); a foreign-held
+		// sibling refuses outright. A stop that fails or stalls falls
+		// through to the verified-termination fallback, which re-proves
+		// detachment for every unacked child before any signal.
+		for _, id := range running {
+			fence, err := attachOrphanCutoverHolder(ctx, client, id, 0)
+			if err != nil {
+				return fmt.Errorf("holder %s child %s is attached to another consumer; refusing dead-owner cutover stop", entry.Name, id)
+			}
+			if err := stopCutoverChild(ctx, client, id, fence.AttachmentEpoch); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+			}
+		}
+		// Release the orphan-stop attachments on a fresh connection so
+		// the claims below are first claims on this connection (a
+		// second AttachOrphan for the same child on one connection
+		// would self-displace) and their events stay watched.
+		_ = client.Close()
+		client, err = attachCutoverHolder(ctx, record)
+		if err != nil {
+			return fmt.Errorf("holder %s authentication failed: %w", entry.Name, err)
+		}
+		client.SetEventHandler(eventHandler)
+		current, err := collectCutoverInventory(ctx, client)
+		if err != nil {
+			return fmt.Errorf("holder %s inventory: %w", entry.Name, err)
+		}
+		allExited := true
+		var nowUnacked []core.Status
+		for _, st := range current {
+			acked, known := cutoverChildAcked(st)
+			if !known {
+				return fmt.Errorf("holder %s child %s has unknown lifecycle state %q", entry.Name, st.ChildID, st.State)
+			}
+			if !acked && st.State == "exited" {
+				nowUnacked = append(nowUnacked, st)
+			}
+			if st.State != "exited" {
+				allExited = false
+				if !acked && st.State != "running" {
+					return fmt.Errorf("holder %s child %s is %s; refusing dead-owner cutover stop until the original owner settles it", entry.Name, st.ChildID, st.State)
+				}
+			}
+		}
+		if allExited {
+			return stopCutoverHolderForDeadOwner(ctx, client, dir, kind, entry, owner, current, nowUnacked, isDegraded, guardChild, isDisplaced)
+		}
+		return forceTerminateCutoverHolder(ctx, client, cacheDir, dir, kind, entry, owner, isDegraded, guardChild, isDisplaced)
 	}
 	if ordinaryRefusal != nil {
 		return ordinaryRefusal
@@ -522,6 +596,33 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 		}
 		stoppedOrphan = true
 		if err := stopCutoverChild(ctx, client, id, fence.AttachmentEpoch); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if owner != nil && record.BinaryHash == owner.proof.ContentHash {
+				// Graceful orphan stop failed after detachment was
+				// proven: the verified-termination fallback re-proves
+				// detachment and owner death before any signal.
+				// Reconnect first, mirroring the mixed dead-owner path
+				// above: this connection still holds the child from the
+				// AttachOrphan claim, so the fallback's fresh claim on
+				// the same connection would replace its own attachment
+				// and self-deliver a detached event for the old epoch,
+				// tripping isDisplaced and refusing an otherwise fully
+				// proven fallback. Closing releases the claim so the
+				// fallback claims are first claims on the fresh
+				// connection; installing the same event handler keeps
+				// the shared degraded/displaced evidence, so a genuine
+				// foreign displacement still refuses.
+				_ = client.Close()
+				fresh, err := attachCutoverHolder(ctx, record)
+				if err != nil {
+					return fmt.Errorf("holder %s authentication failed: %w", entry.Name, err)
+				}
+				client = fresh
+				client.SetEventHandler(eventHandler)
+				return forceTerminateCutoverHolder(ctx, client, cacheDir, dir, kind, entry, owner, isDegraded, guardChild, isDisplaced)
+			}
 			return fmt.Errorf("holder %s child %s orphan stop failed: %w", entry.Name, id, err)
 		}
 	}
@@ -533,6 +634,7 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 		if err != nil {
 			return fmt.Errorf("holder %s authentication failed: %w", entry.Name, err)
 		}
+		client.SetEventHandler(eventHandler)
 		if isDegraded() {
 			return fmt.Errorf("holder %s child exit evidence had dropped or lost event counts", entry.Name)
 		}
@@ -649,6 +751,14 @@ func stopCutoverHolder(ctx context.Context, dir, kind string, entry core.Discove
 			return ctx.Err()
 		case <-wait.C:
 			poll.Stop()
+			if owner != nil && record.BinaryHash == owner.proof.ContentHash {
+				// The Ack wait stalled: under a hash-matched dead-owner
+				// proof no original consumer can ever Ack, so the
+				// verified-termination fallback is the remaining
+				// consented path. It refuses unless every unacked
+				// child is provably detached right now.
+				return forceTerminateCutoverHolder(ctx, client, cacheDir, dir, kind, entry, owner, isDegraded, guardChild, isDisplaced)
+			}
 			return fmt.Errorf("holder %s %d children remain without original-consumer Ack (first: %s)", entry.Name, waitCount, waitFirst)
 		case <-poll.C:
 		}
@@ -724,6 +834,96 @@ func stopCutoverHolderForDeadOwner(ctx context.Context, client *core.Client, dir
 	return shutdownCutoverHolder(ctx, client, dir, kind, entry)
 }
 
+// forceTerminateCutoverHolder is the verified-termination fallback for a
+// residual live prior-minor holder under the dead-owner exception: the
+// graceful Protocol stop (orphan stop plus original-consumer Ack wait,
+// or the exclusively-exited claim) failed or stalled. It may fire only
+// when every guard holds at decision time:
+//
+//   - the proof hash equals the authenticated record's BinaryHash and
+//     the record validates against its filename (authentication was
+//     already required by the namespace census);
+//   - the proof owner is re-verified OS-dead immediately before the
+//     signal (a reused owner PID or indeterminate query refuses);
+//   - a fresh complete inventory contains only exited-acked, exited-
+//     unacked or running children, and every unacked child is positively
+//     re-claimed detached (AttachOrphan succeeds now for each), so no
+//     foreign consumer holds any child; degraded or displaced event
+//     evidence on this connection also refuses.
+//
+// Only then is core.TerminateVerifiedHolderProcess invoked, which itself
+// re-proves the record's OS start+image identity bound to the target
+// (Windows process handle / POSIX leader guard), signals, verifies the
+// exit, and reclaims the record. Ack is never issued and no exit is
+// fabricated; the record unlink is awaited boundedly afterwards. Any
+// refusal leaves the holder untouched.
+func forceTerminateCutoverHolder(ctx context.Context, client *core.Client, cacheDir, dir, kind string, entry core.Discovered, owner *cutoverDeadOwner, isDegraded func() bool, guardChild func(string), isDisplaced func() bool) error {
+	record := entry.Record
+	if owner == nil || record.BinaryHash != owner.proof.ContentHash {
+		return fmt.Errorf("holder %s verified termination refused: dead-owner proof does not match the authenticated holder", entry.Name)
+	}
+	if !entry.Authenticated {
+		return fmt.Errorf("holder %s verified termination refused: holder record did not authenticate", entry.Name)
+	}
+	if err := record.Validate(entry.Name); err != nil {
+		return fmt.Errorf("holder %s verified termination refused: holder record is invalid: %w", entry.Name, err)
+	}
+	if isDegraded() || isDisplaced() {
+		return fmt.Errorf("holder %s verified termination refused: child attachment evidence is degraded or displaced", entry.Name)
+	}
+	if err := verifyCutoverOwnerStillDead(owner.proof.PID); err != nil {
+		return fmt.Errorf("holder %s verified termination refused: %w", entry.Name, err)
+	}
+	children, err := collectCutoverInventory(ctx, client)
+	if err != nil {
+		return fmt.Errorf("holder %s verified termination refused: inventory recheck failed: %w", entry.Name, err)
+	}
+	claimed := 0
+	for _, st := range children {
+		acked, known := cutoverChildAcked(st)
+		if !known {
+			return fmt.Errorf("holder %s child %s has unknown lifecycle state %q; refusing verified termination", entry.Name, st.ChildID, st.State)
+		}
+		if acked {
+			continue
+		}
+		guardChild(st.ChildID)
+		switch st.State {
+		case "exited":
+			fence, err := attachOrphanCutoverHolder(ctx, client, st.ChildID, st.NextSeq)
+			if err != nil {
+				return fmt.Errorf("holder %s child %s is not provably detached from another consumer; refusing verified termination: %w", entry.Name, st.ChildID, err)
+			}
+			if fence.Status.ChildID != st.ChildID || fence.Status.State != "exited" {
+				return fmt.Errorf("holder %s child %s claim returned state %q; refusing verified termination", entry.Name, st.ChildID, fence.Status.State)
+			}
+		case "running":
+			if _, err := attachOrphanCutoverHolder(ctx, client, st.ChildID, 0); err != nil {
+				return fmt.Errorf("holder %s child %s is not provably detached from another consumer; refusing verified termination: %w", entry.Name, st.ChildID, err)
+			}
+		default:
+			return fmt.Errorf("holder %s child %s is %s; refusing verified termination", entry.Name, st.ChildID, st.State)
+		}
+		claimed++
+	}
+	if claimed == 0 {
+		return fmt.Errorf("holder %s verified termination refused: no unacked child remained for the fallback", entry.Name)
+	}
+	if isDegraded() || isDisplaced() {
+		return fmt.Errorf("holder %s verified termination refused: child attachment evidence is degraded or displaced", entry.Name)
+	}
+	if err := verifyCutoverOwnerStillDead(owner.proof.PID); err != nil {
+		return fmt.Errorf("holder %s verified termination refused: %w", entry.Name, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := cutoverTerminateVerifiedHolder(ctx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir}, record); err != nil {
+		return fmt.Errorf("holder %s verified termination failed: %w", entry.Name, err)
+	}
+	return waitCutoverRecordUnlink(ctx, dir, kind, entry.Name)
+}
+
 // shutdownCutoverHolder retires a holder whose complete inventory is already
 // eligible (every child exited-and-acked, no children, or the dead-owner
 // exclusively-exited exception verified by stopCutoverHolderForDeadOwner). The result is
@@ -789,13 +989,22 @@ func attachOrphanCutoverHolder(ctx context.Context, client *core.Client, id stri
 }
 
 func stopCutoverChild(ctx context.Context, client *core.Client, id string, epoch uint64) error {
-	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-	defer cancel()
-	return client.Stop(rpcCtx, id, epoch)
+	return cutoverStopChild(ctx, client, id, epoch)
 }
 
 func statusCutoverChild(ctx context.Context, client *core.Client, id string) (core.Status, error) {
 	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
 	defer cancel()
 	return client.Status(rpcCtx, id)
+}
+
+// cutoverStopChild is the child Stop RPC seam: production forwards to
+// Client.Stop under the holder preflight RPC timeout, while package tests
+// substitute an injected failure so the verified-termination fallback after
+// a failed orphan stop can be exercised without ever stopping (or
+// signalling) a real child process.
+var cutoverStopChild = func(ctx context.Context, client *core.Client, id string, epoch uint64) error {
+	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
+	defer cancel()
+	return client.Stop(rpcCtx, id, epoch)
 }

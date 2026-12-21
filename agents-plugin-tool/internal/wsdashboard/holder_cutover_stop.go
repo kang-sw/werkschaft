@@ -98,9 +98,14 @@ func stopPriorMinorHolders(ctx context.Context, dir string) error {
 		if err := holderhub.StopPriorMinorHoldersForDeadOwner(ctx, dir, proof); err != nil {
 			return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 		}
-		return nil
+	} else if err := holderhub.StopPriorMinorHolders(ctx, dir); err != nil {
+		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 	}
-	if err := holderhub.StopPriorMinorHolders(ctx, dir); err != nil {
+	// Read-only quiescence proof under the same dashboard.lock: refuse
+	// while any live process/socket, empty holder, or pending-restart
+	// record remains, so a stop that left residue cannot be mistaken
+	// for a clean cutover hand-off.
+	if err := holderhub.VerifyCutoverQuiescent(ctx, dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 	}
 	return nil

@@ -321,7 +321,7 @@ func (it *holderDurableIter) loadBatch(ctx context.Context) error {
 			_ = rows.Close()
 			return fmt.Errorf("wsmeta: holder durable record %s is malformed: backend mismatch", id)
 		}
-		it.batch = append(it.batch, holderRecord{id: id, raw: json.RawMessage(raw), shape: shape})
+		it.batch = append(it.batch, holderRecord{id: id, raw: json.RawMessage(raw), shape: shape, agentPresent: true})
 		it.after = id
 	}
 	if err := rows.Err(); err != nil {
@@ -508,7 +508,7 @@ func (it *holderCommonIter) loadBatch(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		it.batch = append(it.batch, holderRecord{id: b.id, raw: json.RawMessage(raw), shape: shape})
+		it.batch = append(it.batch, holderRecord{id: b.id, raw: json.RawMessage(raw), shape: shape, agentPresent: true})
 	}
 	it.after = lastID
 	if len(bases) < holderRecordBatchSize {

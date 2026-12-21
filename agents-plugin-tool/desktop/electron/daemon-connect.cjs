@@ -5,6 +5,7 @@
 const { versionCore, versionText, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const { LkgState, starter } = require('./diagnostics.cjs');
 const { Floor, eligible } = require('./lkg.cjs');
+const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 
 const PYTHON_REQUIRED = 'Python 3 is required';
 const STAGING_FAILED = 'Could not prepare the replacement daemon. Retry later.';
@@ -23,6 +24,8 @@ const OLDER_ATTACHED = 'Another daemon is serving an older core than this app. A
 const OLDER_WON = 'An older or unidentified daemon won the handoff. Retry to reconnect.';
 const CUTOVER_HOLDERS_ACTIVE = 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.';
 const CUTOVER_RECORDS_UNRESOLVED = 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.';
+const BELOW_FLOOR = 'The selected daemon is below the daemon-minor floor and will not be started.';
+const FORWARD_RETRY = 'The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.';
 const CUTOVER_OWNER_CORE = [0, 55];
 
 // Stable codes for callers (recovery page, dashboard bridge).
@@ -31,6 +34,7 @@ const REFUSAL_CODES = new Map([
   [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
   [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
   [CUTOVER_HOLDERS_ACTIVE, 'cutover-holders-active'], [CUTOVER_RECORDS_UNRESOLVED, 'cutover-records-unresolved'],
+  [BELOW_FLOOR, 'below-floor'], [FORWARD_RETRY, 'below-floor-forward'],
 ]);
 
 // Go's optional `reason` on an unavailable starter result, mapped to Electron's
@@ -104,6 +108,28 @@ function replacement(candidate, running, intent) {
 const answer = (daemon, extra = {}) => ({ daemon, refusal: null, refusalCode: null, fallback: null, launched: null, attempted: false, candidate: null, ...extra });
 const refuse = (daemon, reason, extra = {}) => answer(daemon, { refusal: reason, refusalCode: REFUSAL_CODES.get(reason) || 'refused', ...extra });
 
+// The floor is re-read at every decision point: a first-crossing
+// candidate commits it during its own launch, so any value read before
+// that launch is stale for quarantine/rollback decisions afterwards.
+async function readFloor(lc) {
+  try { return await lc.floor(); } catch { return Floor.UNREADABLE; }
+}
+
+// Digests that must never be offered as fallback: an explicit exclude
+// set or the lifecycle's excludeSha (rollback passes the quarantined
+// update's digest there). The failed candidate's own digest is NOT
+// auto-excluded: a previously health-verified LKG stage holding the
+// same bytes under a different stage is a legitimate fallback (the
+// bundled cold-start path depends on it); the just-launched stage
+// itself is excluded by name in fallBack.
+function excludedShas(lc, extra = {}) {
+  const out = new Set();
+  const add = value => { if (typeof value === 'string' && value) out.add(value.toLowerCase()); };
+  for (const value of extra.excludeSha || []) add(value);
+  for (const value of lc.excludeSha || []) add(value);
+  return out;
+}
+
 function attachWinner(daemon, running, candidate) {
   const decision = replacement(candidate, daemon, 'connect');
   if (!decision.refuse && !decision.replace) return answer(daemon);
@@ -164,6 +190,20 @@ async function connectWith(lc, intent, options = {}) {
     try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
     if (!(await lc.pythonAvailable())) return refuse(running, PYTHON_FOR_REPLACE, { candidate: selected });
   }
+  // Never launch a selected candidate below the committed floor
+  // (bundled included): re-read the floor now, at launch decision time.
+  // With a daemon running, keep that connection; with none, fall back
+  // to an eligible LKG at/above the floor instead of launching below it.
+  {
+    const floorNow = await readFloor(lc);
+    if (!Floor.admits(floorNow, candidateVersion(selected))) {
+      if (running) return refuse(running, BELOW_FLOOR, { candidate: selected });
+      log(`The selected daemon v${versionText(core)} is below the daemon-minor floor; not launching it`);
+      const d = lc.diagnostics(BELOW_FLOOR);
+      d.bundledVersion = versionText(core);
+      return fallBack(lc, BELOW_FLOOR, d, null, 'below-floor', { candidate: selected });
+    }
+  }
   let staged;
   try { staged = await lc.stage(selected); } catch (error) {
     if (running) return refuse(running, STAGING_FAILED, { candidate: selected, attempted: true });
@@ -188,7 +228,19 @@ async function connectWith(lc, intent, options = {}) {
   }
   const stage = await lc.stageRef(staged);
   const cutoverStopHolders = !!options.cutoverStopHolders && !running;
-  const cutoverOwnerProof = cutoverStopHolders ? (options.cutoverOwnerProof ?? null) : null;
+  // The flagged launch carries the normalized dead-owner proof (exact
+  // {pid, 0.55.<patch>, content_hash} shape Go validates) or none. A
+  // supplied but unnormalizable proof fails closed before any launch:
+  // it must never reach the starter env, and no implicit retry follows.
+  let cutoverOwnerProof = null;
+  if (cutoverStopHolders && options.cutoverOwnerProof != null) {
+    cutoverOwnerProof = normalizeCutoverOwnerProof(options.cutoverOwnerProof);
+    if (!cutoverOwnerProof) {
+      await lc.discard(staged);
+      throw Object.assign(new ConnectionError('Invalid cutover owner proof', { code: 'cutover-proof-invalid' }),
+        { attempted: true, candidate: selected });
+    }
+  }
   const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders, cutoverOwnerProof);
   const settled = await lc.settle();
   const cutover = cutoverReason(launch && launch.reason);
@@ -243,29 +295,73 @@ async function connectWith(lc, intent, options = {}) {
 
 // No daemon runs and the selected package could not start: start the newest
 // health-verified stage `daemon-minor-floor` admits, revalidated where it is.
+// The floor is re-read before this generic rollback (a failed candidate may
+// have committed it), again after each reopen, and immediately before each
+// launch, so a floor race can never launch a below-floor stage. The failed
+// candidate's just-launched stage and any lifecycle-excluded digest are
+// excluded, and every
+// eligible entry is validated in turn: a reopen/version failure or a launch
+// that never becomes healthy moves on to the next eligible LKG.
 async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
-  const floor = await lc.floor();
+  let floor = await readFloor(lc);
   diagnostics.minorFloor = Floor.label(floor);
-  const recorded = await lc.recorded();
-  const usable = eligible(recorded, floor);
-  if (!recorded.length) {
-    diagnostics.lkg = LkgState.NONE;
-    log('No last known good stage is recorded');
-  } else if (!usable.length) {
-    const newest = eligible(recorded, Floor.ABSENT)[0];
-    diagnostics.lkg = LkgState.BLOCKED;
-    diagnostics.floorBlocked = true;
-    log(`The fallback to v${newest ? newest.version : '?'} is blocked by daemon-minor-floor (${Floor.label(floor) || ''})`);
-    diagnostics.lkgVersion = newest ? newest.version : null;
+  const excluded = excludedShas(lc, extra);
+  const launchedStage = typeof launched === 'string' ? launched : (extra.launched || null);
+  const recordedAll = await lc.recorded();
+  const recorded = (recordedAll || []).filter(entry => entry.stage !== launchedStage);
+  const usable = eligible(recorded, floor, excluded);
+  if (!usable.length) {
+    if (!recordedAll.length) {
+      diagnostics.lkg = LkgState.NONE;
+      log('No last known good stage is recorded');
+    } else if (!recorded.length || !eligible(recorded, floor).length) {
+      const newest = eligible(recorded, Floor.ABSENT, excluded)[0] || eligible(recordedAll, Floor.ABSENT)[0];
+      diagnostics.lkg = LkgState.BLOCKED;
+      diagnostics.floorBlocked = true;
+      log(`The fallback to v${newest ? newest.version : '?'} is blocked by daemon-minor-floor (${Floor.label(floor) || ''})`);
+      diagnostics.lkgVersion = newest ? newest.version : null;
+    } else {
+      // Floor-eligible stages exist but every one is the failed
+      // candidate itself: no fallback to offer.
+      diagnostics.lkg = LkgState.NONE;
+      diagnostics.floorBlocked = floor && floor.kind === 'at';
+      log('The only eligible last known good stage is the failed candidate itself');
+      diagnostics.lkgVersion = eligible(recorded, floor)[0]?.version || null;
+    }
   } else {
     diagnostics.lkg = LkgState.INVALID;
     for (const entry of usable) {
       diagnostics.lkgVersion = entry.version;
+      floor = await readFloor(lc);
+      diagnostics.minorFloor = Floor.label(floor);
+      if (!Floor.admits(floor, entry.version)) {
+        diagnostics.lkg = LkgState.BLOCKED;
+        diagnostics.floorBlocked = true;
+        log(`The fallback to v${entry.version} is blocked by daemon-minor-floor (${Floor.label(floor) || ''})`);
+        break;
+      }
       let pkg;
       try { pkg = await lc.reopen(entry); } catch (error) {
         log(`Last known good stage ${entry.stage} (v${entry.version}) failed revalidation: ${error.message}`);
         continue;
+      }
+      const actual = candidateVersion(pkg);
+      if (actual && versionCore(actual) && !sameCore(versionCore(actual), versionCore(entry.version))) {
+        log(`Last known good stage ${entry.stage} (v${entry.version}) reopened as v${actual}; not launching it`);
+        continue;
+      }
+      if (pkg && typeof pkg.binarySha256 === 'string' && excluded.has(pkg.binarySha256.toLowerCase())) {
+        log(`Last known good stage ${entry.stage} (v${entry.version}) is the failed candidate itself; not relaunching it`);
+        continue;
+      }
+      floor = await readFloor(lc);
+      diagnostics.minorFloor = Floor.label(floor);
+      if (!Floor.admits(floor, actual && versionCore(actual) ? actual : entry.version)) {
+        diagnostics.lkg = LkgState.BLOCKED;
+        diagnostics.floorBlocked = true;
+        log(`The fallback to v${entry.version} is blocked by daemon-minor-floor (${Floor.label(floor) || ''})`);
+        break;
       }
       log(`Starting last known good stage ${entry.stage} (v${entry.version})`);
       const launch = await lc.launchKept(pkg);
@@ -274,15 +370,26 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
         await lc.collect(launched, daemon);
         diagnostics.lkg = LkgState.RUNNING;
         const fallback = sameCore(versionCore(daemon.version), versionCore(entry.version));
-        return { ...answer(daemon), ...extra, launched, fallback: fallback ? diagnostics : null, lkgEntry: entry, lkgPackage: pkg };
+        // A settled daemon of another version is a competitor that won
+        // the handoff: attach to it, but never claim it as this LKG stage.
+        return { ...answer(daemon), ...extra, launched, fallback: fallback ? diagnostics : null, lkgEntry: fallback ? entry : null, lkgPackage: fallback ? pkg : null };
       }
       diagnostics.lkg = LkgState.FAILED;
+      diagnostics.lkgVersion = entry.version;
       log(`Last known good v${entry.version} did not become healthy (exit code ${launch.exitCode})`);
-      break;
     }
   }
   await lc.collect(launched, null);
-  throw Object.assign(new ConnectionError(reason, { diagnostics, code }), { attempted: !!extra.attempted, candidate: extra.candidate || null, launched });
+  // After a floor commitment with no eligible fallback, the actionable
+  // recovery is retrying forward — never a below-floor rollback.
+  let finalReason = reason;
+  if (diagnostics.floorBlocked && floor && floor.kind === 'at') {
+    const candidateCore = versionCore(candidateVersion(extra.candidate));
+    const atOrAboveFloor = !candidateCore || candidateCore[0] > floor.at[0] ||
+      (candidateCore[0] === floor.at[0] && candidateCore[1] >= floor.at[1]);
+    if (atOrAboveFloor) finalReason = FORWARD_RETRY;
+  }
+  throw Object.assign(new ConnectionError(finalReason, { diagnostics, code }), { attempted: !!extra.attempted, candidate: extra.candidate || null, launched });
 }
 
 // Explicit filtered, verified 0.55.x-only LKG reopen/launch for the first
@@ -355,7 +462,7 @@ async function reopenCutoverOwner(lc) {
 module.exports = {
   PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
   NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
-  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, REFUSAL_CODES,
+  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, BELOW_FLOOR, FORWARD_RETRY, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
   cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner, starterEvidenceMatches,
 };

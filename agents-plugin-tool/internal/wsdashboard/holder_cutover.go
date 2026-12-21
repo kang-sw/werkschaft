@@ -44,10 +44,15 @@ func CutoverReason(err error) string {
 // classifyCutoverError preserves an already-classified cutover error and
 // otherwise wraps err as the non-modal unresolved class. Identified active
 // holder work (holderhub.ErrCutoverHoldersActive) is the only error this
-// leaves in the holders-active class.
+// leaves in the holders-active class, together with the recoverable
+// hosted-exec running rows (execjob.ErrCutoverRunning): both are the
+// consent-requesting dead-holder cases, never a permanent dead end.
 func classifyCutoverError(err error) error {
 	if err == nil || errors.Is(err, ErrCutoverHoldersActive) || errors.Is(err, ErrCutoverRecordsUnresolved) {
 		return err
+	}
+	if errors.Is(err, execjob.ErrCutoverRunning) {
+		return fmt.Errorf("%w: %w", ErrCutoverHoldersActive, err)
 	}
 	return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 }

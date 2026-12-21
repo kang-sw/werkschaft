@@ -954,17 +954,18 @@ func TestHolderCutoverStartStopHookGuards(t *testing.T) {
 		optIn         bool
 		wantPreflight int32
 		wantStop      int32
+		wantStage     int32
 		wantFloor     string
 	}{
-		{"clean crossing without opt-in never stops", "0.55\n", "0.56.0-dev", false, 1, 0, "0.56\n"},
-		{"clean crossing with opt-in stops then rechecks", "0.55\n", "0.56.0-dev", true, 1, 1, "0.56\n"},
-		{"post-crossing with opt-in runs neither", "0.56\n", "0.56.1", true, 0, 0, "0.56\n"},
-		{"below-floor candidate with opt-in runs neither", "0.55\n", "0.55.9-dev", true, 0, 0, "0.55\n"},
+		{"clean crossing without opt-in never stops", "0.55\n", "0.56.0-dev", false, 1, 0, 0, "0.56\n"},
+		{"clean crossing with opt-in stops then stages read-only", "0.55\n", "0.56.0-dev", true, 0, 1, 1, "0.56\n"},
+		{"post-crossing with opt-in runs neither", "0.56\n", "0.56.1", true, 0, 0, 0, "0.56\n"},
+		{"below-floor candidate with opt-in runs neither", "0.55\n", "0.55.9-dev", true, 0, 0, 0, "0.55\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeTestMinorFloor(t, dir, tc.floor)
-			var preflightCalls, stopCalls atomic.Int32
+			var preflightCalls, stopCalls, stageCalls atomic.Int32
 			hooks := holderCutoverStartHooks{
 				preflight: func(ctx context.Context, gotDir string) error {
 					preflightCalls.Add(1)
@@ -974,6 +975,10 @@ func TestHolderCutoverStartStopHookGuards(t *testing.T) {
 					stopCalls.Add(1)
 					return nil
 				},
+				stage: func(ctx context.Context, gotDir string) (holderCutoverStage, error) {
+					stageCalls.Add(1)
+					return stageHolderCutover(ctx, gotDir)
+				},
 			}
 			d, err := startDaemonWithHooks(DaemonOptions{
 				Dir: dir, Home: t.TempDir(), Port: 0, Version: tc.version, LockWait: 200 * time.Millisecond,
@@ -982,8 +987,8 @@ func TestHolderCutoverStartStopHookGuards(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StartDaemon: %v", err)
 			}
-			if preflightCalls.Load() != tc.wantPreflight || stopCalls.Load() != tc.wantStop {
-				t.Fatalf("preflight/stop calls = %d/%d, want %d/%d", preflightCalls.Load(), stopCalls.Load(), tc.wantPreflight, tc.wantStop)
+			if preflightCalls.Load() != tc.wantPreflight || stopCalls.Load() != tc.wantStop || stageCalls.Load() != tc.wantStage {
+				t.Fatalf("preflight/stop/stage calls = %d/%d/%d, want %d/%d/%d", preflightCalls.Load(), stopCalls.Load(), stageCalls.Load(), tc.wantPreflight, tc.wantStop, tc.wantStage)
 			}
 			if got := readTestMinorFloor(t, dir); got != tc.wantFloor {
 				t.Fatalf("floor = %q, want %q", got, tc.wantFloor)
@@ -996,18 +1001,22 @@ func TestHolderCutoverStartStopHookGuards(t *testing.T) {
 
 func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		seed func(t *testing.T, dir string)
-		want string
+		name   string
+		seed   func(t *testing.T, dir string)
+		want   string
+		wantOK bool
 	}{
 		{
-			name: "unresolved durable record after stop",
+			// A dead-holder record appearing after the opt-in stop is the
+			// recoverable case: it stages, the floor commits, and the
+			// registration is reconciled post-floor instead of refusing.
+			name: "dead durable record after stop recovers post-floor",
 			seed: func(t *testing.T, dir string) {
 				holderCutoverWriteSession(t, dir, "alpha",
 					holderCutoverRecordJSON(t, "alpha", map[string]any{"host_pid": 77}),
 					holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77}))
 			},
-			want: "unresolved host process",
+			wantOK: true,
 		},
 		{
 			name: "unreadable hosted exec store after stop",
@@ -1031,8 +1040,26 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 			}
 			d, err := startDaemonWithHooks(DaemonOptions{
 				Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
-				CutoverStopHolders: true, Harnesses: testHarnessTraits(),
+				CutoverStopHolders: true, Agents: &cutoverRecoveryAgentHost{}, Harnesses: testHarnessTraits(),
 			}, func(*planUsageStore) {}, hooks)
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("after-stop dead record recovery: %v", err)
+				}
+				if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+					t.Fatalf("floor after recovery = %q, want 0.56\n", got)
+				}
+				if reg := readCutoverRegistrationMap(t, dir, "alpha"); reg["host_pid"].(float64) != 0 || reg["host_stopped"] != true {
+					t.Fatalf("registration after recovery = %v, want repaired", reg)
+				}
+				requireIntentAbsent(t, dir)
+				if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); statErr != nil {
+					t.Fatalf("endpoint missing after recovery: %v", statErr)
+				}
+				d.Close()
+				waitDone(t, d)
+				return
+			}
 			if d != nil {
 				d.Close()
 			}
@@ -1050,6 +1077,7 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 			if got := readTestMinorFloor(t, dir); got != "0.55\n" {
 				t.Fatalf("floor after after-stop failure = %q, want 0.55\\n untouched", got)
 			}
+			requireIntentAbsent(t, dir)
 			if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("endpoint published after after-stop failure: %v", statErr)
 			}

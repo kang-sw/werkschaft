@@ -6,8 +6,23 @@ const starter = require('./daemon-starter.cjs');
 const { STDERR_TAIL } = require('./diagnostics.cjs');
 const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 
-// Go may wait DefaultStartWait + 2*(SuccessorLockWait + startWait) (735s with the explicit 90s startWait below); allow diagnostics to exit.
-const STARTER_TIMEOUT_MS = 740 * 1000;
+// Go budgets (internal/wsdashboard/daemon.go + ensure.go, verified against
+// proxy.go's observer context): SuccessorLockWait 180s bounds predecessor
+// drain, CutoverPhaseWait 180s bounds the distinct cutover stop/reconcile
+// phase, and DefaultStartWait (180s + 15s) bounds ordinary startup after
+// handoff. The proxy observer budget is DefaultStartWait +
+// 2*(SuccessorLockWait + CutoverPhaseWait + effectiveStartWait) = 1095s
+// with the explicit 90s start-wait below (two spawn rounds). Desktop's
+// starter timeout covers that worst case plus a 5s outcome/drain grace.
+// Cutover progress additionally arms its own 180s phase inside
+// daemon-starter.cjs, so stop/reconcile never consumes readiness.
+const SUCCESSOR_LOCK_WAIT_MS = 180 * 1000;
+const CUTOVER_PHASE_WAIT_MS = 180 * 1000;
+const START_WAIT_MS = 90 * 1000;
+const DEFAULT_START_WAIT_MS = SUCCESSOR_LOCK_WAIT_MS + 15 * 1000;
+const GO_OBSERVER_BUDGET_MS = DEFAULT_START_WAIT_MS +
+  2 * (SUCCESSOR_LOCK_WAIT_MS + CUTOVER_PHASE_WAIT_MS + START_WAIT_MS);
+const STARTER_TIMEOUT_MS = GO_OBSERVER_BUDGET_MS + 5 * 1000;
 const DRAIN_MS = 500;
 const BREAKAWAY_SIGNAL = 'WS_DAEMON_BREAKAWAY_DENIED=5';
 
@@ -132,4 +147,4 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
   return first;
 }
 
-module.exports = { STARTER_TIMEOUT_MS, SCRUBBED_ENV, breakawayDenied, tailCollector, runStarter, launchCandidate, emptyLaunch };
+module.exports = { STARTER_TIMEOUT_MS, GO_OBSERVER_BUDGET_MS, SUCCESSOR_LOCK_WAIT_MS, CUTOVER_PHASE_WAIT_MS, START_WAIT_MS, DEFAULT_START_WAIT_MS, SCRUBBED_ENV, breakawayDenied, tailCollector, runStarter, launchCandidate, emptyLaunch };

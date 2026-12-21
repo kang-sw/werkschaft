@@ -183,6 +183,9 @@ func TestPreflightHostedExecCleanStoreAndStates(t *testing.T) {
 		before := hostedPreflightSnapshot(t, dir)
 		err := PreflightHostedExec(context.Background(), dir)
 		hostedPreflightRequireError(t, err, "unresolved running holder association")
+		if !errors.Is(err, ErrCutoverRunning) {
+			t.Fatalf("running refusal = %v, want ErrCutoverRunning", err)
+		}
 		if after := hostedPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
 			t.Fatalf("running refusal changed store:\nbefore %v\nafter  %v", before, after)
 		}
@@ -412,6 +415,9 @@ func TestPreflightHostedExecSeesUncheckpointedWAL(t *testing.T) {
 		before := hostedPreflightSnapshot(t, dir)
 		err := PreflightHostedExec(context.Background(), dir)
 		hostedPreflightRequireError(t, err, "unresolved running holder association")
+		if !errors.Is(err, ErrCutoverRunning) {
+			t.Fatalf("live WAL running refusal = %v, want ErrCutoverRunning", err)
+		}
 		if after := hostedPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
 			t.Fatalf("live WAL refusal changed store:\nbefore %v\nafter  %v", before, after)
 		}

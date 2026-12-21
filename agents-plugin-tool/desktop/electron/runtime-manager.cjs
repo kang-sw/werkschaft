@@ -19,6 +19,7 @@ const fetcher = require('./runtime-fetch.cjs');
 const { ACTIONS, GITHUB, assetUrl, releaseVersion, matches, parseSemver } = require('./update-feed.cjs');
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutcome, isValidProfileName } = require('./full-stop-diagnostics.cjs');
 const { classifyDaemonVersion, normalizeCutoverOwnerProof, buildRescuePromptMessage } = require('./remote-lock-rescue.cjs');
+const { stopPriorDaemonDirect, createCutoverProcessTools } = require('./cutover-process.cjs');
 const pruner = require('./runtime-prune.cjs');
 
 const WATCH_MS = 8000;
@@ -34,6 +35,7 @@ const CUTOVER_RECORDS_TITLE = 'Upgrade to 0.56.0 blocked';
 const CUTOVER_STILL_ACTIVE = 'Active 0.55.x sessions are still running after the stop request, so the upgrade did not start. Close those sessions, then retry.';
 const CUTOVER_NO_HANDOFF = 'Another background started while preparing the upgrade, so the upgrade stopped without touching its sessions. Retry when it is safe to upgrade.';
 const CUTOVER_DECLINED = 'The upgrade was declined; the previous version stays running and the staged update was kept.';
+const POST_FLOOR_RETAIN_MESSAGE = 'The update did not finish starting, and the daemon-minor floor has already advanced, so rolling back to an older version is not safe. The staged update was kept — retry the upgrade to finish it forward.';
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
 // Closed-set abort classifications for the shell log: abortCutover receives
@@ -257,6 +259,7 @@ class RuntimeManager extends EventEmitter {
     this._watch = null;
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
     this.confirmRemoteLockRescue = typeof options.confirmRemoteLockRescue === 'function' ? options.confirmRemoteLockRescue : null;
+    this.cutoverProcessTools = options.cutoverProcessTools || null;
     this.quitNow = typeof options.quitNow === 'function' ? options.quitNow : null;
     this.cutoverNotice = typeof options.cutoverNotice === 'function' ? options.cutoverNotice : null;
     this._scheduler = new fetcher.FetchScheduler({ timers: this.timers, random: this.random, log: this.log, task: () => this.checkForUpdate() });
@@ -276,6 +279,9 @@ class RuntimeManager extends EventEmitter {
   startupProgress() { return this._startupProgress; }
 
   _setStartupProgress(progress) {
+    // Go emits {stage:'cutover'|'cutover-recovered', seq:0, total:0}: a
+    // named stage with no canonical step number. seq/total 0 are
+    // integers and are preserved verbatim — never malformed/dropped.
     const stage = progress && typeof progress === 'object' && typeof progress.stage === 'string' ? progress.stage.trim() : '';
     const next = stage ? {
       stage,
@@ -481,7 +487,7 @@ class RuntimeManager extends EventEmitter {
       });
     };
 
-    const launchFlagged = async (cutoverOwnerProof = null, rescuedLegacy = false) => {
+    const launchFlagged = async (cutoverOwnerProof = null) => {
       const state = await this._cutoverState(lc);
       if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
         return attachCurrent(state.current, lc);
@@ -490,7 +496,7 @@ class RuntimeManager extends EventEmitter {
         return abortCutover('The upgrade state changed or could not be read before the holder stop could run, so the upgrade was not started.', { lc, reason: 'state-unreadable-before-holder-stop' });
       }
       if (state.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
-      this.log(rescuedLegacy ? 'cutover rescued legacy flagged launch requested' : 'cutover flagged fallback requested');
+      this.log(`cutover direct flagged launch requested (proof=${cutoverOwnerProof ? 'captured' : 'none'})`);
       const flagged = await raw(retryOptions, true, true, cutoverOwnerProof);
       const flaggedCutover = cutoverOf(flagged);
       if (!flaggedCutover) return finish(flagged.result, flagged.lc);
@@ -567,7 +573,6 @@ class RuntimeManager extends EventEmitter {
         { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop' });
     }
     let expectedDaemon = null;
-    let ownerLkg = null;
     if (firstCutover.result) {
       expectedDaemon = firstCutover.result.daemon;
       if (!afterConsent.current || !sameDaemon(afterConsent.current, expectedDaemon)) {
@@ -577,18 +582,16 @@ class RuntimeManager extends EventEmitter {
       this.log('cutover owner revalidated (same=true)');
     } else {
       if (afterConsent.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
-      const opened = await reopenCutoverOwner(lc);
-      if (!opened.eligible) return launchFlagged();
-      if (!opened.daemon) {
-        return abortCutover('The last known good 0.55.x background could not be started, so the upgrade did not stop anything.', { lc, reason: 'owner-unavailable' });
-      }
-      ownerLkg = opened;
-      expectedDaemon = opened.daemon;
-      this.log('cutover owner revalidated (fallback=lkg)');
+      // No active daemon (force-crashed/stopped predecessor): the one
+      // consent already given is the whole gate — launch the staged
+      // candidate flagged exactly once, with no LKG-reopen prerequisite
+      // and no stop attempt. Go revalidates under the floor and handles
+      // dead-holder records itself.
+      return launchFlagged(null);
     }
 
     const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc, callerVersion: candidateVersionText(activeCandidate) });
-    const ownerContext = { lc, aliveResult: firstCutover.result, lkg: ownerLkg, reason: 'full-stop-not-stopped' };
+    const ownerContext = { lc, aliveResult: firstCutover.result, reason: 'full-stop-not-stopped' };
     if (!outcome || outcome.kind !== 'stopped' || outcome.exited !== true) {
       const message = (outcome && outcome.message) || fullStopMessage(outcome || {});
       return abortCutover(message, ownerContext);
@@ -609,34 +612,12 @@ class RuntimeManager extends EventEmitter {
     }
     if (afterStop.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
 
-    // A consented legacy rescue already drained 0.55.x and carries the
-    // validated dead-owner proof: launch the staged candidate directly with
-    // --cutover-stop-holders once, never through the unflagged retry.
-    if (outcome.rescuedLegacy === true) {
-      const proof = outcome.rescueOwnerProof;
-      if (!validRescueOwnerProof(proof, expectedDaemon.version)) {
-        return abortCutover('The legacy rescue stopped the background, but its owner proof could not be validated, so the upgrade was not started.',
-          { lc, reason: 'rescued-proof-invalid' });
-      }
-      return launchFlagged(proof, true);
-    }
-
-    // Exactly one unflagged retry after the verified stop, then at most one
-    // flagged attempt (launchFlagged); neither retry launches implicitly.
-    const normal = await raw(retryOptions, false, true);
-    const normalCutover = cutoverOf(normal);
-    if (!normalCutover) return finish(normal.result, normal.lc);
-    if (normalCutover.code === 'cutover-records-unresolved') return handleUnresolved(normalCutover);
-    if (normalCutover.result) {
-      return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, aliveResult: normal.result, reason: 'holders-still-active' });
-    }
-    // An ordinary recheck stop after rescue consent carries no rescue
-    // authority: fail closed here rather than falling back to a flagged
-    // launch (with or without a dead-owner proof) for it.
-    if (outcome.rescueRecheckStopped === true) {
-      return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, reason: 'holders-still-active' });
-    }
-    return launchFlagged();
+    // The verified direct stop already drained or terminated the
+    // 0.55.x owner: launch the staged candidate flagged exactly once,
+    // passing the owner proof captured from authenticated health
+    // before any destructive step (none when health carried no proof).
+    // No unflagged retry and no rescue authority is ever inferred here.
+    return launchFlagged(outcome.cutoverOwnerProof || null);
   }
 
   // shell.rs: refresh the browser cookie unless the open document is kept,
@@ -985,6 +966,22 @@ class RuntimeManager extends EventEmitter {
     return result;
   }
 
+  // One-step direct stop of the verified 0.55.x owner for cutover (no
+  // remote-lock rescue modal or snapshot dance on this path — that
+  // second consent exists only for ordinary Full Quit): floor and
+  // endpoint identity are rechecked before capture and again inside
+  // the sequence before every later destructive step, the owner proof
+  // is captured from authenticated health first (bound to OS listener
+  // ownership and the process image hash), then /shutdown/all
+  // best-effort, /shutdown upgrade fallback, bounded exit waits
+  // (endpoint wait plus positive OS death verification in direct
+  // cutover only — a stale endpoint record cannot resurrect a killed
+  // daemon, and the flagged launch stays reachable on that stale
+  // record because discovery of a dead daemon yields no current),
+  // and the verified-instance PID termination fallback (with the
+  // stall reproof above) run in cutover-process.cjs. Returns the
+  // standard full-stop outcome shape plus cutoverOwnerProof on a
+  // verified stop.
   async _cutoverFullStop(expectedDaemon, lc, callerVersion = null) {
     const verify = async () => {
       let floor;
@@ -1010,14 +1007,58 @@ class RuntimeManager extends EventEmitter {
     };
     let verified = await verify();
     if (!verified.ok) return fail(verified);
-    // Recheck immediately before the destructive POST: floor and endpoint
-    // identity bound to the expected owner (daemon.fullStop re-verifies its
-    // own identity again before sending anything).
+    // Recheck immediately before proof capture and the destructive
+    // steps: floor and endpoint identity bound to the expected owner
+    // (daemon.fullStop re-verifies its own identity again before
+    // sending anything, and the direct sequence re-verifies before
+    // the upgrade and termination fallbacks).
     verified = await verify();
     if (!verified.ok) return fail(verified);
-    return this._stopDaemon(verified.daemon, {
-      legacyCutover: true, callerVersion, verifyOwner: async () => (await verify()).ok,
+    let directOutcomeLogged = false;
+    const outcome = await stopPriorDaemonDirect({
+      daemon: verified.daemon,
+      callerVersion,
+      verifyOwner: async () => {
+        const check = await verify();
+        return check.ok ? check.daemon : null;
+      },
+      // Stall reproof for the PID-termination gate: fresh health may
+      // be unavailable exactly when graceful stop has stalled, which
+      // must not by itself disable the verified termination — but
+      // only the floor still below the cutover plus the endpoint
+      // record still naming the expected owner (compared privately
+      // inside the Daemon; the token never leaves daemon-endpoint)
+      // may substitute, and the direct sequence re-proves the OS
+      // process instance and listener ownership on top of this,
+      // again before any escalation retry. An endpoint owner change
+      // or a committed/unreadable floor fails closed.
+      reproveOwner: async () => {
+        let floor;
+        try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
+        if (!floorBelowCutover(floor)) return false;
+        try {
+          return typeof expectedDaemon.endpointUnchanged === 'function' &&
+            expectedDaemon.endpointUnchanged() === true;
+        } catch { return false; }
+      },
+      tools: this.cutoverProcessTools || createCutoverProcessTools({ platform: this.platform }),
+      log: line => this.log(line),
+      logOutcome: outcome => { directOutcomeLogged = true; this._logFullStopOutcome({ ...outcome, exited: false, successor: null }); },
+      waitStoppedMs: WAIT_STOPPED_MS,
     });
+    const result = outcome && outcome.kind === 'stopped' && outcome.exited === true
+      ? outcome
+      : { ...outcome, message: fullStopMessage(outcome || {}) };
+    if (result.exited === true && this._pinned && sameDaemon(this._pinned.daemon, expectedDaemon)) {
+      this._pinned = null;
+    }
+    // The 409 evidence was already logged exactly once via logOutcome
+    // (per-item records with the summary last); an incomplete result
+    // carries that same base, so logging it again would duplicate the
+    // records after the summary. Other kinds (e.g. stopped) emit no
+    // per-item records and keep their final outcome line.
+    if (!(directOutcomeLogged && result.kind === 'incomplete')) this._logFullStopOutcome(result);
+    return result;
   }
 
   // ---- runtime update ----------------------------------------------------
@@ -1234,9 +1275,54 @@ class RuntimeManager extends EventEmitter {
         result.refusalCode === 'replacement-failed' || result.refusalCode === 'staging-failed' });
     }
     if (!failure.attempted) return finish(false, failure.message, true);
+    // Re-read the floor before generic quarantine/rollback: the failed
+    // attempt may itself have committed the floor (first crossing or
+    // post-floor restart). With no eligible LKG at/above the floor
+    // (excluding the failed candidate itself, re-open validated), the
+    // candidate is retained for a forward retry instead of being
+    // quarantined; an eligible fallback (including a same-minor
+    // 0.56.0 for a failed 0.56.1) keeps ordinary rollback.
+    const retained = await this._postFloorRetainMessage(candidate);
+    if (retained) return finish(false, retained, true);
     this._quarantineDir(pending.dir, pending.version, failure.message);
     await this._rollback(candidate);
     return finish(false, failure.message);
+  }
+
+  // POST_FLOOR_RETAIN_MESSAGE when a failed candidate committed (or
+  // is at/above) the daemon-minor floor and no re-open-validated LKG
+  // at/above that floor exists besides the candidate itself; else null
+  // (ordinary quarantine/rollback applies).
+  async _postFloorRetainMessage(candidate) {
+    let floor;
+    let lc;
+    const excludeSha = new Set();
+    if (candidate && typeof candidate.binarySha256 === 'string' && candidate.binarySha256) {
+      excludeSha.add(candidate.binarySha256.toLowerCase());
+    }
+    try {
+      lc = this._lifecycle({ excludeSha });
+      floor = await lc.floor();
+    } catch { return null; }
+    if (!floor || floor.kind !== 'at' || !Array.isArray(floor.at)) return null;
+    const candidateCore = versionCore(candidateVersionText(candidate));
+    if (!candidateCore) return null;
+    const atOrAboveFloor = candidateCore[0] > floor.at[0] ||
+      (candidateCore[0] === floor.at[0] && candidateCore[1] >= floor.at[1]);
+    if (!atOrAboveFloor) return null;
+    let usable;
+    try { usable = lkg.eligible(this.lkg.entries(), floor, excludeSha); }
+    catch { usable = []; }
+    for (const entry of usable) {
+      try {
+        const pkg = await lc.reopen(entry);
+        const actual = candidateVersionText(pkg);
+        if (actual && versionCore(actual) && !sameCore(versionCore(actual), versionCore(entry.version))) continue;
+        return null;
+      } catch { continue; }
+    }
+    this.log('Post-floor update failure has no eligible last known good fallback; retaining the staged update for a forward retry');
+    return POST_FLOOR_RETAIN_MESSAGE;
   }
 
   // A fresh /health: the ws-dashboard service at the expected version (equal
@@ -1268,7 +1354,7 @@ class RuntimeManager extends EventEmitter {
       const lc = this._lifecycle({ excludeSha, bundledOnly: true });
       if (!(await lc.discover())) {
         const d = lc.diagnostics('The runtime update failed; starting the last known good stage');
-        const result = await fallBack(lc, d.reason, d, null, 'launch-failed');
+        const result = await fallBack(lc, d.reason, d, null, 'launch-failed', { candidate: quarantined });
         await this._finish(result, lc);
         return true;
       }
@@ -1284,4 +1370,4 @@ class RuntimeManager extends EventEmitter {
   }
 }
 
-module.exports = { RuntimeManager, notice, fullStopMessage, WATCH_MS, QUARANTINE_CAP };
+module.exports = { RuntimeManager, notice, fullStopMessage, WATCH_MS, QUARANTINE_CAP, POST_FLOOR_RETAIN_MESSAGE };
