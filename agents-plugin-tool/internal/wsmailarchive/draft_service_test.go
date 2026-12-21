@@ -281,6 +281,182 @@ func TestDraftServiceAIDirectFillWhenUntouched(t *testing.T) {
 	}
 }
 
+func TestDraftServiceHumanCreationContentProtectedAfterLink(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Populated human creation (no separate EditDraft): the creation-time
+	// content is human-authored, so after linking an AI proposal must
+	// attach a pending diff — never direct-fill over it (Decision 4).
+	created := mustCreateDraft(t, s, NewDraft{
+		DraftID: "human-created", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human",
+		Subject: "hi", Body: "human words", To: []string{"keep@example.invalid"},
+	})
+	if !created.Side.HumanEdited || created.Side.LastEditedBy != "human" {
+		t.Fatalf("populated human creation side = %+v, want HumanEdited/human", created.Side)
+	}
+	linked, err := s.LinkDraft(ctx, "p1", "w1", "human-created", 1, "sess-1")
+	if err != nil || !linked.Side.HumanEdited {
+		t.Fatalf("link = %+v err=%v, want HumanEdited preserved", linked.Side, err)
+	}
+	proposedTo := []string{"new@example.invalid"}
+	proposed, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "human-created", "sess-1", linked.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai rewrite"), To: &proposedTo}, nil)
+	if err != nil || direct || proposed.Draft.PendingAIDiffJSON == "" {
+		t.Fatalf("propose = direct=%v draft=%+v err=%v, want pending diff", direct, proposed.Draft, err)
+	}
+	if proposed.Draft.Body != "human words" || proposed.Draft.Subject != "hi" ||
+		proposed.Draft.ToJSON != `["keep@example.invalid"]` {
+		t.Fatalf("proposal overwrote human creation content: %+v", proposed.Draft)
+	}
+	var pending DraftPendingDiff
+	if err := json.Unmarshal([]byte(proposed.Draft.PendingAIDiffJSON), &pending); err != nil {
+		t.Fatal(err)
+	}
+	if !pending.RecipientChanged || pending.ProposedBody != "ai rewrite" || pending.BaseRevision != linked.Draft.Revision {
+		t.Fatalf("pending = %+v, want recipient-changed diff at linked base", pending)
+	}
+
+	// Recipients-only and attachments-only creations count as populated
+	// human content too.
+	for _, tc := range []struct {
+		id string
+		in NewDraft
+	}{
+		{
+			id: "human-rcpt-only",
+			in: NewDraft{DraftID: "human-rcpt-only", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human",
+				To: []string{"only@example.invalid"}},
+		},
+		{
+			id: "human-att-only",
+			in: NewDraft{DraftID: "human-att-only", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human",
+				Attachments: []DraftAttachmentRef{{ExternalLink: true, URL: "https://example.invalid/big.pdf", Filename: "big.pdf"}}},
+		},
+	} {
+		got := mustCreateDraft(t, s, tc.in)
+		if !got.Side.HumanEdited {
+			t.Fatalf("%s creation side = %+v, want HumanEdited for populated creation", tc.id, got.Side)
+		}
+		ln, err := s.LinkDraft(ctx, "p1", "w1", tc.id, 1, "sess-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prop, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", tc.id, "sess-1", ln.Draft.Revision,
+			DraftAIProposal{Body: strPtr("ai fill")}, nil)
+		if err != nil || direct || prop.Draft.PendingAIDiffJSON == "" || prop.Draft.Body != "" {
+			t.Fatalf("%s propose = direct=%v draft=%+v err=%v, want pending diff preserving empty body", tc.id, direct, prop.Draft, err)
+		}
+	}
+}
+
+func TestDraftServiceLegacyHumanDraftProtectedOnMutation(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Raw-API draft: no side row at all. Lean reads synthesize defaults,
+	// but the first service mutation (link) must mark it accurately and
+	// the AI proposal must then attach a pending diff.
+	raw, err := s.CreateDraft(ctx, Draft{
+		DraftID: "legacy-raw", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human",
+		Subject: "legacy", Body: "legacy human words", ToJSON: `["keep@example.invalid"]`,
+		CcJSON: "[]", BccJSON: "[]", AttachmentsJSON: "[]",
+	})
+	if err != nil || raw.Revision != 1 {
+		t.Fatalf("raw legacy create = %+v err=%v", raw, err)
+	}
+	if _, found, err := s.LookupDraftSide(ctx, "legacy-raw"); err != nil || found {
+		t.Fatalf("raw legacy side found=%v err=%v, want no side row", found, err)
+	}
+	linked, err := s.LinkDraft(ctx, "p1", "w1", "legacy-raw", 1, "sess-legacy")
+	if err != nil || !linked.Side.HumanEdited || linked.Side.LastEditedBy != "human" {
+		t.Fatalf("link legacy raw = side=%+v err=%v, want accurate human mark", linked.Side, err)
+	}
+	proposedTo := []string{"new@example.invalid"}
+	proposed, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "legacy-raw", "sess-legacy", linked.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai rewrite"), To: &proposedTo}, nil)
+	if err != nil || direct || proposed.Draft.PendingAIDiffJSON == "" || proposed.Draft.Body != "legacy human words" ||
+		proposed.Draft.ToJSON != `["keep@example.invalid"]` {
+		t.Fatalf("legacy raw propose = direct=%v draft=%+v err=%v, want pending preserving content", direct, proposed.Draft, err)
+	}
+
+	// Legacy service row: side HumanEdited=false / LastEditedBy=human
+	// with nonempty creation-time content (the pre-fix creation state).
+	// Simulated by writing the content through the raw CAS, which does
+	// not touch the side row.
+	empty := mustCreateDraft(t, s, NewDraft{DraftID: "legacy-side", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human"})
+	if empty.Side.HumanEdited || empty.Side.LastEditedBy != "human" {
+		t.Fatalf("empty creation side = %+v, want unmarked/human (legacy precondition)", empty.Side)
+	}
+	row := empty.Draft
+	row.Subject = "legacy"
+	row.Body = "legacy side words"
+	row.ToJSON = `["keep@example.invalid"]`
+	if _, err := s.UpdateDraftCAS(ctx, row, 1); err != nil {
+		t.Fatalf("legacy side raw write: %v", err)
+	}
+	pre := mustGetDraft(t, s, "legacy-side")
+	if pre.Side.HumanEdited || pre.Side.LastEditedBy != "human" || pre.Draft.Body != "legacy side words" {
+		t.Fatalf("pre-mutation legacy side = %+v draft=%+v, want false/human with content", pre.Side, pre.Draft)
+	}
+	linked2, err := s.LinkDraft(ctx, "p1", "w1", "legacy-side", pre.Draft.Revision, "sess-legacy")
+	if err != nil || !linked2.Side.HumanEdited {
+		t.Fatalf("link legacy side = side=%+v err=%v, want HumanEdited normalized", linked2.Side, err)
+	}
+	proposed2, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "legacy-side", "sess-legacy", linked2.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai rewrite")}, nil)
+	if err != nil || direct || proposed2.Draft.PendingAIDiffJSON == "" || proposed2.Draft.Body != "legacy side words" {
+		t.Fatalf("legacy side propose = direct=%v draft=%+v err=%v, want pending preserving content", direct, proposed2.Draft, err)
+	}
+}
+
+func TestDraftServiceAIDirectFillNotHumanAuthored(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Human-origin EMPTY draft: an AI direct fill is AI-authored content,
+	// so a later AI proposal still direct-fills (with undo) instead of
+	// being misclassified as overwriting human content.
+	empty := mustCreateDraft(t, s, NewDraft{DraftID: "human-empty", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human"})
+	if empty.Side.HumanEdited {
+		t.Fatalf("empty human creation side = %+v, want unmarked", empty.Side)
+	}
+	linked, err := s.LinkDraft(ctx, "p1", "w1", "human-empty", 1, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposedTo := []string{"ai@example.invalid"}
+	filled, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "human-empty", "sess-1", linked.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai filled"), To: &proposedTo}, nil)
+	if err != nil || !direct || filled.Draft.Body != "ai filled" || filled.Side.HumanEdited || filled.Side.LastEditedBy != "ai" {
+		t.Fatalf("first fill = direct=%v draft=%+v side=%+v err=%v, want direct AI fill", direct, filled.Draft, filled.Side, err)
+	}
+	revised, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "human-empty", "sess-1", filled.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai revised")}, nil)
+	if err != nil || !direct || revised.Draft.Body != "ai revised" || revised.Draft.PendingAIDiffJSON != "" || revised.Side.HumanEdited {
+		t.Fatalf("second fill = direct=%v draft=%+v side=%+v err=%v, want direct fill again", direct, revised.Draft, revised.Side, err)
+	}
+	undone, err := s.UndoDraft(ctx, "p1", "w1", "human-empty", revised.Draft.Revision)
+	if err != nil || undone.Draft.Body != "ai filled" {
+		t.Fatalf("undo second fill = %+v err=%v, want first AI fill restored", undone.Draft, err)
+	}
+
+	// AI-origin populated draft: creation alone never marks human
+	// authorship, so proposals keep direct-filling with undo.
+	aiCreated, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", DraftID: "ai-populated", AILinkedSessionKey: "sess-ai",
+		Subject: "ai subject", Body: "ai body",
+	})
+	if err != nil || aiCreated.Side.HumanEdited {
+		t.Fatalf("ai populated creation = %+v err=%v, want unmarked", aiCreated.Side, err)
+	}
+	aiFilled, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", "ai-populated", "sess-ai", 1,
+		DraftAIProposal{Body: strPtr("ai revised body")}, nil)
+	if err != nil || !direct || aiFilled.Draft.Body != "ai revised body" || aiFilled.Side.HumanEdited {
+		t.Fatalf("ai-origin propose = direct=%v draft=%+v side=%+v err=%v, want direct fill", direct, aiFilled.Draft, aiFilled.Side, err)
+	}
+}
+
 func TestDraftServiceAIFailClosedNoRevisionLeak(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

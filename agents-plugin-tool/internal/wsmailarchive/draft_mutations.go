@@ -59,6 +59,15 @@ func (s *Store) mutateDraft(
 		if !hasSide {
 			side = synthSide(cur)
 		}
+		// Legacy/raw human rows may carry nonempty creation-time content
+		// without the HumanEdited marker (written before creation set it,
+		// or through the raw API with no side row at all). Normalize
+		// before apply so this mutation — link, tab change, or the AI
+		// proposal below — sees and persists the accurate marker instead
+		// of overwriting human content. AI-authored content
+		// (LastEditedBy="ai", e.g. a direct fill of an empty human draft)
+		// is not marked.
+		side = normalizeHumanAuthoredSide(cur, side)
 		next, nextSide, err := apply(cur, side)
 		if err != nil {
 			return err
@@ -698,7 +707,7 @@ func (s *Store) ProposeDraftEdit(ctx context.Context, pluginID, workspaceExtID, 
 				return Draft{}, DraftSideMeta{}, err
 			}
 			next := cur
-			if draftContentEmpty(cur) || !side.HumanEdited {
+			if draftContentEmpty(cur) || !humanAuthoredContent(cur, side) {
 				stack, err := parseUndoStack(cur)
 				if err != nil {
 					return Draft{}, DraftSideMeta{}, err

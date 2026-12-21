@@ -253,9 +253,12 @@ func TestMailDraftAIProposeApplyUndoFlows(t *testing.T) {
 	ctx := context.Background()
 	allowed := []string{mailTestPlugin}
 
+	// Truly empty creation (no subject/body/recipients): the direct-fill
+	// path below is exercised on an untouched draft. Populated human
+	// creations are protected instead — see
+	// TestMailDraftHumanCreationContentPreservedAfterLink.
 	created, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
-		PluginID: mailTestPlugin, WorkspaceID: "w", Subject: "s", Body: "",
-		To: []string{"keep@example.invalid"},
+		PluginID: mailTestPlugin, WorkspaceID: "w",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +350,47 @@ func TestMailDraftAIProposeApplyUndoFlows(t *testing.T) {
 		DraftID: id, ExpectedRevision: unlinked.Revision, Body: strPtrForTest("x"),
 	}); !errors.Is(err, ErrMailDraftAccessDenied) {
 		t.Fatalf("post-unlink propose = %v, want denied", err)
+	}
+}
+
+func TestMailDraftHumanCreationContentPreservedAfterLink(t *testing.T) {
+	svc, _, _, _, _ := mailDraftFixture(t)
+	ctx := context.Background()
+	allowed := []string{mailTestPlugin}
+
+	// Human draft created WITH content (no follow-up human edit): after
+	// session linking, an AI proposal must preserve that content and
+	// attach a pending diff (with the recipient-change warning), never
+	// direct-fill over it (Decision 4).
+	created, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w",
+		Subject: "hello", Body: "human words", To: []string{"keep@example.invalid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.DraftID
+	linked, err := svc.LinkMailDraft(ctx, mailTestPlugin, "w", id, created.Revision, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiTo := []string{"new@example.invalid"}
+	proposed, err := svc.ProposeMailDraftEdit(ctx, ProposeMailDraftEditInput{
+		AllowedPlugins: allowed, PluginID: mailTestPlugin, WorkspaceID: "w", SessionKey: "sess-1",
+		DraftID: id, ExpectedRevision: linked.Revision, Body: strPtrForTest("ai rewrite"),
+		To: &aiTo,
+	})
+	if err != nil || proposed.DirectFill || !proposed.Draft.HasPendingAI || !proposed.Draft.RecipientChanged {
+		t.Fatalf("propose on human-created draft = %+v err=%v, want pending diff", proposed, err)
+	}
+	if proposed.Draft.Body != "human words" || proposed.Draft.Subject != "hello" ||
+		len(proposed.Draft.To) != 1 || proposed.Draft.To[0] != "keep@example.invalid" {
+		t.Fatalf("proposal overwrote human creation content: %+v", proposed.Draft)
+	}
+	ownerView, err := svc.GetMailDraft(ctx, mailTestPlugin, "w", id)
+	if err != nil || ownerView.PendingAI == nil || ownerView.PendingAI.ProposedBody != "ai rewrite" ||
+		!ownerView.PendingAI.RecipientChanged {
+		t.Fatalf("owner pending view = %+v err=%v, want pending ai rewrite with recipient warning", ownerView, err)
 	}
 }
 

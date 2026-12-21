@@ -199,7 +199,11 @@ func readSideTx(ctx context.Context, tx *sql.Tx, draftID string) (DraftSideMeta,
 }
 
 // synthSide derives default side metadata for a draft created through the
-// raw store API (which knows nothing of the side table).
+// raw store API (which knows nothing of the side table). It deliberately
+// does not infer HumanEdited from content: reads and lean summaries stay
+// cheap metadata projections. Protection becomes accurate on mutation —
+// mutateDraft runs normalizeHumanAuthoredSide before any service mutation
+// (link, tab, AI proposal, …) can overwrite the content.
 func synthSide(cur Draft) DraftSideMeta {
 	return DraftSideMeta{
 		DraftID: cur.DraftID, PluginID: cur.PluginID, WorkspaceExtID: cur.WorkspaceExtID,
@@ -452,6 +456,46 @@ func draftContentEmpty(d Draft) bool {
 		len(to) == 0 && len(cc) == 0 && len(bcc) == 0 && len(atts) == 0
 }
 
+// humanAuthoredContent reports whether cur's current nonempty content
+// must be treated as human-authored for AI-proposal protection
+// (Decision 4): an AI proposal against such a draft attaches a pending
+// diff instead of filling it directly. True when the side row already
+// marks a human edit, or when the draft is human-origin, nonempty, and
+// carries no AI-authorship marker. The latter covers rows written before
+// creation-time content set HumanEdited (side HumanEdited=false with
+// LastEditedBy="human") and raw rows without a side row, which
+// synthesize LastEditedBy="" (see synthSide) and are covered the same way
+// at mutation time. A LastEditedBy="ai" marker excludes the draft: AI
+// direct fills of a human-origin empty draft are AI-authored content,
+// so a later AI proposal may still fill them directly (with undo).
+// AI-origin drafts are never human-authored by creation alone.
+func humanAuthoredContent(cur Draft, side DraftSideMeta) bool {
+	if draftContentEmpty(cur) {
+		return false
+	}
+	if side.HumanEdited {
+		return true
+	}
+	if side.LastEditedBy == "ai" {
+		return false
+	}
+	return cur.Origin == "human"
+}
+
+// normalizeHumanAuthoredSide folds humanAuthoredContent into the side
+// row so a legacy or raw human draft becomes durably marked at its
+// first service mutation, before the mutation's own apply logic (in
+// particular the AI-proposal direct-fill decision) reads the marker.
+func normalizeHumanAuthoredSide(cur Draft, side DraftSideMeta) DraftSideMeta {
+	if humanAuthoredContent(cur, side) {
+		side.HumanEdited = true
+		if side.LastEditedBy == "" {
+			side.LastEditedBy = "human"
+		}
+	}
+	return side
+}
+
 func recipientsChanged(a, b []string) bool {
 	if len(a) != len(b) {
 		return true
@@ -520,7 +564,14 @@ func newDraftRow(in NewDraft) (Draft, DraftSideMeta, error) {
 		DraftID: d.DraftID, PluginID: d.PluginID, WorkspaceExtID: d.WorkspaceExtID,
 		SourceConversationExtID: in.SourceConversationExtID,
 		AliasState:              DraftAliasPending,
-		LastEditedBy:            d.Origin,
+		// A human draft created with populated content (body, subject,
+		// recipients or attachments) is human-authored from the start:
+		// an AI proposal after linking must attach a pending diff, not
+		// overwrite it (Decision 4). Empty human drafts and AI-origin
+		// drafts stay unmarked so the direct-fill path (with undo) is
+		// preserved for them.
+		HumanEdited:  d.Origin == "human" && !draftContentEmpty(d),
+		LastEditedBy: d.Origin,
 	}
 	return d, side, nil
 }
