@@ -84,7 +84,6 @@ Var WSBackupDir
 Var WSStageDir
 Var WSReserveOk
 Var WSPath
-Var WSAttrs
 Var WSAttempt
 Var WSActionFlag
 Var WSBackupFailures
@@ -100,6 +99,25 @@ Var WSMarkerPath
 Var WSStageSizeFmt
 Var WSRollbackFailures
 Var WSRollbackName
+Var WSCheckPath
+Var WSCheckKind
+Var WSCheckOk
+Var WSCheckErr
+Var WSEqA
+Var WSEqB
+Var WSEqOk
+Var WSRenameSrc
+Var WSRenameDst
+Var WSRenameMax
+Var WSRenameOk
+Var WSDeletePath
+Var WSDeleteMax
+Var WSDeleteOk
+Var WSBundleOk
+Var WSUninstOk
+Var WSCleanRebootOk
+Var WSPidFmt
+Var WSTickFmt
 
 !ifdef ICON_FILE
   !define MUI_ICON "${ICON_FILE}"
@@ -264,6 +282,10 @@ Function ${UN}CloseRunningApp
     ${EndIf}
     IntOp $R6 $R6 + 1
   ${LoopUntil} $R6 >= 5
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   Abort "Could not close ${PRODUCTNAME}. Close it and run the installer again."
   closed:
   Pop $R6
@@ -344,309 +366,308 @@ FunctionEnd
 ; cleaned. A top-level entry that is a reparse point, or whose type does
 ; not match the generated kind, is never followed or mutated. Unknown
 ; children of $INSTDIR and of a backup directory are always preserved.
-; The action macros below take wrapper parameters (NAME KIND SOURCE),
-; preserve every register, and report through the WS* failure counters.
-; Label-free LogicLib loops keep them safe to expand many times.
+; The action macros below take wrapper parameters (NAME KIND SOURCE)
+; and report through the WS* failure counters. Typed checks, renames
+; and deletes go through the shared helpers above (one definition per
+; context), which preserve the registers they use, so the thin
+; wrappers need no register save/restore of their own. Bounded loops
+; open with a nested ${Break} guard: ${While} followed by ${AndIf} is
+; invalid in LogicLib.
 
-!macro WS_PUSH_REGS
+!macro WS_COMMON_HELPERS UN
+Function ${UN}WSCheckTyped
   Push $0
   Push $1
-  Push $2
-  Push $3
-  Push $4
-  Push $5
-  Push $6
-  Push $7
-  Push $8
-  Push $9
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  Push $R4
-  Push $R5
-  Push $R6
-  Push $R7
-  Push $R8
-  Push $R9
-!macroend
-
-!macro WS_POP_REGS
-  Pop $R9
-  Pop $R8
-  Pop $R7
-  Pop $R6
-  Pop $R5
-  Pop $R4
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-  Pop $9
-  Pop $8
-  Pop $7
-  Pop $6
-  Pop $5
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-  Pop $0
-!macroend
-
-; Backup pass: move one existing owned entry aside into $WSBackupDir.
-!macro WS_BACKUP_ONE NAME KIND SOURCE
-  !insertmacro WS_PUSH_REGS
-  StrCpy $WSPath "$INSTDIR\${NAME}"
-  ${If} ${FileExists} "$WSPath"
-    System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-    StrCpy $WSAttrs $0
-    StrCpy $R3 1
-    IntOp $R0 $WSAttrs & 1024
-    ${If} $R0 != 0
-      StrCpy $R3 0
-    ${Else}
-      IntOp $R0 $WSAttrs & 16
-      ${If} "${KIND}" == "file"
-        ${If} $R0 != 0
-          StrCpy $R3 0
+  StrCpy $WSCheckOk 0
+  StrCpy $WSCheckErr 0
+  System::Call 'kernel32::GetFileAttributesW(w "$WSCheckPath") i .r0 ?e'
+  Pop $WSCheckErr
+  ${If} $0 != "-1"
+    StrCpy $WSCheckErr 0
+    IntOp $1 $0 & 1024
+    ${If} $1 = 0
+      IntOp $1 $0 & 16
+      ${If} $WSCheckKind == "dir"
+        ${If} $1 != 0
+          StrCpy $WSCheckOk 1
         ${EndIf}
       ${Else}
-        ${If} $R0 = 0
-          StrCpy $R3 0
-        ${EndIf}
-      ${EndIf}
-    ${EndIf}
-    ${If} $R3 = 0
-      IntOp $WSBackupFailures $WSBackupFailures + 1
-    ${Else}
-      StrCpy $R1 0
-      StrCpy $WSAttempt 0
-      ${While} $WSAttempt < 12
-      ${AndIf} $R1 = 0
-        ClearErrors
-        Rename "$WSPath" "$WSBackupDir\${NAME}"
-        ${IfNot} ${Errors}
-          StrCpy $R1 1
+        ${If} $WSCheckKind == "file"
+          ${If} $1 = 0
+            StrCpy $WSCheckOk 1
+          ${EndIf}
         ${Else}
-          Sleep 250
-          IntOp $WSAttempt $WSAttempt + 1
+          StrCpy $WSCheckOk 1
         ${EndIf}
-      ${EndWhile}
-      ${If} $R1 = 0
-        IntOp $WSBackupFailures $WSBackupFailures + 1
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  !insertmacro WS_POP_REGS
-!macroend
+  Pop $1
+  Pop $0
+FunctionEnd
 
-; Staging validation: the staged copy must exist with the generated type
-; and must not be a reparse point. Legacy entries ship nothing to stage.
-!macro WS_VALIDATE_STAGED NAME KIND SOURCE
-  !insertmacro WS_PUSH_REGS
-  ${If} "${SOURCE}" != "legacy"
-    StrCpy $WSPath "$WSStageDir\${NAME}"
-    StrCpy $R3 1
-    ${If} ${FileExists} "$WSPath"
-      System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-      StrCpy $WSAttrs $0
-      IntOp $R0 $WSAttrs & 1024
-      ${If} $R0 != 0
-        StrCpy $R3 0
+; Case-sensitive exact equality ($WSEqA/$WSEqB in, $WSEqOk out). NSIS
+; StrCmp is case-insensitive, so grammar and marker checks use
+; lstrcmpW instead of string comparison.
+Function ${UN}WSExactEqual
+  Push $0
+  StrCpy $WSEqOk 0
+  System::Call 'kernel32::lstrcmpW(w "$WSEqA", w "$WSEqB") i .r0'
+  ${If} $0 == "0"
+    StrCpy $WSEqOk 1
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; Bounded rename retry: $WSRenameSrc/$WSRenameDst/$WSRenameMax in,
+; $WSRenameOk out.
+Function ${UN}WSRenameRetry
+  Push $1
+  StrCpy $WSRenameOk 0
+  StrCpy $1 0
+  ${While} $1 < $WSRenameMax
+    ${If} $WSRenameOk = 1
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    Rename "$WSRenameSrc" "$WSRenameDst"
+    ${IfNot} ${Errors}
+      StrCpy $WSRenameOk 1
+    ${Else}
+      Sleep 250
+      IntOp $1 $1 + 1
+    ${EndIf}
+  ${EndWhile}
+  Pop $1
+FunctionEnd
+
+; Bounded file delete retry: $WSDeletePath/$WSDeleteMax in, $WSDeleteOk out.
+Function ${UN}WSDeleteRetry
+  Push $1
+  StrCpy $WSDeleteOk 0
+  StrCpy $1 0
+  ${While} $1 < $WSDeleteMax
+    ${If} $WSDeleteOk = 1
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    Delete "$WSDeletePath"
+    ${IfNot} ${Errors}
+      StrCpy $WSDeleteOk 1
+    ${Else}
+      Sleep 100
+      IntOp $1 $1 + 1
+    ${EndIf}
+  ${EndWhile}
+  Pop $1
+FunctionEnd
+!macroend
+!insertmacro WS_COMMON_HELPERS ""
+!insertmacro WS_COMMON_HELPERS "un."
+
+; Write the staged bundle-type marker "nsis" with bounded retry and an
+; exact read-back (FileOpen/FileWrite/FileRead/FileClose errors checked).
+; $WSBundleOk out. Installer context only.
+Function WSWriteStagedBundleType
+  Push $R0
+  Push $R1
+  Push $R9
+  StrCpy $WSBundleOk 0
+  StrCpy $WSAttempt 0
+  ${While} $WSAttempt < 6
+    ${If} $WSBundleOk = 1
+      ${Break}
+    ${EndIf}
+    StrCpy $R9 1
+    ClearErrors
+    FileOpen $R0 "$WSStageDir\resources\bundle-type" w
+    ${If} ${Errors}
+      StrCpy $R9 0
+    ${EndIf}
+    ${If} $R9 = 1
+      ClearErrors
+      FileWrite $R0 "nsis"
+      ${If} ${Errors}
+        StrCpy $R9 0
+      ${EndIf}
+      ClearErrors
+      FileClose $R0
+      ${If} ${Errors}
+        StrCpy $R9 0
+      ${EndIf}
+    ${EndIf}
+    ${If} $R9 = 1
+      ClearErrors
+      FileOpen $R0 "$WSStageDir\resources\bundle-type" r
+      ${If} ${Errors}
+        StrCpy $R9 0
       ${Else}
-        IntOp $R0 $WSAttrs & 16
-        ${If} "${KIND}" == "file"
-          ${If} $R0 != 0
-            StrCpy $R3 0
-          ${EndIf}
-        ${Else}
-          ${If} $R0 = 0
-            StrCpy $R3 0
+        ClearErrors
+        FileRead $R0 $R1
+        ${If} ${Errors}
+          StrCpy $R9 0
+        ${EndIf}
+        FileClose $R0
+        ${If} $R9 = 1
+          StrCpy $WSEqA $R1
+          StrCpy $WSEqB "nsis"
+          Call WSExactEqual
+          ${If} $WSEqOk != 1
+            StrCpy $R9 0
           ${EndIf}
         ${EndIf}
       ${EndIf}
-    ${Else}
-      StrCpy $R3 0
     ${EndIf}
-    ${If} $R3 = 0
+    ${If} $R9 = 1
+      StrCpy $WSBundleOk 1
+    ${Else}
+      Sleep 250
+      IntOp $WSAttempt $WSAttempt + 1
+    ${EndIf}
+  ${EndWhile}
+  Pop $R9
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+; Backup pass: move one existing owned entry aside into $WSBackupDir.
+; Absent (err 2/3) is a no-op; present-but-reparse/mismatched or access
+; denied counts as a backup failure.
+!macro WS_BACKUP_ONE NAME KIND SOURCE
+  StrCpy $WSCheckPath "$INSTDIR\${NAME}"
+  StrCpy $WSCheckKind "${KIND}"
+  Call WSCheckTyped
+  ${If} $WSCheckOk = 1
+    StrCpy $WSRenameSrc $WSCheckPath
+    StrCpy $WSRenameDst "$WSBackupDir\${NAME}"
+    StrCpy $WSRenameMax 12
+    Call WSRenameRetry
+    ${If} $WSRenameOk != 1
+      IntOp $WSBackupFailures $WSBackupFailures + 1
+    ${EndIf}
+  ${Else}
+    ${If} $WSCheckErr != "2"
+    ${AndIf} $WSCheckErr != "3"
+      IntOp $WSBackupFailures $WSBackupFailures + 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Staging validation: the staged copy must exist with the generated
+; type and must not be a reparse point. Legacy entries ship nothing.
+!macro WS_VALIDATE_STAGED NAME KIND SOURCE
+  ${If} "${SOURCE}" != "legacy"
+    StrCpy $WSCheckPath "$WSStageDir\${NAME}"
+    StrCpy $WSCheckKind "${KIND}"
+    Call WSCheckTyped
+    ${If} $WSCheckOk != 1
       IntOp $WSValidateFailures $WSValidateFailures + 1
     ${EndIf}
   ${EndIf}
-  !insertmacro WS_POP_REGS
 !macroend
 
 ; Install pass: move one validated staged entry into $INSTDIR. Every
 ; successful move pushes the entry name on the stack (and bumps
 ; $WSInstalledCount) so rollback moves exactly those names back.
 !macro WS_INSTALL_ONE NAME KIND SOURCE
-  !insertmacro WS_PUSH_REGS
   StrCpy $WSActionFlag 0
   ${If} "${SOURCE}" != "legacy"
-    StrCpy $WSPath "$WSStageDir\${NAME}"
-    StrCpy $R3 1
-    ${If} ${FileExists} "$WSPath"
-      System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-      StrCpy $WSAttrs $0
-      IntOp $R0 $WSAttrs & 1024
-      ${If} $R0 != 0
-        StrCpy $R3 0
+    StrCpy $WSCheckPath "$WSStageDir\${NAME}"
+    StrCpy $WSCheckKind "${KIND}"
+    Call WSCheckTyped
+    ${If} $WSCheckOk = 1
+      StrCpy $WSPath "$INSTDIR\${NAME}"
+      ${If} ${FileExists} "$WSPath"
       ${Else}
-        IntOp $R0 $WSAttrs & 16
-        ${If} "${KIND}" == "file"
-          ${If} $R0 != 0
-            StrCpy $R3 0
-          ${EndIf}
-        ${Else}
-          ${If} $R0 = 0
-            StrCpy $R3 0
-          ${EndIf}
+        StrCpy $WSRenameSrc $WSCheckPath
+        StrCpy $WSRenameDst "$WSPath"
+        StrCpy $WSRenameMax 12
+        Call WSRenameRetry
+        ${If} $WSRenameOk = 1
+          StrCpy $WSActionFlag 1
         ${EndIf}
       ${EndIf}
-      StrCpy $R2 "$INSTDIR\${NAME}"
-      ${If} ${FileExists} "$R2"
-        StrCpy $R3 0
-      ${EndIf}
-    ${Else}
-      StrCpy $R3 0
-    ${EndIf}
-    ${If} $R3 = 1
-      StrCpy $R1 0
-      StrCpy $WSAttempt 0
-      ${While} $WSAttempt < 12
-      ${AndIf} $R1 = 0
-        ClearErrors
-        Rename "$WSPath" "$INSTDIR\${NAME}"
-        ${IfNot} ${Errors}
-          StrCpy $R1 1
-        ${Else}
-          Sleep 250
-          IntOp $WSAttempt $WSAttempt + 1
-        ${EndIf}
-      ${EndWhile}
-      StrCpy $R3 $R1
-    ${EndIf}
-    ${If} $R3 = 1
-      StrCpy $WSActionFlag 1
-    ${Else}
-      IntOp $WSInstallFailures $WSInstallFailures + 1
     ${EndIf}
   ${EndIf}
-  !insertmacro WS_POP_REGS
   ${If} $WSActionFlag = 1
     Push "${NAME}"
     IntOp $WSInstalledCount $WSInstalledCount + 1
+  ${Else}
+    ${If} "${SOURCE}" != "legacy"
+      IntOp $WSInstallFailures $WSInstallFailures + 1
+    ${EndIf}
   ${EndIf}
 !macroend
 
 ; Restore pass: move one backed-up entry back into $INSTDIR. Only runs
-; when the destination is absent, so it can never overwrite payload that
-; is already in place.
+; when the destination is absent, so it can never overwrite payload
+; already in place. An absent backup entry (err 2/3) is a no-op, but
+; access denied, a reparse point or a type mismatch is a restore
+; failure - never mistaken for absence.
 !macro WS_RESTORE_ONE NAME KIND SOURCE
-  !insertmacro WS_PUSH_REGS
-  StrCpy $WSPath "$WSBackupDir\${NAME}"
-  ${If} ${FileExists} "$WSPath"
-    System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-    StrCpy $WSAttrs $0
-    StrCpy $R3 1
-    IntOp $R0 $WSAttrs & 1024
-    ${If} $R0 != 0
-      StrCpy $R3 0
+  StrCpy $WSCheckPath "$WSBackupDir\${NAME}"
+  StrCpy $WSCheckKind "${KIND}"
+  Call WSCheckTyped
+  ${If} $WSCheckOk = 1
+    StrCpy $WSPath "$INSTDIR\${NAME}"
+    ${If} ${FileExists} "$WSPath"
+      IntOp $WSRestoreFailures $WSRestoreFailures + 1
     ${Else}
-      IntOp $R0 $WSAttrs & 16
-      ${If} "${KIND}" == "file"
-        ${If} $R0 != 0
-          StrCpy $R3 0
-        ${EndIf}
-      ${Else}
-        ${If} $R0 = 0
-          StrCpy $R3 0
-        ${EndIf}
+      StrCpy $WSRenameSrc $WSCheckPath
+      StrCpy $WSRenameDst "$WSPath"
+      StrCpy $WSRenameMax 12
+      Call WSRenameRetry
+      ${If} $WSRenameOk != 1
+        IntOp $WSRestoreFailures $WSRestoreFailures + 1
       ${EndIf}
     ${EndIf}
-    StrCpy $R2 "$INSTDIR\${NAME}"
-    ${If} ${FileExists} "$R2"
-      StrCpy $R3 0
-    ${EndIf}
-    ${If} $R3 = 1
-      StrCpy $R1 0
-      StrCpy $WSAttempt 0
-      ${While} $WSAttempt < 12
-      ${AndIf} $R1 = 0
-        ClearErrors
-        Rename "$WSPath" "$R2"
-        ${IfNot} ${Errors}
-          StrCpy $R1 1
-        ${Else}
-          Sleep 250
-          IntOp $WSAttempt $WSAttempt + 1
-        ${EndIf}
-      ${EndWhile}
-      StrCpy $R3 $R1
-    ${EndIf}
-    ${If} $R3 = 0
+  ${Else}
+    ${If} $WSCheckErr != "2"
+    ${AndIf} $WSCheckErr != "3"
       IntOp $WSRestoreFailures $WSRestoreFailures + 1
     ${EndIf}
   ${EndIf}
-  !insertmacro WS_POP_REGS
 !macroend
 
-; Typed clean of one child of $WSCleanBase (a committed backup during a
-; sweep, the stage during rollback, or $INSTDIR during uninstall). Only
-; the generated name/kind is touched, a reparse or type-mismatched child
-; is preserved, and a still-locked child gets only an opportunistic
-; /REBOOTOK registration - never a claim that the deletion happened.
-!macro WS_CLEAN_CHILD NAME KIND SOURCE
-  !insertmacro WS_PUSH_REGS
-  StrCpy $WSPath "$WSCleanBase\${NAME}"
-  ${If} ${FileExists} "$WSPath"
-    System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-    StrCpy $WSAttrs $0
-    StrCpy $R3 1
-    IntOp $R0 $WSAttrs & 1024
-    ${If} $R0 != 0
-      StrCpy $R3 0
+; Typed clean of one child of $WSCleanBase. Only the generated
+; name/kind is touched; a reparse or type-mismatched child is
+; preserved. /REBOOTOK registration runs only when
+; $WSCleanRebootOk = 1, which the committed-backup sweep sets for its
+; unique .old-* paths - never for a live $INSTDIR or stage name,
+; where a reboot deletion could erase a reinstalled app. Retained
+; locked residue is reported with DetailPrint either way.
+!macro WS_CLEAN_CHILD_CORE NAME KIND SOURCE PFX
+  StrCpy $WSCheckPath "$WSCleanBase\${NAME}"
+  StrCpy $WSCheckKind "${KIND}"
+  Call ${PFX}WSCheckTyped
+  ${If} $WSCheckOk = 1
+    ${If} "${KIND}" == "file"
+      StrCpy $WSDeletePath $WSCheckPath
+      StrCpy $WSDeleteMax 3
+      Call ${PFX}WSDeleteRetry
     ${Else}
-      IntOp $R0 $WSAttrs & 16
-      ${If} "${KIND}" == "file"
-        ${If} $R0 != 0
-          StrCpy $R3 0
-        ${EndIf}
-      ${Else}
-        ${If} $R0 = 0
-          StrCpy $R3 0
-        ${EndIf}
-      ${EndIf}
+      ClearErrors
+      RMDir /r "$WSCheckPath"
     ${EndIf}
-    ${If} $R3 = 1
-      ${If} "${KIND}" == "file"
-        StrCpy $R1 0
-        StrCpy $WSAttempt 0
-        ${While} $WSAttempt < 3
-        ${AndIf} $R1 = 0
-          ClearErrors
-          Delete "$WSPath"
-          ${IfNot} ${Errors}
-            StrCpy $R1 1
-          ${Else}
-            Sleep 100
-            IntOp $WSAttempt $WSAttempt + 1
-          ${EndIf}
-        ${EndWhile}
-      ${Else}
-        ClearErrors
-        RMDir /r "$WSPath"
-      ${EndIf}
-      ${If} ${FileExists} "$WSPath"
+    ${If} ${FileExists} "$WSCheckPath"
+      ${If} $WSCleanRebootOk = 1
         ${If} "${KIND}" == "file"
-          Delete /REBOOTOK "$WSPath"
+          Delete /REBOOTOK "$WSCheckPath"
         ${Else}
-          RMDir /r /REBOOTOK "$WSPath"
+          RMDir /r /REBOOTOK "$WSCheckPath"
         ${EndIf}
       ${EndIf}
+      DetailPrint "Werkschaft: retained locked residue at $WSCheckPath"
     ${EndIf}
   ${EndIf}
-  !insertmacro WS_POP_REGS
+!macroend
+
+!macro WS_CLEAN_CHILD NAME KIND SOURCE
+  !insertmacro WS_CLEAN_CHILD_CORE "${NAME}" "${KIND}" "${SOURCE}" ""
+!macroend
+
+!macro WS_CLEAN_CHILD_UN NAME KIND SOURCE
+  !insertmacro WS_CLEAN_CHILD_CORE "${NAME}" "${KIND}" "${SOURCE}" "un."
 !macroend
 
 ; Per-install-directory exclusion lock at
@@ -667,7 +688,7 @@ Function ${UN}WSAcquireLock
   CreateDirectory "$INSTDIR"
   StrCpy $WSLockPath "$INSTDIR\.werkschaft-install.lock"
   ${If} ${FileExists} "$WSLockPath"
-    System::Call 'kernel32::GetFileAttributesW(w $WSLockPath) i .r0'
+    System::Call 'kernel32::GetFileAttributesW(w "$WSLockPath") i .r0'
     IntOp $1 $0 & 1024
     IntOp $2 $0 & 16
     ${If} $1 != 0
@@ -677,8 +698,16 @@ Function ${UN}WSAcquireLock
   ${EndIf}
   StrCpy $3 0
   ${While} $3 < 20
-  ${AndIf} $WSLockOk = 0
-    System::Call 'kernel32::CreateFileW(w $WSLockPath, i -1073676288, i 0, p 0, i 3, i 128, p 0) p .r4'
+    ${If} $WSLockOk = 1
+      ${Break}
+    ${EndIf}
+    ; GENERIC_READ|GENERIC_WRITE|DELETE (0xC0010000 as signed -1073676288,
+    ; so the delete disposition below is permitted), share mode 0,
+    ; OPEN_ALWAYS (4; 3 would be OPEN_EXISTING and could not create the
+    ; lock), FILE_ATTRIBUTE_NORMAL|OPEN_REPARSE_POINT (0x02000080): a
+    ; reparse lock opens as the link itself and is refused below, never
+    ; followed to its target.
+    System::Call 'kernel32::CreateFileW(w "$WSLockPath", i -1073676288, i 0, p 0, i 4, i 33554560, p 0) p .r4'
     ${If} $4 == "-1"
     ${OrIf} $4 == "4294967295"
     ${OrIf} $4 == "0"
@@ -687,13 +716,24 @@ Function ${UN}WSAcquireLock
     ${Else}
       StrCpy $WSLockHandle $4
       System::Call 'kernel32::GetFileSizeEx(p $WSLockHandle, *l .r5) i .r6'
-      ${If} $6 = 0
+      ; GetFileSizeEx returns NONZERO on success; only an empty file goes
+      ; on to the delete-disposition step.
+      ${If} $6 != 0
       ${AndIf} $5 == "0"
-        System::Call '*(&i1 1) p .r7'
-        System::Call 'kernel32::SetFileInformationByHandle(p $WSLockHandle, i 4, p r7, i 1) i .r6'
-        System::Free $7
-        StrCpy $WSLockOk 1
-      ${Else}
+        System::Call 'kernel32::GetFileAttributesW(w "$WSLockPath") i .r0'
+        IntOp $1 $0 & 1024
+        IntOp $2 $0 & 16
+        ${If} $1 = 0
+        ${AndIf} $2 = 0
+          System::Call '*(&i1 1) p .r7'
+          System::Call 'kernel32::SetFileInformationByHandle(p $WSLockHandle, i 4, p r7, i 1) i .r6'
+          System::Free $7
+          ${If} $6 != 0
+            StrCpy $WSLockOk 1
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      ${If} $WSLockOk != 1
         System::Call 'kernel32::CloseHandle(p $WSLockHandle) i .r6'
         StrCpy $WSLockHandle ""
         Goto ws_lock_done
@@ -720,27 +760,32 @@ FunctionEnd
 ; stops. Runs under the lock, so the reserved name cannot be swept or
 ; raced by a peer installer.
 Function WSReserveBackup
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
   StrCpy $WSReserveOk 0
   StrCpy $WSBackupName ""
   StrCpy $WSBackupDir ""
   System::Call 'kernel32::GetCurrentProcessId() i .r0'
   System::Call 'kernel32::GetTickCount() i .r1'
-  ${If} $0 < 0
-    IntOp $0 $0 + 4294967296
-  ${EndIf}
-  ${If} $1 < 0
-    IntOp $1 $1 + 4294967296
-  ${EndIf}
+  ; DWORD pid/tick are unsigned: IntFmt %u renders them without the
+  ; signed wrap an IntOp +4294967296 correction would introduce.
+  IntFmt $WSPidFmt "%u" $0
+  IntFmt $WSTickFmt "%u" $1
   StrCpy $2 0
   ${While} $2 < 100
-  ${AndIf} $WSReserveOk = 0
-    StrCpy $WSBackupName ".old-$0-$1-$2"
+    ${If} $WSReserveOk = 1
+      ${Break}
+    ${EndIf}
+    StrCpy $WSBackupName ".old-$WSPidFmt-$WSTickFmt-$2"
     StrCpy $WSBackupDir "$INSTDIR\$WSBackupName"
-    System::Call 'kernel32::CreateDirectoryW(w $WSBackupDir, p 0) i .r3'
+    System::Call 'kernel32::CreateDirectoryW(w "$WSBackupDir", p 0) i .r3 ?e'
+    Pop $4
     ${If} $3 != 0
       StrCpy $WSReserveOk 1
     ${Else}
-      System::Call 'kernel32::GetLastError() i .r4'
       ${If} $4 != 183
         StrCpy $2 100
       ${Else}
@@ -748,6 +793,11 @@ Function WSReserveBackup
       ${EndIf}
     ${EndIf}
   ${EndWhile}
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 
 ; Publish the commit marker only after the whole install succeeded and
@@ -756,32 +806,93 @@ FunctionEnd
 ; .werkschaft-committed with write-through. A backup without this marker
 ; is active, interrupted or uncertain and is never cleaned by a sweep.
 Function WSWriteCommitMarker
+  Push $0
+  Push $9
+  Push $R1
+  Push $R2
+  Push $R3
   StrCpy $WSMarkerOk 0
   StrCpy $WSMarkerTmp "$WSBackupDir\.werkschaft-committed.tmp"
   StrCpy $WSMarkerPath "$WSBackupDir\.werkschaft-committed"
-  ClearErrors
-  FileOpen $R1 "$WSMarkerTmp" w
-  ${If} ${Errors}
-    Return
-  ${EndIf}
-  FileWrite $R1 "$WSBackupName"
-  FileClose $R1
-  System::Call 'kernel32::CreateFileW(w $WSMarkerTmp, i 1073741824, i 3, p 0, i 3, i 128, p 0) p .r2'
-  ${If} $2 == "-1"
-  ${OrIf} $2 == "4294967295"
-  ${OrIf} $2 == "0"
-    Return
-  ${EndIf}
-  System::Call 'kernel32::FlushFileBuffers(p $2) i .r3'
-  ${If} $3 = 0
-    System::Call 'kernel32::CloseHandle(p $2) i .r4'
-    Return
-  ${EndIf}
-  System::Call 'kernel32::CloseHandle(p $2) i .r3'
-  System::Call 'kernel32::MoveFileExW(w $WSMarkerTmp, w $WSMarkerPath, i 8) i .r3'
-  ${If} $3 != 0
-    StrCpy $WSMarkerOk 1
-  ${EndIf}
+  StrCpy $0 0
+  ${While} $0 < 6
+    ${If} $WSMarkerOk = 1
+      ${Break}
+    ${EndIf}
+    StrCpy $9 1
+    ClearErrors
+    FileOpen $R1 "$WSMarkerTmp" w
+    ${If} ${Errors}
+      StrCpy $9 0
+    ${EndIf}
+    ${If} $9 = 1
+      ClearErrors
+      FileWrite $R1 "$WSBackupName"
+      ${If} ${Errors}
+        StrCpy $9 0
+      ${EndIf}
+      ClearErrors
+      FileClose $R1
+      ${If} ${Errors}
+        StrCpy $9 0
+      ${EndIf}
+    ${EndIf}
+    ${If} $9 = 1
+      ClearErrors
+      FileOpen $R1 "$WSMarkerTmp" r
+      ${If} ${Errors}
+        StrCpy $9 0
+      ${Else}
+        ClearErrors
+        FileRead $R1 $R2
+        ${If} ${Errors}
+          StrCpy $9 0
+        ${EndIf}
+        FileClose $R1
+        ${If} $9 = 1
+          StrCpy $WSEqA $R2
+          StrCpy $WSEqB "$WSBackupName"
+          Call WSExactEqual
+          ${If} $WSEqOk != 1
+            StrCpy $9 0
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ${If} $9 = 1
+      System::Call 'kernel32::CreateFileW(w "$WSMarkerTmp", i 1073741824, i 3, p 0, i 3, i 128, p 0) p .r2'
+      ${If} $2 == "-1"
+      ${OrIf} $2 == "4294967295"
+      ${OrIf} $2 == "0"
+        StrCpy $9 0
+      ${EndIf}
+    ${EndIf}
+    ${If} $9 = 1
+      System::Call 'kernel32::FlushFileBuffers(p $2) i .r3'
+      ${If} $3 = 0
+        StrCpy $9 0
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p $2) i .r3'
+      ${If} $3 = 0
+        StrCpy $9 0
+      ${EndIf}
+    ${EndIf}
+    ${If} $9 = 1
+      System::Call 'kernel32::MoveFileExW(w "$WSMarkerTmp", w "$WSMarkerPath", i 8) i .r3'
+      ${If} $3 != 0
+        StrCpy $WSMarkerOk 1
+      ${EndIf}
+    ${EndIf}
+    ${If} $WSMarkerOk != 1
+      Sleep 250
+      IntOp $0 $0 + 1
+    ${EndIf}
+  ${EndWhile}
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $9
+  Pop $0
 FunctionEnd
 
 ; Sweep committed backups under $INSTDIR. A candidate must match
@@ -792,7 +903,7 @@ FunctionEnd
 ; candidate loses only its typed owned children; the marker is deleted
 ; only when nothing else remains, so locked residue keeps its marker
 ; for the next sweep. Runs under the install lock in both contexts.
-!macro WS_SWEEP_FUNCTIONS UN
+!macro WS_SWEEP_FUNCTIONS UN ACTION
 Function ${UN}WSSweepCommittedBackups
   Push $R0
   Push $R1
@@ -814,7 +925,10 @@ Function ${UN}WSSweepCommittedBackups
     ${EndIf}
     ${If} $R9 = 1
       StrCpy $R4 $R1 5 0
-      ${If} $R4 != ".old-"
+      StrCpy $WSEqA $R4
+      StrCpy $WSEqB ".old-"
+      Call ${UN}WSExactEqual
+      ${If} $WSEqOk != 1
         StrCpy $R9 0
       ${EndIf}
     ${EndIf}
@@ -823,7 +937,9 @@ Function ${UN}WSSweepCommittedBackups
       StrCpy $R5 0
       StrCpy $R6 0
       ${While} $R3 < $R7
-      ${AndIf} $R9 = 1
+        ${If} $R9 != 1
+          ${Break}
+        ${EndIf}
         StrCpy $R4 $R1 1 $R3
         ${If} $R4 == "-"
           ${If} $R6 = 0
@@ -856,8 +972,7 @@ Function ${UN}WSSweepCommittedBackups
       ${EndIf}
     ${EndIf}
     ${If} $R9 = 1
-      System::Call 'kernel32::GetFileAttributesW(w $R2) i .r0'
-      StrCpy $R8 $0
+      System::Call 'kernel32::GetFileAttributesW(w "$R2") i .r8'
       IntOp $R3 $R8 & 16
       IntOp $R4 $R8 & 1024
       ${If} $R3 = 0
@@ -865,11 +980,13 @@ Function ${UN}WSSweepCommittedBackups
         StrCpy $R9 0
       ${EndIf}
     ${EndIf}
+    ${If} ${FileExists} "$R2\.stage"
+      StrCpy $R9 0
+    ${EndIf}
     StrCpy $R6 "$R2\.werkschaft-committed"
     ${If} $R9 = 1
       ${If} ${FileExists} "$R6"
-        System::Call 'kernel32::GetFileAttributesW(w $R6) i .r0'
-        StrCpy $R8 $0
+        System::Call 'kernel32::GetFileAttributesW(w "$R6") i .r8'
         IntOp $R3 $R8 & 16
         IntOp $R4 $R8 & 1024
         ${If} $R3 != 0
@@ -886,16 +1003,37 @@ Function ${UN}WSSweepCommittedBackups
       ${If} ${Errors}
         StrCpy $R9 0
       ${Else}
+        ClearErrors
         FileRead $R7 $R8
-        FileClose $R7
-        ${If} $R8 != $R1
+        ${If} ${Errors}
           StrCpy $R9 0
+        ${EndIf}
+        ${If} $R9 = 1
+          StrCpy $R3 ""
+          FileRead $R7 $R3
+          ${If} $R3 != ""
+            StrCpy $R9 0
+          ${EndIf}
+        ${EndIf}
+        ClearErrors
+        FileClose $R7
+        ${If} ${Errors}
+          StrCpy $R9 0
+        ${EndIf}
+        ${If} $R9 = 1
+          StrCpy $WSEqA $R8
+          StrCpy $WSEqB $R1
+          Call ${UN}WSExactEqual
+          ${If} $WSEqOk != 1
+            StrCpy $R9 0
+          ${EndIf}
         ${EndIf}
       ${EndIf}
     ${EndIf}
     ${If} $R9 = 1
       StrCpy $WSCleanBase $R2
-      !insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD
+      StrCpy $WSCleanRebootOk 1
+      !insertmacro WS_OWNED_ENTRIES ${ACTION}
       StrCpy $R9 0
       FindFirst $R7 $R8 "$R2\*"
       ${While} $R8 != ""
@@ -912,6 +1050,9 @@ Function ${UN}WSSweepCommittedBackups
       ${If} $R9 = 0
         Delete "$R6"
         RMDir "$R2"
+        ${If} ${FileExists} "$R2"
+          DetailPrint "Werkschaft: retained locked residue at $R2"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
     FindNext $R0 $R1
@@ -931,8 +1072,8 @@ Function ${UN}WSSweepCommittedBackups
   Pop $R0
 FunctionEnd
 !macroend
-!insertmacro WS_SWEEP_FUNCTIONS ""
-!insertmacro WS_SWEEP_FUNCTIONS "un."
+!insertmacro WS_SWEEP_FUNCTIONS "" WS_CLEAN_CHILD
+!insertmacro WS_SWEEP_FUNCTIONS "un." WS_CLEAN_CHILD_UN
 
 ; --- install ----------------------------------------------------------------
 
@@ -944,7 +1085,8 @@ Section "Install"
   StrCpy $WSInstalledCount 0
   Call WSAcquireLock
   ${If} $WSLockOk != 1
-    Abort "Another installer or cleanup holds $INSTDIR\.werkschaft-install.lock, or it is not an empty regular file. Close the other process and retry; the lock was preserved at $INSTDIR\.werkschaft-install.lock and the previous installation is untouched."
+    StrCpy $WSFailMsg "Another installer or cleanup holds $INSTDIR\.werkschaft-install.lock, or it is not an empty regular file. Close the other process and retry; the lock was preserved at $INSTDIR\.werkschaft-install.lock and the previous installation is untouched."
+    Goto ws_fail_release
   ${EndIf}
   Call CloseRunningApp
   ; Brief settle so AV handle scans from the kill release their locks
@@ -957,33 +1099,64 @@ Section "Install"
     Goto ws_fail_release
   ${EndIf}
   StrCpy $WSStageDir "$WSBackupDir\.stage"
+  ClearErrors
   CreateDirectory "$WSStageDir"
+  ${If} ${Errors}
+    Goto ws_staged_fail
+  ${EndIf}
   ; Stage and validate the whole new payload before anything in
   ; $INSTDIR is touched: a failed or fatal extraction leaves the prior
   ; installation untouched and the staging retained as uncertain. The
   ; error flag is checked after every step, passive/silent included.
   ClearErrors
+  ; Passive (/P) keeps its progress UI, but staging runs silent and
+  ; with SetOverwrite try, so a fatal File/decompression error can
+  ; never raise a Retry dialog or wait for a manual close; every
+  ; step's error flag is checked explicitly instead.
+  SetOverwrite try
+  ${If} $PassiveMode = 1
+    SetSilent silent
+  ${EndIf}
+  ClearErrors
   SetOutPath "$WSStageDir"
+  ${If} ${Errors}
+    Goto ws_staged_fail
+  ${EndIf}
+  ClearErrors
   File /r "${SOURCE_DIR}\*"
   ${If} ${Errors}
     Goto ws_staged_fail
   ${EndIf}
   ClearErrors
   SetOutPath "$WSStageDir\resources"
+  ${If} ${Errors}
+    Goto ws_staged_fail
+  ${EndIf}
+  ClearErrors
   File "/oname=installer-owned.json" "${UNINSTALL_LIST}.json"
   ${If} ${Errors}
     Goto ws_staged_fail
   ${EndIf}
-  ClearErrors
-  FileOpen $R0 "$WSStageDir\resources\bundle-type" w
-  ${If} ${Errors}
+  Call WSWriteStagedBundleType
+  ${If} $WSBundleOk != 1
     Goto ws_staged_fail
   ${EndIf}
-  FileWrite $R0 "nsis"
-  FileClose $R0
-  ClearErrors
-  WriteUninstaller "$WSStageDir\uninstall.exe"
-  ${If} ${Errors}
+  StrCpy $WSUninstOk 0
+  StrCpy $WSAttempt 0
+  ${While} $WSAttempt < 6
+    ${If} $WSUninstOk = 1
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    WriteUninstaller "$WSStageDir\uninstall.exe"
+    ${If} ${Errors}
+      Sleep 250
+      IntOp $WSAttempt $WSAttempt + 1
+    ${Else}
+      StrCpy $WSUninstOk 1
+    ${EndIf}
+  ${EndWhile}
+  ${If} $WSUninstOk != 1
     Goto ws_staged_fail
   ${EndIf}
   StrCpy $WSValidateFailures 0
@@ -996,6 +1169,10 @@ Section "Install"
   ${EndIf}
   ${GetSize} "$WSStageDir" "/S=0K" $WSStageSizeFmt $0 $1
   IntFmt $WSStageSizeFmt "0x%08X" $WSStageSizeFmt
+  ${If} $PassiveMode = 1
+    SetSilent normal
+  ${EndIf}
+  SetOverwrite on
   ; Reset the output directory before any rename, and keep it there.
   SetOutPath "$INSTDIR"
   ; Backup pass (no new payload in place yet): move every existing
@@ -1013,40 +1190,10 @@ Section "Install"
     Goto ws_rollback
   ${EndIf}
 
-  ; Overwrite Tauri's uninstall entry under the same key.
-  ClearErrors
-  DeleteRegKey HKCU "${UNINSTKEY}"
-  WriteRegStr HKCU "${MANUPRODUCTKEY}" "" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\resources\app\icons\icon.ico$\""
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
-  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
-  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$WSStageSizeFmt"
-  ${If} ${Errors}
-    Goto ws_rollback
-  ${EndIf}
-
-  ClearErrors
-  !insertmacro CreateAppShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-  ${If} $UpdateMode = 1
-    ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
-      !insertmacro CreateAppShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
-    ${EndIf}
-  ${Else}
-    !insertmacro CreateAppShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
-  ${EndIf}
-  ${If} ${Errors}
-    Goto ws_rollback
-  ${EndIf}
-
   ; The stage must be absent at commit, and the marker is published
-  ; only now that every install step above has succeeded.
+  ; only now that every install step above has succeeded. Publishing
+  ; the marker is the commit point: nothing after it rolls back, and
+  ; a marker error before publishing never publishes malformed state.
   RMDir "$WSStageDir"
   ${If} ${FileExists} "$WSStageDir"
     Goto ws_rollback
@@ -1061,6 +1208,36 @@ Section "Install"
     IntOp $R0 $R0 - 1
   ${EndWhile}
   StrCpy $WSInstalledCount 0
+  ; Best-effort legacy HKCU/shortcut behaviour, after commit. The
+  ; registry and links must never reference a rolled-back payload,
+  ; and the stale error flag DeleteRegKey sets on a clean install
+  ; (key absent) must never trigger rollback, so errors here are
+  ; cleared rather than acted on.
+  ClearErrors
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  ClearErrors
+  WriteRegStr HKCU "${MANUPRODUCTKEY}" "" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\resources\app\icons\icon.ico$\""
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
+  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$WSStageSizeFmt"
+  ClearErrors
+  !insertmacro CreateAppShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  ${If} $UpdateMode = 1
+    ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+      !insertmacro CreateAppShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
+    ${EndIf}
+  ${Else}
+    !insertmacro CreateAppShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${EndIf}
+  ClearErrors
   ; Best-effort disposal of the just-committed backup (and any stale
   ; committed ones); locked residue keeps its marker for a later sweep.
   Call WSSweepCommittedBackups
@@ -1087,24 +1264,17 @@ Section "Install"
     ${While} $R0 > 0
       Pop $WSRollbackName
       IntOp $R0 $R0 - 1
-      StrCpy $WSPath "$INSTDIR\$WSRollbackName"
+      StrCpy $WSCheckPath "$INSTDIR\$WSRollbackName"
+      StrCpy $WSCheckKind "any"
+      Call WSCheckTyped
       StrCpy $WSActionFlag 0
-      ${If} ${FileExists} "$WSPath"
-        System::Call 'kernel32::GetFileAttributesW(w $WSPath) i .r0'
-        IntOp $1 $0 & 1024
-        ${If} $1 = 0
-          StrCpy $WSAttempt 0
-          ${While} $WSAttempt < 12
-          ${AndIf} $WSActionFlag = 0
-            ClearErrors
-            Rename "$WSPath" "$WSStageDir\$WSRollbackName"
-            ${IfNot} ${Errors}
-              StrCpy $WSActionFlag 1
-            ${Else}
-              Sleep 250
-              IntOp $WSAttempt $WSAttempt + 1
-            ${EndIf}
-          ${EndWhile}
+      ${If} $WSCheckOk = 1
+        StrCpy $WSRenameSrc $WSCheckPath
+        StrCpy $WSRenameDst "$WSStageDir\$WSRollbackName"
+        StrCpy $WSRenameMax 12
+        Call WSRenameRetry
+        ${If} $WSRenameOk = 1
+          StrCpy $WSActionFlag 1
         ${EndIf}
       ${EndIf}
       ${If} $WSActionFlag = 0
@@ -1116,6 +1286,7 @@ Section "Install"
     ; restore the prior entries. No blind deletion anywhere: the backup
     ; directory survives unless it is left completely empty.
     StrCpy $WSCleanBase "$WSStageDir"
+    StrCpy $WSCleanRebootOk 0
     !insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD
     StrCpy $WSRestoreFailures 0
     !insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE
@@ -1139,6 +1310,10 @@ Section "Install"
 
   ws_fail_release:
     Call WSReleaseLock
+    ${If} $PassiveMode = 1
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
     Abort "$WSFailMsg"
 
   ws_install_done:
@@ -1168,12 +1343,15 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
   StrCpy $WSCleanBase "$INSTDIR"
-  !insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD
+  StrCpy $WSCleanRebootOk 0
+  !insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD_UN
+  ; Registry removal stays inside the lock: releasing first would let
+  ; a concurrent install rewrite the keys this uninstall then deletes.
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  DeleteRegValue HKCU "${MANUPRODUCTKEY}" ""
+  DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
   ; Release the lock (deleting the empty lock file by handle) before
   ; the root RMDir, so an otherwise empty $INSTDIR can be removed.
   Call un.WSReleaseLock
   RMDir "$INSTDIR"
-  DeleteRegKey HKCU "${UNINSTKEY}"
-  DeleteRegValue HKCU "${MANUPRODUCTKEY}" ""
-  DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
 SectionEnd
