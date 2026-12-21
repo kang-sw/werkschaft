@@ -78,6 +78,7 @@ type conv struct {
 	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
 	deletionCloseConsumed bool
 	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	hiddenMirror          atomic.Bool
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
 	// procMirror mirrors c.proc != nil && !c.closed under mu for
@@ -133,7 +134,8 @@ type conv struct {
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
-	// under it before it drops the held messages.
+	// under it before it drops the held messages. Even on the loop, read
+	// closed and hidden through their mirrors when not holding mu.
 	mu  sync.Mutex
 	rec Record
 	// Accepted selection while a Brain choice switch stages a provisional rec.

@@ -209,6 +209,7 @@ func (c *conv) syncStateLocked() {
 		c.lifecycleHolderID = c.rec.HolderID
 	}
 	c.closedMirror.Store(c.closed)
+	c.hiddenMirror.Store(c.hidden)
 	c.closedOrParked.Store(c.closed || c.parkedOut)
 	c.awakeMirror.Store(c.awakeNoExecLocked())
 	c.procMirror.Store(c.proc != nil && !c.closed)

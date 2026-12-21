@@ -443,6 +443,8 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			fmt.Fprintf(r.opts.Log, "agent %s: %s\n", rec.ReplyID, c.lastErr)
 		}
 		c.hidden = hidden
+		// Reattachment can run loop helpers before the final state sync.
+		c.hiddenMirror.Store(hidden)
 	}
 	c.live.wake = func() {
 		if slot := c.live.currentSlot(); slot != nil {
@@ -515,7 +517,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		c.rec.historicalAssociation = false
 		c.mu.Unlock()
 	}
-	// Mirror initial awake/closed state before exposing c in r.convs or liveOwners.
+	// Mirror initial lifecycle and awake state before exposing c in r.convs or liveOwners.
 	c.syncStateLocked()
 	if syncSlotOnStart && r.opts.beforeUnparkPublish != nil {
 		r.opts.beforeUnparkPublish(rec.ReplyID)
