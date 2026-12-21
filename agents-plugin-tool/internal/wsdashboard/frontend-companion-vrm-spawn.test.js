@@ -44,7 +44,7 @@ async function setup(opts = {}) {
     fetchPackAsset: async (pack, file) => { fetches.push(pack.id + "@" + pack.rev + ":" + file); return { buffer: new ArrayBuffer(8), rev: pack.rev }; }
   };
   const g = {
-    WsCompanion: C, Path2D, Blob, AbortController,
+    WsCompanion: C, Path2D, Blob, AbortController, setTimeout, clearTimeout,
     document: { createElement: () => spyCanvas(log) },
     createImageBitmap: async () => { const bmp = { width: 64, height: 32, closed: false, close() { this.closed = true; } }; decoded.push(bmp); return bmp; },
     matchMedia: () => mq,
@@ -79,7 +79,8 @@ async function setup(opts = {}) {
       return true;
     },
     wake: () => { env.wakes++; },
-    getOwner: () => env.owner
+    getOwner: () => env.owner,
+    ...(opts.lifecycle ? { onSpawnLifecycle: opts.lifecycle } : {})
   };
   const deps = new Proxy(base, { get(t, k) { env.accessed.add(k); return t[k]; } });
   const S = C.vrmSpawn.create(deps);
@@ -574,4 +575,99 @@ test("mixer cue without scale matches pop defaults", async () => {
   t.frames(1, 1);
   assert.equal(t.inst("cue"), undefined);
   assert.equal(t.inst("pop:agent_spawn"), undefined);
+});
+
+test("lifecycle emits actual placed/released with mixer and replay seqs for replace, despawn and clear", async () => {
+  const events = [];
+  const t = await setup({ lifecycle: e => { events.push(e); if (e.key === "boom") throw new Error("observer failed"); } });
+  const sig = e => [e.type, e.reason, e.key, e.seq, e.mixerSeq, e.instanceSeq];
+  t.S.spawn([particle("a", "sparkle")], null);
+  t.S.fromMixer({ ...particle("m", "hearts"), seq: 7 });
+  t.S.spawn([particle("boom", "sweat")], null);
+  assert.ok(t.inst("boom"), "a faulty lifecycle observer must not break placement");
+  t.S.spawn([particle("a", "zzz")], null);
+  assert.deepEqual(events.map(sig), [
+    ["placed", "", "a", 1, null, 1],
+    ["placed", "", "m", 7, 7, 2],
+    ["placed", "", "boom", 3, null, 3],
+    ["released", "replaced", "a", 1, null, 1],
+    ["placed", "", "a", 4, null, 4],
+  ]);
+  t.S.spawn({ id: "m", action: "despawn" }, null);
+  assert.equal(t.inst("m").fading, true, "explicit despawn fades before release");
+  t.frames(10);
+  assert.equal(t.inst("m"), undefined);
+  assert.deepEqual(sig(events.at(-1)), ["released", "despawn", "m", 7, 7, 2]);
+  t.S.clear("sm");
+  t.frames(10);
+  assert.deepEqual(events.filter(e => e.type === "released" && e.reason === "clear").map(e => e.key).sort(), ["a", "boom"]);
+  t.S.spawn([particle("z", "sparkle")], null);
+  t.S.clear("reset");
+  assert.equal(t.S.debugState().live, 0, "reset clear drops instances at once");
+  assert.deepEqual(sig(events.at(-1)), ["released", "reset", "z", 5, null, 5]);
+});
+
+test("lifecycle reports TTL expiry, owner-change release and cap eviction", async () => {
+  const events = [];
+  const t = await setup({ lifecycle: e => events.push(e) });
+  const released = key => events.filter(e => e.type === "released" && e.key === key).map(e => e.reason);
+  t.S.spawn([particle("ttl", "sparkle", { ttlMs: 100 })], null);
+  t.frames(7);
+  assert.deepEqual(released("ttl"), ["expired"], "TTL expiry is an actual renderer release");
+  t.env.owner = "A";
+  t.S.fromMixer({ ...particle("owned", "hearts"), seq: 3 });
+  t.frames(1);
+  assert.equal(t.inst("owned").owner, "held");
+  assert.equal(events.find(e => e.key === "owned" && e.type === "placed").mixerSeq, 3);
+  t.env.owner = "B";
+  t.frames(1);
+  assert.equal(t.inst("owned").fading, true, "owner change starts the release fade");
+  t.frames(10);
+  assert.deepEqual(released("owned"), ["owner"], "owner change releases with reason owner");
+  for (let i = 1; i <= 5; i++) t.S.spawn(particle("p" + i, "sparkle"), null);
+  assert.deepEqual(released("p1"), ["evicted"], "cap overflow evicts the oldest preset");
+  assert.equal(t.inst("p1"), undefined);
+  assert.ok(t.inst("p5"));
+  assert.equal(t.S.debugState().evictions, 1);
+});
+
+test("suspension prevents rAF ageing while forced frames age spawns explicitly", async () => {
+  const t = await setup();
+  t.S.spawn([particle("s", "sparkle", { ttlMs: 10000 })], null);
+  t.frames(2);
+  const before = t.inst("s").ageMs;
+  assert.ok(before > 0);
+  t.S.setSuspended(true);
+  t.frames(10, 0.1);
+  assert.equal(t.inst("s").ageMs, before, "suspended frame() never ages instances");
+  t.S.frame(0.5, true);
+  assert.ok(Math.abs(t.inst("s").ageMs - (before + 500)) < 1.5, "forced frame ages by the explicit dt");
+  t.S.setSuspended(false);
+  t.frames(1, 0.1);
+  assert.ok(t.inst("s").ageMs > before + 500, "unsuspended frame() ages again");
+});
+
+test("spawn readiness with a signal awaits in-flight sticker loads and aborts to the current classification", async () => {
+  const t = await setup();
+  const cls = r => ({ ready: [...r.ready], pending: [...r.pending], failed: [...r.failed] });
+  t.S.spawn([sticker("s", "heart_big")], null);
+  const aborted = new AbortController();
+  aborted.abort();
+  assert.deepEqual(cls(await t.S.ready({ signal: aborted.signal })),
+    { ready: [], pending: ["heart_big"], failed: [] }, "pre-aborted signal returns the still-loading classification");
+  assert.deepEqual(cls(await t.S.ready({ signal: new AbortController().signal })),
+    { ready: ["heart_big"], pending: [], failed: [] }, "signal-guarded readiness resolves once the texture lands");
+  assert.equal(t.fetches.length, 1, "readiness never starts a second load");
+  assert.deepEqual(cls(await t.S.ready({ signal: new AbortController().signal })),
+    { ready: ["heart_big"], pending: [], failed: [] }, "ready stickers classify immediately on later calls");
+});
+
+test("spawn readiness without a signal awaits in-flight sticker loads instead of returning prematurely", async () => {
+  const t = await setup();
+  const cls = r => ({ ready: [...r.ready], pending: [...r.pending], failed: [...r.failed] });
+  t.S.spawn([sticker("s", "heart_big")], null);
+  assert.deepEqual(cls(await t.S.ready()),
+    { ready: ["heart_big"], pending: [], failed: [] }, "no-signal readiness waits for the load (no resolved-noop racer) and the sticker lands");
+  assert.deepEqual(cls(await t.S.ready({ timeoutMs: 10000 })),
+    { ready: ["heart_big"], pending: [], failed: [] }, "no-signal readiness with an explicit timeout also classifies the landed sticker");
 });

@@ -73,12 +73,12 @@ explicit user operations.
 - Draft pose Undo/Redo takes priority over AST history; Key clears draft history after committing the pose. Alt+Click sets the orbit pivot. IK cues support in-place editing and stage picking for targets and poles. Inspector accordion sections group the authoring controls.
 - Bundled `std:` clips preview read-only. Unpack one or all into the active local pack to edit them; new catalog entries default to `expose: false`. Official and other nonlocal packs preview read-only with Fork to Local, which switches to an editable copy while preserving the source pack.
 - The Studio Agent chat is a real session iframe for the local pack. Before sending, Studio flushes dirty clips and calibration and submits the current selection and recent tweaks to the session's memory context. A save failure leaves the draft intact. Agent file changes arrive through SSE, retain playhead, accumulated loop time, and orbit, and become Undo/Redo steps. Invalid agent bytes show a validation error while retaining the last valid preview; undoing that error saves the valid snapshot with the fresh revision.
-- The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog to seed a new or custom clip; refuses an existing key without `overwrite:true`), `studio.materialize` (copy an inherited base `clip_key` into `clips-v2/<key>.clip2.json` and `pack.json`, or `state_machine: true` into `state-machine.js` and `pack.json` before local editing), `studio.inspect` (pack and live Studio snapshot including `local_clips_v2`, `inherited_clips_v2`, and `state_machine_source`), `studio.capture` (four-view PNG inspection), `studio.view_attachment` (inspect an image in the session inbox/attachments; accepts a bare filename or an absolute path within that session root, regular PNG/JPEG/WebP/GIF up to 10 MiB), and `studio.preview` (`select` by local or inherited `clip_key` or `std_ref`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
+- The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog to seed a new or custom clip; refuses an existing key without `overwrite:true`), `studio.materialize` (copy an inherited base `clip_key` into `clips-v2/<key>.clip2.json` and `pack.json`, or `state_machine: true` into `state-machine.js` and `pack.json` before local editing), `studio.inspect` (pack and live Studio snapshot including `local_clips_v2`, `inherited_clips_v2`, and `state_machine_source`), `studio.capture` (four-view/contact-sheet PNG inspection, including optional skeletal trace or layered replay), `studio.view_attachment` (inspect an image in the session inbox/attachments; accepts a bare filename or an absolute path within that session root, regular PNG/JPEG/WebP/GIF up to 10 MiB), and `studio.preview` (`select` by local or inherited `clip_key` or `std_ref`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
 - **Sparse inheritance workflow:** `ws-companion-vrm/v1` packs inherit embedded default Clip V2 actions/sentinels and the embedded default `state-machine.js` without storing local copies on disk; inherited assets already play, resolve as `blend` dependencies, and preview via `studio.preview` without local files, keeping forks and exports sparse. To edit an inherited asset locally, follow `studio.inspect` → `studio.materialize` (`clip_key` or `state_machine: true`) → `fs.read` / `fs.edit` → `studio.preview` / `studio.capture`. Use `GET /api/companion/state-machine/reference.js` only when no effective script exists (`state_machine_source: "none"`).
 - Awareness is shared by `studio.inspect` and the model-only `<ws-studio-context>` packet: `selected_at_s`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera` (`preset`, `position`, `target`), bounded `locked_keyframes`, `draft_pose` (`dirty`, `auto_key`, `draft_at_s`, bounded deltas), and server-authoritative `last_capture`. Browser context posts cannot set capture attachment paths. Preserve locked poses and timestamps; locks remain authoring metadata outside clip-v2 JSON. Normal chat preserves the uncommitted draft. Seek, playback, clip/pack switch, and external reload clear it, so commit with Key or copy the pose before those operations.
-- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full"})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`; use `true` to inspect the pose without prop occlusion. It requests an offscreen 2×2 PNG (Current Perspective, Front, Side, Top), preserving the live camera, pose, and playhead. The wait is bounded to 15 seconds and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`. Capture returns structured JSON in both output modes and, when the attachment is readable, also returns the rendered image inline as `ImageContent`; text-only clients such as `werk mcpclient` can use `attachment_path`.
-- Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, and payload size. An MCP upload must claim its active `capture_id` waiter before writing; duplicate, unknown, and timed-out IDs write nothing. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs; the active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
-- Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending; with chat unavailable it offers PNG preview/download. Captures do not lock keys or dispatch an AI turn.
+- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full", frames?: number, start_sec?: number, end_sec?: number, times_sec?: number[], view?: "quad" | "front_side" | "current" | "front" | "side" | "top", layered?: boolean, layered_events?: [{ at_sec, kind, payload? }], layered_preset?: "smoke", layered_duration_sec?: number})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`. Use `true` to inspect the pose without prop occlusion. A solo request returns an offscreen 2×2 PNG (Current Perspective, Front, Side, Top). Multi-frame and layered requests return a labeled Contact Sheet (see [Multi-frame Studio capture](#multi-frame-studio-capture)). Capture preserves the live camera, pose, and playhead. The wait is bounded to 15 seconds for one frame and 30 seconds for a sequence (including layered replay) and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`, plus sequence metadata when applicable. In layered mode the result sets `layered: true`, includes `layered_events` only when non-empty, and sets `layered_events_truncated: true` only when truncated. Capture returns structured JSON in both output modes and, when the attachment is readable, also returns the rendered image inline as `ImageContent`. Text-only clients such as `werk mcpclient` can use `attachment_path`.
+- Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Layered uploads add `layered` (`1`), optional `layered_events` (JSON array, up to 64 KiB), and `layered_events_truncated` (`1` when true). A layered capture can also post `layered` (`1`), a non-empty `layered_error` note (up to 1 KiB), and the bound `capture_id` with no image, resolving that request as `captured:false` without writing an attachment or changing `last_capture`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, layered timeline shape, and payload size. An MCP upload must claim its active `capture_id` waiter before writing. Duplicate, unknown, and timed-out IDs write nothing. A layered timeline must also fit the requested horizon. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs. The active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
+- Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending. With chat unavailable it offers PNG preview/download. The Mode D `Layered Capture` button stages a layered upload when Studio chat is available and falls back to the contact-sheet and event-JSON preview described under [Rig Studio preview](companion-spawn-stickers.md#rig-studio-preview) only when chat is unavailable or the upload fails before the 30-second deadline. Automated captures report failures instead of opening that preview. Captures do not lock keys or dispatch an AI turn.
 - The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
 
 State-machine scripts receive `user:voice_activity` on voice active/stage changes
@@ -193,6 +193,118 @@ through the editor's normal refresh path, including after rendering errors.
 Uploads report actual `mode`, `view`, `frame_count`, `frame_times_s` and `note`;
 an older tab which ignores sequence arguments is identified as a single quad
 capture. Single requests wait 15 seconds; sequence requests wait 30 seconds.
+
+#### Layered Mode D replay capture
+
+`layered: true` opts into deterministic forward-only replay of the bound state
+machine and mixer across `times_sec`. It returns the same Contact Sheet plus a
+timestamped event timeline. Omitting `layered` or passing `false` preserves
+solo capture behavior unchanged.
+
+**Limits.** `layered: true` requires `times_sec` with 2 to the view limit
+entries (`quad` 4, `front_side` 6, single views 12), each finite in 0 to 30
+seconds and non-decreasing. `layered_events`, `layered_preset: "smoke"`, and
+`layered_duration_sec` require `layered: true`. Events (at most 64) and the
+smoke preset are mutually exclusive. Layered capture excludes `frames`,
+`start_sec`, `end_sec`, and skeletal-trace options. Views, sheet sizes, and
+`hide_props` match multi-frame capture. The effective duration defaults to the
+last `times_sec` value, and `layered_duration_sec` may extend it up to 30
+seconds. Duplicate or zero timestamps render without advancing time. Each input
+event is `{ at_sec, kind, payload? }` with `at_sec` within the effective
+duration, a trimmed `kind` of 1 to 64 characters, and an optional JSON-object
+`payload`. The serialized event list is capped at 64 KiB.
+
+**Input handling.** Input events pass request validation but are not delivered
+verbatim to the state machine. Replay sanitizes each event against known event
+kinds and per-kind payload fields. Unknown kinds and events whose payload fails
+validation are skipped. Known payload fields are validated, clamped, or
+defaulted, and unlisted payload keys are dropped. Supplying neither events nor
+the smoke preset runs a reset state machine from `t = 0`. Inputs apply at the
+first 50 ms tick at or after `at_sec`, with `at_sec: 0` applied on the initial
+zero-delta tick. Inputs pending at a non-grid horizon flush in one final partial
+tick.
+
+**Clock and presets.** Replay uses the UTC epoch `2026-01-15T10:00:00Z` for its
+simulated clock and event times, so runs do not depend on the local timezone.
+The `layered_preset: "smoke"` preset replays the standard smoke sequence at that
+UTC epoch and rebases its timestamp-bearing payloads without changing ordinary
+smoke runs. Both update and built-in or legacy state machines replay
+deterministically with holds advanced in simulation time, and replay-fired
+`clip:mark` events feed into later state-machine ticks.
+
+**Isolation.** Replay runs a fresh isolated state machine. Replay memory writes
+are dropped and never touch live memory or mirror to the daemon. Live updates
+and mixer scheduling are held during replay and resume afterward along with the
+script, mixer, playhead, playback, selected bone, and other editor state. Live
+spawn sprites are cleared when replay starts and again when it exits. Clips are
+awaited before sampling, and sticker textures get a bounded wait of at most 2
+seconds or the remaining deadline, with still-loading textures reported in
+`note`. A loading or unavailable state machine or replay engine, a fallback, or
+a pack change fails the capture cleanly.
+
+**Result and events.** A layered result sets `layered: true` and includes
+`layered_events` only when non-empty. It sets `layered_events_truncated: true`
+only when the 256-entry or 64 KiB serialized limit drops later events. Event
+`t_sec` values keep fractional simulation seconds and are clamped non-decreasing
+within the horizon. Every event has `t_sec` and `type`, and its variant adds
+these fields.
+
+- `layer` adds `lane`, `clip`, and `action` (`enter`, `exit`, or `change`).
+- `fade` adds `lane`, `clip`, `phase` (`in`, `out`, or `crossfade`), and
+  `weight` from 0 to 1.
+- `mark` adds `clip`, `mark`, and optional `lane` when a clip mark fires.
+- `spawn` adds `id`, `seq`, `action` (`spawn` or `despawn`), and optional `kind`,
+  `asset_id`, `anchor`, and `ttl_ms`. Spawn entries come from actual sprite
+  lifetimes reconciled with mixer commands and deduplicated. They include
+  natural TTL expiry, owner changes, explicit despawn, and budget eviction.
+  Reset, dispose, and hide releases are omitted.
+
+Examples of a custom-event request and a timeline fragment.
+
+```json
+{
+  "layered": true,
+  "view": "front_side",
+  "times_sec": [0, 0.5, 1],
+  "layered_events": [
+    { "at_sec": 0, "kind": "lead:state_change", "payload": { "phase": "thinking", "inactive": false } },
+    { "at_sec": 0.5, "kind": "mail:received" }
+  ]
+}
+```
+
+```json
+[
+  { "t_sec": 0, "type": "layer", "lane": "base", "clip": "idle", "action": "enter" },
+  { "t_sec": 0.05, "type": "mark", "clip": "idle", "mark": "done", "lane": "base" },
+  { "t_sec": 0.1, "type": "spawn", "id": "spark", "action": "spawn", "kind": "particle", "asset_id": "sparkle", "anchor": "head", "seq": 3, "ttl_ms": 800 },
+  { "t_sec": 0.9, "type": "spawn", "id": "spark", "action": "despawn", "kind": "particle", "asset_id": "sparkle", "anchor": "head", "seq": 3, "ttl_ms": 800 },
+  { "t_sec": 1, "type": "fade", "lane": "base", "clip": "idle", "phase": "out", "weight": 0 },
+  { "t_sec": 1, "type": "layer", "lane": "base", "clip": "idle", "action": "exit" }
+]
+```
+
+**Deadlines and failures.** Layered capture shares the 30-second multi-frame
+wall-clock deadline. The deadline covers queueing, replay, sampling, and upload.
+The 30-second simulation horizon bounds work to at most 600 ticks but does not
+guarantee completion. Expiry or cancellation aborts replay, restores live
+execution, and releases the capture queue. With no connected tab, or when the
+stage disconnects before the request is published, the result is
+`connected: false` with a note. Once published, a silent disconnect or the
+30-second timeout returns `connected: true` and `captured: false` with a note
+(`the Rig Studio stage did not capture within 30 seconds` on timeout). A failed
+layered capture posted for a bound request resolves that request immediately as
+`captured: false` with the failure note and writes no attachment or
+`last_capture` change. An expired capture does not post that result, and late
+uploads are rejected.
+
+**Compatibility.** Solo calls and older callers remain compatible. Sending
+`layered` to an older binary is rejected as an unknown argument. An older Rig
+Studio tab returns a plain PNG without layered metadata, which the daemon
+reports as `captured: true` with note `layered replay not rendered (older Rig
+Studio tab)` and no timeline. An older daemon rejects the layered upload, so a
+manual `Layered Capture` uses the local preview fallback when its deadline has
+not expired.
 
 ## Historical 2D schema field reference
 

@@ -249,6 +249,74 @@ func parseStudioCaptureOptions(args map[string]any) (opts wsdashboard.CompanionS
 			opts.TraceSteps = &v
 		}
 	}
+	if raw, ok := args["layered"]; ok {
+		var valid bool
+		opts.Layered, valid = raw.(bool)
+		if !valid {
+			return opts, fmt.Errorf("layered must be a boolean")
+		}
+	}
+	if raw, ok := args["layered_preset"]; ok {
+		value, valid := raw.(string)
+		if !valid {
+			return opts, fmt.Errorf("layered_preset must be a string")
+		}
+		opts.LayeredPreset = strings.TrimSpace(value)
+	}
+	opts.LayeredDurationSec, err = number("layered_duration_sec")
+	if err != nil {
+		return opts, err
+	}
+	if raw, ok := args["layered_events"]; ok {
+		events, err := parseStudioLayeredInputEvents(raw)
+		if err != nil {
+			return opts, err
+		}
+		opts.LayeredEvents = events
+	}
 	_, _, err = wsdashboard.ValidateCompanionStudioCaptureOptions(opts)
 	return opts, err
+}
+
+// parseStudioLayeredInputEvents converts the JSON-decoded layered_events
+// argument into validated input events. Range and bound checks live in
+// ValidateCompanionStudioCaptureOptions; this pass only checks JSON shapes so
+// payloads stay the exact nested objects the caller supplied.
+func parseStudioLayeredInputEvents(raw any) ([]wsdashboard.CompanionStudioLayeredInputEvent, error) {
+	values, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("layered_events must be an array")
+	}
+	if len(values) > 64 {
+		return nil, fmt.Errorf("layered_events must have at most 64 entries")
+	}
+	events := make([]wsdashboard.CompanionStudioLayeredInputEvent, len(values))
+	for i, item := range values {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("layered_events[%d] must be an object", i)
+		}
+		for key := range entry {
+			if key != "at_sec" && key != "kind" && key != "payload" {
+				return nil, fmt.Errorf("layered_events[%d] has unknown field %q", i, key)
+			}
+		}
+		atSec, ok := entry["at_sec"].(float64)
+		if !ok || math.IsNaN(atSec) || math.IsInf(atSec, 0) {
+			return nil, fmt.Errorf("layered_events[%d].at_sec must be a finite number", i)
+		}
+		kind, ok := entry["kind"].(string)
+		if !ok {
+			return nil, fmt.Errorf("layered_events[%d].kind must be a string", i)
+		}
+		events[i] = wsdashboard.CompanionStudioLayeredInputEvent{AtSec: atSec, Kind: kind}
+		if payloadRaw, present := entry["payload"]; present {
+			payload, ok := payloadRaw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("layered_events[%d].payload must be an object", i)
+			}
+			events[i].Payload = payload
+		}
+	}
+	return events, nil
 }

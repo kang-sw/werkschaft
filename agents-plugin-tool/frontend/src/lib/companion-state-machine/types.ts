@@ -198,6 +198,13 @@ export type StateMachineContext = {
     windowMode: string;
     clockMs: number;
     timeOfDay: TimeOfDay;
+    /**
+     * Replay-only: true when clockMs is a replay UTC epoch rather than a
+     * local wall clock. Emitted by buildContext only for replay clocks so
+     * worker-local helpers (ctx.builtin hourRange guards) derive the same
+     * hour as ui.timeOfDay; ordinary contexts omit it entirely.
+     */
+    utcClock?: boolean;
     hover: HoverZone;
     routeKind?: RouteKind;
     focused?: boolean;
@@ -343,6 +350,8 @@ export const STRIKE_LIMIT = 3;
 export const TICK_INTERVAL_MS = 250;
 export const UPDATE_INTERVAL_MS = 50;
 export const UPDATE_EVENTS_MAX = 32;
+/** Replay-only stepUpdate bound: all injected events (<=64) plus clip:mark feedback (<=64). Real-time queue/ticker batches keep UPDATE_EVENTS_MAX. */
+export const REPLAY_UPDATE_EVENTS_MAX = 128;
 export const UPDATE_ACK_MS = 1000;
 export const SCRIPT_MAX_BYTES = 65536;
 

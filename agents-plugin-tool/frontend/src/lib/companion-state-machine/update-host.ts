@@ -8,7 +8,7 @@ import { buildContext, MS_MAX, sanitizeEvent } from "./dto.ts";
 import { MEMORY_INVALID_WARNING, stampMemoryWrite } from "./memory.ts";
 import { validateMixerState } from "./mixer-state.ts";
 import {
-  HARD_STALL_MS, SELF_BUDGET_MS, UPDATE_ACK_MS, UPDATE_EVENTS_MAX, UPDATE_INTERVAL_MS,
+  HARD_STALL_MS, REPLAY_UPDATE_EVENTS_MAX, SELF_BUDGET_MS, UPDATE_ACK_MS, UPDATE_EVENTS_MAX, UPDATE_INTERVAL_MS,
 } from "./types.ts";
 import type {
   HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext, StateMachineContract, StateMachineEvent,
@@ -69,7 +69,7 @@ export type UpdateController = {
   onDispose(): void;
   setPaused(paused: boolean): void;
   queueEvent(raw: unknown): boolean;
-  stepUpdate(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number): Promise<SandboxUpdateStep>;
+  stepUpdate(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number, options?: { replay?: boolean }): Promise<SandboxUpdateStep>;
   onMixerState(listener: (state: MixerUpdate) => void): () => void;
   onSwapLaptop(listener: (epoch: number) => void): () => void;
   startUpdateTicker(
@@ -458,17 +458,19 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       return true;
     },
 
-    stepUpdate(dtMs, rawEvents, rawCtx, pendingEpoch) {
+    stepUpdate(dtMs, rawEvents, rawCtx, pendingEpoch, options) {
       if (!canRunUpdate()) {
         return Promise.resolve({ state: null, durationMs: 0, warnings: [], fallback: true, swapLaptop: false });
       }
       const dt = typeof dtMs === "number" && Number.isFinite(dtMs) ? Math.max(0, Math.min(MS_MAX, dtMs)) : 0;
       const events: StateMachineEvent[] = [];
+      // Replay-only: carry every injected event (<=64) plus mark feedback; real-time batches keep the 32 cap.
+      const maxEvents = options?.replay ? REPLAY_UPDATE_EVENTS_MAX : UPDATE_EVENTS_MAX;
       if (Array.isArray(rawEvents)) {
         for (const item of rawEvents) {
           const clean = sanitizeEvent(item);
           if (!clean) continue;
-          if (events.length >= UPDATE_EVENTS_MAX) events.shift();
+          if (events.length >= maxEvents) events.shift();
           events.push(clean);
         }
       }

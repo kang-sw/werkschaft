@@ -114,6 +114,12 @@ export function localHour(clockMs: number): number {
   return Number.isFinite(hour) ? hour : 0;
 }
 
+/** UTC hour of an epoch-millisecond clock; replay-only (see buildContext). */
+export function utcHour(clockMs: number): number {
+  const hour = new Date(Number.isFinite(clockMs) ? clockMs : 0).getUTCHours();
+  return Number.isFinite(hour) ? hour : 0;
+}
+
 function catalogList(value: unknown): string[] {
   const out: string[] = [];
   if (!Array.isArray(value)) return out;
@@ -208,10 +214,15 @@ function buildSceneryContext(rawScenery: unknown): StateMachineContext["scenery"
  *   input: { voice: { active, stage, source, surface }, typing: { active,
  *   lastTypedMs, source, surface } }, rngSeed, relayTokens }.
  * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
- * ui.timeOfDay derives from the local hour of ui.clockMs. brain and input are
+ * ui.timeOfDay derives from the local hour of ui.clockMs, except when the
+ * host-internal raw flag ui.utcClock is true (replay-only UTC clocks), where
+ * it derives from the UTC hour instead. Only then is ui.utcClock emitted on
+ * the built context (replay-only), so worker-local ctx.builtin guards read
+ * the same UTC hour; ordinary callers (including the smoke sequence) leave
+ * it unset, keep local time, and never see the field. brain and input are
  * emitted only when raw.brain / raw.input is an object. Unknown keys and
- * functions are never copied; ctx.builtin is never set here. A raw memory
- * snapshot is copied only when it validates as an exact memory snapshot
+ * functions are never copied; ctx.builtin is never snapshot is copied only
+ * when it validates as an exact memory snapshot
  * (see memory.ts); invalid snapshots are omitted entirely.
  */
 export function buildContext(raw: unknown): StateMachineContext {
@@ -239,15 +250,17 @@ export function buildContext(raw: unknown): StateMachineContext {
     }
   }
   const clockMs = clock(own(ui, "clockMs"));
+  const utcClock = own(ui, "utcClock") === true;
   const seed = own(raw, "rngSeed");
   const uiOut: StateMachineContext["ui"] = {
     composerTyping: own(ui, "composerTyping") === true,
     scrollVelocity: velocity(own(ui, "scrollVelocity")),
     windowMode: pattern(own(ui, "windowMode"), WINDOW_MODE, DEFAULT_WINDOW_MODE),
     clockMs,
-    timeOfDay: timeOfDay(localHour(clockMs)),
+    timeOfDay: timeOfDay(utcClock ? utcHour(clockMs) : localHour(clockMs)),
     hover: member<HoverZone>(own(ui, "hover"), HOVER_ZONES, "none"),
   };
+  if (utcClock) uiOut.utcClock = true;
   if (own(ui, "routeKind") !== undefined) uiOut.routeKind = member<RouteKind>(own(ui, "routeKind"), ROUTE_KINDS, "other");
   if (own(ui, "focused") !== undefined) uiOut.focused = own(ui, "focused") === true;
   if (own(ui, "visible") !== undefined) uiOut.visible = own(ui, "visible") === true;

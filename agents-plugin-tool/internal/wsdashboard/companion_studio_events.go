@@ -307,6 +307,15 @@ func (d *Daemon) cancelCompanionStudioStops() {
 
 // publishCompanionStudioCapture names the event independently of clip updates.
 func (d *Daemon) publishCompanionStudioCapture(packID, captureID string, opts CompanionStudioCaptureOptions, view string, multi bool) int {
+	return d.publishCompanionStudioCaptureAt(packID, captureID, opts, view, multi, time.Time{})
+}
+
+// publishCompanionStudioCaptureAt is publishCompanionStudioCapture with the
+// waiter's absolute deadline carried on layered commands only: the browser
+// computes its remaining budget from deadline_unix_ms on receipt and
+// enforces that elapsed budget (capped by the existing 30s multi-frame wait)
+// across queueing, replay, sampling and upload. A zero deadline omits it.
+func (d *Daemon) publishCompanionStudioCaptureAt(packID, captureID string, opts CompanionStudioCaptureOptions, view string, multi bool, deadline time.Time) int {
 	payload := map[string]any{"capture_id": captureID, "issued_ms": time.Now().UnixMilli(), "hide_props": opts.HideProps}
 	if multi {
 		if opts.Frames != nil {
@@ -334,6 +343,21 @@ func (d *Daemon) publishCompanionStudioCapture(packID, captureID string, opts Co
 			bones = "key"
 		}
 		payload["overlay"], payload["trace_steps"], payload["trace_bones"] = "skeletal_trace", steps, bones
+	}
+	if opts.Layered {
+		payload["layered"] = true
+		if opts.LayeredEvents != nil {
+			payload["layered_events"] = opts.LayeredEvents
+		}
+		if opts.LayeredPreset != "" {
+			payload["layered_preset"] = opts.LayeredPreset
+		}
+		if opts.LayeredDurationSec != nil {
+			payload["layered_duration_sec"] = *opts.LayeredDurationSec
+		}
+		if !deadline.IsZero() {
+			payload["deadline_unix_ms"] = deadline.UnixMilli()
+		}
 	}
 	data, _ := json.Marshal(payload)
 	return d.companionStudioHub(packID).publish(companionStudioCaptureEvent, data)

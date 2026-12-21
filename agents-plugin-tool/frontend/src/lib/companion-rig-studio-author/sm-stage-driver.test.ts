@@ -4,7 +4,7 @@ import * as clipEngine from "../../companion-clip-v2.ts";
 import type { Program } from "../companion-clip-v2/compile.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { StudioAsset } from "./asset.ts";
-import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
+import { createManualStudioMixerDriver, createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
 import type { LayeredMixerPreviewAsset, MixerFrameScheduler, StudioMixerSurface } from "./sm-stage-driver.ts";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -273,4 +273,142 @@ test("preview descriptor carries reflex and breakout and clears them on stop", (
   h.driver.stop();
   assert.equal(preview.reflex(), undefined);
   assert.equal(preview.breakout(), undefined);
+});
+
+test("hold blocks step/sampleZero without resetting, and resume rebases the scheduled clock", () => {
+  const idle = makeAsset("idle", { loop: true });
+  const h = harness({ warm: { idle } });
+  h.driver.setMixerState({ base: { clip: "idle", loop: true } });
+  h.driver.step(0.1);
+  const t0 = h.driver.mixerState()!.layers[0]!.time;
+  const resume1 = h.driver.hold(), resume2 = h.driver.hold();
+  assert.equal(h.driver.active(), true, "hold does not stop the driver");
+  assert.equal(h.frames.length, 0, "hold cancels the scheduled frame");
+  assert.deepEqual(h.driver.step(0.1), [], "held step is inert");
+  assert.deepEqual(h.driver.sampleZero(), [], "held sampleZero is inert");
+  assert.equal(h.driver.mixerState()!.layers[0]!.time, t0, "hold preserves mixer/elapsed state");
+  resume1();
+  resume1();
+  assert.deepEqual(h.driver.step(0.1), [], "outer hold still blocks after inner resume (idempotent)");
+  resume2();
+  assert.equal(h.frames.length, 1, "last resume reschedules the frame");
+  h.tickRaf(5000);
+  const t1 = h.driver.mixerState()!.layers[0]!.time;
+  assert.ok(t1 > t0, "scheduled frame advances the mixer after resume");
+  assert.ok(t1 - t0 < 0.03, "held interval is rebased to the default step, not replayed as 5s");
+  h.driver.stop();
+});
+
+test("sampleZero preserves explicit 0 while step(0) keeps the live default dt", () => {
+  const idle = makeAsset("idle", { loop: true });
+  const h = harness({ warm: { idle } });
+  h.driver.setMixerState({ base: { clip: "idle", loop: true } });
+  h.driver.step(0.1);
+  const t0 = h.driver.mixerState()!.layers[0]!.time;
+  h.log.length = 0;
+  h.driver.sampleZero();
+  assert.ok(h.log.includes("preview 0.000"), "sampleZero previews with dt=0");
+  assert.equal(h.driver.mixerState()!.layers[0]!.time, t0, "sampleZero does not advance any lane clock");
+  h.log.length = 0;
+  h.driver.step(0);
+  assert.ok(h.log.includes("preview 0.017"), "step(0) keeps the live ~1/60s fallback");
+  const t1 = h.driver.mixerState()!.layers[0]!.time;
+  assert.ok(Math.abs(t1 - t0 - 1 / 60) < 0.002, "step(0) advances by the default dt");
+  h.setBusy(true);
+  h.log.length = 0;
+  assert.deepEqual(h.driver.sampleZero(), [], "busy sampleZero is inert");
+  assert.ok(!h.log.some(l => l.startsWith("preview")), "busy sampleZero never previews");
+  h.setBusy(false);
+  h.driver.stop();
+  assert.deepEqual(h.driver.sampleZero(), [], "stopped sampleZero is inert");
+});
+
+test("manual drivers clear live hooks and suspend/restore unless overridden, without touching the live driver", () => {
+  const marked = makeAsset("std:motion/wave", { mark: { at: 0.1, name: "apex" } });
+  const h = harness({ warm: { "std:motion/wave": marked } });
+  const replayMarks: string[] = [];
+  const manual = h.driver.createManual({ onMark: name => { replayMarks.push(name); } });
+  h.log.length = 0;
+  h.marks.length = 0;
+  manual.setMixerState({ base: { clip: "std:motion/wave" } });
+  manual.step(0.15);
+  assert.deepEqual(replayMarks, ["apex"], "overridden onMark receives manual marks");
+  assert.equal(h.marks.length, 0, "live onMark is cleared for the manual driver");
+  assert.ok(!h.log.some(l => l.startsWith("suspend-transport")), "manual driver never suspends live transport");
+  manual.stop();
+  assert.ok(!h.log.includes("restore"), "manual stop never restores the live preview");
+  assert.ok(!h.log.includes("suspend-transport false"), "manual stop never releases live transport");
+  assert.equal(h.driver.active(), false, "live driver was never started");
+  assert.deepEqual(manual.step(0.1), [], "stopped manual driver is inert");
+
+  let liveMarks = 0, suspends = 0, restores = 0;
+  const standalone = createManualStudioMixerDriver({
+    has: key => key === "std:motion/wave",
+    programOf: key => key === "std:motion/wave" ? marked.program : null,
+    loadAsset: async () => marked,
+    engine: () => clipEngine,
+    busy: () => false,
+    applyPreview(asset, _elapsed, dt) { asset.frame(dt, { anchor: () => undefined }); },
+    suspendStageTransport() { suspends++; },
+    restorePreview() { restores++; },
+    onMark() { liveMarks++; },
+  }, () => () => undefined);
+  standalone.setMixerState({ base: { clip: "std:motion/wave" } });
+  standalone.step(0.15);
+  standalone.stop();
+  assert.deepEqual([liveMarks, suspends, restores], [0, 0, 0], "standalone manual driver forwards no base hooks or transport changes");
+});
+
+test("ready() warms and deduplicates cold clips before sampling, and rejects unavailable clips", async () => {
+  const wave = makeAsset("std:motion/wave");
+  const h = harness({ cold: { "std:motion/wave": wave } });
+  h.setHoldLoads(true);
+  let resolved = false;
+  const pending = h.driver.ready(["std:motion/wave", "std:motion/wave"]).then(() => { resolved = true; });
+  await settle();
+  assert.equal(resolved, false, "ready stays pending while the load is held");
+  assert.equal(h.pendingLoads.length, 1, "duplicate clip keys load once");
+  h.pendingLoads.shift()!.resolve();
+  await pending;
+  assert.equal(resolved, true, "ready resolves once the held load lands");
+  h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
+  h.driver.step(0.05);
+  assert.equal(h.driver.mixerState()?.layers[0]?.clip, "std:motion/wave", "warmed clip activates immediately after ready");
+  await assert.rejects(h.driver.ready(["missing-clip"]), /missing-clip/, "strict ready rejects an unavailable clip instead of letting a stale pose be captured");
+  assert.equal(h.pendingLoads.length, 0, "unavailable clips resolve without a load attempt");
+  h.driver.stop();
+});
+
+test("manual and live drivers keep independent program caches and pack epochs (late warm cannot poison the other pack)", async () => {
+  const wave1 = makeAsset("std:motion/wave", { loop: true });
+  const wave2 = makeAsset("std:motion/wave", { loop: false });
+  const h = harness({ cold: { "std:motion/wave": wave1 } });
+  const manual = h.driver.createManual();
+  h.setHoldLoads(true);
+  manual.setMixerState({ base: { clip: "std:motion/wave" } });
+  assert.equal(h.pendingLoads.length, 1, "manual driver starts its own held load");
+  // Live pack epoch advances while the manual load is in flight, and the
+  // pack content changes underneath it.
+  h.driver.invalidatePack();
+  h.cold.set("std:motion/wave", wave2);
+  h.setHoldLoads(false);
+  h.pendingLoads.shift()!.resolve();
+  await settle();
+  manual.step(0.05);
+  assert.equal(manual.mixerState()?.layers[0]?.loop, true, "manual driver keeps its own (pre-invalidation) warm result");
+  // The live driver must not reuse that result from a shared cache: it
+  // loads the new pack content on its own.
+  h.log.length = 0;
+  h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
+  await settle();
+  h.driver.step(0.05);
+  assert.equal(h.log.filter(l => l === "load std:motion/wave").length, 1, "live driver loads independently instead of reusing the manual cache");
+  assert.equal(h.driver.mixerState()?.layers[0]?.loop, false, "live driver sees the new pack content, not the manual driver's late warm");
+  // And a live invalidation does not clear the manual driver's cache.
+  h.driver.invalidatePack();
+  h.log.length = 0;
+  await manual.ready(["std:motion/wave"]);
+  assert.equal(h.log.filter(l => l.startsWith("load ")).length, 0, "manual ready hits its own cache after a live invalidation");
+  manual.stop();
+  h.driver.stop();
 });

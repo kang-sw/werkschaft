@@ -58,6 +58,11 @@ export function browserSimDeps(): SimDeps {
   };
 }
 
+export type StudioSimDeps = SimDeps & {
+  layeredCapture?: () => void;
+  layeredBusy?: () => boolean;
+};
+
 const text = (key: string, ...args: (string | number)[]) => studioText(key, ...args);
 
 const STATUS_KEYS: { [status: string]: string } = {
@@ -89,7 +94,7 @@ function logLine(entry: SimLogEntry): HTMLElement {
   return line;
 }
 
-export function mountStudioSimulator(deps: SimDeps = browserSimDeps(), clipMarks?: StudioClipMarks): StudioSimulator {
+export function mountStudioSimulator(deps: StudioSimDeps = browserSimDeps(), clipMarks?: StudioClipMarks): StudioSimulator {
   const session = createSimSession(deps);
   const root = document.getElementById("studioSim");
   let currentStatus = "idle";
@@ -137,13 +142,15 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps(), clipMarks
   const stop = studioButton(text("js.companion.rig_studio.author.sim.stop"), () => session.stopPlayback());
   stop.dataset.simAction = "stop";
   stop.hidden = true;
+  const layered = studioButton(text("js.companion.rig_studio.author.sim.layered_capture"), () => deps.layeredCapture?.(), "rs-tbtn rs-primary");
+  layered.dataset.simAction = "layered-capture";
   const verdict = studioNode("span", "rsa-sim-verdict");
   const playing = studioNode("span", "rsa-sim-playing");
   playing.setAttribute("role", "status");
   const skipNote = studioNode("span", "rsa-sim-flag");
   skipNote.setAttribute("role", "status");
   const summary = studioNode("span", "rsa-sim-summary");
-  top.append(status, engineText, builtin, retry, run, stop, verdict, playing, skipNote, summary);
+  top.append(status, engineText, builtin, retry, run, stop, layered, verdict, playing, skipNote, summary);
 
   // ── Quick Canonical Event Chips ──
   const quickRow = studioNode("div", "rsa-sim-quick");
@@ -265,6 +272,9 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps(), clipMarks
     for (const button of [builtin, retry, run, dispatch, ...allPresetButtons.filter(b => b !== markControls?.button)]) {
       button.disabled = view.busy || !view.pack;
     }
+    const layeredBaseDisabled = view.busy || !view.pack || !deps.layeredCapture;
+    layered.dataset.baseDisabled = String(layeredBaseDisabled);
+    layered.disabled = layeredBaseDisabled || !!deps.layeredBusy?.();
 
     reject.hidden = !view.rejection;
     reject.textContent = view.rejection ? text("js.companion.rig_studio.author.sim.rejected", text(view.rejection.key, ...view.rejection.args)) : "";

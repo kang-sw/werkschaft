@@ -91,7 +91,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); },
   createStageFrameScheduler(() => S.stage));
   const player = createIntentPlayer({ ...mixerDriver.deps, onIntent: spawnPreview.onIntent, onStep: spawnPreview.onStep });
-  const simulator = mountStudioSimulator({ ...browserSimDeps(), ...spawnPreview, player, mixer: mixerDriver }, studioClipMarks(S, api));
+  const cref: { current?: ReturnType<typeof mountStudioCapture> } = {};
+  const simulator = mountStudioSimulator({ ...browserSimDeps(), ...spawnPreview, player, mixer: mixerDriver,
+    layeredCapture: () => void cref.current?.layered(), layeredBusy: () => !!cref.current?.busy() }, studioClipMarks(S, api));
 
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   const selectionController = createSelectionController();
@@ -224,8 +226,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const limbs = createWorkspaceLimbs(S, authoring, { begin, end,
     activeCue: () => selectionController.get().kind === "cue" ? selectionController.get().cueKey : null });
   const limbPanel = mountLimbPanel(S, limbs);
-  // Mounted before the viewport shortcuts so a set range consumes Escape before the selection clear.
-  // `captures` is declared below; range() is only reached from a keypress after mount.
+  // Mount before viewport keys so Escape clears a set range.
   const timelineRange = mountTimelineRange(S, { range: request => captures.range(request) });
   mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
@@ -234,7 +235,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const chip = mountStudioContextChip(() => reporter.snapshot());
   const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
     prepare: async () => { assertIdle(); await eventWork; await context(); },
-    evaluator: () => createWorkspaceCaptureEvaluator(S, { refresh, pose }), captured: chip.captured, error: showError });
+    evaluator: () => createWorkspaceCaptureEvaluator(S, { refresh, pose }), captured: chip.captured, error: showError,
+    layered: { session: simulator.session, mixerDriver } });
+  cref.current = captures;
   mountStudioToolbar(S, { selection: selectionController,
     transform(mode, space) { if (selectionController.get().kind === "bone") authoring.transform(mode, space); pose(); },
     pose: authoring.poseAction, key: authoring.key });
@@ -311,7 +314,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     authoring.sync();
     const item = current(), doc = item ? live(item) : null;
     if (!doc || item?.kind !== "clip-v2") return;
-    // Rebuilding mid-drag detaches the pointer-captured chip, so its pointerup never ends the gesture; end() re-renders.
+    // Mid-drag rebuild detaches captured chip; end() re-renders.
     if (gesture) { displayedGroup = ""; return; }
     const group = selectTimelineGroup(groupTimeline(doc), state.playTime);
     renderStudioInspector(S.ui.inspBody, doc, group, !!item.readOnly,
@@ -342,7 +345,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function timeline() {
     authoring.sync();
-    // A keyframe click seeks and refreshes Inspector contents without changing panel visibility.
+    // A keyframe click seeks without changing panel visibility.
     renderAuthoringTimeline(S, (at, previewCue) => { seek(at, !!previewCue); }, authoring.retime, authoring.getLockedKeyframesSummary());
     wave2.sync();
   }
@@ -636,7 +639,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (unpackBtn) unpackBtn.hidden = !editable();
   }
 
-  // ── Static Event Bindings ──
   byId("studioFork")?.addEventListener("click", () => {
     void jsonRequest(packURL() + "/fork-local", {}).then(data => S.loadPackAndBoot(String(data.id))).catch(showError);
   });

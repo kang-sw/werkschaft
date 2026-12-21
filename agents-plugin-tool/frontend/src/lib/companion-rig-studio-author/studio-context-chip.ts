@@ -1,4 +1,5 @@
 import type { StudioContextPayload } from "./context.ts";
+import type { CompanionStudioLayeredEvent } from "./layered-replay-events.ts";
 import { studioText } from "./inspector.ts";
 
 export interface StudioCaptureMetadata {
@@ -7,6 +8,9 @@ export interface StudioCaptureMetadata {
   frame_count?: number;
   frame_times_s?: number[];
   note?: string;
+  layered?: boolean;
+  layered_events?: CompanionStudioLayeredEvent[];
+  layered_events_truncated?: boolean;
   capture_id: string;
   filename: string;
   attachment_url?: string;

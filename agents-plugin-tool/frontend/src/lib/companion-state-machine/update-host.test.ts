@@ -211,6 +211,22 @@ test("stepUpdate posts ack:true, resolves holds on alive, returns state/swap, an
   assert.equal(f.host.state().status, "fallback");
 });
 
+test("stepUpdate replay option carries all injected events plus mark feedback; ordinary batches keep the 32 cap", async () => {
+  const f = fixture(); await f.ready();
+  const events = Array.from({ length: 100 }, (_, i) => event(i + 1));
+  const replayPromise = f.host.stepUpdate!(50, events, ctx(), undefined, { replay: true });
+  const replayMsg = f.updates().at(-1)!;
+  assert.equal(replayMsg.events.length, 100, "replay delivers every injected event and mark, none dropped oldest-first");
+  f.reply(replayMsg, { state: { base: { clip: "idle" } } });
+  await replayPromise;
+  const ordinaryPromise = f.host.stepUpdate!(50, events, ctx());
+  const ordinaryMsg = f.updates().at(-1)!;
+  assert.equal(ordinaryMsg.events.length, 32, "the real-time bound is unchanged without the replay option");
+  assert.equal(ordinaryMsg.events[0]!.atMs, 69, "ordinary batches still drop oldest first");
+  f.reply(ordinaryMsg, {});
+  await ordinaryPromise;
+});
+
 test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on visibility, and classify recoverable", async () => {
   // Ack watchdog survives a single long main-thread stall and invalidates across visibility changes.
   const f = fixture(); await f.ready();

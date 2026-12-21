@@ -150,8 +150,8 @@ export type SandboxHost = {
   contract(): StateMachineContract | null;
   /** Enqueues a sanitized event for the next 20 Hz update batch (update contract only). */
   queueEvent(event: unknown): boolean;
-  /** Deterministic single-step update (ack: true) for Studio smoke sequences; optional on fakes. */
-  stepUpdate?(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number): Promise<SandboxUpdateStep>;
+  /** Deterministic single-step update (ack: true) for Studio smoke sequences; optional on fakes. `replay: true` raises only this batch's event bound to REPLAY_UPDATE_EVENTS_MAX (all injected events plus mark feedback); the real-time queue/ticker cap is unchanged. */
+  stepUpdate?(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number, options?: { replay?: boolean }): Promise<SandboxUpdateStep>;
 };
 
 export type SandboxHostOptions = {
@@ -857,8 +857,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       return updates.queueEvent(event);
     },
 
-    stepUpdate(dtMs, events, ctx, pendingEpoch) {
-      return updates.stepUpdate(dtMs, events, ctx, pendingEpoch);
+    stepUpdate(dtMs, events, ctx, pendingEpoch, options) {
+      return updates.stepUpdate(dtMs, events, ctx, pendingEpoch, options);
     },
 
     startTicker(getCtx, onIntent) {

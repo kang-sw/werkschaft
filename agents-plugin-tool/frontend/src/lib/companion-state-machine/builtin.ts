@@ -8,8 +8,10 @@
 // classic runner, which receives the returned intent.
 //
 // Determinism: time comes from event.atMs; the hourRange guard reads the
-// local hour of ctx.ui.clockMs (the classic runner reads new Date() at fire
-// time, which ctx.ui.clockMs stands in for). Nothing reads ambient clocks.
+// UTC hour of ctx.ui.clockMs only when ctx.ui.utcClock is set (replay-only
+// clocks), and the local hour otherwise (the classic runner reads
+// new Date() at fire time, which ctx.ui.clockMs stands in for). Nothing
+// reads ambient clocks.
 //
 // Deferral: a choice the DTO cannot decide (a routeKind or pose guard; an
 // idleMs guard on an event that carries no idle time; malformed step timing)
@@ -28,7 +30,7 @@
 // would fire twice.
 
 import { CLASSIC_EVENT_MAP } from "./classic-map.ts";
-import { localHour } from "./dto.ts";
+import { localHour, utcHour } from "./dto.ts";
 import type {
   BuiltinScenario, BuiltinScenarioTable, CompanionIntent, CompanionIntentStep, CompanionProp,
   StateMachineContext, StateMachineEvent, StateMachineModule,
@@ -167,7 +169,8 @@ export function createBuiltinEngine(table: BuiltinScenarioTable): BuiltinEngine 
     if (guard.streak && (!samples || samples.length < guard.streak ||
         now - samples[samples.length - guard.streak]! > (guard.windowMs ?? 4000))) return false;
     if (guard.hourRange) {
-      const hour = localHour(num(ctx?.ui?.clockMs) ?? 0), [start, end] = guard.hourRange;
+      const clockMs = num(ctx?.ui?.clockMs) ?? 0;
+      const hour = ctx?.ui?.utcClock === true ? utcHour(clockMs) : localHour(clockMs), [start, end] = guard.hourRange;
       if (!(start <= end ? hour >= start && hour < end : hour >= start || hour < end)) return false;
     }
     return true;

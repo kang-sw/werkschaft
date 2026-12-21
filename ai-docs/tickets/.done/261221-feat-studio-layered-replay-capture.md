@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 617cc89e87300483
 sage-review-completeness-reviewed: 617cc89e87300483
+completed: 2026-12-21
 ---
 
 # Studio Layered Replay Capture (Deterministic Mode D Sequence, Events, and UI Button)
@@ -168,3 +169,19 @@ Implement the end-to-end layered replay capture feature under Decisions `(6326)`
    - Go tests: `internal/mcp/studio_tools_test.go` (parsing/rejections + return-shape tests), `internal/wsdashboard/companion_studio_capture_test.go` (validation caps, `layered_events` multipart upload & 64 KiB cap, truncation flag, old-tab degradation note, solo regression untouched).
    - Frontend unit tests: guard validation, UTC reproducibility and smoke timestamp rebasing, awaited first/subsequent sampling, truncation flag propagation, deadline cancellation during worker/asset waits and queue release, deterministic forward stepping across update/builtin/legacy contracts, zero/duplicate timestamps without time advancement, held live mixer scheduling and closure-state preservation, renderer TTL/owner/eviction removal deduplication, event timeline capture (`layer`/`fade`/`mark`/`spawn`), spawn `frameSpawns(dt)` + rAF suppression, ephemeral-memory non-mutation, and full live-state restoration on success and error.
    - Browser test (Playwright): one end-to-end Rig Studio Mode D layered replay capture verifying contact-sheet PNG output, non-empty timestamped `mark`/`spawn`/`layer` events, deterministic spawn alignment, and restored studio/memory state; cover bounded cancellation without late state mutation or upload. No approved visual reference was supplied; validate the added button and preview alongside a baseline result capture.
+
+### Result (aaf3a7eef5) - 2026-12-21
+
+Implemented opt-in layered `studio.capture` across MCP, SSE, the Studio replay driver and the existing contact sheet upload. The Mode D button runs the smoke sequence at 0, 1.15, 2.30 and 3.45 seconds in front and side views. The local preview shows a downloadable PNG and expandable, copyable timeline. Updated all 11 locales and both Rig Studio manuals. Solo requests retain their existing path. Older tabs can return a solo PNG with a T1 degradation note.
+
+- The isolated engine uses the replay UTC epoch and 50 ms ticks. A partial final tick handles pending inputs at an off-grid horizon. Replay holds live playback and isolates facial, eye and breakout controllers, including zero-time samples. It clears sprites on entry and exit without writing live memory.
+- A 64 KiB input limit bounds event data in the SSE ring. The command carries the existing absolute deadline in `deadline_unix_ms`. A bound `layered_error` multipart response can settle a failed replay without writing an image. The returned timeline is capped at 256 events and 64 KiB with explicit truncation.
+- `workspace.ts` is 40,537 B, `sm-session.ts` 39,721 B and `layered-replay-capture.ts` 32,162 B. The event and session modules are 5,650 and 5,702 B.
+
+Verification
+
+- MCP generation was clean. The package asset check, 95 frontend bundles, 151 focused Go tests including return shapes and wait guards, full i18n and frontend contract packages, and targeted capture race tests passed.
+- `npm run --prefix frontend verify` passed 7,377 tests. Three skipped Chromium checks passed separately. All 36 focused classic Node tests passed, including the registered stage, replay and spawn suites.
+- Playwright passed layered capture, mixer and spawn. It checked 38 timestamped events, sticker pixels only at 1.15 and 2.30 seconds, live memory and playback restoration, and cancellation with no late upload. Compared `mode-d-controls.png` and `layered-preview-events.png` with `solo-baseline.png` in Chromium. The button aligns with Run and Stop and the expanded event panel keeps Copy JSON visible. No live daemon swap. Zero warnings.
+- Two supplementary failures reproduced on untouched `db4f0eef33`. The clip runtime pending sentinel failed at `frontend-companion-clip-v2-runtime.test.js:352` (16/17 passed). The separate scriptless stage fixture expected no active engine at `companion-state-machine-studio.browser.cjs:136` before opening Studio.
+- Full review covered `db4f0eef33266cd2ac2925480e6f63b8defe2af2..aaf3a7eef5e21d84aa8986cab6bfcd0deeffe81e`. Round 1 found presentation drift on zero-time samples and a missing VM test registration. Commit `aaf3a7eef5` resolved both. Four fresh large read-only reviewers recorded clean receipts over the final range. No escalation was requested.

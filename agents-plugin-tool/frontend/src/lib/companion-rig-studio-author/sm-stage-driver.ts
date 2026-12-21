@@ -82,6 +82,30 @@ export interface StudioMixerDriver {
   active(): boolean;
   /** Deterministic single frame step (used by rAF loop and parity unit tests). */
   step(dtSec: number, inputs?: ValueInputs): FrameSource[];
+  /** Replay-only zero-delta sample: evaluates the current mixer pose at the
+   * driver's unchanged elapsed time without advancing any lane clock.
+   * Unlike step(0), which keeps the live ~1/60 s fallback, this preserves 0
+   * through the layered mixer. Inert while stopped, busy, or held. */
+  sampleZero(inputs?: ValueInputs): FrameSource[];
+  /** Loads (or awaits in-flight loads of) every clip via warmClip so a
+   * replay can sample only after all referenced programs are resident.
+   * Strict (replay-only; no other callers): rejects naming every clip
+   * that is still unavailable after warming, so a stale pose is never
+   * captured as if the requested clip were ready. */
+  ready(clips: Iterable<string>): Promise<void>;
+  /** Holds this driver without stopping it: cancels the scheduled frame and
+   * blocks step()/sampleZero() while preserving mixer/elapsed state and the
+   * stage transport suspension. The returned resume callback (idempotent)
+   * rebases the wall clock so the next scheduled frame takes the default
+   * step instead of the held interval, then reschedules if still running. */
+  hold(): () => void;
+  /** Creates an isolated manual-scheduler driver sharing only this driver's
+   * surface access (programOf/engine/loadAsset etc. via the surface), but
+   * with its own independent program cache/failed/inflight/loadedRef and
+   * pack epoch, live hooks cleared, and suspend/restore replaced by no-ops
+   * unless `overrides` supplies replay-only callbacks. The manual driver
+   * never schedules frames on its own; drive it with step()/sampleZero(). */
+  createManual(overrides?: Partial<StudioMixerSurface>): StudioMixerDriver;
   /** Current layered mixer snapshot (active/outgoing/finished layers and weights). */
   mixerState(): LayeredMixerState | null;
   /** Clears cached cold programs when a clip is edited or the pack/rev changes. */
@@ -96,6 +120,24 @@ function manualFrameScheduler(): MixerFrameScheduler {
   return {
     now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
     requestFrame: () => () => undefined,
+  };
+}
+
+/** Manual (replay) surface: shared surface access from the base surface,
+ * but no live hook forwarding and no transport suspend/restore side
+ * effects unless the caller explicitly overrides them. Program caches
+ * are not shared through the surface; each driver owns its own. */
+function mergeManualSurface(base: StudioMixerSurface, overrides?: Partial<StudioMixerSurface>): StudioMixerSurface {
+  return {
+    ...base,
+    onMark: undefined,
+    onSpawn: undefined,
+    onState: undefined,
+    onDiagnostic: undefined,
+    onStop: undefined,
+    suspendStageTransport: () => undefined,
+    restorePreview: () => undefined,
+    ...overrides,
   };
 }
 
@@ -129,6 +171,29 @@ export function createStageFrameScheduler(
   };
 }
 
+/**
+ * Standalone manual driver for replay: the live factory with a manual
+ * scheduler (never self-schedules) and a surface whose live hooks and
+ * suspend/restore are cleared unless `overrides` supplies replay-only
+ * callbacks. Surface access (programOf/engine/loadAsset/preview) goes
+ * through the given surface; program cache/failed/inflight/loadedRef
+ * and the pack epoch are this driver's own, never shared with any live
+ * driver created from the same surface.
+ */
+export function createManualStudioMixerDriver(
+  surface: StudioMixerSurface,
+  after: PlayerDeps["after"],
+  overrides?: Partial<StudioMixerSurface>,
+): StudioMixerDriver {
+  return createStudioMixerDriver(mergeManualSurface(surface, overrides), after, manualFrameScheduler());
+}
+
+/**
+ * One mixer driver instance. Each driver owns its program
+ * cache/failed/inflight/loadedRef and pack epoch, so a late warm
+ * result or an invalidation on one driver can never poison another
+ * (manual/replay) driver's next pack epoch.
+ */
 export function createStudioMixerDriver(
   surface: StudioMixerSurface,
   after: PlayerDeps["after"],
@@ -137,6 +202,7 @@ export function createStudioMixerDriver(
   const cache = new Map<string, Program>();
   const inflight = new Map<string, Promise<Program | null>>();
   const failed = new Set<string>();
+  const loadedRef: { current: StudioAsset["engine"] | null } = { current: null };
   let packGen = 0;
   let playEpoch = 0;
   let running = false;
@@ -147,11 +213,12 @@ export function createStudioMixerDriver(
   let currentGaze: string | null = null;
   let currentReflex: MixerState["reflex"];
   let currentBreakout: MixerState["breakout"];
-  let loadedEngine: StudioAsset["engine"] | null = null;
   let previewAsset: LayeredMixerPreviewAsset | null = null;
   let previewEngine: StudioAsset["engine"] | null = null;
   let framedThisStep = false;
   let frameToken = 0;
+  let holdCount = 0;
+  let samplingZero = false;
   let lastSources: FrameSource[] = [];
 
   function warmClip(clipKey: string): Promise<Program | null> {
@@ -172,7 +239,7 @@ export function createStudioMixerDriver(
           return null;
         }
         cache.set(clipKey, asset.program);
-        if (asset.engine) loadedEngine ??= asset.engine;
+        if (asset.engine) loadedRef.current ??= asset.engine;
         return asset.program;
       })
       .catch(() => {
@@ -204,7 +271,7 @@ export function createStudioMixerDriver(
   });
 
   function ensurePreviewAsset(): LayeredMixerPreviewAsset | null {
-    const eng = surface.engine() ?? loadedEngine;
+    const eng = surface.engine() ?? loadedRef.current;
     if (!eng) return null;
     if (!previewAsset || previewEngine !== eng) {
       previewEngine = eng;
@@ -214,7 +281,7 @@ export function createStudioMixerDriver(
         active: () => running,
         frame(dtSec, inputs, hooks) {
           framedThisStep = true;
-          lastSources = mixer.frame(dtSec, inputs, hooks);
+          lastSources = mixer.frame(dtSec, inputs, samplingZero ? { ...hooks, zeroDt: true } : hooks);
           return lastSources;
         },
         continuity: () => mixer.continuity(),
@@ -228,7 +295,7 @@ export function createStudioMixerDriver(
   }
 
   function step(dtSec: number, inputs: ValueInputs = EMPTY_INPUTS): FrameSource[] {
-    if (!running || surface.busy()) return EMPTY_SOURCES;
+    if (!running || surface.busy() || holdCount > 0) return EMPTY_SOURCES;
     const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 1 / 60;
     elapsedSec += safeDt;
     frameToken++;
@@ -242,11 +309,59 @@ export function createStudioMixerDriver(
     return lastSources;
   }
 
+  function sampleZero(inputs: ValueInputs = EMPTY_INPUTS): FrameSource[] {
+    if (!running || surface.busy() || holdCount > 0) return EMPTY_SOURCES;
+    frameToken++;
+    framedThisStep = false;
+    lastSources = EMPTY_SOURCES;
+    samplingZero = true;
+    try {
+      const asset = ensurePreviewAsset();
+      if (asset) surface.applyPreview(asset, elapsedSec, 0);
+      if (!framedThisStep) {
+        lastSources = mixer.frame(0, inputs, { ...LIVE_FRAME_HOOKS, zeroDt: true });
+      }
+    } finally {
+      samplingZero = false;
+    }
+    return lastSources;
+  }
+
+  async function ready(clips: Iterable<string>): Promise<void> {
+    const unique = [...new Set(clips)];
+    const programs = await Promise.all(unique.map(clipKey => warmClip(clipKey)));
+    const unavailable = unique.filter((_, i) => !programs[i]);
+    if (unavailable.length) {
+      throw new Error(`studio mixer clip(s) unavailable: ${unavailable.join(", ")}`);
+    }
+  }
+
+  function hold(): () => void {
+    holdCount++;
+    cancelFrame?.();
+    cancelFrame = null;
+    let resumed = false;
+    return () => {
+      if (resumed) return;
+      resumed = true;
+      holdCount = Math.max(0, holdCount - 1);
+      // Rebase the wall clock: the next scheduled frame takes the default
+      // step instead of the whole held interval. Mixer/elapsed state and
+      // the stage-transport suspension are preserved untouched.
+      lastMs = null;
+      if (holdCount === 0) scheduleNext();
+    };
+  }
+
   function scheduleNext(): void {
-    if (!running || cancelFrame) return;
+    if (!running || cancelFrame || holdCount > 0) return;
     cancelFrame = scheduler.requestFrame(nowMs => {
       cancelFrame = null;
       if (!running) return;
+      if (holdCount > 0) {
+        lastMs = null;
+        return;
+      }
       if (surface.busy()) {
         lastMs = nowMs;
         scheduleNext();
@@ -310,7 +425,7 @@ export function createStudioMixerDriver(
     mixer.stop(true);
     surface.onStop?.();
     if (wasActive) {
-      if (!surface.busy()) surface.restorePreview();
+      if (!surface.busy()) surface.restorePreview?.();
       surface.suspendStageTransport?.(false);
     }
   }
@@ -339,6 +454,10 @@ export function createStudioMixerDriver(
     stop,
     active: () => running,
     step,
+    sampleZero,
+    ready,
+    hold,
+    createManual: overrides => createStudioMixerDriver(mergeManualSurface(surface, overrides), after, manualFrameScheduler()),
     mixerState: () => mixer.state(),
     invalidatePack,
   };

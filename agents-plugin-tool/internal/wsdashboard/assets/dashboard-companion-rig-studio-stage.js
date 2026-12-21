@@ -83,13 +83,17 @@
     const exprMap = Object.create(null);
     const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
     let clipPreview, authorAsset, restHips;
-    let spawnContext = null;
+    let spawnContext = null, replaySpawnContext = null;
+    let spawnsSuspended = false, liveRenderGuarded = false, spawnLifecycleCb = null;
     const spawns = C.vrmSpawn?.create({
       getThree: () => runtime?.THREE,
       getScene: () => scene, getCamera: () => camera,
       anchorInto: (name, pos, quat) => clipPreview?.anchorInto(name, pos, quat) || false,
       getPack: () => spawnContext?.getPack(),
-      getOwner: () => spawnContext?.getOwner(),
+      // Replay ownership wins while a replay context is installed; the live
+      // spawn context itself is never replaced or clobbered.
+      getOwner: () => replaySpawnContext ? replaySpawnContext.getOwner?.() : spawnContext?.getOwner(),
+      onSpawnLifecycle: event => { try { spawnLifecycleCb?.(event); } catch { /* observer faults must not break rendering */ } },
       wake: requestRender
     });
     const restRotations = new Map();
@@ -545,15 +549,18 @@
       if (clipEditable) { clipEditable = false; syncGizmoAttachment(false); }
       if (!vrm || !runtime || !asset) return;
       const hadPreview = !!clipPreview;
-      clipPreview ||= C.rigStudioPreview?.createClip({
-        vrm, THREE: runtime.THREE, scene, camera, lookTarget,
-        getProps: () => props?.getPropObjects(),
-        getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
-        phoneScale: () => props?.getPhoneScale?.(),
-        propPoint: rigCtx.getPropAnchorWorld,
-        framing: () => framing,
-        expressionMap: exprMap, expressions: previewExpressions
-      });
+      if (!clipPreview) {
+        clipPreview = C.rigStudioPreview?.createClip({
+          vrm, THREE: runtime.THREE, scene, camera, lookTarget,
+          getProps: () => props?.getPropObjects(),
+          getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
+          phoneScale: () => props?.getPhoneScale?.(),
+          propPoint: rigCtx.getPropAnchorWorld,
+          framing: () => framing,
+          expressionMap: exprMap, expressions: previewExpressions
+        });
+        if (clipPreview && liveRenderGuarded) clipPreview.setReplayIsolation?.(true);
+      }
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
       if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
@@ -666,6 +673,11 @@
       inLoop = true;
       let referenceRendered = false;
       try {
+        // Replay render guard: while an async replay capture yields
+        // between worker/readiness awaits, the shared live rAF must not
+        // step transport/spawns or render (its target may be a capture
+        // target). Unguarding requests a render to resume the loop.
+        if (liveRenderGuarded) return;
         const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
         lastFrameAt = now;
 
@@ -697,7 +709,7 @@
             opts.onPlayStep?.(dt);
           }
         }
-        spawns?.frame(dt);
+        if (!spawnsSuspended) spawns?.frame(dt);
         renderRequested = false;
         cameras.render(renderer, scene);
         // The grid belongs to the editor, not the Live slot reference or its
@@ -734,7 +746,7 @@
         inLoop = false;
       }
 
-      if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
+      if (!liveRenderGuarded && !rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
           ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || typeof frameDriver === "function" || gizmoCtrl.isDragging() || cameras.busy() || spawns?.active() || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
@@ -743,9 +755,26 @@
     return {
       init,
       setSpawnContext(context) { spawnContext = context; },
+      setReplaySpawnContext(context) { replaySpawnContext = context || null; },
       spawn: (entries, owner) => spawns?.spawn(entries, owner),
       spawnFromMixer: entry => spawns?.fromMixer(entry),
       pop: spec => spawns?.pop(spec) ?? null,
+      setSpawnsSuspended(on) {
+        spawnsSuspended = !!on;
+        spawns?.setSuspended?.(spawnsSuspended);
+      },
+      frameSpawns(dtSec) { spawns?.frame?.(dtSec, true); },
+      setLiveRenderGuarded(on) {
+        const next = !!on;
+        const changed = next !== liveRenderGuarded;
+        liveRenderGuarded = next;
+        if (changed) clipPreview?.setReplayIsolation?.(liveRenderGuarded);
+        if (!liveRenderGuarded) requestRender();
+      },
+      spawnsReady(options) {
+        return spawns?.ready?.(options) || Promise.resolve({ ready: [], pending: [], failed: [] });
+      },
+      setSpawnLifecycle(cb) { spawnLifecycleCb = typeof cb === "function" ? cb : null; },
       clearSpawns(reason) {
         const changed = spawns?.active();
         spawns?.clear(reason);

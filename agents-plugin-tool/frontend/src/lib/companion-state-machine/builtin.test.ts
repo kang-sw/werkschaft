@@ -165,6 +165,32 @@ test("hourRange reads the local hour of ctx.ui.clockMs, wrapping past midnight",
   }
 });
 
+test("hourRange reads the UTC hour only for replay clocks (ui.utcClock)", () => {
+  // Expectations derive from Date directly, so the test is exact in every
+  // timezone; where local and UTC hours differ it proves the replay branch
+  // (in a UTC timezone the two readings coincide).
+  const base = Date.UTC(2026, 0, 15, 0, 0, 0);
+  let clockMs = base;
+  let utcHour = 0;
+  for (let h = 10; h < 24; h++) {
+    const ts = base + h * 3600e3;
+    if (new Date(ts).getHours() !== h) { clockMs = ts; utcHour = h; break; }
+    clockMs = ts; utcHour = h;
+  }
+  const localHour = new Date(clockMs).getHours();
+  const engine = createBuiltinEngine({
+    utc_only: { on: "session.replying", priority: 10, when: { hourRange: [utcHour, utcHour + 1] }, durationMs: 700, expression: "focused" },
+  });
+  const replayCtx = buildContext({ ui: { clockMs, utcClock: true } });
+  assert.equal(replayCtx.ui.utcClock, true);
+  assert.equal(engine.selectClassic("session.replying", 1000, replayCtx)?.id, "utc_only", "replay reads the UTC hour " + utcHour);
+  engine.reset();
+  const ordinaryCtx = buildContext({ ui: { clockMs } });
+  assert.equal(ordinaryCtx.ui.utcClock, undefined, "ordinary contexts never carry the replay flag");
+  assert.equal(engine.selectClassic("session.replying", 2000, ordinaryCtx)?.id ?? null,
+    localHour === utcHour ? "utc_only" : null, "ordinary reads the local hour " + localHour);
+});
+
 test("step merging and the flat durationMs override follow the runner", () => {
   const merged = mergeScenarioTable(TABLE, {
     subagent_return: { fx: "sparkle", priority: 50 },

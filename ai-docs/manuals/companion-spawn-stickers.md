@@ -221,3 +221,38 @@ engine or a legacy script, honoring `auto_cues: false`); an active `update`
 preview skips it. The simulated `ctx` carries `notifications`. `clip_mark`
 is also a valid `event` for `studio.tab.open` and `studio.sm.focus`. Playing a
 clip with marks spawns its scripted accents; scrubbing across a mark does not.
+
+The Mode D top controls also include a **Layered Capture** button beside
+Run/Stop. It shares the capture queue and busy-button state, then runs the
+`smoke` preset in `front_side` view at `0`, `1.15`, `2.3`, and `3.45` seconds
+with props shown and the 30-second deadline. It never sends or dispatches a
+chat turn. When Studio chat is available it stages the layered upload and
+requires the response to acknowledge `layered: true`. Only this manual button
+falls back to a local preview, and only when chat is unavailable or the upload
+fails before the deadline expires. Agent-triggered captures never open this
+preview. The preview shows the contact sheet, expandable and copyable
+`layered_events` JSON, and a truncation notice when `layered_events_truncated`
+is true. See
+[VRM rigging](companion-pet-rigging.md#layered-mode-d-replay-capture) for input
+rules, event fields, limits, isolation, and deadlines.
+
+### Layered replay events and tiles
+
+Replay tiles show the state at each requested `times_sec`. Tile labels and
+`frame_times_s` round the timestamp for display, while event `t_sec` values keep
+exact simulation seconds, so compare events with tile labels rather than
+wall-clock time. The timeline covers the effective horizon. When
+`layered_duration_sec` extends past the last requested time, replay continues
+after the last tile and records later events with no matching tile. Inputs
+apply at the first 50 ms tick at or after `at_sec`, and inputs pending at a
+non-grid horizon flush in one final partial tick, so `t_sec` is the simulation
+instant when replay observed the transition.
+
+`clip:mark` events are recorded by replay and fed into the next state-machine
+tick, so marks at a sampled instant belong to that instant's timeline. Scrubbing
+still never fires marks. `spawn` entries come from actual sprite lifecycles
+reconciled with mixer commands and deduplicated, covering natural TTL expiry,
+explicit despawn, owner changes, and budget eviction. Match `(id, seq)` and
+`t_sec` to see when a sticker appears or disappears at a tile. Reset, dispose,
+and hide releases are omitted. `layer` and `fade` entries carry the mixer's lane
+and clip transitions and weights.

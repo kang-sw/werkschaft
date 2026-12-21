@@ -6,6 +6,7 @@ import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-pr
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
+import type { CompanionSpawn, MixerSpawn, SpawnAnchor } from "../companion-state-machine/types.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
 import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
@@ -27,6 +28,41 @@ export interface AuthorGizmoView {
 export type StageGizmoPick =
   | { readonly kind: "cue"; readonly slot: GizmoSlot }
   | { readonly kind: "bone"; readonly bone: string };
+
+/** Bounded readiness await for the stage's active sticker textures. */
+export interface SpawnReadyOptions {
+  /** Max wait in ms (default 2000). Expiry returns still-loading ids in
+   * `pending` instead of throwing; the underlying loads are not cancelled. */
+  timeoutMs?: number;
+  /** Aborting stops the wait early and returns the current classification. */
+  signal?: AbortSignal;
+}
+export interface SpawnReadyResult {
+  ready: string[];
+  pending: string[];
+  failed: string[];
+}
+/** Actual renderer sprite lifecycle (placement/release), emitted by the
+ * spawn renderer as instances are placed and released — including
+ * same-key replacement and cap eviction, which plain mixer commands miss.
+ * `seq` carries the mixer entry seq when the placement came from a mixer
+ * spawn, otherwise the renderer's stable replay-local placement counter
+ * (`instanceSeq`, also returned as `replaySeq`). */
+export interface SpawnLifecycleEvent {
+  readonly type: "placed" | "released";
+  readonly reason?: string;
+  readonly key: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly source: string;
+  readonly assetId: string;
+  readonly anchor?: SpawnAnchor;
+  readonly ttlMs: number;
+  readonly seq: number;
+  readonly mixerSeq: number | null;
+  readonly replaySeq: number;
+  readonly instanceSeq: number;
+}
 
 export interface StudioSelectOptions {
   fromSimulator?: boolean;
@@ -127,9 +163,28 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
-    setSpawnContext?(context: { getPack(): unknown; getOwner(): unknown }): void;
-    spawn?(entries: import("../companion-state-machine/types.ts").CompanionSpawn | import("../companion-state-machine/types.ts").CompanionSpawn[], owner?: () => unknown): void;
-    spawnFromMixer?(entry: import("../companion-state-machine/types.ts").CompanionSpawn): void;
+    setSpawnContext?(context: { getPack(): unknown; getOwner(): unknown; getReplayOwner?(): unknown }): void;
+    /** Dedicated replay owner context, consulted in preference to the live
+     * spawn context (which is never clobbered). Pass null to restore. */
+    setReplaySpawnContext?(context: { getOwner(): unknown } | null): void;
+    spawn?(entries: CompanionSpawn | CompanionSpawn[], owner?: () => unknown): void;
+    spawnFromMixer?(entry: MixerSpawn): void;
+    /** Suspends live stage spawn ageing (the shared rAF loop skips spawns
+     * while suspended) so replay can step spawns explicitly; see
+     * frameSpawns. Live default is unsuspended. */
+    setSpawnsSuspended?(suspended: boolean): void;
+    /** Explicitly frames spawns by dtSec, bypassing suspension. Replay uses
+     * this in place of the live loop's spawns.frame(dt). */
+    frameSpawns?(dtSec: number): void;
+    /** Guards the whole live render loop (frame driver, transport step,
+     * spawns, and canvas render) while an async replay capture yields
+     * between worker/readiness awaits. Unguarding requests a render. */
+    setLiveRenderGuarded?(guarded: boolean): void;
+    /** Bounded readiness await over active sticker textures. */
+    spawnsReady?(options?: SpawnReadyOptions): Promise<SpawnReadyResult>;
+    /** Registers (or clears with null) the actual-placement/release
+     * lifecycle callback on the spawn renderer. */
+    setSpawnLifecycle?(cb: ((event: SpawnLifecycleEvent) => void) | null): void;
     pop?(spec: { id: string; at?: string; ttlMs?: number; scale?: number }): string | null;
     clearSpawns?(reason?: string): void;
     getVrmaDuration?(): number;

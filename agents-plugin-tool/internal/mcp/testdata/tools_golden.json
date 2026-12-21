@@ -1653,7 +1653,7 @@
     "name": "studio.file_rename"
   },
   {
-    "description": "Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace.",
+    "description": "Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace and layered replay.",
     "inputSchema": {
       "properties": {
         "end_sec": {
@@ -1671,6 +1671,47 @@
           "description": "Hide props for pose inspection (default false).",
           "type": "boolean"
         },
+        "layered": {
+          "description": "Deterministic Mode D layered replay over times_sec (default false). Requires times_sec; excludes frames, start_sec, end_sec and skeletal_trace. Returns layered_events timeline instead of a plain sequence.",
+          "type": "boolean"
+        },
+        "layered_duration_sec": {
+          "description": "Simulation horizon seconds: at least max(times_sec), at most 30. Requires layered.",
+          "type": "number"
+        },
+        "layered_events": {
+          "description": "Injected replay events, at most 64. Requires layered. Excludes layered_preset. When both are omitted with layered, the reset state machine runs pure elapsed progression.",
+          "items": {
+            "properties": {
+              "at_sec": {
+                "description": "Finite seconds within the layered duration (default max(times_sec)).",
+                "type": "number"
+              },
+              "kind": {
+                "description": "Trimmed non-empty string, at most 64 chars.",
+                "type": "string"
+              },
+              "payload": {
+                "additionalProperties": {},
+                "description": "Optional JSON object payload, preserved verbatim.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "at_sec",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "layered_preset": {
+          "description": "\"smoke\" runs the built-in smoke sequence. Requires layered. Excludes layered_events.",
+          "enum": [
+            "smoke"
+          ],
+          "type": "string"
+        },
         "overlay": {
           "enum": [
             "none",
@@ -1683,7 +1724,7 @@
           "type": "number"
         },
         "times_sec": {
-          "description": "Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec.",
+          "description": "Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. Layered replay requires non-decreasing values within 0..30 seconds.",
           "items": {
             "type": "number"
           },
