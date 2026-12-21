@@ -435,19 +435,6 @@
     "261221-bug-call-user-alert-jump-opens-misplaced-topic-note": {
       "registered_at": "2026-12-21T07:32:54Z"
     },
-    "261221-bug-cutover-remote-lock-409-rescue-and-ack-durability": {
-      "registered_at": "2026-12-21T04:18:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T04:56:00Z",
-        "impl": {
-          "branch": "impl/develop/basis-tweed-grill"
-        }
-      }
-    },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
       "registered_at": "2026-12-21T04:53:47Z"
     },
