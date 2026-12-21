@@ -829,4 +829,3 @@ test('vacant escalation: reproof flipping after the first signal blocks the forc
   assert.ok(logs.includes('cutover direct stop step=owner-reproof result=refused'));
   assert.ok(logs.includes('cutover direct stop step=process-verify result=changed'));
 });
-
