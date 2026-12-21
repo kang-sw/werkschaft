@@ -120,14 +120,6 @@ func foldBoundaryAfterQuote(s string, quote int) (foldBoundary, int) {
 	return foldBoundaryNone, 0
 }
 
-// foldObjectAfterClose reports whether the byte after the non-final } at
-// close, past optional whitespace, opens another object. It scans only that
-// following whitespace run, so value scanning stays linear.
-func foldObjectAfterClose(s string, close int) bool {
-	j := foldSkipWS(s, close+1)
-	return j < len(s) && s[j] == '{'
-}
-
 // foldKeyField names a key for scanner-originated diagnostics only when its
 // raw interior is exactly a canonical key. The interior is a substring (no
 // copy), so a bad key cannot force an unbounded allocation; escaped keys
@@ -146,14 +138,18 @@ func foldKeyField(s string, start, end int) string {
 // start and returns the index just past its terminator. A raw quote is a
 // terminator only at a final } or a field-shaped boundary; before a
 // non-final } it is content only when a { earlier in this value opened the
-// brace pair that } closes and that } is not followed by another object,
-// and otherwise fails closed as trailing data so a second object is never
-// absorbed. An escaped quote right before a
-// field-shaped boundary is ambiguous (escaped content or lone backslash
-// plus terminator) and also fails closed.
+// brace pair that } closes. That first such close is remembered: if another
+// { opens later in this same value, the pair was really a first object
+// followed (after any separator) by a second, so scanning fails closed as
+// trailing_data at the remembered close. A snippet with no later { in the
+// same value stays content, and the remembered close resets per value so
+// independent snippets in different fields stay supported. An escaped
+// quote right before a field-shaped boundary is ambiguous (escaped content
+// or lone backslash plus terminator) and also fails closed.
 func scanFoldValueString(s string, start int, field string, emit func(string), telemetry *foldRepairTelemetry) (int, error) {
 	emit("\"")
 	braces := 0
+	ambiguousClose := -1
 	i := start + 1
 	for i < len(s) {
 		switch c := s[i]; c {
@@ -163,8 +159,10 @@ func scanFoldValueString(s string, start int, field string, emit func(string), t
 			case kind == foldBoundaryFinal || kind == foldBoundaryField:
 				emit("\"")
 				return i + 1, nil
-			case kind == foldBoundaryClose && (braces == 0 || foldObjectAfterClose(s, pos)):
+			case kind == foldBoundaryClose && braces == 0:
 				return 0, rejectFold("trailing_data", field, int64(pos+1))
+			case kind == foldBoundaryClose && ambiguousClose < 0:
+				ambiguousClose = pos
 			}
 			emit(`\"`)
 			telemetry.unescapedQuote++
@@ -208,6 +206,9 @@ func scanFoldValueString(s string, start int, field string, emit func(string), t
 			// Any other byte, including other raw controls, is copied
 			// verbatim for strict re-validation to judge.
 			if c == '{' {
+				if ambiguousClose >= 0 {
+					return 0, rejectFold("trailing_data", field, int64(ambiguousClose+1))
+				}
 				braces++
 			} else if c == '}' && braces > 0 {
 				braces--
