@@ -58,10 +58,18 @@ func clonePlanUsageEntries(src []planUsageEntry) []planUsageEntry {
 }
 
 func currentUsage(e planUsageEntry, now int64) planUsageEntry {
+	return currentUsageCutoff(e, now, now)
+}
+
+// currentUsageCutoff keeps windows resetting after cutoff instead of now.
+// Live quota views use cutoff == now so an already-reset window disappears;
+// telemetry slot choices use cutoff == now-skew so a reset that passed
+// within the shared skew tolerance still reaches addReset admission.
+func currentUsageCutoff(e planUsageEntry, now, cutoff int64) planUsageEntry {
 	e.Windows = append([]planUsageWindow{}, e.Windows...)
 	live := e.Windows[:0]
 	for _, w := range e.Windows {
-		if validUsage(w.Percent) && (w.ResetsAt == 0 || w.ResetsAt > now) {
+		if validUsage(w.Percent) && (w.ResetsAt == 0 || w.ResetsAt > cutoff) {
 			live = append(live, w)
 		}
 	}
@@ -75,11 +83,15 @@ func currentUsage(e planUsageEntry, now int64) planUsageEntry {
 // Project transient state on a copy. Both cache formats and slot snapshots
 // serialize s.gpt directly, including when another provider saves mid-probe.
 func (s *planUsageStore) currentCodexUsageLocked(now int64) planUsageEntry {
+	return s.currentCodexUsageLockedCutoff(now, now)
+}
+
+func (s *planUsageStore) currentCodexUsageLockedCutoff(now, cutoff int64) planUsageEntry {
 	x := s.gpt
 	// Forced detection also runs during the debounce. Only a due probe
 	// without a usable cached window needs a pending placeholder.
 	x.Pending = s.probing && !s.closed && time.Since(s.lastQuery) >= usageQueryInterval(s.probeForced)
-	x = currentUsage(x, now)
+	x = currentUsageCutoff(x, now, cutoff)
 	if len(x.Windows) > 0 {
 		x.Pending = false
 	} else if x.Pending {

@@ -86,13 +86,21 @@ const slotIDs = {
 
 function telemetrySlots(now) {
   return [
-    { id: slotIDs.claude, harness: 'claude', label: 'default', resets: { five_hour: now + hour } },
+    { id: slotIDs.claude, harness: 'claude', label: 'default', resets: { five_hour: now + hour },
+      resetWindows: [{ window: 'five_hour', resetsAt: now + hour }] },
     { id: slotIDs.idle, harness: 'claude', label: 'idle' },
     { id: slotIDs.unified, harness: 'codex', label: 'work', unified: true,
-      resets: { five_hour: now + hour + 73215 } },
+      resets: { five_hour: now + hour + 73215 },
+      resetWindows: [{ window: 'five_hour', resetsAt: now + hour + 73215 },
+        { window: 'seven_day', resetsAt: now + 3 * 24 * hour + 73215 }] },
     { id: slotIDs.agy, harness: 'agy', label: 'default',
-      resets: { gemini: now + 2 * hour + 17000, claude_gpt: now + 3 * hour + 41000 } },
-    { id: slotIDs.router, harness: 'werk', label: 'OpenRouter' },
+      resets: { gemini: now + 2 * hour + 17000, claude_gpt: now + 3 * hour + 41000 },
+      resetWindows: [{ window: 'five_hour', group: 'gemini', resetsAt: now + 2 * hour + 17000 },
+        { window: 'five_hour', group: 'claude_gpt', resetsAt: now + 3 * hour + 41000 },
+        { window: 'seven_day', group: 'gemini', resetsAt: now + 3 * 24 * hour + 17000 },
+        { window: 'seven_day', group: 'claude_gpt', resetsAt: now + 4 * 24 * hour + 41000 }] },
+    { id: slotIDs.router, harness: 'werk', label: 'OpenRouter',
+      resetWindows: [{ window: 'seven_day', resetsAt: now + 2 * 24 * hour }] },
     { id: slotIDs.pi, harness: 'pi-rpc', label: 'default' },
     { id: slotIDs.historical, harness: 'werk', label: '#f9cfe3f8', historical: true }
   ];

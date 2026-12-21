@@ -165,7 +165,11 @@ func (s *planUsageStore) refreshWerkOpenAIFor(m usageDetectMemo) {
 // Retained name check: display label for the unified /rail/usage card
 // (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
 func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.OpenAIUsageIdentity) planUsageEntry {
-	x := s.currentCodexUsageLocked(now)
+	return s.unifiedCodexOpenAIEntryLockedCutoff(now, id, now)
+}
+
+func (s *planUsageStore) unifiedCodexOpenAIEntryLockedCutoff(now int64, id wscred.OpenAIUsageIdentity, cutoff int64) planUsageEntry {
+	x := s.currentCodexUsageLockedCutoff(now, cutoff)
 	x.Harness = codexOpenAIUnifiedHarness
 	x.Label = "Codex / OpenAI"
 	x.AccountLabel = id.MaskedLabel
@@ -192,6 +196,10 @@ func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.Open
 }
 
 func (s *planUsageStore) werkOpenAIEntryLocked(now int64, id wscred.OpenAIUsageIdentity) planUsageEntry {
+	return s.werkOpenAIEntryLockedCutoff(now, id, now)
+}
+
+func (s *planUsageStore) werkOpenAIEntryLockedCutoff(now int64, id wscred.OpenAIUsageIdentity, cutoff int64) planUsageEntry {
 	if id.ClientID != s.werkOpenAIClientID {
 		s.resetWerkOpenAILocked()
 		s.werkOpenAIClientID = id.ClientID
@@ -232,7 +240,7 @@ func (s *planUsageStore) werkOpenAIEntryLocked(now int64, id wscred.OpenAIUsageI
 			entry.AsOf = s.werkOpenAIProbe.AsOf
 		}
 		for _, w := range s.werkOpenAIProbe.Windows {
-			if validUsage(w.Percent) && (w.ResetsAt == 0 || w.ResetsAt > now) {
+			if validUsage(w.Percent) && (w.ResetsAt == 0 || w.ResetsAt > cutoff) {
 				entry.Windows = append(entry.Windows, planUsageWindow{
 					Kind:     w.Kind,
 					Percent:  w.Percent,

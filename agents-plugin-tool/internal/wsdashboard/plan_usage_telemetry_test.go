@@ -81,13 +81,20 @@ type usageRangeWire struct {
 	Harnesses map[string]tokenMatrixRollingWindow `json:"harnesses"`
 }
 
+type usageResetWindowWire struct {
+	Window   string `json:"window"`
+	Group    string `json:"group"`
+	ResetsAt int64  `json:"resetsAt"`
+}
+
 type usageSlotWire struct {
-	ID         string           `json:"id"`
-	Harness    string           `json:"harness"`
-	Label      string           `json:"label"`
-	Historical bool             `json:"historical"`
-	Unified    bool             `json:"unified"`
-	Resets     map[string]int64 `json:"resets"`
+	ID           string                 `json:"id"`
+	Harness      string                 `json:"harness"`
+	Label        string                 `json:"label"`
+	Historical   bool                   `json:"historical"`
+	Unified      bool                   `json:"unified"`
+	Resets       map[string]int64       `json:"resets"`
+	ResetWindows []usageResetWindowWire `json:"resetWindows"`
 }
 
 func fetchTelemetry(t *testing.T, d *Daemon, query string, status int) usageRangeWire {
@@ -389,6 +396,13 @@ func TestTelemetryHealthyResetAndSlotPresets(t *testing.T) {
 	if !maps.Equal(slot.Resets, map[string]int64{"five_hour": at}) {
 		t.Fatalf("wrong healthy five-hour choice: %+v", slot)
 	}
+	wantWindows := []usageResetWindowWire{
+		{Window: "five_hour", ResetsAt: at},
+		{Window: "seven_day", ResetsAt: now + 4*24*telemetryHourMs},
+	}
+	if !slices.Equal(slot.ResetWindows, wantWindows) {
+		t.Fatalf("wrong healthy reset windows: %+v", slot.ResetWindows)
+	}
 	param := telemetrySlotParam(slot)
 	checkTelemetryWindow(t, d, param+"&reset=1", start, now, map[string]int64{"codex": 5})
 	for _, tc := range []struct {
@@ -397,11 +411,13 @@ func TestTelemetryHealthyResetAndSlotPresets(t *testing.T) {
 	}{{"3h", 3, 10}, {"24h", 24, 17}, {"7d", 7 * 24, 28}, {"35d", 35 * 24, 41}} {
 		checkTelemetryWindow(t, d, param+"&preset="+tc.key, now-tc.hours*telemetryHourMs, now, map[string]int64{"codex": tc.input})
 	}
-	// Resolve the server's current window on each request, including expiry.
+	// Resolve the server's current window on each request, including the
+	// expiry edge: a reset at exactly now sits inside the shared skew
+	// tolerance (now-skew < at), so the admitted interval is [at-5h, at).
 	s.gpt.Windows[1].ResetsAt = at + 1
 	checkTelemetryWindow(t, d, param+"&reset=1", start+1, now, map[string]int64{"codex": 3})
 	s.gpt.Windows[1].ResetsAt = now
-	fetchTelemetry(t, d, param+"&reset=1", http.StatusBadRequest)
+	checkTelemetryWindow(t, d, param+"&reset=1", now-5*telemetryHourMs, now, map[string]int64{"codex": 10})
 }
 
 func TestTelemetryAgyGroupResetAliasesAndScope(t *testing.T) {
@@ -440,6 +456,15 @@ func TestTelemetryAgyGroupResetAliasesAndScope(t *testing.T) {
 	if !maps.Equal(slot.Resets, map[string]int64{"gemini": gemini + 5*telemetryHourMs, "claude_gpt": claude + 5*telemetryHourMs}) {
 		t.Fatalf("AgY reset map = %+v", slot.Resets)
 	}
+	wantAgyWindows := []usageResetWindowWire{
+		{Window: "five_hour", Group: "gemini", ResetsAt: gemini + 5*telemetryHourMs},
+		{Window: "five_hour", Group: "claude_gpt", ResetsAt: claude + 5*telemetryHourMs},
+		{Window: "seven_day", Group: "gemini", ResetsAt: now + 6*24*telemetryHourMs},
+		{Window: "seven_day", Group: "claude_gpt", ResetsAt: now + 3*24*telemetryHourMs},
+	}
+	if !slices.Equal(slot.ResetWindows, wantAgyWindows) {
+		t.Fatalf("AgY reset windows = %+v", slot.ResetWindows)
+	}
 	param := telemetrySlotParam(slot) + "&reset=1&group="
 	for _, tc := range []struct {
 		query        string
@@ -450,6 +475,10 @@ func TestTelemetryAgyGroupResetAliasesAndScope(t *testing.T) {
 	} {
 		checkTelemetryWindow(t, d, param+tc.query, tc.start, now, map[string]int64{"agy": tc.input})
 	}
+	checkTelemetryWindow(t, d, param+"gemini&window=seven_day", now-24*telemetryHourMs, now, map[string]int64{"agy": 643})
+	checkTelemetryWindow(t, d, param+"gemini&window=seven_day&scope=all", now-24*telemetryHourMs, now, map[string]int64{"agy": 1023})
+	checkTelemetryWindow(t, d, param+"claude_gpt&window=seven_day", now-4*24*telemetryHourMs, now, map[string]int64{"agy": 380})
+	checkTelemetryWindow(t, d, param+"claude_gpt&window=seven_day&scope=all", now-4*24*telemetryHourMs, now, map[string]int64{"agy": 1023})
 	s.agyGroups[1].Windows[1].Disabled = true
 	fetchTelemetry(t, d, param+"claude_gpt&scope=all", http.StatusBadRequest)
 	checkTelemetryWindow(t, d, param+"gemini", gemini, now, map[string]int64{"agy": 131})
@@ -548,7 +577,10 @@ func TestTelemetryValidationAndDisabledChoices(t *testing.T) {
 	s := d.planUsage
 	cutoff := now - 35*24*telemetryHourMs
 	recordTelemetryTurn(s, "edge", "codex", "", "gpt-5.4", cutoff, 2)
-	// Neither the stale cached default nor the seven-day window supplies a reset.
+	// The stale cached default is active-slot history (never supplies a live
+	// five-hour reset), and a seven-day-only window supplies no legacy
+	// five_hour reset (reset=1 default); it does populate ResetWindows,
+	// asserted in TestTelemetryResetWindowsPopulation.
 	s.slotSnapshots = map[slotKey]planUsageEntry{
 		{harness: "codex", slotID: "default"}: {Windows: []planUsageWindow{{Kind: "five_hour", Percent: 15, ResetsAt: now + telemetryHourMs}}},
 	}
@@ -586,8 +618,243 @@ func TestTelemetryValidationAndDisabledChoices(t *testing.T) {
 		agy + "&reset=0&group=gemini", reset, reset + "&group=unknown", reset + "&group=claude_gpt",
 		reset + "&group=gemini&group=gemini", reset + "&group=gemini&reset=1", reset + "&group=gemini&scope=some",
 		reset + "&group=gemini&scope=all&scope=all", slot + "&reset=1&group=gemini", slot + "&reset=1&scope=all",
+		slot + "&preset=7d&window=seven_day", slot + "&reset=1&preset=7d&window=seven_day",
+		slot + "&window=seven_day", slot + "&reset=0&window=five_hour", slot + "&reset=1&window=24h",
+		slot + "&reset=1&window=", slot + "&reset=1&window=five_hour&window=seven_day",
+		valid + "&window=five_hour",
+		reset + "&group=gemini&window=seven_day", reset + "&group=gemini&window=bogus",
 	} {
 		fetchTelemetry(t, d, q, http.StatusBadRequest)
+	}
+}
+
+func TestTelemetryResetWindowsPopulation(t *testing.T) {
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	fiveAt, sevenAt := now+2*telemetryHourMs, now+3*24*telemetryHourMs
+	// Input order must not matter: five_hour sorts before seven_day.
+	s.gpt.Windows = []planUsageWindow{
+		{Kind: "seven_day", Percent: 40, ResetsAt: sevenAt},
+		{Kind: "five_hour", Percent: 10, ResetsAt: fiveAt},
+	}
+	s.claude.Windows = []planUsageWindow{{Kind: "five_hour", Percent: 10, ResetsAt: now + telemetryHourMs, Disabled: true}}
+	s.slotSnapshots = map[slotKey]planUsageEntry{
+		{harness: "codex", slotID: "former"}: {Windows: []planUsageWindow{
+			{Kind: "seven_day", Percent: 41, ResetsAt: sevenAt + telemetryHourMs},
+			{Kind: "five_hour", Percent: 11, ResetsAt: fiveAt + telemetryHourMs},
+		}},
+	}
+	recordTelemetryTurn(s, "warm", "codex", "", "gpt-5.4", now-1, 1) // matrix needs a bucket
+	m := telemetryHistory(t, d)
+	codex := m.choice(t, "codex", "default", false)
+	want := []usageResetWindowWire{{Window: "five_hour", ResetsAt: fiveAt}, {Window: "seven_day", ResetsAt: sevenAt}}
+	if !slices.Equal(codex.ResetWindows, want) || !maps.Equal(codex.Resets, map[string]int64{"five_hour": fiveAt}) {
+		t.Fatalf("codex windows = %+v resets = %+v", codex.ResetWindows, codex.Resets)
+	}
+	former := m.choice(t, "codex", "former", true)
+	wantFormer := []usageResetWindowWire{{Window: "five_hour", ResetsAt: fiveAt + telemetryHourMs}, {Window: "seven_day", ResetsAt: sevenAt + telemetryHourMs}}
+	if !slices.Equal(former.ResetWindows, wantFormer) {
+		t.Fatalf("historical windows = %+v", former.ResetWindows)
+	}
+	if claude := m.choice(t, "claude", "default", false); len(claude.ResetWindows) != 0 || len(claude.Resets) != 0 {
+		t.Fatalf("disabled claude window leaked resets: %+v", claude)
+	}
+	// Direct admission: seven-day-only (OpenRouter-shaped), first clock wins,
+	// and out-of-bound clocks are dropped on both edges.
+	werk := &telemetrySlot{Harness: "werk"}
+	werk.addReset(planUsageEntry{Windows: []planUsageWindow{{Kind: "seven_day", Percent: 5, ResetsAt: sevenAt}}}, now)
+	if len(werk.ResetWindows) != 1 || werk.ResetWindows[0].Window != "seven_day" || len(werk.Resets) != 0 {
+		t.Fatalf("werk seven-day-only = %+v", werk)
+	}
+	werk.addReset(planUsageEntry{Windows: []planUsageWindow{{Kind: "seven_day", Percent: 5, ResetsAt: sevenAt + telemetryHourMs}}}, now)
+	if werk.ResetWindows[0].ResetsAt != sevenAt {
+		t.Fatalf("second snapshot overwrote first clock: %+v", werk.ResetWindows)
+	}
+	for _, at := range []int64{now - tokenMatrixResetSkewTolerance, now - tokenMatrixResetSkewTolerance - 1, now + 7*24*telemetryHourMs + tokenMatrixResetSkewTolerance + 1} {
+		probe := &telemetrySlot{Harness: "codex"}
+		probe.addReset(planUsageEntry{Windows: []planUsageWindow{{Kind: "seven_day", Percent: 5, ResetsAt: at}}}, now)
+		if len(probe.ResetWindows) != 0 {
+			t.Fatalf("out-of-bound seven-day clock %d admitted: %+v", at, probe.ResetWindows)
+		}
+	}
+	for _, at := range []int64{now - tokenMatrixResetSkewTolerance + 1, now + 7*24*telemetryHourMs + tokenMatrixResetSkewTolerance} {
+		probe := &telemetrySlot{Harness: "codex"}
+		probe.addReset(planUsageEntry{Windows: []planUsageWindow{{Kind: "seven_day", Percent: 5, ResetsAt: at}}}, now)
+		if len(probe.ResetWindows) != 1 {
+			t.Fatalf("in-bound seven-day clock %d rejected", at)
+		}
+	}
+}
+
+func TestTelemetryWindowSevenDayQuery(t *testing.T) {
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	fiveAt, sevenAt := now+2*telemetryHourMs, now+3*24*telemetryHourMs
+	s.gpt.Windows = []planUsageWindow{
+		{Kind: "five_hour", Percent: 10, ResetsAt: fiveAt},
+		{Kind: "seven_day", Percent: 20, ResetsAt: sevenAt},
+	}
+	fiveStart, sevenStart := fiveAt-5*telemetryHourMs, sevenAt-7*24*telemetryHourMs
+	recordTelemetryTurn(s, "seven-start", "codex", "", "gpt-5.4", sevenStart, 10)
+	recordTelemetryTurn(s, "five-start", "codex", "", "gpt-5.4", fiveStart, 20)
+	recordTelemetryTurn(s, "last", "codex", "", "gpt-5.4", now-1, 30)
+	param := telemetrySlotParam(telemetryHistory(t, d).choice(t, "codex", "default", false))
+	checkTelemetryWindow(t, d, param+"&reset=1&window=five_hour", fiveStart, now, map[string]int64{"codex": 50})
+	checkTelemetryWindow(t, d, param+"&reset=1", fiveStart, now, map[string]int64{"codex": 50})
+	checkTelemetryWindow(t, d, param+"&reset=1&window=seven_day", sevenStart, now, map[string]int64{"codex": 60})
+	for _, q := range []string{
+		param + "&reset=1&window=24h", param + "&window=seven_day", param + "&preset=7d&window=seven_day",
+		param + "&reset=1&preset=7d&window=seven_day", param + "&reset=1&window=seven_day&group=gemini",
+		param + "&reset=1&window=seven_day&scope=all",
+	} {
+		fetchTelemetry(t, d, q, http.StatusBadRequest)
+	}
+}
+
+func TestTelemetryResetSkewBoundaries(t *testing.T) {
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	recordTelemetryTurn(s, "warm", "codex", "", "gpt-5.4", now-1, 1) // matrix needs a bucket
+	param := telemetrySlotParam(telemetryHistory(t, d).choice(t, "codex", "default", false))
+	skew := tokenMatrixResetSkewTolerance
+	for _, tc := range []struct {
+		kind     string
+		duration int64
+		offset   int64
+		query    string
+	}{
+		{"five_hour", 5 * telemetryHourMs, 5 * telemetryHourMs, "&window=five_hour"},
+		{"five_hour", 5 * telemetryHourMs, 5*telemetryHourMs + 4*60*1000, "&window=five_hour"},
+		{"five_hour", 5 * telemetryHourMs, 5*telemetryHourMs + skew, "&window=five_hour"},
+		{"five_hour", 5 * telemetryHourMs, 5 * telemetryHourMs, ""},
+		{"seven_day", 7 * 24 * telemetryHourMs, 7 * 24 * telemetryHourMs, "&window=seven_day"},
+		{"seven_day", 7 * 24 * telemetryHourMs, 7*24*telemetryHourMs + 4*60*1000, "&window=seven_day"},
+		{"seven_day", 7 * 24 * telemetryHourMs, 7*24*telemetryHourMs + skew, "&window=seven_day"},
+	} {
+		at := now + tc.offset
+		s.gpt.Windows = []planUsageWindow{{Kind: tc.kind, Percent: 10, ResetsAt: at}}
+		anchor := at - tc.duration
+		got := fetchTelemetry(t, d, param+"&reset=1"+tc.query, http.StatusOK)
+		if got.StartMs != anchor || got.EndMs != anchor || len(got.Harnesses) != 0 {
+			t.Fatalf("%s offset %d = [%d,%d) %v, want empty [%d,%d)", tc.kind, tc.offset, got.StartMs, got.EndMs, got.Harnesses, anchor, anchor)
+		}
+	}
+	for _, tc := range []struct {
+		kind   string
+		offset int64
+	}{
+		{"five_hour", 5*telemetryHourMs + skew + 1},
+		{"seven_day", 7*24*telemetryHourMs + skew + 1},
+	} {
+		s.gpt.Windows = []planUsageWindow{{Kind: tc.kind, Percent: 10, ResetsAt: now + tc.offset}}
+		fetchTelemetry(t, d, param+"&reset=1&window="+tc.kind, http.StatusBadRequest)
+	}
+	// Lower edge also arrives via historical snapshots: now-skew < at is
+	// admitted with end=min(now,at); now-skew exactly and beyond are rejected.
+	for _, tc := range []struct {
+		kind     string
+		duration int64
+		at       int64
+		ok       bool
+	}{
+		{"five_hour", 5 * telemetryHourMs, now - 4*60*1000, true},
+		{"five_hour", 5 * telemetryHourMs, now - skew, false},
+		{"five_hour", 5 * telemetryHourMs, now - skew - 60*1000, false},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - 4*60*1000, true},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - skew, false},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - skew - 60*1000, false},
+	} {
+		s.gpt.Windows = nil
+		s.slotSnapshots = map[slotKey]planUsageEntry{
+			{harness: "codex", slotID: "former"}: {Windows: []planUsageWindow{{Kind: tc.kind, Percent: 10, ResetsAt: tc.at}}},
+		}
+		former := telemetryHistory(t, d).choice(t, "codex", "former", true)
+		q := telemetrySlotParam(former) + "&reset=1&window=" + tc.kind
+		if !tc.ok {
+			if len(former.ResetWindows) != 0 {
+				t.Fatalf("%s at %d admitted: %+v", tc.kind, tc.at, former.ResetWindows)
+			}
+			fetchTelemetry(t, d, q, http.StatusBadRequest)
+			continue
+		}
+		got := fetchTelemetry(t, d, q, http.StatusOK)
+		if got.StartMs != tc.at-tc.duration || got.EndMs != tc.at {
+			t.Fatalf("%s at now-4m = [%d,%d), want [%d,%d)", tc.kind, got.StartMs, got.EndMs, tc.at-tc.duration, tc.at)
+		}
+	}
+}
+
+func TestTelemetryActiveResetSkewLowerEdge(t *testing.T) {
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	recordTelemetryTurn(s, "warm", "codex", "", "gpt-5.4", now-1, 1) // matrix needs a bucket
+	skew := tokenMatrixResetSkewTolerance
+	// Active entries drop already-reset windows for live views; telemetry
+	// slot choices must still admit now-skew < at (and reject at == now-skew).
+	for _, tc := range []struct {
+		kind     string
+		duration int64
+		at       int64
+		ok       bool
+	}{
+		{"five_hour", 5 * telemetryHourMs, now - 4*60*1000, true},
+		{"five_hour", 5 * telemetryHourMs, now - skew, false},
+		{"five_hour", 5 * telemetryHourMs, now - skew - 60*1000, false},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - 4*60*1000, true},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - skew, false},
+		{"seven_day", 7 * 24 * telemetryHourMs, now - skew - 60*1000, false},
+	} {
+		s.gpt.Windows = []planUsageWindow{{Kind: tc.kind, Percent: 10, ResetsAt: tc.at}}
+		active := telemetryHistory(t, d).choice(t, "codex", "default", false)
+		q := telemetrySlotParam(active) + "&reset=1&window=" + tc.kind
+		if !tc.ok {
+			if len(active.ResetWindows) != 0 {
+				t.Fatalf("active %s at %d admitted: %+v", tc.kind, tc.at, active.ResetWindows)
+			}
+			fetchTelemetry(t, d, q, http.StatusBadRequest)
+			continue
+		}
+		if len(active.ResetWindows) != 1 || active.ResetWindows[0].ResetsAt != tc.at {
+			t.Fatalf("active %s at %d not admitted: %+v", tc.kind, tc.at, active.ResetWindows)
+		}
+		got := fetchTelemetry(t, d, q, http.StatusOK)
+		if got.StartMs != tc.at-tc.duration || got.EndMs != tc.at {
+			t.Fatalf("active %s at %d = [%d,%d), want [%d,%d)", tc.kind, tc.at, got.StartMs, got.EndMs, tc.at-tc.duration, tc.at)
+		}
+	}
+}
+
+func TestTelemetryEmptyRangeSkipsDBAndPending(t *testing.T) {
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	anchor := now + tokenMatrixResetSkewTolerance
+	recordTelemetryTurn(s, "pending", "codex", "", "gpt-5.4", anchor, 999)
+	// Hold both locks telemetryRange would take before any DB read or
+	// pending-RAM scan. The empty fast path must return without them; a
+	// scan would block and trip the unified wait budget instead.
+	s.usageFlushMu.Lock()
+	s.mu.Lock()
+	type result struct {
+		rows int
+		err  error
+	}
+	done := make(chan struct{})
+	results := make(chan result, 1)
+	go func() {
+		rows, err := s.telemetryRange(context.Background(), anchor, anchor)
+		results <- result{rows: len(rows), err: err}
+		close(done)
+	}()
+	wstestutil.WaitSignal(t, "empty telemetry range bypasses locks", done)
+	s.mu.Unlock()
+	s.usageFlushMu.Unlock()
+	select {
+	case r := <-results:
+		if r.err != nil || r.rows != 0 {
+			t.Fatalf("empty range = %d rows, %v", r.rows, r.err)
+		}
+	default:
+		t.Fatal("empty range result drained twice")
 	}
 }
 
@@ -821,7 +1088,12 @@ func activeTelemetryChoice(t *testing.T, d *Daemon, harness, label string) usage
 	}
 	for _, slot := range matrix.Slots {
 		if slot.Harness == harness && slot.Label == label && !slot.Historical {
-			return usageSlotWire(slot)
+			wire := usageSlotWire{ID: slot.ID, Harness: slot.Harness, Label: slot.Label,
+				Historical: slot.Historical, Unified: slot.Unified, Resets: slot.Resets}
+			for _, rw := range slot.ResetWindows {
+				wire.ResetWindows = append(wire.ResetWindows, usageResetWindowWire(rw))
+			}
+			return wire
 		}
 	}
 	t.Fatalf("missing active %s/%s in %+v", harness, label, matrix.Slots)

@@ -6,6 +6,12 @@ import "time"
 // belonging to a currently eligible credential. Summary/model timestamps never
 // supply quota freshness. The caller holds s.mu.
 func (s *planUsageStore) openRouterQuotaWindowsLocked(fp string, nowMs int64) []planUsageWindow {
+	return s.openRouterQuotaWindowsLockedCutoff(fp, nowMs, nowMs)
+}
+
+// openRouterQuotaWindowsLockedCutoff admits observations resetting after
+// cutoff; telemetry slot choices pass now-skew, live views pass nowMs.
+func (s *planUsageStore) openRouterQuotaWindowsLockedCutoff(fp string, nowMs, cutoff int64) []planUsageWindow {
 	empty := []planUsageWindow{}
 	k := s.openRouterKeyed
 	if fp == "" || k == nil || nowMs <= 0 {
@@ -38,7 +44,7 @@ func (s *planUsageStore) openRouterQuotaWindowsLocked(fp string, nowMs int64) []
 	}
 	if window.Kind != openRouterQuotaKind || window.Disabled || !validUsage(window.Percent) ||
 		window.AsOf <= 0 || window.AsOf > nowMs || nowMs-window.AsOf > openRouterQuotaMaxAgeMs ||
-		window.ResetsAt <= nowMs || window.ResetsAt <= window.AsOf ||
+		window.ResetsAt <= cutoff || window.ResetsAt <= window.AsOf ||
 		window.ResetsAt-window.AsOf > openRouterQuotaWindowMs {
 		return empty
 	}

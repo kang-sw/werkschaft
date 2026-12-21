@@ -398,6 +398,10 @@ func (s *planUsageStore) saveAgyLocked() {
 }
 
 func (s *planUsageStore) agyEntriesLocked(now int64) []planUsageEntry {
+	return s.agyEntriesLockedCutoff(now, now)
+}
+
+func (s *planUsageStore) agyEntriesLockedCutoff(now, cutoff int64) []planUsageEntry {
 	if len(s.agyGroups) > 0 {
 		out := make([]planUsageEntry, 0, len(s.agyGroups))
 		for _, g := range s.agyGroups {
@@ -406,7 +410,7 @@ func (s *planUsageStore) agyEntriesLocked(now int64) []planUsageEntry {
 			if s.agyStatus != "" {
 				e.Status = s.agyStatus
 			}
-			out = append(out, currentUsage(e, now))
+			out = append(out, currentUsageCutoff(e, now, cutoff))
 		}
 		return out
 	}
