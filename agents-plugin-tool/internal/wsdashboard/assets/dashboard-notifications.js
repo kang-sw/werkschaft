@@ -99,7 +99,8 @@
     if (!sessionId) return;
     if (t) {
       if (!shell && sessionId === rid && typeof focusTopicNote === "function") {
-        focusTopicNote(t);
+        // Same-session alert jump: reveal the topic only, never open its note editor.
+        focusTopicNote(t, { revealOnly: true });
         return;
       }
       if (sessionId !== rid) saveDraft();

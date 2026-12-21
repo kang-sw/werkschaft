@@ -155,6 +155,48 @@
     return true;
   }
 
+  // Bounded next-frame retries for a live anchor whose measurement is not
+  // usable yet (zero-size, hidden, or pre-layout inside a hidden shell
+  // frame). Explicit snapshot point anchors never enter this path.
+  var MAX_LIVE_ANCHOR_RETRIES = 60;
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  function cancelScheduledFrame(win, id) {
+    if (!id || !win) return;
+    if (typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(id);
+    else if (typeof win.clearTimeout === "function") win.clearTimeout(id);
+  }
+
+  // A live-element measurement is usable only when it has finite, nonzero
+  // extent and the element is actually laid out. Finite explicit snapshot
+  // rects (including zero-size selection-memo points) bypass this check.
+  function liveAnchorRectUsable(el, rect, doc) {
+    if (!rect) return false;
+    if (!isFiniteNumber(rect.left) || !isFiniteNumber(rect.top)) return false;
+    var width = isFiniteNumber(rect.width) ? rect.width
+      : (isFiniteNumber(rect.right) ? rect.right - rect.left : NaN);
+    var height = isFiniteNumber(rect.height) ? rect.height
+      : (isFiniteNumber(rect.bottom) ? rect.bottom - rect.top : NaN);
+    if (!isFiniteNumber(width) || !isFiniteNumber(height) || width < 0 || height < 0) return false;
+    if (width === 0 && height === 0) return false;
+    if (el && typeof el.getClientRects === "function") {
+      try { if (!el.getClientRects().length) return false; } catch (e) {}
+    }
+    var view = null;
+    if (el && el.ownerDocument && el.ownerDocument.defaultView) view = el.ownerDocument.defaultView;
+    else if (doc && doc.defaultView) view = doc.defaultView;
+    if (view && typeof view.getComputedStyle === "function") {
+      try {
+        var style = view.getComputedStyle(el);
+        if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+      } catch (e) {}
+    }
+    return true;
+  }
+
   function matchesSingleRule(node, token) {
     if (!node || !token) return false;
     if (token === ".cvox-cap[data-floating=\"1\"]") {
@@ -1006,16 +1048,25 @@
     };
 
     this._onViewportChange = function () {
-      if (!self._isOpen) return;
-      if (self._rafId) return;
-      var raf = typeof self._win.requestAnimationFrame === "function"
-        ? self._win.requestAnimationFrame
-        : function (fn) { return self._win.setTimeout(fn, 16); };
-      self._rafId = raf.call(self._win, function () {
-        self._rafId = 0;
-        if (self._isOpen) self.reposition();
-      });
+      self._scheduleRepositionOnFrame();
     };
+  };
+
+  // The one frame scheduler for repositioning: coalesced through _rafId and
+  // cancelled by _unbindOpenListeners on close/apply/discard/reset/destroy.
+  // nextAttempt carries the bounded live-anchor retry chain (see reposition);
+  // plain viewport changes pass none and start a fresh chain.
+  BoardPopupComposer.prototype._scheduleRepositionOnFrame = function (nextAttempt) {
+    if (!this._isOpen) return;
+    if (this._rafId) return;
+    var self = this;
+    var raf = typeof self._win.requestAnimationFrame === "function"
+      ? self._win.requestAnimationFrame
+      : function (fn) { return self._win.setTimeout(fn, 16); };
+    self._rafId = raf.call(self._win, function () {
+      self._rafId = 0;
+      if (self._isOpen) self.reposition(nextAttempt);
+    });
   };
 
   BoardPopupComposer.prototype._bindOpenListeners = function () {
@@ -1029,6 +1080,11 @@
   };
 
   BoardPopupComposer.prototype._unbindOpenListeners = function () {
+    // Cancel a pending reposition frame first so close/apply/discard/reset/
+    // destroy never leak a viewport or anchor-retry callback, even if
+    // listeners were already unbound.
+    cancelScheduledFrame(this._win, this._rafId);
+    this._rafId = 0;
     if (!this._listenersBound) return;
     this._listenersBound = false;
     this._doc.removeEventListener("pointerdown", this._onDocPointerDown, true);
@@ -1036,14 +1092,6 @@
     var scrollTarget = typeof this._win.removeEventListener === "function" ? this._win : this._doc;
     scrollTarget.removeEventListener("scroll", this._onViewportChange, { capture: true, passive: true });
     scrollTarget.removeEventListener("resize", this._onViewportChange, { passive: true });
-    if (this._rafId) {
-      if (typeof this._win.cancelAnimationFrame === "function") {
-        this._win.cancelAnimationFrame(this._rafId);
-      } else if (typeof this._win.clearTimeout === "function") {
-        this._win.clearTimeout(this._rafId);
-      }
-      this._rafId = 0;
-    }
   };
 
   BoardPopupComposer.prototype._nudgeClose = function () {
@@ -1690,23 +1738,46 @@
     }
   };
 
-  BoardPopupComposer.prototype.reposition = function () {
+  BoardPopupComposer.prototype.reposition = function (anchorRetryAttempt) {
     if (!this._isOpen || !this._target) return;
     var rect = null;
+    var liveEl = null;
     if (this._target.anchorEl && isConnectedNode(this._doc, this._target.anchorEl) &&
       typeof this._target.anchorEl.getBoundingClientRect === "function") {
       rect = this._target.anchorEl.getBoundingClientRect();
+      liveEl = this._target.anchorEl;
     } else if (this._target.anchorSelector && typeof this._doc.querySelector === "function") {
       var found = this._doc.querySelector(this._target.anchorSelector);
       if (found && typeof found.getBoundingClientRect === "function") {
         this._target.anchorEl = found;
         rect = found.getBoundingClientRect();
+        liveEl = found;
       }
     }
     if (!rect && this._target.anchorRect) {
       rect = this._target.anchorRect;
     }
     if (!rect) return;
+    if (liveEl && !liveAnchorRectUsable(liveEl, rect, this._doc)) {
+      // Unusable live-element geometry (zero-size, hidden, or pre-layout in a
+      // hidden shell frame): defer to a bounded next-frame retry through the
+      // shared reposition scheduler instead of clamping the popup to the
+      // minimum corner. Explicit snapshot point anchors skip this branch
+      // entirely and place immediately below. External triggers (open,
+      // scroll/resize, shell shown) call reposition() fresh; only the
+      // scheduled retry chain carries an incremented attempt.
+      var attempt = isFiniteNumber(anchorRetryAttempt) && anchorRetryAttempt > 0 ? Math.floor(anchorRetryAttempt) : 0;
+      if (attempt >= MAX_LIVE_ANCHOR_RETRIES) return;
+      if (attempt === 0 && this._rafId) {
+        // A fresh external trigger (open/reanchor/shell-shown) supersedes a
+        // pending retry chain: cancel its stale frame so the new chain
+        // starts at attempt 1 instead of inheriting a nearly spent budget.
+        cancelScheduledFrame(this._win, this._rafId);
+        this._rafId = 0;
+      }
+      if (typeof this._scheduleRepositionOnFrame === "function") this._scheduleRepositionOnFrame(attempt + 1);
+      return;
+    }
 
     var margin = 8;
     var gap = 8;

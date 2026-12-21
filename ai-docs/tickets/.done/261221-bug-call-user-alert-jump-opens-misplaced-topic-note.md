@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8be37c2a81bc8fff
 sage-review-completeness-reviewed: 8be37c2a81bc8fff
+completed: 2026-12-21
 ---
 
 # Alert “Go to session” topic navigation opens a misplaced note popup
@@ -135,4 +136,28 @@ git diff -- agents-plugin-tool/internal/wsdashboard/generated_assets.go agents-p
 ```
 
 If the generation step updates `generated_assets.go` or another embedded asset, include the required generated output with the source change; if it produces no relevant diff, leave generated output unchanged and record that result.
+
+### Result (5b1ce132) - 2026-12-21
+
+Phase 1 landed in two commits on `impl/develop/reply-fog-cone` (base `03d89fe3a016f15e73ae50c0c2fe93eac99abcab`): `b3294ef6f9` (reveal-only alert/hash navigation + popup anchoring hardening) and `5b1ce1327d` (Round 1 review-minor repairs).
+
+What landed:
+- `focusTopicNote(ref, opts)` gained a reveal-only mode (`opts.revealOnly` / `opts.open === false`): switches to the board tab, activates/unfolds the topic, selects/anchors or scrolls, and focuses the topic section without opening or re-focusing `.bpc-pop`. Callers without `opts` keep explicit-open behavior (topic chip, topic-note capsule, conv-navigation chip/capsule, pen button) — all callers audited.
+- `topicJumpFromHash` and same-session `userAlertGo` route through reveal-only mode; opts survive the deferred `beforeNavigate` gate continuation.
+- `BoardPopupComposer.reposition()` defers unusable live-element measurements (zero-size/hidden/off-layout) to a bounded next-frame retry (60 attempts, one pending frame, cancelled on close/apply/discard/reset/destroy); a fresh external `reposition()` cancels the stale pending frame and resets the budget. Finite explicit zero-size snapshot point anchors (selection memos) bypass retries and place immediately.
+- Shell `shown` handler repositions any currently open composer after reveal.
+- Tests: direct `userAlertGo` reveal-only Node coverage, shared `waitUntil` reveal predicate with expected rid/tabindex, retry-cancellation placement cases, explicit-open preservation cases; browser fixtures extended. `frontendcontract` allowlist repointed one-for-one.
+
+Verification (at `5b1ce1327d`, inputs unchanged since):
+- `npm run --prefix frontend verify`: pass
+- `go test ./internal/frontendcontract/...`: pass
+- `node board-popup-placement.test.cjs`: 12 pass / 0 fail; `node board-navigation.test.cjs`: 61 pass / 0 fail (73 total, re-run this session)
+- `go test -tags browser ./internal/wsdashboard -run 'TestBoardPopupComposerBrowser|TestAlertHistoryBrowser'`: PASS (both named runners)
+- `python3 scripts/generate-package-assets.py --check`: pass (exit 0, re-run this session)
+
+Review: full scope, two rounds, four lenses each round (read-only :large).
+- Round 1 over `03d89fe3..b3294ef6f9b575f9c904c459998f6228c2cf1abb`: correctness clean (1 Minor: retry-budget reset), fit clean (1 Minor: shared wait), test clean (3 Minors: direct userAlertGo coverage, focus/rid predicate, wait budget), performance clean (0). Receipts: base=`03d89fe3a016f15e73ae50c0c2fe93eac99abcab` head=`b3294ef6f9b575f9c904c459998f6228c2cf1abb` verdict=clean, reviewer_reply_ids `vowelfidgetingchefblubber` (correctness), `dukesatiricalfrequentdoubling` (fit), `perjurydevouringlatediscover` (test), `sharplyaudaciouscompacterspinster` (performance).
+- Round 2 over `03d89fe3..5b1ce1327dbc0e5d1631bff48d84678544c42fee` (repair range `b3294ef6..5b1ce132`): correctness clean/pass (0 findings, R1 Minor closed), fit clean/pass (0, closed), performance clean/pass (0), test clean/pass gate with 2 Minors remaining (retained partial: reveal predicate checks rid but lacks a causal focus-event witness; new: retry test makes anchor usable too early to prove renewed budget). Receipts: base=`03d89fe3a016f15e73ae50c0c2fe93eac99abcab` head=`5b1ce1327dbc0e5d1631bff48d84678544c42fee` verdict=clean, reviewer_reply_ids `handwashperfectlyunderwireurethane` (correctness), `octanesubmittermathwildlife` (fit), `boastingovertakepoxungodly` (test), `singingpedicuresquireschematic` (performance). No `escalation:` signals emitted by any reviewer. The 2 remaining Test Minors are test-witness quality only (no production defect); recorded here per Minor-in-summary policy, not fixed to keep reviewed HEAD `5b1ce132` intact.
+
+Decisions: reveal-only expressed as an opt-in `opts` flag so all explicit callers keep default open behavior; snapshot point anchors distinguished from live elements by measurement source, not size alone; retry budget resets only on fresh external reposition, scheduled retries keep the shared 60-attempt cap.
 

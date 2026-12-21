@@ -577,3 +577,67 @@ for (const outcome of ['found', 'missing', 'superseded']) test('effect jump wait
   assert.deepEqual(results, outcome === 'superseded' ? [] : [[true, outcome === 'found']]);
   assert.equal(events.includes('focus:p33'), outcome === 'found');
 });
+
+for (const opts of [{ revealOnly: true }, { open: false }]) test('reveal-only topic navigation focuses the section without opening the note editor (' + JSON.stringify(opts) + ')', () => {
+  const { context: c, events } = heldBoard();
+  c.focusTopicNote('beta', opts);
+  assert.ok(events.includes('scroll:topic-aa'), 'topic revealed');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section focused');
+  assert.ok(!events.includes('pen'), 'no synthetic pen click');
+  assert.ok(!events.includes('refocus'), 'no editor re-focus');
+});
+
+test('reveal-only navigation never re-focuses an already-open note editor', () => {
+  const { context: c, events } = heldBoard();
+  c.focusTopicNote('beta');
+  assert.equal(events.filter(e => e === 'pen').length, 1, 'explicit action opens the editor');
+  c.focusTopicNote('beta', { revealOnly: true });
+  assert.equal(events.filter(e => e === 'pen').length, 1, 'no second pen click');
+  assert.equal(events.filter(e => e === 'refocus').length, 0, 'open editor is not re-focused');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section takes focus');
+});
+
+test('reveal-only opts survive the beforeNavigate gate continuation', async () => {
+  const { context: c, events } = heldBoard();
+  const callbacks = [];
+  let holding = true;
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  c.window.WsBoardVirtual = { holdTarget: name => () => events.push('release:' + name) };
+  const alpha = c.palettePick({ kind: 'board-topic', topic: 'alpha' });
+  c.focusTopicNote('beta', { revealOnly: true });
+  assert.equal(callbacks.length, 1, 'navigation held by the gate');
+  await alpha;
+  holding = false;
+  callbacks.shift()();
+  assert.ok(events.includes('scroll:topic-aa'), 'topic revealed after the gate');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section focused after the gate');
+  assert.ok(!events.includes('pen'), 'deferred reveal still never clicks the pen');
+  assert.ok(!events.includes('refocus'), 'deferred reveal still never re-focuses the editor');
+});
+
+test('userAlertGo same-session branch is reveal-only; cross-session and shell routes use the topic hash', () => {
+  const { context: c, events } = environment(false);
+  const source = readAssetSource('wsdashboard', 'dashboard-notifications.js');
+  vm.runInContext(func(source, 'userAlertGo'), c);
+  c.rid = 'sess1';
+  c.saveDraft = () => events.push('save');
+  c.notifGo = id => events.push('notifGo:' + id);
+  c.focusTopicNote = (ref, opts) => events.push(['focus', ref, opts]);
+  c.go = url => events.push(['go', url]);
+  c.shell = false;
+  c.userAlertGo('sess1', 'Plan');
+  assert.equal(events.length, 1, 'direct same-session jump reveals only');
+  assert.equal(events[0][0], 'focus');
+  assert.equal(events[0][1], 'Plan');
+  assert.equal(events[0][2] && events[0][2].revealOnly, true, 'revealOnly opts forwarded');
+  events.length = 0;
+  c.userAlertGo('other', 'Plan');
+  assert.deepEqual(events, ['save', ['go', '/s/other#ws-topic=Plan']], 'cross-session saves the draft and routes by hash');
+  events.length = 0;
+  c.shell = true;
+  c.userAlertGo('sess1', 'Plan');
+  assert.deepEqual(events, [['go', '/s/sess1#ws-topic=Plan']], 'shell same-session routes by hash (cached-frame replay)');
+  events.length = 0;
+  c.userAlertGo('sess1', '');
+  assert.deepEqual(events, ['notifGo:sess1'], 'topic-less jump keeps session navigation');
+});
