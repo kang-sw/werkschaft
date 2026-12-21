@@ -89,29 +89,49 @@ test('running app: waits, then closes only werkschaft-desktop.exe, never as a pr
   assert.ok(uninstall.includes('Call un.CloseRunningApp'));
 });
 
-test('install: drops the Tauri daemon leftover, replaces resources, writes bundle-type nsis', () => {
+test('install: stages and validates the payload, then rename-asides owned entries and writes bundle-type nsis', () => {
   const install = section('Section "Install"', 'SectionEnd');
-  const file = indexOf(install, /^File \/r "\$\{SOURCE_DIR\}\\\*"$/);
-  assert.ok(file > 0);
-  const daemon = indexOf(install, /^RMDir \/r "\$INSTDIR\\daemon"$/);
-  assert.ok(daemon >= 0 && daemon < file);
-  assert.ok(indexOf(install, /^RMDir \/r "\$INSTDIR\\resources"$/) < file);
-  const open = indexOf(install, /^FileOpen \$0 "\$INSTDIR\\resources\\bundle-type" w$/);
-  assert.ok(open > file);
-  assert.equal(install[indexOf(install, /^FileWrite /)], 'FileWrite $0 "nsis"');
-  assert.ok(indexOf(install, /^WriteUninstaller "\$INSTDIR\\uninstall\.exe"$/) > file);
+  assert.ok(install.some(line => line.startsWith('File /r "${SOURCE_DIR}')));
+  assert.ok(install.includes('SetOutPath "$WSStageDir"'));
+  // The old destructive pre-extraction overwrite is gone.
+  assert.ok(!LINES.includes('RMDir /r "$INSTDIR\\daemon"'));
+  assert.ok(!LINES.includes('RMDir /r "$INSTDIR\\resources"'));
+  assert.ok(!LINES.includes('RMDir /r "$INSTDIR\\locales"'));
+  assert.ok(!LINES.includes('WriteUninstaller "$INSTDIR\\uninstall.exe"'));
+  // Staged bundle-type and uninstaller, validated with the owned list.
+  assert.ok(install.includes('FileOpen $R0 "$WSStageDir\\resources\\bundle-type" w'));
+  assert.equal(install[indexOf(install, /^FileWrite /)], 'FileWrite $R0 "nsis"');
+  assert.ok(install.includes('WriteUninstaller "$WSStageDir\\uninstall.exe"'));
+  assert.ok(install.includes('!insertmacro WS_OWNED_ENTRIES WS_VALIDATE_STAGED'));
+  // Validation precedes any move of the existing installation, and the
+  // output directory is reset to $INSTDIR before renaming begins.
+  const validate = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_VALIDATE_STAGED');
+  const backup = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE');
+  assert.ok(validate > 0 && backup > validate);
+  assert.ok(install.indexOf('SetOutPath "$INSTDIR"') > 0);
+  assert.ok(install.indexOf('SetOutPath "$INSTDIR"') < backup);
+  assert.ok(install.findIndex(line => line.startsWith('File /r ')) < validate);
+  // Separate backup and install passes, in that order.
+  const installPass = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_INSTALL_ONE');
+  assert.ok(installPass > backup);
 });
 
 test('never touches user data, staged daemons or anything outside the install and its shortcuts', () => {
   assert.doesNotMatch(CODE, /daemon-stages|dev\.werkschaft\.desktop\\|\$APPDATA|\$PROFILE|\$TEMP\\/i);
-  const removals = LINES.filter(line => /^(RMDir|Delete|RMDir \/r)\b/.test(line));
+  const removals = LINES.filter(line => /^(RMDir|Delete)\b/.test(line));
   assert.ok(removals.length > 0);
   for (const line of removals) {
-    assert.match(line, /^(RMDir( \/r)?|Delete) "(\$INSTDIR(\\[^"]+)?|\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk|\$DESKTOP\\\$\{PRODUCTNAME\}\.lnk)"$/, line);
+    // Scoped to $INSTDIR, a path derived from it ($WSPath, the sweep
+    // candidate $R2 and its marker $R6), or a shortcut - never a glob.
+    assert.match(line, /^(RMDir( \/r)?( \/REBOOTOK)?|Delete( \/REBOOTOK)?) "(\$INSTDIR|\$WSPath|\$WSStageDir|\$WSBackupDir|\$R2|\$R6|\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk|\$DESKTOP\\\$\{PRODUCTNAME\}\.lnk)"$/, line);
+    assert.ok(!line.includes('*'), `no blind glob removal: ${line}`);
   }
-  // Only a non-recursive RMDir of $INSTDIR itself (removed when empty).
+  // Only a non-recursive RMDir of $INSTDIR itself (removed when empty),
+  // and never a blind recursive removal of the root or the backup.
   assert.ok(!LINES.includes('RMDir /r "$INSTDIR"'));
-  assert.ok(section('Section "Uninstall"', 'SectionEnd').includes('!include "${UNINSTALL_LIST}"'));
+  assert.ok(!LINES.includes('RMDir /r "$WSBackupDir"'));
+  assert.equal((CODE.match(/!include "\$\{UNINSTALL_LIST\}"/g) || []).length, 1);
+  assert.ok(LINES.indexOf('!include "${UNINSTALL_LIST}"') < LINES.indexOf('Section "Install"'));
   for (const line of LINES.filter(line => /Reg(Str|DWORD|Key|Value)\b/.test(line) && !line.startsWith('!'))) {
     assert.match(line, / HKCU "\$\{(UNINSTKEY|MANUPRODUCTKEY)\}"/, line);
   }
@@ -159,4 +179,139 @@ test('build inputs: required defines and a single generated uninstall list', () 
   assert.ok(LINES.includes('VIProductVersion "${VERSION_NUMERIC}"'));
   assert.ok(LINES.includes('OutFile "${OUTFILE}"'));
   assert.equal((CODE.match(/!include "\$\{UNINSTALL_LIST\}"/g) || []).length, 1);
+});
+test('transaction lock: share-0 OPEN_ALWAYS, empty-only disposition, held across all mutation', () => {
+  const acquire = section('!macro WS_LOCK_FUNCTIONS', '!macroend');
+  assert.ok(acquire.some(line => line.includes('StrCpy $WSLockPath "$INSTDIR\\.werkschaft-install.lock"')));
+  assert.ok(acquire.some(line => line.includes('kernel32::CreateFileW(w $WSLockPath, i -1073676288, i 0, p 0, i 3, i 128, p 0) p .r4')),
+    'CreateFileW OPEN_ALWAYS (3) with share mode 0 also rejects a sweep-held lock');
+  assert.ok(acquire.some(line => line.includes('kernel32::GetFileSizeEx(p $WSLockHandle, *l .r5)')), 'empty check before disposal');
+  assert.ok(acquire.some(line => line.includes('kernel32::SetFileInformationByHandle(p $WSLockHandle, i 4, p r7, i 1)')), 'delete disposition by handle');
+  assert.ok(acquire.includes('${While} $3 < 20'));
+  assert.ok(acquire.includes('Sleep 250'));
+  assert.ok(acquire.includes('IntOp $1 $0 & 1024'), 'reparse lock refused, never followed');
+  assert.ok(acquire.includes('IntOp $2 $0 & 16'), 'directory lock refused');
+  assert.ok(acquire.some(line => line.includes('kernel32::CloseHandle(p $WSLockHandle)')), 'release closes by handle');
+  // Never truncated or unlinked by name, and no other lock open mode.
+  assert.ok(!LINES.some(line => line.startsWith('Delete "$INSTDIR\\.werkschaft-install.lock"')));
+  assert.ok(!LINES.some(line => line.includes('FileOpen') && line.includes('.werkschaft-install.lock')));
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.indexOf('Call WSAcquireLock') < install.indexOf('Call CloseRunningApp'));
+  assert.ok(install.indexOf('Call WSAcquireLock') < install.indexOf('Call WSSweepCommittedBackups'));
+  const success = install.slice(install.indexOf('ws_install_success:'));
+  assert.ok(success.includes('Call WSReleaseLock'), 'released before .onInstSuccess relaunch');
+  const uninstall = section('Section "Uninstall"', 'SectionEnd');
+  assert.ok(uninstall.indexOf('Call un.WSAcquireLock') < uninstall.indexOf('Call un.CloseRunningApp'));
+  assert.ok(uninstall.indexOf('Call un.WSReleaseLock') < uninstall.indexOf('RMDir "$INSTDIR"'), 'released before root RMDir');
+});
+
+test('backup reservation: .old-<pid>-<tick>-<counter> via exclusive CreateDirectoryW', () => {
+  const reserve = section('Function WSReserveBackup', 'FunctionEnd');
+  assert.ok(reserve.some(line => line.includes('kernel32::GetCurrentProcessId()')));
+  assert.ok(reserve.some(line => line.includes('kernel32::GetTickCount()')));
+  assert.ok(reserve.includes('StrCpy $WSBackupName ".old-$0-$1-$2"'));
+  assert.ok(reserve.some(line => line.includes('kernel32::CreateDirectoryW(w $WSBackupDir, p 0)')));
+  assert.ok(reserve.some(line => line.includes('kernel32::GetLastError()')));
+  assert.ok(reserve.includes('${If} $4 != 183'), 'collision advances the counter, other errors stop');
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.indexOf('Call WSReserveBackup') < install.indexOf('CreateDirectory "$WSStageDir"'));
+  assert.ok(install.includes('StrCpy $WSStageDir "$WSBackupDir\\.stage"'), 'staging lives inside the backup');
+});
+
+test('staging: owned JSON staged as resources/installer-owned.json, errors guarded, prior untouched on failure', () => {
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.includes('SetOutPath "$WSStageDir\\resources"'));
+  assert.ok(install.includes('File "/oname=installer-owned.json" "${UNINSTALL_LIST}.json"'));
+  assert.ok(install.filter(line => line === 'Goto ws_staged_fail').length >= 5);
+  assert.ok(install.some(line => line.includes('Staged extraction or validation failed; the previous installation is untouched.')));
+  assert.ok(install.some(line => line.includes('Incomplete staging retained at $WSBackupDir')));
+  const validate = section('!macro WS_VALIDATE_STAGED', '!macroend');
+  assert.ok(validate.includes('${If} "${SOURCE}" != "legacy"'), 'legacy entries ship nothing to stage');
+  assert.ok(validate.some(line => line.includes('kernel32::GetFileAttributesW')));
+  const installOne = section('!macro WS_INSTALL_ONE', '!macroend');
+  assert.ok(installOne.includes('${If} "${SOURCE}" != "legacy"'));
+});
+
+test('rollback: separate passes, stacked install names moved back before restore, no blind backup deletion', () => {
+  const installOne = section('!macro WS_INSTALL_ONE', '!macroend');
+  assert.ok(installOne.includes('Push "${NAME}"'));
+  assert.ok(installOne.some(line => line.includes('IntOp $WSInstalledCount $WSInstalledCount + 1')));
+  const install = section('Section "Install"', 'SectionEnd');
+  const rollback = install.slice(install.indexOf('ws_rollback:'));
+  assert.ok(rollback.includes('Pop $WSRollbackName'));
+  assert.ok(rollback.some(line => line.includes('Rename "$WSPath" "$WSStageDir\\$WSRollbackName"')));
+  const cleanAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD');
+  const restoreAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE');
+  assert.ok(cleanAt > 0 && restoreAt > cleanAt, 'partial new payload leaves the stage before old entries return');
+  assert.ok(rollback.some(line => line.includes('recoverable backup is retained at $WSBackupDir')));
+  assert.ok(!CODE.includes('RMDir /r "$WSBackupDir"'));
+  const backupFail = install.slice(install.indexOf('ws_backup_fail:'), install.indexOf('ws_rollback:'));
+  assert.ok(backupFail.includes('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE'));
+  assert.ok(!backupFail.includes('WS_INSTALL_ONE'), 'backup-pass failure installs no new payload');
+});
+
+test('commit marker: exact basename flushed through a temporary, MoveFileExW write-through, stage absent', () => {
+  const marker = section('Function WSWriteCommitMarker', 'FunctionEnd');
+  assert.ok(marker.some(line => line.includes('StrCpy $WSMarkerTmp "$WSBackupDir\\.werkschaft-committed.tmp"')));
+  assert.ok(marker.includes('FileWrite $R1 "$WSBackupName"'), 'exact ASCII basename, no newline');
+  assert.ok(marker.some(line => line.includes('kernel32::FlushFileBuffers(p $2)')));
+  assert.ok(marker.some(line => line.includes('kernel32::MoveFileExW(w $WSMarkerTmp, w $WSMarkerPath, i 8)')), 'WRITE_THROUGH publish');
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.indexOf('RMDir "$WSStageDir"') < install.indexOf('Call WSWriteCommitMarker'));
+  assert.ok(install.indexOf('Call WSWriteCommitMarker') < install.indexOf('ws_staged_fail:'));
+  assert.ok(install.lastIndexOf('Call WSSweepCommittedBackups') > install.indexOf('Call WSWriteCommitMarker'), 'post-commit sweep disposes it best-effort');
+});
+
+test('sweeps: committed-only, typed children, marker preserved on residual payload', () => {
+  const sweep = section('!macro WS_SWEEP_FUNCTIONS', '!macroend');
+  assert.ok(sweep.some(line => line.includes('FindFirst $R0 $R1 "$INSTDIR\\.old-*"')));
+  assert.ok(sweep.includes('StrCpy $R4 $R1 5 0'));
+  assert.ok(sweep.includes('${If} $R4 != ".old-"'));
+  assert.ok(sweep.includes('${If} $R5 != 2'), 'exactly pid-tick-counter segments');
+  assert.ok(sweep.some(line => line.includes('FileOpen $R7 "$R6" r')));
+  assert.ok(sweep.includes('${If} $R8 != $R1'), 'marker content must equal the backup basename');
+  assert.ok(sweep.includes('!insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD'));
+  const residualFind = sweep.findIndex(line => line.includes('FindFirst $R7 $R8'));
+  const markerDelete = sweep.indexOf('Delete "$R6"');
+  assert.ok(residualFind > 0 && markerDelete > residualFind, 'marker deleted only when nothing else remains');
+  assert.ok(LINES.includes('!insertmacro WS_SWEEP_FUNCTIONS ""'));
+  assert.ok(LINES.includes('!insertmacro WS_SWEEP_FUNCTIONS "un."'));
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.indexOf('Call WSSweepCommittedBackups') < install.indexOf('Call WSReserveBackup'), 'next-install sweep under the lock');
+  const uninstall = section('Section "Uninstall"', 'SectionEnd');
+  assert.ok(uninstall.indexOf('Call un.WSSweepCommittedBackups') < uninstall.indexOf('RMDir "$INSTDIR"'));
+});
+
+test('typed clean: reparse and mismatched children preserved, REBOOTOK only as a silent fallback', () => {
+  const clean = section('!macro WS_CLEAN_CHILD', '!macroend');
+  assert.ok(clean.some(line => line.includes('kernel32::GetFileAttributesW')));
+  assert.ok(clean.includes('IntOp $R0 $WSAttrs & 1024'), 'reparse child never followed');
+  for (const line of clean.filter(line => /^(RMDir|Delete)\b/.test(line))) {
+    assert.ok(line.includes('"$WSPath"'), `typed path only: ${line}`);
+  }
+  const rmAt = clean.indexOf('RMDir /r "$WSPath"');
+  assert.ok(clean.indexOf('Delete /REBOOTOK "$WSPath"') > rmAt);
+  assert.ok(clean.indexOf('RMDir /r /REBOOTOK "$WSPath"') > rmAt);
+  const backupOne = section('!macro WS_BACKUP_ONE', '!macroend');
+  assert.ok(backupOne.some(line => line.includes('IntOp $R0 $WSAttrs & 1024')));
+  assert.ok(backupOne.includes('Sleep 250'), 'bounded rename retry');
+});
+
+test('post-kill settle and dialog discipline: Sleep after close, no new MessageBox in updater modes', () => {
+  const install = section('Section "Install"', 'SectionEnd');
+  assert.ok(install.indexOf('Call CloseRunningApp') < install.indexOf('Sleep 1000'));
+  assert.ok(install.indexOf('Sleep 1000') < install.indexOf('Call WSSweepCommittedBackups'));
+  const uninstall = section('Section "Uninstall"', 'SectionEnd');
+  assert.ok(uninstall.indexOf('Call un.CloseRunningApp') < uninstall.indexOf('Sleep 1000'));
+  assert.equal(LINES.filter(line => line.startsWith('MessageBox')).length, 1, 'only the pre-existing running-app prompt');
+});
+
+test('uninstall: typed owned clean under the lock, release before the non-recursive root RMDir', () => {
+  const uninstall = section('Section "Uninstall"', 'SectionEnd');
+  assert.ok(uninstall.includes('StrCpy $WSCleanBase "$INSTDIR"'));
+  assert.ok(uninstall.includes('!insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD'));
+  assert.ok(!uninstall.includes('RMDir /r "$INSTDIR\\daemon"'));
+  assert.ok(!uninstall.includes('Delete "$INSTDIR\\uninstall.exe"'), 'uninstaller removed via its generated typed entry');
+  assert.ok(uninstall.includes('RMDir "$INSTDIR"'));
+  assert.ok(!uninstall.includes('RMDir /r "$INSTDIR"'));
 });
