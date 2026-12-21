@@ -29,6 +29,7 @@ var (
 )
 
 var _ wsext.BatchHook = (*mailArchiveSink)(nil)
+var _ wsext.BatchHookPendingClassifier = (*mailArchiveSink)(nil)
 
 // mailArchiveSink is the copy-on-upsert bridge from committed ext-cache
 // batches into mail-archive.sqlite. It runs as a wsext.BatchHook: after the
@@ -51,6 +52,35 @@ type mailArchiveSink struct {
 
 func newMailArchiveSink(cache *wsext.CacheStore, archive *wsmailarchive.Store, blobs *wsext.BlobStore) *mailArchiveSink {
 	return &mailArchiveSink{cache: cache, archive: archive, blobs: blobs}
+}
+
+// BatchHookNeedsPendingReceipt opts in exactly the records whose
+// post-commit archive work has no supervisor replay: live chat.message
+// rows carrying a client_msg_id (host-synthesized sends and their
+// authoritative echoes) that are mail — an explicit mail_meta payload or
+// membership in a mail_folder conversation. The folder check reads
+// through the caller's tx, so a folder declared anywhere in the same
+// batch counts, and no other store is touched while the shared lock is
+// held. Everything else (ordinary chat sends, incoming mail without a
+// client_msg_id, tombstones, snapshot absences) returns false and pays
+// no receipt cost; supervisors replay those batches themselves.
+func (s *mailArchiveSink) BatchHookNeedsPendingReceipt(ctx context.Context, tx *sql.Tx, pluginID string, rec wsext.BatchRecord) bool {
+	if rec.Type != "chat.message" || rec.Tombstone {
+		return false
+	}
+	if stringData(rec.Data["client_msg_id"]) == "" {
+		return false
+	}
+	if mailMetaOf(rec.Data) != nil {
+		return true
+	}
+	workspace, conv := rec.Key["workspace_id"], rec.Key["conv_id"]
+	if workspace == "" || conv == "" || tx == nil {
+		return false
+	}
+	var kind string
+	err := tx.QueryRowContext(ctx, `SELECT kind FROM chat_conversations WHERE plugin_id = ? AND workspace_ext_id = ? AND conversation_ext_id = ? AND tombstone = 0`, pluginID, workspace, conv).Scan(&kind)
+	return err == nil && kind == "mail_folder"
 }
 
 type mailFolderInfo struct {
@@ -89,16 +119,21 @@ func mailMetaOf(data map[string]any) map[string]any {
 
 // reconcileCommittedMailArchive drives any pending post-commit archive
 // work for one committed sent message before Service.Send may report
-// success for it. A committed shared row alone is not completion: when
-// the archive hook failed after the shared commit (remote send succeeded,
-// archive unavailable or its write failed), the cache holds a durable
-// pending receipt for the record, and this reconciles it from the
-// authoritative current shared-cache data under the same per-plugin batch
-// lock the hook phase uses — never from retry arguments, so newer shared
-// contents win and a tombstoned or purged shared row is not resurrected.
-// The replay is idempotent, and while it keeps failing the caller must
-// keep withholding success (the remote send itself is never repeated:
-// Send's committed-row shortcut returns before any adapter call).
+// success for it. A committed shared row alone is not completion: the
+// cache wrote a durable intent receipt atomically with the row (before
+// the hook ran), so if the archive hook failed after the shared commit
+// (remote send succeeded, archive unavailable or its write failed) — or
+// the process died during the hook — the receipt remains, and this
+// reconciles it from the authoritative current shared-cache data under
+// the same per-plugin batch lock the hook phase uses. While the original
+// hook is still in flight, that lock makes this call wait and then
+// re-check the receipt, so a concurrent retry cannot bypass a hook that
+// is about to fail. It never reconciles from retry arguments, so newer
+// shared contents win and a tombstoned or purged shared row is not
+// resurrected. The replay is idempotent, and while it keeps failing the
+// caller must keep withholding success (the remote send itself is never
+// repeated: Send's committed-row shortcut returns before any adapter
+// call).
 //
 // No receipt means no archive debt: the copy already landed (and may
 // since have been deliberately trimmed by the user) or no hook is

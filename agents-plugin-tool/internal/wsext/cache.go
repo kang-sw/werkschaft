@@ -534,6 +534,7 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	// itself is released before hooks run so heavy blob streaming never
 	// blocks other plugins and hooks may read the cache.
 	pluginLock, hooks := s.batchHookLock(pluginID)
+	classifiers := pendingClassifiers(hooks)
 	pluginLockHeld := false
 	unlockPlugin := func() {
 		if pluginLockHeld {
@@ -550,6 +551,11 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	var committed bool
 	var events [][]ProjectionEvent
 	var batch Batch
+	// Pending intent receipts written inside the committing transaction
+	// (see cache_hooks.go). pendingKeys is reset on every cacheRetry
+	// attempt; committedPendingKeys snapshots the attempt that committed.
+	var pendingKeys []string
+	var committedPendingKeys []string
 	if s.closed {
 		s.mu.Unlock()
 		return CacheUpsertResult{}, ErrCacheClosed
@@ -580,6 +586,7 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 		res.Rejected = res.Rejected[:0]
 		events = make([][]ProjectionEvent, len(s.projectors))
 		batch = Batch{}
+		pendingKeys = pendingKeys[:0]
 		if scopeSpec != nil {
 			scopeCopy := make(map[string]string, len(scopePrefix))
 			for k, v := range scopePrefix {
@@ -789,6 +796,49 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 			}
 		}
 
+		// Write durable pending intent receipts for records a hook opted
+		// in, inside this same transaction and before commit, so the
+		// intent and the records themselves become durable atomically.
+		// Classifiers run here — after every record (and any same-batch
+		// folder declaration) is applied — but they may only classify
+		// from the record and this tx; hook work itself stays post-commit
+		// and outside the shared mutex. Records no hook opts in (ordinary
+		// chat, incoming sync, swept absences) pay no receipt cost.
+		if len(classifiers) > 0 && len(batch.Records) > 0 {
+			seenPending := make(map[string]struct{})
+			for _, rec := range batch.Records {
+				optIn := false
+				for _, classifier := range classifiers {
+					if classifier.BatchHookNeedsPendingReceipt(ctx, tx, pluginID, rec) {
+						optIn = true
+						break
+					}
+				}
+				if !optIn {
+					continue
+				}
+				// Re-derive the canonical key from the normalized key
+				// fields the batch record carries.
+				spec := s.types[rec.Type]
+				anyKey := make(map[string]any, len(rec.Key))
+				for k, v := range rec.Key {
+					anyKey[k] = v
+				}
+				_, canon, _, err := validateAndEncodeKey(spec, anyKey)
+				if err != nil {
+					return err
+				}
+				metaKey, err := insertPendingReceiptTx(ctx, tx, pluginID, rec.Type, canon, nowMs)
+				if err != nil {
+					return err
+				}
+				if _, dup := seenPending[metaKey]; !dup {
+					seenPending[metaKey] = struct{}{}
+					pendingKeys = append(pendingKeys, metaKey)
+				}
+			}
+		}
+
 		err = tx.Commit()
 		committed = err == nil
 		return err
@@ -807,6 +857,7 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	projectors := append([]RecordProjector(nil), s.projectors...)
 	committedEvents := events
 	committedBatch := batch
+	committedPendingKeys = append([]string(nil), pendingKeys...)
 	s.mu.Unlock()
 	// Post-commit batch hooks run before this call acknowledges the batch:
 	// a hook failure withholds the acknowledgement (supervisors must not
@@ -816,26 +867,25 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	// may read the shared connection, which is unlocked by now.
 	for _, hook := range hooks {
 		if err := hook.AfterUpsertBatch(ctx, pluginID, committedBatch); err != nil {
-			// The shared commit already landed, so leave a durable
-			// pending receipt (ext-cache meta; see cache_hooks.go)
-			// before withholding the acknowledgement. Host callers
-			// without a supervisor replay (chat mail sends) reconcile
-			// from this receipt on retry instead of mistaking the
-			// committed shared row for completed hook work. The
-			// per-plugin batch lock is still held here, serializing
-			// the receipt with concurrent same-plugin hook phases.
-			if recErr := s.recordPendingBatchHooks(ctx, pluginID, committedBatch); recErr != nil {
-				err = errors.Join(err, fmt.Errorf("record pending batch-hook receipt: %w", recErr))
-			}
+			// Opted-in records already carry durable intent receipts
+			// committed atomically with the records above, so withholding
+			// the acknowledgement is all that is needed here: a crash or a
+			// later same-key retry reconciles from those receipts instead
+			// of mistaking the committed shared row for completed hook
+			// work. The per-plugin batch lock is still held, serializing
+			// this hook phase with concurrent same-plugin callers.
 			return CacheUpsertResult{}, fmt.Errorf("wsext cache: post-commit batch hook: %w", err)
 		}
 	}
-	if len(hooks) > 0 {
-		if err := s.clearPendingBatchHooks(ctx, pluginID, committedBatch); err != nil && s.opts.Logf != nil {
-			// Hooks succeeded, so an uncleared receipt only costs a later
-			// idempotent replay; log it instead of failing an otherwise
-			// acknowledged batch.
-			s.opts.Logf("wsext cache: clear pending batch-hook receipts for plugin %s: %v", pluginID, err)
+	if len(committedPendingKeys) > 0 {
+		// All hooks succeeded, so the intent receipts written pre-commit
+		// are fulfilled. Clear exactly those keys — never a batch-wide
+		// existence scan — shielded from cancellation, and surface any
+		// failure instead of acknowledging past a stale receipt. The
+		// per-plugin batch lock is still held: a concurrent replay either
+		// waits for this clear or observes the cleared state.
+		if err := s.clearPendingMetaKeys(ctx, committedPendingKeys); err != nil {
+			return CacheUpsertResult{}, fmt.Errorf("wsext cache: clear pending batch-hook receipt: %w", err)
 		}
 	}
 	unlockPlugin()
@@ -1253,6 +1303,13 @@ func (s *CacheStore) DeletePluginData(ctx context.Context, pluginID string) erro
 	if err := ValidatePluginID(pluginID); err != nil {
 		return err
 	}
+	// Serialize with any in-flight hook phase for this plugin (lock order:
+	// per-plugin batch lock before s.mu, as in UpsertIf) so a hook cannot
+	// recreate a receipt after the purge below.
+	if pluginLock, _ := s.batchHookLock(pluginID); pluginLock != nil {
+		pluginLock.Lock()
+		defer pluginLock.Unlock()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -1267,6 +1324,12 @@ func (s *CacheStore) DeletePluginData(ctx context.Context, pluginID string) erro
 			if _, err := tx.ExecContext(ctx, stmt, pluginID); err != nil {
 				return err
 			}
+		}
+		// Pending hook receipts are keyed by digest, so purge this
+		// plugin's rows by the plugin recorded inside each receipt
+		// instead of orphaning them on uninstall (see cache_hooks.go).
+		if err := deletePendingReceiptsForPluginTx(ctx, tx, pluginID); err != nil {
+			return err
 		}
 		for _, projector := range s.projectors {
 			if err := projector.OnDeletePlugin(ctx, tx, pluginID); err != nil {

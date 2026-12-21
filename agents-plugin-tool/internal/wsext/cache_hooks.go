@@ -11,27 +11,30 @@ import (
 	"strings"
 )
 
-// Durable pending batch-hook receipts.
+// Durable pending batch-hook receipts (pre-commit intent).
 //
-// When a post-commit BatchHook fails in UpsertIf, the shared records stay
-// committed but the caller is not acknowledged. Adapter supervisors replay
-// such batches themselves, but host-originated upserts (e.g. wschat's
-// synthesized sent-message row) have no supervisor replay: a same-key retry
-// would otherwise find the committed shared row and report success while
-// the hook's durable work (the mail-archive copy) is still missing. To make
-// that debt survive retries and process restarts, UpsertIf records a small
-// receipt per affected record in the existing ext-cache `meta` table (no
-// schema bump: meta is a free-form key/value table, and unknown keys are
-// ignored by older binaries reading this database). A successful hook run
-// for a record clears its receipt, so work that already landed — including
-// copies a user later trims from the archive — is never re-driven.
+// A BatchHook runs after the shared ext-record transaction commits, but
+// before UpsertIf acknowledges the batch. Some hook work has no supervisor
+// replay: host-originated upserts (e.g. wschat's synthesized sent-message
+// row) are followed by same-key shortcuts that treat the committed shared
+// row as complete. If the hook then fails — or the process dies before it
+// runs — that shortcut would report success while the hook's durable work
+// (the mail-archive copy) is missing.
 //
-// Receipts are written and cleared while the per-plugin batch lock is held
-// (see UpsertIf), and ReplayBatchHooksForRecord re-checks and clears them
-// under the same lock, so a receipt can neither be lost nor double-driven
-// by a concurrent same-plugin upsert. The meta writes themselves are short
-// transactions on the shared connection; no other store's lock is taken
-// while they run, and hooks never run under the shared mutex.
+// To close both gaps, a hook may opt individual records into a pending
+// receipt via BatchHookPendingClassifier. UpsertIf writes the receipt
+// inside the shared ext-record transaction, before tx.Commit, so the
+// intent and the record become durable atomically: a crash at any point
+// during the hook phase leaves the receipt behind, and a concurrent
+// same-plugin caller serialized on the per-plugin batch lock observes it
+// (ReplayBatchHooksForRecord re-checks under that lock). Receipts live in
+// the existing ext-cache `meta` table (no schema bump: meta is free-form
+// key/value and unknown keys are ignored by older binaries). After all
+// hooks succeed, UpsertIf clears exactly the receipts it wrote, shielded
+// from caller cancellation; a clear failure surfaces as an error and the
+// idempotent replay path re-drives the hook. Records a hook does not opt
+// in — ordinary chat, incoming sync, snapshot sweeps — never touch the
+// receipt machinery at all, and keep relying on supervisor replay.
 
 const pendingBatchHookMetaPrefix = "batch_hook_pending:v1:"
 
@@ -42,10 +45,43 @@ type pendingBatchHookReceipt struct {
 	UpdatedAtMS int64  `json:"updated_at_ms"`
 }
 
+// BatchHookPendingClassifier is an optional interface a BatchHook may
+// implement to opt individual records into durable pre-commit pending
+// receipts (see the file comment). UpsertIf calls it inside the shared
+// transaction, after the batch's records are applied and before commit,
+// with the CacheStore mutex held.
+//
+// The classifier must be a pure, fast classification: it may inspect the
+// record and read through the supplied tx (same transaction), but it must
+// never call other stores or adapters, reenter CacheStore, or block. On
+// any internal lookup error it should return false, falling back to the
+// legacy supervisor-replay behavior for that record.
+type BatchHookPendingClassifier interface {
+	BatchHookNeedsPendingReceipt(ctx context.Context, tx *sql.Tx, pluginID string, rec BatchRecord) bool
+}
+
+func pendingClassifiers(hooks []BatchHook) []BatchHookPendingClassifier {
+	var out []BatchHookPendingClassifier
+	for _, h := range hooks {
+		if c, ok := h.(BatchHookPendingClassifier); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// pendingMetaKeyFor derives the meta key for one canonical record key.
+// The digest covers plugin, record type, and the canonical key bytes, so
+// identity fields containing separators or NUL bytes cannot alias another
+// record's receipt. It is pure: callers inside the shared transaction
+// (mutex held) must not re-acquire s.mu to compute it.
+func pendingMetaKeyFor(pluginID, recordType, canon string) string {
+	sum := sha256.Sum256([]byte(pluginID + "\x00" + recordType + "\x00" + canon))
+	return pendingBatchHookMetaPrefix + hex.EncodeToString(sum[:])
+}
+
 // pendingRecordKey derives the canonical ext_records key and the meta key
-// for one normalized record key. The meta key is a digest of the plugin,
-// record type, and canonical record key, so identity fields containing
-// separators or NUL bytes cannot alias another record's receipt.
+// for one normalized record key.
 func (s *CacheStore) pendingRecordKey(pluginID, recordType string, key map[string]string) (string, string, error) {
 	s.mu.Lock()
 	spec, ok := s.types[recordType]
@@ -65,123 +101,24 @@ func (s *CacheStore) pendingRecordKey(pluginID, recordType string, key map[strin
 	if err != nil {
 		return "", "", err
 	}
-	sum := sha256.Sum256([]byte(pluginID + "\x00" + recordType + "\x00" + canon))
-	return canon, pendingBatchHookMetaPrefix + hex.EncodeToString(sum[:]), nil
+	return canon, pendingMetaKeyFor(pluginID, recordType, canon), nil
 }
 
-func pendingBatchRecords(batch Batch) []BatchRecord {
-	records := make([]BatchRecord, 0, len(batch.Records)+len(batch.Absent))
-	records = append(records, batch.Records...)
-	records = append(records, batch.Absent...)
-	return records
-}
-
-type pendingMetaID struct {
-	canon      string
-	recordType string
-}
-
-func (s *CacheStore) pendingMetaKeys(pluginID string, records []BatchRecord) (map[string]pendingMetaID, error) {
-	// metaKey -> canonical record identity, deduplicated.
-	out := make(map[string]pendingMetaID, len(records))
-	for _, rec := range records {
-		canon, metaKey, err := s.pendingRecordKey(pluginID, rec.Type, rec.Key)
-		if err != nil {
-			return nil, err
-		}
-		out[metaKey] = pendingMetaID{canon: canon, recordType: rec.Type}
-	}
-	return out, nil
-}
-
-// recordPendingBatchHooks durably marks every record of a batch whose hook
-// run failed as still needing hook work. It is best-effort durability on
-// top of an already-failed upsert: the caller joins any error here onto
-// the hook error it returns. The context is shielded from cancellation
-// because the shared commit already landed — losing the receipt to a
-// cancelled caller would silently drop the pending work.
-func (s *CacheStore) recordPendingBatchHooks(ctx context.Context, pluginID string, batch Batch) error {
-	records := pendingBatchRecords(batch)
-	if len(records) == 0 {
-		return nil
-	}
-	metaKeys, err := s.pendingMetaKeys(pluginID, records)
-	if err != nil {
-		return err
-	}
-	nowMs := s.opts.Now().UTC().UnixMilli()
-	type row struct{ metaKey, value string }
-	rows := make([]row, 0, len(metaKeys))
-	for metaKey, id := range metaKeys {
-		raw, err := json.Marshal(pendingBatchHookReceipt{
-			PluginID: pluginID, RecordType: id.recordType, RecordKey: id.canon, UpdatedAtMS: nowMs,
-		})
-		if err != nil {
-			return err
-		}
-		rows = append(rows, row{metaKey, string(raw)})
-	}
-	return s.WithTx(context.WithoutCancel(ctx), func(ctx context.Context, tx *sql.Tx) error {
-		for _, r := range rows {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, r.metaKey, r.value); err != nil {
-				return err
-			}
-		}
-		return nil
+// insertPendingReceiptTx writes one record's intent receipt inside the
+// caller's shared transaction. The caller holds s.mu; this helper must
+// only use tx.
+func insertPendingReceiptTx(ctx context.Context, tx *sql.Tx, pluginID, recordType, canon string, nowMs int64) (string, error) {
+	metaKey := pendingMetaKeyFor(pluginID, recordType, canon)
+	raw, err := json.Marshal(pendingBatchHookReceipt{
+		PluginID: pluginID, RecordType: recordType, RecordKey: canon, UpdatedAtMS: nowMs,
 	})
-}
-
-// clearPendingBatchHooks removes receipts for a batch whose hooks all
-// succeeded. The existence pre-check keeps the common case (no receipts)
-// free of a write transaction on the shared connection.
-func (s *CacheStore) clearPendingBatchHooks(ctx context.Context, pluginID string, batch Batch) error {
-	records := pendingBatchRecords(batch)
-	if len(records) == 0 {
-		return nil
-	}
-	metaKeys, err := s.pendingMetaKeys(pluginID, records)
 	if err != nil {
-		return err
+		return "", err
 	}
-	keys := make([]string, 0, len(metaKeys))
-	for metaKey := range metaKeys {
-		keys = append(keys, metaKey)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaKey, string(raw)); err != nil {
+		return "", err
 	}
-	existing, err := s.existingPendingMetaKeys(ctx, keys)
-	if err != nil || len(existing) == 0 {
-		return err
-	}
-	return s.deletePendingMetaKeys(context.WithoutCancel(ctx), existing)
-}
-
-func (s *CacheStore) existingPendingMetaKeys(ctx context.Context, keys []string) ([]string, error) {
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	placeholders := make([]string, len(keys))
-	args := make([]any, len(keys))
-	for i, k := range keys {
-		placeholders[i] = "?"
-		args[i] = k
-	}
-	query := `SELECT key FROM meta WHERE key IN (` + strings.Join(placeholders, ",") + `)`
-	var found []string
-	err := s.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				return err
-			}
-			found = append(found, k)
-		}
-		return rows.Err()
-	})
-	return found, err
+	return metaKey, nil
 }
 
 func (s *CacheStore) deletePendingMetaKeys(ctx context.Context, keys []string) error {
@@ -198,6 +135,34 @@ func (s *CacheStore) deletePendingMetaKeys(ctx context.Context, keys []string) e
 	})
 }
 
+// clearPendingMetaKeys removes receipts after their hook work succeeded.
+// The context is shielded from cancellation: the hook work already landed
+// in another store, and losing the clear to a cancelled caller would leave
+// a stale receipt that re-drives idempotent work on a later retry. Errors
+// surface to the caller rather than being swallowed.
+func (s *CacheStore) clearPendingMetaKeys(ctx context.Context, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	return s.deletePendingMetaKeys(context.WithoutCancel(ctx), keys)
+}
+
+func escapeLikeLiteral(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+// deletePendingReceiptsForPluginTx removes every pending receipt owned by
+// pluginID inside the caller's transaction (DeletePluginData), so an
+// uninstall/reinstall cannot orphan receipts pointing at purged records.
+// The scan is bounded by the receipt prefix; receipts exist only for
+// opted-in records, and the plugin match rides the receipt's own JSON.
+func deletePendingReceiptsForPluginTx(ctx context.Context, tx *sql.Tx, pluginID string) error {
+	pattern := escapeLikeLiteral(pendingBatchHookMetaPrefix) + "%"
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ? ESCAPE '\' AND json_extract(value, '$.plugin_id') = ?`, pattern, pluginID)
+	return err
+}
+
 func (s *CacheStore) hasPendingBatchHookMeta(ctx context.Context, metaKey string) (bool, error) {
 	var one int
 	err := s.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
@@ -209,9 +174,9 @@ func (s *CacheStore) hasPendingBatchHookMeta(ctx context.Context, metaKey string
 	return err == nil, err
 }
 
-// HasPendingBatchHook reports whether a previously failed post-commit hook
-// run left durable work for this record. Key is the normalized record key
-// (the same string fields a BatchRecord carries).
+// HasPendingBatchHook reports whether a record carries a durable
+// pre-commit intent receipt whose hook work has not yet succeeded. Key is
+// the normalized record key (the same string fields a BatchRecord carries).
 func (s *CacheStore) HasPendingBatchHook(ctx context.Context, pluginID, recordType string, key map[string]string) (bool, error) {
 	_, metaKey, err := s.pendingRecordKey(pluginID, recordType, key)
 	if err != nil {
@@ -224,6 +189,7 @@ func (s *CacheStore) HasPendingBatchHook(ctx context.Context, pluginID, recordTy
 // per-plugin batch lock, serialized with UpsertIf's hook phase. Callers
 // use it when authoritative state outside the cache (e.g. an archive copy
 // that already lives under a newer key) proves the work is superseded.
+// The delete is shielded from cancellation and its error surfaces.
 func (s *CacheStore) ClearPendingBatchHook(ctx context.Context, pluginID, recordType string, key map[string]string) error {
 	_, metaKey, err := s.pendingRecordKey(pluginID, recordType, key)
 	if err != nil {
@@ -234,19 +200,23 @@ func (s *CacheStore) ClearPendingBatchHook(ctx context.Context, pluginID, record
 		pluginLock.Lock()
 		defer pluginLock.Unlock()
 	}
-	return s.deletePendingMetaKeys(ctx, []string{metaKey})
+	return s.clearPendingMetaKeys(ctx, []string{metaKey})
 }
 
 // ReplayBatchHooksForRecord re-runs the registered batch hooks for one
-// record whose earlier hook run failed, if any receipt remains. It reports
-// whether a receipt existed. The record handed to the hooks is rebuilt
-// from the authoritative current ext_records row — never from caller
-// arguments beyond the key — so a replay archives the current shared data
-// (or marks a current tombstone), and a record whose shared row is gone
-// entirely is dropped instead of resurrected. The whole replay is
-// serialized by the same per-plugin batch lock UpsertIf holds across its
-// commit and hook phase; the shared mutex is only taken for short reads
-// and writes, never held across hook work or any other store's lock.
+// record whose intent receipt remains, if any. It reports whether a
+// receipt existed. The record handed to the hooks is rebuilt from the
+// authoritative current ext_records row — never from caller arguments
+// beyond the key — so a replay archives the current shared data (or marks
+// a current tombstone), and a record whose shared row is gone entirely is
+// dropped instead of resurrected. The whole replay is serialized by the
+// same per-plugin batch lock UpsertIf holds across its commit and hook
+// phase: while the original hook is still running, replay waits for it
+// and then re-checks the receipt, so a concurrent caller can neither
+// bypass nor double-drive the hook. The shared mutex is only taken for
+// short reads and writes, never held across hook work or any other
+// store's lock. The receipt is cleared only after every hook succeeds,
+// shielded from cancellation, and a clear failure surfaces as an error.
 //
 // With no hooks registered there is nothing to replay with: the receipt is
 // left in place and (false, nil) is returned, preserving legacy behavior
@@ -277,7 +247,7 @@ func (s *CacheStore) ReplayBatchHooksForRecord(ctx context.Context, pluginID, re
 		// The authoritative shared row is gone (e.g. plugin data was
 		// purged). Dropping the receipt is the only move that cannot
 		// resurrect stale caller-supplied contents.
-		if err := s.deletePendingMetaKeys(ctx, []string{metaKey}); err != nil {
+		if err := s.clearPendingMetaKeys(ctx, []string{metaKey}); err != nil {
 			return true, err
 		}
 		return true, nil
@@ -299,7 +269,7 @@ func (s *CacheStore) ReplayBatchHooksForRecord(ctx context.Context, pluginID, re
 			return true, fmt.Errorf("wsext cache: replay batch hook %s: %w", recordType, err)
 		}
 	}
-	if err := s.deletePendingMetaKeys(ctx, []string{metaKey}); err != nil {
+	if err := s.clearPendingMetaKeys(ctx, []string{metaKey}); err != nil {
 		return true, err
 	}
 	return true, nil

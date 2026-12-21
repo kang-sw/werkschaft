@@ -2,6 +2,7 @@ package wschat
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -264,5 +265,89 @@ func TestMailSendRetryDoesNotReaddAfterTrim(t *testing.T) {
 	}
 	if _, found, _ := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-trim"); found {
 		t.Fatal("retry resurrected trimmed copy")
+	}
+}
+
+func countPendingReceiptMeta(t *testing.T, cache *wsext.CacheStore) int {
+	t.Helper()
+	ctx := context.Background()
+	var n int
+	err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key LIKE 'batch\_hook\_pending:%' ESCAPE '\'`).Scan(&n)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Ordinary (non-mail) chat sends never create pending receipts: the
+// classifier opts in only mail sends/echoes, so plain chat keeps the
+// receipt-free fast path even when a hook is registered.
+func TestMailSendOrdinaryChatCreatesNoPendingReceipt(t *testing.T) {
+	ctx := context.Background()
+	svc, runtime, cache, _, archive := openMailSendPhase(t, t.TempDir(), t.TempDir(), true)
+	runtime.handle = func(_ string, in, out any) error {
+		return reply(out, SendResult{ExtMsgID: "srv-chat-1", TsMs: 1700000001000, ClientMsgID: in.(SendParams).ClientMsgID})
+	}
+	params := SendParams{
+		ConversationTarget: ConversationTarget{WorkspaceID: "w", ConversationExtID: "general"},
+		ClientMsgID:        "c-chat-1",
+		TextMD:             "plain chat body",
+	}
+	if _, err := svc.Send(ctx, mailTestPlugin, params); err != nil {
+		t.Fatalf("ordinary chat send: %v", err)
+	}
+	key := map[string]string{"workspace_id": "w", "conv_id": "general", "ext_msg_id": "srv-chat-1"}
+	pending, err := cache.HasPendingBatchHook(ctx, mailTestPlugin, "chat.message", key)
+	if err != nil || pending {
+		t.Fatalf("pending for ordinary chat = %v err=%v, want false", pending, err)
+	}
+	if got := countPendingReceiptMeta(t, cache); got != 0 {
+		t.Fatalf("pending receipt rows after ordinary chat = %d, want 0", got)
+	}
+	if _, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-chat-1"); err != nil || found {
+		t.Fatalf("ordinary chat archived: found=%v err=%v, want untouched", found, err)
+	}
+	// Same-id retry stays a plain success with no receipt work.
+	if _, err := svc.Send(ctx, mailTestPlugin, params); err != nil {
+		t.Fatalf("ordinary chat retry: %v", err)
+	}
+	if got := countPendingReceiptMeta(t, cache); got != 0 {
+		t.Fatalf("pending receipt rows after ordinary retry = %d, want 0", got)
+	}
+}
+
+// A mail-folder send without mail_meta is still opted in via the folder
+// declaration (read through the committing tx): when the archive is
+// unavailable the pre-commit intent receipt is left behind for the
+// same-id retry to reconcile.
+func TestMailSendFolderOnlyMailCreatesPendingReceipt(t *testing.T) {
+	ctx := context.Background()
+	svc, runtime, cache, _, _ := openMailSendPhase(t, t.TempDir(), t.TempDir(), false)
+
+	// Folder declaration commits (projector row) even though the archive
+	// hook fails closed with a nil archive.
+	if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{mailConvRecord("sent", "sent")}}); !errors.Is(err, ErrMailArchiveUnavailable) {
+		t.Fatalf("folder declaration err = %v, want archive unavailable", err)
+	}
+	runtime.handle = func(_ string, in, out any) error {
+		return reply(out, SendResult{ExtMsgID: "srv-folder-1", TsMs: 1700000001000, ClientMsgID: in.(SendParams).ClientMsgID})
+	}
+	params := SendParams{
+		ConversationTarget: ConversationTarget{WorkspaceID: "w", ConversationExtID: "sent"},
+		ClientMsgID:        "c-folder-1",
+		TextMD:             "folder-only mail body",
+	}
+	if _, err := svc.Send(ctx, mailTestPlugin, params); !errors.Is(err, ErrMailArchiveUnavailable) {
+		t.Fatalf("folder-only mail send err = %v, want archive unavailable", err)
+	}
+	key := map[string]string{"workspace_id": "w", "conv_id": "sent", "ext_msg_id": "srv-folder-1"}
+	pending, err := cache.HasPendingBatchHook(ctx, mailTestPlugin, "chat.message", key)
+	if err != nil || !pending {
+		t.Fatalf("pending for folder-only mail = %v err=%v, want true", pending, err)
+	}
+	if got := countPendingReceiptMeta(t, cache); got != 1 {
+		t.Fatalf("pending receipt rows = %d, want 1 (folder declaration itself creates none)", got)
 	}
 }
