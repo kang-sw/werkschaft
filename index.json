@@ -464,6 +464,9 @@
     },
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
+    },
+    "261222-bug-holderhub-spawn-retiring-generation-errstopping-gap": {
+      "registered_at": "2026-12-21T19:50:15Z"
     }
   }
 }
