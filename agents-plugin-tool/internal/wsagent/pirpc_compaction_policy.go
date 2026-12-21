@@ -170,7 +170,7 @@ func (c *conv) syncPiCompactionPolicy() bool {
 	}
 	if c.turn || c.replaying || c.wrapHold || c.compactPending != nil || c.compacting || c.compactCommand ||
 		c.summaryPending != nil || c.pendingSettlement != nil || c.boardRoute.Load() != nil ||
-		c.closed || c.hidden || c.quitting || c.r.stopping.Load() {
+		c.closedMirror.Load() || c.hiddenMirror.Load() || c.quitting || c.r.stopping.Load() {
 		return true
 	}
 	s.gen, s.checked = gen, true

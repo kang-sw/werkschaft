@@ -253,7 +253,7 @@ func (c *conv) noteGenuineSteer() {
 // and resume it. A worker whose harness takes no compaction steer escalates
 // on the 120% ceiling alone, leaving the harness's own auto-compaction room.
 func (c *conv) escalateHardOverflow() {
-	if !c.turn || c.proc == nil || c.quitting || c.replaying || c.wrapHold || c.closed || c.hidden ||
+	if !c.turn || c.proc == nil || c.quitting || c.replaying || c.wrapHold || c.closedMirror.Load() || c.hiddenMirror.Load() ||
 		c.compacting || c.compactCommand || (c.compactPending != nil && !c.compactQueuedForIdle()) || c.compactInternalTurn ||
 		c.compactInterruptOwned() || c.compactNoShrink >= compactNoShrinkCap ||
 		c.caps != nil && !c.caps.Allows(ItemInterrupt) {

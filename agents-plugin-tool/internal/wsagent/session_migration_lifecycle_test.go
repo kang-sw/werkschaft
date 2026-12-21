@@ -169,12 +169,14 @@ func TestMigrationCloneCompletionWriteFailure(t *testing.T) {
 			}
 			src := seedCloneCopies(t, h, stores)
 			var dst string
+			var staged *conv
 			stores.onCopyAttachments = func(_, id string) error {
 				dst = id
 				c := h.runner.resident(id)
 				if c == nil || !c.record().cloneStaged {
 					return errors.New("destination missing staged actor")
 				}
+				staged = c
 				if kind == "common" {
 					c.do(func() {
 						c.wmu.Lock()
@@ -191,6 +193,12 @@ func TestMigrationCloneCompletionWriteFailure(t *testing.T) {
 				t.Fatalf("completion failure did not roll back the destination %q: %v", dst, err)
 			}
 			assertCloneUnpublished(t, h, dst)
+			if staged == nil {
+				t.Fatal("staged actor was not retained")
+			}
+			if !staged.closedMirror.Load() || !staged.closedOrParked.Load() {
+				t.Fatalf("aborted staged actor mirrors closed=%t closedOrParked=%t, want both true", staged.closedMirror.Load(), staged.closedOrParked.Load())
+			}
 			assertNotExist(t, filepath.Join(h.dir, cloneStageRoot, dst))
 			if len(stores.discardCalls) != 0 || len(stores.agendas) != 1 || len(stores.boards) != 1 || len(stores.attachments) != 1 {
 				t.Fatal("failed publication touched final stores")

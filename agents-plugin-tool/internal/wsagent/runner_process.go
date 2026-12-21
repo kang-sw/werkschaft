@@ -163,7 +163,7 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 			return err
 		}
 	}
-	if c.hidden {
+	if c.hiddenMirror.Load() {
 		return conflict("the session is archived; unhide it before starting")
 	}
 	if start == nil && c.rec.SessionID != "" && c.r.strictSlotAdmission(c.rec.Backend) {

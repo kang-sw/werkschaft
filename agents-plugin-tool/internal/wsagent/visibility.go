@@ -192,10 +192,10 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 		}
 		if committed && hidden {
 			go c.do(func() {
-				if c.closed {
+				if c.closedMirror.Load() {
 					return
 				}
-				if c.hidden {
+				if c.hiddenMirror.Load() {
 					if err := c.setHidden(false); err != nil {
 						c.setStatus(func() { c.lastErr = "restore session for page input: " + err.Error() })
 						c.r.notify(c.rec.ReplyID, c.rec.Root)

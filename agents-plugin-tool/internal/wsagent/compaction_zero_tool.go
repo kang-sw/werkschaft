@@ -26,7 +26,7 @@ func (c *conv) hasActiveToolOrExec() bool {
 // Status updates supply an escape hatch when a runaway turn never calls a
 // tool. It shares Stage 2's interrupt ownership and continuation machinery.
 func (c *conv) escalateZeroToolOverflow() {
-	if !c.turn || c.proc == nil || c.quitting || c.replaying || c.wrapHold || c.closed || c.hidden ||
+	if !c.turn || c.proc == nil || c.quitting || c.replaying || c.wrapHold || c.closedMirror.Load() || c.hiddenMirror.Load() ||
 		c.compacting || c.compactCommand || (c.compactPending != nil && !c.compactQueuedForIdle()) || c.compactInternalTurn ||
 		c.compactInterruptOwned() || c.compactHardHandled || c.compactNoShrink >= compactNoShrinkCap ||
 		c.caps != nil && !c.caps.Allows(ItemInterrupt) || c.released() != "" || c.hasActiveToolOrExec() {

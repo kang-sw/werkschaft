@@ -18,6 +18,7 @@ func TestDeliverMeetingTranscriptRefusals(t *testing.T) {
 			switch kind {
 			case "closed":
 				c.closed = true
+				c.syncStateLocked()
 				want = ErrMeetingLeadGone
 			case "worker":
 				c.rec.Lead = false

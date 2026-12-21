@@ -905,7 +905,7 @@ func (r *Runner) stopTreeSafeOnly(id string) (State, StopTreeResult, error) {
 			return errTreeStopConflict()
 		}
 		c.latchTreeWake()
-		hadProc = c.proc != nil && !c.closed
+		hadProc = c.proc != nil && !c.closedMirror.Load()
 		if hadProc || c.retiredSummaryPending() || c.retiringHolder() {
 			// Honest retirement evidence inside the loop (6172): a
 			// failed Close, holder StopError or retained holder after
@@ -1073,7 +1073,7 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 			procErr = err
 			return
 		}
-		hadProc = c.proc != nil && !c.closed
+		hadProc = c.proc != nil && !c.closedMirror.Load()
 		if !hadProc && !c.retiredSummaryPending() && !c.retiringHolder() {
 			// Truly asleep: no process to retire. Skip the evidence
 			// call entirely so its compaction teardown (cut abandon,

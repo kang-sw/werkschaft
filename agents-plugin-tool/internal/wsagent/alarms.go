@@ -54,7 +54,7 @@ func (c *conv) notifyLeadTurnSettled(snap LeadTurnSnapshot) {
 }
 
 func (c *conv) notifyLeadIdle(snap LeadTurnSnapshot) {
-	if c.rec.Lead && c.rec.Parent == nil && !c.replaying && !c.closed &&
+	if c.rec.Lead && c.rec.Parent == nil && !c.replaying && !c.closedMirror.Load() &&
 		!c.turn && !c.compacting && !c.compactCommand && !c.hasPendingKick() && c.r.opts.OnLeadIdle != nil {
 		c.r.opts.OnLeadIdle(c.rec.ReplyID, LeadIdleSnapshot{
 			AlarmCheckOnly: snap.AlarmCheckOnly, DaemonInternal: snap.DaemonInternal,
@@ -88,7 +88,7 @@ func (r *Runner) DeliverAlarmCheck(replyID string, expectedGen uint64, text stri
 	}
 	err := ErrAlarmLeadBusy
 	c.do(func() {
-		if r.migrationAdmissionError(replyID) != nil || c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
+		if r.migrationAdmissionError(replyID) != nil || c.closedMirror.Load() || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
 			c.compacting || c.compactCommand || c.hasPendingKick() || c.alarmActivityGen != expectedGen {
 			return
 		}

@@ -78,6 +78,7 @@ type conv struct {
 	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
 	deletionCloseConsumed bool
 	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	hiddenMirror          atomic.Bool
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
 	// procMirror mirrors c.proc != nil && !c.closed under mu for
@@ -133,7 +134,8 @@ type conv struct {
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
-	// under it before it drops the held messages.
+	// under it before it drops the held messages. Even on the loop, read
+	// closed and hidden through their mirrors when not holding mu.
 	mu  sync.Mutex
 	rec Record
 	// Accepted selection while a Brain choice switch stages a provisional rec.
@@ -989,7 +991,7 @@ func (c *conv) loop() {
 	// Keep its rejoined transport and persisted identity until holdersScanned
 	// can establish absence or stop it; otherwise releaseHolder could forget
 	// a still-running process and a later unhide could launch a second one.
-	if c.hidden && c.r.scanDone() {
+	if c.hiddenMirror.Load() && c.r.scanDone() {
 		c.requestStop("")
 		if err := c.retireHolder(); err != nil {
 			c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
@@ -1287,7 +1289,7 @@ func (c *conv) heartbeat() {
 // harness took is let go (release), and it reports whether the loop ends
 // (the conversation closed, or was let go), having stopped the mail watch.
 func (c *conv) settle() bool {
-	if c.isForeign() && !c.closed {
+	if c.isForeign() && !c.closedMirror.Load() {
 		c.release()
 	}
 	c.mu.Lock()

@@ -166,7 +166,7 @@ func (c *conv) tracksNativeHandoff() bool {
 }
 
 func (c *conv) canRecoverFrozenCut() bool {
-	return c.frozenCut() && !c.closed && !c.hidden && !c.crossHarnessRejoin &&
+	return c.frozenCut() && !c.closedMirror.Load() && !c.hiddenMirror.Load() && !c.crossHarnessRejoin &&
 		c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
 }
 

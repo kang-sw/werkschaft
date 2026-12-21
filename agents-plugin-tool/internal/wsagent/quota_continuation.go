@@ -238,7 +238,7 @@ func (c *conv) handleUsageLimitAlert(n wslive.Notice, manualOnly bool) {
 }
 
 func (c *conv) scheduleQuotaContinuationAfterAlert(n wslive.Notice, manualOnly bool) {
-	if !c.rec.Lead || c.closed || c.hidden || c.isForeign() {
+	if !c.rec.Lead || c.closedMirror.Load() || c.hiddenMirror.Load() || c.isForeign() {
 		return
 	}
 	now := c.r.opts.Now()
@@ -328,7 +328,7 @@ func (c *conv) scheduleQuotaContinuationManual() error {
 	if !c.rec.Lead {
 		return badRequest("quota continuation applies to hosted lead sessions only")
 	}
-	if c.closed || c.hidden || c.isForeign() {
+	if c.closedMirror.Load() || c.hiddenMirror.Load() || c.isForeign() {
 		return conflict("session is not active")
 	}
 	if c.turn || c.rec.DurableTurn != nil {
@@ -373,7 +373,7 @@ func (c *conv) scheduleQuotaContinuationManual() error {
 // restoreQuotaContinuation re-arms a persisted scheduled continuation on
 // daemon restart, or clears an orphaned in_flight state without double-firing.
 func (c *conv) restoreQuotaContinuation() {
-	if !c.rec.Lead || c.rec.QuotaContinuation == nil || c.closed || c.hidden || c.isForeign() {
+	if !c.rec.Lead || c.rec.QuotaContinuation == nil || c.closedMirror.Load() || c.hiddenMirror.Load() || c.isForeign() {
 		return
 	}
 	qc := cloneQuotaContinuation(c.rec.QuotaContinuation)
@@ -424,7 +424,7 @@ func (c *conv) quotaContinuationTimedOut() bool {
 		hook()
 	}
 	qc := cloneQuotaContinuation(c.rec.QuotaContinuation)
-	if !c.rec.Lead || c.closed || c.hidden || c.isForeign() || qc == nil || qc.Status != QuotaContinuationScheduled {
+	if !c.rec.Lead || c.closedMirror.Load() || c.hiddenMirror.Load() || c.isForeign() || qc == nil || qc.Status != QuotaContinuationScheduled {
 		c.quotaCancelFence.Store(quotaFenceIdle)
 		return false
 	}

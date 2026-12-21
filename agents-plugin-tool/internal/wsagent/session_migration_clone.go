@@ -44,6 +44,7 @@ func (r *Runner) abortClone(s *CloneStage) error {
 	c.do(func() {
 		c.mu.Lock()
 		c.closed = true
+		c.syncStateLocked()
 		c.mu.Unlock()
 	})
 	<-c.done

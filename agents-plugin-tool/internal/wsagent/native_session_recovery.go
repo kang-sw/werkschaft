@@ -113,7 +113,7 @@ func (c *conv) confirmNativeSession() {
 }
 
 func (c *conv) handleMissingNativeSession(ev Event) bool {
-	if c.closed || c.quitting || c.interruptAsked {
+	if c.closedMirror.Load() || c.quitting || c.interruptAsked {
 		return false
 	}
 	err := ev.Fatal

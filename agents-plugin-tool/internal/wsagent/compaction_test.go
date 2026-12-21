@@ -1191,9 +1191,9 @@ func TestCompactionStatusRespectsKickGuards(t *testing.T) {
 				case "leverC":
 					c.leverC = make(chan time.Time)
 				case "hidden":
-					c.hidden = true
+					c.setStatus(func() { c.hidden = true })
 				case "closed":
-					c.closed = true
+					c.setStatus(func() { c.closed = true })
 				case "steered":
 					c.steered = []steeredReport{{Text: "pending"}}
 				}
@@ -1202,7 +1202,8 @@ func TestCompactionStatusRespectsKickGuards(t *testing.T) {
 					failf("KindStatus bypassed %s guard and triggered compaction", guard)
 					return
 				}
-				c.leverC, c.hidden, c.closed, c.steered = nil, false, false, nil
+				c.leverC, c.steered = nil, nil
+				c.setStatus(func() { c.hidden, c.closed = false, false })
 			})
 		})
 	}

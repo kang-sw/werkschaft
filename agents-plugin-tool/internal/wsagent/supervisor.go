@@ -775,7 +775,7 @@ func (r *Runner) deliverSupervisorAlert(parent ParentRef, text string) {
 			r.atParkBoundary("supervisor", t)
 			delivered := false
 			ran := t.do(func() {
-				if !t.closed && !t.quitting {
+				if !t.closedMirror.Load() && !t.quitting {
 					t.takeSteer(text, 0)
 					delivered = true
 				}

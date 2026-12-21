@@ -195,7 +195,7 @@ func (c *conv) finishPersistentOwner() {
 	}
 	res := p.report(stopped)
 	t.release()
-	if t.claim(res) == ownedAsync && c.closed && c.rec.Parent != nil {
+	if t.claim(res) == ownedAsync && c.closedMirror.Load() && c.rec.Parent != nil {
 		_ = c.r.postChildMail(c.record(), *c.rec.Parent, childMailBody(res))
 	}
 }

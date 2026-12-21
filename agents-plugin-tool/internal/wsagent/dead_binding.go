@@ -54,7 +54,7 @@ func closeDeadRecord(rec *Record, now time.Time, refusal *admissionRefusal) {
 }
 
 func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
-	if c.closed || c.crossHarnessRejoin && c.rec.HolderID != "" {
+	if c.closedMirror.Load() || c.crossHarnessRejoin && c.rec.HolderID != "" {
 		return
 	}
 	if err := c.closeDeadBinding(refusal); err != nil {

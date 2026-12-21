@@ -175,7 +175,7 @@ func (c *conv) piEffortInterceptBookkeeping() {
 // piEffortRetryAllowed re-checks every veto on the actor. It runs before
 // the Restore dispatch and again after each async stage lands.
 func (c *conv) piEffortRetryAllowed(st *convPiEffort) bool {
-	if c.rec.Backend != st.backend || c.closed || c.hidden || c.quitting || c.replaying ||
+	if c.rec.Backend != st.backend || c.closedMirror.Load() || c.hiddenMirror.Load() || c.quitting || c.replaying ||
 		c.r.stopping.Load() || c.isForeign() || c.migrationHold.Load() || st.cancelled ||
 		c.interruptAsked || !c.turn || c.turnMark != st.turnMark || c.pendingSettlement != nil ||
 		c.boardRoute.Load() != nil || c.released() != "" || st.sawSideEffects {

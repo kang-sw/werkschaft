@@ -157,7 +157,7 @@ func (c *conv) grantLevelChanged(level PermissionLevel) {
 // applyGrantLaunch runs before any idle input can start another turn. A widening
 // cannot stop a harness while its background work, held report or exec is live.
 func (c *conv) applyGrantLaunch() error {
-	if !c.dirtyGrantLaunch || c.replaying || c.closed || c.workingLocked() {
+	if !c.dirtyGrantLaunch || c.replaying || c.closedMirror.Load() || c.workingLocked() {
 		return nil
 	}
 	rec := c.record()

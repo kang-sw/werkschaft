@@ -168,7 +168,7 @@ func (c *conv) mcpConnected(server string) {
 func (c *conv) checkMCP(failed []string, refresh ...string) {
 	refresh = slices.DeleteFunc(slices.Clone(refresh), func(s string) bool { return s == "" })
 	mc := controlsFor(c.proc).mcp
-	if mc == nil || c.closed {
+	if mc == nil || c.closedMirror.Load() {
 		return
 	}
 	for _, name := range refresh {

@@ -3,6 +3,7 @@ title: "wsagent 루프 경로의 비잠금 closed/hidden 읽기 데이터 레이
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: d7173d10a21d0fa8
+completed: 2026-12-22
 ---
 
 # Fix unlocked `closed`/`hidden` reads in `wsagent` loop paths (`TestStopTreeGuardPerNodeRecheck` race)
@@ -94,3 +95,13 @@ From `agents-plugin-tool/`:
 - `go test ./internal/wstestutil/ -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` (definitions: `agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`) — must PASS cleanly.
 - `go vet ./internal/wsagent/` — must PASS cleanly.
 - Heavy package verification via `exec.locked`: `go test -race ./internal/wsagent/` (split/targeted as appropriate per `policy.exec-locked-discipline`).
+
+### Result (58ac74c082) - 2026-12-22
+
+- Added `hiddenMirror` to `syncStateLocked` and synchronized `abortClone` before releasing `c.mu`. Startup seeds visibility immediately after restore. The early summary owner records identity, and reattachment can call `wantAwake` before the final sync that precedes publication in `r.convs` and `liveOwners`.
+- Converted 90 closed and 23 hidden reads across 94 guard lines, including `mailChanged`, `steersMail`, `canKick` and `wantAwake`. The remaining plain conversation accesses require the mutex or occur during initialization. StopTree retains the mirror fast path and locked recheck. Migration fences and lock ordering are unchanged. T0 internal synchronization only.
+- Updated fixtures and the StopTree guard test to publish both flag transitions. The regression drives the four loop readers against bounded concurrent `setStatus` mutations on an isolated conversation. Real `SetHidden` serializes through the loop, so a second subtest checks hide and restore against concurrent mirror loads. Clone rollback checks both closed mirrors.
+- `GOMAXPROCS=2 go test -race -count=25` passed all 75 runs of the per-node recheck, permission recovery and lifecycle regression. The broader StopTree guard, lifecycle and clone-failure selection passed 84 runs at `-count=3`. Go overlays restoring the old readers reproduced six race warnings in the three input guards and one in `wantAwake`.
+- `GOMAXPROCS=4 go test -race -count=1 -parallel 4 -timeout 30m -skip '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent/...` passed 3,568 top-level tests with six helper/live skips, zero race warnings and two expected capped-checkpoint log warnings. The excluded scanner failed on unchanged `e086f3ef4e` with four dashboard `plan_usage*` matches tracked by #261. An earlier run exceeded the outer timeout. Four failures at higher parallelism (two Git subprocess crashes, FIFO ordering and collection record timing) passed ten focused repeats each and the integrated rerun.
+- Both unified wait and Windows static guards, `go vet ./internal/wsagent/...`, the Windows amd64 `./cmd/ws-mcp/...` build, changed-file formatting and `git diff --check` passed.
+- Full review of `e086f3ef4effe4ee473754f76d80a27922671a8e..58ac74c082de4f510b1e62bfd537a1e4bf2f6321` returned four clean large-tier receipts with no escalations. Startup and reattachment have separate coverage. The early visibility store during reattachment has no isolated test.

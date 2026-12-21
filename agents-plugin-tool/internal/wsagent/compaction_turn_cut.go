@@ -127,7 +127,7 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 	}
 	req := c.compactPending
 	if req == nil || !req.selfQueued || c.compactCut.attempted || c.compactInterruptOwned() ||
-		!c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.quitting ||
+		!c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closedMirror.Load() || c.hiddenMirror.Load() || c.quitting ||
 		c.compacting || c.compactCommand || c.released() != "" {
 		return false
 	}
@@ -190,7 +190,7 @@ func (c *conv) canResumeRetiredPiCut() bool {
 	return c.compactCutAttributor() != nil && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
 		pc != nil && pc.Stage == compactStageRetired && pc.Resume && !pc.ResumeInternal &&
 		req != nil && req.triggerPath == retiredSummaryTriggerPath && req.resume &&
-		!c.closed && !c.hidden && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
+		!c.closedMirror.Load() && !c.hiddenMirror.Load() && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
 }
 
 // The durable record carries an existing queued/completed handoff from the
@@ -220,7 +220,7 @@ func (c *conv) retryCutContinuation() bool {
 }
 
 func (c *conv) retryCut() {
-	if !c.compactCutRetried && !c.closed && !c.quitting {
+	if !c.compactCutRetried && !c.closedMirror.Load() && !c.quitting {
 		c.compactCutRetried = true
 		c.signalInbox()
 	}

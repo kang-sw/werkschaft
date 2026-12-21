@@ -606,8 +606,14 @@ func TestIdleCompactionNudgePendingWorkAndSessionGuards(t *testing.T) {
 		block func(*conv) func()
 	}{
 		{"worker", func(c *conv) func() { c.rec.Lead = false; return func() { c.rec.Lead = true } }},
-		{"hidden", func(c *conv) func() { c.hidden = true; return func() { c.hidden = false } }},
-		{"closed", func(c *conv) func() { c.closed = true; return func() { c.closed = false } }},
+		{"hidden", func(c *conv) func() {
+			c.setStatus(func() { c.hidden = true })
+			return func() { c.setStatus(func() { c.hidden = false }) }
+		}},
+		{"closed", func(c *conv) func() {
+			c.setStatus(func() { c.closed = true })
+			return func() { c.setStatus(func() { c.closed = false }) }
+		}},
 		{"quitting", func(c *conv) func() { c.quitting = true; return func() { c.quitting = false } }},
 		{"replaying", func(c *conv) func() { c.replaying = true; return func() { c.replaying = false } }},
 		{"body companion", func(c *conv) func() {

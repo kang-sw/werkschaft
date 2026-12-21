@@ -607,7 +607,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if restart {
 				defer c.publishCompaction(false)
 			}
-			stopping := (p.retired || restart) && !c.closed && r.stopping.Load()
+			stopping := (p.retired || restart) && !c.closedMirror.Load() && r.stopping.Load()
 			select {
 			case <-c.r.quit:
 				stopping = true
@@ -634,7 +634,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(source)) {
 				superseded = true
 			}
-			if c.closed || c.quitting || superseded && !p.retired {
+			if c.closedMirror.Load() || c.quitting || superseded && !p.retired {
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
@@ -670,7 +670,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				c.compactCommand = false
 				c.holdFailedCompaction()
 				if p.retired {
-					if c.quitKeepsRetiredHandoff() || (!c.closed && errors.Is(err, errRunnerStopping)) {
+					if c.quitKeepsRetiredHandoff() || (!c.closedMirror.Load() && errors.Is(err, errRunnerStopping)) {
 						c.finishAlarmCompactionBoundary()
 						p.abortRotation()
 						return
@@ -717,7 +717,7 @@ func (c *conv) failEarlyCompactStart(text string) {
 // (r.stopping) or quit can reach a summary's completion on the loop before
 // letGo marks the conversation quitting.
 func (c *conv) quitKeepsRetiredHandoff() bool {
-	if c.closed {
+	if c.closedMirror.Load() {
 		return false
 	}
 	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired && !c.frozenCut() {

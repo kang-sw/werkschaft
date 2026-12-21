@@ -79,7 +79,7 @@ func (c *conv) commitBoardSidecar(boardKey, previousKey, childKey, digest string
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	next := c.record()
-	if c.boardRoute.Load() != nil || c.closed || c.deferRecordPersist || next.cloneStaged || next.CloneIncomplete || next.RetiredNonRecoverable ||
+	if c.boardRoute.Load() != nil || c.closedMirror.Load() || c.deferRecordPersist || next.cloneStaged || next.CloneIncomplete || next.RetiredNonRecoverable ||
 		next.WSKey != boardKey || !next.topLevelInteractiveLead() || c.r.isChildRecord(next) ||
 		next.ClosedAt != "" || next.HandedOffAt != "" || !next.BoardSidecarEnabled {
 		return conflict("whiteboard executor requires an enabled live lead")

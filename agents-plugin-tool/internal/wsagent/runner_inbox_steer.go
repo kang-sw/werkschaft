@@ -13,7 +13,7 @@ import (
 // whether the turn runs (wrapHold), keeps it held.
 func (c *conv) steer() {
 	c.retrySteerClaims()
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closedMirror.Load() || c.hiddenMirror.Load() || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return
 	}
 	if c.released() != "" {
@@ -111,7 +111,7 @@ func (c *conv) steer() {
 		}
 		c.setStatus(func() { c.lastErr = "send the steered message: " + err.Error() })
 		c.stopProcess("")
-		if !c.closed && !c.quitting {
+		if !c.closedMirror.Load() && !c.quitting {
 			c.signalInbox()
 		}
 		return

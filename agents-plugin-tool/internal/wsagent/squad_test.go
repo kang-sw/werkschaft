@@ -209,6 +209,7 @@ func TestSquadLiveCapabilities(t *testing.T) {
 				c.compacting = true
 			case "hidden":
 				c.hidden = true
+				c.syncStateLocked()
 			case "released":
 				c.releasedCheckout = "tree"
 			}

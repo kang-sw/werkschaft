@@ -228,13 +228,9 @@ func TestStopTreeGuardPerNodeRecheck(t *testing.T) {
 		t.Parallel()
 		run(t, func(fx *treeStopFixture) func() {
 			root := fx.h.runner.conv(fx.tree.lead)
-			root.mu.Lock()
-			root.closed = true
-			root.mu.Unlock()
+			root.setStatus(func() { root.closed = true })
 			return func() {
-				root.mu.Lock()
-				root.closed = false
-				root.mu.Unlock()
+				root.setStatus(func() { root.closed = false })
 			}
 		}, errClosed.Error())
 	})

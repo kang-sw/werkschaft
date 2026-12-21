@@ -302,7 +302,7 @@ func (c *conv) resumeDurableTurn() {
 }
 
 func (c *conv) retryDurableTurn() {
-	if input := c.rec.DurableTurn; input != nil && !c.closed && !c.quitting && c.durableRetried != input.ID {
+	if input := c.rec.DurableTurn; input != nil && !c.closedMirror.Load() && !c.quitting && c.durableRetried != input.ID {
 		c.durableRetried = input.ID
 		c.signalInbox()
 	}

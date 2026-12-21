@@ -472,7 +472,7 @@ type IdleLead struct {
 // or approval prompt keeps it busy (the idle timer's own test, idleNow).
 // Run in the conversation's loop.
 func (c *conv) sleepable() bool {
-	return c.rec.Lead && !c.closed && c.proc != nil && len(c.approvals) == 0 && c.idleNow()
+	return c.rec.Lead && !c.closedMirror.Load() && c.proc != nil && len(c.approvals) == 0 && c.idleNow()
 }
 
 // IdleLeads lists the lead sessions with a running process that SleepIdle
@@ -489,7 +489,7 @@ func (r *Runner) IdleLeads() (idle []IdleLead, kept int) {
 	created := map[string]string{}
 	for _, c := range convs {
 		c.do(func() {
-			if !c.rec.Lead || c.rec.CompanionRole != "" || c.closed || c.proc == nil {
+			if !c.rec.Lead || c.rec.CompanionRole != "" || c.closedMirror.Load() || c.proc == nil {
 				return
 			}
 			if !c.sleepable() {
@@ -747,7 +747,7 @@ func (r *Runner) AnswerApproval(id, requestID string, allow bool, message string
 func (r *Runner) AnswerApprovalWithNonce(id, requestID string, allow bool, message, nonce string) (State, error) {
 	return r.act(id, func(c *conv) error {
 		if r.escalations != nil && (nonce != "" || r.escalations.Has(requestID)) {
-			if c.proc == nil || c.closed || c.parkedOut {
+			if c.proc == nil || c.closedMirror.Load() || c.parkedOut {
 				r.escalations.OnRootExit(id)
 				return &requestError{status: http.StatusConflict, msg: ErrEscalationNotFound.Error()}
 			}
@@ -1010,7 +1010,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	var commands []wslive.SlashCommand
 	var closeErr error
 	ok := expected.do(func() {
-		if expected.closed || expected.parkedOut {
+		if expected.closedMirror.Load() || expected.parkedOut {
 			closeErr = errExpiryAborted
 			return
 		}
@@ -1385,7 +1385,7 @@ func (r *Runner) actWith(id string, duringBoard bool, fn func(c *conv) error) (S
 		return State{}, err
 	}
 	if !c.do(func() {
-		if c.closed {
+		if c.closedMirror.Load() {
 			err = endedError(c.record())
 			return
 		}

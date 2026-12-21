@@ -28,7 +28,7 @@ func (c *conv) mailChanged() {
 		c.signalMail()
 		return
 	}
-	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
+	if c.closedMirror.Load() || c.hiddenMirror.Load() || c.migrationHold.Load() || c.r.opts.Mail == nil {
 		if c.mailDebounce.bypass {
 			c.stopMailDebounce()
 		}
@@ -247,7 +247,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // one and reported, does not grade steer unsupported. The transport
 // selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
-	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
+	if c.degenerationTeardownActive() || c.piEffortTeardownActive() || c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closedMirror.Load() || c.hiddenMirror.Load() || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -394,7 +394,7 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && (c.execNotBound(rec) != nil || c.degenerationFenced) {
 		return false
 	}
-	return !c.closed && !c.hidden && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
+	return !c.closedMirror.Load() && !c.hiddenMirror.Load() && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
 		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }

@@ -144,7 +144,7 @@ func (c *conv) degenerationAsync(d *convDegeneration, kind uint8, fn func() erro
 }
 
 func (c *conv) handleDegenerationTrip(trip *degenerationTrip) {
-	if trip == nil || c.closed || c.quitting {
+	if trip == nil || c.closedMirror.Load() || c.quitting {
 		return
 	}
 	pi, ok := c.proc.(*pirpcProcess)
@@ -402,7 +402,7 @@ func (c *conv) maybeCompleteDegeneration() {
 }
 
 func (c *conv) degenerationRetryAllowed(d *convDegeneration) bool {
-	if c.rec.Backend != d.backend || c.closed || c.hidden || c.quitting || c.replaying ||
+	if c.rec.Backend != d.backend || c.closedMirror.Load() || c.hiddenMirror.Load() || c.quitting || c.replaying ||
 		c.r.stopping.Load() || c.isForeign() || c.migrationHold.Load() || d.cancelled || c.interruptAsked ||
 		!c.turn || c.pendingSettlement != nil || c.boardRoute.Load() != nil || c.released() != "" ||
 		c.degenerationFenced || d.toolLatched || c.degenerationToolLatchedNow() {

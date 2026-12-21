@@ -133,6 +133,7 @@ func TestDeliverAlarmCheckRefusalsAndMixedProvenance(t *testing.T) {
 			switch kind {
 			case "closed":
 				c.closed = true
+				c.syncStateLocked()
 			case "worker":
 				c.rec.Lead = false
 			case "child-lead":
