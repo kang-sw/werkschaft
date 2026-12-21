@@ -444,19 +444,6 @@
           "branch": "impl/develop/dork-bok-judo"
         }
       }
-    },
-    "261221-chore-retire-dead-pi-config-keys": {
-      "registered_at": "2026-12-21T02:45:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T03:19:01Z",
-        "impl": {
-          "branch": "impl/develop/mural-jury-poet"
-        }
-      }
     }
   }
 }
