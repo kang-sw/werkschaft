@@ -9,7 +9,7 @@ import (
 
 // CapabilityNames is the v1 option set. Unknown future options are retained.
 func CapabilityNames() []string {
-	return strings.Fields(`chat mail mail_archive_stream channels dm mpim open_dm member_roster user_directory org_tree threads thread_broadcast quoted_replies presence typing send edit delete reactions mentions attachments_in attachments_out read_receipts pin search_remote rich_ext_tags interactive_actions sync_push sync_backfill webhook_ingress interactive_auth daemon_events`)
+	return strings.Fields(`chat mail mail_archive_stream mail_triage mail_folders mail_html channels dm mpim open_dm member_roster user_directory org_tree threads thread_broadcast quoted_replies presence typing send edit delete reactions mentions attachments_in attachments_out read_receipts pin search_remote rich_ext_tags interactive_actions sync_push sync_backfill webhook_ingress interactive_auth daemon_events`)
 }
 
 type Capabilities map[string]bool
