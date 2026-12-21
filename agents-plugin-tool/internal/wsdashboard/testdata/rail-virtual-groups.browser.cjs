@@ -259,14 +259,213 @@ async function measureRail(page) {
     await vrow.waitFor({ state: 'detached' });
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.rs[data-rid="livesession"]')).display !== 'none');
 
-    // Group delete requires confirmation and returns empty-group state cleanly.
-    await page.locator(`[data-vgroup-delete="${gid}"]`).click();
-    const confirm = page.locator('.ws-confirm button.danger');
-    await confirm.waitFor({ state: 'visible' });
-    assert.equal((await confirm.innerText()).trim(), 'Delete group');
-    await confirm.click();
-    await page.waitForFunction((g) => !document.querySelector(`.vgroup[data-vgroup="${g}"]`), gid);
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.rs[data-rid="boardsession"]')).display !== 'none');
+    // Group delete uses a 1000ms radial hold with no secondary wsConfirm modal.
+    // Track delete POSTs so cancelled/short gestures prove zero requests sent.
+    const deletePosts = [];
+    const onDeleteReq = (req) => {
+      if (req.method() === 'POST' && req.url().includes('/rail/virtual-groups')) {
+        try {
+          const body = JSON.parse(req.postData() || '{}');
+          if (body.op === 'delete') deletePosts.push(body);
+        } catch { /* ignore non-json */ }
+      }
+    };
+    page.on('request', onDeleteReq);
+
+    const teamGroup = page.locator(`.vgroup[data-vgroup="${gid}"]`);
+    const teamDel = teamGroup.locator(`[data-vgroup-delete="${gid}"]`);
+    assert.equal(await teamDel.getAttribute('title'), 'Delete virtual group (hold 1s)');
+    assert.equal(await teamDel.getAttribute('aria-label'), 'Delete virtual group (hold 1s)');
+    const teamDelStyles = await teamDel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { position: cs.position, touchAction: cs.touchAction, overflow: cs.overflow };
+    });
+    assert.equal(teamDelStyles.position, 'relative');
+    assert.equal(teamDelStyles.touchAction, 'none');
+    assert.equal(teamDelStyles.overflow, 'hidden');
+    if (shots) {
+      await teamGroup.locator('.vg-head').hover();
+      await waitUntil('delete button visible on hover (idle)', async () => ({
+        ok: await teamDel.evaluate((el) => Number(getComputedStyle(el).opacity) > 0.9),
+        detail: 'delete button not visible on hover',
+      }));
+      await teamGroup.screenshot({ path: path.join(shots, 'delete-idle-dark.png') });
+    }
+
+    // 1) Plain click on non-empty group must NOT delete or open a modal.
+    await teamDel.click();
+    assert.equal(await page.locator('.ws-confirm').count(), 0, 'no confirmation modal on click');
+    assert.equal(await teamGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 0, 'plain click must not post delete');
+
+    // 2) Early release on non-empty group cancels cleanly.
+    const teamDelPt = await pointOf(teamDel);
+    await page.mouse.move(teamDelPt.x, teamDelPt.y);
+    await page.mouse.down();
+    await waitUntil('delete hold active (early release)', async () => ({
+      ok: await teamDel.evaluate((el) => el.getAttribute('data-hold-state') === 'holding' && el.style.getPropertyValue('--d-hold-dur') === '1000ms'),
+      detail: 'delete hold did not enter 1000ms holding state',
+    }));
+    assert.equal(await teamGroup.evaluate((el) => el.classList.contains('d-holding')), true);
+    assert.equal(await teamDel.evaluate((el) => getComputedStyle(el).opacity), '1');
+    await page.mouse.up();
+    await waitUntil('early release clears delete hold state', async () => ({
+      ok: await teamDel.evaluate((el) => !el.hasAttribute('data-hold-state') && !el.closest('.vgroup')?.classList.contains('d-holding')),
+      detail: 'stale holding state after early release',
+    }));
+    assert.equal(await teamGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 0, 'early release must not post delete');
+
+    // 3) Pointer-leave cancellation on non-empty group cancels cleanly.
+    await page.mouse.move(teamDelPt.x, teamDelPt.y);
+    await page.mouse.down();
+    await waitUntil('delete hold active (leave cancel)', async () => ({
+      ok: await teamDel.evaluate((el) => el.getAttribute('data-hold-state') === 'holding'),
+      detail: 'delete hold did not start before pointer leave',
+    }));
+    await page.mouse.move(teamDelPt.x - 80, teamDelPt.y);
+    await waitUntil('pointer leave cancels delete hold', async () => ({
+      ok: await teamDel.evaluate((el) => !el.hasAttribute('data-hold-state') && !el.closest('.vgroup')?.classList.contains('d-holding')),
+      detail: 'pointer leave did not cancel delete hold',
+    }));
+    await page.mouse.up();
+    assert.equal(await teamGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 0, 'pointer leave must not post delete');
+
+    // 4) Full 1000ms hold + inside release deletes non-empty group immediately with confirm:true.
+    await page.mouse.move(teamDelPt.x, teamDelPt.y);
+    await page.mouse.down();
+    await waitUntil('delete hold active (full hold)', async () => ({
+      ok: await teamDel.evaluate((el) => el.classList.contains('d-hold-active') && el.getAttribute('data-hold-state') === 'holding'),
+      detail: 'delete hold did not activate',
+    }));
+    if (shots) await teamGroup.screenshot({ path: path.join(shots, 'delete-holding-dark.png') });
+    await waitUntil('delete hold ready (non-empty)', async () => ({
+      ok: await teamDel.evaluate((el) => el.classList.contains('d-hold-ready') && el.getAttribute('data-hold-state') === 'ready'),
+      detail: 'delete hold did not reach ready state',
+    }));
+    assert.equal(await teamDel.evaluate((el) => getComputedStyle(el).opacity), '1');
+    if (shots) await teamGroup.screenshot({ path: path.join(shots, 'delete-ready-dark.png') });
+    await page.mouse.up();
+    assert.equal(await page.locator('.ws-confirm').count(), 0, 'no secondary modal after 1s hold');
+    await waitUntil('non-empty group deleted and session returned', async () => ({
+      ok: (await page.locator(`.vgroup[data-vgroup="${gid}"]`).count()) === 0 &&
+        (await page.locator('.rs[data-rid="boardsession"]').evaluate((el) => getComputedStyle(el).display !== 'none')),
+      detail: 'group not removed or boardsession not returned',
+    }));
+    assert.deepEqual(deletePosts, [{ op: 'delete', id: gid, confirm: true }]);
+
+    // 5) Empty group: plain click & early release do not delete; full 1000ms hold deletes immediately.
+    const emptyId = await createGroup(page, 'Empty');
+    const emptyGroup = page.locator(`.vgroup[data-vgroup="${emptyId}"]`);
+    const emptyDel = emptyGroup.locator(`[data-vgroup-delete="${emptyId}"]`);
+    await emptyDel.click();
+    assert.equal(await emptyGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 1, 'plain click on empty group must not delete');
+    const emptyPt = await pointOf(emptyDel);
+    await page.mouse.move(emptyPt.x, emptyPt.y);
+    await page.mouse.down();
+    await waitUntil('empty delete hold active (early)', async () => ({
+      ok: await emptyDel.evaluate((el) => el.getAttribute('data-hold-state') === 'holding'),
+      detail: 'empty group delete hold did not start',
+    }));
+    await page.mouse.up();
+    assert.equal(await emptyGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 1, 'early release on empty group must not delete');
+    await page.mouse.move(emptyPt.x, emptyPt.y);
+    await page.mouse.down();
+    await waitUntil('empty delete hold ready', async () => ({
+      ok: await emptyDel.evaluate((el) => el.getAttribute('data-hold-state') === 'ready'),
+      detail: 'empty group delete hold did not become ready',
+    }));
+    await page.mouse.up();
+    await waitUntil('empty group deleted', async () => ({
+      ok: (await page.locator(`.vgroup[data-vgroup="${emptyId}"]`).count()) === 0,
+      detail: 'empty group not removed after 1s hold',
+    }));
+    assert.deepEqual(deletePosts[1], { op: 'delete', id: emptyId, confirm: true });
+
+    // 6) Keyboard hold: Escape cancels; Enter and Space complete deletion.
+    const kbEnterId = await createGroup(page, 'KbEnter');
+    const kbEnterGroup = page.locator(`.vgroup[data-vgroup="${kbEnterId}"]`);
+    const kbEnterDel = kbEnterGroup.locator(`[data-vgroup-delete="${kbEnterId}"]`);
+    await kbEnterDel.focus();
+    await page.keyboard.down('Enter');
+    await waitUntil('keyboard Enter hold active', async () => ({
+      ok: await kbEnterDel.evaluate((el) => el.getAttribute('data-hold-state') === 'holding' && el.closest('.vgroup')?.classList.contains('d-holding')),
+      detail: 'Enter did not start delete hold',
+    }));
+    await page.keyboard.press('Escape');
+    await waitUntil('Escape cancels keyboard delete hold', async () => ({
+      ok: await kbEnterDel.evaluate((el) => !el.hasAttribute('data-hold-state') && !el.closest('.vgroup')?.classList.contains('d-holding')),
+      detail: 'Escape did not cancel keyboard delete hold',
+    }));
+    await page.keyboard.up('Enter');
+    assert.equal(await kbEnterGroup.isVisible(), true);
+    assert.equal(deletePosts.length, 2, 'Escape-cancelled keyboard hold must not delete');
+
+    await kbEnterDel.focus();
+    await page.keyboard.down('Enter');
+    await waitUntil('keyboard Enter hold ready', async () => ({
+      ok: await kbEnterDel.evaluate((el) => el.getAttribute('data-hold-state') === 'ready'),
+      detail: 'Enter hold did not reach ready',
+    }));
+    await page.keyboard.up('Enter');
+    await waitUntil('keyboard Enter deleted group', async () => ({
+      ok: (await page.locator(`.vgroup[data-vgroup="${kbEnterId}"]`).count()) === 0,
+      detail: 'Enter hold did not delete group',
+    }));
+    assert.deepEqual(deletePosts[2], { op: 'delete', id: kbEnterId, confirm: true });
+
+    const kbSpaceId = await createGroup(page, 'KbSpace');
+    const kbSpaceDel = page.locator(`[data-vgroup-delete="${kbSpaceId}"]`);
+    await kbSpaceDel.focus();
+    await page.keyboard.down(' ');
+    await waitUntil('keyboard Space hold ready', async () => ({
+      ok: await kbSpaceDel.evaluate((el) => el.getAttribute('data-hold-state') === 'ready'),
+      detail: 'Space hold did not reach ready',
+    }));
+    await page.keyboard.up(' ');
+    await waitUntil('keyboard Space deleted group', async () => ({
+      ok: (await page.locator(`.vgroup[data-vgroup="${kbSpaceId}"]`).count()) === 0,
+      detail: 'Space hold did not delete group',
+    }));
+    assert.deepEqual(deletePosts[3], { op: 'delete', id: kbSpaceId, confirm: true });
+    page.off('request', onDeleteReq);
+
+    // Capture light-theme idle, holding, and ready delete states for visual comparison.
+    if (shots) {
+      await b.page.locator('[data-vtoggle]').click();
+      const lgid = await createGroup(b.page, 'LightDel');
+      const lgroup = b.page.locator(`.vgroup[data-vgroup="${lgid}"]`);
+      const ldel = lgroup.locator(`[data-vgroup-delete="${lgid}"]`);
+      await lgroup.locator('.vg-head').hover();
+      await waitUntil('light delete button visible on hover', async () => ({
+        ok: await ldel.evaluate((el) => Number(getComputedStyle(el).opacity) > 0.9),
+        detail: 'light delete button not visible on hover',
+      }));
+      await lgroup.screenshot({ path: path.join(shots, 'delete-idle-light.png') });
+      const lpt = await pointOf(ldel);
+      await b.page.mouse.move(lpt.x, lpt.y);
+      await b.page.mouse.down();
+      await waitUntil('light delete hold active', async () => ({
+        ok: await ldel.evaluate((el) => el.getAttribute('data-hold-state') === 'holding'),
+        detail: 'light delete hold did not start',
+      }));
+      await lgroup.screenshot({ path: path.join(shots, 'delete-holding-light.png') });
+      await waitUntil('light delete hold ready', async () => ({
+        ok: await ldel.evaluate((el) => el.getAttribute('data-hold-state') === 'ready'),
+        detail: 'light delete hold did not reach ready',
+      }));
+      await lgroup.screenshot({ path: path.join(shots, 'delete-ready-light.png') });
+      await b.page.mouse.up();
+      await waitUntil('light delete group removed', async () => ({
+        ok: (await b.page.locator(`.vgroup[data-vgroup="${lgid}"]`).count()) === 0,
+        detail: 'light delete group not removed after screenshot hold',
+      }));
+      await b.page.locator('[data-vtoggle]').click();
+    }
+
     assert.deepEqual(a.errors, [], `browser errors: ${a.errors.join('; ')}`);
     assert.deepEqual(b.errors, [], `browser errors: ${b.errors.join('; ')}`);
     await a.ctx.close();
@@ -320,6 +519,8 @@ async function measureRail(page) {
         detail: 'virtual view did not turn on',
       }));
       await createGroup(ip, 'Alpha');
+      assert.equal(await ip.locator('.vgroup[data-vname="Alpha"] [data-vgroup-delete]').getAttribute('title'), '가상 그룹 삭제 (1초 길게 누르기)');
+      assert.equal(await ip.locator('.vgroup[data-vname="Alpha"] [data-vgroup-delete]').getAttribute('aria-label'), '가상 그룹 삭제 (1초 길게 누르기)');
       const metricsDark = await measureRail(ip);
       assert.equal(metricsDark.titleLines, 1, `rail title wraps: ${JSON.stringify(metricsDark)}`);
       assert.ok(metricsDark.vzoneHeight < 120, `vzone height ${metricsDark.vzoneHeight} is not compacted`);
@@ -634,10 +835,22 @@ async function measureRail(page) {
     const anim = await rm.page.evaluate(() => getComputedStyle(document.querySelector('.vrow[data-vrid="livesession"] .holdbtn'), '::after').animationName);
     assert.equal(anim, 'none', 'reduced motion disables ring animation');
     await rm.page.mouse.up();
+    const rmDel = rm.page.locator(`[data-vgroup-delete="${rmid}"]`);
+    const rmDelPt = await pointOf(rmDel);
+    await rm.page.mouse.move(rmDelPt.x, rmDelPt.y);
+    await rm.page.mouse.down();
+    await waitUntil('reduced motion delete hold active', async () => ({
+      ok: await rmDel.evaluate((el) => el.classList.contains('d-hold-active')),
+      detail: 'reduced motion delete hold did not activate',
+    }));
+    const delAnim = await rmDel.evaluate((el) => getComputedStyle(el, '::before').animationName);
+    assert.equal(delAnim, 'none', 'reduced motion disables delete radial animation');
+    await rm.page.keyboard.press('Escape');
+    await rm.page.mouse.up();
     assert.deepEqual(rm.errors, [], `reduced-motion browser errors: ${rm.errors.join('; ')}`);
     await rm.ctx.close();
 
-    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, virtual rename, form busy gate, physical omission, hold-return, delete confirmation, i-tag toggle keyboard, classic/virtual drag-and-drop, sub-slop click navigation, physical reorder under viewOn, compact density, reduced motion');
+    console.log('PASS: virtual groups browser toggle/localStorage, create, assign/SSE, origin, virtual row menu, virtual rename, form busy gate, physical omission, hold-return, 1s radial hold-to-delete (pointer/leave/early/keyboard/empty/non-empty/reduced-motion), i-tag toggle keyboard, classic/virtual drag-and-drop, sub-slop click navigation, physical reorder under viewOn, compact density');
   } finally {
     await browser.close();
   }
