@@ -850,6 +850,11 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	extRef := stringData(obj["ext_ref"])
 	blobID := stringData(obj["blob_id"])
 	declaredSHA := strings.ToLower(strings.TrimSpace(stringData(obj["sha256"])))
+	if declaredSHA == "" && strings.HasPrefix(extRef, "mailarchive:") {
+		// Host-synthesized streamed sends (and adapters echoing them)
+		// name the canonical archive blob by ext_ref alone.
+		declaredSHA = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(extRef, "mailarchive:")))
+	}
 	url := firstNonEmpty(stringData(obj["url"]), stringData(obj["external_url"]), externalLinkURL(obj))
 
 	// External large-file links: retained verbatim, never crawled/downloaded.
@@ -902,6 +907,24 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive blob lookup %s: %w", declaredSHA, err)
 		}
 		if !found {
+			// Streamed draft send: the bytes are already archived under
+			// the originating draft's owner in this scope. Transfer the
+			// reference to the sent-message owner (same plugin +
+			// workspace only); a hash no draft in scope owns still
+			// grants nothing.
+			blob, reused, reuseErr := s.archive.ReuseDraftBlobForMessage(ctx, owner, declaredSHA)
+			if reuseErr != nil {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive draft blob reuse %s: %w", declaredSHA, reuseErr)
+			}
+			if reused {
+				if declaredSize > 0 && declaredSize != blob.SizeBytes {
+					return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match archived blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, blob.SizeBytes)
+				}
+				return wsmailarchive.AttachmentRef{
+					Filename: filename, MIME: firstNonEmpty(mime, blob.MIME), SizeBytes: blob.SizeBytes,
+					SHA256: blob.SHA256, ExtRef: extRef, BlobID: blobID,
+				}, nil
+			}
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
 		}
 		if declaredSize > 0 && declaredSize != blob.SizeBytes {

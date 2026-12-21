@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +157,14 @@ func (s *Service) upsert(ctx context.Context, plugin string, records ...wsext.Ca
 func (s *Service) sendData(p SendParams) (map[string]any, error) {
 	attachments := make([]map[string]any, 0, len(p.Attachments))
 	for _, a := range p.Attachments {
+		if a.BlobID == "" && a.SHA256 != "" {
+			// Streamed mail attachment: the permanent record carries the
+			// canonical archive reference (mailarchive:<sha256>), never
+			// the host's private staging Path, which is removed once the
+			// adapter RPC returns.
+			attachments = append(attachments, map[string]any{"ext_ref": "mailarchive:" + a.SHA256, "sha256": a.SHA256, "filename": a.Filename, "mime": a.MIME, "size_bytes": a.SizeBytes})
+			continue
+		}
 		attachments = append(attachments, map[string]any{"ext_ref": "blob:" + a.BlobID, "blob_id": a.BlobID, "filename": a.Filename, "mime": a.MIME, "size_bytes": a.SizeBytes})
 	}
 	data := map[string]any{"client_msg_id": p.ClientMsgID, "text_md": p.TextMD, "thread_root_id": p.ThreadRootID, "thread_broadcast": p.ThreadBroadcast, "reply_to_ext_msg_id": p.ReplyToExtMsgID, "mentions": p.Mentions, "attachments": attachments}
@@ -172,6 +181,25 @@ func (s *Service) prepareSend(ctx context.Context, plugin string, p *SendParams)
 	}
 	// Resolve ownership and canonical metadata, never trust a caller-supplied path.
 	for i, a := range p.Attachments {
+		if a.streamStaged && a.BlobID == "" {
+			// Host-staged streamed mail attachment (SendMailDraft): the
+			// private temp file already holds size/hash-verified archive
+			// bytes staged from the draft owner; re-verify the file
+			// itself (regular, non-symlink, exact size) and keep its
+			// Path for the adapter RPC. The caller that staged it owns
+			// removal after Send returns.
+			info, err := os.Lstat(a.Path)
+			if err != nil {
+				return nil, err
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != a.SizeBytes {
+				return nil, invalid("staged mail attachment is not a regular file of the declared size")
+			}
+			continue
+		}
+		if a.BlobID == "" {
+			return nil, invalid("invalid attachment")
+		}
 		if s.blobs == nil {
 			return nil, invalid("blob store unavailable")
 		}
@@ -301,7 +329,18 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	if result.SortKey != "" {
 		data["sort_key"] = result.SortKey
 	}
-	applied, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
+	// The adapter has confirmed the send: complete the host-side commit
+	// (upsert + archive hook) even if the caller cancelled while the RPC
+	// was in flight, mirroring the failure-path cleanup window above.
+	// Without this shield a late cancel strands a remotely-sent message
+	// behind a cancelled-context admission failure.
+	completionCtx := ctx
+	if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		completionCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+	}
+	applied, err := s.cache.UpsertIf(completionCtx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		var count int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&count)
 		return count == 0, err
@@ -316,13 +355,13 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		// archive work for the authoritative committed row (not the RPC
 		// reply's identity) before reporting success.
 		target := result.ExtMsgID
-		if msg, ok, lookupErr := s.CommittedMessage(ctx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
+		if msg, ok, lookupErr := s.CommittedMessage(completionCtx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
 			err = lookupErr
 		} else {
 			if ok {
 				target = msg.ExtMsgID
 			}
-			err = s.reconcileCommittedMailArchive(ctx, plugin, p.WorkspaceID, p.ConversationExtID, target)
+			err = s.reconcileCommittedMailArchive(completionCtx, plugin, p.WorkspaceID, p.ConversationExtID, target)
 		}
 	}
 	return result, err

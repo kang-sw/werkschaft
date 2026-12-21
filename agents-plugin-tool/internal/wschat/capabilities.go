@@ -42,6 +42,18 @@ func (c Capabilities) AllowsEphemeral(kind string) bool {
 func invalid(message string) error {
 	return &wsext.RPCError{Code: wsext.JSONRPCInvalidParams, Message: message}
 }
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
 func validateText(text string, limits wsext.AdapterLimits) error {
 	if limits.MaxTextBytes > 0 && len(text) > limits.MaxTextBytes {
 		return invalid("text exceeds max_text_bytes")
@@ -80,7 +92,17 @@ func validateSend(p SendParams, c Capabilities, limits wsext.AdapterLimits) erro
 		return invalid("attachments exceed max_attachments_per_msg")
 	}
 	for _, a := range p.Attachments {
-		if a.BlobID == "" || a.SizeBytes < 0 {
+		// Legacy attachments resolve through a committed BlobID in
+		// prepareSend. Streamed mail attachments instead carry the
+		// archive SHA-256 plus a host-staged private Path
+		// (streamStaged, set only by SendMailDraft's staging); a caller
+		// supplying a bare Path or SHA256 without that mark is rejected.
+		legacy := a.BlobID != ""
+		streamed := a.BlobID == "" && a.streamStaged && a.Path != "" && isSHA256Hex(a.SHA256)
+		if !legacy && !streamed {
+			return invalid("invalid attachment")
+		}
+		if a.SizeBytes < 0 {
 			return invalid("invalid attachment")
 		}
 		if limits.MaxAttachmentBytes > 0 && a.SizeBytes > limits.MaxAttachmentBytes {

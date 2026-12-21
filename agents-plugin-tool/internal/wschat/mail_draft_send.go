@@ -2,10 +2,15 @@ package wschat
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
@@ -22,13 +27,47 @@ import (
 // the RPC — the draft-row read, attachment staging, Send and the settle
 // are separate short store/cache transactions, and Send's own locks are
 // released between its phases. Idempotency: ClientMsgID is derived
-// deterministically from the draft ID, so a retry after any failure —
-// including a crash between the adapter send and the settle — replays
-// Send's committed-row dedup instead of sending twice. External-link
-// attachments have no msg/send channel: send fails closed (draft
-// untouched) rather than silently dropping them.
+// deterministically from the draft ID AND the revision that was
+// previewed/sent, so a retry after any failure — including a crash
+// between the adapter send and the settle — at the same revision
+// replays Send's committed-row dedup instead of sending twice. A retry
+// at a newer revision is a new send of the newer content; it must never
+// silently dedup against the older revision's send and then settle
+// (delete) content that was never sent. External-link attachments have
+// no msg/send channel: send fails closed (draft untouched) rather
+// than silently dropping them.
+//
+// Settlement is revision-bound: the settle CAS always targets the exact
+// revision that was sent, never a fresher revision read back after a
+// conflict. If a writer outside mailDraftMu landed newer content
+// mid-send, the settle conflicts, the committed result is returned
+// with the typed conflict, and the newer draft stays untouched for a
+// conscious retry. The settle runs under context.WithoutCancel: once
+// the adapter has confirmed the send, a late caller cancellation must
+// not strand the sent draft.
+//
+// Attachment routing: regular payloads within the legacy blob cap go
+// through the capped shared BlobStore (the historical Chat path). A
+// canonical oversized regular attachment (>25 MiB) to an adapter
+// negotiating mail_archive_stream is streamed from the archive into a
+// private temporary file under the blob staging dir — the same
+// path lifecycle as the inbound 1A staging (host-created 0600 file,
+// random name, adapter reads it during the RPC, host removes it when
+// Send returns) — and referenced by its archive SHA-256, never by
+// path, in permanent records. The same oversized attachment to an
+// adapter without that capability fails before any adapter call with
+// ErrMailDraftStreamUpgradeRequired (retryable by upgrading the
+// adapter; the draft is untouched).
 
 const mailDraftClientMsgPrefix = "maildraft_"
+
+// ErrMailDraftStreamUpgradeRequired reports an oversized regular draft
+// attachment whose adapter cannot receive it: the legacy blob path is
+// capped at DefaultBlobMaxSizeBytes and the adapter did not negotiate
+// mail_archive_stream. The failure is retryable — upgrade the adapter
+// (or remove/shrink the attachment) and resend; no adapter call was
+// made and the draft is untouched at its revision.
+var ErrMailDraftStreamUpgradeRequired = errors.New("wschat: mail_archive_stream adapter upgrade required for oversized draft attachment")
 
 // SendMailDraftInput identifies the draft and the revision the dashboard
 // previewed; a mismatch is a typed conflict before anything is sent.
@@ -48,8 +87,13 @@ type SendMailDraftResult struct {
 	Seq         int64  `json:"seq,omitempty"`
 }
 
-func mailDraftClientMsgID(draftID string) string {
-	return mailDraftClientMsgPrefix + draftID
+// mailDraftClientMsgID binds the adapter idempotency key to the exact
+// draft revision being sent. Same revision => same key => Send dedups
+// a retry against the committed row. Newer revision => new key => the
+// newer content is actually sent instead of being silently dropped
+// behind the older revision's dedup hit.
+func mailDraftClientMsgID(draftID string, revision int64) string {
+	return fmt.Sprintf("%s%s_r%d", mailDraftClientMsgPrefix, draftID, revision)
 }
 
 // stageMailDraftAttachment bridges one archive-owned blob into the
@@ -58,6 +102,9 @@ func mailDraftClientMsgID(draftID string) string {
 // blob store's private staging file — no caller paths are accepted or
 // returned, and bytes are never held whole in memory.
 func (s *Service) stageMailDraftAttachment(ctx context.Context, pluginID string, owner wsmailarchive.Owner, ref MailDraftAttachmentRef, adapterMaxBytes int64) (OutboundAttachment, error) {
+	if s.blobs == nil {
+		return OutboundAttachment{}, invalid("blob store unavailable")
+	}
 	blob, reader, err := s.optsMailArchiveStore().OpenBlob(ctx, owner, ref.SHA256)
 	if err != nil {
 		return OutboundAttachment{}, err
@@ -107,11 +154,90 @@ func (s *Service) stageMailDraftAttachment(ctx context.Context, pluginID string,
 	return OutboundAttachment{BlobID: committed.BlobID}, nil
 }
 
+// stageMailDraftAttachmentStreamed stages one oversized archive-owned
+// blob for a mail_archive_stream adapter as a private temporary file
+// under the blob staging directory, streaming the archive reader into
+// it (bytes are never held whole in memory and never travel in RPC
+// frames). The returned attachment carries the staging Path for the
+// duration of the msg/send RPC plus the canonical archive SHA-256;
+// the caller must os.Remove the Path when Send returns (success or
+// failure). The file name is random — it contains no filename, draft
+// ID or hash segment — and the Path never enters permanent records
+// (see sendData). Size and SHA-256 are verified against the archive
+// blob metadata while streaming; any mismatch removes the temp file
+// and fails closed with the draft untouched.
+func (s *Service) stageMailDraftAttachmentStreamed(ctx context.Context, owner wsmailarchive.Owner, ref MailDraftAttachmentRef) (OutboundAttachment, error) {
+	if s.blobs == nil {
+		return OutboundAttachment{}, invalid("blob store unavailable")
+	}
+	blob, reader, err := s.optsMailArchiveStore().OpenBlob(ctx, owner, ref.SHA256)
+	if err != nil {
+		return OutboundAttachment{}, err
+	}
+	defer reader.Close()
+	filename := ref.Filename
+	if filename == "" {
+		filename = "attachment-" + ref.SHA256[:12]
+	}
+	mime := ref.MIME
+	if mime == "" {
+		mime = blob.MIME
+	}
+	var tokenBytes [16]byte
+	if _, err := rand.Read(tokenBytes[:]); err != nil {
+		return OutboundAttachment{}, err
+	}
+	stagePath := filepath.Join(s.blobs.StagingDir(), "mailout_"+hex.EncodeToString(tokenBytes[:])+".part")
+	file, err := os.OpenFile(stagePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return OutboundAttachment{}, err
+	}
+	cleanup := func() { _ = os.Remove(stagePath) }
+	hash := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(reader, blob.SizeBytes+1))
+	closeErr := file.Close()
+	if copyErr != nil {
+		cleanup()
+		return OutboundAttachment{}, copyErr
+	}
+	if closeErr != nil {
+		cleanup()
+		return OutboundAttachment{}, closeErr
+	}
+	if written != blob.SizeBytes || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), blob.SHA256) {
+		cleanup()
+		return OutboundAttachment{}, fmt.Errorf("mail draft attachment %s changed while staging", ref.SHA256[:12])
+	}
+	return OutboundAttachment{
+		Path: stagePath, Filename: filename, MIME: mime, SizeBytes: blob.SizeBytes,
+		SHA256: blob.SHA256, streamStaged: true,
+	}, nil
+}
+
 func (s *Service) optsMailArchiveStore() *wsmailarchive.Store {
 	if s.mailArchive != nil {
 		return s.mailArchive
 	}
 	return s.opts.MailArchive
+}
+
+// sweepStaleMailoutStaging removes mailout_*.part temp files left by a
+// crashed earlier attempt (the BlobStore sweeper only tracks its own
+// prepare/commit slots). Safe here because SendMailDraft holds
+// mailDraftMu and this runs before the current call stages anything:
+// no live streamed send can own a mailout file at this point. This
+// mirrors the 1A staging startup sweep for the outbound temp path.
+func (s *Service) sweepStaleMailoutStaging() {
+	if s.blobs == nil {
+		return
+	}
+	matches, err := filepath.Glob(filepath.Join(s.blobs.StagingDir(), "mailout_*.part"))
+	if err != nil {
+		return
+	}
+	for _, p := range matches {
+		_ = os.Remove(p)
+	}
 }
 
 // SendMailDraft sends one draft through ComposeTarget + Send and settles
@@ -184,20 +310,32 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 	if err != nil {
 		return SendMailDraftResult{}, err
 	}
-	_, limits, err := s.capabilities(ctx, in.PluginID)
+	caps, limits, err := s.capabilities(ctx, in.PluginID)
 	if err != nil {
 		return SendMailDraftResult{}, err
 	}
 
 	params := SendParams{
 		ConversationTarget: target,
-		ClientMsgID:        mailDraftClientMsgID(in.DraftID),
+		ClientMsgID:        mailDraftClientMsgID(in.DraftID, got.Draft.Revision),
 		TextMD:             got.Draft.Body,
 		MailMeta: &MailMeta{
 			Subject: got.Draft.Subject, To: to, CC: cc, BCC: bcc,
 			InReplyTo: got.Draft.InReplyTo, ReplyThreadID: got.Draft.ReplyThreadID,
 		},
 	}
+	// Streamed staging files are removed when SendMailDraft returns,
+	// whatever the outcome: the adapter reads them only during the
+	// synchronous msg/send RPC, and permanent records reference the
+	// archive SHA-256 instead (see sendData + the archive sink's
+	// draft-blob reuse), so no retry needs the temp file.
+	var stagedPaths []string
+	defer func() {
+		for _, p := range stagedPaths {
+			_ = os.Remove(p)
+		}
+	}()
+	s.sweepStaleMailoutStaging()
 	for _, ref := range atts {
 		blob, owned, err := store.LookupBlob(ctx, got.Draft.Owner(), ref.SHA256)
 		if err != nil {
@@ -208,6 +346,23 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 		}
 		if limits.MaxAttachmentBytes > 0 && blob.SizeBytes > limits.MaxAttachmentBytes {
 			return SendMailDraftResult{}, invalid("draft attachment exceeds max_attachment_bytes")
+		}
+		if blob.SizeBytes > wsext.DefaultBlobMaxSizeBytes {
+			// Oversized for the capped shared blob path. Only a
+			// mail_archive_stream adapter may receive it, via a
+			// private temporary file; negotiated maxima above
+			// still apply. Older adapters fail closed before any
+			// adapter call (retryable upgrade-required).
+			if !caps[wsext.CapabilityMailArchiveStream] {
+				return SendMailDraftResult{}, fmt.Errorf("%w: attachment %q is %d bytes (legacy limit %d) and the adapter does not negotiate mail_archive_stream", ErrMailDraftStreamUpgradeRequired, ref.Filename, blob.SizeBytes, wsext.DefaultBlobMaxSizeBytes)
+			}
+			staged, err := s.stageMailDraftAttachmentStreamed(ctx, got.Draft.Owner(), ref)
+			if err != nil {
+				return SendMailDraftResult{}, err
+			}
+			stagedPaths = append(stagedPaths, staged.Path)
+			params.Attachments = append(params.Attachments, staged)
+			continue
 		}
 		staged, err := s.stageMailDraftAttachment(ctx, in.PluginID, got.Draft.Owner(), ref, limits.MaxAttachmentBytes)
 		if err != nil {
@@ -224,27 +379,17 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 		DraftID: in.DraftID, ClientMsgID: params.ClientMsgID,
 		ExtMsgID: result.ExtMsgID, TSMS: result.TsMs, Seq: result.Seq,
 	}
-	// Settle atomically (CAS delete + alias sent). Under mailDraftMu no
-	// mutation can land between the read above and here in this process;
-	// the CAS remains as belt and braces. On the unexpected conflict the
-	// mail is already sent: report the committed result with the error
-	// so the caller can retry — the retry re-derives the same
-	// ClientMsgID, Send dedups, and this settle lands on the fresh
-	// revision via the same path once the caller re-reads.
-	if _, err := store.SettleDraftSent(ctx, in.PluginID, in.WorkspaceID, in.DraftID, in.ExpectedRevision, params.ClientMsgID, result.ExtMsgID); err != nil {
-		if errors.Is(err, wsmailarchive.ErrDraftRevisionConflict) {
-			var current int64
-			if fresh, found, ferr := store.GetDraftWithSide(ctx, in.PluginID, in.WorkspaceID, in.DraftID); ferr == nil && found {
-				current = fresh.Draft.Revision
-				if _, serr := store.SettleDraftSent(ctx, in.PluginID, in.WorkspaceID, in.DraftID, current, params.ClientMsgID, result.ExtMsgID); serr == nil {
-					s.publish(in.PluginID, "mail.draft.deleted", MailDraftEvent{
-						DraftID: in.DraftID, PluginID: in.PluginID, WorkspaceExtID: in.WorkspaceID, Revision: current, Origin: got.Draft.Origin,
-					})
-					return out, nil
-				}
-			}
-			return out, mapMailDraftErr(err)
-		}
+	// Settle atomically (CAS delete + alias sent) at the exact revision
+	// that was sent. The remote send has succeeded, so the settle runs
+	// under context.WithoutCancel — a late caller cancellation must not
+	// strand the sent draft. On conflict the mail is already sent at
+	// the expected revision: return the committed result with the typed
+	// conflict and leave the (newer) draft untouched. NEVER settle
+	// against a fresher revision read back here — that would delete
+	// content that was never sent. A retry at the same revision dedups
+	// in Send (same revision-bound ClientMsgID) and settles; a retry at
+	// the fresh revision sends the fresh content under its own key.
+	if _, err := store.SettleDraftSent(context.WithoutCancel(ctx), in.PluginID, in.WorkspaceID, in.DraftID, got.Draft.Revision, params.ClientMsgID, result.ExtMsgID); err != nil {
 		return out, mapMailDraftErr(err)
 	}
 	s.publish(in.PluginID, "mail.draft.deleted", MailDraftEvent{

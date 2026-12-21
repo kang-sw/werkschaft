@@ -788,3 +788,36 @@ func TestDraftLinkedSummariesAndByIDLookup(t *testing.T) {
 		t.Fatalf("other draft revision lost: %v", revs)
 	}
 }
+
+func TestReuseDraftBlobForMessage(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "send me"})
+	payload := bytes.Repeat([]byte("y"), 500)
+	blob, err := s.PutBlob(ctx, created.Draft.Owner(), bytes.NewReader(payload), "text/plain", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := DraftAttachmentRef{SHA256: blob.SHA256, Filename: "a.txt", MIME: "text/plain", SizeBytes: blob.SizeBytes}
+	if _, err := s.EditDraft(ctx, "p1", "w1", created.Draft.DraftID, 1, DraftContentEdit{Attachments: &[]DraftAttachmentRef{ref}}); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+
+	msgOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "srv-1"}
+	got, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, blob.SHA256)
+	if err != nil || !reused || got.SHA256 != blob.SHA256 || got.SizeBytes != blob.SizeBytes {
+		t.Fatalf("reuse = %+v reused=%v err=%v, want canonical blob", got, reused, err)
+	}
+	if owned, err := s.BlobOwnedBy(ctx, msgOwner, blob.SHA256); err != nil || !owned {
+		t.Fatalf("message owner must hold ref after reuse: owned=%v err=%v", owned, err)
+	}
+	// Cross-workspace and unknown hashes grant nothing.
+	otherWS := Owner{PluginID: "p1", WorkspaceExtID: "w2", ExtMsgID: "srv-1"}
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, otherWS, blob.SHA256); err != nil || reused {
+		t.Fatalf("cross-workspace reuse = reused=%v err=%v, want no grant", reused, err)
+	}
+	unknown := strings.Repeat("0", 64)
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, unknown); err != nil || reused {
+		t.Fatalf("unknown hash reuse = reused=%v err=%v, want no grant", reused, err)
+	}
+}

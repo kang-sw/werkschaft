@@ -467,7 +467,7 @@ func TestMailDraftSendIdempotentSettleAndAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	if result.ExtMsgID != "srv-1" || result.ClientMsgID != "maildraft_"+id {
+	if result.ExtMsgID != "srv-1" || result.ClientMsgID != "maildraft_"+id+"_r"+fmt.Sprint(updated.Revision) {
 		t.Fatalf("send result = %+v", result)
 	}
 	if len(sentParams) != 1 {

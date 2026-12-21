@@ -486,6 +486,55 @@ func (s *Store) SettleDraftSent(ctx context.Context, pluginID, workspaceExtID, d
 	})
 }
 
+// ReuseDraftBlobForMessage adds a message-owner reference to an
+// already-archived blob that a draft in the same plugin/workspace scope
+// owns, returning its authoritative metadata. This is the host-side
+// transfer for a streamed draft send: the bytes were committed under
+// the draft owner, and the sent message (a different owner) inherits
+// the same SHA-256 content without re-streaming. A hash owned only
+// outside the scope, or by no draft, grants nothing (false, nil);
+// cross-scope hashes never resolve.
+func (s *Store) ReuseDraftBlobForMessage(ctx context.Context, newOwner Owner, sha string) (Blob, bool, error) {
+	if !newOwner.Valid() || newOwner.DraftID != "" {
+		return Blob{}, false, ErrInvalidOwner
+	}
+	normalized, ok := normalizeSHA(sha)
+	if !ok {
+		return Blob{}, false, nil
+	}
+	var blob Blob
+	var found bool
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		if err := tx.QueryRowContext(shielded,
+			`SELECT size_bytes, mime FROM mail_blobs WHERE sha256 = ?`, normalized).Scan(&blob.SizeBytes, &blob.MIME); err != nil {
+			if err == sql.ErrNoRows {
+				return nil
+			}
+			return err
+		}
+		var owned int
+		if err := tx.QueryRowContext(shielded,
+			`SELECT count(*) FROM mail_draft_blobs db JOIN mail_drafts d ON d.draft_id = db.draft_id
+			 WHERE db.sha256 = ? AND d.plugin_id = ? AND d.workspace_ext_id = ?`,
+			normalized, newOwner.PluginID, newOwner.WorkspaceExtID).Scan(&owned); err != nil {
+			return err
+		}
+		if owned == 0 {
+			return nil
+		}
+		if err := insertBlobRefTx(shielded, tx, newOwner, normalized); err != nil {
+			return err
+		}
+		blob.SHA256 = normalized
+		found = true
+		return nil
+	})
+	if err != nil {
+		return Blob{}, false, err
+	}
+	return blob, found, nil
+}
+
 // --- AI proposals ----------------------------------------------------------
 
 // DraftAIProposal is one AI edit proposal against a linked draft. Nil

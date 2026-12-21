@@ -44,6 +44,16 @@ type OutboundAttachment struct {
 	Filename  string `json:"filename"`
 	MIME      string `json:"mime"`
 	SizeBytes int64  `json:"size_bytes"`
+	// SHA256 is set only for streamed mail attachments (see
+	// stageMailDraftAttachmentStreamed): the canonical archive identity the
+	// adapter echoes back in its chat.message record. Legacy blob
+	// attachments leave it empty.
+	SHA256 string `json:"sha256,omitempty"`
+	// streamStaged marks an attachment whose Path was staged by the host
+	// itself for a mail_archive_stream adapter. It is unexported so no
+	// caller-supplied SendParams can smuggle a raw filesystem path past
+	// prepareSend's BlobID resolution.
+	streamStaged bool
 }
 type SendParams struct {
 	ConversationTarget
