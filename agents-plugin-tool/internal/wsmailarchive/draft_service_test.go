@@ -600,3 +600,191 @@ func TestDraftServiceSideTableSurvivesReopenV1(t *testing.T) {
 		t.Fatalf("raw-created reopened = %+v side=%+v", rawGot.Draft, rawGot.Side)
 	}
 }
+
+func seedDraftThreadMessages(t *testing.T, s *Store) {
+	t.Helper()
+	root := threadTestMessage("root", "inbox", 1000)
+	root.ThreadRootID = "rt-1"
+	putThreadMessage(t, s, root)
+	reply := threadTestMessage("rep", "sent", 2000)
+	reply.ThreadRootID = "rt-1"
+	reply.InReplyTo = "root"
+	putThreadMessage(t, s, reply)
+}
+
+func TestSourceFoldersByReplyBatchPerRef(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	seedDraftThreadMessages(t, s)
+	plain := threadTestMessage("plain", "inbox", 3000)
+	putThreadMessage(t, s, plain)
+
+	refs := []ReplyRef{
+		{InReplyTo: "rep", ReplyThreadID: "rt-1"},
+		{InReplyTo: "plain"},
+		{InReplyTo: "ghost"},
+		{InReplyTo: "  "},
+		{},
+	}
+	lookups, err := s.SourceFoldersByReplyBatch(ctx, "p1", "w1", refs)
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if len(lookups) != len(refs) {
+		t.Fatalf("lookups = %d, want %d", len(lookups), len(refs))
+	}
+	if !lookups[0].Resolved || len(lookups[0].Folders) != 2 ||
+		lookups[0].Folders[0].FolderExtID != "inbox" || lookups[0].Folders[1].FolderExtID != "sent" {
+		t.Fatalf("thread lookup = %+v, want folders [inbox sent]", lookups[0])
+	}
+	if !lookups[1].Resolved || len(lookups[1].Folders) != 1 || lookups[1].Folders[0].FolderExtID != "inbox" {
+		t.Fatalf("plain lookup = %+v, want folder [inbox]", lookups[1])
+	}
+	for i := 2; i < len(lookups); i++ {
+		if lookups[i].Resolved {
+			t.Fatalf("lookup %d = %+v, want unresolved", i, lookups[i])
+		}
+	}
+	// The single-reference lookup keeps its fail-closed error shape.
+	if _, err := s.SourceFoldersByReply(ctx, "p1", "w1", "ghost", ""); !errors.Is(err, ErrInvalidThreadQuery) {
+		t.Fatalf("single ghost = %v, want ErrInvalidThreadQuery", err)
+	}
+}
+
+func TestDraftCreateCheckedCommitFoldersAndRefusal(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	seedDraftThreadMessages(t, s)
+
+	var seen [][]string
+	capture := func(folders []string) error {
+		seen = append(seen, append([]string{}, folders...))
+		return nil
+	}
+	_, err := s.CreateAIDraftChecked(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		InReplyTo: "rep", ReplyThreadID: "rt-1", SourceConversationExtID: "inbox", Body: "draft",
+	}, capture)
+	if err != nil {
+		t.Fatalf("CreateAIDraftChecked: %v", err)
+	}
+	if len(seen) != 1 || fmt.Sprint(seen[0]) != "[inbox sent]" {
+		t.Fatalf("create commit folders = %v, want [inbox sent] (thread + source conv deduped)", seen)
+	}
+
+	// A refusing check rolls the create back: no draft row exists.
+	refuse := func([]string) error { return errors.New("revoked") }
+	if _, err := s.CreateAIDraftChecked(ctx, NewDraft{
+		DraftID: "never-created", PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		InReplyTo: "rep", Body: "x",
+	}, refuse); err == nil {
+		t.Fatal("refusing create check must abort the create")
+	}
+	if exists, err := s.DraftExists(ctx, "never-created"); err != nil || exists {
+		t.Fatalf("refused create left a row: exists=%v err=%v", exists, err)
+	}
+
+	// Edit commit folders include the source-conversation folder from
+	// the in-transaction side row, even one no thread folder shares.
+	withSource, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		InReplyTo: "rep", SourceConversationExtID: "srcfolder", Body: "draft",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen = nil
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", withSource.Draft.DraftID, "sess-1", 1,
+		DraftAIProposal{Body: strPtr("v2")}, capture); err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if len(seen) != 1 || fmt.Sprint(seen[0]) != "[inbox sent srcfolder]" {
+		t.Fatalf("edit commit folders = %v, want [inbox sent srcfolder]", seen)
+	}
+
+	// Supplied-but-blank source conversation denies at commit time
+	// (the check itself is never invoked with unverifiable folders).
+	blankSource, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		SourceConversationExtID: "  ", Body: "draft",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", blankSource.Draft.DraftID, "sess-1", 1,
+		DraftAIProposal{Body: strPtr("v2")}, func([]string) error { called = true; return nil }); !errors.Is(err, ErrDraftAccessDenied) {
+		t.Fatalf("blank source propose = %v, want ErrDraftAccessDenied", err)
+	}
+	if called {
+		t.Fatal("commit check invoked despite blank source reference")
+	}
+}
+
+func TestDraftLinkedSummariesAndByIDLookup(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		Subject: "hi", Body: "secret body", To: []string{"a@example.invalid", "b@example.invalid"},
+		CC: []string{"c@example.invalid"}, SourceConversationExtID: "inbox",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWS, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w2", AILinkedSessionKey: "sess-1", Body: "w2 body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Summaries carry counts and flags, never body content.
+	sums, err := s.ListLinkedDraftSummaries(ctx, "sess-1", "p1", "", 50)
+	if err != nil || len(sums) != 2 {
+		t.Fatalf("cross-workspace summaries = %d err=%v, want 2", len(sums), err)
+	}
+	byID := map[string]DraftSummary{}
+	for _, sum := range sums {
+		byID[sum.DraftID] = sum
+	}
+	sum := byID[created.Draft.DraftID]
+	if sum.ToCount != 2 || sum.CCCount != 1 || sum.BCCCount != 0 || sum.AttachmentCount != 0 ||
+		sum.Subject != "hi" || sum.Side.SourceConversationExtID != "inbox" || sum.HasPendingAI {
+		t.Fatalf("summary = %+v side=%+v", sum, sum.Side)
+	}
+	if scoped, err := s.ListLinkedDraftSummaries(ctx, "sess-1", "p1", "w1", 50); err != nil || len(scoped) != 1 {
+		t.Fatalf("scoped summaries = %d err=%v, want 1", len(scoped), err)
+	}
+	if foreign, err := s.ListLinkedDraftSummaries(ctx, "sess-other", "p1", "", 50); err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign summaries = %d err=%v, want 0", len(foreign), err)
+	}
+
+	// By-id lookup is restricted to the exact session link in SQL.
+	got, found, err := s.GetLinkedDraftByIDWithSide(ctx, otherWS.Draft.DraftID, "sess-1")
+	if err != nil || !found || got.Draft.WorkspaceExtID != "w2" {
+		t.Fatalf("by-id owner = %+v found=%v err=%v", got.Draft, found, err)
+	}
+	if _, found, err := s.GetLinkedDraftByIDWithSide(ctx, otherWS.Draft.DraftID, "sess-other"); err != nil || found {
+		t.Fatalf("by-id foreign = found=%v err=%v, want not found", found, err)
+	}
+
+	// Link revisions: present while linked, gone after unlink.
+	revs, err := s.LinkedDraftRevisions(ctx, "sess-1", []string{created.Draft.DraftID, otherWS.Draft.DraftID})
+	if err != nil || revs[created.Draft.DraftID] != 1 || revs[otherWS.Draft.DraftID] != 1 {
+		t.Fatalf("revisions = %v err=%v", revs, err)
+	}
+	if _, err := s.UnlinkDraft(ctx, "p1", "w1", created.Draft.DraftID, 1); err != nil {
+		t.Fatal(err)
+	}
+	revs, err = s.LinkedDraftRevisions(ctx, "sess-1", []string{created.Draft.DraftID, otherWS.Draft.DraftID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := revs[created.Draft.DraftID]; ok {
+		t.Fatalf("unlinked draft still in revisions: %v", revs)
+	}
+	if revs[otherWS.Draft.DraftID] != 1 {
+		t.Fatalf("other draft revision lost: %v", revs)
+	}
+}

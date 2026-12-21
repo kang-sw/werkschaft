@@ -20,6 +20,14 @@ import (
 // the referenced threads (SourceFoldersByReply, re-resolved at commit
 // time inside the store transaction, so a moved/revoked thread denies).
 //
+// MCP shapes: ListLinkedMailDrafts takes session+allowlist with
+// optional plugin/workspace filters; GetLinkedMailDraft and
+// ProposeMailDraftEdit accept draft_id alone (PluginID/WorkspaceID
+// empty) and resolve the scope from the session-restricted SQL
+// by-id lookup, then run the RAM gates against the derived plugin.
+// Supplied-but-blank source references deny like any other revoked
+// source, on list (excluded) and on get/propose/create (denied).
+//
 // The session key is the trusted hosted session identity (the reply ID
 // stored as ProposerSessionKey on Chat proposals); it is an identity
 // check, never a credential, and it is never echoed back in AI views or
@@ -109,20 +117,75 @@ func (s *Service) mailDraftAIChecksRAM(allowedPlugins []string, pluginID, sessio
 	return nil
 }
 
+// mailDraftAISessionOK reports whether sessionKey has the exact
+// trusted-session form (nonblank, no surrounding whitespace). It is
+// the session half of the RAM gate, usable before the plugin is known
+// (draft_id-alone lookups derive the plugin from the row afterwards).
+func mailDraftAISessionOK(sessionKey string) bool {
+	return strings.TrimSpace(sessionKey) != "" && sessionKey == strings.TrimSpace(sessionKey)
+}
+
+// mailDraftBlankSupplied reports a reference that was supplied but is
+// blank after trimming. Such a reference can never be grant-checked,
+// so any draft carrying one is denied rather than silently treated
+// as referencing nothing.
+func mailDraftBlankSupplied(ref string) bool {
+	return ref != "" && strings.TrimSpace(ref) == ""
+}
+
+// mailDraftGrantChecker memoizes per-folder agent_read_opt_in verdicts
+// for one AI operation. Folder grants are keyed by plugin+workspace+
+// folder, so a list spanning many drafts sharing thread folders pays
+// one cache read per distinct folder, never one per draft.
+type mailDraftGrantChecker struct {
+	svc  *Service
+	memo map[[3]string]bool
+}
+
+func (s *Service) newMailDraftGrantChecker() *mailDraftGrantChecker {
+	return &mailDraftGrantChecker{svc: s, memo: map[[3]string]bool{}}
+}
+
+func (c *mailDraftGrantChecker) folderAllowed(ctx context.Context, pluginID, workspaceID, folderID string) bool {
+	key := [3]string{pluginID, workspaceID, folderID}
+	if v, ok := c.memo[key]; ok {
+		return v
+	}
+	allowed, err := c.svc.AuthorizedConversationAllowed(ctx, []string{pluginID}, pluginID, workspaceID, folderID)
+	v := err == nil && allowed
+	c.memo[key] = v
+	return v
+}
+
+// foldersOK reports whether every listed folder currently grants
+// agent read. Any error verdict denies (fail-closed).
+func (c *mailDraftGrantChecker) foldersOK(ctx context.Context, pluginID, workspaceID string, folderIDs []string) bool {
+	for _, folderID := range folderIDs {
+		if !c.folderAllowed(ctx, pluginID, workspaceID, folderID) {
+			return false
+		}
+	}
+	return true
+}
+
 // mailDraftSourceGranted checks agent_read_opt_in for the asserted source
 // conversation (when present) and for EVERY folder SourceFoldersByReply
-// returns for the reply references. Any resolution error, missing grant
-// or store error denies (fail-closed, undistinguished).
+// returns for the reply references. Any resolution error, missing grant,
+// supplied-but-blank reference or store error denies (fail-closed,
+// undistinguished).
 func (s *Service) mailDraftSourceGranted(ctx context.Context, pluginID, workspaceID, inReplyTo, replyThreadID, sourceConversationExtID string) error {
+	if mailDraftBlankSupplied(inReplyTo) || mailDraftBlankSupplied(replyThreadID) || mailDraftBlankSupplied(sourceConversationExtID) {
+		return errMailDraftDenied()
+	}
 	store, err := s.mailDraftStore()
 	if err != nil {
 		return errMailDraftDenied()
 	}
 	folders := map[string]struct{}{}
-	if strings.TrimSpace(sourceConversationExtID) != "" {
+	if sourceConversationExtID != "" {
 		folders[sourceConversationExtID] = struct{}{}
 	}
-	if strings.TrimSpace(inReplyTo) != "" || strings.TrimSpace(replyThreadID) != "" {
+	if inReplyTo != "" || replyThreadID != "" {
 		resolved, err := store.SourceFoldersByReply(ctx, pluginID, workspaceID, inReplyTo, replyThreadID)
 		if err != nil {
 			return errMailDraftDenied()
@@ -136,11 +199,9 @@ func (s *Service) mailDraftSourceGranted(ctx context.Context, pluginID, workspac
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	for _, folderID := range ids {
-		allowed, err := s.AuthorizedConversationAllowed(ctx, []string{pluginID}, pluginID, workspaceID, folderID)
-		if err != nil || !allowed {
-			return errMailDraftDenied()
-		}
+	checker := s.newMailDraftGrantChecker()
+	if !checker.foldersOK(ctx, pluginID, workspaceID, ids) {
+		return errMailDraftDenied()
 	}
 	return nil
 }
@@ -148,11 +209,43 @@ func (s *Service) mailDraftSourceGranted(ctx context.Context, pluginID, workspac
 // mailDraftFolderGrantsOK re-checks grants for an explicit folder ID list
 // (used by the commit-time callback with transaction-resolved folders).
 func (s *Service) mailDraftFolderGrantsOK(ctx context.Context, pluginID, workspaceID string, folderIDs []string) error {
-	for _, folderID := range folderIDs {
-		allowed, err := s.AuthorizedConversationAllowed(ctx, []string{pluginID}, pluginID, workspaceID, folderID)
-		if err != nil || !allowed {
-			return errMailDraftDenied()
+	checker := s.newMailDraftGrantChecker()
+	if !checker.foldersOK(ctx, pluginID, workspaceID, folderIDs) {
+		return errMailDraftDenied()
+	}
+	return nil
+}
+
+// mailDraftCommitCheck builds the trusted RAM commit callback shared
+// by AI create and edit: at commit time (inside the archive
+// transaction, with transaction-resolved source folders) it re-checks
+// the live session form, plugin allowlist and enabled snapshot, then
+// every folder's current agent_read_opt_in. Lock order inside the
+// callback is archive (already held by the store transaction) ->
+// ext-cache read -> RAM snapshot; it never takes mailDraftMu and
+// never calls back into the archive store, so it cannot invert
+// against paths that hold the cache lock (batch hooks run outside
+// the cache mutex by contract).
+func (s *Service) mailDraftCommitCheck(ctx context.Context, allowedPlugins []string, pluginID, workspaceID, sessionKey string) wsmailarchive.DraftCommitCheck {
+	return func(sourceFolderIDs []string) error {
+		if err := s.mailDraftAIChecksRAM(allowedPlugins, pluginID, sessionKey); err != nil {
+			return err
 		}
+		return s.mailDraftFolderGrantsOK(ctx, pluginID, workspaceID, sourceFolderIDs)
+	}
+}
+
+// mailDraftStillLinked re-verifies at return time that the draft
+// read earlier in this operation is still linked to exactly
+// sessionKey at the revision that was read. Anything else (unlinked,
+// relinked away, edited, deleted) denies, indistinguishably.
+func (s *Service) mailDraftStillLinked(ctx context.Context, store *wsmailarchive.Store, draftID, sessionKey string, revision int64) error {
+	revs, err := store.LinkedDraftRevisions(ctx, sessionKey, []string{draftID})
+	if err != nil {
+		return errMailDraftDenied()
+	}
+	if rev, ok := revs[draftID]; !ok || rev != revision {
+		return errMailDraftDenied()
 	}
 	return nil
 }
@@ -208,20 +301,32 @@ func (s *Service) CreateLinkedMailDraft(ctx context.Context, in CreateLinkedMail
 	if err != nil {
 		return CreateLinkedMailDraftResult{}, errMailDraftDenied()
 	}
-	created, err := store.CreateAIDraft(ctx, wsmailarchive.NewDraft{
+	// The commit callback re-checks the live RAM gates and grants for
+	// the folders resolved inside the create transaction, closing the
+	// window between the pre-check above and the insert.
+	created, err := store.CreateAIDraftChecked(ctx, wsmailarchive.NewDraft{
 		PluginID: in.PluginID, WorkspaceExtID: in.WorkspaceID, AILinkedSessionKey: in.SessionKey,
 		TabOpen: true, HasNoticeDot: focus == MailDraftFocusBackground,
 		ReplyThreadID: in.ReplyThreadID, InReplyTo: in.InReplyTo,
 		To: in.To, CC: in.CC, BCC: in.BCC, Subject: in.Subject, Body: in.Body,
 		Attachments: in.Attachments, SourceConversationExtID: in.SourceConversationExtID,
-	})
+	}, s.mailDraftCommitCheck(ctx, in.AllowedPlugins, in.PluginID, in.WorkspaceID, in.SessionKey))
 	if err != nil {
+		if errors.Is(err, ErrMailDraftAccessDenied) {
+			return CreateLinkedMailDraftResult{}, errMailDraftDenied()
+		}
+		if errors.Is(err, wsmailarchive.ErrDraftAccessDenied) {
+			return CreateLinkedMailDraftResult{}, errMailDraftDenied()
+		}
 		if errors.Is(err, wsmailarchive.ErrInvalidDraft) {
 			return CreateLinkedMailDraftResult{}, invalid(err.Error())
 		}
 		return CreateLinkedMailDraftResult{}, err
 	}
 	s.publishMailDraft(created, "mail.draft.created", focus)
+	if err := s.mailDraftStillLinked(ctx, store, created.Draft.DraftID, in.SessionKey, created.Draft.Revision); err != nil {
+		return CreateLinkedMailDraftResult{}, err
+	}
 	view, err := linkedMailDraftView(created)
 	if err != nil {
 		return CreateLinkedMailDraftResult{}, err
@@ -233,68 +338,270 @@ func (s *Service) CreateLinkedMailDraft(ctx context.Context, in CreateLinkedMail
 }
 
 // ListLinkedMailDraftsInput scopes an AI draft list to one session.
+// PluginID and WorkspaceID are optional filters: empty PluginID lists
+// across every allowed+enabled plugin, empty WorkspaceID across every
+// workspace; a supplied filter narrows (never widens) the listing.
 type ListLinkedMailDraftsInput struct {
 	AllowedPlugins []string
-	PluginID       string
-	WorkspaceID    string
+	PluginID       string // optional
+	WorkspaceID    string // optional
 	SessionKey     string
 	Limit          int
 }
 
 // ListLinkedMailDrafts returns bounded metadata summaries for drafts
 // linked to exactly SessionKey. Unlinked and foreign drafts are never
-// read (the store filters in SQL).
+// read (the store filters in SQL), and a draft is listed only while
+// every current source folder still grants agent read: revoked,
+// moved-away, unresolved or supplied-but-blank source references
+// exclude the draft (never an error, never a metadata leak). The
+// listing runs on lean store summaries — no body, undo stack or
+// pending-diff text is ever hydrated — and source folders for all
+// listed drafts resolve in one batch scan per plugin/workspace
+// scope, with per-folder grant verdicts memoized for the call.
+// Finally, drafts still linked at the revision read are re-verified
+// before returning.
 func (s *Service) ListLinkedMailDrafts(ctx context.Context, in ListLinkedMailDraftsInput) ([]MailDraftSummary, error) {
-	if err := s.mailDraftAIChecksRAM(in.AllowedPlugins, in.PluginID, in.SessionKey); err != nil {
-		return nil, err
+	if !mailDraftAISessionOK(in.SessionKey) {
+		return nil, errMailDraftDenied()
+	}
+	var plugins []string
+	if in.PluginID != "" {
+		if err := s.mailDraftAIChecksRAM(in.AllowedPlugins, in.PluginID, in.SessionKey); err != nil {
+			return nil, err
+		}
+		plugins = []string{in.PluginID}
+	} else {
+		allowed := authorizedPlugins(in.AllowedPlugins, "")
+		if len(allowed) == 0 || s.runtime == nil {
+			return nil, errMailDraftDenied()
+		}
+		for _, pluginID := range allowed {
+			if snap, ok := s.runtime.Snapshot(pluginID); ok && snap.Enabled {
+				plugins = append(plugins, pluginID)
+			}
+		}
+		if len(plugins) == 0 {
+			return []MailDraftSummary{}, nil
+		}
 	}
 	store, err := s.mailDraftStore()
 	if err != nil {
 		return nil, errMailDraftDenied()
 	}
-	rows, err := store.ListDraftsWithSideBounded(ctx, in.PluginID, in.WorkspaceID, in.SessionKey, true, in.Limit)
-	if err != nil {
-		return nil, err
+	limit := in.Limit
+	if limit <= 0 {
+		limit = wsmailarchive.DefaultDraftListLimit
 	}
-	out := make([]MailDraftSummary, 0, len(rows))
-	for _, row := range rows {
-		summary, err := mailDraftSummary(row)
+	if limit > wsmailarchive.MaxDraftListLimit {
+		limit = wsmailarchive.MaxDraftListLimit
+	}
+	rows := []wsmailarchive.DraftSummary{}
+	for _, pluginID := range plugins {
+		page, err := store.ListLinkedDraftSummaries(ctx, in.SessionKey, pluginID, in.WorkspaceID, limit)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, summary)
+		rows = append(rows, page...)
+	}
+	if len(plugins) > 1 {
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].UpdatedAt != rows[j].UpdatedAt {
+				return rows[i].UpdatedAt > rows[j].UpdatedAt
+			}
+			return rows[i].DraftID < rows[j].DraftID
+		})
+		if len(rows) > limit {
+			rows = rows[:limit]
+		}
+	}
+	kept, err := s.filterLinkedSummariesBySourceGrants(ctx, store, rows)
+	if err != nil {
+		return nil, err
+	}
+	// Re-verify the link at return time: a draft unlinked or edited
+	// after the summary query must not be listed.
+	if len(kept) > 0 {
+		ids := make([]string, 0, len(kept))
+		for _, row := range kept {
+			ids = append(ids, row.DraftID)
+		}
+		revs, err := store.LinkedDraftRevisions(ctx, in.SessionKey, ids)
+		if err != nil {
+			return nil, errMailDraftDenied()
+		}
+		still := kept[:0]
+		for _, row := range kept {
+			if rev, ok := revs[row.DraftID]; ok && rev == row.Revision {
+				still = append(still, row)
+			}
+		}
+		kept = still
+	}
+	out := make([]MailDraftSummary, 0, len(kept))
+	for _, row := range kept {
+		out = append(out, mailDraftSummaryFromStore(row))
+	}
+	return out, nil
+}
+
+// filterLinkedSummariesBySourceGrants keeps only summaries whose
+// every current source folder grants agent read. Drafts are grouped
+// by plugin/workspace scope; each group resolves all of its distinct
+// reply references in one batch scan, and folder verdicts are
+// memoized across the whole call.
+func (s *Service) filterLinkedSummariesBySourceGrants(ctx context.Context, store *wsmailarchive.Store, rows []wsmailarchive.DraftSummary) ([]wsmailarchive.DraftSummary, error) {
+	checker := s.newMailDraftGrantChecker()
+	keep := make([]bool, len(rows))
+	type scopeKey struct{ pluginID, workspaceID string }
+	groups := map[scopeKey][]int{} // row indices per scope
+	var scopes []scopeKey
+	for i, row := range rows {
+		key := scopeKey{row.PluginID, row.WorkspaceExtID}
+		if _, seen := groups[key]; !seen {
+			scopes = append(scopes, key)
+		}
+		groups[key] = append(groups[key], i)
+	}
+	for _, scope := range scopes {
+		idxs := groups[scope]
+		// Distinct reply references in this scope, one batch scan.
+		refIndex := map[wsmailarchive.ReplyRef]int{}
+		var refs []wsmailarchive.ReplyRef
+		rowRef := make([]int, len(idxs)) // per-row ref index, -1 = no refs
+		for j, i := range idxs {
+			row := rows[i]
+			rowRef[j] = -1
+			if mailDraftBlankSupplied(row.InReplyTo) || mailDraftBlankSupplied(row.ReplyThreadID) ||
+				mailDraftBlankSupplied(row.Side.SourceConversationExtID) {
+				continue // keep[i] stays false
+			}
+			if row.InReplyTo != "" || row.ReplyThreadID != "" {
+				ref := wsmailarchive.ReplyRef{InReplyTo: row.InReplyTo, ReplyThreadID: row.ReplyThreadID}
+				if at, ok := refIndex[ref]; ok {
+					rowRef[j] = at
+				} else {
+					refIndex[ref] = len(refs)
+					rowRef[j] = len(refs)
+					refs = append(refs, ref)
+				}
+			}
+		}
+		var lookups []wsmailarchive.SourceFoldersLookup
+		if len(refs) > 0 {
+			var err error
+			lookups, err = store.SourceFoldersByReplyBatch(ctx, scope.pluginID, scope.workspaceID, refs)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for j, i := range idxs {
+			row := rows[i]
+			if mailDraftBlankSupplied(row.InReplyTo) || mailDraftBlankSupplied(row.ReplyThreadID) ||
+				mailDraftBlankSupplied(row.Side.SourceConversationExtID) {
+				continue
+			}
+			folders := []string{}
+			if row.Side.SourceConversationExtID != "" {
+				folders = append(folders, row.Side.SourceConversationExtID)
+			}
+			if rowRef[j] >= 0 {
+				lookup := lookups[rowRef[j]]
+				if !lookup.Resolved {
+					continue
+				}
+				for _, f := range lookup.Folders {
+					folders = append(folders, f.FolderExtID)
+				}
+			}
+			keep[i] = checker.foldersOK(ctx, scope.pluginID, scope.workspaceID, folders)
+		}
+	}
+	out := make([]wsmailarchive.DraftSummary, 0, len(rows))
+	for i, row := range rows {
+		if keep[i] {
+			out = append(out, row)
+		}
 	}
 	return out, nil
 }
 
 // GetLinkedMailDraftInput identifies one AI-readable draft.
+// PluginID and WorkspaceID are optional filters: when both are
+// supplied the scoped SQL lookup is used (prior shape); when either
+// is empty the draft is resolved by draft_id alone through the
+// session-restricted SQL lookup and any supplied filter must match
+// the row's scope. MCP get-by-id uses the all-empty form.
 type GetLinkedMailDraftInput struct {
 	AllowedPlugins []string
-	PluginID       string
-	WorkspaceID    string
+	PluginID       string // optional
+	WorkspaceID    string // optional
 	SessionKey     string
 	DraftID        string
+}
+
+// resolveLinkedDraftForAI resolves the draft an AI get/propose may
+// act on and its effective scope. The session form is checked first;
+// when a plugin is supplied the RAM gates run before any content
+// read, otherwise the session-restricted by-id lookup runs first and
+// the RAM gates check the derived plugin before anything is
+// returned. Every denial is the same error.
+func (s *Service) resolveLinkedDraftForAI(ctx context.Context, allowedPlugins []string, pluginID, workspaceID, sessionKey, draftID string) (wsmailarchive.DraftWithSide, string, string, error) {
+	if !mailDraftAISessionOK(sessionKey) {
+		return wsmailarchive.DraftWithSide{}, "", "", errMailDraftDenied()
+	}
+	if pluginID != "" {
+		if err := s.mailDraftAIChecksRAM(allowedPlugins, pluginID, sessionKey); err != nil {
+			return wsmailarchive.DraftWithSide{}, "", "", err
+		}
+	}
+	store, err := s.mailDraftStore()
+	if err != nil {
+		return wsmailarchive.DraftWithSide{}, "", "", errMailDraftDenied()
+	}
+	var got wsmailarchive.DraftWithSide
+	var found bool
+	if pluginID != "" && workspaceID != "" {
+		got, found, err = store.GetLinkedDraftWithSide(ctx, pluginID, workspaceID, draftID, sessionKey)
+	} else {
+		got, found, err = store.GetLinkedDraftByIDWithSide(ctx, draftID, sessionKey)
+	}
+	if err != nil {
+		return wsmailarchive.DraftWithSide{}, "", "", err
+	}
+	if !found {
+		return wsmailarchive.DraftWithSide{}, "", "", errMailDraftDenied()
+	}
+	if pluginID != "" && got.Draft.PluginID != pluginID {
+		return wsmailarchive.DraftWithSide{}, "", "", errMailDraftDenied()
+	}
+	if workspaceID != "" && got.Draft.WorkspaceExtID != workspaceID {
+		return wsmailarchive.DraftWithSide{}, "", "", errMailDraftDenied()
+	}
+	if pluginID == "" {
+		if err := s.mailDraftAIChecksRAM(allowedPlugins, got.Draft.PluginID, sessionKey); err != nil {
+			return wsmailarchive.DraftWithSide{}, "", "", err
+		}
+	}
+	return got, got.Draft.PluginID, got.Draft.WorkspaceExtID, nil
 }
 
 // GetLinkedMailDraft returns the full AI view only when the draft is
 // linked to exactly SessionKey AND every current source folder still
 // grants agent read. All denials are the same error.
 func (s *Service) GetLinkedMailDraft(ctx context.Context, in GetLinkedMailDraftInput) (LinkedMailDraftView, error) {
-	if err := s.mailDraftAIChecksRAM(in.AllowedPlugins, in.PluginID, in.SessionKey); err != nil {
+	got, pluginID, workspaceID, err := s.resolveLinkedDraftForAI(ctx, in.AllowedPlugins, in.PluginID, in.WorkspaceID, in.SessionKey, in.DraftID)
+	if err != nil {
+		return LinkedMailDraftView{}, err
+	}
+	if err := s.mailDraftSourceGranted(ctx, pluginID, workspaceID, got.Draft.InReplyTo, got.Draft.ReplyThreadID, got.Side.SourceConversationExtID); err != nil {
 		return LinkedMailDraftView{}, err
 	}
 	store, err := s.mailDraftStore()
 	if err != nil {
 		return LinkedMailDraftView{}, errMailDraftDenied()
 	}
-	got, found, err := store.GetLinkedDraftWithSide(ctx, in.PluginID, in.WorkspaceID, in.DraftID, in.SessionKey)
-	if err != nil {
-		return LinkedMailDraftView{}, err
-	}
-	if !found {
-		return LinkedMailDraftView{}, errMailDraftDenied()
-	}
-	if err := s.mailDraftSourceGranted(ctx, in.PluginID, in.WorkspaceID, got.Draft.InReplyTo, got.Draft.ReplyThreadID, got.Side.SourceConversationExtID); err != nil {
+	if err := s.mailDraftStillLinked(ctx, store, in.DraftID, in.SessionKey, got.Draft.Revision); err != nil {
 		return LinkedMailDraftView{}, err
 	}
 	return linkedMailDraftView(got)
@@ -302,11 +609,12 @@ func (s *Service) GetLinkedMailDraft(ctx context.Context, in GetLinkedMailDraftI
 
 // ProposeMailDraftEditInput is one AI edit proposal. ExpectedRevision is
 // the revision the proposal was computed against; it is rechecked
-// atomically with the session link at commit.
+// atomically with the session link at commit. PluginID/WorkspaceID
+// are optional filters (see GetLinkedMailDraftInput).
 type ProposeMailDraftEditInput struct {
 	AllowedPlugins   []string
-	PluginID         string
-	WorkspaceID      string
+	PluginID         string // optional
+	WorkspaceID      string // optional
 	SessionKey       string
 	DraftID          string
 	ExpectedRevision int64
@@ -326,55 +634,39 @@ type ProposeMailDraftEditResult struct {
 	DirectFill bool                `json:"direct_fill"`
 }
 
-// ProposeMailDraftEdit commits one AI proposal. Pre-checks (link via the
-// SQL-filtered read, source-folder grants) run before the transaction;
-// the store then rechecks link+revision atomically and re-resolves the
-// source folders inside the transaction, and the commit callback
-// rechecks enabled/allowed (RAM) plus per-folder grants for the
-// transaction-resolved folders — the CreateProposal BeforeCommit pattern.
-// A same-session stale revision surfaces as a typed conflict carrying the
-// current revision; every other denial is uniform.
+// ProposeMailDraftEdit commits one AI proposal. PluginID/WorkspaceID
+// are optional filters with the same semantics as
+// GetLinkedMailDraftInput (MCP propose-by-id passes neither).
+// Pre-checks (link via the SQL-filtered read, source-folder grants)
+// run before the transaction; the store then rechecks link+revision
+// atomically and re-resolves the source folders — thread folders and
+// the source-conversation folder from the in-transaction side row —
+// and the commit callback rechecks enabled/allowed (RAM) plus
+// per-folder grants for the transaction-resolved folders — the
+// CreateProposal BeforeCommit pattern. A same-session stale revision
+// surfaces as a typed conflict carrying the current revision; every
+// other denial is uniform.
 func (s *Service) ProposeMailDraftEdit(ctx context.Context, in ProposeMailDraftEditInput) (ProposeMailDraftEditResult, error) {
-	if err := s.mailDraftAIChecksRAM(in.AllowedPlugins, in.PluginID, in.SessionKey); err != nil {
+	pre, pluginID, workspaceID, err := s.resolveLinkedDraftForAI(ctx, in.AllowedPlugins, in.PluginID, in.WorkspaceID, in.SessionKey, in.DraftID)
+	if err != nil {
+		return ProposeMailDraftEditResult{}, err
+	}
+	if err := s.mailDraftSourceGranted(ctx, pluginID, workspaceID, pre.Draft.InReplyTo, pre.Draft.ReplyThreadID, pre.Side.SourceConversationExtID); err != nil {
 		return ProposeMailDraftEditResult{}, err
 	}
 	store, err := s.mailDraftStore()
 	if err != nil {
 		return ProposeMailDraftEditResult{}, errMailDraftDenied()
 	}
-	pre, found, err := store.GetLinkedDraftWithSide(ctx, in.PluginID, in.WorkspaceID, in.DraftID, in.SessionKey)
-	if err != nil {
-		return ProposeMailDraftEditResult{}, err
-	}
-	if !found {
-		return ProposeMailDraftEditResult{}, errMailDraftDenied()
-	}
-	if err := s.mailDraftSourceGranted(ctx, in.PluginID, in.WorkspaceID, pre.Draft.InReplyTo, pre.Draft.ReplyThreadID, pre.Side.SourceConversationExtID); err != nil {
-		return ProposeMailDraftEditResult{}, err
-	}
-	sourceConversation := pre.Side.SourceConversationExtID
 
 	s.mailDraftMu.Lock()
 	defer s.mailDraftMu.Unlock()
-	updated, directFill, err := store.ProposeDraftEdit(ctx, in.PluginID, in.WorkspaceID, in.DraftID, in.SessionKey, in.ExpectedRevision,
+	updated, directFill, err := store.ProposeDraftEdit(ctx, pluginID, workspaceID, in.DraftID, in.SessionKey, in.ExpectedRevision,
 		wsmailarchive.DraftAIProposal{
 			Summary: in.Summary, Subject: in.Subject, Body: in.Body,
 			To: in.To, CC: in.CC, BCC: in.BCC,
 		},
-		func(sourceFolderIDs []string) error {
-			// Commit-time recheck (inside the archive transaction; this
-			// callback reads only RAM + the ext-cache grant prefs).
-			if err := s.mailDraftAIChecksRAM(in.AllowedPlugins, in.PluginID, in.SessionKey); err != nil {
-				return err
-			}
-			if err := s.mailDraftFolderGrantsOK(ctx, in.PluginID, in.WorkspaceID, sourceFolderIDs); err != nil {
-				return err
-			}
-			if strings.TrimSpace(sourceConversation) != "" {
-				return s.mailDraftFolderGrantsOK(ctx, in.PluginID, in.WorkspaceID, []string{sourceConversation})
-			}
-			return nil
-		})
+		s.mailDraftCommitCheck(ctx, in.AllowedPlugins, pluginID, workspaceID, in.SessionKey))
 	if err != nil {
 		if errors.Is(err, ErrMailDraftAccessDenied) {
 			return ProposeMailDraftEditResult{}, errMailDraftDenied()
@@ -391,6 +683,11 @@ func (s *Service) ProposeMailDraftEdit(ctx context.Context, in ProposeMailDraftE
 		return ProposeMailDraftEditResult{}, err
 	}
 	s.publishMailDraft(updated, "mail.draft.updated", "")
+	// The edit committed under the link; re-verify it at return time so
+	// a post-commit unlink cannot leak the resulting view.
+	if err := s.mailDraftStillLinked(ctx, store, in.DraftID, in.SessionKey, updated.Draft.Revision); err != nil {
+		return ProposeMailDraftEditResult{}, err
+	}
 	view, err := linkedMailDraftView(updated)
 	if err != nil {
 		return ProposeMailDraftEditResult{}, err

@@ -246,42 +246,20 @@ func mailDraftView(ws wsmailarchive.DraftWithSide) (MailDraftView, error) {
 	}, nil
 }
 
-func mailDraftSummary(ws wsmailarchive.DraftWithSide) (MailDraftSummary, error) {
-	d := ws.Draft
-	to, err := parseMailDraftRecipients(d.ToJSON)
-	if err != nil {
-		return MailDraftSummary{}, err
+// mailDraftSummaryFromStore projects the store's lean DraftSummary.
+// The summary path never parses body, undo-stack or pending-diff JSON:
+// counts and pending flags were computed in SQL by the store.
+func mailDraftSummaryFromStore(sum wsmailarchive.DraftSummary) MailDraftSummary {
+	return MailDraftSummary{
+		DraftID: sum.DraftID, PluginID: sum.PluginID, WorkspaceExtID: sum.WorkspaceExtID,
+		Revision: sum.Revision, Origin: sum.Origin, TabOpen: sum.TabOpen, HasNoticeDot: sum.HasNoticeDot,
+		ReplyThreadID: sum.ReplyThreadID, InReplyTo: sum.InReplyTo,
+		SourceConversationExtID: sum.Side.SourceConversationExtID,
+		Subject:                 sum.Subject, ToCount: sum.ToCount, CCCount: sum.CCCount, BCCCount: sum.BCCCount,
+		AttachmentCount: sum.AttachmentCount, HasPendingAI: sum.HasPendingAI,
+		RecipientChanged: sum.RecipientChanged, HumanEdited: sum.Side.HumanEdited, AIEdited: sum.Side.AIEdited,
+		UpdatedAt: sum.UpdatedAt,
 	}
-	cc, err := parseMailDraftRecipients(d.CcJSON)
-	if err != nil {
-		return MailDraftSummary{}, err
-	}
-	bcc, err := parseMailDraftRecipients(d.BccJSON)
-	if err != nil {
-		return MailDraftSummary{}, err
-	}
-	atts, err := parseMailDraftAttachments(d)
-	if err != nil {
-		return MailDraftSummary{}, err
-	}
-	pending, err := parseMailDraftPending(d)
-	if err != nil {
-		return MailDraftSummary{}, err
-	}
-	out := MailDraftSummary{
-		DraftID: d.DraftID, PluginID: d.PluginID, WorkspaceExtID: d.WorkspaceExtID,
-		Revision: d.Revision, Origin: d.Origin, TabOpen: d.TabOpen, HasNoticeDot: d.HasNoticeDot,
-		ReplyThreadID: d.ReplyThreadID, InReplyTo: d.InReplyTo,
-		SourceConversationExtID: ws.Side.SourceConversationExtID,
-		Subject:                 d.Subject, ToCount: len(to), CCCount: len(cc), BCCCount: len(bcc),
-		AttachmentCount: len(atts), HumanEdited: ws.Side.HumanEdited, AIEdited: ws.Side.AIEdited,
-		UpdatedAt: d.UpdatedAt,
-	}
-	if pending != nil {
-		out.HasPendingAI = true
-		out.RecipientChanged = pending.RecipientChanged
-	}
-	return out, nil
 }
 
 func mailDraftEventOf(d wsmailarchive.Draft, pending *PendingAIDiff, focusMode string) MailDraftEvent {
@@ -389,17 +367,13 @@ func (s *Service) ListMailDrafts(ctx context.Context, pluginID, workspaceID stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.ListDraftsWithSideBounded(ctx, pluginID, workspaceID, "", false, limit)
+	rows, err := store.ListDraftSummariesBounded(ctx, pluginID, workspaceID, limit)
 	if err != nil {
 		return nil, mapMailDraftErr(err)
 	}
 	out := make([]MailDraftSummary, 0, len(rows))
 	for _, row := range rows {
-		summary, err := mailDraftSummary(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, summary)
+		out = append(out, mailDraftSummaryFromStore(row))
 	}
 	return out, nil
 }
