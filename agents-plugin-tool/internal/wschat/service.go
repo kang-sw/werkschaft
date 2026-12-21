@@ -43,15 +43,35 @@ type Service struct {
 	// interleave archive writes or duplicate folder creation. It is a
 	// service-level mutex only; no cache lock is held across the RPC.
 	mailActionMu sync.Mutex
-	// mailDraftMu serializes mail-draft mutations against draft sends
-	// (mail_draft_send.go): a send snapshots the draft, performs the
-	// adapter RPC with no database lock held, then CAS-settles the draft.
-	// Holding this in-process mutex across the RPC makes "no edit lands
-	// mid-send" a process-level invariant (the archive store is owned by
-	// this one daemon process); the revision CAS at settle remains as
-	// belt and braces. It is never held while calling other draft
-	// methods (no re-entry).
-	mailDraftMu sync.Mutex
+	// mailDraftLocks serializes operations on ONE mail draft
+	// (mail_draft.go mutations, the AI proposal commit in
+	// mail_draft_ai.go, and the whole draft send in
+	// mail_draft_send.go snapshots -> adapter RPC -> settle). The
+	// key is the exact opaque draftID, verbatim (spaces preserved,
+	// never trimmed or normalized): the archive's draft_id TEXT
+	// PRIMARY KEY is globally unique, so the bare ID is the store
+	// identity and no plugin/workspace qualifier is needed. Unlike
+	// the former service-global mutex, a slow send (attachment
+	// staging + adapter RPC) for draft A no longer blocks edits to
+	// unrelated draft B; only same-draft operations wait, and that
+	// wait is context-aware (see acquireMailDraftLock). The
+	// registry mutex is held only for map/refcount bookkeeping,
+	// never across a store transaction or RPC; entries are deleted
+	// when their refcount drops to zero, so idle drafts retain no
+	// lock state. The revision CAS in the store remains as belt
+	// and braces against writers outside this process. Re-entry is
+	// not supported: callers never invoke another locking draft
+	// method while holding a draft's slot.
+	mailDraftLocksMu sync.Mutex
+	mailDraftLocks   map[string]*mailDraftLockEntry
+	// mailoutSweepOnce bounds the stale mailout_*.part staging
+	// sweep (mail_draft_send.go) to once per Service lifetime,
+	// before the first streamed staging: rescanning the staging
+	// directory on every send is wasted work, and under per-draft
+	// locks a rescan could delete a concurrent send's live staged
+	// file. A fresh process builds a fresh Service (and Once), so
+	// crash leftovers from a previous lifetime are still swept.
+	mailoutSweepOnce sync.Once
 	// mailUnsupportedMu guards mailUnsupported, the per-action
 	// degraded registry: a mail method the adapter answered -32601
 	// for, keyed by plugin + runtime instance + method (see
@@ -67,6 +87,71 @@ func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore
 		opts.Now = time.Now
 	}
 	return &Service{Store: NewStoreWithMailArchive(cache, opts.MailArchive), runtime: runtime, blobs: blobs, opts: opts}
+}
+
+// mailDraftLockEntry is one draft's serialization slot: sem (capacity
+// 1) carries a token while the slot is held, so a same-draft waiter
+// can abandon its wait on context cancellation instead of blocking
+// uninterruptibly the way a sync.Mutex waiter would. refs counts
+// the holder plus every waiter that has looked the entry up,
+// guarded by Service.mailDraftLocksMu; the entry is removed from
+// the registry only when refs reaches zero, which by construction
+// is when no holder and no waiter references it — so a waiter can
+// never be stranded on an orphaned entry while a fresh acquirer
+// takes a new slot for the same draft.
+type mailDraftLockEntry struct {
+	sem  chan struct{}
+	refs int
+}
+
+// acquireMailDraftLock takes draftID's serialization slot, waiting
+// only behind operations on that exact draft. The returned release
+// function is idempotent and must be deferred by the caller. A
+// cancelled context — before or during the wait — abandons the
+// wait with ctx.Err() and leaves the slot untouched. draftID is
+// used verbatim as the registry key (opaque; spaces preserved).
+func (s *Service) acquireMailDraftLock(ctx context.Context, draftID string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mailDraftLocksMu.Lock()
+	if s.mailDraftLocks == nil {
+		s.mailDraftLocks = make(map[string]*mailDraftLockEntry)
+	}
+	entry := s.mailDraftLocks[draftID]
+	if entry == nil {
+		entry = &mailDraftLockEntry{sem: make(chan struct{}, 1)}
+		s.mailDraftLocks[draftID] = entry
+	}
+	entry.refs++
+	s.mailDraftLocksMu.Unlock()
+
+	select {
+	case entry.sem <- struct{}{}:
+	case <-ctx.Done():
+		s.dropMailDraftLockRef(draftID, entry)
+		return nil, ctx.Err()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			<-entry.sem
+			s.dropMailDraftLockRef(draftID, entry)
+		})
+	}, nil
+}
+
+// dropMailDraftLockRef releases one holder/waiter reference to
+// entry, deleting the registry slot when the last reference goes.
+func (s *Service) dropMailDraftLockRef(draftID string, entry *mailDraftLockEntry) {
+	s.mailDraftLocksMu.Lock()
+	defer s.mailDraftLocksMu.Unlock()
+	entry.refs--
+	if entry.refs == 0 {
+		if current, ok := s.mailDraftLocks[draftID]; ok && current == entry {
+			delete(s.mailDraftLocks, draftID)
+		}
+	}
 }
 
 // Register installs the record registry and projection before any adapter runs.

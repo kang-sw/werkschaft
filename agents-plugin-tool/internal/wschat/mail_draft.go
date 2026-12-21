@@ -407,8 +407,11 @@ func (s *Service) UpdateMailDraft(ctx context.Context, pluginID, workspaceID, dr
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.EditDraft(ctx, pluginID, workspaceID, draftID, expectedRevision, edit.storeEdit())
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -428,8 +431,11 @@ func (s *Service) SetMailDraftTabOpen(ctx context.Context, pluginID, workspaceID
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.SetDraftTabOpen(ctx, pluginID, workspaceID, draftID, expectedRevision, open)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -448,8 +454,11 @@ func (s *Service) LinkMailDraft(ctx context.Context, pluginID, workspaceID, draf
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.LinkDraft(ctx, pluginID, workspaceID, draftID, expectedRevision, sessionKey)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -468,8 +477,11 @@ func (s *Service) UnlinkMailDraft(ctx context.Context, pluginID, workspaceID, dr
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.UnlinkDraft(ctx, pluginID, workspaceID, draftID, expectedRevision)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -488,8 +500,11 @@ func (s *Service) ApplyMailDraftDiff(ctx context.Context, pluginID, workspaceID,
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.ApplyPendingDraftDiff(ctx, pluginID, workspaceID, draftID, expectedRevision)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -507,8 +522,11 @@ func (s *Service) DiscardMailDraftDiff(ctx context.Context, pluginID, workspaceI
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.DiscardPendingDraftDiff(ctx, pluginID, workspaceID, draftID, expectedRevision)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -527,8 +545,11 @@ func (s *Service) UndoMailDraft(ctx context.Context, pluginID, workspaceID, draf
 	if err != nil {
 		return MailDraftView{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return MailDraftView{}, err
+	}
+	defer release()
 	updated, err := store.UndoDraft(ctx, pluginID, workspaceID, draftID, expectedRevision)
 	if err != nil {
 		return MailDraftView{}, mapMailDraftErr(err)
@@ -547,8 +568,11 @@ func (s *Service) DeleteMailDraft(ctx context.Context, pluginID, workspaceID, dr
 	if err != nil {
 		return err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, draftID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if _, err := store.DeleteDraftWithSide(ctx, pluginID, workspaceID, draftID, expectedRevision); err != nil {
 		return mapMailDraftErr(err)
 	}

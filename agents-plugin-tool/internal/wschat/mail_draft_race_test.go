@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -323,4 +324,139 @@ func TestMailDraftRaceUndoVsUndoThenStaleApply(t *testing.T) {
 		t.Fatalf("stale apply/undo mutated draft: %+v", after)
 	}
 	mailDraftRaceLaterHumanEdit(t, svc, id, after.Revision)
+}
+
+// Causal-gate regression test (R1 performance finding): draft A's
+// adapter msg/send reply is held at a barrier while unrelated draft
+// B receives a human edit and an unlink. Both must complete before
+// A's send is released — with the former service-global draft lock
+// held across the RPC, B's operations could not even start. A
+// same-draft waiter (an edit to A itself) must instead keep waiting
+// and abandon cleanly on context cancellation without landing.
+// After release, A's send settles at its sent revision and a
+// same-ID retry replays the settled outcome idempotently without a
+// second adapter send. All synchronization is causal (channel
+// gates + wstestutil.WaitSignal); no timing assumption decides
+// anything.
+func TestMailSendPausedAdapterDoesNotBlockIndependentDrafts(t *testing.T) {
+	svc, runtime, _, _, _ := mailDraftFixture(t)
+	ctx := context.Background()
+
+	createdA, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", Body: "A v1",
+		To: []string{"r@example.invalid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdB, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", Body: "B v1",
+		To: []string{"r@example.invalid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedB, err := svc.LinkMailDraft(ctx, mailTestPlugin, "w", createdB.DraftID, createdB.Revision, "sess-race")
+	if err != nil {
+		t.Fatalf("link B: %v", err)
+	}
+
+	entered := make(chan struct{})
+	releaseSend := make(chan struct{})
+	var sendCalls atomic.Int32
+	runtime.handle = func(method string, in, out any) error {
+		if method != MethodMsgSend {
+			return nil
+		}
+		params := in.(SendParams)
+		if sendCalls.Add(1) == 1 {
+			close(entered)
+		}
+		<-releaseSend // causal gate: A stays mid-send until the test releases it
+		return reply(out, SendResult{ExtMsgID: "srv-a-paused", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+	}
+
+	var sendResult SendMailDraftResult
+	var sendErr error
+	sendDone := make(chan struct{})
+	go func() {
+		sendResult, sendErr = svc.SendMailDraft(ctx, SendMailDraftInput{
+			PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: createdA.DraftID, ExpectedRevision: createdA.Revision,
+		})
+		close(sendDone)
+	}()
+	wstestutil.WaitSignal(t, "draft A adapter send entered", entered)
+
+	// Independent draft B: edit + unlink must complete while A's send
+	// is still paused at the adapter.
+	var editedB, unlinkedB MailDraftView
+	var editErr, unlinkErr error
+	indepDone := make(chan struct{})
+	go func() {
+		editedB, editErr = svc.UpdateMailDraft(ctx, mailTestPlugin, "w", createdB.DraftID, linkedB.Revision,
+			MailDraftEdit{Body: strPtrForTest("B v2")})
+		if editErr == nil {
+			unlinkedB, unlinkErr = svc.UnlinkMailDraft(ctx, mailTestPlugin, "w", createdB.DraftID, editedB.Revision)
+		}
+		close(indepDone)
+	}()
+	wstestutil.WaitSignal(t, "independent draft edit+unlink complete while A send paused", indepDone)
+	if editErr != nil || editedB.Body != "B v2" {
+		t.Fatalf("independent edit = %+v err=%v, want B v2 applied during paused send", editedB, editErr)
+	}
+	if unlinkErr != nil || unlinkedB.AILinkedSessionKey != "" || unlinkedB.Body != "B v2" {
+		t.Fatalf("independent unlink = %+v err=%v, want unlinked B v2 during paused send", unlinkedB, unlinkErr)
+	}
+
+	// Same-draft waiter: an edit to A itself must wait for A's slot
+	// and abandon on cancellation without landing (releaseSend is
+	// still gated, so A cannot release before the cancel).
+	waitCtx, cancelWait := context.WithCancel(context.Background())
+	var waiterErr error
+	waiterDone := make(chan struct{})
+	go func() {
+		_, waiterErr = svc.UpdateMailDraft(waitCtx, mailTestPlugin, "w", createdA.DraftID, createdA.Revision,
+			MailDraftEdit{Body: strPtrForTest("must not land")})
+		close(waiterDone)
+	}()
+	cancelWait()
+	wstestutil.WaitSignal(t, "same-draft waiter abandons on cancellation", waiterDone)
+	if !errors.Is(waiterErr, context.Canceled) {
+		t.Fatalf("same-draft waiter err = %v, want context.Canceled", waiterErr)
+	}
+
+	close(releaseSend)
+	wstestutil.WaitSignal(t, "draft A send settles after release", sendDone)
+	if sendErr != nil || sendResult.ExtMsgID != "srv-a-paused" || sendResult.DraftID != createdA.DraftID {
+		t.Fatalf("paused send = %+v err=%v, want settled srv-a-paused", sendResult, sendErr)
+	}
+	if _, err := svc.GetMailDraft(ctx, mailTestPlugin, "w", createdA.DraftID); !errors.Is(err, ErrMailDraftNotFound) {
+		t.Fatalf("settled A get = %v, want not found (waiter edit must not have landed)", err)
+	}
+
+	// Same-ID retry after success is idempotent: same outcome, no
+	// second adapter send.
+	retry, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: createdA.DraftID, ExpectedRevision: createdA.Revision,
+	})
+	if err != nil || retry.ExtMsgID != sendResult.ExtMsgID || retry.ClientMsgID != sendResult.ClientMsgID {
+		t.Fatalf("same-ID retry = %+v err=%v, want %+v", retry, err, sendResult)
+	}
+	if got := sendCalls.Load(); got != 1 {
+		t.Fatalf("adapter sends = %d, want exactly 1 (retry must dedup)", got)
+	}
+
+	finalB := mailDraftRaceOwnerBody(t, svc, createdB.DraftID)
+	if finalB.Body != "B v2" || finalB.AILinkedSessionKey != "" {
+		t.Fatalf("final B = %+v, want unlinked B v2", finalB)
+	}
+
+	// No idle lock state survives: every entry's refcount returns to
+	// zero and the registry slot is removed.
+	svc.mailDraftLocksMu.Lock()
+	remaining := len(svc.mailDraftLocks)
+	svc.mailDraftLocksMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("idle draft lock entries = %d, want 0", remaining)
+	}
 }

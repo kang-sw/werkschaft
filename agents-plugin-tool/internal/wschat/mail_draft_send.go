@@ -23,11 +23,14 @@ import (
 // enforcement surface for that boundary — there is deliberately no AI
 // variant.
 //
-// Serialization: the caller holds mailDraftMu for the whole operation
-// (mutations take the same mutex), but no database lock is held across
-// the RPC — the draft-row read, attachment staging, Send and the settle
-// are separate short store/cache transactions, and Send's own locks are
-// released between its phases. Idempotency: ClientMsgID is derived
+// Serialization: the caller holds this draft's per-draft slot
+// (acquireMailDraftLock, keyed by the exact draft ID) for the whole
+// operation — same-draft mutations take the same slot, so no edit
+// lands mid-send — but unrelated drafts proceed concurrently, and
+// no database lock is held across the RPC: the draft-row read,
+// attachment staging, Send and the settle are separate short
+// store/cache transactions, and Send's own locks are released
+// between its phases. Idempotency: ClientMsgID is derived
 // deterministically from the draft ID AND the revision that was
 // previewed/sent, so a retry after any failure — including a crash
 // between the adapter send and the settle — at the same revision
@@ -40,7 +43,7 @@ import (
 //
 // Settlement is revision-bound: the settle CAS always targets the exact
 // revision that was sent, never a fresher revision read back after a
-// conflict. If a writer outside mailDraftMu landed newer content
+// conflict. If a writer outside the per-draft slot landed newer content
 // mid-send, the settle conflicts, the committed result is returned
 // with the typed conflict, and the newer draft stays untouched for a
 // conscious retry. The settle runs under context.WithoutCancel: once
@@ -358,9 +361,12 @@ func (s *Service) optsMailArchiveStore() *wsmailarchive.Store {
 
 // sweepStaleMailoutStaging removes mailout_*.part temp files left by a
 // crashed earlier attempt (the BlobStore sweeper only tracks its own
-// prepare/commit slots). Safe here because SendMailDraft holds
-// mailDraftMu and this runs before the current call stages anything:
-// no live streamed send can own a mailout file at this point. This
+// prepare/commit slots). Callers invoke it through
+// Service.mailoutSweepOnce, so it runs exactly once per Service
+// lifetime — before the first draft staging in this process — and
+// never rescans on later sends: a rescan could delete a concurrent
+// send's live staged file, and this call's own staged files are
+// removed by its deferred cleanup on every return path. This
 // mirrors the 1A staging startup sweep for the outbound temp path.
 func (s *Service) sweepStaleMailoutStaging() {
 	if s.blobs == nil {
@@ -386,8 +392,11 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 	if err != nil {
 		return SendMailDraftResult{}, err
 	}
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, in.DraftID)
+	if err != nil {
+		return SendMailDraftResult{}, err
+	}
+	defer release()
 
 	got, found, err := store.GetDraftWithSide(ctx, in.PluginID, in.WorkspaceID, in.DraftID)
 	if err != nil {
@@ -479,7 +488,11 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 			_ = os.Remove(p)
 		}
 	}()
-	s.sweepStaleMailoutStaging()
+	// Once per Service lifetime, before any staging in this process
+	// (see sweepStaleMailoutStaging): concurrent sends for other
+	// drafts stage their own files only after this completes, and
+	// later sends never rescan, so live staged files are safe.
+	s.mailoutSweepOnce.Do(s.sweepStaleMailoutStaging)
 	// Private per-Send streamed-attachment authorization: created here,
 	// disarmed, and stripped from every runtime-bound context by Send.
 	// Entries are added only for attachments this call actually stages

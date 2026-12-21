@@ -222,7 +222,7 @@ func (s *Service) mailDraftFolderGrantsOK(ctx context.Context, pluginID, workspa
 // the live session form, plugin allowlist and enabled snapshot, then
 // every folder's current agent_read_opt_in. Lock order inside the
 // callback is archive (already held by the store transaction) ->
-// ext-cache read -> RAM snapshot; it never takes mailDraftMu and
+// ext-cache read -> RAM snapshot; it never takes the per-draft lock and
 // never calls back into the archive store, so it cannot invert
 // against paths that hold the cache lock (batch hooks run outside
 // the cache mutex by contract).
@@ -708,8 +708,11 @@ func (s *Service) ProposeMailDraftEdit(ctx context.Context, in ProposeMailDraftE
 		return ProposeMailDraftEditResult{}, errMailDraftDenied()
 	}
 
-	s.mailDraftMu.Lock()
-	defer s.mailDraftMu.Unlock()
+	release, err := s.acquireMailDraftLock(ctx, in.DraftID)
+	if err != nil {
+		return ProposeMailDraftEditResult{}, err
+	}
+	defer release()
 	updated, directFill, err := store.ProposeDraftEdit(ctx, pluginID, workspaceID, in.DraftID, in.SessionKey, in.ExpectedRevision,
 		wsmailarchive.DraftAIProposal{
 			Summary: in.Summary, Subject: in.Subject, Body: in.Body,

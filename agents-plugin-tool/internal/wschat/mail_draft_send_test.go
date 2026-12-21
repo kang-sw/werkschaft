@@ -92,7 +92,7 @@ func TestMailDraftSendMidSendEditIsNotSettledAway(t *testing.T) {
 		if !edited {
 			edited = true
 			// Bypass the service mutex deliberately: simulate a writer
-			// that does not participate in mailDraftMu landing a newer
+			// that does not participate in the per-draft lock landing a newer
 			// revision while the RPC is in flight.
 			if _, err := archive.EditDraft(context.Background(), mailTestPlugin, "w", id, 1,
 				wsmailarchive.DraftContentEdit{Body: strPtrForTest("v2 body")}); err != nil {
