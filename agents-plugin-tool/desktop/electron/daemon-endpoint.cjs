@@ -6,6 +6,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {
+  FAILURE_CATEGORIES, isFailureCategory, projectRemainingItems, remainingDetails, logFullStopOutcome,
+} = require('./full-stop-diagnostics.cjs');
 
 const MAX_JSON = 64 * 1024;
 const FULL_STOP_ROUTE = '/shutdown/all';
@@ -13,6 +16,39 @@ const FULL_STOP_TIMEOUT_MS = 150 * 1000;
 const CHANGED = 'Dashboard identity or credential changed; retry';
 
 function fail(message) { return Object.assign(new Error(message), { code: 'endpoint' }); }
+
+// Tag a request error with a safe failure category at the boundary
+// that observed it (fetch vs bounded read), without changing the
+// error's identity, code or message for existing consumers.
+function markFailureCategory(error, category) {
+  try {
+    if (((typeof error === 'object' && error !== null) || typeof error === 'function') &&
+        error.failureCategory !== category) {
+      Object.defineProperty(error, 'failureCategory', { value: category, configurable: true });
+    }
+  } catch {}
+  return error;
+}
+
+function failureCategoryOf(error) {
+  try {
+    if (isFailureCategory(error?.failureCategory)) return error.failureCategory;
+  } catch {}
+  return FAILURE_CATEGORIES.REQUEST_FAILED;
+}
+
+// The one error fullStop throws: verification failed before any
+// request was sent. Fixed text only — never the raw verification error.
+function requestNotSentError() {
+  return Object.assign(
+    fail('Dashboard could not be verified before the full stop; nothing was sent'),
+    { failureCategory: FAILURE_CATEGORIES.REQUEST_NOT_SENT });
+}
+
+function responseTooLarge() {
+  return Object.assign(fail('response too large'),
+    { failureCategory: FAILURE_CATEGORIES.RESPONSE_TOO_LARGE });
+}
 
 function cacheRoot(overrideHome, home, cwd, platform = process.platform) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
@@ -69,14 +105,14 @@ async function readLimited(response, limit) {
       total += value.length;
       if (total > limit) {
         try { await reader.cancel(); } catch {}
-        throw fail('response too large');
+        throw responseTooLarge();
       }
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks);
   }
   const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > limit) throw fail('response too large');
+  if (bytes.length > limit) throw responseTooLarge();
   return bytes;
 }
 
@@ -84,8 +120,22 @@ async function readLimited(response, limit) {
 async function request(fetchImpl, url, { method = 'GET', headers = {}, body, timeoutMs, limit = MAX_JSON } = {}) {
   const options = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) };
   if (body !== undefined) options.body = body;
-  const response = await fetchImpl(url, options);
-  return { status: response.status, bytes: await readLimited(response, limit) };
+  let response;
+  try {
+    response = await fetchImpl(url, options);
+  } catch (error) {
+    throw markFailureCategory(error, FAILURE_CATEGORIES.REQUEST_FAILED);
+  }
+  try {
+    return { status: response.status, bytes: await readLimited(response, limit) };
+  } catch (error) {
+    try {
+      if (!isFailureCategory(error?.failureCategory)) {
+        markFailureCategory(error, FAILURE_CATEGORIES.RESPONSE_READ_FAILED);
+      }
+    } catch {}
+    throw error;
+  }
 }
 
 const parseJson = bytes => JSON.parse(Buffer.from(bytes).toString('utf8'));
@@ -289,16 +339,27 @@ class Daemon {
     if (answer.status !== 202) throw fail('Dashboard shutdown was refused');
   }
 
-  // POST /shutdown/all with the bearer. Throws only when nothing was sent.
+  // POST /shutdown/all with the bearer. Throws only when nothing was
+  // sent (verification failed): a fixed typed endpoint error carrying
+  // failureCategory 'request-not-sent', never the raw verification
+  // error. A failure once the request is in flight returns
+  // { kind: 'unknown', failureCategory } instead — the stop may
+  // already have happened, so the outcome stays uncertain.
   async fullStop() {
-    const token = await this.verifiedToken();
+    let token, url;
+    try {
+      token = await this.verifiedToken();
+      url = new URL(FULL_STOP_ROUTE, this.url).href;
+    } catch { throw requestNotSentError(); }
     let answer;
     try {
-      answer = await request(this.io.fetch, new URL(FULL_STOP_ROUTE, this.url).href, {
+      answer = await request(this.io.fetch, url, {
         method: 'POST', timeoutMs: FULL_STOP_TIMEOUT_MS, limit: MAX_JSON * 16,
         headers: { Authorization: `Bearer ${token}` },
       });
-    } catch { return { kind: 'unknown' }; }
+    } catch (error) {
+      return { kind: 'unknown', failureCategory: failureCategoryOf(error) };
+    }
     return classifyFullStop(answer.status, answer.bytes);
   }
 
@@ -325,7 +386,10 @@ class Daemon {
   }
 }
 
-// { kind: 'stopped' | 'incomplete' (remaining) | 'unsupported' | 'unauthorized' | 'already-stopping' | 'unknown' }
+// { kind: 'stopped' | 'incomplete' (remaining, remainingItems) |
+// 'unsupported' | 'unauthorized' | 'already-stopping' | 'unknown' }.
+// On 409, remaining is the original wire count and remainingItems the
+// projected records (see full-stop-diagnostics.cjs).
 function classifyFullStop(status, body) {
   let answer = null;
   try {
@@ -336,7 +400,7 @@ function classifyFullStop(status, body) {
   const remaining = Array.isArray(answer?.remaining) ? answer.remaining : null;
   switch (status) {
     case 202: return answer && answer.shutting_down === true && remaining && remaining.length === 0 ? { kind: 'stopped' } : { kind: 'unknown' };
-    case 409: return remaining && remaining.length ? { kind: 'incomplete', remaining: remaining.length } : { kind: 'unknown' };
+    case 409: return remaining && remaining.length ? { kind: 'incomplete', remaining: remaining.length, remainingItems: projectRemainingItems(remaining) } : { kind: 'unknown' };
     case 404: return { kind: 'unsupported' };
     case 401: return error === 'login_required' ? { kind: 'unsupported' } : { kind: 'unauthorized' };
     case 503: return error === 'shutting_down' ? { kind: 'already-stopping' } : { kind: 'unknown' };
@@ -358,4 +422,5 @@ async function discoverAt(root, io) {
 module.exports = {
   MAX_JSON, FULL_STOP_TIMEOUT_MS, cacheRoot, activeCacheRoot, readEndpoint, sameEndpoint, checkHealth,
   discoverAt, classifyFullStop, Daemon, delay, request,
+  FAILURE_CATEGORIES, isFailureCategory, projectRemainingItems, remainingDetails, logFullStopOutcome,
 };

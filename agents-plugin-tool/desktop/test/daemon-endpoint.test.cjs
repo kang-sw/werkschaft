@@ -145,7 +145,15 @@ test('full stop classification follows endpoint.rs', () => {
   const body = value => Buffer.from(JSON.stringify(value));
   assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: [] })), { kind: 'stopped' });
   assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: ['x'] })), { kind: 'unknown' });
-  assert.deepEqual(ep.classifyFullStop(409, body({ remaining: ['a', 'b'] })), { kind: 'incomplete', remaining: 2 });
+  assert.deepEqual(ep.classifyFullStop(409, body({ remaining: ['a', 'b'] })), { kind: 'incomplete', remaining: 2, remainingItems: [] });
+  assert.deepEqual(ep.classifyFullStop(409, body({ remaining: [
+    { id: 'hjob', pid: 4200, attached: true, cause: 'token', lock_domain: '3f8a1c2e-1234-4a5b-8c9d-0123456789ab', error: 'the holder still runs after the stop', session: { cancel_token: 'SECRET_SESSION' } },
+    'not-a-record',
+    { error: 'Bearer SECRET_TOKEN' },
+  ] })), { kind: 'incomplete', remaining: 3, remainingItems: [
+    { id: 'hjob', pid: 4200, attached: true, cause: 'token', lockDomain: '3f8a1c2e-1234-4a5b-8c9d-0123456789ab', error: 'the holder still runs after the stop' },
+    { error: 'error_redacted' },
+  ] });
   assert.deepEqual(ep.classifyFullStop(404, body({})), { kind: 'unsupported' });
   assert.deepEqual(ep.classifyFullStop(401, body({ error: 'login_required' })), { kind: 'unsupported' });
   assert.deepEqual(ep.classifyFullStop(401, body({})), { kind: 'unauthorized' });
@@ -239,6 +247,64 @@ test('shutdown reports policy refusal and full stop sends no version metadata', 
   const fullStop = state.seen.find(r => r.url === '/shutdown/all');
   assert.equal(fullStop.headers['x-ws-caller-version'], undefined);
   assert.equal(fullStop.headers['x-ws-shutdown-intent'], undefined);
+});
+
+test('full stop verification failure throws the fixed request-not-sent endpoint error', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  fs.rmSync(path.join(root, 'dashboard', 'endpoint.json'));
+  await assert.rejects(daemon.fullStop(), error => {
+    assert.equal(error.code, 'endpoint');
+    assert.equal(error.failureCategory, 'request-not-sent');
+    assert.equal(error.message, 'Dashboard could not be verified before the full stop; nothing was sent');
+    assert.equal(error.message.includes('No readable dashboard endpoint'), false, 'the raw verification error must not leak');
+    return true;
+  });
+  assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false, 'nothing was sent');
+});
+
+test('full stop request failure stays unknown with a safe category and is not retried', async (t) => {
+  let calls = 0;
+  const { root, io } = await dashboard(t);
+  const fetch = async (url, options) => {
+    if (String(url).includes('/shutdown/all')) { calls++; throw new Error('dial SECRET_ENDPOINT failed'); }
+    return globalThis.fetch(url, options);
+  };
+  const daemon = await ep.discoverAt(root, { ...io, fetch });
+  const outcome = await daemon.fullStop();
+  assert.deepEqual(outcome, { kind: 'unknown', failureCategory: 'request-failed' });
+  assert.equal(calls, 1, 'no full-stop request retries');
+  assert.equal(JSON.stringify(outcome).includes('SECRET'), false);
+});
+
+test('full stop response read failure is categorized distinctly from a request failure', async (t) => {
+  const { root, io } = await dashboard(t);
+  const fetch = async (url, options) => {
+    if (String(url).includes('/shutdown/all')) {
+      return { status: 409, body: { getReader: () => ({
+        read: async () => { throw new Error('read SECRET_BODY'); },
+        cancel: async () => {},
+      }) } };
+    }
+    return globalThis.fetch(url, options);
+  };
+  const daemon = await ep.discoverAt(root, { ...io, fetch });
+  const outcome = await daemon.fullStop();
+  assert.deepEqual(outcome, { kind: 'unknown', failureCategory: 'response-read-failed' });
+  assert.equal(JSON.stringify(outcome).includes('SECRET'), false);
+});
+
+test('full stop oversized response is categorized response-too-large without the body', async (t) => {
+  const { root, io } = await dashboard(t);
+  const fetch = async (url, options) => {
+    if (String(url).includes('/shutdown/all')) {
+      return { status: 409, arrayBuffer: async () => new ArrayBuffer(ep.MAX_JSON * 16 + 1) };
+    }
+    return globalThis.fetch(url, options);
+  };
+  const daemon = await ep.discoverAt(root, { ...io, fetch });
+  const outcome = await daemon.fullStop();
+  assert.deepEqual(outcome, { kind: 'unknown', failureCategory: 'response-too-large' });
 });
 
 test('runtime service uses endpoint bearer, preserves results, and only falls back on 404/405', async (t) => {
