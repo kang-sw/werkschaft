@@ -8,13 +8,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestConvLifecycleMirrorConcurrentReaders pins the closed/hidden mirror
-// invariant: writers change the plain fields only under c.mu via setStatus
-// (which syncs the mirrors); mailChanged, steersMail, canKick and wantAwake
-// load the mirrors lock-free. The model phase runs fixed bounded writer and
-// reader loops with no synchronization between them, so reverting any reader
-// to the plain fields fails under -race on any scheduler. The SetHidden
-// phase exercises the real Runner.SetHidden path.
+// SetHidden runs on the conversation loop. Exercise the same setStatus
+// mutations on an isolated conversation so the four loop readers can race
+// with publication without touching other live loop state.
 func TestConvLifecycleMirrorConcurrentReaders(t *testing.T) {
 	t.Run("model setStatus writer against loop readers", func(t *testing.T) {
 		mail := newFakeMail()
@@ -58,11 +54,9 @@ func TestConvLifecycleMirrorConcurrentReaders(t *testing.T) {
 			}
 		}
 
-		// Fixed turn=true state: every reader reaches its mirror loads
-		// (canKick's final expression included). Both goroutines run a
-		// fixed iteration count unconditionally after the start barrier
-		// with no synchronization between them, so both always execute
-		// and any plain-field read races with the writes.
+		// An active turn reaches the visibility checks in steersMail and
+		// canKick. Give each goroutine a fixed amount of work so neither
+		// can terminate the other before it starts.
 		c.setStatus(func() { c.hidden, c.closed, c.turn = false, false, true })
 		const iterations = 256
 		start, readerReady, writerReady := make(chan struct{}), make(chan struct{}), make(chan struct{})
