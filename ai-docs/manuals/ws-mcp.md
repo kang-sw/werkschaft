@@ -2804,11 +2804,13 @@ consent; the marker clears only after settlement before publication.
 
 Preflight is read-only and scales with active state: `wsholder` legacy holders
 and Go holder generations are discovered without stopping,
-`wsmeta.VisitHolderCutoverCandidates` uses O(active) SQLite joins (effective
-`agent_records` joined by point lookup to `session_index`, no `sessions/*`
-census and no orphan-display rejection) when `metadata.sqlite` exists with
-`import_state=complete`, and exactly one legacy `sessions/*` traversal when the
-database is absent or incomplete
+`wsmeta.VisitHolderCutoverCandidates` bounds only fresh registration file opens
+by active/candidate IDs with no `sessions/*` directory census and no
+orphan-display rejection when `metadata.sqlite` exists with
+`import_state=complete` (SQLite still streams historical records and looks up
+`session_index` per record,
+`wsmeta/holder_preflight_candidates.go:207-216,346-351`), and uses exactly one
+legacy `sessions/*` traversal when the database is absent or incomplete
 (`wsmeta/holder_preflight_candidates.go:47-112`). `holderhub` skips per-file
 stat for inert `.owner.lock`/`.start.lock` entries while still type-checking
 and stability-comparing them (`holderhub/preflight.go:394-450`), and hosted
@@ -2875,12 +2877,13 @@ LKG keeps ordinary rollback (`runtime-manager.cjs:1278-1326`), and cutover
 refusals keep the staged update pending (`runtime-manager.cjs:1229-1290`). On
 the Desktop first crossing, one explicit confirmation ("Stop Sessions &
 Upgrade") authorizes a single-step direct stop of the verified `0.55.x` owner:
-authenticated-health owner proof plus OS listener ownership, best-effort
-`POST /shutdown/all`, `POST /shutdown` fallback, bounded exit waits, and
-verified prior-PID termination only after stall reproof, closed-set step tokens
-and positive OS death verification
+authenticated-health owner proof plus OS listener ownership at capture
+(post-authenticated teardown may accept a positively vacant listener),
+best-effort `POST /shutdown/all`, `POST /shutdown` fallback, bounded exit waits,
+and verified prior-PID termination only after stall reproof, closed-set step
+tokens and positive OS death verification
 (`desktop/electron/runtime-manager.cjs:382-621,985-1060`,
-`cutover-process.cjs:1-24,576-869`, `main.cjs:755-786`); ordinary Full Quit
+`cutover-process.cjs:1-24,718-737,966-1015`, `main.cjs:755-786`); ordinary Full Quit
 keeps its separate remote-lock rescue unchanged
 (`runtime-manager.cjs:754-794,812-884`). Do **not** run
 `daemon-start --below-floor`, delete `daemon-minor-floor`, or open
@@ -4319,8 +4322,9 @@ stderr. A missing endpoint does not identify the commit point.
   `holder cutover recheck under dashboard.lock failed before minor floor advancement after --cutover-stop-holders was requested`
   (consented path; this message makes no unchanged-data claim because holders
   may already have been stopped). Strict read-only preflight checks legacy
-  holders, live and legacy Go holder generations, O(active) complete-SQLite or
-  single-traversal legacy records, and hosted exec from a read-only WAL
+  holders, live and legacy Go holder generations, complete-SQLite (bounded fresh
+  registration opens, no `sessions/*` census) or single-traversal legacy records,
+  and hosted exec from a read-only WAL
   snapshot. Recoverable active-holder, dead-holder record/association and
   hosted-running refusals request `--cutover-stop-holders` consent; corruption,
   unreadable state, unsupported schema and unresolved evidence refuse
