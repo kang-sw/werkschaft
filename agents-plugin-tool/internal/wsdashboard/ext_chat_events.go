@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,14 +53,63 @@ func (b *extChatEventBus) subscribe(plugin string) (*extChatSubscriber, func(), 
 		}
 	}, true
 }
+
+// projectExtMailDraftEventPayload reduces any mail.draft.* payload to
+// the metadata-only wire shape (wschat.MailDraftEvent fields). An
+// unparseable payload degrades to the generic refetch marker instead of
+// leaking unknown fields to viewers.
+func projectExtMailDraftEventPayload(payload any) any {
+	var ev wschat.MailDraftEvent
+	switch p := payload.(type) {
+	case wschat.MailDraftEvent:
+		ev = p
+	case *wschat.MailDraftEvent:
+		if p == nil {
+			return map[string]bool{"refetch": true}
+		}
+		ev = *p
+	default:
+		raw, err := json.Marshal(payload)
+		if err != nil || json.Unmarshal(raw, &ev) != nil {
+			return map[string]bool{"refetch": true}
+		}
+	}
+	out := map[string]any{
+		"draft_id": ev.DraftID, "plugin_id": ev.PluginID, "workspace_ext_id": ev.WorkspaceExtID,
+		"revision": ev.Revision, "origin": ev.Origin, "tab_open": ev.TabOpen, "has_notice_dot": ev.HasNoticeDot,
+	}
+	if ev.FocusMode == wschat.MailDraftFocusRequested || ev.FocusMode == wschat.MailDraftFocusBackground {
+		out["focus_mode"] = ev.FocusMode
+	}
+	if ev.HasPendingAI {
+		out["has_pending_ai"] = true
+	}
+	if ev.RecipientChanged {
+		out["recipient_changed"] = true
+	}
+	if ev.UpdatedAt != "" {
+		out["updated_at"] = ev.UpdatedAt
+	}
+	return out
+}
+
 func (b *extChatEventBus) publish(plugin string, events []wsext.ProjectionEvent) {
 	for _, event := range events {
 		switch event.Kind {
-		case "message.upsert", "message.reconciled", "message.deleted", "conversation.updated", "workspace.updated", "ephemeral", "plugin.status", "proposal.created", "proposal.updated", "drawer.changed":
+		case "message.upsert", "message.reconciled", "message.deleted", "conversation.updated", "workspace.updated", "ephemeral", "plugin.status", "proposal.created", "proposal.updated", "drawer.changed", "mail.draft.created", "mail.draft.updated", "mail.draft.deleted":
 		default:
 			continue
 		}
-		data, err := json.Marshal(extChatEvent{PluginID: plugin, Payload: event.Payload})
+		payload := event.Payload
+		if strings.HasPrefix(event.Kind, "mail.draft.") {
+			// Draft lifecycle events are metadata-only by contract: project
+			// the payload down to draft identity, revision, tab/notice
+			// state and a validated focus_mode. Body content, recipients,
+			// attachment references, session keys and server paths never
+			// cross this bus even if a publisher supplies them.
+			payload = projectExtMailDraftEventPayload(payload)
+		}
+		data, err := json.Marshal(extChatEvent{PluginID: plugin, Payload: payload})
 		if err != nil {
 			continue
 		}

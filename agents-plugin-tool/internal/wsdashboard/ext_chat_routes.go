@@ -15,6 +15,8 @@ func (d *Daemon) registerExtChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/ext/chat/plugins/{plugin_id}/blobs/resolve", d.handleExtChatBlobResolve)
 	d.registerExtChatAPI(mux)
 	d.registerExtMailArchiveRoutes(mux)
+	d.registerExtMailRoutes(mux)
+	d.registerExtMailDraftRoutes(mux)
 }
 
 // Resolve only on demand. Metadata uses the existing held Type 4 SQLite store;
