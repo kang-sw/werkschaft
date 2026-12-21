@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wschat/mockadapter"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -44,8 +45,19 @@ const chatMockRoom = chatMockBase + "/conversations/" + mockadapter.Conversation
 
 func chatMockFixture(t *testing.T, scenario string) (*Daemon, *http.ServeMux, context.Context, func(time.Duration)) {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
-	t.Cleanup(cancel)
+	d, mux, ctx, advance, _, _ := chatMockSetup(t, scenario, false)
+	return d, mux, ctx, advance
+}
+
+// chatMockSetup builds the isolated supervisor/subprocess-adapter fixture.
+// With withMailArchive it mirrors production extension_host.go (ticket
+// 261221 1A): RegisterWithMailArchive before any sync, supervisor
+// mail_archive_stream staging under the cache dir, the service
+// MailArchive option, and a backfill runner — so lv4-chat-mail mail
+// records are archived and the >25MiB demo payload streams for real.
+func chatMockSetup(t *testing.T, scenario string, withMailArchive bool) (*Daemon, *http.ServeMux, context.Context, func(time.Duration), *wsmailarchive.Store, string) {
+	t.Helper()
+	ctx, _ := wstestutil.WaitContext(t)
 	cache, err := wsext.OpenCache(t.TempDir(), wsext.CacheOptions{CheckpointIdle: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -64,22 +76,42 @@ func chatMockFixture(t *testing.T, scenario string) (*Daemon, *http.ServeMux, co
 	now := time.Now()
 	bus := wsext.NewEphemeralBus(func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now })
 	d := &Daemon{extCache: cache, extBlobs: blobs, extEphemeral: bus}
-	if err := wschat.Register(ctx, cache, nil, nil, d.extChatEvents.publish); err != nil {
-		t.Fatal(err)
-	}
-	sup, err := wsext.NewSupervisor(wsext.SupervisorOptions{
+	var archive *wsmailarchive.Store
+	var archiveDir string
+	supOpts := wsext.SupervisorOptions{
 		StateStore: wsext.NewStateStore(filepath.Join(cache.Dir(), wsext.StateFileName)), CredStore: wscred.NewStore(filepath.Join(cache.Dir(), "auth", wscred.FileName)), Cache: cache, Blobs: blobs, Ephemeral: bus,
 		BaseEnv: append(os.Environ(), "WS_CHAT_MOCK_E2E="+scenario),
 		OnStatus: func(s wsext.PluginSnapshot) {
 			d.extChatEvents.publish(s.PluginID, []wsext.ProjectionEvent{{Kind: "plugin.status", Payload: s}})
 		},
-	})
+	}
+	if withMailArchive {
+		archiveDir = t.TempDir()
+		var err error
+		archive, err = wsmailarchive.Open(archiveDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = archive.Close() })
+		d.extMailArchive = archive
+		supOpts.MailArchive = archive
+		supOpts.MailArchiveStagingDir = filepath.Join(cache.Dir(), wsext.MailArchiveStagingDirName)
+		if err := wschat.RegisterWithMailArchive(ctx, cache, []string{chatMockPlugin}, nil, d.extChatEvents.publish, archive, blobs); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := wschat.Register(ctx, cache, nil, nil, d.extChatEvents.publish); err != nil {
+		t.Fatal(err)
+	}
+	sup, err := wsext.NewSupervisor(supOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sup.Close(context.Background()) })
 	d.extSupervisor = sup
-	d.extChat = wschat.NewService(cache, sup, blobs, wschat.Options{Publish: d.extChatEvents.publish})
+	d.extChat = wschat.NewService(cache, sup, blobs, wschat.Options{Publish: d.extChatEvents.publish, MailArchive: archive})
+	if withMailArchive {
+		d.extMailBackfill = wschat.NewMailBackfillRunner(d.extChat, archive, wschat.MailBackfillOptions{})
+	}
 	d.rememberExtChatPlugin(chatMockPlugin, "Mock chat")
 	exe, err := os.Executable()
 	if err != nil {
@@ -121,7 +153,7 @@ func chatMockFixture(t *testing.T, scenario string) (*Daemon, *http.ServeMux, co
 	}
 	mux := http.NewServeMux()
 	d.registerExtChatRoutes(mux)
-	return d, mux, ctx, func(delta time.Duration) { clockMu.Lock(); now = now.Add(delta); clockMu.Unlock() }
+	return d, mux, ctx, func(delta time.Duration) { clockMu.Lock(); now = now.Add(delta); clockMu.Unlock() }, archive, archiveDir
 }
 
 func chatMockEvent(t *testing.T, lines <-chan extChatSSELine, kind string) extChatEvent {
