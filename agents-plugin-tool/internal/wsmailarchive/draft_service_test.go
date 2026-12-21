@@ -1,0 +1,602 @@
+package wsmailarchive
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func strPtr(s string) *string { return &s }
+
+func slicePtr(s []string) *[]string { return &s }
+
+func mustCreateDraft(t *testing.T, s *Store, in NewDraft) DraftWithSide {
+	t.Helper()
+	got, err := s.CreateDraftWithSide(context.Background(), in)
+	if err != nil {
+		t.Fatalf("CreateDraftWithSide: %v", err)
+	}
+	return got
+}
+
+func mustGetDraft(t *testing.T, s *Store, id string) DraftWithSide {
+	t.Helper()
+	got, found, err := s.GetDraftWithSide(context.Background(), "p1", "w1", id)
+	if err != nil || !found {
+		t.Fatalf("GetDraftWithSide %s: found=%v err=%v", id, found, err)
+	}
+	return got
+}
+
+func TestDraftServiceCreateEditCASBoundedUndo(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{
+		DraftID: "d1", PluginID: "p1", WorkspaceExtID: "w1", Origin: "human",
+		Subject: "s1", Body: "b1", To: []string{" a@example.invalid ", ""},
+		SourceConversationExtID: "sent",
+	})
+	if created.Draft.Revision != 1 || created.Draft.AILinkedSessionKey != "" ||
+		created.Side.AliasState != DraftAliasPending || created.Side.SourceConversationExtID != "sent" {
+		t.Fatalf("created = %+v side=%+v", created.Draft, created.Side)
+	}
+	if created.Draft.ToJSON != `["a@example.invalid"]` {
+		t.Fatalf("recipients not normalized: %s", created.Draft.ToJSON)
+	}
+
+	updated, err := s.EditDraft(ctx, "p1", "w1", "d1", 1, DraftContentEdit{Body: strPtr("b2")})
+	if err != nil {
+		t.Fatalf("EditDraft: %v", err)
+	}
+	if updated.Draft.Revision != 2 || updated.Draft.Body != "b2" || updated.Draft.Subject != "s1" ||
+		!updated.Side.HumanEdited || updated.Side.LastEditedBy != "human" {
+		t.Fatalf("updated = %+v side=%+v", updated.Draft, updated.Side)
+	}
+	// Explicit empty recipients clear (removal), subject kept.
+	updated, err = s.EditDraft(ctx, "p1", "w1", "d1", 2, DraftContentEdit{To: slicePtr([]string{})})
+	if err != nil {
+		t.Fatalf("EditDraft clear to: %v", err)
+	}
+	if updated.Draft.ToJSON != "[]" || updated.Draft.Revision != 3 {
+		t.Fatalf("cleared = %+v", updated.Draft)
+	}
+	// Stale CAS reports the current revision to the entitled owner.
+	_, err = s.EditDraft(ctx, "p1", "w1", "d1", 2, DraftContentEdit{Body: strPtr("stale")})
+	var conflict *DraftRevisionConflict
+	if !errors.As(err, &conflict) || conflict.CurrentRevision != 3 || conflict.ExpectedRevision != 2 {
+		t.Fatalf("stale edit err = %v, want typed conflict 3 vs 2", err)
+	}
+	if !errors.Is(err, ErrDraftRevisionConflict) {
+		t.Fatalf("conflict must unwrap to ErrDraftRevisionConflict: %v", err)
+	}
+	// Cross-scope is not-found, indistinguishable.
+	if _, err := s.EditDraft(ctx, "p1", "w2", "d1", 3, DraftContentEdit{Body: strPtr("x")}); !errors.Is(err, ErrDraftNotFound) {
+		t.Fatalf("cross-scope edit = %v, want ErrDraftNotFound", err)
+	}
+	// Content never carries the undo stack into the side record, and the
+	// stack is bounded at MaxDraftUndoSnapshots.
+	rev := int64(3)
+	for i := 0; i < MaxDraftUndoSnapshots+5; i++ {
+		got, err := s.EditDraft(ctx, "p1", "w1", "d1", rev, DraftContentEdit{Body: strPtr(fmt.Sprintf("body-%d", i))})
+		if err != nil {
+			t.Fatalf("bounded edit %d: %v", i, err)
+		}
+		rev = got.Draft.Revision
+	}
+	final := mustGetDraft(t, s, "d1")
+	var stack []draftUndoSnapshot
+	if err := json.Unmarshal([]byte(final.Draft.UndoStackJSON), &stack); err != nil {
+		t.Fatalf("undo stack json: %v", err)
+	}
+	if len(stack) != MaxDraftUndoSnapshots {
+		t.Fatalf("undo stack len = %d, want bounded %d", len(stack), MaxDraftUndoSnapshots)
+	}
+	// Tab close is not a delete: revision-checked, row preserved.
+	closed, err := s.SetDraftTabOpen(ctx, "p1", "w1", "d1", rev, false)
+	if err != nil || closed.Draft.TabOpen || closed.Draft.Revision != rev+1 {
+		t.Fatalf("close tab = %+v err=%v", closed.Draft, err)
+	}
+	if _, found, _ := s.GetDraftWithSide(ctx, "p1", "w1", "d1"); !found {
+		t.Fatal("closed-tab draft must remain")
+	}
+}
+
+func TestDraftServiceLinkUnlinkAndPendingInvalidation(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", Subject: "hi", Body: "human words",
+		To: []string{"a@example.invalid"},
+	})
+	id := created.Draft.DraftID
+	linked, err := s.LinkDraft(ctx, "p1", "w1", id, 1, "sess-1")
+	if err != nil || linked.Draft.AILinkedSessionKey != "sess-1" || linked.Draft.Revision != 2 {
+		t.Fatalf("link = %+v err=%v", linked.Draft, err)
+	}
+	// Human-edited content → proposal attaches a pending diff.
+	edited, err := s.EditDraft(ctx, "p1", "w1", id, 2, DraftContentEdit{Body: strPtr("human edits")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposed, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-1", edited.Draft.Revision,
+		DraftAIProposal{Body: strPtr("ai rewrite"), Summary: "tighten"}, nil)
+	if err != nil || direct || proposed.Draft.PendingAIDiffJSON == "" {
+		t.Fatalf("propose = direct=%v draft=%+v err=%v", direct, proposed.Draft, err)
+	}
+	// Relink to another session invalidates the pending diff atomically.
+	relinked, err := s.LinkDraft(ctx, "p1", "w1", id, proposed.Draft.Revision, "sess-2")
+	if err != nil || relinked.Draft.PendingAIDiffJSON != "" || relinked.Draft.AILinkedSessionKey != "sess-2" {
+		t.Fatalf("relink = %+v err=%v", relinked.Draft, err)
+	}
+	// Undo never restores a stale link: edit then undo keeps sess-2.
+	edited2, err := s.EditDraft(ctx, "p1", "w1", id, relinked.Draft.Revision, DraftContentEdit{Body: strPtr("v3")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	undone, err := s.UndoDraft(ctx, "p1", "w1", id, edited2.Draft.Revision)
+	if err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if undone.Draft.AILinkedSessionKey != "sess-2" || undone.Draft.Body != "human edits" {
+		t.Fatalf("undo restored link or wrong body: %+v", undone.Draft)
+	}
+	// Unlink makes it private again.
+	unlinked, err := s.UnlinkDraft(ctx, "p1", "w1", id, undone.Draft.Revision)
+	if err != nil || unlinked.Draft.AILinkedSessionKey != "" {
+		t.Fatalf("unlink = %+v err=%v", unlinked.Draft, err)
+	}
+	// Blank/padded session keys are rejected at link time.
+	if _, err := s.LinkDraft(ctx, "p1", "w1", id, unlinked.Draft.Revision, "  "); !errors.Is(err, ErrInvalidDraft) {
+		t.Fatalf("blank link = %v, want ErrInvalidDraft", err)
+	}
+	if _, err := s.LinkDraft(ctx, "p1", "w1", id, unlinked.Draft.Revision, " sess "); !errors.Is(err, ErrInvalidDraft) {
+		t.Fatalf("padded link = %v, want ErrInvalidDraft", err)
+	}
+}
+
+func TestDraftServiceAIPendingApplyStaleAndUndo(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", Subject: "s", Body: "human body",
+		To: []string{"keep@example.invalid"}, CC: []string{"drop@example.invalid"},
+	})
+	id := created.Draft.DraftID
+	linked, err := s.LinkDraft(ctx, "p1", "w1", id, 1, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, err := s.EditDraft(ctx, "p1", "w1", id, linked.Draft.Revision, DraftContentEdit{Body: strPtr("human v2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// AI proposes: replace recipients wholesale (explicit CC removal) and
+	// rewrite body. Human-edited → pending, recipientChanged flagged.
+	proposedTo := []string{"new@example.invalid"}
+	proposed, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-1", edited.Draft.Revision, DraftAIProposal{
+		Body: strPtr("ai body"), To: &proposedTo, CC: slicePtr([]string{}),
+	}, nil)
+	if err != nil || direct {
+		t.Fatalf("propose direct=%v err=%v draft=%+v", direct, err, proposed.Draft)
+	}
+	var pending DraftPendingDiff
+	if err := json.Unmarshal([]byte(proposed.Draft.PendingAIDiffJSON), &pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending.BaseRevision != edited.Draft.Revision || !pending.RecipientChanged ||
+		len(pending.ProposedCC) != 0 || pending.SessionKey != "sess-1" {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if proposed.Draft.Body != "human v2" {
+		t.Fatalf("pending proposal must not overwrite human content: %+v", proposed.Draft)
+	}
+	// Human edits again → the pending base is stale; apply conflicts and
+	// preserves the newest human content exactly.
+	again, err := s.EditDraft(ctx, "p1", "w1", id, proposed.Draft.Revision, DraftContentEdit{Body: strPtr("human v3")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyPendingDraftDiff(ctx, "p1", "w1", id, again.Draft.Revision); !errors.Is(err, ErrDraftRevisionConflict) {
+		t.Fatalf("stale apply = %v, want revision conflict", err)
+	}
+	kept := mustGetDraft(t, s, id)
+	if kept.Draft.Body != "human v3" || kept.Draft.ToJSON != `["keep@example.invalid"]` {
+		t.Fatalf("stale apply overwrote human content: %+v", kept.Draft)
+	}
+	// Fresh proposal at the new base applies cleanly with explicit
+	// recipient removal; undo then restores the pre-apply content.
+	reproposed, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-1", again.Draft.Revision, DraftAIProposal{
+		Body: strPtr("ai body"), To: &proposedTo, CC: slicePtr([]string{}),
+	}, nil)
+	if err != nil || direct {
+		t.Fatalf("re-propose direct=%v err=%v", direct, err)
+	}
+	applied, err := s.ApplyPendingDraftDiff(ctx, "p1", "w1", id, reproposed.Draft.Revision)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if applied.Draft.Body != "ai body" || applied.Draft.ToJSON != `["new@example.invalid"]` ||
+		applied.Draft.CcJSON != "[]" || applied.Draft.PendingAIDiffJSON != "" || !applied.Side.AIEdited {
+		t.Fatalf("applied = %+v side=%+v", applied.Draft, applied.Side)
+	}
+	undone, err := s.UndoDraft(ctx, "p1", "w1", id, applied.Draft.Revision)
+	if err != nil {
+		t.Fatalf("undo apply: %v", err)
+	}
+	if undone.Draft.Body != "human v3" || undone.Draft.ToJSON != `["keep@example.invalid"]` ||
+		undone.Draft.CcJSON != `["drop@example.invalid"]` {
+		t.Fatalf("undo content = %+v", undone.Draft)
+	}
+	// Discard path: propose again, discard, second discard errors.
+	reproposed2, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-1", undone.Draft.Revision, DraftAIProposal{
+		Body: strPtr("ai again"),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discarded, err := s.DiscardPendingDraftDiff(ctx, "p1", "w1", id, reproposed2.Draft.Revision)
+	if err != nil || discarded.Draft.PendingAIDiffJSON != "" || discarded.Draft.Body != "human v3" {
+		t.Fatalf("discard = %+v err=%v", discarded.Draft, err)
+	}
+	if _, err := s.DiscardPendingDraftDiff(ctx, "p1", "w1", id, discarded.Draft.Revision); !errors.Is(err, ErrDraftNoPendingDiff) {
+		t.Fatalf("second discard = %v, want ErrDraftNoPendingDiff", err)
+	}
+}
+
+func TestDraftServiceAIDirectFillWhenUntouched(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-ai",
+		Subject: "draft subject",
+	})
+	if err != nil {
+		t.Fatalf("CreateAIDraft: %v", err)
+	}
+	if created.Draft.Origin != "ai" || created.Draft.AILinkedSessionKey != "sess-ai" {
+		t.Fatalf("created ai draft = %+v", created.Draft)
+	}
+	body := "ai filled body"
+	filled, direct, err := s.ProposeDraftEdit(ctx, "p1", "w1", created.Draft.DraftID, "sess-ai", 1, DraftAIProposal{Body: &body}, nil)
+	if err != nil || !direct || filled.Draft.Body != "ai filled body" || filled.Draft.PendingAIDiffJSON != "" {
+		t.Fatalf("direct fill = direct=%v draft=%+v err=%v", direct, filled.Draft, err)
+	}
+	if !filled.Side.AIEdited || filled.Side.HumanEdited {
+		t.Fatalf("fill side = %+v", filled.Side)
+	}
+	undone, err := s.UndoDraft(ctx, "p1", "w1", created.Draft.DraftID, filled.Draft.Revision)
+	if err != nil || undone.Draft.Body != "" || undone.Draft.Subject != "draft subject" {
+		t.Fatalf("undo fill = %+v err=%v", undone.Draft, err)
+	}
+	if _, err := s.UndoDraft(ctx, "p1", "w1", created.Draft.DraftID, undone.Draft.Revision); !errors.Is(err, ErrDraftNothingToUndo) {
+		t.Fatalf("second undo = %v, want ErrDraftNothingToUndo", err)
+	}
+	// AI creation without a session link is refused at the store too.
+	if _, err := s.CreateAIDraft(ctx, NewDraft{PluginID: "p1", WorkspaceExtID: "w1"}); !errors.Is(err, ErrInvalidDraft) {
+		t.Fatalf("unlinked ai create = %v, want ErrInvalidDraft", err)
+	}
+}
+
+func TestDraftServiceAIFailClosedNoRevisionLeak(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", Body: "secret draft body",
+	})
+	id := created.Draft.DraftID
+	linked, err := s.LinkDraft(ctx, "p1", "w1", id, 1, "sess-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := linked.Draft.Revision
+	// Foreign session: denied, and the error must not carry the revision.
+	_, _, err = s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-other", rev, DraftAIProposal{Body: strPtr("x")}, nil)
+	if !errors.Is(err, ErrDraftAccessDenied) {
+		t.Fatalf("foreign propose = %v, want ErrDraftAccessDenied", err)
+	}
+	if strings.Contains(err.Error(), "revision") {
+		t.Fatalf("denial leaked revision: %v", err)
+	}
+	// Blank session likewise.
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", id, "  ", rev, DraftAIProposal{Body: strPtr("x")}, nil); !errors.Is(err, ErrDraftAccessDenied) {
+		t.Fatalf("blank propose = %v, want ErrDraftAccessDenied", err)
+	}
+	// Linked get filters in SQL: foreign session sees nothing.
+	if _, found, err := s.GetLinkedDraftWithSide(ctx, "p1", "w1", id, "sess-other"); err != nil || found {
+		t.Fatalf("foreign get found=%v err=%v, want false/nil", found, err)
+	}
+	// CAS-vs-relink race, serialized: owner unlinks after the AI session
+	// read the revision; the stale AI commit then denies (link first),
+	// it does not surface as a revision conflict oracle.
+	unlinked, err := s.UnlinkDraft(ctx, "p1", "w1", id, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-owner", rev, DraftAIProposal{Body: strPtr("x")}, nil)
+	if !errors.Is(err, ErrDraftAccessDenied) {
+		t.Fatalf("post-unlink propose = %v, want ErrDraftAccessDenied", err)
+	}
+	_ = unlinked
+	// Same-session stale revision DOES surface the typed conflict (the
+	// session is the entitled holder after the link check passes).
+	relayed, err := s.LinkDraft(ctx, "p1", "w1", id, unlinked.Draft.Revision, "sess-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.ProposeDraftEdit(ctx, "p1", "w1", id, "sess-owner", rev, DraftAIProposal{Body: strPtr("x")}, nil)
+	var conflict *DraftRevisionConflict
+	if !errors.As(err, &conflict) || conflict.CurrentRevision != relayed.Draft.Revision {
+		t.Fatalf("same-session stale propose = %v, want typed conflict at %d", err, relayed.Draft.Revision)
+	}
+}
+
+func TestDraftServiceAttachmentsRetainedForUndo(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "b"})
+	id := created.Draft.DraftID
+	payload := makePayload(3000)
+	blob, err := s.PutBlob(ctx, created.Draft.Owner(), bytes.NewReader(payload), "text/plain", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := DraftAttachmentRef{SHA256: blob.SHA256, Filename: "a.txt", MIME: "text/plain", SizeBytes: blob.SizeBytes}
+	attached, err := s.EditDraft(ctx, "p1", "w1", id, 1, DraftContentEdit{Attachments: &[]DraftAttachmentRef{ref}})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if len(attached.Draft.BlobSHAs) != 1 || attached.Draft.BlobSHAs[0] != blob.SHA256 {
+		t.Fatalf("attached refs = %v", attached.Draft.BlobSHAs)
+	}
+	removed, err := s.EditDraft(ctx, "p1", "w1", id, attached.Draft.Revision, DraftContentEdit{Attachments: &[]DraftAttachmentRef{}})
+	if err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	// The blob stays referenced for undo even though the visible
+	// attachment list is now empty.
+	if len(removed.Draft.BlobSHAs) != 1 {
+		t.Fatalf("retained refs after removal = %v, want undo retention", removed.Draft.BlobSHAs)
+	}
+	undone, err := s.UndoDraft(ctx, "p1", "w1", id, removed.Draft.Revision)
+	if err != nil {
+		t.Fatalf("undo removal: %v", err)
+	}
+	atts, err := parseAttachments(undone.Draft)
+	if err != nil || len(atts) != 1 || atts[0].SHA256 != blob.SHA256 {
+		t.Fatalf("undo attachments = %+v err=%v", atts, err)
+	}
+	// A hash owned only in another scope never attaches here.
+	other := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w2", Body: "other"})
+	otherBlob, err := s.PutBlob(ctx, other.Draft.Owner(), bytes.NewReader(makePayload(100)), "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditDraft(ctx, "p1", "w1", id, undone.Draft.Revision, DraftContentEdit{
+		Attachments: &[]DraftAttachmentRef{{SHA256: otherBlob.SHA256, Filename: "x"}},
+	}); !errors.Is(err, ErrBlobAccessDenied) && !errors.Is(err, ErrBlobNotFound) {
+		t.Fatalf("cross-scope attach = %v, want access denied", err)
+	}
+	// Raw-path-shaped refs are invalid by construction (no such field)
+	// and malformed hashes are rejected before touching the store.
+	if _, err := s.EditDraft(ctx, "p1", "w1", id, undone.Draft.Revision, DraftContentEdit{
+		Attachments: &[]DraftAttachmentRef{{SHA256: "/etc/passwd"}},
+	}); !errors.Is(err, ErrInvalidDraft) {
+		t.Fatalf("path-shaped sha = %v, want ErrInvalidDraft", err)
+	}
+	// External refs are metadata-only and round-trip.
+	withExt, err := s.EditDraft(ctx, "p1", "w1", id, undone.Draft.Revision, DraftContentEdit{
+		Attachments: &[]DraftAttachmentRef{{ExternalLink: true, URL: "https://files.example.invalid/big.zip", Filename: "big.zip"}},
+	})
+	if err != nil {
+		t.Fatalf("external attach: %v", err)
+	}
+	// The external ref adds no blob of its own; the earlier blob stays
+	// referenced only because undo snapshots still name it.
+	if len(withExt.Draft.BlobSHAs) != 1 || withExt.Draft.BlobSHAs[0] != blob.SHA256 {
+		t.Fatalf("refs after external attach = %v, want undo-retained blob only", withExt.Draft.BlobSHAs)
+	}
+}
+
+func TestDraftServiceSettleAndAliasStates(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	sent := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "send me"})
+	side, err := s.SettleDraftSent(ctx, "p1", "w1", sent.Draft.DraftID, 1, "maildraft_x", "srv-1")
+	if err != nil {
+		t.Fatalf("settle sent: %v", err)
+	}
+	if side.AliasState != DraftAliasSent || side.ResultExtMsgID != "srv-1" || side.ClientMsgID != "maildraft_x" {
+		t.Fatalf("sent side = %+v", side)
+	}
+	if _, found, _ := s.GetDraftWithSide(ctx, "p1", "w1", sent.Draft.DraftID); found {
+		t.Fatal("settled draft row must be gone")
+	}
+	looked, found, err := s.LookupDraftSide(ctx, sent.Draft.DraftID)
+	if err != nil || !found || looked.AliasState != DraftAliasSent {
+		t.Fatalf("lookup sent side = %+v found=%v err=%v", looked, found, err)
+	}
+	// Stale settle conflicts.
+	second := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "two"})
+	edited, err := s.EditDraft(ctx, "p1", "w1", second.Draft.DraftID, 1, DraftContentEdit{Body: strPtr("two v2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SettleDraftSent(ctx, "p1", "w1", second.Draft.DraftID, 1, "c", "r"); !errors.Is(err, ErrDraftRevisionConflict) {
+		t.Fatalf("stale settle = %v, want conflict", err)
+	}
+	dismissed, err := s.DeleteDraftWithSide(ctx, "p1", "w1", second.Draft.DraftID, edited.Draft.Revision)
+	if err != nil || dismissed.AliasState != DraftAliasDismissed {
+		t.Fatalf("delete settle = %+v err=%v", dismissed, err)
+	}
+	// Raw delete (no side settle) still folds to dismissed on resolution.
+	raw := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "raw"})
+	if _, err := s.DeleteDraft(ctx, "p1", "w1", raw.Draft.DraftID); err != nil {
+		t.Fatal(err)
+	}
+	rawSide, ok, err := s.LookupDraftSide(ctx, raw.Draft.DraftID)
+	if err != nil || !ok {
+		t.Fatalf("raw side lookup ok=%v err=%v", ok, err)
+	}
+	if rawSide.AliasState != DraftAliasPending {
+		t.Fatalf("raw side stored state = %q, want pending (folded at read)", rawSide.AliasState)
+	}
+	if got := rawSide.EffectiveAliasState(false); got != DraftAliasDismissed {
+		t.Fatalf("effective alias = %q, want dismissed", got)
+	}
+}
+
+func TestDraftServiceCommitCheckSeesMovedThreadFolders(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	root := threadTestMessage("root", "inbox", 1000)
+	root.ThreadRootID = "rt-1"
+	putThreadMessage(t, s, root)
+	reply := threadTestMessage("rep", "sent", 2000)
+	reply.ThreadRootID = "rt-1"
+	reply.InReplyTo = "root"
+	putThreadMessage(t, s, reply)
+
+	created, err := s.CreateAIDraft(ctx, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+		InReplyTo: "rep", ReplyThreadID: "rt-1", Body: "draft",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen [][]string
+	check := func(folders []string) error {
+		seen = append(seen, append([]string{}, folders...))
+		return nil
+	}
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", created.Draft.DraftID, "sess-1", 1, DraftAIProposal{Body: strPtr("v2")}, check); err != nil {
+		t.Fatalf("propose 1: %v", err)
+	}
+	if len(seen) != 1 || len(seen[0]) != 2 || seen[0][0] != "inbox" || seen[0][1] != "sent" {
+		t.Fatalf("commit folders = %v, want [inbox sent]", seen)
+	}
+	// Move the root to the archive folder; the next commit must resolve
+	// the thread's folders afresh inside its transaction.
+	if _, err := s.BulkTriage(ctx, TriageRequest{
+		Action: TriageMove, PluginID: "p1", WorkspaceExtID: "w1",
+		ExtMsgIDs: []string{"root"}, TargetFolderExtID: "archive", TargetFolderRole: "archive",
+	}); err != nil {
+		t.Fatalf("move root: %v", err)
+	}
+	current := mustGetDraft(t, s, created.Draft.DraftID)
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", created.Draft.DraftID, "sess-1", current.Draft.Revision, DraftAIProposal{Body: strPtr("v3")}, check); err != nil {
+		t.Fatalf("propose 2: %v", err)
+	}
+	last := seen[len(seen)-1]
+	foundArchive := false
+	for _, f := range last {
+		if f == "archive" {
+			foundArchive = true
+		}
+	}
+	if !foundArchive || len(last) != 2 {
+		t.Fatalf("moved-thread commit folders = %v, want [archive sent]", last)
+	}
+	// A refusing commit check aborts with no write and no revision bump.
+	before := mustGetDraft(t, s, created.Draft.DraftID)
+	refuse := func([]string) error { return errors.New("revoked") }
+	if _, _, err := s.ProposeDraftEdit(ctx, "p1", "w1", created.Draft.DraftID, "sess-1", before.Draft.Revision, DraftAIProposal{Body: strPtr("v4")}, refuse); err == nil {
+		t.Fatal("refusing check must abort the proposal")
+	}
+	after := mustGetDraft(t, s, created.Draft.DraftID)
+	if after.Draft.Revision != before.Draft.Revision || after.Draft.Body != before.Draft.Body {
+		t.Fatalf("aborted proposal wrote: before=%+v after=%+v", before.Draft, after.Draft)
+	}
+}
+
+func TestDraftServiceBoundedLinkedLists(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		mustCreateDraft(t, s, NewDraft{
+			PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-1",
+			Origin: "ai", Body: fmt.Sprintf("linked-%d", i),
+		})
+	}
+	mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "private"})
+	mustCreateDraft(t, s, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", AILinkedSessionKey: "sess-2", Origin: "ai", Body: "other",
+	})
+	linked, err := s.ListDraftsWithSideBounded(ctx, "p1", "w1", "sess-1", true, 2)
+	if err != nil || len(linked) != 2 {
+		t.Fatalf("linked list = %d err=%v, want bounded 2", len(linked), err)
+	}
+	for _, row := range linked {
+		if row.Draft.AILinkedSessionKey != "sess-1" || len(row.Draft.BlobSHAs) != 0 {
+			t.Fatalf("linked row leaked or hydrated: %+v", row.Draft)
+		}
+	}
+	all, err := s.ListDraftsWithSideBounded(ctx, "p1", "w1", "", false, 0)
+	if err != nil || len(all) != 5 {
+		t.Fatalf("all list = %d err=%v, want 5 (default limit)", len(all), err)
+	}
+	// Draft.go bounded helpers agree.
+	rawLinked, err := s.ListLinkedDrafts(ctx, "p1", "w1", "sess-1", 50)
+	if err != nil || len(rawLinked) != 3 {
+		t.Fatalf("ListLinkedDrafts = %d err=%v, want 3", len(rawLinked), err)
+	}
+	if got, err := s.ListLinkedDrafts(ctx, "p1", "w1", " ", 50); err != nil || len(got) != 0 {
+		t.Fatalf("blank-session list = %v err=%v, want empty", got, err)
+	}
+}
+
+func TestDraftServiceDeleteCAS(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	created := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "x"})
+	id := created.Draft.DraftID
+	if _, err := s.DeleteDraftCAS(ctx, "p1", "w1", id, 7); !errors.Is(err, ErrDraftRevisionConflict) {
+		t.Fatalf("stale CAS delete = %v, want conflict", err)
+	}
+	if _, found, _ := s.GetDraftWithSide(ctx, "p1", "w1", id); !found {
+		t.Fatal("stale CAS delete must not delete")
+	}
+	deleted, err := s.DeleteDraftCAS(ctx, "p1", "w1", id, 1)
+	if err != nil || !deleted {
+		t.Fatalf("CAS delete deleted=%v err=%v", deleted, err)
+	}
+	if _, err := s.DeleteDraftCAS(ctx, "p1", "w1", id, 1); !errors.Is(err, ErrDraftNotFound) {
+		t.Fatalf("repeat CAS delete = %v, want ErrDraftNotFound", err)
+	}
+}
+
+func TestDraftServiceSideTableSurvivesReopenV1(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := mustOpen(t, dir, "")
+	created := mustCreateDraft(t, s, NewDraft{
+		PluginID: "p1", WorkspaceExtID: "w1", Body: "durable",
+		SourceConversationExtID: "inbox",
+	})
+	if _, err := s.LinkDraft(ctx, "p1", "w1", created.Draft.DraftID, 1, "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A version-1 archive carrying the lazily created side table adopts
+	// unchanged (no schema bump, extra table tolerated).
+	reopened := mustOpen(t, dir, "")
+	got := mustGetDraft(t, reopened, created.Draft.DraftID)
+	if got.Draft.AILinkedSessionKey != "sess-1" || got.Side.SourceConversationExtID != "inbox" ||
+		got.Side.AliasState != DraftAliasPending {
+		t.Fatalf("reopened draft = %+v side=%+v", got.Draft, got.Side)
+	}
+	// And a pre-side-table row (raw create) still reads with defaults.
+	raw, err := reopened.CreateDraft(ctx, Draft{PluginID: "p1", WorkspaceExtID: "w1", Body: "raw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawGot := mustGetDraft(t, reopened, raw.DraftID)
+	if rawGot.Side.AliasState != DraftAliasPending || rawGot.Draft.Body != "raw" {
+		t.Fatalf("raw-created reopened = %+v side=%+v", rawGot.Draft, rawGot.Side)
+	}
+}

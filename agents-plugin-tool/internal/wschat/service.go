@@ -42,6 +42,15 @@ type Service struct {
 	// interleave archive writes or duplicate folder creation. It is a
 	// service-level mutex only; no cache lock is held across the RPC.
 	mailActionMu sync.Mutex
+	// mailDraftMu serializes mail-draft mutations against draft sends
+	// (mail_draft_send.go): a send snapshots the draft, performs the
+	// adapter RPC with no database lock held, then CAS-settles the draft.
+	// Holding this in-process mutex across the RPC makes "no edit lands
+	// mid-send" a process-level invariant (the archive store is owned by
+	// this one daemon process); the revision CAS at settle remains as
+	// belt and braces. It is never held while calling other draft
+	// methods (no re-entry).
+	mailDraftMu sync.Mutex
 	// mailUnsupportedMu guards mailUnsupported, the per-action
 	// degraded registry: a mail method the adapter answered -32601
 	// for, keyed by plugin + runtime instance + method (see
