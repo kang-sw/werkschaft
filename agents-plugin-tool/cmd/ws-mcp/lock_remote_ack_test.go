@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -107,10 +106,12 @@ func TestLockRemoteAckCloseWaitsForRetry(t *testing.T) {
 	}
 }
 
-// Exhaustion after the bounded budget surfaces exactly one sanitized
-// diagnostic: profile/domain and the attempt count, never the transport
-// error, endpoint, or token text.
-func TestLockRemoteAckExhaustionSanitizedDiagnostic(t *testing.T) {
+// Exhaustion after the bounded budget stays silent and unconfirmed: the
+// pump never writes to the controller's stderr (that stream carries payload
+// output contiguous with the formatted result) and fabricates no
+// acknowledgement, so the pending proof remains unconfirmed and the daemon
+// stays fail-closed on the missing cleanup proof.
+func TestLockRemoteAckExhaustionStaysSilentUnconfirmed(t *testing.T) {
 	var attempts atomic.Int32
 	var firstRemote json.RawMessage
 	var stderr bytes.Buffer
@@ -133,15 +134,14 @@ func TestLockRemoteAckExhaustionSanitizedDiagnostic(t *testing.T) {
 	if err := json.Unmarshal(firstRemote, &proof); err != nil || proof.State != "never_started" {
 		t.Fatalf("proof remote=%s err=%v", firstRemote, err)
 	}
-	diag := stderr.String()
-	if !strings.Contains(diag, "was not confirmed") || !strings.Contains(diag, `"build"`) || !strings.Contains(diag, "domain") {
-		t.Fatalf("diagnostic=%q", diag)
+	w.mu.Lock()
+	pending := w.terminalProof
+	w.mu.Unlock()
+	if !pending {
+		t.Fatal("terminal proof cleared on exhaustion, want still unconfirmed (no fabricated ack)")
 	}
-	if strings.Contains(diag, "secret-token-xyz") || strings.Contains(diag, "Bearer") || strings.Contains(diag, "dial failed") {
-		t.Fatalf("diagnostic leaked transport secret: %q", diag)
-	}
-	if strings.Count(diag, "\n") != 1 {
-		t.Fatalf("diagnostic lines=%d, want exactly 1: %q", strings.Count(diag, "\n"), diag)
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected diagnostic on exhaustion: %q", stderr.String())
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ type lockWakes struct {
 	changed       chan struct{}
 	done          chan struct{}
 	cancel        context.CancelFunc
-	stderr        io.Writer
 	closed, final bool
 	// terminalProof is set under mu when a remote terminal wake carrying
 	// cleanup proof is published and cleared by the pump only after the
@@ -131,10 +129,7 @@ func newLockWakesWithErrSender(opts lockControllerOptions, notice string, factor
 		Exclusive: opts.Exclusive, Priority: priority, JobBreakaway: opts.JobBreakaway,
 		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: lockTimeoutSeconds(opts.Timeout),
 		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
-		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, stderr: io.Discard}
-	if opts.Stderr != nil {
-		w.stderr = opts.Stderr
-	}
+		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go func() {
 		defer close(w.done)
 		send := factory(ctx)
@@ -219,9 +214,11 @@ const (
 // its payload result, and it must not wait on its own exit path. Each attempt
 // is context-bounded and the cached sender rediscovers the endpoint after a
 // failure, so a restarted daemon is retried until the attempt budget ends.
-// Exhaustion writes one sanitized diagnostic (profile and domain only: no
-// endpoint, token, or transport error text) and changes nothing about the
-// payload result the controller already chose.
+// Exhaustion writes nothing to the controller's stderr: that stream carries
+// payload output contiguous with the formatted result, so a pump warning
+// would corrupt it. It also fabricates no acknowledgement — terminalProof
+// stays set (unconfirmed) and the daemon remains fail-closed on the
+// missing cleanup proof.
 func (w *lockWakes) deliverTerminalProof(ctx context.Context, send func(context.Context, wsdashboard.LockWakeBody) error, body wsdashboard.LockWakeBody) {
 	for attempt := 1; attempt <= terminalProofMaxAttempts; attempt++ {
 		bounded, done := context.WithTimeout(ctx, terminalProofSendTimeout)
@@ -241,19 +238,9 @@ func (w *lockWakes) deliverTerminalProof(ctx context.Context, send func(context.
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			w.reportTerminalProofExhausted(body, attempt)
 			return
 		}
 	}
-	w.reportTerminalProofExhausted(body, terminalProofMaxAttempts)
-}
-
-func (w *lockWakes) reportTerminalProofExhausted(body wsdashboard.LockWakeBody, attempts int) {
-	stderr := w.stderr
-	if stderr == nil {
-		stderr = io.Discard
-	}
-	fmt.Fprintf(stderr, "ws-mcp lock: warning: terminal cleanup proof for profile %q domain %s was not confirmed by the daemon after %d attempts; remote cleanup remains unverified\n", body.Profile, body.Domain, attempts)
 }
 
 func (w *lockWakes) event(e wslock.Event) {
