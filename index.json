@@ -461,7 +461,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T10:05:49Z"
+        "touched_at": "2026-12-21T10:06:29Z",
+        "impl": {
+          "branch": "impl/develop/cramp-basin-silt"
+        }
       }
     },
     "261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo": {
