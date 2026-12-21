@@ -106,7 +106,10 @@ func runDaemonStartCutoverBinary(t *testing.T, bin string, env []string, args []
 }
 
 func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
-	bin := buildDashboardTestBin(t, "0.56.0-dev")
+	// Linker-inject the test-only detached cutover phase (1ms) into
+	// this binary only; production binaries keep the empty default
+	// and the full CutoverPhaseWait. No environment input is involved.
+	bin := buildDashboardTestBinLD(t, "-X main.version=0.56.0-dev -X github.com/kang-sw/devenv/internal/wsdashboard.detachedCutoverPhaseWaitForTest=1ms")
 	for _, tc := range []struct {
 		name       string
 		active     bool
@@ -146,12 +149,11 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir := dashboardTestEnv(t)
-			// Genuine detached starter: keep the production detached
-			// cutover budget semantics, shortened only by the test-only
-			// deterministic budget hook so the 1ms start-wait below
-			// expires into census classification instead of waiting
-			// out the production cutover phase.
-			env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true), wsdashboard.DetachedCutoverPhaseWaitTestEnv+"=1ms")
+			// Genuine detached starter (binary built above with the
+			// linker-injected test-only detached cutover phase): the
+			// 1ms start-wait below expires into census classification
+			// instead of waiting out the production cutover phase.
+			env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))
 			env = filterDaemonServeEnvironment(env)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)

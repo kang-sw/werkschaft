@@ -561,10 +561,11 @@ func TestWaitForSuccessorBudgetDetachedCutoverPhase(t *testing.T) {
 	})
 }
 
-// The test-only env hook shortens only the detached cutover phase
-// for binary-level tests; invalid or oversized values fall back to
-// the production phase so it can never widen a budget.
-func TestDetachedCutoverPhaseWaitTestHook(t *testing.T) {
+// The linker-injected test override shortens only the detached
+// cutover phase for binary-level tests; invalid or oversized values
+// fall back to the production phase so it can never widen a budget.
+// The parser is pure, so this table mutates no shared test state.
+func TestDetachedCutoverPhaseWaitForTestParsing(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
 		want time.Duration
@@ -578,9 +579,8 @@ func TestDetachedCutoverPhaseWaitTestHook(t *testing.T) {
 		{"3s", CutoverPhaseWait},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
-			t.Setenv(DetachedCutoverPhaseWaitTestEnv, tc.raw)
-			if got := detachedCutoverPhaseWait(); got != tc.want {
-				t.Fatalf("detachedCutoverPhaseWait(%q) = %s, want %s", tc.raw, got, tc.want)
+			if got := parseDetachedCutoverPhaseWait(tc.raw); got != tc.want {
+				t.Fatalf("parseDetachedCutoverPhaseWait(%q) = %s, want %s", tc.raw, got, tc.want)
 			}
 		})
 	}

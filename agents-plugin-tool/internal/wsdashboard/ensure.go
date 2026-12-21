@@ -458,16 +458,24 @@ func keepRunning(info HealthInfo, opts EnsureOptions) bool {
 	return true
 }
 
-// DetachedCutoverPhaseWaitTestEnv is a test-only deterministic budget
-// hook for binary-level detached-successor tests: when set to a
-// duration in (0, 2s], it replaces CutoverPhaseWait in the detached
-// cutover budget so a genuine detached starter can expire into census
-// classification without waiting out the production phase. Unset,
-// invalid, or oversized values keep the production CutoverPhaseWait.
-const DetachedCutoverPhaseWaitTestEnv = "WS_MCP_TEST_DETACHED_CUTOVER_PHASE_WAIT"
+// detachedCutoverPhaseWaitForTest is a test-only linker-injected
+// budget override for binary-level detached-successor tests, set via
+// -X github.com/kang-sw/devenv/internal/wsdashboard.detachedCutoverPhaseWaitForTest=<duration>
+// at test-binary build time (buildDashboardTestBinLD). It is never
+// set from the environment or user input: empty (the production
+// default) keeps CutoverPhaseWait, and only a parsed duration in
+// (0, 2s] replaces it, so a test binary can expire a genuine detached
+// starter into census classification without waiting out the
+// production phase. Invalid or oversized values keep the production
+// phase, so the override can never widen a budget.
+var detachedCutoverPhaseWaitForTest string
 
 func detachedCutoverPhaseWait() time.Duration {
-	if raw := strings.TrimSpace(os.Getenv(DetachedCutoverPhaseWaitTestEnv)); raw != "" {
+	return parseDetachedCutoverPhaseWait(detachedCutoverPhaseWaitForTest)
+}
+
+func parseDetachedCutoverPhaseWait(raw string) time.Duration {
+	if raw = strings.TrimSpace(raw); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 && d <= 2*time.Second {
 			return d
 		}
