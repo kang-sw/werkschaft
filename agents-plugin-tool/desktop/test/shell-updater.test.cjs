@@ -46,6 +46,7 @@ function harness(t, options = {}) {
       spawn: (file, args, opts) => {
         record.spawns.push({ file, args, opts });
         const child = new EventEmitter();
+        child.pid = 424242;
         child.unref = () => {};
         setImmediate(() => child.emit('spawn'));
         return child;

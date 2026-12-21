@@ -249,6 +249,55 @@ function installerArgv0(program) {
 const MZ = Buffer.from('MZ');
 const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 
+// NSIS updater handoff metadata, published inside the fresh updater temp
+// directory after the detached installer spawns. startup-sweep.cjs reads
+// exactly this name/schema (keep UPDATER_META_FILE in sync there); a
+// directory without valid metadata is never deleted by the sweep. The
+// recorded pid is ALWAYS the detached installer's own pid, never the
+// parent app's: the parent quits right after installWindows resolves,
+// so parent lifetime proves nothing about the installer.
+const UPDATER_META_FILE = 'werkschaft-updater.json';
+const UPDATER_META_VERSION = 1;
+
+// Publish {version,pid,installer,directory} atomically (fresh sibling temp
+// with 'wx', flush, rename). A crash mid-publish leaves the directory
+// unmarked (ineligible), never half-marked. The temp file is unlinked only
+// when this call created it: if the exclusive open failed, the existing
+// file is not ours to remove.
+async function publishUpdaterMeta(fsp, dir, pid, installerName) {
+  const meta = { version: UPDATER_META_VERSION, pid, installer: installerName, directory: path.basename(dir) };
+  const tmp = path.join(dir, `.${UPDATER_META_FILE}.tmp`);
+  const final = path.join(dir, UPDATER_META_FILE);
+  let created = false;
+  try {
+    const handle = await fsp.open(tmp, 'wx');
+    created = true;
+    try {
+      await handle.writeFile(`${JSON.stringify(meta)}\n`, 'utf8');
+      await handle.sync();
+    } finally { await handle.close(); }
+    await fsp.rename(tmp, final);
+  } catch (error) {
+    if (created) { try { await fsp.unlink(tmp); } catch {} }
+    throw error;
+  }
+  return final;
+}
+
+// Shared detached spawn for both Windows installers; resolves the child on
+// its 'spawn' event, rejects on a synchronous throw or 'error'.
+async function spawnDetached(spawn, program, parameters) {
+  return await new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
+        argv0: installerArgv0(program) });
+    } catch (error) { reject(error); return; }
+    child.once('error', reject);
+    child.once('spawn', () => resolve(child));
+  });
+}
+
 // Writes the installer and starts it detached; resolves once it has spawned.
 async function installWindows({ bytes, bundleType, version, args = [], env = {}, fs = nodeFs, spawn,
   tmpdir = nodeOs.tmpdir(), random = crypto.randomBytes }) {
@@ -262,17 +311,22 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
   await fsp.writeFile(file, bytes, { flag: 'wx' });
   const program = nsis ? file : (env.SYSTEMROOT ? `${env.SYSTEMROOT}\\System32\\msiexec.exe` : 'msiexec.exe');
   const parameters = nsis ? nsisParameters(args) : msiParameters(file, args);
-  await new Promise((resolve, reject) => {
-    let child;
-    try {
-      // One verbatim parameter string, as ShellExecuteW received it, after
-      // the program quoted as ShellExecuteW quoted lpFile (installerArgv0).
-      child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
-        argv0: installerArgv0(program) });
-    } catch (error) { reject(error); return; }
-    child.once('error', reject);
-    child.once('spawn', () => { child.unref?.(); resolve(); });
-  });
+  const child = await spawnDetached(spawn, program, parameters);
+  // Unref before any further await/failure: the child is detached and must
+  // never hold the parent, even when the NSIS handoff below rejects.
+  try { child.unref?.(); } catch {}
+  if (nsis) {
+    // NSIS-only handoff: persist the detached installer's own pid (never
+    // this process's) before resolving; never resolve without persisted
+    // identity. Spawn errors above never reach here, so no metadata is
+    // published for a child that did not start. MSI keeps its prior
+    // behavior: detached spawn only, no pid requirement, no metadata.
+    const pid = child.pid;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+      throw new Error('The installer did not report a process id');
+    }
+    await publishUpdaterMeta(fsp, dir, pid, path.basename(file));
+  }
   return { program, parameters, file };
 }
 

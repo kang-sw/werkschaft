@@ -10,12 +10,29 @@ const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = req
 const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, contentTracing = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null } = {}) {
+  nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
   const source = fs.readFileSync(file, 'utf8');
   const windows = [], exits = [], logs = [], startup = [];
+  const logWaiters = [];
+  const pushLog = (message) => {
+    logs.push(message);
+    for (let i = logWaiters.length - 1; i >= 0; i--) {
+      if (logWaiters[i].predicate(message)) {
+        const [waiter] = logWaiters.splice(i, 1);
+        waiter.resolve(message);
+      }
+    }
+  };
+  // Causal barrier for log lines the app emits after an awaited boundary.
+  const waitForLog = (predicate) => {
+    const found = logs.find(predicate);
+    return found === undefined
+      ? new Promise(resolve => logWaiters.push({ predicate, resolve }))
+      : Promise.resolve(found);
+  };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-main-'));
   // Keep the first ring even after close. Its idle barrier covers replacement
   // hosts writing to the same log directory.
@@ -27,11 +44,12 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   });
   const mainProcess = Object.assign(new EventEmitter(), {
     platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
+    execPath: path.join(root, 'werkschaft-desktop.exe'),
     versions: { electron: '41.0.1', chrome: '146.0.0' },
   });
   const appPaths = new Map([['downloads', root]]);
   let started, exitOptions, cardOptions, appMenu, bridgeOptions;
-  const loadCalls = [], restoreReasons = [];
+  const loadCalls = [], restoreReasons = [], startupSweepCalls = [];
   powerMonitor = powerMonitor || new EventEmitter();
   const hooks = {};
   const app = new EventEmitter();
@@ -115,8 +133,16 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       closeAll() {}
     } },
     ...(contentTracing ? { './downloads.cjs': { installDownloads: () => ({ reservations: new (requireFromMain('./downloads.cjs').Reservations)() }) } } : {}),
-    './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
+    './shell-log.cjs': { createShellLog: () => message => pushLog(message) },
   };
+  // Pass a module without runStartupSweep through untouched so tests can
+  // prove main.cjs's own typeof guard, not the harness's.
+  if (startupSweep) stubs['./startup-sweep.cjs'] = typeof startupSweep.runStartupSweep === 'function'
+    ? { runStartupSweep(options) {
+        startupSweepCalls.push(options);
+        return startupSweep.runStartupSweep(options);
+      } }
+    : startupSweep;
   if (nativeBridges) stubs['./native-bridges.cjs'] = {
     installNativeBridges(options) {
       bridgeOptions = options;
@@ -150,8 +176,8 @@ Object.assign(hooks, {
   assert.deepEqual(exits, [], logs.join('\n'));
   assert.equal(windows.length, 1);
   ring = hooks.state.main.breadcrumbs;
-  return { ring, windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
-    dialogCalls, allowQuitCalls, respondDialog: fn => { dialogResponder = fn; },
+  return { ring, windows, Window, exits, logs, waitForLog, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
+    startupSweepCalls, dialogCalls, allowQuitCalls, respondDialog: fn => { dialogResponder = fn; },
     bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }

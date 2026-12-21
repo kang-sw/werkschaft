@@ -1022,6 +1022,25 @@ async function start() {
     }
   });
   if (updater) updater.start();
+  // Layer 3 leftover sweep (Windows only): never load the module elsewhere,
+  // never await it, and swallow logger throws so this stays fire-and-forget.
+  if (PLATFORM === 'win32') {
+    const report = (message) => { try { log(message); } catch {} };
+    try {
+      const startupSweep = optional('startup-sweep');
+      if (startupSweep && typeof startupSweep.runStartupSweep === 'function') {
+        Promise.resolve(startupSweep.runStartupSweep({
+          fs: nodeFs, tmpdir: os.tmpdir(), execPath: process.execPath, platform: PLATFORM, log,
+        })).then((result) => {
+          if (result && (result.removed || result.skipped || result.failed)) {
+            report(`Startup leftover sweep: removed=${result.removed} skipped=${result.skipped} failed=${result.failed}`);
+          }
+        }, (error) => { report(`Startup leftover sweep failed: ${error && error.message ? error.message : error}`); });
+      }
+    } catch (error) {
+      report(`Startup leftover sweep failed: ${error && error.message ? error.message : error}`);
+    }
+  }
 }
 
 // ---- exit ------------------------------------------------------------------

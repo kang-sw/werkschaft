@@ -110,17 +110,108 @@ test('portable ZIP round-trips through updater reader and keeps shared installer
   require('../scripts/windows-version-info.cjs').verify(fs.readFileSync(path.join(unpacked, win.EXE)), '0.55.0-canary.3', 'desktop');
 });
 
-test('uninstall list: every top-level entry of the shipped tree, nothing else', (t) => {
+// The one owned set both generated artifacts must describe for the tree
+// assemble() ships: current entries, the absent legacy daemon dir
+// (resources/locales ship currently), and the generated uninstaller.
+const OWNED_ENTRIES = [
+  { name: 'daemon', kind: 'dir', source: 'legacy' },
+  { name: 'ffmpeg.dll', kind: 'file', source: 'current' },
+  { name: 'locales', kind: 'dir', source: 'current' },
+  { name: 'resources', kind: 'dir', source: 'current' },
+  { name: 'resources.pak', kind: 'file', source: 'current' },
+  { name: 'uninstall.exe', kind: 'file', source: 'generated' },
+  { name: 'version', kind: 'file', source: 'current' },
+  { name: 'werkschaft-desktop.exe', kind: 'file', source: 'current' },
+];
+
+test('uninstall list: declarative WS_OWNED_ENTRIES macro over every top-level entry plus legacy and generated', (t) => {
   const { tree } = assemble(t);
   const lines = win.uninstallListNsh(tree).split('\r\n').filter(line => line && !line.startsWith(';'));
   assert.deepEqual(lines, [
-    'Delete "$INSTDIR\\ffmpeg.dll"',
-    'RMDir /r "$INSTDIR\\locales"',
-    'RMDir /r "$INSTDIR\\resources"',
-    'Delete "$INSTDIR\\resources.pak"',
-    'Delete "$INSTDIR\\version"',
-    'Delete "$INSTDIR\\werkschaft-desktop.exe"',
+    '!macro WS_OWNED_ENTRIES ACTION',
+    '  !insertmacro ${ACTION} "daemon" "dir" "legacy"',
+    '  !insertmacro ${ACTION} "ffmpeg.dll" "file" "current"',
+    '  !insertmacro ${ACTION} "locales" "dir" "current"',
+    '  !insertmacro ${ACTION} "resources" "dir" "current"',
+    '  !insertmacro ${ACTION} "resources.pak" "file" "current"',
+    '  !insertmacro ${ACTION} "uninstall.exe" "file" "generated"',
+    '  !insertmacro ${ACTION} "version" "file" "current"',
+    '  !insertmacro ${ACTION} "werkschaft-desktop.exe" "file" "current"',
+    '!macroend',
   ]);
+});
+
+test('uninstall list JSON: same owned set as the NSIS macro, {name,kind,source} in order', (t) => {
+  const { tree } = assemble(t);
+  assert.deepEqual(win.ownedEntries(tree), OWNED_ENTRIES);
+  const parsed = JSON.parse(win.uninstallListJson(tree));
+  assert.deepEqual(parsed, OWNED_ENTRIES);
+  for (const entry of parsed) assert.deepEqual(Object.keys(entry), ['name', 'kind', 'source']);
+  const inserts = [...win.uninstallListNsh(tree).matchAll(/!insertmacro \$\{ACTION\} "([^"]+)" "([^"]+)" "([^"]+)"/g)]
+    .map(([, name, kind, source]) => ({ name, kind, source }));
+  assert.deepEqual(inserts, OWNED_ENTRIES);
+});
+
+test('owned entries resolution: legacy dirs only when absent, generated uninstaller, deterministic order', () => {
+  const current = [
+    { name: 'werkschaft-desktop.exe', kind: 'file' },
+    { name: 'resources', kind: 'dir' },
+    { name: 'locales', kind: 'dir' },
+  ];
+  const expected = [
+    { name: 'daemon', kind: 'dir', source: 'legacy' },
+    { name: 'locales', kind: 'dir', source: 'current' },
+    { name: 'resources', kind: 'dir', source: 'current' },
+    { name: 'uninstall.exe', kind: 'file', source: 'generated' },
+    { name: 'werkschaft-desktop.exe', kind: 'file', source: 'current' },
+  ];
+  assert.deepEqual(win.resolveOwnedEntries(current), expected);
+  assert.deepEqual(win.resolveOwnedEntries([...current].reverse()), expected);
+  assert.deepEqual(win.resolveOwnedEntries([]), [
+    { name: 'daemon', kind: 'dir', source: 'legacy' },
+    { name: 'locales', kind: 'dir', source: 'legacy' },
+    { name: 'resources', kind: 'dir', source: 'legacy' },
+    { name: 'uninstall.exe', kind: 'file', source: 'generated' },
+  ]);
+  // Device-looking but ordinary names stay valid.
+  assert.ok(win.resolveOwnedEntries([{ name: 'console.log', kind: 'file' }]).some(e => e.name === 'console.log'));
+});
+
+test('owned entries resolution: rejects unsafe, colliding, conflicting, symlink and reserved inputs', () => {
+  const bad = (entries, pattern) => assert.throws(() => win.resolveOwnedEntries(entries), pattern);
+  for (const name of ['', '.hidden', '..', 'a/b', 'a\\b', 'a"b', '$evil', 'evil\nname', 'trailing ', 'trailing.', 'CON', 'nul.txt', 'com3']) {
+    bad([{ name, kind: 'file' }], /Unsafe installer-owned entry name/);
+  }
+  // Case/alias collisions, including across kinds.
+  bad([{ name: 'Foo.dll', kind: 'file' }, { name: 'foo.dll', kind: 'file' }], /collide case-insensitively/);
+  bad([{ name: 'Foo', kind: 'file' }, { name: 'foo', kind: 'dir' }], /Conflicting installer-owned entries/);
+  // Legacy names are directories: a current file of that name conflicts.
+  for (const name of ['daemon', 'resources', 'locales']) {
+    bad([{ name, kind: 'file' }], /Conflicting types for installer-owned entry/);
+  }
+  bad([{ name: 'link.dll', kind: 'symlink' }], /symbolic link/);
+  bad([{ name: 'link.dll', kind: 'other' }], /Unsupported installer-owned entry kind/);
+  for (const name of ['uninstall.exe', 'Uninstall.EXE', 'UNINSTALL.EXE']) {
+    bad([{ name, kind: 'file' }], /Reserved installer-owned entry name/);
+  }
+});
+
+test('uninstall list: refuses unsafe names and symlinks in the shipped tree', (t) => {
+  const unsafe = tmp(t);
+  fs.writeFileSync(path.join(unsafe, '$evil.dll'), 'x');
+  assert.throws(() => win.uninstallListNsh(unsafe), /Unsafe installer-owned entry name/);
+  const linked = tmp(t);
+  fs.writeFileSync(path.join(linked, 'real.dll'), 'x');
+  try {
+    fs.symlinkSync(path.join(linked, 'real.dll'), path.join(linked, 'link.dll'));
+  } catch {
+    // Windows symlink creation needs privilege; the pure resolver symlink
+    // case above still pins the rejection where creation is impossible.
+    if (t.skip) t.skip('symlink creation requires privileges on this platform');
+    return;
+  }
+  assert.throws(() => win.uninstallListNsh(linked), /symbolic link/);
+  assert.throws(() => win.uninstallListJson(linked), /symbolic link/);
 });
 
 test('WiX fragment: one component per file, the exe as File Id "Path", bundle-type msi, stable ids', (t) => {
@@ -170,9 +261,14 @@ test('buildNsis and buildMsi drive the tools and check the produced installers',
   const outDir = path.join(work, 'out');
   fs.mkdirSync(outDir);
   const calls = [];
+  let sidecarsAtRun;
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (args.includes('/V3')) fs.writeFileSync(args.find(a => a.startsWith('/DOUTFILE=')).slice(10), Buffer.from('MZ....'));
+    if (args.includes('/V3')) {
+      const list = args.find(a => a.startsWith('/DUNINSTALL_LIST=')).slice('/DUNINSTALL_LIST='.length);
+      sidecarsAtRun = { nsh: fs.readFileSync(list, 'utf8'), json: fs.readFileSync(`${list}.json`, 'utf8') };
+      fs.writeFileSync(args.find(a => a.startsWith('/DOUTFILE=')).slice(10), Buffer.from('MZ....'));
+    }
     if (cmd === 'light') {
       const msiOut = args[args.indexOf('-out') + 1];
       fs.writeFileSync(msiOut, Buffer.from('d0cf11e0a1b11ae1', 'hex'));
@@ -186,7 +282,11 @@ test('buildNsis and buildMsi drive the tools and check the produced installers',
   win.buildNsis({ source: tree, work, outFile: setup, version: '0.55.0', env: { WERKSCHAFT_MAKENSIS: 'makensis' }, run });
   assert.equal(calls[0][0], 'makensis');
   assert.equal(calls[0].at(-1), path.join(desktop, 'installer', 'bridge.nsi'));
-  assert.match(fs.readFileSync(path.join(work, 'uninstall-list.nsh'), 'utf8'), /Delete "\$INSTDIR\\werkschaft-desktop\.exe"/);
+  assert.match(sidecarsAtRun.nsh, /!macro WS_OWNED_ENTRIES ACTION/);
+  assert.match(sidecarsAtRun.nsh, /!insertmacro \$\{ACTION\} "werkschaft-desktop\.exe" "file" "current"/);
+  assert.deepEqual(JSON.parse(sidecarsAtRun.json), OWNED_ENTRIES);
+  assert.equal(fs.readFileSync(path.join(work, 'uninstall-list.nsh'), 'utf8'), win.uninstallListNsh(tree));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(work, 'uninstall-list.nsh.json'), 'utf8')), OWNED_ENTRIES);
   const msi = path.join(outDir, 'Werkschaft-win32-x64.msi');
   win.buildMsi({ source: tree, work, outFile: msi, version: '0.55.0', env: {}, run });
   assert.deepEqual(calls.slice(1).map(call => call[0]), ['candle', 'light']);
