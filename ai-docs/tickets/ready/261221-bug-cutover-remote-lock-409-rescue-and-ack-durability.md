@@ -5,7 +5,7 @@ related:
   261217-feat-core-holder-multitenant-shard-service: preserves Row 63 clean-Core and 3-process T3 boundary during 0.55->0.56 cutover
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 53f2532fbffc5431
+sage-review-design-reviewed: 5de664f3b6f97b70
 sage-review-completeness-reviewed: 53f2532fbffc5431
 ---
 
@@ -74,21 +74,20 @@ User-supplied live Windows 11 `0.55 -> 0.56.0-canary.3` dogfood evidence
      `agents-plugin-tool/internal/wsdashboard/full_stop_diagnostics.go#L34-L85`;
      its projection lacks `lock_profile` and `remote_cleanup_state`.
 
-Historical classification evidence (read-only `git show 3eaa55f7:<path>`):
-`GET /api/locks` is local-viewer gated and same-origin/cross-site checked;
-its default response includes history
-(`3eaa55f7:agents-plugin-tool/internal/wsdashboard/lock_routes.go#L66-L112`).
-History items expose `attempt_id`, `profile`, `exec_id`, terminal outcome as
-`state`, and result timing, outside `Info.Session`
-(`3eaa55f7:agents-plugin-tool/internal/wsdashboard/lock_view.go#L88-L143,L474-L500`).
-The schema has no `remote_cleanup_state`. The exec HUD also exposes job
-`state` and `lock_profile`, but neither lock-domain identity nor cleanup state
-(`3eaa55f7:agents-plugin-tool/internal/wsdashboard/exec_hud.go#L104-L145`).
-Thus the earlier assertion that no legacy API exposes terminal-state evidence
-outside `Info.Session` was too strong. These views provide correlation evidence;
-missing history alone proves neither terminal state nor remote cleanup.
-The conservative classifier is specified in (6407); these history fields do
-not constitute cleanup proof and must never be used to synthesize an Ack.
+Office Main's read-only dry run against the live `0.55.13-dev` daemon at
+Desktop candidate `1d0b50b88558` exposed two independent failures in (6407).
+`GET /api/locks` returned about 2.1 MB (1,257 history entries), exceeding
+the 1 MiB `RESCUE_MAX_BYTES` limit before classification. The seven-day
+`exec-lock-history.db` window had also pruned three of ten unacknowledged
+December 13 rows. Even a larger read limit would leave the 1:1 join incomplete.
+
+Shipped `0.55.12` checks the decoded value of `history` against literal `0`
+(`false` still includes history). With `GET /api/locks?history=0` the view
+skips the history snapshot and history-based layout, returns `history: []`,
+and retains the summary and current `active` and `queued` records. Each
+`attempt_id` names a domain and `profile` is empty for local work or names
+the remote profile. See `3eaa55f7:agents-plugin-tool/internal/wsdashboard/lock_routes.go:103-111`
+and `3eaa55f7:agents-plugin-tool/internal/wsdashboard/lock_view.go:88-124,179-194,235-245,334-340,373-471,474-501`.
 
 This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
 
@@ -96,14 +95,14 @@ This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
 
 ### (6404)=a - Guided `0.56` Desktop cutover rescue for shipped `0.55.x` daemons hitting remote-unacked 409
 
-- When `POST /shutdown/all` against a `0.55.x` daemon returns 409 and 100% of
-  `remaining[]` items are un-acked terminal remote-profile lock rows (zero
-  live local sessions, zero local containment-domain blockers, zero
-  unknown/attached holders), Desktop presents an explicit user confirmation
-  modal identifying the unverified remote lock count and safe profile names
-  and offering a clear Continue / Cancel choice.
-- On user confirmation, Desktop stops any remaining live non-lock holders on
-  the live `0.55.x` daemon via `POST /holders/<id>/stop` (loopback + `Origin`
+- When `POST /shutdown/all` against a `0.55.x` daemon returns 409 during
+  cutover, require every original `remaining[]` item and the live evidence
+  to pass (6427)=a. Desktop presents a second explicit Continue / Cancel
+  modal with the unverified lock count, safe profile names and warning
+  “Unverified remote work may still run.”
+- After confirmation and revalidation, Desktop stops only verified running
+  PTY residuals via `POST /holders/<id>/stop` on
+  the live `0.55.x` daemon (loopback + `Origin`
   + localhost cookie per `internal/wsdashboard/holders.go:169-206` and the
   existing `browserCookie()` helper) so `0.55.x` stops/acks them while alive,
   drains the `0.55.x` daemon via `POST /shutdown` + `waitStopped`, then
@@ -191,16 +190,65 @@ This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
   `261217-feat-core-holder-multitenant-shard-service`); introduces no new
   wire/store T3 break and preserves the 3-process clean-Core budget.
 
-### (6407) [technical, auto-confirmed from populator decision gap] - Conservative legacy rescue classification
+### (6407) - Legacy history correlation superseded by (6427)=a
 
-- Correlate every original 409 remaining item by exact nonempty `lock_domain` to exactly one `GET /api/locks` history `attempt_id`, never by holder-ID syntax or `Info.Session`. Require a nonempty safe profile token matching the Go-quoted profile in the full exact containment-error suffix: `cleanup is not durably recorded` or `cleanup has not been acknowledged`. Accept only history outcomes `pass|fail|timeout|fenced|stopped|cancelled` with nonempty `exec_id` and positive `finished_at`. Exclude `released`, active/queued matches, attached holders and all missing, duplicate, malformed, truncated, unknown or inconsistent evidence; the raw remaining count must equal the completely classified count.
-- Use authenticated bounded same-origin reads against the same daemon identity; retain existing response/log bounds. Revalidate after consent and before destructive rescue; a changed daemon, changed blockers, or failed evidence read aborts. Extract only needed allowlisted fields; never read `Info.Session`, log raw lock-history bodies, or infer cleanup proof from terminal history. Neither error suffix proves a persisted empty cleanup column; it identifies unavailable proof only. The rescue bypass remains explicit operator consent, never a fabricated Ack or database rewrite.
-- Evidence: shipped `3eaa55f7:agents-plugin-tool/internal/execjob/hosted_lock_stop.go#L63-L84`; `hosted_lock_outcome.go#L100-L107`; `internal/wsdashboard/lock_history.go#L103-L109`; `lock_view.go#L474-L500`; `internal/wslockview/domain.go#L76-L94` (all beneath `agents-plugin-tool/`).
-- Rejected: suffix-only classification, holder-ID heuristics, or assuming missing history is terminal, which cannot establish the confirmed all-terminal remote-only safety condition. Correlation is conservative and may refuse valid rows whose history was pruned; this uncertainty stays fail-closed.
+- Retire the exact 1:1 terminal history join. Keep complete classification of
+  the original 409, bounded authenticated same-origin reads, explicit consent,
+  owner revalidation and strict redaction. Missing history proves neither
+  termination nor cleanup. Never infer eligibility from holder-ID syntax,
+  synthesize Ack, rewrite the database or log raw responses.
+
+### (6427)=a - Legacy cutover using the current lock view
+
+Owner confirmed on `office-056-upgrade` on 2026-12-21. Only the Desktop
+`0.55.x` cutover path changes. The following checks must all pass.
+
+- Require a nonempty 409 `remaining[]` with every original row classified.
+  Keep `hasFrozenLockShape` with `attached === false`, no PID, child or
+  cause, no live protocol or start time, and `restart_safe` false or absent.
+  Frozen `protocol` and `started_at` can be zero or absent
+  (`3eaa55f7:agents-plugin-tool/internal/wsholder/manager.go:104-120`).
+  Require a unique exact UUID `lock_domain` (reject case collisions), a
+  bounded unique `id`, no modern remote proof fields and the exact containment
+  error with a safe quoted non-`local` remote profile ending in
+  `cleanup is not durably recorded` or `cleanup has not been acknowledged`.
+- Require HTTP 200 and a valid JSON object within `RESCUE_MAX_BYTES` from
+  `GET /api/locks?history=0`. Require absent or empty-string `error`, a
+  `summary` object with strictly numeric `remote_active === 0`, and both
+  `active` and `queued` arrays. Every entry must be a record with a valid
+  UUID `attempt_id` and `profile === ""`. Reject any domain matching a 409
+  blocker, including case variants, and any remote entry even on an
+  unrelated domain. Never consult history for eligibility.
+- Keep the complete `/holders` census (`incomplete` false or absent, lock IDs
+  absent or frozen, only verified running PTY residuals) and verified owner
+  proof from `/health` (normalized `0.55.<patch>`, 64 lowercase hex digits
+  for `content_hash`, valid `pid`). After consent revalidate identity, proof,
+  census and the current lock view before any destructive request. After
+  any verified PTY stops and census check, repeat unflagged
+  `POST /shutdown/all`. A repeated 409 requires a fresh passing lock view
+  and `sameEvidence` for every blocker before the `POST /shutdown` upgrade
+  drain. Fail closed on changed or unavailable evidence. Keep the OS death
+  check and (6411) retirement boundary. No legacy override flag.
+- The current view excludes visible conflicts. Remote work can still run
+  without verified cleanup, which is why (6404) requires separate consent.
+  The `0.56+` path retains its existing `?history=0` checks and (6409)
+  durable terminal gate. No wire or store change.
 
 ### (6408) [technical, auto-confirmed from populator decision gap] - Frozen legacy acceptance
 
-- Require native Windows cutover acceptance from shipped `0.55.12` (`3eaa55f7`) to the staged `v0.56.0-canary.4` payload, plus the incident `0.55.13-dev` baseline when available. Record exact binary hashes and versions. Test both explicit consent and cancellation, mixed/unknown blockers, daemon drain, and zero surviving prior-minor processes. Rejected: `0.55.13-dev`-only acceptance, which cannot establish the explicitly confirmed direct-upgrade promise for shipped `0.55.12`.
+- Require native Windows 11 cutover from shipped `0.55.12` (`3eaa55f7`) to
+  staged `v0.56.0-canary.4`. Record exact versions and binary hashes. Repeat
+  with the incident `0.55.13-dev` when available. That build alone cannot
+  establish the shipped direct upgrade.
+- Verify successful consent, drain and zero surviving prior-minor processes
+  with unacknowledged remote rows aged out of history (>7 days) and default
+  history larger than 1 MiB. Confirm all legacy lock reads use
+  `?history=0` and return `history: []` within the original limit.
+- Verify refusal on cancellation, mixed or unknown blockers, any matching
+  active or queued domain (including case variants), missing, malformed or
+  nonzero `summary.remote_active`, any nonempty profile in either array,
+  malformed entries, invalid or oversized responses, changed evidence or
+  invalid owner proof. No rescue drain or flagged launch on refusal.
 
 ### (6409) [technical, auto-confirmed reviewer autonomous] - Known terminal override states
 
@@ -222,6 +270,10 @@ This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
 - Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
 - Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 
+- R2 after `1d0b50b885584eeae4d03588085ad5315557f149` is limited to this
+  ready ticket and the Desktop files named in Phase 1 and Verification.
+  Zero `.go` changes. Retain the macOS Go `-race` verification at that head
+  and the ThinkPad Windows 11 Go/binary build baseline.
 - Reference manuals: `ai-docs/manuals/release-compatibility.md`,
   `ai-docs/manuals/testing.md`, `ai-docs/manuals/performance.md`,
   `ai-docs/manuals/shipped-surface-boundary.md`, and
@@ -275,10 +327,17 @@ This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
 
 ### Phase 1: Rescue, durability, override, and observability (ship in `v0.56.0-canary.4`)
 
-- Desktop guided `0.55.x` rescue: apply (6407) complete-match classification
-  and post-consent revalidation; confirmation modal on 100% remote-unacked
-  409, live non-lock holder stop on the `0.55.x` daemon, daemon drain,
-  then staged `0.56` launch with `--cutover-stop-holders`.
+- Desktop R2 under `agents-plugin-tool/desktop/electron/` implements
+  (6427)=a for (6404). In `daemon-endpoint.cjs`, use the literal
+  `GET /api/locks?history=0` for inspection, resume and the 409 recheck.
+  Replace the legacy history join in `historyMatchesPlan`. In
+  `remote-lock-rescue.cjs`, remove `correlateHistory` and
+  `ACCEPTED_HISTORY_OUTCOMES`. Use the same live checks on every legacy
+  read. Remove history-only requirements for `execId`, `outcome` and
+  `finishedAt` from evidence, plan validation and comparison. Preserve exact
+  blocker identity, profile, reason and count through `sameEvidence`.
+  Keep the second modal, verified PTY stops, drain, death check and staged
+  `0.56` launch with `--cutover-stop-holders`.
 - `0.56` daemon defense-in-depth: `StopPriorMinorHolders` dead-owner
   retirement must not deadlock on the dead daemon's consumer Ack before
   `Client.Shutdown`.
@@ -303,14 +362,20 @@ This ticket ships together in `v0.56.0-canary.4` as a single bounded phase.
   `TestWindowsTestStaticGuards` (defined in
   `agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98` and
   `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`).
-- Desktop unit tests: `npm test` in `agents-plugin-tool/desktop` covering
-  `full-stop-diagnostics`, `daemon-endpoint`, `runtime-manager`, and `close`
-  cutover/full-quit rescue, version gating, and strict redaction. Include
-  frozen legacy 409/history fixtures for (6407): all accepted terminal outcomes,
-  released/active/queued exclusion, missing/duplicate/mismatched history,
-  malformed or truncated reads, mixed local/attached blockers, consent-time
-  changes and daemon replacement. Prove no Session access or synthetic Ack.
-- Real Windows 11 end-to-end `0.55.12 -> v0.56.0-canary.4` cutover
-  acceptance is required per (6408), including exact binary hashes, consent /
-  cancel, mixed / unknown blockers, drain, and zero surviving prior-minor
-  processes. Repeat with incident `0.55.13-dev` when available.
+- In `agents-plugin-tool/desktop/test/` update
+  `remote-lock-rescue.test.cjs`, `remote-lock-cutover.test.cjs`,
+  `daemon-endpoint.test.cjs`, `runtime-manager.test.cjs` and
+  `fixtures/legacy-05512-locks.json`. Replace the old join assertions with
+  (6408)'s positive and negative cases. Assert the exact request on every
+  legacy read, including post-consent revalidation. Exercise both arrays,
+  malformed or missing fields, string `"0"`, nonempty `error`, truncated
+  JSON and responses over 1 MiB. Keep mixed/local/attached, census, changed
+  blocker, owner replacement, cancellation, modern cutover/full-quit and
+  redaction coverage. Prove no `Info.Session` access or synthetic Ack.
+- Run Desktop `npm test` with zero warnings, the Chromium toast check if
+  touched, `git diff --check` and `ws/tickets.verify`. Verify
+  `git diff --name-only 1d0b50b885584eeae4d03588085ad5315557f149..HEAD`
+  lists only this ticket and `agents-plugin-tool/desktop/` files with zero
+  `.go` files. Record fresh 4/4 `:large` read-only review receipts for
+  `55d290e0a5ae4fb414f75cd9119b157cc32fd1d7..<new_head>`.
+- Complete the native Windows 11 acceptance in (6408).
