@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,14 +13,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Regression coverage for the Launch-to-Spawn reservation handoff
-// (261222-bug-holderhub-spawn-retiring-generation-errstopping-gap, items
-// 1-3): a reserved entry keeps its generation admission pin
-// (pendingSpawn, g.inflight == 1) from Launch* until Spawn consumes it,
-// Stop, Close, or a fence sweep releases it exactly once.
-//
-// retireOtherHashes is synchronous, so assertions immediately after it
-// are a causal barrier: no sleep or poll proves the sweep stayed out.
+// A reserved entry keeps its generation admission pin (pendingSpawn,
+// g.inflight == 1) from Launch* until Spawn consumes it or Stop, Close,
+// or a fence sweep releases it exactly once. retireOtherHashes is
+// synchronous, so assertions right after it prove the sweep stayed out.
 
 type srEnv struct {
 	mode  string
@@ -35,10 +30,9 @@ type srEnv struct {
 	procs func() []*process
 }
 
-// srSetup launches a real reservation through the named production
-// path. Native/PTY services get a fake clock so remote reservation
-// expiry cannot race an assertion; only the tenant expiry test
-// advances it.
+// srSetup launches a real reservation via the named path. A fake clock
+// keeps remote reservation expiry from racing assertions; only the
+// tenant expiry test advances it.
 func srSetup(t *testing.T, mode string) *srEnv {
 	t.Helper()
 	env := &srEnv{mode: mode}
@@ -136,8 +130,8 @@ func srStopUnknown(t *testing.T, env *srEnv, msg string) {
 	srRequirePin(t, env, msg, 0, false, false)
 }
 
-// TestSpawnRetirementLaunchShardPinBlocksSweepUntilSpawn is verification
-// item 1 for the Core tenant LaunchShard path.
+// TestSpawnRetirementLaunchShardPinBlocksSweepUntilSpawn covers the
+// Core tenant LaunchShard reservation.
 func TestSpawnRetirementLaunchShardPinBlocksSweepUntilSpawn(t *testing.T) {
 	env := srSetup(t, "launchShard")
 	srRequirePin(t, env, "after LaunchShard", 1, true, true)
@@ -149,10 +143,8 @@ func TestSpawnRetirementLaunchShardPinBlocksSweepUntilSpawn(t *testing.T) {
 
 	srSpawn(t, env)
 	srRequirePin(t, env, "after Spawn consumed the pin", 0, false, true)
-	// Let the child exit naturally: a hub Stop racing the retirement
-	// worker's claim would be refused as ErrStopping by persistExit
-	// while generation.retiring is set, so the exit (whose Ack the
-	// exit-retry path settles) is the deterministic clean ending.
+	// Let the child exit naturally: a racing hub Stop could be refused
+	// during retirement, but the exit-retry path settles this ending.
 	procs := env.procs()
 	if len(procs) == 0 {
 		t.Fatal("tenant Spawn started no process")
@@ -165,8 +157,8 @@ func TestSpawnRetirementLaunchShardPinBlocksSweepUntilSpawn(t *testing.T) {
 	}
 }
 
-// TestSpawnRetirementLaunchWithPinBlocksSweepUntilSpawn is verification
-// item 1 for the native LaunchWith path.
+// TestSpawnRetirementLaunchWithPinBlocksSweepUntilSpawn covers the
+// native LaunchWith reservation.
 func TestSpawnRetirementLaunchWithPinBlocksSweepUntilSpawn(t *testing.T) {
 	env := srSetup(t, "launchWith")
 	srRequirePin(t, env, "after LaunchWith", 1, true, true)
@@ -183,8 +175,8 @@ func TestSpawnRetirementLaunchWithPinBlocksSweepUntilSpawn(t *testing.T) {
 	waitRetired(t, env.h, env.svc, env.g)
 }
 
-// TestSpawnRetirementPTYLaunchPinBlocksSweepUntilSpawn is verification
-// item 1 for the PTY Launch path.
+// TestSpawnRetirementPTYLaunchPinBlocksSweepUntilSpawn covers the PTY
+// Launch reservation.
 func TestSpawnRetirementPTYLaunchPinBlocksSweepUntilSpawn(t *testing.T) {
 	env := srSetup(t, "ptyLaunch")
 	srRequirePin(t, env, "after PTY Launch", 1, true, true)
@@ -201,10 +193,9 @@ func TestSpawnRetirementPTYLaunchPinBlocksSweepUntilSpawn(t *testing.T) {
 	waitRetired(t, env.h, env.svc, env.g)
 }
 
-// TestSpawnRetirementSpawnErrorSplit is verification item 2, plus
-// Stop-after-failed-Spawn: live-hub draining/replaced refusals are
-// ErrHolderDraining (never ErrStopping), missing entries keep their
-// unknown/detached errors, and a failed Spawn leaves nothing to stop.
+// TestSpawnRetirementSpawnErrorSplit: draining/replaced refusals on a
+// live hub are ErrHolderDraining (never ErrStopping), missing entries
+// keep unknown/detached errors, and a failed Spawn leaves nothing to stop.
 func TestSpawnRetirementSpawnErrorSplit(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		h, _, _, _, _, _ := fixture(t, nil)
@@ -276,9 +267,9 @@ func TestSpawnRetirementSpawnErrorSplit(t *testing.T) {
 	})
 }
 
-// TestSpawnRetirementStoppingReleasesPendingWithoutStop is the genuine
-// shutdown half of item 2: h.stopping set directly (no Stop call) makes
-// Spawn refuse with ErrStopping and release the transferred pin.
+// TestSpawnRetirementStoppingReleasesPendingWithoutStop: h.stopping set
+// directly (no Stop) makes Spawn refuse with ErrStopping and release
+// the transferred pin itself.
 func TestSpawnRetirementStoppingReleasesPendingWithoutStop(t *testing.T) {
 	for _, mode := range []string{"launchWith", "launchShard", "ptyLaunch"} {
 		t.Run(mode, func(t *testing.T) {
@@ -301,17 +292,15 @@ func TestSpawnRetirementStoppingReleasesPendingWithoutStop(t *testing.T) {
 			if errors.As(err, &draining) {
 				t.Fatalf("stopping Spawn reported draining: %v", err)
 			}
-			// No Stop was called: the refusal itself released the pin.
 			srRequirePin(t, env, "after stopping Spawn refusal", 0, false, false)
 		})
 	}
 }
 
-// TestSpawnRetirementStopReleasesPinAndRetiresAfterRemoteExpiry is the
-// Stop half of item 3: Stop (and double-Stop) release the pin exactly
-// once, and the old generation then retires - for the tenant-capable
-// Core only after the remote reservation expires on the fake clock,
-// because its final inventory pins physical shutdown until expiry.
+// TestSpawnRetirementStopReleasesPinAndRetiresAfterRemoteExpiry: Stop
+// (and double-Stop) release the pin once; the old generation then
+// retires - for the tenant Core only after fake-clock remote expiry,
+// which its final inventory waits for.
 func TestSpawnRetirementStopReleasesPinAndRetiresAfterRemoteExpiry(t *testing.T) {
 	for _, mode := range []string{"launchWith", "launchShard", "ptyLaunch"} {
 		t.Run(mode, func(t *testing.T) {
@@ -343,9 +332,7 @@ func TestSpawnRetirementStopReleasesPinAndRetiresAfterRemoteExpiry(t *testing.T)
 					t.Fatalf("physical shutdowns=%d, want 1", n)
 				}
 			case "launchWith":
-				// Legacy/native retirement treats a reserved remote
-				// child as eligible (generation_retirement_test.go),
-				// so no fake-clock expiry is needed here.
+				// Native retirement needs no fake-clock expiry.
 				expectedHash(t, env.h, "core", strings.Repeat("b", 64))
 				env.h.retireOtherHashes()
 				waitRetired(t, env.h, env.svc, env.g)
@@ -358,9 +345,8 @@ func TestSpawnRetirementStopReleasesPinAndRetiresAfterRemoteExpiry(t *testing.T)
 	}
 }
 
-// TestSpawnRetirementAbandonedCloseAndStopAllFenced is the abandoned
-// half of item 3: a Launch* caller that never calls Spawn or Stop
-// cannot deadlock Close or a fenced stop; both sweep the pin.
+// TestSpawnRetirementAbandonedCloseAndStopAllFenced: a caller that
+// never Spawns or Stops must not deadlock Close or a fenced stop.
 func TestSpawnRetirementAbandonedCloseAndStopAllFenced(t *testing.T) {
 	for _, mode := range []string{"launchWith", "launchShard", "ptyLaunch"} {
 		t.Run("close-"+mode, func(t *testing.T) {
@@ -412,10 +398,8 @@ func TestSpawnRetirementAbandonedCloseAndStopAllFenced(t *testing.T) {
 }
 
 // TestSpawnRetirementManagedPostReserveClose parks launchManaged after
-// a successful Reserve (the launchReserved hook runs outside locks,
-// immediately before publication), lets Close set closed and sweep,
-// then resumes publication: no entry may appear and the launch
-// admission is released exactly once.
+// Reserve (outside locks, before publication) while Close sweeps:
+// no entry may appear and admission is released exactly once.
 func TestSpawnRetirementManagedPostReserveClose(t *testing.T) {
 	for _, mode := range []string{"launchWith", "ptyLaunch"} {
 		t.Run(mode, func(t *testing.T) {
@@ -438,15 +422,11 @@ func TestSpawnRetirementManagedPostReserveClose(t *testing.T) {
 			}
 			launchDone := make(chan struct{})
 			closeDone := make(chan struct{})
-			var closeStarted atomic.Bool
 			var launchID string
 			var launchErr error
 			t.Cleanup(func() {
 				unblock()
 				wstestutil.WaitSignal(t, "post-Reserve launch joined", launchDone)
-				if closeStarted.Load() {
-					wstestutil.WaitSignal(t, "post-Reserve Close joined", closeDone)
-				}
 			})
 			go func() {
 				defer close(launchDone)
@@ -458,11 +438,17 @@ func TestSpawnRetirementManagedPostReserveClose(t *testing.T) {
 			}()
 			wstestutil.WaitSignal(t, "launch parked after Reserve", entered)
 
-			closeStarted.Store(true)
 			go func() {
 				defer close(closeDone)
 				h.Close()
 			}()
+			// Registered only once Close has started, in this goroutine;
+			// unblocking first lets a parked launch refuse publication
+			// so Close can finish.
+			t.Cleanup(func() {
+				unblock()
+				wstestutil.WaitSignal(t, "post-Reserve Close joined", closeDone)
+			})
 			// Causal barrier: Close holds mu through closed=true and the
 			// pending sweep, so observing closed under mu proves both ran.
 			wstestutil.Wait(t, "hub closed before publication", func() (bool, string) {
@@ -486,12 +472,11 @@ func TestSpawnRetirementManagedPostReserveClose(t *testing.T) {
 	}
 }
 
-// TestSpawnRetirementAttemptedAmbiguousRetainsCensus covers an
-// attempted Spawn whose outcome is ambiguous (mirroring
-// TestAmbiguousSpawnDoesNotAllocateReplacement): a repeated Spawn on
-// the retiring generation is a non-retryable ErrDetached that retains
-// the census entry, and Stop on the native attempted reservation goes
-// through the RPC proof path instead of silently forgetting it.
+// TestSpawnRetirementAttemptedAmbiguousRetainsCensus: an ambiguous
+// attempted Spawn retains its census entry - a repeated Spawn on the
+// retiring generation is a non-retryable ErrDetached, and Stop on a
+// connected attempted reservation reaches the RPC proof path instead
+// of the local reserved fallback.
 func TestSpawnRetirementAttemptedAmbiguousRetainsCensus(t *testing.T) {
 	t.Run("native-ambiguous", func(t *testing.T) {
 		env := srSetup(t, "launchWith")
@@ -537,26 +522,41 @@ func TestSpawnRetirementAttemptedAmbiguousRetainsCensus(t *testing.T) {
 		}
 	})
 
-	t.Run("tenant-synthetic-attempted", func(t *testing.T) {
-		env := srSetup(t, "launchShard")
-		e := entryOf(env.h, env.id)
-		// Synthetic attempted status (an ambiguous outcome cannot be
-		// produced on the tenant transport without breaking its
-		// shared client): set it under transportMu -> Hub.mu, the
-		// same order Spawn records its attempt under.
-		e.transportMu.Lock()
-		env.h.mu.Lock()
-		e.spawnAttempted = true
-		env.h.mu.Unlock()
-		e.transportMu.Unlock()
-		lrRetiring(env.h, env.g, true)
-
-		_, err := env.h.Spawn(env.id, env.spawnSpec())
-		var draining *core.ErrHolderDraining
-		if !errors.Is(err, wsholder.ErrDetached) || errors.As(err, &draining) || errors.Is(err, wsholder.ErrStopping) {
-			t.Fatalf("repeated retiring Spawn=%v, want non-retryable ErrDetached", err)
+	t.Run("native-attempted-connected-stop", func(t *testing.T) {
+		h, _, _, g, _, _ := fixture(t, nil)
+		id := reserve(t, h, g, "worker")
+		e := entryOf(h, id)
+		if e == nil {
+			t.Fatal("reserve left no entry")
 		}
-		// The attempted branch neither consumes nor releases the pin.
-		srRequirePin(t, env, "after repeated retiring Spawn", 1, true, true)
+		// Post-attempt state: the unpinned reserve holds no pin, so
+		// marking the attempt under transportMu -> Hub.mu (Spawn's
+		// order) mirrors an ambiguous Spawn whose reply never landed.
+		e.transportMu.Lock()
+		h.mu.Lock()
+		e.spawnAttempted = true
+		connected := e.clientLocked() != nil && e.clientLocked().Err() == nil
+		h.mu.Unlock()
+		e.transportMu.Unlock()
+		if !connected {
+			t.Fatal("test setup: client is not connected")
+		}
+
+		// Epoch 0 was never recorded, so the server refuses detached;
+		// the entry must survive for census instead of a local forget.
+		var protocol *core.Error
+		if err := h.Stop(id); !errors.As(err, &protocol) || protocol.Code != "detached" {
+			t.Fatalf("Stop attempted reservation=%v, want server detached refusal", err)
+		}
+		if entryOf(h, id) != e {
+			t.Fatal("attempted reservation vanished after Stop")
+		}
+		found := false
+		for _, holder := range h.List().Holders {
+			found = found || holder.ID == id
+		}
+		if !found {
+			t.Fatal("attempted reservation vanished from census")
+		}
 	})
 }
