@@ -194,10 +194,11 @@ func (emptySessionSource) ReadSession(Registration) (SessionData, bool, error) {
 func TestWaitForSuccessorHonorsExplicitShortTimeout(t *testing.T) {
 	dir := t.TempDir()
 	opts := EnsureOptions{
-		Dir:          dir,
-		Version:      "1.0.0",
-		StartWait:    150 * time.Millisecond,
-		PollInterval: 10 * time.Millisecond,
+		Dir:               dir,
+		Version:           "1.0.0",
+		StartWait:         150 * time.Millisecond,
+		SuccessorProgress: zeroSuccessorProgress,
+		PollInterval:      10 * time.Millisecond,
 	}
 	start := time.Now()
 	if waitForSuccessor(context.Background(), testClient(), opts, "old-token", false, io.Discard, false) {
@@ -426,7 +427,7 @@ func TestWaitForSuccessorShortBudgetWithLongPoll(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
-	opts := EnsureOptions{Dir: t.TempDir(), StartWait: time.Millisecond, PollInterval: time.Hour}
+	opts := EnsureOptions{Dir: t.TempDir(), StartWait: time.Millisecond, PollInterval: time.Hour, SuccessorProgress: zeroSuccessorProgress}
 	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "wait joined", done) })
 	go func() {
 		defer close(done)

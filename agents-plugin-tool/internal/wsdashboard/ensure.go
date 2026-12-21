@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -109,8 +110,9 @@ type EnsureOptions struct {
 	// emitted by an in-process successor. The successor wait uses the
 	// "cutover" / "cutover-recovered" transitions to delimit its distinct
 	// CutoverPhaseWait window; other stages change nothing. Nil (detached
-	// successors, whose progress has no channel back to the starter) keeps
-	// the drain/startup two-phase budget unchanged.
+	// successors, whose progress has no channel back to the starter)
+	// earns the detached cutover budget when the spawn crosses the floor
+	// or resumes a pending intent (see waitForSuccessor).
 	SuccessorProgress func() (stage string, seq uint64)
 	// SuccessorFailure, when non-nil, returns the in-process successor's
 	// recorded startup failure once it has finished failing. A failed wait
@@ -456,25 +458,37 @@ func keepRunning(info HealthInfo, opts EnsureOptions) bool {
 	return true
 }
 
-// detachedCutoverMinStartWait is the smallest production-scale startup
-// wait that earns a detached successor its distinct cutover-covering
-// deadline (see waitForSuccessor). Sub-second waits are explicit
-// fail-fast fuses and keep the legacy budget.
-const detachedCutoverMinStartWait = time.Second
+// DetachedCutoverPhaseWaitTestEnv is a test-only deterministic budget
+// hook for binary-level detached-successor tests: when set to a
+// duration in (0, 2s], it replaces CutoverPhaseWait in the detached
+// cutover budget so a genuine detached starter can expire into census
+// classification without waiting out the production phase. Unset,
+// invalid, or oversized values keep the production CutoverPhaseWait.
+const DetachedCutoverPhaseWaitTestEnv = "WS_MCP_TEST_DETACHED_CUTOVER_PHASE_WAIT"
+
+func detachedCutoverPhaseWait() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv(DetachedCutoverPhaseWaitTestEnv)); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 && d <= 2*time.Second {
+			return d
+		}
+	}
+	return CutoverPhaseWait
+}
 
 // successorCutoverPending reports whether a successor spawned for opts
 // is expected to run the holder-cutover work: the candidate crosses the
 // durable minor floor, or a committed cutover intent is still pending
-// recovery. It reads only the bounded floor/intent markers (never a
-// sessions scan); anything unreadable falls through to the intent
-// check, and a present-but-corrupt intent counts as pending so the
-// bounded distinct deadline stays fail-safe.
+// recovery. It reads only the bounded floor marker and Lstat-s the
+// intent marker (never a sessions scan, and never the intent content,
+// which may be large): anything unreadable falls through to the intent
+// presence check, and a present-but-corrupt intent counts as pending so
+// the bounded distinct deadline stays fail-safe.
 func successorCutoverPending(opts EnsureOptions) bool {
 	if floor, hasFloor, err := ReadMinorFloor(opts.Dir); err == nil && firstHolderCutoverCrossing(opts.Version, floor, hasFloor) {
 		return true
 	}
-	_, hasIntent, _ := readHolderCutoverIntent(opts.Dir)
-	return hasIntent
+	_, err := os.Lstat(filepath.Join(opts.Dir, holderCutoverIntentFile))
+	return err == nil
 }
 
 // waitForSuccessor polls the endpoint file until it names a healthy daemon
@@ -494,18 +508,18 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	budget := newSuccessorWaitBudget(time.Now(), wait, draining)
-	if opts.SuccessorProgress == nil && wait >= detachedCutoverMinStartWait && successorCutoverPending(opts) {
+	if opts.SuccessorProgress == nil && successorCutoverPending(opts) {
 		// A detached successor reports no progress back to the starter,
 		// so its cutover phase cannot be delimited by stages. When this
 		// spawn is known to cross the holder-cutover floor (or to resume
-		// a committed pending recovery), give the wait a distinct,
-		// bounded deadline covering drain + cutover + startup instead
-		// of letting the plain startup window expire (and the starter
-		// re-scan) while the successor is still stopping/reconciling
-		// under dashboard.lock. A sub-second StartWait is a deliberate
-		// fail-fast fuse some callers/tests use to expire the wait and
-		// classify; it keeps the legacy two-phase budget unchanged.
-		budget = newSuccessorWaitBudgetDetachedCutover(time.Now(), wait, draining, CutoverPhaseWait)
+		// a committed pending recovery), give the wait the phased
+		// detached budget instead of letting the plain startup window
+		// expire (and the starter re-scan) while the successor is still
+		// stopping/reconciling under dashboard.lock: the drain window
+		// first when draining, then cutover + startup from handoff.
+		// Every detached crossing earns this budget regardless of the
+		// requested startup wait.
+		budget = newSuccessorWaitBudgetDetachedCutover(time.Now(), wait, draining, detachedCutoverPhaseWait())
 	}
 	deadline := time.NewTimer(time.Until(budget.deadline))
 	defer deadline.Stop()
@@ -605,8 +619,8 @@ type successorWaitBudget struct {
 	draining    bool
 	inCutover   bool
 	cutoverDone bool
-	// detachedCutover marks a no-progress-callback budget whose single
-	// deadline covers drain + cutover + startup (see
+	// detachedCutover marks a no-progress-callback budget expected to
+	// run the cutover phase (see
 	// newSuccessorWaitBudgetDetachedCutover). It starts inCutover
 	// because the cutover phase is inside the covered span, and handoff
 	// re-arms the remaining cutover+startup span instead of startup
@@ -629,14 +643,17 @@ func newSuccessorWaitBudgetCutover(now time.Time, startup time.Duration, drainin
 
 // newSuccessorWaitBudgetDetachedCutover bounds a detached successor
 // (no progress callback) that is known to cross or resume holder
-// cutover: drain (when replacing) + the distinct cutover phase + the
-// ordinary startup window, measured from the wait start. Bounded like
-// every other phase; a healthy endpoint inside the span still succeeds
+// cutover. The initial deadline is the drain window alone when
+// replacing (SuccessorLockWait), otherwise the cutover phase plus the
+// ordinary startup window; handoff re-arms the remaining
+// cutover+startup span (see observeStage), so the drain window is
+// never double-counted against the later phases. Bounded like every
+// other phase; a healthy endpoint inside the span still succeeds
 // immediately, and expiry keeps the census-based typed classification.
 func newSuccessorWaitBudgetDetachedCutover(now time.Time, startup time.Duration, draining bool, cutoverWait time.Duration) successorWaitBudget {
 	total := cutoverWait + startup
 	if draining {
-		total += SuccessorLockWait
+		total = SuccessorLockWait
 	}
 	return successorWaitBudget{
 		deadline:        now.Add(total),

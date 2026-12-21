@@ -113,6 +113,7 @@ func TestHolderCutoverMatrixOriginalOwnerDurableRecovery(t *testing.T) {
 				opts := ensureOpts(dir, "0.56.0-dev", spawn)
 				opts.HTTP = srv.Client()
 				opts.StartWait = time.Millisecond
+				opts.SuccessorProgress = zeroSuccessorProgress
 				opts.PollInterval = time.Hour
 				opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
 					t.Error("PrepareSuccessor called on the unreachable-predecessor spawn path")

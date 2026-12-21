@@ -496,18 +496,26 @@ func TestEnsureWaitGuidanceSkipsCensusWhileSuccessorInFlight(t *testing.T) {
 	})
 }
 
+// zeroSuccessorProgress models an in-process successor that never
+// reports a cutover stage. Fake timeout tests install it so a tiny
+// StartWait keeps the legacy short budget and expires into census
+// classification; the genuine detached budget is exercised directly
+// below and by the binary-level detached CLI test.
+func zeroSuccessorProgress() (string, uint64) { return "", 0 }
+
 // A detached successor (no progress callback) known to cross the floor
-// or resume a pending recovery gets one bounded deadline covering
-// drain + cutover + startup; handoff re-arms only the remaining
-// cutover+startup span. Detection reads only the floor/intent markers.
+// or resume a pending recovery gets the phased detached budget: the
+// drain window first when draining, then handoff re-arms the remaining
+// cutover+startup span. Detection reads only the floor marker and
+// Lstat-s the intent marker.
 func TestWaitForSuccessorBudgetDetachedCutoverPhase(t *testing.T) {
 	now := time.Unix(0, 0)
 	startup := 10 * time.Second
 	cutover := time.Minute
 
-	t.Run("draining budget covers all three phases", func(t *testing.T) {
+	t.Run("draining budget starts with drain window and re-arms remaining phases", func(t *testing.T) {
 		b := newSuccessorWaitBudgetDetachedCutover(now, startup, true, cutover)
-		wantDeadline := now.Add(SuccessorLockWait + cutover + startup)
+		wantDeadline := now.Add(SuccessorLockWait)
 		if !b.deadline.Equal(wantDeadline) {
 			t.Fatalf("deadline = %v, want %v", b.deadline, wantDeadline)
 		}
@@ -532,6 +540,13 @@ func TestWaitForSuccessorBudgetDetachedCutoverPhase(t *testing.T) {
 		}
 	})
 
+	t.Run("draining without handoff expires as handoff timeout", func(t *testing.T) {
+		b := newSuccessorWaitBudgetDetachedCutover(now, startup, true, cutover)
+		if reason := b.observeStage(now.Add(SuccessorLockWait), false, ""); !strings.Contains(reason, "predecessor handoff timeout") {
+			t.Fatalf("drain expiry = %q, want predecessor handoff timeout", reason)
+		}
+	})
+
 	t.Run("absence budget is cutover plus startup", func(t *testing.T) {
 		b := newSuccessorWaitBudgetDetachedCutover(now, startup, false, cutover)
 		if want := now.Add(cutover + startup); !b.deadline.Equal(want) {
@@ -544,6 +559,31 @@ func TestWaitForSuccessorBudgetDetachedCutoverPhase(t *testing.T) {
 			t.Fatalf("expiry = %q, want cutover timeout", reason)
 		}
 	})
+}
+
+// The test-only env hook shortens only the detached cutover phase
+// for binary-level tests; invalid or oversized values fall back to
+// the production phase so it can never widen a budget.
+func TestDetachedCutoverPhaseWaitTestHook(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", CutoverPhaseWait},
+		{"1ms", time.Millisecond},
+		{"2s", 2 * time.Second},
+		{"bogus", CutoverPhaseWait},
+		{"0s", CutoverPhaseWait},
+		{"-1s", CutoverPhaseWait},
+		{"3s", CutoverPhaseWait},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv(DetachedCutoverPhaseWaitTestEnv, tc.raw)
+			if got := detachedCutoverPhaseWait(); got != tc.want {
+				t.Fatalf("detachedCutoverPhaseWait(%q) = %s, want %s", tc.raw, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestSuccessorCutoverPendingDetection(t *testing.T) {
@@ -572,6 +612,18 @@ func TestSuccessorCutoverPendingDetection(t *testing.T) {
 		}
 		if !successorCutoverPending(EnsureOptions{Dir: dir, Version: "0.56.1"}) {
 			t.Fatal("pending intent not detected")
+		}
+	})
+	t.Run("unreadable intent content still counts by presence alone", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.56\n")
+		// Presence is Lstat-only: garbage (or a large streamed intent)
+		// counts as pending without ever reading the content.
+		if err := os.WriteFile(filepath.Join(dir, holderCutoverIntentFile), []byte("not a valid intent\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !successorCutoverPending(EnsureOptions{Dir: dir, Version: "0.56.1"}) {
+			t.Fatal("present intent with unreadable content not detected as pending")
 		}
 	})
 }

@@ -146,7 +146,12 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir := dashboardTestEnv(t)
-			env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))
+			// Genuine detached starter: keep the production detached
+			// cutover budget semantics, shortened only by the test-only
+			// deterministic budget hook so the 1ms start-wait below
+			// expires into census classification instead of waiting
+			// out the production cutover phase.
+			env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true), wsdashboard.DetachedCutoverPhaseWaitTestEnv+"=1ms")
 			env = filterDaemonServeEnvironment(env)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)

@@ -164,6 +164,7 @@ func TestEnsureHandoffCutoverPreliminaryRefusesRealHolderWork(t *testing.T) {
 				opts.HTTP = srv.Client()
 				opts.SpawnBeforeShutdown = spawnBefore
 				opts.StartWait = time.Millisecond
+				opts.SuccessorProgress = zeroSuccessorProgress
 				opts.PollInterval = time.Hour
 				opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
 					t.Error("PrepareSuccessor called despite preliminary preflight refusal")
@@ -227,6 +228,7 @@ func TestEnsureHandoffCutoverRacingWorkAndOriginalOwnerRecovery(t *testing.T) {
 			opts := ensureOpts(dir, "0.56.0-dev", spawn)
 			opts.HTTP = srv.Client()
 			opts.StartWait = time.Millisecond
+			opts.SuccessorProgress = zeroSuccessorProgress
 			opts.PollInterval = time.Hour
 			opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
 				t.Error("PrepareSuccessor called on the unreachable-predecessor spawn path")
@@ -372,6 +374,7 @@ func TestEnsureHandoffCutoverDetachedCensusAndArgv(t *testing.T) {
 			return nil
 		})
 		opts.StartWait = time.Millisecond
+		opts.SuccessorProgress = zeroSuccessorProgress
 		opts.PollInterval = time.Hour
 		outcome, err := Ensure(context.Background(), opts)
 		if outcome != OutcomeUnavailable || !errors.Is(err, ErrCutoverHoldersActive) ||
@@ -397,6 +400,7 @@ func TestEnsureHandoffCutoverDetachedCensusAndArgv(t *testing.T) {
 		})
 		opts.CutoverStopHolders = true
 		opts.StartWait = time.Millisecond
+		opts.SuccessorProgress = zeroSuccessorProgress
 		opts.PollInterval = time.Hour
 		outcome, err := Ensure(context.Background(), opts)
 		if outcome != OutcomeUnavailable || err == nil || !strings.Contains(err.Error(), "successor did not become ready") {
@@ -425,6 +429,7 @@ func TestEnsureHandoffCutoverDetachedCensusAndArgv(t *testing.T) {
 		opts.SpawnBeforeShutdown = true
 		opts.CutoverStopHolders = true
 		opts.StartWait = time.Millisecond
+		opts.SuccessorProgress = zeroSuccessorProgress
 		opts.PollInterval = time.Hour
 		opts.PrepareSuccessor = func(args []string) (func(bool) error, error) {
 			prepared = append([]string(nil), args...)
