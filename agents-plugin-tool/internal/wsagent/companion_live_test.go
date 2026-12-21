@@ -407,7 +407,7 @@ func TestCompanionLiveSteerOnlyIntoARunningTurn(t *testing.T) {
 		r.opts.Backends = map[string]BackendRegistration{BackendClaude: {ProcessKind: ProcessDurable}}
 	})
 	held("compacting", steering, func(_ *Runner, c *conv) { c.compacting = true })
-	held("hidden", steering, func(_ *Runner, c *conv) { c.hidden = true })
+	held("hidden", steering, func(_ *Runner, c *conv) { c.hidden = true; c.syncStateLocked() })
 	held("not a Brain", steering, func(_ *Runner, c *conv) { c.rec.CompanionRole = "" })
 	held("no live source", steering, func(r *Runner, _ *conv) { r.SetCompanionPromptSource(&fakePromptSource{}) })
 	held("no daemon", steering, func(r *Runner, _ *conv) {

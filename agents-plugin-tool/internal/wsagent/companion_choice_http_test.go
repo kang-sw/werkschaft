@@ -964,8 +964,12 @@ func TestCompanionChoiceHarnessLegacyNormalization(t *testing.T) {
 			env, st, src := newChoiceTest(t)
 			before := env.diskRecord(st.ID)
 			c := env.runner.resident(st.ID)
-			c.do(func() { c.compacting = tc.busy; c.closed = tc.closed; c.foreignRow.Store(tc.foreign) })
-			defer c.do(func() { c.compacting = false; c.closed = false; c.foreignRow.Store(false) })
+			c.do(func() {
+				c.compacting = tc.busy
+				c.setStatus(func() { c.closed = tc.closed })
+				c.foreignRow.Store(tc.foreign)
+			})
+			defer c.do(func() { c.compacting = false; c.setStatus(func() { c.closed = false }); c.foreignRow.Store(false) })
 			w := choicePost(t, env, st.ID, "harness", tc.raw)
 			if tc.want == "" {
 				if w.Code != 200 {

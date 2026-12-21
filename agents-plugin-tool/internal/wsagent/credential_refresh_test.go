@@ -209,6 +209,7 @@ func TestAuthRefreshCredentialGenerationsPerSlot(t *testing.T) {
 		t.Fatal("a session without a process is not stale: its next start is fresh")
 	}
 	c.proc, c.closed = &wsCompactProc{}, true
+	c.syncStateLocked()
 	if c.credentialStaleLocked() {
 		t.Fatal("a closed session is not stale")
 	}
