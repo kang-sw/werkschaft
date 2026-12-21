@@ -403,11 +403,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 24000},
-			// Measured 32,512 B after adding the three session-linked mail
-			// draft tools plus propose_message mail_meta/focus_mode
-			// (261221-feat-ext-mail-protocol); cap raised from 32,000 to fit
-			// with headroom. Flagged for integrated review.
-			{"full lead", fullLead, nil, 33000},
+			{"full lead", fullLead, nil, 32000},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, tierOneLeadByteCap},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8100},
 		} {

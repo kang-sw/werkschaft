@@ -5,7 +5,7 @@ declare namespace ws {
      * Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Metadata only. Rows show hosted, board, open asks and focus flags, plus mailbox.send addresses (id:reply-id) for active hosted sessions.
      * @returnsGo wsdashboard.ConvSessionsResponse
      * @tier 2
-     * @brief List dashboard session metadata and available mailbox addresses without message bodies.
+     * @brief List sessions/mailbox addresses.
      */
     function sessions(args: {
       /**
@@ -60,7 +60,7 @@ declare namespace ws {
      * Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Search conversation display rings across workspaces with workspace="all".
      * @returnsGo wsdashboard.ConvSearchResponse
      * @tier 2
-     * @brief Find words or quoted phrases in conversation display rings with FTS5.
+     * @brief FTS5 word or phrase search.
      */
     function search(args: {
       /**
@@ -125,7 +125,7 @@ declare namespace ws {
      * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Lists one session's conversation ring entries in time order with IDs, timestamps, kinds, previews, byte sizes and truncation flags, without full bodies.
      * @returnsGo wsdashboard.ConvHistoryResponse
      * @tier 2
-     * @brief Preview a session's conversation ring entries in time order with byte counts, no full bodies.
+     * @brief Preview entries/byte counts.
      */
     function history(args: {
       /**
@@ -180,7 +180,7 @@ declare namespace ws {
      * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id to page through a ring entry's display text by byte or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.
      * @returnsGo wsdashboard.ConvReadResponse
      * @tier 2
-     * @brief Read an entry's display text by byte range or window. Guests omit tool and mail text by default.
+     * @brief Read by byte range. Guests omit tools/mail.
      */
     function read(args: {
       /**
@@ -239,7 +239,7 @@ declare namespace ws {
      * Requires a hosted lead and a history host. History opt-in applies even to companion-work. Highlight a session in the dashboard rail with an optional message jump badge. Revival is limited to archived or non-pruned closed top-level leads.
      * @returnsGo wsdashboard.ConvRevealResponse
      * @tier 2
-     * @brief Highlight a session in the rail, optionally jumping to a message or reviving a lead.
+     * @brief Show a session or message, or revive a lead.
      */
     function reveal(args: {
       /**
@@ -280,7 +280,7 @@ declare namespace ws {
      * Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Read topics, panels, log and open asks without writing or answering. Contact the session via mailbox.send. Mini-assistants may message only their owning lead.
      * @returnsGo wsdashboard.ConvBoardResponse
      * @tier 2
-     * @brief Inspect a listed session's board and open asks without changing them.
+     * @brief Inspect board and open asks.
      */
     function board(args: {
       /**
@@ -309,7 +309,7 @@ declare namespace ws {
      * Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Returns ready and todo tickets plus Git branch, status and recent commits. A plain folder reports plain. Leaves files unchanged.
      * @returnsGo mcp.convWorkspacePeek
      * @tier 2
-     * @brief Inspect a listed workspace's tickets and Git or plain-folder status without writing.
+     * @brief Read tickets/workspace status.
      */
     function workspace(args: {
       /**
@@ -338,7 +338,7 @@ declare namespace ws {
       /**
        * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML with plugin capabilities, limits and matching conversations.
        * @tier 2
-       * @brief List opted-in external conversations and plugin capabilities as untrusted XML.
+       * @brief List opted-in chats/capabilities as untrusted XML.
        * @additionalProperties false
        * @requiredNil
        */
@@ -361,7 +361,7 @@ declare namespace ws {
       /**
        * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML. The latest page comes first, with messages in chronological order within each page.
        * @tier 2
-       * @brief Read cached external messages as untrusted XML. Backfill is opt-in.
+       * @brief Read cached untrusted XML. Backfill is opt-in.
        * @additionalProperties false
        */
       function get_messages(args: {
@@ -399,7 +399,7 @@ declare namespace ws {
       /**
        * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML hits. Local results may include next_cursor, but search accepts no cursor input.
        * @tier 2
-       * @brief Search allowed external conversations locally or opt into remote search. Hits are untrusted.
+       * @brief Search chats. Remote opt-in, untrusted hits.
        * @additionalProperties false
        */
       function search(args: {
@@ -437,7 +437,7 @@ declare namespace ws {
        * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.
        * @returnShape { proposal_id: string; mode: string; status: string; draft_id?: string }
        * @tier 2
-       * @brief Propose an external message for human review. Defaults to draft and never sends.
+       * @brief Human review only. Never sends.
        * @additionalProperties false
        */
       function propose_message(args: {
@@ -511,7 +511,7 @@ declare namespace ws {
        * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a reaction for human review without applying it.
        * @returnShape { proposal_id: string; mode: string; status: string }
        * @tier 2
-       * @brief Propose adding a reaction for human review. Defaults to draft and never reacts.
+       * @brief Human review only. Never reacts.
        * @additionalProperties false
        */
       function propose_reaction(args: {
@@ -543,10 +543,10 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_id are independent optional filters. Fails closed when access is revoked.
+       * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_ext_id are independent optional filters. Fails closed when access is revoked.
        * @returnShape { drafts: { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; subject: string; to_count: number; cc_count: number; bcc_count: number; attachment_count: number; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; updated_at: string }[] }
        * @tier 2
-       * @brief List this session's linked mail drafts (metadata).
+       * @brief List linked drafts.
        * @additionalProperties false
        * @requiredNil
        */
@@ -556,7 +556,7 @@ declare namespace ws {
          * Your ws session key.
          */
         session_key?: string;
-        workspace_id?: string;
+        workspace_ext_id?: string;
       }): Record<string, unknown>;
     }
   }
@@ -569,7 +569,7 @@ declare namespace ws {
        * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Returns the full draft (headers, body, revision) only while it stays linked to this session and every referenced source folder still allows agent reads. All failures are indistinguishable.
        * @returnShape { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { sha256?: string; filename?: string; mime?: string; size_bytes?: number; external_link?: boolean; url?: string }[]; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; created_at: string; updated_at: string }
        * @tier 2
-       * @brief Read a linked mail draft by draft_id.
+       * @brief Read a linked draft.
        * @additionalProperties false
        */
       function get_linked_mail_draft(args: {
@@ -593,7 +593,7 @@ declare namespace ws {
        * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Proposes an AI edit checked against expected_revision: an untouched draft is filled immediately, a human-edited draft gains a pending diff for owner review. A stale revision fails with a structured conflict carrying the current revision and never overwrites human edits. Never sends mail.
        * @returnShape { draft: { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { sha256?: string; filename?: string; mime?: string; size_bytes?: number; external_link?: boolean; url?: string }[]; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; created_at: string; updated_at: string }; direct_fill: boolean }
        * @tier 2
-       * @brief Propose a revision-checked edit to a linked mail draft.
+       * @brief Propose a linked draft edit.
        * @additionalProperties false
        */
       function propose_mail_draft_edit(args: {
@@ -620,9 +620,9 @@ declare namespace ws {
         cc?: string[];
         bcc?: string[];
         /**
-         * Proposed body. Omit to leave unchanged; empty string clears it.
+         * Proposed body. Required; empty string clears it.
          */
-        body?: string;
+        body: string;
         /**
          * Your ws session key.
          * @wireOmit

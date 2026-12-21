@@ -21,7 +21,16 @@ type CreateProposalInput struct {
 	// FocusMode is mail-only ("requested" | "background", default
 	// requested): the tab posture of the linked draft created for a
 	// mail_folder target. Ignored for chat targets.
-	FocusMode          string          `json:"-"`
+	FocusMode string `json:"-"`
+	// MailMeta carries optional mail headers (subject/to/cc/bcc/
+	// in_reply_to/reply_thread_id) for a message proposal. It is
+	// attached to the SendParams payload ONLY when the service's one
+	// live mail_folder decision (in CreateProposal) routes the target
+	// to a mail draft; for ordinary chat targets it is dropped and
+	// never persisted in a chat_proposals payload. Callers embedding
+	// MailMeta in the payload SendParams keep working for mail
+	// targets only -- the same decision strips it for chat.
+	MailMeta           *MailMeta       `json:"-"`
 	PluginID           string          `json:"plugin_id"`
 	WorkspaceID        string          `json:"workspace_id"`
 	ConversationExtID  string          `json:"conversation_ext_id"`
@@ -132,23 +141,49 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 	if in.Mode == "" {
 		in.Mode = "draft"
 	}
+	// The one live isMail decision for this proposal: a single
+	// mailFolderRole lookup (ext-cache conversation kind; archived
+	// opt-in folders still count, matching AuthorizedConversationAllowed)
+	// decides both routing and mail-header attachment, so the two can
+	// never split. MailMeta attaches to the SendParams payload ONLY
+	// under this decision and BEFORE proposalPayload validates it
+	// (prepareSend); for chat targets any mail_meta is stripped so it
+	// can never persist in a chat_proposals payload. A payload that
+	// does not decode as SendParams is left untouched for
+	// proposalPayload to reject exactly as before.
+	isMail := false
+	if in.Kind == "message" {
+		_, mail, merr := s.mailFolderRole(ctx, in.PluginID, in.WorkspaceID, in.ConversationExtID)
+		if merr != nil {
+			return Proposal{}, merr
+		}
+		isMail = mail
+		var sp SendParams
+		if err := json.Unmarshal(in.Payload, &sp); err == nil {
+			if isMail {
+				if in.MailMeta != nil {
+					sp.MailMeta = in.MailMeta
+				}
+			} else {
+				sp.MailMeta = nil
+				in.MailMeta = nil
+			}
+			if raw, merr := json.Marshal(sp); merr == nil {
+				in.Payload = raw
+			}
+		}
+	}
 	payload, err := s.proposalPayload(ctx, in)
 	if err != nil {
 		return Proposal{}, err
 	}
 	// Mail alias routing: a message proposal whose live target is a
 	// mail_folder creates a linked AI mail draft instead of a
-	// chat_proposals row (see mail_proposal.go). Detection reads only
-	// the ext-cache conversation kind, so non-mail chat proposals
-	// never touch the mail archive.
-	if in.Kind == "message" {
-		_, isMail, merr := s.mailFolderRole(ctx, in.PluginID, in.WorkspaceID, in.ConversationExtID)
-		if merr != nil {
-			return Proposal{}, merr
-		}
-		if isMail {
-			return s.createMailProposal(ctx, in, payload)
-		}
+	// chat_proposals row (see mail_proposal.go), reusing the same
+	// isMail decision above. Non-mail chat proposals never touch the
+	// mail archive.
+	if in.Kind == "message" && isMail {
+		return s.createMailProposal(ctx, in, payload)
 	}
 	now := s.opts.Now().UnixMilli()
 	p := Proposal{ProposalID: "proposal_" + uuid.NewString(), PluginID: in.PluginID, WorkspaceExtID: in.WorkspaceID, ConversationExtID: in.ConversationExtID, Kind: in.Kind, Mode: in.Mode, Status: "draft_saved", ProposerSessionKey: in.ProposerSessionKey, ProposerLabel: in.ProposerLabel, Payload: payload, CreatedAtMS: now, UpdatedAtMS: now}

@@ -105,8 +105,12 @@ func validateExtChatArguments(name string, args map[string]any) error {
 			if !ok || n < 1 || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
 				return fmt.Errorf("%s must be a positive integer", key)
 			}
+			if key == "expected_revision" && n > float64(extChatMaxSafeRevision) {
+				return fmt.Errorf("%s must be a positive safe integer", key)
+			}
 		case "summary", "subject", "body":
-			// Edit fields use presence semantics: an empty string clears.
+			// Present edit fields must be strings (empty clears); body
+			// presence itself is enforced by the schema-required check.
 			if _, ok := value.(string); !ok {
 				return fmt.Errorf("%s must be a string", key)
 			}

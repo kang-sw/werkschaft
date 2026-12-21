@@ -65,36 +65,24 @@ func (s *Server) handleExtChatProposal(ctx context.Context, id json.RawMessage, 
 				return toolTextResponse(id, "", err)
 			}
 		}
-		// Optional mail headers route only to live mail_folder targets: the
-		// service creates a session-linked local mail draft (Decision 7
-		// alias receipt) instead of a chat proposal. For ordinary chat
-		// targets mail_meta is dropped here so it can never be persisted
-		// as part of a chat proposal payload.
-		var mailMeta *wschat.MailMeta
+		// Optional mail headers travel on CreateProposalInput.MailMeta;
+		// the service attaches them to the SendParams payload only
+		// under its one live mail_folder decision (archived opt-in
+		// folders included) and drops them for chat targets, so this
+		// handler never enumerates conversations to guess the kind
+		// (which omitted archived folders and could split the
+		// attach/routing decisions).
 		if value, ok := args["mail_meta"]; ok {
 			parsed, parseErr := extChatMailMetaArg(value)
 			if parseErr != nil {
 				return toolTextResponse(id, "", parseErr)
 			}
-			rows, listErr := svc.AuthorizedConversations(ctx, wschat.AuthorizedConversationQuery{AllowedPlugins: []string{plugin}, PluginID: plugin, WorkspaceID: workspace, Kind: "mail_folder"})
-			if listErr != nil {
-				return toolTextResponse(id, "", listErr)
-			}
-			isMail := false
-			for _, row := range rows {
-				if row.ConversationExtID == conversation {
-					isMail = true
-					break
-				}
-			}
-			if isMail {
-				mailMeta = parsed
-			}
+			input.MailMeta = parsed
 		}
 		focusMode, _ := args["focus_mode"].(string)
 		input.FocusMode = focusMode
 		input.Kind = "message"
-		input.Payload, err = json.Marshal(wschat.SendParams{ConversationTarget: target, TextMD: textMD, ThreadRootID: threadRootID, ThreadBroadcast: threadBroadcast, ReplyToExtMsgID: replyToExtMsgID, Mentions: mentions, MailMeta: mailMeta})
+		input.Payload, err = json.Marshal(wschat.SendParams{ConversationTarget: target, TextMD: textMD, ThreadRootID: threadRootID, ThreadBroadcast: threadBroadcast, ReplyToExtMsgID: replyToExtMsgID, Mentions: mentions})
 	case extChatReactionTool:
 		extMsgID, _ := args["ext_msg_id"].(string)
 		emoji, _ := args["emoji"].(string)

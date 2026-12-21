@@ -6231,7 +6231,7 @@
     "name": "ext.chat.propose_reaction"
   },
   {
-    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_id are independent optional filters. Fails closed when access is revoked.",
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_ext_id are independent optional filters. Fails closed when access is revoked.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -6242,7 +6242,7 @@
           "description": "Your ws session key.",
           "type": "string"
         },
-        "workspace_id": {
+        "workspace_ext_id": {
           "type": "string"
         }
       },
@@ -6284,7 +6284,7 @@
           "type": "array"
         },
         "body": {
-          "description": "Proposed body. Omit to leave unchanged; empty string clears it.",
+          "description": "Proposed body. Required; empty string clears it.",
           "type": "string"
         },
         "cc": {
@@ -6322,7 +6322,8 @@
       },
       "required": [
         "draft_id",
-        "expected_revision"
+        "expected_revision",
+        "body"
       ],
       "type": "object"
     },

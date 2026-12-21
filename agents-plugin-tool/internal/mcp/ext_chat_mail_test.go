@@ -167,10 +167,10 @@ func TestExtChatMailDraftLinkedWorkflow(t *testing.T) {
 	if got := extChatMailList(t, f.server, map[string]any{"plugin_id": extChatMailTestPlugin}); len(got) != 1 {
 		t.Fatalf("plugin-filtered list: %+v", got)
 	}
-	if got := extChatMailList(t, f.server, map[string]any{"workspace_id": extChatMailTestWS}); len(got) != 1 {
+	if got := extChatMailList(t, f.server, map[string]any{"workspace_ext_id": extChatMailTestWS}); len(got) != 1 {
 		t.Fatalf("workspace-filtered list: %+v", got)
 	}
-	if got := extChatMailList(t, f.server, map[string]any{"workspace_id": "elsewhere"}); len(got) != 0 {
+	if got := extChatMailList(t, f.server, map[string]any{"workspace_ext_id": "elsewhere"}); len(got) != 0 {
 		t.Fatalf("workspace mismatch leaked: %+v", got)
 	}
 	if got := extChatMailList(t, f.server, map[string]any{"plugin_id": "chat-b"}); len(got) != 0 {
@@ -212,13 +212,14 @@ func TestExtChatMailDraftLinkedWorkflow(t *testing.T) {
 	if !isErr {
 		t.Fatalf("stale edit unexpectedly succeeded: %s", staleTxt)
 	}
-	conflictJSON := staleTxt[strings.Index(staleTxt, "{"):]
+	// The conflict text is exactly one JSON object (no name prefix), so
+	// callers can parse the frame verbatim.
 	var conflict struct {
 		Error            string `json:"error"`
 		CurrentRevision  int64  `json:"current_revision"`
 		ExpectedRevision int64  `json:"expected_revision"`
 	}
-	if err := json.Unmarshal([]byte(conflictJSON), &conflict); err != nil {
+	if err := json.Unmarshal([]byte(staleTxt), &conflict); err != nil {
 		t.Fatalf("conflict %q: %v", staleTxt, err)
 	}
 	if conflict.Error != "revision_conflict" || conflict.CurrentRevision != edit.Draft.Revision || conflict.ExpectedRevision != view.Revision {
@@ -396,5 +397,145 @@ func TestExtChatMailDraftAccessFailClosed(t *testing.T) {
 	f.mailPrefs(t, extChatMailTestInbox, true)
 	if _, _, isErr := extChatMailGet(t, f.server, receipt.DraftID); isErr {
 		t.Fatalf("restored opt-in get denied")
+	}
+}
+
+// A stale edit whose access was revoked must return the plain denial,
+// never the revision-conflict JSON: the handler re-reads through
+// GetLinkedMailDraft (same live BeforeCommit check and scope) before
+// disclosing any revision, because the store compares revisions
+// before its grant callback runs.
+func TestExtChatMailDraftEditConflictAfterRevoke(t *testing.T) {
+	t.Parallel()
+
+	wantEditDenial := extChatMailEditTool + ": mail draft is inaccessible"
+	assertRevokedStaleEdit := func(t *testing.T, s *Server, draftID string, staleRevision int64) {
+		t.Helper()
+		txt, isErr := invokeCompanionTestTool(t, s, extChatMailEditTool, map[string]any{
+			"draft_id": draftID, "expected_revision": staleRevision, "body": "revoked stale edit",
+		})
+		if !isErr || txt != wantEditDenial {
+			t.Fatalf("revoked stale edit=%q err=%v, want plain denial %q", txt, isErr, wantEditDenial)
+		}
+		if strings.Contains(txt, "revision_conflict") || strings.Contains(txt, "current_revision") {
+			t.Fatalf("revoked stale edit disclosed revision: %s", txt)
+		}
+	}
+
+	// Source-folder opt-out revoked before the stale edit.
+	f := newExtChatMailFixture(t)
+	receipt := f.proposeMail(t, map[string]any{
+		"mail_meta": map[string]any{"subject": extChatMailTestSubject},
+	})
+	view, _, isErr := extChatMailGet(t, f.server, receipt.DraftID)
+	if isErr {
+		t.Fatal("get proposed draft")
+	}
+	humanBody := "Human rewrite before revoke"
+	if _, err := f.service().UpdateMailDraft(context.Background(), extChatMailTestPlugin, extChatMailTestWS, receipt.DraftID, view.Revision, wschat.MailDraftEdit{Body: &humanBody}); err != nil {
+		t.Fatal(err)
+	}
+	f.mailPrefs(t, extChatMailTestInbox, false)
+	assertRevokedStaleEdit(t, f.server, receipt.DraftID, view.Revision)
+	f.mailPrefs(t, extChatMailTestInbox, true)
+	after, _, isErr := extChatMailGet(t, f.server, receipt.DraftID)
+	if isErr || after.Body != humanBody {
+		t.Fatalf("revoked stale edit changed draft: %+v err=%v", after, isErr)
+	}
+
+	// Plugin access revoked mid-flight: the runtime snapshot hook fires
+	// during the service pre-checks of ProposeMailDraftEdit (store
+	// AllowedPlugins snapshot still passes, revision conflict is
+	// produced), so only the handler's re-read BeforeCommit live
+	// check sees the revocation.
+	f2 := newExtChatMailFixture(t)
+	receipt2 := f2.proposeMail(t, map[string]any{
+		"mail_meta": map[string]any{"subject": extChatMailTestSubject},
+	})
+	view2, _, isErr := extChatMailGet(t, f2.server, receipt2.DraftID)
+	if isErr {
+		t.Fatal("get second proposed draft")
+	}
+	f2.rt.snapshots.Store(1)
+	f2.rt.atCapabilities = func() { f2.host.setAccess() }
+	assertRevokedStaleEdit(t, f2.server, receipt2.DraftID, view2.Revision+99)
+	f2.rt.atCapabilities = nil
+}
+
+// body is required on propose_mail_draft_edit (empty string clears,
+// omitted subject keeps presence semantics) and expected_revision
+// must stay within the safe integer range.
+func TestExtChatMailDraftEditBodyAndRevisionContract(t *testing.T) {
+	t.Parallel()
+
+	f := newExtChatMailFixture(t)
+	receipt := f.proposeMail(t, map[string]any{
+		"mail_meta": map[string]any{"subject": extChatMailTestSubject, "to": []any{"reader@example.invalid"}},
+	})
+	view, _, isErr := extChatMailGet(t, f.server, receipt.DraftID)
+	if isErr {
+		t.Fatal("get proposed draft")
+	}
+	// Missing body: schema-required rejection before any service call.
+	txt, bad := invokeCompanionTestTool(t, f.server, extChatMailEditTool, map[string]any{
+		"draft_id": receipt.DraftID, "expected_revision": view.Revision,
+	})
+	if !bad || !strings.Contains(txt, "missing required: body") {
+		t.Fatalf("missing body=%q err=%v", txt, bad)
+	}
+	// expected_revision beyond the safe integer range (2^53) is rejected.
+	txt, bad = invokeCompanionTestTool(t, f.server, extChatMailEditTool, map[string]any{
+		"draft_id": receipt.DraftID, "expected_revision": float64(int64(1) << 53), "body": "x",
+	})
+	if !bad || !strings.Contains(txt, "expected_revision") {
+		t.Fatalf("unsafe revision=%q err=%v", txt, bad)
+	}
+	// Empty body clears; omitted subject is unchanged.
+	editTxt, isErr := invokeCompanionTestTool(t, f.server, extChatMailEditTool, map[string]any{
+		"draft_id": receipt.DraftID, "expected_revision": view.Revision, "body": "",
+	})
+	if isErr {
+		t.Fatalf("empty-body edit: %s", editTxt)
+	}
+	var edit struct {
+		Draft extChatMailView `json:"draft"`
+	}
+	if err := json.Unmarshal([]byte(editTxt), &edit); err != nil {
+		t.Fatal(err)
+	}
+	if edit.Draft.Body != "" || edit.Draft.Subject != extChatMailTestSubject {
+		t.Fatalf("empty-body edit result: %+v", edit.Draft)
+	}
+}
+
+// An archived (is_archived=1) opt-in mail folder is a valid
+// propose_message target: AuthorizedConversationAllowed reads
+// archived rows, but the old handler enumeration
+// (AuthorizedConversations, is_archived=0) dropped its mail_meta.
+// The service's one live mailFolderRole decision now routes it and
+// attaches the headers.
+func TestExtChatMailDraftArchivedFolderRouting(t *testing.T) {
+	t.Parallel()
+
+	f := newExtChatMailFixture(t)
+	f.exec(t, `UPDATE chat_conversations SET is_archived=1 WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=?`, extChatMailTestPlugin, extChatMailTestWS, extChatMailTestInbox)
+	receipt := f.proposeMail(t, map[string]any{
+		"mail_meta": map[string]any{
+			"subject": extChatMailTestSubject,
+			"to":      []any{"reader@example.invalid"},
+			"cc":      []any{"ops@example.invalid"},
+		},
+		"focus_mode": "requested",
+	})
+	if receipt.DraftID == "" || receipt.ProposalID != receipt.DraftID {
+		t.Fatalf("archived mail alias receipt: %+v", receipt)
+	}
+	f.assertEmpty(t)
+	view, _, isErr := extChatMailGet(t, f.server, receipt.DraftID)
+	if isErr || view.Subject != extChatMailTestSubject || view.Body != "Draft body from AI" || len(view.To) != 1 || len(view.CC) != 1 {
+		t.Fatalf("archived folder draft lost headers: %+v err=%v", view, isErr)
+	}
+	if got := extChatMailList(t, f.server, map[string]any{"workspace_ext_id": extChatMailTestWS}); len(got) != 1 || got[0]["draft_id"] != receipt.DraftID {
+		t.Fatalf("archived folder list: %+v", got)
 	}
 }

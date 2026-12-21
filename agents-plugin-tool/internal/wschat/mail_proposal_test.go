@@ -155,6 +155,51 @@ func TestMailProposalAliasLifecycleWithHeaders(t *testing.T) {
 	}
 }
 
+// CreateProposalInput.MailMeta attaches only under the service's one
+// live mailFolderRole decision: an archived opt-in mail folder still
+// routes to a linked draft with headers intact (archived rows remain
+// readable), while an ordinary chat target strips mail_meta (input
+// or payload-embedded) so it never persists in a chat proposal.
+func TestMailProposalArchivedFolderInputMailMetaAndChatStrip(t *testing.T) {
+	svc, _, _ := mailProposalFixture(t)
+	ctx := context.Background()
+
+	testSQL(t, svc.cache, `UPDATE chat_conversations SET is_archived=1 WHERE plugin_id=? AND workspace_ext_id='w' AND conversation_ext_id='inbox'`, mailTestPlugin)
+	in := mailAliasInput(mailAliasSendParams("archived body", nil))
+	in.MailMeta = &MailMeta{Subject: "Archived subject", To: []string{"reader@example.invalid"}}
+	p := createMailAlias(t, svc, in)
+	if p.DraftID == "" || p.ProposalID != p.DraftID {
+		t.Fatalf("archived alias = %+v, want draft alias", p)
+	}
+	if n := testCount(t, svc.cache, "chat_proposals", mailTestPlugin); n != 0 {
+		t.Fatalf("archived mail alias created %d chat_proposals rows, want 0", n)
+	}
+	draft, err := svc.GetMailDraft(ctx, mailTestPlugin, "w", p.DraftID)
+	if err != nil || draft.Subject != "Archived subject" || draft.Body != "archived body" || len(draft.To) != 1 {
+		t.Fatalf("archived draft lost input headers: %+v err=%v", draft, err)
+	}
+
+	chatUpsert(t, svc.cache, mailTestPlugin, chatRecord("chat.conversation", "chat-1", map[string]any{"kind": "channel_public", "display_name": "Chat"}))
+	authorizedTestPrefs(t, svc.cache, mailTestPlugin, "w", "chat-1", true, false)
+	chatIn := mailAliasInput(mailAliasSendParams("chat body", &MailMeta{Subject: "Must not persist"}))
+	chatIn.ConversationExtID = "chat-1"
+	chatIn.MailMeta = &MailMeta{Subject: "Must not persist"}
+	cp, err := svc.CreateProposal(ctx, chatIn)
+	if err != nil {
+		t.Fatalf("chat CreateProposal: %v", err)
+	}
+	var sp SendParams
+	if err := json.Unmarshal(cp.Payload, &sp); err != nil {
+		t.Fatal(err)
+	}
+	if sp.MailMeta != nil {
+		t.Fatalf("mail_meta persisted on chat proposal: %+v", sp.MailMeta)
+	}
+	if n := testCount(t, svc.cache, "chat_proposals", mailTestPlugin); n != 1 {
+		t.Fatalf("chat proposals = %d, want 1", n)
+	}
+}
+
 func TestMailProposalAliasTextOnlyApprovalGateAndDismiss(t *testing.T) {
 	svc, runtime, _ := mailProposalFixture(t)
 	ctx := context.Background()
