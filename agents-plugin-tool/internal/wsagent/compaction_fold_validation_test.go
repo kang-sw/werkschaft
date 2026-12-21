@@ -312,8 +312,8 @@ func TestFoldPoolMiddleWindowRejection(t *testing.T) {
 					Pass: pass, Attempt: attempt,
 				}, 10+i, rejected)
 			}
-			if prompts[2] != prompts[1]+summaryRepairSuffix {
-				t.Fatal("repair changed the middle window")
+			if prompts[2] != prompts[1]+foldRepairSuffixForDiagnostic("reason=empty_update") {
+				t.Fatal("repair changed the middle window or lost its diagnostic")
 			}
 			if exhaust {
 				checkFoldDriverFallback(t, r, "rejected_summary", 3)

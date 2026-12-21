@@ -23,7 +23,7 @@ func (in summaryFoldInput) fixedBytes(overhead int) (plain, final int) {
 // placeholder preserves omitempty. Only the escaped contents beyond that byte
 // need counting, and neither the prior nor the held mail is copied or changed.
 func (in summaryFoldInput) snapshotBytes(s summarySnapshotFields, hint string, overhead int) int {
-	extra := foldInputBytes(overhead, len(summaryRepairSuffix), len(in.Seed), len(foldWindowClose))
+	extra := foldInputBytes(overhead, foldRepairReserveBytes, len(in.Seed), len(foldWindowClose))
 	text := func(s string) string {
 		if s == "" || extra > wscompact.MaxFoldInputBytes {
 			return ""

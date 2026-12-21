@@ -16,9 +16,26 @@ const (
 	summaryRolePrimary         = "compaction"
 	summaryFoldMaxPasses       = 8
 	summaryFoldAttemptsPerPass = 2
+	// summaryRepairSuffix is the fixed prefix of every retry suffix. A typed
+	// substantive rejection appends one bounded diagnostic clause after it;
+	// every other retry uses the fixed suffix alone.
 	summaryRepairSuffix        = "\nRepair summary: field=summary rule=nonempty_usable. Return one JSON object using only listed prose keys. For a non-empty delta, add a changed, nonblank detail from this window in a field the caller has not fixed."
+	foldDiagnosticSuffixPrefix = " Previous reply rejected: "
+	foldDiagnosticSuffixSuffix = "."
+	foldRepairReserveBytes     = len(summaryRepairSuffix) + len(foldDiagnosticSuffixPrefix) + maxFoldDiagnosticBytes + len(foldDiagnosticSuffixSuffix)
 	foldWindowClose            = "</fold-window>"
 )
+
+// foldRepairSuffixForDiagnostic builds the retry suffix charged against
+// foldRepairReserveBytes everywhere. An empty diagnostic preserves the plain
+// fixed suffix used for zero-delta and untyped schema/invalid_json retries.
+func foldRepairSuffixForDiagnostic(diagnostic string) string {
+	if diagnostic == "" {
+		return summaryRepairSuffix
+	}
+	diagnostic = diagnostic[:min(len(diagnostic), maxFoldDiagnosticBytes)]
+	return summaryRepairSuffix + foldDiagnosticSuffixPrefix + diagnostic + foldDiagnosticSuffixSuffix
+}
 
 func foldPassLimit(passes int) int {
 	if passes <= 0 {
@@ -207,7 +224,7 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 	}
 	body := wscompact.SummaryInput(snapshot, hint, in.Seed+w.Stream)
 	prompt := open + body + foldWindowClose
-	if foldInputBytes(overhead, len(prompt), len(summaryRepairSuffix)) != fixed+len(w.Stream) {
+	if foldInputBytes(overhead, len(prompt), foldRepairReserveBytes) != fixed+len(w.Stream) {
 		return summaryFoldWindow{}, false
 	}
 	return summaryFoldWindow{
@@ -218,16 +235,18 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 
 var errSummaryFoldBudget = errors.New("insufficient_budget")
 
-func (f summaryFold) attempt(ctx context.Context, prompt string) (string, error) {
+// attempt dispatches basePrompt plus retrySuffix, appended exactly once here.
+// The caller passes the two separately so dispatch never guesses whether a
+// prompt already carries a (variable-length) repair suffix: the base must fit
+// with the full reserve, and the actual suffix must fit within that reserve.
+func (f summaryFold) attempt(ctx context.Context, basePrompt, retrySuffix string) (string, error) {
 	req := f.Request
-	reserve := len(summaryRepairSuffix)
-	if strings.HasSuffix(prompt, summaryRepairSuffix) {
-		reserve = 0
-	}
-	if foldInputBytes(len(req.Acquire.SystemPrompt), len(req.ResponseSchema), len(prompt), reserve) > wscompact.MaxFoldInputBytes {
+	if len(retrySuffix) > foldRepairReserveBytes ||
+		foldInputBytes(len(req.Acquire.SystemPrompt), len(req.ResponseSchema), len(basePrompt), foldRepairReserveBytes) > wscompact.MaxFoldInputBytes ||
+		foldInputBytes(len(req.Acquire.SystemPrompt), len(req.ResponseSchema), len(basePrompt), len(retrySuffix)) > wscompact.MaxFoldInputBytes {
 		return "", errSummaryFoldBudget
 	}
-	req.Prompt = prompt
+	req.Prompt = basePrompt + retrySuffix
 	req.ResponseSchema = append(json.RawMessage(nil), req.ResponseSchema...)
 	if f.AttemptTimeout <= 0 {
 		return f.Pool.Execute(ctx, req)
@@ -310,14 +329,21 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			prior = f.Input.Snapshot.PriorSummary.Summary()
 		}
 		var merged *wscompact.LeadSummary
-		prompt := w.Prompt
+		basePrompt, retrySuffix := w.Prompt, ""
 		for attempt := 0; attempt < summaryFoldAttemptsPerPass; attempt++ {
 			if attempt > 0 {
-				if foldInputBytes(overhead, len(prompt), len(summaryRepairSuffix)) > wscompact.MaxFoldInputBytes {
+				if foldInputBytes(overhead, len(basePrompt), foldRepairReserveBytes) > wscompact.MaxFoldInputBytes {
 					return insufficient()
 				}
 				log("field=summary rule=nonempty_usable")
-				prompt += summaryRepairSuffix
+				// Only a substantive typed rejection earns diagnostic feedback;
+				// zero-delta and untyped schema/invalid_json retries stay plain.
+				// Pass-level summaries below remain class-only.
+				diagnostic := ""
+				if w.End > start {
+					diagnostic = foldDiagnostic(r.Err)
+				}
+				retrySuffix = foldRepairSuffixForDiagnostic(diagnostic)
 			}
 			if stopped() {
 				return r
@@ -328,7 +354,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 				DeltaBudget: min(deltaCap, wscompact.FoldBudget(window.Effective, w.FixedBytes)),
 				Pass:        pass, Attempt: attempt + 1,
 			}
-			merged, r.Class, r.Err = f.validatedAttempt(ctx, prompt, prior, w.End > start, diag)
+			merged, r.Class, r.Err = f.validatedAttempt(ctx, basePrompt, retrySuffix, prior, w.End > start, diag)
 			if errors.Is(r.Err, errSummaryFoldBudget) {
 				return insufficient()
 			}

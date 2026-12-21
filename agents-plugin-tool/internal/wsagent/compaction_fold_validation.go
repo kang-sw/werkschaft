@@ -151,7 +151,7 @@ func (v foldValidator) validate(ctx context.Context, raw string) (*wscompact.Lea
 
 // The pool runs the validator synchronously before publishing success. Other
 // SupervisorPools may just return raw text. Both paths consume the same result.
-func (f summaryFold) validatedAttempt(ctx context.Context, prompt string, prior *wscompact.LeadSummary, substantive bool, diag EphemeralFoldDiagnostics) (*wscompact.LeadSummary, string, error) {
+func (f summaryFold) validatedAttempt(ctx context.Context, prompt, retrySuffix string, prior *wscompact.LeadSummary, substantive bool, diag EphemeralFoldDiagnostics) (*wscompact.LeadSummary, string, error) {
 	var summary *wscompact.LeadSummary
 	var class string
 	var usage *EphemeralCallUsage
@@ -173,7 +173,7 @@ func (f summaryFold) validatedAttempt(ctx context.Context, prompt string, prior 
 		}
 		return nil
 	}
-	raw, err := f.attempt(ctx, prompt)
+	raw, err := f.attempt(ctx, prompt, retrySuffix)
 	if err == nil && class == "" && ctx.Err() == nil {
 		err = f.Request.validateReply(raw)
 	}
