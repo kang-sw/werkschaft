@@ -179,9 +179,9 @@ func (h *Hub) censusEntryLocked(g *generation, st core.Status, members map[strin
 // Retirement/setup pins keep the physical generation stable through this call.
 func (h *Hub) correlateCoreShardEntries(g *generation, c *core.Client, inv core.Inventory, members map[string]bool) error {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.coreShards = true
 	if h.generations[g.record.ID] != g || c.Endpoint().ID != g.record.ID {
-		h.mu.Unlock()
 		return errCoreShardInventory
 	}
 	seen := make(map[string]bool, len(inv.Children))
@@ -192,25 +192,21 @@ func (h *Hub) correlateCoreShardEntries(g *generation, c *core.Client, inv core.
 			kind = "shard"
 		}
 		if _, valid := h.entryIdentityLocked(g, st.ChildID, kind); !valid {
-			h.mu.Unlock()
 			return errCoreShardInventory
 		}
 	}
-	wake := false
+	// The inflight == 0 gate also proves no pendingSpawn reservation exists
+	// on g (each holds a transferred inflight pin), so retiring expired
+	// reservations here can never release such a pin and owes no
+	// post-unlock retirement signal.
 	if g.inflight == 0 {
 		for _, e := range h.entries {
 			if e.generation == g && e.coreShard && e.status.State == "reserved" && !seen[e.raw] {
 				// Complete authenticated absence expires a reservation. It does
 				// not acknowledge an exit or replace an ambiguous Spawn.
-				if h.retireEntryLocked(e) {
-					wake = true
-				}
+				h.retireEntryLocked(e)
 			}
 		}
-	}
-	h.mu.Unlock()
-	if wake {
-		h.requestRetirement()
 	}
 	return nil
 }

@@ -1057,7 +1057,6 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 		cancel()
 	}
 	h.mu.Lock()
-	wake := false
 	if persisted && e.coreShard {
 		e.shardDurable = true
 		if h.generations[e.generation.record.ID] == nil {
@@ -1083,10 +1082,10 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 	}
 	if err == nil {
 		e.status.Acked = true
-		wake = h.retireEntryLocked(e)
+		h.retireEntryLocked(e)
 	}
 	h.mu.Unlock()
-	if err == nil || wake {
+	if err == nil {
 		h.requestRetirement()
 	}
 	return err

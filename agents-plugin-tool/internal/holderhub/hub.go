@@ -807,8 +807,12 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 			}
 			return wsholder.ChildStatus{}, &core.ErrHolderDraining{HolderID: e.raw}
 		}
+		// An attempted Spawn may already be admitted remotely (its outcome
+		// can be ambiguous), so it must never be retried as a fresh
+		// reservation: retain the entry for census/Stop proof and refuse
+		// non-retryably instead of reporting a drain retry.
 		h.mu.Unlock()
-		return wsholder.ChildStatus{}, &core.ErrHolderDraining{HolderID: e.raw}
+		return wsholder.ChildStatus{}, wsholder.ErrDetached
 	}
 	if e.pendingSpawn {
 		e.pendingSpawn = false
@@ -832,14 +836,14 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 			return
 		}
 		h.mu.Lock()
-		wake := false
+		// pendingSpawn was already consumed at admission above, so this
+		// retire can never release a transferred pin; the deferred
+		// endAdmission (registered before this defer, hence run after it)
+		// signals retirement if this admission drained the generation.
 		if e.status.State == "reserved" {
-			wake = h.retireEntryLocked(e)
+			h.retireEntryLocked(e)
 		}
 		h.mu.Unlock()
-		if wake {
-			h.requestRetirement()
-		}
 	}()
 	if c == nil {
 		return wsholder.ChildStatus{}, wsholder.ErrDetached

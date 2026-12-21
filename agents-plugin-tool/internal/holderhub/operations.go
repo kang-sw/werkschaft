@@ -44,7 +44,10 @@ func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
 	}
 	c := e.clientLocked()
 	if c == nil || c.Err() != nil {
-		return nil, nil, 0, wsholder.ErrDetached
+		// Keep the exact entry (with its epoch) alongside the error so
+		// Stop can still cancel a never-attempted reservation locally;
+		// callers that only RPC must keep treating err as fatal.
+		return e, nil, e.status.AttachmentEpoch, wsholder.ErrDetached
 	}
 	return e, c, e.status.AttachmentEpoch, nil
 }
@@ -349,16 +352,14 @@ func (h *Hub) Stop(id string) error {
 	}
 	e, c, epoch, err := h.stopTarget(id)
 	if err != nil {
-		// A never-spawned reservation can be cancelled locally even when its
-		// client is disconnected; no remote Stop is needed before expiry.
-		h.mu.Lock()
-		candidate := h.entries[id]
-		h.mu.Unlock()
-		if candidate != nil {
-			if candidate.coreShard && h.cancelCoreShardReservation(candidate) {
-				return nil
-			}
-			if !candidate.coreShard && h.cancelNativeReservedReservation(candidate) {
+		// A never-spawned reservation can be cancelled locally even when
+		// its client is disconnected; no remote Stop is needed before
+		// expiry. Operate only on the exact entry stopTarget captured:
+		// the helper rechecks identity under transportMu -> Hub.mu, so an
+		// unrelated replacement under the same ID is never cancelled, and
+		// no fresh entries lookup is made after the error.
+		if e != nil {
+			if cancelled, _ := h.cancelReservedReservation(e); cancelled {
 				return nil
 			}
 		}
@@ -369,24 +370,37 @@ func (h *Hub) Stop(id string) error {
 		e.replayMu.Lock()
 		defer e.replayMu.Unlock()
 	}
-	if e.coreShard && h.cancelCoreShardReservation(e) {
+	cancelled, waited := h.cancelReservedReservation(e)
+	if cancelled {
 		return nil
 	}
-	if !e.coreShard && h.cancelNativeReservedReservation(e) {
-		return nil
-	}
-	h.mu.Lock()
-	reserved := e.status.State == "reserved" && !e.coreShard
-	h.mu.Unlock()
-	if reserved {
+	if waited {
+		// The cancellation wait on transportMu may have spanned a whole
+		// Spawn admission, which can replace the client/epoch snapshot
+		// (or retire the entry on a definitive pre-admission refusal).
+		// Recheck the exact entry before the RPC; never act on a stale
+		// snapshot or on an unrelated replacement. transportMu itself is
+		// not held into the RPC below.
 		h.mu.Lock()
-		wake := h.retireEntryLocked(e)
-		h.mu.Unlock()
-		if wake {
-			h.requestRetirement()
+		if h.entries[id] != e {
+			incomplete := h.incompleteForLocked(id)
+			h.mu.Unlock()
+			if incomplete {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return wsholder.ErrUnknownHolder
 		}
-		return nil
-	} // No owned process; the remote reservation expires.
+		nc := e.clientLocked()
+		if nc == nil || nc.Err() != nil {
+			h.mu.Unlock()
+			return wsholder.ErrDetached
+		}
+		c, epoch = nc, e.status.AttachmentEpoch
+		h.mu.Unlock()
+	}
+	// An attempted (possibly admitted) reservation reaches the Stop RPC
+	// exactly like a Core tenant one: only an authenticated refusal or
+	// census may retire it, never a local forget.
 	ctx, cancel := h.callContext()
 	defer cancel()
 	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
