@@ -117,7 +117,7 @@ declare namespace ws {
      * Run one CPU/RAM/disk-heavy command under a local or remote lock. Do not wrap thin local clients waiting on another host (plain ssh, curl, remote monitors) in a local lock; run them with exec.shell or exec.run instead. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
      * @wireDesc Local/profile-offloaded heavy jobs only (builds, tests, installs). Use exec.shell/exec.run for light commands or thin remote waits (ssh, curl). Pass cmd (Bash) or exe+args. SSH profile (exec.lock_profiles) required for sync, fetch, or hold (remote slot, local run); sync_dirs uploads. Hold forbids sync, fetch, job_breakaway. See ws/doc.
      * @tier 0
-     * @brief Queue CPU/RAM/disk-heavy jobs. Use exec.shell or exec.run for light work or thin ssh waits.
+     * @brief Run CPU/RAM/disk-heavy jobs under lock. Light/thin ssh waits: exec.shell/run.
      */
     function locked(args: {
       /**

@@ -9,12 +9,25 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 )
 
-// Store routes every query through the cache's one held connection.
-type Store struct{ cache *wsext.CacheStore }
+// Store routes every query through the cache's one held connection. When a
+// mail archive is attached (NewStoreWithMailArchive), mail search also
+// federates the dedicated archive store; see mail_search.go.
+type Store struct {
+	cache       *wsext.CacheStore
+	mailArchive *wsmailarchive.Store
+}
 
 func NewStore(cache *wsext.CacheStore) *Store { return &Store{cache: cache} }
+
+// NewStoreWithMailArchive is NewStore plus optional mail-archive
+// federation for Search/AuthorizedSearch. A nil archive keeps the exact
+// legacy-only behaviour of NewStore.
+func NewStoreWithMailArchive(cache *wsext.CacheStore, archive *wsmailarchive.Store) *Store {
+	return &Store{cache: cache, mailArchive: archive}
+}
 
 // Children may arrive before workspace metadata. Only an explicit tombstone
 // hides them, so an absent workspace is deliberately different from a removal.
@@ -289,15 +302,13 @@ func (s *Store) OrgTree(ctx context.Context, pluginID, workspaceID string, nativ
 	})
 	return view, err
 }
-func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
-	page := SearchPage{Hits: []SearchHit{}}
-	if q.Domain != "" && !oneOf(q.Domain, "chat", "mail") {
-		return page, invalid("invalid search domain")
-	}
-	terms := ftsQuery(q.Query)
-	if terms == "" {
-		return page, nil
-	}
+
+// legacySearchQuery builds the ext-cache side of a search over live
+// chat_messages rows. cursor is the parsed canonical five-tuple (nil for
+// the first page); excludeDrafts additionally hides drafts-role mail
+// folders (used on the federated path, where the archive side applies
+// the same rule). The caller appends the LIMIT argument.
+func legacySearchQuery(q SearchQuery, terms string, cursor []string, excludeDrafts bool) (string, []any) {
 	query := `SELECT r.* FROM chat_messages r JOIN chat_messages_fts ON chat_messages_fts.rowid=r.rowid WHERE chat_messages_fts MATCH ? AND r.tombstone=0 AND r.deleted_at_ms=0 AND ` + workspaceVisible
 	args := []any{terms}
 	for _, filter := range []struct{ column, value string }{{"plugin_id", q.PluginID}, {"workspace_ext_id", q.WorkspaceID}, {"conversation_ext_id", q.ConversationExtID}} {
@@ -313,20 +324,43 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 		}
 		query += " AND " + exists
 	}
+	if excludeDrafts {
+		query += " AND " + draftsFolderExclusion
+	}
 	// A cursor includes every ordering component, so ties across plugins and
 	// conversations cannot lose or repeat hits.
-	if q.Cursor != "" {
-		var cursor []string
-		if err := json.Unmarshal([]byte(q.Cursor), &cursor); err != nil || len(cursor) != 5 {
-			return page, invalid("invalid search cursor")
-		}
+	if cursor != nil {
 		query += " AND (r.sort_key,r.ext_msg_id,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id)<(?,?,?,?,?)"
 		for _, value := range cursor {
 			args = append(args, value)
 		}
 	}
 	query += " ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?"
+	return query, args
+}
+
+func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
+	page := SearchPage{Hits: []SearchHit{}}
+	if q.Domain != "" && !oneOf(q.Domain, "chat", "mail") {
+		return page, invalid("invalid search domain")
+	}
+	terms := ftsQuery(q.Query)
+	if terms == "" {
+		return page, nil
+	}
+	var cursor []string
+	if q.Cursor != "" {
+		var err error
+		cursor, err = authorizedCursor(q.Cursor, 5, "search")
+		if err != nil {
+			return page, err
+		}
+	}
 	limit := queryLimit(q.Limit)
+	if s.mailArchive != nil && q.Domain != "chat" {
+		return s.searchFederated(ctx, q, terms, cursor, limit)
+	}
+	query, args := legacySearchQuery(q, terms, cursor, false)
 	args = append(args, limit+1)
 	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		page.Hits = []SearchHit{}

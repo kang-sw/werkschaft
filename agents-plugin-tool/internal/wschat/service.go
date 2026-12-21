@@ -13,12 +13,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 )
 
 // Options supplies clocks and committed event delivery without a UI dependency.
 type Options struct {
 	Now     func() time.Time
 	Publish func(string, []wsext.ProjectionEvent)
+	// MailArchive, when non-nil, federates retained mail-archive rows
+	// into Store.Search and Store.AuthorizedSearch. Hosts should pass the
+	// same *wsmailarchive.Store they hand to RegisterWithMailArchive for
+	// copy-on-upsert ingestion; leaving it nil keeps search legacy-only.
+	MailArchive *wsmailarchive.Store
 }
 
 // Service owns host mutations and optional adapter RPCs. Structured history
@@ -37,10 +43,14 @@ func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Service{Store: NewStore(cache), runtime: runtime, blobs: blobs, opts: opts}
+	return &Service{Store: NewStoreWithMailArchive(cache, opts.MailArchive), runtime: runtime, blobs: blobs, opts: opts}
 }
 
 // Register installs the record registry and projection before any adapter runs.
+// It does not archive mail; hosts serving mail adapters should use
+// RegisterWithMailArchive so ingestion fails closed (no acknowledgement)
+// when the mail archive is unavailable instead of silently skipping the
+// durable local copy.
 func Register(ctx context.Context, cache *wsext.CacheStore, installed []string, logf func(string, ...any), publish func(string, []wsext.ProjectionEvent)) error {
 	for _, spec := range RecordTypes() {
 		if err := cache.RegisterRecordType(spec); err != nil {
@@ -48,6 +58,22 @@ func Register(ctx context.Context, cache *wsext.CacheStore, installed []string, 
 		}
 	}
 	return cache.RegisterProjector(ctx, NewProjector(installed, logf, publish))
+}
+
+// RegisterWithMailArchive is Register plus the copy-on-upsert mail archive
+// batch hook. It registers successfully even when archive (or blobs) is
+// nil: non-mail chat keeps working, while every mail record fails closed
+// with ErrMailArchiveUnavailable before the upsert is acknowledged. With a
+// live archive, accepted mail envelopes are committed to mail-archive.sqlite
+// (including streamed legacy-payload imports) before cache/upsert returns,
+// so a supervisor must not advance its sync cursor past a failed batch;
+// replaying the batch is idempotent.
+func RegisterWithMailArchive(ctx context.Context, cache *wsext.CacheStore, installed []string, logf func(string, ...any), publish func(string, []wsext.ProjectionEvent), archive *wsmailarchive.Store, blobs *wsext.BlobStore) error {
+	if err := Register(ctx, cache, installed, logf, publish); err != nil {
+		return err
+	}
+	cache.RegisterBatchHook(newMailArchiveSink(cache, archive, blobs))
+	return nil
 }
 
 func (s *Service) publish(plugin, kind string, payload any) {
@@ -185,6 +211,14 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		return SendResult{}, err
 	}
 	if existing.ExtMsgID != "" {
+		// A committed shared row is only complete once its post-commit
+		// archive work has landed: an earlier attempt whose hook failed
+		// left a durable pending receipt, and this retry must drive it
+		// (from current shared data) before reporting the same-id
+		// success — without re-sending to the adapter.
+		if err := s.reconcileCommittedMailArchive(ctx, plugin, p.WorkspaceID, p.ConversationExtID, existing.ExtMsgID); err != nil {
+			return SendResult{}, err
+		}
 		return existing, nil
 	}
 	s.publish(plugin, "message.upsert", map[string]any{"client_msg_id": p.ClientMsgID, "delivery_state": "sending"})
@@ -212,7 +246,16 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		if msg, ok, lookupErr := s.CommittedMessage(reconcileCtx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
 			return result, errors.Join(failure, lookupErr)
 		} else if ok {
-			return SendResult{ExtMsgID: msg.ExtMsgID, TsMs: msg.TSMS, Seq: msg.Seq, SortKey: msg.SortKey, ClientMsgID: p.ClientMsgID}, nil
+			echo := SendResult{ExtMsgID: msg.ExtMsgID, TsMs: msg.TSMS, Seq: msg.Seq, SortKey: msg.SortKey, ClientMsgID: p.ClientMsgID}
+			// The authoritative echo committed the shared row, but its
+			// archive hook may have failed (which is one way the RPC
+			// reply was lost). Do not report success while that work is
+			// still pending; a same-id retry reconciles it. The row is
+			// committed remotely, so it is never marked failed.
+			if err := s.reconcileCommittedMailArchive(reconcileCtx, plugin, p.WorkspaceID, p.ConversationExtID, msg.ExtMsgID); err != nil {
+				return echo, err
+			}
+			return echo, nil
 		}
 		var changed int64
 		if updateErr := s.cache.WithTx(reconcileCtx, func(ctx context.Context, tx *sql.Tx) error {
@@ -243,6 +286,22 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	})
 	if err == nil && len(applied.Rejected) > 0 {
 		err = invalid(applied.Rejected[0].Message)
+	}
+	if err == nil && applied.Applied == 0 {
+		// The predicate yielded to a concurrently committed echo, so
+		// this call's hook phase archived nothing. The echo's own hook
+		// may have failed after its commit; reconcile any pending
+		// archive work for the authoritative committed row (not the RPC
+		// reply's identity) before reporting success.
+		target := result.ExtMsgID
+		if msg, ok, lookupErr := s.CommittedMessage(ctx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
+			err = lookupErr
+		} else {
+			if ok {
+				target = msg.ExtMsgID
+			}
+			err = s.reconcileCommittedMailArchive(ctx, plugin, p.WorkspaceID, p.ConversationExtID, target)
+		}
 	}
 	return result, err
 }

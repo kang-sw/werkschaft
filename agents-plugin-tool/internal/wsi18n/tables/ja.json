@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "ダッシュボード登録",
   "js.settings.key.dashboard.extension_sources.description": "拡張機能マーケットプレイスのソース URL を空白区切りで指定します。https または ssh の git リポジトリ、または https の zip ファイルで、最大 16 件です。ソースは操作したときだけ取得されます。グローバル値のみが適用されます。",
   "js.settings.key.dashboard.extension_sources.label": "拡張機能ソース",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "専用のローカルメールアーカイブデータベースファイル（mail-archive.sqlite）の省略可能な絶対パスです。空の場合はダッシュボードの状態ディレクトリにある mail-archive.sqlite を使用します。次回のデーモン起動時に適用され、デーモンがアーカイブを自動的にコピーすることはありません。既存の履歴を移す場合は、WAL チェックポイントの成功とアーカイブの正常なクローズを確認してから、.sqlite ファイルだけを移動してください。デーモンの終了だけではどちらも保証されません。チェックポイントまたはクローズに失敗した場合は、元のファイルとその -wal/-shm サイドカーを一緒に保持し、元のデータベースを開き直して再試行してください。グローバル値のみが適用されます。",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "メールアーカイブのデータベースパス",
   "js.settings.key.dashboard.harness_binary_agy.description": "このマシン上の Antigravity CLI の絶対実行パスです。空欄の場合は自動検出を使用し、指定パスが存在しない場合は自動的に Auto へフォールバックしません。",
   "js.settings.key.dashboard.harness_binary_agy.label": "Antigravity CLI バイナリ",
   "js.settings.key.dashboard.harness_binary_claude.description": "このマシン上の Claude Code CLI の絶対実行パスです。空欄の場合は自動検出を使用し、指定パスが存在しない場合は自動的に Auto へフォールバックしません。",

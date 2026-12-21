@@ -207,6 +207,8 @@ func transferExcludedKey(key string) bool {
 		return true
 	case "dashboard.companion_soul_dir":
 		return true
+	case "dashboard.ext_mail_archive_db_path":
+		return true
 	}
 	if strings.HasPrefix(key, "agent.profile.") || strings.HasPrefix(key, "worktree.profile.") {
 		return true

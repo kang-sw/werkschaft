@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 362894ef8d5f6644
 sage-review-completeness-reviewed: 362894ef8d5f6644
+completed: 2026-12-21
 ---
 
 # Dedicated Single-File SQLite Mail Archive, Chunked Attachment BLOBs, Resumable Backfill, and Storage Path Override Config
@@ -331,3 +332,72 @@ Additive HTTP endpoints under `/api/ext/chat/mail/archive`:
 - Contract regression verification: inject crashes before/after archive commit and cursor save; verify replay without gaps, checkpoint refusal and clean single-file adoption, cross-account/hash-only blob denial, and shared message/draft GC ownership.
 
 - Negotiated transfer verification: ingest >25 MiB regular payloads with unknown upfront length/hash while each metadata-only RPC frame stays under 4 MiB; measure bounded heap, test mismatch/partial-write/crash cleanup and scoped-token denial, and exercise new/old host-adapter combinations with explicit oversize failure and no cursor advance. Chat shared-blob limits remain unchanged.
+
+### Result (8aeeb19748) - 2026-12-21
+
+The archive stores mail, FTS5 text, unsent drafts, resumable backfill progress and deduplicated 128 KiB attachment chunks in one owner-private SQLite database. Server tombstones, snapshot omissions and extension removal retain local copies. Explicit trim preserves draft references. Search merges live and archived mail with per-folder opt-in for agents. A negotiated staging file keeps attachment bytes out of RPC frames. External links remain metadata.
+
+The dashboard exposes local statistics, download, trim and backfill controls. The global `dashboard.ext_mail_archive_db_path` applies at restart, stays out of portable transfers and has a catalog entry in all 11 locales. Relocation requires quiescence, a verified WAL checkpoint and a successful close. An invalid archive leaves Chat running and blocks incomplete mail ingestion. Compatibility Row 64 records T0/T1 downgrade behavior. Mail received by older hosts requires replay. The first shipped archive schema requires the folder-role index. Intermediate development files missing that index fail validation.
+
+Review repairs invalidate stale backfill pages on pause/resume and commit pending send receipts alongside the shared message. Retrying a send after a server tombstone now archives the retained body and attachments directly in the deleted state without repeating the remote send. Regression cases cover an explicit tombstone, a snapshot omission and a missing folder. Startup pages 256 projection identities and reads bodies only for repairs. Unchanged folder roles take two index probes. Changes update at most 500 rows per statement in one transaction. Unchanged indexed text skips FTS updates.
+
+#### macOS verification
+
+macOS arm64, new connection with a warm OS page cache. The archive contained 2,101 messages and 22 blobs in a 46,833,664 B file. Empty and large reopens took 1.046 and 1.156 ms. First list (100) and search (50) took 7.933 and 3.826 ms, hot runs 6.335–6.699 and 3.482–3.612 ms. Reopen, list and search each recorded 0 physical read/write bytes. macOS lacks operation counts. List and search passed with the chunk table hidden. Streaming 29,364,227 B with unknown size and digest matched SHA-256 and added 198,808 B on write and 3,319,688 B on read at sampled heap peaks. Sampled run peak RSS reached 66,519,040 B. Post-GC RSS was 64,012,288 B after write, 66,519,040 B after read, 41,222,144 B after hot queries and 52,838,400 B after trim. Trimming 1,501 messages freed 16 blobs and vacuumed 10,054 pages, shrinking the main file to 5,603,328 B. Reopening and registering Chat after 2,100 projected messages (35,307,300 B payloads) took 78.168 ms and allocated 5,243,536 B with a net heap increase of 826,832 B.
+
+Commands ran in `agents-plugin-tool/` unless stated. Pass counts include subtests. The two platform skips cover Windows/Linux process cleanup and Linux watch budgets. The race run repeated the process cleanup skip. The archive race and timing inputs stayed unchanged through the last send repair, as confirmed by `go list -deps -test -tags timing ./internal/wsmailarchive`. The final fixture change only compiles on Windows. Final local checks had zero failures and zero warnings.
+
+```text
+go test -json -count=1 ./internal/wsmailarchive ./internal/wsext ./internal/wschat ./internal/wsconfig ./internal/wsconfigservice ./internal/wsi18n — 1,192 pass (74, 95, 246, 577, 147, 53), 2 platform skips (wsext/supervisor_test.go:1111, wsconfig/ram_snapshot_test.go:493)
+go test -json -count=1 ./internal/wsdashboard -run 'ExtMail|MailArchive|ExtChat|ExtensionChat|ConfigTransfer|DashboardSettings|SettingsDescriptions' — 121 pass
+go test -json -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' — 2 pass
+go test -json -count=1 ./internal/mcp ./internal/wspackage -run 'Settings|Manifest|ConfigTransfer|ExtChat' — 197 pass (196 + 1)
+go test -json -count=1 -race ./internal/wsext — 95 pass, same wsext skip
+go test -json -count=1 -race ./internal/wschat — 246 pass
+go test -json -count=1 -race ./internal/wsmailarchive — 74 pass
+go test -json -count=1 -race ./internal/wsdashboard -run 'ExtMail|MailArchive|ExtChatAPIGates|ExtensionChat|DaemonChatRegistrationAndInstalledSnapshotSafety' — 40 pass
+go test -count=1 -tags timing -v ./internal/wsmailarchive -run '^TestMailArchiveColdHistory$' — 1 pass
+go test -count=1 -tags timing -v ./internal/wschat -run '^TestRegisterWithMailArchiveStartupAfterBackfillHistory$' — 1 pass
+go vet ./internal/wsmailarchive ./internal/wsext ./internal/wschat ./internal/wsconfig ./internal/wsconfigservice ./internal/wsi18n ./internal/wsdashboard ./internal/mcp && go vet -tags timing ./internal/wsmailarchive ./internal/wschat — clean
+outdir=$(mktemp -d)
+GOOS=windows GOARCH=amd64 go test -c -o "$outdir/" ./internal/wsmailarchive ./internal/wsext ./internal/wschat ./internal/wsconfig ./internal/wsconfigservice ./internal/wsi18n ./internal/wsdashboard ./internal/mcp
+GOOS=windows GOARCH=amd64 go test -c -tags timing -o "$outdir/mail-timing.exe" ./internal/wsmailarchive
+GOOS=windows GOARCH=amd64 go test -c -tags timing -o "$outdir/chat-timing.exe" ./internal/wschat — 10/10 built
+```
+
+From the root, Python 3.15.2 ran `python3 agents-plugin-tool/scripts/generate-package-assets.py` and its `--check` mode. Both passed, as did `git diff --check`. After the Windows fixture change, 74 archive tests and both static guards passed again and the regular and timing-tagged Windows archive binaries rebuilt successfully.
+
+#### Native Windows verification
+
+The first run on `955a1a9ad1` found a test fixture passing a zero-byte file created by `makePrivate` to `Open`, which correctly rejects existing empty files. `8aeeb19748` separates the fresh-open fixture from the permission helper checks, retaining every main file, WAL and journal assertion. The initial isolated checkout also lacked generated inventory, and the configuration selector missed the transfer classifier tests. The rerun regenerated assets and included `TransferClassification`.
+
+The lead verified `8aeeb19748` on Windows 11 (build 26300, Go 1.26.2 windows/amd64, Python 3.12.10). Asset generation and `--check` passed from the isolated source root. All eight Go commands exited 0 with zero failures and zero warnings. Counts below are top-level passes/subtest passes. Two extension tests require POSIX shell shims. The dashboard drawer asset test requires a frontend build that was absent in the isolated archive. The owner-only DACL and special-character path tests passed in 0.03 s and 0.02 s.
+
+```text
+go test -count=1 -v ./internal/wsmailarchive — 69/7
+go test -count=1 -v ./internal/wsmailarchive -run '^(TestStorePrivateWindowsOwnerOnlyDACL|TestOpenWindowsSpecialPathAdoption)$' — 2/0
+go test -count=1 -tags timing -v ./internal/wsmailarchive -run '^TestMailArchiveColdHistory$' — 1/0
+go test -count=1 -tags timing -v ./internal/wschat -run '^TestRegisterWithMailArchiveStartupAfterBackfillHistory$' — 1/0
+go test -count=1 -v ./internal/wsext ./internal/wschat — 179/161, 2 skipped
+go test -count=1 -v ./internal/wsdashboard -run 'ExtMail|MailArchive|ExtChat|ExtensionChat|ConfigTransfer|DashboardSettings|SettingsDescriptions' — 37/83, 1 skipped
+go test -count=1 -v ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' — 2/0
+go test -count=1 -v ./internal/wsconfigservice ./internal/mcp -run 'ShippedDashboardManifests|DashboardSettings|ConfigTransfer|SettingsDescriptions|DashboardAdapterReadLimits|TransferPortability|TransferClassification' — 20/24
+```
+
+Windows process I/O counters include cached transfers. Cold means a reopened connection with the OS page cache warm. The same 2,101-message archive contained 22 blobs in one 46,833,664 B file. List and search also worked with the chunk table hidden.
+
+| Action | Time (ms) | Read bytes | Read / write / other operations |
+|---|---:|---:|---:|
+| Fresh open | 15.402 | 131,088 | 48 / 103 / 108 |
+| Reopen empty | 4.809 | 53,448 | 15 / 0 / 75 |
+| Reopen large | 5.299 | 53,448 | 15 / 0 / 71 |
+| First list of 100 | 27.570 | 4,505,600 | 1,100 / 0 / 0 |
+| First search with 50 hits | 6.942 | 90,112 | 22 / 0 / 0 |
+| Hot list, three runs | 23.330–30.578 | 0 | 0 / 0 / 0 |
+| Hot search, three runs | 6.190–10.430 | 0 | 0 / 0 / 0 |
+
+The unknown-size 29,364,227 B attachment matched SHA-256. Write/read times were 1,051.715/356.834 ms with sampled peak heap increases of 821,000/3,323,624 B, both under 16 MiB. Sampled peak RSS reached 92,061,696 B. Post-GC working sets were 88,993,792 B after writing, 92,020,736 B after reading, 69,304,320 B after hot queries and 70,856,704 B after trim. Trimming 1,501 messages freed 16 blobs (37,317,635 B), vacuumed 10,054 pages and shrank the main file to 5,603,328 B in 394.783 ms. Reopening and registering Chat after 2,100 messages (35,307,300 B of payloads) took 415.3434 ms, allocated 5,644,928 B and added 499,864 B of live heap.
+
+#### Review and follow-up
+
+Full review started at `83a2cff0ad` and checked repairs at `6a52d8e1f0`. All four independent large lenses cleared `955a1a9ad1` after the send repair and `a5972550a1..8aeeb19748` after the Windows fixture correction. One non-blocking test coverage item remains at `internal/wschat/mail_send_test.go:378`. Add a retry case where server deletion already created an empty archive placeholder before the retained payload is replayed. Review found no production defect in that branch. The v3 mockup is a downstream reference. Live corporate antivirus acceptance remains a post-merge canary.

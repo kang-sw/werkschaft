@@ -69,6 +69,16 @@ type TransportOptions struct {
 	HandleNotification func(method string, params json.RawMessage)
 	// OnActivity is called whenever a frame is sent or received.
 	OnActivity func()
+	// preRequest, when non-nil, runs synchronously on the read loop before
+	// the request goroutine is spawned. It may register the request with an
+	// admission gate so later frames observe the registration before this
+	// handler runs; the returned context reaches HandleRequest and the
+	// returned release func is called exactly once when the handler settles
+	// (or immediately when the request is never spawned). It must be quick
+	// and non-blocking (a brief lock at most): it runs while inbound frames
+	// drain. Unexported because only same-package transports (the plugin
+	// runner) wire admission; other callers keep unordered dispatch.
+	preRequest func(ctx context.Context, method string, params json.RawMessage) (context.Context, func())
 }
 
 // Transport multiplexes ws-ext/v1 JSON-RPC 2.0 NDJSON frames over a stdio pair.
@@ -451,14 +461,31 @@ func (t *Transport) dispatchRequest(id json.RawMessage, method string, params js
 		})
 		return
 	}
+	// Register admission synchronously on the read loop, before spawning,
+	// so a following frame (e.g. sync/cursor_save) cannot observe state as
+	// if this request had not arrived yet.
+	reqCtx := t.ctx
+	var release func()
+	if t.opts.preRequest != nil {
+		reqCtx, release = t.opts.preRequest(t.ctx, method, params)
+		if reqCtx == nil {
+			reqCtx = t.ctx
+		}
+	}
 	select {
 	case t.reqSem <- struct{}{}:
 	case <-t.ctx.Done():
+		if release != nil {
+			release()
+		}
 		return
 	}
 	go func() {
 		defer func() { <-t.reqSem }()
-		res, err := t.opts.HandleRequest(t.ctx, method, params)
+		if release != nil {
+			defer release()
+		}
+		res, err := t.opts.HandleRequest(reqCtx, method, params)
 		if err != nil {
 			var rpcErr *RPCError
 			if errors.As(err, &rpcErr) {

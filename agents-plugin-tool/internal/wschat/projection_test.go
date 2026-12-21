@@ -228,3 +228,118 @@ func TestProjectorBackfillIdempotenceOrphanPurgeAndT0(t *testing.T) {
 		}
 	}
 }
+
+// TestProjectorBackfillPagesMissingAndLegacyRows proves the bounded,
+// rowid-keyset backfill spans multiple pages without ever needing the
+// retained payloads of already-projected rows: missing rows are filled,
+// a legacy message (ext_tags_json cleared) past the last page boundary is
+// upgraded from its retained data, an already-projected row keeps its
+// current display, malformed keys/data and invalid rows are skipped with
+// a log line, a missing tombstone lands as a tombstone projection, and the
+// orphan purge still runs after paging.
+func TestProjectorBackfillPagesMissingAndLegacyRows(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, nil) // no projector yet: ext_records only
+	const messages = 2*projectionBackfillPageSize + 17
+	msgID := func(i int) string { return fmt.Sprintf("m%04d", i) }
+	batch := []wsext.CacheUpsertRecord{
+		chatRecord("chat.workspace", "", map[string]any{"display_name": "Workspace"}),
+		chatRecord("chat.conversation", "c", map[string]any{"kind": "dm", "display_name": "DM"}),
+	}
+	flush := func() {
+		if len(batch) > 0 {
+			chatUpsert(t, cache, "keep", batch...)
+			batch = batch[:0]
+		}
+	}
+	for i := 0; i < messages; i++ {
+		batch = append(batch, chatRecord("chat.message", msgID(i), map[string]any{
+			"ts_ms":   int64(i + 1),
+			"text_md": fmt.Sprintf("**bold %d** retained body", i),
+		}))
+		if len(batch) >= 64 {
+			flush()
+		}
+	}
+	flush()
+	if err := cache.RegisterProjector(ctx, NewProjector(nil, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := testCount(t, cache, "chat_messages", "keep"); got != messages {
+		t.Fatalf("first backfill messages=%d, want %d", got, messages)
+	}
+
+	// Rows an older host could have left behind, appended after the seeded
+	// history so the second migration also spans several pages.
+	insertDirect := func(recordKey, keyJSON, dataJSON string, tombstone int) {
+		t.Helper()
+		testSQL(t, cache, `INSERT INTO ext_records(plugin_id,record_type,record_key,key_json,data_json,tombstone,indexed_text,updated_at) VALUES('keep','chat.message',?,?,?,?,'',1)`, recordKey, keyJSON, dataJSON, tombstone)
+	}
+	keyFor := func(extMsgID string) string {
+		return fmt.Sprintf(`{"workspace_id":"w","conv_id":"c","ext_msg_id":%q}`, extMsgID)
+	}
+	insertDirect("direct-badkey", `{not-json`, `{}`, 0)                                            // malformed key: skipped, logged
+	insertDirect("direct-baddata", keyFor("bad-data"), `{oops`, 0)                                 // malformed data: skipped, logged
+	insertDirect("direct-late", keyFor("late-missing"), `{"ts_ms":9,"text_md":"late missing"}`, 0) // missing: projected
+	insertDirect("direct-invalid", keyFor("late-invalid"), `{"ts_ms":-1,"text_md":"x"}`, 0)        // fails validation: skipped, logged
+	insertDirect("direct-tomb", keyFor("late-tomb"), `{}`, 1)                                      // missing tombstone: projected as tombstone
+	lastID := msgID(messages - 1)
+	testSQL(t, cache, "UPDATE chat_messages SET ext_tags_json='' WHERE plugin_id='keep' AND ext_msg_id=?", lastID)               // legacy: needs markup upgrade
+	testSQL(t, cache, "UPDATE chat_messages SET text_md='preserved-sentinel' WHERE plugin_id='keep' AND ext_msg_id=?", msgID(0)) // projected: must survive
+	testSQL(t, cache, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,sort_key,updated_at_ms) VALUES('orphan','w','c','orphan-msg','',0)`)
+
+	var logs []string
+	p := NewProjector([]string{"keep"}, func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }, nil)
+	if err := cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error { return p.Migrate(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(logs, "\n")
+	for _, want := range []string{"invalid normalized key", "invalid record JSON"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("logs missing %q: %v", want, logs)
+		}
+	}
+	if got := testCount(t, cache, "chat_messages", "keep"); got != messages+2 {
+		t.Fatalf("messages=%d, want %d (late-missing + late-tomb)", got, messages+2)
+	}
+	if got := testCount(t, cache, "chat_messages", "orphan"); got != 0 {
+		t.Fatalf("orphan messages=%d, want purged", got)
+	}
+	var text, extTags string
+	var tomb int
+	var skipped int
+	if err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT text_md FROM chat_messages WHERE plugin_id='keep' AND ext_msg_id='late-missing'").Scan(&text); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT ext_tags_json FROM chat_messages WHERE plugin_id='keep' AND ext_msg_id=?", lastID).Scan(&extTags); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT tombstone FROM chat_messages WHERE plugin_id='keep' AND ext_msg_id='late-tomb'").Scan(&tomb); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM chat_messages WHERE plugin_id='keep' AND ext_msg_id IN ('bad-data','late-invalid')").Scan(&skipped)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if text != "late missing" {
+		t.Fatalf("late-missing text=%q", text)
+	}
+	if extTags == "" {
+		t.Fatalf("legacy %s was not markup-upgraded", lastID)
+	}
+	if tomb != 1 {
+		t.Fatalf("late-tomb tombstone=%d, want 1", tomb)
+	}
+	if skipped != 0 {
+		t.Fatalf("skipped rows projected=%d, want 0", skipped)
+	}
+	if err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT text_md FROM chat_messages WHERE plugin_id='keep' AND ext_msg_id=?", msgID(0)).Scan(&text)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if text != "preserved-sentinel" {
+		t.Fatalf("already-projected row overwritten: text=%q", text)
+	}
+}

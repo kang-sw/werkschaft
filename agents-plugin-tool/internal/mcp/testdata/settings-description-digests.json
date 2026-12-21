@@ -50,6 +50,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_work_tier": "e1c60f451996cb85",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.dev_source_swap_enabled": "e5475a724e22625b",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.enabled": "c3124db07b520596",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.ext_mail_archive_db_path": "698df05dfa393acb",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.extension_sources": "20e8c8a1a9d768ce",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.harness_binary_agy": "eea1b795099edeba",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.harness_binary_claude": "184861057f2d23c0",

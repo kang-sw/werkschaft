@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -61,6 +62,11 @@ func NewProjector(installedPluginIDs []string, logf func(string, ...any), afterC
 	return &Projector{installed: append([]string(nil), installedPluginIDs...), logf: logf, afterCommit: afterCommit}
 }
 
+// projectionBackfillPageSize bounds how many narrow ext_records identities
+// Migrate materializes at once. Payloads (data_json) are never part of a page:
+// they are fetched one row at a time only for rows that actually need work.
+const projectionBackfillPageSize = 256
+
 func (p *Projector) Migrate(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, projectionDDL); err != nil {
 		return err
@@ -68,76 +74,110 @@ func (p *Projector) Migrate(ctx context.Context, tx *sql.Tx) error {
 	if err := migrateVisibleFTS(ctx, tx); err != nil {
 		return err
 	}
-	// Buffer before writing: the cache holds one connection and the cursor must
-	// close before any projection hooks execute.
-	rows, err := tx.QueryContext(ctx, `SELECT plugin_id,record_type,key_json,data_json,tombstone,updated_at FROM ext_records WHERE record_type IN ('chat.workspace','chat.conversation','chat.message','chat.user','chat.org_node') ORDER BY rowid`)
-	if err != nil {
-		return err
-	}
+	// Page narrow identities by rowid keyset and close each page's rows before
+	// any projection write: the cache holds one connection, and updates must
+	// not run against an open cursor. Only missing projections and legacy
+	// chat.message rows still needing the markup upgrade are candidates;
+	// already-projected mail history (however large its retained bodies) is
+	// filtered by the indexed exists/needsMarkup queries below before any
+	// data_json is read, so startup memory stays bounded by one page plus a
+	// single payload rather than by the whole retained history.
 	type source struct {
-		plugin, kind, key, data string
-		tomb                    bool
-		updated                 int64
+		rowid             int64
+		plugin, kind, key string
+		tomb              bool
+		updated           int64
 	}
-	var sources []source
-	for rows.Next() {
-		var s source
-		if err := rows.Scan(&s.plugin, &s.kind, &s.key, &s.data, &s.tomb, &s.updated); err != nil {
-			rows.Close()
+	sources := make([]source, 0, projectionBackfillPageSize)
+	var afterRowID int64
+	for {
+		sources = sources[:0]
+		rows, err := tx.QueryContext(ctx, `SELECT rowid,plugin_id,record_type,key_json,tombstone,updated_at FROM ext_records WHERE record_type IN ('chat.workspace','chat.conversation','chat.message','chat.user','chat.org_node') AND rowid > ? ORDER BY rowid LIMIT ?`, afterRowID, projectionBackfillPageSize)
+		if err != nil {
 			return err
 		}
-		sources = append(sources, s)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, s := range sources {
-		var key map[string]string
-		if err := json.Unmarshal([]byte(s.key), &key); err != nil {
-			p.log("chat backfill skipped %s/%s: invalid normalized key", s.plugin, s.kind)
-			continue
-		}
-		// Fill absent projections and upgrade Phase 1 live message displays from
-		// retained raw data. Host preferences remain in their separate table.
-		spec, _ := recordSpec(s.kind)
-		where, args := identityWhere(s.plugin, spec, key)
-		var exists int
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+projectionTable(s.kind)+" WHERE "+where+")", args...).Scan(&exists); err != nil {
-			return err
-		}
-		if exists != 0 {
-			if s.kind != "chat.message" {
-				continue
-			}
-			var needsMarkup bool
-			if err := tx.QueryRowContext(ctx, "SELECT ext_tags_json='' AND deleted_at_ms=0 AND tombstone=0 FROM chat_messages WHERE "+where, args...).Scan(&needsMarkup); err != nil {
+		for rows.Next() {
+			var s source
+			if err := rows.Scan(&s.rowid, &s.plugin, &s.kind, &s.key, &s.tomb, &s.updated); err != nil {
+				rows.Close()
 				return err
 			}
-			if !needsMarkup {
+			sources = append(sources, s)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(sources) == 0 {
+			break
+		}
+		for _, s := range sources {
+			var key map[string]string
+			if err := json.Unmarshal([]byte(s.key), &key); err != nil {
+				p.log("chat backfill skipped %s/%s: invalid normalized key", s.plugin, s.kind)
 				continue
 			}
-		}
-		if s.tomb {
-			if _, err := p.OnTombstone(ctx, tx, s.plugin, s.kind, key, s.updated); err != nil {
+			// Fill absent projections and upgrade Phase 1 live message displays from
+			// retained raw data. Host preferences remain in their separate table.
+			// The projection primary keys index these lookups, so filtering here
+			// costs no payload read for rows that are already projected.
+			spec, _ := recordSpec(s.kind)
+			where, args := identityWhere(s.plugin, spec, key)
+			needsProjection := false
+			if s.kind == "chat.message" {
+				var needsMarkup bool
+				err := tx.QueryRowContext(ctx, "SELECT ext_tags_json='' AND deleted_at_ms=0 AND tombstone=0 FROM chat_messages WHERE "+where, args...).Scan(&needsMarkup)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					needsProjection = true // absent projection
+				case err != nil:
+					return err
+				case needsMarkup:
+					needsProjection = true // legacy display awaiting markup upgrade
+				}
+			} else {
+				var exists int
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+projectionTable(s.kind)+" WHERE "+where+")", args...).Scan(&exists); err != nil {
+					return err
+				}
+				needsProjection = exists == 0
+			}
+			if !needsProjection {
+				continue
+			}
+			if s.tomb {
+				if _, err := p.OnTombstone(ctx, tx, s.plugin, s.kind, key, s.updated); err != nil {
+					return err
+				}
+				continue
+			}
+			// One payload at a time, only for a row proven to need projection.
+			var dataJSON string
+			if err := tx.QueryRowContext(ctx, "SELECT data_json FROM ext_records WHERE rowid=?", s.rowid).Scan(&dataJSON); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
 				return err
 			}
-			continue
+			var data map[string]any
+			dec := json.NewDecoder(bytes.NewBufferString(dataJSON))
+			dec.UseNumber()
+			if err := dec.Decode(&data); err != nil {
+				p.log("chat backfill skipped %s/%s: invalid record JSON", s.plugin, s.kind)
+				continue
+			}
+			if err := p.Validate(s.kind, key, data); err != nil {
+				p.log("chat backfill skipped %s/%s: %v", s.plugin, s.kind, err)
+				continue
+			}
+			if _, err := p.OnUpsert(ctx, tx, s.plugin, wsext.ProjectedRecord{Type: s.kind, Key: key, Data: data, UpdatedAt: s.updated}); err != nil {
+				return err
+			}
 		}
-		var data map[string]any
-		dec := json.NewDecoder(bytes.NewBufferString(s.data))
-		dec.UseNumber()
-		if err := dec.Decode(&data); err != nil {
-			p.log("chat backfill skipped %s/%s: invalid record JSON", s.plugin, s.kind)
-			continue
-		}
-		if err := p.Validate(s.kind, key, data); err != nil {
-			p.log("chat backfill skipped %s/%s: %v", s.plugin, s.kind, err)
-			continue
-		}
-		if _, err := p.OnUpsert(ctx, tx, s.plugin, wsext.ProjectedRecord{Type: s.kind, Key: key, Data: data, UpdatedAt: s.updated}); err != nil {
-			return err
+		afterRowID = sources[len(sources)-1].rowid
+		if len(sources) < projectionBackfillPageSize {
+			break
 		}
 	}
 	if len(p.installed) == 0 {
@@ -213,10 +253,7 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 		if values["sort_key"] == "" {
 			values["sort_key"] = SynthesizeSortKey(int64Data(data["ts_ms"]), int64Data(data["seq"]))
 		}
-		markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
-		values["text_md"] = sanitizeMarkupText(stringData(data["text_md"]))
-		values["plain_fallback"] = markup.PlainFallback
-		values["ext_tags_json"] = markup.JSON()
+		values["text_md"], values["plain_fallback"], values["ext_tags_json"] = projectedMessageText(data)
 		names := []string{}
 		if arr, ok := data["attachments"].([]any); ok {
 			for _, v := range arr {
@@ -252,6 +289,16 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 		payload["client_msg_id"] = stringData(data["client_msg_id"])
 	}
 	return []wsext.ProjectionEvent{{Kind: kind, Payload: payload}}, nil
+}
+
+// projectedMessageText returns the display-normalized text fields for a
+// merged chat.message payload, exactly as the chat projection stores them.
+// The mail archive envelope reuses it so archived text matches live
+// display/search normalization. Retroactive archiving from existing
+// projection rows passes projectedText instead (already normalized).
+func projectedMessageText(data map[string]any) (textMD, plainFallback, extTagsJSON string) {
+	markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
+	return sanitizeMarkupText(stringData(data["text_md"])), markup.PlainFallback, markup.JSON()
 }
 
 func projectionValue(field string, value any) any {

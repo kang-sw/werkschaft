@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -467,6 +468,11 @@ type Daemon struct {
 	extState                    *wsext.StateStore
 	extSupervisor               *wsext.Supervisor
 	extChat                     *wschat.Service
+	extMailArchive              *wsmailarchive.Store
+	extMailArchiveErr           string
+	extMailArchiveOverride      string
+	extMailStreamErr            string
+	extMailBackfill             *wschat.MailBackfillRunner
 	extChatEvents               extChatEventBus
 	extChatNamesMu              sync.RWMutex
 	extChatNames                map[string]string

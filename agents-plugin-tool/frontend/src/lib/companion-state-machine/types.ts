@@ -367,6 +367,8 @@ export type HostToBridge =
       initialCtx: StateMachineContext;
       /** Merged scenario table backing ctx.builtin inside the Worker. */
       builtinScenarios: BuiltinScenarioTable;
+      /** Replay-only deterministic Math.random seed for the Worker realm; absent for live loads, which keep the native random. */
+      rngSeed?: number;
     }
   | { type: "event"; generationId: number; seq: number; event: StateMachineEvent; ctx: StateMachineContext }
   | { type: "tick"; generationId: number; seq: number; dtMs: number; ctx: StateMachineContext }
