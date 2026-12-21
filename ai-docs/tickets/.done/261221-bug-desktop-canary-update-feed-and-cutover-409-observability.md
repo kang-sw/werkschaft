@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 59e82b8abd40acc6
 sage-review-completeness-reviewed: 59e82b8abd40acc6
+completed: 2026-12-21
 ---
 
 # Fix Desktop Canary Update Feed 1 MiB Cap Overflow and Expose Full Stop 409 & Cutover Observability
@@ -102,3 +103,34 @@ User-reported native Windows 11 field acceptance of `v0.56.0-canary.2` against a
 4. **Verification**:
    - Run `npm test` in `agents-plugin-tool/desktop` (all existing and new tests pass).
    - Run targeted Go race tests (`go test -race ./internal/wsdashboard -run TestFullStop` and `go test ./internal/wsagent -run DurableClose`).
+
+
+### Result (e6039b8e3d08) - 2026-12-21
+
+- Implemented feed headroom and safe overflow metadata in `41b3ca591940`: 10 releases per page, 30 pages, 4 MiB JSON cap; the first-matching-page selection, payload limit and recognized overflow message remain unchanged. Overflow logs contain only validated host/path and byte counts, with URL credentials, query and fragment removed.
+- Implemented Go 409 log projection in `e88ac111dabc`, Electron projection/transport categories in `b0aa6261f79e`, and cutover lifecycle logs plus both native dialog summaries in `e6039b8e3d08`. Only allowlisted, value-checked fields reach diagnostics; session/cancel material and arbitrary peer text never pass through. Records are capped at 1000, strings at 512 characters, dialogs at five 160-character item lines, with counts emitted last. The 1 MiB full-stop reader and two 256 KiB shell-log segments are unchanged.
+- Fixed R1 Important C1/T1 in `08a7857c2127`: safe protocol code classifications now remain stable under parser-to-sink reprojection. Regression coverage pins all 42 Core and 13 legacy code forms and the actual 409 parser through both dialog formatters and the log, retaining safe codes while excluding secret tails.
+- Compatibility remains **T0**: `daemon_http.go:399` projects only the log and `:400` serializes the original result unchanged; `daemon-endpoint.cjs:402-408` retains the existing status classification while adding local projected details. Existing old-daemon `remaining[]` responses remain readable. No store migration, wire-field change, new stop retry, ownership/floor weakening, or installer change was introduced.
+
+Verification:
+
+- `npm test` in `agents-plugin-tool/desktop`: **899 total, 893 passed, 0 failed, 6 unchanged skips, 0 warnings** on final code head `08a7857c212737d42f0681162b787d858149cdc7`. The initial missing `resedit` dependency was repaired with `npm ci --ignore-scripts --no-audit --no-fund`; no lockfile drift remains.
+- `node --check` for all six changed Electron runtime modules and the repaired regression file: pass; `git diff --check`: pass.
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run TestFullStop`: pass (7.130s, 0 warnings).
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsagent -run DurableClose`: pass (2.041s, 0 warnings).
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: pass (4.375s, 0 warnings). The obsolete `assertRunning` timer baseline row was removed; no baseline allowance was added.
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/frontendcontract -run TestJSTestwaitRatchet`: pass (1.934s, 0 warnings). Go checks remain applicable after the JS-only repair because covered Go inputs are unchanged.
+
+Review:
+
+- Completed scope: **full**, four independent `:large` lenses. R1 covered every changed file over `33f9afe4709e310650b08580457539fc2623a4db..e6039b8e3d0878dbd3abac40a77a389e1818e230`. Correctness/Test raised the same single Important issue, repaired above; Fit and Performance were clean.
+- Four fresh R2 `:large` reviewers cleared the final candidate range `33f9afe4709e310650b08580457539fc2623a4db..08a7857c212737d42f0681162b787d858149cdc7`, using R1 coverage plus strict repair-closure review of `e6039b8e3d08..08a7857c2127`. No Critical/Important finding or escalation remains.
+- Exact clean receipt identities returned by `ws.review.receipt` (`reviewer_reply_id`; the API has no separate `receipt_id`): correctness `skedaddlereversehurlingequity` at `2026-12-21T02:13:15Z`; fit `situationthesaurusfidgetingrenewed` at `2026-12-21T02:13:18Z`; test `octaneeraserhardcorepromotion` at `2026-12-21T02:13:13Z`; performance `disgraceimpurestingerthickness` at `2026-12-21T02:13:40Z`. Each receipt records the exact final base/head above, large tier and authenticated read-only authority.
+- One optional Fit maintenance note remains: the small `safeFailureCategory` reader is duplicated in the two consumers. No current user impact was found and no repair was required.
+
+Decisions and omissions:
+
+- The sibling ticket's “absent on this branch” text was stale: it already exists in `ready/` at `dca577aae8`. It remains independent; none of its installer files were edited.
+- The six untouched npm skips are: Chromium toast document retention (optional Playwright environment unset); native Windows EXLOCK/CreateFile interoperability in each direction; native Windows publisher-winner handoff; native Windows running-exe install helper; and native Windows transient-lock rollback. No skip was added.
+- Broad unfiltered backend race suites and native installer/browser acceptance were outside this affected-surface verification. No approved visual reference applies to these native text diagnostics.
+- dogfood_surprises: `ws.review.receipt` exposes no separate receipt ID despite the caller's exact-ID request. The exact returned reviewer identity, timestamp and pinned range were preserved instead, and the lead was notified.

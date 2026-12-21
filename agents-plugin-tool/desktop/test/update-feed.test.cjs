@@ -13,10 +13,10 @@ test('constants match updates/feed.rs', () => {
   assert.equal(f.REPO, 'kang-sw/werkschaft');
   assert.equal(f.EVALUATION, 'http://127.0.0.1:43137');
   assert.equal(f.MANIFEST, 'werkschaft-tauri-update.json');
-  assert.equal(f.MAX_JSON, 1 << 20);
+  assert.equal(f.MAX_JSON, 4 << 20);
   assert.equal(f.MAX_PAYLOAD, 256 << 20);
-  assert.equal(f.PAGES, 10);
-  assert.equal(f.PAGE_SIZE, 30);
+  assert.equal(f.PAGES, 30);
+  assert.equal(f.PAGE_SIZE, 10);
   assert.equal(f.DOWNLOAD_TIMEOUT_MS, 300_000);
   assert.equal(f.releasePage('1.2.3'), 'https://github.com/kang-sw/werkschaft/releases/tag/v1.2.3');
 });
@@ -137,19 +137,19 @@ test('stable check refuses a release with a manifest but broken assets or mismat
     /refused the request/);
 });
 
-test('canary check pages through at most 10 full pages', async () => {
+test('canary check pages through at most 30 full pages', async () => {
   const filler = (page) => Array.from({ length: f.PAGE_SIZE }, (_, i) => release(`v0.${page}.${i}`));
   const routes = {};
-  for (let page = 1; page <= 10; page++) routes[`${API}?per_page=30&page=${page}`] = { json: filler(page) };
+  for (let page = 1; page <= f.PAGES; page++) routes[`${API}?per_page=${f.PAGE_SIZE}&page=${page}`] = { json: filler(page) };
   const calls = [];
   assert.deepEqual(await newFeed(fakeFetch(routes, calls)).check('canary', '1.0.0'), { offer: null, limited: true });
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, f.PAGES);
   // A short page ends the search without the limit.
-  routes[`${API}?per_page=30&page=3`] = { json: filler(3).slice(0, 5) };
+  routes[`${API}?per_page=${f.PAGE_SIZE}&page=3`] = { json: filler(3).slice(0, 5) };
   assert.deepEqual(await newFeed(fakeFetch(routes)).check('canary', '1.0.0'), { offer: null, limited: false });
   // The first page holding an eligible canary decides.
   const bytes = Buffer.from('canary');
-  routes[`${API}?per_page=30&page=2`] = { json: [...filler(2).slice(1), release('v1.1.0-canary.2')] };
+  routes[`${API}?per_page=${f.PAGE_SIZE}&page=2`] = { json: [...filler(2).slice(1), release('v1.1.0-canary.2')] };
   routes[f.assetUrl(f.GITHUB, 'v1.1.0-canary.2', f.MANIFEST)] = { json: manifest('1.1.0-canary.2', bytes, 'sig') };
   const found = await newFeed(fakeFetch(routes)).check('canary', '1.0.0');
   assert.equal(found.offer.version, '1.1.0-canary.2');
@@ -157,6 +157,112 @@ test('canary check pages through at most 10 full pages', async () => {
   // An older canary than the running one is no offer.
   assert.equal((await newFeed(fakeFetch(routes)).check('canary', '1.1.0')).offer, null);
   await assert.rejects(newFeed(fakeFetch({})).check('canary', '1.0.0'), /release list is missing/);
+});
+
+test('canary selection is first-matching-page at PAGE_SIZE boundaries, not global', async () => {
+  const filler = (page) => Array.from({ length: f.PAGE_SIZE }, (_, i) => release(`v0.${page}.${i}`));
+  const bytes = Buffer.from('canary');
+  const page1 = `${API}?per_page=${f.PAGE_SIZE}&page=1`;
+  const page2 = `${API}?per_page=${f.PAGE_SIZE}&page=2`;
+  const page3 = `${API}?per_page=${f.PAGE_SIZE}&page=3`;
+  const manifestRoute = (version) => ({ json: manifest(version, bytes, 'sig') });
+  // Eligible in the last slot of page 1 beats a higher canary on page 2,
+  // and page 2 is never fetched.
+  const firstCalls = [];
+  const firstRoutes = {
+    [page1]: { json: [...filler(1).slice(0, f.PAGE_SIZE - 1), release('v1.1.0-canary.2')] },
+    [page2]: { json: [release('v1.9.0-canary.9')] },
+    [f.assetUrl(f.GITHUB, 'v1.1.0-canary.2', f.MANIFEST)]: manifestRoute('1.1.0-canary.2'),
+    [f.assetUrl(f.GITHUB, 'v1.9.0-canary.9', f.MANIFEST)]: manifestRoute('1.9.0-canary.9'),
+  };
+  const first = await newFeed(fakeFetch(firstRoutes, firstCalls)).check('canary', '1.0.0');
+  assert.equal(first.offer.version, '1.1.0-canary.2');
+  assert.deepEqual(firstCalls.map(call => call.url),
+    [page1, f.assetUrl(f.GITHUB, 'v1.1.0-canary.2', f.MANIFEST)]);
+  // Eligible in the first slot of page 2 (after a full page 1) beats a
+  // higher canary on page 3, and page 3 is never fetched.
+  const secondCalls = [];
+  const secondRoutes = {
+    [page1]: { json: filler(1) },
+    [page2]: { json: [release('v1.2.0-canary.1'), ...filler(2).slice(0, f.PAGE_SIZE - 1)] },
+    [page3]: { json: [release('v1.9.0-canary.9')] },
+    [f.assetUrl(f.GITHUB, 'v1.2.0-canary.1', f.MANIFEST)]: manifestRoute('1.2.0-canary.1'),
+    [f.assetUrl(f.GITHUB, 'v1.9.0-canary.9', f.MANIFEST)]: manifestRoute('1.9.0-canary.9'),
+  };
+  const second = await newFeed(fakeFetch(secondRoutes, secondCalls)).check('canary', '1.0.0');
+  assert.equal(second.offer.version, '1.2.0-canary.1');
+  assert.deepEqual(secondCalls.map(call => call.url),
+    [page1, page2, f.assetUrl(f.GITHUB, 'v1.2.0-canary.1', f.MANIFEST)]);
+});
+
+test('a >1 MiB multi-asset canary page succeeds and selection continues to the next page', async () => {
+  const multiAsset = (tag) => {
+    const base = release(tag);
+    const assets = [...base.assets];
+    for (let i = assets.length; i < 33; i++) {
+      assets.push({ name: `extra-${i}.bin`, padding: 'x'.repeat(4096),
+        browser_download_url: f.assetUrl(f.GITHUB, tag, `extra-${i}.bin`) });
+    }
+    return { ...base, assets };
+  };
+  const page1 = Array.from({ length: f.PAGE_SIZE }, (_, i) => multiAsset(`v0.1.${i}`));
+  const serialized = Buffer.byteLength(JSON.stringify(page1));
+  assert.ok(serialized > (1 << 20), `page1 serialized ${serialized} bytes`);
+  assert.ok(serialized < f.MAX_JSON, `page1 serialized ${serialized} bytes`);
+  const page1Url = `${API}?per_page=${f.PAGE_SIZE}&page=1`;
+  const page2Url = `${API}?per_page=${f.PAGE_SIZE}&page=2`;
+  const calls = [];
+  const routes = {
+    [page1Url]: { json: page1 },
+    [page2Url]: { json: [release('v1.1.0-canary.2')] },
+    [f.assetUrl(f.GITHUB, 'v1.1.0-canary.2', f.MANIFEST)]:
+      { json: manifest('1.1.0-canary.2', Buffer.from('canary'), 'sig') },
+  };
+  const found = await newFeed(fakeFetch(routes, calls)).check('canary', '1.0.0');
+  assert.equal(found.offer.version, '1.1.0-canary.2');
+  assert.deepEqual(calls.slice(0, 2).map(call => call.url), [page1Url, page2Url]);
+});
+
+test('JSON overflow by advertised content-length reports advertised bytes with a stripped diagnostic', async () => {
+  const url = 'https://user:SECRET-PASS@api.github.com/repos/kang-sw/werkschaft/releases/latest?token=SECRET-QUERY#SECRET-FRAGMENT';
+  const over = newFeed(fakeFetch({ [url]: new Response('SECRET-BODY', { status: 200,
+    headers: { 'content-length': String(f.MAX_JSON + 1) } }) }));
+  const error = await over.json(url).catch(e => e);
+  assert.equal(error.message, 'The update response exceeded its expected size.');
+  assert.deepEqual(error.updateDiagnostic, { host: 'api.github.com',
+    pathname: '/repos/kang-sw/werkschaft/releases/latest',
+    limitBytes: f.MAX_JSON, observedBytes: f.MAX_JSON + 1 });
+  const serialized = `${error.message} ${JSON.stringify(error.updateDiagnostic)}`;
+  for (const secret of ['SECRET-PASS', 'SECRET-QUERY', 'SECRET-FRAGMENT', 'SECRET-BODY', 'user:']) {
+    assert.ok(!serialized.includes(secret), secret);
+  }
+  // Exactly at the limit is not a header overflow: it falls through to parsing.
+  const atLimit = newFeed(fakeFetch({ [url]: new Response('x', { status: 200,
+    headers: { 'content-length': String(f.MAX_JSON) } }) }));
+  const atError = await atLimit.json(url).catch(e => e);
+  assert.equal(atError.message, 'The update metadata is invalid.');
+  assert.equal(atError.updateDiagnostic, undefined);
+});
+
+test('JSON overflow by streamed chunks reports cumulative bytes including the offending chunk, stripped', async () => {
+  const url = 'https://user:SECRET-PASS@api.github.com/repos/kang-sw/werkschaft/releases?per_page=10&page=1&token=SECRET-QUERY#SECRET-FRAGMENT';
+  const chunk = Buffer.alloc(1 << 20);
+  let yielded = 0, closed = false;
+  const body = { async *[Symbol.asyncIterator]() {
+    try { for (;;) { yielded++; yield chunk; } } finally { closed = true; }
+  } };
+  const feed = newFeed(async () => ({ status: 200, headers: new Headers(), body }));
+  const error = await feed.json(url).catch(e => e);
+  assert.equal(error.message, 'The update response exceeded its expected size.');
+  assert.deepEqual(error.updateDiagnostic, { host: 'api.github.com',
+    pathname: '/repos/kang-sw/werkschaft/releases',
+    limitBytes: f.MAX_JSON, observedBytes: f.MAX_JSON + (1 << 20) });
+  assert.equal(yielded, 5);
+  assert.equal(closed, true);
+  const serialized = `${error.message} ${JSON.stringify(error.updateDiagnostic)}`;
+  for (const secret of ['SECRET-PASS', 'SECRET-QUERY', 'SECRET-FRAGMENT', 'user:', 'per_page']) {
+    assert.ok(!serialized.includes(secret), secret);
+  }
 });
 
 test('stable-return offers the lower stable only to a canary build', async () => {
@@ -324,7 +430,7 @@ test('revision equality routes only eligible targets to runtime with zero shell 
     const data = { ...manifest(target, Buffer.from('test'), TAURI_SIGNATURE), shellRevision: revision };
     // No shell integrity is needed to take the runtime-only route.
     data.platforms = {};
-    const releaseURL = action === 'canary' ? API + '?per_page=30&page=1' : API + '/latest';
+    const releaseURL = action === 'canary' ? API + `?per_page=${f.PAGE_SIZE}&page=1` : API + '/latest';
     const targetRelease = release('v' + target);
     const routes = { [releaseURL]: { json: action === 'canary' ? [targetRelease] : targetRelease },
       [f.assetUrl(f.GITHUB, 'v' + target, f.MANIFEST)]: { json: data } };

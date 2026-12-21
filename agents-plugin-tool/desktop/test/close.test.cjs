@@ -69,8 +69,86 @@ test('an incomplete full stop never exits and says what happened', () => {
     assert.ok(report.message.includes(expected), report.message);
   }
   const thrown = fullStopReport(null, 'Dashboard changed before authenticated request; retry');
-  assert.ok(thrown.message.includes('Nothing was stopped: Dashboard changed'));
+  assert.ok(thrown.message.includes('could not confirm the full quit'), 'a bare throw is uncertain, never raw text');
   for (const outcome of [{ kind: 'unsupported' }, { kind: 'unauthorized' }]) assert.ok(fullStopReport(outcome).message.includes('Nothing was stopped'));
+});
+
+test('fullStopReport shows bounded safe remaining details, capped at five 160-char lines plus +N more', () => {
+  const secrets = ['SECRET_TOKEN', 'SECRET_ADDRESS', 'SECRET_ENDPOINT', 'SECRET_ERROR', 'cancel_token', 'cancel_address'];
+  const withSecrets = item => ({ ...item, session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' },
+    endpoint: 'SECRET_ENDPOINT', token: 'SECRET_TOKEN' });
+  const outcome = { kind: 'incomplete', remaining: 7, remainingItems: [
+    withSecrets({ id: 'a'.repeat(64), pid: 9007199254740991, cause: 'no_answer',
+      error: "the process under the holder's PID does not match its recorded start time; not killed" }),
+    withSecrets({ id: 'holder-b', pid: 102, cause: 'token', error: 'Bearer SECRET_ERROR' }),
+    withSecrets({ id: 'holder-c', pid: 103, cause: 'protocol', error: 'the holder still runs after the stop' }),
+    withSecrets({ id: 'holder-d', pid: 104, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-e', pid: 105, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-f', pid: 106, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-g', pid: 107, error: 'unknown holder' }),
+  ] };
+  const { message } = fullStopReport(outcome);
+  const lines = message.split('\n');
+  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions or jobs could not be stopped'), lines[0]);
+  const itemLines = lines.slice(1, 6);
+  assert.equal(itemLines.length, 5);
+  for (const line of itemLines) assert.ok(Array.from(line).length <= 160, line);
+  assert.ok(itemLines[0].endsWith('…'), 'an over-long line carries the truncation marker');
+  assert.ok(itemLines[1].includes('error=error_redacted'), 'unsafe error text is redacted at this sink');
+  assert.equal(lines[6], '+2 more — see shell.log');
+  assert.equal(lines.length, 7);
+  for (const secret of secrets) assert.equal(message.includes(secret), false, secret);
+});
+
+test('fullStopReport falls back to the count alone when no remaining item is usable', () => {
+  const outcome = { kind: 'incomplete', remaining: 3, remainingItems: [
+    { session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' } },
+    { id: 'https://user:SECRET_PW@host.internal/x' }, null,
+  ] };
+  const { message } = fullStopReport(outcome);
+  assert.equal(message, 'The full quit is incomplete: 3 sessions or jobs could not be stopped, so the background keeps running. Werkschaft stays open.');
+  assert.equal(message.includes('SECRET'), false);
+});
+
+test('fullStopReport distinguishes request-not-sent from uncertain categories, without raw error text', () => {
+  const notSent = Object.assign(new Error('SECRET verification blew up at https://SECRET_ENDPOINT/x'),
+    { failureCategory: 'request-not-sent' });
+  assert.equal(fullStopReport(null, notSent).message,
+    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+  assert.equal(fullStopReport({ kind: 'error', failureCategory: 'request-not-sent' }).message,
+    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+  for (const category of ['request-failed', 'response-read-failed', 'response-too-large']) {
+    const report = fullStopReport({ kind: 'unknown', failureCategory: category });
+    assert.ok(report.message.includes('could not confirm the full quit'), category);
+    assert.equal(report.message.includes(category), false, 'the dialog stays generic; the log carries the category');
+  }
+  for (const thrown of [new Error('SECRET plain'), 'SECRET string', { failureCategory: 'SECRET_CATEGORY' }]) {
+    const report = fullStopReport(null, thrown);
+    assert.ok(report.message.includes('could not confirm the full quit'));
+    assert.equal(report.message.includes('SECRET'), false);
+  }
+  assert.equal(fullStopReport({ kind: 'unknown', failureCategory: 'SECRET_CATEGORY' }).message.includes('SECRET'), false);
+});
+
+test('a full quit dialog carries safe remaining details from a raw runtime outcome', async () => {
+  const runtime = { runningSessions: async () => 0, fullStop: async () => ({ kind: 'incomplete', remaining: 6, remainingItems: [
+    { id: 'holder-a', pid: 201, cause: 'token', error: 'the holder still runs after the stop',
+      session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' } },
+    { id: 'holder-b', pid: 202, error: 'unknown holder' },
+    { id: 'holder-c', pid: 203, error: 'unknown holder' },
+    { id: 'holder-d', pid: 204, error: 'unknown holder' },
+    { id: 'holder-e', pid: 205, error: 'unknown holder' },
+    { id: 'holder-f', pid: 206, error: 'unknown holder' },
+  ] }) };
+  const c = controller({ runtime });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  const message = c.dialog.shown.at(-1).message;
+  assert.ok(message.startsWith('The full quit is incomplete: 6 sessions or jobs could not be stopped'));
+  assert.ok(message.includes('id=holder-a pid=201 cause=token error=the holder still runs after the stop'));
+  assert.ok(message.includes('+1 more — see shell.log'));
+  assert.equal(message.includes('SECRET'), false);
+  assert.equal(message.includes('cancel_token'), false);
+  assert.equal(message.includes('cancel_address'), false);
 });
 
 test('outcomes normalize from the shapes a runtime may answer', () => {
@@ -209,12 +287,13 @@ test('a full quit with running sessions asks first; Cancel stops nothing', async
 test('a full stop that does not complete keeps the app and restores the title', async () => {
   for (const [fullStop, expected] of [
     [async () => ({ kind: 'incomplete', remaining: 2 }), '2 sessions or jobs could not be stopped'],
-    [async () => { throw new Error('Dashboard changed before authenticated request; retry.'); }, 'Nothing was stopped: Dashboard changed before authenticated request; retry.'],
+    [async () => { throw new Error('SECRET_ENDPOINT https://user:SECRET_PW@host.internal/x'); }, 'could not confirm the full quit'],
     [async () => ({ kind: 'stopped', exited: false }), STOPPED_BUT_RUNNING],
   ]) {
     const c = controller({ runtime: { runningSessions: async () => 0, fullStop } });
     assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
     assert.ok(c.dialog.shown.at(-1).message.includes(expected), c.dialog.shown.at(-1).message);
+    assert.equal(c.dialog.shown.at(-1).message.includes('SECRET'), false, 'thrown text never reaches the dialog');
     assert.deepEqual(c.windows[0].calls.filter(([n]) => n === 'setTitle').map(([, t]) => t), [STOPPING_TITLE, TITLE]);
     assert.equal(c.quits.length, 0);
     assert.equal(c.exit.isClosing(), false);
