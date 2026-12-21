@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -261,6 +262,12 @@ const (
 // happens after spawn returned with no receiver attached.
 func TestSpawnDetachedContextWithExitBuffersLateExit(t *testing.T) {
 	if os.Getenv(successorDoneHelperEnv) == "1" {
+		// The Windows launcher awaits this identity line before spawn
+		// returns; emit it before parking on the release socket. No-op
+		// where the launcher sets no expected hash.
+		if err := wsexecidentity.VerifyEnvironment(os.Stdout); err != nil {
+			os.Exit(6)
+		}
 		conn, err := net.Dial("tcp", os.Getenv(successorDoneAddrEnv))
 		if err != nil {
 			os.Exit(4)
@@ -305,7 +312,7 @@ func TestSpawnDetachedContextWithExitBuffersLateExit(t *testing.T) {
 	// and return no channel; elsewhere the cold mode already spawns direct.
 	strict := runtime.GOOS == "darwin"
 	done, err := SpawnDetachedContextWithExit(context.Background(), self,
-		[]string{"-test.run=^TestSpawnDetachedContextWithExitBuffersLateExit$"}, t.TempDir(), strict)
+		[]string{"-test.run=^TestSpawnDetachedContextWithExitBuffersLateExit$", "--", "successor-done-helper"}, t.TempDir(), strict)
 	if err != nil {
 		t.Fatalf("SpawnDetachedContextWithExit: %v", err)
 	}
