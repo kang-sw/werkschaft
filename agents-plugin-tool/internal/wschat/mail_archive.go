@@ -87,6 +87,51 @@ func mailMetaOf(data map[string]any) map[string]any {
 	return nil
 }
 
+// reconcileCommittedMailArchive drives any pending post-commit archive
+// work for one committed sent message before Service.Send may report
+// success for it. A committed shared row alone is not completion: when
+// the archive hook failed after the shared commit (remote send succeeded,
+// archive unavailable or its write failed), the cache holds a durable
+// pending receipt for the record, and this reconciles it from the
+// authoritative current shared-cache data under the same per-plugin batch
+// lock the hook phase uses — never from retry arguments, so newer shared
+// contents win and a tombstoned or purged shared row is not resurrected.
+// The replay is idempotent, and while it keeps failing the caller must
+// keep withholding success (the remote send itself is never repeated:
+// Send's committed-row shortcut returns before any adapter call).
+//
+// No receipt means no archive debt: the copy already landed (and may
+// since have been deliberately trimmed by the user) or no hook is
+// registered (legacy chat), so nothing is re-added. A receipt whose
+// archive copy already lives in a different folder is superseded by that
+// move and is cleared instead of rehoming a stale copy back.
+func (s *Service) reconcileCommittedMailArchive(ctx context.Context, plugin, workspace, conv, extMsgID string) error {
+	if s.cache == nil || extMsgID == "" {
+		return nil
+	}
+	key := map[string]string{"workspace_id": workspace, "conv_id": conv, "ext_msg_id": extMsgID}
+	pending, err := s.cache.HasPendingBatchHook(ctx, plugin, "chat.message", key)
+	if err != nil {
+		return fmt.Errorf("wschat: archive pending check %s/%s: %w", workspace, extMsgID, err)
+	}
+	if !pending {
+		return nil
+	}
+	if s.opts.MailArchive != nil {
+		msg, found, err := s.opts.MailArchive.GetMessage(ctx, plugin, workspace, extMsgID)
+		if err != nil {
+			return fmt.Errorf("wschat: archive lookup %s/%s: %w", workspace, extMsgID, err)
+		}
+		if found && msg.FolderExtID != "" && msg.FolderExtID != conv && !isDeletedPlaceholder(msg) {
+			return s.cache.ClearPendingBatchHook(ctx, plugin, "chat.message", key)
+		}
+	}
+	if _, err := s.cache.ReplayBatchHooksForRecord(ctx, plugin, "chat.message", key); err != nil {
+		return fmt.Errorf("wschat: archive reconcile %s/%s: %w", workspace, extMsgID, err)
+	}
+	return nil
+}
+
 func (s *mailArchiveSink) folderInfo(ctx context.Context, plugin, workspace, conv string, folders map[string]mailFolderInfo) (mailFolderInfo, error) {
 	cacheKey := workspace + "\x00" + conv
 	if info, ok := folders[cacheKey]; ok {

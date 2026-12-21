@@ -816,7 +816,26 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	// may read the shared connection, which is unlocked by now.
 	for _, hook := range hooks {
 		if err := hook.AfterUpsertBatch(ctx, pluginID, committedBatch); err != nil {
+			// The shared commit already landed, so leave a durable
+			// pending receipt (ext-cache meta; see cache_hooks.go)
+			// before withholding the acknowledgement. Host callers
+			// without a supervisor replay (chat mail sends) reconcile
+			// from this receipt on retry instead of mistaking the
+			// committed shared row for completed hook work. The
+			// per-plugin batch lock is still held here, serializing
+			// the receipt with concurrent same-plugin hook phases.
+			if recErr := s.recordPendingBatchHooks(ctx, pluginID, committedBatch); recErr != nil {
+				err = errors.Join(err, fmt.Errorf("record pending batch-hook receipt: %w", recErr))
+			}
 			return CacheUpsertResult{}, fmt.Errorf("wsext cache: post-commit batch hook: %w", err)
+		}
+	}
+	if len(hooks) > 0 {
+		if err := s.clearPendingBatchHooks(ctx, pluginID, committedBatch); err != nil && s.opts.Logf != nil {
+			// Hooks succeeded, so an uncleared receipt only costs a later
+			// idempotent replay; log it instead of failing an otherwise
+			// acknowledged batch.
+			s.opts.Logf("wsext cache: clear pending batch-hook receipts for plugin %s: %v", pluginID, err)
 		}
 	}
 	unlockPlugin()
