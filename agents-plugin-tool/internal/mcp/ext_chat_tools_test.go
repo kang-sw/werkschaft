@@ -73,11 +73,23 @@ func extChatTestArgs(name string) map[string]any {
 	case extChatReactionTool:
 		args["ext_msg_id"] = "msg"
 		args["emoji"] = ":ok:"
+	case extChatMailListTool:
+		delete(args, "conv_id")
+		args["workspace_ext_id"] = args["workspace_id"]
+		delete(args, "workspace_id")
+	case extChatMailGetTool:
+		args = map[string]any{"draft_id": "draft-x"}
+	case extChatMailEditTool:
+		args = map[string]any{"draft_id": "draft-x", "expected_revision": 1, "body": "edit"}
 	}
 	return args
 }
 
-var extChatTestNames = []string{extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool}
+var extChatTestNames = []string{extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool, extChatMailListTool, extChatMailGetTool, extChatMailEditTool}
+
+func isExtChatMailTestTool(name string) bool {
+	return name == extChatMailListTool || name == extChatMailGetTool || name == extChatMailEditTool
+}
 
 func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	host := extChatTestHost(t)
@@ -219,6 +231,11 @@ func TestExtChatOrdinaryAndCompanionIntersection(t *testing.T) {
 						txt, isErr := invokeCompanionTestTool(t, s, name, args)
 						// List has no target; an empty authorized result reveals no private rows.
 						want := allowed && (optIn || name == extChatListTool) && role != CompanionRoleBody
+						if isExtChatMailTestTool(name) {
+							// This host has no mail archive, so linked-draft tools
+							// must fail closed rather than succeed.
+							want = false
+						}
 						if isErr == want {
 							t.Fatalf("%s: %q error=%v wantAllowed=%v", name, txt, isErr, want)
 						}
@@ -289,6 +306,12 @@ func TestExtChatArgumentTypesAndWireSnapshot(t *testing.T) {
 		{extChatGetTool, map[string]any{"plugin_id": "chat-test", "workspace_id": "w", "conv_id": "c", "backfill": "yes"}},
 		{extChatSearchTool, map[string]any{"query": "q", "limit": 1.5}},
 		{extChatMessageTool, map[string]any{"plugin_id": "chat-test", "workspace_id": "w", "conv_id": "c", "text_md": "t", "mode": "send"}},
+		// body is required on the mail draft edit tool (empty clears).
+		{extChatMailEditTool, map[string]any{"draft_id": "draft-x", "expected_revision": 1}},
+		// expected_revision must stay within the safe integer range (2^53-1).
+		{extChatMailEditTool, map[string]any{"draft_id": "draft-x", "expected_revision": float64(int64(1) << 53), "body": "edit"}},
+		// The linked-draft list filter is workspace_ext_id, not workspace_id.
+		{extChatMailListTool, map[string]any{"workspace_id": "w"}},
 	} {
 		if err := validateExtChatArguments(tc.name, tc.args); err == nil {
 			t.Fatalf("accepted invalid %s %v", tc.name, tc.args)

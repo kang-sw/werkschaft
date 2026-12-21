@@ -20,7 +20,29 @@ var (
 	ErrDraftRevisionConflict = errors.New("wsmailarchive: draft revision conflict")
 	// ErrDraftExists reports a create colliding with an existing draft_id.
 	ErrDraftExists = errors.New("wsmailarchive: draft already exists")
+	// ErrDraftAccessDenied reports a draft the caller may not touch in the
+	// requested capacity (for AI operations: the stored session link is not
+	// exactly the caller's). It carries no revision or content, so an AI
+	// caller cannot use it as an oracle across sessions.
+	ErrDraftAccessDenied = errors.New("wsmailarchive: draft access denied")
 )
+
+// DraftRevisionConflict is a stale optimistic-concurrency CAS. It is only
+// returned to a caller already proven entitled to the draft (the owner, or
+// the exactly linked AI session whose link check passed in the same
+// transaction), so carrying the current revision is safe there.
+type DraftRevisionConflict struct {
+	DraftID          string
+	CurrentRevision  int64
+	ExpectedRevision int64
+}
+
+func (e *DraftRevisionConflict) Error() string {
+	return fmt.Sprintf("%s: draft %q at revision %d, expected %d",
+		ErrDraftRevisionConflict, e.DraftID, e.CurrentRevision, e.ExpectedRevision)
+}
+
+func (e *DraftRevisionConflict) Unwrap() error { return ErrDraftRevisionConflict }
 
 // Draft is one mail_drafts row plus its blob references.
 //
@@ -184,6 +206,24 @@ func draftBlobsTx(ctx context.Context, tx *sql.Tx, draftID string) ([]string, er
 	return out, rows.Err()
 }
 
+// insertDraftRowTx inserts out (revision/timestamps already set by the
+// caller) and applies refSet atomically when non-nil.
+func insertDraftRowTx(ctx context.Context, tx *sql.Tx, out Draft, refSet []string) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO mail_drafts(`+draftColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		out.DraftID, out.PluginID, out.WorkspaceExtID, out.Revision, out.Origin,
+		out.AILinkedSessionKey, boolToInt(out.TabOpen), boolToInt(out.HasNoticeDot),
+		out.ReplyThreadID, out.InReplyTo, emptyDefault(out.ToJSON, "[]"), emptyDefault(out.CcJSON, "[]"),
+		emptyDefault(out.BccJSON, "[]"), out.Subject, out.Body, emptyDefault(out.AttachmentsJSON, "[]"),
+		out.PendingAIDiffJSON, emptyDefault(out.UndoStackJSON, "[]"), out.CreatedAt, out.UpdatedAt); err != nil {
+		return err
+	}
+	if refSet != nil {
+		return replaceDraftBlobsTx(ctx, tx, out.DraftID, refSet)
+	}
+	return nil
+}
+
 // CreateDraft inserts a draft in its scope at revision 1 and applies
 // BlobSHAs (when non-nil) atomically. An empty DraftID is generated. The
 // stored row (with generated ID/revision/timestamps) is returned.
@@ -219,19 +259,10 @@ func (s *Store) CreateDraft(ctx context.Context, d Draft) (Draft, error) {
 		out.CreatedAt = now
 		out.UpdatedAt = now
 		out.BlobSHAs = []string{}
-		if _, err := tx.ExecContext(shielded, `
-			INSERT INTO mail_drafts(`+draftColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			out.DraftID, out.PluginID, out.WorkspaceExtID, out.Revision, out.Origin,
-			out.AILinkedSessionKey, boolToInt(out.TabOpen), boolToInt(out.HasNoticeDot),
-			out.ReplyThreadID, out.InReplyTo, emptyDefault(out.ToJSON, "[]"), emptyDefault(out.CcJSON, "[]"),
-			emptyDefault(out.BccJSON, "[]"), out.Subject, out.Body, emptyDefault(out.AttachmentsJSON, "[]"),
-			out.PendingAIDiffJSON, emptyDefault(out.UndoStackJSON, "[]"), out.CreatedAt, out.UpdatedAt); err != nil {
+		if err := insertDraftRowTx(shielded, tx, out, shas); err != nil {
 			return err
 		}
 		if shas != nil {
-			if err := replaceDraftBlobsTx(shielded, tx, out.DraftID, shas); err != nil {
-				return err
-			}
 			out.BlobSHAs = append(out.BlobSHAs, shas...)
 		}
 		return nil
@@ -304,6 +335,86 @@ func (s *Store) ListDrafts(ctx context.Context, pluginID, workspaceExtID string)
 			out[i].BlobSHAs = shas
 		}
 		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Bounded draft-list limits. Lists never hydrate unrelated content: they
+// run under an SQL LIMIT and do not load per-draft blob references.
+const (
+	DefaultDraftListLimit = 50
+	MaxDraftListLimit     = 200
+)
+
+func normalizeDraftListLimit(limit int) int {
+	if limit <= 0 {
+		return DefaultDraftListLimit
+	}
+	if limit > MaxDraftListLimit {
+		return MaxDraftListLimit
+	}
+	return limit
+}
+
+func scanDraftList(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]Draft, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Draft{}
+	for rows.Next() {
+		d, err := scanDraftRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// ListDraftsBounded returns at most limit drafts in the scope, newest
+// first. BlobSHAs is NOT populated (always empty): callers needing
+// references use GetDraft, so listing never hydrates blob rows for drafts
+// nobody asked to open.
+func (s *Store) ListDraftsBounded(ctx context.Context, pluginID, workspaceExtID string, limit int) ([]Draft, error) {
+	limit = normalizeDraftListLimit(limit)
+	out := []Draft{}
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		var err error
+		out, err = scanDraftList(shielded, tx,
+			`SELECT `+draftColumns+` FROM mail_drafts
+			 WHERE plugin_id = ? AND workspace_ext_id = ?
+			 ORDER BY updated_at DESC, draft_id ASC LIMIT ?`, pluginID, workspaceExtID, limit)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListLinkedDrafts returns at most limit drafts linked to exactly
+// sessionKey (nonblank, byte-exact) in the scope, newest first, with no
+// blob hydration. The session filter runs in SQL, so another session's
+// drafts (linked or private) are never even read into memory. A blank
+// session key matches nothing.
+func (s *Store) ListLinkedDrafts(ctx context.Context, pluginID, workspaceExtID, sessionKey string, limit int) ([]Draft, error) {
+	if strings.TrimSpace(sessionKey) == "" {
+		return []Draft{}, nil
+	}
+	limit = normalizeDraftListLimit(limit)
+	out := []Draft{}
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		var err error
+		out, err = scanDraftList(shielded, tx,
+			`SELECT `+draftColumns+` FROM mail_drafts
+			 WHERE plugin_id = ? AND workspace_ext_id = ? AND ai_linked_session_key = ?
+			 ORDER BY updated_at DESC, draft_id ASC LIMIT ?`, pluginID, workspaceExtID, sessionKey, limit)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -403,6 +514,48 @@ func (s *Store) UpdateDraftCAS(ctx context.Context, d Draft, expectedRevision in
 	return out, nil
 }
 
+// deleteDraftTx removes the draft row (and garbage-collects blobs whose
+// last reference it held) inside tx. expectedRevision > 0 makes the delete
+// a CAS: a mismatch fails with *DraftRevisionConflict and deletes nothing.
+// A draft absent in the named scope reports deleted=false; cas=true turns
+// that absence into ErrDraftNotFound so CAS callers can tell "already gone"
+// from "deleted".
+func deleteDraftTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID, draftID string, expectedRevision int64, cas bool) (bool, error) {
+	shas, err := draftBlobsTx(ctx, tx, draftID)
+	if err != nil {
+		return false, err
+	}
+	// Scope check first: refs are keyed by draft_id alone, so confirm
+	// the draft belongs to the named scope before touching anything.
+	var currentRevision int64
+	err = tx.QueryRowContext(ctx,
+		`SELECT revision FROM mail_drafts WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ?`,
+		draftID, pluginID, workspaceExtID).Scan(&currentRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		if cas {
+			return false, fmt.Errorf("%w: draft %q in scope %s/%s", ErrDraftNotFound, draftID, pluginID, workspaceExtID)
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if cas && currentRevision != expectedRevision {
+		return false, &DraftRevisionConflict{DraftID: draftID, CurrentRevision: currentRevision, ExpectedRevision: expectedRevision}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM mail_drafts WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ?`,
+		draftID, pluginID, workspaceExtID); err != nil {
+		return false, err
+	}
+	for _, sha := range shas {
+		if err := deleteBlobIfOrphanedTx(ctx, tx, sha); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // DeleteDraft removes the draft in the named scope and, in the same
 // transaction, garbage-collects blobs whose last reference (message or
 // draft) it held. Tab closing is not deletion: only this explicit delete
@@ -410,34 +563,25 @@ func (s *Store) UpdateDraftCAS(ctx context.Context, d Draft, expectedRevision in
 func (s *Store) DeleteDraft(ctx context.Context, pluginID, workspaceExtID, draftID string) (bool, error) {
 	deleted := false
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
-		deleted = false
-		shas, err := draftBlobsTx(shielded, tx, draftID)
-		if err != nil {
-			return err
-		}
-		// Scope check first: refs are keyed by draft_id alone, so confirm
-		// the draft belongs to the named scope before touching anything.
-		var inScope int64
-		if err := tx.QueryRowContext(shielded,
-			`SELECT EXISTS(SELECT 1 FROM mail_drafts WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ?)`,
-			draftID, pluginID, workspaceExtID).Scan(&inScope); err != nil {
-			return err
-		}
-		if inScope == 0 {
-			return nil
-		}
-		if _, err := tx.ExecContext(shielded,
-			`DELETE FROM mail_drafts WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ?`,
-			draftID, pluginID, workspaceExtID); err != nil {
-			return err
-		}
-		deleted = true
-		for _, sha := range shas {
-			if err := deleteBlobIfOrphanedTx(shielded, tx, sha); err != nil {
-				return err
-			}
-		}
-		return nil
+		var err error
+		deleted, err = deleteDraftTx(shielded, tx, pluginID, workspaceExtID, draftID, 0, false)
+		return err
+	})
+	return deleted, err
+}
+
+// DeleteDraftCAS is DeleteDraft guarded by an expected revision: the
+// explicit-delete counterpart of UpdateDraftCAS. Closing a tab must use a
+// revision-checked update instead; only this CAS delete is permanent.
+func (s *Store) DeleteDraftCAS(ctx context.Context, pluginID, workspaceExtID, draftID string, expectedRevision int64) (bool, error) {
+	if expectedRevision < 1 {
+		return false, fmt.Errorf("%w: expected revision must be >= 1", ErrInvalidDraft)
+	}
+	deleted := false
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		var err error
+		deleted, err = deleteDraftTx(shielded, tx, pluginID, workspaceExtID, draftID, expectedRevision, true)
+		return err
 	})
 	return deleted, err
 }

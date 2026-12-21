@@ -117,6 +117,40 @@ func mailMetaOf(data map[string]any) map[string]any {
 	return nil
 }
 
+// mailMetaStringList reads a string-list field (today: references) from a
+// normalized mail_meta object, dropping non-string and empty entries.
+func mailMetaStringList(meta map[string]any, field string) []string {
+	arr, ok := meta[field].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if text := stringData(item); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// strippedMailMetaJSON marshals mail_meta for the archive without the raw
+// body_html: the sanitized body lives in its own column, and raw adapter
+// HTML must never be retained inside archived metadata (Decision 3).
+// references and is_unread are retained verbatim for thread grouping.
+func strippedMailMetaJSON(meta map[string]any) string {
+	if meta == nil {
+		return "{}"
+	}
+	clean := make(map[string]any, len(meta))
+	for k, v := range meta {
+		if k == "body_html" {
+			continue
+		}
+		clean[k] = v
+	}
+	return jsonData(clean, "{}")
+}
+
 // reconcileCommittedMailArchive drives any pending post-commit archive
 // work for one committed sent message before Service.Send may report
 // success for it. A committed shared row alone is not completion: the
@@ -508,22 +542,28 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	if !projectedText {
 		textMD, plainFallback, _ = projectedMessageText(data)
 	}
-	refs, err := s.importAttachments(ctx, pluginID, owner, data["attachments"])
+	refs, err := s.importAttachments(ctx, pluginID, owner, conv, stringData(data["client_msg_id"]), data["attachments"])
 	if err != nil {
 		return err
 	}
 	recipients := []string{}
 	isStarred := false
+	isUnread := false
 	subject := ""
 	inReplyTo := stringData(data["reply_to_ext_msg_id"])
+	var references []string
 	if meta != nil {
 		subject = stringData(meta["subject"])
 		if v, ok := meta["is_starred"].(bool); ok {
 			isStarred = v
 		}
+		if v, ok := meta["is_unread"].(bool); ok {
+			isUnread = v
+		}
 		if v := stringData(meta["in_reply_to"]); v != "" {
 			inReplyTo = v
 		}
+		references = mailMetaStringList(meta, "references")
 		for _, field := range []string{"to", "cc", "bcc"} {
 			if arr, ok := meta[field].([]any); ok {
 				for _, item := range arr {
@@ -534,6 +574,11 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 			}
 		}
 	}
+	if inReplyTo == "" && len(references) > 0 {
+		// No explicit parent: the last References entry is the immediate
+		// ancestor in the References chain (RFC 5322 §3.6.5).
+		inReplyTo = references[len(references)-1]
+	}
 	var sizeBytes int64
 	for _, ref := range refs {
 		sizeBytes += ref.SizeBytes
@@ -542,24 +587,48 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	if deletedMS := int64Data(data["deleted_at_ms"]); deletedMS > 0 {
 		serverDeletedAt = formatMailArchiveTime(time.UnixMilli(deletedMS).UTC())
 	}
+	// Adapter HTML is untrusted: sanitize on ingest (Decision 3) and
+	// stamp the stripped metadata. Raw body_html never reaches the
+	// archive in any column; the sanitized body and blocked-image list
+	// are a pair generated together, so a replacement body always
+	// replaces its blocked list (an empty list clears the old one).
+	rawHTML := ""
+	if meta != nil {
+		rawHTML = stringData(meta["body_html"])
+	}
+	sanitizedHTML, blockedImages := SanitizeMailHTML(rawHTML)
+	blockedImagesJSON := "[]"
+	if len(blockedImages) > 0 {
+		if encoded, err := json.Marshal(blockedImages); err == nil {
+			blockedImagesJSON = string(encoded)
+		}
+	}
+	// Thread grouping: an explicit top-level thread_root_id (adapter's
+	// canonical field, set only when the adapter negotiated threads)
+	// always wins. Legacy mail-only adapters and thread-only echoes may
+	// carry the target solely as mail_meta.reply_thread_id, so fall back
+	// to it when the top-level root is absent instead of archiving the
+	// reply as a singleton.
+	threadRootID := stringData(data["thread_root_id"])
+	if threadRootID == "" && meta != nil {
+		threadRootID = stringData(meta["reply_thread_id"])
+	}
 	msg := wsmailarchive.Message{
 		PluginID: pluginID, WorkspaceExtID: workspace, ExtMsgID: msgID,
 		FolderExtID: conv, FolderRole: info.role,
-		ThreadRootID: stringData(data["thread_root_id"]), InReplyTo: inReplyTo,
+		ThreadRootID: threadRootID, InReplyTo: inReplyTo,
 		SortKey: tsMS, SortKeyText: sortText,
 		SentAt:      formatMailArchiveTime(time.UnixMilli(tsMS).UTC()),
 		SenderExtID: stringData(data["sender_ext_id"]), SenderName: sender.name, SenderEmail: sender.email,
 		Subject: subject, RecipientsText: strings.Join(recipients, ", "),
 		PlainFallback: plainFallback, TextMD: textMD,
-		// No sanitizer runs in this leaf: raw adapter HTML (mail_meta.body_html,
-		// retained verbatim inside MailMetaJSON below) is never copied into
-		// the sanitized column.
-		BodyHTMLSanitized: "",
-		BlockedImagesJSON: "[]",
-		MailMetaJSON:      jsonData(meta, "{}"),
+		BodyHTMLSanitized: sanitizedHTML,
+		BlockedImagesJSON: blockedImagesJSON,
+		MailMetaJSON:      strippedMailMetaJSON(meta),
 		Attachments:       refs,
 		SizeBytes:         sizeBytes,
 		IsStarred:         isStarred,
+		IsUnread:          isUnread,
 		ServerDeletedAt:   serverDeletedAt,
 	}
 	if err := s.archive.PutMessage(ctx, msg); err != nil {
@@ -761,7 +830,7 @@ func (s *mailArchiveSink) archivedLegacyRef(ctx context.Context, owner wsmailarc
 	return wsmailarchive.AttachmentRef{}, false, nil
 }
 
-func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string, owner wsmailarchive.Owner, raw any) ([]wsmailarchive.AttachmentRef, error) {
+func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string, owner wsmailarchive.Owner, convID, clientMsgID string, raw any) ([]wsmailarchive.AttachmentRef, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -775,7 +844,7 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 		if !ok {
 			return nil, fmt.Errorf("%w: attachment is not an object", ErrMailAttachmentUnavailable)
 		}
-		ref, err := s.importAttachment(ctx, pluginID, owner, obj)
+		ref, err := s.importAttachment(ctx, pluginID, owner, convID, clientMsgID, obj)
 		if err != nil {
 			return nil, err
 		}
@@ -784,13 +853,18 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 	return refs, nil
 }
 
-func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string, owner wsmailarchive.Owner, obj map[string]any) (wsmailarchive.AttachmentRef, error) {
+func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string, owner wsmailarchive.Owner, convID, clientMsgID string, obj map[string]any) (wsmailarchive.AttachmentRef, error) {
 	filename := stringData(obj["filename"])
 	mime := stringData(obj["mime"])
 	declaredSize := int64Data(obj["size_bytes"])
 	extRef := stringData(obj["ext_ref"])
 	blobID := stringData(obj["blob_id"])
 	declaredSHA := strings.ToLower(strings.TrimSpace(stringData(obj["sha256"])))
+	if declaredSHA == "" && strings.HasPrefix(extRef, "mailarchive:") {
+		// Host-synthesized streamed sends (and adapters echoing them)
+		// name the canonical archive blob by ext_ref alone.
+		declaredSHA = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(extRef, "mailarchive:")))
+	}
 	url := firstNonEmpty(stringData(obj["url"]), stringData(obj["external_url"]), externalLinkURL(obj))
 
 	// External large-file links: retained verbatim, never crawled/downloaded.
@@ -833,7 +907,11 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	}
 
 	// Streamed references: require an existing scoped ownership record with
-	// accurate metadata; a bare hash grants nothing.
+	// accurate metadata; a bare hash grants nothing. A draft-owned blob
+	// additionally transfers only under the private per-Send authorization
+	// for this exact committed message (see mailDraftStreamAuth):
+	// unsolicited adapter records declaring a draft's SHA-256 — by sha256
+	// field or mailarchive: ext_ref, at any declared size — grant nothing.
 	if declaredSHA != "" {
 		if s.archive == nil {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: mail archive unavailable", ErrMailArchiveUnavailable)
@@ -843,7 +921,33 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive blob lookup %s: %w", declaredSHA, err)
 		}
 		if !found {
-			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+			// Streamed draft send: transfer the reference only when
+			// this Send's armed authorization names this exact record
+			// (plugin/workspace/conversation/client_msg_id/target)
+			// and this exact staged SHA-256. Size is validated
+			// BEFORE the grant (here and again inside the store
+			// transaction): a false declared size fails closed with
+			// no message-owner reference inserted.
+			auth := mailDraftStreamAuthFrom(ctx)
+			expectedSize, granted, sizeMismatch := auth.authorize(pluginID, owner, convID, clientMsgID, declaredSHA, declaredSize)
+			if sizeMismatch {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match staged draft blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, expectedSize)
+			}
+			if !granted {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+			}
+			draftOwner := wsmailarchive.Owner{PluginID: auth.pluginID, WorkspaceExtID: auth.workspaceID, DraftID: auth.draftID}
+			blob, reused, reuseErr := s.archive.ReuseDraftBlobForMessage(ctx, owner, draftOwner, declaredSHA, expectedSize)
+			if reuseErr != nil {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive draft blob reuse %s: %w", declaredSHA, reuseErr)
+			}
+			if !reused {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+			}
+			return wsmailarchive.AttachmentRef{
+				Filename: filename, MIME: firstNonEmpty(mime, blob.MIME), SizeBytes: blob.SizeBytes,
+				SHA256: blob.SHA256, ExtRef: extRef, BlobID: blobID,
+			}, nil
 		}
 		if declaredSize > 0 && declaredSize != blob.SizeBytes {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match archived blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, blob.SizeBytes)

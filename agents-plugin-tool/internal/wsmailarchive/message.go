@@ -348,10 +348,14 @@ func preserveDeletedContent(m, existing Message) Message {
 	if strings.TrimSpace(m.TextMD) == "" {
 		m.TextMD = existing.TextMD
 	}
+	// BodyHTMLSanitized and BlockedImagesJSON are a pair generated from
+	// one source body: retain or replace them together. An omitted body
+	// (empty sanitized HTML) retains the archived pair; a supplied
+	// replacement body always wins, and its blocked list — even an empty
+	// "[]" — clears the previous one instead of resurrecting stale
+	// blocked images that no longer exist in the new body.
 	if strings.TrimSpace(m.BodyHTMLSanitized) == "" {
 		m.BodyHTMLSanitized = existing.BodyHTMLSanitized
-	}
-	if strings.TrimSpace(m.BlockedImagesJSON) == "" || m.BlockedImagesJSON == "[]" {
 		if existing.BlockedImagesJSON != "" && existing.BlockedImagesJSON != "[]" {
 			m.BlockedImagesJSON = existing.BlockedImagesJSON
 		}

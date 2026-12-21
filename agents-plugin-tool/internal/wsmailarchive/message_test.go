@@ -602,3 +602,63 @@ func TestMessageSpacedIDsExact(t *testing.T) {
 		t.Fatalf("spaced-guard tombstone = %+v found=%v err=%v, want deleted_on_server", got, found, err)
 	}
 }
+
+// TestPutMessageDeletedHTMLPairRetainAndReplace pins the sanitized-body /
+// blocked-images pair semantics: a deleted-on-server payload that omits
+// the body retains both archived fields together, while a deleted payload
+// carrying a replacement body replaces the pair — an empty blocked list
+// clears the previous one instead of resurrecting stale entries.
+func TestPutMessageDeletedHTMLPairRetainAndReplace(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	live := testMessage(owner, "inbox", "HTML subject")
+	live.BodyHTMLSanitized = `<p>old</p><img data-blocked-src="https://tracker.example.invalid/p.gif" data-blocked-image-id="img-1" alt="p">`
+	live.BlockedImagesJSON = `[{"id":"img-1","original_url":"https://tracker.example.invalid/p.gif","alt":"p"}]`
+	if err := s.PutMessage(ctx, live); err != nil {
+		t.Fatalf("PutMessage live: %v", err)
+	}
+	// Deleted-on-server notice that omits the body pair retains both.
+	deleted := Message{
+		PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1", FolderExtID: "inbox",
+		SortKey: live.SortKey, SortKeyText: live.SortKeyText,
+		ServerDeletedAt: "2026-12-21T02:00:00.000000000Z",
+	}
+	if err := s.PutMessage(ctx, deleted); err != nil {
+		t.Fatalf("PutMessage deleted omit: %v", err)
+	}
+	got, found, _ := s.GetMessage(ctx, "p1", "w1", "m1")
+	if !found || got.ServerState != ServerStateDeleted {
+		t.Fatalf("deleted envelope = %+v found=%v", got, found)
+	}
+	if got.BodyHTMLSanitized != live.BodyHTMLSanitized || got.BlockedImagesJSON != live.BlockedImagesJSON {
+		t.Fatalf("deleted omit did not retain HTML pair: sanitized=%q blocked=%q", got.BodyHTMLSanitized, got.BlockedImagesJSON)
+	}
+	// A deleted payload carrying a replacement body replaces the pair:
+	// the new empty blocked list clears the old one.
+	replacement := deleted
+	replacement.BodyHTMLSanitized = "<p>new</p>"
+	replacement.BlockedImagesJSON = "[]"
+	replacement.ServerDeletedAt = "2026-12-21T03:00:00.000000000Z"
+	if err := s.PutMessage(ctx, replacement); err != nil {
+		t.Fatalf("PutMessage deleted replacement: %v", err)
+	}
+	got, found, _ = s.GetMessage(ctx, "p1", "w1", "m1")
+	if !found || got.BodyHTMLSanitized != "<p>new</p>" {
+		t.Fatalf("replacement body = %q found=%v, want <p>new</p>", got.BodyHTMLSanitized, found)
+	}
+	if got.BlockedImagesJSON != "[]" {
+		t.Fatalf("blocked list after replacement = %q, want [] cleared", got.BlockedImagesJSON)
+	}
+	// A live replacement with blocked images stores the new pair.
+	revived := testMessage(owner, "inbox", "HTML subject")
+	revived.BodyHTMLSanitized = `<img data-blocked-src="https://other.example.invalid/q.gif" data-blocked-image-id="img-1" alt="q">`
+	revived.BlockedImagesJSON = `[{"id":"img-1","original_url":"https://other.example.invalid/q.gif","alt":"q"}]`
+	if err := s.PutMessage(ctx, revived); err != nil {
+		t.Fatalf("PutMessage live replacement: %v", err)
+	}
+	got, _, _ = s.GetMessage(ctx, "p1", "w1", "m1")
+	if got.ServerState != ServerStateLive || got.BlockedImagesJSON != revived.BlockedImagesJSON {
+		t.Fatalf("live replacement = %+v", got)
+	}
+}

@@ -2,21 +2,25 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wschat/mockadapter"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -34,12 +38,26 @@ type extChatMockFrame struct {
 	Error   *wsext.RPCError `json:"error,omitempty"`
 }
 
+// extChatMockMailSlot is one in-flight mail_archive_stream staging file
+// owned by the fixture runtime on behalf of the demo adapter.
+type extChatMockMailSlot struct {
+	path         string
+	owner        wsmailarchive.Owner
+	mime         string
+	expectedSize *int64
+	expectedSHA  string
+}
+
 // This runtime forwards real wire frames and commits reverse cache RPCs before
 // acknowledging them. Calls records every method in both directions, including
 // unexpected methods, so checking the complete sequence also forbids other writes.
 type extChatMockRuntime struct {
 	t        *testing.T
 	cache    *wsext.CacheStore
+	blobs    *wsext.BlobStore
+	archive  *wsmailarchive.Store
+	stageDir string
+	slots    map[string]*extChatMockMailSlot
 	conn     net.Conn
 	enc      *json.Encoder
 	dec      *json.Decoder
@@ -60,7 +78,7 @@ func (r *extChatMockRuntime) Call(ctx context.Context, plugin, method string, in
 	if plugin != extChatMockPlugin {
 		return fmt.Errorf("unexpected plugin %q", plugin)
 	}
-	if err := r.conn.SetDeadline(wstestutil.Deadline(r.t, 10*time.Second)); err != nil {
+	if err := r.conn.SetDeadline(wstestutil.WaitDeadline(r.t)); err != nil {
 		return err
 	}
 	r.next++
@@ -75,24 +93,19 @@ func (r *extChatMockRuntime) Call(ctx context.Context, plugin, method string, in
 		}
 		if f.Method != "" {
 			r.calls = append(r.calls, f.Method)
-			if f.Method != "cache/upsert" {
+			result, rpcErr, handled := r.reverseRPC(ctx, plugin, f)
+			if !handled {
 				return fmt.Errorf("unexpected reverse RPC %q", f.Method)
 			}
-			var params wsext.CacheUpsertParams
-			if err := json.Unmarshal(f.Params, &params); err != nil {
-				return err
+			reply := extChatMockFrame{JSONRPC: "2.0", ID: f.ID}
+			if rpcErr != nil {
+				reply.Error = rpcErr
+			} else if raw, marshalErr := json.Marshal(result); marshalErr != nil {
+				return marshalErr
+			} else {
+				reply.Result = raw
 			}
-			if params.Mode != wsext.CacheUpsertModeDelta {
-				return fmt.Errorf("unexpected cache mode %q", params.Mode)
-			}
-			result, err := r.cache.Upsert(ctx, plugin, params)
-			if err != nil {
-				return err
-			}
-			if len(result.Rejected) != 0 {
-				return fmt.Errorf("rejected simulator records: %+v", result.Rejected)
-			}
-			if err := r.enc.Encode(map[string]any{"jsonrpc": "2.0", "id": f.ID, "result": result}); err != nil {
+			if err := r.enc.Encode(reply); err != nil {
 				return err
 			}
 			continue
@@ -108,6 +121,172 @@ func (r *extChatMockRuntime) Call(ctx context.Context, plugin, method string, in
 		}
 		return nil
 	}
+}
+
+// reverseRPC serves adapter-to-host calls on the fixture wire: cache
+// upserts commit through the real projector, legacy blob staging goes
+// through the real BlobStore, and mail_archive_stream staging commits
+// into the real archive store — the same host-side pieces the supervisor
+// wires in production, scoped to this one test plugin.
+func (r *extChatMockRuntime) reverseRPC(ctx context.Context, plugin string, f extChatMockFrame) (any, *wsext.RPCError, bool) {
+	internal := func(err error) *wsext.RPCError {
+		var rpcErr *wsext.RPCError
+		if errors.As(err, &rpcErr) {
+			return rpcErr
+		}
+		return &wsext.RPCError{Code: wsext.JSONRPCInternalError, Message: err.Error()}
+	}
+	invalid := func(msg string) *wsext.RPCError {
+		return &wsext.RPCError{Code: wsext.JSONRPCInvalidParams, Message: msg}
+	}
+	switch f.Method {
+	case "cache/upsert":
+		var params wsext.CacheUpsertParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		if params.Mode != wsext.CacheUpsertModeDelta {
+			return nil, invalid("unexpected cache mode " + params.Mode), true
+		}
+		result, err := r.cache.Upsert(ctx, plugin, params)
+		if err != nil {
+			return nil, internal(err), true
+		}
+		if len(result.Rejected) != 0 {
+			return nil, internal(fmt.Errorf("rejected simulator records: %+v", result.Rejected)), true
+		}
+		return result, nil, true
+	case "blob/prepare":
+		if r.blobs == nil {
+			return nil, invalid("blob store unavailable"), true
+		}
+		var params wsext.BlobPrepareParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		result, err := r.blobs.Prepare(plugin, params, 0)
+		return result, internalOrNil(err), true
+	case "blob/commit":
+		if r.blobs == nil {
+			return nil, invalid("blob store unavailable"), true
+		}
+		var params wsext.BlobCommitParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		result, err := r.blobs.Commit(ctx, plugin, params)
+		return result, internalOrNil(err), true
+	case "blob/abort":
+		if r.blobs == nil {
+			return nil, invalid("blob store unavailable"), true
+		}
+		var params wsext.BlobAbortParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		return nil, internalOrNil(r.blobs.Abort(plugin, params)), true
+	case wsext.MethodMailArchiveBlobPrepare:
+		if r.archive == nil {
+			return nil, invalid("mail archive unavailable"), true
+		}
+		var params wsext.MailArchiveBlobPrepareParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		if params.PluginID != "" && params.PluginID != plugin {
+			return nil, invalid("plugin_id does not match the calling plugin"), true
+		}
+		var tokenBytes [16]byte
+		if _, err := rand.Read(tokenBytes[:]); err != nil {
+			return nil, internal(err), true
+		}
+		token := hex.EncodeToString(tokenBytes[:])
+		path := filepath.Join(r.stageDir, "mail-stage-"+token)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return nil, internal(err), true
+		}
+		if r.slots == nil {
+			r.slots = map[string]*extChatMockMailSlot{}
+		}
+		r.slots[token] = &extChatMockMailSlot{
+			path: path,
+			owner: wsmailarchive.Owner{
+				PluginID: plugin, WorkspaceExtID: params.WorkspaceExtID,
+				ExtMsgID: params.ExtMsgID, DraftID: params.DraftID,
+			},
+			mime: params.MIME, expectedSize: params.ExpectedSizeBytes, expectedSHA: params.ExpectedSHA256,
+		}
+		return wsext.MailArchiveBlobPrepareResult{
+			BlobToken: token, Path: path,
+			ExpiresAtMs: wstestutil.WaitDeadline(r.t).UnixMilli(), ChunkSizeBytes: 128 * 1024,
+		}, nil, true
+	case wsext.MethodMailArchiveBlobCommit:
+		if r.archive == nil {
+			return nil, invalid("mail archive unavailable"), true
+		}
+		var params wsext.MailArchiveBlobCommitParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		slot, ok := r.slots[params.BlobToken]
+		if !ok {
+			return nil, invalid("unknown blob_token"), true
+		}
+		cleanup := func() {
+			delete(r.slots, params.BlobToken)
+			_ = os.Remove(slot.path)
+		}
+		effSize := slot.expectedSize
+		if params.ExpectedSizeBytes != nil {
+			if effSize != nil && *effSize != *params.ExpectedSizeBytes {
+				cleanup()
+				return nil, invalid("expected_size_bytes mismatch"), true
+			}
+			effSize = params.ExpectedSizeBytes
+		}
+		effSHA := slot.expectedSHA
+		if params.ExpectedSHA256 != "" {
+			if effSHA != "" && strings.EqualFold(effSHA, params.ExpectedSHA256) == false {
+				cleanup()
+				return nil, invalid("expected_sha256 mismatch"), true
+			}
+			effSHA = params.ExpectedSHA256
+		}
+		file, err := os.Open(slot.path)
+		if err != nil {
+			cleanup()
+			return nil, internal(err), true
+		}
+		blob, putErr := r.archive.PutBlob(ctx, slot.owner, file, slot.mime, effSize, effSHA)
+		_ = file.Close()
+		cleanup()
+		if putErr != nil {
+			return nil, internal(putErr), true
+		}
+		return wsext.MailArchiveBlobCommitResult{SHA256: blob.SHA256, SizeBytes: blob.SizeBytes, MIME: blob.MIME}, nil, true
+	case wsext.MethodMailArchiveBlobAbort:
+		var params wsext.MailArchiveBlobAbortParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return nil, internal(err), true
+		}
+		if slot, ok := r.slots[params.BlobToken]; ok {
+			delete(r.slots, params.BlobToken)
+			_ = os.Remove(slot.path)
+		}
+		return nil, nil, true
+	}
+	return nil, nil, false
+}
+
+func internalOrNil(err error) *wsext.RPCError {
+	if err == nil {
+		return nil
+	}
+	var rpcErr *wsext.RPCError
+	if errors.As(err, &rpcErr) {
+		return rpcErr
+	}
+	return &wsext.RPCError{Code: wsext.JSONRPCInternalError, Message: err.Error()}
 }
 
 func (r *extChatMockRuntime) HistoryFetch(ctx context.Context, plugin string, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
@@ -168,7 +347,30 @@ func newExtChatMockFixture(t *testing.T, scenario string) *extChatMockFixture {
 			t.Error(err)
 		}
 	})
-	if err := wschat.Register(context.Background(), cache, []string{extChatMockPlugin}, nil, nil); err != nil {
+	mailBlobsSet := scenario == "lv4-chat-mail"
+	var mailBlobs *wsext.BlobStore
+	var mailArchive *wsmailarchive.Store
+	if mailBlobsSet {
+		// The expanded demo now seeds mail that a real archive host must
+		// ingest (streamed large payloads, legacy small payloads staged
+		// through the capped blob path), so this scenario runs against
+		// RegisterWithMailArchive plus a real archive store.
+		blobs, err := wsext.NewBlobStore(cache.Dir(), wsext.BlobStoreOptions{Cache: cache})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(blobs.Close)
+		archive, err := wsmailarchive.Open(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = archive.Close() })
+		mailBlobs = blobs
+		mailArchive = archive
+		if err := wschat.RegisterWithMailArchive(context.Background(), cache, []string{extChatMockPlugin}, nil, nil, archive, blobs); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := wschat.Register(context.Background(), cache, []string{extChatMockPlugin}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	hostConn, adapterConn := net.Pipe()
@@ -181,20 +383,30 @@ func newExtChatMockFixture(t *testing.T, scenario string) *extChatMockFixture {
 		cancel()
 		_ = hostConn.Close()
 		_ = adapterConn.Close()
-		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
-		defer timer.Stop()
-		select {
-		case err := <-done:
-			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
-				t.Logf("adapter cleanup: %v", err)
+		seen := false
+		wstestutil.Wait(t, "mock adapter terminates", func() (bool, string) {
+			if seen {
+				return true, ""
 			}
-		case <-timer.C:
-			t.Error("mock adapter did not terminate")
-		}
+			select {
+			case err := <-done:
+				seen = true
+				if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+					t.Logf("adapter cleanup: %v", err)
+				}
+				return true, ""
+			default:
+				return false, "mock adapter still running"
+			}
+		})
 	})
-	runtime := &extChatMockRuntime{t: t, cache: cache, conn: hostConn, enc: json.NewEncoder(hostConn), dec: json.NewDecoder(hostConn)}
+	runtime := &extChatMockRuntime{t: t, cache: cache, blobs: mailBlobs, archive: mailArchive, stageDir: t.TempDir(), slots: map[string]*extChatMockMailSlot{}, conn: hostConn, enc: json.NewEncoder(hostConn), dec: json.NewDecoder(hostConn)}
 	var initialized wsext.InitializeResult
-	if err := runtime.Call(ctx, extChatMockPlugin, "ext/initialize", map[string]any{"protocol": wsext.ProtocolV1}, &initialized); err != nil {
+	initParams := map[string]any{"protocol": wsext.ProtocolV1}
+	if mailBlobsSet {
+		initParams["host_capabilities"] = []string{wsext.CapabilityMailArchiveStream}
+	}
+	if err := runtime.Call(ctx, extChatMockPlugin, "ext/initialize", initParams, &initialized); err != nil {
 		t.Fatal(err)
 	}
 	if initialized.Protocol != wsext.ProtocolV1 {
@@ -206,7 +418,7 @@ func newExtChatMockFixture(t *testing.T, scenario string) *extChatMockFixture {
 		t.Fatal(err)
 	}
 	events := &extChatMockEvents{}
-	host := &fakeExtChatHost{access: []string{extChatMockPlugin}, service: wschat.NewService(cache, runtime, nil, wschat.Options{Publish: events.publish})}
+	host := &fakeExtChatHost{access: []string{extChatMockPlugin}, service: wschat.NewService(cache, runtime, mailBlobs, wschat.Options{Publish: events.publish, MailArchive: mailArchive})}
 	server := extChatTestServer(t, host, host.access, wsagent.Record{Lead: true})
 	server.extChat = &extChatMockHost{host}
 	key, err := server.sessions.mint(server.root, roleLead, "")
@@ -214,7 +426,14 @@ func newExtChatMockFixture(t *testing.T, scenario string) *extChatMockFixture {
 		t.Fatal(err)
 	}
 	f := &extChatMockFixture{runtime: runtime, host: host, server: server, events: events, key: key}
-	f.expectRPC(t, "ext/initialize", "sync/start", "cache/upsert")
+	if mailBlobsSet {
+		// Archive hosts negotiate mail_archive_stream: the demo stages the
+		// large payload through the archive stream and the small payload
+		// through the legacy blob path before its single seed upsert.
+		f.expectRPC(t, "ext/initialize", "sync/start", "mail/archive_blob_prepare", "mail/archive_blob_commit", "blob/prepare", "blob/commit", "cache/upsert")
+	} else {
+		f.expectRPC(t, "ext/initialize", "sync/start", "cache/upsert")
+	}
 	f.requireDB(t, "Mock Workspace", "SELECT display_name FROM chat_workspaces WHERE plugin_id=? AND workspace_ext_id=?", extChatMockPlugin, mockadapter.WorkspaceID)
 	kind := "channel_public"
 	if scenario == "lv1-basic" {
@@ -563,7 +782,7 @@ func (f *extChatMockFixture) upsert(t *testing.T, records ...wsext.CacheUpsertRe
 
 func TestExtChatMockAdapterE2EChatMail(t *testing.T) {
 	f := newExtChatMockFixture(t, "lv4-chat-mail")
-	f.requireDB(t, "6", "SELECT count(*) FROM chat_conversations WHERE plugin_id=?", extChatMockPlugin)
+	f.requireDB(t, "10", "SELECT count(*) FROM chat_conversations WHERE plugin_id=?", extChatMockPlugin)
 	f.requireDB(t, "Mock mail subject", "SELECT mail_subject FROM chat_messages WHERE plugin_id=? AND conversation_ext_id='mock-inbox'", extChatMockPlugin)
 	f.prefs(t, mockadapter.ConversationID, true)
 	f.prefs(t, "mock-inbox", true)
@@ -592,8 +811,15 @@ func TestExtChatMockAdapterE2EChatMail(t *testing.T) {
 	if isErr {
 		t.Fatal(raw)
 	}
-	mail := parseExtChatXML(t, raw).child("ext-chat-message")
-	if mail.attr("id") != "mock-mail-1" || mail.child("mail_subject").Text != subject || mail.child("text_md").Text != "Mock mail body" {
+	mailPage := parseExtChatXML(t, raw)
+	var mail *extChatXMLNode
+	for i := range mailPage.Children {
+		if mailPage.Children[i].attr("id") == "mock-mail-1" {
+			mail = &mailPage.Children[i]
+			break
+		}
+	}
+	if mail == nil || mail.child("mail_subject").Text != subject || mail.child("text_md").Text != "Mock mail body" {
 		t.Fatalf("mail projection: %+v", mail)
 	}
 	for _, entity := range []string{"&amp;", "&lt;", "&gt;", "&quot;", "&apos;"} {
@@ -610,7 +836,21 @@ func TestExtChatMockAdapterE2EChatMail(t *testing.T) {
 		t.Fatalf("private search leak: %s (error=%v)", search, isErr)
 	}
 	hits := parseExtChatXML(t, search)
-	if len(hits.Children) != 2 {
+	// Expanded demo seeds: sender-name matches in the opted-in inbox and the
+	// chat conversation are public; every unopted folder must stay absent.
+	publicHits := map[string]bool{}
+	for _, hit := range hits.Children {
+		publicHits[hit.attr("id")] = true
+		if hit.attr("conversation") != mockadapter.ConversationID && hit.attr("conversation") != "mock-inbox" {
+			t.Fatalf("private search hit leaked: %+v", hit)
+		}
+	}
+	for _, wantID := range []string{mockadapter.MessageID, "mock-mail-1", "mock-mail-large", "mock-mail-atlas-2"} {
+		if !publicHits[wantID] {
+			t.Fatalf("public search missing %s: %+v", wantID, hits)
+		}
+	}
+	if len(hits.Children) != 4 {
 		t.Fatalf("public search rows: %+v", hits)
 	}
 	for _, role := range private {
@@ -637,7 +877,56 @@ func TestExtChatMockAdapterE2EChatMail(t *testing.T) {
 		}
 	}
 	f.expectRPC(t)
-	f.approve(t, f.propose(t, "message", "mock-inbox", "approval"), false)
+	// Expanded demo: proposing to a mail folder now creates a session-linked
+	// local mail draft (Decision 7 alias receipt) instead of a chat
+	// proposal row. The draft is readable through the new linked-draft
+	// tools, and only the owner's service-level approval sends it.
+	mailProposalArgs := extChatMockArgs("mock-inbox")
+	mailProposalArgs["text_md"] = "Owner-reviewed mail proposal"
+	mailProposalArgs["mail_meta"] = map[string]any{"subject": "Owner subject", "to": []any{"reader@example.invalid"}}
+	mailProposalArgs["focus_mode"] = "background"
+	proposalText, isErr := f.call(t, extChatMessageTool, mailProposalArgs)
+	if isErr {
+		t.Fatalf("mail propose: %s", proposalText)
+	}
+	var mailReceipt struct {
+		ProposalID string `json:"proposal_id"`
+		DraftID    string `json:"draft_id"`
+		Mode       string `json:"mode"`
+		Status     string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(proposalText), &mailReceipt); err != nil {
+		t.Fatal(err)
+	}
+	if mailReceipt.DraftID == "" || mailReceipt.ProposalID != mailReceipt.DraftID || mailReceipt.Mode != "manual" || mailReceipt.Status != "pending" {
+		t.Fatalf("mail alias receipt: %+v", mailReceipt)
+	}
+	f.expectRPC(t)
+	linkedText, isErr := f.call(t, extChatMailGetTool, map[string]any{"draft_id": mailReceipt.DraftID})
+	if isErr {
+		t.Fatalf("linked get: %s", linkedText)
+	}
+	var linkedDraft struct {
+		Subject string   `json:"subject"`
+		Body    string   `json:"body"`
+		To      []string `json:"to"`
+	}
+	if err := json.Unmarshal([]byte(linkedText), &linkedDraft); err != nil {
+		t.Fatal(err)
+	}
+	if linkedDraft.Subject != "Owner subject" || linkedDraft.Body != "Owner-reviewed mail proposal" || len(linkedDraft.To) != 1 || linkedDraft.To[0] != "reader@example.invalid" {
+		t.Fatalf("linked draft: %+v", linkedDraft)
+	}
+	listText, isErr := f.call(t, extChatMailListTool, map[string]any{})
+	if isErr || !strings.Contains(listText, mailReceipt.DraftID) {
+		t.Fatalf("linked list: %s err=%v", listText, isErr)
+	}
+	f.expectRPC(t)
+	result, err := f.host.service.ApproveProposal(context.Background(), mailReceipt.DraftID)
+	if err != nil || result.Status != "sent" || result.ResultExtMsgID == "" {
+		t.Fatalf("owner mail approval: %+v, %v", result, err)
+	}
+	f.expectRPC(t, "msg/send", "cache/upsert")
 }
 
 func TestExtChatMockAdapterE2EOffline(t *testing.T) {

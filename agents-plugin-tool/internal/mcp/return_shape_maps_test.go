@@ -91,7 +91,7 @@ func (s *returnShapeSamples) finish() {
 		"runtime.read", "session.children", "git.resolve_impl_branch", "studio.view_attachment",
 		"mailbox.lookup_peers", "mailbox.recipients", "session.request_hire",
 		"memo.add", "memo.edit", "memo.delete", "daemon.tabs",
-		"ext.chat.propose_message", "ext.chat.propose_reaction", "agent.collection_release", "wiki.update",
+		"ext.chat.propose_message", "ext.chat.propose_reaction", "ext.chat.list_linked_mail_drafts", "ext.chat.get_linked_mail_draft", "ext.chat.propose_mail_draft_edit", "agent.collection_release", "wiki.update",
 		"config.get", "config.tune", "note.query", "tracker.query", "wiki.query", "mailbox.send",
 		"tickets.query", "tickets.index_init", "tickets.acquire", "tickets.release", "agent.list",
 	}
@@ -107,8 +107,8 @@ func (s *returnShapeSamples) finish() {
 			}
 		}
 	}
-	if len(s.seen) != 33 {
-		s.t.Errorf("explicit contract tool coverage=%d, want 33", len(s.seen))
+	if len(s.seen) != 36 {
+		s.t.Errorf("explicit contract tool coverage=%d, want 36", len(s.seen))
 	}
 }
 func TestReturnShapeExplicitContracts(t *testing.T) {
@@ -282,6 +282,33 @@ func returnShapeStudioChatHandlers(t *testing.T, samples *returnShapeSamples) {
 		}
 		samples.raw(name, txt)
 	}
+	mf := newExtChatMailFixture(t)
+	mailReceipt := mf.proposeMail(t, map[string]any{
+		"mail_meta": map[string]any{"subject": "Sample subject", "to": []any{"reader@example.invalid"}},
+	})
+	listTxt, bad := invokeCompanionTestTool(t, mf.server, extChatMailListTool, map[string]any{})
+	if bad {
+		t.Fatalf("%s: %s", extChatMailListTool, listTxt)
+	}
+	samples.raw(extChatMailListTool, listTxt)
+	getTxt, bad := invokeCompanionTestTool(t, mf.server, extChatMailGetTool, map[string]any{"draft_id": mailReceipt.DraftID})
+	if bad {
+		t.Fatalf("%s: %s", extChatMailGetTool, getTxt)
+	}
+	samples.raw(extChatMailGetTool, getTxt)
+	var sampleView struct {
+		Revision int64 `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(getTxt), &sampleView); err != nil {
+		t.Fatal(err)
+	}
+	editTxt, bad := invokeCompanionTestTool(t, mf.server, extChatMailEditTool, map[string]any{
+		"draft_id": mailReceipt.DraftID, "expected_revision": sampleView.Revision, "body": "Sample edit",
+	})
+	if bad {
+		t.Fatalf("%s: %s", extChatMailEditTool, editTxt)
+	}
+	samples.raw(extChatMailEditTool, editTxt)
 }
 
 func returnShapeFileHandlers(t *testing.T, samples *returnShapeSamples) {

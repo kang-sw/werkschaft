@@ -2,9 +2,15 @@ package mockadapter
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,13 +33,40 @@ func TestOptionsValidation(t *testing.T) {
 	}
 }
 
+type fixtureBlobSlot struct {
+	path         string
+	mail         bool
+	mime         string
+	extMsgID     string
+	expectedSize *int64
+	expectedSHA  string
+}
+
+type fixtureMailCommit struct {
+	ExtMsgID  string
+	SHA256    string
+	SizeBytes int64
+}
+
 type fixtureHost struct {
-	t       *testing.T
-	c       net.Conn
-	enc     *json.Encoder
-	dec     *json.Decoder
-	records []wsext.CacheUpsertRecord
-	next    int
+	t              *testing.T
+	c              net.Conn
+	enc            *json.Encoder
+	dec            *json.Decoder
+	records        []wsext.CacheUpsertRecord
+	next           int
+	slots          map[string]*fixtureBlobSlot
+	blobSeq        int
+	mailPrepares   []wsext.MailArchiveBlobPrepareParams
+	mailPreparePth []string
+	mailCommits    []fixtureMailCommit
+	legacyPrepares int
+	// failLegacyPrepares fails that many upcoming blob/prepare calls.
+	failLegacyPrepares int
+	// order records reverse-call events (prepares and upserts) in arrival
+	// order so tests can assert staging happens before the upsert that
+	// first references the payload.
+	order []string
 }
 
 func startFixture(t *testing.T, o Options) *fixtureHost {
@@ -56,7 +89,7 @@ func startFixture(t *testing.T, o Options) *fixtureHost {
 			t.Error("adapter did not terminate")
 		}
 	})
-	return &fixtureHost{t: t, c: host, enc: json.NewEncoder(host), dec: json.NewDecoder(host)}
+	return &fixtureHost{t: t, c: host, enc: json.NewEncoder(host), dec: json.NewDecoder(host), slots: map[string]*fixtureBlobSlot{}}
 }
 func (h *fixtureHost) request(method string, params any) frame {
 	h.t.Helper()
@@ -71,19 +104,8 @@ func (h *fixtureHost) request(method string, params any) frame {
 			h.t.Fatal(err)
 		}
 		if f.Method != "" {
-			if f.Method != "cache/upsert" {
-				h.t.Fatalf("unexpected reverse method %s", f.Method)
-			}
-			var up wsext.CacheUpsertParams
-			if err := json.Unmarshal(f.Params, &up); err != nil {
-				h.t.Fatal(err)
-			}
-			if up.Mode != "delta" {
-				h.t.Fatalf("mode %s", up.Mode)
-			}
-			h.records = append(h.records, up.Records...)
-			if err := h.enc.Encode(object{"jsonrpc": "2.0", "id": f.ID, "result": wsext.CacheUpsertResult{Applied: len(up.Records)}}); err != nil {
-				h.t.Fatal(err)
+			if err := h.reverse(f); err != nil {
+				h.t.Fatalf("reverse %s: %v", f.Method, err)
 			}
 			continue
 		}
@@ -101,6 +123,154 @@ func (h *fixtureHost) ok(method string, params any) frame {
 		h.t.Fatal(f.Error)
 	}
 	return f
+}
+
+func (h *fixtureHost) replyResult(id json.RawMessage, result any) error {
+	return h.enc.Encode(object{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+func (h *fixtureHost) replyError(id json.RawMessage, code int, message string) error {
+	return h.enc.Encode(object{"jsonrpc": "2.0", "id": id, "error": object{"code": code, "message": message}})
+}
+
+func (h *fixtureHost) newSlot(mail bool) (*fixtureBlobSlot, string) {
+	h.blobSeq++
+	token := fmt.Sprintf("fixture-stg-%d", h.blobSeq)
+	path := filepath.Join(h.t.TempDir(), token+".part")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+	slot := &fixtureBlobSlot{path: path, mail: mail}
+	h.slots[token] = slot
+	return slot, token
+}
+
+func fixtureFileHash(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, f)
+	return hex.EncodeToString(hash.Sum(nil)), n, err
+}
+
+// reverse serves adapter->host RPCs: cache upserts, the legacy capped blob
+// staging pair, and the scoped mail-archive staging pair. Mail commits are
+// hashed incrementally (never loaded whole) and recorded for assertions.
+func (h *fixtureHost) reverse(f frame) error {
+	switch f.Method {
+	case "cache/upsert":
+		var up wsext.CacheUpsertParams
+		if err := json.Unmarshal(f.Params, &up); err != nil {
+			return err
+		}
+		if up.Mode != "delta" {
+			return fmt.Errorf("mode %s", up.Mode)
+		}
+		h.records = append(h.records, up.Records...)
+		for _, r := range up.Records {
+			h.order = append(h.order, fmt.Sprintf("upsert:%s:%v:%v", r.Type, r.Key["conv_id"], r.Key["ext_msg_id"]))
+		}
+		return h.replyResult(f.ID, wsext.CacheUpsertResult{Applied: len(up.Records)})
+	case "blob/prepare":
+		var params wsext.BlobPrepareParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return err
+		}
+		h.legacyPrepares++
+		h.order = append(h.order, "blob/prepare:"+params.ExtRef)
+		if h.failLegacyPrepares > 0 {
+			h.failLegacyPrepares--
+			return h.replyError(f.ID, -32603, "injected legacy prepare failure")
+		}
+		slot, token := h.newSlot(false)
+		slot.mime = params.Mime
+		return h.replyResult(f.ID, wsext.BlobPrepareResult{BlobToken: token, Path: slot.path, MaxSizeBytes: 1 << 40})
+	case "blob/commit":
+		var params wsext.BlobCommitParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return err
+		}
+		slot := h.slots[params.BlobToken]
+		if slot == nil {
+			return fmt.Errorf("unknown blob token")
+		}
+		sum, n, err := fixtureFileHash(slot.path)
+		if err != nil {
+			return err
+		}
+		if sum != params.SHA256 || n != params.SizeBytes {
+			return fmt.Errorf("legacy commit mismatch sha=%s size=%d want %s/%d", sum, n, params.SHA256, params.SizeBytes)
+		}
+		delete(h.slots, params.BlobToken)
+		_ = os.Remove(slot.path)
+		return h.replyResult(f.ID, wsext.BlobCommitResult{BlobID: "fixtureblob" + sum[:16]})
+	case "blob/abort":
+		var params wsext.BlobAbortParams
+		if err := json.Unmarshal(f.Params, &params); err == nil {
+			if slot := h.slots[params.BlobToken]; slot != nil {
+				_ = os.Remove(slot.path)
+				delete(h.slots, params.BlobToken)
+			}
+		}
+		return h.replyResult(f.ID, object{})
+	case wsext.MethodMailArchiveBlobPrepare:
+		var params wsext.MailArchiveBlobPrepareParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return err
+		}
+		h.mailPrepares = append(h.mailPrepares, params)
+		h.order = append(h.order, "mail/prepare:"+params.ExtMsgID)
+		slot, token := h.newSlot(true)
+		slot.mime = params.MIME
+		slot.extMsgID = params.ExtMsgID
+		slot.expectedSize = params.ExpectedSizeBytes
+		slot.expectedSHA = params.ExpectedSHA256
+		h.mailPreparePth = append(h.mailPreparePth, slot.path)
+		return h.replyResult(f.ID, wsext.MailArchiveBlobPrepareResult{BlobToken: token, Path: slot.path, ChunkSizeBytes: 32768})
+	case wsext.MethodMailArchiveBlobCommit:
+		var params wsext.MailArchiveBlobCommitParams
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			return err
+		}
+		slot := h.slots[params.BlobToken]
+		if slot == nil {
+			return fmt.Errorf("unknown mail blob token")
+		}
+		sum, n, err := fixtureFileHash(slot.path)
+		if err != nil {
+			return err
+		}
+		if slot.expectedSize != nil && *slot.expectedSize != n {
+			return fmt.Errorf("mail commit size mismatch")
+		}
+		if slot.expectedSHA != "" && slot.expectedSHA != sum {
+			return fmt.Errorf("mail commit sha mismatch")
+		}
+		if params.ExpectedSizeBytes != nil && *params.ExpectedSizeBytes != n {
+			return fmt.Errorf("mail commit size expectation mismatch")
+		}
+		if params.ExpectedSHA256 != "" && params.ExpectedSHA256 != sum {
+			return fmt.Errorf("mail commit sha expectation mismatch")
+		}
+		h.mailCommits = append(h.mailCommits, fixtureMailCommit{ExtMsgID: slot.extMsgID, SHA256: sum, SizeBytes: n})
+		mime := slot.mime
+		delete(h.slots, params.BlobToken)
+		_ = os.Remove(slot.path)
+		return h.replyResult(f.ID, wsext.MailArchiveBlobCommitResult{SHA256: sum, SizeBytes: n, MIME: mime})
+	case wsext.MethodMailArchiveBlobAbort:
+		var params wsext.MailArchiveBlobAbortParams
+		if err := json.Unmarshal(f.Params, &params); err == nil {
+			if slot := h.slots[params.BlobToken]; slot != nil {
+				_ = os.Remove(slot.path)
+				delete(h.slots, params.BlobToken)
+			}
+		}
+		return h.replyResult(f.ID, object{})
+	}
+	return fmt.Errorf("unexpected reverse method %s", f.Method)
 }
 func TestSeedReproducibilityAndDeltaBarrier(t *testing.T) {
 	snapshot := func(seed int64) []wsext.CacheUpsertRecord {

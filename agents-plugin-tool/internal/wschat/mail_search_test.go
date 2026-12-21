@@ -561,3 +561,78 @@ func TestMailArchiveFederatedAuthorizedSearchSpacedFolderGrantsExact(t *testing.
 		}
 	}
 }
+
+func TestArchiveMailMetaAuthoritativeFlagsAndRawHTMLStripped(t *testing.T) {
+	base := wsmailarchive.Message{Subject: "s", RecipientsText: "r@example.invalid"}
+	stale := base
+	// Payload claims starred+unread and carries raw HTML; columns say neither.
+	stale.MailMetaJSON = `{"subject":"s","is_starred":true,"is_unread":true,"body_html":"<script>alert(1)</script>"}`
+	meta := archiveMailMeta(stale)
+	if meta == nil {
+		t.Fatal("meta=nil, want projected meta")
+	}
+	if meta.IsStarred || meta.IsUnread {
+		t.Fatalf("stale payload flags survived: %+v", meta)
+	}
+	if meta.BodyHTML != "" {
+		t.Fatalf("raw body_html leaked into search meta: %q", meta.BodyHTML)
+	}
+
+	// Reverse: columns true, payload false.
+	fresh := base
+	fresh.MailMetaJSON = `{"subject":"s","is_starred":false,"is_unread":false}`
+	fresh.IsStarred, fresh.IsUnread = true, true
+	meta = archiveMailMeta(fresh)
+	if meta == nil || !meta.IsStarred || !meta.IsUnread {
+		t.Fatalf("column flags not authoritative: %+v", meta)
+	}
+
+	// BodyHTML-only retained payload: dropping the raw HTML must still
+	// leave a mail signal (non-nil meta), without loading/exposing HTML.
+	only := wsmailarchive.Message{MailMetaJSON: `{"body_html":"<p>hi</p>"}`}
+	meta = archiveMailMeta(only)
+	if meta == nil {
+		t.Fatal("BodyHTML-only meta=nil, want mail signal")
+	}
+	if meta.BodyHTML != "" {
+		t.Fatalf("BodyHTML-only raw HTML leaked: %q", meta.BodyHTML)
+	}
+
+	if got := archiveMailMeta(wsmailarchive.Message{}); got != nil {
+		t.Fatalf("empty message meta=%+v, want nil", got)
+	}
+}
+
+func TestMailSearchArchiveFlagsReflectTogglesNotStalePayload(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "inbox", "inbox")
+
+	msg := mailSearchArchiveMessage("plugin-a", "w", "inbox", "inbox", "flagged", 100, 1, "needle flagged")
+	// Ingest-time payload says starred+unread; columns (authoritative after
+	// triage toggles) say neither.
+	msg.MailMetaJSON = `{"subject":"archive subject","to":["reader@example.invalid"],"is_starred":true,"is_unread":true,"body_html":"<script>alert(1)</script>"}`
+	putArchiveMail(t, archive, msg)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	page, err := store.Search(ctx, SearchQuery{PluginID: "plugin-a", WorkspaceID: "w", Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Hits) != 1 {
+		t.Fatalf("hits=%+v", page.Hits)
+	}
+	hit := page.Hits[0]
+	if hit.MailMeta == nil {
+		t.Fatal("hit MailMeta=nil")
+	}
+	if hit.MailMeta.IsStarred || hit.MailMeta.IsUnread {
+		t.Fatalf("search reported stale flags: %+v", hit.MailMeta)
+	}
+	// Assert the field directly: json.Marshal escapes "<" as \u003c, so a
+	// substring scan of the marshaled hit cannot detect a leaked "<script>".
+	if hit.MailMeta.BodyHTML != "" {
+		t.Fatalf("search hit leaked raw body_html: %q", hit.MailMeta.BodyHTML)
+	}
+}

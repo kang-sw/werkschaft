@@ -169,12 +169,15 @@ type ReadReceipt struct {
 }
 
 type MailMeta struct {
-	Subject   string   `json:"subject"`
-	To        []string `json:"to"`
-	CC        []string `json:"cc,omitempty"`
-	BCC       []string `json:"bcc,omitempty"`
-	InReplyTo string   `json:"in_reply_to,omitempty"`
-	IsStarred bool     `json:"is_starred"`
+	Subject       string   `json:"subject"`
+	To            []string `json:"to"`
+	CC            []string `json:"cc,omitempty"`
+	BCC           []string `json:"bcc,omitempty"`
+	InReplyTo     string   `json:"in_reply_to,omitempty"`
+	IsStarred     bool     `json:"is_starred"`
+	IsUnread      bool     `json:"is_unread,omitempty"`
+	References    []string `json:"references,omitempty"`
+	ReplyThreadID string   `json:"reply_thread_id,omitempty"`
 	// BodyHTML is raw adapter HTML. It is never trusted as sanitized;
 	// only a sanitizer may populate an archive's body_html_sanitized.
 	BodyHTML string `json:"body_html,omitempty"`

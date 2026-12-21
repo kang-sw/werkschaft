@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bab3df6db0e51545
 sage-review-completeness-reviewed: bab3df6db0e51545
+completed: 2026-12-22
 ---
 
 # Mail Extension Capability-Gated Triage Protocol, HTML Sanitizer & Blocked Remote Images, Local Drafts / AI Co-Authoring, and Demo Adapter
@@ -214,3 +215,27 @@ Host-neutral commands from `agents-plugin-tool/`: `go generate ./internal/mcp`; 
 - Triage state verification: soft delete preserves live server state and changes folder to Trash; permanent delete/server absence marks deleted_on_server; folder-empty refuses non-trash/spam roles, and no server action erases the local archive.
 
 - Demo transfer verification: produce >25 MiB regular Mail payloads through archive-owned (5488)/(5494) scoped staging without embedding bytes in RPC frames; confirm unknown-size/hash inputs, authoritative verification, old-adapter failure without cursor advancement, and unchanged Chat limits.
+
+### Result (040ca52fd3) - 2026-12-22
+
+Implemented all seven capability-gated Mail actions, per-action legacy degradation, folder counts, filtered threads, HTML sanitization and blocked-image metadata. Soft deletion moves mail to live Trash. Permanent deletion or confirmed absence preserves the archived copy. The demo exercises multi-folder history, triage and archive-owned staging for regular attachments above 25 MiB.
+
+Drafts now support private creation, explicit session links, revision checks, diff review, undo, metadata-only SSE and human-only send. Linked-session MCP operations check source-folder access. Mail proposal aliases resolve to the same draft, and Chat keeps its existing proposal storage and tray. Compatibility Row 65 records T0/T1. No Mail frontend was added.
+
+**Review.** Four independent read-only `:large` reviewers returned clean Round 2 receipts for `6cec91f23bc81899757e8347485b02e309fc024a..040ca52fd389900f7cd3afc49290e0c90bd15e53` after reviewing the repairs from `bb5cf55ba2`. The repairs protect populated human drafts, preserve outbound and archived thread IDs, serialize sends per draft and bound scoped thread resolution. One minor test limitation remains in `mail_draft_race_test.go:422`. Cancellation can occur before the waiter queues.
+
+| Lens | Reviewer receipt identity | Recorded UTC | Verdict |
+|---|---|---|---|
+| `code-review-performance:large` | `parakeetsubduedflakilydetective` | 2026-12-21T15:04:58Z | clean |
+| `code-review-test:large` | `cautionremedialcontendarrange` | 2026-12-21T15:04:56Z | clean |
+| `code-review-fit:large` | `etchingboundlessstuckkilometer` | 2026-12-21T15:05:14Z | clean |
+| `code-review-correctness:large` | `compostauctiondiagnosiscottage` | 2026-12-21T15:06:36Z | clean |
+
+**macOS verification.** The full archive, chat and demo suites passed 543 tests and subtests. The selected MCP and dashboard suites passed 259. Both static guards and 961 race-enabled cases passed, with zero skips or warnings. `FuzzSanitizeMailHTML` passed 100,000 executions. Five-package vet, clean MCP regeneration, package asset verification, Windows amd64 test compilation for all six packages and `git diff --check` passed. All 56 Row 65 references resolved. An earlier document check flagged one existing unescaped pipe in Row 29.
+
+**Native Windows verification.** The lead verified an isolated Git archive of `040ca52fd389900f7cd3afc49290e0c90bd15e53` on Windows 11 Pro 10.0.26300 Build 26300 with Go 1.26.2 windows/amd64 and Python 3.12.10, then removed the temporary checkout. Each command exited 0. All six packages passed with zero failures or skips.
+
+- `go test -count=1 ./internal/wsmailarchive ./internal/wschat ./internal/wschat/mockadapter` passed in 7.573 s, 15.380 s and 1.751 s respectively.
+- `go test -count=1 -run 'ExtChat|ExtMail|MailMock|ChatMock|MailDraft|DoAutoInjectJSONFormatParity|DocVisibleTransformations|ToolCatalog|RenderBriefCatalog|ToolsGeneratedFreshness|GeneratedToolsMutationIsolation|ToolsGoldenParity|DocReturnShape|ReturnShapeMap' ./internal/mcp ./internal/wsdashboard` passed in 14.486 s and 12.589 s respectively.
+- `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` passed both guards.
+- From the repository root, `python agents-plugin-tool/scripts/generate-package-assets.py` completed in 238 ms and the same command with `--check` passed in 689 ms.

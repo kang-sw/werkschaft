@@ -6057,15 +6057,53 @@
     "name": "ext.chat.search"
   },
   {
-    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.",
+    "description": "Saves a draft or approval request without sending. See ws/doc for details.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "conv_id": {
           "type": "string"
         },
+        "focus_mode": {
+          "enum": [
+            "requested",
+            "background"
+          ],
+          "type": "string"
+        },
+        "mail_meta": {
+          "properties": {
+            "bcc": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cc": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "in_reply_to": {
+              "type": "string"
+            },
+            "reply_thread_id": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "to": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
         "mentions": {
-          "description": "User references requiring adapter mentions support.",
           "items": {
             "additionalProperties": false,
             "description": "One mentioned user.",
@@ -6091,7 +6129,6 @@
           "type": "array"
         },
         "mode": {
-          "description": "Default draft. Approval must be enabled for this conversation.",
           "enum": [
             "draft",
             "approval"
@@ -6111,7 +6148,6 @@
           "type": "string"
         },
         "thread_broadcast": {
-          "description": "Broadcast to the main conversation. Requires thread_root_id and adapter support.",
           "type": "boolean"
         },
         "thread_root_id": {
@@ -6176,6 +6212,105 @@
       "type": "object"
     },
     "name": "ext.chat.propose_reaction"
+  },
+  {
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_ext_id are independent optional filters. Fails closed when access is revoked.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "plugin_id": {
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "workspace_ext_id": {
+          "type": "string"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "name": "ext.chat.list_linked_mail_drafts"
+  },
+  {
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Returns the full draft (headers, body, revision) only while it stays linked to this session and every referenced source folder still allows agent reads. All failures are indistinguishable.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "draft_id": {
+          "description": "Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "type": "object"
+    },
+    "name": "ext.chat.get_linked_mail_draft"
+  },
+  {
+    "description": "AI edit for a session-linked mail draft, checked against expected_revision. Untouched drafts fill immediately; human-edited drafts gain a pending diff; stale revisions conflict. Never sends mail.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bcc": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "description": "Proposed body. Required; empty string clears it.",
+          "type": "string"
+        },
+        "cc": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "draft_id": {
+          "description": "Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.",
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Draft revision this edit was computed against, from get_linked_mail_draft or list_linked_mail_drafts. Required; stale values conflict.",
+          "type": "integer"
+        },
+        "session_key": {
+          "type": "string"
+        },
+        "subject": {
+          "description": "Proposed subject. Omit to leave unchanged; empty string clears it.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Optional short summary of the proposed edit, shown with the pending diff.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Proposed recipients. Omit to leave unchanged; empty array clears the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "draft_id",
+        "expected_revision",
+        "body"
+      ],
+      "type": "object"
+    },
+    "name": "ext.chat.propose_mail_draft_edit"
   },
   {
     "description": "Spawn a child. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.",

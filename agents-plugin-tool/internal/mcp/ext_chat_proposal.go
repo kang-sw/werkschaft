@@ -65,6 +65,22 @@ func (s *Server) handleExtChatProposal(ctx context.Context, id json.RawMessage, 
 				return toolTextResponse(id, "", err)
 			}
 		}
+		// Optional mail headers travel on CreateProposalInput.MailMeta;
+		// the service attaches them to the SendParams payload only
+		// under its one live mail_folder decision (archived opt-in
+		// folders included) and drops them for chat targets, so this
+		// handler never enumerates conversations to guess the kind
+		// (which omitted archived folders and could split the
+		// attach/routing decisions).
+		if value, ok := args["mail_meta"]; ok {
+			parsed, parseErr := extChatMailMetaArg(value)
+			if parseErr != nil {
+				return toolTextResponse(id, "", parseErr)
+			}
+			input.MailMeta = parsed
+		}
+		focusMode, _ := args["focus_mode"].(string)
+		input.FocusMode = focusMode
 		input.Kind = "message"
 		input.Payload, err = json.Marshal(wschat.SendParams{ConversationTarget: target, TextMD: textMD, ThreadRootID: threadRootID, ThreadBroadcast: threadBroadcast, ReplyToExtMsgID: replyToExtMsgID, Mentions: mentions})
 	case extChatReactionTool:
@@ -89,5 +105,11 @@ func (s *Server) handleExtChatProposal(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	return toolJSONResponse(id, map[string]string{"proposal_id": proposal.ProposalID, "mode": proposal.Mode, "status": proposal.Status}, nil)
+	receipt := map[string]string{"proposal_id": proposal.ProposalID, "mode": proposal.Mode, "status": proposal.Status}
+	if proposal.DraftID != "" {
+		// Mail alias (Decision 7): draft_id is additive; proposal_id stays
+		// the stable alias with mode manual / status pending semantics.
+		receipt["draft_id"] = proposal.DraftID
+	}
+	return toolJSONResponse(id, receipt, nil)
 }
