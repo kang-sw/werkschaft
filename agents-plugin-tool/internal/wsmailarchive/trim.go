@@ -236,14 +236,20 @@ func (s *Store) trimDryRunDelete(ctx context.Context, f trimFilter) (MailArchive
 			return err
 		}
 		// Freed = blobs referenced by a matched message with no surviving
-		// reference: no draft ref, and no message ref outside the matched
-		// set (shared/deduped blobs survive). One aggregate; no rows are
-		// materialized in Go.
+		// reference: no draft ref, no message ref outside the matched
+		// set (shared/deduped blobs survive), and no staged message ref
+		// whose envelope is not published yet (PutBlob before PutMessage
+		// leaves a mail_message_blobs row with no mail_archive_messages
+		// row; the real GC counts it, so the preview must too). One
+		// aggregate; no rows are materialized in Go.
 		query := `SELECT COUNT(*), COALESCE(SUM(b.size_bytes), 0) FROM mail_blobs b
 			WHERE EXISTS (SELECT 1 FROM mail_message_blobs r
 				JOIN mail_archive_messages m ON m.plugin_id = r.plugin_id AND m.workspace_ext_id = r.workspace_ext_id AND m.ext_msg_id = r.ext_msg_id
 				WHERE r.sha256 = b.sha256 AND (` + cond + `))
 			AND NOT EXISTS (SELECT 1 FROM mail_draft_blobs d WHERE d.sha256 = b.sha256)
+			AND NOT EXISTS (SELECT 1 FROM mail_message_blobs r
+				WHERE r.sha256 = b.sha256 AND NOT EXISTS (SELECT 1 FROM mail_archive_messages m
+				WHERE m.plugin_id = r.plugin_id AND m.workspace_ext_id = r.workspace_ext_id AND m.ext_msg_id = r.ext_msg_id))
 			AND NOT EXISTS (SELECT 1 FROM mail_message_blobs r
 				JOIN mail_archive_messages m ON m.plugin_id = r.plugin_id AND m.workspace_ext_id = r.workspace_ext_id AND m.ext_msg_id = r.ext_msg_id
 				WHERE r.sha256 = b.sha256 AND NOT (` + cond + `))`
@@ -273,7 +279,8 @@ func (s *Store) trimDryRunStrip(ctx context.Context, f trimFilter) (MailArchiveT
 			return err
 		}
 		// Freed = over-threshold blobs stripped from at least one matched
-		// message, with no draft ref and no surviving message ref. A ref
+		// message, with no draft ref, no staged (unpublished-envelope)
+		// message ref, and no surviving message ref. A ref
 		// survives when its message is outside the filter, has no entry
 		// qualifying for stripping, or keeps a non-qualifying entry naming
 		// the same blob — mirroring the real strip's reference removal.
@@ -290,6 +297,9 @@ func (s *Store) trimDryRunStrip(ctx context.Context, f trimFilter) (MailArchiveT
 		queryArgs = append(queryArgs, predArgs...)
 		query.WriteString(`
 			AND NOT EXISTS (SELECT 1 FROM mail_draft_blobs d WHERE d.sha256 = b.sha256)
+			AND NOT EXISTS (SELECT 1 FROM mail_message_blobs r
+				WHERE r.sha256 = b.sha256 AND NOT EXISTS (SELECT 1 FROM mail_archive_messages m
+				WHERE m.plugin_id = r.plugin_id AND m.workspace_ext_id = r.workspace_ext_id AND m.ext_msg_id = r.ext_msg_id))
 			AND NOT EXISTS (SELECT 1 FROM mail_message_blobs r
 				JOIN mail_archive_messages m ON m.plugin_id = r.plugin_id AND m.workspace_ext_id = r.workspace_ext_id AND m.ext_msg_id = r.ext_msg_id
 				WHERE r.sha256 = b.sha256 AND (
@@ -327,6 +337,10 @@ type trimBatchID struct {
 // queryTrimBatchIDsTx returns the next keyset page of messages matching
 // the filter (plus an optional extra predicate over alias m) strictly
 // after afterRowID. At most trimBatchSize rows are materialized.
+// idx_mail_arch_scope_rowid (plugin_id, workspace_ext_id, rowid, ...)
+// serves the scope prefix and rowid keyset in index order, so each page
+// seeks instead of re-sorting the remaining matches (no TEMP B-TREE;
+// pinned by TestTrimBatchQueryPlanUsesScopeRowidIndex).
 func queryTrimBatchIDsTx(ctx context.Context, tx *sql.Tx, f trimFilter, afterRowID int64, extra string, extraArgs []any) ([]trimBatchID, error) {
 	cond, condArgs := f.where("m")
 	args := append(append([]any{}, condArgs...), afterRowID)
@@ -480,40 +494,35 @@ func (s *Store) trimStrip(ctx context.Context, f trimFilter) (MailArchiveTrimRes
 			if err != nil || len(batch) == 0 {
 				return err
 			}
-			ids := make([]string, len(batch))
-			for i, id := range batch {
-				ids[i] = id.extMsgID
-			}
-			args := append([]any{f.pluginID, f.workspaceExtID}, stringsToAny(ids)...)
-			rows, err := tx.QueryContext(shielded,
-				`SELECT `+messageColumns+` FROM mail_archive_messages
-				WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id IN (`+placeholders(len(ids))+`)`,
-				args...)
-			if err != nil {
-				return err
-			}
-			byID := make(map[string]Message, len(batch))
-			for rows.Next() {
-				m, err := scanMessageRow(rows)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				byID[m.ExtMsgID] = m
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
+			// Narrow per-message read by rowid: only the ownership
+			// identity, attachments_json, and size_bytes the strip needs.
+			// Loading messageColumns for the whole batch would pull every
+			// body/HTML payload (potentially 500 near-4MiB rows) into a
+			// map just to rewrite attachment metadata; each row is read,
+			// stripped, and discarded before the next is touched.
 			now := formatArchiveTime(s.nowUTC())
 			candidates := map[string]struct{}{}
 			for _, id := range batch {
-				msg, ok := byID[id.extMsgID]
-				if !ok {
+				var msg trimStripMessage
+				var attachmentsJSON string
+				err := tx.QueryRowContext(shielded,
+					`SELECT plugin_id, workspace_ext_id, ext_msg_id, attachments_json, size_bytes
+					FROM mail_archive_messages WHERE rowid = ?`, id.rowID).
+					Scan(&msg.pluginID, &msg.workspaceExtID, &msg.extMsgID, &attachmentsJSON, &msg.sizeBytes)
+				if errors.Is(err, sql.ErrNoRows) {
 					continue
+				}
+				if err != nil {
+					return err
+				}
+				msg.attachments = []AttachmentRef{}
+				if strings.TrimSpace(attachmentsJSON) != "" {
+					if err := json.Unmarshal([]byte(attachmentsJSON), &msg.attachments); err != nil {
+						return fmt.Errorf("wsmailarchive: decode attachments_json for %s/%s: %w", msg.pluginID, msg.extMsgID, err)
+					}
+					if msg.attachments == nil {
+						msg.attachments = []AttachmentRef{}
+					}
 				}
 				altered, shaCandidates, err := stripMessageAttachmentsTx(shielded, tx, msg, f.attachmentsOver, now)
 				if err != nil {
@@ -550,18 +559,29 @@ func (s *Store) trimStrip(ctx context.Context, f trimFilter) (MailArchiveTrimRes
 	return result, result.MatchedMessages > 0, nil
 }
 
+// trimStripMessage is the narrow per-message projection the strip path
+// reads by rowid (ownership, attachments_json decoded, size_bytes). It
+// deliberately carries no body/HTML/subject columns.
+type trimStripMessage struct {
+	pluginID       string
+	workspaceExtID string
+	extMsgID       string
+	attachments    []AttachmentRef
+	sizeBytes      int64
+}
+
 // stripMessageAttachmentsTx strips one message's qualifying attachment
 // entries (metadata size AND blob size over threshold, not external, with
 // a held physical reference), rewrites attachments_json / attachment_names
 // (driving the FTS update trigger), has_attachments, and size_bytes, drops
 // physical references no remaining entry names, and reports the blob
 // candidates whose last reference may have gone.
-func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, attachmentsOver int64, now string) (bool, []string, error) {
+func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg trimStripMessage, attachmentsOver int64, now string) (bool, []string, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT r.sha256, b.size_bytes FROM mail_message_blobs r
 		JOIN mail_blobs b ON b.sha256 = r.sha256
 		WHERE r.plugin_id = ? AND r.workspace_ext_id = ? AND r.ext_msg_id = ?`,
-		msg.PluginID, msg.WorkspaceExtID, msg.ExtMsgID)
+		msg.pluginID, msg.workspaceExtID, msg.extMsgID)
 	if err != nil {
 		return false, nil, err
 	}
@@ -582,11 +602,11 @@ func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, att
 	if err := rows.Close(); err != nil {
 		return false, nil, err
 	}
-	remaining := make([]AttachmentRef, 0, len(msg.Attachments))
+	remaining := make([]AttachmentRef, 0, len(msg.attachments))
 	strippedSize := int64(0)
 	strippedShas := map[string]struct{}{}
 	remainingShas := map[string]struct{}{}
-	for _, ref := range msg.Attachments {
+	for _, ref := range msg.attachments {
 		blobSize, held := blobSizes[ref.SHA256]
 		strippable := ref.SHA256 != "" && !ref.ExternalLink && held &&
 			ref.SizeBytes > attachmentsOver && blobSize > attachmentsOver
@@ -605,7 +625,7 @@ func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, att
 	}
 	attachmentsJSON, err := json.Marshal(remaining)
 	if err != nil {
-		return false, nil, fmt.Errorf("wsmailarchive: marshal stripped attachments for %s/%s: %w", msg.PluginID, msg.ExtMsgID, err)
+		return false, nil, fmt.Errorf("wsmailarchive: marshal stripped attachments for %s/%s: %w", msg.pluginID, msg.extMsgID, err)
 	}
 	names := make([]string, 0, len(remaining))
 	for _, ref := range remaining {
@@ -613,7 +633,7 @@ func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, att
 			names = append(names, ref.Filename)
 		}
 	}
-	newSize := msg.SizeBytes - strippedSize
+	newSize := msg.sizeBytes - strippedSize
 	if newSize < 0 {
 		newSize = 0
 	}
@@ -622,7 +642,7 @@ func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, att
 		SET attachments_json = ?, attachment_names = ?, has_attachments = ?, size_bytes = ?, updated_at = ?
 		WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ?`,
 		string(attachmentsJSON), strings.Join(names, "\n"), boolToInt(len(remaining) > 0), newSize, now,
-		msg.PluginID, msg.WorkspaceExtID, msg.ExtMsgID); err != nil {
+		msg.pluginID, msg.workspaceExtID, msg.extMsgID); err != nil {
 		return false, nil, err
 	}
 	var candidates []string
@@ -632,7 +652,7 @@ func stripMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, msg Message, att
 		}
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM mail_message_blobs WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ? AND sha256 = ?`,
-			msg.PluginID, msg.WorkspaceExtID, msg.ExtMsgID, sha); err != nil {
+			msg.pluginID, msg.workspaceExtID, msg.extMsgID, sha); err != nil {
 			return false, nil, err
 		}
 		candidates = append(candidates, sha)

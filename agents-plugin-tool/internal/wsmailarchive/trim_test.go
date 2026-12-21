@@ -3,6 +3,7 @@ package wsmailarchive
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -513,5 +514,186 @@ func TestStatsCountsBlobsDraftsAndBackfill(t *testing.T) {
 	}
 	if len(stats.Backfill) != 1 || stats.Backfill[0].Folder() != folder || stats.Backfill[0].Status != BackfillStatusRunning {
 		t.Fatalf("stats backfill = %+v, want one running row for %v", stats.Backfill, folder)
+	}
+}
+
+// A staged blob reference (PutBlob for a message whose envelope is not
+// published yet) has a mail_message_blobs row but no
+// mail_archive_messages row. The real GC counts it as a surviving owner;
+// the dry-run preview must too, in both strip and delete modes.
+func TestTrimDryRunStagedRefBlocksGC(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Strip mode: staged owner shares the matched message's big blob.
+	stripPayload := makePayload(2000)
+	stripOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m-strip"}
+	stagedStrip := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m-staged-strip"}
+	stripBlob := mustPutBlob(t, s, stripOwner, stripPayload)
+	_ = mustPutBlob(t, s, stagedStrip, stripPayload) // staged: no PutMessage
+	putTrimMessage(t, s, stripOwner, "inbox", "2023-01-01T00:00:00.000000000Z",
+		[]AttachmentRef{{Filename: "big.bin", SizeBytes: stripBlob.SizeBytes, SHA256: stripBlob.SHA256}}, stripBlob.SizeBytes)
+
+	stripReq := MailArchiveTrimRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtIDs: []string{"inbox"},
+		AttachmentsOverBytes: 1000, DryRun: true,
+	}
+	dryStrip := mustTrim(t, s, stripReq)
+	if dryStrip.MatchedMessages != 1 || dryStrip.FreedBlobs != 0 || dryStrip.FreedBytes != 0 {
+		t.Fatalf("strip dry with staged ref = %+v, want matched=1 freed=0/0", dryStrip)
+	}
+	stripReq.DryRun = false
+	realStrip := mustTrim(t, s, stripReq)
+	if realStrip.MatchedMessages != dryStrip.MatchedMessages || realStrip.FreedBlobs != dryStrip.FreedBlobs || realStrip.FreedBytes != dryStrip.FreedBytes {
+		t.Fatalf("real strip %+v != dry %+v", realStrip, dryStrip)
+	}
+	if owned, err := s.BlobOwnedBy(ctx, stagedStrip, stripBlob.SHA256); err != nil || !owned {
+		t.Fatalf("staged strip blob ownership after real strip: owned=%v err=%v", owned, err)
+	}
+	if _, body := readBlobAll(t, s, stagedStrip, stripBlob.SHA256); !bytes.Equal(body, stripPayload) {
+		t.Fatal("staged strip blob content lost")
+	}
+
+	// Delete mode: staged owner shares the matched message's blob.
+	deletePayload := makePayload(1500)
+	deleteOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m-delete"}
+	stagedDelete := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m-staged-delete"}
+	deleteBlob := mustPutBlob(t, s, deleteOwner, deletePayload)
+	_ = mustPutBlob(t, s, stagedDelete, deletePayload) // staged: no PutMessage
+	putTrimMessage(t, s, deleteOwner, "old", "2023-01-01T00:00:00.000000000Z",
+		[]AttachmentRef{{Filename: "gone.bin", SizeBytes: deleteBlob.SizeBytes, SHA256: deleteBlob.SHA256}}, deleteBlob.SizeBytes)
+
+	deleteReq := MailArchiveTrimRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtIDs: []string{"old"}, DryRun: true,
+	}
+	dryDelete := mustTrim(t, s, deleteReq)
+	if dryDelete.MatchedMessages != 1 || dryDelete.FreedBlobs != 0 || dryDelete.FreedBytes != 0 {
+		t.Fatalf("delete dry with staged ref = %+v, want matched=1 freed=0/0", dryDelete)
+	}
+	deleteReq.DryRun = false
+	realDelete := mustTrim(t, s, deleteReq)
+	if realDelete.MatchedMessages != dryDelete.MatchedMessages || realDelete.DeletedMessages != 1 ||
+		realDelete.FreedBlobs != dryDelete.FreedBlobs || realDelete.FreedBytes != dryDelete.FreedBytes {
+		t.Fatalf("real delete %+v != dry %+v", realDelete, dryDelete)
+	}
+	if owned, err := s.BlobOwnedBy(ctx, stagedDelete, deleteBlob.SHA256); err != nil || !owned {
+		t.Fatalf("staged delete blob ownership after real delete: owned=%v err=%v", owned, err)
+	}
+}
+
+// Strip rewrites only attachment metadata: a multi-hundred-KiB body/HTML
+// payload on the stripped message must survive byte-for-byte (the narrow
+// per-rowid strip read never loads or rewrites those columns).
+func TestTrimStripPreservesLargeBody(t *testing.T) {
+	s := openTestStore(t)
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	blob := mustPutBlob(t, s, owner, makePayload(2000))
+	largeText := strings.Repeat("large-body-", 1<<15)               // ~360 KiB
+	largeHTML := "<p>" + strings.Repeat("htmlbody", 1<<16) + "</p>" // ~512 KiB
+	msg := testMessage(owner, "inbox", "big body")
+	msg.TextMD = largeText
+	msg.BodyHTMLSanitized = largeHTML
+	msg.Attachments = []AttachmentRef{{Filename: "big.bin", SizeBytes: blob.SizeBytes, SHA256: blob.SHA256}}
+	msg.SizeBytes = blob.SizeBytes
+	if err := s.PutMessage(context.Background(), msg); err != nil {
+		t.Fatalf("PutMessage: %v", err)
+	}
+
+	real := mustTrim(t, s, MailArchiveTrimRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtIDs: []string{"inbox"},
+		AttachmentsOverBytes: 1000,
+	})
+	if real.MatchedMessages != 1 || real.FreedBlobs != 1 {
+		t.Fatalf("strip large-body trim = %+v, want matched=1 freed=1", real)
+	}
+	got, found := mustGetMessage(t, s, "p1", "w1", "m1")
+	if !found {
+		t.Fatal("strip deleted the envelope")
+	}
+	if got.TextMD != largeText {
+		t.Fatalf("TextMD after strip = %d bytes, want %d preserved", len(got.TextMD), len(largeText))
+	}
+	if got.BodyHTMLSanitized != largeHTML {
+		t.Fatalf("BodyHTMLSanitized after strip = %d bytes, want %d preserved", len(got.BodyHTMLSanitized), len(largeHTML))
+	}
+	if len(got.Attachments) != 0 {
+		t.Fatalf("attachments after strip = %+v, want none", got.Attachments)
+	}
+}
+
+// The keyset batch query must seek idx_mail_arch_scope_rowid instead of
+// re-sorting the remaining scope matches through a TEMP B-TREE on every
+// page (EXPLAIN QUERY PLAN pin for queryTrimBatchIDsTx).
+func TestTrimBatchQueryPlanUsesScopeRowidIndex(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	const seeded = trimBatchSize + 100
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		for i := 0; i < seeded; i++ {
+			if _, err := tx.ExecContext(shielded,
+				`INSERT INTO mail_archive_messages
+				(plugin_id, workspace_ext_id, ext_msg_id, folder_ext_id, sort_key, sent_at, archived_at, updated_at)
+				VALUES ('p1', 'w1', ?, 'inbox', ?, '2023-01-01T00:00:00.000000000Z', '2023-01-01T00:00:00.000000000Z', '2023-01-01T00:00:00.000000000Z')`,
+				fmt.Sprintf("plan-%04d", i), i); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed plan rows: %v", err)
+	}
+
+	f := trimFilter{pluginID: "p1", workspaceExtID: "w1"}
+	cond, condArgs := f.where("m")
+	queries := map[string]struct {
+		sql  string
+		args []any
+	}{
+		"delete": {
+			sql:  `EXPLAIN QUERY PLAN SELECT m.rowid, m.ext_msg_id FROM mail_archive_messages m WHERE (` + cond + `) AND m.rowid > ? ORDER BY m.rowid ASC LIMIT ?`,
+			args: append(append([]any{}, condArgs...), int64(250), trimBatchSize),
+		},
+	}
+	stripPred, stripArgs := strippableMessageSQL(1000)
+	queries["strip"] = struct {
+		sql  string
+		args []any
+	}{
+		sql:  `EXPLAIN QUERY PLAN SELECT m.rowid, m.ext_msg_id FROM mail_archive_messages m WHERE (` + cond + `) AND m.rowid > ? AND ` + stripPred + ` ORDER BY m.rowid ASC LIMIT ?`,
+		args: append(append(append([]any{}, condArgs...), int64(250)), append(stripArgs, trimBatchSize)...),
+	}
+	for name, q := range queries {
+		err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+			rows, err := tx.QueryContext(shielded, q.sql, q.args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var plan strings.Builder
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+					return err
+				}
+				plan.WriteString(detail)
+				plan.WriteString("\n")
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			text := plan.String()
+			if !strings.Contains(text, "idx_mail_arch_scope_rowid") {
+				t.Fatalf("%s batch plan does not use idx_mail_arch_scope_rowid:\n%s", name, text)
+			}
+			if strings.Contains(text, "TEMP B-TREE") {
+				t.Fatalf("%s batch plan re-sorts remaining matches:\n%s", name, text)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s EXPLAIN: %v", name, err)
+		}
 	}
 }

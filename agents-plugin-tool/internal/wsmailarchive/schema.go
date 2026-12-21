@@ -113,6 +113,14 @@ var archiveSchema = []string{
 		ON mail_archive_messages(plugin_id, workspace_ext_id, thread_root_id, sort_key ASC)`,
 	`CREATE INDEX IF NOT EXISTS idx_mail_arch_server_state_sort
 		ON mail_archive_messages(plugin_id, workspace_ext_id, server_state, sort_key ASC)`,
+	// Scope+rowid index for Trim's keyset batch scan: without it the planner
+	// walks the (plugin, workspace, ext_msg_id) autoindex and sorts the
+	// remaining matches through a TEMP B-TREE on every page. Deliberately not
+	// in archiveIndexNames: adoption of a pre-existing v1 archive runs no DDL
+	// (see migrate), so requiring it would refuse archives written before it
+	// existed; on those the planner simply falls back to the old plan.
+	`CREATE INDEX IF NOT EXISTS idx_mail_arch_scope_rowid
+		ON mail_archive_messages(plugin_id, workspace_ext_id, rowid, ext_msg_id)`,
 	`CREATE VIRTUAL TABLE IF NOT EXISTS mail_archive_fts USING fts5(
 		subject,
 		sender_name,
