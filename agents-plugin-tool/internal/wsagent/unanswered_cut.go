@@ -141,9 +141,19 @@ func (c *conv) settleCutSteers() {
 // The loop has already attributed the abort. Freeze before unsteer, parent
 // settlement and holder retirement. A durable turn instead does this inside
 // the transaction retiring its input.
+//
+// Inside the consented cutover window (cutoverProtected) neither form
+// runs: the journal is retained verbatim for the post-serving lifecycle
+// instead of being cleared (uncut) or frozen/discarded (cut). Every
+// caller — processEnded, reattach failure, replay — passes through this
+// one gate, so no startup or reattach path can discard a candidate's
+// unanswered inputs during cutover.
 func (c *conv) settleNativeUnanswered(cut bool) {
 	j := c.rec.UnansweredInputs
 	if j == nil || j.RequestID != "" || c.rec.DurableTurn != nil {
+		return
+	}
+	if c.cutoverProtected() {
 		return
 	}
 	if !cut {

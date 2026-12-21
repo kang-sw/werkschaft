@@ -202,10 +202,15 @@ func (c *conv) reattach() {
 			} else if c.dropFailedRejoinLeadQueuedCompaction(true) {
 				c.compactCutResume = false
 			}
+			// A protected cutover candidate retains its journal verbatim
+			// through this failure disposition (see
+			// retainCutoverUnanswered); ordinary leads settle as before.
+			retainedJournal := c.rec.UnansweredInputs
 			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
+			c.retainCutoverUnanswered(retainedJournal)
 			c.settleQuotaInFlightAfterReplay()
 			// No replay will fold the recovery file's evidence: fold it
 			// now (rows it showed running end unknown at its write time)
@@ -654,9 +659,11 @@ func (c *conv) replayDone(lost bool) {
 func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
-	// A retained DurableTurn resumes after serving; failing it here
-	// would discard the journaled input processGone/processEnded keep.
-	if c.rec.TurnOpen && c.rec.DurableTurn == nil {
+	// Only inside the consented cutover window does a protected
+	// candidate's retained DurableTurn survive this failure (it resumes
+	// after serving instead of being failed here); every other start
+	// settles the open turn exactly as before.
+	if c.rec.TurnOpen && !(c.rec.DurableTurn != nil && c.cutoverProtected()) {
 		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil

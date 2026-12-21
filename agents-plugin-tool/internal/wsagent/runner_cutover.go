@@ -21,8 +21,10 @@ import (
 // settled on its own loop through the existing lifecycle:
 // checkReattach/processGone (dead holder identity cleared only there or in
 // the residual pass below), processEnded/interrupted settlement for
-// ordinary open turns, settleNativeUnanswered/requeueSteered for
-// unconfirmed steers, and durable input retained for resumeDurableTurn.
+// ordinary open turns, requeueSteered for unconfirmed steers with the
+// UnansweredInputs journal retained verbatim, and durable input retained
+// for resumeDurableTurn. A shard pass that never completes does not
+// block this call forever: see awaitCutoverBarriers.
 // Fresh process launches stay deferred until serving closes, exactly as in
 // StartForPublication; durable turns resume on the post-serving kick.
 //
@@ -31,19 +33,31 @@ import (
 // just marked stopped with settled history — historicalSettledAssociationBase
 // keeps them historical when no work is pending), registration-only IDs
 // with no agent record, and unknown IDs. Registration repairs themselves
-// remain the daemon leaf's job before this call; this method never writes
-// a registration for a non-resident ID. A resident candidate whose
-// settlement cannot persist (failed record write, pending settlement, or a
-// still-replaying surviving process) makes the returned error non-nil so
-// the caller keeps the recovery pending and retries on the next start;
+// remain the dashboard startup code's job before this call; this method
+// never writes a registration for a non-resident ID. A resident candidate
+// whose settlement cannot persist (failed record write, pending settlement,
+// or a still-replaying surviving process) makes the returned error non-nil
+// so the caller keeps the recovery pending and retries on the next start;
 // nothing is hand-zeroed and no completion/Ack is fabricated. Settlement is
 // idempotent: a crash after the dead identity was cleared but before
 // interrupted/processEnded ran leaves TurnOpen (ordinary) or the retained
 // DurableTurn (durable) in the record, and the next cutover start settles
 // or resumes it consistently.
+//
+// Retention protection is scoped to this call: while serving is still open,
+// lifecycle settlement for a candidate ID retains its DurableTurn and
+// UnansweredInputs (see cutoverProtects) instead of settling/discarding
+// them as ordinary process loss does. The protection lapses when serving
+// closes, and Start/StartForPublication install no protection, so
+// same-minor startup keeps its existing behavior exactly. serving must be
+// the non-nil publication gate, as for StartForPublication.
 func (r *Runner) StartForCutoverPublication(notify func(replyID, project string), serving <-chan struct{}, ids []string) error {
+	// Install the candidate set before startup loads any loop or holder
+	// scan, so processGone/interrupted/processEnded settlement during
+	// startWithServing already retains candidate payloads.
+	r.setCutoverCandidates(ids)
 	r.startWithServing(notify, serving)
-	err := r.awaitCutoverBarriers()
+	err := r.awaitCutoverBarriers(ids)
 	if err == nil {
 		err = r.settleCutoverCandidates(ids)
 	}
@@ -62,18 +76,93 @@ func (r *Runner) StartForCutoverPublication(notify func(replyID, project string)
 	return err
 }
 
-// awaitCutoverBarriers waits for the non-shard rejoin barrier and the shard
-// startup pass. The shard pass is what StartForPublication leaves running
-// past publication; cutover candidates may live in that namespace, so they
-// must settle before this call returns.
-func (r *Runner) awaitCutoverBarriers() error {
+// setCutoverCandidates replaces the consented candidate set (nil clears
+// it). The map is replaced, never mutated, so readers that fetched it
+// under startupMu may consult it after releasing the lock.
+func (r *Runner) setCutoverCandidates(ids []string) {
+	var set map[string]struct{}
+	if len(ids) > 0 {
+		set = make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			if id != "" {
+				set[id] = struct{}{}
+			}
+		}
+	}
+	r.startupMu.Lock()
+	r.cutoverCandidates = set
+	r.startupMu.Unlock()
+}
+
+// cutoverProtects reports whether id is a consented candidate of the
+// current cutover generation whose serving gate is still open. It is the
+// single gate for every retention deviation from ordinary lifecycle
+// settlement, so the deviation cannot outlive the cutover window or leak
+// into a same-minor start (which installs no candidate set).
+func (r *Runner) cutoverProtects(id string) bool {
+	if r == nil || id == "" {
+		return false
+	}
+	r.startupMu.RLock()
+	set, serving := r.cutoverCandidates, r.serving
+	r.startupMu.RUnlock()
+	if serving == nil {
+		return false
+	}
+	if _, ok := set[id]; !ok {
+		return false
+	}
+	select {
+	case <-serving:
+		return false
+	default:
+		return true
+	}
+}
+
+// cutoverProtected reports whether this conversation's payloads are
+// retention-protected for the current cutover generation.
+func (c *conv) cutoverProtected() bool {
+	return c != nil && c.r != nil && c.r.cutoverProtects(c.rec.ReplyID)
+}
+
+// retainCutoverUnanswered restores a journal snapshot taken before a
+// lifecycle settlement step when that step retired the journal as an
+// ordinary process-loss disposition (terminal settlement checkpoint,
+// steered-candidate discard) while this conversation is retention-
+// protected. It is a no-op outside the cutover window, when no snapshot
+// was taken, when the journal survived on its own, or after close.
+// Payloads the step requeued (steered reports) stay requeued; the
+// restored journal is cleared again by the ordinary lifecycle once the
+// protection lapses at serving.
+func (c *conv) retainCutoverUnanswered(journal *unansweredJournal) {
+	if journal == nil || c.closed || c.rec.UnansweredInputs != nil || !c.cutoverProtected() {
+		return
+	}
+	c.update(func(rec *Record) {
+		if rec.UnansweredInputs == nil {
+			rec.UnansweredInputs = journal
+		}
+	})
+}
+
+// awaitCutoverBarriers waits for the non-shard rejoin barrier and, when a
+// candidate actually needs the shard pass, for that pass. The shard pass
+// retries incomplete inventories indefinitely in the background (ordinary
+// StartForPublication never waits on it); a cutover wait must not block
+// forever behind it. So the wait ends on the first incomplete-inventory
+// signal: with no shard candidate it proceeds (the non-shard pass already
+// settled every candidate), and with a shard candidate it returns a
+// retryable error and leaves that candidate untouched for the next start
+// rather than settling it from incomplete absence evidence.
+func (r *Runner) awaitCutoverBarriers(ids []string) error {
 	select {
 	case <-r.rejoined:
 	case <-r.quit:
 		return errors.New("agent: cutover startup stopped before holder rejoin completed")
 	}
 	r.startupMu.RLock()
-	shardDone := r.shardStartupDone
+	shardDone, shardIncomplete := r.shardStartupDone, r.shardStartupIncomplete
 	r.startupMu.RUnlock()
 	if shardDone == nil {
 		return nil
@@ -81,9 +170,37 @@ func (r *Runner) awaitCutoverBarriers() error {
 	select {
 	case <-shardDone:
 		return nil
+	case <-shardIncomplete:
+		// A completing pass may have finished concurrently; prefer its
+		// evidence over the earlier incomplete signal.
+		select {
+		case <-shardDone:
+			return nil
+		default:
+		}
+		if !r.cutoverHasShardCandidate(ids) {
+			return nil
+		}
+		return errors.New("agent: cutover startup shard holder scan incomplete: retry cutover recovery on the next start")
 	case <-r.quit:
 		return errors.New("agent: cutover startup stopped before shard holder scan completed")
 	}
+}
+
+// cutoverHasShardCandidate reports whether any candidate still carries a
+// shard-namespace holder binding, i.e. only the shard startup pass can
+// prove its holder gone. A candidate whose binding a crash already
+// cleared needs no shard evidence and does not count.
+func (r *Runner) cutoverHasShardCandidate(ids []string) bool {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if rec, ok := r.memoryRecordOf(id); ok && shardStartup.covers(rec.HolderID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runner) settleCutoverCandidates(ids []string) error {
@@ -176,6 +293,10 @@ func (c *conv) settleCutoverLocked() error {
 		c.writeRegistration()
 	}
 	durable := c.rec.DurableTurn != nil
+	// Snapshot before settlement: interrupted()'s checkpoint and
+	// requeueSteered's candidate discard retire the journal as ordinary
+	// terminal dispositions (see retainCutoverUnanswered).
+	retainedJournal := c.rec.UnansweredInputs
 	if !durable && c.rec.TurnOpen {
 		// Ordinary open turn: interrupted() settles it (child mail to a
 		// surviving parent, or the startup orphan close already applied)
@@ -183,12 +304,16 @@ func (c *conv) settleCutoverLocked() error {
 		// journaled input resumes after serving.
 		c.interrupted()
 	}
-	if !durable {
-		c.settleNativeUnanswered(false)
-	}
+	// Retained UnansweredInputs survive cutover settlement verbatim: the
+	// ordinary processEnded settleNativeUnanswered(false) clearing is a
+	// process-loss disposition, not a migration one, and discarding the
+	// journal here would lose unconfirmed steers the lifecycle must
+	// requeue or resume after serving. Queued/Mail/Reports likewise stay
+	// in the record; only the dead binding above was cleared.
 	if c.requeueSteered() && !c.closed && !c.quitting {
 		c.signalInbox()
 	}
+	c.retainCutoverUnanswered(retainedJournal)
 	if err := c.cutoverSettlementErr(); err != nil {
 		return err
 	}

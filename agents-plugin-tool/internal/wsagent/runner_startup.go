@@ -125,12 +125,18 @@ func (r *Runner) SetAuditSink(sink wsaudit.Sink) { r.opts.AuditSink = sink }
 // each write to a conversation's stores, so the daemon re-reads it. The
 // daemon calls Start once it holds its lock.
 func (r *Runner) Start(notify func(replyID, project string)) {
+	// Ordinary starts install no cutover retention protection.
+	r.setCutoverCandidates(nil)
 	r.startWithServing(notify, nil)
 }
 
 // StartForPublication waits for non-shard recovery before publication.
 // Shard recovery can continue while the daemon accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
+	// Ordinary publication installs no cutover retention protection;
+	// only StartForCutoverPublication scopes candidates, and only
+	// until its serving gate closes.
+	r.setCutoverCandidates(nil)
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
 	<-r.rejoined
@@ -173,6 +179,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	shardStartupDone := r.shardStartupDone
+	if r.shardStartupIncomplete == nil {
+		r.shardStartupIncomplete = make(chan struct{})
+	} else {
+		select {
+		case <-r.shardStartupIncomplete:
+			r.shardStartupIncomplete = make(chan struct{})
+		default:
+		}
+	}
+	shardStartupIncomplete := r.shardStartupIncomplete
 	r.startupMu.Unlock()
 	if notify != nil {
 		r.notify = notify
@@ -506,6 +522,15 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			if !inventory.Incomplete {
 				return
 			}
+			// First incomplete proof: wake any cutover waiter so it can
+			// fail retryably (or proceed without shard candidates)
+			// instead of blocking on retries that may never complete.
+			// Ordinary publication never waits on this signal.
+			select {
+			case <-shardStartupIncomplete:
+			default:
+				close(shardStartupIncomplete)
+			}
 			retry, stop := r.opts.Timer(delay)
 			select {
 			case <-r.quit:
@@ -794,8 +819,20 @@ func (r *Runner) closeAtStart(rec Record) bool {
 // It reports whether the record write succeeded; rec is stamped either way.
 func (r *Runner) persistClosedAtStart(rec *Record) bool {
 	now := r.opts.Now()
+	// A protected cutover candidate keeps its UnansweredInputs journal
+	// even when startup closes it terminally (orphan close): stampClosed
+	// clears the journal as an ordinary close disposition, but cutover
+	// retention never discards candidate payloads. Queued, Mail and
+	// Reports already survive stampClosed unchanged.
+	var retained *unansweredJournal
+	if r.cutoverProtects(rec.ReplyID) {
+		retained = rec.UnansweredInputs
+	}
 	// An orphan's cut-off turn ends here, as close ends a running one.
 	stampClosed(rec, now)
+	if retained != nil {
+		rec.UnansweredInputs = retained
+	}
 	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
 		if r.opts.Holders == nil {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

@@ -789,9 +789,24 @@ type Runner struct {
 	// shardStartupDone closes when the startup holder scan's shard pass
 	// finishes (or immediately for a runner with no shard discovery).
 	// StartForPublication does not wait for it; StartForCutoverPublication
-	// does, so shard candidates settle before it returns. Guarded by
-	// startupMu; recreated per start generation like startupLoaded.
+	// waits for it only when a shard candidate needs the pass (see
+	// awaitCutoverBarriers). Guarded by startupMu; recreated per start
+	// generation like startupLoaded.
 	shardStartupDone chan struct{}
+	// shardStartupIncomplete closes when a shard startup pass reports an
+	// incomplete inventory, so a cutover wait can fail retryably instead
+	// of blocking on a scan that may never complete. Guarded by
+	// startupMu; recreated per start generation like shardStartupDone.
+	shardStartupIncomplete chan struct{}
+	// cutoverCandidates is the consented candidate set of the current
+	// StartForCutoverPublication generation, replaced (never mutated)
+	// under startupMu. While cutoverProtects holds for an ID, lifecycle
+	// settlement on that conversation retains its durable/unanswered
+	// payloads instead of settling them as ordinary process loss would;
+	// the protection lapses when serving closes, and ordinary starts
+	// clear the set, so same-minor behavior is unchanged. Guarded by
+	// startupMu.
+	cutoverCandidates map[string]struct{}
 	// onDeferKick, when non-nil in tests, runs between deferKickIfUnpublished's
 	// initial !publicationReady() check and kickDeferred.Store(true) to exercise
 	// the store-then-recheck boundary deterministically.

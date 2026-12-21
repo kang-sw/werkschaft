@@ -118,24 +118,62 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 	})
 }
 
-// TestInterruptedPreservesRetainedDurableTurn pins the process-loss guard
-// the cutover settlement relies on: interrupted() settles an ordinary open
-// turn but never fabricates a terminal result for a retained DurableTurn,
-// whose journaled input resumes through resumeDurableTurn instead.
+// TestInterruptedPreservesRetainedDurableTurn pins the scoped guard the
+// cutover settlement relies on: interrupted() settles an ordinary open
+// turn — including one carrying a DurableTurn — exactly as before, except
+// for a consented cutover candidate whose serving gate is still open,
+// where the retained durable input must not be settled (it resumes
+// through resumeDurableTurn after serving instead). The protection
+// lapses the moment serving closes and never applies to non-candidates.
 func TestInterruptedPreservesRetainedDurableTurn(t *testing.T) {
 	t.Parallel()
-	c, _ := restoreQueuedMailWorker(t, ProcessDurable, Record{
-		ReplyID: "worker", WSKey: "worker-key", Root: t.TempDir(), Backend: "worker",
-		Parent: &leadParent, TurnOpen: true, TurnMark: 1,
-		DurableTurn: &durableTurnInput{ID: "running", Text: "initial"},
+	newConv := func(t *testing.T) *conv {
+		t.Helper()
+		c, _ := restoreQueuedMailWorker(t, ProcessDurable, Record{
+			ReplyID: "worker", WSKey: "worker-key", Root: t.TempDir(), Backend: "worker",
+			Parent: &leadParent, TurnOpen: true, TurnMark: 1,
+			DurableTurn: &durableTurnInput{ID: "running", Text: "initial"},
+		})
+		return c
+	}
+	protect := func(c *conv, serving chan struct{}, ids ...string) {
+		c.r.startupMu.Lock()
+		c.r.serving = serving
+		c.r.startupMu.Unlock()
+		c.r.setCutoverCandidates(ids)
+	}
+	settled := func(t *testing.T, c *conv) {
+		t.Helper()
+		if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnInterrupted {
+			t.Fatalf("interrupted did not settle as ordinary process loss: %+v last=%+v", c.rec, c.rec.LastTurn)
+		}
+	}
+
+	t.Run("ordinary start settles", func(t *testing.T) {
+		c := newConv(t)
+		c.interrupted()
+		settled(t, c)
 	})
-	c.interrupted()
-	if !c.rec.TurnOpen || c.rec.DurableTurn == nil || c.rec.DurableTurn.ID != "running" {
-		t.Fatalf("interrupted settled retained durable input: %+v", c.rec)
-	}
-	c.update(func(rec *Record) { rec.DurableTurn = nil })
-	c.interrupted()
-	if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnInterrupted {
-		t.Fatalf("ordinary open turn not interrupted after durable cleared: %+v last=%+v", c.rec, c.rec.LastTurn)
-	}
+	t.Run("protected candidate retains", func(t *testing.T) {
+		c := newConv(t)
+		protect(c, make(chan struct{}), c.rec.ReplyID)
+		c.interrupted()
+		if !c.rec.TurnOpen || c.rec.DurableTurn == nil || c.rec.DurableTurn.ID != "running" || c.rec.LastTurn != nil {
+			t.Fatalf("interrupted settled retained durable input during cutover: %+v", c.rec)
+		}
+	})
+	t.Run("protection lapses at serving", func(t *testing.T) {
+		c := newConv(t)
+		serving := make(chan struct{})
+		protect(c, serving, c.rec.ReplyID)
+		close(serving)
+		c.interrupted()
+		settled(t, c)
+	})
+	t.Run("non-candidate settles during cutover", func(t *testing.T) {
+		c := newConv(t)
+		protect(c, make(chan struct{}), "someone-else")
+		c.interrupted()
+		settled(t, c)
+	})
 }
