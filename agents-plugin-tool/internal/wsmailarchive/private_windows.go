@@ -15,6 +15,11 @@ var errNotRegular = errors.New("not a regular file")
 
 // makePrivate gives the database and its side files a protected DACL granting
 // full access to the current user alone before SQLite opens any of them.
+// Open calls it only after the bounded preflight has accepted the file (or
+// found it absent), so a refused foreign file never gains sidecars or a
+// rewritten ACL here. Missing -wal/-journal files are created with the
+// owner-only descriptor itself (createPrivate), so SQLite reuses them and
+// never creates a sidecar carrying the parent directory's broader ACL.
 func makePrivate(dbPath string) error {
 	sd, err := ownerOnlyDescriptor()
 	if err != nil {

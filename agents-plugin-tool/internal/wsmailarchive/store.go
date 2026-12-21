@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,11 @@ const OpenRetryBound = 5 * time.Second
 
 const busyRetryBound = 2 * time.Second
 const busyRetryAttempts = 8
+
+// archiveJournalSizeLimit is the WAL size cap set via PRAGMA journal_size_limit
+// and handed to the read-only snapshot preflight as its exclusive-WAL
+// retained-bytes witness.
+const archiveJournalSizeLimit = 67108864
 
 var (
 	// ErrStoreClosed is returned by operations on a closed Store.
@@ -66,14 +72,29 @@ type Store struct {
 }
 
 // Open resolves the archive path (override when non-empty, otherwise
-// dir/mail-archive.sqlite), creates its parent directory owner-only, and
-// adopts or initializes the database:
+// dir/mail-archive.sqlite) and adopts or initializes the database in three
+// phases, so a malformed or foreign pre-existing file is refused untouched
+// (bytes, mode/ACL and sidecar set unchanged):
 //
-//   - absent/empty file: fresh schema-1 archive (auto_vacuum set first);
-//   - valid schema-1 archive: adopted as-is, missing objects filled in;
-//   - newer schema, foreign SQLite, or non-SQLite/corrupt file: refused with
-//     a diagnostic before any DDL mutates it. Inspection is existence-only
-//     (LIMIT-style EXISTS probes); adoption never scans message rows.
+//  1. Bounded metadata preflight over a read-only WAL snapshot
+//     (wssqlite.OpenReadOnlySnapshot): committed WAL pages are overlaid
+//     without creating or modifying any sidecar, and only existence probes
+//     (mail_archive_meta, schema_version, the required table/index/trigger
+//     inventory) run - no row scans, no integrity_check. An absent file is
+//     fresh; a pre-existing zero-byte file (with no WAL content), a
+//     non-SQLite file, an unrelated empty SQLite file, a file whose
+//     mail_archive_meta lacks a valid version, and a version-1 file missing
+//     required objects are all refused before anything is chmodded or
+//     opened read-write.
+//  2. The accepted file (or a fresh absent path) is made owner-only along
+//     with its -wal/-journal sidecars (created owner-only when missing, so
+//     SQLite-created sidecars never carry a broader ACL than the database).
+//  3. One read-write connection takes PRAGMA locking_mode=EXCLUSIVE before
+//     journal_mode=WAL is touched, so WAL recovery runs under the exclusive
+//     lock. A fresh database gets auto_vacuum=INCREMENTAL plus the schema;
+//     a valid version-1 database is revalidated inside the transaction and
+//     adopted without redundant meta writes or DDL (the one exception is
+//     repairing a pre-UPDATE-OF FTS trigger definition).
 //
 // A contended predecessor is retried until OpenRetryBound under an
 // independent OpenInitializationBound admission deadline.
@@ -84,6 +105,14 @@ func Open(dir, override string) (*Store, error) {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("wsmailarchive: create archive directory: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), wssqlite.OpenInitializationBound)
+	defer cancel()
+
+	class, err := preflightArchive(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("wsmailarchive: adopt %s: %w", path, err)
 	}
 	if err := makePrivate(path); err != nil {
 		return nil, fmt.Errorf("wsmailarchive: secure archive file: %w", err)
@@ -100,27 +129,20 @@ func Open(dir, override string) (*Store, error) {
 	s := &Store{path: path, db: db, now: time.Now}
 	s.checkpointFn = s.checkpointWAL
 
-	ctx, cancel := context.WithTimeout(context.Background(), wssqlite.OpenInitializationBound)
-	defer cancel()
 	retry := wssqlite.RetryPolicy{BusyUntil: time.Now().Add(OpenRetryBound), IsBusy: isSQLiteBusy}
-
-	fresh, err := s.inspect(ctx, retry)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("wsmailarchive: adopt %s: %w", path, err)
-	}
-	pragmas := []string{}
-	if fresh {
-		// auto_vacuum only takes effect before the first table is created.
+	pragmas := []string{`PRAGMA busy_timeout=5000`}
+	if class == archiveFresh {
 		pragmas = append(pragmas, `PRAGMA auto_vacuum=INCREMENTAL`)
 	}
+	// EXCLUSIVE locking is requested before WAL mode is set or any database
+	// page is read through this connection, so WAL recovery and every later
+	// access run under the exclusive lock.
 	pragmas = append(pragmas,
 		`PRAGMA locking_mode=EXCLUSIVE`,
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA wal_autocheckpoint=1000`,
-		`PRAGMA busy_timeout=5000`,
-		`PRAGMA journal_size_limit=67108864`,
+		fmt.Sprintf(`PRAGMA journal_size_limit=%d`, archiveJournalSizeLimit),
 		`PRAGMA foreign_keys=ON`,
 		`PRAGMA temp_store=MEMORY`,
 		`PRAGMA cache_size=-16384`,
@@ -134,7 +156,9 @@ func Open(dir, override string) (*Store, error) {
 			return nil, fmt.Errorf("wsmailarchive: %s on %s: %w", stmt, path, err)
 		}
 	}
-	if err := retry.Do(ctx, s.migrate); err != nil {
+	if err := retry.Do(ctx, func(shielded context.Context) error {
+		return s.migrate(shielded, class == archiveFresh)
+	}); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsmailarchive: migrate %s: %w", path, err)
 	}
@@ -156,37 +180,151 @@ func resolvePath(dir, override string) (string, error) {
 	return abs, nil
 }
 
-// inspect classifies the file before any pragma/DDL can mutate it. It returns
-// fresh=true only for an empty or object-free SQLite file.
-func (s *Store) inspect(ctx context.Context, retry wssqlite.RetryPolicy) (fresh bool, err error) {
-	err = retry.Do(ctx, func(shielded context.Context) error {
-		fresh, err = s.inspectOnce(shielded)
-		return err
+// archiveClass is the preflight verdict for the file at the archive path.
+type archiveClass int
+
+const (
+	archiveFresh archiveClass = iota
+	archiveValidV1
+)
+
+// preflightArchive classifies the path without modifying anything. A source
+// changed mid-snapshot (a draining predecessor still writing) retries until
+// OpenRetryBound, like SQLITE_BUSY contention elsewhere in Open.
+func preflightArchive(ctx context.Context, path string) (archiveClass, error) {
+	retry := wssqlite.RetryPolicy{
+		BusyUntil: time.Now().Add(OpenRetryBound),
+		IsBusy: func(err error) bool {
+			return isSQLiteBusy(err) || errors.Is(err, wssqlite.ErrSourceChanged)
+		},
+	}
+	var class archiveClass
+	// The snapshot reads with the caller's timed ctx (not the shielded one)
+	// so a huge foreign WAL scan stays bounded by the admission deadline;
+	// RetryPolicy.Do still gates each attempt on ctx cancellation.
+	err := retry.Do(ctx, func(_ context.Context) error {
+		var onceErr error
+		class, onceErr = preflightOnce(ctx, path)
+		return onceErr
 	})
-	return fresh, err
+	return class, err
 }
 
-func (s *Store) inspectOnce(ctx context.Context) (bool, error) {
+func preflightOnce(ctx context.Context, path string) (archiveClass, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if walInfo, walErr := os.Lstat(path + "-wal"); walErr == nil {
+			if walInfo.Mode().IsRegular() && walInfo.Size() > 0 {
+				return 0, fmt.Errorf("%w: WAL sidecar without database file", ErrCorruptArchive)
+			}
+		} else if !errors.Is(walErr, fs.ErrNotExist) {
+			return 0, walErr
+		}
+		return archiveFresh, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%w: archive path is not a regular file", ErrCorruptArchive)
+	}
+	// A zero-byte main file is refused, except when a WAL carries content:
+	// after a crash during first creation the header and schema may exist
+	// only as WAL pages, which the snapshot overlay below recovers.
+	walHasContent := false
+	if walInfo, walErr := os.Lstat(path + "-wal"); walErr == nil {
+		walHasContent = walInfo.Mode().IsRegular() && walInfo.Size() > 0
+	} else if !errors.Is(walErr, fs.ErrNotExist) {
+		return 0, walErr
+	}
+	if info.Size() == 0 && !walHasContent {
+		return 0, fmt.Errorf("%w: pre-existing empty archive file (remove it to create a fresh archive)", ErrCorruptArchive)
+	}
+	snap, err := wssqlite.OpenReadOnlySnapshot(ctx, path,
+		wssqlite.SnapshotOptions{ExclusiveWALRetainedBytes: archiveJournalSizeLimit})
+	if err != nil {
+		if errors.Is(err, wssqlite.ErrSourceChanged) {
+			return 0, err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
+		return 0, fmt.Errorf("%w: %v", ErrCorruptArchive, err)
+	}
+	class, qerr := classifySnapshot(ctx, snap.DB(), info.Size())
+	cerr := snap.Close()
+	if cerr != nil && errors.Is(cerr, wssqlite.ErrSourceChanged) {
+		return 0, cerr
+	}
+	if qerr != nil {
+		return 0, qerr
+	}
+	return class, nil
+}
+
+// classifySnapshot runs the bounded existence probes against a read-only
+// snapshot database: version-1 meta plus the full required-object inventory.
+func classifySnapshot(ctx context.Context, db *sql.DB, mainSize int64) (archiveClass, error) {
 	var hasMeta int
-	if err := s.db.QueryRowContext(ctx,
+	if err := db.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_archive_meta')`).Scan(&hasMeta); err != nil {
-		return false, classifyNotDB(err)
+		return 0, corruptWrap(err)
 	}
 	if hasMeta == 0 {
-		var hasAny int
-		if err := s.db.QueryRowContext(ctx,
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%')`).Scan(&hasAny); err != nil {
-			return false, classifyNotDB(err)
+		if mainSize == 0 {
+			return 0, fmt.Errorf("%w: empty archive file whose WAL carries no mail_archive_meta", ErrCorruptArchive)
 		}
-		if hasAny != 0 {
-			return false, fmt.Errorf("%w: user tables present but no mail_archive_meta", ErrForeignDatabase)
+		return 0, fmt.Errorf("%w: no mail_archive_meta", ErrForeignDatabase)
+	}
+	s := &Store{}
+	if err := s.readSchemaVersion(ctx, db); err != nil {
+		return 0, corruptWrap(err)
+	}
+	if err := requiredObjectsExist(ctx, db); err != nil {
+		return 0, err
+	}
+	return archiveValidV1, nil
+}
+
+// requiredObjectsExist probes every table/index/trigger this package owns.
+// q may be a *sql.DB or *sql.Tx.
+func requiredObjectsExist(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	probes := []struct {
+		kind  string
+		names []string
+	}{
+		{"table", archiveTableNames},
+		{"index", archiveIndexNames},
+		{"trigger", archiveTriggerNames},
+	}
+	for _, probe := range probes {
+		for _, name := range probe.names {
+			var exists int
+			if err := q.QueryRowContext(ctx,
+				`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?)`,
+				probe.kind, name).Scan(&exists); err != nil {
+				return corruptWrap(err)
+			}
+			if exists == 0 {
+				return fmt.Errorf("%w: missing required %s %q", ErrCorruptArchive, probe.kind, name)
+			}
 		}
-		return true, nil
 	}
-	if err := s.readSchemaVersion(ctx, s.db); err != nil {
-		return false, err
+	return nil
+}
+
+// corruptWrap maps an unexpected probe failure to ErrCorruptArchive while
+// preserving the newer-schema/corrupt sentinels already classified.
+func corruptWrap(err error) error {
+	if errors.Is(err, ErrCorruptArchive) || errors.Is(err, ErrNewerSchema) || errors.Is(err, ErrForeignDatabase) {
+		return err
 	}
-	return false, nil
+	if mapped := classifyNotDB(err); errors.Is(mapped, ErrCorruptArchive) {
+		return mapped
+	}
+	return fmt.Errorf("%w: %v", ErrCorruptArchive, err)
 }
 
 // readSchemaVersion validates mail_archive_meta.schema_version. q may be the
@@ -236,35 +374,73 @@ func classifyNotDB(err error) error {
 	return err
 }
 
-func (s *Store) migrate(ctx context.Context) error {
+// migrate runs inside one transaction on open. Fresh databases get the full
+// schema and version row. A valid version-1 database is revalidated (version
+// plus required objects, against a file swapped in after preflight) and
+// adopted without meta writes or DDL, except for repairing a pre-UPDATE-OF
+// FTS trigger definition.
+func (s *Store) migrate(ctx context.Context, fresh bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var hasMeta int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_archive_meta')`).Scan(&hasMeta); err != nil {
-		return classifyNotDB(err)
-	}
-	if hasMeta != 0 {
-		// Re-check inside the transaction: refusal must precede DDL even if
-		// the file changed between inspection and migration.
-		if err := s.readSchemaVersion(ctx, tx); err != nil {
+	if fresh {
+		var hasMeta int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_archive_meta')`).Scan(&hasMeta); err != nil {
+			return classifyNotDB(err)
+		}
+		if hasMeta != 0 {
+			if err := s.readSchemaVersion(ctx, tx); err != nil {
+				return err
+			}
+		}
+		for _, stmt := range archiveSchema {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO mail_archive_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			metaKeySchemaVersion, strconv.Itoa(SchemaVersion)); err != nil {
 			return err
 		}
+		return tx.Commit()
 	}
-	for _, stmt := range archiveSchema {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
+	if err := s.readSchemaVersion(ctx, tx); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO mail_archive_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		metaKeySchemaVersion, strconv.Itoa(SchemaVersion)); err != nil {
+	if err := requiredObjectsExist(ctx, tx); err != nil {
+		return err
+	}
+	if err := repairFTSTriggerTx(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// repairFTSTriggerTx replaces the FTS after-update trigger only when its
+// stored definition predates UPDATE OF; a current definition is left alone
+// (no DDL on the adopting open).
+func repairFTSTriggerTx(ctx context.Context, tx *sql.Tx) error {
+	var sqlText string
+	err := tx.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='mail_archive_fts_au'`).Scan(&sqlText)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: missing required trigger %q", ErrCorruptArchive, "mail_archive_fts_au")
+	}
+	if err != nil {
+		return classifyNotDB(err)
+	}
+	if strings.Contains(strings.ToUpper(sqlText), "UPDATE OF") {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TRIGGER mail_archive_fts_au`); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, ftsAfterUpdateTrigger)
+	return err
 }
 
 // Path returns the resolved mail-archive.sqlite path.
@@ -313,10 +489,18 @@ func (s *Store) checkpointWAL(ctx context.Context) error {
 		}
 		return fmt.Errorf("%w: %v", ErrCheckpointFailed, err)
 	}
-	if busy != 0 {
-		return fmt.Errorf("%w: busy=%d log=%d checkpointed=%d", ErrCheckpointBusy, busy, logPages, checkpointed)
+	return checkpointResultError(busy, logPages, checkpointed)
+}
+
+// checkpointResultError judges one wal_checkpoint(TRUNCATE) result row. The
+// truncate only fully succeeded when every count came back zero; a busy or
+// partially checkpointed row is reported with all three counts so the caller
+// never treats an un-folded WAL as copyable history.
+func checkpointResultError(busy, logPages, checkpointed int64) error {
+	if busy == 0 && logPages == 0 && checkpointed == 0 {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: busy=%d log=%d checkpointed=%d", ErrCheckpointBusy, busy, logPages, checkpointed)
 }
 
 // --- shielded helpers for in-package siblings -------------------------------

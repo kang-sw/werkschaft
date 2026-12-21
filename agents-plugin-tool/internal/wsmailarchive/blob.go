@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 )
 
 var (
@@ -196,21 +197,35 @@ func (s *Store) PutBlob(ctx context.Context, owner Owner, r io.Reader, mime stri
 	return Blob{SHA256: finalSHA, SizeBytes: size, MIME: storedMIME}, nil
 }
 
-// readChunk fills buf once, mapping io.ReadFull outcomes to a terminal EOF
-// only after any partial final chunk has been returned with a nil error
-// replaced by EOF on the following call shape used by PutBlob.
+// readChunk fills buf once and reports a clean EOF only when the underlying
+// reader itself returns io.EOF (with or without a partial final chunk).
+// io.ReadFull is deliberately not used: it reports a reader's own
+// io.ErrUnexpectedEOF identically to a clean EOF after a partial fill,
+// which would let a truncated stream publish as a complete blob. Here any
+// non-EOF error - including a reader-returned io.ErrUnexpectedEOF alongside
+// n>0 - is returned as an error so PutBlob rolls the whole stream back.
 func readChunk(r io.Reader, buf []byte) (int, error) {
-	n, err := io.ReadFull(r, buf)
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		// Partial final chunk in buf[:n]; report it with a nil error so the
-		// caller stores it, then the next ReadFull at EOF ends the loop.
-		// ReadFull guarantees the underlying reader is positioned at EOF
-		// here only when the source is exhausted; to keep single-pass
-		// semantics simple, attempt one more read is avoided by returning
-		// EOF together with n>0 — PutBlob stores n>0 before breaking.
-		return n, io.EOF
+	total := 0
+	emptyReads := 0
+	for total < len(buf) {
+		n, err := r.Read(buf[total:])
+		total += n
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return total, io.EOF
+			}
+			return total, err
+		}
+		if n == 0 {
+			emptyReads++
+			if emptyReads > 100 {
+				return total, io.ErrNoProgress
+			}
+		} else {
+			emptyReads = 0
+		}
 	}
-	return n, err
+	return total, nil
 }
 
 func stagingKey() (string, error) {
@@ -272,9 +287,12 @@ func (s *Store) LookupBlob(ctx context.Context, owner Owner, sha string) (Blob, 
 // OpenBlob returns the blob's metadata before any chunk is read, plus a
 // streaming reader that yields ChunkSize-bounded pieces. Access requires
 // owner to hold a message or draft reference to sha; hash-only and
-// cross-owner reads fail with ErrBlobAccessDenied. The reader holds the
-// store lock until Close — callers must close it promptly (defer Close) and
-// must not use the store concurrently from the reading goroutine.
+// cross-owner reads fail with ErrBlobAccessDenied. The reader does not hold
+// the store lock between Read calls - the caller's own IO (for example a
+// slow network write) never blocks store operations or shutdown. Before
+// each chunk fetch the reader re-admits the original context and rechecks
+// that the store is open, the reader is unclosed, and the owner still holds
+// its reference. Callers should still defer Close to release the reader.
 func (s *Store) OpenBlob(ctx context.Context, owner Owner, sha string) (Blob, io.ReadCloser, error) {
 	if !owner.Valid() {
 		return Blob{}, nil, ErrInvalidOwner
@@ -288,8 +306,8 @@ func (s *Store) OpenBlob(ctx context.Context, owner Owner, sha string) (Blob, io
 		return Blob{}, nil, err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
-		s.mu.Unlock()
 		return Blob{}, nil, ErrStoreClosed
 	}
 	var meta Blob
@@ -298,24 +316,22 @@ func (s *Store) OpenBlob(ctx context.Context, owner Owner, sha string) (Blob, io
 		`SELECT size_bytes, chunk_count, mime FROM mail_blobs WHERE sha256 = ?`, normalized).
 		Scan(&meta.SizeBytes, &chunkCount, &meta.MIME)
 	if errors.Is(err, sql.ErrNoRows) {
-		s.mu.Unlock()
 		return Blob{}, nil, fmt.Errorf("%w: %s", ErrBlobNotFound, normalized)
 	}
 	if err != nil {
-		s.mu.Unlock()
 		return Blob{}, nil, err
 	}
 	meta.SHA256 = normalized
 	owned, err := blobOwnedDB(shielded, s.db, owner, normalized)
 	if err != nil {
-		s.mu.Unlock()
 		return Blob{}, nil, err
 	}
 	if !owned {
-		s.mu.Unlock()
 		return Blob{}, nil, fmt.Errorf("%w: %s", ErrBlobAccessDenied, normalized)
 	}
-	return meta, &blobReader{store: s, ctx: shielded, sha: normalized, size: meta.SizeBytes, chunks: chunkCount}, nil
+	// The store lock is released on return; the reader re-acquires it only
+	// briefly per chunk fetch (see blobReader.fetchChunk).
+	return meta, &blobReader{store: s, ctx: ctx, owner: owner, sha: normalized, size: meta.SizeBytes, chunks: chunkCount}, nil
 }
 
 func blobMetaTx(ctx context.Context, tx *sql.Tx, sha string) (Blob, bool, error) {
@@ -446,15 +462,20 @@ func deleteBlobIfOrphanedTx(ctx context.Context, tx *sql.Tx, sha string) error {
 	return err
 }
 
-// blobReader streams chunks one at a time under the store lock; Close
-// releases it. Metadata was already returned by OpenBlob before any Read.
+// blobReader streams chunks one at a time. Its own mutex guards the read
+// state and is held only inside Read (a short SQL fetch plus a copy); the
+// store lock is taken briefly per chunk fetch and released before Read
+// returns, so pauses between Read calls - the consumer writing to a slow
+// destination - hold no lock at all.
 type blobReader struct {
 	store  *Store
-	ctx    context.Context
+	ctx    context.Context // caller's original ctx, re-admitted before each chunk SQL
+	owner  Owner
 	sha    string
 	size   int64
 	chunks int64
 
+	mu        sync.Mutex
 	nextChunk int64
 	buf       []byte
 	off       int
@@ -463,6 +484,8 @@ type blobReader struct {
 }
 
 func (r *blobReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed {
 		return 0, ErrBlobReaderClosed
 	}
@@ -477,13 +500,7 @@ func (r *blobReader) Read(p []byte) (int, error) {
 			}
 			return 0, io.EOF
 		}
-		var data []byte
-		err := r.store.db.QueryRowContext(r.ctx,
-			`SELECT data FROM mail_blob_chunks WHERE sha256 = ? AND chunk_no = ?`,
-			r.sha, r.nextChunk).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("%w: blob %s missing chunk %d", ErrCorruptArchive, r.sha, r.nextChunk)
-		}
+		data, err := r.fetchChunk()
 		if err != nil {
 			return 0, err
 		}
@@ -500,12 +517,48 @@ func (r *blobReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (r *blobReader) Close() error {
-	if r.closed {
-		return nil
+// fetchChunk loads the next chunk under a short store-lock hold. The
+// original context is re-admitted before any SQL, then closed state and
+// ownership are rechecked: a store closed, context cancelled, or reference
+// revoked mid-stream stops the read instead of serving later chunks.
+func (r *blobReader) fetchChunk() ([]byte, error) {
+	shielded, err := shield(r.ctx)
+	if err != nil {
+		return nil, err
 	}
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.closed {
+		return nil, ErrBlobReaderClosed
+	}
+	if s.closed {
+		return nil, ErrStoreClosed
+	}
+	owned, err := blobOwnedDB(shielded, s.db, r.owner, r.sha)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, fmt.Errorf("%w: %s", ErrBlobAccessDenied, r.sha)
+	}
+	var data []byte
+	err = s.db.QueryRowContext(shielded,
+		`SELECT data FROM mail_blob_chunks WHERE sha256 = ? AND chunk_no = ?`,
+		r.sha, r.nextChunk).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: blob %s missing chunk %d", ErrCorruptArchive, r.sha, r.nextChunk)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (r *blobReader) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.closed = true
-	r.store.mu.Unlock()
 	return nil
 }
 

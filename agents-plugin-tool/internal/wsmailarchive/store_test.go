@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,6 +30,73 @@ func openTestStore(t *testing.T) *Store {
 	return mustOpen(t, t.TempDir(), "")
 }
 
+// setLoosePerm widens the file mode so a refused Open can be proven not to
+// have tightened it (POSIX only; Windows ACLs are covered in
+// private_windows_test.go).
+func setLoosePerm(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// assertFileUntouched proves a refused Open left the file bytes, its POSIX
+// mode, and its sidecar set exactly as they were.
+func assertFileUntouched(t *testing.T, path string, before []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(before) {
+		t.Fatal("refused Open mutated the file bytes")
+	}
+	for _, side := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Lstat(path + side); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("refused Open left a %s sidecar (err=%v)", side, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("refused Open changed file mode to %v, want 0o644 unchanged", info.Mode().Perm())
+		}
+	}
+}
+
+// rawExec runs one statement against the archive file through a throwaway
+// connection (the store handle must already be closed).
+func rawExec(t *testing.T, path, stmt string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), stmt, args...); err != nil {
+		t.Fatalf("raw exec %q: %v", stmt, err)
+	}
+}
+
+func rawQueryString(t *testing.T, path, query string, args ...any) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var out string
+	if err := db.QueryRowContext(context.Background(), query, args...).Scan(&out); err != nil {
+		t.Fatalf("raw query %q: %v", query, err)
+	}
+	return out
+}
+
 func TestOpenFreshAndAdoption(t *testing.T) {
 	dir := t.TempDir()
 	s := mustOpen(t, dir, "")
@@ -35,30 +105,36 @@ func TestOpenFreshAndAdoption(t *testing.T) {
 		t.Fatalf("Path() = %q, want %q", s.Path(), wantPath)
 	}
 	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
-	if _, err := s.PutBlob(context.Background(), owner, strings.NewReader("adopt-me"), "text/plain", nil, ""); err != nil {
+	blob, err := s.PutBlob(context.Background(), owner, strings.NewReader("adopt-me"), "text/plain", nil, "")
+	if err != nil {
 		t.Fatalf("PutBlob: %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// Checkpointed close: the single main file alone carries the history.
-	reopened := mustOpen(t, dir, "")
-	blob, err := reopened.PutBlob(context.Background(), owner, strings.NewReader("adopt-me"), "text/plain", nil, "")
+	// Checkpointed close: copy ONLY the closed main file (no -wal/-shm/
+	// -journal) to a fresh directory; the copy alone must carry the blob.
+	mainBytes, err := os.ReadFile(wantPath)
 	if err != nil {
-		t.Fatalf("PutBlob after reopen: %v", err)
+		t.Fatal(err)
 	}
-	_, body, err := reopened.OpenBlob(context.Background(), owner, blob.SHA256)
-	if err != nil {
-		t.Fatalf("OpenBlob after reopen: %v", err)
+	copyDir := t.TempDir()
+	copied := filepath.Join(copyDir, DefaultDBName)
+	if err := os.WriteFile(copied, mainBytes, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	defer body.Close()
-	buf := make([]byte, 64)
-	n, err := body.Read(buf)
-	if err != nil && n == 0 {
-		t.Fatalf("read back: %v", err)
+	reopened := mustOpen(t, "", copied)
+	if _, body := readBlobAll(t, reopened, owner, blob.SHA256); string(body) != "adopt-me" {
+		t.Fatalf("read back from copied main file = %q, want adopt-me (without re-putting)", body)
 	}
-	if got := string(buf[:n]); got != "adopt-me" {
-		t.Fatalf("read back = %q, want adopt-me", got)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(copied + "-wal")
+		if err != nil {
+			t.Fatalf("stat WAL sidecar: %v", err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("WAL sidecar mode = %v, want owner-only", info.Mode().Perm())
+		}
 	}
 }
 
@@ -105,9 +181,15 @@ func TestOpenRefusesForeignDatabaseUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	setLoosePerm(t, path)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Open("", path); !errors.Is(err, ErrForeignDatabase) {
 		t.Fatalf("Open foreign database = %v, want ErrForeignDatabase", err)
 	}
+	assertFileUntouched(t, path, before)
 
 	db2, err := sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
@@ -137,16 +219,11 @@ func TestOpenRefusesNonSQLiteUntouched(t *testing.T) {
 	if err := os.WriteFile(path, garbage, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	setLoosePerm(t, path)
 	if _, err := Open("", path); !errors.Is(err, ErrCorruptArchive) {
 		t.Fatalf("Open non-sqlite = %v, want ErrCorruptArchive", err)
 	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(garbage) {
-		t.Fatalf("non-sqlite file mutated: %q", got)
-	}
+	assertFileUntouched(t, path, garbage)
 }
 
 func TestOpenRefusesNewerSchema(t *testing.T) {
@@ -161,6 +238,146 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	}
 	if _, err := Open("", path); !errors.Is(err, ErrNewerSchema) {
 		t.Fatalf("Open newer schema = %v, want ErrNewerSchema", err)
+	}
+}
+
+func TestOpenRefusesPreexistingEmptyAndIncomplete(t *testing.T) {
+	makeRawDB := func(t *testing.T, path string, stmts ...string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, stmt := range stmts {
+			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (path string, open func() error, want error)
+	}{
+		{
+			name: "zero-byte override",
+			setup: func(t *testing.T) (string, func() error, error) {
+				path := filepath.Join(t.TempDir(), DefaultDBName)
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return path, func() error { _, err := Open("", path); return err }, ErrCorruptArchive
+			},
+		},
+		{
+			name: "zero-byte default path",
+			setup: func(t *testing.T) (string, func() error, error) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, DefaultDBName)
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return path, func() error { _, err := Open(dir, ""); return err }, ErrCorruptArchive
+			},
+		},
+		{
+			name: "unrelated empty sqlite",
+			setup: func(t *testing.T) (string, func() error, error) {
+				path := filepath.Join(t.TempDir(), DefaultDBName)
+				makeRawDB(t, path, `CREATE TABLE scratch (v TEXT)`, `DROP TABLE scratch`)
+				return path, func() error { _, err := Open("", path); return err }, ErrForeignDatabase
+			},
+		},
+		{
+			name: "meta-only version 1",
+			setup: func(t *testing.T) (string, func() error, error) {
+				path := filepath.Join(t.TempDir(), DefaultDBName)
+				makeRawDB(t, path,
+					`CREATE TABLE mail_archive_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+					`INSERT INTO mail_archive_meta VALUES ('schema_version', '1')`)
+				return path, func() error { _, err := Open("", path); return err }, ErrCorruptArchive
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, open, want := tc.setup(t)
+			setLoosePerm(t, path)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := open(); !errors.Is(err, want) {
+				t.Fatalf("Open = %v, want %v", err, want)
+			}
+			assertFileUntouched(t, path, before)
+		})
+	}
+}
+
+func TestOpenValidV1ReopenDoesNotRewriteMeta(t *testing.T) {
+	s := openTestStore(t)
+	path := s.Path()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// '01' parses as version 1; a adopting open that rewrote meta would
+	// normalize it to '1'. A valid v1 reopen must run no meta write.
+	rawExec(t, path, `UPDATE mail_archive_meta SET value = '01' WHERE key = 'schema_version'`)
+	reopened := mustOpen(t, "", path)
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := rawQueryString(t, path, `SELECT value FROM mail_archive_meta WHERE key = 'schema_version'`); got != "01" {
+		t.Fatalf("schema_version after valid-v1 reopen = %q, want untouched '01'", got)
+	}
+}
+
+func TestOpenRepairsPreUpdateOfFTSTrigger(t *testing.T) {
+	s := openTestStore(t)
+	path := s.Path()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rawExec(t, path, `DROP TRIGGER mail_archive_fts_au`)
+	rawExec(t, path, `CREATE TRIGGER mail_archive_fts_au AFTER UPDATE ON mail_archive_messages BEGIN
+		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
+		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
+		INSERT INTO mail_archive_fts(rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
+		VALUES (new.rowid, new.subject, new.sender_name, new.sender_email, new.recipients_text, new.plain_fallback, new.attachment_names);
+	END`)
+	reopened := mustOpen(t, "", path)
+	var sqlText string
+	if err := reopened.db.QueryRowContext(context.Background(),
+		`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='mail_archive_fts_au'`).Scan(&sqlText); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToUpper(sqlText), "UPDATE OF") {
+		t.Fatalf("fts_au trigger after reopen lacks UPDATE OF: %s", sqlText)
+	}
+}
+
+func TestCheckpointResultErrorRequiresAllZero(t *testing.T) {
+	if err := checkpointResultError(0, 0, 0); err != nil {
+		t.Fatalf("all-zero TRUNCATE result = %v, want nil", err)
+	}
+	for _, tc := range []struct{ busy, log, checkpointed int64 }{
+		{1, 0, 0}, {0, 5, 0}, {0, 5, 3}, {0, 0, 3}, {1, 5, 3},
+	} {
+		err := checkpointResultError(tc.busy, tc.log, tc.checkpointed)
+		if !errors.Is(err, ErrCheckpointBusy) {
+			t.Fatalf("result %+v = %v, want ErrCheckpointBusy", tc, err)
+		}
+		msg := err.Error()
+		for _, frag := range []string{
+			"busy=" + strconv.FormatInt(tc.busy, 10),
+			"log=" + strconv.FormatInt(tc.log, 10),
+			"checkpointed=" + strconv.FormatInt(tc.checkpointed, 10),
+		} {
+			if !strings.Contains(msg, frag) {
+				t.Fatalf("diagnostic %q missing %q", msg, frag)
+			}
+		}
 	}
 }
 

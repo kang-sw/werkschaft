@@ -59,6 +59,10 @@ func TestStorePrivateWindowsOwnerOnlyDACL(t *testing.T) {
 		t.Fatalf("makePrivate: %v", err)
 	}
 	assertOwnerOnlyProtectedDACL(t, path)
+	// makePrivate pre-creates both side files owner-only before SQLite ever
+	// opens them.
+	assertOwnerOnlyProtectedDACL(t, path+"-wal")
+	assertOwnerOnlyProtectedDACL(t, path+"-journal")
 
 	// Open re-applies the restriction, including after SQLite creates the
 	// WAL side file.
@@ -70,6 +74,7 @@ func TestStorePrivateWindowsOwnerOnlyDACL(t *testing.T) {
 		t.Fatalf("PutBlob: %v", err)
 	}
 	assertOwnerOnlyProtectedDACL(t, path)
+	assertOwnerOnlyProtectedDACL(t, path+"-wal")
 }
 
 func TestOpenWindowsSpecialPathAdoption(t *testing.T) {

@@ -11,14 +11,15 @@ import (
 
 var errNotRegular = errors.New("not a regular file")
 
-// makePrivate creates the database file when missing and leaves it and any
-// existing side files owner-only on every open.
+// makePrivate creates the database and any missing side files owner-only and
+// leaves existing ones owner-only. Open calls it only after the bounded
+// preflight has accepted the file (or found it absent), so a refused foreign
+// file is never created-over, chmodded, or given sidecars here. Pre-creating
+// -wal/-journal with 0600 matters: SQLite reuses them, so sidecars it writes
+// never appear with a broader mode than the database itself.
 func makePrivate(dbPath string) error {
-	if err := privateOpen(dbPath, os.O_RDWR|os.O_CREATE); err != nil {
-		return err
-	}
-	for _, p := range []string{dbPath + "-wal", dbPath + "-journal"} {
-		if err := privateOpen(p, os.O_RDONLY); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-journal"} {
+		if err := privateOpen(p, os.O_RDWR|os.O_CREATE); err != nil {
 			return err
 		}
 	}

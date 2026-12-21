@@ -211,3 +211,78 @@ func TestDraftDeleteCollectsSoleOwnedBlob(t *testing.T) {
 		t.Fatalf("chunk rows after draft delete = %d, want 0", got)
 	}
 }
+
+func TestDraftBlobRefsRequireScopeOwnership(t *testing.T) {
+	s := openTestStore(t)
+	msgOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	blobA, err := s.PutBlob(context.Background(), msgOwner, bytes.NewReader(makePayload(3000)), "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob A: %v", err)
+	}
+	otherOwner := Owner{PluginID: "p2", WorkspaceExtID: "w2", ExtMsgID: "m9"}
+	blobB, err := s.PutBlob(context.Background(), otherOwner, bytes.NewReader(makePayload(4000)), "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob B: %v", err)
+	}
+
+	// Knowing another account's hash grants nothing: create in that scope
+	// with A's hash is denied and rolls back (no draft is left behind).
+	if _, err := s.CreateDraft(context.Background(), Draft{
+		DraftID: "d-other", PluginID: "p2", WorkspaceExtID: "w2", BlobSHAs: []string{blobA.SHA256},
+	}); !errors.Is(err, ErrBlobAccessDenied) {
+		t.Fatalf("CreateDraft with cross-account blob = %v, want ErrBlobAccessDenied", err)
+	}
+	if _, found, err := s.GetDraft(context.Background(), "p2", "w2", "d-other"); err != nil || found {
+		t.Fatalf("draft after denied create found=%v err=%v, want false/nil", found, err)
+	}
+	if _, _, err := s.OpenBlob(context.Background(),
+		Owner{PluginID: "p2", WorkspaceExtID: "w2", DraftID: "d-other"}, blobA.SHA256); !errors.Is(err, ErrBlobAccessDenied) {
+		t.Fatalf("OpenBlob via denied draft = %v, want ErrBlobAccessDenied", err)
+	}
+
+	// Same-scope message ownership admits reuse in a draft.
+	draft, err := s.CreateDraft(context.Background(), Draft{
+		DraftID: "d-mine", PluginID: "p1", WorkspaceExtID: "w1", Subject: "mine",
+		BlobSHAs: []string{blobA.SHA256},
+	})
+	if err != nil {
+		t.Fatalf("CreateDraft with same-scope blob: %v", err)
+	}
+	// Same plugin, different workspace is a different scope: denied.
+	if _, err := s.CreateDraft(context.Background(), Draft{
+		DraftID: "d-wrong-ws", PluginID: "p1", WorkspaceExtID: "w2", BlobSHAs: []string{blobA.SHA256},
+	}); !errors.Is(err, ErrBlobAccessDenied) {
+		t.Fatalf("CreateDraft cross-workspace blob = %v, want ErrBlobAccessDenied", err)
+	}
+	// Unknown hashes still report not-found, distinctly from denial.
+	if _, err := s.CreateDraft(context.Background(), Draft{
+		DraftID: "d-missing", PluginID: "p1", WorkspaceExtID: "w1",
+		BlobSHAs: []string{strings.Repeat("f", 64)},
+	}); !errors.Is(err, ErrBlobNotFound) {
+		t.Fatalf("CreateDraft with unknown blob = %v, want ErrBlobNotFound", err)
+	}
+
+	// CAS onto another account's blob rolls back subject, revision and refs.
+	if _, err := s.UpdateDraftCAS(context.Background(), Draft{
+		DraftID: "d-mine", PluginID: "p1", WorkspaceExtID: "w1", Subject: "hijack",
+		BlobSHAs: []string{blobB.SHA256},
+	}, 1); !errors.Is(err, ErrBlobAccessDenied) {
+		t.Fatalf("UpdateDraftCAS cross-account blob = %v, want ErrBlobAccessDenied", err)
+	}
+	got, found, err := s.GetDraft(context.Background(), "p1", "w1", draft.DraftID)
+	if err != nil || !found || got.Subject != "mine" || got.Revision != 1 ||
+		len(got.BlobSHAs) != 1 || got.BlobSHAs[0] != blobA.SHA256 {
+		t.Fatalf("draft after denied CAS = %+v found=%v err=%v", got, found, err)
+	}
+	// Keeping the draft's own current reference set is admitted.
+	updated, err := s.UpdateDraftCAS(context.Background(), Draft{
+		DraftID: "d-mine", PluginID: "p1", WorkspaceExtID: "w1", Subject: "mine v2",
+		BlobSHAs: []string{blobA.SHA256},
+	}, 1)
+	if err != nil {
+		t.Fatalf("UpdateDraftCAS keeping own refs: %v", err)
+	}
+	if updated.Revision != 2 || len(updated.BlobSHAs) != 1 {
+		t.Fatalf("updated draft = %+v", updated)
+	}
+}

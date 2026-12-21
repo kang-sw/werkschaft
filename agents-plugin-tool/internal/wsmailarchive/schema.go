@@ -23,6 +23,37 @@ var archiveTableNames = []string{
 	"mail_backfill_state",
 }
 
+// archiveIndexNames and archiveTriggerNames complete the required-object
+// inventory a pre-existing file must carry (together with archiveTableNames)
+// to be adopted as a valid version-1 archive. Existence probes against these
+// bounded name lists are the whole validation: no row scans, no
+// integrity_check on open.
+var archiveIndexNames = []string{
+	"idx_mail_arch_folder_sort",
+	"idx_mail_arch_folder_sort_text",
+	"idx_mail_arch_thread",
+	"idx_mail_arch_server_state_sort",
+	"idx_mail_message_blobs_sha256",
+	"idx_mail_drafts_scope",
+	"idx_mail_draft_blobs_sha256",
+}
+
+var archiveTriggerNames = []string{
+	"mail_archive_fts_ai",
+	"mail_archive_fts_ad",
+	"mail_archive_fts_au",
+}
+
+// ftsAfterUpdateTrigger reindexes only when an FTS-bearing column changes:
+// server-state-only transitions (deleted_on_server, star/unread) must not
+// pay a delete+insert FTS cycle per row.
+const ftsAfterUpdateTrigger = `CREATE TRIGGER IF NOT EXISTS mail_archive_fts_au AFTER UPDATE OF subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names ON mail_archive_messages BEGIN
+		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
+		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
+		INSERT INTO mail_archive_fts(rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
+		VALUES (new.rowid, new.subject, new.sender_name, new.sender_email, new.recipients_text, new.plain_fallback, new.attachment_names);
+	END`
+
 // archiveSchema runs in order inside one transaction on open. The messages
 // layout is the ticket literal schema with one addition: sort_key stays the
 // literal INTEGER (parity with the chat cursor ordering) while sort_key_text
@@ -101,12 +132,7 @@ var archiveSchema = []string{
 		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
 		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
 	END`,
-	`CREATE TRIGGER IF NOT EXISTS mail_archive_fts_au AFTER UPDATE ON mail_archive_messages BEGIN
-		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
-		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
-		INSERT INTO mail_archive_fts(rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
-		VALUES (new.rowid, new.subject, new.sender_name, new.sender_email, new.recipients_text, new.plain_fallback, new.attachment_names);
-	END`,
+	ftsAfterUpdateTrigger,
 	`CREATE TABLE IF NOT EXISTS mail_blobs (
 		sha256       TEXT PRIMARY KEY,
 		size_bytes   INTEGER NOT NULL,

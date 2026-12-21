@@ -9,6 +9,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func makePayload(n int) []byte {
@@ -306,4 +308,170 @@ func TestBlobDraftOwnerRequiresExistingDraftInScope(t *testing.T) {
 		Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}, blob.SHA256); !errors.Is(err, ErrBlobAccessDenied) {
 		t.Fatalf("message owner reading draft blob = %v, want ErrBlobAccessDenied", err)
 	}
+}
+
+// unexpectedEOFReader returns its final bytes together with
+// io.ErrUnexpectedEOF in a single Read - a truncated stream, not a clean EOF.
+type unexpectedEOFReader struct{ data []byte }
+
+func (r *unexpectedEOFReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, nil
+}
+
+// eofWithDataReader returns its final bytes together with a clean io.EOF.
+type eofWithDataReader struct{ data []byte }
+
+func (r *eofWithDataReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestBlobPutRejectsUnexpectedEOFStream(t *testing.T) {
+	s := openTestStore(t)
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	payload := makePayload(1000)
+	if _, err := s.PutBlob(context.Background(), owner, &unexpectedEOFReader{data: payload}, "", nil, ""); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("PutBlob unexpected-EOF stream = %v, want io.ErrUnexpectedEOF", err)
+	}
+	if got := countRows(t, s, `SELECT COUNT(*) FROM mail_blobs`); got != 0 {
+		t.Fatalf("mail_blobs after unexpected-EOF rollback = %d, want 0", got)
+	}
+	if got := countRows(t, s, `SELECT COUNT(*) FROM mail_message_blobs`); got != 0 {
+		t.Fatalf("message refs after unexpected-EOF rollback = %d, want 0", got)
+	}
+	// The same bytes ending in a clean EOF are accepted.
+	blob, err := s.PutBlob(context.Background(), owner, &eofWithDataReader{data: payload}, "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob clean-EOF-with-data stream: %v", err)
+	}
+	if _, body := readBlobAll(t, s, owner, blob.SHA256); !bytes.Equal(body, payload) {
+		t.Fatal("clean-EOF read-back mismatch")
+	}
+}
+
+func TestBlobReaderReleasesLockBetweenChunks(t *testing.T) {
+	s := openTestStore(t)
+	owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+	payload := makePayload(ChunkSize + 5000)
+	blob, err := s.PutBlob(context.Background(), owner, bytes.NewReader(payload), "", nil, "")
+	if err != nil {
+		t.Fatalf("PutBlob: %v", err)
+	}
+	_, reader, err := s.OpenBlob(context.Background(), owner, blob.SHA256)
+	if err != nil {
+		t.Fatalf("OpenBlob: %v", err)
+	}
+	one := make([]byte, 1)
+	if n, err := reader.Read(one); n != 1 || err != nil {
+		t.Fatalf("first Read = %d/%v, want 1/nil", n, err)
+	}
+	// Paused mid-stream (consumer busy elsewhere), a store operation must
+	// complete without waiting for the reader to close.
+	type lookupResult struct {
+		ok  bool
+		err error
+	}
+	result := make(chan lookupResult, 1)
+	done := make(chan struct{})
+	go func() {
+		_, ok, err := s.LookupBlob(context.Background(), owner, blob.SHA256)
+		result <- lookupResult{ok, err}
+		close(done)
+	}()
+	wstestutil.WaitSignal(t, "store operation completes while blob reader paused between chunks", done)
+	if res := <-result; res.err != nil || !res.ok {
+		t.Fatalf("LookupBlob while reader paused = ok=%v err=%v", res.ok, res.err)
+	}
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read rest: %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatalf("reader Close: %v", err)
+	}
+	if got := append(one, rest...); !bytes.Equal(got, payload) {
+		t.Fatal("reader payload mismatch after interleaved store operation")
+	}
+}
+
+func TestBlobReaderMidStreamGuards(t *testing.T) {
+	setup := func(t *testing.T) (*Store, Owner, Blob) {
+		t.Helper()
+		s := openTestStore(t)
+		owner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "m1"}
+		blob, err := s.PutBlob(context.Background(), owner, bytes.NewReader(makePayload(ChunkSize+100)), "", nil, "")
+		if err != nil {
+			t.Fatalf("PutBlob: %v", err)
+		}
+		return s, owner, blob
+	}
+	readFirstChunk := func(t *testing.T, reader io.Reader) {
+		t.Helper()
+		if _, err := io.ReadFull(reader, make([]byte, ChunkSize)); err != nil {
+			t.Fatalf("read first chunk: %v", err)
+		}
+	}
+
+	t.Run("revoked reference", func(t *testing.T) {
+		s, owner, blob := setup(t)
+		_, reader, err := s.OpenBlob(context.Background(), owner, blob.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		readFirstChunk(t, reader)
+		if _, err := s.db.ExecContext(context.Background(),
+			`DELETE FROM mail_message_blobs WHERE sha256 = ?`, blob.SHA256); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, ErrBlobAccessDenied) {
+			t.Fatalf("Read after reference revoked = %v, want ErrBlobAccessDenied", err)
+		}
+	})
+
+	t.Run("cancelled context", func(t *testing.T) {
+		s, owner, blob := setup(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		_, reader, err := s.OpenBlob(ctx, owner, blob.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		readFirstChunk(t, reader)
+		cancel()
+		if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Read after context cancel = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("closed store", func(t *testing.T) {
+		s, owner, blob := setup(t)
+		_, reader, err := s.OpenBlob(context.Background(), owner, blob.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		readFirstChunk(t, reader)
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close store mid-stream: %v", err)
+		}
+		if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, ErrStoreClosed) {
+			t.Fatalf("Read after store Close = %v, want ErrStoreClosed", err)
+		}
+	})
 }

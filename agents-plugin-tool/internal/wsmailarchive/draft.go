@@ -25,12 +25,14 @@ var (
 // Draft is one mail_drafts row plus its blob references.
 //
 // BlobSHAs is the atomic reference set: CreateDraft and UpdateDraftCAS apply
-// it in the same transaction as the row when non-nil (each hash must name a
-// committed blob, else the whole write rolls back). On update, nil leaves
-// references untouched; an empty non-nil slice clears them. GetDraft and
-// ListDrafts populate it (sorted, non-nil). PutBlob with a draft Owner is
-// the usual way attachments enter the set; this field covers draft-service
-// saves that rearrange already-stored attachments.
+// it in the same transaction as the row when non-nil. Every hash must name a
+// committed blob already owned within the draft's exact plugin/workspace
+// scope (a message or draft reference there), else the whole write rolls
+// back - a hash known from another account never grants reuse. On update,
+// nil leaves references untouched; an empty non-nil slice clears them.
+// GetDraft and ListDrafts populate it (sorted, non-nil). PutBlob with a
+// draft Owner is the usual way attachments enter the set; this field covers
+// draft-service saves that rearrange already-stored attachments.
 type Draft struct {
 	DraftID            string   `json:"draft_id"`
 	PluginID           string   `json:"plugin_id"`
@@ -119,7 +121,12 @@ func normalizeBlobs(shas []string) ([]string, error) {
 	return out, nil
 }
 
-func requireBlobsExistTx(ctx context.Context, tx *sql.Tx, shas []string) error {
+// requireScopeOwnedBlobsTx admits a draft reference set only when every hash
+// names a committed blob that an existing message or draft already owns in
+// this exact plugin/workspace scope. A blob owned only elsewhere (or by
+// nobody) is denied even though its hash is known, so a new draft can never
+// launder another account's payload into a readable reference.
+func requireScopeOwnedBlobsTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID string, shas []string) error {
 	for _, sha := range shas {
 		var exists int64
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_blobs WHERE sha256 = ?)`, sha).Scan(&exists); err != nil {
@@ -127,6 +134,21 @@ func requireBlobsExistTx(ctx context.Context, tx *sql.Tx, shas []string) error {
 		}
 		if exists == 0 {
 			return fmt.Errorf("%w: %s", ErrBlobNotFound, sha)
+		}
+		var owned int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM mail_message_blobs
+				WHERE plugin_id = ? AND workspace_ext_id = ? AND sha256 = ?)
+			OR EXISTS(
+				SELECT 1 FROM mail_draft_blobs db
+				JOIN mail_drafts d ON d.draft_id = db.draft_id
+				WHERE db.sha256 = ? AND d.plugin_id = ? AND d.workspace_ext_id = ?)`,
+			pluginID, workspaceExtID, sha, sha, pluginID, workspaceExtID).Scan(&owned); err != nil {
+			return err
+		}
+		if owned == 0 {
+			return fmt.Errorf("%w: %s", ErrBlobAccessDenied, sha)
 		}
 	}
 	return nil
@@ -190,7 +212,7 @@ func (s *Store) CreateDraft(ctx context.Context, d Draft) (Draft, error) {
 		if exists != 0 {
 			return fmt.Errorf("%w: %q", ErrDraftExists, d.DraftID)
 		}
-		if err := requireBlobsExistTx(shielded, tx, shas); err != nil {
+		if err := requireScopeOwnedBlobsTx(shielded, tx, d.PluginID, d.WorkspaceExtID, shas); err != nil {
 			return err
 		}
 		out = d
@@ -300,7 +322,7 @@ func (s *Store) ListDrafts(ctx context.Context, pluginID, workspaceExtID string)
 // part of the predicate: a draft from another scope reads as not found, a
 // same-scope revision mismatch as ErrDraftRevisionConflict. When
 // d.BlobSHAs is non-nil the reference set is replaced atomically in the
-// same transaction (missing blobs roll back the whole save); nil leaves
+// same transaction (missing or unowned blobs roll back the whole save); nil leaves
 // references untouched. CreatedAt is preserved from the stored row.
 func (s *Store) UpdateDraftCAS(ctx context.Context, d Draft, expectedRevision int64) (Draft, error) {
 	var err error
@@ -337,7 +359,7 @@ func (s *Store) UpdateDraftCAS(ctx context.Context, d Draft, expectedRevision in
 				ErrDraftRevisionConflict, d.DraftID, currentRevision, expectedRevision)
 		}
 		if shas != nil {
-			if err := requireBlobsExistTx(shielded, tx, shas); err != nil {
+			if err := requireScopeOwnedBlobsTx(shielded, tx, d.PluginID, d.WorkspaceExtID, shas); err != nil {
 				return err
 			}
 		}
