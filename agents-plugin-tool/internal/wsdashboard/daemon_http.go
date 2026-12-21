@@ -396,7 +396,7 @@ func (d *Daemon) handleShutdownAll(w http.ResponseWriter, r *http.Request) {
 		if resumeDurable != nil {
 			resumeDurable()
 		}
-		fmt.Fprintf(d.log, "dashboard: full stop incomplete: %d session(s) stopped, %d remain; the daemon keeps running\n", len(result.Stopped), len(result.Remaining))
+		logFullStopRemaining(d.log, len(result.Stopped), result.Remaining)
 		writeJSON(w, http.StatusConflict, result)
 		return
 	}

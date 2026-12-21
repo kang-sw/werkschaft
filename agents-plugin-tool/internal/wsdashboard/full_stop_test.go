@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,10 +54,15 @@ func decodeFullStop(t *testing.T, body string) FullStopResult {
 
 func assertRunning(t *testing.T, d *Daemon, why string) {
 	t.Helper()
+	// Every caller has already received the refusal response, so the
+	// handler that could have stopped the daemon has returned; on those
+	// paths no close was launched (a close launches only after a 202
+	// answer). The check is therefore causal, not a timed quiescence
+	// wait: a stopped daemon would already have closed Done.
 	select {
 	case <-d.Done():
 		t.Fatalf("the daemon stopped %s", why)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 }
 
@@ -239,4 +246,316 @@ func TestUnexemptMachinePostIsLoginRequired(t *testing.T) {
 		t.Fatalf("bearer-only POST outside the exemption = %d %v, want 401 login_required", resp.StatusCode, body)
 	}
 	assertRunning(t, d, "on a refused request")
+}
+
+// fullStopLogStub is a HolderHost whose StopAllFenced answers a fixed
+// result, so a test can drive the route with remaining entries (secret-
+// bearing lock domains, session blobs, oversized lists) the fakeHolders
+// fixture cannot express.
+type fullStopLogStub struct {
+	mu     sync.Mutex
+	result wsholder.StopAllResult
+	calls  []string
+}
+
+func (*fullStopLogStub) Run() {}
+
+func (s *fullStopLogStub) Close() {
+	s.mu.Lock()
+	s.calls = append(s.calls, "close")
+	s.mu.Unlock()
+}
+
+func (*fullStopLogStub) List() wsholder.Listing {
+	return wsholder.Listing{Holders: []wsholder.Info{}, Failures: []wsholder.StartFailure{}}
+}
+
+func (*fullStopLogStub) Stop(string) error { return wsholder.ErrUnknownHolder }
+
+func (s *fullStopLogStub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	s.mu.Lock()
+	s.calls = append(s.calls, "stopall")
+	s.mu.Unlock()
+	return s.result, func() {}
+}
+
+// fullStopLogRecords extracts the projected per-item records and the
+// aggregate summary from a captured daemon log, and fails when the
+// summary is not after every item record.
+func fullStopLogRecords(t *testing.T, raw string) ([]map[string]any, string) {
+	t.Helper()
+	var records []map[string]any
+	summary := ""
+	lastItem, summaryAt := -1, -1
+	for i, line := range strings.Split(raw, "\n") {
+		if payload, ok := strings.CutPrefix(line, "dashboard: full stop remaining "); ok {
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(payload), &rec); err != nil {
+				t.Fatalf("remaining record %q: %v", payload, err)
+			}
+			records = append(records, rec)
+			lastItem = i
+			continue
+		}
+		if strings.Contains(line, "full stop incomplete:") {
+			summary, summaryAt = line, i
+		}
+	}
+	if summary == "" {
+		t.Fatalf("no full-stop summary in log:\n%s", raw)
+	}
+	if summaryAt < lastItem {
+		t.Fatalf("the summary line precedes item records in log:\n%s", raw)
+	}
+	return records, summary
+}
+
+// TestFullStopLogsProjectedRemainingAndKeepsThe409Wire pins the log
+// projection on the real route: the 409 answer carries the wire values
+// unchanged (secret-bearing fields included, as the wire always has),
+// while the daemon log carries only allowlisted, format-checked values
+// -- safe ids, pids, causes, a UUID lock domain and known error
+// templates -- and never a session blob, a cancel credential, an
+// endpoint, or a secret that rode in on any allowed string field.
+func TestFullStopLogsProjectedRemainingAndKeepsThe409Wire(t *testing.T) {
+	const uuidDomain = "3f8a1c2e-1234-4a5b-8c9d-0123456789ab"
+	secretID := "https://user:SECRET_ID_PASS@holder.internal:9999/h?token=SECRET_ID_TOKEN"
+	secretCause := "Bearer SECRET_CAUSE_TOKEN"
+	secretDomain := "https://user:SECRET_DOMAIN_PASS@lock.internal/domain?token=SECRET_DOMAIN_TOKEN"
+	secretError := "dial https://user:SECRET_ERROR_PASS@holder.internal:9999/?token=SECRET_ERROR_TOKEN Bearer SECRET_ERROR_BEARER\ninjected SECRET_ERROR_LINE"
+	secretCoreError := "detached: attachment epoch was replaced SECRET_CORE_TOKEN https://user:SECRET_CORE_PASS@core.internal/x"
+	stub := &fullStopLogStub{result: wsholder.StopAllResult{
+		Stopped: []string{"hlost"},
+		Remaining: []wsholder.StopFailure{
+			{
+				Info: wsholder.Info{
+					ID: "hjob", PID: 4200, Attached: false, Cause: wsholder.CauseProtocol,
+					Session: json.RawMessage(`{"cancel_token":"SECRET_SESSION_TOKEN_1","cancel_address":"https://user:SECRET_SESSION_PASS@db.internal:9999/cancel"}`),
+				},
+				LockDomain: uuidDomain,
+				Error:      wsholder.ErrStartTimeMismatch.Error(),
+			},
+			{
+				Info: wsholder.Info{
+					ID: secretID, PID: 4300, Attached: true, Cause: wsholder.Cause(secretCause),
+					Session: json.RawMessage(`{"session":"SECRET_SESSION_BLOB","cancel_token":"SECRET_SESSION_TOKEN_2","cancel_address":"SECRET_SESSION_ADDRESS_2"}`),
+				},
+				LockDomain: secretDomain,
+				Error:      secretError,
+			},
+			{
+				Info:  wsholder.Info{ID: "gc-0123456789abcdef0123456789abcdef-1", PID: 4400, Attached: true},
+				Error: secretCoreError,
+			},
+			{
+				Info: wsholder.Info{
+					ID: "durable.idle9", Attached: false, Cause: wsholder.CauseNoAnswer,
+					Session: json.RawMessage(`{"cancel_token":"SECRET_SESSION_TOKEN_4"}`),
+				},
+				Error: "the durable session record is unavailable",
+			},
+		},
+	}}
+	logw := &syncBuffer{}
+	f := startPageFixture(t, withHolders(stub), func(o *DaemonOptions) { o.Log = logw })
+
+	code, body := postFullStop(t, f.d, "Bearer "+f.d.Endpoint().Token)
+	if code != http.StatusConflict {
+		t.Fatalf("full stop with holders left = %d %q, want 409", code, strings.TrimSpace(body))
+	}
+	// The wire is unchanged: every raw value, secrets included, rides
+	// the 409 answer exactly as before this logging existed.
+	got := decodeFullStop(t, body)
+	if len(got.Remaining) != 4 || got.Remaining[1].ID != secretID || string(got.Remaining[1].Cause) != secretCause ||
+		got.Remaining[1].LockDomain != secretDomain || got.Remaining[1].Error != secretError ||
+		got.Remaining[0].LockDomain != uuidDomain || got.Remaining[2].Error != secretCoreError {
+		t.Fatalf("409 wire changed:\n%s", body)
+	}
+	for _, secret := range []string{
+		"SECRET_ID_PASS", "SECRET_ID_TOKEN", "SECRET_CAUSE_TOKEN", "SECRET_DOMAIN_PASS",
+		"SECRET_DOMAIN_TOKEN", "SECRET_ERROR_PASS", "SECRET_ERROR_TOKEN", "SECRET_ERROR_BEARER",
+		"SECRET_ERROR_LINE", "SECRET_SESSION_TOKEN_1", "SECRET_SESSION_PASS", "SECRET_SESSION_BLOB",
+		"SECRET_SESSION_TOKEN_2", "SECRET_SESSION_ADDRESS_2", "SECRET_SESSION_TOKEN_4",
+		"SECRET_CORE_TOKEN", "SECRET_CORE_PASS", "cancel_token",
+	} {
+		if !strings.Contains(body, secret) && secret != "cancel_token" {
+			t.Fatalf("test setup: the 409 wire should carry %q unchanged", secret)
+		}
+	}
+
+	rawLog := logw.String()
+	for _, leaked := range []string{
+		"SECRET_ID_PASS", "SECRET_ID_TOKEN", "SECRET_CAUSE_TOKEN", "SECRET_DOMAIN_PASS",
+		"SECRET_DOMAIN_TOKEN", "SECRET_ERROR_PASS", "SECRET_ERROR_TOKEN", "SECRET_ERROR_BEARER",
+		"SECRET_ERROR_LINE", "SECRET_SESSION_TOKEN_1", "SECRET_SESSION_PASS", "SECRET_SESSION_BLOB",
+		"SECRET_SESSION_TOKEN_2", "SECRET_SESSION_ADDRESS_2", "SECRET_SESSION_TOKEN_4",
+		"SECRET_CORE_TOKEN", "SECRET_CORE_PASS", "holder.internal", "lock.internal",
+		"db.internal", "core.internal", "cancel_token", "cancel_address", "\r",
+	} {
+		if strings.Contains(rawLog, leaked) {
+			t.Errorf("daemon log leaked %q:\n%s", leaked, rawLog)
+		}
+	}
+	records, summary := fullStopLogRecords(t, rawLog)
+	if len(records) != 4 {
+		t.Fatalf("logged %d remaining records, want 4:\n%s", len(records), rawLog)
+	}
+	if !strings.Contains(summary, "1 session(s) stopped, 4 remain (total=4 logged=4 omitted=0)") {
+		t.Fatalf("summary = %q, want stopped/total/logged/omitted counts last", summary)
+	}
+	safe := records[0]
+	if safe["id"] != "hjob" || safe["pid"] != float64(4200) || safe["attached"] != false ||
+		safe["cause"] != "protocol" || safe["lock_domain"] != uuidDomain ||
+		safe["error"] != wsholder.ErrStartTimeMismatch.Error() {
+		t.Errorf("safe record = %v, want the full allowlisted projection", safe)
+	}
+	secret := records[1]
+	for _, field := range []string{"id", "cause", "lock_domain", "session"} {
+		if _, present := secret[field]; present {
+			t.Errorf("secret-bearing record carried %q: %v", field, secret)
+		}
+	}
+	if secret["pid"] != float64(4300) || secret["attached"] != true || secret["error"] != fullStopErrorRedacted {
+		t.Errorf("secret-bearing record = %v, want pid/attached plus the redacted classification", secret)
+	}
+	core := records[2]
+	if core["id"] != "gc-0123456789abcdef0123456789abcdef-1" || core["pid"] != float64(4400) ||
+		core["attached"] != true || core["error"] != "detached" {
+		t.Errorf("core record = %v, want the safe id and code classification only", core)
+	}
+	if _, present := core["cause"]; present {
+		t.Errorf("core record carried an empty cause: %v", core)
+	}
+	durable := records[3]
+	if durable["id"] != "durable.idle9" || durable["attached"] != false ||
+		durable["cause"] != "no_answer" || durable["error"] != "the durable session record is unavailable" {
+		t.Errorf("durable record = %v, want the durable id projection", durable)
+	}
+	if _, present := durable["pid"]; present {
+		t.Errorf("durable record carried a zero pid: %v", durable)
+	}
+}
+
+// TestFullStopLogCapsItemRecordsAt1000: a remaining list past the
+// emission ceiling logs the first 1000 records and reports the rest as
+// omitted in the final summary; the wire still carries every item.
+func TestFullStopLogCapsItemRecordsAt1000(t *testing.T) {
+	remaining := make([]wsholder.StopFailure, 0, 1001)
+	for i := 0; i < 1001; i++ {
+		remaining = append(remaining, wsholder.StopFailure{
+			Info:  wsholder.Info{ID: fmt.Sprintf("h%04d", i), PID: 5000 + i, Cause: wsholder.CauseProtocol},
+			Error: wsholder.ErrStartTimeMismatch.Error(),
+		})
+	}
+	stub := &fullStopLogStub{result: wsholder.StopAllResult{Stopped: []string{}, Remaining: remaining}}
+	logw := &syncBuffer{}
+	f := startPageFixture(t, withHolders(stub), func(o *DaemonOptions) { o.Log = logw })
+
+	code, body := postFullStop(t, f.d, "Bearer "+f.d.Endpoint().Token)
+	if code != http.StatusConflict {
+		t.Fatalf("full stop = %d, want 409", code)
+	}
+	if got := decodeFullStop(t, body); len(got.Remaining) != 1001 || got.Remaining[1000].ID != "h1000" {
+		t.Fatalf("409 wire remaining = %d items, want all 1001 including h1000", len(got.Remaining))
+	}
+	rawLog := logw.String()
+	records, summary := fullStopLogRecords(t, rawLog)
+	if len(records) != 1000 {
+		t.Fatalf("logged %d records, want the 1000 cap", len(records))
+	}
+	if records[0]["id"] != "h0000" || records[999]["id"] != "h0999" {
+		t.Fatalf("logged ids = %v .. %v, want h0000..h0999", records[0]["id"], records[999]["id"])
+	}
+	if strings.Contains(rawLog, `"id":"h1000"`) {
+		t.Fatal("the daemon log carried the item past the cap")
+	}
+	if !strings.Contains(summary, "(total=1001 logged=1000 omitted=1)") {
+		t.Fatalf("summary = %q, want total/logged/omitted past the cap", summary)
+	}
+}
+
+// TestFullStopRemainingProjection pins the value-level format checks:
+// known holder, exec, durable and UUID domain shapes survive; values
+// shaped like endpoints or credentials do not; pids are positive-only.
+func TestFullStopRemainingProjection(t *testing.T) {
+	const uuidDomain = "3f8a1c2e-1234-4a5b-8c9d-0123456789ab"
+	longGC := "gc-" + strings.Repeat("a", 65)
+	for _, tc := range []struct {
+		name    string
+		failure wsholder.StopFailure
+		want    fullStopRemainingDiagnostic
+	}{
+		{
+			name:    "safe holder",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "hjob", PID: 4200, Cause: wsholder.CauseToken}, LockDomain: uuidDomain, Error: "the holder still runs after the stop"},
+			want:    fullStopRemainingDiagnostic{ID: "hjob", PID: 4200, Cause: "token", LockDomain: uuidDomain, Error: "the holder still runs after the stop"},
+		},
+		{
+			name:    "exec three-word id",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "exec_alpha-beta-gamma", PID: 7}},
+			want:    fullStopRemainingDiagnostic{ID: "exec_alpha-beta-gamma", PID: 7},
+		},
+		{
+			name:    "exec legacy id",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "exec-1760000000000-0123456789abcdef", PID: 7}},
+			want:    fullStopRemainingDiagnostic{ID: "exec-1760000000000-0123456789abcdef", PID: 7},
+		},
+		{
+			name:    "long mapped go-child id",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: longGC, PID: 7}},
+			want:    fullStopRemainingDiagnostic{ID: longGC, PID: 7},
+		},
+		{
+			name:    "durable id",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "durable.idle9", PID: -3, Cause: wsholder.Cause("Bearer SECRET_CAUSE")}, LockDomain: "domain"},
+			want:    fullStopRemainingDiagnostic{ID: "durable.idle9"},
+		},
+		{
+			name:    "secret-shaped id and domain",
+			failure: wsholder.StopFailure{Info: wsholder.Info{ID: "https://u:SECRET_PW@h.internal/x", PID: 9}, LockDomain: "Bearer SECRET_DOMAIN"},
+			want:    fullStopRemainingDiagnostic{PID: 9},
+		},
+	} {
+		if got := projectFullStopRemaining(tc.failure); got != tc.want {
+			t.Errorf("%s: projection = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestFullStopErrorProjection pins which stop-failure texts survive: the
+// repo's own sentences and templates (with wrapped tails dropped) and
+// machine-code classifications, never arbitrary free text.
+func TestFullStopErrorProjection(t *testing.T) {
+	longDidNotEnd := "holder process " + strings.Repeat("9", 600) + " did not end"
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{wsholder.ErrStartTimeMismatch.Error(), wsholder.ErrStartTimeMismatch.Error()},
+		{wsholder.ErrUnknownHolderIncomplete.Error(), wsholder.ErrUnknownHolderIncomplete.Error()},
+		{context.DeadlineExceeded.Error(), context.DeadlineExceeded.Error()},
+		{"holder: not attached\nSECRET_JOINED_TAIL", "holder: not attached"},
+		{"the start time of process 4200 could not be read, so it was not killed: open /Users/x/SECRET_PATH/exit.json: permission denied",
+			"the start time of process 4200 could not be read, so it was not killed"},
+		{"the locked job's containment domain is not proven empty: dial https://user:SECRET_PW@remote.internal",
+			"the locked job's containment domain is not proven empty"},
+		{"the locked job's containment domain is not proven empty", "the locked job's containment domain is not proven empty"},
+		{"holder process 4200 did not end", "holder process 4200 did not end"},
+		{"invalid holder pid -3; not killed", "invalid holder pid -3; not killed"},
+		{"Go child remains live: gc-abc SECRET_TAIL", "Go child remains live"},
+		{"the durable session could not be marked closed: acknowledge input: SECRET_TAIL",
+			"the durable session could not be marked closed"},
+		{"detached: attachment epoch was replaced SECRET_TAIL", "detached"},
+		{"not_found: SECRET_TAIL", "not_found"},
+		{"holder: bad_request: spawn cwd SECRET_PATH", "holder: bad_request"},
+		{"holder: made_up_code: SECRET_TAIL", fullStopErrorRedacted},
+		{"madeupcode: SECRET_TAIL", fullStopErrorRedacted},
+		{"dial tcp https://user:SECRET_PW@holder.internal:9999", fullStopErrorRedacted},
+		{"holder process SECRET_PID did not end", fullStopErrorRedacted},
+		{"ok so far\nSECRET_LINE_INJECTION", fullStopErrorRedacted},
+		{"Bearer SECRET_TOKEN", fullStopErrorRedacted},
+		{longDidNotEnd, string([]rune(longDidNotEnd)[:fullStopDiagnosticMaxString])},
+	} {
+		if got := safeFullStopError(tc.in); got != tc.want {
+			t.Errorf("safeFullStopError(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }
