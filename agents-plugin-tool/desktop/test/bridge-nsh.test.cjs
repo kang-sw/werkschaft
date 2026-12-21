@@ -76,17 +76,126 @@ test('/R relaunches after a passive or silent install with the /ARGS command lin
   assert.ok(LINES.includes('!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp'));
 });
 
-test('running app: waits, then closes only werkschaft-desktop.exe, never as a process tree', () => {
-  assert.match(CODE, /tasklist\.exe \/NH \/FI "IMAGENAME eq \$\{MAINBINARYNAME\}"/);
+test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name only, never as a tree', () => {
+  const guardAt = LINES.indexOf('!ifndef MAINBINARYNAME');
+  assert.ok(guardAt >= 0 && LINES[guardAt + 1] === '!define MAINBINARYNAME "werkschaft-desktop.exe"' && LINES[guardAt + 2] === '!endif',
+    'production binary name is the guarded default, overridable only at compile time');
+  const macro = section('!macro APP_PROCESS_FUNCTIONS UN', '!macroend');
+  const checks = macro.filter(line => line.includes('tasklist.exe'));
+  assert.equal(checks.length, 2, 'one known-absent reference check and one main check');
+  assert.ok(checks[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference check uses a known-absent image');
+  for (const line of checks) {
+    assert.ok(line.startsWith('nsExec::ExecToStack /TIMEOUT=5000 '), 'bounded check command: ' + line);
+    assert.ok(line.includes('/FO CSV /NH /FI "IMAGENAME eq '), 'CSV check (untruncated long image names): ' + line);
+    assert.ok(!line.includes('|') && !line.includes('cmd.exe') && !line.includes('find.exe'), 'no shell pipeline: ' + line);
+  }
+  assert.ok(checks[1].includes('${MAINBINARYNAME}"'), 'main check filters on the app image');
   const kills = LINES.filter(line => /taskkill/i.test(line));
-  assert.deepEqual(kills, ['nsExec::Exec \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\'']);
+  assert.deepEqual(kills, ['nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\'' ]);
   assert.doesNotMatch(CODE, /taskkill[^\n]*\/T\b/i);
+  assert.ok(!CODE.includes('INFO: No tasks') && !CODE.includes('No tasks are running'), 'no English no-match wording is assumed');
   assert.doesNotMatch(CODE, /ws-mcp|KillProcess|nsProcess/i);
   assert.ok(LINES.includes('Sleep 500'));
   const install = section('Section "Install"', 'SectionEnd');
   const uninstall = section('Section "Uninstall"', 'SectionEnd');
   assert.ok(indexOf(install, /^Call CloseRunningApp$/) < indexOf(install, /^File \/r /));
   assert.ok(uninstall.includes('Call un.CloseRunningApp'));
+});
+
+test('process command sites: exactly three stubbable lines carry the process literals', () => {
+  // The native fixture harness stubs a variant by replacing these three
+  // single command lines (pushing fake stack lines plus an exit token in
+  // their place); every other executable line - diagnostic vars, dialog
+  // texts, log writes - must stay free of the process literals so the
+  // stubbed variants pass the isolation guard unchanged.
+  const sites = LINES.filter(line => /nsExec::|taskkill|tasklist/.test(line));
+  assert.equal(sites.length, 3);
+  for (const line of sites) assert.ok(line.startsWith('nsExec::ExecToStack /TIMEOUT='), line);
+  assert.ok(sites[0].includes('tasklist.exe') && sites[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference site first');
+  assert.ok(sites[1].includes('tasklist.exe') && sites[1].includes('${MAINBINARYNAME}'), 'main check site second');
+  assert.ok(sites[2].includes('taskkill.exe') && sites[2].includes('/F /IM ${MAINBINARYNAME}'), 'force-close site third, no tree flag');
+});
+
+test('AppRunning fail-closed: $R9=0 only on exit-0, single-line, reference-equal absence', () => {
+  const fn = section('Function ${UN}AppRunning', 'FunctionEnd');
+  const refAt = fn.findIndex(line => line.includes('tasklist.exe') && line.includes('__ws_no_such_image'));
+  const mainAt = fn.findIndex(line => line.includes('tasklist.exe') && line.includes('${MAINBINARYNAME}'));
+  assert.ok(refAt >= 0 && mainAt > refAt, 'reference is learned before the main check');
+  for (const at of [refAt, mainAt]) {
+    assert.equal(fn[at + 1], 'Pop $WSChkExit', 'exit token is popped first, independently of any output line');
+    assert.equal(fn[at - 1], 'ClearErrors', 'errors cleared before the bounded command');
+    assert.equal(fn[at - 2], 'Push "__WS_SENTINEL__"', 'sentinel pushed before the bounded command');
+  }
+  assert.equal(fn.filter(line => line === 'Push "__WS_SENTINEL__"').length, 2, 'both checks drain to a sentinel');
+  assert.ok(fn.includes('StrCmp $WSChkLine "__WS_SENTINEL__" ws_chk_ref_done'));
+  assert.ok(fn.includes('StrCmp $WSChkLine "__WS_SENTINEL__" ws_chk_main_done'));
+  const refSetAt = fn.indexOf('StrCpy $WSChkRef $4');
+  assert.ok(refSetAt > refAt && fn[refSetAt + 1] === 'StrCpy $WSChkRefOk 1');
+  assert.ok(fn.slice(refAt, refSetAt).includes('${AndIf} $0 = 1'), 'reference requires exactly one line');
+  assert.ok(fn.slice(refAt, refSetAt).some(line => line.includes('ws_chk_ref_bad')), 'CSV-shaped reference line rejected');
+  assert.ok(fn.includes('StrCmp $WSChkLine $WSChkRef ws_chk_refhit'), 'main absence is proven by equality with the cached reference');
+  assert.ok(fn.some(line => line.startsWith('StrLen $4') && line.includes('${MAINBINARYNAME}","'))
+    && fn.some(line => line.startsWith('StrCmp $5') && line.includes('${MAINBINARYNAME}","') && line.includes('ws_chk_csv')),
+    'running lines must carry the exact quoted CSV image field');
+  assert.ok(!fn.some(line => line.includes('INFO:') || line.includes('No tasks are running')), 'localized wording is never matched literally');
+  assert.equal(fn.filter(line => line === 'StrCpy $R9 2').length, 2, 'unknown default and unknown reset');
+  assert.equal(fn.filter(line => line === 'StrCpy $1 1').length, 2, 'stack underflow and malformed line both poison the result');
+  assert.equal(fn.filter(line => line === 'StrCpy $R9 0').length, 1, 'exactly one absence assignment');
+  assert.equal(fn.filter(line => line === 'StrCpy $R9 1').length, 1, 'exactly one running assignment');
+  const absentAt = fn.indexOf('StrCpy $R9 0');
+  assert.deepEqual(fn.slice(absentAt - 3, absentAt), ['${If} $0 = 0', '${AndIf} $2 = 1', '${AndIf} $3 = 1'],
+    'absence needs zero CSV lines, one reference hit and exactly one output line');
+  const runningAt = fn.indexOf('StrCpy $R9 1');
+  assert.deepEqual(fn.slice(runningAt - 3, runningAt), ['${If} $0 > 0', '${AndIf} $2 = 0', '${AndIf} $3 = $0'],
+    'running needs only exact CSV lines, every line accounted for');
+  const exitGateAt = fn.indexOf('${If} $WSChkExit == "0"', refSetAt);
+  assert.ok(exitGateAt > 0 && exitGateAt < absentAt && exitGateAt < runningAt, 'both verdicts sit behind the independent exit-0 gate');
+  assert.ok(fn.slice(exitGateAt, fn.indexOf('Pop $5')).includes('${If} $1 = 0'), 'any malformed line blocks both verdicts');
+});
+
+test('CloseRunningApp: grace, one shared retry prompt, one extra batch, bounded capture, diagnostic log', () => {
+  const fn = section('Function ${UN}CloseRunningApp', 'FunctionEnd');
+  assert.ok(fn.includes('Sleep 500'), 'grace wait unchanged');
+  assert.deepEqual(fn.filter(line => line.startsWith('MessageBox')), [
+    'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$WSFailMsg" /SD IDCANCEL IDRETRY ws_close_retry IDCANCEL ws_close_cancel',
+  ], 'one shared retry prompt for consent and retry, defaulting to Cancel');
+  const promptAt = fn.findIndex(line => line.startsWith('MessageBox'));
+  const consentAt = fn.findIndex(line => line.includes('Choose Retry to close it (background sessions keep running), or Cancel to stop setup.'));
+  assert.ok(consentAt >= 0 && consentAt < promptAt && fn[consentAt].startsWith('StrCpy $WSFailMsg '), 'consent text is set before the first force close');
+  const silentGateAt = fn.indexOf('${If} ${Silent}');
+  assert.ok(silentGateAt >= 0 && fn[silentGateAt + 1] === '${OrIf} $PassiveMode = 1' && fn[silentGateAt + 2] === 'Goto ws_close_kill' && silentGateAt < consentAt,
+    'silent/passive modes skip the prompt entirely');
+  const cancelAt = fn.indexOf('ws_close_cancel:');
+  assert.equal(fn[cancelAt + 1], 'Abort "${PRODUCTNAME} is still running."', 'Cancel preserves the still-running abort');
+  assert.equal(fn.filter(line => line === 'StrCpy $WSCloseBatch 1').length, 1, 'the retry flag is set exactly once: one extra batch maximum');
+  assert.equal(fn.filter(line => line === 'Goto ws_close_prompt').length, 2, 'consent and retry share the single prompt instruction');
+  assert.equal(fn.filter(line => line === 'ws_close_kill:').length, 1, 'both prompts enter the same kill batch');
+  assert.deepEqual(fn.filter(line => line === '${LoopUntil} $R6 >= 20'), ['${LoopUntil} $R6 >= 20'], 'kill loop bounded at 20, not 5');
+  assert.ok(!fn.some(line => line.includes('LoopUntil') && line.includes('>= 5')));
+  const loopEndAt = fn.indexOf('${LoopUntil} $R6 >= 20');
+  const retryTextAt = fn.findIndex(line => line.includes('Choose Retry to try closing it again, or Cancel to stop setup.'));
+  assert.ok(retryTextAt > loopEndAt, 'retry text is offered only after a failed batch');
+  const retryGateAt = fn.indexOf('${IfNot} ${Silent}', loopEndAt);
+  assert.ok(retryGateAt > loopEndAt && retryGateAt < retryTextAt && fn[retryGateAt + 1] === '${AndIf} $PassiveMode <> 1',
+    'retry prompt re-checks silent/passive mode');
+  assert.ok(fn.indexOf('StrCpy $WSCloseBatch 1') > loopEndAt && fn.indexOf('StrCpy $WSCloseBatch 1') < retryTextAt);
+  const killAt = fn.findIndex(line => line.includes('taskkill.exe'));
+  assert.ok(killAt >= 0 && fn[killAt + 1] === 'Pop $WSKillExit' && fn[killAt - 1] === 'ClearErrors' && fn[killAt - 2] === 'Push "__WS_SENTINEL__"');
+  assert.ok(fn.includes('StrCmp $R7 "__WS_SENTINEL__" ws_kill_drained'));
+  assert.ok(fn.includes('${If} $1 < 1024'), 'captured output bounded during drain');
+  const drainedAt = fn.indexOf('ws_kill_drained:');
+  assert.ok(drainedAt > killAt && fn[drainedAt + 1] === 'Sleep 1000' && fn[drainedAt + 2] === 'Call ${UN}AppRunning',
+    'diagnostics saved before AppRunning runs');
+  const diagAt = fn.findIndex(line => line === 'FileOpen $R0 "$TEMP\\werkschaft-install-close.log" w');
+  assert.ok(diagAt > loopEndAt, 'diagnostic written only after the batches are exhausted');
+  assert.ok(fn.includes('StrCpy $R2 $WSKillOut 1024') && fn.includes('StrCpy $R2 $WSChkOut 1024'), 'diagnostic outputs truncated to 1024');
+  for (const field of ['image=', 'mode=', 'grace=', 'kill_attempts=', 'retry_used=', 'kill_exit=', 'kill_output=', 'chk_exit=', 'chk_output=']) {
+    assert.ok(fn.some(line => line.startsWith('FileWrite $R0 "' + field)), 'diagnostic field ' + field);
+  }
+  assert.ok(fn.indexOf('FileClose $R0') > diagAt);
+  const detailAt = fn.indexOf('DetailPrint "$WSFailMsg"');
+  assert.ok(detailAt > diagAt && fn[detailAt + 1] === 'SetErrorLevel 2' && fn[detailAt + 2] === 'Quit', 'passive failure pin preserved after the diagnostic');
+  assert.ok(fn.indexOf('Abort "$WSFailMsg"') > detailAt, 'interactive/silent failure still aborts with the failure text');
 });
 
 test('install: stages and validates the payload, then rename-asides owned entries and writes bundle-type nsis', () => {
@@ -120,7 +229,10 @@ test('install: stages and validates the payload, then rename-asides owned entrie
 });
 
 test('never touches user data, staged daemons or anything outside the install and its shortcuts', () => {
-  assert.doesNotMatch(CODE, /daemon-stages|dev\.werkschaft\.desktop\\|\$APPDATA|\$PROFILE|\$TEMP\\/i);
+  assert.doesNotMatch(CODE, /daemon-stages|dev\.werkschaft\.desktop\\|\$APPDATA|\$PROFILE/i);
+  // The sole TEMP exception is the overwrite-mode close-failure diagnostic.
+  assert.deepEqual(LINES.filter(line => line.includes('$TEMP')),
+    ['FileOpen $R0 "$TEMP\\werkschaft-install-close.log" w']);
   const removals = LINES.filter(line => /^(RMDir|Delete)\b/.test(line));
   assert.ok(removals.length > 0);
   for (const line of removals) {
@@ -445,8 +557,8 @@ test('passive /P: progress retained, staging silent with SetOverwrite try, expli
     'passive failure logs $WSFailMsg, sets error level 2 and quits instead of a waiting Abort');
   assert.ok(fail.includes('Abort "$WSFailMsg"'), 'interactive failure Abort retained');
   const close = section('!macro APP_PROCESS_FUNCTIONS', '!macroend');
-  const closePassiveAt = close.indexOf('${If} $PassiveMode = 1');
-  assert.ok(closePassiveAt > 0 && close[closePassiveAt + 1] === 'DetailPrint "$WSFailMsg"' && close[closePassiveAt + 2] === 'SetErrorLevel 2' && close[closePassiveAt + 3] === 'Quit',
+  const closePassiveAt = close.indexOf('DetailPrint "$WSFailMsg"');
+  assert.ok(closePassiveAt > 0 && close[closePassiveAt - 1] === '${If} $PassiveMode = 1' && close[closePassiveAt + 1] === 'SetErrorLevel 2' && close[closePassiveAt + 2] === 'Quit',
     'close-running-app passive failure logs $WSFailMsg before error level 2/Quit');
   assert.ok(close.some(line => line.startsWith('StrCpy $WSFailMsg "Could not close')), 'close failure message recorded in $WSFailMsg');
   assert.ok(close.includes('Abort "$WSFailMsg"'), 'close-running-app interactive Abort retained');
