@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +224,40 @@ func TestStoreSearchInvalidCursor(t *testing.T) {
 		if !errors.Is(err, ErrInvalidSearchCursor) {
 			t.Fatalf("cursor %q err=%v, want ErrInvalidSearchCursor", cursor, err)
 		}
+	}
+}
+
+// A grant set wider than SQLite's expression-depth limit must still match:
+// the last tuple's hit is returned and a denied folder (newest of all) never
+// leaks in to fill the page.
+func TestStoreSearchManyGrantTuples(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	const grantCount = 1100
+	folders := make([]Folder, 0, grantCount)
+	for i := 0; i < grantCount; i++ {
+		folders = append(folders, Folder{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: fmt.Sprintf("folder-%04d", i)})
+	}
+	first := searchMessage("p1", "w1", "folder-0000", "first", 100, "00000000000000000100:00000000000000000001")
+	first.PlainFallback = "needle first granted"
+	putSearchMessage(t, s, first)
+	last := searchMessage("p1", "w1", "folder-1099", "last", 200, "00000000000000000200:00000000000000000001")
+	last.PlainFallback = "needle last granted"
+	putSearchMessage(t, s, last)
+	denied := searchMessage("p1", "w1", "folder-denied", "denied", 300, "00000000000000000300:00000000000000000001")
+	denied.PlainFallback = "needle denied folder"
+	putSearchMessage(t, s, denied)
+
+	page, err := s.Search(ctx, SearchQuery{Folders: folders, Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("Search with %d grant tuples: %v", grantCount, err)
+	}
+	got := searchIDs(page.Hits)
+	want := []string{"p1/w1/folder-1099/last", "p1/w1/folder-0000/first"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("hits=%v want=%v (last granted tuple must match, denied must not)", got, want)
+	}
+	if page.NextCursor != "" {
+		t.Fatalf("cursor=%q, want none", page.NextCursor)
 	}
 }

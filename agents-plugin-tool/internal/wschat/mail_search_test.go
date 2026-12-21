@@ -360,3 +360,153 @@ func TestMailArchiveOptionsWiringAndEmptyAllowlist(t *testing.T) {
 		t.Fatalf("empty-allowlist search hits=%+v err=%v", page.Hits, err)
 	}
 }
+
+// The same (plugin, workspace, ext_msg_id) in two chat conversations is two
+// distinct messages: chat identity is unique only with conversation_ext_id.
+// The archive copy shares the exact canonical five-tuple with the conv-a
+// legacy row (equal ts/seq), so only that pair de-duplicates — preferring
+// the archive copy and borrowing its empty snippet/sender name from the
+// conv-a row alone, never from conv-b. Both Search and AuthorizedSearch
+// must return both hits in full and one-by-one without losing the cursor.
+func TestMailArchiveFederatedSearchSameExtMsgIDAcrossConversations(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", "conv-a", "inbox")
+	mailSearchFolder(t, cache, "plugin-a", "w", "conv-b", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u-a", map[string]any{"display_name": "Sender Alpha"}))
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u-b", map[string]any{"display_name": "Sender Beta"}))
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "conv-a", true, false)
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "conv-b", true, false)
+	legacyShared := func(conv, sender, text string) {
+		chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.message", "w", conv, "shared", map[string]any{
+			"ts_ms": 100, "seq": 1, "text_md": text, "sender_ext_id": sender,
+			"mail_meta": map[string]any{"subject": "legacy subject", "to": []any{"reader@example.invalid"}},
+		}))
+	}
+	legacyShared("conv-a", "u-a", "needle legacyalpha")
+	legacyShared("conv-b", "u-b", "needle legacybeta")
+	archived := mailSearchArchiveMessage("plugin-a", "w", "conv-a", "inbox", "shared", 100, 1, "needle archiveplain")
+	archived.PlainFallback = ""
+	archived.TextMD = ""
+	archived.Subject = "needle archivedsubject"
+	archived.SenderName = ""
+	archived.SenderExtID = "u-a"
+	putArchiveMail(t, archive, archived)
+
+	store := NewStoreWithMailArchive(cache, archive)
+	wantIDs := []string{"plugin-a/w/conv-b/shared", "plugin-a/w/conv-a/shared"}
+
+	page, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if got := hitIDs(page.Hits); strings.Join(got, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("Search hits=%v want=%v", got, wantIDs)
+	}
+	if page.Hits[0].Archived || page.Hits[0].Snippet != "needle legacybeta" {
+		t.Fatalf("conv-b hit must stay the legacy copy: archived=%v snippet=%q", page.Hits[0].Archived, page.Hits[0].Snippet)
+	}
+	if !page.Hits[1].Archived || len(page.Hits[1].Attachments) != 1 || page.Hits[1].Attachments[0].BlobID != "archive-blob" {
+		t.Fatalf("conv-a duplicate must prefer the archive copy: %+v", page.Hits[1].Message)
+	}
+	if page.Hits[1].Snippet != "needle legacyalpha" {
+		t.Fatalf("conv-a snippet=%q, want same-conversation legacyalpha (no borrowing from conv-b)", page.Hits[1].Snippet)
+	}
+
+	// Human pagination at limit=1 across the tied five-tuples before
+	// conversation_ext_id: a missing cursor here would lose conv-a.
+	gotIDs := []string{}
+	cursor := ""
+	for i := 0; i < 4; i++ {
+		paged, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Limit: 1, Cursor: cursor})
+		if err != nil {
+			t.Fatalf("Search page %d: %v", i, err)
+		}
+		if len(paged.Hits) != 1 {
+			t.Fatalf("Search page %d hits=%+v cursor=%q", i, paged.Hits, paged.NextCursor)
+		}
+		gotIDs = append(gotIDs, hitIDs(paged.Hits)...)
+		if paged.NextCursor == "" {
+			if i != len(wantIDs)-1 {
+				t.Fatalf("Search cursor ended early at page %d, got=%v want=%v", i, gotIDs, wantIDs)
+			}
+			break
+		}
+		cursor = paged.NextCursor
+	}
+	if strings.Join(gotIDs, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("Search paged ids=%v want=%v", gotIDs, wantIDs)
+	}
+
+	apage, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("AuthorizedSearch: %v", err)
+	}
+	if got := authorizedHitIDs(apage.Hits); strings.Join(got, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("AuthorizedSearch hits=%v want=%v", got, wantIDs)
+	}
+	if apage.Hits[0].Archived || apage.Hits[0].SenderDisplayName != "Sender Beta" || apage.Hits[0].Snippet != "needle legacybeta" {
+		t.Fatalf("conv-b authorized hit must stay legacy: %+v snippet=%q", apage.Hits[0].AuthorizedMessage, apage.Hits[0].Snippet)
+	}
+	if !apage.Hits[1].Archived || apage.Hits[1].SenderDisplayName != "Sender Alpha" {
+		t.Fatalf("conv-a authorized sender=%q archived=%v, want Sender Alpha borrowed from the same conversation only", apage.Hits[1].SenderDisplayName, apage.Hits[1].Archived)
+	}
+	if apage.Hits[1].Snippet != "needle legacyalpha" {
+		t.Fatalf("conv-a authorized snippet=%q, want needle legacyalpha", apage.Hits[1].Snippet)
+	}
+
+	gotIDs = gotIDs[:0]
+	cursor = ""
+	for i := 0; i < 4; i++ {
+		paged, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 1, Cursor: cursor})
+		if err != nil {
+			t.Fatalf("AuthorizedSearch page %d: %v", i, err)
+		}
+		if len(paged.Hits) != 1 {
+			t.Fatalf("AuthorizedSearch page %d hits=%+v cursor=%q", i, paged.Hits, paged.NextCursor)
+		}
+		gotIDs = append(gotIDs, authorizedHitIDs(paged.Hits)...)
+		if paged.NextCursor == "" {
+			if i != len(wantIDs)-1 {
+				t.Fatalf("AuthorizedSearch cursor ended early at page %d, got=%v want=%v", i, gotIDs, wantIDs)
+			}
+			break
+		}
+		cursor = paged.NextCursor
+	}
+	if strings.Join(gotIDs, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("AuthorizedSearch paged ids=%v want=%v", gotIDs, wantIDs)
+	}
+}
+
+// Archive ingestion trim-normalises IDs (normalizeMessage) while the legacy
+// cache stores adapter keys verbatim, so a leading-space conversation ID
+// must still dedupe to the archive copy and pass the authorized grant
+// re-check — without widening the grant to any other folder.
+func TestMailArchiveFederatedSearchLeadingSpaceIDs(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	archive := mailSearchArchive(t)
+	mailSearchFolder(t, cache, "plugin-a", "w", " inbox", "inbox")
+	chatUpsert(t, cache, "plugin-a", authorizedTestRecord("chat.user", "w", "", "u1", map[string]any{"display_name": "Legacy Sender"}))
+	authorizedTestPrefs(t, cache, "plugin-a", "w", " inbox", true, false)
+	mailSearchLegacy(t, cache, "plugin-a", "w", " inbox", "sharedspace", 100, 1, "needle spacedlegacy")
+	putArchiveMail(t, archive, mailSearchArchiveMessage("plugin-a", "w", " inbox", "inbox", "sharedspace", 100, 1, "needle spacedarchive"))
+
+	store := NewStoreWithMailArchive(cache, archive)
+	page, err := store.Search(ctx, SearchQuery{Domain: "mail", Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(page.Hits) != 1 || !page.Hits[0].Archived || page.Hits[0].ConversationExtID != "inbox" || page.Hits[0].Snippet != "needle spacedarchive" {
+		t.Fatalf("leading-space Search hits=%+v, want the single trimmed archive copy", page.Hits)
+	}
+	apage, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("AuthorizedSearch: %v", err)
+	}
+	if len(apage.Hits) != 1 || !apage.Hits[0].Archived || apage.Hits[0].ConversationExtID != "inbox" || apage.Hits[0].Snippet != "needle spacedarchive" {
+		t.Fatalf("leading-space AuthorizedSearch hits=%+v, want the single trimmed archive copy (grant re-check must not drop it)", apage.Hits)
+	}
+}

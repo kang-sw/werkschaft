@@ -32,29 +32,45 @@ func candidateTuple(m Message) []string {
 	return []string{m.SortKey, m.ExtMsgID, m.PluginID, m.WorkspaceExtID, m.ConversationExtID}
 }
 
-// mergeMailSearchCandidates de-duplicates by message identity
-// (plugin_id, workspace_ext_id, ext_msg_id) before truncation, preferring
-// the archive copy of a mail message so its attachment references (blob
-// SHA-256s / external links) survive. A preferred archive copy still
-// borrows an empty snippet or sender display name from the legacy copy.
-// The result is in canonical tuple DESC order, truncated to limit; the
-// returned cursor (when more distinct hits exist) is the last returned
-// hit's tuple. Callers fetch limit+1 per store, which is sufficient: a
-// store's own rows are identity-distinct, so the merged distinct count
-// reaches limit+1 whenever either side has a further hit.
+// candidateIdentity is the exact canonical five-tuple
+// (sort_key, ext_msg_id, plugin_id, workspace_ext_id, conversation_ext_id)
+// as a comparable array key — no separator joining, so embedded NULs or
+// other bytes in IDs cannot alias distinct tuples. Components are trimmed
+// because archive ingestion trim-normalises IDs and sort text
+// (wsmailarchive.normalizeMessage / CanonicalSortKeyText) while the legacy
+// cache stores adapter keys verbatim: an untrimmed legacy copy and its
+// trimmed archive copy are the same canonical tuple, and only an exact
+// match may de-duplicate or borrow snippet/sender fields.
+func candidateIdentity(m Message) [5]string {
+	return [5]string{
+		strings.TrimSpace(m.SortKey),
+		strings.TrimSpace(m.ExtMsgID),
+		strings.TrimSpace(m.PluginID),
+		strings.TrimSpace(m.WorkspaceExtID),
+		strings.TrimSpace(m.ConversationExtID),
+	}
+}
+
+// mergeMailSearchCandidates de-duplicates by exact canonical five-tuple
+// before truncation, preferring the archive copy of a mail message so its
+// attachment references (blob SHA-256s / external links) survive. Chat IDs
+// are unique only with conversation_ext_id (chat_messages UNIQUE includes
+// it), so the same ext_msg_id in two conversations stays two hits; the
+// archive copy replaces — and may borrow an empty snippet or sender
+// display name from — only the legacy row with the identical tuple, never
+// a different conversation's row. The result is in canonical tuple DESC
+// order, truncated to limit; the returned cursor (when more distinct hits
+// exist) is the last returned hit's tuple. Callers fetch limit+1 per store,
+// which is sufficient: each store's own rows are five-tuple-distinct, so
+// the merged distinct count reaches limit+1 whenever either side has a
+// further hit.
 func mergeMailSearchCandidates(legacy, archive []mailSearchCandidate, limit int) ([]mailSearchCandidate, string) {
-	byIdentity := map[string]int{}
+	byTuple := map[[5]string]int{}
 	merged := make([]mailSearchCandidate, 0, len(legacy)+len(archive))
 	add := func(c mailSearchCandidate, prefer bool) {
-		key := c.message.PluginID + "\x00" + c.message.WorkspaceExtID + "\x00" + c.message.ExtMsgID
-		if idx, dup := byIdentity[key]; dup {
+		key := candidateIdentity(c.message)
+		if idx, dup := byTuple[key]; dup {
 			if prefer {
-				if merged[idx].snippet == "" {
-					merged[idx].snippet = c.snippet
-				}
-				if merged[idx].senderDisplayName == "" {
-					merged[idx].senderDisplayName = c.senderDisplayName
-				}
 				merged[idx] = mailSearchCandidate{
 					message:           c.message,
 					senderDisplayName: firstNonEmpty(c.senderDisplayName, merged[idx].senderDisplayName),
@@ -63,7 +79,7 @@ func mergeMailSearchCandidates(legacy, archive []mailSearchCandidate, limit int)
 			}
 			return
 		}
-		byIdentity[key] = len(merged)
+		byTuple[key] = len(merged)
 		merged = append(merged, c)
 	}
 	for _, c := range legacy {
@@ -96,7 +112,12 @@ const draftsFolderExclusion = `NOT EXISTS (SELECT 1 FROM chat_conversations dc W
 // rows with agent_read_opt_in=1 for the session plugin allowlist, narrowed
 // by the query's workspace/conversation filters, minus workspace- and
 // conversation-tombstoned scopes. An empty result is a deny-all grant;
-// callers must not fall back to an unscoped archive search.
+// callers must not fall back to an unscoped archive search. Returned
+// components are trim-normalised to the archive store's canonical form
+// (its ingestion trims IDs and its Search trims grants): a leading-space
+// prefs ID would otherwise pass the archive SQL grant yet fail the
+// hitFolder re-check below and silently drop the archive copy. The legacy
+// side reads the prefs table directly, so its matching is unchanged.
 func (s *Store) authorizedMailFolders(ctx context.Context, plugins []string, workspace, conversation string) ([]wsmailarchive.Folder, error) {
 	folders := []wsmailarchive.Folder{}
 	if len(plugins) == 0 {
@@ -116,6 +137,9 @@ func (s *Store) authorizedMailFolders(ctx context.Context, plugins []string, wor
 			if err := rows.Scan(&f.PluginID, &f.WorkspaceExtID, &f.FolderExtID); err != nil {
 				return err
 			}
+			f.PluginID = strings.TrimSpace(f.PluginID)
+			f.WorkspaceExtID = strings.TrimSpace(f.WorkspaceExtID)
+			f.FolderExtID = strings.TrimSpace(f.FolderExtID)
 			folders = append(folders, f)
 		}
 		return rows.Err()
@@ -144,7 +168,11 @@ func (s *Store) archiveSearchCandidates(ctx context.Context, q wsmailarchive.Sea
 }
 
 func hitFolder(m wsmailarchive.Message) wsmailarchive.Folder {
-	return wsmailarchive.Folder{PluginID: m.PluginID, WorkspaceExtID: m.WorkspaceExtID, FolderExtID: m.FolderExtID}
+	return wsmailarchive.Folder{
+		PluginID:       strings.TrimSpace(m.PluginID),
+		WorkspaceExtID: strings.TrimSpace(m.WorkspaceExtID),
+		FolderExtID:    strings.TrimSpace(m.FolderExtID),
+	}
 }
 
 func archiveCandidate(m wsmailarchive.Message) mailSearchCandidate {
@@ -282,9 +310,10 @@ func firstNonZeroMS(a, b int64) int64 {
 
 // searchFederated is Store.Search with a mail archive attached: legacy
 // live rows from ext-cache plus retained archive rows (including mail the
-// server deleted and plugins since uninstalled), merged by identity with
-// the archive copy preferred. The archive side is scoped by the human
-// query's plugin/workspace/conversation filters; no agent opt-in applies
+// server deleted and plugins since uninstalled), merged by exact canonical
+// five-tuple with the archive copy preferred on a match. The archive side
+// is scoped by the human query's plugin/workspace/conversation filters; no
+// agent opt-in applies
 // to the human mailbox owner. The two stores are read sequentially, each
 // transaction closed before the next begins.
 func (s *Store) searchFederated(ctx context.Context, q SearchQuery, terms string, cursor []string, limit int) (SearchPage, error) {

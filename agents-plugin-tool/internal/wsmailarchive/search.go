@@ -169,15 +169,22 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 		WHERE mail_archive_fts MATCH ? AND m.folder_role <> 'drafts'`)
 	args := []any{terms}
 	if folders != nil {
-		sb.WriteString(" AND (")
-		for i, folder := range folders {
-			if i > 0 {
-				sb.WriteString(" OR ")
-			}
-			sb.WriteString("(m.plugin_id = ? AND m.workspace_ext_id = ? AND m.folder_ext_id = ?)")
-			args = append(args, folder.PluginID, folder.WorkspaceExtID, folder.FolderExtID)
+		// One JSON parameter carries the whole grant set: an OR chain of
+		// per-tuple ANDs exceeds SQLite's expression-depth limit (and, at
+		// wider sets, its variable limit) long before a user can opt in to
+		// a thousand folders. cleanFolders de-duplicated the tuples, so
+		// EXISTS matches a granted row at most once and never widens the
+		// grant set.
+		grants := make([][]string, 0, len(folders))
+		for _, folder := range folders {
+			grants = append(grants, []string{folder.PluginID, folder.WorkspaceExtID, folder.FolderExtID})
 		}
-		sb.WriteString(")")
+		grantsJSON, err := json.Marshal(grants)
+		if err != nil {
+			return page, err
+		}
+		sb.WriteString(` AND EXISTS (SELECT 1 FROM json_each(?) AS g WHERE json_extract(g.value, '$[0]') = m.plugin_id AND json_extract(g.value, '$[1]') = m.workspace_ext_id AND json_extract(g.value, '$[2]') = m.folder_ext_id)`)
+		args = append(args, string(grantsJSON))
 	}
 	for _, filter := range []struct{ column, value string }{
 		{"plugin_id", strings.TrimSpace(q.PluginID)},
