@@ -1,12 +1,13 @@
 'use strict';
 // Pure helpers for the guided remote-lock rescue: strict evidence built
 // from the ORIGINAL 409 remaining items (before any lossy diagnostic
-// projection), the legacy history correlation, the holder census, and
+// projection), the current locks-view check, the holder census, and
 // plan validation/comparison. Everything here reads own allowlisted
 // fields only, through a getter-proof accessor: a holder's session blob
 // and every other field are never read, spread, or stringified. Nothing
-// here synthesizes a cleanup Ack; terminal history is correlation
-// evidence only, and the rescue bypass remains explicit user consent.
+// here synthesizes a cleanup Ack; the current view proves only that no
+// blocker is visibly active or queued, and the rescue bypass remains
+// explicit user consent.
 const { versionCore, versionText, compareCore, parseVersion } = require('./daemon-version.cjs');
 const { isValidProfileName, parseRemoteContainmentError } = require('./full-stop-diagnostics.cjs');
 
@@ -16,7 +17,6 @@ const RESCUE_MAX_BYTES = 1024 * 1024;
 
 const UUID_SHAPE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const CONTENT_HASH = /^[0-9a-f]{64}$/;
-const ACCEPTED_HISTORY_OUTCOMES = new Set(['pass', 'fail', 'timeout', 'fenced', 'stopped', 'cancelled']);
 
 // Read one own field without consulting the prototype chain or letting a
 // hostile getter escape: a throwing accessor reads as absent.
@@ -38,8 +38,8 @@ function canonicalDomain(domain) {
 }
 
 // The exact domain string as received: case is preserved and never
-// folded, so a history attempt_id must match the 409 lock_domain
-// byte-for-byte. Inconsistent casing is failed evidence, not a match.
+// folded into a match. A case-variant of a blocker domain is rejected
+// as ambiguous evidence by the locks-view classifier below.
 function exactDomain(domain) {
   return typeof domain === 'string' && domain !== '' && UUID_SHAPE.test(domain) ? domain : null;
 }
@@ -222,10 +222,10 @@ function hasFrozenLockShape(source) {
     (source.cause === undefined || source.cause === '');
 }
 
-// Shared locks-view scan for correlateHistory and locksViewConflicts.
-// A view is usable evidence only when it carries no /api/locks error
-// (a present nonempty or non-string `error` fails closed), every
-// scanned item is a record with a well-formed attempt_id domain, and
+// Modern locks-view scan (the legacy classifier below never scans
+// history). A view is usable evidence only when it carries no
+// /api/locks error (a present nonempty or non-string `error` fails
+// closed), every scanned item is a record with a well-formed attempt_id domain, and
 // no attempt_id is a case-variant of a wanted domain (inconsistent
 // casing is ambiguous evidence, never a match). Malformed or missing
 // attempt ids fail the whole view: no partial matching. Returns the
@@ -266,60 +266,50 @@ function scanAttemptLists(view, wantedDomains, { requireHistory }) {
   return lists;
 }
 
-// Correlate basic entries against one GET /api/locks answer. Every
-// domain must match exactly one history attempt with a consistent
-// accepted terminal outcome, and no active/queued item may name a
-// domain. Returns correlated entries sorted by domain, or null.
-function correlateHistory(basicEntries, locksView) {
-  if (!Array.isArray(basicEntries)) return null;
-  const domains = new Set(basicEntries.map(entry => entry.domain));
-  const scanned = scanAttemptLists(locksView, domains, { requireHistory: true });
-  if (!scanned) return null;
-  for (const list of [scanned.active, scanned.queued]) {
-    for (const item of list) {
-      if (domains.has(own(item, 'attempt_id'))) return null;
-    }
-  }
-  const byAttempt = new Map();
-  for (const item of scanned.history) {
-    const attempt = own(item, 'attempt_id');
-    if (!domains.has(attempt)) continue;
-    const matches = byAttempt.get(attempt) || [];
-    matches.push(item);
-    byAttempt.set(attempt, matches);
-  }
-  const entries = [];
-  for (const basic of basicEntries) {
-    const matches = byAttempt.get(basic.domain) || [];
-    if (matches.length !== 1) return null;
-    const item = matches[0];
-    const outcome = own(item, 'outcome');
-    const state = own(item, 'state');
-    const execId = own(item, 'exec_id');
-    const finishedAt = own(item, 'finished_at');
-    if (typeof outcome !== 'string' || !ACCEPTED_HISTORY_OUTCOMES.has(outcome)) return null;
-    if (state !== outcome) return null;
-    if (!isBoundedId(execId)) return null;
-    if (!Number.isSafeInteger(finishedAt) || finishedAt <= 0) return null;
-    if (own(item, 'profile') !== basic.profile) return null;
-    // When the history row names its host, it must be the remote
-    // profile exactly; an absent host_id (older projections) is the
-    // only tolerated omission.
-    const hostId = own(item, 'host_id');
-    if (hostId !== undefined && hostId !== basic.profile) return null;
-    entries.push({
-      domain: basic.domain, profile: basic.profile, reason: basic.reason,
-      holderId: basic.holderId, execId, outcome, finishedAt,
-    });
-  }
-  entries.sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
-  return entries;
-}
-
-// True when a locks view names any of the domains as active/queued (or
-// the view is too malformed to prove it does not): fail closed.
-function locksViewConflicts(view, domains) {
+// True when a locks view conflicts with the wanted blocker domains
+// (or the view is too malformed to prove it does not): fail closed.
+//
+// Modern (default): unchanged spine-era check over active/queued (and
+// history when present in the view) via scanAttemptLists.
+//
+// Legacy ({ legacy: true }): the (6427)=a current-view check. History
+// is never read at all. The view must carry no error (absent or the
+// empty string), a summary object whose remote_active is strictly the
+// number 0, and active/queued arrays whose every entry is a record
+// with a valid UUID attempt_id and profile exactly "". Any entry
+// naming a blocker domain - exact or case-variant - conflicts, as
+// does the wanted set itself carrying a case collision, and any
+// remote (non-empty-profile) entry even on an unrelated domain.
+function locksViewConflicts(view, domains, { legacy = false } = {}) {
   const wanted = domains instanceof Set ? domains : new Set(domains);
+  if (legacy) {
+    if (!isRecord(view)) return true;
+    const error = own(view, 'error');
+    if (error !== undefined && error !== '') return true;
+    const summary = own(view, 'summary');
+    if (!isRecord(summary) || own(summary, 'remote_active') !== 0) return true;
+    const foldedWanted = new Map();
+    for (const domain of wanted) {
+      const folded = exactDomain(domain);
+      if (!folded) return true;
+      const key = folded.toLowerCase();
+      const prior = foldedWanted.get(key);
+      if (prior !== undefined && prior !== folded) return true;
+      foldedWanted.set(key, folded);
+    }
+    for (const name of ['active', 'queued']) {
+      const list = own(view, name);
+      if (!Array.isArray(list)) return true;
+      for (const item of list) {
+        if (!isRecord(item)) return true;
+        const attempt = exactDomain(own(item, 'attempt_id'));
+        if (!attempt) return true;
+        if (own(item, 'profile') !== '') return true;
+        if (foldedWanted.has(attempt.toLowerCase())) return true;
+      }
+    }
+    return false;
+  }
   const scanned = scanAttemptLists(view, wanted, { requireHistory: false });
   if (!scanned) return true;
   for (const list of [scanned.active, scanned.queued]) {
@@ -335,8 +325,9 @@ function locksViewConflicts(view, domains) {
 // refuses the whole rescue. Classification never infers from holder id
 // syntax. Returns null or {legacy, count, profiles, domains,
 // holderIds, entries} with profiles/domains/holderIds sorted distinct
-// and entries sorted by domain. locksView is required for legacy and
-// consulted (active/queued exclusion) for modern when provided.
+// and entries sorted by domain. locksView is required for legacy
+// (current-view check, history never consulted) and consulted
+// (active/queued exclusion) for modern when provided.
 function buildEvidence(sourceItems, { version, legacyCutover = false, locksView = null } = {}) {
   const gate = classifyDaemonVersion(version);
   if (!gate || !Array.isArray(sourceItems) || sourceItems.length === 0) return null;
@@ -354,10 +345,12 @@ function buildEvidence(sourceItems, { version, legacyCutover = false, locksView 
     const remote = parseRemoteContainmentError(source.error);
     if (!remote) return null;
     if (legacy) {
-      // The frozen 0.55.x wire carries no spine fields.
-      if (!(source.lockProfile === undefined || source.lockProfile === '') ||
-          !(source.remoteUnverifiedTerminal === undefined || source.remoteUnverifiedTerminal === false) ||
-          !(source.remoteCleanupState === undefined || source.remoteCleanupState === '')) return null;
+      // The frozen 0.55.x wire carries no modern proof fields at all:
+      // even a false/empty spelling is a modern field the legacy wire
+      // cannot carry, so its presence contradicts the frozen shape.
+      if (source.lockProfile !== undefined ||
+          source.remoteUnverifiedTerminal !== undefined ||
+          source.remoteCleanupState !== undefined) return null;
     } else {
       if (source.remoteUnverifiedTerminal !== true) return null;
       if (source.lockProfile !== remote.profile) return null;
@@ -367,16 +360,18 @@ function buildEvidence(sourceItems, { version, legacyCutover = false, locksView 
       domain, profile: remote.profile, reason: remote.reason, holderId: source.id,
     });
   }
-  let entries;
   if (legacy) {
-    entries = correlateHistory(basic, locksView);
-    if (!entries) return null;
-  } else {
-    if (locksView !== null && locksViewConflicts(locksView, domains)) return null;
-    entries = basic
-      .map(entry => ({ ...entry, execId: null, outcome: null, finishedAt: null }))
-      .sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
+    // (6427)=a: every legacy read must pass the current-view check;
+    // a missing view proves nothing. Entries carry only the blocker
+    // identity from the original 409 - never history fields.
+    if (locksView === null || locksView === undefined ||
+        locksViewConflicts(locksView, domains, { legacy: true })) return null;
+  } else if (locksView !== null && locksViewConflicts(locksView, domains)) {
+    return null;
   }
+  const entries = basic
+    .map(entry => ({ ...entry }))
+    .sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
   const profiles = [...new Set(entries.map(entry => entry.profile))].sort();
   const holderIds = entries.map(entry => entry.holderId).sort();
   if (new Set(holderIds).size !== holderIds.length) return null;
@@ -475,9 +470,7 @@ function sameEntryList(a, b) {
     const other = b[i];
     return isRecord(entry) && isRecord(other) &&
       entry.domain === other.domain && entry.profile === other.profile &&
-      entry.reason === other.reason && entry.holderId === other.holderId &&
-      entry.execId === other.execId && entry.outcome === other.outcome &&
-      entry.finishedAt === other.finishedAt;
+      entry.reason === other.reason && entry.holderId === other.holderId;
   });
 }
 
@@ -527,14 +520,6 @@ function validatePlan(plan) {
     const reason = own(entry, 'reason');
     if (reason !== 'not_durably_recorded' && reason !== 'not_acknowledged') return null;
     if (!isBoundedId(own(entry, 'holderId'))) return null;
-    if (legacy) {
-      if (!isBoundedId(own(entry, 'execId'))) return null;
-      if (!ACCEPTED_HISTORY_OUTCOMES.has(own(entry, 'outcome'))) return null;
-      const finishedAt = own(entry, 'finishedAt');
-      if (!Number.isSafeInteger(finishedAt) || finishedAt <= 0) return null;
-    } else if (own(entry, 'execId') !== null || own(entry, 'outcome') !== null || own(entry, 'finishedAt') !== null) {
-      return null;
-    }
   }
   if (!Array.isArray(residuals)) return null;
   // Residuals are a legacy-cutover-only allowance: a modern plan
@@ -568,8 +553,7 @@ function validatePlan(plan) {
     holderIds: [...holderIds],
     entries: entries.map(entry => ({
       domain: own(entry, 'domain'), profile: own(entry, 'profile'), reason: own(entry, 'reason'),
-      holderId: own(entry, 'holderId'), execId: own(entry, 'execId'),
-      outcome: own(entry, 'outcome'), finishedAt: own(entry, 'finishedAt'),
+      holderId: own(entry, 'holderId'),
     })),
     residuals: residuals.map(residual => ({
       id: own(residual, 'id'), pid: own(residual, 'pid'), protocol: own(residual, 'protocol'),
@@ -604,11 +588,11 @@ function freezePlan(plan) {
 }
 
 module.exports = {
-  RESCUE_MAX_BYTES, ACCEPTED_HISTORY_OUTCOMES,
+  RESCUE_MAX_BYTES,
   classifyDaemonVersion, ownerProofFromHealth, normalizeCutoverOwnerProof, sameOwnerProof,
   REMOTE_LOCK_RESCUE_TITLE, REMOTE_LOCK_RESCUE_FALLBACK, remoteLockRescueMessage,
   buildRescuePromptMessage,
-  canonicalDomain, exactDomain, isValidHolderId, extractRemainingSource, buildEvidence, correlateHistory,
+  canonicalDomain, exactDomain, isValidHolderId, extractRemainingSource, buildEvidence,
   locksViewConflicts, summarizeHolderCensus,
   validatePlan, sameEvidence, sameEntryList, sameResidualList, freezePlan,
 };

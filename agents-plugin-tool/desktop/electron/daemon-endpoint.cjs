@@ -11,8 +11,8 @@ const {
 } = require('./full-stop-diagnostics.cjs');
 const {
   RESCUE_MAX_BYTES, classifyDaemonVersion, ownerProofFromHealth, sameOwnerProof,
-  extractRemainingSource, buildEvidence, correlateHistory, locksViewConflicts,
-  summarizeHolderCensus, validatePlan, sameEvidence, sameEntryList, sameResidualList, freezePlan,
+  extractRemainingSource, buildEvidence, locksViewConflicts,
+  summarizeHolderCensus, validatePlan, sameEvidence, sameResidualList, freezePlan,
 } = require('./remote-lock-rescue.cjs');
 const { parseVersion } = require('./daemon-version.cjs');
 
@@ -383,7 +383,7 @@ class Daemon {
   // items are not strict remote-only evidence on this verified daemon.
   // resumeRemoteRescue(plan, { legacyCutover, callerVersion }) runs only
   // after the user consented to that plan: it re-verifies the same
-  // daemon, re-reads the holder census and lock history read-only,
+  // daemon, re-reads the holder census and current locks view read-only,
   // stops verified PTY residuals in legacy cutover only (never via
   // /holders on modern), rechecks with an unflagged
   // /shutdown/all (modern daemons only then receive
@@ -424,13 +424,14 @@ class Daemon {
     return value;
   }
 
-  // Modern daemons answer /api/locks?history=0 with the same active
-  // and queued lists but no cold history, so a large retained history
-  // cannot overflow the rescue read bound. Legacy daemons get the
-  // exact frozen /api/locks route, whose history the correlation
-  // needs.
-  _locksRoute(legacy) {
-    return legacy ? '/api/locks' : '/api/locks?history=0';
+  // Every rescue locks read uses the literal ?history=0 route: the
+  // frozen 0.55.x route decodes any other history value (including a
+  // bare /api/locks) as include-history, whose snapshot can overflow
+  // the rescue read bound and is never consulted for eligibility
+  // ((6427)=a). Both legacy and modern daemons retain summary and the
+  // current active/queued lists on this route.
+  _locksRoute() {
+    return '/api/locks?history=0';
   }
 
   async _stopVerifiedHolder(id) {
@@ -453,7 +454,7 @@ class Daemon {
       if (!gate) return null;
       const legacy = gate.kind === 'legacy';
       if (legacy && legacyCutover !== true) return null;
-      const locksView = await this._readRescueJson(this._locksRoute(legacy));
+      const locksView = await this._readRescueJson(this._locksRoute());
       const evidence = buildEvidence(source, { version: fresh.version, legacyCutover, locksView });
       if (!evidence) return null;
       const listing = await this._readRescueJson('/holders');
@@ -493,15 +494,15 @@ class Daemon {
         if (!proof || !sameOwnerProof(proof, plan.ownerProof)) return notSent();
       }
       // Read-only revalidation of the same identity, census, and
-      // history before any destructive POST (the unflagged
+      // current locks view before any destructive POST (the unflagged
       // /shutdown/all below stops holders itself).
       let census;
       try {
         const listing = await this._readRescueJson('/holders');
         census = summarizeHolderCensus(listing, new Set(plan.holderIds), { allowResiduals: plan.legacy });
         if (!census || !sameResidualList(census.residuals, plan.residuals)) return notSent();
-        const locksView = await this._readRescueJson(this._locksRoute(plan.legacy));
-        if (!historyMatchesPlan(plan, locksView)) return notSent();
+        const locksView = await this._readRescueJson(this._locksRoute());
+        if (!locksViewMatchesPlan(plan, locksView)) return notSent();
       } catch { return notSent(); }
       // Verified PTY residuals are stopped via /holders in legacy
       // cutover only; on modern the daemon's own full stop owns
@@ -532,7 +533,7 @@ class Daemon {
       if (ownField(recheck, 'kind') !== 'incomplete') return recheck;
       let evidence = null;
       try {
-        const freshLocks = await this._readRescueJson(this._locksRoute(plan.legacy));
+        const freshLocks = await this._readRescueJson(this._locksRoute());
         evidence = buildEvidence(ownField(recheck, 'rescueSource'), {
           version: plan.version, legacyCutover, locksView: freshLocks,
         });
@@ -593,17 +594,12 @@ function ownField(item, key) {
   } catch { return undefined; }
 }
 
-// Fresh-history agreement with a plan: legacy needs the exact same
-// correlation; modern only needs no domain turned active/queued.
-function historyMatchesPlan(plan, locksView) {
-  if (plan.legacy) {
-    const basic = plan.entries.map(entry => ({
-      domain: entry.domain, profile: entry.profile, reason: entry.reason, holderId: entry.holderId,
-    }));
-    const correlated = correlateHistory(basic, locksView);
-    return !!correlated && sameEntryList(correlated, plan.entries);
-  }
-  return !locksViewConflicts(locksView, plan.domains);
+// Fresh locks-view agreement with a plan through the shared
+// classifier: legacy passes only the (6427)=a current-view check
+// (history never consulted); modern is unchanged - no domain may
+// have turned active/queued.
+function locksViewMatchesPlan(plan, locksView) {
+  return !locksViewConflicts(locksView, plan.domains, { legacy: plan.legacy === true });
 }
 
 // { kind: 'stopped' | 'incomplete' (remaining, remainingItems) |

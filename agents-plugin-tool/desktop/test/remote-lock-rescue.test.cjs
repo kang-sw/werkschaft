@@ -25,12 +25,12 @@ function legacyItem({ domain, holder, profile, reason }) {
 }
 
 const CASES = [
-  { domain: '11111111-1111-4111-8111-111111111111', holder: 'gc-pass1', profile: 'builder-1', reason: REASON_NOT_RECORDED, outcome: 'pass' },
-  { domain: '22222222-2222-4222-8222-222222222222', holder: 'gc-fail1', profile: 'builder-1', reason: REASON_NOT_ACKED, outcome: 'fail' },
-  { domain: '33333333-3333-4333-8333-333333333333', holder: 'gc-time1', profile: 'offload2', reason: REASON_NOT_RECORDED, outcome: 'timeout' },
-  { domain: '44444444-4444-4444-8444-444444444444', holder: 'gc-fenc1', profile: 'offload2', reason: REASON_NOT_ACKED, outcome: 'fenced' },
-  { domain: '55555555-5555-4555-8555-555555555555', holder: 'gc-stop1', profile: 'builder-1', reason: REASON_NOT_RECORDED, outcome: 'stopped' },
-  { domain: '66666666-6666-4666-8666-666666666666', holder: 'gc-canc1', profile: 'offload2', reason: REASON_NOT_ACKED, outcome: 'cancelled' },
+  { domain: '11111111-1111-4111-8111-111111111111', holder: 'gc-pass1', profile: 'builder-1', reason: REASON_NOT_RECORDED },
+  { domain: '22222222-2222-4222-8222-222222222222', holder: 'gc-fail1', profile: 'builder-1', reason: REASON_NOT_ACKED },
+  { domain: '33333333-3333-4333-8333-333333333333', holder: 'gc-time1', profile: 'offload2', reason: REASON_NOT_RECORDED },
+  { domain: '44444444-4444-4444-8444-444444444444', holder: 'gc-fenc1', profile: 'offload2', reason: REASON_NOT_ACKED },
+  { domain: '55555555-5555-4555-8555-555555555555', holder: 'gc-stop1', profile: 'builder-1', reason: REASON_NOT_RECORDED },
+  { domain: '66666666-6666-4666-8666-666666666666', holder: 'gc-canc1', profile: 'offload2', reason: REASON_NOT_ACKED },
 ];
 const legacyItems = cases => cases.map(legacyItem);
 const modernItems = cases => cases.map(c => ({
@@ -40,21 +40,36 @@ const sourceOf = items => rescue.extractRemainingSource(items);
 const legacyBuild = (items, locks = freshLocks()) => rescue.buildEvidence(
   sourceOf(items), { version: '0.55.12', legacyCutover: true, locksView: locks });
 
-test('legacy evidence: every accepted terminal outcome correlates exactly', () => {
-  const evidence = legacyBuild(legacyItems(CASES));
+test('legacy evidence: current view only, blockers aged out of history', () => {
+  // The frozen fixture is the ?history=0 answer shape: history is
+  // empty (every blocker aged out) and active/queued hold only
+  // unrelated local work. Eligibility comes from the current view
+  // plus the 409 evidence alone - no history row is needed.
+  const view = freshLocks();
+  assert.deepEqual(view.history, []);
+  for (const list of [view.active, view.queued]) {
+    for (const item of list) {
+      assert.equal(CASES.some(c => c.domain === item.attempt_id), false);
+      assert.equal(item.profile, '');
+    }
+  }
+  const evidence = legacyBuild(legacyItems(CASES), view);
   assert.equal(evidence.legacy, true);
   assert.equal(evidence.count, 6);
   assert.deepEqual(evidence.profiles, ['builder-1', 'offload2']);
   assert.deepEqual(evidence.domains, CASES.map(c => c.domain).sort());
   assert.deepEqual(evidence.holderIds, CASES.map(c => c.holder).sort());
-  assert.deepEqual(evidence.entries.map(e => e.outcome).sort(),
-    ['cancelled', 'fail', 'fenced', 'pass', 'stopped', 'timeout']);
+  const expected = [...CASES]
+    .map(c => ({
+      domain: c.domain, profile: c.profile,
+      reason: c.reason === REASON_NOT_RECORDED ? 'not_durably_recorded' : 'not_acknowledged',
+      holderId: c.holder,
+    }))
+    .sort((a, b) => (a.domain < b.domain ? -1 : 1));
+  assert.deepEqual(evidence.entries, expected);
   for (const entry of evidence.entries) {
-    const c = CASES.find(x => x.domain === entry.domain);
-    assert.equal(entry.profile, c.profile);
-    assert.equal(entry.reason, c.reason === REASON_NOT_RECORDED ? 'not_durably_recorded' : 'not_acknowledged');
-    assert.ok(entry.execId.startsWith('exec_'));
-    assert.ok(entry.finishedAt > 0);
+    assert.deepEqual(Object.keys(entry).sort(), ['domain', 'holderId', 'profile', 'reason'],
+      'legacy entries carry identity only, never history fields');
   }
   // No session material is ever carried into evidence.
   assert.equal(JSON.stringify(evidence).includes('SECRET'), false);
@@ -74,58 +89,121 @@ test('legacy evidence never reads the session field (getter trap)', () => {
   assert.equal('session' in source[0], false);
   const evidence = rescue.buildEvidence(source, {
     version: '0.55.12', legacyCutover: true,
-    locksView: { active: [], queued: [], history: freshLocks().history.filter(h => h.attempt_id === CASES[0].domain) },
+    locksView: freshLocks(),
   });
   assert.equal(evidence.count, 1);
   assert.equal(reads, 0);
 });
 
-test('legacy negatives: released, active/queued, missing, duplicate, mismatched history', () => {
-  const one = [CASES[0]];
-  // released outcome (the frozen fixture's seventh row is released)
-  const released = legacyItems([{ ...CASES[0], domain: '77777777-7777-4777-8777-777777777777' }]);
-  assert.equal(legacyBuild(released), null, 'released history outcome');
-  // duplicate history match
-  const dup = freshLocks();
-  dup.history.push({ ...dup.history[0] });
-  assert.equal(legacyBuild(legacyItems(one), dup), null, 'duplicate history');
-  // missing history
-  const missing = freshLocks();
-  missing.history = missing.history.filter(h => h.attempt_id !== CASES[0].domain);
-  assert.equal(legacyBuild(legacyItems(one), missing), null, 'missing history');
-  // state/outcome inconsistency
-  const inconsistent = freshLocks();
-  inconsistent.history[0].state = 'fail';
-  assert.equal(legacyBuild(legacyItems(one), inconsistent), null, 'state != outcome');
-  // bad outcome vocabulary
-  const badOutcome = freshLocks();
-  badOutcome.history[0].state = 'released'; badOutcome.history[0].outcome = 'released';
-  assert.equal(legacyBuild(legacyItems(one), badOutcome), null, 'released outcome field');
-  // empty exec_id / zero finished_at
-  for (const mutate of [
-    h => { h.exec_id = ''; },
-    h => { h.exec_id = 42; },
-    h => { h.finished_at = 0; },
-    h => { h.finished_at = -5; },
-    h => { h.finished_at = 1.5; },
-    h => { delete h.finished_at; },
-    h => { h.profile = 'other-host'; },
+test('legacy current view: positives never consult history; every violation refuses', () => {
+  const items = legacyItems([CASES[0]]);
+  const domain = CASES[0].domain;
+  const conflicts = (view, domains = [domain]) =>
+    rescue.locksViewConflicts(view, domains, { legacy: true });
+  const reject = (view, label) => {
+    assert.equal(legacyBuild(items, view), null, label);
+    assert.equal(conflicts(view), true, label);
+  };
+
+  // Positives: empty-string error, a summary carrying only
+  // remote_active, local active/queued work, and history in any
+  // shape - matching, released, malformed, or not even an array -
+  // none of it is read for eligibility.
+  const positives = [
+    () => freshLocks(),
+    () => ({ ...freshLocks(), error: '' }),
+    () => ({ summary: { remote_active: 0 }, active: [], queued: [] }),
+    () => ({ ...freshLocks(), history: 'not-an-array' }),
+    () => ({
+      ...freshLocks(),
+      history: [
+        { attempt_id: domain, state: 'released', outcome: 'released', profile: 'other-host' },
+        { attempt_id: '', profile: 'builder-1' },
+        { attempt_id: 42 },
+        'garbage',
+      ],
+    }),
+    () => ({ ...freshLocks(), history: undefined }),
+  ];
+  for (const make of positives) assert.ok(legacyBuild(items, make()));
+  // History is not even read: a throwing getter stays untouched.
+  {
+    let reads = 0;
+    const view = freshLocks();
+    Object.defineProperty(view, 'history', {
+      enumerable: true,
+      get() { reads++; throw new Error('SECRET_HISTORY'); },
+    });
+    assert.ok(legacyBuild(items, view));
+    assert.equal(conflicts(view), false);
+    assert.equal(reads, 0, 'legacy classifier never reads history');
+  }
+
+  // Malformed views and error evidence.
+  for (const view of [null, {}, [], 'x', 42, { active: [], queued: [] }]) reject(view, 'shape');
+  assert.equal(rescue.buildEvidence(sourceOf(items), { version: '0.55.12', legacyCutover: true }), null,
+    'missing locks view proves nothing');
+  for (const error of ['lock state unavailable', 42, { message: 'x' }, null, 0, false]) {
+    reject({ ...freshLocks(), error }, `error=${String(error)}`);
+  }
+  // summary.remote_active must be the number 0 - string "0" refuses.
+  for (const summary of [
+    undefined, null, [], 'x', {},
+    { remote_active: '0' }, { remote_active: 1 }, { remote_active: -1 },
+    { remote_active: 0.5 }, { remote_active: true }, { remote_active: null },
   ]) {
     const view = freshLocks();
-    mutate(view.history[0]);
-    assert.equal(legacyBuild(legacyItems(one), view), null);
+    if (summary === undefined) delete view.summary; else view.summary = summary;
+    reject(view, `summary=${JSON.stringify(summary)}`);
   }
-  // active/queued match for the domain
-  const active = freshLocks();
-  active.active = [{ attempt_id: CASES[0].domain, profile: 'builder-1', exec_id: 'exec_a-b-c', state: 'active', outcome: 'x', finished_at: 0 }];
-  assert.equal(legacyBuild(legacyItems(one), active), null, 'active match');
-  const queued = freshLocks();
-  queued.queued = [{ attempt_id: CASES[0].domain }];
-  assert.equal(legacyBuild(legacyItems(one), queued), null, 'queued match');
-  // malformed locks view shapes
-  for (const view of [null, {}, { active: [], queued: [] }, { active: {}, queued: [], history: [] }, 'x']) {
-    assert.equal(legacyBuild(legacyItems(one), view), null);
+  // active/queued must be arrays of records with a valid UUID
+  // attempt_id and profile exactly "".
+  for (const name of ['active', 'queued']) {
+    for (const mutate of [
+      v => { delete v[name]; },
+      v => { v[name] = {}; },
+      v => { v[name] = 'x'; },
+      v => { v[name] = null; },
+      v => { v[name] = ['x']; },
+      v => { v[name] = [null]; },
+      v => { v[name] = [42]; },
+      v => { v[name] = [{ profile: '' }]; },
+      v => { v[name] = [{ attempt_id: '', profile: '' }]; },
+      v => { v[name] = [{ attempt_id: 42, profile: '' }]; },
+      v => { v[name] = [{ attempt_id: null, profile: '' }]; },
+      v => { v[name] = [{ attempt_id: 'not-a-uuid', profile: '' }]; },
+      v => { v[name] = [{ attempt_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa', profile: '' }]; },
+      v => { v[name] = [{ attempt_id: '99999999-9999-4999-8999-999999999999' }]; },
+      v => { v[name] = [{ attempt_id: '99999999-9999-4999-8999-999999999999', profile: 'builder-1' }]; },
+      v => { v[name] = [{ attempt_id: '99999999-9999-4999-8999-999999999999', profile: null }]; },
+      v => { v[name] = [{ attempt_id: '99999999-9999-4999-8999-999999999999', profile: 42 }]; },
+      v => { v[name] = [{ attempt_id: domain, profile: '' }]; },
+    ]) {
+      const view = freshLocks();
+      mutate(view);
+      reject(view, `${name} entry`);
+    }
   }
+  // Case variants of a blocker domain conflict in either array; the
+  // wanted set itself must not carry a case collision. Exact casing
+  // on the 409 side is preserved when the view is clean.
+  const lettered = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+  const lowerItems = legacyItems([{ ...CASES[0], domain: lettered }]);
+  for (const name of ['active', 'queued']) {
+    const view = freshLocks();
+    view[name] = [{ attempt_id: lettered.toUpperCase(), profile: '' }];
+    assert.equal(legacyBuild(lowerItems, view), null, `case-variant ${name}`);
+    assert.equal(rescue.locksViewConflicts(view, [lettered], { legacy: true }), true);
+  }
+  const upperEvidence = legacyBuild(legacyItems([{ ...CASES[0], domain: lettered.toUpperCase() }]), freshLocks());
+  assert.equal(upperEvidence.count, 1);
+  assert.equal(upperEvidence.domains[0], lettered.toUpperCase());
+  const colliding = legacyItems([
+    { ...CASES[0], domain: lettered },
+    { ...CASES[1], domain: lettered.toUpperCase() },
+  ]);
+  assert.equal(legacyBuild(colliding, freshLocks()), null, '409 case collision');
+  assert.equal(conflicts(freshLocks(), [lettered, lettered.toUpperCase()]), true);
 });
 
 test('legacy negatives: frozen-shape and suffix violations refuse the whole census', () => {
@@ -155,8 +233,13 @@ test('legacy negatives: frozen-shape and suffix violations refuse the whole cens
     item => { item.error = suffix('a/b', REASON_NOT_RECORDED); },
     item => { item.error = `${CONTAINMENT}: remote profile builder-1 ${REASON_NOT_RECORDED}`; },
     item => { item.lock_profile = 'builder-1'; },
+    item => { item.lock_profile = ''; },
+    item => { item.lock_profile = 42; },
     item => { item.remote_unverified_terminal = true; },
+    item => { item.remote_unverified_terminal = false; },
+    item => { item.remote_unverified_terminal = 0; },
     item => { item.remote_cleanup_state = 'acked'; },
+    item => { item.remote_cleanup_state = ''; },
   ];
   for (const mutate of bad) {
     assert.equal(legacyBuild(mutateItem(mutate)), null);
@@ -169,6 +252,15 @@ test('legacy negatives: frozen-shape and suffix violations refuse the whole cens
   const dupeDomain = legacyItems(CASES);
   dupeDomain[1].lock_domain = dupeDomain[0].lock_domain;
   assert.equal(legacyBuild(dupeDomain), null);
+  // Zero or absent protocol/started_at are the frozen shape (the
+  // 0.55.x wire omits zero fields).
+  for (const mutate of [
+    item => { delete item.protocol; },
+    item => { delete item.started_at; },
+    item => { delete item.protocol; delete item.started_at; delete item.restart_safe; },
+  ]) {
+    assert.ok(legacyBuild(mutateItem(mutate)), 'absent frozen fields accepted');
+  }
   // Empty census refuses.
   assert.equal(rescue.buildEvidence([], { version: '0.55.12', legacyCutover: true, locksView: freshLocks() }), null);
   assert.equal(rescue.buildEvidence(sourceOf([]), { version: '0.55.12', legacyCutover: true, locksView: freshLocks() }), null);
@@ -198,7 +290,10 @@ test('modern evidence: spine fields required and matching, no cleanup proof', ()
   assert.equal(evidence.legacy, false);
   assert.equal(evidence.count, 2);
   assert.deepEqual(evidence.profiles, ['builder-1', 'offload2']);
-  assert.equal(evidence.entries[0].execId, null);
+  assert.deepEqual(evidence.entries, [
+    { domain: CASES[0].domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' },
+    { domain: CASES[2].domain, profile: 'offload2', reason: 'not_durably_recorded', holderId: 'gc-time1' },
+  ]);
   // Without a locks view it still classifies on the spine alone.
   assert.ok(rescue.buildEvidence(sourceOf(items), { version: '0.56.0' }));
   assert.ok(rescue.buildEvidence(sourceOf(items), { version: '0.57.0-dev' }));
@@ -312,66 +407,27 @@ test('census: only a verified RUNNING PTY residual in legacy mode; lock ids only
   assert.equal(reads, 0);
 });
 
-test('locks view: error field, malformed attempt ids, casing, and host_id fail closed without partial matches', () => {
-  const one = [CASES[0]];
-  const items = legacyItems(one);
-  // /api/locks error (lock_view.go) is failed evidence, as is a
-  // malformed non-string error value.
+test('locks view: modern default unchanged, legacy ignores history entirely', () => {
+  const domain = CASES[0].domain;
+  // Modern (default) still fails closed on a view error and on
+  // malformed attempt ids anywhere it scans, history included.
   for (const error of ['lock state unavailable', 42, { message: 'x' }]) {
     const view = freshLocks();
     view.error = error;
-    assert.equal(legacyBuild(items, view), null, String(error));
-    assert.equal(rescue.locksViewConflicts(view, [CASES[0].domain]), true);
+    assert.equal(rescue.locksViewConflicts(view, [domain]), true);
+    assert.equal(rescue.locksViewConflicts(view, [domain], { legacy: true }), true);
   }
-  // Malformed or missing attempt ids anywhere fail the whole view,
-  // even on an unrelated history row (no partial matching).
-  for (const mutate of [
-    view => { view.history.push({ attempt_id: '', profile: 'builder-1' }); },
-    view => { view.history.push({ profile: 'builder-1' }); },
-    view => { view.history.push({ attempt_id: 42 }); },
-    view => { view.history.push({ attempt_id: 'not-a-domain' }); },
-    view => { view.active.push({ profile: 'builder-1' }); },
-    view => { view.queued.push({ attempt_id: null }); },
-  ]) {
-    const view = freshLocks();
-    mutate(view);
-    assert.equal(legacyBuild(items, view), null);
-  }
-  // Inconsistent casing is rejected, never silently folded: an
-  // uppercase 409 domain does not match a lowercase history attempt,
-  // and a case-variant duplicate makes an exact match ambiguous.
-  // (CASES domains are digit-only, so use a lettered domain here.)
-  const lettered = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
-  const lowerItems = legacyItems([{ ...CASES[0], domain: lettered }]);
-  const upperItems = legacyItems([{ ...CASES[0], domain: lettered.toUpperCase() }]);
-  const letteredView = attempt => {
-    const view = freshLocks();
-    view.history[0].attempt_id = attempt;
-    return view;
-  };
-  assert.equal(legacyBuild(upperItems, letteredView(lettered)), null, 'upper 409 vs lower history');
-  const variantDup = letteredView(lettered);
-  variantDup.history.push({ ...variantDup.history[0], attempt_id: lettered.toUpperCase() });
-  assert.equal(legacyBuild(lowerItems, variantDup), null, 'case-variant duplicate');
-  const variantActive = letteredView(lettered);
-  variantActive.active.push({ attempt_id: lettered.toUpperCase() });
-  assert.equal(legacyBuild(lowerItems, variantActive), null, 'case-variant active');
-  assert.equal(rescue.locksViewConflicts(variantActive, [lettered]), true);
-  // Exact casing on both sides is preserved and still correlates.
-  const upperEvidence = legacyBuild(upperItems, letteredView(lettered.toUpperCase()));
-  assert.equal(upperEvidence.count, 1);
-  assert.equal(upperEvidence.domains[0], lettered.toUpperCase());
-  // host_id, when present on the matching row, must equal the profile
-  // exactly; absent host_id (older projections) is tolerated.
-  const badHost = freshLocks();
-  badHost.history[0].host_id = 'other-host';
-  assert.equal(legacyBuild(items, badHost), null, 'host_id mismatch');
-  const emptyHost = freshLocks();
-  emptyHost.history[0].host_id = '';
-  assert.equal(legacyBuild(items, emptyHost), null, 'empty host_id');
-  const noHost = freshLocks();
-  delete noHost.history[0].host_id;
-  assert.ok(legacyBuild(items, noHost), 'absent host_id tolerated');
+  const badHistory = freshLocks();
+  badHistory.history = [{ attempt_id: 'not-a-domain', profile: 'builder-1' }];
+  assert.equal(rescue.locksViewConflicts(badHistory, [domain]), true,
+    'modern still scans a present history');
+  assert.equal(rescue.locksViewConflicts(badHistory, [domain], { legacy: true }), false,
+    'legacy never consults history');
+  assert.ok(legacyBuild(legacyItems([CASES[0]]), badHistory));
+  // Modern active/queued domain matches still conflict by default.
+  const activeHit = freshLocks();
+  activeHit.active = [{ attempt_id: domain }];
+  assert.equal(rescue.locksViewConflicts(activeHit, [domain]), true);
 });
 
 test('extraction: only allowlisted normalized scalars, never the raw error tail or nested values', () => {
@@ -403,18 +459,30 @@ test('validatePlan: modern plans carry no residuals; legacy residuals are RUNNIN
   const ptyResidual = { id: 'term1', pid: 4300, protocol: 1, startedAt: 3000, restartSafe: true, attached: true, childMode: 'pty', childState: 'running' };
   const modernPlan = residuals => ({
     version: '0.56.0', legacy: false, count: 1, profiles: ['builder-1'], domains: [domain], holderIds: ['gc-pass1'],
-    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1', execId: null, outcome: null, finishedAt: null }],
+    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' }],
     residuals, ownerProof: null,
   });
+  const validatedModern = rescue.validatePlan(modernPlan([]));
+  assert.ok(validatedModern);
+  assert.deepEqual(validatedModern.entries,
+    [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' }]);
   assert.ok(rescue.validatePlan(modernPlan([])));
   assert.equal(rescue.validatePlan(modernPlan([ptyResidual])), null, 'modern residual refuses');
   const hash = 'a'.repeat(64);
   const legacyPlan = residuals => ({
     version: '0.55.12', legacy: true, count: 1, profiles: ['builder-1'], domains: [domain], holderIds: ['gc-pass1'],
-    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1', execId: 'exec_alpha-beta-gamma', outcome: 'pass', finishedAt: 1760000060000 }],
+    entries: [{ domain, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' }],
     residuals, ownerProof: { pid: 4242, version: '0.55.12', content_hash: hash },
   });
   assert.ok(rescue.validatePlan(legacyPlan([ptyResidual])));
+  const withStrayHistory = {
+    ...legacyPlan([]),
+    entries: [{ ...legacyPlan([]).entries[0], execId: 'exec_alpha-beta-gamma', outcome: 'pass', finishedAt: 1760000060000 }],
+  };
+  const validatedLegacy = rescue.validatePlan(withStrayHistory);
+  assert.ok(validatedLegacy, 'history fields are not required by plan validation');
+  assert.deepEqual(Object.keys(validatedLegacy.entries[0]).sort(),
+    ['domain', 'holderId', 'profile', 'reason'], 'normalized entries drop history fields');
   assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childMode: 'pipe' }])), null);
   assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childState: 'exited' }])), null);
   assert.equal(rescue.validatePlan(legacyPlan([{ ...ptyResidual, childMode: null, childState: null }])), null);
@@ -422,6 +490,28 @@ test('validatePlan: modern plans carry no residuals; legacy residuals are RUNNIN
   const letteredUpper = 'ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF';
   assert.ok(rescue.validatePlan({ ...legacyPlan([]), domains: [letteredUpper], entries: [{ ...legacyPlan([]).entries[0], domain: letteredUpper }] }),
     'exact-cased plan domains validate');
+});
+
+test('sameEvidence: exact count, holder, domain, profile, and reason', () => {
+  const evidence = legacyBuild(legacyItems([CASES[0]]));
+  const plan = {
+    legacy: true, count: evidence.count, profiles: [...evidence.profiles],
+    domains: [...evidence.domains], holderIds: [...evidence.holderIds],
+    entries: evidence.entries.map(entry => ({ ...entry })),
+  };
+  assert.equal(rescue.sameEvidence(evidence, plan), true);
+  const mutations = [
+    mutated => { mutated.count += 1; },
+    mutated => { mutated.profiles = ['offload2']; mutated.entries[0].profile = 'offload2'; },
+    mutated => { mutated.entries[0].reason = 'not_acknowledged'; },
+    mutated => { mutated.holderIds = ['gc-other1']; mutated.entries[0].holderId = 'gc-other1'; },
+    mutated => { mutated.domains = ['99999999-9999-4999-8999-999999999999']; mutated.entries[0].domain = '99999999-9999-4999-8999-999999999999'; },
+  ];
+  for (const mutate of mutations) {
+    const mutated = JSON.parse(JSON.stringify(plan));
+    mutate(mutated);
+    assert.equal(rescue.sameEvidence(evidence, mutated), false);
+  }
 });
 
 test('owner proof projects the normalized 0.55.x core and requires a real hash', () => {

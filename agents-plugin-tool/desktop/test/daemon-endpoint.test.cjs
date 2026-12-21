@@ -377,15 +377,13 @@ function rescueRemaining({ modern = false } = {}) {
   })) : legacy;
 }
 function rescueLocksView() {
-  const history = entry => ({
-    lane: 'default', pid: 0, ...entry,
-  });
+  // The frozen 0.55.x answer to the literal ?history=0 route: the
+  // current view only - summary plus active/queued, history empty
+  // (the blockers have aged out of the retained history window).
   return {
-    rev: 7, can_fence: true, active: [], queued: [],
-    history: [
-      history({ attempt_id: RESCUE_DOMAINS.pass, state: 'pass', outcome: 'pass', profile: 'builder-1', exec_id: 'exec_alpha-beta-gamma', finished_at: 1760000060000 }),
-      history({ attempt_id: RESCUE_DOMAINS.fail, state: 'fail', outcome: 'fail', profile: 'offload2', exec_id: 'exec_delta-epsilon-zeta', finished_at: 1760000120000 }),
-    ],
+    rev: 7, can_fence: true,
+    summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+    hosts: [], active: [], queued: [], history: [],
   };
 }
 const rescuePtyHolder = () => ({
@@ -437,7 +435,15 @@ async function rescueDashboard(t, overrides = {}) {
           res.writeHead(302, { location: '/api/locks-elsewhere' });
           return res.end();
         }
-        return state.locksRaw !== null ? send(200, null, state.locksRaw) : send(200, state.locks);
+        if (state.locksRaw !== null) return send(200, null, state.locksRaw);
+        if (url.searchParams.get('history') !== '0') {
+          const fat = Array.from({ length: 1700 }, () => ({
+            attempt_id: '99999999-9999-4999-8999-999999999999',
+            pad: 'x'.repeat(700),
+          }));
+          return send(200, { ...state.locks, history: fat });
+        }
+        return send(200, state.locks);
       }
       if (url.pathname === '/holders' && req.method === 'GET') {
         if (!cookieOk) return send(403, {});
@@ -503,10 +509,16 @@ test('rescue legacy: inspect builds the plan read-only, resume stops PTY then dr
   assert.equal(countSeen(s.state, 'POST /holders/'), 0);
   assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1);
   assert.equal(countSeen(s.state, 'POST /shutdown '), 0);
-  // Cookie + Origin actually reached the cookie routes.
-  const locksRead = s.state.seen.find(r => r.url === '/api/locks');
-  assert.ok(locksRead, 'legacy locks reads use the exact frozen route');
-  assert.ok(s.state.seen.filter(r => r.url.startsWith('/api/locks')).every(r => r.url === '/api/locks'));
+  assert.deepEqual(plan.entries, [
+    { domain: RESCUE_DOMAINS.pass, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' },
+    { domain: RESCUE_DOMAINS.fail, profile: 'offload2', reason: 'not_acknowledged', holderId: 'gc-fail1' },
+  ].sort((a, b) => (a.domain < b.domain ? -1 : 1)));
+  // Cookie + Origin actually reached the cookie routes, and the
+  // inspect read used the exact literal ?history=0 route.
+  const locksRead = s.state.seen.find(r => r.url.startsWith('/api/locks'));
+  assert.ok(locksRead, 'legacy locks reads use the exact literal route');
+  assert.equal(locksRead.url, '/api/locks?history=0');
+  assert.ok(s.state.seen.filter(r => r.url.startsWith('/api/locks')).every(r => r.url === '/api/locks?history=0'));
   assert.equal(locksRead.headers.cookie, 'ws_session=cookie-val');
   assert.equal(locksRead.headers.origin, `http://127.0.0.1:${s.state.port}`);
   // A copied outcome loses the non-enumerable evidence source fail-closed.
@@ -528,6 +540,11 @@ test('rescue legacy: inspect builds the plan read-only, resume stops PTY then dr
   assert.equal(shutdown.headers['x-ws-caller-version'], '0.56.0');
   assert.equal(shutdown.headers.authorization, `Bearer ${s.state.token}`);
   assert.equal(countSeen(s.state, 'POST /shutdown/all?'), 0, 'no modern flag on a legacy daemon');
+  const allLocksReads = s.state.seen.filter(r => r.method === 'GET' && r.url.startsWith('/api/locks'));
+  assert.equal(allLocksReads.length, 3,
+    'inspect, post-consent revalidation, and the 409 recheck each re-read the locks view');
+  assert.ok(allLocksReads.every(r => r.url === '/api/locks?history=0'),
+    'every legacy locks read uses the literal ?history=0 route');
   assert.equal(paths.some(p => p.includes('/locks/wake') || p.includes('fence')), false, 'no synthetic Ack routes');
 });
 
@@ -552,7 +569,10 @@ test('rescue modern: flagged shutdown/all only after the unflagged recheck match
   assert.ok(plan);
   assert.equal(plan.legacy, false);
   assert.equal(plan.ownerProof, null);
-  assert.deepEqual(plan.entries.map(e => e.execId), [null, null]);
+  assert.deepEqual(plan.entries, [
+    { domain: RESCUE_DOMAINS.pass, profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' },
+    { domain: RESCUE_DOMAINS.fail, profile: 'offload2', reason: 'not_acknowledged', holderId: 'gc-fail1' },
+  ].sort((a, b) => (a.domain < b.domain ? -1 : 1)));
   const result = await daemon.resumeRemoteRescue(plan, {});
   assert.deepEqual(result, { kind: 'stopped' });
   const marked = s.state.seen.filter(r => r.method === 'POST' && r.url.startsWith('/shutdown/all'));
@@ -575,15 +595,15 @@ test('rescue aborts on a changed daemon or changed evidence before any destructi
   let result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
   assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
   s.state.version = '0.55.12';
-  // Changed history evidence.
-  s.state.locks.history[0].finished_at += 1;
+  // Changed current locks-view evidence.
+  s.state.locks.summary.remote_active = 1;
   const destructiveBefore = countSeen(s.state, 'POST /holders/') + countSeen(s.state, 'POST /shutdown');
   result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
   assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
   assert.equal(countSeen(s.state, 'POST /holders/') + countSeen(s.state, 'POST /shutdown'), destructiveBefore,
     'no holder stop or shutdown call after evidence changed');
   // Tampered plan.
-  s.state.locks.history[0].finished_at -= 1;
+  s.state.locks.summary.remote_active = 0;
   result = await daemon.resumeRemoteRescue({ ...plan, count: 99 }, { legacyCutover: true, callerVersion: '0.56.0' });
   assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
   // A JSON round-tripped plan is still comparable and resumes.
@@ -611,6 +631,7 @@ test('rescue aborts with the recheck outcome when blockers change at recheck', a
 test('rescue fails closed on malformed, oversized, redirected, or unauthenticated evidence reads', async (t) => {
   for (const overrides of [
     { locksRaw: 'not-json' },
+    { locksRaw: '{"summary":{"remote_active":0},' },
     { locksRaw: 'x'.repeat(ep.RESCUE_MAX_BYTES + 1) },
     { locksRedirect: true },
     { cookieOk: false },
@@ -673,6 +694,85 @@ test('rescue modern: a live PTY refuses inspection, and appearing before resume 
     assert.equal(countSeen(s.state, 'POST /holders/'), 0);
     assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1, 'only the original fullStop');
   }
+});
+
+test('rescue legacy: every current-view violation refuses inspection, no stops', async (t) => {
+  const cases = [
+    ['string remote_active', v => { v.summary.remote_active = '0'; }],
+    ['nonzero remote_active', v => { v.summary.remote_active = 2; }],
+    ['missing summary', v => { delete v.summary; }],
+    ['remote active entry', v => { v.active = [{ attempt_id: '99999999-9999-4999-8999-999999999999', profile: 'builder-1' }]; }],
+    ['remote queued entry', v => { v.queued = [{ attempt_id: '99999999-9999-4999-8999-999999999999', profile: 'offload2' }]; }],
+    ['blocker active', v => { v.active = [{ attempt_id: RESCUE_DOMAINS.pass, profile: '' }]; }],
+    ['blocker queued', v => { v.queued = [{ attempt_id: RESCUE_DOMAINS.fail, profile: '' }]; }],
+    ['malformed entry', v => { v.queued = [{ profile: '' }]; }],
+    ['missing active list', v => { delete v.active; }],
+    ['nonempty view error', v => { v.error = 'lock state unavailable'; }],
+  ];
+  for (const [label, mutate] of cases) {
+    const locks = rescueLocksView();
+    mutate(locks);
+    const s = await rescueDashboard(t, { locks });
+    const daemon = await ep.discoverAt(s.root, s.io);
+    const outcome = await daemon.fullStop();
+    assert.equal(outcome.kind, 'incomplete', label);
+    assert.equal(await daemon.inspectRemoteRescue(outcome, { legacyCutover: true }), null, label);
+    assert.equal(countSeen(s.state, 'POST /holders/'), 0, `${label}: no guessed stop`);
+    assert.equal(countSeen(s.state, 'POST /shutdown '), 0, `${label}: no drain`);
+    assert.ok(s.state.seen.filter(r => r.url.startsWith('/api/locks'))
+      .every(r => r.url === '/api/locks?history=0'), `${label}: literal route`);
+  }
+});
+
+test('rescue legacy: post-consent conflict aborts before any destructive POST', async (t) => {
+  const s = await rescueDashboard(t);
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const plan = await daemon.inspectRemoteRescue(await daemon.fullStop(), { legacyCutover: true });
+  assert.ok(plan);
+  // A blocker turns visibly active after consent: revalidation must
+  // refuse before the PTY stop and before the shutdown/all recheck.
+  s.state.locks.active = [{ attempt_id: RESCUE_DOMAINS.pass, profile: '', state: 'running' }];
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.deepEqual(result, { kind: 'unknown', failureCategory: 'request-not-sent' });
+  assert.equal(countSeen(s.state, 'POST /holders/'), 0, 'no holder stop after post-consent conflict');
+  assert.equal(countSeen(s.state, 'POST /shutdown/all'), 1, 'only the original fullStop');
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no drain');
+});
+
+test('rescue legacy: conflict at the 409 recheck refuses the drain', async (t) => {
+  const conflicted = rescueLocksView();
+  conflicted.summary.remote_active = 1;
+  const s = await rescueDashboard(t, {
+    remainingOverride: calls => {
+      if (calls === 2) s.state.locks = conflicted;
+      return rescueRemaining();
+    },
+  });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const plan = await daemon.inspectRemoteRescue(await daemon.fullStop(), { legacyCutover: true });
+  assert.ok(plan);
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.equal(result.kind, 'incomplete', 'the recheck outcome is returned');
+  assert.equal(result.rescuedLegacy, undefined);
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no drain on recheck conflict');
+  assert.equal(countSeen(s.state, 'POST /shutdown/all?'), 0, 'no legacy override flag');
+  const reads = s.state.seen.filter(r => r.method === 'GET' && r.url.startsWith('/api/locks'));
+  assert.ok(reads.every(r => r.url === '/api/locks?history=0'), 'recheck read stays literal');
+});
+
+test('rescue legacy: changed reason at recheck refuses the drain', async (t) => {
+  const s = await rescueDashboard(t, {
+    remainingOverride: calls => calls === 1
+      ? rescueRemaining()
+      : [{ ...rescueRemaining()[0], error: rescueError('builder-1', 'cleanup has not been acknowledged') }],
+  });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  const plan = await daemon.inspectRemoteRescue(await daemon.fullStop(), { legacyCutover: true });
+  assert.ok(plan);
+  const result = await daemon.resumeRemoteRescue(plan, { legacyCutover: true, callerVersion: '0.56.0' });
+  assert.equal(result.kind, 'incomplete');
+  assert.equal(result.rescuedLegacy, undefined);
+  assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no drain after changed reason');
 });
 
 test('rescue legacy: an unflagged recheck that succeeds returns plain stopped, no drain or proof', async (t) => {
