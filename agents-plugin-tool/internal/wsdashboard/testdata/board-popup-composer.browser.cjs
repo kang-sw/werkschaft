@@ -86,7 +86,11 @@ async function verifyVoiceGeometry(page) {
         page = await (await iframe.elementHandle()).contentFrame();
         await page.locator('#ctext + .wsc-editor').waitFor();
         if (!await page.locator('.tnote-toggle').first().isVisible()) {
-          await page.locator('#conv-right-group [data-cv-right="board"]').click();
+          // Pens render collapsed inside their topic head until hover, so
+          // switch to the board tab and condition-wait for a topic head;
+          // open() below hovers the head to reveal the pen it clicks.
+          await page.evaluate(() => { if (typeof setTab === 'function') setTab('board'); else document.querySelector('#conv-right-group [data-cv-right="board"]').click(); });
+          await page.locator('.tophead').first().waitFor({ state: 'visible' });
         }
         // Mock the transcript boundary, retaining real editor, field lifecycle and
         // onVoiceCommitted -> noteVoiceInputCommitted -> renderChips behavior.
@@ -197,6 +201,45 @@ async function verifyVoiceGeometry(page) {
       await open(topic); await trash();
       assert.equal(await pill.count(),0,'trash removes topic draft');
       await open(topic); assert.equal(await text(),''); await close();
+
+      // Alert/hash topic navigation is reveal-only: it reveals and focuses
+      // the topic section without opening (or re-focusing) the note editor,
+      // while an explicit pen click still opens the popup anchored to the pen.
+      if (live) {
+        const topicName = await page.evaluate(() => document.querySelector('section.topic[data-topic]')?.getAttribute('data-topic'));
+        assert.ok(topicName, 'fixture exposes a topic section');
+        await page.evaluate(name => window.wsTopicJumpFromHash('#ws-topic=' + encodeURIComponent(name)), topicName);
+        await page.waitForFunction(name => {
+          const s = document.querySelector(`section.topic[data-topic="${name}"]`);
+          return !!s && document.activeElement === s;
+        }, topicName);
+        assert.equal(await pop.isVisible(), false, 'hash reveal opens no note editor');
+        await open(topic);
+        const penBox = await page.locator('.tnote-toggle').first().boundingBox();
+        const popBox = await pop.boundingBox();
+        assert.ok(penBox && popBox, 'pen and popup geometry available');
+        assert.ok(Math.min(Math.abs(popBox.y - (penBox.y + penBox.height + 8)), Math.abs(penBox.y - (popBox.y + popBox.height + 8))) < 24,
+          `explicit pen popup anchored to the pen: ${JSON.stringify({ penBox, popBox })}`);
+        // Reveal-only again while the editor is open: the section takes
+        // focus and the editor is not re-focused.
+        await page.evaluate(name => window.wsTopicJumpFromHash('#ws-topic=' + encodeURIComponent(name)), topicName);
+        await page.waitForFunction(name => document.activeElement === document.querySelector(`section.topic[data-topic="${name}"]`), topicName);
+        // Shell `shown` repositions an open popup: strand it at the fallback
+        // corner, replay the shown message, and condition-wait for recovery.
+        await tab.evaluate(() => {
+          const f = document.querySelector('iframe.sframe.on');
+          const p = f.contentDocument.querySelector('.bpc-pop');
+          p.style.left = '8px'; p.style.top = '8px';
+          f.contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin);
+        });
+        await page.waitForFunction(() => {
+          const p = document.querySelector('.bpc-pop'), pen = document.querySelector('.tnote-toggle');
+          if (!p || !pen) return false;
+          const pr = p.getBoundingClientRect(), ar = pen.getBoundingClientRect();
+          return Math.min(Math.abs(pr.top - (ar.bottom + 8)), Math.abs(ar.top - (pr.bottom + 8))) < 24;
+        });
+        await close();
+      }
 
       // Reject/note share one slot; trash keeps no staged, unpress keeps text.
       await no.click(); await pop.waitFor({state:'visible'});

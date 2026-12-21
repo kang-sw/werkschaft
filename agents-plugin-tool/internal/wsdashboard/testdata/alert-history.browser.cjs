@@ -62,6 +62,35 @@ async function openPopover(page) {
 const rowKeys = page => page.locator('#ah-list .ah-li').evaluateAll(els => els.map(e => e.getAttribute('data-key')));
 const keyRow = (page, key) => page.locator(`#ah-list .ah-li[data-key="${key}"]`);
 
+// waitTopicRevealed condition-waits in the visible shell frame for the
+// reveal-only outcome: the Plan topic section carries the tabindex the
+// reveal path sets before focusing it, and no note-editor popup is open.
+// The frame is acquired through Playwright's frame handle each poll (the
+// shell swaps srcdoc documents under the same iframe element); the last
+// seen frame state rides the timeout error for diagnosis.
+async function waitTopicRevealed(page) {
+  const deadline = Date.now() + 15000;
+  let last = null;
+  for (;;) {
+    const handle = await page.locator('iframe.sframe.on').elementHandle().catch(() => null);
+    const frame = handle ? await handle.contentFrame().catch(() => null) : null;
+    if (frame) {
+      last = await frame.evaluate(() => {
+        const s = document.querySelector('section.topic[data-topic="Plan"]');
+        return {
+          rid: document.documentElement.getAttribute('data-rid'),
+          topics: [...document.querySelectorAll('section.topic[data-topic]')].map(x => x.getAttribute('data-topic')),
+          tabindex: s && s.getAttribute('tabindex'), focused: !!s && document.activeElement === s,
+          popOpen: [...document.querySelectorAll('.bpc-pop')].some(p => !p.hidden && p.getClientRects().length),
+        };
+      }).catch(e => ({ error: String(e && e.message || e) }));
+      if (last && last.tabindex === '-1' && !last.popOpen) return;
+    }
+    if (Date.now() > deadline) throw new Error(`topic never revealed: ${JSON.stringify(last)}`);
+    await new Promise(r => setImmediate(r));
+  }
+}
+
 async function pickFilter(page, f) {
   await page.locator(`#ah-pop .ah-f[data-f="${f}"]`).click();
   await page.locator(`#ah-pop .ah-f[data-f="${f}"][aria-pressed="true"]`).waitFor();
@@ -382,8 +411,11 @@ function popClip(pop, bell) {
     res = await posted;
     assert.equal(res.status(), 200);
     assert.deepEqual(JSON.parse(res.request().postData()), { id: 'e-urgent' });
-    await a.waitForFunction(() => location.pathname === '/s/boardsession' && location.hash === '#ws-topic=release' && document.documentElement.getAttribute('data-rid') === 'boardsession');
+    await a.waitForFunction(() => location.pathname === '/s/boardsession' && location.hash === '#ws-topic=Plan' && document.documentElement.getAttribute('data-rid') === 'boardsession');
     assert.equal(await a.locator('#ah-pop').isVisible(), false, 'the popover closes on navigation');
+    // Cross-session hash jump is reveal-only in the target frame: the topic
+    // section is revealed and focused, and no note editor opens.
+    await waitTopicRevealed(a);
     await untilState('e-urgent read', s => entry(s, 'e-urgent').read_at !== '');
     // Only normal unread remain: the badge turns to the primary accent.
     await untilBadge(a, '2', 'normal');
@@ -443,6 +475,14 @@ function popClip(pop, bell) {
     assert.deepEqual([tr.state, tr.badge, tr.armed], ['none', '', true], 'zero unread: clean bell, armed indicator stays');
     await a.keyboard.press('Escape');
     await a.locator('#ah-pop').waitFor({ state: 'hidden' });
+
+    // Same-session banner jump: reveal-only in the live frame (no note
+    // editor), exercised through the banner's go-to-session action.
+    await ctl('/dispatch', { alert_id: 'e-sametopic', reply_id: 'livesession', urgency: 'normal', message: 'Same-session topic jump.', topic: 'Plan' });
+    const sameCard = a.locator('.d-ualert[data-alert-id="e-sametopic"]');
+    await sameCard.waitFor({ state: 'visible' });
+    await sameCard.locator('.d-ualert-go').click();
+    await waitTopicRevealed(a);
 
     // Commands older than live TTL remain inspectable while the lead is open.
     await ctl('/seed-old-commands',{});

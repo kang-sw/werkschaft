@@ -831,6 +831,11 @@
         if (typeof boardRevealSchedule === "function") boardRevealSchedule();
         tickTimes();
         if (typeof entryJumpRunPending === "function") entryJumpRunPending();
+        // Reposition an already-open note popup now that the shell frame is
+        // visible again; a still pre-layout anchor defers to the composer's
+        // bounded retry instead of stranding at pre-reveal coordinates.
+        var shellPopup = window.BoardPopupComposer && typeof window.BoardPopupComposer.peek === "function" ? window.BoardPopupComposer.peek(doc) : null;
+        if (shellPopup && typeof shellPopup.isOpen === "function" && shellPopup.isOpen() && typeof shellPopup.reposition === "function") shellPopup.reposition();
         if (shTrackerRev !== null) { var rev = shTrackerRev; shTrackerRev = null; trackerNudge(rev); }
         queue();
       } else if (m.wsShell === "companion-gate") {

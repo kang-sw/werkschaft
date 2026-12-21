@@ -205,10 +205,15 @@
     if (window.WsTopicReply && window.WsTopicReply.isOpen()) window.WsTopicReply.collapse("topic-notes");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
-  function focusTopicNote(ref) {
+  // focusTopicNote(ref, opts): explicit chip/capsule/pen actions open the
+  // note editor (default). Alert and hash navigation pass opts.open === false
+  // (or opts.revealOnly) to reveal and focus the topic section only — they
+  // must never synthesize a pen click or re-focus an open note editor.
+  function focusTopicNote(ref, opts) {
+    var revealOnly = !!(opts && (opts.open === false || opts.revealOnly));
     var meta = boardNoteMeta(ref);
     var gate = window.wbPill && window.wbPill.beforeNavigate;
-    if (gate && !gate(function () { focusTopicNote(ref); }, { topic: meta.topic })) return;
+    if (gate && !gate(function () { focusTopicNote(ref, opts); }, { topic: meta.topic })) return;
     var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === meta.topic; })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
@@ -217,6 +222,11 @@
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
     if (card) anchor.select(card, { smooth: false });
     else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (revealOnly) {
+      topic.setAttribute("tabindex", "-1");
+      topic.focus({ preventScroll: true });
+      return;
+    }
     var popup = window.BoardPopupComposer && ensureBoardPopup();
     if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
       popup.getEditorElement().focus({ preventScroll: true });
@@ -234,7 +244,7 @@
   function topicJumpFromHash(h) {
     var name = parseTopicHash(h !== undefined ? h : location.hash);
     if (!name) return false;
-    focusTopicNote(name);
+    focusTopicNote(name, { revealOnly: true });
     if (location.hash.indexOf("#ws-topic=") === 0 && window.history && typeof window.history.replaceState === "function") {
       try { window.history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
     }

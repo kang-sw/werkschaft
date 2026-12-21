@@ -136,7 +136,7 @@ func TestAlertHistoryBrowser(t *testing.T) {
 		{AlertID: "e-gone", Kind: wsalerthistory.KindCallUser, ReplyID: "gonesession", SessionLabel: "closed lead", Title: "Old question", Message: "This session has since closed.", CreatedAt: ago(40 * time.Minute)},
 		{AlertID: "e-extra", Kind: wsalerthistory.KindCallUser, ReplyID: "livesession", SessionLabel: "livesession", Worktree: "devenv", Branch: "main", Title: "Status update", Message: "Phase 1 landed; Phase 2 is in review.", CreatedAt: ago(25 * time.Minute)},
 		{AlertID: "e-normal", Kind: wsalerthistory.KindCallUser, ReplyID: "livesession", SessionLabel: "livesession", Worktree: "devenv", Branch: "main", Title: "Review requested", Message: "The draft plan is ready for a look.", CreatedAt: ago(14 * time.Minute)},
-		{AlertID: "e-urgent", Kind: wsalerthistory.KindCallUser, Urgency: "alarm", ReplyID: "boardsession", SessionLabel: "boardsession", Worktree: "devenv", Branch: "impl/release", Topic: "release", Title: "Decision needed", Message: "The release notes need a final yes or no.", CreatedAt: ago(2 * time.Minute)},
+		{AlertID: "e-urgent", Kind: wsalerthistory.KindCallUser, Urgency: "alarm", ReplyID: "boardsession", SessionLabel: "boardsession", Worktree: "devenv", Branch: "impl/release", Topic: "Plan", Title: "Decision needed", Message: "The release notes need a final yes or no.", CreatedAt: ago(2 * time.Minute)},
 	} {
 		if _, changed, err := history.Record(e); err != nil || !changed {
 			t.Fatalf("seed %s: changed=%t err=%v", e.AlertID, changed, err)

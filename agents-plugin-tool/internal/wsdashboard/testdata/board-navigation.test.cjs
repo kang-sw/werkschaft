@@ -577,3 +577,40 @@ for (const outcome of ['found', 'missing', 'superseded']) test('effect jump wait
   assert.deepEqual(results, outcome === 'superseded' ? [] : [[true, outcome === 'found']]);
   assert.equal(events.includes('focus:p33'), outcome === 'found');
 });
+
+for (const opts of [{ revealOnly: true }, { open: false }]) test('reveal-only topic navigation focuses the section without opening the note editor (' + JSON.stringify(opts) + ')', () => {
+  const { context: c, events } = heldBoard();
+  c.focusTopicNote('beta', opts);
+  assert.ok(events.includes('scroll:topic-aa'), 'topic revealed');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section focused');
+  assert.ok(!events.includes('pen'), 'no synthetic pen click');
+  assert.ok(!events.includes('refocus'), 'no editor re-focus');
+});
+
+test('reveal-only navigation never re-focuses an already-open note editor', () => {
+  const { context: c, events } = heldBoard();
+  c.focusTopicNote('beta');
+  assert.equal(events.filter(e => e === 'pen').length, 1, 'explicit action opens the editor');
+  c.focusTopicNote('beta', { revealOnly: true });
+  assert.equal(events.filter(e => e === 'pen').length, 1, 'no second pen click');
+  assert.equal(events.filter(e => e === 'refocus').length, 0, 'open editor is not re-focused');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section takes focus');
+});
+
+test('reveal-only opts survive the beforeNavigate gate continuation', async () => {
+  const { context: c, events } = heldBoard();
+  const callbacks = [];
+  let holding = true;
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  c.window.WsBoardVirtual = { holdTarget: name => () => events.push('release:' + name) };
+  const alpha = c.palettePick({ kind: 'board-topic', topic: 'alpha' });
+  c.focusTopicNote('beta', { revealOnly: true });
+  assert.equal(callbacks.length, 1, 'navigation held by the gate');
+  await alpha;
+  holding = false;
+  callbacks.shift()();
+  assert.ok(events.includes('scroll:topic-aa'), 'topic revealed after the gate');
+  assert.ok(events.includes('focus:topic-aa'), 'topic section focused after the gate');
+  assert.ok(!events.includes('pen'), 'deferred reveal still never clicks the pen');
+  assert.ok(!events.includes('refocus'), 'deferred reveal still never re-focuses the editor');
+});
