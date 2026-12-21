@@ -22,11 +22,13 @@ const thinSSHLockNotice = "wslock: local exec.locked invoked with a plain ssh cl
 // only when argv[0]'s basename is exactly ssh or ssh.exe, and a shell
 // payload matches only when its first command word (after leading blank or
 // comment lines, KEY=VAL assignments, and an exec/command prefix) is ssh
-// or ssh.exe, the first logical line carries no top-level &&, ||, or ;
-// chain, and no later executable line follows the first command. Heredoc
+// or ssh.exe, the first logical line carries no top-level &&, ||, ;, &, or
+// | chain, and no later executable line follows the first command. Heredoc
 // bodies declared on the first line are not inspected, but a local command
 // after the heredoc terminator suppresses the advisory like any other
-// later line. Compound scripts and substrings such as core.sshCommand=ssh
+// later line. Delimiters undergo POSIX quote removal; uncertain delimiter
+// forms (expansions, unterminated quotes) suppress the advisory entirely.
+// Compound scripts and substrings such as core.sshCommand=ssh
 // never match.
 func thinSSHPayloadNotice(profile, mode string, argv []string, command string) string {
 	if profile != "" || mode == wslockremote.ModeHold {
@@ -81,7 +83,11 @@ func thinSSHShellIsPlainSSH(command string) bool {
 	if strings.TrimSpace(line) == "" || thinSSHHasTopLevelSeparator(line) || !thinSSHLeadingIsSSH(line) {
 		return false
 	}
-	for _, delim := range thinSSHHeredocDelimiters(line) {
+	delims, heredocUncertain := thinSSHHeredocDelimiters(line)
+	if heredocUncertain {
+		return false
+	}
+	for _, delim := range delims {
 		found := false
 		for next < len(lines) {
 			text := strings.TrimSpace(strings.TrimSuffix(lines[next], "\r"))
@@ -136,15 +142,18 @@ func thinSSHLeadingIsSSH(line string) bool {
 // thinSSHLogicalLine returns the logical line starting at lines[start]
 // plus the index of the first unconsumed line. Backslash-newline
 // continuations and lines joined by a still-open single or double quote
-// belong to the same command; later lines are separate commands.
+// belong to the same command; later lines are separate commands. A
+// trailing backslash inside a # comment or inside single quotes is not a
+// continuation: in POSIX shell it is literal and the newline ends the
+// command (single-quoted lines join only via the still-open quote, with
+// the backslash and newline preserved).
 func thinSSHLogicalLine(lines []string, start int) (string, int) {
 	logical := strings.TrimSuffix(lines[start], "\r")
 	next := start + 1
 	for next < len(lines) {
-		trimmedRight := strings.TrimRight(logical, " \t")
 		switch {
-		case strings.HasSuffix(trimmedRight, `\`) && !strings.HasSuffix(trimmedRight, `\\`):
-			logical = strings.TrimSuffix(trimmedRight, `\`) + strings.TrimSuffix(lines[next], "\r")
+		case thinSSHHasLineContinuation(logical):
+			logical = logical[:len(logical)-1] + strings.TrimSuffix(lines[next], "\r")
 		case thinSSHQuoteOpen(logical):
 			logical += "\n" + strings.TrimSuffix(lines[next], "\r")
 		default:
@@ -153,6 +162,53 @@ func thinSSHLogicalLine(lines []string, start int) (string, int) {
 		next++
 	}
 	return logical, next
+}
+
+// thinSSHHasLineContinuation reports whether s ends with an effective
+// backslash-newline continuation: a final backslash that is outside any
+// # comment and outside single quotes, and is not itself escaped. The
+// backslash must be the last byte of s (a backslash followed by blanks
+// escapes the blank, not the newline). Inside double quotes an unescaped
+// final backslash is a genuine continuation.
+func thinSSHHasLineContinuation(s string) bool {
+	inSingle, inDouble, escaped, inComment := false, false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inComment {
+			if c == '\n' {
+				inComment = false
+			}
+			continue
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			if i == len(s)-1 {
+				return true
+			}
+			escaped = true
+		case '\'':
+			if !inDouble {
+				inSingle = true
+			}
+		case '"':
+			inDouble = !inDouble
+		case '#':
+			if !inDouble && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '\n' || s[i-1] == ';' || s[i-1] == '&' || s[i-1] == '|' || s[i-1] == '(' || s[i-1] == ')' || s[i-1] == '<' || s[i-1] == '>') {
+				inComment = true
+			}
+		}
+	}
+	return false
 }
 
 // thinSSHQuoteOpen reports whether scanning s ends inside a single or
@@ -190,9 +246,15 @@ func thinSSHQuoteOpen(s string) bool {
 }
 
 // thinSSHHeredocDelimiters lists, in order, the heredoc terminators
-// declared by << operators outside quotes on one logical line. Herestrings
-// (<<<) declare no body lines and are skipped.
-func thinSSHHeredocDelimiters(line string) []string {
+// declared by << operators outside quotes on one logical line. Delimiter
+// words undergo POSIX quote removal (backslash escapes and single- or
+// double-quoted segments). The second result reports an uncertain
+// delimiter form the parser cannot confidently match (an expansion such
+// as $EOF outside single quotes, an unterminated quote or escape, an
+// embedded newline, or a missing/empty word); callers must suppress the
+// advisory then so a true terminator is never missed. Herestrings (<<<)
+// declare no body lines and are skipped.
+func thinSSHHeredocDelimiters(line string) ([]string, bool) {
 	var delims []string
 	inSingle, inDouble, escaped := false, false, false
 	for i := 0; i < len(line); i++ {
@@ -218,7 +280,7 @@ func thinSSHHeredocDelimiters(line string) []string {
 			inDouble = !inDouble
 		case '#':
 			if !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == '\n') {
-				return delims
+				return delims, false
 			}
 		case '<':
 			if inDouble || i+1 >= len(line) || line[i+1] != '<' {
@@ -236,39 +298,162 @@ func thinSSHHeredocDelimiters(line string) []string {
 				j++
 			}
 			if j >= len(line) {
-				i = j - 1
-				continue
+				return nil, true
 			}
-			if line[j] == '\'' || line[j] == '"' {
-				quote := line[j]
-				j++
-				wordStart := j
-				for j < len(line) && line[j] != quote {
-					j++
-				}
-				if wordStart < j {
-					delims = append(delims, line[wordStart:j])
-				}
-				i = j
-				continue
+			delim, after, ok := thinSSHParseHeredocDelimiter(line, j)
+			if !ok {
+				return nil, true
 			}
-			wordStart := j
-			for j < len(line) && !strings.ContainsRune(" \t\r\n;&|()<>", rune(line[j])) {
-				j++
-			}
-			if wordStart < j {
-				delims = append(delims, line[wordStart:j])
-			}
-			i = j - 1
+			delims = append(delims, delim)
+			i = after - 1
 		}
 	}
-	return delims
+	return delims, false
+}
+
+// thinSSHParseHeredocDelimiter parses the delimiter word starting at
+// line[start] and returns its POSIX quote-removed form plus the offset
+// just past the word. ok is false for uncertain forms: expansions ($ or
+// backtick outside single quotes and not backslash-escaped), unterminated
+// quotes or escapes, embedded newlines, or an empty delimiter. Plain and
+// purely single-/double-quoted words return sub-slices of line without
+// allocating; only mixed or escaped words build a new string.
+func thinSSHParseHeredocDelimiter(line string, start int) (string, int, bool) {
+	j := start
+	inSingle, inDouble, escaped := false, false, false
+	hasSpecial := false
+	uncertain := false
+loop:
+	for j < len(line) {
+		c := line[j]
+		if escaped {
+			escaped = false
+			j++
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			} else if c == '\n' || c == '\r' {
+				uncertain = true
+			}
+			j++
+			continue
+		}
+		if inDouble {
+			switch c {
+			case '\\':
+				hasSpecial = true
+				escaped = true
+			case '"':
+				inDouble = false
+			case '$', '`':
+				uncertain = true
+			case '\n', '\r':
+				uncertain = true
+			}
+			j++
+			continue
+		}
+		switch c {
+		case '\\':
+			hasSpecial = true
+			escaped = true
+			j++
+		case '\'':
+			hasSpecial = true
+			inSingle = true
+			j++
+		case '"':
+			hasSpecial = true
+			inDouble = true
+			j++
+		case '$', '`':
+			uncertain = true
+			j++
+		case ' ', '\t', '\n', '\r', ';', '&', '|', '(', ')', '<', '>':
+			break loop
+		default:
+			j++
+		}
+	}
+	if uncertain || escaped || inSingle || inDouble || j == start {
+		return "", j, false
+	}
+	token := line[start:j]
+	if !hasSpecial {
+		return token, j, true
+	}
+	if len(token) >= 2 && token[0] == '\'' && token[len(token)-1] == '\'' && !strings.ContainsAny(token[1:len(token)-1], "'\n\r") {
+		if inner := token[1 : len(token)-1]; inner != "" {
+			return inner, j, true
+		}
+		return "", j, false
+	}
+	if len(token) >= 2 && token[0] == '"' && token[len(token)-1] == '"' && !strings.ContainsAny(token[1:len(token)-1], "\"$`\\\n\r") {
+		if inner := token[1 : len(token)-1]; inner != "" {
+			return inner, j, true
+		}
+		return "", j, false
+	}
+	var buf []byte
+	inSingle, inDouble = false, false
+	for k := 0; k < len(token); k++ {
+		c := token[k]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+				continue
+			}
+			buf = append(buf, c)
+			continue
+		}
+		if inDouble {
+			switch c {
+			case '"':
+				inDouble = false
+			case '\\':
+				if k+1 >= len(token) {
+					return "", j, false
+				}
+				if n := token[k+1]; n == '$' || n == '`' || n == '"' || n == '\\' {
+					buf = append(buf, n)
+					k++
+				} else {
+					buf = append(buf, c)
+				}
+			default:
+				buf = append(buf, c)
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			if k+1 >= len(token) {
+				return "", j, false
+			}
+			buf = append(buf, token[k+1])
+			k++
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		default:
+			buf = append(buf, c)
+		}
+	}
+	if inSingle || inDouble || len(buf) == 0 {
+		return "", j, false
+	}
+	return string(buf), j, true
 }
 
 // thinSSHHasTopLevelSeparator reports whether the line chains commands
-// with a top-level &&, ||, or ; outside quotes (a trailing comment does
-// not count). Precision wins over coverage: any such chain suppresses
-// the advisory even when the first segment is ssh.
+// with a top-level &&, ||, ;, &, or | outside quotes (a trailing comment
+// does not count). FD redirections (2>&1, >&2, <&0) and the &> / &>>
+// stream redirections are not separators. Precision wins over coverage:
+// any such chain suppresses the advisory even when the first segment is
+// ssh.
 func thinSSHHasTopLevelSeparator(line string) bool {
 	inSingle, inDouble, escaped := false, false, false
 	for i := 0; i < len(line); i++ {
@@ -297,11 +482,21 @@ func thinSSHHasTopLevelSeparator(line string) bool {
 				return true
 			}
 		case '&':
-			if !inDouble && i+1 < len(line) && line[i+1] == '&' {
+			if inDouble {
+				break
+			}
+			if i+1 < len(line) && line[i+1] == '&' {
 				return true
 			}
+			if i+1 < len(line) && line[i+1] == '>' {
+				break
+			}
+			if i > 0 && (line[i-1] == '>' || line[i-1] == '<') {
+				break
+			}
+			return true
 		case '|':
-			if !inDouble && i+1 < len(line) && line[i+1] == '|' {
+			if !inDouble {
 				return true
 			}
 		case '#':
