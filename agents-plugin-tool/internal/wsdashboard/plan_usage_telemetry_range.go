@@ -10,6 +10,11 @@ import (
 // telemetryRange merges a bounded ledger aggregate with the current debounce.
 // The caller validates exact retention bounds before this explicit history read.
 func (s *planUsageStore) telemetryRange(ctx context.Context, startMs, endMs int64) ([]wsmeta.HarnessTokenUsageBucket, error) {
+	// Bounded empty reset interval: return before any lock, DB read, or
+	// pending-RAM scan. Callers admit equality only for reset anchors.
+	if startMs == endMs {
+		return nil, nil
+	}
 	s.usageFlushMu.Lock()
 	defer s.usageFlushMu.Unlock()
 

@@ -13,6 +13,29 @@ import (
 
 const telemetryFiveHours = 5 * wsmeta.HarnessUsageBucketMs
 
+// telemetryWindowDuration is the single duration table driving both reset
+// admission (slots) and reset-anchored query ranges, so the five_hour and
+// seven_day paths cannot diverge.
+func telemetryWindowDuration(window string) (int64, bool) {
+	switch window {
+	case wslive.LimitFiveHour:
+		return telemetryFiveHours, true
+	case wslive.LimitSevenDay:
+		return tokenMatrixWeekMs, true
+	default:
+		return 0, false
+	}
+}
+
+// telemetryResetWindow is one admitted reset clock on a slot. Group is the
+// AgY model family (gemini/claude_gpt); it is empty for other harnesses.
+// Additive wire field (T0): legacy Resets keeps only five_hour clocks.
+type telemetryResetWindow struct {
+	Window   string `json:"window"`
+	Group    string `json:"group,omitempty"`
+	ResetsAt int64  `json:"resetsAt"`
+}
+
 // Choices travel with the RAM-only history projection. IDs are opaque to
 // viewers. The server resolves the slot again before reading the ledger.
 type telemetrySlot struct {
@@ -22,6 +45,10 @@ type telemetrySlot struct {
 	Historical bool             `json:"historical,omitempty"`
 	Unified    bool             `json:"unified,omitempty"`
 	Resets     map[string]int64 `json:"resets,omitempty"`
+	// ResetWindows carries both five_hour and seven_day clocks (AgY: per
+	// group). Sorted five_hour before seven_day, then gemini before
+	// claude_gpt. Additive (T0); Resets above stays five_hour-only.
+	ResetWindows []telemetryResetWindow `json:"resetWindows,omitempty"`
 }
 
 // GET /rail/usage/telemetry accepts startMs and endMs, a slot with preset,
@@ -38,6 +65,10 @@ type telemetryQuery struct {
 	startMs, endMs int64
 	slot, linked   slotKey
 	group          string
+	// resetEmpty marks a resolved reset=1 anchor in the bounded future-skew
+	// exception (startMs == endMs in (now, now+skew]); every other query
+	// keeps strict startMs < endMs && endMs <= now.
+	resetEmpty bool
 }
 
 func (s *planUsageStore) parseTelemetryQuery(raw string, now int64) (telemetryQuery, bool) {
@@ -51,13 +82,21 @@ func (s *planUsageStore) parseTelemetryQuery(raw string, now int64) (telemetryQu
 			return q, false
 		}
 		switch name {
-		case "slot", "startMs", "endMs", "preset", "reset", "group", "scope":
+		case "slot", "startMs", "endMs", "preset", "reset", "group", "scope", "window":
 		default:
 			return q, false
 		}
 	}
 	id := values.Get("slot")
 	reset := values.Has("reset")
+	if values.Has("window") {
+		if values.Get("reset") != "1" || values.Has("preset") || values.Has("startMs") || values.Has("endMs") {
+			return q, false
+		}
+		if _, ok := telemetryWindowDuration(values.Get("window")); !ok {
+			return q, false
+		}
+	}
 	if !reset && (values.Has("group") || values.Has("scope")) {
 		return q, false
 	}
@@ -98,19 +137,33 @@ func (s *planUsageStore) parseTelemetryQuery(raw string, now int64) (telemetryQu
 			return q, false
 		}
 	}
-	return q, q.startMs > 0 && q.startMs >= now-wsmeta.HarnessUsageRetentionMs && q.startMs < q.endMs && q.endMs <= now
+	if q.startMs <= 0 || q.startMs < now-wsmeta.HarnessUsageRetentionMs {
+		return q, false
+	}
+	if q.resetEmpty {
+		return q, q.startMs == q.endMs && q.startMs >= now && q.startMs <= now+tokenMatrixResetSkewTolerance
+	}
+	return q, q.startMs < q.endMs && q.endMs <= now
 }
 
 func (q *telemetryQuery) applyReset(slot *telemetrySlot, values url.Values, now int64) bool {
-	key := wslive.LimitFiveHour
+	window := values.Get("window")
+	if window == "" {
+		window = wslive.LimitFiveHour
+	}
+	duration, ok := telemetryWindowDuration(window)
+	if !ok {
+		return false
+	}
+	group := ""
 	if isAgySlotHarness(slot.Harness) {
-		key = values.Get("group")
-		if _, ok := agyGroupByKey[key]; !ok {
+		group = values.Get("group")
+		if _, ok := agyGroupByKey[group]; !ok {
 			return false
 		}
 		switch values.Get("scope") {
 		case "":
-			q.group = key
+			q.group = group
 		case "all":
 			// Keep the selected group's clock, include both families.
 		default:
@@ -119,12 +172,39 @@ func (q *telemetryQuery) applyReset(slot *telemetrySlot, values url.Values, now 
 	} else if values.Has("group") || values.Has("scope") {
 		return false
 	}
-	at, ok := slot.Resets[key]
+	at, ok := slot.resetAt(window, group)
 	if !ok {
 		return false
 	}
-	q.startMs, q.endMs = at-telemetryFiveHours, min(now, at)
+	anchorStart := at - duration
+	if anchorStart < now {
+		q.startMs, q.endMs = anchorStart, min(now, at)
+		return true
+	}
+	// Bounded empty exception: exact +duration and +duration+skew anchors
+	// (anchorStart in [now, now+skew]) return an empty [anchorStart,
+	// anchorStart) interval; parseTelemetryQuery re-checks the bound.
+	q.startMs, q.endMs, q.resetEmpty = anchorStart, anchorStart, true
 	return true
+}
+
+// resetAt resolves (window, group) from ResetWindows, falling back to the
+// legacy five_hour Resets map for slots built without the additive field.
+func (slot *telemetrySlot) resetAt(window, group string) (int64, bool) {
+	for _, rw := range slot.ResetWindows {
+		if rw.Window == window && rw.Group == group {
+			return rw.ResetsAt, true
+		}
+	}
+	if window != wslive.LimitFiveHour {
+		return 0, false
+	}
+	key := group
+	if key == "" {
+		key = wslive.LimitFiveHour
+	}
+	at, ok := slot.Resets[key]
+	return at, ok
 }
 
 func (q telemetryQuery) project(rows []wsmeta.HarnessTokenUsageBucket, catalog wspricing.Catalog) telemetryResponse {

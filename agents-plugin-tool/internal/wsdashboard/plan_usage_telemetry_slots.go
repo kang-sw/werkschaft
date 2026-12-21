@@ -61,23 +61,78 @@ func (slots *telemetrySlotSet) observe(harness string, b wsmeta.HarnessTokenUsag
 	}
 }
 
+// addReset admits both five_hour and seven_day windows under the shared
+// skew tolerance: now-skew < resetsAt <= now+windowDuration+skew, valid
+// percent, not disabled. Five-hour clocks also populate the legacy Resets
+// map (five_hour for non-AgY, per-group for AgY); seven_day clocks only
+// populate ResetWindows, preserving the T0 wire contract. Collecting does
+// not stop at the first admitted window, and the first clock for a
+// (window, group) pair wins so active snapshots are never overwritten by
+// later historical ones.
 func (slot *telemetrySlot) addReset(entry planUsageEntry, now int64) {
-	key := wslive.LimitFiveHour
+	group := ""
 	if isAgySlotHarness(slot.Harness) {
 		if _, known := agyGroupByKey[entry.Group]; !known {
 			return
 		}
-		key = entry.Group
+		group = entry.Group
 	}
 	for _, w := range entry.Windows {
-		if w.Kind != wslive.LimitFiveHour || w.Disabled || !validUsage(w.Percent) || w.ResetsAt <= now || w.ResetsAt-telemetryFiveHours >= now {
+		duration, known := telemetryWindowDuration(w.Kind)
+		if !known || w.Disabled || !validUsage(w.Percent) || w.ResetsAt <= now-tokenMatrixResetSkewTolerance || w.ResetsAt > now+duration+tokenMatrixResetSkewTolerance {
 			continue
+		}
+		slot.addResetWindow(w.Kind, group, w.ResetsAt)
+		if w.Kind != wslive.LimitFiveHour {
+			continue
+		}
+		key := group
+		if key == "" {
+			key = wslive.LimitFiveHour
 		}
 		if slot.Resets == nil {
 			slot.Resets = make(map[string]int64)
 		}
-		slot.Resets[key] = w.ResetsAt
-		return
+		if _, exists := slot.Resets[key]; !exists {
+			slot.Resets[key] = w.ResetsAt
+		}
+	}
+}
+
+func (slot *telemetrySlot) addResetWindow(window, group string, resetsAt int64) {
+	for _, rw := range slot.ResetWindows {
+		if rw.Window == window && rw.Group == group {
+			return
+		}
+	}
+	slot.ResetWindows = append(slot.ResetWindows, telemetryResetWindow{Window: window, Group: group, ResetsAt: resetsAt})
+	sortResetWindows(slot.ResetWindows)
+}
+
+func sortResetWindows(windows []telemetryResetWindow) {
+	sort.SliceStable(windows, func(i, j int) bool {
+		if windows[i].Window != windows[j].Window {
+			return telemetryWindowRank(windows[i].Window) < telemetryWindowRank(windows[j].Window)
+		}
+		return telemetryGroupRank(windows[i].Group) < telemetryGroupRank(windows[j].Group)
+	})
+}
+
+func telemetryWindowRank(window string) int {
+	if window == wslive.LimitSevenDay {
+		return 1
+	}
+	return 0
+}
+
+func telemetryGroupRank(group string) int {
+	switch group {
+	case "gemini":
+		return 0
+	case "claude_gpt":
+		return 1
+	default:
+		return 2
 	}
 }
 
