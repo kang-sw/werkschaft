@@ -4,7 +4,7 @@ import { buildContext, timeOfDay, utcHour } from "../companion-state-machine/dto
 import type { SandboxHost, SandboxLoad, SandboxState } from "../companion-state-machine/host.ts";
 import {
   cloneReplayCatalog, cloneScenarioTable, freshCtx, loadReplayHostEngine,
-  REPLAY_UTC_MS, resetReplayBaseCtx, studioNotifications,
+  REPLAY_RNG_SEED, REPLAY_UTC_MS, resetReplayBaseCtx, studioNotifications,
 } from "./layered-replay-session.ts";
 import type { SimReplaySource } from "./layered-replay-session.ts";
 
@@ -106,6 +106,8 @@ test("loadReplayHostEngine seeds the fresh host at the replay UTC clock and neve
   assert.equal(ctx["pendingLaptopSwap"], false, "a live swap flag in baseCtx is cleared for replay");
   assert.equal(ctx["catalog"], src.catalog);
   assert.equal(host.loads[0]!.scriptText, "export {};");
+  assert.equal(host.loads[0]!.rngSeed, REPLAY_RNG_SEED, "replay loads carry the fixed replay RNG seed");
+  assert.equal(REPLAY_RNG_SEED, Math.floor(REPLAY_UTC_MS / 1000) >>> 0, "the replay RNG seed is pinned to the fixed replay epoch");
 });
 
 test("loadReplayHostEngine returns null without creating a host for a pre-aborted signal", async () => {

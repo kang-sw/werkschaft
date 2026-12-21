@@ -111,7 +111,7 @@ export type SimView = {
   ctx: StateMachineContext;
 };
 
-export { REPLAY_UTC_MS } from "./layered-replay-session.ts";
+export { REPLAY_RNG_SEED, REPLAY_UTC_MS } from "./layered-replay-session.ts";
 export type { SimReplayEngine, SimReplaySource } from "./layered-replay-session.ts";
 
 export type SimSession = {

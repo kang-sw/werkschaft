@@ -95,6 +95,32 @@ function probe(): WorkerProbe {
   return { origin: String(scope["origin"]), globals };
 }
 
+/**
+ * Replay-only: replace this Worker realm's Math.random with a mulberry32
+ * PRNG seeded by the host's init rngSeed. The host sends a seed only for an
+ * isolated layered replay (a fresh, dedicated Worker), so live workers and
+ * the main thread keep the native random untouched. Installed immediately
+ * before the pack script loads, so pack top-level draws and every later
+ * update draw in this realm follow the one seeded sequence.
+ */
+function installSeededRandom(seed: number): void {
+  let state = seed >>> 0;
+  const imul = Math.imul;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = imul(t ^ (t >>> 15), t | 1);
+    t ^= t + imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  try {
+    Math.random = random;
+  } catch {
+    // A realm that refuses the override keeps its native random rather
+    // than failing init; replay determinism is best-effort there.
+  }
+}
+
 async function init(msg: Extract<HostToBridge, { type: "init" }>): Promise<void> {
   generationId = msg.generationId;
   memoryWarned = false;
@@ -110,6 +136,7 @@ async function init(msg: Extract<HostToBridge, { type: "init" }>): Promise<void>
       module = engine;
       updateFn = null;
     } else {
+      if (typeof msg.rngSeed === "number" && Number.isFinite(msg.rngSeed)) installSeededRandom(msg.rngSeed);
       const url = createUrl(new BlobCtor([msg.scriptText], { type: "text/javascript" }));
       const exports = await load(url);
       const update = exports["update"], onEvent = exports["onEvent"], tick = exports["tick"];

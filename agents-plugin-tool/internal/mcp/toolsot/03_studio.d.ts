@@ -174,9 +174,9 @@ declare namespace ws {
     /**
      * Read-only Rig Studio capture of the bound pack. Return the captured image directly with attachment metadata (single-frame 4-View or multi-frame Contact Sheet PNG). Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Inspect inter-frame motion with the skeletal_trace overlay to diagnose jitter, IK snaps and arc kinks. With layered:true, deterministically replays the bound state machine over times_sec and returns the layered_events timeline (at most 256 entries) alongside the contact sheet.
      * @returnsGo wsdashboard.CompanionStudioCaptureResult
-     * @wireDesc Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace and layered replay.
+     * @wireDesc Read-only Rig Studio PNG or Contact Sheet. See ws/doc for skeletal_trace and layered replay.
      * @tier 2
-     * @brief Capture a Rig Studio PNG or multi-frame Contact Sheet with optional skeletal trace or layered replay.
+     * @brief Capture Rig Studio PNG or Contact Sheet, with skeletal trace or layered replay.
      */
     function capture(args: {
       /**
@@ -187,27 +187,48 @@ declare namespace ws {
       /**
        * Integer 4..24, default 12. Requires skeletal_trace.
        * @integer
+       * @wireOmit
        */
       trace_steps?: number;
-      /** Default key. Requires skeletal_trace. */
+      /**
+       * Default key. Requires skeletal_trace.
+       * @wireOmit
+       */
       trace_bones?: "key" | "full";
-      /** Hide props for pose inspection (default false). */
+      /**
+       * Hide props for pose inspection (default false).
+       * @wireOmit
+       */
       hide_props?: boolean;
       /**
        * Integer count of uniform samples, 2 to the view limit. Excludes times_sec.
        * @integer
+       * @wireOmit
        */
       frames?: number;
-      /** 0..600 seconds, default 0. Requires frames. */
+      /**
+       * 0..600 seconds, default 0. Requires frames.
+       * @wireOmit
+       */
       start_sec?: number;
-      /** After start_sec and at most 600 seconds. Requires frames. */
+      /**
+       * After start_sec and at most 600 seconds. Requires frames.
+       * @wireOmit
+       */
       end_sec?: number;
-      /** Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. Layered replay requires non-decreasing values within 0..30 seconds. */
+      /**
+       * Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. Layered replay requires non-decreasing values within 0..30 seconds.
+       * @wireOmit
+       */
       times_sec?: Array<number>;
-      /** Deterministic Mode D layered replay over times_sec (default false). Requires times_sec; excludes frames, start_sec, end_sec and skeletal_trace. Returns layered_events timeline instead of a plain sequence. */
+      /**
+       * Deterministic Mode D layered replay over times_sec (default false). Requires times_sec; excludes frames, start_sec, end_sec and skeletal_trace. Returns layered_events timeline instead of a plain sequence.
+       * @wireOmit
+       */
       layered?: boolean;
       /**
        * Injected replay events, at most 64. Requires layered. Excludes layered_preset. When both are omitted with layered, the reset state machine runs pure elapsed progression.
+       * @wireOmit
        */
       layered_events?: Array<{
         /** Finite seconds within the layered duration (default max(times_sec)). */
@@ -217,11 +238,20 @@ declare namespace ws {
         /** Optional JSON object payload, preserved verbatim. */
         payload?: Record<string, unknown>;
       }>;
-      /** "smoke" runs the built-in smoke sequence. Requires layered. Excludes layered_events. */
+      /**
+       * "smoke" runs the built-in smoke sequence. Requires layered. Excludes layered_events.
+       * @wireOmit
+       */
       layered_preset?: "smoke";
-      /** Simulation horizon seconds: at least max(times_sec), at most 30. Requires layered. */
+      /**
+       * Simulation horizon seconds: at least max(times_sec), at most 30. Requires layered.
+       * @wireOmit
+       */
       layered_duration_sec?: number;
-      /** Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12. */
+      /**
+       * Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12.
+       * @wireOmit
+       */
       view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
       /**
        * Ignored by capture, which always emits JSON. Code Mode parses it by default or for "json" (trimmed, case-insensitive). Other nonblank formats return JSON text.
