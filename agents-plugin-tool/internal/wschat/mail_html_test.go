@@ -1,15 +1,238 @@
 package wschat
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
 	xhtml "golang.org/x/net/html"
 )
 
+// oracleCleanURL normalizes an active URL the way a browser would before
+// scheme/host decisions (strip ASCII tab/CR/LF and other C0 controls
+// anywhere, trim surrounding space). It is deliberately reimplemented here
+// instead of calling the production cleanMailURL so the oracle below stays
+// an independent check on the sanitizer rather than a restatement of it.
+func oracleCleanURL(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// oracleURLScheme returns the lower-cased scheme of an already-cleaned URL,
+// or "" when no valid scheme precedes the first '/', '\\', '?', or '#'.
+func oracleURLScheme(cleaned string) string {
+	for i := 0; i < len(cleaned); i++ {
+		c := cleaned[i]
+		switch {
+		case c == ':':
+			if i == 0 {
+				return ""
+			}
+			return strings.ToLower(cleaned[:i])
+		case c == '/' || c == '\\' || c == '?' || c == '#':
+			return ""
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.':
+			if i == 0 {
+				return ""
+			}
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+func oracleIsScriptableURL(raw string) bool {
+	cleaned := oracleCleanURL(raw)
+	switch oracleURLScheme(cleaned) {
+	case "javascript", "vbscript":
+		return true
+	}
+	// Backslash spellings normalize to slashes in special-scheme URLs, so
+	// judging the slash-normalized form too keeps obfuscation from hiding
+	// a scriptable scheme from this oracle.
+	switch oracleURLScheme(strings.ReplaceAll(cleaned, "\\", "/")) {
+	case "javascript", "vbscript":
+		return true
+	}
+	return false
+}
+
+func oracleIsHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// oracleValidRasterDataImage independently re-checks that a data: URL is a
+// raster image (SVG and other scriptable data documents are not inline-safe).
+func oracleValidRasterDataImage(cleaned string) bool {
+	if len(cleaned) <= len("data:,") || !strings.EqualFold(cleaned[:len("data:")], "data:") {
+		return false
+	}
+	rest := cleaned[len("data:"):]
+	comma := strings.IndexByte(rest, ',')
+	if comma <= 0 {
+		return false
+	}
+	meta := strings.ToLower(rest[:comma])
+	payload := rest[comma+1:]
+	if payload == "" {
+		return false
+	}
+	parts := strings.Split(meta, ";")
+	switch parts[0] {
+	case "image/png", "image/gif", "image/jpeg", "image/jpg", "image/webp", "image/avif", "image/bmp", "image/x-icon":
+	default:
+		return false
+	}
+	for _, param := range parts[1:] {
+		if param != "base64" {
+			return false
+		}
+	}
+	for i := 0; i < len(payload); i++ {
+		c := payload[i]
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '+' || c == '/' || c == '=' || c == '-' || c == '_' || c == '%'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// oracleIsInlineSafeImageURL reports whether a single active <img> URL (a
+// src value or one srcset candidate) may load without touching the network:
+// only cid:/mid:/archived blob/archive references and raster data: images
+// qualify. Every other form -- http(s) in any case or backslash spelling,
+// protocol-relative or backslash network-path references, scriptable
+// schemes, unknown schemes, relative references -- is unsafe here.
+func oracleIsInlineSafeImageURL(raw string) bool {
+	cleaned := oracleCleanURL(raw)
+	if cleaned == "" || strings.ContainsAny(cleaned, "\"<>\\ ") {
+		return false
+	}
+	colon := strings.IndexByte(cleaned, ':')
+	if colon < 0 {
+		return false
+	}
+	rest := cleaned[colon+1:]
+	switch oracleURLScheme(cleaned) {
+	case "cid", "mid":
+		if rest == "" || len(rest) > 256 {
+			return false
+		}
+		for _, r := range rest {
+			ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				r == '.' || r == '_' || r == '%' || r == '+' || r == '-' || r == '@' || r == '='
+			if !ok {
+				return false
+			}
+		}
+		return true
+	case "blob":
+		return (strings.HasPrefix(rest, "blob_") && len(rest) == len("blob_")+32 && oracleIsHex(rest[len("blob_"):])) ||
+			(len(rest) == 64 && oracleIsHex(rest))
+	case "archive":
+		return len(rest) == 64 && oracleIsHex(rest)
+	case "data":
+		return oracleValidRasterDataImage(cleaned)
+	}
+	return false
+}
+
+// oracleSrcsetCandidateURLs splits a srcset attribute into its candidate
+// URLs, independently of the production parser: a URL runs to the next
+// whitespace (data: URIs keep their internal comma), trailing commas mark
+// a candidate with no descriptors, otherwise descriptors run to the next
+// comma. Every candidate is returned, including later entries.
+func oracleSrcsetCandidateURLs(value string) []string {
+	var urls []string
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+	i := 0
+	for i < len(value) {
+		for i < len(value) && (isSpace(value[i]) || value[i] == ',') {
+			i++
+		}
+		if i >= len(value) {
+			break
+		}
+		start := i
+		for i < len(value) && !isSpace(value[i]) {
+			i++
+		}
+		token := value[start:i]
+		urls = append(urls, strings.TrimRight(token, ","))
+		if strings.HasSuffix(token, ",") {
+			continue
+		}
+		for i < len(value) && value[i] != ',' {
+			i++
+		}
+	}
+	return urls
+}
+
+// oracleIsExternalBlockedURL reports whether a BlockedImage metadata URL is
+// a genuine external reference: an http(s) URL with a host, or a
+// network-path reference with a host, in forward-slash or backslash
+// spelling (two leading backslashes normalize to a network-path reference)
+// and in any scheme/host case.
+func oracleIsExternalBlockedURL(raw string) bool {
+	cleaned := oracleCleanURL(raw)
+	if cleaned == "" {
+		return false
+	}
+	normalized := strings.ReplaceAll(cleaned, "\\", "/")
+	if strings.HasPrefix(strings.ToLower(normalized), "//") {
+		u, err := url.Parse("https:" + normalized)
+		return err == nil && u.Host != ""
+	}
+	switch oracleURLScheme(normalized) {
+	case "http", "https":
+		u, err := url.Parse(normalized)
+		return err == nil && u.Host != ""
+	}
+	return false
+}
+
+// assertBlockedImagesExternal fails unless every blocked-metadata entry is
+// an external URL (see oracleIsExternalBlockedURL). The metadata is inert
+// text for the UI, but an entry that is not a real external reference means
+// the sanitizer misclassified a source.
+func assertBlockedImagesExternal(t *testing.T, blocked []BlockedImage, out string) {
+	t.Helper()
+	for _, entry := range blocked {
+		if !oracleIsExternalBlockedURL(entry.OriginalURL) {
+			t.Fatalf("blocked entry %q is not an external URL (out=%q)", entry.OriginalURL, out)
+		}
+	}
+}
+
 // assertSanitizedMailHTMLSafe re-parses sanitized output and fails on any
-// surviving active vector: dangerous tags, on* handlers, scriptable URL
-// schemes, or an <img> that still carries a network-loading source.
+// surviving active vector: dangerous tags, on* handlers, a style url(), a
+// scriptable scheme in an active href/src/srcset, or an <img> whose active
+// src or any srcset candidate is not inline-safe. Inert text attributes
+// (alt, title, class, ...) are not URL-bearing: scheme-like text there is
+// harmless tooltip/accessible text, so only href on <a> and src/srcset on
+// <img> are scheme-checked. All URL judgments use the independent oracle
+// helpers above, never production classification helpers.
 func assertSanitizedMailHTMLSafe(t *testing.T, out string) {
 	t.Helper()
 	doc, err := xhtml.Parse(strings.NewReader(out))
@@ -32,20 +255,27 @@ func assertSanitizedMailHTMLSafe(t *testing.T, out string) {
 				if key == "style" && strings.Contains(strings.ToLower(a.Val), "url(") {
 					t.Fatalf("style url() survived:\n%s", out)
 				}
-				scheme := mailURLScheme(cleanMailURL(a.Val))
-				if scheme == "javascript" || scheme == "vbscript" {
-					t.Fatalf("scriptable scheme in %s=%q:\n%s", a.Key, a.Val, out)
-				}
-				if tag == "img" && (key == "src" || key == "srcset") {
-					v := strings.ToLower(cleanMailURL(a.Val))
-					if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "//") {
-						t.Fatalf("external <img> %s survived:\n%s", a.Key, out)
+				// Only active, URL-bearing attributes are scheme-checked;
+				// alt/title and other inert text stay exempt (see above).
+				// data-blocked-src is inert metadata, likewise exempt.
+				switch {
+				case tag == "a" && key == "href":
+					if oracleIsScriptableURL(a.Val) || oracleURLScheme(oracleCleanURL(a.Val)) == "data" {
+						t.Fatalf("scriptable scheme in active href=%q on <%s>:\n%s", a.Val, tag, out)
 					}
-				}
-				if tag == "a" && key == "href" {
-					v := strings.ToLower(cleanMailURL(a.Val))
-					if strings.HasPrefix(v, "data:") {
-						t.Fatalf("data: href survived:\n%s", out)
+				case tag == "img" && key == "src":
+					if oracleIsScriptableURL(a.Val) || !oracleIsInlineSafeImageURL(a.Val) {
+						t.Fatalf("active <img> src %q is not inline-safe:\n%s", a.Val, out)
+					}
+				case tag == "img" && key == "srcset":
+					candidates := oracleSrcsetCandidateURLs(a.Val)
+					if len(candidates) == 0 {
+						t.Fatalf("empty active <img> srcset survived:\n%s", out)
+					}
+					for idx, candidate := range candidates {
+						if oracleIsScriptableURL(candidate) || !oracleIsInlineSafeImageURL(candidate) {
+							t.Fatalf("active <img> srcset candidate %d %q is not inline-safe:\n%s", idx, candidate, out)
+						}
 					}
 				}
 			}
@@ -185,20 +415,25 @@ func TestMailHTMLSanitizeSrcset(t *testing.T) {
 
 func TestMailHTMLSanitizeURLObfuscation(t *testing.T) {
 	cases := map[string]string{
-		"entity javascript":       `<a href="&#106;avascript:alert(1)">x</a>`,
-		"tab javascript":          "<a href=\"java\tscript:alert(1)\">x</a>",
-		"newline javascript":      "<a href=\"java\nscript:alert(1)\">x</a>",
-		"leading spaces":          `<a href="   javascript:alert(1)">x</a>`,
-		"mixed case":              `<a href="JaVaScRiPt:alert(1)">x</a>`,
-		"vbscript":                `<a href="vbscript:msgbox(1)">x</a>`,
-		"data html href":          `<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>`,
-		"protocol relative href":  `<a href="//example.invalid/path">x</a>`,
-		"backslash https img":     `<img src="https:\\tracker.example.invalid\x.png" alt="p">`,
-		"svg data image":          `<img src="data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Pg==" alt="s">`,
-		"data text image":         `<img src="data:text/html;base64,PHNjcmlwdD4=" alt="t">`,
-		"javascript img":          `<img src="javascript:alert(1)" alt="j">`,
-		"unquoted handler":        `<img src=x onerror=alert(1)>`,
-		"duplicate src smuggling": `<img src="cid:ok@x" src="https://tracker.example.invalid/evil.png" alt="d">`,
+		"entity javascript":              `<a href="&#106;avascript:alert(1)">x</a>`,
+		"tab javascript":                 "<a href=\"java\tscript:alert(1)\">x</a>",
+		"newline javascript":             "<a href=\"java\nscript:alert(1)\">x</a>",
+		"leading spaces":                 `<a href="   javascript:alert(1)">x</a>`,
+		"mixed case":                     `<a href="JaVaScRiPt:alert(1)">x</a>`,
+		"mixed case vbscript href":       `<a href="VbScRiPt:msgbox(1)">x</a>`,
+		"mixed case https img":           `<img src="HTTPS://tracker.example.invalid/x.png" alt="p">`,
+		"mixed case javascript img":      `<img src="JaVaScRiPt:alert(1)" alt="j">`,
+		"backslash network img":          `<img src="\\tracker.example.invalid\x.png" alt="p">`,
+		"mixed case backslash https img": `<img src="HtTpS:\\tracker.example.invalid\x.png" alt="p">`,
+		"vbscript":                       `<a href="vbscript:msgbox(1)">x</a>`,
+		"data html href":                 `<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>`,
+		"protocol relative href":         `<a href="//example.invalid/path">x</a>`,
+		"backslash https img":            `<img src="https:\\tracker.example.invalid\x.png" alt="p">`,
+		"svg data image":                 `<img src="data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Pg==" alt="s">`,
+		"data text image":                `<img src="data:text/html;base64,PHNjcmlwdD4=" alt="t">`,
+		"javascript img":                 `<img src="javascript:alert(1)" alt="j">`,
+		"unquoted handler":               `<img src=x onerror=alert(1)>`,
+		"duplicate src smuggling":        `<img src="cid:ok@x" src="https://tracker.example.invalid/evil.png" alt="d">`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -212,10 +447,11 @@ func TestMailHTMLSanitizeURLObfuscation(t *testing.T) {
 			}
 			// The backslash-obfuscated https image is external: it must be
 			// recorded as blocked and carry no active src.
-			if name == "backslash https img" {
+			if name == "backslash https img" || name == "backslash network img" || name == "mixed case backslash https img" {
 				if len(blocked) != 1 || !strings.Contains(out, "data-blocked-src=") {
 					t.Fatalf("backslash external not blocked: out=%q blocked=%+v", out, blocked)
 				}
+				assertBlockedImagesExternal(t, blocked, out)
 			}
 			// A first safe src wins over a smuggled duplicate (parser keeps
 			// the first attribute occurrence).
@@ -285,6 +521,164 @@ func TestMailHTMLSanitizeMalformed(t *testing.T) {
 	}
 }
 
+func TestMailHTMLSanitizeHarmlessAltTitleSchemeText(t *testing.T) {
+	// Scheme-like text in inert attributes (alt/title) is harmless text,
+	// not an active URL: the sanitizer keeps it and the oracle must not
+	// flag it. Only active href/src/srcset schemes are scriptable vectors.
+	raw := `<p title="javascript:alert(1)">t</p>` +
+		`<img src="cid:chart@x" alt="JaVaScRiPt:alert(1)" title="vbscript:msgbox(1)">` +
+		`<a href="https://example.invalid/r" title="javascript:tooltip">r</a>`
+	out, blocked := SanitizeMailHTML(raw)
+	if len(blocked) != 0 {
+		t.Fatalf("blocked = %+v, want none", blocked)
+	}
+	for _, want := range []string{
+		`title="javascript:alert(1)"`,
+		`alt="JaVaScRiPt:alert(1)"`,
+		`title="vbscript:msgbox(1)"`,
+		`title="javascript:tooltip"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sanitized %q missing harmless %q", out, want)
+		}
+	}
+	assertSanitizedMailHTMLSafe(t, out)
+	assertBlockedImagesExternal(t, blocked, out)
+}
+
+func TestMailHTMLSanitizeBackslashNetworkPathImages(t *testing.T) {
+	// Two leading backslashes are a valid network-path reference once
+	// backslashes normalize to slashes: the image is external, must be
+	// recorded as blocked with its original backslash spelling, and must
+	// carry no active src/srcset. Mixed-case backslash https is likewise
+	// external.
+	cases := []struct {
+		name        string
+		raw         string
+		wantBlocked []string
+		wantSrc     string // exact active src attribute, "" for none
+	}{
+		{
+			name:        "two leading backslashes src",
+			raw:         `<img src="\\cdn.example.invalid\logo.png" alt="logo">`,
+			wantBlocked: []string{`\\cdn.example.invalid\logo.png`},
+		},
+		{
+			name:        "mixed case backslash https src",
+			raw:         `<img src="HtTpS:\\cdn.example.invalid\logo.png" alt="mixed">`,
+			wantBlocked: []string{`HtTpS:\\cdn.example.invalid\logo.png`},
+		},
+		{
+			name:        "backslash network path in later srcset candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, \\cdn.example.invalid\huge.png 2x" alt="later">`,
+			wantBlocked: []string{`\\cdn.example.invalid\huge.png`},
+			wantSrc:     `src="cid:a@x"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, blocked := SanitizeMailHTML(tc.raw)
+			assertSanitizedMailHTMLSafe(t, out)
+			assertBlockedImagesExternal(t, blocked, out)
+			if len(blocked) != len(tc.wantBlocked) {
+				t.Fatalf("blocked = %+v, want %d entries (out=%q)", blocked, len(tc.wantBlocked), out)
+			}
+			for i, want := range tc.wantBlocked {
+				if blocked[i].OriginalURL != want {
+					t.Fatalf("blocked[%d].OriginalURL = %q, want %q (all: %+v)", i, blocked[i].OriginalURL, want, blocked)
+				}
+			}
+			if strings.Contains(out, "srcset=") {
+				t.Fatalf("active srcset survived for external candidate: %q", out)
+			}
+			if tc.wantSrc == "" {
+				if strings.Contains(out, ` src="`) {
+					t.Fatalf("active src survived for external image: %q", out)
+				}
+			} else if !strings.Contains(out, tc.wantSrc) {
+				t.Fatalf("sanitized %q missing %q", out, tc.wantSrc)
+			}
+		})
+	}
+}
+
+func TestMailHTMLSanitizeSrcsetLaterCandidates(t *testing.T) {
+	// Every srcset candidate counts, not just the first: a later remote,
+	// scriptable, mixed-case, backslash, or scriptable-data candidate
+	// invalidates the whole active srcset, while an all-inline srcset
+	// (including later entries) is preserved candidate-for-candidate.
+	cases := []struct {
+		name        string
+		raw         string
+		wantBlocked []string
+		wantSrcset  string // exact active srcset attribute, "" for none
+	}{
+		{
+			name:        "later https candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, https://cdn.example.invalid/big.png 2x" alt="later">`,
+			wantBlocked: []string{"https://cdn.example.invalid/big.png"},
+		},
+		{
+			name:        "later mixed-case scriptable candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, JaVaScRiPt:alert(1) 2x" alt="later">`,
+			wantBlocked: nil,
+		},
+		{
+			name:        "later scriptable data candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, data:image/svg+xml;base64,PHN2Zz48L3N2Zz4= 2x" alt="later">`,
+			wantBlocked: nil,
+		},
+		{
+			name:        "later backslash network candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, \\cdn.example.invalid\huge.png 2x" alt="later">`,
+			wantBlocked: []string{`\\cdn.example.invalid\huge.png`},
+		},
+		{
+			name:        "third mixed-case https candidate",
+			raw:         `<img src="cid:a@x" srcset="cid:a@x 1x, cid:b@x 2x, HTTPS://cdn.example.invalid/huge.png 3x" alt="third">`,
+			wantBlocked: []string{"HTTPS://cdn.example.invalid/huge.png"},
+		},
+		{
+			name:        "srcset only, later https candidate",
+			raw:         `<img srcset="cid:a@x 1x, https://cdn.example.invalid/only2.png 800w" alt="only">`,
+			wantBlocked: []string{"https://cdn.example.invalid/only2.png"},
+		},
+		{
+			name:       "all inline including later entries",
+			raw:        `<img src="cid:a@x" srcset="cid:a@x 1x, cid:b@x 2x, data:image/png;base64,iVBORw0KGgo= 3x" alt="inline">`,
+			wantSrcset: `srcset="cid:a@x 1x, cid:b@x 2x, data:image/png;base64,iVBORw0KGgo= 3x"`,
+		},
+		{
+			name:       "all inline mixed-case schemes normalize",
+			raw:        `<img src="CID:a@x" srcset="CID:a@x 1x, Cid:b@x 2x" alt="inline">`,
+			wantSrcset: `srcset="cid:a@x 1x, cid:b@x 2x"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, blocked := SanitizeMailHTML(tc.raw)
+			// The independent oracle judges every surviving candidate.
+			assertSanitizedMailHTMLSafe(t, out)
+			assertBlockedImagesExternal(t, blocked, out)
+			if len(blocked) != len(tc.wantBlocked) {
+				t.Fatalf("blocked = %+v, want %d entries (out=%q)", blocked, len(tc.wantBlocked), out)
+			}
+			for i, want := range tc.wantBlocked {
+				if blocked[i].OriginalURL != want {
+					t.Fatalf("blocked[%d].OriginalURL = %q, want %q (all: %+v)", i, blocked[i].OriginalURL, want, blocked)
+				}
+			}
+			if tc.wantSrcset == "" {
+				if strings.Contains(out, "srcset=") {
+					t.Fatalf("active srcset survived a non-inline candidate: %q", out)
+				}
+			} else if !strings.Contains(out, tc.wantSrcset) {
+				t.Fatalf("sanitized %q missing %q", out, tc.wantSrcset)
+			}
+		})
+	}
+}
+
 func FuzzSanitizeMailHTML(f *testing.F) {
 	seeds := []string{
 		`<p>Hello <b>World</b></p>`,
@@ -301,24 +695,28 @@ func FuzzSanitizeMailHTML(f *testing.F) {
 		`<img src="http:">`,
 		`<img src="https://">`,
 		`<div><span>unclosed`,
+		`<p title="javascript:alert(1)">t</p><img src="cid:logo@x" alt="JaVaScRiPt:alert(1)" title="vbscript:x">`,
+		`<img src="\\cdn.example.invalid\logo.png" alt="backslash net">`,
+		`<img src="HtTpS:\\cdn.example.invalid\logo.png" alt="mixed backslash">`,
+		`<img src="cid:a@x" srcset="cid:a@x 1x, JaVaScRiPt:alert(1) 2x">`,
+		`<img src="cid:a@x" srcset="cid:a@x 1x, \\cdn.example.invalid\huge.png 2x">`,
+		`<img src="cid:a@x" srcset="cid:a@x 1x, data:image/svg+xml;base64,PHN2Zz48L3N2Zz4= 2x">`,
+		`<img src="cid:a@x" srcset="cid:a@x 1x, cid:b@x 2x, HTTPS://cdn.example.invalid/huge.png 3x">`,
+		`<a href="JaVaScRiPt:alert(1)" title="javascript:harmless">x</a>`,
+		`<img srcset="cid:a@x 1x, cid:b@x 2x, data:image/png;base64,iVBORw0KGgo= 3x">`,
+		`<img src="\\cdn.example.invalid\a.png" srcset="\\cdn.example.invalid\a.png 1x, https://cdn.example.invalid/b.png 2x">`,
 	}
 	for _, seed := range seeds {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		out, blocked := SanitizeMailHTML(raw)
+		// Active href/src/srcset (every srcset candidate) must be
+		// scriptable-free and inline-safe; inert alt/title text is exempt.
 		assertSanitizedMailHTMLSafe(t, out)
 		// Every blocked entry must be an external http(s) or
-		// protocol-relative URL recorded from the source, and the
-		// placeholder count must match the metadata count.
-		for _, entry := range blocked {
-			v := strings.ToLower(cleanMailURL(entry.OriginalURL))
-			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "//") &&
-				!strings.Contains(v, "://") && !strings.Contains(v, ":\\") {
-				t.Fatalf("blocked entry %q is not an external URL (out=%q)", entry.OriginalURL, out)
-			}
-			// srcset-only entries beyond the first per <img> have no placeholder
-			// of their own; that case is covered by the unit tests above.
-		}
+		// protocol-relative/network-path URL recorded from the source,
+		// in forward-slash or backslash spelling and any case.
+		assertBlockedImagesExternal(t, blocked, out)
 	})
 }
