@@ -40,10 +40,17 @@ import (
 //     (Windows and Linux do; macOS reports none, logged as unavailable,
 //     never as zero). OtherOps exists only on Windows and includes opens,
 //     closes, metadata and control operations.
-//   - rss is a sampled gauge (resident set / working set); sampled_peak_rss
-//     is the max over samples taken at action boundaries and during the
-//     >25 MiB streams, not an OS peak counter. heap is Go HeapAlloc at the
-//     same sample points ("steady" samples follow an explicit GC).
+//   - rss is a sampled gauge (resident set / working set), not an OS peak
+//     counter. sampled_peak_rss_B on stream_memory lines is the max over
+//     the current per-stream window (reset before each >25 MiB stream);
+//     run_sampled_peak_rss_B is the cumulative max over every sample in
+//     the run (action boundaries, stream samples and steady samples) and
+//     is never reset. heap is Go HeapAlloc at the same sample points.
+//     Steady samples follow an explicit GC: steady_rss_after_gc_B is the
+//     RSS read immediately after that GC, reported as a GC-time
+//     working-set gauge (the runtime may retain freed pages, so it is
+//     neither live heap nor an OS peak counter). Unavailable or failed
+//     RSS reads are logged as "unavailable", never as zero.
 //
 // Run: go test -tags timing -count=1 -v ./internal/wsmailarchive -run '^TestMailArchiveColdHistory$'
 func TestMailArchiveColdHistory(t *testing.T) {
@@ -143,9 +150,10 @@ func TestMailArchiveColdHistory(t *testing.T) {
 	}
 	seedDur := time.Since(seedWall0)
 	seedAfter := sampler.read(t)
-	t.Logf("meas action=seed_%d_messages dur_ms=%.3f %s heap_delta_B=%d steady_heap_after_gc_B=%d",
+	seedSteadyHeap, seedSteadyRSS, seedSteadyRSSOK := sampler.steadySample(t)
+	t.Logf("meas action=seed_%d_messages dur_ms=%.3f %s heap_delta_B=%d steady_heap_after_gc_B=%d steady_rss_after_gc_B=%s gauge=gc_time_working_set",
 		measMessageCount, float64(seedDur.Nanoseconds())/1e6,
-		sampler.formatIO(seedStart, seedAfter), int64(measHeapAlloc())-int64(seedHeap0), measSteadyHeap())
+		sampler.formatIO(seedStart, seedAfter), int64(measHeapAlloc())-int64(seedHeap0), seedSteadyHeap, sampler.formatRSSValue(seedSteadyRSS, seedSteadyRSSOK))
 
 	stats, err := store.Stats(ctx)
 	if err != nil {
@@ -164,8 +172,8 @@ func TestMailArchiveColdHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected big sha: %v", err)
 	}
-	prePutHeap := measSteadyHeap()
-	sampler.resetPeaks()
+	prePutHeap, prePutRSS, prePutRSSOK := sampler.steadySample(t)
+	sampler.resetStreamPeaks()
 	putReader := &measSamplingReader{r: &measPatternReader{remaining: bigSize, seed: measBigSeed}, sampler: sampler, every: 16}
 	var bigBlob Blob
 	sampler.action(t, "put_blob_gt25MiB_unknown_size_hash_stream_in", func() {
@@ -181,7 +189,8 @@ func TestMailArchiveColdHistory(t *testing.T) {
 	if bigBlob.SizeBytes <= 25<<20 {
 		t.Fatalf("big blob size %d must exceed 25 MiB", bigBlob.SizeBytes)
 	}
-	sampler.checkStreamHeapBound(t, "put_big", prePutHeap)
+	sampler.checkStreamHeapBound(t, "put_big", prePutHeap, prePutRSS, prePutRSSOK)
+	sampler.logSteady(t, "after_put_big_stream")
 	bigMsg := measMessage(bigOwner, 0)
 	bigMsg.ExtMsgID = bigOwner.ExtMsgID
 	bigMsg.FolderExtID = "inbox"
@@ -197,8 +206,8 @@ func TestMailArchiveColdHistory(t *testing.T) {
 	}
 
 	// ---- >25 MiB blob streamed back out and verified on the fly -------------
-	preOpenHeap := measSteadyHeap()
-	sampler.resetPeaks()
+	preOpenHeap, preOpenRSS, preOpenRSSOK := sampler.steadySample(t)
+	sampler.resetStreamPeaks()
 	var readBack int64
 	var readBackSHA string
 	sampler.action(t, "open_blob_gt25MiB_stream_out_verify", func() {
@@ -218,7 +227,8 @@ func TestMailArchiveColdHistory(t *testing.T) {
 	if readBack != bigSize || readBackSHA != wantBigSHA {
 		t.Fatalf("read-back bytes=%d sha=%s want bytes=%d sha=%s", readBack, readBackSHA, bigSize, wantBigSHA)
 	}
-	sampler.checkStreamHeapBound(t, "open_big", preOpenHeap)
+	sampler.checkStreamHeapBound(t, "open_big", preOpenHeap, preOpenRSS, preOpenRSSOK)
+	sampler.logSteady(t, "after_open_big_stream")
 	t.Logf("meas big_blob size_bytes=%d sha_match=true streamed_both_ways_unknown_expectations=true", bigBlob.SizeBytes)
 
 	// Stats on the seed handle (before Close), so no extra unlabeled reopen
@@ -287,6 +297,7 @@ func TestMailArchiveColdHistory(t *testing.T) {
 			}
 		})
 	}
+	sampler.logSteady(t, "after_hot_list_search")
 	t.Logf("meas list_search_counts inbox_list=%d search_hits=%d", len(coldList), coldHits)
 
 	// ---- Proof: list/search never read chunk rows ----------------------------
@@ -407,10 +418,11 @@ func TestMailArchiveColdHistory(t *testing.T) {
 		t.Fatalf("Stats after trim: %v", err)
 	}
 	sampler.sample()
-	t.Logf("meas trim deleted=%d freed_blobs=%d freed_bytes=%d vacuum_pages=%d logical_db_bytes=%d main_file_before=%d main_file_after=%d shrink_bytes=%d messages_after=%d sampled_peak_rss_B=%d steady_heap_after_gc_B=%d before_trim_checkpointed_B=%d",
+	trimSteadyHeap, trimSteadyRSS, trimSteadyRSSOK := sampler.steadySample(t)
+	t.Logf("meas trim deleted=%d freed_blobs=%d freed_bytes=%d vacuum_pages=%d logical_db_bytes=%d main_file_before=%d main_file_after=%d shrink_bytes=%d messages_after=%d run_sampled_peak_rss_B=%s steady_heap_after_gc_B=%d steady_rss_after_gc_B=%s gauge=gc_time_working_set before_trim_checkpointed_B=%d",
 		trimRes.DeletedMessages, trimRes.FreedBlobs, trimRes.FreedBytes, trimRes.VacuumPages,
 		trimRes.DBSizeBytes, beforeTrim, afterTrim, beforeTrim-afterTrim,
-		afterStats.TotalMessages, sampler.peakRSS, measSteadyHeap(), beforeTrimSize)
+		afterStats.TotalMessages, sampler.formatRunPeakRSS(), trimSteadyHeap, sampler.formatRSSValue(trimSteadyRSS, trimSteadyRSSOK), beforeTrimSize)
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close after trim: %v", err)
 	}
@@ -544,11 +556,14 @@ func measPatternSHA(size int64, seed uint64) (string, error) {
 // ---- sampling ----------------------------------------------------------------
 
 type measSampler struct {
-	col      wsostelemetry.SelfCollector
-	caps     wsostelemetry.SelfCapabilities
-	peakRSS  uint64
-	peakHeap uint64
-	samples  int
+	col            wsostelemetry.SelfCollector
+	caps           wsostelemetry.SelfCapabilities
+	peakRSS        uint64 // per-stream window; reset by resetStreamPeaks
+	peakRSSSeen    bool
+	peakHeap       uint64
+	samples        int
+	runPeakRSS     uint64 // cumulative over the whole run; never reset
+	runPeakRSSSeen bool
 }
 
 func newMeasSampler(t *testing.T) *measSampler {
@@ -578,19 +593,50 @@ func (s *measSampler) sample() {
 		return
 	}
 	s.samples++
-	if s.caps.RSS && r.RSSBytes > s.peakRSS {
-		s.peakRSS = r.RSSBytes
+	if s.caps.RSS {
+		s.peakRSSSeen = true
+		if r.RSSBytes > s.peakRSS {
+			s.peakRSS = r.RSSBytes
+		}
 	}
+	s.noteRunPeakRSS(r)
 	if h := measHeapAlloc(); h > s.peakHeap {
 		s.peakHeap = h
 	}
 }
 
-func (s *measSampler) resetPeaks() {
-	s.peakRSS, s.peakHeap, s.samples = 0, 0, 0
+// noteRunPeakRSS folds one reading into the cumulative run peak. It is the
+// only peak update steady and action-start samples perform, so the run
+// peak covers every sample without polluting the per-stream window.
+func (s *measSampler) noteRunPeakRSS(r wsostelemetry.SelfReading) {
+	if !s.caps.RSS {
+		return
+	}
+	s.runPeakRSSSeen = true
+	if r.RSSBytes > s.runPeakRSS {
+		s.runPeakRSS = r.RSSBytes
+	}
 }
 
-func (s *measSampler) checkStreamHeapBound(t *testing.T, label string, baselineHeap uint64) {
+func (s *measSampler) formatRSSValue(v uint64, ok bool) string {
+	if !ok {
+		return "unavailable"
+	}
+	return fmt.Sprintf("%d", v)
+}
+
+func (s *measSampler) formatRunPeakRSS() string {
+	return s.formatRSSValue(s.runPeakRSS, s.caps.RSS && s.runPeakRSSSeen)
+}
+
+// resetStreamPeaks clears only the per-stream window (peakRSS/peakHeap/
+// samples) checked by checkStreamHeapBound. The cumulative run peak is
+// deliberately untouched, so the final trim line reports the full-run max.
+func (s *measSampler) resetStreamPeaks() {
+	s.peakRSS, s.peakRSSSeen, s.peakHeap, s.samples = 0, false, 0, 0
+}
+
+func (s *measSampler) checkStreamHeapBound(t *testing.T, label string, baselineHeap, baselineRSS uint64, baselineRSSOK bool) {
 	t.Helper()
 	peak := s.peakHeap
 	var delta int64
@@ -599,8 +645,8 @@ func (s *measSampler) checkStreamHeapBound(t *testing.T, label string, baselineH
 	} else {
 		delta = -int64(baselineHeap - peak)
 	}
-	t.Logf("meas stream_memory label=%s baseline_heap_B=%d sampled_peak_heap_B=%d peak_delta_B=%d samples=%d sampled_peak_rss_B=%d bound_B=%d",
-		label, baselineHeap, peak, delta, s.samples, s.peakRSS, measStreamHeapBoundB)
+	t.Logf("meas stream_memory label=%s baseline_heap_B=%d baseline_rss_B=%s gauge=gc_time_working_set sampled_peak_heap_B=%d peak_delta_B=%d samples=%d sampled_peak_rss_B=%s bound_B=%d",
+		label, baselineHeap, s.formatRSSValue(baselineRSS, baselineRSSOK), peak, delta, s.samples, s.formatRSSValue(s.peakRSS, s.caps.RSS && s.peakRSSSeen), measStreamHeapBoundB)
 	if delta > measStreamHeapBoundB {
 		t.Fatalf("%s: sampled peak heap grew %d B over baseline, bound %d B (blob must stream in ChunkSize pieces)",
 			label, delta, measStreamHeapBoundB)
@@ -613,6 +659,7 @@ func (s *measSampler) checkStreamHeapBound(t *testing.T, label string, baselineH
 func (s *measSampler) action(t *testing.T, name string, fn func()) {
 	t.Helper()
 	before := s.read(t)
+	s.noteRunPeakRSS(before)
 	heapBefore := measHeapAlloc()
 	start := time.Now()
 	fn()
@@ -627,9 +674,13 @@ func (s *measSampler) action(t *testing.T, name string, fn func()) {
 
 func (s *measSampler) observe(r wsostelemetry.SelfReading, heap uint64) {
 	s.samples++
-	if s.caps.RSS && r.RSSBytes > s.peakRSS {
-		s.peakRSS = r.RSSBytes
+	if s.caps.RSS {
+		s.peakRSSSeen = true
+		if r.RSSBytes > s.peakRSS {
+			s.peakRSS = r.RSSBytes
+		}
 	}
+	s.noteRunPeakRSS(r)
 	if heap > s.peakHeap {
 		s.peakHeap = heap
 	}
@@ -678,7 +729,7 @@ func (s *measSampler) logSemantics(t *testing.T) {
 	}
 	t.Logf("meas semantics io_bytes_kind=%q meaning=%q caps_os_io_ops=%v caps_os_io_other=%v caps_rss=%v other_ops_windows_only=true",
 		kind, meaning, s.caps.OSIOOps, s.caps.OSIOOther, s.caps.RSS)
-	t.Logf("meas semantics cold=new_store_connection_after_close_os_page_cache_warm_not_flushed; rss=sampled_gauge_sampled_peak_is_max_of_samples_not_os_peak_counter; heap=Go_HeapAlloc_sampled_at_action_boundaries_and_during_gt25MiB_streams")
+	t.Logf("meas semantics cold=new_store_connection_after_close_os_page_cache_warm_not_flushed; rss=sampled_gauge_sampled_peak_rss_per_stream_window_run_sampled_peak_rss_cumulative_max_never_reset_not_os_peak_counter; steady_rss_after_gc=gc_time_working_set_gauge_read_immediately_after_explicit_gc; heap=Go_HeapAlloc_sampled_at_action_boundaries_and_during_gt25MiB_streams")
 	t.Logf("meas environment goos=%s goarch=%s gomaxprocs=%d", runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0))
 }
 
@@ -706,11 +757,35 @@ func measHeapAlloc() uint64 {
 	return m.HeapAlloc
 }
 
-// measSteadyHeap forces a GC first so the reading is a steady-state heap,
-// not uncollected garbage from the step that just finished.
-func measSteadyHeap() uint64 {
+// steadySample forces one GC, then reads HeapAlloc and RSS back to back so
+// both steady values describe the same GC-time working set, not
+// uncollected garbage from the step that just finished. The RSS reading
+// folds into the cumulative run peak only (never the per-stream window).
+// rssOK is false when RSS is unsupported on this OS or the read fails;
+// callers log that as "unavailable", never as zero.
+func (s *measSampler) steadySample(t *testing.T) (heap, rss uint64, rssOK bool) {
+	t.Helper()
 	runtime.GC()
-	return measHeapAlloc()
+	heap = measHeapAlloc()
+	if !s.caps.RSS {
+		return heap, 0, false
+	}
+	r, err := s.col.Read()
+	if err != nil {
+		t.Logf("meas steady_rss_read=error err=%v caps=%+v", err, s.caps)
+		return heap, 0, false
+	}
+	s.noteRunPeakRSS(r)
+	return heap, r.RSSBytes, true
+}
+
+// logSteady logs one absolute steady heap+RSS pair after a GC, labeled as
+// a GC-time working-set gauge.
+func (s *measSampler) logSteady(t *testing.T, label string) {
+	t.Helper()
+	heap, rss, rssOK := s.steadySample(t)
+	t.Logf("meas steady label=%s steady_heap_after_gc_B=%d steady_rss_after_gc_B=%s gauge=gc_time_working_set",
+		label, heap, s.formatRSSValue(rss, rssOK))
 }
 
 // ---- filesystem helpers -------------------------------------------------------
