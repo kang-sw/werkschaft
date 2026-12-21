@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func launchOutcomeJob(t *testing.T, fx *hostedFixture, spec *LockSpec) HostedView {
@@ -416,4 +417,161 @@ func TestHostedLockViewPreservesTerminalWake(t *testing.T) {
 			t.Fatalf("view=%+v", v)
 		}
 	}
+}
+
+func remoteFenceStoredRow(t *testing.T, store *sqliteGateStore, domain string) HostedJobRow {
+	t.Helper()
+	rows, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.LockDomain == domain {
+			return row
+		}
+	}
+	t.Fatalf("stored row for domain %s missing in %+v", domain, rows)
+	return HostedJobRow{}
+}
+
+func waitRemoteTerminal(t *testing.T, store *sqliteGateStore, domain string) {
+	t.Helper()
+	wstestutil.Wait(t, "remote gate job terminal", func() (bool, string) {
+		rows, err := store.Load()
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, row := range rows {
+			if row.LockDomain == domain && row.Terminal() {
+				return true, ""
+			}
+		}
+		return false, "not terminal"
+	})
+}
+
+func TestHostedRemoteLockFenceDurableCommit(t *testing.T) {
+	setup := func(t *testing.T) (*Hosted, *sqliteGateStore, *fakeExecHolders, *cleanupGateProjector, HostedView) {
+		t.Helper()
+		dir := t.TempDir()
+		sink := &cleanupGateProjector{}
+		h, store, holders, _ := newSQLiteGateHosted(t, filepath.Join(dir, "jobs.db"), filepath.Join(dir, "exits"), sink)
+		v, err := h.Launch(context.Background(), nil, newRemoteLaunchReq(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, store, holders, sink, v
+	}
+
+	t.Run("late_terminal_exact_binding", func(t *testing.T) {
+		h, store, holders, sink, v := setup(t)
+		domain := v.LockDomain
+		holders.exit(v.HolderID, 0)
+		waitRemoteTerminal(t, store, domain)
+		for _, tc := range [][3]string{
+			{"other", "build", domain},
+			{"builder", "other", domain},
+			{"builder", "build", uuid.NewString()},
+			{"", "build", domain},
+			{"builder", "", domain},
+		} {
+			finish, err := h.CommitRemoteLockFence(tc[0], tc[1], tc[2])
+			if err != nil || finish != nil {
+				t.Fatalf("mismatch %v committed: finish=%+v err=%v", tc, finish, err)
+			}
+			row := remoteFenceStoredRow(t, store, domain)
+			if row.LockOutcome != wslock.OutcomePass || row.RemoteCleanupState != "" {
+				t.Fatalf("mismatch %v marked row: %+v", tc, row)
+			}
+		}
+		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish == nil || finish.Outcome != wslock.OutcomeFenced || finish.Domain != domain || finish.Profile != "builder" {
+			t.Fatalf("remote fence finish=%+v err=%v", finish, err)
+		}
+		row := remoteFenceStoredRow(t, store, domain)
+		if row.LockOutcome != wslock.OutcomeFenced || !row.RemoteCleanupProven() || row.RemoteCleanupState != RemoteCleanupAcked {
+			t.Fatalf("stored row=%+v", row)
+		}
+		assertPublishedProven(t, sink, domain, RemoteCleanupAcked, "late remote fence")
+		if got := h.LockSurvivors(); len(got) != 0 {
+			t.Fatalf("proven row still survivor: %+v", got)
+		}
+		// An identical retry after a durable commit is a no-op success.
+		finish, err = h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish == nil || finish.Outcome != wslock.OutcomeFenced {
+			t.Fatalf("idempotent remote fence finish=%+v err=%v", finish, err)
+		}
+	})
+
+	t.Run("running_carries_into_terminal_write", func(t *testing.T) {
+		h, store, holders, sink, v := setup(t)
+		domain := v.LockDomain
+		putsBefore := store.putCount()
+		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish != nil {
+			t.Fatalf("running remote fence finish=%+v err=%v", finish, err)
+		}
+		if store.putCount() != putsBefore {
+			t.Fatalf("running remote fence performed extra Put: before=%d after=%d", putsBefore, store.putCount())
+		}
+		assertPublishedUnproven(t, sink, domain, "running remote fence")
+		if row := remoteFenceStoredRow(t, store, domain); row.RemoteCleanupState != "" || row.LockOutcome == wslock.OutcomeFenced {
+			t.Fatalf("running remote fence persisted early proof: %+v", row)
+		}
+		holders.exit(v.HolderID, 0)
+		waitRemoteTerminal(t, store, domain)
+		row := remoteFenceStoredRow(t, store, domain)
+		if row.LockOutcome != wslock.OutcomeFenced || !row.RemoteCleanupProven() {
+			t.Fatalf("terminal row after running fence=%+v", row)
+		}
+		assertPublishedProven(t, sink, domain, RemoteCleanupAcked, "running remote fence settled")
+	})
+
+	t.Run("already_fenced_gains_ack", func(t *testing.T) {
+		h, store, holders, sink, v := setup(t)
+		domain := v.LockDomain
+		holders.exit(v.HolderID, 0)
+		waitRemoteTerminal(t, store, domain)
+		if _, err := h.CommitLockFence(domain); err != nil {
+			t.Fatal(err)
+		}
+		if row := remoteFenceStoredRow(t, store, domain); row.LockOutcome != wslock.OutcomeFenced || row.RemoteCleanupState != "" {
+			t.Fatalf("legacy fenced row=%+v", row)
+		}
+		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish == nil || finish.Outcome != wslock.OutcomeFenced {
+			t.Fatalf("remote fence after legacy finish=%+v err=%v", finish, err)
+		}
+		assertPublishedProven(t, sink, domain, RemoteCleanupAcked, "already fenced remote fence")
+	})
+
+	t.Run("durable_retry_after_failed_put", func(t *testing.T) {
+		h, store, holders, sink, v := setup(t)
+		domain := v.LockDomain
+		holders.exit(v.HolderID, 0)
+		waitRemoteTerminal(t, store, domain)
+		store.setHooks(nil, func(row HostedJobRow) bool {
+			return row.Terminal() && row.LockDomain == domain
+		})
+		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
+		if err == nil || finish != nil {
+			t.Fatalf("failed Put published terminal evidence: finish=%+v err=%v", finish, err)
+		}
+		assertPublishedUnproven(t, sink, domain, "failed remote fence Put")
+		if row := remoteFenceStoredRow(t, store, domain); row.RemoteCleanupProven() || row.RemoteCleanupState != "" {
+			t.Fatalf("failed Put persisted proof on disk: %+v", row)
+		}
+		if got := h.LockSurvivors(); len(got) != 1 {
+			t.Fatalf("failed Put cleared survivor: %+v", got)
+		}
+		store.setHooks(nil, nil)
+		finish, err = h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish == nil || finish.Outcome != wslock.OutcomeFenced {
+			t.Fatalf("retried remote fence finish=%+v err=%v", finish, err)
+		}
+		assertPublishedProven(t, sink, domain, RemoteCleanupAcked, "retried remote fence")
+		if row := remoteFenceStoredRow(t, store, domain); !row.RemoteCleanupProven() {
+			t.Fatalf("retried remote fence not durable: %+v", row)
+		}
+	})
 }

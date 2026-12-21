@@ -25,6 +25,12 @@ type remoteWorkerError struct {
 	err  error
 }
 
+// remoteFenceNotFoundCode is emitted only when Lock.Fence itself reports
+// os.ErrNotExist for the requested attempt. The dashboard maps it back to
+// wslockremote.ErrFenceNotFound; transport and setup failures keep their
+// existing codes.
+const remoteFenceNotFoundCode = "fence_not_found"
+
 func (e remoteWorkerError) Error() string { return e.err.Error() }
 func (e remoteWorkerError) Unwrap() error { return e.err }
 
@@ -507,12 +513,17 @@ func remoteInspect(ctx context.Context, c *wslockremote.Conn, root string, req w
 	}
 	dir, _ := wslock.LaneDir(root, lane)
 	l, err := wslock.New(dir, wslock.Options{})
-	if err == nil {
-		defer l.Close()
-		err = l.Fence(ctx, req.Attempt)
-	}
 	if err != nil {
 		remoteError(c, remoteLockCode(err), err)
+		return 1
+	}
+	defer l.Close()
+	if err = l.Fence(ctx, req.Attempt); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			remoteError(c, remoteFenceNotFoundCode, err)
+		} else {
+			remoteError(c, remoteLockCode(err), err)
+		}
 		return 1
 	}
 	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlFenced})

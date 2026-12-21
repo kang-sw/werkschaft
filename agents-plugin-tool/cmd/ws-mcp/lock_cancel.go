@@ -17,3 +17,13 @@ func (l *hostedExecLink) CommitLockFence(domain string) (*execjob.LockFinish, er
 	}
 	return nil, nil
 }
+
+// CommitRemoteLockFence binds a proven remote fence to the exact
+// (profile, lane, domain) hosted row, committing the fenced outcome and
+// the acked cleanup proof together.
+func (l *hostedExecLink) CommitRemoteLockFence(profile, lane, domain string) (*execjob.LockFinish, error) {
+	if h := l.hosted.Load(); h != nil {
+		return h.CommitRemoteLockFence(profile, lane, domain)
+	}
+	return nil, nil
+}

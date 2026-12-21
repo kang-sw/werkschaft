@@ -160,3 +160,63 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 	h.mu.Unlock()
 	return nil, nil
 }
+
+// CommitRemoteLockFence durably attributes a proven remote operator fence
+// (a successful fence or a confirmed remote not-found) to the single hosted
+// row bound to the exact (profile, lane, domain) triple. The fenced outcome
+// and the acked cleanup proof are committed in the same row snapshot.
+//
+// Running rows carry both fields into their terminal write without an extra
+// Put, mirroring RecordRemoteCleanup: while the proof is pending the
+// projector sync publishes it blanked, never as durable evidence. Terminal
+// rows are saved through the same durable gate; a failed Put retains the
+// pending proof so an identical retry can persist it, and no LockFinish is
+// returned until that Put succeeds. Rows with any other profile, lane, or
+// domain — including local rows — are never marked.
+func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinish, error) {
+	if profile == "" || lane == "" || domain == "" {
+		return nil, nil
+	}
+	h.remoteCleanupMu.Lock()
+	defer h.remoteCleanupMu.Unlock()
+	h.mu.Lock()
+	for _, j := range h.hud.domains[domain] {
+		if j.row.LockDomain != domain || j.row.LockLane != lane || j.row.LockProfile != profile {
+			continue
+		}
+		terminal := j.row.Terminal()
+		if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.remoteCleanupPending {
+			var finish *LockFinish
+			if terminal {
+				f := lockFinish(j.row, j.row.LockSync, j.row.LockFetch)
+				finish = &f
+			}
+			h.mu.Unlock()
+			return finish, nil
+		}
+		j.row.LockOutcome = wslock.OutcomeFenced
+		j.row.RemoteCleanupState = RemoteCleanupAcked
+		j.remoteCleanupPending = true
+		h.hudProofChangedLocked(j)
+		h.hudAppendLocked(h.hudIdentityLocked(j))
+		var row HostedJobRow
+		var rev uint64
+		if terminal {
+			row, rev = h.snapLocked(j)
+		}
+		h.mu.Unlock()
+		// Publish the pending row before the terminal Put can succeed, so the
+		// projector never exposes unproven ack as durable cleanup proof.
+		h.runningChanged()
+		if !terminal {
+			return nil, nil
+		}
+		if err := h.save(j, row, rev); err != nil {
+			return nil, err
+		}
+		f := lockFinish(row, row.LockSync, row.LockFetch)
+		return &f, nil
+	}
+	h.mu.Unlock()
+	return nil, nil
+}

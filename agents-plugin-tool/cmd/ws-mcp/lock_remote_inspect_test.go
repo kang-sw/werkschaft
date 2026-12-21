@@ -110,19 +110,39 @@ func TestLockRemoteInspectionErrorsAndCancellation(t *testing.T) {
 	inspectFixtureEnv(t, f)
 	t.Setenv("LOCK_CONTROLLER_PROTOCOL", "access_denied")
 	_, err := remoteLockInspect(context.Background(), "build", wslockremote.Control{Type: wslockremote.ControlFence, Lane: "heavy", Attempt: uuid.NewString()}, f.opts.Remote)
-	if !errors.Is(err, wslockremote.ErrAccessDenied) {
+	if !errors.Is(err, wslockremote.ErrAccessDenied) || errors.Is(err, wslockremote.ErrFenceNotFound) {
 		t.Fatal(err)
 	}
 	t.Setenv("LOCK_CONTROLLER_PROTOCOL", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = remoteLockInspect(ctx, "build", wslockremote.Control{Type: wslockremote.ControlSnapshot}, f.opts.Remote)
-	if err == nil {
-		t.Fatal("canceled context accepted")
+	if err == nil || errors.Is(err, wslockremote.ErrFenceNotFound) {
+		t.Fatal("canceled context accepted or misclassified")
 	}
 	// Validate exported dashboard methods before opening any SSH session.
 	link := &hostedExecLink{}
 	if err = link.RemoteFence(context.Background(), "build", "heavy", "not-uuid"); err == nil {
 		t.Fatal("bad UUID accepted")
+	}
+}
+
+func TestLockRemoteInspectionFenceNotFound(t *testing.T) {
+	f := newControllerFixture(t)
+	if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":1}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inspectFixtureEnv(t, f)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	// The attempt never existed on the remote host: Lock.Fence reports
+	// os.ErrNotExist, which the worker must surface as ErrFenceNotFound
+	// and nothing else.
+	_, err := remoteLockInspect(ctx, "build", wslockremote.Control{Type: wslockremote.ControlFence, Lane: "heavy", Attempt: uuid.NewString()}, f.opts.Remote)
+	if !errors.Is(err, wslockremote.ErrFenceNotFound) {
+		t.Fatalf("absent remote fence err=%v, want ErrFenceNotFound", err)
+	}
+	if errors.Is(err, wslockremote.ErrAccessDenied) {
+		t.Fatalf("absent remote fence misclassified as access denied: %v", err)
 	}
 }

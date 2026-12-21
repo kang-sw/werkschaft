@@ -141,15 +141,39 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 			_ = p.Refresh()
 			d.drainExternalGone(p)
 		}
-		if err == nil && observed {
+		// A successful remote fence, or a confirmed remote not-found, proves
+		// the containment domain empty. Only the remote fence ControlError
+		// mapped to ErrFenceNotFound counts; transport errors never do.
+		proven := err == nil || body.Profile != "" && errors.Is(err, wslockremote.ErrFenceNotFound)
+		if proven && observed {
 			external.FinishedAt = time.Now().UnixMilli()
 			if recordErr := d.recordLockHistory(external); recordErr != nil && d.log != nil {
 				// Fencing already succeeded; preserve its response and report persistence.
 				fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
 			}
 		}
-		d.finishLockFence(body.Domain, err == nil)
-		if err == nil {
+		d.finishLockFence(body.Domain, proven)
+		if proven && body.Profile != "" {
+			// The remote commit binds the exact (profile, lane, domain) row;
+			// the domain-only local commit must never mark remote rows.
+			if committer, ok := svc.(interface {
+				CommitRemoteLockFence(string, string, string) (*execjob.LockFinish, error)
+			}); ok {
+				finish, commitErr := committer.CommitRemoteLockFence(body.Profile, body.Lane, body.Domain)
+				if commitErr != nil {
+					if d.log != nil {
+						fmt.Fprintf(d.log, "dashboard: fenced hosted row: %v\n", commitErr)
+					}
+					// The proof is not durable yet: publish no terminal
+					// evidence, and let the operator retry the fence.
+					lockError(w, http.StatusInternalServerError, "fence_persistence_failed", commitErr.Error())
+					return
+				}
+				if finish != nil {
+					d.RecordLockFinished(*finish)
+				}
+			}
+		} else if proven {
 			if committer, ok := svc.(interface {
 				CommitLockFence(string) (*execjob.LockFinish, error)
 			}); ok {
@@ -162,7 +186,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if err != nil {
+		if err != nil && !proven {
 			writeLockFenceError(w, err)
 			return
 		}
