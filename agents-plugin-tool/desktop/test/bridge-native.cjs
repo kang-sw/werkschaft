@@ -26,7 +26,11 @@
 // variable still run); the real-kill variant instead keeps all three
 // commands real against a pid-unique copied-node image
 // (werkschaft-close-test-<pid>.exe) whose compile-time guard rejects any
-// other MAINBINARYNAME, and kills only that fixture tree. Faults are
+// other MAINBINARYNAME, and the installer kills only that fixture tree.
+// The harness itself never terminates a process by a raw pid: cleanup
+// severs its own sockets (grandchildren exit on socket close/error),
+// stops the spawned parent through its handle, and uses reported pids
+// only for signal-0 liveness. Faults are
 // asserted substitutions: a file squatting on the staged resources
 // directory (real File write failure), an Abort before File (true NSIS
 // engine-abort control flow), and per-entry faults in the install and
@@ -67,6 +71,25 @@ function realKillImageName(pid) {
 
 function realKillDaemonImageName(pid) {
   return 'werkschaft-close-daemon-' + pid + '.exe';
+}
+
+// The only process commands the real-kill variant may carry, verbatim:
+// two tasklist probes and one taskkill, all ExecToStack. Shared by the
+// transform guard below and bridge-transaction.test.cjs so the exact
+// strings live in exactly one place.
+const REAL_KILL_COMMANDS = [
+  'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"\'',
+  'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"\'',
+  'nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\''
+];
+
+// Match EVERY process-command line (any nsExec/taskkill/tasklist text,
+// not just ExecToStack lines, so an injected Exec/nsExec variant is
+// caught too) against the three allowed commands.
+function assertRealKillCommands(lines) {
+  const found = lines.filter(line => /nsExec::|taskkill|tasklist/i.test(line));
+  assert.deepEqual(found, REAL_KILL_COMMANDS,
+    'real-kill may carry only the three exact process commands');
 }
 
 function fixtureEnv(h) {
@@ -212,19 +235,16 @@ function transformBridgeSource(source, opts) {
   }
   const code = codeLines(s).join('\n');
   // Every variant stays registry/shortcut/reboot isolated. Only the
-  // real-kill variant may carry the three real process commands, and
-  // then only the exact ExecToStack lines (the real-kill exception); every
-  // other variant must have no nsExec/taskkill/tasklist text at all.
+  // real-kill variant may carry real process commands, and then only
+  // the three exact allowed lines among ALL process-command lines
+  // (assertRealKillCommands); every other variant must have no
+  // nsExec/taskkill/tasklist text at all.
   const forbidden = [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
     /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m];
   if (variant !== 'real-kill') forbidden.push(/nsExec::/, /taskkill/, /tasklist/);
   for (const re of forbidden) assert.ok(!re.test(code), 'transformed source still contains ' + re);
   if (variant === 'real-kill') {
-    assert.deepEqual(codeLines(s).filter(line => line.includes('nsExec::ExecToStack')), [
-      'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"\'',
-      'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"\'',
-      'nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\''
-    ], 'real-kill keeps all three exact process commands');
+    assertRealKillCommands(codeLines(s));
     assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
       'real-kill must not carry the production image default');
     assert.ok(code.includes('!if "${MAINBINARYNAME}" != "' + realKillImage + '"'),
@@ -458,11 +478,16 @@ function pidAlive(pid) {
 // pipe of theirs, so the daemon sibling staying connected after the
 // parent dies proves the installer used no tree kill. The same socket
 // gives causal ready (one ready line per role) and causal death (the
-// server-side close) for every process in the tree.
+// server-side close) for every process in the tree. Cleanup severs the
+// harness-owned sockets and every fixture process then exits itself on
+// socket close/error; identities come from the trusted spawn handle
+// (parent) and the parent's IPC channel (grandchildren) and are used
+// only for signal-0 liveness, never to terminate a raw pid.
 const REALKILL_CHILD_SCRIPT = "const net=require('net');" +
   "const sock=net.connect(Number(process.env.WS_BRIDGE_KILL_PORT),'127.0.0.1',function(){" +
-  "sock.write('ready:'+process.env.WS_BRIDGE_KILL_ROLE+':'+process.pid+'\\n');});" +
-  "sock.on('error',function(){});";
+  "sock.write('ready:'+process.env.WS_BRIDGE_KILL_ROLE+'\\n');});" +
+  "sock.on('close',function(){process.exit(0);});" +
+  "sock.on('error',function(){process.exit(0);});";
 
 const REALKILL_PARENT_SCRIPT = "const net=require('net');const{spawn}=require('child_process');" +
   "function spawnRole(file,role){const env=Object.assign({},process.env,{WS_BRIDGE_KILL_ROLE:role});" +
@@ -470,46 +495,49 @@ const REALKILL_PARENT_SCRIPT = "const net=require('net');const{spawn}=require('c
   "c.on('error',function(){});return c;}" +
   "const child=spawnRole(process.execPath,'child');" +
   "const daemon=spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon');" +
+  "process.send({childPid:child.pid,daemonPid:daemon.pid});" +
   "const sock=net.connect(Number(process.env.WS_BRIDGE_KILL_PORT),'127.0.0.1',function(){" +
-  "if(!child.pid||!daemon.pid){sock.write('error:spawn pid missing\\n');return;}" +
-  "sock.write('ready:parent:'+process.pid+':'+child.pid+':'+daemon.pid+'\\n');});" +
-  "sock.on('error',function(){});";
+  "sock.write('ready:parent\\n');});" +
+  "sock.on('close',function(){process.exit(0);});" +
+  "sock.on('error',function(){process.exit(0);});";
 
 async function cleanupRealKillTree(tree) {
   if (!tree) return;
-  for (const pid of [tree.childPid, tree.daemonPid]) {
-    if (pid) {
-      try { process.kill(pid, 'SIGTERM'); } catch (err) { /* already gone */ }
-    }
-  }
-  if (tree.parent) {
-    try { await stopChild(tree.parent); } catch (err) { /* already gone */ }
-  }
+  // Sever harness-owned sockets first: every fixture process exits
+  // itself on its socket close/error (grandchildren included), so
+  // nothing is ever terminated by a raw pid reported over a socket.
   if (tree.sockets) {
-    for (const sock of [...tree.sockets]) {
-      try { sock.destroy(); } catch (err) { /* already gone */ }
-    }
+    for (const sock of [...tree.sockets]) sock.destroy();
   }
   if (tree.server) {
     await new Promise((resolve) => {
       try { tree.server.close(() => resolve()); } catch (err) { resolve(); }
     });
   }
-  const pids = [tree.childPid, tree.daemonPid].filter(pid => pid && pidAlive(pid));
-  if (pids.length > 0) {
-    try {
-      await waitUntil('real-kill cleanup: grandchildren exited', () =>
-        pids.every(pid => !pidAlive(pid)) ? { ok: true } : { ok: false, detail: 'still alive: ' + pids.filter(pidAlive).join(',') });
-    } catch (err) { /* cleanup is best-effort; the pid kills above already ran */ }
+  // Stop the parent only through its spawn handle, and only when it
+  // actually spawned: stopChild on a never-spawned handle waits for a
+  // 'close' that may never come and hangs cleanup.
+  if (tree.parentSpawned && tree.parent) {
+    await stopChild(tree.parent);
   }
+  // Await real termination; a timeout here is a failure, not swallowed.
+  await waitUntil('real-kill cleanup: fixture processes exited', () => {
+    const livePids = [tree.parentPid, tree.childPid, tree.daemonPid].filter(pid => pid && pidAlive(pid));
+    const openRoles = ['parent', 'child', 'daemon'].filter(role => tree.ready[role] && !tree.closed[role]);
+    return livePids.length === 0 && openRoles.length === 0
+      ? { ok: true }
+      : { ok: false, detail: JSON.stringify({ livePids, openRoles }) };
+  });
 }
 
 // Spawn the three-process fixture tree: a copied node.exe named with the
 // pid-unique test image (the taskkill target), its same-image child
 // (spawned from its own process.execPath, so both share the test image
 // name), and a differently named daemon sibling. All three connect to
-// the harness-held loopback server; waitUntil resolves only when every
-// role has causally reported ready with a pid.
+// the harness-held loopback server while the parent reports grandchild
+// identities over its IPC channel; waitUntil resolves only when every
+// role has causally reported ready, is still open and alive (signal-0),
+// and no role has closed or died before ready.
 async function spawnRealKillTree(h) {
   assert.ok(REAL_KILL_IMAGE_RE.test(h.realKillImage), 'test image shape');
   assert.ok(REAL_KILL_DAEMON_IMAGE_RE.test(h.realKillDaemonImage), 'daemon image shape');
@@ -521,7 +549,7 @@ async function spawnRealKillTree(h) {
   if (!fs.existsSync(daemonExe)) fs.copyFileSync(process.execPath, daemonExe);
   const tree = {
     ready: {}, closed: {}, sockets: new Set(), sockRole: new Map(),
-    spawnError: null, server: null, parent: null,
+    spawnError: null, server: null, parent: null, parentSpawned: false,
     parentPid: 0, childPid: 0, daemonPid: 0,
   };
   const onLine = (line, sock) => {
@@ -531,15 +559,6 @@ async function spawnRealKillTree(h) {
     const role = parts[1];
     tree.ready[role] = true;
     tree.sockRole.set(sock, role);
-    if (role === 'parent') {
-      tree.parentPid = Number(parts[2]);
-      tree.childPid = Number(parts[3]);
-      tree.daemonPid = Number(parts[4]);
-    } else if (role === 'child') {
-      tree.childPid = tree.childPid || Number(parts[2]);
-    } else if (role === 'daemon') {
-      tree.daemonPid = tree.daemonPid || Number(parts[2]);
-    }
   };
   const server = net.createServer((sock) => {
     tree.sockets.add(sock);
@@ -581,7 +600,7 @@ async function spawnRealKillTree(h) {
   let parent;
   try {
     parent = spawn(testExe, ['-e', REALKILL_PARENT_SCRIPT], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       timeout: PROCESS_TIMEOUT_MS,
       env, windowsHide: true,
     });
@@ -593,6 +612,21 @@ async function spawnRealKillTree(h) {
   let parentStderr = '';
   parent.stdout.on('data', () => {});
   parent.stderr.on('data', (chunk) => { parentStderr = (parentStderr + chunk).slice(-512); });
+  // 'spawn' is the causal proof the OS process started; cleanup stops
+  // the parent through this handle only once it fired, so a failed
+  // spawn can never hang stopChild waiting for 'close'.
+  parent.once('spawn', () => {
+    tree.parentSpawned = true;
+    tree.parentPid = parent.pid;
+  });
+  // Grandchild identities arrive only over the parent's IPC channel
+  // (trusted: only the spawned parent handle can send on it), never
+  // from socket reports, and are used solely for signal-0 liveness.
+  parent.on('message', (msg) => {
+    if (msg && msg.childPid > 0) tree.childPid = msg.childPid;
+    if (msg && msg.daemonPid > 0) tree.daemonPid = msg.daemonPid;
+    if (!tree.childPid || !tree.daemonPid) tree.spawnError = 'parent IPC missing grandchild pid';
+  });
   parent.on('error', () => { if (!tree.spawnError) tree.spawnError = 'parent spawn error'; });
   // Fail fast (instead of burning the whole wait budget) when the parent
   // dies before every role reported ready; after ready, parent death is
@@ -606,17 +640,22 @@ async function spawnRealKillTree(h) {
   try {
     await waitUntil('real-kill tree ready (parent, same-image child, daemon sibling)', () => {
       if (tree.spawnError) throw new Error('real-kill spawn error: ' + tree.spawnError);
-      const ok = tree.ready.parent && tree.ready.child && tree.ready.daemon &&
+      const pids = { parent: tree.parentPid, child: tree.childPid, daemon: tree.daemonPid };
+      const closedRole = Object.keys(pids).find(role => tree.closed[role]);
+      if (closedRole) throw new Error('real-kill role closed before ready: ' + closedRole);
+      const deadRole = Object.keys(pids).find(role => pids[role] > 0 && !pidAlive(pids[role]));
+      if (deadRole) throw new Error('real-kill role died before ready: ' + deadRole);
+      const ok = tree.parentSpawned && tree.ready.parent && tree.ready.child && tree.ready.daemon &&
         tree.parentPid > 0 && tree.childPid > 0 && tree.daemonPid > 0;
-      return ok ? { ok: true } : { ok: false, detail: JSON.stringify({ ready: tree.ready, parentPid: tree.parentPid, childPid: tree.childPid, daemonPid: tree.daemonPid }) };
+      return ok ? { ok: true } : { ok: false, detail: JSON.stringify({ ready: tree.ready, closed: tree.closed, parentSpawned: tree.parentSpawned, parentPid: tree.parentPid, childPid: tree.childPid, daemonPid: tree.daemonPid }) };
     });
+    assert.equal(tree.parentPid, parent.pid, 'parent ready pid matches the spawned child');
+    assert.ok(tree.childPid !== tree.parentPid && tree.daemonPid !== tree.parentPid && tree.childPid !== tree.daemonPid,
+      'parent, child and daemon are three distinct processes');
   } catch (err) {
     await cleanupRealKillTree(tree);
     throw err;
   }
-  assert.equal(tree.parentPid, parent.pid, 'parent ready pid matches the spawned child');
-  assert.ok(tree.childPid !== tree.parentPid && tree.daemonPid !== tree.parentPid && tree.childPid !== tree.daemonPid,
-    'parent, child and daemon are three distinct processes');
   tree.waitClosed = (roles) => waitUntil('real-kill processes terminated: ' + roles.join(','), () =>
     roles.every(role => tree.closed[role])
       ? { ok: true }
@@ -1046,6 +1085,7 @@ module.exports = {
   transformBridgeSource, buildHarness, makePayload, seedOldInstall, seedBackup, runNative,
   buildMakensisArgs, findMakensisWarning, fixtureEnv,
   realKillImageName, realKillDaemonImageName, spawnRealKillTree, cleanupRealKillTree,
+  REAL_KILL_COMMANDS, assertRealKillCommands,
 };
 
 if (require.main === module) {

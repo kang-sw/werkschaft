@@ -97,9 +97,9 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
       variant + ' Uninstall section forces exact baked root first');
     assert.ok(code.includes('RequestExecutionLevel user'), variant + ' stays unelevated');
     // Process commands: only the real-kill variant keeps the three real
-    // ExecToStack lines (exact-tasklist/taskkill exception); every other
-    // variant stubs just those command lines with the fixture Push pair
-    // and carries no process-command text at all.
+    // process lines (all matched against the shared exact allowlist);
+    // every other variant stubs just those command lines with the
+    // fixture Push pair and carries no process-command text at all.
     const processRe = variant === 'real-kill'
       ? [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m]
       : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m];
@@ -107,11 +107,7 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
       assert.ok(!re.test(code), variant + ' must not contain ' + re);
     }
     if (variant === 'real-kill') {
-      assert.deepEqual(lines.filter(line => line.includes('nsExec::ExecToStack')), [
-        'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"\'',
-        'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"\'',
-        'nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\''
-      ], 'real-kill keeps all three exact process commands');
+      harness.assertRealKillCommands(lines);
       assert.ok(!src.includes('fixture-no-match'), 'real-kill carries no fixture stub');
       assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
         'real-kill drops the production image default');
@@ -357,9 +353,11 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   assert.ok(src.includes('spawnLockHolder'), 'handle-held lock fixture reused');
   // Both holders share the same causal IPC ready wait (exit/error cleanup
   // inside waitForMessage) and carry the suite-budget spawn timeout; no
-  // manual timer wrapper remains anywhere in the harness.
+  // manual timer wrapper remains anywhere in the harness. The real-kill
+  // parent also spawns IPC, but sends grandchild identities as an object
+  // message, so the holders' exact 'ready' count stays 2.
   assert.equal(src.split("process.send('ready')").length - 1, 2, 'both holders signal IPC ready');
-  assert.equal(src.split("'ipc'").length - 1, 2, 'both holders spawn an IPC channel');
+  assert.equal(src.split("'ipc'").length - 1, 3, 'both holders and the real-kill parent spawn an IPC channel');
   assert.ok(src.includes("await waitForMessage(holder, 'lock holder')"), 'lock holder IPC ready wait');
   assert.ok(src.includes("await waitForMessage(child, 'locked backup exe')"), 'locked backup IPC ready wait');
   assert.ok(!src.includes('process.stdout.write('), 'lock holder has no stdout ready line');
@@ -374,14 +372,28 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   // Real-kill tree: copied-node parent spawns a same-image child via its
   // own process.execPath plus a differently named daemon sibling, all
   // causal-ready on the harness-held socket (waitUntil, no parent pipe
-  // liveness), with deterministic cleanup in finally and daemon
-  // survival asserted after parent+child socket close.
+  // liveness), with socket-sever cleanup in finally (never a raw-pid
+  // kill) and daemon survival asserted after parent+child socket close.
   assert.ok(src.includes('spawnRealKillTree'), 'real-kill tree spawner');
   assert.ok(src.includes('cleanupRealKillTree'), 'real-kill deterministic cleanup');
   assert.ok(src.includes("spawnRole(process.execPath,'child')"), 'same-image child via parent process.execPath');
   assert.ok(src.includes("spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon')"), 'daemon sibling from copied daemon exe');
   assert.ok(src.includes('net.createServer'), 'harness-held local socket server');
   assert.ok(src.includes('waitUntil'), 'waitUntil causal waits');
+  // Cleanup never terminates by raw pid: child and parent scripts exit
+  // themselves on harness socket close/error, grandchild identities
+  // arrive via the trusted parent IPC channel, the spawned parent is
+  // stopped only through its handle, and the sole process.kill callsite
+  // left in the harness is the signal-0 liveness probe.
+  assert.equal(src.split("sock.on('close',function(){process.exit(0);})").length - 1, 2, 'child and parent exit on socket close');
+  assert.equal(src.split("sock.on('error',function(){process.exit(0);})").length - 1, 2, 'child and parent exit on socket error');
+  assert.ok(src.includes('process.send({childPid:child.pid,daemonPid:daemon.pid})'), 'grandchild identities via trusted parent IPC');
+  assert.equal(src.split('process.kill(').length - 1, 1, 'exactly one raw-pid callsite remains in the harness');
+  assert.ok(src.includes('process.kill(pid, 0)'), 'raw pid use is liveness-only signal 0');
+  assert.ok(!src.includes("'SIGTERM'") && !src.includes("'SIGKILL'"), 'no raw-pid termination signal anywhere in the harness');
+  assert.match(src, /if \(tree\.parentSpawned && tree\.parent\) \{\s*await stopChild\(tree\.parent\);/, 'cleanup stops only a spawned parent handle');
+  assert.ok(src.includes("'real-kill cleanup: fixture processes exited'"), 'cleanup awaits termination via waitUntil');
+  assert.ok(!src.includes('cleanup is best-effort'), 'cleanup timeouts are not swallowed');
   assert.ok(src.includes("installTree.daemonAlive()"), 'daemon survival after install close');
   assert.ok(src.includes("uninstallTree.daemonAlive()"), 'daemon survival after uninstall close');
   assert.ok(src.includes("ctx.install('real-kill', ['/P'])"), 'real-kill /P install phase');
@@ -421,4 +433,32 @@ test('real-kill compile: pid-unique /D immediately before script; makensis warni
   assert.equal(harness.findMakensisWarning(''), null, 'empty output passes');
   assert.ok(harness.fixtureEnv(h).TMP === h.fixtureTemp && harness.fixtureEnv(h).TEMP === h.fixtureTemp,
     'fixture env isolates both TMP and TEMP');
+});
+
+test('real-kill guard regression: injected extra process command rejected; cleanup never kills by pid', () => {
+  // The shared guard accepts exactly the three allowed commands...
+  assert.doesNotThrow(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS]));
+  // ...and rejects every injected variant, including commands that are
+  // NOT ExecToStack lines (the old filter only matched those lines).
+  for (const extra of [
+    'nsExec::Exec taskkill.exe /F /IM evil.exe',
+    'Exec tasklist.exe /FO CSV',
+    'nsExec::ExecToStack /TIMEOUT=5000 evil',
+  ]) {
+    assert.throws(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS, extra]),
+      /only the three exact process commands/, 'injected command rejected: ' + extra);
+  }
+  // End to end through the native transform guard: an extra nsExec
+  // process command appended to the real source (not an ExecToStack
+  // line, so only the all-lines guard matches it) fails the transform.
+  assert.throws(() => harness.transformBridgeSource(
+    PROD + '\nnsExec::Exec taskkill.exe /F /IM evil.exe\n',
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill', mainBinaryName: 'werkschaft-close-test-99999.exe' }),
+    /only the three exact process commands/);
+  // Cleanup contract: termination happens only via harness socket
+  // sever plus spawn handles, never by a raw pid with a signal.
+  const src = fs.readFileSync(path.join(__dirname, 'bridge-native.cjs'), 'utf8');
+  assert.ok(!/process\.kill\([^)]*,\s*['"]/.test(src), 'no process.kill with a signal argument');
+  assert.ok(src.includes('tree.server.close'), 'cleanup closes the listening server');
+  assert.ok(src.includes('sock.destroy()'), 'cleanup destroys harness-owned sockets');
 });
