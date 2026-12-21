@@ -78,18 +78,41 @@ function realKillDaemonImageName(pid) {
 // transform guard below and bridge-transaction.test.cjs so the exact
 // strings live in exactly one place.
 const REAL_KILL_COMMANDS = [
-  'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"\'',
-  'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"\'',
-  'nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\''
+  'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""\'',
+  'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""\'',
+  'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\''
 ];
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Build the stub/presence regex for one allowed command from the single
+// REAL_KILL_COMMANDS literal above, so the transform cannot drift from
+// the allowlist by carrying a second copy of each command line.
+function realKillLineRe(command, indent) {
+  return new RegExp(indent + escapeRegExp(command));
+}
 
 // Match EVERY process-command line (any nsExec/taskkill/tasklist text,
 // not just ExecToStack lines, so an injected Exec/nsExec variant is
 // caught too) against the three allowed commands.
 function assertRealKillCommands(lines) {
-  const found = lines.filter(line => /nsExec::|taskkill|tasklist/i.test(line));
+  const found = lines.filter(line => /nsExec::|taskkill|tasklist|cmd\.exe/i.test(line));
   assert.deepEqual(found, REAL_KILL_COMMANDS,
     'real-kill may carry only the three exact process commands');
+}
+
+// A Node/libuv-launched installer inherits this harness's descriptors;
+// if a process command bypasses nsExec's pipes its output leaks onto
+// the installer's own stdout/stderr instead of staying captured.
+// The spawn stdio stays pipe-captured (never ignored) so such a leak
+// is observable here; on success both streams must be empty. Callers
+// assert the exit code first with the streams in the message, so a
+// failing run keeps its full diagnostics.
+function assertNoLeakedOutput(r, label) {
+  assert.equal(r.stdout, '', label + ': installer leaked stdout: ' + r.stdout);
+  assert.equal(r.stderr, '', label + ': installer leaked stderr: ' + r.stderr);
 }
 
 function fixtureEnv(h) {
@@ -170,9 +193,9 @@ function transformBridgeSource(source, opts) {
   // query and confirms absence; the taskkill site pushes the same
   // success shape. The real-kill variant keeps all three command lines
   // byte-exact and instead arms the compile-time MAINBINARYNAME guard.
-  const tasklistKnownAbsentRe = /    nsExec::ExecToStack \/TIMEOUT=5000 '"\$SYSDIR\\tasklist\.exe" \/FO CSV \/NH \/FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__\.exe"'/;
-  const tasklistImageRe = /  nsExec::ExecToStack \/TIMEOUT=5000 '"\$SYSDIR\\tasklist\.exe" \/FO CSV \/NH \/FI "IMAGENAME eq \$\{MAINBINARYNAME\}"'/;
-  const taskkillRe = /    nsExec::ExecToStack \/TIMEOUT=10000 '"\$SYSDIR\\taskkill\.exe" \/F \/IM \$\{MAINBINARYNAME\}'/;
+  const tasklistKnownAbsentRe = realKillLineRe(REAL_KILL_COMMANDS[0], '    ');
+  const tasklistImageRe = realKillLineRe(REAL_KILL_COMMANDS[1], '  ');
+  const taskkillRe = realKillLineRe(REAL_KILL_COMMANDS[2], '    ');
   if (variant === 'real-kill') {
     for (const [re, label] of [[tasklistKnownAbsentRe, 'real tasklist known-absent'], [tasklistImageRe, 'real tasklist image'], [taskkillRe, 'real taskkill']]) {
       const found = s.match(new RegExp(re.source, 'g'));
@@ -241,7 +264,7 @@ function transformBridgeSource(source, opts) {
   // nsExec/taskkill/tasklist text at all.
   const forbidden = [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
     /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m];
-  if (variant !== 'real-kill') forbidden.push(/nsExec::/, /taskkill/, /tasklist/);
+  if (variant !== 'real-kill') forbidden.push(/nsExec::/, /taskkill/, /tasklist/, /cmd\.exe/);
   for (const re of forbidden) assert.ok(!re.test(code), 'transformed source still contains ' + re);
   if (variant === 'real-kill') {
     assertRealKillCommands(codeLines(s));
@@ -1001,6 +1024,7 @@ const runners = {
       installTree = await spawnRealKillTree(ctx.h);
       const r = await ctx.install('real-kill', ['/P']);
       assert.equal(r.code, 0, 'real-kill install exit: ' + r.stdout + r.stderr);
+      assertNoLeakedOutput(r, 'real-kill install');
       expectNewInstall(ctx.root, ctx.h.entries);
       await installTree.waitClosed(['parent', 'child']);
       await waitUntil('real-kill same-image child pid exited', () => !pidAlive(installTree.childPid));
@@ -1018,6 +1042,7 @@ const runners = {
       uninstallTree = await spawnRealKillTree(ctx.h);
       const r = await ctx.uninstall();
       assert.equal(r.code, 0, 'real-kill uninstall exit: ' + r.stdout + r.stderr);
+      assertNoLeakedOutput(r, 'real-kill uninstall');
       expectOwnedUninstalled(ctx.root);
       await uninstallTree.waitClosed(['parent', 'child']);
       await waitUntil('real-kill uninstall same-image child pid exited', () => !pidAlive(uninstallTree.childPid));
@@ -1093,7 +1118,7 @@ module.exports = {
   transformBridgeSource, buildHarness, makePayload, seedOldInstall, seedBackup, runNative,
   buildMakensisArgs, findMakensisWarning, fixtureEnv,
   realKillImageName, realKillDaemonImageName, spawnRealKillTree, cleanupRealKillTree,
-  REAL_KILL_COMMANDS, assertRealKillCommands,
+  REAL_KILL_COMMANDS, assertRealKillCommands, assertNoLeakedOutput,
 };
 
 if (require.main === module) {

@@ -102,7 +102,7 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     // fixture Push pair and carries no process-command text at all.
     const processRe = variant === 'real-kill'
       ? [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m]
-      : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m];
+      : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /cmd\.exe/, /\/REBOOTOK/, /^Exec\s/m];
     for (const re of processRe) {
       assert.ok(!re.test(code), variant + ' must not contain ' + re);
     }
@@ -407,6 +407,9 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   assert.ok(src.includes("installTree.daemonAlive()"), 'daemon survival after install close');
   assert.ok(src.includes("uninstallTree.daemonAlive()"), 'daemon survival after uninstall close');
   assert.ok(src.includes("ctx.install('real-kill', ['/P'])"), 'real-kill /P install phase');
+  assert.ok(src.includes("assertNoLeakedOutput(r, 'real-kill install')"), 'real-kill install asserts no leaked installer output');
+  assert.ok(src.includes("assertNoLeakedOutput(r, 'real-kill uninstall')"), 'real-kill uninstall asserts no leaked installer output');
+  assert.ok(src.includes("const STDIO_CAPTURE = ['ignore', 'pipe', 'pipe'];"), 'installer stdio stays captured, never ignored to hide a leak');
   assert.ok(!src.includes("taskkill.exe\" /T"), 'no tree-kill flag anywhere in the harness');
   // Installer/uninstaller (and makensis) run with TMP/TEMP isolated in
   // the fixture temp dir, so a diagnostic-log failure can never
@@ -448,12 +451,27 @@ test('real-kill compile: pid-unique /D immediately before script; makensis warni
 test('real-kill guard regression: injected extra process command rejected; cleanup never kills by pid', () => {
   // The shared guard accepts exactly the three allowed commands...
   assert.doesNotThrow(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS]));
+  // Every allowed command is the /OEM form behind exactly one cmd
+  // wrapper, with no pipeline or find.exe stage.
+  for (const cmd of harness.REAL_KILL_COMMANDS) {
+    assert.ok(cmd.startsWith('nsExec::ExecToStack /OEM /TIMEOUT='), 'OEM bounded command: ' + cmd);
+    assert.equal(cmd.split('cmd.exe').length - 1, 1, 'exactly one cmd wrapper: ' + cmd);
+    assert.ok(!cmd.includes('|') && !cmd.includes('find.exe') && !cmd.includes('&&'), 'no shell pipeline: ' + cmd);
+  }
+  // The no-leak check itself: clean streams pass, either leaked stream
+  // fails with the leaked text in the message.
+  assert.doesNotThrow(() => harness.assertNoLeakedOutput({ stdout: '', stderr: '' }, 'fixture'));
+  assert.throws(() => harness.assertNoLeakedOutput({ stdout: 'leaked-out', stderr: '' }, 'fixture'),
+    /fixture: installer leaked stdout: leaked-out/);
+  assert.throws(() => harness.assertNoLeakedOutput({ stdout: '', stderr: 'leaked-err' }, 'fixture'),
+    /fixture: installer leaked stderr: leaked-err/);
   // ...and rejects every injected variant, including commands that are
   // NOT ExecToStack lines (the old filter only matched those lines).
   for (const extra of [
     'nsExec::Exec taskkill.exe /F /IM evil.exe',
     'Exec tasklist.exe /FO CSV',
     'nsExec::ExecToStack /TIMEOUT=5000 evil',
+    'Exec "$SYSDIR\\cmd.exe" /D /C evil.exe',
   ]) {
     assert.throws(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS, extra]),
       /only the three exact process commands/, 'injected command rejected: ' + extra);

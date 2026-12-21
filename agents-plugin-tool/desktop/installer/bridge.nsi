@@ -298,6 +298,16 @@ FunctionEnd
 ; for a known-absent image name, so no locale wording is assumed. The
 ; reference is the CRLF-trimmed known-absent output only when it is one
 ; non-empty, non-CSV line containing real text.
+; All three process commands below run through one non-pipeline
+; "$SYSDIR\cmd.exe" /D /S /C wrapper under nsExec /OEM. When Node/libuv
+; launches this installer (the in-app updater), nsExec's GetStartupInfo
+; retains lpReserved2, so a directly exec'd tasklist/taskkill inherits
+; the CRT descriptor table: its stdout/stderr leak to the parent's
+; inherited descriptors and ExecToStack stays empty, /OEM alone
+; notwithstanding. cmd.exe gives its child fresh pipe handles and
+; returns the child's real exit code, so captured output (Korean
+; no-match text included, in the console codepage /OEM selects) and
+; the exit token both land on the ExecToStack frame.
 !macro APP_PROCESS_FUNCTIONS UN
 Function ${UN}WSReadExecFrame
   ${If} ${Errors}
@@ -357,7 +367,7 @@ Function ${UN}AppRunning
     StrCpy $WSChkRefOk 0
     Push "__WS_SENTINEL__"
     ClearErrors
-    nsExec::ExecToStack /TIMEOUT=5000 '"$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"'
+    nsExec::ExecToStack /OEM /TIMEOUT=5000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""'
     Call ${UN}WSReadExecFrame
     StrCpy $WSChkExit $WSFrameExit
     StrCpy $WSChkOut $WSFrameOut
@@ -422,7 +432,7 @@ Function ${UN}AppRunning
   ${EndIf}
   Push "__WS_SENTINEL__"
   ClearErrors
-  nsExec::ExecToStack /TIMEOUT=5000 '"$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"'
+  nsExec::ExecToStack /OEM /TIMEOUT=5000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""'
   Call ${UN}WSReadExecFrame
   StrCpy $WSChkExit $WSFrameExit
   StrCpy $WSChkOut $WSFrameOut
@@ -531,7 +541,7 @@ Function ${UN}CloseRunningApp
   ${Do}
     Push "__WS_SENTINEL__"
     ClearErrors
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM ${MAINBINARYNAME}'
+    nsExec::ExecToStack /OEM /TIMEOUT=10000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\taskkill.exe" /F /IM ${MAINBINARYNAME}"'
     Call ${UN}WSReadExecFrame
     StrCpy $WSKillExit $WSFrameExit
     StrCpy $WSKillOut $WSFrameOut

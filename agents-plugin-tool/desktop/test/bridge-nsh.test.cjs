@@ -85,13 +85,15 @@ test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name 
   assert.equal(checks.length, 2, 'one known-absent reference check and one main check');
   assert.ok(checks[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference check uses a known-absent image');
   for (const line of checks) {
-    assert.ok(line.startsWith('nsExec::ExecToStack /TIMEOUT=5000 '), 'bounded check command: ' + line);
+    assert.ok(line.startsWith('nsExec::ExecToStack /OEM /TIMEOUT=5000 '), 'bounded OEM check command: ' + line);
+    assert.ok(line.includes('"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe"'), 'single cmd wrapper, no direct exec: ' + line);
     assert.ok(line.includes('/FO CSV /NH /FI "IMAGENAME eq '), 'CSV check (untruncated long image names): ' + line);
-    assert.ok(!line.includes('|') && !line.includes('cmd.exe') && !line.includes('find.exe'), 'no shell pipeline: ' + line);
+    assert.ok(!line.includes('|') && !line.includes('find.exe') && !line.includes('&&'), 'no shell pipeline: ' + line);
+    assert.doesNotMatch(line, /[\u0000-\u001F\u007F]/, 'printable command only, no control chars: ' + line);
   }
   assert.ok(checks[1].includes('${MAINBINARYNAME}"'), 'main check filters on the app image');
   const kills = LINES.filter(line => /taskkill/i.test(line));
-  assert.deepEqual(kills, ['nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\'' ]);
+  assert.deepEqual(kills, ['nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\'' ]);
   assert.doesNotMatch(CODE, /taskkill[^\n]*\/T\b/i);
   assert.ok(!CODE.includes('INFO: No tasks') && !CODE.includes('No tasks are running'), 'no English no-match wording is assumed');
   assert.doesNotMatch(CODE, /ws-mcp|KillProcess|nsProcess/i);
@@ -111,7 +113,17 @@ test('process command sites: exactly three stubbable lines carry the process lit
   // unchanged.
   const sites = LINES.filter(line => /nsExec::|taskkill|tasklist/.test(line));
   assert.equal(sites.length, 3);
-  for (const line of sites) assert.ok(line.startsWith('nsExec::ExecToStack /TIMEOUT='), line);
+  for (const line of sites) {
+    assert.ok(line.startsWith('nsExec::ExecToStack /OEM /TIMEOUT='), line);
+    assert.equal(line.split('cmd.exe').length - 1, 1, 'exactly one cmd wrapper: ' + line);
+    assert.ok(!line.includes('|') && !line.includes('find.exe') && !line.includes('&&'), 'no shell pipeline: ' + line);
+    assert.doesNotMatch(line, /[\u0000-\u001F\u007F]/, 'printable command only, no control chars: ' + line);
+  }
+  assert.deepEqual(sites, [
+    'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""\'',
+    'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""\'',
+    'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\''
+  ], 'the three process commands verbatim, /OEM plus one cmd wrapper each');
   assert.ok(sites[0].includes('tasklist.exe') && sites[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference site first');
   assert.ok(sites[1].includes('tasklist.exe') && sites[1].includes('${MAINBINARYNAME}'), 'main check site second');
   assert.ok(sites[2].includes('taskkill.exe') && sites[2].includes('/F /IM ${MAINBINARYNAME}'), 'force-close site third, no tree flag');
