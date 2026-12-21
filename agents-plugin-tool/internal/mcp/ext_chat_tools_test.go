@@ -73,11 +73,21 @@ func extChatTestArgs(name string) map[string]any {
 	case extChatReactionTool:
 		args["ext_msg_id"] = "msg"
 		args["emoji"] = ":ok:"
+	case extChatMailListTool:
+		delete(args, "conv_id")
+	case extChatMailGetTool:
+		args = map[string]any{"draft_id": "draft-x"}
+	case extChatMailEditTool:
+		args = map[string]any{"draft_id": "draft-x", "expected_revision": 1, "body": "edit"}
 	}
 	return args
 }
 
-var extChatTestNames = []string{extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool}
+var extChatTestNames = []string{extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool, extChatMailListTool, extChatMailGetTool, extChatMailEditTool}
+
+func isExtChatMailTestTool(name string) bool {
+	return name == extChatMailListTool || name == extChatMailGetTool || name == extChatMailEditTool
+}
 
 func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	host := extChatTestHost(t)
@@ -219,6 +229,11 @@ func TestExtChatOrdinaryAndCompanionIntersection(t *testing.T) {
 						txt, isErr := invokeCompanionTestTool(t, s, name, args)
 						// List has no target; an empty authorized result reveals no private rows.
 						want := allowed && (optIn || name == extChatListTool) && role != CompanionRoleBody
+						if isExtChatMailTestTool(name) {
+							// This host has no mail archive, so linked-draft tools
+							// must fail closed rather than succeed.
+							want = false
+						}
 						if isErr == want {
 							t.Fatalf("%s: %q error=%v wantAllowed=%v", name, txt, isErr, want)
 						}

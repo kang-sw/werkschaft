@@ -6076,6 +6076,47 @@
         "conv_id": {
           "type": "string"
         },
+        "focus_mode": {
+          "description": "Mail-only tab posture for the linked draft: requested opens and focuses its tab, background opens a quiet tab with a notice dot. Ignored for non-mail targets.",
+          "enum": [
+            "requested",
+            "background"
+          ],
+          "type": "string"
+        },
+        "mail_meta": {
+          "description": "Optional mail headers for a mail_folder target. Creates a session-linked local mail draft (the receipt then also carries draft_id, with proposal_id as its stable alias, mode manual and status pending) instead of a chat proposal. Ignored for non-mail targets, which keep the legacy chat proposal behavior and never persist mail_meta.",
+          "properties": {
+            "bcc": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cc": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "in_reply_to": {
+              "type": "string"
+            },
+            "reply_thread_id": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "to": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
         "mentions": {
           "description": "User references requiring adapter mentions support.",
           "items": {
@@ -6188,6 +6229,104 @@
       "type": "object"
     },
     "name": "ext.chat.propose_reaction"
+  },
+  {
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_id are independent optional filters. Fails closed when access is revoked.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "plugin_id": {
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": null,
+      "type": "object"
+    },
+    "name": "ext.chat.list_linked_mail_drafts"
+  },
+  {
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Returns the full draft (headers, body, revision) only while it stays linked to this session and every referenced source folder still allows agent reads. All failures are indistinguishable.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "draft_id": {
+          "description": "Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "type": "object"
+    },
+    "name": "ext.chat.get_linked_mail_draft"
+  },
+  {
+    "description": "Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Proposes an AI edit checked against expected_revision: an untouched draft is filled immediately, a human-edited draft gains a pending diff for owner review. A stale revision fails with a structured conflict carrying the current revision and never overwrites human edits. Never sends mail.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bcc": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "description": "Proposed body. Omit to leave unchanged; empty string clears it.",
+          "type": "string"
+        },
+        "cc": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "draft_id": {
+          "description": "Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.",
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "Draft revision this edit was computed against, from get_linked_mail_draft or list_linked_mail_drafts. Required; stale values conflict.",
+          "type": "integer"
+        },
+        "session_key": {
+          "type": "string"
+        },
+        "subject": {
+          "description": "Proposed subject. Omit to leave unchanged; empty string clears it.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Optional short summary of the proposed edit, shown with the pending diff.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Proposed recipients. Omit to leave unchanged; empty array clears the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "draft_id",
+        "expected_revision"
+      ],
+      "type": "object"
+    },
+    "name": "ext.chat.propose_mail_draft_edit"
   },
   {
     "description": "Spawn a child. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.",

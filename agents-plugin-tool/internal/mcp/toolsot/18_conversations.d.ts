@@ -435,7 +435,7 @@ declare namespace ws {
     namespace chat {
       /**
        * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.
-       * @returnShape { proposal_id: string; mode: string; status: string }
+       * @returnShape { proposal_id: string; mode: string; status: string; draft_id?: string }
        * @tier 2
        * @brief Propose an external message for human review. Defaults to draft and never sends.
        * @additionalProperties false
@@ -472,6 +472,14 @@ declare namespace ws {
          * Default draft. Approval must be enabled for this conversation.
          */
         mode?: "draft" | "approval";
+        /**
+         * Optional mail headers for a mail_folder target. Creates a session-linked local mail draft (the receipt then also carries draft_id, with proposal_id as its stable alias, mode manual and status pending) instead of a chat proposal. Ignored for non-mail targets, which keep the legacy chat proposal behavior and never persist mail_meta.
+         */
+        mail_meta?: { subject?: string; to?: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; reply_thread_id?: string };
+        /**
+         * Mail-only tab posture for the linked draft: requested opens and focuses its tab, background opens a quiet tab with a notice dot. Ignored for non-mail targets.
+         */
+        focus_mode?: "requested" | "background";
         /**
          * Quoted reply target. Requires quoted_replies.
          * @wireOmit
@@ -524,6 +532,100 @@ declare namespace ws {
         mode?: "draft" | "approval";
         /**
          * Your ws session key.
+         */
+        session_key?: string;
+      }): Record<string, unknown>;
+    }
+  }
+}
+
+declare namespace ws {
+  namespace ext {
+    namespace chat {
+      /**
+       * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Lists metadata summaries for local mail drafts linked to this session; unlinked and other sessions' drafts are invisible. plugin_id and workspace_id are independent optional filters. Fails closed when access is revoked.
+       * @returnShape { drafts: { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; subject: string; to_count: number; cc_count: number; bcc_count: number; attachment_count: number; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; updated_at: string }[] }
+       * @tier 2
+       * @brief List this session's linked mail drafts (metadata).
+       * @additionalProperties false
+       * @requiredNil
+       */
+      function list_linked_mail_drafts(args: {
+        plugin_id?: string;
+        /**
+         * Your ws session key.
+         */
+        session_key?: string;
+        workspace_id?: string;
+      }): Record<string, unknown>;
+    }
+  }
+}
+
+declare namespace ws {
+  namespace ext {
+    namespace chat {
+      /**
+       * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Returns the full draft (headers, body, revision) only while it stays linked to this session and every referenced source folder still allows agent reads. All failures are indistinguishable.
+       * @returnShape { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { sha256?: string; filename?: string; mime?: string; size_bytes?: number; external_link?: boolean; url?: string }[]; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; created_at: string; updated_at: string }
+       * @tier 2
+       * @brief Read a linked mail draft by draft_id.
+       * @additionalProperties false
+       */
+      function get_linked_mail_draft(args: {
+        /**
+         * Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.
+         */
+        draft_id: string;
+        /**
+         * Your ws session key.
+         */
+        session_key?: string;
+      }): Record<string, unknown>;
+    }
+  }
+}
+
+declare namespace ws {
+  namespace ext {
+    namespace chat {
+      /**
+       * Open top-level hosted leads only, scoped to drafts linked to the caller's own session. Proposes an AI edit checked against expected_revision: an untouched draft is filled immediately, a human-edited draft gains a pending diff for owner review. A stale revision fails with a structured conflict carrying the current revision and never overwrites human edits. Never sends mail.
+       * @returnShape { draft: { draft_id: string; plugin_id: string; workspace_ext_id: string; revision: number; origin: string; tab_open: boolean; has_notice_dot: boolean; reply_thread_id?: string; in_reply_to?: string; source_conversation_ext_id?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { sha256?: string; filename?: string; mime?: string; size_bytes?: number; external_link?: boolean; url?: string }[]; has_pending_ai: boolean; recipient_changed?: boolean; human_edited: boolean; ai_edited: boolean; created_at: string; updated_at: string }; direct_fill: boolean }
+       * @tier 2
+       * @brief Propose a revision-checked edit to a linked mail draft.
+       * @additionalProperties false
+       */
+      function propose_mail_draft_edit(args: {
+        /**
+         * Local mail draft ID, as returned by propose_message draft_id or list_linked_mail_drafts.
+         */
+        draft_id: string;
+        /**
+         * Draft revision this edit was computed against, from get_linked_mail_draft or list_linked_mail_drafts. Required; stale values conflict.
+         */
+        expected_revision: int;
+        /**
+         * Optional short summary of the proposed edit, shown with the pending diff.
+         */
+        summary?: string;
+        /**
+         * Proposed subject. Omit to leave unchanged; empty string clears it.
+         */
+        subject?: string;
+        /**
+         * Proposed recipients. Omit to leave unchanged; empty array clears the list.
+         */
+        to?: string[];
+        cc?: string[];
+        bcc?: string[];
+        /**
+         * Proposed body. Omit to leave unchanged; empty string clears it.
+         */
+        body?: string;
+        /**
+         * Your ws session key.
+         * @wireOmit
          */
         session_key?: string;
       }): Record<string, unknown>;

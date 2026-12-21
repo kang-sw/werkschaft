@@ -268,7 +268,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 177 || len(entries) != len(defs) {
+	if len(defs) != 180 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -403,7 +403,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 24000},
-			{"full lead", fullLead, nil, 32000},
+			// Measured 32,512 B after adding the three session-linked mail
+			// draft tools plus propose_message mail_meta/focus_mode
+			// (261221-feat-ext-mail-protocol); cap raised from 32,000 to fit
+			// with headroom. Flagged for integrated review.
+			{"full lead", fullLead, nil, 33000},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, tierOneLeadByteCap},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8100},
 		} {
@@ -764,7 +768,7 @@ void picked;
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
 	t.Parallel()
 
-	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker review.receipt todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
+	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker review.receipt todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction ext.chat.list_linked_mail_drafts ext.chat.get_linked_mail_draft ext.chat.propose_mail_draft_edit")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.ReturnType == "string" {

@@ -65,8 +65,36 @@ func (s *Server) handleExtChatProposal(ctx context.Context, id json.RawMessage, 
 				return toolTextResponse(id, "", err)
 			}
 		}
+		// Optional mail headers route only to live mail_folder targets: the
+		// service creates a session-linked local mail draft (Decision 7
+		// alias receipt) instead of a chat proposal. For ordinary chat
+		// targets mail_meta is dropped here so it can never be persisted
+		// as part of a chat proposal payload.
+		var mailMeta *wschat.MailMeta
+		if value, ok := args["mail_meta"]; ok {
+			parsed, parseErr := extChatMailMetaArg(value)
+			if parseErr != nil {
+				return toolTextResponse(id, "", parseErr)
+			}
+			rows, listErr := svc.AuthorizedConversations(ctx, wschat.AuthorizedConversationQuery{AllowedPlugins: []string{plugin}, PluginID: plugin, WorkspaceID: workspace, Kind: "mail_folder"})
+			if listErr != nil {
+				return toolTextResponse(id, "", listErr)
+			}
+			isMail := false
+			for _, row := range rows {
+				if row.ConversationExtID == conversation {
+					isMail = true
+					break
+				}
+			}
+			if isMail {
+				mailMeta = parsed
+			}
+		}
+		focusMode, _ := args["focus_mode"].(string)
+		input.FocusMode = focusMode
 		input.Kind = "message"
-		input.Payload, err = json.Marshal(wschat.SendParams{ConversationTarget: target, TextMD: textMD, ThreadRootID: threadRootID, ThreadBroadcast: threadBroadcast, ReplyToExtMsgID: replyToExtMsgID, Mentions: mentions})
+		input.Payload, err = json.Marshal(wschat.SendParams{ConversationTarget: target, TextMD: textMD, ThreadRootID: threadRootID, ThreadBroadcast: threadBroadcast, ReplyToExtMsgID: replyToExtMsgID, Mentions: mentions, MailMeta: mailMeta})
 	case extChatReactionTool:
 		extMsgID, _ := args["ext_msg_id"].(string)
 		emoji, _ := args["emoji"].(string)
@@ -89,5 +117,11 @@ func (s *Server) handleExtChatProposal(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	return toolJSONResponse(id, map[string]string{"proposal_id": proposal.ProposalID, "mode": proposal.Mode, "status": proposal.Status}, nil)
+	receipt := map[string]string{"proposal_id": proposal.ProposalID, "mode": proposal.Mode, "status": proposal.Status}
+	if proposal.DraftID != "" {
+		// Mail alias (Decision 7): draft_id is additive; proposal_id stays
+		// the stable alias with mode manual / status pending semantics.
+		receipt["draft_id"] = proposal.DraftID
+	}
+	return toolJSONResponse(id, receipt, nil)
 }
