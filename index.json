@@ -449,7 +449,14 @@
       "registered_at": "2026-12-21T04:53:47Z"
     },
     "261221-feat-compaction-json-safe-escape-repair-and-diagnostics": {
-      "registered_at": "2026-12-21T08:19:32Z"
+      "registered_at": "2026-12-21T08:19:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-21T09:18:29Z"
+      }
     },
     "261221-feat-compaction-summary-tag-envelope-and-diagnostics": {
       "registered_at": "2026-12-21T07:55:14Z"
