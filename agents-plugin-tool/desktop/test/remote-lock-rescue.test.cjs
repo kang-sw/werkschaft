@@ -252,8 +252,18 @@ test('legacy negatives: frozen-shape and suffix violations refuse the whole cens
   const dupeDomain = legacyItems(CASES);
   dupeDomain[1].lock_domain = dupeDomain[0].lock_domain;
   assert.equal(legacyBuild(dupeDomain), null);
-  // Zero or absent protocol/started_at are the frozen shape (the
-  // 0.55.x wire omits zero fields).
+  // Duplicate holder id across otherwise different domains refuses.
+  const dupeId = legacyItems(CASES.slice(0, 2));
+  dupeId[1].id = dupeId[0].id;
+  assert.equal(legacyBuild(dupeId), null);
+  // Holder id bounds: empty refuses, 128 chars accepted, 129 refused.
+  assert.equal(legacyBuild(mutateItem(item => { item.id = ''; })), null, 'empty holder id');
+  assert.ok(legacyBuild(mutateItem(item => { item.id = 'a'.repeat(128); })), '128-char holder id');
+  assert.equal(legacyBuild(mutateItem(item => { item.id = 'a'.repeat(129); })), null, '129-char holder id');
+  // Zero protocol/started_at is the frozen shape: the 0.55.x Info
+  // wire serializes them even at zero (no omitempty; only pid is
+  // omitted at zero). (6427) additionally tolerates absent inert
+  // protocol/started_at/restart_safe.
   for (const mutate of [
     item => { delete item.protocol; },
     item => { delete item.started_at; },

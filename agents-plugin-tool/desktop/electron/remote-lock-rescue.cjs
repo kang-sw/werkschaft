@@ -79,7 +79,7 @@ function normalizedError(error) {
   return `the locked job's containment domain is not proven empty: remote profile "${remote.profile}" ${reason}`;
 }
 
-// A short printable identifier (holder id, exec id): never free text.
+// A short printable identifier (holder id): never free text.
 function isBoundedId(value) {
   return typeof value === 'string' && value.length >= 1 && value.length <= 128 &&
     !/[\s\u0000-\u001f\u007f-\u009f]/.test(value);
@@ -183,9 +183,11 @@ function buildRescuePromptMessage({ count, legacy = false, profiles } = {}) {
 // Extract the evidence source from raw remaining items: own allowlisted
 // fields only, never the session blob, and only safe normalized scalars
 // (a present non-scalar becomes the invalid placeholder, never the
-// original nested value). Undefined means absent (the frozen
-// lock-failure wire omits zero fields), which the classifier below
-// distinguishes from a present value.
+// original nested value). Undefined means absent, which the
+// classifier below distinguishes from a present value. The frozen
+// 0.55.12 Info wire actually serializes protocol, started_at, and
+// restart_safe even at zero/false (no omitempty) and omits pid at
+// zero; (6427) additionally tolerates those inert fields absent.
 function extractRemainingSource(items) {
   if (!Array.isArray(items)) return [];
   return items.map(item => {
@@ -230,7 +232,7 @@ function hasFrozenLockShape(source) {
 // casing is ambiguous evidence, never a match). Malformed or missing
 // attempt ids fail the whole view: no partial matching. Returns the
 // scanned lists, or null.
-function scanAttemptLists(view, wantedDomains, { requireHistory }) {
+function scanAttemptLists(view, wantedDomains) {
   if (!isRecord(view)) return null;
   const error = own(view, 'error');
   if (error !== undefined && error !== '') return null;
@@ -248,7 +250,7 @@ function scanAttemptLists(view, wantedDomains, { requireHistory }) {
   const names = ['active', 'queued', 'history'];
   for (const name of names) {
     const list = own(view, name);
-    if (name === 'history' && !requireHistory && list === undefined) {
+    if (name === 'history' && list === undefined) {
       lists[name] = [];
       continue;
     }
@@ -310,7 +312,7 @@ function locksViewConflicts(view, domains, { legacy = false } = {}) {
     }
     return false;
   }
-  const scanned = scanAttemptLists(view, wanted, { requireHistory: false });
+  const scanned = scanAttemptLists(view, wanted);
   if (!scanned) return true;
   for (const list of [scanned.active, scanned.queued]) {
     for (const item of list) {
@@ -370,7 +372,6 @@ function buildEvidence(sourceItems, { version, legacyCutover = false, locksView 
     return null;
   }
   const entries = basic
-    .map(entry => ({ ...entry }))
     .sort((a, b) => (a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0));
   const profiles = [...new Set(entries.map(entry => entry.profile))].sort();
   const holderIds = entries.map(entry => entry.holderId).sort();
