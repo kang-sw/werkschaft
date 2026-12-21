@@ -25,7 +25,7 @@ function tmp(t) {
 // Routes publishing `version` as the latest stable (or a canary page entry).
 function publish(routes, key, version, { platform = NSIS, bytes = PAYLOAD, served = bytes, signedAs = version } = {}) {
   const tag = `v${version}`;
-  if (/-canary\./.test(version)) routes[`${API}?per_page=30&page=1`] = { json: [release(tag, { platform })] };
+  if (/-canary\./.test(version)) routes[`${API}?per_page=${f.PAGE_SIZE}&page=1`] = { json: [release(tag, { platform })] };
   else routes[`${API}/latest`] = { json: release(tag, { platform }) };
   routes[f.assetUrl(f.GITHUB, tag, f.MANIFEST)] = { json: manifest(version, bytes, key.sign(bytes, signedAs), platform) };
   routes[f.assetUrl(f.GITHUB, tag, platform.asset)] = () => ({ bytes: served });
@@ -422,7 +422,7 @@ test('manual check errors are normalized at the status boundary (feed and runtim
     message: 'GitHub API rate limit exceeded (HTTP 429). Retry later.', phase: { phase: 'unchecked' } });
   assert.ok(!JSON.stringify(rateLimited).includes('SECRET-QUERY'));
   h.clock.now += U.MIN_CHECK_INTERVAL_MS;
-  h.routes[`${API}?per_page=30&page=1`] = new Response(secret, { status: 503 });
+  h.routes[`${API}?per_page=${f.PAGE_SIZE}&page=1`] = new Response(secret, { status: 503 });
   const canary = await up.command('canary');
   assert.equal(canary.state, 'error');
   assert.equal(canary.action, 'canary');
@@ -463,6 +463,62 @@ test('manual check errors are normalized at the status boundary (feed and runtim
   assert.equal(throwing.state, 'error');
   assert.equal(throwing.message, generic);
   assert.ok(!JSON.stringify(throwing).includes('SECRET-QUERY'));
+});
+
+test('shell updater forwards only validated overflow diagnostic fields to the log', async t => {
+  const h = harness(t);
+  const up = h.make();
+  const logs = [];
+  up.log = (message) => logs.push(String(message));
+  await up.start(); t.after(() => up.stop());
+  up.feed.check = async () => {
+    const error = new Error('The update response exceeded its expected size.');
+    error.updateDiagnostic = { host: 'api.github.com',
+      pathname: '/repos/kang-sw/werkschaft/releases',
+      limitBytes: f.MAX_JSON, observedBytes: f.MAX_JSON + 1,
+      secret: 'SECRET-DIAG',
+      url: 'https://user:SECRET-PASS@api.github.com/x?token=SECRET-QUERY',
+      body: 'SECRET-BODY' };
+    throw error;
+  };
+  const result = await up.command('check');
+  assert.equal(result.state, 'error');
+  assert.equal(result.message, 'The update response exceeded its expected size.');
+  const joined = logs.join('\n');
+  assert.ok(joined.includes('Shell update overflow diagnostic:'), joined);
+  assert.ok(joined.includes('"host":"api.github.com"'), joined);
+  assert.ok(joined.includes('"pathname":"/repos/kang-sw/werkschaft/releases"'), joined);
+  assert.ok(joined.includes(`"limitBytes":${f.MAX_JSON}`), joined);
+  assert.ok(joined.includes(`"observedBytes":${f.MAX_JSON + 1}`), joined);
+  for (const secret of ['SECRET-DIAG', 'SECRET-PASS', 'SECRET-QUERY', 'SECRET-BODY', 'user:']) {
+    assert.ok(!joined.includes(secret), secret);
+    assert.ok(!JSON.stringify(result).includes(secret), secret);
+  }
+});
+
+test('shell updater drops invalid overflow diagnostic fields and extra data from the log', async t => {
+  const h = harness(t);
+  const up = h.make();
+  const logs = [];
+  up.log = (message) => logs.push(String(message));
+  await up.start(); t.after(() => up.stop());
+  up.feed.check = async () => {
+    const error = new Error('The update response exceeded its expected size.');
+    error.updateDiagnostic = { host: 'user:SECRET-PASS@api.github.com',
+      pathname: 'https://example.com/x?token=SECRET-QUERY',
+      limitBytes: f.MAX_JSON, observedBytes: f.MAX_JSON + 1,
+      extra: 'SECRET-DIAG' };
+    throw error;
+  };
+  const result = await up.command('check');
+  assert.equal(result.state, 'error');
+  assert.equal(result.message, 'The update response exceeded its expected size.');
+  const joined = logs.join('\n');
+  assert.ok(joined.includes(`"limitBytes":${f.MAX_JSON},"observedBytes":${f.MAX_JSON + 1}`), joined);
+  for (const secret of ['SECRET-DIAG', 'SECRET-PASS', 'SECRET-QUERY', 'user:SECRET-PASS@api.github.com']) {
+    assert.ok(!joined.includes(secret), secret);
+    assert.ok(!JSON.stringify(result).includes(secret), secret);
+  }
 });
 
 test('portable/AppImage signed offers hand off to their own helper only after verified restart', async t => {

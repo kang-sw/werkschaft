@@ -12,10 +12,10 @@ const GITHUB = 'https://github.com';
 const GITHUB_API = 'https://api.github.com';
 const EVALUATION = 'http://127.0.0.1:43137';
 const MANIFEST = 'werkschaft-tauri-update.json';
-const MAX_JSON = 1 << 20;
+const MAX_JSON = 4 << 20;
 const MAX_PAYLOAD = 256 * 1024 * 1024;
-const PAGES = 10;
-const PAGE_SIZE = 30;
+const PAGES = 30;
+const PAGE_SIZE = 10;
 const JSON_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 // reqwest's read_timeout: the longest wait for the response or the next chunk.
@@ -199,6 +199,28 @@ function timeoutError() {
   return error;
 }
 
+// Safe overflow context for the local log: host and pathname only (URL
+// parsing drops credentials, query, and fragment), plus the byte limit and
+// observed size. Never attach headers, the raw URL, or the response body.
+// Header overflow reports the advertised length; stream overflow reports
+// cumulative bytes including the offending chunk (see Feed.read).
+function updateDiagnostic(url, limitBytes, observedBytes) {
+  let host = '';
+  let pathname = '';
+  try {
+    const parsed = new URL(url);
+    host = parsed.host;
+    pathname = parsed.pathname;
+  } catch {}
+  return Object.freeze({ host, pathname, limitBytes, observedBytes });
+}
+
+function sizeError(url, limitBytes, observedBytes) {
+  const error = new Error('The update response exceeded its expected size.');
+  error.updateDiagnostic = updateDiagnostic(url, limitBytes, observedBytes);
+  return error;
+}
+
 class Feed {
   constructor({ platform, fetch, pubkey, shellRevision, evaluation = false, timers = { setTimeout, clearTimeout } }) {
     this.platform = platform;
@@ -269,9 +291,10 @@ class Feed {
         throw new Error(`The update server refused the request (HTTP ${response.status}).`);
       }
       const length = Number(response.headers?.get?.('content-length'));
+      const diagnosticUrl = typeof response.url === 'string' && response.url ? response.url : url;
       if (Number.isFinite(length) && length > max) {
         abort('size');
-        throw new Error('The update response exceeded its expected size.');
+        throw sizeError(diagnosticUrl, max, length);
       }
       touch();
       const chunks = [];
@@ -289,7 +312,7 @@ class Feed {
         const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
         if (chunk.length > max - size) {
           abort('size');
-          throw new Error('The update response exceeded its expected size.');
+          throw sizeError(diagnosticUrl, max, size + chunk.length);
         }
         size += chunk.length;
         chunks.push(chunk);

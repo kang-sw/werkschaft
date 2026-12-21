@@ -66,6 +66,31 @@ function normalizeCheckErrorMessage(message) {
   if (/^no runtime package for platform [a-z0-9][a-z0-9-]*$/.test(message)) return message;
   return CHECK_ERROR_GENERIC;
 }
+
+// Overflow diagnostics reach the local log only as a rebuilt object of
+// validated safe fields. Never forward the raw exception or diagnostic
+// object: extra fields, raw URLs, headers, and bodies must not ride along.
+function safeUpdateDiagnostic(diagnostic) {
+  if (!diagnostic || typeof diagnostic !== 'object' || Array.isArray(diagnostic)) return null;
+  const safe = {};
+  if (typeof diagnostic.host === 'string' && diagnostic.host &&
+      !/[\s/@?#\\\u0000-\u001f\u007f]/.test(diagnostic.host)) safe.host = diagnostic.host;
+  if (typeof diagnostic.pathname === 'string' && diagnostic.pathname.startsWith('/') &&
+      !/[\s?#\\\u0000-\u001f\u007f]/.test(diagnostic.pathname)) safe.pathname = diagnostic.pathname;
+  if (Number.isSafeInteger(diagnostic.limitBytes) && diagnostic.limitBytes > 0) {
+    safe.limitBytes = diagnostic.limitBytes;
+  }
+  if (Number.isSafeInteger(diagnostic.observedBytes) && diagnostic.observedBytes >= 0) {
+    safe.observedBytes = diagnostic.observedBytes;
+  }
+  return Object.keys(safe).length ? safe : null;
+}
+
+function forwardUpdateDiagnostic(log, diagnostic) {
+  const safe = safeUpdateDiagnostic(diagnostic);
+  if (safe) log(`Shell update overflow diagnostic: ${JSON.stringify(safe)}`);
+}
+
 const COMMANDS = Object.freeze({
   check: ACTIONS.STABLE, canary: ACTIONS.CANARY, 'stable-return': ACTIONS.STABLE_RETURN,
 });
@@ -258,7 +283,7 @@ class ShellUpdater extends EventEmitter {
         result = { ok: true, limited, runtime, outcome };
       } else result = { ok: true, limited, offer: offer ? { version: offer.version, same: await this.acceptOffer(offer) } : null };
     } catch (error) {
-      result = { ok: false, message: error.message };
+      result = { ok: false, message: error.message, updateDiagnostic: error?.updateDiagnostic };
     }
     const { state } = this;
     state.busy = false;
@@ -283,6 +308,7 @@ class ShellUpdater extends EventEmitter {
       event = { state: manual ? 'current' : 'phase', version: this.version, action: label, limited: result.limited };
     } else {
       this.log(`Shell update check failed: ${result.message}`);
+      forwardUpdateDiagnostic(this.log, result.updateDiagnostic);
       event = { state: manual ? 'error' : 'phase', action: label,
         ...(manual ? { message: normalizeCheckErrorMessage(result.message) } : null) };
     }
@@ -329,6 +355,7 @@ class ShellUpdater extends EventEmitter {
       return this.publish({ state: 'ready', version: offer.version, action: actionLabel(offer.action) });
     }
     this.log(`Shell update download failed: ${error.message}`);
+    forwardUpdateDiagnostic(this.log, error?.updateDiagnostic);
     return this.publish(failure('download-error', offer.version, error.message));
   }
 
