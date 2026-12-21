@@ -44,6 +44,11 @@ func decodeFoldUpdate(raw, secret string) (*wscompact.LeadDraft, foldRepairTelem
 // Decode a single object directly into a draft. Consume each exact schema key
 // once, including null omissions, so a second value cannot hide a bad first one.
 func decodeFoldUpdateStrict(candidate, secret string) (*wscompact.LeadDraft, error) {
+	// The wire bytes themselves are bounded, even when the normalized
+	// (trimmed/scrubbed) text would shrink back under the ceiling.
+	if len(candidate) > wscompact.MaxLeadSummaryBytes {
+		return nil, rejectFold("oversized", "", 0)
+	}
 	dec := json.NewDecoder(strings.NewReader(candidate))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil, rejectFold("syntax_error", "", dec.InputOffset())
