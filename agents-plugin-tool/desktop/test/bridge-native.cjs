@@ -489,9 +489,17 @@ const REALKILL_CHILD_SCRIPT = "const net=require('net');" +
   "sock.on('close',function(){process.exit(0);});" +
   "sock.on('error',function(){process.exit(0);});";
 
+// Windows trap: libuv assigns a JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE job
+// to non-detached spawns, so killing the parent by image name would
+// also kill its non-detached grandchildren and fake the daemon-
+// survival proof. spawnRole therefore spawns BOTH grandchildren
+// detached (stdio already ignored): detached on Windows still keeps
+// them in the parent's process tree (taskkill /T can reach them) but
+// not bound to the parent's job, so they survive parent death
+// independently. The fixture parent spawn itself stays non-detached.
 const REALKILL_PARENT_SCRIPT = "const net=require('net');const{spawn}=require('child_process');" +
   "function spawnRole(file,role){const env=Object.assign({},process.env,{WS_BRIDGE_KILL_ROLE:role});" +
-  "const c=spawn(file,['-e',process.env.WS_BRIDGE_KILL_CHILD_SCRIPT],{stdio:'ignore',env:env,windowsHide:true});" +
+  "const c=spawn(file,['-e',process.env.WS_BRIDGE_KILL_CHILD_SCRIPT],{stdio:'ignore',env:env,windowsHide:true,detached:true});" +
   "c.on('error',function(){});return c;}" +
   "const child=spawnRole(process.execPath,'child');" +
   "const daemon=spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon');" +

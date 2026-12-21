@@ -378,6 +378,16 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   assert.ok(src.includes('cleanupRealKillTree'), 'real-kill deterministic cleanup');
   assert.ok(src.includes("spawnRole(process.execPath,'child')"), 'same-image child via parent process.execPath');
   assert.ok(src.includes("spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon')"), 'daemon sibling from copied daemon exe');
+  // Windows job-object trap: libuv binds non-detached spawns to a
+  // KILL_ON_JOB_CLOSE job, so parent death would kill grandchildren
+  // too. Both grandchildren must share the single spawnRole helper
+  // with detached:true + ignored stdio (still in the parent tree for
+  // taskkill /T, but surviving parent death); the fixture parent
+  // spawn itself must stay non-detached (exactly one detached spawn).
+  assert.ok(src.includes("{stdio:'ignore',env:env,windowsHide:true,detached:true}"), 'spawnRole: both grandchildren detached with ignored stdio');
+  assert.equal(src.split('function spawnRole(file,role){').length - 1, 1, 'single spawnRole helper shared by both grandchildren');
+  assert.equal(src.split('detached:true').length - 1, 1, 'only spawnRole spawns detached');
+  assert.match(src, /parent = spawn\(testExe, \['-e', REALKILL_PARENT_SCRIPT\], \{\s*stdio: \['ignore', 'pipe', 'pipe', 'ipc'\],\s*timeout: PROCESS_TIMEOUT_MS,\s*env, windowsHide: true,\s*\}\);/, 'fixture parent spawn stays non-detached');
   assert.ok(src.includes('net.createServer'), 'harness-held local socket server');
   assert.ok(src.includes('waitUntil'), 'waitUntil causal waits');
   // Cleanup never terminates by raw pid: child and parent scripts exit
