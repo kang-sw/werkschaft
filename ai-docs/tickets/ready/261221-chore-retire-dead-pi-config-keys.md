@@ -1,5 +1,9 @@
 ---
 title: "사장된 구 pi.* 설정 키 코드 잔재 제거 및 config.list 비노출 정리"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 98e3d9e17981a31d
+sage-review-completeness-reviewed: 98e3d9e17981a31d
 ---
 
 # Retire dead legacy pi.* config key remnants and hide them from config.list
@@ -44,6 +48,12 @@ relative to `agents-plugin-tool/`):
   `CompactionProtocol.LegacyKey`, no live caller can pass a non-empty legacy
   key. `internal/wsconfig/compaction_test.go:33-127` exercises that parameter
   (`:39`, `:54`, `:111-113`).
+  Additional signature-update sites are `internal/wsagent/compaction.go:832,880`,
+  `internal/wsagent/compaction_fallback.go:31`,
+  `internal/wsagent/compaction_idle_nudge.go:83,90`,
+  `internal/wsagent/pooled_compaction.go:64`, and
+  `internal/wsconfig/compaction_summary_compat_test.go:85` (bounded search for
+  `.Compaction(` under `agents-plugin-tool/internal/`).
 - **Retired keys leak into `config.list`.** `config.list` builds the scoped
   view with `wsconfig.ScopedShow` (`internal/mcp/server_dispatch_config.go:30-31`),
   which enumerates every key stored in project, global, repo, or session
@@ -76,8 +86,10 @@ relative to `agents-plugin-tool/`):
 1. **Retire dead `pi.*` code and hide retired keys from `config.list` display
    ((6399)=a, Owner confirmed 2026-12-21).** Remove the dead code remnants and
    hide retired `pi.*` and `dashboard.pi_spawn_enabled` keys from `config.list`
-   display while preserving stored `~/.ws/config.json` untouched on read/write
-   and keeping `config.tune` refusal intact. Compatibility tier is **T0/T1**
+   display while leaving `~/.ws/config.json` bytes identical on reads and
+   refused `config.tune`; unrelated accepted writes preserve retired entries
+   and values through the existing writer (JSON re-serialization allowed).
+   Keep `config.tune` refusal intact. Compatibility tier is **T0/T1**
    (patch-safe on `0.56.x`), as detailed in Decision 2.
 2. **Compatibility tier: T0/T1 (patch-safe on `0.56.x`)** per
    `ai-docs/manuals/release-compatibility.md`:
@@ -91,14 +103,15 @@ relative to `agents-plugin-tool/`):
      (`internal/wsconfig/config.go:44-54`).
    - **T1 (display-degraded) for `config.list` display filtering.** The new
      binary omits retired keys from `config.list` JSON
-     `resolved_overrides`/`config` and text output, while stored bytes remain
-     untouched and old binaries may still display the same stored keys. No
+     `resolved_overrides`/`config` and text output, while reads and refused tunes leave file bytes identical, unrelated
+     accepted writes retain retired entries/values via the existing writer,
+     and old binaries may still display the same stored keys. No
      data is changed or refused: `config.get` continues through the normal
      resolver read (`internal/mcp/config_manifest.go:546-620`), and
      `config.tune` continues refusing retired keys before any write
      (`internal/mcp/server_dispatch_config.go:65-71`,
      `internal/mcp/config_manifest_test.go:710-727`). Recovery/reopen with
-     either version leaves the stored config intact.
+     either version retains the stored entries/values.
 3. **Retired-key predicate is single-source in `internal/mcp/config_manifest.go`.**
    Add one explicit predicate matching the retired `pi.` namespace prefix and
    the exact `dashboard.pi_spawn_enabled` key, and use it for both the manifest
@@ -141,10 +154,21 @@ relative to `agents-plugin-tool/`):
      **Rejected:** skipping code changes / manual local file cleanup only
      (option d).
 
+6. **Storage preservation ((6402)=a, Owner confirmed 2026-12-21).**
+   `config.list`, `config.get`, and refused `config.tune` leave
+   `~/.ws/config.json` file bytes identical. Unrelated accepted writes preserve
+   retired entries and values using the existing writer
+   (`agents-plugin-tool/internal/wsconfig/preserve.go:14-45`); JSON
+   re-serialization is allowed.
+   **Rejected:** option b, expanding the writer contract to preserve exact raw
+   JSON bytes during unrelated accepted writes.
+
 ## Constraints
 
-- Do **not** auto-prune or modify stored `~/.ws/config.json` overrides.
-  Stored bytes must remain untouched on read/write; the preservation guarantees
+- Do **not** auto-prune or modify retired `~/.ws/config.json` entries/values.
+  Reads and refused tunes must leave file bytes identical; unrelated accepted
+  writes retain retired entries/values through the existing writer, whose JSON
+  re-serialization is allowed per (6402). The preservation guarantees
   in `TestConfigListDeprecatedTinyAndClassifierHiddenButPreserved`
   (`internal/mcp/config_list_view_test.go:117-152`) and
   `TestConfigListHiddenDiscoveryPreservesRAMSnapshotUnderConcurrency`
@@ -164,27 +188,54 @@ relative to `agents-plugin-tool/`):
   `internal/mcp/config_manifest.go` (its scanner site is
   `internal/wsagent/harness_name_scan_test.go:130`) while consolidating the
   retired-key predicate there.
-- Global decision ID floor is 6400: this ticket mints no new open decision IDs
-  because (6399)=a settles scope. Any purely technical decision requiring an ID
-  during implementation starts at (6401) and stays closed within this ticket;
-  no Open Decision Queue is carried.
+- Global decision ID floor is 6402; new IDs start at (6403). Decision
+  (6399)=a remains confirmed. Further decisions follow the ticket-handler.
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 - Implementation conventions (matching edited paths per `AGENTS.md`):
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/ws-mcp.md`
   - `ai-docs/manuals/release-compatibility.md`
   - `ai-docs/manuals/performance.md`
   - `ai-docs/manuals/testing.md`
-  (`ai-docs/manuals/config-settings-ui.md` is not required: no file in its
-  `AGENTS.md` row is edited.)
+  (`ai-docs/manuals/config-settings-ui.md` is not required for the planned edits:
+  `config_registry.go` is cited as a prohibited edit target, not an edited file.
+  Read that manual if an implementation change touches any covered path.)
 - Performance: display filtering is in-memory only over the already-loaded
   view; add no file reads, writes, or config rewrites on the `config.list`
   path, and preserve copy-on-write cloning of shared snapshots.
+
+## Prior Decisions
+
+- 261123-chore-ws-retire-pi-harness (2026-11-23, Decisions): "Config keys retire without migration (technical (22))." — bearing: supports
+- 261117-feat-ws-hosted-compaction-lifecycle (2026-11-17, Decisions): "use scalar keys `compaction.lead_advisory`, `compaction.lead_hard`, `compaction.worker_advisory`, `compaction.worker_hard`" — bearing: constrains
+- 94c6d6b (2026-11-19, commit): "live-reload compaction thresholds on config.tune" — bearing: constrains
+- 48ecaeed (2026-11-30, commit): "T0 for old->new (old clients/parsers ignore additive structured fields and legacy string summary still parses" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/mcp/compaction.go, internal/wsagent/catalog.go, internal/wsconfig/compaction.go and callers/tests |
+| scope.surface | public-interface | config.list JSON/text visibility changes; config.get and config.tune contracts preserved |
+| scope.new_public_symbol | no | Retired-key predicate is MCP-internal; exported fields/method and parameter are removed |
+| scope.new_type_contract | yes | Resolver.Compaction signature and CompactionProtocol fields/method change across Go packages |
+| scope.test_surface | existing | internal/mcp/config_list_view_test.go, config_manifest_test.go; internal/wsagent/compaction_test.go; internal/wsconfig/compaction_test.go |
+| complexity.reuse_points | confirmed | hideConfigDiscovery lazy map cloning, manifest discard, ScopedShow and Resolver.Get |
+| complexity.side_effect_risk | moderate | Display filtering touches shared RAM views and resolver signature changes affect several packages |
+| risk.correctness | moderate | Preserve config.get reads, config.tune refusal, live advisory reads and stored overrides |
+| risk.fit | moderate | Existing visibility and manifest seams fit; all compaction callers must be updated together |
+| risk.test | moderate | Existing fallback tests require signature changes and retired-key JSON/text preservation regression coverage |
+| risk.security_or_contract | moderate | config.list output changes while persisted config and write refusal remain contractual |
 
 ## Phases
 
 ### Phase 1: Remove dead pi.* compaction remnants and filter retired keys from config.list
 
-Implement Decisions 1-5:
+Implement Decisions 1-6:
 
 - Delete the unreachable `pi.compaction_advisory_percent` and
   `pi.compaction_hard_percent` cases from `isCompactionTuneKey` and update the
@@ -198,10 +249,15 @@ Implement Decisions 1-5:
   `internal/wsconfig/compaction_test.go`,
   `internal/wsconfigservice/compaction_claude_test.go`), keeping
   `AdvisoryEnabled`.
+- Update the additional `Resolver.Compaction` call sites listed in Background,
+  including fallback, idle-nudge, pooled-compaction, and summary compatibility
+  tests, for the shortened signature.
 - Introduce the single-source retired-key predicate in
   `internal/mcp/config_manifest.go`, apply it to manifest discard and to the
   `config.list` display filter, and ensure both JSON and text views omit
-  retired keys while stored config files and resolver reads stay unchanged.
+  retired keys while read/list/refused tune leave file bytes identical and
+  resolver reads stay unchanged. Preserve retired entries/values during
+  unrelated accepted writes using the existing writer (re-serialization allowed).
 
 Verification expectations:
 
@@ -220,8 +276,9 @@ Verification expectations:
   `internal/wsagent/harness_name_scan_test.go`).
 - Regression coverage proves stored `pi.*` and `dashboard.pi_spawn_enabled`
   overrides are hidden from `config.list` in both JSON (`resolved_overrides`
-  and `config`) and text; the underlying stored file bytes and resolver reads
-  remain unchanged; `config.get` still reads stored retired keys without
-  error; and `config.tune` still refuses retired keys.
+  and `config`) and text; read/list/refused tune leave underlying file bytes identical;
+  resolver reads and `config.get` still return stored retired values;
+  `config.tune` still refuses retired keys; and unrelated accepted writes
+  retain retired entries/values while allowing existing JSON re-serialization.
 - Compatibility remains T0/T1 patch-safe on `0.56.x`; no stored config
   migration or rewrite is introduced.
