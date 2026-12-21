@@ -436,7 +436,14 @@
       "registered_at": "2026-12-21T01:02:14Z"
     },
     "261221-bug-win-nsis-infallible-rename-aside-install": {
-      "registered_at": "2026-12-21T01:02:12Z"
+      "registered_at": "2026-12-21T01:02:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-21T01:43:47Z"
+      }
     }
   }
 }
