@@ -614,3 +614,30 @@ test('reveal-only opts survive the beforeNavigate gate continuation', async () =
   assert.ok(!events.includes('pen'), 'deferred reveal still never clicks the pen');
   assert.ok(!events.includes('refocus'), 'deferred reveal still never re-focuses the editor');
 });
+
+test('userAlertGo same-session branch is reveal-only; cross-session and shell routes use the topic hash', () => {
+  const { context: c, events } = environment(false);
+  const source = readAssetSource('wsdashboard', 'dashboard-notifications.js');
+  vm.runInContext(func(source, 'userAlertGo'), c);
+  c.rid = 'sess1';
+  c.saveDraft = () => events.push('save');
+  c.notifGo = id => events.push('notifGo:' + id);
+  c.focusTopicNote = (ref, opts) => events.push(['focus', ref, opts]);
+  c.go = url => events.push(['go', url]);
+  c.shell = false;
+  c.userAlertGo('sess1', 'Plan');
+  assert.equal(events.length, 1, 'direct same-session jump reveals only');
+  assert.equal(events[0][0], 'focus');
+  assert.equal(events[0][1], 'Plan');
+  assert.equal(events[0][2] && events[0][2].revealOnly, true, 'revealOnly opts forwarded');
+  events.length = 0;
+  c.userAlertGo('other', 'Plan');
+  assert.deepEqual(events, ['save', ['go', '/s/other#ws-topic=Plan']], 'cross-session saves the draft and routes by hash');
+  events.length = 0;
+  c.shell = true;
+  c.userAlertGo('sess1', 'Plan');
+  assert.deepEqual(events, [['go', '/s/sess1#ws-topic=Plan']], 'shell same-session routes by hash (cached-frame replay)');
+  events.length = 0;
+  c.userAlertGo('sess1', '');
+  assert.deepEqual(events, ['notifGo:sess1'], 'topic-less jump keeps session navigation');
+});

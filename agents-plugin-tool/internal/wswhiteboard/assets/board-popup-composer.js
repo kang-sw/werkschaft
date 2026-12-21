@@ -1768,6 +1768,13 @@
       // scheduled retry chain carries an incremented attempt.
       var attempt = isFiniteNumber(anchorRetryAttempt) && anchorRetryAttempt > 0 ? Math.floor(anchorRetryAttempt) : 0;
       if (attempt >= MAX_LIVE_ANCHOR_RETRIES) return;
+      if (attempt === 0 && this._rafId) {
+        // A fresh external trigger (open/reanchor/shell-shown) supersedes a
+        // pending retry chain: cancel its stale frame so the new chain
+        // starts at attempt 1 instead of inheriting a nearly spent budget.
+        cancelScheduledFrame(this._win, this._rafId);
+        this._rafId = 0;
+      }
       if (typeof this._scheduleRepositionOnFrame === "function") this._scheduleRepositionOnFrame(attempt + 1);
       return;
     }
