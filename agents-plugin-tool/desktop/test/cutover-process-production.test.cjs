@@ -17,7 +17,7 @@ const {
   WINDOWS_SCRIPT, windowsListenerScript,
   WINDOWS_TERMINATE_EXEC_TIMEOUT_MS, WINDOWS_TERMINATE_WAIT_MS,
 } = require('../electron/cutover-process.cjs');
-const { tmp, json } = require('./runtime-harness.cjs');
+const { tmp, json, autoClock } = require('./runtime-harness.cjs');
 
 const HASH_A = 'a'.repeat(64);
 const HASH_B = 'b'.repeat(64);
@@ -29,6 +29,7 @@ const WINDOWS_IMAGE = 'C:\\cache\\dashboard\\bin\\ws-mcp-dashboard.exe';
 // whose health stops answering while its process and listener live.
 async function world(t, overrides = {}) {
   const root = tmp(t, 'werkschaft-cutover-prod-');
+  const clock = autoClock();
   fs.mkdirSync(path.join(root, 'dashboard'));
   const state = {
     pid: 4242, port: 41000, version: '0.55.12', hash: HASH_A,
@@ -85,7 +86,7 @@ async function world(t, overrides = {}) {
     }
     return json(404, {});
   };
-  const io = { fetch, timers: { setTimeout, clearTimeout }, now: Date.now };
+  const io = { fetch, timers: clock.timers, now: clock.now };
   const daemon = await ep.discoverAt(root, io);
   return { root, state, daemon, io, record, die, endpointFile };
 }
@@ -190,7 +191,7 @@ test('graceful real-Daemon stop: proof bound before the destructive step, nothin
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30, verifyOwner: async () => daemon,
+    verifyOwner: async () => daemon,
   });
   assert.equal(outcome.kind, 'stopped');
   assert.deepEqual(outcome.cutoverOwnerProof,
@@ -209,7 +210,6 @@ test('hung health after a graceful stall: reproof + fresh OS identity terminates
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30,
     // Runtime-manager shape: fresh-health verify fails once health hangs.
     verifyOwner: async () => (state.healthDown ? null : daemon),
     reproveOwner: reproofFor(state, daemon),
@@ -235,7 +235,6 @@ test('endpoint owner changed during the stall: reproof fails closed and nothing 
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30,
     verifyOwner: async () => (state.healthDown ? null : daemon),
     reproveOwner: reproofFor(state, daemon),
   });
@@ -251,7 +250,6 @@ test('floor committed during the stall: reproof fails closed and nothing is term
   const tools = fakeOs(state);
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: () => {},
-    waitStoppedMs: 30,
     verifyOwner: async () => (state.healthDown ? null : daemon),
     reproveOwner: reproofFor(state, daemon, floor),
   });
@@ -266,7 +264,6 @@ test('escalation reproof: endpoint changes after SIGTERM, the forced retry is ne
   });
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: () => {},
-    waitStoppedMs: 30,
     verifyOwner: async () => (state.healthDown ? null : daemon),
     reproveOwner: reproofFor(state, daemon),
   });
@@ -281,7 +278,7 @@ test('wrong-role listener at capture: proof unavailable and a stall terminates n
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30, verifyOwner: async () => daemon,
+    verifyOwner: async () => daemon,
   });
   assert.equal(outcome.exited, false);
   assert.equal(outcome.cutoverOwnerProof, undefined);
@@ -295,7 +292,7 @@ test('image hash mismatch at capture discards the proof before any destructive s
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30, verifyOwner: async () => daemon,
+    verifyOwner: async () => daemon,
   });
   assert.equal(outcome.kind, 'stopped', 'the authenticated graceful stop still works');
   assert.equal(outcome.cutoverOwnerProof, undefined, 'no proof is handed to the flagged launch');
@@ -308,7 +305,7 @@ test('409 then upgrade death with a stale endpoint record: OS death verifies the
   const logs = [];
   const outcome = await stopPriorDaemonDirect({
     daemon, callerVersion: '0.56.0', tools, log: line => logs.push(line),
-    waitStoppedMs: 30, verifyOwner: async () => daemon,
+    verifyOwner: async () => daemon,
   });
   assert.equal(outcome.kind, 'stopped');
   assert.equal(outcome.exited, true, 'waitStopped alone would report the stale record alive');
