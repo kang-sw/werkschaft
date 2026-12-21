@@ -1,5 +1,10 @@
-/* Werkschaft Mail Extension Interactive Mockup v2
+/* Werkschaft Mail Extension Interactive Mockup v3
  * Strictly adheres to ai-docs/manuals/dashboard-style.md (§1-§4 dark tonal surface ladder).
+ * v3 refinements:
+ *  1. Stationary Bottom Draft Tab Strip (spatial idempotency; composer opens directly above strip)
+ *  2. Unified Responsive Layout Modes (zero 1-pane drilldown; horizontal split strictly >=1280px)
+ *  3. Quiet Non-Disruptive Inline Expansion Sticky Header (identical row columns, zero header buttons)
+ *  4. Bulletproof Mail Row Grid/Flex Geometry (zero overlap at 640px / 900px / 1280px+)
  */
 :root {
   --wb-bg: #141518;
@@ -9,6 +14,8 @@
   --wb-well: #16181c;
   --wb-topic: #2a2d33;
   --wb-on-topic: #e4e5e8;
+  --wb-row-expanded: #232834;
+  --wb-row-expanded-hover: #282e3d;
   --d-shell-bg: #111216;
   --d-stage-bg: #16181d;
   --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
@@ -40,9 +47,13 @@
   --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
   --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  --draft-strip-h: 40px;
+
   --z-cards: 1;
   --z-panels: 40;
+  --z-scrim: 50;
   --z-dock: 55;
+  --z-composer: 56;
   --z-popovers: 70;
   --z-toast: 85;
 
@@ -215,7 +226,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .sim-stage[data-preset="dock640"],
-.sim-stage[data-preset="drawer820"] {
+.sim-stage[data-preset="drawer900"] {
   padding: 6px 14px 14px;
   background:
     radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--wb-primary) 6%, transparent), transparent 60%),
@@ -238,9 +249,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   box-shadow: inset 0 0 0 1px var(--stage-rim), var(--wb-shadow-hi);
   overflow: hidden;
   transition: width .2s ease, max-width .2s ease;
+
+  /* Responsive Mail List Grid Tracks (identical for table header, collapsed row, and expanded sticky header) */
+  --mail-grid-cols: 22px 20px 20px 18px 136px minmax(0, 1fr) 104px 60px;
+  --mail-grid-gap: 6px;
 }
 
-.sim-stage[data-preset="drawer820"] .ws-shell { width: min(820px, 100%); }
+.ws-shell[data-row-density="medium"] {
+  --mail-grid-cols: 22px 20px 18px 16px 120px minmax(0, 1fr) 92px;
+  --mail-grid-gap: 5px;
+}
+
+.ws-shell[data-row-density="compact"] {
+  --mail-grid-cols: 20px 18px 104px minmax(0, 1fr) 68px;
+  --mail-grid-gap: 6px;
+}
+
+.sim-stage[data-preset="drawer900"] .ws-shell { width: min(900px, 100%); }
 .sim-stage[data-preset="dock640"] .ws-shell {
   width: min(640px, 100%);
   box-shadow:
@@ -286,6 +311,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.ws-shell[data-bp="compact"] .ws-panel-sub { display: none; }
 
 .ws-conn-dot {
   width: 6px;
@@ -304,7 +330,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: var(--wb-card);
 }
 
-.ws-shell[data-bp="dock"] .ws-head-tabs { display: inline-flex; }
+.ws-shell[data-bp="compact"] .ws-head-tabs { display: inline-flex; }
 .ws-head-tabs .ibtn { width: 26px; height: 24px; border-radius: 6px; }
 .ws-head-tabs .ibtn.active { background: var(--wb-now); color: var(--wb-on-now); }
 
@@ -316,7 +342,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .dock-compose-btn { display: none; }
-.ws-shell[data-bp="dock"] .dock-compose-btn,
+.ws-shell[data-bp="compact"] .dock-compose-btn,
 .ws-shell[data-bp="medium"] .dock-compose-btn { display: inline-flex; }
 
 .ibtn {
@@ -363,7 +389,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 8px;
 }
 
-.ws-shell[data-bp="dock"] .ws-body { padding: 0 6px 6px; gap: 0; }
+.ws-shell[data-bp="compact"] .ws-body { padding: 0 6px 6px; gap: 0; }
 
 .ec-rail {
   width: 54px;
@@ -375,7 +401,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 4px 0;
 }
 
-.ws-shell[data-bp="dock"] .ec-rail { display: none; }
+.ws-shell[data-bp="compact"] .ec-rail { display: none; }
 
 .ec-nav {
   display: flex;
@@ -406,7 +432,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .tab-view[hidden] { display: none; }
 
 /* ==========================================================================
-   4. Left Folder Sidebar
+   4. Left Folder Sidebar (Inline >=1280px, Slide-over Drawer <1280px)
    ========================================================================== */
 .sidebar-scrim {
   display: none;
@@ -432,7 +458,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .mail-sidebar.collapsed { display: none; }
 
 .ws-shell[data-bp="medium"] .mail-sidebar,
-.ws-shell[data-bp="dock"] .mail-sidebar {
+.ws-shell[data-bp="compact"] .mail-sidebar {
   position: absolute;
   top: 0;
   bottom: 8px;
@@ -443,9 +469,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .ws-shell[data-bp="medium"] .mail-sidebar.drawer-closed,
-.ws-shell[data-bp="dock"] .mail-sidebar.drawer-closed { display: none; }
+.ws-shell[data-bp="compact"] .mail-sidebar.drawer-closed { display: none; }
 .ws-shell[data-bp="medium"] .sidebar-scrim.open,
-.ws-shell[data-bp="dock"] .sidebar-scrim.open { display: block; }
+.ws-shell[data-bp="compact"] .sidebar-scrim.open { display: block; }
 
 .compose-cta-row {
   display: grid;
@@ -650,7 +676,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 8px;
   overflow: hidden;
 }
-.ws-shell[data-bp="dock"] .mail-main { gap: 6px; }
+.ws-shell[data-bp="compact"] .mail-main { gap: 6px; }
 
 .mail-chrome-card {
   display: flex;
@@ -661,8 +687,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   flex-shrink: 0;
 }
 
-.ws-shell[data-bp="dock"] .mail-main[data-dock-pane="reader"] .mail-chrome-card { display: none; }
-
 .mail-header-row {
   display: flex;
   align-items: center;
@@ -670,8 +694,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 8px 12px 6px;
   flex-wrap: wrap;
 }
+.ws-shell[data-bp="compact"] .mail-header-row { padding: 7px 10px 6px; gap: 6px; }
 
-.folder-heading-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.folder-heading-group { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
 
 .folder-title-btn {
   display: inline-flex;
@@ -714,7 +739,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ai-status-pill.excluded { background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-well)); color: var(--wb-warn); }
 
 .search-cluster { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ws-shell[data-bp="dock"] .search-cluster { width: 100%; margin-inline-start: 0; }
+.ws-shell[data-bp="compact"] .search-cluster { width: 100%; margin-inline-start: 0; }
 
 .search-well {
   display: flex;
@@ -727,7 +752,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   width: 220px;
   max-width: 100%;
 }
-.ws-shell[data-bp="dock"] .search-well { flex: 1; width: auto; }
+.ws-shell[data-bp="compact"] .search-well { flex: 1; width: auto; }
 .search-well:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent); }
 .search-well input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 12px; outline: none; }
 .search-well input::placeholder { color: var(--wb-muted-fg); }
@@ -753,9 +778,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   border-top: 1px solid var(--wb-wash);
   flex-wrap: wrap;
 }
+.ws-shell[data-bp="compact"] .mail-toolbar-row { padding: 4px 8px 6px; gap: 2px; }
+.ws-shell[data-bp="compact"] .tb-reply-group,
+.ws-shell[data-bp="compact"] .tb-reply-sep { display: none; }
 
 .tb-group { display: inline-flex; align-items: center; gap: 2px; }
-.tb-sep { width: 1px; height: 16px; background: var(--wb-wash); margin: 0 4px; }
+.tb-sep { width: 1px; height: 16px; background: var(--wb-wash); margin: 0 4px; flex-shrink: 0; }
 
 .tb-btn {
   display: inline-flex;
@@ -774,6 +802,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .tb-btn.danger:hover { background: color-mix(in srgb, var(--wb-fail) 16%, transparent); color: var(--wb-fail); }
 .tb-btn.active { background: var(--wb-now); color: var(--wb-on-now); }
 .tb-btn:disabled { opacity: 0.38; pointer-events: none; }
+.ws-shell[data-bp="compact"] .tb-btn { padding: 0 6px; font-size: 11.5px; }
 
 .tb-collapse-all-pill {
   display: inline-flex;
@@ -804,8 +833,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   border-radius: 8px;
   background: var(--wb-well);
 }
-.ws-shell[data-bp="dock"] .view-seg { display: none; }
 .view-seg .ibtn { width: 26px; height: 22px; border-radius: 6px; }
+.view-seg .ibtn[hidden] { display: none; }
+/* Horizontal split (좌우 분할) is strictly gated to >=1280px (wide)! */
+.ws-shell:not([data-bp="wide"]) [data-layout="split-right"] { display: none; }
 
 .active-filter-bar {
   display: flex;
@@ -832,7 +863,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 /* ==========================================================================
-   6. Workspace Split Container
+   6. Unified Workspace Split Container (No 1-Pane Drilldown!)
    ========================================================================== */
 .mail-workspace {
   flex: 1;
@@ -842,26 +873,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 8px;
   overflow: hidden;
 }
+.ws-shell[data-bp="compact"] .mail-workspace { gap: 6px; }
 
 .mail-workspace[data-layout="list-only"] .reader-pane { display: none; }
 .mail-workspace[data-layout="list-only"] .list-pane { flex: 1; width: 100%; }
 
 .mail-workspace[data-layout="split-right"] { flex-direction: row; }
 .mail-workspace[data-layout="split-right"] .list-pane { width: 340px; flex-shrink: 0; }
-.ws-shell[data-bp="medium"] .mail-workspace[data-layout="split-right"] .list-pane { width: 280px; }
 
 .mail-workspace[data-layout="split-bottom"] { flex-direction: column; }
-.mail-workspace[data-layout="split-bottom"] .list-pane { height: 40%; min-height: 170px; flex-shrink: 0; }
-
-/* Docked 640px 1-pane full-width drill-down */
-.ws-shell[data-bp="dock"] .mail-workspace { flex-direction: column; }
-.ws-shell[data-bp="dock"] .mail-main[data-dock-pane="list"] .list-pane { display: flex; flex: 1; width: 100%; }
-.ws-shell[data-bp="dock"] .mail-main[data-dock-pane="list"] .reader-pane { display: none; }
-.ws-shell[data-bp="dock"] .mail-main[data-dock-pane="reader"] .list-pane { display: none; }
-.ws-shell[data-bp="dock"] .mail-main[data-dock-pane="reader"] .reader-pane { display: flex; flex: 1; width: 100%; }
+.mail-workspace[data-layout="split-bottom"] .list-pane { height: 40%; min-height: 164px; flex-shrink: 0; }
+.ws-shell[data-bp="compact"] .mail-workspace[data-layout="split-bottom"] .list-pane { height: 37%; min-height: 146px; }
 
 /* ==========================================================================
-   7. Mail List Pane + In-Tree Indented Expansion with Sticky Header (목록만)
+   7. Mail List Pane + Quiet Non-Disruptive In-Tree Inline Expansion
    ========================================================================== */
 .list-pane {
   position: relative;
@@ -877,17 +902,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .list-table-head {
   display: grid;
-  grid-template-columns: 28px 24px 24px 22px 156px minmax(0, 1fr) 118px 66px;
+  grid-template-columns: var(--mail-grid-cols);
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
+  gap: var(--mail-grid-gap);
+  padding: 6px 14px;
   background: var(--wb-well);
   font-size: 11px;
   font-weight: 700;
   color: var(--wb-muted-fg);
   flex-shrink: 0;
+  min-width: 0;
 }
 .list-table-head[hidden] { display: none; }
+
+.list-table-head > *,
+.mail-row-table > * {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Progressive column hiding at narrow widths — IDENTICAL for header, collapsed row, and expanded sticky header */
+.ws-shell[data-row-density="medium"] .col-size,
+.ws-shell[data-row-density="compact"] .col-size { display: none; }
+
+.ws-shell[data-row-density="compact"] .col-status,
+.ws-shell[data-row-density="compact"] .col-att { display: none; }
 
 .sort-btn {
   display: inline-flex;
@@ -899,12 +938,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 2px 4px;
   border-radius: 5px;
   text-align: left;
+  white-space: nowrap;
 }
 .sort-btn:hover { color: var(--wb-fg); background: var(--wb-wash); }
 .sort-btn.active { color: var(--wb-primary); }
 .sort-btn.right { justify-content: flex-end; width: 100%; }
 
-/* Scroll viewport for mail list — sticky headers inside .tree-expanded-card stick to top: 0 of this container! */
+/* Scroll viewport for mail list — sticky headers inside .tree-expanded-card stick to top: 0 of this container */
 .list-scroll {
   flex: 1;
   min-height: 0;
@@ -917,139 +957,33 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   scroll-behavior: smooth;
 }
 
-/* Tree Row Group wrapper: NEVER overflow: hidden so position: sticky works reliably! */
+/* Tree Row Group wrapper: NEVER overflow: hidden so position: sticky works reliably */
 .tree-row-group {
   display: flex;
   flex-direction: column;
   overflow: visible;
-}
-
-/* Expanded In-Tree Mail Card (목록만 view): overflow: clip preserves rounded corners WITHOUT breaking sticky! */
-.tree-expanded-card {
-  margin: 4px 0 8px;
-  border-radius: 10px;
-  background: var(--wb-well);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 22%, var(--stage-rim)), var(--wb-shadow);
-  overflow: clip;
-}
-
-/* Sticky Header pinned at top: 0 of .list-scroll while scrolling down expanded body & replies! */
-.tree-sticky-head {
-  position: sticky;
-  top: 0;
-  z-index: 9;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  background: var(--wb-topic);
-  box-shadow: 0 2px 10px rgb(0 0 0 / .34);
-  cursor: pointer;
-  flex-wrap: wrap;
-}
-
-.tree-sticky-head:hover {
-  background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-topic));
-}
-
-.tree-sticky-left {
-  display: flex;
-  align-items: center;
-  gap: 7px;
   min-width: 0;
-  flex: 1;
 }
 
-.tree-sticky-title {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: var(--wb-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tree-sticky-sender {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--wb-on-now);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.tree-sticky-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-/* Indented Tree Body with Quiet Vertical Guide Line */
-.tree-indented-body {
-  position: relative;
-  margin-inline-start: 24px;
-  padding: 12px 16px 14px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.tree-indented-body::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--wb-primary) 34%, var(--wb-line));
-}
-
-.tree-inline-msg {
-  background: color-mix(in srgb, var(--wb-card) 72%, var(--wb-well));
+/* Expanded In-Tree Mail Container:
+ * - Zero horizontal margin/padding offset so its sticky row header columns align 100% with collapsed rows!
+ * - overflow: clip preserves rounded corners WITHOUT breaking position: sticky!
+ */
+.tree-expanded-card {
+  margin: 2px 0 6px;
   border-radius: 9px;
+  background: var(--wb-well);
   box-shadow: var(--wb-shadow);
   overflow: clip;
+  min-width: 0;
 }
 
-.tree-inline-msg-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--wb-muted) 65%, var(--wb-card));
-}
-
-.tree-inline-msg-body {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.tree-card-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--wb-card);
-  flex-wrap: wrap;
-}
-
-.tree-card-foot small {
-  color: var(--wb-muted-fg);
-  font-size: 11px;
-  margin-inline-end: auto;
-}
-
-/* Tabular Wide Row */
+/* Tabular Responsive Row (used by BOTH collapsed rows AND expanded sticky headers!) */
 .mail-row-table {
   display: grid;
-  grid-template-columns: 28px 24px 24px 22px 156px minmax(0, 1fr) 118px 66px;
+  grid-template-columns: var(--mail-grid-cols);
   align-items: center;
-  gap: 4px;
+  gap: var(--mail-grid-gap);
   padding: 7px 8px;
   border-radius: 7px;
   cursor: pointer;
@@ -1061,11 +995,61 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
   box-shadow: inset 2.5px 0 0 var(--wb-primary);
 }
-.mail-row-table.unread .cell-sender,
+.mail-row-table.unread .cell-sender-name,
 .mail-row-table.unread .cell-subj-text { font-weight: 700; color: var(--wb-fg); }
 
-.cell-sender { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12.5px; color: var(--wb-muted-fg); }
-.cell-sender-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Quiet, Non-Disruptive Sticky Header for Inline Expanded Row (v3 Change 3):
+ * - Exact same column grid, alignment, padding, and calm density as collapsed row
+ * - Opaque tonal surface so scrolled body content never bleeds through
+ * - Zero action buttons in sticky row header; zero top border-radius inside overflow: clip
+ */
+.mail-row-table.is-expanded-head {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  border-radius: 0;
+  background: var(--wb-row-expanded);
+  box-shadow: inset 2.5px 0 0 var(--wb-primary), 0 2px 8px rgb(0 0 0 / .24);
+}
+.mail-row-table.is-expanded-head:hover {
+  background: var(--wb-row-expanded-hover);
+}
+.mail-row-table.is-expanded-head .cell-sender-name,
+.mail-row-table.is-expanded-head .cell-subj-text {
+  color: var(--wb-on-now);
+  font-weight: 700;
+}
+
+.col-chk { display: inline-flex; align-items: center; justify-content: center; }
+.col-star { display: inline-flex; align-items: center; justify-content: center; }
+.col-status { display: inline-flex; align-items: center; justify-content: center; }
+.col-att { display: inline-flex; align-items: center; justify-content: center; color: var(--wb-muted-fg); }
+
+.cell-sender {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--wb-muted-fg);
+}
+.cell-sender-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-unread-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wb-primary);
+  flex-shrink: 0;
+}
+.ws-shell[data-row-density="compact"] .compact-unread-dot { display: inline-block; }
 
 .thread-cnt {
   display: inline-flex;
@@ -1081,12 +1065,155 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   flex-shrink: 0;
 }
 
-.cell-subject { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.cell-subj-text { font-size: 12.5px; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-.cell-snippet { font-size: 12px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-.date-cell, .size-cell { font-size: 11.5px; color: var(--wb-muted-fg); text-align: right; white-space: nowrap; }
+/* Subject Cell: Primary Flexible Width — NEVER crushed by badges or snippet! */
+.cell-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
 
-/* Compact 2-Line Scan Row (Split & 640px 1-pane) */
+.cell-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 140px;
+  overflow: hidden;
+}
+
+.cell-badges .mini-chip {
+  display: inline-block;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 17px;
+  vertical-align: middle;
+  flex-shrink: 1;
+}
+
+.ws-shell[data-row-density="medium"] .cell-badges { max-width: 104px; }
+.ws-shell[data-row-density="medium"] .cell-badges .mini-chip { max-width: 96px; }
+
+.ws-shell[data-row-density="compact"] .cell-badges { max-width: 80px; }
+.ws-shell[data-row-density="compact"] .cell-badges .mini-chip { max-width: 78px; }
+.ws-shell[data-row-density="compact"] .cell-badges .mini-chip:nth-child(n+2) { display: none; }
+
+.cell-subj-flow {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-subj-text { font-size: 12.5px; color: var(--wb-fg); }
+.cell-snippet { font-size: 12px; color: var(--wb-muted-fg); }
+.ws-shell[data-row-density="medium"] .cell-snippet,
+.ws-shell[data-row-density="compact"] .cell-snippet { display: none; }
+
+.date-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  text-align: right;
+  white-space: nowrap;
+}
+.compact-att-ico {
+  display: none;
+  color: var(--wb-muted-fg);
+  flex-shrink: 0;
+}
+.ws-shell[data-row-density="compact"] .compact-att-ico { display: inline-flex; }
+
+.size-cell {
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Indented Tree Body with Quiet Vertical Guide Line */
+.tree-indented-body {
+  position: relative;
+  margin-inline-start: 20px;
+  padding: 10px 14px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ws-shell[data-bp="compact"] .tree-indented-body {
+  margin-inline-start: 10px;
+  padding: 8px 10px 10px 12px;
+  gap: 8px;
+}
+
+.tree-indented-body::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--wb-primary) 30%, var(--wb-line));
+}
+
+.tree-inline-msg {
+  background: color-mix(in srgb, var(--wb-card) 74%, var(--wb-well));
+  border-radius: 9px;
+  box-shadow: var(--wb-shadow);
+  overflow: clip;
+}
+
+.tree-inline-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--wb-muted) 62%, var(--wb-card));
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tree-inline-msg-head .msg-email-muted {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.ws-shell[data-bp="compact"] .tree-inline-msg-head .msg-email-muted { display: none; }
+
+.tree-inline-msg-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ws-shell[data-bp="compact"] .tree-inline-msg-body { padding: 10px 11px; }
+
+/* Single Cohesive, Quiet Inner Action Bar inside Expanded Group (zero filler text!) */
+.tree-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--wb-card);
+  flex-wrap: wrap;
+}
+.tree-collapse-link {
+  margin-inline-start: auto;
+}
+
+/* Compact 2-Line Scan Row (used ONLY in Horizontal Split left list pane at >=1280px) */
 .mail-row-card {
   position: relative;
   display: flex;
@@ -1182,7 +1309,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 }
 
 /* ==========================================================================
-   8. Thread Reader Pane (Split Views & 640px Docked Drill-Down)
+   8. Thread Reader Pane (Vertical Split at all widths; Horizontal Split >=1280px)
    ========================================================================== */
 .reader-pane {
   position: relative;
@@ -1207,24 +1334,9 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   flex-shrink: 0;
   z-index: 15;
 }
+.ws-shell[data-bp="compact"] .reader-top-bar { padding: 8px 10px 7px; gap: 5px; }
 
 .reader-top-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-
-.back-list-btn {
-  display: none;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 7px;
-  background: var(--wb-muted);
-  color: var(--wb-fg);
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.back-list-btn:hover { background: var(--wb-hover); }
-.ws-shell[data-bp="dock"] .back-list-btn { display: inline-flex; }
 
 .reader-subject {
   flex: 1;
@@ -1236,6 +1348,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   color: var(--wb-fg);
   overflow-wrap: anywhere;
 }
+.ws-shell[data-bp="compact"] .reader-subject { font-size: 13.5px; }
 
 .reader-meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
@@ -1302,10 +1415,10 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   gap: 10px;
   scroll-behavior: smooth;
 }
-.ws-shell[data-bp="dock"] .reader-scroll { padding: 10px 10px 68px; }
+.ws-shell[data-bp="compact"] .reader-scroll { padding: 10px 10px 68px; }
 
 .msg-thread-item { position: relative; margin-inline-start: calc(var(--depth, 0) * 16px); }
-.ws-shell[data-bp="dock"] .msg-thread-item { margin-inline-start: calc(min(var(--depth, 0), 2) * 10px); }
+.ws-shell[data-bp="compact"] .msg-thread-item { margin-inline-start: calc(min(var(--depth, 0), 2) * 8px); }
 
 .msg-thread-item[data-depth="1"]::before,
 .msg-thread-item[data-depth="2"]::before {
@@ -1318,10 +1431,10 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   border-radius: 2px;
   background: color-mix(in srgb, var(--wb-fg) 12%, transparent);
 }
-.ws-shell[data-bp="dock"] .msg-thread-item[data-depth="1"]::before,
-.ws-shell[data-bp="dock"] .msg-thread-item[data-depth="2"]::before { left: -6px; }
+.ws-shell[data-bp="compact"] .msg-thread-item[data-depth="1"]::before,
+.ws-shell[data-bp="compact"] .msg-thread-item[data-depth="2"]::before { left: -5px; }
 
-/* Message Card: overflow: clip preserves rounded corners WITHOUT breaking position: sticky! */
+/* Message Card: overflow: clip preserves rounded corners WITHOUT breaking position: sticky */
 .msg-card {
   background: var(--wb-well);
   border-radius: 10px;
@@ -1359,7 +1472,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 .msg-col-snippet { flex: 1; min-width: 0; font-size: 12px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-col-time { font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; flex-shrink: 0; }
 
-/* Per-Card Sticky Header inside Thread Reader */
+/* Per-Card Sticky Header inside Thread Reader (opaque surface, zero top border-radius) */
 .msg-card-head {
   position: sticky;
   top: 0;
@@ -1371,7 +1484,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   background: var(--wb-topic);
   box-shadow: 0 2px 8px rgb(0 0 0 / .28);
 }
-.ws-shell[data-bp="dock"] .msg-card-head { padding: 9px 11px 8px; }
+.ws-shell[data-bp="compact"] .msg-card-head { padding: 9px 11px 8px; }
 
 .msg-head-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .msg-sender-block { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -1398,7 +1511,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 .msg-rcpt-details dd { margin: 0; color: var(--wb-fg); overflow-wrap: anywhere; }
 
 .msg-card-body { padding: 14px 16px 15px; display: flex; flex-direction: column; gap: 12px; }
-.ws-shell[data-bp="dock"] .msg-card-body { padding: 12px 11px 14px; }
+.ws-shell[data-bp="compact"] .msg-card-body { padding: 12px 11px 14px; }
 
 /* Blocked External Images & Attachments */
 .blocked-img-banner {
@@ -1450,7 +1563,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 .mh-table td.ok { color: var(--wb-ok); font-weight: 700; }
 
 .mh-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 6px 0 12px; }
-.ws-shell[data-bp="dock"] .mh-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ws-shell[data-bp="compact"] .mh-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mh-kpi { padding: 8px 10px; border-radius: 8px; background: var(--wb-well); display: flex; flex-direction: column; gap: 2px; }
 .mh-kpi span { font-size: 11px; color: var(--wb-muted-fg); }
 .mh-kpi strong { font-size: 15px; font-weight: 800; color: var(--wb-fg); }
@@ -1510,53 +1623,67 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 .jump-pill[hidden] { display: none; }
 
 /* ==========================================================================
-   9. UNIFIED MULTI-DRAFT TABBED COMPOSER + BOTTOM DRAFT TAB STRIP ((5466)=a, (5467)=a, (5468)=a)
+   9. STATIONARY BOTTOM DRAFT TAB STRIP + COMPOSER PANEL DIRECTLY ABOVE IT (v3 Change 1)
+   - Spatial idempotency: .draft-dock NEVER moves Y-position collapsed or expanded!
+   - Expanded .draft-composer-panel opens directly ABOVE the stationary bottom strip.
    ========================================================================== */
 .draft-dock-scrim {
   position: absolute;
-  inset: 0;
-  background: rgb(0 0 0 / .36);
-  z-index: 50;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--draft-strip-h);
+  background: rgb(0 0 0 / .38);
+  z-index: var(--z-scrim);
 }
 .draft-dock-scrim[hidden] { display: none; }
 
+/* Expanded Composer Drawer Panel: sits directly above the stationary bottom tab strip */
+.draft-composer-panel {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: var(--draft-strip-h);
+  height: min(540px, calc(100% - var(--draft-strip-h) - 46px));
+  z-index: var(--z-composer);
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-card);
+  border-radius: var(--wb-radius) var(--wb-radius) 0 0;
+  box-shadow:
+    inset 0 1px 0 var(--wb-line),
+    inset 1px 0 0 var(--wb-line),
+    inset -1px 0 0 var(--wb-line),
+    0 -10px 30px rgb(0 0 0 / .5);
+  overflow: hidden;
+}
+.ws-shell[data-bp="compact"] .draft-composer-panel {
+  left: 6px;
+  right: 6px;
+  height: min(580px, calc(100% - var(--draft-strip-h) - 44px));
+}
+.draft-composer-panel[hidden] { display: none; }
+
+/* Stationary Bottom Draft Tab Strip — permanently pinned at the very bottom of .ws-shell */
 .draft-dock {
   position: relative;
   z-index: var(--z-dock);
   flex-shrink: 0;
-  background: var(--wb-card);
-  box-shadow: inset 0 1px 0 var(--wb-line), 0 -4px 18px rgb(0 0 0 / .36);
+  height: var(--draft-strip-h);
+  background: var(--wb-topic);
+  box-shadow: inset 0 1px 0 var(--wb-line), 0 -4px 16px rgb(0 0 0 / .32);
   display: flex;
   flex-direction: column;
+  justify-content: center;
 }
-
 .draft-dock[hidden] { display: none; }
 
-.draft-dock.expanded {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  height: min(560px, 78%);
-  border-radius: var(--wb-radius);
-  box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi);
-  overflow: hidden;
-}
-
-.ws-shell[data-bp="dock"] .draft-dock.expanded {
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  height: min(620px, 86%);
-}
-
-/* Slim Bottom Draft Tab Strip (~38px tall) */
 .draft-tab-strip {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 38px;
-  padding: 4px 8px;
+  height: var(--draft-strip-h);
+  padding: 0 8px;
   background: var(--wb-topic);
   flex-shrink: 0;
 }
@@ -1589,13 +1716,14 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   cursor: pointer;
 }
 
-.ws-shell[data-bp="dock"] .draft-tab { max-width: 168px; }
+.ws-shell[data-bp="compact"] .draft-tab { max-width: 164px; }
 
 .draft-tab:hover { background: var(--wb-hover); color: var(--wb-fg); }
 
 .draft-tab.active {
   background: var(--wb-now);
   color: var(--wb-on-now);
+  box-shadow: inset 0 2px 0 var(--wb-primary);
 }
 
 .draft-tab-origin {
@@ -1660,27 +1788,42 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
   flex-shrink: 0;
 }
 
-/* Expanded Tabbed Composer Body */
-.draft-composer-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--wb-card);
-  overflow: hidden;
-}
-.draft-composer-body[hidden] { display: none; }
-
-/* Privacy & Status Bar ((5468)=a) */
+/* Composer Header Bar (inside .draft-composer-panel, above the stationary strip) */
 .comp-status-bar {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 14px;
+  padding: 7px 12px;
   background: var(--wb-well);
   border-bottom: 1px solid var(--wb-wash);
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.comp-title-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 280px;
+  margin-right: 4px;
+}
+.ws-shell[data-bp="compact"] .comp-title-summary { max-width: 180px; }
+
+.comp-origin-ico {
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+  flex-shrink: 0;
+}
+.comp-origin-ico.ai { color: var(--wb-primary); }
+
+.comp-summary-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--wb-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .privacy-toggle-pill {
@@ -1889,7 +2032,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 
 .comp-body-area {
   flex: 1;
-  min-height: 135px;
+  min-height: 130px;
   width: 100%;
   padding: 10px 12px;
   border: 0;
@@ -1973,7 +2116,7 @@ input[type="checkbox"] { accent-color: var(--wb-primary); width: 14px; height: 1
 .toast-host {
   position: absolute;
   left: 50%;
-  bottom: 50px;
+  bottom: calc(var(--draft-strip-h) + 10px);
   transform: translateX(-50%);
   z-index: var(--z-toast);
   display: flex;

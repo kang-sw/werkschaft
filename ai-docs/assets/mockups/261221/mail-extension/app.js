@@ -1,8 +1,13 @@
-/* Werkschaft Mail Extension Interactive Prototype v2 Controller
- * Unified Multi-Draft Tabbed Composer + Bottom Draft Tab Strip ((5466)=a),
- * In-Place AI Co-Authoring with Inline Diff & Undo ((5467)=a),
- * Open-Composer Privacy Boundary ((5468)=a),
- * In-Tree Indented Expansion with Sticky Header in 목록만 view ((5465)).
+/* Werkschaft Mail Extension Interactive Prototype v3 Controller
+ * Preserves all settled v2 mechanics:
+ *  - Unified Multi-Draft Tabbed Composer ((5466)=a) — no separate AI Proposal Tray
+ *  - In-Place AI Co-Authoring with Inline Diff & 1-Click Undo ((5467)=a)
+ *  - Open-Composer Privacy Boundary ((5468)=a)
+ * v3 refinements:
+ *  1. Stationary Bottom Draft Tab Strip (spatial idempotency; composer opens directly above strip)
+ *  2. Unified Responsive Layout Modes (no 1-pane drilldown; horizontal split strictly >=1280px)
+ *  3. Quiet Non-Disruptive Inline Expansion Sticky Header (identical row columns, zero header buttons)
+ *  4. Responsive Mail Row Column Geometry (zero overlap across 640px / 900px / 1280px+)
  * Talks exclusively to window.WsMailMockApi; zero external network/storage calls.
  */
 (function () {
@@ -58,6 +63,7 @@
     tbMoreBtn: $('tbMoreBtn'),
     tbCollapseAllTreeBtn: $('tbCollapseAllTreeBtn'),
     tbRefreshBtn: $('tbRefreshBtn'),
+    layoutSplitRightBtn: $('layoutSplitRightBtn'),
 
     mailWorkspace: $('mailWorkspace'),
     listPane: $('listPane'),
@@ -75,7 +81,7 @@
     globalSearchChips: $('globalSearchChips'),
     globalSearchResults: $('globalSearchResults'),
 
-    // Unified Multi-Draft Dock & Tabbed Composer
+    // Unified Multi-Draft Composer Panel & Stationary Bottom Draft Tab Strip
     draftDockScrim: $('draftDockScrim'),
     draftDock: $('draftDock'),
     draftTabStrip: $('draftTabStrip'),
@@ -84,10 +90,13 @@
     draftNewTabBtn: $('draftNewTabBtn'),
     draftExpandToggleBtn: $('draftExpandToggleBtn'),
     draftComposerBody: $('draftComposerBody'),
+    compOriginIcon: $('compOriginIcon'),
+    compSummaryText: $('compSummaryText'),
     compPrivacyToggleBtn: $('compPrivacyToggleBtn'),
     compManualHandoffBadge: $('compManualHandoffBadge'),
     compUndoBtn: $('compUndoBtn'),
     compSavedHint: $('compSavedHint'),
+    compMinimizeBtn: $('compMinimizeBtn'),
     composerForm: $('composerForm'),
     compTo: $('compTo'),
     compCc: $('compCc'),
@@ -114,10 +123,11 @@
   const state = {
     preset: 'full',
     prevNonFullPreset: 'dock640',
-    bp: 'wide',
+    bp: 'wide',          // 'compact' (<720) | 'medium' (720..1279) | 'wide' (>=1280)
+    rowDensity: 'wide',  // 'compact' (<720) | 'medium' (720..959) | 'wide' (>=960)
     activeTab: 'mail',
-    layout: 'split-right',
-    dockPane: 'list',
+    layout: 'split-right',          // active effective layout ('list-only' | 'split-bottom' | 'split-right')
+    preferredLayout: 'split-right', // remembered user intent for graceful restore when returning >=1280px
     sidebarCollapsedWide: false,
     sidebarDrawerOpen: false,
     customFoldersExpanded: true,
@@ -146,7 +156,7 @@
     expandedRcptMsgs: new Set(),  // msgId
     expandedQuotes: new Set(),    // msgId
 
-    // In-Tree Expansion in 목록만 view ((5465))
+    // In-Tree Inline Expansion in 목록 전용 mode (works across ALL widths: 640px, 900px, 1280px+)
     expandedListTreeIds: new Set(),
     treeThreadCache: new Map(),   // threadId -> full thread object
     activeListJumpCardId: null,
@@ -186,7 +196,6 @@
     chevDown: 'M6 9l6 6 6-6',
     chevUp: 'M18 15l-6-6-6 6',
     chevRight: 'M9 18l6-6-6-6',
-    arrowLeft: 'M19 12H5 M12 19l-7-7 7-7',
     arrowUp: 'M12 19V5 M5 12l7-7 7 7',
     arrowDown: 'M12 5v14 M19 12l-7 7-7-7',
     maximize: 'M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7',
@@ -211,11 +220,16 @@
 
   const REF_TODAY = new Date('2026-12-21T00:00:00+09:00').getTime();
 
-  function formatListDate(ts) {
+  function formatListDate(ts, compact = false) {
     const d = new Date(ts);
     const pad = (n) => String(n).padStart(2, '0');
     if (ts >= REF_TODAY) {
-      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      return compact
+        ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+        : `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+    if (compact) {
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     }
     const yy = String(d.getFullYear()).slice(-2);
     return `${yy}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -230,6 +244,14 @@
   function formatSize(kb) {
     if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
     return `${Math.max(1, Math.round(kb))} KB`;
+  }
+
+  function formatDraftSummary(draft) {
+    if (!draft) return '(새 초안)';
+    const subj = (draft.subject || '').trim();
+    const to = (draft.to || '').trim().split(',')[0].trim();
+    if (subj && to) return `${subj} · ${to}`;
+    return subj || to || '(새 초안)';
   }
 
   // ---- Calm Toast (supports optional inline 1-click action button) ----
@@ -279,7 +301,7 @@
     return out;
   }
 
-  // ---- Responsive Breakpoint Engine ----
+  // ---- Unified Responsive Breakpoint Engine (v3 Change 2: No 1-Pane Drilldown; Horizontal Split >=1280px) ----
   function applyPreset(preset) {
     if (preset !== 'full') state.prevNonFullPreset = preset;
     state.preset = preset;
@@ -300,31 +322,85 @@
   function updateMaximizeIcon() {
     const isMax = state.preset === 'full';
     dom.panelMaximizeBtn.innerHTML = iconHtml(isMax ? 'restore' : 'maximize');
-    dom.panelMaximizeBtn.title = isMax ? '이전 카드 크기(640px/820px)로 복원' : '전체폭 3단으로 확대';
+    dom.panelMaximizeBtn.title = isMax ? '이전 카드 크기(640px/900px)로 복원' : '1280px+ 전체폭으로 확대';
+  }
+
+  function applyEffectiveLayout(layout) {
+    state.layout = layout;
+    dom.mailWorkspace.dataset.layout = layout;
+    document.querySelectorAll('.view-seg .ibtn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === layout);
+    });
+  }
+
+  function setLayout(layout, { userInitiated = true } = {}) {
+    const allowSplitRight = state.bp === 'wide';
+    if (userInitiated) {
+      state.preferredLayout = layout;
+    }
+    const effective = (layout === 'split-right' && !allowSplitRight) ? 'split-bottom' : layout;
+    applyEffectiveLayout(effective);
+    renderMailList();
+    syncCollapseAllTreePill();
+    updateListJumpPill();
+    if (effective !== 'list-only') requestAnimationFrame(updateJumpPill);
   }
 
   function updateBreakpointFromWidth() {
     const rect = dom.wsShell.getBoundingClientRect();
     const w = Math.round(rect.width);
+
+    // Unified breakpoints:
+    //   compact: <720px  (640px 도킹 카드) -> 목록 전용 + 수직 스플릿
+    //   medium:  720..1279px (900px 드로어) -> 목록 전용 + 수직 스플릿
+    //   wide:    >=1280px (1280px+ 전체) -> 목록 전용 + 수직 스플릿 + 수평 스플릿
     let bp = 'wide';
-    if (w < 700) bp = 'dock';
-    else if (w < 1050) bp = 'medium';
+    if (w < 720) bp = 'compact';
+    else if (w < 1280) bp = 'medium';
+
+    let rowDensity = 'wide';
+    if (w < 720) rowDensity = 'compact';
+    else if (w < 960) rowDensity = 'medium';
 
     const bpChanged = bp !== state.bp;
+    const densityChanged = rowDensity !== state.rowDensity;
     state.bp = bp;
+    state.rowDensity = rowDensity;
     dom.wsShell.dataset.bp = bp;
+    dom.wsShell.dataset.rowDensity = rowDensity;
+
+    // Gate Horizontal Split (수평 스플릿 / 좌우 분할) strictly to >=1280px
+    const allowSplitRight = bp === 'wide';
+    if (dom.layoutSplitRightBtn) {
+      dom.layoutSplitRightBtn.hidden = !allowSplitRight;
+    }
+
+    let layoutChanged = false;
+    if (!allowSplitRight && state.layout === 'split-right') {
+      // Auto-fallback cleanly below 1280px while preserving state.preferredLayout
+      applyEffectiveLayout('split-bottom');
+      layoutChanged = true;
+    } else if (allowSplitRight && state.preferredLayout === 'split-right' && state.layout !== 'split-right') {
+      // Restore gracefully when returning to >=1280px
+      applyEffectiveLayout('split-right');
+      layoutChanged = true;
+    }
 
     dom.simWidthVal.textContent = `${w}px`;
     dom.simBpLabel.textContent =
-      bp === 'dock' ? '도킹 1단 (<700px)' :
-      bp === 'medium' ? '2단 드로어 (700~1049px)' :
-      '3단 풀폭 (1050px+)';
+      bp === 'compact' ? '도킹 (<1280px · 목록/상하)' :
+      bp === 'medium' ? '드로어 (<1280px · 목록/상하)' :
+      '전체 (1280px+ · 3모드)';
 
-    if (bpChanged) {
-      state.sidebarDrawerOpen = false;
-      syncSidebarVisibility();
+    if (bpChanged || densityChanged || layoutChanged) {
+      if (bpChanged) {
+        state.sidebarDrawerOpen = false;
+        syncSidebarVisibility();
+      }
       renderMailList();
       renderReaderTopBar();
+      syncCollapseAllTreePill();
+      if (state.layout !== 'list-only') requestAnimationFrame(updateJumpPill);
     }
     updateDraftTabOverflow();
     updateListJumpPill();
@@ -340,23 +416,6 @@
       dom.mailSidebar.classList.toggle('drawer-closed', !state.sidebarDrawerOpen);
       dom.sidebarScrim.classList.toggle('open', state.sidebarDrawerOpen);
     }
-  }
-
-  function setDockPane(pane) {
-    state.dockPane = pane;
-    dom.mailMain.dataset.dockPane = pane;
-    if (pane === 'reader') requestAnimationFrame(updateJumpPill);
-  }
-
-  function setLayout(layout) {
-    state.layout = layout;
-    dom.mailWorkspace.dataset.layout = layout;
-    document.querySelectorAll('.view-seg .ibtn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.layout === layout);
-    });
-    renderMailList();
-    syncCollapseAllTreePill();
-    updateListJumpPill();
   }
 
   // ---- Folder Sidebar ----
@@ -478,7 +537,7 @@
     }
   }
 
-  // ---- Mail List + In-Tree Indented Expansion (목록만) + Infinite Scroll ----
+  // ---- Mail List + Quiet In-Tree Inline Expansion + Infinite Scroll ----
   async function loadThreads({ reset = true } = {}) {
     if (reset) {
       state.selectedIds.clear();
@@ -511,7 +570,7 @@
     syncCollapseAllTreePill();
 
     if (reset && state.threads.length && !state.threads.some(t => t.id === state.activeThreadId)) {
-      await openThread(state.threads[0].id, { autoMarkRead: false, enterDockReader: false });
+      await openThread(state.threads[0].id, { autoMarkRead: false, reopenDraftTab: false });
     } else if (reset && !state.threads.length) {
       state.activeThreadId = null;
       state.activeThread = null;
@@ -529,11 +588,11 @@
   }
 
   function isListOnlyTreeMode() {
-    return state.bp !== 'dock' && state.layout === 'list-only';
+    return state.layout === 'list-only';
   }
 
   function isTabularMode() {
-    return state.bp !== 'dock' && (state.layout === 'list-only' || state.layout === 'split-bottom');
+    return state.layout === 'list-only' || state.layout === 'split-bottom';
   }
 
   function syncCollapseAllTreePill() {
@@ -544,9 +603,64 @@
     }
   }
 
-  // Render an expanded IN-TREE mail card directly inside .list-scroll (목록만 view)
+  // Shared tabular row cell renderer — GUARANTEES identical column structure, alignment, and density
+  // for BOTH collapsed rows AND expanded sticky row headers (v3 Change 3 & Change 4)!
+  function renderTabularRowCellsHtml(t, { isExpandedHead = false } = {}) {
+    const checked = state.selectedIds.has(t.id);
+    const cntBadge = t.messageCount > 1 ? `<span class="thread-cnt num">${t.messageCount}</span>` : '';
+    const receiptChip = t.readReceipt
+      ? `<span class="mini-chip receipt num" title="${esc(t.readReceipt.details)}">수신확인 ${t.readReceipt.read}/${t.readReceipt.total}</span>`
+      : '';
+    const draftChip = t.isDraft
+      ? `<span class="mini-chip ${t.draftOrigin === 'ai' ? 'ai-origin' : 'draft'}">${t.draftOrigin === 'ai' ? '✦ AI 초안' : '✎ 임시저장'}${t.draftTabOpen ? ' · 탭 열림' : ''}</span>`
+      : '';
+    const labelChips = (t.labels || []).map(l => `<span class="mini-chip" title="${esc(l.name)}">${esc(l.name)}</span>`).join('');
+    const badgesInner = `${draftChip}${receiptChip}${labelChips}`;
+    const badgesHtml = badgesInner ? `<div class="cell-badges">${badgesInner}</div>` : '';
+
+    const statusIconName = isExpandedHead
+      ? 'chevUp'
+      : (t.unread ? 'mailClosed' : (t.replied ? 'reply' : 'mailOpen'));
+    const statusColor = (t.unread || isExpandedHead) ? 'var(--wb-primary)' : 'var(--wb-muted-fg)';
+    const statusTitle = isExpandedHead ? '펼쳐짐 (클릭하여 접기)' : (t.unread ? '안읽음' : (t.replied ? '답장함' : '읽음'));
+    const compactDate = state.rowDensity === 'compact';
+
+    return `
+      <span class="col-chk">
+        <input type="checkbox" class="row-chk" data-chk="${esc(t.id)}" ${checked ? 'checked' : ''} aria-label="메일 선택">
+      </span>
+      <span class="col-star">
+        <button type="button" class="star-btn${t.starred ? ' starred' : ''}" data-star-id="${esc(t.id)}" title="중요 별표">${t.starred ? '★' : '☆'}</button>
+      </span>
+      <span class="col-status" title="${statusTitle}" style="color:${statusColor}">
+        ${iconHtml(statusIconName, 'ico ico-sm')}
+      </span>
+      <span class="col-att" title="${t.hasAttachments ? '첨부파일 있음' : ''}">
+        ${t.hasAttachments ? iconHtml('paperclip', 'ico ico-sm') : ''}
+      </span>
+      <div class="cell-sender col-sender">
+        ${t.unread ? '<span class="compact-unread-dot" aria-hidden="true"></span>' : ''}
+        <span class="cell-sender-name" title="${esc(t.senderName)}">${esc(t.senderName)}</span>
+        ${cntBadge}
+      </div>
+      <div class="cell-subject col-subject">
+        ${badgesHtml}
+        <div class="cell-subj-flow" title="${esc(t.subject)}">
+          <span class="cell-subj-text">${esc(t.subject)}</span><span class="cell-snippet"> — ${esc(t.snippet)}</span>
+        </div>
+      </div>
+      <div class="date-cell col-date">
+        ${t.hasAttachments ? `<span class="compact-att-ico" title="첨부파일 있음">${iconHtml('paperclip', 'ico ico-sm')}</span>` : ''}
+        <span>${formatListDate(t.latestTs, compactDate)}</span>
+      </div>
+      <div class="size-cell col-size">${formatSize(t.sizeKb)}</div>
+    `;
+  }
+
+  // Render an expanded IN-TREE mail card directly inside .list-scroll (목록 전용 mode)
+  // v3 Change 3: Quiet, non-disruptive sticky row header with ZERO action buttons;
+  // all actions moved neatly into ONE cohesive quiet bar inside the expanded inner group.
   function renderInTreeExpandedCardHtml(summary, full) {
-    const labelsHtml = (full.labels || []).map(l => `<span class="mini-chip">${esc(l.name)}</span>`).join('');
     const aiWarnHtml = !full.folderAiAllowed
       ? `<span class="mini-chip draft" title="AI 자동 읽기 제외 폴더">${iconHtml('lock', 'ico ico-sm')} AI 제외</span>`
       : '';
@@ -598,7 +712,7 @@
             <div class="tree-inline-msg-head">
               <span class="avatar-dot${isSelf ? ' self' : ''}" style="width:24px;height:24px;font-size:10px">${esc(m.from.initials)}</span>
               <strong style="font-size:12.5px">${esc(m.from.name)}</strong>
-              <span style="font-size:11px;color:var(--wb-muted-fg)">&lt;${esc(m.from.email)}&gt;</span>
+              <span class="msg-email-muted">&lt;${esc(m.from.email)}&gt;</span>
               <time style="margin-inline-start:auto;font-size:11px;color:var(--wb-muted-fg)">${formatFullDate(m.ts)}</time>
             </div>
             <div class="tree-inline-msg-body">
@@ -614,33 +728,21 @@
 
     return `
       <article class="tree-expanded-card" data-tree-card-id="${esc(full.id)}">
-        <!-- STICKY HEADER pinned at top: 0 of .list-scroll; click anywhere outside buttons to collapse -->
-        <header class="tree-sticky-head" data-tree-collapse="${esc(full.id)}" title="클릭하여 본문 접기">
-          <div class="tree-sticky-left">
-            <span style="display:inline-flex;color:var(--wb-on-now)">${iconHtml('chevUp', 'ico ico-sm')}</span>
-            <button type="button" class="star-btn${summary.starred ? ' starred' : ''}" data-star-id="${esc(full.id)}" title="중요 별표">${summary.starred ? '★' : '☆'}</button>
-            <span class="tree-sticky-sender">${esc(summary.senderName)}</span>
-            <span class="tree-sticky-title">${esc(full.subject)}</span>
-            <span class="mini-chip">${esc(full.folderName)}</span>
-            <span class="mini-chip num">${full.messages.length}개의 메일</span>
-            ${labelsHtml}${aiWarnHtml}
-          </div>
-          <div class="tree-sticky-right">
-            <time class="num" style="font-size:11px;color:var(--wb-muted-fg);margin-right:4px">${formatListDate(summary.latestTs)}</time>
-            <button type="button" class="ibtn" data-tree-act="reply" data-tid="${esc(full.id)}" title="답장">${iconHtml('reply', 'ico ico-sm')}</button>
-            <button type="button" class="ibtn" data-tree-act="replyAll" data-tid="${esc(full.id)}" title="전체답장">${iconHtml('replyAll', 'ico ico-sm')}</button>
-            <button type="button" class="ibtn" data-tree-act="forward" data-tid="${esc(full.id)}" title="전달">${iconHtml('forward', 'ico ico-sm')}</button>
-            <button type="button" class="handoff-btn" style="height:24px;font-size:11px" data-tree-act="handoff" data-tid="${esc(full.id)}" title="현재 세션에 넘기기">세션 넘기기</button>
-            <button type="button" class="ai-draft-cta" style="height:24px;font-size:11px" data-tree-act="ai-draft" data-tid="${esc(full.id)}" title="AI 답장 초안 탭 바로 열기">✦ AI 초안</button>
-          </div>
-        </header>
+        <!-- QUIET STICKY HEADER: identical column layout & calm density as collapsed row, ZERO action buttons -->
+        <div class="mail-row-table is-expanded-head${summary.unread ? ' unread' : ''}" data-tree-collapse="${esc(full.id)}" role="button" tabindex="0" aria-expanded="true" title="클릭하여 본문 접기">
+          ${renderTabularRowCellsHtml(summary, { isExpandedHead: true })}
+        </div>
         <div class="tree-indented-body">
           ${msgsHtml}
-          <div class="tree-card-foot">
-            <small>계속 스크롤하면 다음 목록 메일로 자연스럽게 이어집니다</small>
-            <button type="button" class="btn-tonal btn-sm" data-tree-act="reply" data-tid="${esc(full.id)}">답장 작성</button>
-            <button type="button" class="btn-tonal btn-sm" data-tree-act="ai-draft" data-tid="${esc(full.id)}">✦ AI 답장 초안</button>
-            <button type="button" class="btn-tonal btn-sm" data-tree-collapse="${esc(full.id)}">본문 접기 ▴</button>
+          <div class="tree-action-bar" role="group" aria-label="스레드 작업">
+            <button type="button" class="tb-btn" data-tree-act="reply" data-tid="${esc(full.id)}">${iconHtml('reply', 'ico ico-sm')}<span>답장</span></button>
+            <button type="button" class="tb-btn" data-tree-act="replyAll" data-tid="${esc(full.id)}">${iconHtml('replyAll', 'ico ico-sm')}<span>전체답장</span></button>
+            <button type="button" class="tb-btn" data-tree-act="forward" data-tid="${esc(full.id)}">${iconHtml('forward', 'ico ico-sm')}<span>전달</span></button>
+            <span class="tb-sep" aria-hidden="true"></span>
+            <button type="button" class="handoff-btn" data-tree-act="handoff" data-tid="${esc(full.id)}" title="현재 세션에 스레드 컨텍스트 전달">세션 넘기기</button>
+            <button type="button" class="ai-draft-cta" data-tree-act="ai-draft" data-tid="${esc(full.id)}" title="AI 답장 초안 탭 바로 열기">✦ AI 답장 초안</button>
+            ${aiWarnHtml}
+            <button type="button" class="link-btn tree-collapse-link" data-tree-collapse="${esc(full.id)}" title="본문 접기">접기 ▴</button>
           </div>
         </div>
       </article>
@@ -684,7 +786,7 @@
         : '';
       const labelChips = (t.labels || []).map(l => `<span class="mini-chip">${esc(l.name)}</span>`).join('');
 
-      // In 목록만 mode: if this row is expanded in-tree, render the indented sticky-header card!
+      // In 목록 전용 mode (at ALL widths): render quiet in-tree expanded card with identical-column sticky header
       if (treeMode && state.expandedListTreeIds.has(t.id) && state.treeThreadCache.has(t.id)) {
         return `<div class="tree-row-group" data-tree-group="${esc(t.id)}">${renderInTreeExpandedCardHtml(t, state.treeThreadCache.get(t.id))}</div>`;
       }
@@ -692,31 +794,14 @@
       if (tabular) {
         return `
           <div class="tree-row-group" data-tree-group="${esc(t.id)}">
-            <div class="mail-row-table${t.unread ? ' unread' : ''}${selected ? ' selected' : ''}" data-thread-id="${esc(t.id)}" role="button" tabindex="0">
-              <input type="checkbox" class="row-chk" data-chk="${esc(t.id)}" ${checked ? 'checked' : ''} aria-label="메일 선택">
-              <button type="button" class="star-btn${t.starred ? ' starred' : ''}" data-star-id="${esc(t.id)}" title="중요 별표">${t.starred ? '★' : '☆'}</button>
-              <span title="${t.unread ? '안읽음' : (t.replied ? '답장함' : '읽음')}" style="color:${t.unread ? 'var(--wb-primary)' : 'var(--wb-muted-fg)'};display:inline-flex;justify-content:center">
-                ${iconHtml(t.unread ? 'mailClosed' : (t.replied ? 'reply' : 'mailOpen'), 'ico ico-sm')}
-              </span>
-              <span style="color:var(--wb-muted-fg);display:inline-flex;justify-content:center" title="${t.hasAttachments ? '첨부파일 있음' : ''}">
-                ${t.hasAttachments ? iconHtml('paperclip', 'ico ico-sm') : ''}
-              </span>
-              <div class="cell-sender">
-                <span class="cell-sender-name">${esc(t.senderName)}</span>
-                ${cntBadge}
-              </div>
-              <div class="cell-subject">
-                ${draftChip}${receiptChip}${labelChips}
-                <span class="cell-subj-text">${esc(t.subject)}</span>
-                <span class="cell-snippet">— ${esc(t.snippet)}</span>
-              </div>
-              <div class="date-cell">${formatListDate(t.latestTs)}</div>
-              <div class="size-cell">${formatSize(t.sizeKb)}</div>
+            <div class="mail-row-table${t.unread ? ' unread' : ''}${selected ? ' selected' : ''}" data-thread-id="${esc(t.id)}" role="button" tabindex="0" aria-expanded="false">
+              ${renderTabularRowCellsHtml(t, { isExpandedHead: false })}
             </div>
           </div>
         `;
       }
 
+      // 2-line scan card (used ONLY in Horizontal Split left list column at >=1280px)
       return `
         <div class="mail-row-card${t.unread ? ' unread' : ''}${selected ? ' selected' : ''}" data-thread-id="${esc(t.id)}" role="button" tabindex="0">
           <div class="row-check-col">
@@ -753,7 +838,7 @@
   }
 
   async function toggleInTreeExpand(threadId) {
-    // Draft rows in 임시보관함 reopen directly into the Bottom Draft Tab Strip!
+    // Draft rows in 임시보관함 reopen directly into the Stationary Bottom Draft Tab Strip!
     const summary = state.threads.find(t => t.id === threadId);
     if (summary && summary.isDraft) {
       await openExistingDraftInTab(threadId);
@@ -800,7 +885,7 @@
     updateListJumpPill();
   }
 
-  // Floating Jump Pill in 목록만 view when scrolling inside a tall expanded in-tree card
+  // Floating Jump Pill in 목록 전용 view when scrolling inside a tall expanded in-tree card
   function updateListJumpPill() {
     if (!isListOnlyTreeMode() || state.expandedListTreeIds.size === 0) {
       dom.listJumpPillBtn.hidden = true;
@@ -816,7 +901,6 @@
     for (const card of cards) {
       const top = card.offsetTop;
       const bottom = top + card.offsetHeight;
-      // Show floating jump pill when the expanded card extends below the visible viewport
       if (top <= viewTop + 140 && bottom > viewBottom + 60) {
         matchId = card.dataset.treeCardId;
         break;
@@ -932,13 +1016,13 @@
     }
   }
 
-  // ---- Thread Reader (Split Views & 640px Docked Card Drill-Down) ----
-  async function openThread(threadId, { autoMarkRead = true, enterDockReader = true } = {}) {
+  // ---- Thread Reader (Vertical Split at all widths; Horizontal Split >=1280px) ----
+  async function openThread(threadId, { autoMarkRead = true, reopenDraftTab = true } = {}) {
     const full = await api.getThread(threadId);
     if (!full) return;
 
-    // Clicking a draft in 임시보관함 reopens it as an active tab in the Unified Multi-Draft Tab Strip!
-    if (full.isDraft && enterDockReader) {
+    // Clicking a draft in 임시보관함 reopens it as an active tab in the Stationary Bottom Draft Tab Strip!
+    if (full.isDraft && reopenDraftTab) {
       await openExistingDraftInTab(full.id);
       return;
     }
@@ -963,10 +1047,6 @@
       const row = state.threads.find(x => x.id === full.id);
       if (row) row.unread = false;
       await refreshFolders();
-    }
-
-    if (state.bp === 'dock' && enterDockReader) {
-      setDockPane('reader');
     }
 
     renderMailList();
@@ -1036,14 +1116,10 @@
 
     dom.readerTopBar.innerHTML = `
       <div class="reader-top-row">
-        <button type="button" class="back-list-btn" id="readerBackBtn" title="목록으로 돌아가기">
-          ${iconHtml('arrowLeft', 'ico ico-sm')}
-          <span>목록</span>
-        </button>
         <h2 class="reader-subject">${esc(t.subject)}</h2>
         <button type="button" class="ibtn" id="readerPrevBtn" ${prev ? '' : 'disabled'} title="이전 메일 (↑)">${iconHtml('arrowUp', 'ico ico-sm')}</button>
         <button type="button" class="ibtn" id="readerNextBtn" ${next ? '' : 'disabled'} title="다음 메일 (↓)">${iconHtml('arrowDown', 'ico ico-sm')}</button>
-        <button type="button" class="ibtn" id="readerMaxBtn" title="${isMax ? '도킹 크기로 복원' : '전체폭 3단으로 확대'}">${iconHtml(isMax ? 'restore' : 'maximize', 'ico ico-sm')}</button>
+        <button type="button" class="ibtn" id="readerMaxBtn" title="${isMax ? '이전 카드 크기로 복원' : '1280px+ 전체폭으로 확대'}">${iconHtml(isMax ? 'restore' : 'maximize', 'ico ico-sm')}</button>
       </div>
       <div class="reader-meta-row">
         <span class="reader-chip">${esc(t.folderName)}</span>
@@ -1061,8 +1137,6 @@
       </div>
     `;
 
-    const backBtn = $('readerBackBtn');
-    if (backBtn) backBtn.addEventListener('click', () => setDockPane('list'));
     const prevBtn = $('readerPrevBtn');
     if (prevBtn && prev) prevBtn.addEventListener('click', () => openThread(prev));
     const nextBtn = $('readerNextBtn');
@@ -1285,7 +1359,7 @@
 
   function updateJumpPill() {
     const el = dom.readerScroll;
-    if (!state.activeThread || !el) {
+    if (!state.activeThread || !el || state.layout === 'list-only') {
       dom.jumpPillBtn.hidden = true;
       return;
     }
@@ -1299,7 +1373,7 @@
     dom.jumpPillBtn.innerHTML = nearBottom ? `<span>↑ 맨 위로</span>` : `<span>↓ 최신 답장 / 맨 아래로</span>`;
   }
 
-  // ---- UNIFIED MULTI-DRAFT TABBED COMPOSER & BOTTOM DRAFT TAB STRIP ----
+  // ---- STATIONARY BOTTOM DRAFT TAB STRIP + COMPOSER PANEL DIRECTLY ABOVE IT (v3 Change 1) ----
   async function refreshDraftTabs() {
     state.draftTabs = await api.listOpenDraftTabs();
     if (state.activeDraftId && !state.draftTabs.some(d => d.id === state.activeDraftId)) {
@@ -1420,24 +1494,26 @@
 
   function renderDraftDock() {
     const hasTabs = state.draftTabs.length > 0;
+    const isExpanded = hasTabs && state.composerExpanded;
+
+    // Stationary Bottom Draft Tab Strip stays pinned at the exact same Y-position at the bottom of .ws-shell!
     dom.draftDock.hidden = !hasTabs;
-    dom.draftDock.classList.toggle('expanded', hasTabs && state.composerExpanded);
-    dom.draftDockScrim.hidden = !(hasTabs && state.composerExpanded);
-    dom.draftComposerBody.hidden = !(hasTabs && state.composerExpanded);
+    dom.draftDockScrim.hidden = !isExpanded;
+    dom.draftComposerBody.hidden = !isExpanded;
 
     if (!hasTabs) return;
 
-    dom.draftExpandToggleBtn.innerHTML = iconHtml(state.composerExpanded ? 'chevDown' : 'chevUp', 'ico ico-sm');
-    dom.draftExpandToggleBtn.title = state.composerExpanded ? '작성기 최소화 (하단 탭 바 유지)' : '선택한 초안 탭 펼치기';
+    dom.draftExpandToggleBtn.innerHTML = iconHtml(isExpanded ? 'chevDown' : 'chevUp', 'ico ico-sm');
+    dom.draftExpandToggleBtn.title = isExpanded ? '작성기 최소화 (하단 탭 바 유지)' : '선택한 초안 탭 펼치기';
 
-    // Render tab strip items: ✎ for human-started, subtle ✦ ONLY for AI-initiated!
+    // Render stationary tab strip items: ✎ for human-started, subtle ✦ ONLY for AI-initiated!
     dom.draftTabsScroll.innerHTML = state.draftTabs.map((d) => {
-      const isActive = state.composerExpanded && d.id === state.activeDraftId;
+      const isActive = isExpanded && d.id === state.activeDraftId;
       const isAi = d.origin === 'ai';
       const label = (d.subject && d.subject.trim()) || (d.to && d.to.trim()) || '(새 초안)';
       const showDot = d.hasNoticeDot || Boolean(d.pendingAiDiff);
       return `
-        <div class="draft-tab${isActive ? ' active' : ''}" data-draft-tab="${esc(d.id)}" role="tab" aria-selected="${isActive}" tabindex="0" title="${esc(label)} (${isAi ? 'AI 생성 초안' : '직접 작성 초안'})">
+        <div class="draft-tab${isActive ? ' active' : ''}" data-draft-tab="${esc(d.id)}" role="tab" aria-selected="${isActive}" tabindex="0" title="${esc(label)} (${isAi ? 'AI 생성 초안' : '직접 작성 초안'})${isActive ? ' · 다시 클릭하여 최소화' : ''}">
           <span class="draft-tab-origin${isAi ? ' ai' : ''}" aria-hidden="true">${isAi ? '✦' : '✎'}</span>
           <span class="draft-tab-label">${esc(label)}</span>
           ${showDot ? `<span class="draft-tab-dot" title="${d.pendingAiDiff ? '확인 대기 중인 AI 수정 제안' : '새 AI 초안'}"></span>` : ''}
@@ -1448,10 +1524,17 @@
 
     requestAnimationFrame(updateDraftTabOverflow);
 
-    if (!state.composerExpanded) return;
+    if (!isExpanded) return;
 
     const active = getActiveDraft();
     if (!active) return;
+
+    // Composer Own Header (title/recipient summary + privacy boundary toggle + undo + minimize)
+    const isAi = active.origin === 'ai';
+    dom.compOriginIcon.textContent = isAi ? '✦' : '✎';
+    dom.compOriginIcon.className = `comp-origin-ico${isAi ? ' ai' : ''}`;
+    dom.compSummaryText.textContent = formatDraftSummary(active);
+    dom.compSummaryText.title = formatDraftSummary(active);
 
     // Privacy toggle pill ((5468)=a)
     dom.compPrivacyToggleBtn.className = `privacy-toggle-pill ${active.aiLinked ? 'linked' : 'private'}`;
@@ -1817,12 +1900,9 @@
 
   // ---- Event Wiring ----
   function bindEvents() {
-    // Viewport presets
+    // Viewport presets (640px 도킹 카드 | 900px 드로어 | 1280px+ 전체)
     document.querySelectorAll('.sim-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        applyPreset(btn.dataset.preset);
-        if (btn.dataset.preset === 'dock640') setDockPane('list');
-      });
+      btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
     });
 
     // Background proactive AI draft simulation (MUST NOT steal focus or pop over!)
@@ -1830,7 +1910,7 @@
       const draft = await api.simulateBackgroundAiDraft();
       await refreshFolders();
       await refreshDraftTabs();
-      // Notice: we intentionally do NOT change state.composerExpanded or state.activeDraftId!
+      // Intentionally do NOT change state.composerExpanded or state.activeDraftId!
       showToast(`✦ 백그라운드 AI 초안 추가됨 · "${draft.subject.slice(0, 26)}..." (하단 탭에서 확인)`, 'ok');
     });
 
@@ -1874,7 +1954,6 @@
         state.filterUnread = false;
         state.sidebarDrawerOpen = false;
         syncSidebarVisibility();
-        if (state.bp === 'dock') setDockPane('list');
         await refreshFolders();
         await loadThreads({ reset: true });
       } else if (act === 'filter-unread-all') {
@@ -2114,7 +2193,7 @@
       });
     });
 
-    // Collapse all expanded in-tree items in 목록만 mode
+    // Collapse all expanded in-tree items in 목록 전용 mode
     dom.tbCollapseAllTreeBtn.addEventListener('click', () => {
       state.expandedListTreeIds.clear();
       syncCollapseAllTreePill();
@@ -2132,7 +2211,7 @@
     });
 
     document.querySelectorAll('.view-seg .ibtn').forEach((btn) => {
-      btn.addEventListener('click', () => setLayout(btn.dataset.layout));
+      btn.addEventListener('click', () => setLayout(btn.dataset.layout, { userInitiated: true }));
     });
 
     dom.listTableHead.addEventListener('click', async (ev) => {
@@ -2147,7 +2226,7 @@
       await loadThreads({ reset: true });
     });
 
-    // Mail List click delegation (includes In-Tree expansion, sticky header collapse & actions!)
+    // Mail List click delegation (In-Tree expansion, quiet sticky header collapse, inner action group)
     dom.mailListScroll.addEventListener('click', async (ev) => {
       const chk = ev.target.closest('.row-chk');
       if (chk) {
@@ -2257,19 +2336,28 @@
         if (isListOnlyTreeMode()) {
           await toggleInTreeExpand(tid);
         } else {
-          await openThread(tid, { autoMarkRead: true, enterDockReader: true });
+          await openThread(tid, { autoMarkRead: true, reopenDraftTab: true });
         }
       }
     });
 
     dom.mailListScroll.addEventListener('keydown', async (ev) => {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      if (ev.target.closest('button, input')) return;
+
+      const collapseEl = ev.target.closest('[data-tree-collapse]');
+      if (collapseEl) {
+        ev.preventDefault();
+        collapseInTreeItem(collapseEl.dataset.treeCollapse);
+        return;
+      }
+
       const rowEl = ev.target.closest('[data-thread-id]');
-      if (!rowEl || ev.target.closest('button, input')) return;
+      if (!rowEl) return;
       ev.preventDefault();
       const tid = rowEl.dataset.threadId;
       if (isListOnlyTreeMode()) await toggleInTreeExpand(tid);
-      else await openThread(tid, { autoMarkRead: true, enterDockReader: true });
+      else await openThread(tid, { autoMarkRead: true, reopenDraftTab: true });
     });
 
     dom.mailListScroll.addEventListener('scroll', () => {
@@ -2279,7 +2367,7 @@
       if (el.scrollTop + el.clientHeight >= el.scrollHeight - 90) void loadMoreThreads();
     }, { passive: true });
 
-    // Floating Jump-to-Bottom / Next List Item pill in 목록만 view
+    // Floating Jump-to-Bottom / Next List Item pill in 목록 전용 view
     dom.listJumpPillBtn.addEventListener('click', () => {
       if (!state.activeListJumpCardId) return;
       const card = dom.mailListScroll.querySelector(`[data-tree-card-id="${state.activeListJumpCardId}"]`);
@@ -2341,8 +2429,9 @@
       else dom.readerScroll.scrollTo({ top: dom.readerScroll.scrollHeight, behavior: 'smooth' });
     });
 
-    // ---- Unified Multi-Draft Tab Strip & Composer Events ----
+    // ---- Stationary Bottom Draft Tab Strip & Composer Events ----
     dom.draftDockScrim.addEventListener('click', () => setComposerExpanded(false));
+    dom.compMinimizeBtn.addEventListener('click', () => setComposerExpanded(false));
 
     dom.draftTabsScroll.addEventListener('click', async (ev) => {
       const closeBtn = ev.target.closest('[data-draft-close]');
@@ -2360,11 +2449,23 @@
       if (tabEl) {
         const did = tabEl.dataset.draftTab;
         if (state.composerExpanded && state.activeDraftId === did) {
+          // Clicking the currently active tab while expanded minimizes back down (spatial idempotency!)
           setComposerExpanded(false);
         } else {
           activateDraftTab(did, { expand: true });
         }
       }
+    });
+
+    dom.draftTabsScroll.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      if (ev.target.closest('[data-draft-close]')) return;
+      const tabEl = ev.target.closest('[data-draft-tab]');
+      if (!tabEl) return;
+      ev.preventDefault();
+      const did = tabEl.dataset.draftTab;
+      if (state.composerExpanded && state.activeDraftId === did) setComposerExpanded(false);
+      else activateDraftTab(did, { expand: true });
     });
 
     dom.draftOverflowBtn.addEventListener('click', (ev) => {
@@ -2428,6 +2529,8 @@
         if (field === 'subject' || field === 'to') {
           const lbl = dom.draftTabsScroll.querySelector(`[data-draft-tab="${active.id}"] .draft-tab-label`);
           if (lbl) lbl.textContent = (updated.subject && updated.subject.trim()) || (updated.to && updated.to.trim()) || '(새 초안)';
+          dom.compSummaryText.textContent = formatDraftSummary(updated);
+          dom.compSummaryText.title = formatDraftSummary(updated);
         }
         dom.compSavedHint.textContent = '임시보관함 자동 저장됨';
       });
@@ -2543,7 +2646,7 @@
       await refreshFolders();
       await loadThreads({ reset: true });
       if (isListOnlyTreeMode()) await toggleInTreeExpand(tid);
-      else await openThread(tid, { autoMarkRead: true, enterDockReader: true });
+      else await openThread(tid, { autoMarkRead: true, reopenDraftTab: true });
     });
 
     document.addEventListener('click', (ev) => {
@@ -2586,11 +2689,11 @@
     syncSidebarVisibility();
 
     await refreshFolders();
-    await refreshDraftTabs(); // Starts collapsed in Bottom Draft Tab Strip with 2 pre-seeded tabs!
+    await refreshDraftTabs(); // Starts collapsed in Stationary Bottom Draft Tab Strip with 2 pre-seeded tabs!
     await loadThreads({ reset: true });
 
     // Open default rich multi-message thread without clearing unread badge immediately
-    await openThread('t-1001', { autoMarkRead: false, enterDockReader: false });
+    await openThread('t-1001', { autoMarkRead: false, reopenDraftTab: false });
   }
 
   void boot();
