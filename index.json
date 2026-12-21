@@ -472,7 +472,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T16:57:07Z"
+        "touched_at": "2026-12-21T16:57:25Z",
+        "impl": {
+          "branch": "impl/develop/comfy-boney-rage"
+        }
       }
     },
     "261222-bug-holderhub-retiring-generation-errstopping-race": {
