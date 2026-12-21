@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: da0c122fed95613c
 sage-review-design-reviewed: da0c122fed95613c
+completed: 2026-12-21
 ---
 
 # Windows NSIS 3-Layer Infallible Rename-Aside Overwrite and Startup Leftover Sweep
@@ -121,4 +122,39 @@ Inspection of `agents-plugin-tool/desktop/installer/bridge.nsi` and `agents-plug
    - Verify `main.cjs` wiring via `main-harness.cjs` / `main.test.cjs` so existing tests keep passing and startup-sweep invocation is exercised.
    - Run `npm test` in `agents-plugin-tool/desktop`, and compile `bridge.nsi` with `makensis`; if unavailable locally, require the actual Windows packaging compilation specified in (6382). Static packaging tests are supplementary only; record omitted native runtime checks distinctly.
 
+### Result (dff5d70e22) - 2026-12-21
 
+The first review candidate staged the entire Windows NSIS payload before moving owned entries. Packaging now generates the ownership list for both NSIS and Electron. Install, uninstall and startup cleanup share a per-installation lock. Rollback preserves recoverable backups, and cleanup requires a commit marker. The asynchronous startup sweep also checks the detached installer's recorded PID and preserves unmarked or uncertain updater directories.
+
+The only review repair, `52051d520e`, corrected the lock file's `CreateFileW` flags to `FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL` (`0x00200080`) and updated the matching test. All four fresh read-only `:large` R2 receipts were clean for `33f9afe4709e310650b08580457539fc2623a4db..52051d520ea087938d96984dcb392c764f6c375e`. No Critical, Important or Minor findings remain.
+
+| Review | Reviewer reply ID | Receipt time (UTC) |
+| --- | --- | --- |
+| Correctness | `slipuselesslyclenchesteemed` | 2026-12-21T02:25:34Z |
+| Fit | `repugnantriflinguninvitedproximity` | 2026-12-21T02:25:33Z |
+| Test | `oughtsubletperishdetract` | 2026-12-21T02:25:36Z |
+| Performance | `semifinaldayroomsavormanhood` | 2026-12-21T02:25:26Z |
+
+#### macOS verification
+
+In `agents-plugin-tool/desktop`, `npm test` with Chromium enabled exited 0. Of 916 tests, 911 passed including Chromium, 5 Windows tests skipped and 0 failed. There were 0 warnings. `TestJSTestwaitRatchet`, `node --check` on all 13 changed `.cjs` files and `git diff --check` passed.
+
+#### Native Windows 11 verification (6382)
+
+The lead supplied the ThinkPad Win11 results verified via `id:claviclebobbedgaugingflashbulb`. Host `ki608@192.168.33.6` used `C:\Users\ki608\ws-pre-ci-devenv` at detached HEAD `52051d520ea087938d96984dcb392c764f6c375e`, with Electron `45.3.2` present and `WERKSCHAFT_MAKENSIS=C:\Users\ki608\tools\nsis\nsis-3.10\makensis.exe`. No code changes were needed on Windows.
+
+In `agents-plugin-tool/desktop`, `npm test` exited 0 with 916 tests, 897 passed, 0 failed, 0 cancelled and 19 skipped (26.5s, re-check 27.0s). All five Windows tests skipped on macOS ran and passed.
+
+| Native test | Reported time / re-check |
+| --- | --- |
+| `native Windows UV_FS_O_EXLOCK interoperates with CreateFile share zero` | 1246.7ms / 1266.0ms |
+| `native Windows CreateFile share zero excludes Node EXLOCK until close` | 686.2ms / 680.2ms |
+| `native Windows: winner publishes while Electron waits, then loser enters Go without publisher ownership` | 16.6ms / 19.8ms |
+| `native Windows helper waits for running exe, retains data, rolls back failed swap and relaunches` | 6405.6ms |
+| `native rollback preserves live data during a transient target lock and restores the old install` | 3637.8ms / 3671.7ms |
+
+`node test/bridge-native.cjs` with MakeNSIS v3.10 exited 0 and reported `bridge-native: 15 passed, 0 failed`. The scenarios were `fresh-install`, `mixed-legacy-upgrade`, `obstacle-passive`, `obstacle-silent`, `engine-abort-passive`, `engine-abort-silent`, `rollback-partial-move`, `failed-restore-retention`, `lock-nonempty`, `lock-held`, `lock-held-uninstall`, `committed-sweep-next-install`, `committed-sweep-uninstall`, `committed-locked-next-install` and `committed-locked-uninstall`.
+
+The lead accepted the native NSIS compilation for (6382). `node scripts/package.cjs --bundles nsis` used staged Go `ws-mcp` `0.56.0` at `52051d520ea0`, `WERKSCHAFT_EVALUATION=1` and MakeNSIS v3.10. It exited 0 with zero warnings and compiled `Werkschaft-win32-x64-setup.exe` (147,427,489 bytes, `MZ`, 30.0% compressed from 489,832,773 bytes, Install 4491 / Uninstall 1184 instructions). This exercised the same `buildWin` and `buildNsis` path used for release packaging. The signed `--release` workflow was outside this run.
+
+ThinkPad cleanup confirmed `tmp_exists=False`, `target_exists=False` and a clean repository.
