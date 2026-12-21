@@ -472,19 +472,9 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T22:52:05Z"
-      }
-    },
-    "261222-bug-wsagent-loop-closed-hidden-race": {
-      "registered_at": "2026-12-21T20:37:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T20:54:26Z",
+        "touched_at": "2026-12-21T22:52:30Z",
         "impl": {
-          "branch": "impl/develop/shown-wheat-payee"
+          "branch": "impl/develop/smith-iron-curse"
         }
       }
     }
