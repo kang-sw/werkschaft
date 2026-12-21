@@ -145,7 +145,7 @@ func TestLockWakeReplayAndEndpointRecovery(t *testing.T) {
 	if calls != 2 {
 		t.Fatal(calls)
 	}
-	w := newLockWakesWithTicks(lockControllerOptions{Remote: lockRemoteOptions{Profile: "build"}}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) { return sender }, func() (<-chan time.Time, func()) { return ticks, func() {} })
+	w := newLockWakesWithErrSender(lockControllerOptions{Remote: lockRemoteOptions{Profile: "build"}}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) error { return sender }, func() (<-chan time.Time, func()) { return ticks, func() {} })
 	defer w.close()
 	w.remote("syncing", wslockremote.Control{State: "syncing", Slots: []int{0}})
 	wstestutil.Wait(t, "syncing delivery", func() (bool, string) {

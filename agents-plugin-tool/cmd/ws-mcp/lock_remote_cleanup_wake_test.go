@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +69,66 @@ func TestLockRemoteControllerHelloCancelEmitsSingleNeverStartedWake(t *testing.T
 	}
 	if remote["cleanup_state"] != "never_started" || remote["cleanup_acknowledged"] != nil {
 		t.Fatalf("unexpected remote proof payload: %s", w.Remote)
+	}
+}
+
+// A never-started terminal proof is retried synchronously before the
+// controller returns: the first delivery failure does not lose the proof,
+// and the payload result (cancel exit code) is unchanged by the retry.
+func TestLockRemoteControllerNeverStartedWakeRetriesUntilSuccess(t *testing.T) {
+	f := newControllerFixture(t)
+	cancelCh := make(chan struct{})
+	opts := f.opts
+	opts.Domain = uuid.NewString()
+	opts.Remote.Cancel = cancelCh
+	opts.Env = append(os.Environ(), "LOCK_REMOTE_HELLO_HANG_TEST=1")
+
+	clock := newControllerTimerClock(time.Unix(20, 0))
+	var attempts atomic.Int32
+	delivered := make(chan wsdashboard.LockWakeBody, 16)
+	wakes := func(o lockControllerOptions) *lockWakes {
+		return newLockWakesWithErrSender(o, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) error {
+			return func(_ context.Context, b wsdashboard.LockWakeBody) error {
+				if attempts.Add(1) == 1 {
+					return errors.New("daemon unavailable secret-token-xyz")
+				}
+				delivered <- b
+				return nil
+			}
+		}, func() (<-chan time.Time, func()) { return make(chan time.Time), func() {} })
+	}
+	a := f.start(t, opts, lockRemoteControllerDeps{
+		Clock:     clock,
+		Keepalive: time.Minute,
+		Wakes:     wakes,
+	})
+	wstestutil.WaitSignal(t, "watchdog initialized", clock.ready)
+	_ = clock.waitTimer(t, time.Minute)
+
+	close(cancelCh)
+	_ = clock.waitTimer(t, lockRemoteStopTimeout)
+	clock.advanceTimers(t, a.done, lockRemoteStopTimeout)
+
+	a.wait(t, lockSignalCode(os.Interrupt))
+	// The controller has returned, so its terminal-proof close already
+	// waited for the pump: the retry must have succeeded exactly once.
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("never-started delivery attempts=%d, want 2 (failure + confirmed retry)", got)
+	}
+	close(delivered)
+	var bodies []wsdashboard.LockWakeBody
+	for ev := range delivered {
+		bodies = append(bodies, ev)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("expected 1 confirmed wake, got %d: %+v", len(bodies), bodies)
+	}
+	var remote map[string]any
+	if err := json.Unmarshal(bodies[0].Remote, &remote); err != nil {
+		t.Fatalf("unmarshal remote wake %q: %v", bodies[0].Remote, err)
+	}
+	if bodies[0].Event != "canceled" || bodies[0].Outcome != wslock.OutcomeCancelled || remote["cleanup_state"] != "never_started" || remote["cleanup_acknowledged"] != nil {
+		t.Fatalf("unexpected retried wake: %+v remote=%s", bodies[0], bodies[0].Remote)
 	}
 }
 
