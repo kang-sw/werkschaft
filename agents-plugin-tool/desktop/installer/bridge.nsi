@@ -282,11 +282,13 @@ Function ${UN}CloseRunningApp
     ${EndIf}
     IntOp $R6 $R6 + 1
   ${LoopUntil} $R6 >= 5
+  StrCpy $WSFailMsg "Could not close ${PRODUCTNAME}. Close it and run the installer again."
   ${If} $PassiveMode = 1
+    DetailPrint "$WSFailMsg"
     SetErrorLevel 2
     Quit
   ${EndIf}
-  Abort "Could not close ${PRODUCTNAME}. Close it and run the installer again."
+  Abort "$WSFailMsg"
   closed:
   Pop $R6
 FunctionEnd
@@ -369,7 +371,9 @@ FunctionEnd
 ; The action macros below take wrapper parameters (NAME KIND SOURCE)
 ; and report through the WS* failure counters. Typed checks, renames
 ; and deletes go through the shared helpers above (one definition per
-; context), which preserve the registers they use, so the thin
+; context, except the installer-only rename retry: the uninstaller
+; never renames, and an unused un.WSRenameRetry would warn), which
+; preserve the registers they use, so the thin
 ; wrappers need no register save/restore of their own. Bounded loops
 ; open with a nested ${Break} guard: ${While} followed by ${AndIf} is
 ; invalid in LogicLib.
@@ -406,21 +410,24 @@ Function ${UN}WSCheckTyped
   Pop $0
 FunctionEnd
 
-; Case-sensitive exact equality ($WSEqA/$WSEqB in, $WSEqOk out). NSIS
-; StrCmp is case-insensitive, so grammar and marker checks use
-; lstrcmpW instead of string comparison.
+; Case-sensitive exact equality ($WSEqA/$WSEqB in, $WSEqOk out) via
+; the native StrCmpS instruction (plain StrCmp is case-insensitive).
+; The operands are compared as runtime strings, so arbitrary file
+; bytes are never interpolated into a System::Call argument string.
 Function ${UN}WSExactEqual
   Push $0
   StrCpy $WSEqOk 0
-  System::Call 'kernel32::lstrcmpW(w "$WSEqA", w "$WSEqB") i .r0'
-  ${If} $0 == "0"
-    StrCpy $WSEqOk 1
-  ${EndIf}
+  StrCmpS $WSEqA $WSEqB ws_exact_equal_match
+  Goto ws_exact_equal_done
+  ws_exact_equal_match:
+  StrCpy $WSEqOk 1
+  ws_exact_equal_done:
   Pop $0
 FunctionEnd
 
 ; Bounded rename retry: $WSRenameSrc/$WSRenameDst/$WSRenameMax in,
-; $WSRenameOk out.
+; $WSRenameOk out. Installer-only: the uninstaller never renames.
+!if "${UN}" == ""
 Function ${UN}WSRenameRetry
   Push $1
   StrCpy $WSRenameOk 0
@@ -440,6 +447,7 @@ Function ${UN}WSRenameRetry
   ${EndWhile}
   Pop $1
 FunctionEnd
+!endif
 
 ; Bounded file delete retry: $WSDeletePath/$WSDeleteMax in, $WSDeleteOk out.
 Function ${UN}WSDeleteRetry
@@ -896,10 +904,13 @@ Function WSWriteCommitMarker
 FunctionEnd
 
 ; Sweep committed backups under $INSTDIR. A candidate must match
-; .old-<digits>-<digits>-<digits>, be a non-reparse directory, and carry
-; a regular .werkschaft-committed marker whose content is exactly its
-; basename; anything else (active, interrupted, failed-restore or
-; uncertain transactions, files, reparse dirs) is preserved. A valid
+; .old-<digits>-<digits>-<digits>, be a non-reparse directory (typed
+; check), have no .stage entry (typed check: only absence errors
+; 2/3 allowed), and carry a regular .werkschaft-committed marker
+; (typed check) whose byte length (FileSeek to end) and content are
+; exactly its basename; anything else (active, interrupted,
+; failed-restore or uncertain transactions, files, reparse dirs) is
+; preserved. A valid
 ; candidate loses only its typed owned children; the marker is deleted
 ; only when nothing else remains, so locked residue keeps its marker
 ; for the next sweep. Runs under the install lock in both contexts.
@@ -972,53 +983,66 @@ Function ${UN}WSSweepCommittedBackups
       ${EndIf}
     ${EndIf}
     ${If} $R9 = 1
-      System::Call 'kernel32::GetFileAttributesW(w "$R2") i .r8'
-      IntOp $R3 $R8 & 16
-      IntOp $R4 $R8 & 1024
-      ${If} $R3 = 0
-      ${OrIf} $R4 != 0
+      StrCpy $WSCheckPath $R2
+      StrCpy $WSCheckKind "dir"
+      Call ${UN}WSCheckTyped
+      ${If} $WSCheckOk != 1
         StrCpy $R9 0
       ${EndIf}
     ${EndIf}
-    ${If} ${FileExists} "$R2\.stage"
-      StrCpy $R9 0
+    ${If} $R9 = 1
+      StrCpy $WSCheckPath "$R2\.stage"
+      StrCpy $WSCheckKind "any"
+      Call ${UN}WSCheckTyped
+      ${If} $WSCheckOk = 1
+        StrCpy $R9 0
+      ${Else}
+        ${If} $WSCheckErr != "2"
+        ${AndIf} $WSCheckErr != "3"
+          StrCpy $R9 0
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
     StrCpy $R6 "$R2\.werkschaft-committed"
     ${If} $R9 = 1
-      ${If} ${FileExists} "$R6"
-        System::Call 'kernel32::GetFileAttributesW(w "$R6") i .r8'
-        IntOp $R3 $R8 & 16
-        IntOp $R4 $R8 & 1024
-        ${If} $R3 != 0
-        ${OrIf} $R4 != 0
-          StrCpy $R9 0
-        ${EndIf}
-      ${Else}
+      StrCpy $WSCheckPath $R6
+      StrCpy $WSCheckKind "file"
+      Call ${UN}WSCheckTyped
+      ${If} $WSCheckOk != 1
         StrCpy $R9 0
       ${EndIf}
     ${EndIf}
     ${If} $R9 = 1
+      StrLen $R3 $R1
       ClearErrors
       FileOpen $R7 "$R6" r
       ${If} ${Errors}
         StrCpy $R9 0
       ${Else}
         ClearErrors
-        FileRead $R7 $R8
+        FileSeek $R7 0 2 $R4
         ${If} ${Errors}
           StrCpy $R9 0
         ${EndIf}
         ${If} $R9 = 1
-          StrCpy $R3 ""
-          FileRead $R7 $R3
-          ${If} $R3 != ""
+          ${If} $R4 != $R3
             StrCpy $R9 0
           ${EndIf}
         ${EndIf}
-        ClearErrors
-        FileClose $R7
-        ${If} ${Errors}
-          StrCpy $R9 0
+        ${If} $R9 = 1
+          ClearErrors
+          FileSeek $R7 0 0 $R4
+          ${If} ${Errors}
+            StrCpy $R9 0
+          ${EndIf}
+        ${EndIf}
+        ${If} $R9 = 1
+          StrCpy $R8 ""
+          ClearErrors
+          FileRead $R7 $R8
+          ${If} ${Errors}
+            StrCpy $R9 0
+          ${EndIf}
         ${EndIf}
         ${If} $R9 = 1
           StrCpy $WSEqA $R8
@@ -1027,6 +1051,11 @@ Function ${UN}WSSweepCommittedBackups
           ${If} $WSEqOk != 1
             StrCpy $R9 0
           ${EndIf}
+        ${EndIf}
+        ClearErrors
+        FileClose $R7
+        ${If} ${Errors}
+          StrCpy $R9 0
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -1311,6 +1340,7 @@ Section "Install"
   ws_fail_release:
     Call WSReleaseLock
     ${If} $PassiveMode = 1
+      DetailPrint "$WSFailMsg"
       SetErrorLevel 2
       Quit
     ${EndIf}

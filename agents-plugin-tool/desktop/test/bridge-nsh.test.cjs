@@ -284,10 +284,17 @@ test('sweeps: committed-only, typed children, marker preserved on residual paylo
   assert.ok(sweep.includes('StrCpy $R4 $R1 5 0'));
   assert.ok(sweep.some(line => line.includes('StrCpy $WSEqB ".old-"')));
   assert.ok(sweep.filter(line => line.includes('Call ${UN}WSExactEqual')).length >= 2,
-    'prefix and marker both checked case-sensitively (StrCmp is case-insensitive)');
+    'prefix and marker both checked case-sensitively via WSExactEqual (native StrCmpS; plain StrCmp is case-insensitive)');
   assert.ok(sweep.includes('${If} $R5 != 2'), 'exactly pid-tick-counter segments');
   assert.ok(sweep.some(line => line.includes('FileOpen $R7 "$R6" r')));
   assert.ok(sweep.some(line => line.includes('StrCpy $WSEqB $R1')), 'marker content must equal the backup basename exactly');
+  for (const kind of ['dir', 'any', 'file']) {
+    const kindAt = sweep.indexOf(`StrCpy $WSCheckKind "${kind}"`);
+    assert.ok(kindAt > 1 && sweep.slice(kindAt - 2, kindAt).includes('${If} $R9 = 1'),
+      `${kind} typed check is guarded by grammar validity`);
+  }
+  assert.ok(!sweep.some(line => line.includes(' i .r8')), 'no .r8 attribute return inspected as $R8 (distinct registers)');
+  assert.ok(!sweep.some(line => line.includes('System::Call')), 'sweep uses the typed helper, never an inline attribute read');
   assert.ok(sweep.includes('!insertmacro WS_OWNED_ENTRIES ${ACTION}'));
   assert.ok(sweep.includes('StrCpy $WSCleanRebootOk 1'), 'unique backup paths may register reboot deletion');
   const residualFind = sweep.findIndex(line => line.includes('FindFirst $R7 $R8'));
@@ -363,13 +370,37 @@ test('shared helpers: one typed check, rename and delete loop, registers preserv
   assert.equal(helpers.filter(line => line.includes('kernel32::GetFileAttributesW')).length, 1);
   assert.ok(helpers.some(line => line.includes('?e')), 'typed check reads the immediate Win32 error');
   assert.ok(helpers.includes('Pop $WSCheckErr'));
-  // Every helper function pushes exactly the registers it pops.
+  assert.ok(helpers.includes('StrCmpS $WSEqA $WSEqB ws_exact_equal_match'),
+    'exact equality is native case-sensitive StrCmpS, never operands interpolated into System::Call');
+  assert.ok(!helpers.some(line => line.includes('lstrcmpW')), 'no wide-string equality interpolation remains');
+  const renameAt = helpers.indexOf('Function ${UN}WSRenameRetry');
+  assert.ok(renameAt > 0 && helpers[renameAt - 1] === '!if "${UN}" == ""',
+    'WSRenameRetry is installer-only');
+  const renameEnd = helpers.findIndex((line, index) => index > renameAt && line === 'FunctionEnd');
+  assert.ok(renameEnd > renameAt && helpers[renameEnd + 1] === '!endif',
+    'installer-only guard closes after WSRenameRetry (no unused un.WSRenameRetry warning)');
+  assert.ok(!CODE.includes('un.WSRenameRetry') && !CODE.includes('Call ${UN}WSRenameRetry'),
+    'no uninstaller rename-retry definition or call');
+  // Every helper function pushes exactly the registers it pops. LINES are
+  // trimmed, so Push/Pop lines carry no leading indent. The typed check's
+  // `?e` System::Call pushes a Win32 error that the following Pop consumes;
+  // account for that pair separately from register save/restore.
   const fns = helpers.join('\n').split('\nFunction ').slice(1);
   for (const fn of fns) {
     const body = fn.split('\nFunctionEnd')[0];
-    const pushes = [...body.matchAll(/^  Push (\S+)$/gm)].map(m => m[1]);
-    const pops = [...body.matchAll(/^  Pop (\S+)$/gm)].map(m => m[1]).reverse();
-    assert.deepEqual(pops, pushes, `helper register save/restore balanced: ${fn.slice(0, 40)}`);
+    const fnLines = body.split('\n');
+    const pushes = fnLines.filter(line => /^Push \S+$/.test(line)).map(line => line.slice(5));
+    const popsAll = fnLines.filter(line => /^Pop \S+$/.test(line)).map(line => line.slice(4));
+    const eAt = fnLines.findIndex(line => line.includes('?e'));
+    let pops = popsAll;
+    if (eAt >= 0) {
+      assert.ok(fnLines[eAt].includes('System::Call') && fnLines[eAt + 1] === 'Pop $WSCheckErr',
+        '?e error value is consumed by the immediately following Pop');
+      pops = popsAll.filter(reg => reg !== '$WSCheckErr');
+      assert.equal(popsAll.length, pops.length + 1, '?e+Pop accounted exactly once');
+    }
+    assert.deepEqual(pops.reverse(), pushes, `helper register save/restore balanced: ${fn.slice(0, 40)}`);
+    assert.ok(pushes.length > 0, 'trimmed-line Push scan must actually match (no vacuous balance)');
   }
   const installOne = section('!macro WS_INSTALL_ONE', '!macroend');
   assert.ok(installOne.includes('Push "${NAME}"'), 'installed names still stack for rollback');
@@ -380,7 +411,8 @@ test('wide-string System::Call path arguments are quoted (paths may contain spac
   assert.match(CODE, /GetFileAttributesW\(w "\$WSCheckPath"\)/);
   assert.match(CODE, /CreateDirectoryW\(w "\$WSBackupDir", p 0\)/);
   assert.match(CODE, /MoveFileExW\(w "\$WSMarkerTmp", w "\$WSMarkerPath", i 8\)/);
-  assert.match(CODE, /lstrcmpW\(w "\$WSEqA", w "\$WSEqB"\)/);
+  assert.doesNotMatch(CODE, /lstrcmpW/, 'exact equality never interpolates operands into a System::Call string');
+  assert.match(CODE, /StrCmpS \$WSEqA \$WSEqB ws_exact_equal_match/);
 });
 
 test('restore: access denied is a failure, never mistaken for absence', () => {
@@ -409,10 +441,15 @@ test('passive /P: progress retained, staging silent with SetOverwrite try, expli
   assert.ok(install.includes('SetOverwrite on'));
   const fail = install.slice(install.indexOf('ws_fail_release:'));
   const passiveAt = fail.indexOf('${If} $PassiveMode = 1');
-  assert.ok(passiveAt >= 0 && fail[passiveAt + 1] === 'SetErrorLevel 2' && fail[passiveAt + 2] === 'Quit',
-    'passive failure releases the lock, sets error level 2 and quits instead of a waiting Abort');
+  assert.ok(passiveAt >= 0 && fail[passiveAt + 1] === 'DetailPrint "$WSFailMsg"' && fail[passiveAt + 2] === 'SetErrorLevel 2' && fail[passiveAt + 3] === 'Quit',
+    'passive failure logs $WSFailMsg, sets error level 2 and quits instead of a waiting Abort');
+  assert.ok(fail.includes('Abort "$WSFailMsg"'), 'interactive failure Abort retained');
   const close = section('!macro APP_PROCESS_FUNCTIONS', '!macroend');
-  assert.ok(close.includes('SetErrorLevel 2') && close.includes('Quit'), 'close-running-app passive failure also quits');
+  const closePassiveAt = close.indexOf('${If} $PassiveMode = 1');
+  assert.ok(closePassiveAt > 0 && close[closePassiveAt + 1] === 'DetailPrint "$WSFailMsg"' && close[closePassiveAt + 2] === 'SetErrorLevel 2' && close[closePassiveAt + 3] === 'Quit',
+    'close-running-app passive failure logs $WSFailMsg before error level 2/Quit');
+  assert.ok(close.some(line => line.startsWith('StrCpy $WSFailMsg "Could not close')), 'close failure message recorded in $WSFailMsg');
+  assert.ok(close.includes('Abort "$WSFailMsg"'), 'close-running-app interactive Abort retained');
   assert.ok(install.some(line => line.startsWith('StrCpy $WSFailMsg "Another installer or cleanup holds')), 'lock failure routes through the passive-safe release path');
   assert.ok(install.includes('Goto ws_fail_release'));
 });
@@ -467,14 +504,26 @@ test('no live-name /REBOOTOK anywhere; residue reported with DetailPrint', () =>
   assert.ok(rollback.includes('StrCpy $WSCleanRebootOk 0'), 'rollback stage clean never registers reboot deletion');
 });
 
-test('sweep: .stage backups skipped, marker read errors checked, whole-file exactness', () => {
+test('sweep: .stage absence via typed check (only err 2/3), marker FileSeek length and read errors checked', () => {
   const sweep = section('!macro WS_SWEEP_FUNCTIONS', '!macroend');
-  assert.ok(sweep.includes('${If} ${FileExists} "$R2\\.stage"'), 'interrupted staging is never disposable (as in the Electron sweep)');
-  assert.ok(sweep.filter(line => line === '${If} ${Errors}').length >= 3, 'marker open/read/close errors checked');
-  assert.ok(sweep.includes('FileRead $R7 $R3') && sweep.includes('${If} $R3 != ""'),
-    'a second read must be empty: marker is exactly the basename, whole file');
+  const stageAt = sweep.indexOf('StrCpy $WSCheckPath "$R2\\.stage"');
+  assert.ok(stageAt > 0 && sweep[stageAt + 1] === 'StrCpy $WSCheckKind "any"' && sweep[stageAt + 2] === 'Call ${UN}WSCheckTyped',
+    'interrupted staging is never disposable: .stage checked via the typed helper');
+  assert.ok(!sweep.some(line => line.includes('${FileExists} "$R2\\.stage"')), 'no FileExists .stage check remains');
+  assert.ok(sweep.includes('${If} $WSCheckOk = 1') && sweep.includes('${If} $WSCheckErr != "2"') && sweep.includes('${AndIf} $WSCheckErr != "3"'),
+    '.stage present disqualifies; only absence errors 2/3 are allowed');
+  assert.ok(sweep.filter(line => line === '${If} ${Errors}').length >= 5, 'marker open/FileSeek x2/read/close errors checked');
+  const lenAt = sweep.indexOf('StrLen $R3 $R1');
+  const seekEndAt = sweep.indexOf('FileSeek $R7 0 2 $R4');
+  const seekStartAt = sweep.indexOf('FileSeek $R7 0 0 $R4');
+  const readAt = sweep.indexOf('FileRead $R7 $R8');
+  const closeAt = sweep.indexOf('FileClose $R7', readAt);
+  assert.ok(lenAt > 0 && seekEndAt > lenAt && seekStartAt > seekEndAt && readAt > seekStartAt && closeAt > readAt,
+    'FileSeek length (to end, rewound) gates the single marker read, handle closed after');
+  assert.ok(sweep.includes('${If} $R4 != $R3'), 'marker byte length must equal basename length (rejects trailing NUL and oversized content)');
+  assert.ok(!sweep.includes('FileRead $R7 $R3'), 'no second-read whole-file trick remains');
   assert.ok(sweep.some(line => line.includes('DetailPrint "Werkschaft: retained locked residue at $R2"')));
-  assert.ok(!sweep.some(line => line.includes(' i .r0')), 'attribute reads never clobber the outer FindFirst handle in $R0 (= $0)');
+  assert.ok(!sweep.some(line => line.includes('System::Call')), 'no inline attribute System::Call in sweep (.r8/$R8 trap gone)');
 });
 
 test('uninstall registry work stays inside the lock', () => {
