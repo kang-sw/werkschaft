@@ -756,12 +756,90 @@ func TestArchiveSchemaFTSSortKeyTextAndReverseIndexes(t *testing.T) {
 		return tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (
 				'idx_mail_message_blobs_sha256', 'idx_mail_draft_blobs_sha256',
-				'idx_mail_arch_folder_sort_text', 'idx_mail_drafts_scope')`).Scan(&indexCount)
+				'idx_mail_arch_folder_sort_text', 'idx_mail_arch_folder_role',
+				'idx_mail_drafts_scope')`).Scan(&indexCount)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if indexCount != 4 {
-		t.Fatalf("reverse/sort-text indexes present = %d, want 4", indexCount)
+	if indexCount != 5 {
+		t.Fatalf("reverse/sort-text/folder-role indexes present = %d, want 5", indexCount)
+	}
+}
+
+// TestFTSAfterUpdateTriggerSkipsUnchangedIndexedAssignments proves the AU
+// trigger's WHEN guard: an update that assigns every FTS-bearing column
+// with its current value (a flag-only/star upsert shape) must not rebuild
+// the FTS entry, while a genuine indexed-field change still reindexes.
+// Trigger firing is observed with a sentinel: the FTS entry is deleted by
+// hand first, so a firing trigger would resurrect the match and a skipped
+// trigger leaves it absent. The manual delete only arms the sentinel in
+// this throwaway store.
+func TestFTSAfterUpdateTriggerSkipsUnchangedIndexedAssignments(t *testing.T) {
+	s := openTestStore(t)
+	insertTestMessage(t, s, "p1", "w1", "m1", "quixotic zebra", "1700000000000000000012345")
+
+	matchCount := func(term string) int {
+		t.Helper()
+		var n int
+		err := s.withTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_archive_fts WHERE mail_archive_fts MATCH ?`, term).Scan(&n)
+		})
+		if err != nil {
+			t.Fatalf("FTS MATCH %q: %v", term, err)
+		}
+		return n
+	}
+	if matchCount("quixotic") != 1 {
+		t.Fatal("precondition: inserted subject not indexed")
+	}
+	err := s.withTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		var rowID int64
+		if err := tx.QueryRowContext(ctx, `SELECT rowid FROM mail_archive_messages WHERE ext_msg_id = 'm1'`).Scan(&rowID); err != nil {
+			return err
+		}
+		// Arm the sentinel: hand-delete the FTS entry with its exact values
+		// (insertTestMessage defaults: sender fields and attachment_names
+		// are '', recipients_text 'rcpt', plain_fallback 'body text').
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
+			VALUES ('delete', ?, 'quixotic zebra', '', '', 'rcpt', 'body text', '')`, rowID); err != nil {
+			return err
+		}
+		// Flag-only shape: every FTS-bearing column assigned its current
+		// value alongside a flag flip. The WHEN guard must skip the cycle.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE mail_archive_messages SET
+				subject = subject, sender_name = sender_name, sender_email = sender_email,
+				recipients_text = recipients_text, plain_fallback = plain_fallback,
+				attachment_names = attachment_names, is_starred = 1
+			WHERE ext_msg_id = 'm1'`); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matchCount("quixotic") != 0 {
+		t.Fatal("unchanged indexed assignments rebuilt the FTS entry (AU trigger fired)")
+	}
+	// A genuine indexed-field change still reindexes through the trigger.
+	// This leg uses a fresh row: the sentinel row's FTS entry was
+	// hand-deleted above, and FTS5 rightly refuses a 'delete' of an absent
+	// entry, so the genuine leg must not reuse it.
+	insertTestMessage(t, s, "p1", "w1", "m2", "amber falcon", "1700000000000000000012346")
+	if matchCount("amber") != 1 {
+		t.Fatal("precondition: second inserted subject not indexed")
+	}
+	err = s.withTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE mail_archive_messages SET subject = 'velvet harbor' WHERE ext_msg_id = 'm2'`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matchCount("amber") != 0 || matchCount("velvet") != 1 {
+		t.Fatalf("genuine update not reindexed: amber=%d velvet=%d", matchCount("amber"), matchCount("velvet"))
 	}
 }

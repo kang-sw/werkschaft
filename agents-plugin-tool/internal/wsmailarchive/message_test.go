@@ -2,7 +2,9 @@ package wsmailarchive
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -348,6 +350,182 @@ func TestMarkServerDeletedFolderGuardAndSetFolderRoleNoRewrite(t *testing.T) {
 	changed, _, _ := s.GetMessage(ctx, "p1", "w1", "m2")
 	if changed.FolderRole != "archive-role" {
 		t.Fatalf("changed role not applied: %+v", changed)
+	}
+}
+
+// TestSetFolderRoleBatchesBeyondOneBatchAndScopeExact seeds more differing
+// rows than one batch on both sides of the target role and proves the
+// batched range seeks still reconcile the whole folder, while rows that
+// already carry the target role, other folders (including drafts), and
+// other scopes keep their role and updated_at untouched.
+func TestSetFolderRoleBatchesBeyondOneBatchAndScopeExact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	const sentinel = "2000-01-01T00:00:00.000000000Z"
+	const belowBatch = folderRoleBatchSize + 100 // role "aaa" < target "inbox"
+	const aboveBatch = folderRoleBatchSize + 100 // role "zzz" > target "inbox"
+	const atTarget = 3                           // role "inbox" == target
+	const otherRows = 2 + 2 + 2 + 1              // drafts folder, other folder, other plugin, spaced plugin
+	seeded := belowBatch + aboveBatch + atTarget + otherRows
+
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		insert := func(pluginID, workspaceID, folderID, msgID, role string) error {
+			_, err := tx.ExecContext(shielded, `
+				INSERT INTO mail_archive_messages
+				(plugin_id, workspace_ext_id, ext_msg_id, folder_ext_id, folder_role, sort_key, sent_at, subject, archived_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, 1, ?, 'folderrole token', ?, ?)`,
+				pluginID, workspaceID, msgID, folderID, role, sentinel, sentinel, sentinel)
+			return err
+		}
+		for i := 0; i < belowBatch; i++ {
+			if err := insert("p1", "w1", "inbox", fmt.Sprintf("lt-%04d", i), "aaa"); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < aboveBatch; i++ {
+			if err := insert("p1", "w1", "inbox", fmt.Sprintf("gt-%04d", i), "zzz"); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < atTarget; i++ {
+			if err := insert("p1", "w1", "inbox", fmt.Sprintf("eq-%d", i), "inbox"); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if err := insert("p1", "w1", "drafts-conv", fmt.Sprintf("draft-%d", i), "drafts"); err != nil {
+				return err
+			}
+			if err := insert("p1", "w1", "other-folder", fmt.Sprintf("other-%d", i), "aaa"); err != nil {
+				return err
+			}
+			if err := insert("p2", "w1", "inbox", fmt.Sprintf("foreign-%d", i), "aaa"); err != nil {
+				return err
+			}
+		}
+		return insert(" p1", "w1", "inbox", "spaced-0", "aaa")
+	})
+	if err != nil {
+		t.Fatalf("seed folder-role rows: %v", err)
+	}
+
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+			return tx.QueryRowContext(shielded, query, args...).Scan(&n)
+		})
+		if err != nil {
+			t.Fatalf("count %q: %v", query, err)
+		}
+		return n
+	}
+	updatedAt := func(msgID string) string {
+		t.Helper()
+		var out string
+		err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+			return tx.QueryRowContext(shielded,
+				`SELECT updated_at FROM mail_archive_messages WHERE ext_msg_id = ?`, msgID).Scan(&out)
+		})
+		if err != nil {
+			t.Fatalf("updated_at %s: %v", msgID, err)
+		}
+		return out
+	}
+
+	if err := s.SetFolderRole(ctx, "p1", "w1", "inbox", "inbox"); err != nil {
+		t.Fatalf("SetFolderRole: %v", err)
+	}
+	// Both ranges drained across batches: no differing role remains in the
+	// target folder, and only the at-target rows kept the sentinel.
+	if n := count(`SELECT COUNT(*) FROM mail_archive_messages WHERE plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'inbox' AND folder_role != 'inbox'`); n != 0 {
+		t.Fatalf("differing roles remain in folder after batched update: %d", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM mail_archive_messages WHERE plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'inbox' AND updated_at = ?`, sentinel); n != atTarget {
+		t.Fatalf("at-target rows rewritten: sentinel count = %d, want %d", n, atTarget)
+	}
+	// Other folders/scopes are byte-exact untouched (drafts stays drafts).
+	for _, tc := range []struct{ name, where string }{
+		{"drafts folder", `plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'drafts-conv'`},
+		{"other folder", `plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'other-folder'`},
+		{"other plugin", `plugin_id = 'p2' AND workspace_ext_id = 'w1' AND folder_ext_id = 'inbox'`},
+		{"spaced plugin", `plugin_id = ' p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'inbox'`},
+	} {
+		if n := count(`SELECT COUNT(*) FROM mail_archive_messages WHERE `+tc.where+` AND updated_at = ?`, sentinel); n == 0 {
+			t.Fatalf("%s rows rewritten by SetFolderRole", tc.name)
+		}
+	}
+	if n := count(`SELECT COUNT(*) FROM mail_archive_messages WHERE plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'drafts-conv' AND folder_role = 'drafts'`); n != 2 {
+		t.Fatalf("drafts folder roles changed: %d, want 2 drafts rows", n)
+	}
+	// FTS content survives the role move untouched.
+	if n := count(`SELECT COUNT(*) FROM mail_archive_fts WHERE mail_archive_fts MATCH 'folderrole'`); n != seeded {
+		t.Fatalf("FTS rows after role change = %d, want seeded %d", n, seeded)
+	}
+	// A repeat with the now-current role rewrites nothing at all.
+	before := updatedAt("lt-0000")
+	if err := s.SetFolderRole(ctx, "p1", "w1", "inbox", "inbox"); err != nil {
+		t.Fatalf("SetFolderRole unchanged repeat: %v", err)
+	}
+	if after := updatedAt("lt-0000"); after != before {
+		t.Fatalf("unchanged repeat rewrote row: updated_at %q -> %q", before, after)
+	}
+	if n := count(`SELECT COUNT(*) FROM mail_archive_messages WHERE plugin_id = 'p1' AND workspace_ext_id = 'w1' AND folder_ext_id = 'inbox' AND updated_at = ?`, sentinel); n != atTarget {
+		t.Fatalf("unchanged repeat touched sentinel rows: %d, want %d", n, atTarget)
+	}
+}
+
+// TestSetFolderRoleRangeQueryPlanUsesCoveringIndex pins the deterministic
+// plan for both range seeks: SEARCH via the covering folder-role index, no
+// table scan and no re-sort. The literals mirror queryFolderRoleBatchTx.
+func TestSetFolderRoleRangeQueryPlanUsesCoveringIndex(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, tc := range []struct{ id, role string }{
+		{"m1", "aaa"}, {"m2", "inbox"}, {"m3", "zzz"},
+	} {
+		msg := testMessage(Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: tc.id}, "inbox", "plan")
+		msg.FolderRole = tc.role
+		if err := s.PutMessage(ctx, msg); err != nil {
+			t.Fatalf("PutMessage %s: %v", tc.id, err)
+		}
+	}
+	for _, op := range []string{"<", ">"} {
+		err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+			rows, err := tx.QueryContext(shielded,
+				`EXPLAIN QUERY PLAN SELECT rowid FROM mail_archive_messages
+				WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND folder_role `+op+` ?
+				ORDER BY folder_role ASC, rowid ASC LIMIT ?`,
+				"p1", "w1", "inbox", "inbox", folderRoleBatchSize)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var plan strings.Builder
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+					return err
+				}
+				plan.WriteString(detail)
+				plan.WriteString("\n")
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			text := plan.String()
+			if !strings.Contains(text, "USING COVERING INDEX idx_mail_arch_folder_role") {
+				t.Fatalf("folder_role %s plan does not use covering idx_mail_arch_folder_role:\n%s", op, text)
+			}
+			if strings.Contains(text, "TEMP B-TREE") {
+				t.Fatalf("folder_role %s plan re-sorts:\n%s", op, text)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("EXPLAIN folder_role %s: %v", op, err)
+		}
 	}
 }
 

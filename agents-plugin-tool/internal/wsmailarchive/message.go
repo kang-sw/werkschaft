@@ -431,6 +431,11 @@ func (s *Store) MarkMessageServerDeleted(ctx context.Context, pluginID, workspac
 	})
 }
 
+// folderRoleBatchSize bounds one SetFolderRole statement batch: the
+// differing rowids are sought and updated in batches of at most this many
+// rows, never as one unbounded folder-wide UPDATE.
+const folderRoleBatchSize = 500
+
 // SetFolderRole updates folder_role for archived messages in one folder
 // whose role actually differs. It runs when a mail_folder conversation
 // arrives after some of its messages were already archived (out-of-order
@@ -438,14 +443,77 @@ func (s *Store) MarkMessageServerDeleted(ctx context.Context, pluginID, workspac
 // no rows (and no updated_at), keeping folder refreshes cheap and free of
 // archive churn. Indexed columns keep their values, so FTS content is
 // unchanged.
+//
+// Differing rows are found through idx_mail_arch_folder_role with two
+// separate range seeks (folder_role < target, then folder_role > target:
+// SQLite cannot seek a != predicate), each returning at most
+// folderRoleBatchSize rowids in index order. An unchanged folder costs two
+// index probes regardless of retained history size; a genuine change
+// updates only differing rows, batch by batch. Scope and folder equalities
+// are byte-exact, so other accounts/folders (including the drafts folder
+// and its rows) are never retargeted, and rows already carrying the target
+// role keep their updated_at. All batches run in one transaction, so the
+// role move is atomic with respect to concurrent archive writes.
 func (s *Store) SetFolderRole(ctx context.Context, pluginID, workspaceExtID, folderExtID, folderRole string) error {
 	return s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(shielded, `
-			UPDATE mail_archive_messages SET folder_role = ?, updated_at = ?
-			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND folder_role != ?`,
-			folderRole, formatArchiveTime(s.nowUTC()), pluginID, workspaceExtID, folderExtID, folderRole)
-		return err
+		now := formatArchiveTime(s.nowUTC())
+		for _, op := range []string{"<", ">"} {
+			for {
+				batch, err := queryFolderRoleBatchTx(shielded, tx, pluginID, workspaceExtID, folderExtID, folderRole, op)
+				if err != nil {
+					return err
+				}
+				if len(batch) == 0 {
+					break
+				}
+				args := make([]any, 0, len(batch)+2)
+				args = append(args, folderRole, now)
+				for _, rowID := range batch {
+					args = append(args, rowID)
+				}
+				if _, err := tx.ExecContext(shielded,
+					`UPDATE mail_archive_messages SET folder_role = ?, updated_at = ? WHERE rowid IN (`+placeholders(len(batch))+`)`,
+					args...); err != nil {
+					return err
+				}
+				// Updated rows now carry the target role, so they leave the
+				// range; a short batch means the range is drained.
+				if len(batch) < folderRoleBatchSize {
+					break
+				}
+			}
+		}
+		return nil
 	})
+}
+
+// queryFolderRoleBatchTx returns at most folderRoleBatchSize rowids in the
+// exact (plugin, workspace, folder) scope whose folder_role compares op
+// ("<" or ">", internal constants only) to role, in covering-index order.
+// idx_mail_arch_folder_role serves the scope equalities plus the role range
+// as a seek (pinned by TestSetFolderRoleRangeQueryPlanUsesCoveringIndex).
+func queryFolderRoleBatchTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID, folderExtID, role, op string) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT rowid FROM mail_archive_messages
+		WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND folder_role `+op+` ?
+		ORDER BY folder_role ASC, rowid ASC LIMIT ?`,
+		pluginID, workspaceExtID, folderExtID, role, folderRoleBatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var rowID int64
+		if err := rows.Scan(&rowID); err != nil {
+			return nil, err
+		}
+		out = append(out, rowID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // folderRetroScanMetaKey is the durable archive_meta key recording that the

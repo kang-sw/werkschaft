@@ -31,6 +31,7 @@ var archiveTableNames = []string{
 var archiveIndexNames = []string{
 	"idx_mail_arch_folder_sort",
 	"idx_mail_arch_folder_sort_text",
+	"idx_mail_arch_folder_role",
 	"idx_mail_arch_thread",
 	"idx_mail_arch_server_state_sort",
 	"idx_mail_message_blobs_sha256",
@@ -44,10 +45,20 @@ var archiveTriggerNames = []string{
 	"mail_archive_fts_au",
 }
 
-// ftsAfterUpdateTrigger reindexes only when an FTS-bearing column changes:
-// server-state-only transitions (deleted_on_server, star/unread) must not
-// pay a delete+insert FTS cycle per row.
-const ftsAfterUpdateTrigger = `CREATE TRIGGER IF NOT EXISTS mail_archive_fts_au AFTER UPDATE OF subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names ON mail_archive_messages BEGIN
+// ftsAfterUpdateTrigger reindexes only when an FTS-bearing column's value
+// actually changes: server-state-only transitions (deleted_on_server,
+// star/unread) and identical replays assign the indexed columns with equal
+// values, and SQLite fires UPDATE OF triggers on assignment alone, so the
+// WHEN guard compares old/new per column (IS NOT is the null-safe
+// inequality) to skip the delete+insert FTS cycle per row.
+const ftsAfterUpdateTrigger = `CREATE TRIGGER IF NOT EXISTS mail_archive_fts_au AFTER UPDATE OF subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names ON mail_archive_messages
+		WHEN old.subject IS NOT new.subject
+			OR old.sender_name IS NOT new.sender_name
+			OR old.sender_email IS NOT new.sender_email
+			OR old.recipients_text IS NOT new.recipients_text
+			OR old.plain_fallback IS NOT new.plain_fallback
+			OR old.attachment_names IS NOT new.attachment_names
+		BEGIN
 		INSERT INTO mail_archive_fts(mail_archive_fts, rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
 		VALUES ('delete', old.rowid, old.subject, old.sender_name, old.sender_email, old.recipients_text, old.plain_fallback, old.attachment_names);
 		INSERT INTO mail_archive_fts(rowid, subject, sender_name, sender_email, recipients_text, plain_fallback, attachment_names)
@@ -109,6 +120,12 @@ var archiveSchema = []string{
 		ON mail_archive_messages(plugin_id, workspace_ext_id, folder_ext_id, sort_key DESC, ext_msg_id DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_mail_arch_folder_sort_text
 		ON mail_archive_messages(plugin_id, workspace_ext_id, folder_ext_id, sort_key_text DESC, ext_msg_id DESC)`,
+	// Covering scope+folder+role index for SetFolderRole's range seeks:
+	// folder_role < ? and folder_role > ? each seek straight to the first
+	// differing-role entry in index order, so an unchanged folder role is
+	// two probes instead of a scan of the folder's retained history.
+	`CREATE INDEX IF NOT EXISTS idx_mail_arch_folder_role
+		ON mail_archive_messages(plugin_id, workspace_ext_id, folder_ext_id, folder_role, rowid)`,
 	`CREATE INDEX IF NOT EXISTS idx_mail_arch_thread
 		ON mail_archive_messages(plugin_id, workspace_ext_id, thread_root_id, sort_key ASC)`,
 	`CREATE INDEX IF NOT EXISTS idx_mail_arch_server_state_sort
