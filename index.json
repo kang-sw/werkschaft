@@ -432,6 +432,9 @@
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
     },
+    "261221-bug-exec-locked-thin-ssh-guard-and-wording": {
+      "registered_at": "2026-12-21T02:32:24Z"
+    },
     "261221-bug-win-nsis-infallible-rename-aside-install": {
       "registered_at": "2026-12-21T01:02:12Z",
       "lease": {
