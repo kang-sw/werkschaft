@@ -286,3 +286,68 @@ func TestBackfillSpacedFolderAndCursorExact(t *testing.T) {
 		t.Fatalf("ListBackfillStates spaced-plugin = %v err=%v, want empty", list, err)
 	}
 }
+
+// CompleteBackfillPage lands the terminal page's fetched count and the
+// completed transition in one CAS: a lost race (pause) counts nothing,
+// a negative delta is rejected without touching the row, and a landed
+// completion keeps the byte-exact final cursor.
+func TestBackfillCompletePageCountAndListRunning(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	folder := Folder{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	other := Folder{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "sent"}
+	mustStartBackfill(t, s, folder)
+	mustStartBackfill(t, s, other)
+	if _, err := s.CheckpointBackfill(ctx, folder, "", " c1", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// Negative delta is invalid and changes nothing.
+	if _, err := s.CompleteBackfillPage(ctx, folder, " c1", " c1", -1); !errors.Is(err, ErrInvalidBackfillState) {
+		t.Fatalf("negative delta err = %v, want ErrInvalidBackfillState", err)
+	}
+	// Wrong expected cursor conflicts and counts nothing.
+	if _, err := s.CompleteBackfillPage(ctx, folder, "c1", "c1", 4); !errors.Is(err, ErrBackfillStateConflict) {
+		t.Fatalf("complete wrong cursor err = %v, want conflict", err)
+	}
+	got, _, err := s.GetBackfillState(ctx, folder)
+	if err != nil || got.FetchedCount != 3 || got.Status != BackfillStatusRunning {
+		t.Fatalf("after conflicts = %+v err=%v, want running fetched 3", got, err)
+	}
+
+	// Pause wins over an in-flight completion: no count, no completion.
+	if _, err := s.PauseBackfill(ctx, folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteBackfillPage(ctx, folder, " c1", " c1", 4); !errors.Is(err, ErrBackfillStateConflict) {
+		t.Fatalf("complete after pause err = %v, want conflict", err)
+	}
+	got, _, err = s.GetBackfillState(ctx, folder)
+	if err != nil || got.FetchedCount != 3 || got.Status != BackfillStatusPaused || got.OldestCursor != " c1" {
+		t.Fatalf("paused after lost complete = %+v err=%v, want paused c1 fetched 3", got, err)
+	}
+
+	// Resume and complete: terminal delta lands in the same CAS.
+	mustStartBackfill(t, s, folder)
+	st, err := s.CompleteBackfillPage(ctx, folder, " c1", " c1", 4)
+	if err != nil {
+		t.Fatalf("CompleteBackfillPage: %v", err)
+	}
+	if st.Status != BackfillStatusCompleted || st.FetchedCount != 7 || st.OldestCursor != " c1" {
+		t.Fatalf("completed page = %+v, want completed fetched 7 cursor %q", st, " c1")
+	}
+
+	// ListRunningBackfills discovers only the still-running folder.
+	if _, err := s.PauseBackfill(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	running, err := s.ListRunningBackfills(ctx)
+	if err != nil || len(running) != 0 {
+		t.Fatalf("ListRunningBackfills after pause/complete = %v err=%v, want empty", running, err)
+	}
+	mustStartBackfill(t, s, other)
+	running, err = s.ListRunningBackfills(ctx)
+	if err != nil || len(running) != 1 || running[0].FolderExtID != "sent" || running[0].Status != BackfillStatusRunning {
+		t.Fatalf("ListRunningBackfills = %+v err=%v, want only sent running", running, err)
+	}
+}

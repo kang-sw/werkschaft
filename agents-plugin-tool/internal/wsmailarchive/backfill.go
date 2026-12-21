@@ -345,25 +345,77 @@ func (s *Store) CheckpointBackfill(ctx context.Context, folder Folder, expectedC
 
 // CompleteBackfill CAS-transitions running -> completed, applying
 // finalCursor, only when the stored cursor still equals expectedCursor.
-// finalCursor may be empty (the folder never produced a page).
+// finalCursor may be empty (the folder never produced a page). It adds no
+// fetched count; callers completing on a fetched terminal page should use
+// CompleteBackfillPage so that page's count lands in the same CAS.
 func (s *Store) CompleteBackfill(ctx context.Context, folder Folder, expectedCursor, finalCursor string) (MailBackfillState, error) {
+	return s.CompleteBackfillPage(ctx, folder, expectedCursor, finalCursor, 0)
+}
+
+// CompleteBackfillPage is CompleteBackfill plus fetchedDelta (>= 0) added
+// to fetched_count in the same compare-and-swap transaction. A runner
+// completing on a terminal (next_cursor == nil) page must use this form:
+// splitting the count into a separate checkpoint would either lose the
+// final page's messages from the count or, if the completion CAS then
+// lost a pause race, count a page whose cursor never advanced. Because
+// the count and the terminal transition commit atomically, a lost race
+// (ErrBackfillStateConflict) leaves both the cursor and the count
+// untouched, so resuming replays the page and counts it exactly once at
+// its eventual commit.
+func (s *Store) CompleteBackfillPage(ctx context.Context, folder Folder, expectedCursor, finalCursor string, fetchedDelta int64) (MailBackfillState, error) {
 	f, err := normalizeFolder(folder)
 	if err != nil {
 		return MailBackfillState{}, err
 	}
-	// expectedCursor is compared byte-exact (see identity.go).
+	if fetchedDelta < 0 {
+		return MailBackfillState{}, fmt.Errorf("%w: fetched delta %d is negative", ErrInvalidBackfillState, fetchedDelta)
+	}
+	// expectedCursor/finalCursor are compared and stored byte-exact (see identity.go).
 	var out MailBackfillState
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		var casErr error
 		out, casErr = casBackfillTx(shielded, tx, f,
-			`status = ?, oldest_cursor = ?`,
-			[]any{BackfillStatusCompleted, finalCursor},
+			`status = ?, oldest_cursor = ?, fetched_count = fetched_count + ?`,
+			[]any{BackfillStatusCompleted, finalCursor, fetchedDelta},
 			` AND status = ? AND oldest_cursor = ?`,
 			[]any{BackfillStatusRunning, expectedCursor}, formatArchiveTime(s.nowUTC()))
 		return casErr
 	})
 	if err != nil {
 		return MailBackfillState{}, err
+	}
+	return out, nil
+}
+
+// ListRunningBackfills returns every folder whose durable status is
+// running, ordered by scope, across all plugins/workspaces. It is a
+// restart-recovery discovery scan over the (folder-count bounded)
+// metadata table only — never message rows — so a runner calls it once
+// at startup, not from an idle loop.
+func (s *Store) ListRunningBackfills(ctx context.Context) ([]MailBackfillState, error) {
+	out := []MailBackfillState{}
+	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(shielded,
+			`SELECT `+backfillColumns+` FROM mail_backfill_state
+			WHERE status = ?
+			ORDER BY plugin_id ASC, workspace_ext_id ASC, folder_ext_id ASC`,
+			BackfillStatusRunning)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		out = out[:0]
+		for rows.Next() {
+			st, err := scanBackfillRow(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, st)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
