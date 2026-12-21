@@ -30,6 +30,7 @@ const crash = require('./crash-diagnostics.cjs');
 const { createCrashBreadcrumbs, isBreadcrumbSender } = require('./crash-breadcrumbs.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
+const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PRELOAD = nodePath.join(__dirname, 'preload.cjs');
@@ -755,37 +756,6 @@ const CUTOVER_STOP_TITLE = 'Stop sessions and upgrade?';
 const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade runs a full quit of 0.55.x, ending its sessions and jobs, then attempts the 0.56.0 upgrade. Unresolved session records may still block the upgrade.\n\nCancel keeps sessions running: Werkschaft stays on 0.55.x, falls back to the last known good 0.55.x when available, or quits.';
 let cutoverDialog = null;
 
-// The remote-lock rescue wording lives in remote-lock-rescue.cjs and is
-// loaded lazily (only a rescue dialog needs it); the corrected local
-// fallback below is used only if that sibling module is unavailable.
-const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing proceeds with shutdown without proof that cleanup happened; no clearance is claimed or promised. Unverified remote work may still run. For an upgrade from 0.55.x, the upgrade will be attempted after shutdown.';
-let remoteLockRescueShared;
-function loadRemoteLockRescueShared() {
-  if (remoteLockRescueShared === undefined) {
-    try { remoteLockRescueShared = require('./remote-lock-rescue.cjs'); }
-    catch { remoteLockRescueShared = null; }
-  }
-  return remoteLockRescueShared;
-}
-
-function remoteLockRescueTitle() {
-  const shared = loadRemoteLockRescueShared();
-  return shared && typeof shared.REMOTE_LOCK_RESCUE_TITLE === 'string'
-    ? shared.REMOTE_LOCK_RESCUE_TITLE : 'Unverified remote locks';
-}
-
-function remoteLockRescueMessage(prompt) {
-  const shared = loadRemoteLockRescueShared();
-  if (shared && typeof shared.remoteLockRescueMessage === 'function') {
-    try { return shared.remoteLockRescueMessage(prompt); } catch {}
-  }
-  try {
-    if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
-        prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
-  } catch {}
-  return REMOTE_LOCK_RESCUE_FALLBACK;
-}
-
 function revealForDialog() {
   const window = mainHandle();
   if (!window) return null;
@@ -817,7 +787,7 @@ function confirmCutoverStopHolders() {
 
 async function confirmRemoteLockRescue(prompt) {
   const parent = revealForDialog();
-  const options = { type: 'warning', title: remoteLockRescueTitle(), message: remoteLockRescueMessage(prompt),
+  const options = { type: 'warning', title: REMOTE_LOCK_RESCUE_TITLE, message: remoteLockRescueMessage(prompt),
     buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true };
   try {
     const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);

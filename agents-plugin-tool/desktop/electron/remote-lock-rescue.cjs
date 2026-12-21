@@ -152,7 +152,7 @@ function normalizeCutoverOwnerProof(proof) {
 // run. On the legacy cutover path an upgrade is attempted only after
 // the 0.55.x background stops.
 const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
-const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing proceeds with shutdown without proof that cleanup happened; no clearance is claimed or promised. Unverified remote work may still run. For an upgrade from 0.55.x, the upgrade will be attempted after shutdown.';
+const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote work may still run.';
 
 function remoteLockRescueMessage(prompt) {
   try {
@@ -173,8 +173,8 @@ function buildRescuePromptMessage({ count, legacy = false, profiles } = {}) {
   const profileLine = shown.length
     ? `Profiles: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n` : '';
   const action = legacy
-    ? 'Continuing proceeds with shutdown without proof that cleanup happened; no clearance of these records is claimed or promised. The 0.55.x background will be stopped and the upgrade will be attempted. Unverified remote work may still run.'
-    : 'Continuing proceeds with shutdown without proof that cleanup happened; no clearance of these records is claimed or promised. Unverified remote work may still run.';
+    ? 'Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'
+    : 'Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.';
   return `The background has ${records} whose cleanup cannot be proven.\n${profileLine}\n${action}`;
 }
 

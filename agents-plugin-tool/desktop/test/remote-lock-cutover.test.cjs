@@ -240,10 +240,7 @@ test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy d
   assert.equal(prompt.count, 2);
   assert.deepEqual(prompt.profiles, ['builder-1', 'offload2']);
   assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
-  assert.match(prompt.message, /without proof that cleanup happened/);
-  assert.match(prompt.message, /no clearance of these records is claimed or promised/);
-  assert.match(prompt.message, /upgrade will be attempted/);
-  assert.equal(prompt.message.includes('clears'), false);
+  assert.ok(prompt.message.endsWith('Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'));
   assert.equal(prompt.version, undefined, 'the plan is not in the prompt');
   assert.equal(prompt.message.includes(DOMAINS[0]), false);
   assertNoSecrets(prompt.message, 'prompt');
@@ -333,7 +330,7 @@ test('explicit legacy cutover Cancel: warning shown then cancelled, no destructi
   assert.equal(s.logs.filter(line => line.startsWith('full-stop incomplete:')).length, 1);
   assert.ok(s.logs.join('\n').includes('builder-1'));
   assert.ok(s.logs.join('\n').includes('cleanup is not durably recorded'));
-  assert.match(s.prompts[0].message, /without proof that cleanup happened/);
+  assert.ok(s.prompts[0].message.endsWith('Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'));
   assert.equal(s.prompts[0].message.includes('clears'), false);
 });
 
@@ -447,10 +444,8 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   assert.match(cancelled.message, /2 unverified remote lock records/);
   assert.match(cancelled.message, /Profiles: builder-1, offload2\./);
   assert.ok(cancelled.message.endsWith('Unverified remote work may still run.'));
-  assert.match(cancelled.message, /without proof that cleanup happened/);
-  assert.match(cancelled.message, /no clearance of these records is claimed or promised/);
-  assert.equal(cancelled.message.includes('clears'), false);
-  assert.equal(cancelled.message.includes('upgrade will be attempted'), false, 'ordinary Full Quit prompts for no upgrade');
+  assert.ok(cancelled.message.endsWith('Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.'));
+  assert.equal(cancelled.message.includes('attempt the upgrade'), false, 'ordinary Full Quit prompts for no upgrade');
   assert.equal(cancelled.message.includes(DOMAINS[0]), false);
   assertNoSecrets(cancelled.message, 'warning');
   assert.equal(c.quits.length, 0);

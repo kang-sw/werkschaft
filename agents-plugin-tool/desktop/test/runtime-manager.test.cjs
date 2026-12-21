@@ -1757,11 +1757,8 @@ test('ordinary Full Quit rescue: modern 409 shows a bounded safe prompt, resumes
   assert.match(prompt.message, /The background has 6 unverified remote lock records/);
   assert.match(prompt.message, /Profiles: builder-1, offload2, builder-3, offload4, builder-5 and 1 more\./);
   assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
-  assert.match(prompt.message, /without proof that cleanup happened/);
-  assert.match(prompt.message, /no clearance of these records is claimed or promised/);
-  assert.equal(prompt.message.includes('clears these records'), false);
-  assert.equal(prompt.message.includes('clears'), false);
-  assert.equal(prompt.message.includes('upgrade will be attempted'), false, 'modern prompt promises no upgrade');
+  assert.ok(prompt.message.endsWith('Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.'));
+  assert.equal(prompt.message.includes('attempt the upgrade'), false, 'modern prompt promises no upgrade');
   for (const text of [prompt.message, s.logs.join('\n')]) {
     assert.equal(text.includes('SECRET_DOMAIN'), false);
     assert.equal(text.includes('SECRET_HOLDER'), false);
@@ -1871,11 +1868,7 @@ test('legacy ordinary Full Quit is never rescued; legacy explicit cutover valida
       assert.equal(prompts.length, 1);
       assert.equal(prompts[0].legacy, true);
       assert.match(prompts[0].message, /0\.55\.x/);
-      assert.match(prompts[0].message, /without proof that cleanup happened/);
-      assert.match(prompts[0].message, /no clearance of these records is claimed or promised/);
-      assert.match(prompts[0].message, /upgrade will be attempted/);
-      assert.match(prompts[0].message, /Unverified remote work may still run\./);
-      assert.equal(prompts[0].message.includes('clears'), false);
+      assert.ok(prompts[0].message.endsWith('Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'));
       assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false, 'the plan/proof is never logged');
       assert.ok(s.logs.includes('remote-lock rescue completed (rescuedLegacy=true)'));
     } else if (label === 'mismatched resume proof') {

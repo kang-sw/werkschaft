@@ -1075,6 +1075,23 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+test('remote-lock rescue dialog uses the shared prompt and safe Cancel default', async ctx => {
+  let s;
+  s = await startApp(ctx, { dialogResponder: async () => ({ response: 1 }) });
+  const prompt = { message: require('../electron/remote-lock-rescue.cjs').buildRescuePromptMessage({
+    count: 2, profiles: ['builder-1'],
+  }) };
+  const allowed = await s.runtime.options.confirmRemoteLockRescue(prompt);
+  assert.equal(allowed, true);
+  const [parent, options] = s.dialogCalls[0];
+  assert.equal(parent, s.main);
+  assert.equal(options.title, 'Unverified remote locks');
+  assert.equal(options.message, 'The background has 2 unverified remote lock records whose cleanup cannot be proven.\nProfiles: builder-1.\n\nContinue to stop the background without confirming remote cleanup. Unverified remote work may still run.');
+  assert.deepEqual([...options.buttons], ['Cancel', 'Continue']);
+  assert.equal(options.defaultId, 0);
+  assert.equal(options.cancelId, 0);
+});
+
 test('cutoverNotice reveals the window and maps types; quitNow exits through the wired callback', async ctx => {
   const s = await startApp(ctx, { platform: 'darwin' });
   s.main.calls.length = 0;
