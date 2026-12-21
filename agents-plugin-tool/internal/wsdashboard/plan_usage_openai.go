@@ -162,12 +162,14 @@ func (s *planUsageStore) refreshWerkOpenAIFor(m usageDetectMemo) {
 	}()
 }
 
-// Retained name check: display label for the unified /rail/usage card
-// (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
+// unifiedCodexOpenAIEntryLocked delegates to
+// unifiedCodexOpenAIEntryLockedCutoff with cutoff == now.
 func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.OpenAIUsageIdentity) planUsageEntry {
 	return s.unifiedCodexOpenAIEntryLockedCutoff(now, id, now)
 }
 
+// Retained name check: display label for the unified /rail/usage card
+// (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
 func (s *planUsageStore) unifiedCodexOpenAIEntryLockedCutoff(now int64, id wscred.OpenAIUsageIdentity, cutoff int64) planUsageEntry {
 	x := s.currentCodexUsageLockedCutoff(now, cutoff)
 	x.Harness = codexOpenAIUnifiedHarness
