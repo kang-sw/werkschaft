@@ -126,14 +126,10 @@ func telemetryWindowRank(window string) int {
 }
 
 func telemetryGroupRank(group string) int {
-	switch group {
-	case "gemini":
-		return 0
-	case "claude_gpt":
-		return 1
-	default:
-		return 2
+	if spec, ok := agyGroupByKey[group]; ok {
+		return spec.order
 	}
+	return 2
 }
 
 // The registry is eagerly loaded at startup. ActiveSlotState reads that RAM

@@ -628,6 +628,25 @@ func TestTelemetryValidationAndDisabledChoices(t *testing.T) {
 	}
 }
 
+// TestTelemetryGroupRankUsesAgyAdapterOrder pins telemetryGroupRank to the
+// adapter-owned agyGroupByKey orders (gemini 0, claude_gpt 1) with fallback
+// 2 for unknown groups, so common code carries no harness-name literals.
+func TestTelemetryGroupRankUsesAgyAdapterOrder(t *testing.T) {
+	for _, tc := range []struct {
+		group string
+		want  int
+	}{
+		{group: "gemini", want: 0},
+		{group: "claude_gpt", want: 1},
+		{group: "", want: 2},
+		{group: "unknown", want: 2},
+	} {
+		if got := telemetryGroupRank(tc.group); got != tc.want {
+			t.Errorf("telemetryGroupRank(%q) = %d, want %d", tc.group, got, tc.want)
+		}
+	}
+}
+
 func TestTelemetryResetWindowsPopulation(t *testing.T) {
 	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
 	s := d.planUsage

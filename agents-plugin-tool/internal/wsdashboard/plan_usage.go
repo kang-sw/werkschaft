@@ -1002,15 +1002,17 @@ func (s *planUsageStore) usageDetection(keychain, fresh bool, generation uint64)
 	return result
 }
 
-// entriesLocked lists the usage providers' current entries. Each provider labels its
-// entry with the persisted "harness" value its cache and history files and the
-// /usage answer have always carried: the Claude push provider "claude" and the
-// ChatGPT-account reader "codex" (agy labels its own in plan_usage_agy.go).
-// These are persisted names, not behavior branches (1881 survivor).
+// entriesLocked lists the usage providers' current entries by delegating
+// to entriesLockedCutoff with cutoff == now.
 func (s *planUsageStore) entriesLocked(creds planUsageCredentials, now int64) []planUsageEntry {
 	return s.entriesLockedCutoff(creds, now, now)
 }
 
+// Retained name check: each provider labels its entry with the persisted
+// "harness" value its cache and history files and the /usage answer have
+// always carried (1881 survivor;
+// TestPlanUsageHistoryValidatorsKeepPersistedNames). These are persisted
+// names, not behavior branches.
 // entriesLockedCutoff is entriesLocked with an earlier expiry cutoff for
 // window retention; telemetry slot choices pass now-skew so resets that
 // passed within the skew tolerance still reach admission. Live views keep
