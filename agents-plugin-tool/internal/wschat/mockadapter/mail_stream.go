@@ -158,6 +158,39 @@ func consumeStreamedAttachment(path, expectedSHA string, expectedSize int64) (st
 	return sum, n, nil
 }
 
+// stageRegularMailAttachments stages the regular (legacy-sized) mail
+// payloads through the capped legacy blob path before the first record
+// referencing them is upserted to an archive-enabled host. The host
+// mail archive import fails on uncached ext_ref-only attachments, so a
+// lazy mock:mail-* ref is not representable there once the host
+// negotiated mail_archive_stream; the returned BlobID is exposed on the
+// record instead (ext_ref blob:<id>). Legacy hosts (no stream
+// capability) keep the lazy refs and receive no staging calls, and a
+// payload that already carries a BlobID (staged earlier or echoed by a
+// host blob/fetch) is never re-staged on triage.
+func (p *peer) stageRegularMailAttachments(msgs ...*mailMessageState) error {
+	if !p.hostHasStream() {
+		return nil
+	}
+	for _, m := range msgs {
+		for i := range m.Attachments {
+			att := &m.Attachments[i]
+			if att.BlobID != "" || att.SHA256 != "" || att.ExternalLink || att.RequiresStream {
+				continue
+			}
+			if att.ExtRef != smallReportRef && att.ExtRef != smallOlderRef {
+				continue
+			}
+			id, err := p.blob(att.ExtRef, "full")
+			if err != nil {
+				return err
+			}
+			att.BlobID = id
+		}
+	}
+	return nil
+}
+
 // streamedSendAttachments reports whether any outbound attachment is a
 // streamed mail attachment (SHA-256 + host-staged Path, no BlobID). When
 // one is present every streamed byte stream is consumed and verified
@@ -199,10 +232,13 @@ func (p *peer) streamedSendAttachments(attachments []any) ([]mailAttachmentState
 	return out, true, nil
 }
 
-// streamedSentMessage commits a streamed send in demo state. The message
-// stays PendingEcho until a later history page or triage delta echoes it
-// with its scoped mailarchive:<sha256> descriptor.
-func (p *peer) streamedSentMessage(msg *mailMessageState) {
+// commitSentMailMessage commits a sent message in demo mail state so
+// later triage and history observe it like any seeded record. Streamed
+// sends stay PendingEcho until a later history page or triage delta
+// echoes them with the scoped mailarchive:<sha256> descriptor; ordinary
+// (non-streamed) sends are marked Delivered by the caller once their
+// immediate upsert was acknowledged.
+func (p *peer) commitSentMailMessage(msg *mailMessageState) {
 	if p.mail == nil {
 		p.mail = newMailState(p.timestamp(), p.opts.Seed)
 	}

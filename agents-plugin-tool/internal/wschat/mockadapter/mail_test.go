@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,29 @@ func mailMeta(t *testing.T, data map[string]any) map[string]any {
 		t.Fatalf("mail_meta missing in %v", data)
 	}
 	return meta
+}
+
+func wantSmallBlobID(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "fixtureblob" + hex.EncodeToString(sum[:])[:16]
+}
+
+func orderIndexFrom(h *fixtureHost, event string, from int) int {
+	for i := from; i < len(h.order); i++ {
+		if h.order[i] == event {
+			return i
+		}
+	}
+	return -1
+}
+
+func assertOrderBefore(t *testing.T, h *fixtureHost, first, second string) {
+	t.Helper()
+	i := orderIndexFrom(h, first, 0)
+	j := orderIndexFrom(h, second, 0)
+	if i < 0 || j < 0 || i >= j {
+		t.Fatalf("order: %q at %d, %q at %d (order=%v)", first, i, second, j, h.order)
+	}
 }
 
 func assertNoStagingLeak(t *testing.T, h *fixtureHost, extra ...string) {
@@ -263,11 +287,35 @@ func TestMailStreamLargeAttachmentSeedUnknownLengthAndHash(t *testing.T) {
 	if _, hasBlob := att["blob_id"]; hasBlob {
 		t.Fatalf("streamed attachment carries blob_id: %v", att)
 	}
+	// The regular small payload is staged through the legacy blob path
+	// before its seed upsert on this archive-enabled host, and the
+	// record exposes the staged BlobID rather than the lazy ext_ref
+	// (the archive import rejects uncached ext_ref-only attachments).
+	if h.legacyPrepares != 1 {
+		t.Fatalf("legacy prepares after stream seed = %d, want 1", h.legacyPrepares)
+	}
+	report, _, found := latestMailRecord(h.records, "mock-inbox", "mock-mail-report")
+	if !found {
+		t.Fatal("small mail message missing after streamed seed")
+	}
+	ratts := mailAttachments(t, report)
+	wantBlob := wantSmallBlobID(mockSmallMailAttachmentBytes(42))
+	if len(ratts) != 1 || ratts[0]["blob_id"] != wantBlob || ratts[0]["ext_ref"] != "blob:"+wantBlob {
+		t.Fatalf("small attachment after stream seed = %v, want blob %s", ratts, wantBlob)
+	}
+	if ratts[0]["size_bytes"] != float64(len(mockSmallMailAttachmentBytes(42))) {
+		t.Fatalf("small attachment size = %v", ratts[0]["size_bytes"])
+	}
+	if _, hasSHA := ratts[0]["sha256"]; hasSHA {
+		t.Fatalf("legacy-staged attachment claims a streamed sha: %v", ratts[0])
+	}
+	assertOrderBefore(t, h, "blob/prepare:"+smallReportRef, "upsert:chat.message:mock-inbox:mock-mail-report")
+	assertOrderBefore(t, h, "mail/prepare:mock-mail-large", "upsert:chat.message:mock-inbox:mock-mail-large")
 	assertNoStagingLeak(t, h)
 
 	nRecords := len(h.records)
 	h.ok("sync/now", object{})
-	if len(h.records) != nRecords || len(h.mailPrepares) != 1 || len(h.mailCommits) != 1 {
+	if len(h.records) != nRecords || len(h.mailPrepares) != 1 || len(h.mailCommits) != 1 || h.legacyPrepares != 1 {
 		t.Fatal("second sync re-staged or rewrote the large fixture")
 	}
 }
@@ -277,6 +325,8 @@ func TestMailTriageRPCsPushAuthoritativeDeltas(t *testing.T) {
 	h.ok("sync/now", object{})
 	largeSHA := h.mailCommits[0].SHA256
 	prepares, commits := len(h.mailPrepares), len(h.mailCommits)
+	legacyPrepares := h.legacyPrepares
+	wantReportBlob := wantSmallBlobID(mockSmallMailAttachmentBytes(42))
 
 	// mark_read + star keep attachment descriptors intact.
 	h.ok("mail/mark_read", h.mailParams(object{"ext_msg_ids": []string{"mock-mail-report", "mock-mail-atlas-1"}, "unread": false}))
@@ -284,8 +334,11 @@ func TestMailTriageRPCsPushAuthoritativeDeltas(t *testing.T) {
 	if mailMeta(t, report)["is_unread"] != false {
 		t.Fatalf("report is_unread after mark_read = %v", mailMeta(t, report)["is_unread"])
 	}
-	if got := mailAttachments(t, report); len(got) != 1 || got[0]["ext_ref"] != "mock:mail-report" {
-		t.Fatalf("report attachment after mark_read = %v", got)
+	if got := mailAttachments(t, report); len(got) != 1 || got[0]["ext_ref"] != "blob:"+wantReportBlob || got[0]["blob_id"] != wantReportBlob {
+		t.Fatalf("report attachment after mark_read = %v, want staged blob %s", got, wantReportBlob)
+	}
+	if h.legacyPrepares != legacyPrepares {
+		t.Fatal("mark_read re-staged the small payload")
 	}
 	h.ok("mail/star", h.mailParams(object{"ext_msg_ids": []string{"mock-mail-report"}, "starred": true}))
 	report, _, _ = latestMailRecord(h.records, "mock-inbox", "mock-mail-report")
@@ -328,6 +381,9 @@ func TestMailTriageRPCsPushAuthoritativeDeltas(t *testing.T) {
 	}
 	if len(h.mailPrepares) != prepares || len(h.mailCommits) != commits {
 		t.Fatal("move re-staged the large blob")
+	}
+	if h.legacyPrepares != legacyPrepares {
+		t.Fatal("triage re-staged the small payload")
 	}
 
 	// A following sync replays nothing (no resurrection in the source).
@@ -640,4 +696,298 @@ func TestMailStreamedSendDefersEchoUntilHistory(t *testing.T) {
 		t.Fatal("hash mismatch send pushed records")
 	}
 	assertNoStagingLeak(t, h, stagedPath, badPath)
+}
+
+func TestMailStreamSeedSmallPrepareFailureRetriesWithoutAdvancement(t *testing.T) {
+	h := startMailFixture(t, true)
+	h.failLegacyPrepares = 1
+
+	f := h.request("sync/now", object{})
+	if f.Error == nil {
+		t.Fatal("sync/now succeeded despite injected legacy prepare failure")
+	}
+	if len(h.records) != 0 {
+		t.Fatalf("failed seed pushed %d records before staging completed", len(h.records))
+	}
+	if h.legacyPrepares != 1 {
+		t.Fatalf("legacy prepares = %d, want the one failed attempt", h.legacyPrepares)
+	}
+	if len(h.mailPrepares) != 1 || len(h.mailCommits) != 1 {
+		t.Fatalf("large staging on failed attempt = %d/%d, want 1/1", len(h.mailPrepares), len(h.mailCommits))
+	}
+
+	// Retry re-runs the whole seed: the large payload stays committed
+	// (not re-staged) and the small payload stages successfully.
+	h.ok("sync/now", object{})
+	if len(h.mailPrepares) != 1 || len(h.mailCommits) != 1 {
+		t.Fatal("retry re-staged the large payload")
+	}
+	if h.legacyPrepares != 2 {
+		t.Fatalf("legacy prepares after retry = %d, want failed+successful", h.legacyPrepares)
+	}
+	report, _, found := latestMailRecord(h.records, "mock-inbox", "mock-mail-report")
+	if !found {
+		t.Fatal("report missing after seed retry")
+	}
+	wantBlob := wantSmallBlobID(mockSmallMailAttachmentBytes(42))
+	if got := mailAttachments(t, report); len(got) != 1 || got[0]["blob_id"] != wantBlob || got[0]["ext_ref"] != "blob:"+wantBlob {
+		t.Fatalf("report attachment after retry = %v, want blob %s", got, wantBlob)
+	}
+	// The successful (second) prepare, not just the failed attempt,
+	// precedes the upsert that first references the payload.
+	first := orderIndexFrom(h, "blob/prepare:"+smallReportRef, 0)
+	second := orderIndexFrom(h, "blob/prepare:"+smallReportRef, first+1)
+	upsertAt := orderIndexFrom(h, "upsert:chat.message:mock-inbox:mock-mail-report", 0)
+	if first < 0 || second < 0 || upsertAt < 0 || !(first < second && second < upsertAt) {
+		t.Fatalf("prepare/upsert order first=%d second=%d upsert=%d order=%v", first, second, upsertAt, h.order)
+	}
+	assertNoStagingLeak(t, h)
+}
+
+func TestMailStreamHistorySmallStagedBeforeUpsertAndRetry(t *testing.T) {
+	h := startMailFixture(t, true)
+	h.ok("sync/now", object{})
+	if h.legacyPrepares != 1 {
+		t.Fatalf("legacy prepares after seed = %d, want 1 (report)", h.legacyPrepares)
+	}
+	fetch := func(cursor string, limit int) frame {
+		return h.ok("history/fetch", object{
+			"workspace_id": WorkspaceID, "conversation_ext_id": "mock-inbox",
+			"cursor": cursor, "limit": limit, "direction": "older",
+		})
+	}
+	decode := func(f frame) (string, int) {
+		var page struct {
+			NextCursor *string `json:"next_cursor"`
+			Fetched    int     `json:"fetched"`
+		}
+		if err := json.Unmarshal(f.Result, &page); err != nil {
+			t.Fatal(err)
+		}
+		next := ""
+		if page.NextCursor != nil {
+			next = *page.NextCursor
+		}
+		return next, page.Fetched
+	}
+
+	next, fetched := decode(fetch("", 1))
+	if fetched != 1 || next == "" {
+		t.Fatalf("history page1 next=%q fetched=%d", next, fetched)
+	}
+	if _, _, found := latestMailRecord(h.records, "mock-inbox", "mock-mail-old-1"); !found {
+		t.Fatal("history page1 did not deliver mock-mail-old-1")
+	}
+
+	// Page 2 carries the older small payload: a failed legacy prepare
+	// aborts the fetch with no records pushed and no delivery
+	// advancement, so the same cursor retries the same page.
+	h.failLegacyPrepares = 1
+	before := len(h.records)
+	legacyBefore := h.legacyPrepares
+	f := h.request("history/fetch", object{
+		"workspace_id": WorkspaceID, "conversation_ext_id": "mock-inbox",
+		"cursor": next, "limit": 1, "direction": "older",
+	})
+	if f.Error == nil {
+		t.Fatal("history page2 succeeded despite injected legacy prepare failure")
+	}
+	if len(h.records) != before {
+		t.Fatalf("failed history prepare pushed %d records", len(h.records)-before)
+	}
+	if h.legacyPrepares != legacyBefore+1 {
+		t.Fatalf("legacy prepares = %d, want one failed attempt", h.legacyPrepares)
+	}
+
+	next, fetched = decode(fetch(next, 1))
+	if fetched != 1 || next != "" {
+		t.Fatalf("history page2 retry next=%q fetched=%d", next, fetched)
+	}
+	old2, _, found := latestMailRecord(h.records, "mock-inbox", "mock-mail-old-2")
+	if !found {
+		t.Fatal("history page2 retry did not deliver mock-mail-old-2")
+	}
+	wantBlob := wantSmallBlobID(mockOlderMailAttachmentBytes(42))
+	if got := mailAttachments(t, old2); len(got) != 1 || got[0]["blob_id"] != wantBlob || got[0]["ext_ref"] != "blob:"+wantBlob || got[0]["filename"] != "prior-week-notes.txt" {
+		t.Fatalf("older attachment after history = %v, want blob %s", got, wantBlob)
+	}
+	if h.legacyPrepares != 3 {
+		t.Fatalf("legacy prepares = %d, want seed+failed+successful", h.legacyPrepares)
+	}
+	// The successful prepare for the older payload precedes its upsert.
+	failedAt := orderIndexFrom(h, "blob/prepare:"+smallOlderRef, 0)
+	successAt := orderIndexFrom(h, "blob/prepare:"+smallOlderRef, failedAt+1)
+	upsertAt := orderIndexFrom(h, "upsert:chat.message:mock-inbox:mock-mail-old-2", 0)
+	if failedAt < 0 || successAt < 0 || upsertAt < 0 || !(failedAt < successAt && successAt < upsertAt) {
+		t.Fatalf("history prepare/upsert order failed=%d success=%d upsert=%d order=%v", failedAt, successAt, upsertAt, h.order)
+	}
+	assertNoStagingLeak(t, h)
+}
+
+func TestMailHistoryNewerCursorMultiplePendingEchoes(t *testing.T) {
+	h := startMailFixture(t, false)
+	h.ok("sync/now", object{})
+
+	var wantIDs []string
+	for i, body := range []string{"one", "two", "three"} {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("pending-%d.bin", i))
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(body))
+		frame := h.ok("msg/send", object{
+			"workspace_id": WorkspaceID, "conversation_ext_id": mailFolderSent,
+			"client_msg_id": fmt.Sprintf("pending-client-%d", i), "text_md": "pending pack",
+			"mail_meta": object{"subject": "Pending pack", "to": []string{"reader@example.invalid"}},
+			"attachments": []any{object{
+				"path": path, "sha256": hex.EncodeToString(sum[:]),
+				"filename": "pack.bin", "mime": "application/octet-stream", "size_bytes": len(body),
+			}},
+		})
+		var result struct {
+			ExtMsgID string `json:"ext_msg_id"`
+		}
+		if err := json.Unmarshal(frame.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ExtMsgID == "" {
+			t.Fatalf("pending send %d result = %s", i, frame.Result)
+		}
+		wantIDs = append(wantIDs, result.ExtMsgID)
+	}
+
+	fetch := func(cursor string) (string, int, []string) {
+		before := len(h.records)
+		frame := h.ok("history/fetch", object{
+			"workspace_id": WorkspaceID, "conversation_ext_id": mailFolderSent,
+			"cursor": cursor, "limit": 1, "direction": "newer",
+		})
+		var page struct {
+			NextCursor *string `json:"next_cursor"`
+			Fetched    int     `json:"fetched"`
+		}
+		if err := json.Unmarshal(frame.Result, &page); err != nil {
+			t.Fatal(err)
+		}
+		next := ""
+		if page.NextCursor != nil {
+			next = *page.NextCursor
+		}
+		var pushed []string
+		for _, r := range h.records[before:] {
+			if r.Type == "chat.message" && !r.Tombstone {
+				if id, ok := r.Key["ext_msg_id"].(string); ok {
+					pushed = append(pushed, id)
+				}
+			}
+		}
+		return next, page.Fetched, pushed
+	}
+
+	// One page per pending echo, in send order: the keyset cursor must
+	// not skip the second message after the first page shrinks the
+	// PendingEcho set (the old offset cursor delivered 1st, 3rd, none).
+	cursor := ""
+	for i, wantID := range wantIDs {
+		next, fetched, pushed := fetch(cursor)
+		if fetched != 1 || len(pushed) != 1 || pushed[0] != wantID {
+			t.Fatalf("newer page %d fetched=%d pushed=%v, want [%s]", i, fetched, pushed, wantID)
+		}
+		if i < len(wantIDs)-1 && next == "" {
+			t.Fatalf("newer page %d next_cursor empty with echoes remaining", i)
+		}
+		if i == len(wantIDs)-1 && next != "" {
+			t.Fatalf("newer last page next=%q, want empty", next)
+		}
+		cursor = next
+	}
+	before := len(h.records)
+	_, fetched, pushed := fetch("")
+	if fetched != 0 || len(pushed) != 0 || len(h.records) != before {
+		t.Fatalf("newer replay fetched=%d pushed=%v records +%d", fetched, pushed, len(h.records)-before)
+	}
+}
+
+func TestMailOrdinarySendTriageableAndHistoryState(t *testing.T) {
+	h := startMailFixture(t, true)
+	h.ok("sync/now", object{})
+	legacyBefore := h.legacyPrepares
+	mailBefore := len(h.mailPrepares)
+
+	frame := h.ok("msg/send", object{
+		"workspace_id": WorkspaceID, "conversation_ext_id": mailFolderSent,
+		"client_msg_id": "ordinary-client-1", "text_md": "ordinary mail body",
+		"mail_meta":   object{"subject": "Ordinary subject", "to": []string{"reader@example.invalid"}},
+		"attachments": []any{object{"blob_id": "blobordinary1", "filename": "note.txt", "mime": "text/plain", "size_bytes": 5}},
+	})
+	var result struct {
+		ExtMsgID string `json:"ext_msg_id"`
+	}
+	if err := json.Unmarshal(frame.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ExtMsgID == "" {
+		t.Fatalf("ordinary send result = %s", frame.Result)
+	}
+	// Immediate echo carries the mail headers and legacy blob descriptor.
+	data, _, found := latestMailRecord(h.records, mailFolderSent, result.ExtMsgID)
+	if !found {
+		t.Fatal("ordinary mail send missing from immediate echo")
+	}
+	if mailMeta(t, data)["subject"] != "Ordinary subject" {
+		t.Fatalf("ordinary send subject = %v", mailMeta(t, data)["subject"])
+	}
+	if got := mailAttachments(t, data); len(got) != 1 || got[0]["blob_id"] != "blobordinary1" || got[0]["ext_ref"] != "blob:blobordinary1" {
+		t.Fatalf("ordinary send attachment = %v", got)
+	}
+
+	// History reflects the committed state without re-delivering it:
+	// newer echoes nothing (already delivered by the immediate upsert)
+	// and older delivers only the seeded history-only Sent message.
+	before := len(h.records)
+	h.ok("history/fetch", object{
+		"workspace_id": WorkspaceID, "conversation_ext_id": mailFolderSent,
+		"direction": "newer", "limit": 10,
+	})
+	if len(h.records) != before {
+		t.Fatalf("newer history re-delivered ordinary send (+%d records)", len(h.records)-before)
+	}
+	h.ok("history/fetch", object{
+		"workspace_id": WorkspaceID, "conversation_ext_id": mailFolderSent,
+		"direction": "older", "limit": 10,
+	})
+	for _, r := range h.records[before:] {
+		if r.Type == "chat.message" && r.Key["ext_msg_id"] == result.ExtMsgID {
+			t.Fatal("older history re-delivered the ordinary send")
+		}
+	}
+	if _, _, found := latestMailRecord(h.records[before:], mailFolderSent, "mock-mail-old-sent-1"); !found {
+		t.Fatal("older history did not deliver the seeded history-only Sent message")
+	}
+
+	// Triage reaches the ordinary send like any seeded record, keeping
+	// its blob descriptor and staging nothing new.
+	h.ok("mail/star", h.mailParams(object{"ext_msg_ids": []string{result.ExtMsgID}, "starred": true}))
+	starred, _, found := latestMailRecord(h.records, mailFolderSent, result.ExtMsgID)
+	if !found || mailMeta(t, starred)["is_starred"] != true {
+		t.Fatalf("ordinary send after star = %v found=%v", starred, found)
+	}
+	if got := mailAttachments(t, starred); len(got) != 1 || got[0]["blob_id"] != "blobordinary1" {
+		t.Fatalf("ordinary send attachment after star = %v", got)
+	}
+	h.ok("mail/move", h.mailParams(object{"ext_msg_ids": []string{result.ExtMsgID}, "target_folder_ext_id": "mock-archive"}))
+	moved, tomb, found := latestMailRecord(h.records, "mock-archive", result.ExtMsgID)
+	if !found || tomb {
+		t.Fatal("ordinary send missing in destination after move")
+	}
+	if mailMeta(t, moved)["subject"] != "Ordinary subject" || mailMeta(t, moved)["is_starred"] != true {
+		t.Fatalf("ordinary send headers after move = %v", mailMeta(t, moved))
+	}
+	if _, tomb, _ := latestMailRecord(h.records, mailFolderSent, result.ExtMsgID); !tomb {
+		t.Fatal("ordinary send source tombstone missing after move")
+	}
+	if h.legacyPrepares != legacyBefore || len(h.mailPrepares) != mailBefore {
+		t.Fatal("ordinary send/triage staged a payload")
+	}
+	assertNoStagingLeak(t, h)
 }

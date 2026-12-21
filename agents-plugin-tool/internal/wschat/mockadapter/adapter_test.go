@@ -61,6 +61,12 @@ type fixtureHost struct {
 	mailPreparePth []string
 	mailCommits    []fixtureMailCommit
 	legacyPrepares int
+	// failLegacyPrepares fails that many upcoming blob/prepare calls.
+	failLegacyPrepares int
+	// order records reverse-call events (prepares and upserts) in arrival
+	// order so tests can assert staging happens before the upsert that
+	// first references the payload.
+	order []string
 }
 
 func startFixture(t *testing.T, o Options) *fixtureHost {
@@ -123,6 +129,10 @@ func (h *fixtureHost) replyResult(id json.RawMessage, result any) error {
 	return h.enc.Encode(object{"jsonrpc": "2.0", "id": id, "result": result})
 }
 
+func (h *fixtureHost) replyError(id json.RawMessage, code int, message string) error {
+	return h.enc.Encode(object{"jsonrpc": "2.0", "id": id, "error": object{"code": code, "message": message}})
+}
+
 func (h *fixtureHost) newSlot(mail bool) (*fixtureBlobSlot, string) {
 	h.blobSeq++
 	token := fmt.Sprintf("fixture-stg-%d", h.blobSeq)
@@ -160,6 +170,9 @@ func (h *fixtureHost) reverse(f frame) error {
 			return fmt.Errorf("mode %s", up.Mode)
 		}
 		h.records = append(h.records, up.Records...)
+		for _, r := range up.Records {
+			h.order = append(h.order, fmt.Sprintf("upsert:%s:%v:%v", r.Type, r.Key["conv_id"], r.Key["ext_msg_id"]))
+		}
 		return h.replyResult(f.ID, wsext.CacheUpsertResult{Applied: len(up.Records)})
 	case "blob/prepare":
 		var params wsext.BlobPrepareParams
@@ -167,6 +180,11 @@ func (h *fixtureHost) reverse(f frame) error {
 			return err
 		}
 		h.legacyPrepares++
+		h.order = append(h.order, "blob/prepare:"+params.ExtRef)
+		if h.failLegacyPrepares > 0 {
+			h.failLegacyPrepares--
+			return h.replyError(f.ID, -32603, "injected legacy prepare failure")
+		}
 		slot, token := h.newSlot(false)
 		slot.mime = params.Mime
 		return h.replyResult(f.ID, wsext.BlobPrepareResult{BlobToken: token, Path: slot.path, MaxSizeBytes: 1 << 40})
@@ -204,6 +222,7 @@ func (h *fixtureHost) reverse(f frame) error {
 			return err
 		}
 		h.mailPrepares = append(h.mailPrepares, params)
+		h.order = append(h.order, "mail/prepare:"+params.ExtMsgID)
 		slot, token := h.newSlot(true)
 		slot.mime = params.MIME
 		slot.extMsgID = params.ExtMsgID

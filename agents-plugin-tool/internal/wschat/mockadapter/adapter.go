@@ -362,6 +362,21 @@ func (p *peer) seed() error {
 				}
 			}
 		}
+		// Regular small payloads are likewise staged before the seed
+		// upsert on archive-enabled hosts: the mail archive import
+		// fails on uncached ext_ref-only attachments, so the record
+		// must expose the staged BlobID instead of the lazy ref.
+		// Legacy hosts keep lazy refs (no staging), and a staging
+		// failure leaves seeded/Delivered untouched so the next sync
+		// retries the whole seed.
+		for _, msg := range p.mail.msgs {
+			if msg.Delivered || msg.Deleted || msg.HistoryOnly || msg.PendingEcho {
+				continue
+			}
+			if err := p.stageRegularMailAttachments(msg); err != nil {
+				return err
+			}
+		}
 		rs = append(rs, record("chat.user", object{"workspace_id": WorkspaceID, "ext_user_id": colleagueUserID}, object{"display_name": "Riley Chen", "handle": "riley", "email": "riley.chen@example.invalid", "department": "Program Management", "is_self": false}))
 		for _, folder := range p.mail.folders {
 			rs = append(rs, folderRecord(folder))
@@ -639,27 +654,8 @@ func (p *peer) chat(method string, m object) (any, error) {
 			msg := &mailMessageState{ID: id, FolderID: conv, TS: ts, Seq: p.seq, SenderID: UserID, Text: text,
 				ThreadRootID: str(m, "thread_root_id"), InReplyTo: str(m, "reply_to_ext_msg_id"),
 				PendingEcho: true, Attachments: streamedAttachments}
-			if meta, ok := m["mail_meta"].(map[string]any); ok {
-				msg.Subject = str(meta, "subject")
-				msg.To = mailMetaStringList(meta, "to")
-				msg.CC = mailMetaStringList(meta, "cc")
-				msg.BCC = mailMetaStringList(meta, "bcc")
-				if v := str(meta, "in_reply_to"); v != "" {
-					msg.InReplyTo = v
-				}
-				msg.References = mailMetaStringList(meta, "references")
-				msg.BodyHTML = str(meta, "body_html")
-				if v, ok := meta["is_starred"].(bool); ok {
-					msg.IsStarred = v
-				}
-				if v, ok := meta["is_unread"].(bool); ok {
-					msg.IsUnread = v
-				}
-				if msg.ThreadRootID == "" {
-					msg.ThreadRootID = str(meta, "reply_thread_id")
-				}
-			}
-			p.streamedSentMessage(msg)
+			applySendMailMeta(msg, m)
+			p.commitSentMailMessage(msg)
 			p.sent[client] = result
 			return result, nil
 		}
@@ -669,11 +665,29 @@ func (p *peer) chat(method string, m object) (any, error) {
 				data[key] = v
 			}
 		}
+		// Ordinary sends to a mail folder also commit to demo mail
+		// state (after the immediate upsert below is acknowledged) so
+		// later triage and history treat them like seeded records, not
+		// only streamed sends. Chat conversations are untouched.
+		var mailMsg *mailMessageState
+		if p.has("mail") && (isKnownMailFolderID(conv) || (p.mail != nil && p.mail.folder(conv) != nil)) {
+			mailMsg = &mailMessageState{ID: id, FolderID: conv, TS: ts, Seq: p.seq, SenderID: UserID, Text: text,
+				ThreadRootID: str(m, "thread_root_id"), InReplyTo: str(m, "reply_to_ext_msg_id"), Delivered: true}
+			applySendMailMeta(mailMsg, m)
+		}
 		if len(attachments) > 0 {
 			out := []any{}
 			for _, a := range attachments {
 				v := a.(map[string]any)
 				out = append(out, object{"ext_ref": "blob:" + str(v, "blob_id"), "blob_id": str(v, "blob_id"), "filename": str(v, "filename"), "mime": str(v, "mime"), "size_bytes": v["size_bytes"]})
+				if mailMsg != nil {
+					sizeF, _ := v["size_bytes"].(float64)
+					att := mailAttachmentState{Filename: str(v, "filename"), MIME: str(v, "mime"), SizeBytes: int64(sizeF), BlobID: str(v, "blob_id")}
+					if att.BlobID != "" {
+						att.ExtRef = "blob:" + att.BlobID
+					}
+					mailMsg.Attachments = append(mailMsg.Attachments, att)
+				}
 			}
 			data["attachments"] = out
 		}
@@ -681,6 +695,9 @@ func (p *peer) chat(method string, m object) (any, error) {
 		// deliberately exercises the optimistic-row merge before the send RPC ends.
 		if err := p.upsert(record("chat.message", msgKey(conv, id), data)); err != nil {
 			return nil, err
+		}
+		if mailMsg != nil {
+			p.commitSentMailMessage(mailMsg)
 		}
 		p.sent[client] = result
 		return result, nil

@@ -75,7 +75,7 @@ type mailAttachmentState struct {
 	MIME           string
 	SizeBytes      int64
 	ExtRef         string // lazy legacy ref (small payloads) or external URL
-	BlobID         string // set once a legacy payload was staged by a host fetch echo
+	BlobID         string // legacy payload staged via blob path (archive hosts pre-upsert, or a host fetch echo); exposed as blob:<id>
 	SHA256         string // streamed payloads committed to the mail archive
 	ExternalLink   bool
 	URL            string
@@ -507,6 +507,28 @@ func (p *peer) mailRPC(method string, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 
+	// Stage regular payloads before the first upsert that carries them
+	// (a not-yet-delivered history-only message can be triaged before
+	// any backfill). Already-staged payloads keep their BlobID and are
+	// not re-staged; permanent deletes only tombstone, so they need no
+	// staging. A staging failure aborts before any state mutation.
+	if !(method == methodMailDelete && *params.Permanent) {
+		var stage []*mailMessageState
+		for _, id := range ids {
+			m := st.byID[id]
+			if m == nil || m.Deleted {
+				continue
+			}
+			if m.requiresStream() && !p.hostHasStream() && !m.Delivered && !m.PendingEcho {
+				continue
+			}
+			stage = append(stage, m)
+		}
+		if err := p.stageRegularMailAttachments(stage...); err != nil {
+			return nil, err
+		}
+	}
+
 	backup := st.backup(ids)
 	var affected []*mailMessageState
 	var records []wsext.CacheUpsertRecord
@@ -621,23 +643,34 @@ func (p *peer) mailHistory(m object) (any, error) {
 			}
 			return candidates[i].ID < candidates[j].ID
 		})
-		offset := 0
+		// Keyset cursor (ts:id of the last echoed message), like the
+		// older direction: an offset into the PendingEcho set would
+		// skip messages because each delivered page shrinks that set.
 		if cursor != "" {
-			n, err := strconv.Atoi(strings.TrimPrefix(cursor, "mockhistnew1:"))
-			if err != nil || n < 0 {
+			parts := strings.SplitN(cursor, ":", 3)
+			if len(parts) != 3 || parts[0] != "mockhistnew1" {
 				return nil, mailInvalid("invalid history cursor")
 			}
-			offset = n
+			cts, err := strconv.ParseInt(parts[1], 10, 64)
+			if err != nil {
+				return nil, mailInvalid("invalid history cursor")
+			}
+			cid := parts[2]
+			filtered := candidates[:0]
+			for _, msg := range candidates {
+				if msg.TS > cts || (msg.TS == cts && msg.ID > cid) {
+					filtered = append(filtered, msg)
+				}
+			}
+			candidates = filtered
 		}
-		if offset > len(candidates) {
-			offset = len(candidates)
-		}
-		page := candidates[offset:]
+		page := candidates
 		if len(page) > limit {
 			page = page[:limit]
 		}
-		if offset+len(page) < len(candidates) {
-			nextCursor = fmt.Sprintf("mockhistnew1:%d", offset+len(page))
+		if len(page) > 0 && len(page) < len(candidates) {
+			last := page[len(page)-1]
+			nextCursor = fmt.Sprintf("mockhistnew1:%d:%s", last.TS, last.ID)
 		}
 		candidates = page
 	} else {
@@ -680,6 +713,12 @@ func (p *peer) mailHistory(m object) (any, error) {
 		}
 		candidates = page
 	}
+	// Regular payloads are staged before the upsert that first carries
+	// them on archive-enabled hosts; a staging failure returns before
+	// any delivery marking, so a retry re-fetches the same page.
+	if err := p.stageRegularMailAttachments(candidates...); err != nil {
+		return nil, err
+	}
 	records := make([]wsext.CacheUpsertRecord, 0, len(candidates))
 	for _, msg := range candidates {
 		msg.LegacyExact = false
@@ -689,6 +728,48 @@ func (p *peer) mailHistory(m object) (any, error) {
 		return nil, err
 	}
 	return object{"next_cursor": nextCursor, "fetched": len(candidates)}, nil
+}
+
+// isKnownMailFolderID reports whether conv is one of the seeded demo
+// mail folders. Custom folders (triage-created or send-created) live in
+// mail state and are found through folder() instead.
+func isKnownMailFolderID(conv string) bool {
+	switch conv {
+	case mailFolderInbox, mailFolderSent, mailFolderDrafts, mailFolderTrash,
+		mailFolderOther, mailFolderArchive, mailFolderJunk, mailFolderProject,
+		"mock-proj-atlas-briefs":
+		return true
+	}
+	return false
+}
+
+// applySendMailMeta copies the mail_meta fields of a msg/send request
+// into demo state. Streamed and ordinary sends share it so a sent
+// record echoed later by triage/history carries the same headers the
+// immediate upsert carried.
+func applySendMailMeta(msg *mailMessageState, m object) {
+	meta, ok := m["mail_meta"].(map[string]any)
+	if !ok {
+		return
+	}
+	msg.Subject = str(meta, "subject")
+	msg.To = mailMetaStringList(meta, "to")
+	msg.CC = mailMetaStringList(meta, "cc")
+	msg.BCC = mailMetaStringList(meta, "bcc")
+	if v := str(meta, "in_reply_to"); v != "" {
+		msg.InReplyTo = v
+	}
+	msg.References = mailMetaStringList(meta, "references")
+	msg.BodyHTML = str(meta, "body_html")
+	if v, ok := meta["is_starred"].(bool); ok {
+		msg.IsStarred = v
+	}
+	if v, ok := meta["is_unread"].(bool); ok {
+		msg.IsUnread = v
+	}
+	if msg.ThreadRootID == "" {
+		msg.ThreadRootID = str(meta, "reply_thread_id")
+	}
 }
 
 func mailMetaStringList(m object, key string) []string {
