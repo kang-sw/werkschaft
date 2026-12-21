@@ -412,6 +412,50 @@ test('applyPending failure: quarantine, keep the incumbent, report the error', a
   assert.equal((await s.manager.connect()).version, '0.50.1-dev');
 });
 
+test('applyPending post-floor failure with no eligible LKG retains the candidate for a forward retry', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.56.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  // The attempt commits the 0.56 floor, then fails generically.
+  s.world.onStart = () => {
+    fs.writeFileSync(path.join(s.world.dashboard, 'daemon-minor-floor'), '0.56\n');
+    return { code: 1, stderr: 'post-floor crash' };
+  };
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /floor has already advanced/);
+  assert.match(answer.error, /retry the upgrade to finish it forward/);
+  assert.equal(fs.existsSync(s.paths.quarantine), false, 'the committed candidate is not quarantined');
+  assert.equal(fs.existsSync(runtime.dir), true, 'the staged candidate dir is retained');
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.0', 'the update stays pending for retry');
+  assert.equal(s.manager.pinned().version, '0.50.1-dev', 'the incumbent connection is untouched');
+});
+
+test('applyPending post-floor failure with an eligible same-minor LKG quarantines and rolls back', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime560 = s.stage('0.56.0');
+  s.offer(runtime560);
+  await s.manager.checkForUpdate();
+  s.world.onStart = ctx => {
+    fs.writeFileSync(path.join(s.world.dashboard, 'daemon-minor-floor'), '0.56\n');
+    return s.world.startPackage(ctx);
+  };
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  const runtime561 = s.stage('0.56.1');
+  s.offer(runtime561);
+  await s.manager.checkForUpdate();
+  s.world.onStart = () => ({ code: 1, stderr: 'update crashed' });
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.deepEqual(quarantined(s.paths).entries.map(e => [e.dir, e.version]), [[runtime561.name, '0.56.1']], 'ordinary quarantine is preserved');
+  assert.equal(s.manager.pinned().version, '0.56.0', 'rolled back to the eligible same-minor LKG');
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+});
+
 test('applyPending health mismatch: an unanswering replacement rolls back to LKG', async (t) => {
   const s = setup(t);
   await s.manager.connect();
@@ -989,6 +1033,32 @@ test('connect forwards startup-progress events, clears on connected without wait
   assert.equal(failing.manager.startupProgress(), null);
   assert.deepEqual(failEvents, [
     { stage: 'lock', seq: 1, total: 7 },
+    null,
+  ]);
+});
+
+test('connect forwards Go cutover stages with seq 0 verbatim, never as malformed', async (t) => {
+  const s = setup(t);
+  const progressEvents = [];
+  s.manager.on('startup-progress', p => progressEvents.push(p));
+  s.world.onStart = (ctx) => {
+    if (ctx.env.WS_DASHBOARD_EXPECTED_HASH) {
+      ctx.child.stdout.write(`WS_EXECUTABLE_IDENTITY ${ctx.env.WS_DASHBOARD_EXPECTED_HASH}\n`);
+    }
+    // Exactly what Go emits for the holder-cutover boundary stages.
+    ctx.child.stdout.write(JSON.stringify({ startup_progress: { stage: 'cutover', seq: 0, total: 0 } }) + '\n');
+    ctx.child.stdout.write(JSON.stringify({ startup_progress: { stage: 'cutover-recovered', seq: 0, total: 0 } }) + '\n');
+    s.world.startPackage(ctx);
+    ctx.child.stdout.write(JSON.stringify({
+      outcome: 'started', pid: s.world.daemon.pid, port: s.world.daemon.port, version: s.world.daemon.version,
+    }) + '\n');
+    return { hang: true };
+  };
+  const result = await s.manager.connect();
+  assert.equal(result.version, '0.50.1-dev');
+  assert.deepEqual(progressEvents, [
+    { stage: 'cutover', seq: 0, total: 0 },
+    { stage: 'cutover-recovered', seq: 0, total: 0 },
     null,
   ]);
 });

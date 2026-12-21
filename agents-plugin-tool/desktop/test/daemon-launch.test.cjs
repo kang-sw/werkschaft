@@ -157,8 +157,14 @@ test('tailCollector keeps the last bytes only', () => {
   assert.equal(tail.value().toString(), 'mnop');
 });
 
-test('starter timeout covers Go handoff and child start budgets', () => {
-  assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 740000);
+test('starter timeout covers Go handoff, cutover and child start budgets', () => {
+  const launchModule = require('../electron/daemon-launch.cjs');
+  // Go (proxy.go observer): DefaultStartWait (180s+15s) +
+  // 2*(SuccessorLockWait 180s + CutoverPhaseWait 180s + start-wait 90s)
+  // = 1095s; Desktop adds a 5s outcome/drain grace.
+  assert.equal(launchModule.GO_OBSERVER_BUDGET_MS, 1095000);
+  assert.equal(launchModule.CUTOVER_PHASE_WAIT_MS, 180000);
+  assert.equal(launchModule.STARTER_TIMEOUT_MS, 1100000);
 });
 
 test('runStarter forwards startup_progress lines while preserving identity, outcome, and fail-open behavior', async () => {

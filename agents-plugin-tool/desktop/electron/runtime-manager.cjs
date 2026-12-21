@@ -35,6 +35,7 @@ const CUTOVER_RECORDS_TITLE = 'Upgrade to 0.56.0 blocked';
 const CUTOVER_STILL_ACTIVE = 'Active 0.55.x sessions are still running after the stop request, so the upgrade did not start. Close those sessions, then retry.';
 const CUTOVER_NO_HANDOFF = 'Another background started while preparing the upgrade, so the upgrade stopped without touching its sessions. Retry when it is safe to upgrade.';
 const CUTOVER_DECLINED = 'The upgrade was declined; the previous version stays running and the staged update was kept.';
+const POST_FLOOR_RETAIN_MESSAGE = 'The update did not finish starting, and the daemon-minor floor has already advanced, so rolling back to an older version is not safe. The staged update was kept — retry the upgrade to finish it forward.';
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
 // Closed-set abort classifications for the shell log: abortCutover receives
@@ -278,6 +279,9 @@ class RuntimeManager extends EventEmitter {
   startupProgress() { return this._startupProgress; }
 
   _setStartupProgress(progress) {
+    // Go emits {stage:'cutover'|'cutover-recovered', seq:0, total:0}: a
+    // named stage with no canonical step number. seq/total 0 are
+    // integers and are preserved verbatim — never malformed/dropped.
     const stage = progress && typeof progress === 'object' && typeof progress.stage === 'string' ? progress.stage.trim() : '';
     const next = stage ? {
       stage,
@@ -1246,9 +1250,54 @@ class RuntimeManager extends EventEmitter {
         result.refusalCode === 'replacement-failed' || result.refusalCode === 'staging-failed' });
     }
     if (!failure.attempted) return finish(false, failure.message, true);
+    // Re-read the floor before generic quarantine/rollback: the failed
+    // attempt may itself have committed the floor (first crossing or
+    // post-floor restart). With no eligible LKG at/above the floor
+    // (excluding the failed candidate itself, re-open validated), the
+    // candidate is retained for a forward retry instead of being
+    // quarantined; an eligible fallback (including a same-minor
+    // 0.56.0 for a failed 0.56.1) keeps ordinary rollback.
+    const retained = await this._postFloorRetainMessage(candidate);
+    if (retained) return finish(false, retained, true);
     this._quarantineDir(pending.dir, pending.version, failure.message);
     await this._rollback(candidate);
     return finish(false, failure.message);
+  }
+
+  // POST_FLOOR_RETAIN_MESSAGE when a failed candidate committed (or
+  // is at/above) the daemon-minor floor and no re-open-validated LKG
+  // at/above that floor exists besides the candidate itself; else null
+  // (ordinary quarantine/rollback applies).
+  async _postFloorRetainMessage(candidate) {
+    let floor;
+    let lc;
+    const excludeSha = new Set();
+    if (candidate && typeof candidate.binarySha256 === 'string' && candidate.binarySha256) {
+      excludeSha.add(candidate.binarySha256.toLowerCase());
+    }
+    try {
+      lc = this._lifecycle({ excludeSha });
+      floor = await lc.floor();
+    } catch { return null; }
+    if (!floor || floor.kind !== 'at' || !Array.isArray(floor.at)) return null;
+    const candidateCore = versionCore(candidateVersionText(candidate));
+    if (!candidateCore) return null;
+    const atOrAboveFloor = candidateCore[0] > floor.at[0] ||
+      (candidateCore[0] === floor.at[0] && candidateCore[1] >= floor.at[1]);
+    if (!atOrAboveFloor) return null;
+    let usable;
+    try { usable = lkg.eligible(this.lkg.entries(), floor, excludeSha); }
+    catch { usable = []; }
+    for (const entry of usable) {
+      try {
+        const pkg = await lc.reopen(entry);
+        const actual = candidateVersionText(pkg);
+        if (actual && versionCore(actual) && !sameCore(versionCore(actual), versionCore(entry.version))) continue;
+        return null;
+      } catch { continue; }
+    }
+    this.log('Post-floor update failure has no eligible last known good fallback; retaining the staged update for a forward retry');
+    return POST_FLOOR_RETAIN_MESSAGE;
   }
 
   // A fresh /health: the ws-dashboard service at the expected version (equal
@@ -1280,7 +1329,7 @@ class RuntimeManager extends EventEmitter {
       const lc = this._lifecycle({ excludeSha, bundledOnly: true });
       if (!(await lc.discover())) {
         const d = lc.diagnostics('The runtime update failed; starting the last known good stage');
-        const result = await fallBack(lc, d.reason, d, null, 'launch-failed');
+        const result = await fallBack(lc, d.reason, d, null, 'launch-failed', { candidate: quarantined });
         await this._finish(result, lc);
         return true;
       }
@@ -1296,4 +1345,4 @@ class RuntimeManager extends EventEmitter {
   }
 }
 
-module.exports = { RuntimeManager, notice, fullStopMessage, WATCH_MS, QUARANTINE_CAP };
+module.exports = { RuntimeManager, notice, fullStopMessage, WATCH_MS, QUARANTINE_CAP, POST_FLOOR_RETAIN_MESSAGE };

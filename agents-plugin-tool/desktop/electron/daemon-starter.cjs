@@ -2,6 +2,19 @@
 
 // One line protocol, compatible with old starters that emit JSON and exit.
 // Identity ownership ends before Ensure work; readiness ends caller pipe use.
+//
+// Deadline phases mirror the Go successor wait budget
+// (internal/wsdashboard/ensure.go): the caller's timeoutMs bounds the
+// initial window, the first `cutover` progress stage arms a distinct
+// CUTOVER_PHASE_MS (Go's CutoverPhaseWait = SuccessorLockWait = 180s)
+// stop/reconcile window, and the first `cutover-recovered` stage arms a
+// distinct readiness window (Go's DefaultStartWait = 180s + 15s). Each
+// transition arms exactly once, so repeated progress never extends a
+// deadline. Go emits cutover stages with seq=0/total=0 (no canonical
+// stage number); seq/total are never treated as malformed here — the
+// stage name alone drives phasing, and the object is forwarded verbatim.
+const CUTOVER_PHASE_MS = 180 * 1000;
+const CUTOVER_RECOVERED_PHASE_MS = 195 * 1000;
 function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = () => {}, onProgress = null,
   timeoutMs, expectedHash, releasePublisher = () => {}, emptyLaunch, tailCollector, drainMs }) {
   return new Promise(resolve => {
@@ -16,6 +29,7 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
     const stderr = tailCollector();
     const drainTimeout = typeof drainMs === 'number' ? drainMs : 500;
     let done = false, killed = false, wrote = true, exited = false, identity = false;
+    let timer = null, sawCutover = false, sawCutoverRecovered = false, progressing = false, deferredProgressing = false;
     let pending = '', stdoutDone = !child.stdout, stderrDone = !child.stderr, drain = null, exitCode = null;
     let unavailableReason = null;
     let starterEvidence = null;
@@ -27,12 +41,17 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       if (child.stdout) {
         child.stdout.removeListener('data', onData);
         for (const name of ['end', 'close', 'error']) child.stdout.removeListener(name, onStdoutDone);
-        child.stdout.destroy();
+        // A deferred progressing daemon keeps serving after we stop
+        // waiting: detach from its pipes without destroying them, so
+        // its own output writer is not torn down underneath it.
+        if (!deferredProgressing && child.stdout.destroy) child.stdout.destroy();
+        else if (child.stdout.unref) child.stdout.unref();
       }
       if (child.stderr) {
         child.stderr.removeListener('data', onStderr);
         for (const name of ['end', 'close', 'error']) child.stderr.removeListener(name, onStderrDone);
-        child.stderr.destroy();
+        if (!deferredProgressing && child.stderr.destroy) child.stderr.destroy();
+        else if (child.stderr.unref) child.stderr.unref();
       }
       if (child.stdin && child.stdin.destroy) child.stdin.destroy();
       if (child.unref) child.unref();
@@ -41,6 +60,7 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       if (done) return;
       done = true; cleanup();
       const result = { spawned: true, started: started && wrote && !killed, exitCode: code, stderr: stderr.value() };
+      if (deferredProgressing) result.progressing = true;
       if (starterEvidence) result.starterEvidence = starterEvidence;
       // A typed cutover refusal is meaningful only on an unavailable result.
       if (unavailableReason) result.reason = unavailableReason;
@@ -52,7 +72,28 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       try { child.kill(); } catch {}
       finish(false, null);
     };
-    const timer = timers.setTimeout(() => fail('Daemon starter launch deadline exceeded'), Math.max(0, timeoutMs));
+    const onDeadline = () => {
+      // A post-floor daemon that reported cutover progress is still
+      // progressing in this process (WS_MCP_DAEMON_START_SERVE=1): even
+      // after Go's own observer budget expires, killing the starter
+      // would kill the daemon mid-boot. Defer without killing — the
+      // caller settles/discovers the daemon it goes on to publish.
+      // A starter with no cutover progress is bounded-waited as before
+      // and killed at the deadline (competitors and other failures
+      // still finish through their outcome/exit paths above).
+      if (progressing && !exited) {
+        deferredProgressing = true;
+        stderr.push('Daemon starter launch deadline exceeded while startup was progressing; leaving the daemon to finish starting\n');
+        finish(false, null);
+        return;
+      }
+      fail('Daemon starter launch deadline exceeded');
+    };
+    const armTimer = ms => {
+      if (timer !== null) timers.clearTimeout(timer);
+      timer = timers.setTimeout(onDeadline, Math.max(0, ms));
+    };
+    armTimer(timeoutMs);
     const onStderr = chunk => stderr.push(chunk);
     const streamsSettled = () => stdoutDone && stderrDone;
     const maybeFinish = () => { if (!done && exited && streamsSettled()) finish(exitCode === 0, exitCode); };
@@ -68,6 +109,10 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
       if (msg && typeof msg === 'object' && msg.startup_progress && typeof msg.startup_progress === 'object' && !('outcome' in msg)) {
+        const stage = typeof msg.startup_progress.stage === 'string' ? msg.startup_progress.stage.trim() : '';
+        if (stage === 'cutover' && !sawCutover) { sawCutover = true; progressing = true; armTimer(CUTOVER_PHASE_MS); }
+        else if (stage === 'cutover-recovered' && !sawCutoverRecovered) { sawCutoverRecovered = true; progressing = true; armTimer(CUTOVER_RECOVERED_PHASE_MS); }
+        else if (stage === 'cutover' || stage === 'cutover-recovered') progressing = true;
         if (typeof onProgress === 'function') {
           try { onProgress(msg.startup_progress); } catch {}
         }
@@ -139,4 +184,4 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
     } else wrote = false;
   });
 }
-module.exports = { runStarter };
+module.exports = { runStarter, CUTOVER_PHASE_MS, CUTOVER_RECOVERED_PHASE_MS };
