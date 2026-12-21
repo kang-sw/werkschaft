@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -133,16 +134,31 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 	var sequence uint64
 	var candidate string
 	var pending *coreShardAdmission
-	for {
+	for backoff := time.Duration(0); ; backoff = min(max(backoff*2, 5*time.Millisecond), 200*time.Millisecond) {
+		if backoff > 0 {
+			if err := h.waitLaunchRetry(ctx, backoff); err != nil {
+				return "", err
+			}
+		}
 		selected, ensureErr := h.ensureCoreShardGeneration(ctx)
+		if errors.Is(ensureErr, errRetiringGenerationRetry) {
+			continue
+		}
 		if ensureErr != nil {
 			return "", ensureErr
 		}
 		g = selected
+		if h.launchSelected != nil {
+			h.launchSelected(g)
+		}
 		h.mu.Lock()
-		if h.stopping || h.closed || g.retiring || h.generations[g.record.ID] != g {
+		if h.stopping || h.closed {
 			h.mu.Unlock()
 			return "", wsholder.ErrStopping
+		}
+		if g.retiring || h.generations[g.record.ID] != g {
+			h.mu.Unlock()
+			continue
 		}
 		g.inflight++
 		h.mu.Unlock()
@@ -172,15 +188,6 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 			if !h.coreShardSelectionReadyLocked(g) || !h.coreShardClientReadyLocked(g, role, c) {
 				h.mu.Unlock()
 				h.endAdmission(g)
-				if ctx.Err() != nil {
-					return "", ctx.Err()
-				}
-				h.mu.Lock()
-				stopped := h.stopping || h.closed
-				h.mu.Unlock()
-				if stopped {
-					return "", wsholder.ErrStopping
-				}
 				continue
 			}
 			if floor := h.coreShardFloors[shardSlotKey{harness: key.Harness, slot: key.Slot}]; floor > key.CredGen {
@@ -196,30 +203,25 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		}
 		h.endAdmission(g)
 		if err != nil {
-			if ctx.Err() != nil {
-				return "", err
-			}
 			h.mu.Lock()
-			stopped := h.stopping || h.closed || g.retiring || h.generations[g.record.ID] != g
+			stopped := h.stopping || h.closed
+			transient := g.retiring || h.generations[g.record.ID] != g
 			stillReady := h.coreShardSelectionReadyLocked(g)
 			roleCurrent := c != nil && h.coreShardClientReadyLocked(g, role, c)
 			h.mu.Unlock()
 			if stopped {
 				return "", wsholder.ErrStopping
 			}
+			if transient {
+				continue
+			}
 			if stillReady && (c == nil || roleCurrent) {
 				return "", err
 			}
+			if ctx.Err() != nil {
+				return "", err
+			}
 			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		h.mu.Lock()
-		stopped := h.stopping || h.closed
-		h.mu.Unlock()
-		if stopped {
-			return "", wsholder.ErrStopping
 		}
 	}
 	defer h.endAdmission(g)
@@ -463,7 +465,8 @@ func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error
 	}
 	h.mu.Unlock()
 
-	if _, err := h.ensureManagerLocked(ctx, manager, "core"); err != nil {
+	ensured, err := h.ensureManagerLocked(ctx, manager, "core")
+	if err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
@@ -484,7 +487,16 @@ func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error
 		h.mu.Unlock()
 		return nil, errCoreShardInventory
 	}
+	// Manager.Ensure may return the still-accepting cached generation that
+	// pick excluded solely for retiring, or that generation may lose map
+	// identity before this re-lock. Both are transient for LaunchShard;
+	// genuine lack of support still fails closed below.
+	retirementOnly := h.generations[ensured.record.ID] != ensured ||
+		(ensured.retiring && h.coreShardGenerationEligibleIgnoringRetiringLocked(ensured))
 	h.mu.Unlock()
+	if retirementOnly {
+		return nil, errRetiringGenerationRetry
+	}
 	return nil, &core.Error{Code: "unsupported_feature", Message: "holder does not support " + core.FeatureMultiTenantShards, PreAdmission: true}
 }
 
@@ -583,7 +595,17 @@ func (h *Hub) coreShardInventoryErrorLocked() error {
 }
 
 func (h *Hub) coreShardGenerationEligibleLocked(g *generation) bool {
-	if g == nil || h.generations[g.record.ID] != g || g.retiring || h.drainOnly[g.record.ID] {
+	if g == nil || g.retiring {
+		return false
+	}
+	return h.coreShardGenerationEligibleIgnoringRetiringLocked(g)
+}
+
+// coreShardGenerationEligibleIgnoringRetiringLocked is eligibility with only
+// the retiring fence removed, used to distinguish a retirement-only
+// selection miss from a real lack of support. Caller holds Hub.mu.
+func (h *Hub) coreShardGenerationEligibleIgnoringRetiringLocked(g *generation) bool {
+	if g == nil || h.generations[g.record.ID] != g || h.drainOnly[g.record.ID] {
 		return false
 	}
 	if g.record.Kind != "" && g.record.Kind != "core" {

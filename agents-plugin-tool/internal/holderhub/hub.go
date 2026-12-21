@@ -41,14 +41,22 @@ type Options struct {
 	Log io.Writer
 }
 type Hub struct {
-	opts             Options
-	domainSurvivors  func() []wsholder.StopFailure
-	mu               sync.Mutex
-	ensureMu         sync.Mutex
-	lifecycleMu      sync.Mutex // serializes full Stop and Close, never admissions
-	drained          *sync.Cond // uses mu
-	selecting        int
-	admissionWait    func() // test seam, called with mu before waiting
+	opts            Options
+	domainSurvivors func() []wsholder.StopFailure
+	mu              sync.Mutex
+	ensureMu        sync.Mutex
+	lifecycleMu     sync.Mutex // serializes full Stop and Close, never admissions
+	drained         *sync.Cond // uses mu
+	selecting       int
+	admissionWait   func() // test seam, called with mu before waiting
+	// launchSelected, when non-nil, is called on each successful launch
+	// selection (LaunchShard and launchManaged) after ensure locks are
+	// released and before the admission lock is taken. Nil in production.
+	launchSelected func(*generation)
+	// launchRetryAfter, when non-nil, supplies the paced-retry timer for
+	// transient pre-RPC retiring/replaced generation races. Nil uses a real
+	// timer with the same durations. Production is nil.
+	launchRetryAfter func(time.Duration) <-chan time.Time
 	scanMu           sync.Mutex
 	startupMu        sync.Mutex
 	initialScanned   bool
@@ -266,6 +274,43 @@ func mappedKind(kind, raw string) string {
 }
 func (h *Hub) callContext() (context.Context, context.CancelFunc) {
 	return h.scanContext(30 * time.Second)
+}
+
+// errRetiringGenerationRetry is an internal selection signal, consumed only
+// by CoreShardHost.LaunchShard's paced retry, when the ensured generation
+// was excluded solely for retiring or lost map identity before re-lock.
+// Real lack of support still returns unsupported_feature.
+var errRetiringGenerationRetry = errors.New("holderhub: selected Core generation is retiring; retry selection")
+
+// waitLaunchRetry paces one transient pre-RPC retry with no lock or
+// generation pin held. Stopping wins over ctx expiry, on entry and on wake.
+func (h *Hub) waitLaunchRetry(ctx context.Context, delay time.Duration) error {
+	h.mu.Lock()
+	stopped := h.stopping || h.closed
+	h.mu.Unlock()
+	if stopped {
+		return wsholder.ErrStopping
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var timer <-chan time.Time
+	if h.launchRetryAfter != nil {
+		timer = h.launchRetryAfter(delay)
+	} else {
+		timer = time.After(delay)
+	}
+	select {
+	case <-ctx.Done():
+	case <-timer:
+	}
+	h.mu.Lock()
+	stopped = h.stopping || h.closed
+	h.mu.Unlock()
+	if stopped {
+		return wsholder.ErrStopping
+	}
+	return ctx.Err()
 }
 func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
 	if budget <= 0 {
@@ -556,26 +601,51 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 	if shard != nil {
 		ensureMu = &shard.ensureMu
 	}
-	g, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
-	if err != nil {
-		return "", err
-	}
-	h.mu.Lock()
-	if shard != nil {
-		shard.adopted = true
-	}
-	if h.stopping || h.closed || g.retiring {
+	// Selection/admission loop, entered only before Reserve. A retiring or
+	// replaced generation is a transient race for unpinned calls while the
+	// Hub is live; it is never retried past Reserve below.
+	var g *generation
+	for backoff := time.Duration(0); ; backoff = min(max(backoff*2, 5*time.Millisecond), 200*time.Millisecond) {
+		if backoff > 0 {
+			if err := h.waitLaunchRetry(ctx, backoff); err != nil {
+				return "", err
+			}
+		}
+		selected, err := h.ensureManagerScoped(ctx, manager, kind, ensureMu)
+		if err != nil {
+			return "", err
+		}
+		g = selected
+		if h.launchSelected != nil {
+			h.launchSelected(g)
+		}
+		h.mu.Lock()
+		if shard != nil {
+			shard.adopted = true
+		}
+		if h.stopping || h.closed {
+			h.mu.Unlock()
+			return "", wsholder.ErrStopping
+		}
+		if shard != nil && g.retiring {
+			// Pinned standalone shards keep their retiring-only rejection.
+			h.mu.Unlock()
+			return "", wsholder.ErrStopping
+		}
+		if shard == nil && (g.retiring || h.generations[g.record.ID] != g) {
+			h.mu.Unlock()
+			continue
+		}
+		// Retirement may have won the gap between setup and admission. Never
+		// recreate an empty generation via beginSetup for the retired identity.
+		if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
+			h.mu.Unlock()
+			return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
+		}
+		g.inflight++
 		h.mu.Unlock()
-		return "", wsholder.ErrStopping
+		break
 	}
-	// Retirement may have won the gap between setup and admission. Never
-	// recreate an empty generation via beginSetup for the retired identity.
-	if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
-		h.mu.Unlock()
-		return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
-	}
-	g.inflight++
-	h.mu.Unlock()
 	defer h.endAdmission(g)
 	setup := h.beginSetup(g.record)
 	c, err := h.roleClient(ctx, setup, childRole(kind, spec.Session))
